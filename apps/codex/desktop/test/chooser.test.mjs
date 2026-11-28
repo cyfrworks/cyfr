@@ -43,8 +43,13 @@ async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (
     const listeners = {}
     elements.set(id, {hidden: /\shidden[\s>]/.test(tag), textContent: "", value: "", onclick: null,
       addEventListener: (type, f) => { listeners[type] = f },
-      fire: (type) => listeners[type]?.({preventDefault() {}})})
+      fire: (type) => listeners[type]?.({preventDefault() {}}),
+      children: [], replaceChildren(...c) { this.children = c }})
   }
+  // What the page makes of an answer (Ways in's kinds): an element with its
+  // children, made by no list of the page's own.
+  const made = (tag) => ({tag, hidden: false, textContent: "", children: [], append(...c) { this.children.push(...c) },
+    addEventListener() {}})
   const went = {byItself: [], pressed: [], asked: []}
   const stored = new Map()
   went.stored = stored
@@ -55,7 +60,7 @@ async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (
   vm.runInNewContext(script, {
     setTimeout: (f, ms) => { went.timers.push({f, ms}) },
     URLSearchParams,
-    document: {getElementById: (id) => elements.get(id)},
+    document: {getElementById: (id) => elements.get(id), createElement: made},
     sessionStorage: {getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v)},
     history: {state: saved, replaceState: (entry, _title, to) => { went.entry = entry; went.address = to }},
     performance: {getEntriesByType: () => [{type}]},
@@ -665,4 +670,86 @@ test("nothing else is asked again: the first read refused otherwise, and a refus
   $("passkey").onclick()
   await settled()
   assert.deepEqual([went.asked.length, went.timers, went.pressed, $("notice").textContent], [1, [], [], NOT_OWN], "a press")
+})
+
+// Ways in, for the CYFR set up in the folder shown: how it is reached and
+// the kinds it may take, as cyfr's answer names them; the change to the
+// kind pressed, with the options that kind takes, shown before it is made;
+// and a refusal of the change in the engine's own words.
+test("Ways in shows how the folder's CYFR is reached, shows the change pressed, and says a refusal in the engine's words", async () => {
+  const kinds = [{kind: "none", who: "only this computer"}, {kind: "domain", who: "anyone on the internet, who still has to sign in", options: ["domain", "acme-email"]}]
+  const now = {kind: "none", private: "http://h-xeypbemm44chehc5.localhost:4000", kinds}
+  const preview = ["CYFR will be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine.", "  Certificate email: none → ops@example.com"]
+  const refused = "How CYFR is reached changed after the change was shown to you (it is now: Who can reach CYFR: only this computer). Nothing was changed. Run the command again to review the change."
+  const {$, went} = await chooser("", {folder: "/home/ada/cyfr", found: true}, {}, "#road=words", {docker: [{docker: {ready: true}}],
+    setup: {"/bootstrap/ways": [{folder: "/home/ada/cyfr", ways: now}],
+      "/bootstrap/preview": [{ways: {...now, preview, old: "old digest", new: "new digest"}}],
+      "/bootstrap/change": [{ways: {...now, error: refused}}]}})
+  $("here").fire("click")
+  await settled()
+  assert.equal($("wayin").hidden, false)
+  $("wayin").fire("click")
+  await settled()
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/ways", {}])
+  assert.equal($("reach").hidden, false)
+  assert.equal($("setup").hidden, true)
+  assert.deepEqual([$("where").textContent, $("private").textContent, $("browser").textContent, $("kind").textContent],
+    ["/home/ada/cyfr", now.private, "None", "none"])
+  // The kinds are the answer's, each with who reaches CYFR so, the kind now
+  // chosen.
+  const offered = $("kinds").children.map((l) => l.children.map((c) => c.textContent || c.value))
+  assert.deepEqual(offered, [["none", "none", "only this computer"], ["domain", "domain", "anyone on the internet, who still has to sign in"]])
+  const [none, domain] = $("kinds").children.map((l) => l.children[0])
+  assert.deepEqual([none.checked, domain.checked], [true, false])
+  assert.deepEqual([$("fordomain").hidden, $("foracmeemail").hidden, $("forpublish").hidden], [true, true, true])
+
+  none.checked = false
+  domain.checked = true
+  $("way").fire("input")
+  assert.deepEqual([$("fordomain").hidden, $("foracmeemail").hidden, $("forpublish").hidden], [false, false, true])
+  $("domain").value = " cyfr.example.com "
+  $("acmeemail").value = "ops@example.com"
+  $("way").fire("submit")
+  await settled()
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/preview", {picks: 0, way: {kind: "domain", domain: "cyfr.example.com", acme_email: "ops@example.com"}}])
+  assert.equal($("shown").textContent, preview.join("\n"))
+  assert.deepEqual([$("shown").hidden, $("make").hidden, $("keep").hidden, $("show").hidden], [false, false, false, true])
+
+  $("make").fire("click")
+  await settled()
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/change",
+    {picks: 0, way: {kind: "domain", domain: "cyfr.example.com", acme_email: "ops@example.com", old: "old digest", new: "new digest"}}])
+  assert.equal($("notice").textContent, refused)
+  assert.equal($("make").hidden, true)
+  assert.equal($("leave").hidden, false)
+})
+
+test("a change shown is made only as shown: an edit after it hides Make this change, and Keep it as it is changes nothing", async () => {
+  const kinds = [{kind: "none", who: "only this computer"}, {kind: "proxy", who: "whoever your own proxy lets through, who still has to sign in", options: ["domain", "publish"]}]
+  const now = {kind: "proxy", private: "http://h-xeypbemm44chehc5.localhost:4000", browser: "https://cyfr.example.com", kinds}
+  const {$, went} = await chooser("", {folder: "/home/ada/cyfr", found: true}, {}, "#road=words", {docker: [{docker: {ready: true}}],
+    setup: {"/bootstrap/ways": [{ways: now}], "/bootstrap/preview": [1, 2].map(() => ({ways: {...now, preview: ["CYFR will be reached from this computer at http://h-xeypbemm44chehc5.localhost:4000."], old: "a", new: "b"}}))}})
+  $("here").fire("click")
+  await settled()
+  $("wayin").fire("click")
+  await settled()
+  assert.deepEqual([$("browser").textContent, $("kind").textContent, $("fordomain").hidden, $("forpublish").hidden], ["https://cyfr.example.com", "proxy", false, false])
+  const [none, proxy] = $("kinds").children.map((l) => l.children[0])
+  none.checked = true
+  proxy.checked = false
+  $("way").fire("input")
+  $("way").fire("submit")
+  await settled()
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/preview", {picks: 0, way: {kind: "none"}}])
+  assert.equal($("make").hidden, false)
+  $("way").fire("input")
+  assert.deepEqual([$("make").hidden, $("shown").hidden, $("show").hidden], [true, true, false])
+  $("way").fire("submit")
+  await settled()
+  $("keep").fire("click")
+  assert.deepEqual([$("make").hidden, $("shown").hidden], [true, true])
+  assert.equal($("notice").textContent, "Nothing changed.")
+  assert.ok(!went.asked.some(([path]) => path === "/bootstrap/change"))
+  $("leave").fire("click")
+  assert.deepEqual([$("reach").hidden, $("setup").hidden], [true, false])
 })

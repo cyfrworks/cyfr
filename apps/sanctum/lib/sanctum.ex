@@ -145,6 +145,26 @@ defmodule Sanctum do
   end
 
   @doc """
+  The kind of the server's browser address, `CYFR_BROWSER` (`:sanctum,
+  :browser`): `:none` with no browser address, `:tailnet`, `:domain`
+  through Caddy, or `:proxy`, a domain the person's own proxy serves.
+  `config/runtime.exs` resolves it from the access settings; a boot that
+  resolves none has none (`config/config.exs`).
+  """
+  @spec browser() :: :none | :tailnet | :domain | :proxy
+  def browser do
+    case Application.fetch_env!(:sanctum, :browser) do
+      kind when kind in [:none, :tailnet, :domain, :proxy] ->
+        kind
+
+      other ->
+        raise ArgumentError,
+              "the browser kind is none of none, tailnet, domain and proxy: " <>
+                Prima.LoggerContext.shape(other)
+    end
+  end
+
+  @doc """
   The address of an entry: the private address for the loopback entry,
   the browser address for the proxy entry, and `nil` for no entry or a
   proxy entry on a server with no browser address, which every caller

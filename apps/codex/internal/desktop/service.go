@@ -135,6 +135,10 @@ type Service struct {
 	// begins; its error is the sentence for the person. nil sets up
 	// nothing.
 	Setup func(ctx context.Context, folder string, step func(string)) error
+	// Ways reads how the CYFR set up in folder is reached, and previews or
+	// makes the change ask names, through setup's work, which asks the
+	// engine (cyfr access browser's own steps); nil reads nothing.
+	Ways func(ctx context.Context, folder string, ask WaysAsk) WaysAnswer
 	// Box is the absolute folder of the CYFR a box's own screen shows,
 	// This box, on that screen alone; "" on a desktop. This box is no row
 	// of the list: its press (/bootstrap/box) reads that folder at the
@@ -348,9 +352,10 @@ func (s *Service) bootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 	req.carries = route.carries
 	// A pick waits on the person at the system's dialog, and a setup's
-	// step on Docker, unbounded; every other request is bounded.
+	// step and a change of the ways in on Docker, unbounded; every other
+	// request is bounded.
 	ctx, cancel := r.Context(), context.CancelFunc(func() {})
-	if r.URL.Path != "/bootstrap/folder" && r.URL.Path != "/bootstrap/setup" {
+	if r.URL.Path != "/bootstrap/folder" && r.URL.Path != "/bootstrap/setup" && r.URL.Path != "/bootstrap/change" {
 		ctx, cancel = context.WithTimeout(ctx, chooserBound)
 	}
 	defer cancel()
@@ -397,6 +402,9 @@ var chooserRoutes = map[string]struct {
 	"/bootstrap/setup":   {(*Service).awaitSetup, 0},
 	"/bootstrap/open":    {(*Service).openFolder, carriesEpoch | carriesPicks | carriesRun},
 	"/bootstrap/box":     {(*Service).box, carriesEpoch},
+	"/bootstrap/ways":    {(*Service).waysNow, 0},
+	"/bootstrap/preview": {(*Service).preview, carriesEpoch | carriesPicks},
+	"/bootstrap/change":  {(*Service).change, carriesEpoch | carriesPicks},
 }
 
 // mainCarries is what each message of main's that answers something
@@ -505,6 +513,8 @@ type request struct {
 	Directory string `json:"directory,omitempty"`
 	Picks     uint64 `json:"picks,omitempty"`
 	Seen      uint64 `json:"seen,omitempty"`
+	// Way is the browser address a Ways in page previews or changes to.
+	Way *WaysAsk `json:"way,omitempty"`
 	// Attempt is a main's answer's proposal (mainCarries), never a
 	// chooser's.
 	Attempt uint64 `json:"-"`
@@ -534,8 +544,11 @@ type answer struct {
 	Resume  string        `json:"resume,omitempty"`
 	// ResumeBox, on a box's screen with no CYFR selected last, is This
 	// box, which the chooser presses by itself once in its place.
-	ResumeBox bool   `json:"resume_box,omitempty"`
-	Error     string `json:"error,omitempty"`
+	ResumeBox bool `json:"resume_box,omitempty"`
+	// Ways is how the CYFR in Folder is reached, and the change previewed
+	// or made (Ways in).
+	Ways  *WaysAnswer `json:"ways,omitempty"`
+	Error string      `json:"error,omitempty"`
 	// ended is the service's end, met by a wait: answered 503.
 	ended bool
 }
@@ -1132,6 +1145,111 @@ func (s *Service) start(_ context.Context, _ uint64, req request) answer {
 		s.wake()
 	}()
 	return answer{Setup: s.settingNow()}
+}
+
+// WaysAsk is a step of Ways in, the chooser's page of how the CYFR set up
+// in the folder it shows is reached: look reads it, preview shows the
+// change to the browser address Kind with the options it takes, and change
+// makes it, bound to the two digests its preview showed (Old, New), which
+// the engine refuses (access_stale) once how CYFR is reached moved since.
+// Step is the route's, never the page's.
+type WaysAsk struct {
+	Step      string `json:"-"`
+	Kind      string `json:"kind"`
+	Domain    string `json:"domain,omitempty"`
+	ACMEEmail string `json:"acme_email,omitempty"`
+	Publish   string `json:"publish,omitempty"`
+	Old       string `json:"old,omitempty"`
+	New       string `json:"new,omitempty"`
+}
+
+// The steps of Ways in.
+const (
+	WaysLook    = "look"
+	WaysPreview = "preview"
+	WaysChange  = "change"
+)
+
+// WaysAnswer is how the CYFR in a folder is reached, as the engine reads
+// its .env: its browser kind, its private address, its browser address
+// ("" with none), and the kinds it may take, the engine's, each with who
+// reaches CYFR so and the options it takes. A preview adds the change as
+// cyfr access browser prints it, line by line, and its two digests; a
+// change, the lines it ended on. Error is the engine's sentence for a
+// refusal or a failure, as cyfr access prints it.
+type WaysAnswer struct {
+	Kind    string    `json:"kind,omitempty"`
+	Private string    `json:"private,omitempty"`
+	Browser string    `json:"browser,omitempty"`
+	Kinds   []WayKind `json:"kinds,omitempty"`
+	Preview []string  `json:"preview,omitempty"`
+	Old     string    `json:"old,omitempty"`
+	New     string    `json:"new,omitempty"`
+	Said    []string  `json:"said,omitempty"`
+	Error   string    `json:"error,omitempty"`
+}
+
+// WayKind is a browser kind as Ways in offers it: who reaches CYFR so, and
+// the options it takes ("domain", "acme-email", "publish").
+type WayKind struct {
+	Kind    string   `json:"kind"`
+	Who     string   `json:"who"`
+	Options []string `json:"options,omitempty"`
+}
+
+// waysNow is how the CYFR set up in the folder the page shows is reached.
+func (s *Service) waysNow(ctx context.Context, _ uint64, req request) answer {
+	return s.ways(ctx, req, WaysLook)
+}
+
+// preview is Ways in's press of Show the change: the change to the way
+// the page asks for, shown and not made.
+func (s *Service) preview(ctx context.Context, _ uint64, req request) answer {
+	return s.ways(ctx, req, WaysPreview)
+}
+
+// change is Ways in's press of Make this change, for the change its
+// preview showed. It runs to its end once begun, whatever the page or a
+// lock does next, as cyfr access browser's switch does: an interrupted
+// change is the engine's journal's to finish.
+func (s *Service) change(ctx context.Context, _ uint64, req request) answer {
+	return s.ways(context.WithoutCancel(ctx), req, WaysChange)
+}
+
+// ways asks step of the CYFR in the folder the page shows, only while all
+// the page showed is so (stale) and no setup runs there: a preview of the
+// way the page asks for, and a change only of one a preview showed.
+func (s *Service) ways(ctx context.Context, req request, step string) answer {
+	s.mu.Lock()
+	if a := s.stale(req); a != nil {
+		s.mu.Unlock()
+		return *a
+	}
+	folder, picks := s.folderNow()
+	setting := s.settingNow()
+	s.mu.Unlock()
+	switch {
+	case s.Ways == nil:
+		return answer{Error: "This app cannot change how a CYFR on this computer is reached."}
+	case setting != nil && setting.Folder == folder && !setting.Done && setting.Error == "":
+		return answer{Folder: folder, Picks: picks, Setup: setting, Error: "CYFR is still being set up here."}
+	}
+	ask := WaysAsk{Step: step}
+	if step != WaysLook {
+		if req.Way == nil {
+			return answer{Error: "Choose a browser address first."}
+		}
+		ask = *req.Way
+		ask.Step = step
+		switch {
+		case step == WaysPreview:
+			ask.Old, ask.New = "", ""
+		case ask.Old == "" || ask.New == "":
+			return answer{Error: "Show the change first, then make it."}
+		}
+	}
+	w := s.Ways(ctx, folder, ask)
+	return answer{Folder: folder, Picks: picks, Ways: &w}
 }
 
 // awaitSetup answers the setup begun once it changed past the chooser's

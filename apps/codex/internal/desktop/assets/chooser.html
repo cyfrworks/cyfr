@@ -19,7 +19,27 @@
 <p class="lines" id="progress" hidden></p>
 <button id="retry" hidden>Try again</button>
 <button id="go" hidden>Open CYFR</button>
+<button id="wayin" class="quiet" hidden>Ways in</button>
 <button id="back" class="quiet">Connect to a CYFR instead</button>
+</section>
+<section id="reach" hidden>
+<h1>Ways in</h1>
+<p>To the CYFR in the folder <span class="code" id="where"></span></p>
+<dl>
+<dt>On this computer</dt><dd class="code" id="private"></dd>
+<dt>Browser address</dt><dd class="code" id="browser"></dd>
+<dt>Kind</dt><dd id="kind"></dd>
+</dl>
+<form id="way">
+<fieldset><legend>Choose its browser address</legend><div id="kinds"></div></fieldset>
+<label id="fordomain" hidden>Its domain<input id="domain" placeholder="cyfr.example.com"></label>
+<label id="foracmeemail" hidden>Certificate email, if you want one<input id="acmeemail" type="email"></label>
+<label id="forpublish" hidden>Where your proxy forwards to, if not CYFR's default<input id="publish"></label>
+<button id="show">Show the change</button>
+</form>
+<p class="lines" id="shown" hidden></p>
+<button id="make" hidden>Make this change</button><button id="keep" class="quiet" hidden>Keep it as it is</button>
+<button id="leave" class="quiet">Back</button>
 </section>
 <section id="road" hidden>
 <h1>Sign in to the CYFR at <span class="code" id="open"></span></h1>

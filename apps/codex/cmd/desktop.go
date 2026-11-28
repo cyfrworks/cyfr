@@ -129,6 +129,9 @@ func newDesktopService(ctx context.Context, device, folder string, tell func(des
 		Setup: func(_ context.Context, folder string, step func(string)) error {
 			return setUpHere(ctx, shell.NewWork(ctx), folder, step)
 		},
+		Ways: func(asking context.Context, folder string, way desktop.WaysAsk) desktop.WaysAnswer {
+			return waysOf(asking, shell.NewWork(ctx), folder, way)
+		},
 		Offer: func(ctx context.Context, project string) desktop.UpdatePlan {
 			return windowOffer(ctx, device, project)
 		},

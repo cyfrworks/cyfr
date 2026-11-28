@@ -49,6 +49,12 @@
 #           partial           the folder's setup goes on from what is
 #                             there: its one step is the start, .env as it
 #                             was
+#           ways_in           Ways in reads the folder's CYFR through setup's
+#                             work: its private address, no browser
+#                             address, the kind none and the engine's
+#                             kinds; a tailnet change shown before this
+#                             machine joined is the engine's refusal, word
+#                             for word, and nothing starts or is written
 #           first_person      Open CYFR opens the device's pages, and the
 #                             first person's setup ends in Prism, live
 #   passkey first_passkey     on the passkey road, as on macOS and Windows,

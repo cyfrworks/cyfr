@@ -8,7 +8,7 @@ let asked=null,picks=0,started=false,epoch=0,run=0,found=false,busy=false;
 const steps={files:"Getting CYFR's files",settings:"Writing its settings",images:"Downloading CYFR",start:"Starting CYFR"};
 function say(t){$("notice").textContent=t||""}
 function folder(a){if(a.folder){$("folder").textContent=a.folder;picks=a.picks||0;found=!!a.found;offer()}}
-function offer(){$("go").hidden=busy||started||!found}
+function offer(){$("go").hidden=$("wayin").hidden=busy||started||!found}
 function checked(a){const d=a.docker||{},fix=d.commands||[];$("docker").textContent=!a.docker?a.error:d.ready?"Docker answers on this computer.":d.sentence+".";
 $("commands").textContent=fix.map(c=>"sudo "+c).join("\n");$("run").hidden=$("commands").hidden=!fix.length;if(d.page)$("page").href=d.page;$("install").hidden=!d.page;$("check").hidden=!!d.ready;$("start").hidden=!d.ready}
 function check(){$("docker").textContent="Checking whether Docker answers\u2026";$("run").hidden=$("commands").hidden=$("install").hidden=$("check").hidden=$("start").hidden=true;post("/bootstrap/docker",{}).then(checked)}
@@ -50,3 +50,28 @@ $("back").addEventListener("click",()=>{$("setup").hidden=true;$("choose").hidde
 $("change").addEventListener("click",()=>{post("/bootstrap/folder",{picks}).then(a=>a.error?say(a.error):folder(a));location.assign("/bootstrap/pick?epoch="+epoch+"&pick="+picks)});
 $("approve").addEventListener("click",()=>{say("Connecting\u2026");post("/bootstrap/approve",{cyfr:asked.cyfr,directory:asked.confirm}).then(connected)});
 $("decline").addEventListener("click",()=>{show({});say("Nothing was sent to that account service.")});
+// Ways in: how the CYFR set up in the folder shown is reached, and a change
+// of its browser address. The kinds, who reaches CYFR by each, the options
+// each takes and every sentence are the engine's, as cyfr access says them;
+// a change is shown first and made only once pressed, bound to what was shown.
+let ways={kinds:[]},radios=[],shownWay=null
+function reach(){$("setup").hidden=true;$("reach").hidden=false;$("where").textContent=$("folder").textContent;unshown();say("Reading how CYFR is reached\u2026");post("/bootstrap/ways",{}).then(a=>{reached(a);say(a.error||(a.ways||{}).error)})}
+function now(w){$("private").textContent=w.private;$("browser").textContent=w.browser||"None";$("kind").textContent=w.kind}
+function reached(a){const w=a.ways||{};if(!w.kinds)return;ways=w;now(w);radios=[];
+$("kinds").replaceChildren(...w.kinds.map(k=>{const l=document.createElement("label"),r=document.createElement("input"),b=document.createElement("b"),who=document.createElement("span");
+r.type="radio";r.name="kind";r.value=k.kind;r.checked=k.kind===w.kind;b.textContent=k.kind;who.textContent=k.who;l.append(r,b,who);radios.push(r);return l}));fields()}
+function chosen(){const r=radios.find(r=>r.checked);return ways.kinds.find(k=>r&&k.kind===r.value)}
+function field(o){return o.replace("-","")}
+function fields(){const k=chosen()||{};for(const o of new Set(ways.kinds.flatMap(k=>k.options||[])))$("for"+field(o)).hidden=!(k.options||[]).includes(o);unshown()}
+function unshown(){shownWay=null;$("shown").hidden=$("make").hidden=$("keep").hidden=true;$("show").hidden=false}
+function preview(){const k=chosen();if(!k)return;const way={kind:k.kind};for(const o of k.options||[])way[o.replace("-","_")]=$(field(o)).value.trim();
+say("Working out the change\u2026");post("/bootstrap/preview",{picks,way}).then(a=>{const w=a.ways||{};if(w.private)now(w);say(a.error||w.error);if(!w.preview)return;
+shownWay=Object.assign(way,{old:w.old,new:w.new});$("shown").textContent=w.preview.join("\n");$("shown").hidden=$("make").hidden=$("keep").hidden=false;$("show").hidden=true})}
+function make(){if(!shownWay)return;$("make").hidden=$("keep").hidden=$("leave").hidden=true;say("Making the change\u2026");
+post("/bootstrap/change",{picks,way:shownWay}).then(a=>{const w=a.ways||{};reached(a);if(!w.kinds)unshown();$("leave").hidden=false;$("shown").textContent=(w.said||[]).join("\n");$("shown").hidden=!w.said;say(a.error||w.error)})}
+$("wayin").addEventListener("click",reach);
+$("way").addEventListener("submit",e=>{e.preventDefault();preview()});
+$("way").addEventListener("input",fields);
+$("make").addEventListener("click",make);
+$("keep").addEventListener("click",()=>{unshown();say("Nothing changed.")});
+$("leave").addEventListener("click",()=>{$("reach").hidden=true;$("setup").hidden=false;say("")});

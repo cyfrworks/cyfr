@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/desktop"
 	"github.com/cyfr/codex/internal/prompt"
 	"github.com/cyfr/codex/internal/setup"
 	"github.com/spf13/cobra"
@@ -1016,4 +1018,115 @@ func runAccessStatus(ctx context.Context, out io.Writer) error {
 		fmt.Fprintf(out, "Last change, %s: %s\n", st.Last.At.UTC().Format(time.RFC3339), describeReceipt(*st.Last))
 	}
 	return nil
+}
+
+// accessInFolder is cyfr access browser's steps for the CYFR app, in
+// setup's work, for the CYFR in dir: look reads how it is reached; preview
+// shows the change to the way asked as the command shows it with no
+// terminal to confirm on (showUnconfirmed), read without the lock; change
+// makes it as the command does once confirmed, under the lock with
+// recovery first, a switch bound to the two digests the preview showed. A
+// tailnet machine that has not joined is the engine's refusal: the join,
+// with its approval link, is the command's. Each step answers how CYFR is
+// reached as it ends, and a change refused or failed its sentence in
+// Error.
+func accessInFolder(ctx context.Context, dir, step string, asked []string) (*desktop.WaysAnswer, error) {
+	var way desktop.WaysAsk
+	if len(asked) == 1 {
+		dec := json.NewDecoder(strings.NewReader(asked[0]))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&way); err != nil {
+			return nil, fmt.Errorf("The way asked does not read (%v). Nothing was changed.", err)
+		}
+	}
+	// A preview reads whether CYFR ever booted in the working directory, as
+	// the command does where it is run.
+	if err := os.Chdir(dir); err != nil {
+		return nil, fmt.Errorf("CYFR cannot use the folder %s (%v). Nothing was changed.", dir, err)
+	}
+	e, err := openEngine(dir)
+	if err != nil {
+		return nil, engineFailure(err)
+	}
+	a := &desktop.WaysAnswer{}
+	target := access.Target{Browser: way.Kind, Domain: way.Domain, ACMEEmail: way.ACMEEmail, Publish: way.Publish}
+	var out bytes.Buffer
+	switch step {
+	case desktop.WaysPreview:
+		p, err := e.Preview(ctx, target, "")
+		if err != nil {
+			a.Error = engineFailure(err).Error()
+			break
+		}
+		printPreview(&out, p, !neverBooted())
+		a.Preview, a.Old, a.New = printedLines(&out), p.OldDigest, p.NewDigest
+	case desktop.WaysChange:
+		if err := changeAccess(ctx, e, target, way, &out); err != nil {
+			a.Error = err.Error()
+		}
+		a.Said = printedLines(&out)
+	}
+	return a, reachedNow(e, a)
+}
+
+// changeAccess makes the change a person confirmed, as runAccess makes it
+// once confirmed, printing what it says to out: the switch runs to its end
+// once it begins.
+func changeAccess(ctx context.Context, e stackEngine, target access.Target, way desktop.WaysAsk, out io.Writer) error {
+	id, err := newRequestID()
+	if err != nil {
+		return err
+	}
+	if err := ensureAppArmor(ctx, out, "cyfr access browser "+target.Browser); err != nil {
+		return err
+	}
+	e, unlock, _, err := lockedEngine(ctx, e, "access browser "+target.Browser, out)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	err = answerFailure(e.Switch(context.WithoutCancel(ctx), access.SwitchRequest{
+		ID: id, Target: target, OldDigest: way.Old, NewDigest: way.New,
+	}))
+	if err != nil {
+		return err
+	}
+	head, herr := e.Head()
+	words, werr := e.Words()
+	if herr != nil || werr != nil {
+		return nil
+	}
+	fmt.Fprintln(out, switchedSentence(ctx, head, words))
+	if head.Browser == access.BrowserProxy {
+		fmt.Fprintln(out, proxyTrustLimit(head.Publish))
+	}
+	return nil
+}
+
+// reachedNow fills a with how the CYFR e opens is reached now, as .env
+// says, and the kinds it may take: the engine's, each with who reaches
+// CYFR so and the options it takes.
+func reachedNow(e stackEngine, a *desktop.WaysAnswer) error {
+	head, err := e.Head()
+	if err != nil {
+		return engineFailure(err)
+	}
+	words, err := e.Words()
+	if err != nil {
+		return engineFailure(err)
+	}
+	a.Kind, a.Private, a.Browser = head.Browser, words.Private, words.Browser
+	for _, kind := range access.Browsers {
+		a.Kinds = append(a.Kinds, desktop.WayKind{Kind: kind, Who: access.Describe(access.Head{Browser: kind}, "").Who, Options: access.Options(kind)})
+	}
+	return nil
+}
+
+// printedLines are the lines a command printed to out, each as printed.
+func printedLines(out *bytes.Buffer) []string {
+	text := strings.TrimRight(out.String(), "\n")
+	if text == "" {
+		return nil
+	}
+	return strings.Split(text, "\n")
 }
