@@ -195,7 +195,8 @@ fn a_childs_case() {
                     let (jobs, sent, taken) = (jobs.clone(), sent.clone(), taken.clone());
                     std::thread::spawn(move || {
                         while std::time::Instant::now() < until {
-                            if sent.load(Ordering::Relaxed) - taken.load(Ordering::Relaxed) > BEHIND {
+                            if sent.load(Ordering::Relaxed) - taken.load(Ordering::Relaxed) > BEHIND
+                            {
                                 std::hint::spin_loop();
                                 continue;
                             }
