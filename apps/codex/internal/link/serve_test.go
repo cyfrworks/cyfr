@@ -241,7 +241,10 @@ func TestServiceDrop(t *testing.T) {
 // no connection made, makes the tailcat server let such a key go; and
 // neither key is served once the drop's refusal would have lapsed. The
 // sweep runs on the service's clock, which stands still until the test
-// moves it.
+// moves it. This is the test that holds each part of the gate alone: the
+// first check fails with the connection gate removed, the second with the
+// sweep removed. TestServiceDropBeforeTheFirstConnection holds only the
+// two together, so neither test covers the other.
 func TestServiceServesNoKeyItDoesNotHold(t *testing.T) {
 	t.Parallel()
 	clk := newFakeClock()
@@ -293,7 +296,13 @@ func TestServiceServesNoKeyItDoesNotHold(t *testing.T) {
 // nothing forwarded, even once the drop's refusal has lapsed. The first
 // connection is made only then: one refused while the refusal stands
 // leaves this client unable to connect again at all, which would hide
-// what the gate does.
+// what the gate does. It fails only with both the connection gate and the
+// sweep removed, as in round one, since either alone keeps the client
+// out; each alone is TestServiceServesNoKeyItDoesNotHold's. Whether the
+// drop's sweep runs before or after tailcat adds the client, the client's
+// ping is answered: tailcat sends the acknowledgement of the admitting
+// meow once the hook has said yes, whatever happens to the client after
+// (tailcat.go:718-724 at v0.8.0).
 func TestServiceDropBeforeTheFirstConnection(t *testing.T) {
 	t.Parallel()
 	clk := newFakeClock()

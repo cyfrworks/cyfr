@@ -13,8 +13,10 @@ import (
 )
 
 // A refused environment exits 2 before anything starts, prints nothing
-// to standard output, and names the variable without its value; tailcat's
-// debug knob that would print the link's address is one.
+// to standard output, and names the variable without its value. tailcat's
+// debug knob that would print the link's address is one when its value is
+// a boolean, the only kind the real program gets this far with: any other
+// value ends it in tailcat's start, before main (debugAddrVar's comment).
 func TestRefusedEnvironment(t *testing.T) {
 	keyText, _, err := link.Mint()
 	if err != nil {
@@ -28,7 +30,7 @@ func TestRefusedEnvironment(t *testing.T) {
 	}
 	for _, row := range []struct{ name, value string }{
 		{link.SecretVar, "not the secret's form " + keyText[8:40]},
-		{"TS_DEBUG_ADDR", "true-" + keyText[8:40]},
+		{"TS_DEBUG_ADDR", "1"},
 	} {
 		env := map[string]string{row.name: row.value}
 		for k, v := range good {

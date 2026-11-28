@@ -96,6 +96,11 @@ var secretText = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // debugAddrVar is tailcat's debug knob that prints the server's address,
 // its pre-shared key inside, to the standard log whenever the address is
 // made (tailcat.go:1096-1098, :1145-1148 at v0.8.0), whatever Logf is.
+// tailcat reads it as a boolean in a package variable before main runs
+// (tailcat.go:1079): a boolean value reaches ConfigFromEnv, which refuses
+// any but an empty one, and cyfr-link exits 2 naming the variable; any
+// other value ends the process in that start, exit 1 with the value
+// quoted by the library, before any address or key exists.
 const debugAddrVar = "TS_DEBUG_ADDR"
 
 // ConfigFromEnv reads the service's configuration from getenv. Every
