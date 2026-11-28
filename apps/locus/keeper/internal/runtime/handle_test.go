@@ -515,11 +515,11 @@ func TestAnOutputAsDeepAsTheRunnerReadsCompletesThroughTheRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	if m := r.until(h, RunnerMessage); !isClean(m.Message) {
-		t.Fatalf("the run ended %#v; CYFR saw %v", m.Message, r.host.Requests(""))
+		t.Fatalf("the run ended %#v; CYFR saw %v", m.Message, opsOf(r.host.Requests("")))
 	}
 	completes := r.host.Requests("complete")
 	if len(completes) != 1 {
-		t.Fatalf("CYFR saw %d completions; every call it saw: %v", len(completes), r.host.Requests(""))
+		t.Fatalf("CYFR saw %d completions; every call it saw: %v", len(completes), opsOf(r.host.Requests("")))
 	}
 	output, err := wirejson.Write(completes[0].Args["outcome"].(map[string]any)["output"])
 	if err != nil || !bytes.Equal(output, input) {
@@ -786,4 +786,13 @@ func TestADirectRunnersLastLinesAreReadAfterItIsReaped(t *testing.T) {
 	if !bytes.HasSuffix(stderr, []byte("line 099\nthe last line\n")) {
 		t.Fatalf("its standard error ended %q", stderr[max(len(stderr)-64, 0):])
 	}
+}
+
+// opsOf are the operations of the calls CYFR saw, and nothing else of them.
+func opsOf(requests []runtimetest.Request) []string {
+	out := make([]string, len(requests))
+	for i, r := range requests {
+		out[i] = r.Op
+	}
+	return out
 }
