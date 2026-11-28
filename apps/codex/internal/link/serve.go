@@ -177,12 +177,14 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 		s.logf = log.Printf
 	}
 	s.gate.now = s.clock.Now
+	s.ctx, s.cancel = context.WithCancel(context.Background())
 	ci := tailcat.ConnInfo{RegionID: cmp.Or(cfg.Region, -1)}
 	opts := []any{tailcat.ExpandForServer}
 	if cfg.DERPMap != nil {
 		opts = append(opts, cfg.DERPMap)
 	}
 	if err := ci.Expand(ctx, opts...); err != nil {
+		s.cancel()
 		return nil, fmt.Errorf("choose the relay region: %w", err)
 	}
 	reg := ci.Region[0]
@@ -196,6 +198,7 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 	}
 	ln, err := s.srv.Listen(ctx, "tcp", ":"+strconv.Itoa(int(cfg.Port)))
 	if err != nil {
+		s.cancel()
 		s.srv.Close()
 		return nil, fmt.Errorf("serve the tunnel port: %w", err)
 	}
@@ -213,7 +216,6 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 			return ctx
 		},
 	}
-	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.wg.Add(3)
 	go func() {
 		defer s.wg.Done()
@@ -344,8 +346,8 @@ func (s *Service) channel() *control {
 	return s.ctl
 }
 
-// keepControl opens the control channel and opens it again whenever it
-// closes, until the service stops.
+// keepControl opens the control channel and opens it again a second
+// after it closes, until the service stops.
 func (s *Service) keepControl() {
 	wait := time.Second
 	quiet := false
@@ -385,6 +387,11 @@ func (s *Service) keepControl() {
 		s.mu.Unlock()
 		if s.ctx.Err() == nil {
 			s.logf("the control channel closed: %v", err)
+		}
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-time.After(time.Second):
 		}
 	}
 }
@@ -609,7 +616,8 @@ type control struct {
 }
 
 // run reads the endpoint's messages and pings it every PeersEvery until
-// the channel closes or ctx ends.
+// the channel closes or ctx ends; a read ends at either, since closing
+// the channel or ending ctx closes the connection.
 func (c *control) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -633,13 +641,6 @@ func (c *control) run(ctx context.Context) error {
 				}
 			}
 		}
-	}()
-	go func() {
-		select {
-		case <-ctx.Done():
-		case <-c.done:
-		}
-		c.close()
 	}()
 	for {
 		typ, b, err := c.ws.Read(ctx)

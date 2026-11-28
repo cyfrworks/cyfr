@@ -88,11 +88,17 @@ func TestServiceAdmitsListedKeysAlone(t *testing.T) {
 
 	host := r.host()
 	conn := r.dial(t, listed)
-	fmt.Fprintf(conn, "GET /hello HTTP/1.1\r\nHost: %s\r\nX-Cyfr-Link-Peer: %s\r\nx-cyfr-link-peer: forged\r\nX-CYFR-LINK-PEER: forged\r\nConnection: X-Cyfr-Link-Peer\r\n\r\n", host, hexKey(unlisted.PublicKey()))
-	if got := readBody(t, conn); got != hexKey(listed.PublicKey()) {
-		t.Errorf("the endpoint saw the peer headers %q, want exactly %s", got, hexKey(listed.PublicKey()))
+	for _, forged := range []string{
+		"X-Cyfr-Link-Peer: " + hexKey(unlisted.PublicKey()) + "\r\nx-cyfr-link-peer: forged\r\nX-CYFR-LINK-PEER: forged\r\n",
+		// Named hop-by-hop, which a proxy removes before it sets its own.
+		"X-Cyfr-Link-Peer: forged\r\nConnection: X-Cyfr-Link-Peer\r\n",
+	} {
+		fmt.Fprintf(conn, "GET /hello HTTP/1.1\r\nHost: %s\r\n%s\r\n", host, forged)
+		if got := readBody(t, conn); got != hexKey(listed.PublicKey()) {
+			t.Errorf("the endpoint saw the peer headers %q, want exactly %s", got, hexKey(listed.PublicKey()))
+		}
 	}
-	r.ep.await(t, "the request at the endpoint", func() bool { return len(r.ep.requests) == 1 })
+	r.ep.await(t, "the requests at the endpoint", func() bool { return len(r.ep.requests) == 2 })
 	if got := r.ep.requests[0]; got.host != host || got.path != "/hello" {
 		t.Errorf("the endpoint saw %+v, want host %s", got, host)
 	}
@@ -237,7 +243,7 @@ func TestServiceDrop(t *testing.T) {
 
 // With the control channel down no one is admitted and the endpoint is
 // asked nothing; a peer already admitted is served until the channel has
-// been down for DownGrace, and then dropped.
+// been down for 60 seconds, and then dropped.
 func TestServiceChannelDown(t *testing.T) {
 	t.Parallel()
 	clk := newFakeClock()
@@ -262,7 +268,7 @@ func TestServiceChannelDown(t *testing.T) {
 		t.Errorf("the endpoint was asked about %d keys with the channel down", n)
 	}
 
-	clk.Advance(DownGrace - time.Millisecond)
+	clk.Advance(60*time.Second - time.Millisecond)
 	if !r.served(a) {
 		t.Fatal("the admitted peer was not served within the grace")
 	}
@@ -275,47 +281,48 @@ func TestServiceChannelDown(t *testing.T) {
 	}
 }
 
-// The service asks about at most AsksPerSecond unknown keys in a second
-// and refuses the rest unasked, and asks about a refused key again only
-// once RefusalMemory has passed.
+// The service asks about at most 20 unknown keys in a second and refuses
+// the rest unasked, and asks about a refused key again only once five
+// seconds have passed.
 func TestServiceAskLimits(t *testing.T) {
 	t.Parallel()
+	const perSecond, memory = 20, 5 * time.Second
 	clk := newFakeClock()
 	r := start(t, clk)
 	var keys []key.NodePublic
-	for range AsksPerSecond + 6 {
+	for range perSecond + 6 {
 		keys = append(keys, key.NewNode().Public())
 	}
-	for _, k := range keys[:AsksPerSecond+5] {
+	for _, k := range keys[:perSecond+5] {
 		if r.svc.allow(k) {
 			t.Fatal("an unlisted key was admitted")
 		}
 	}
-	if got := r.ep.askedTotal(); got != AsksPerSecond {
-		t.Fatalf("asked about %d keys in one instant, want %d", got, AsksPerSecond)
+	if got := r.ep.askedTotal(); got != perSecond {
+		t.Fatalf("asked about %d keys in one instant, want %d", got, perSecond)
 	}
 	clk.Advance(time.Second - time.Millisecond)
-	r.svc.allow(keys[AsksPerSecond+5])
-	if got := r.ep.askedTotal(); got != AsksPerSecond {
+	r.svc.allow(keys[perSecond+5])
+	if got := r.ep.askedTotal(); got != perSecond {
 		t.Errorf("asked again %v after the first asks", time.Second-time.Millisecond)
 	}
 	clk.Advance(time.Millisecond)
-	for _, k := range keys[AsksPerSecond : AsksPerSecond+5] {
+	for _, k := range keys[perSecond : perSecond+5] {
 		r.svc.allow(k)
 	}
-	if got := r.ep.askedTotal(); got != AsksPerSecond+5 {
-		t.Errorf("asked about %d keys after a second, want %d", got, AsksPerSecond+5)
+	if got := r.ep.askedTotal(); got != perSecond+5 {
+		t.Errorf("asked about %d keys after a second, want %d", got, perSecond+5)
 	}
 
-	clk.Advance(RefusalMemory - time.Second - time.Millisecond)
+	clk.Advance(memory - time.Second - time.Millisecond)
 	r.svc.allow(keys[0])
 	if n := r.ep.askedCount(hexKey(keys[0])); n != 1 {
-		t.Errorf("a refused key was asked about again %v later", RefusalMemory-time.Millisecond)
+		t.Errorf("a refused key was asked about again %v later", memory-time.Millisecond)
 	}
 	clk.Advance(time.Millisecond)
 	r.svc.allow(keys[0])
 	if n := r.ep.askedCount(hexKey(keys[0])); n != 2 {
-		t.Errorf("a refused key was not asked about %v later", RefusalMemory)
+		t.Errorf("a refused key was not asked about %v later", memory)
 	}
 }
 
