@@ -10,7 +10,7 @@
 //! keeper's filter (`apps/locus/keeper/internal/stage/seccomp_linux.go`)
 //! stays beneath it, the floor every role process has.
 //!
-//! The list is per architecture (`ALLOWED`), each one traced: every call
+//! The list is per architecture (`allowed`), each one traced: every call
 //! the runner made after this point, under the crate's binary tests and,
 //! on amd64, the runtime image suite's runners, memory and canary cases
 //! (probes P4 and R7's bootstrap, room "Locus in rust"), with the reasons
