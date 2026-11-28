@@ -24,20 +24,20 @@ SEEDED=0
 # SEED_ADDRESS is the private address of the folder seed made last.
 SEED_ADDRESS=""
 
-# seed DIR PORT [NAME=value...]: the folder DIR for a CYFR at PORT, at the
+# seed DIR PORT NAME=value...: the folder DIR for a CYFR at PORT, at the
 # private address the next of SEED_LINKS names (SEED_ADDRESS). The lines
-# after PORT are its account settings, appended to .env.example; with
-# none, it serves its own accounts at its private address. Each word of
-# SEED_MOUNTS (HOST:CONTAINER:ro) is mounted into its cyfr.
+# after PORT are its account settings, the account service it reads its
+# people's accounts at, appended to .env.example: a CYFR keeps no
+# accounts. Each word of SEED_MOUNTS (HOST:CONTAINER:ro) is mounted into
+# its cyfr.
 seed() {
   local D=$1 PORT=$2 mount key public name
   shift 2
+  [ "$#" -gt 0 ] || { echo "seed: no account settings: the CYFR in $D reads accounts at an account service" >&2; return 1; }
   [ "$SEEDED" -lt "${#SEED_LINKS[@]}" ] || { echo "seed: every tunnel key of SEED_LINKS is taken" >&2; return 1; }
   read -r key public name <<<"${SEED_LINKS[$SEEDED]}"
   SEEDED=$((SEEDED + 1))
   SEED_ADDRESS="http://$name.localhost:$PORT"
-  [ "$#" -gt 0 ] || set -- CYFR_DIRECTORY_SERVE=writer "CYFR_DIRECTORY_URL=$SEED_ADDRESS" "CYFR_REGISTRY_URL=$name.localhost:$PORT" \
-    CYFR_PRIVATE_EGRESS_TARGETS=locus,127.0.0.1
   cp "$ROOT/docker-compose.yml" "$ROOT/Caddyfile" "$D/"
   cp "$ROOT/apps/locus/keeper/seccomp/keeper.json" "$D/keeper.seccomp.json"
   cp "$ROOT/apps/locus/keeper/seccomp/container.json" "$D/container.seccomp.json"
@@ -51,6 +51,6 @@ seed() {
   } >"$D/docker-compose.override.yml"
   sed -e "s|^CYFR_PORT=.*|CYFR_PORT=$PORT|" -e 's|^CYFR_LOCUS_BUILDS_KEY=.*|CYFR_LOCUS_BUILDS_KEY=|' \
     -e "s|^CYFR_LINK_KEY=.*|CYFR_LINK_KEY=$key|" -e "s|^CYFR_LINK_PUBLIC=.*|CYFR_LINK_PUBLIC=$public|" \
-    -e '/^CYFR_DIRECTORY_SERVE=/d;/^CYFR_DIRECTORY_URL=/d;/^CYFR_REGISTRY_URL=/d;/^CYFR_PRIVATE_EGRESS_TARGETS=/d' "$ROOT/.env.example" >"$D/.env.example"
+    -e '/^CYFR_DIRECTORY_URL=/d;/^CYFR_REGISTRY_URL=/d;/^CYFR_PRIVATE_EGRESS_TARGETS=/d' "$ROOT/.env.example" >"$D/.env.example"
   printf '%s\n' "" CYFR_AUTO_MIGRATE=on "$@" >>"$D/.env.example"
 }

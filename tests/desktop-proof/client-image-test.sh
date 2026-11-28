@@ -65,7 +65,9 @@ identity_directory() { IDENTITY_FRONTS[$1]="127.0.0.$((${#IDENTITY_FRONTS[@]} + 
 identity_env() { :; }
 identity_reaches_directory() { :; }
 identity_start() { :; }
+identity_standin() { :; }
 identity_front_start() { :; }
+cell_proxy_port() { echo 20002; }
 identity_front_stop() { :; }
 identity_front_control() { echo http://127.0.0.1:9; }
 STANDIN

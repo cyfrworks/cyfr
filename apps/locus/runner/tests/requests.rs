@@ -6,6 +6,10 @@
 //! CYFR, their redirects and drains, and each refusal decided once, at the
 //! hop that owns it (D5 (a)), and recorded once.
 
+// A test prints its own diagnostics to the test harness's standard error
+// (`clippy.toml` refuses `eprintln!` in the runner).
+#![allow(clippy::disallowed_macros)]
+
 mod support;
 
 use std::time::Duration;

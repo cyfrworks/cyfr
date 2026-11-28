@@ -35,14 +35,14 @@ fn main() -> ExitCode {
     let environment = match Environment::read(std::env::vars_os()) {
         Ok(environment) => environment,
         Err(refusal) => {
-            eprintln!("cyfr-runner: {refusal}");
+            cyfr_runner::log_line!("cyfr-runner: {refusal}");
             return ExitCode::from(78);
         }
     };
     // Each descriptor is adopted once: one named for both channels is no
     // pair the keeper hands, and is refused before either is adopted.
     if environment.relay == Relay::Fd(environment.control_fd) {
-        eprintln!(
+        cyfr_runner::log_line!(
             "cyfr-runner: the control descriptor {} is the relay's",
             environment.control_fd
         );
@@ -53,7 +53,7 @@ fn main() -> ExitCode {
         fd => match adopt(fd) {
             Some(stream) => Some(stream),
             None => {
-                eprintln!("cyfr-runner: the control descriptor {fd} is not open");
+                cyfr_runner::log_line!("cyfr-runner: the control descriptor {fd} is not open");
                 return ExitCode::from(78);
             }
         },
@@ -62,7 +62,7 @@ fn main() -> ExitCode {
         Relay::Fd(fd) => match adopt(*fd) {
             Some(stream) => Some(Ok(stream)),
             None => {
-                eprintln!("cyfr-runner: the relay descriptor {fd} is not open");
+                cyfr_runner::log_line!("cyfr-runner: the relay descriptor {fd} is not open");
                 return ExitCode::from(78);
             }
         },
@@ -71,7 +71,7 @@ fn main() -> ExitCode {
     let engine = match Engine::new() {
         Ok(engine) => engine,
         Err(error) => {
-            eprintln!("cyfr-runner: the engine cannot be built: {error}");
+            cyfr_runner::log_line!("cyfr-runner: the engine cannot be built: {error}");
             return ExitCode::from(69);
         }
     };
@@ -110,7 +110,7 @@ fn run(
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            eprintln!("cyfr-runner: the runtime cannot be built: {error}");
+            cyfr_runner::log_line!("cyfr-runner: the runtime cannot be built: {error}");
             return 69;
         }
     };

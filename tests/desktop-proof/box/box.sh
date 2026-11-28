@@ -11,7 +11,8 @@
 # Docker, set up by the box's account with `cyfr init` and setup's own
 # start; the CYFR elsewhere, x.test, has a domain address behind a TLS front,
 # a release of the same image. Both read their people's accounts at the
-# account service dir.test, a third release. Every press is a person's,
+# account service dir.test, the cyfr.run stand-in
+# (tests/registry-stand-in/standin.py) behind a TLS front. Every press is a person's,
 # where the output shows what is pressed (screen.py: tesseract on grim's
 # picture, tap.py's virtual pointer, wtype's virtual keyboard), and what
 # each CYFR holds is read at that CYFR (fixture.exs). Before the rows the
@@ -227,8 +228,18 @@ if [ "${1:-}" = --session ]; then
   WORDS=$(cat "$OUT/six")
   rm -f "$OUT/six"
   push "Your name, yours for life" || broke "the setup page's name could not be pressed"
-  typed boxperson && key Tab && typed "$WORDS" && key Tab && typed "$WORDS" && key Return || broke "wtype did not type"
-  within 60 sees "saved it" || broke "the setup page did not show the recovery code"
+  # The terms box follows the second passphrase: the account service names
+  # a policy, so no account is made until it is ticked. Its line is drawn
+  # below the fields, where the screen's keyboard may cover it, so the
+  # screen is not read for it; a refusal is drawn at the page's top, and an
+  # account not made says which.
+  typed boxperson && key Tab && typed "$WORDS" && key Tab && typed "$WORDS" && key Tab && key space && key Return ||
+    broke "wtype did not type"
+  if ! within 60 sees "saved it"; then
+    ! sees "accept the terms" || broke "the setup page made no account: the account service's terms were not accepted"
+    ! sees "could not be reached" || broke "the setup page made no account: the account service could not be reached"
+    broke "the setup page did not show the recovery code"
+  fi
   push "saved it" || broke "I saved it could not be pressed"
   within 60 sh -c 'python3 -I -c "import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get(\"identifier\") else 1)" ~/.cyfr/device/holder.json 2>/dev/null' ||
     broke "the box's key names no account"
@@ -431,22 +442,17 @@ image_release "$IMAGE" "$CELLS"
 
 step "the account service dir.test and the CYFR elsewhere x.test, from $IMAGE"
 browser_authority
-identity_directory dir.test
-IDENTITY_FRONTS[dir.test]="$GATEWAY"
 identity_directory x.test
-DIR="$WORK/dir"
+identity_directory dir.test 9443 "$GATEWAY"
 X="$WORK/x"
-browser_home "$DIR" dir.test
-identity_env "$DIR" CYFR_DIRECTORY_SERVE writer
 browser_home "$X" x.test
 identity_reaches_directory "$X" dir.test
 identity_env "$X" CYFR_REGISTRY_URL dir.test
 X_TOKEN="$(openssl rand -hex 32)"
 LOG_SECRETS+=("$X_TOKEN")
 identity_env "$X" CYFR_SETUP_TOKEN "$X_TOKEN"
-server_start "$DIR"
 identity_start "$X"
-identity_front_start "$X"
+identity_front_start x.test "$(cell_proxy_port "$X")"
 
 step "This box's folder, and the client"
 cp "$BROWSER_AUTHORITY/authority.pem" "$FIX/authority.pem"
@@ -489,7 +495,7 @@ CID="$(box_cyfr)"
 [ -n "$CID" ] || fail "no container of This box's stack serves it"
 trusted="$(docker exec -u app "$CID" /app/bin/cyfr rpc ':public_key.cacerts_load("/run/cyfr-proof/authority.pem"); IO.puts("TRUST=ok")' | sed -n 's/^TRUST=//p' | tail -1)"
 [ "$trusted" = ok ] || fail "This box did not take the run's authority"
-identity_front_start "$DIR"
+identity_standin dir.test
 echo "This box answers at $BOX_HOME; dir.test's front at $GATEWAY, x.test's at ${IDENTITY_FRONTS[x.test]}"
 
 # What This box holds, asked inside its container (fixture.exs).

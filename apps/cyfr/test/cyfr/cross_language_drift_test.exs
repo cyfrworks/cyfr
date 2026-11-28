@@ -722,6 +722,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/pairing-proof/run.sh", ~w()}
     ],
     "runner_control.json" => [
+      {"apps/locus/runner/tests/formula.rs", ~w(events)},
       {"apps/locus/runner/tests/process.rs", ~w(max_line_bytes invalid environment)},
       {"apps/locus/runner/tests/vectors.rs",
        ~w(version max_line_bytes max_input_bytes max_input_depth max_open valid invalid decode_only environment events)},

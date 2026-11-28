@@ -11,7 +11,9 @@
 //! and `cancel_child`; the runner sends `child`, `complete`, `exit` and
 //! `event`, one of its operator events (`EVENTS`), whose line is at most
 //! `MAX_EVENT_LINE_BYTES` and whose strings the encoder cuts to
-//! `MAX_EVENT_STRING_BYTES` on a character boundary.
+//! `MAX_EVENT_STRING_BYTES` on a character boundary. The runner writes an
+//! event only within its events' budget (`EVENT_BURST`,
+//! `EVENTS_PER_SECOND`).
 //! `decode` answers the message or the first refusal, in this order: the
 //! line's length, one JSON object, the version, the type, an unknown
 //! member (the first by name), then each field in order, missing, of
@@ -108,6 +110,50 @@ pub const MAX_EVENT_LINE_BYTES: usize = 4096;
 /// The most bytes an event's metadata string carries: a longer one is cut
 /// to this many on a character boundary as it is sent.
 pub const MAX_EVENT_STRING_BYTES: usize = 256;
+
+/// How many events a runner writes at once: its events' budget holds at
+/// most this many. With `EVENTS_PER_SECOND`, the budget
+/// `Prima.RunnerControl` sets on what a service forwards of one runner's
+/// events (`runner_control.json`'s `events.budget`). The runner spends it
+/// before it writes an event, so no guest, whatever it loops on, makes the
+/// service read and decode more than that; the service's handle keeps its
+/// own, the bound on a runner that is not honest.
+pub const EVENT_BURST: u32 = 256;
+
+/// How many events a runner's budget regains a second, up to `EVENT_BURST`.
+pub const EVENTS_PER_SECOND: u32 = 128;
+
+/// A runner's events' budget, one for all its attempts as the service's
+/// handle holds one for the runner: the events it has left and when they
+/// were counted, regaining `EVENTS_PER_SECOND` a second up to `EVENT_BURST`,
+/// as the handle's budget regains them.
+struct Budget {
+    left: f64,
+    at: tokio::time::Instant,
+}
+
+impl Budget {
+    fn new() -> Budget {
+        Budget {
+            left: f64::from(EVENT_BURST),
+            at: tokio::time::Instant::now(),
+        }
+    }
+
+    /// Whether an event may be written now; one that may takes one.
+    fn take(&mut self, now: tokio::time::Instant) -> bool {
+        let regained =
+            now.saturating_duration_since(self.at).as_secs_f64() * f64::from(EVENTS_PER_SECOND);
+        self.left = (self.left + regained).min(f64::from(EVENT_BURST));
+        self.at = now;
+        if self.left >= 1.0 {
+            self.left -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+}
 
 /// `text` cut to at most `MAX_EVENT_STRING_BYTES` bytes, never inside a
 /// character.
@@ -995,10 +1041,12 @@ pub const QUEUED_LINES: usize = 64;
 /// The runner's writing end of its control channel: one task writes every
 /// line in the order sent, from a queue of at most `QUEUED_LINES`; a
 /// sender waits for room, so a guest whose calls cause events is paced by
-/// the service's reading of them.
+/// the service's reading of them, and an event is written only within the
+/// runner's events' budget, which its clones share.
 #[derive(Clone)]
 pub struct Writer {
     lines: tokio::sync::mpsc::Sender<(Vec<u8>, Option<tokio::sync::oneshot::Sender<()>>)>,
+    budget: std::sync::Arc<std::sync::Mutex<Budget>>,
 }
 
 /// Why a message was not written.
@@ -1008,6 +1056,8 @@ pub enum Unwritten {
     Invalid(Invalid),
     /// The channel takes nothing more: its write failed, or it ended.
     Closed,
+    /// An event past the runner's events' budget, which is not written.
+    OverBudget,
 }
 
 impl Writer {
@@ -1033,12 +1083,24 @@ impl Writer {
                 }
             }
         });
-        Writer { lines }
+        Writer {
+            lines,
+            budget: std::sync::Arc::new(std::sync::Mutex::new(Budget::new())),
+        }
     }
 
-    /// Send `message` once the queue has room.
-    pub async fn send(&self, message: &Message) -> Result<(), Unwritten> {
-        let line = encode(message).map_err(Unwritten::Invalid)?;
+    /// Send `event` once the queue has room, if the runner's events' budget
+    /// holds one: `OverBudget`, and nothing written, when it holds none.
+    pub async fn event(&self, event: Event) -> Result<(), Unwritten> {
+        let line = encode(&Message::Event(event)).map_err(Unwritten::Invalid)?;
+        let taken = self
+            .budget
+            .lock()
+            .expect("the events' budget")
+            .take(tokio::time::Instant::now());
+        if !taken {
+            return Err(Unwritten::OverBudget);
+        }
         self.lines
             .send((line, None))
             .await

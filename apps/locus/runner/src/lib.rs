@@ -25,3 +25,24 @@ pub mod relay;
 pub mod subtree;
 pub mod wire;
 pub mod words;
+
+/// Write one line to the runner's log, its standard error, formatted as
+/// `eprintln!` formats it, and ignore a failed write: no log line ends the
+/// runner. `eprintln!` panics when its write fails, as when the service
+/// that reads the log has died, and a panic aborts the runner. Every line
+/// the crate logs goes through it; `clippy.toml` refuses `eprintln!`.
+#[macro_export]
+macro_rules! log_line {
+    ($($arg:tt)*) => {
+        $crate::write_log_line(::std::format_args!($($arg)*))
+    };
+}
+
+/// `log_line!`'s write: the line and its newline in one write to standard
+/// error, whose failure is ignored.
+#[doc(hidden)]
+pub fn write_log_line(line: std::fmt::Arguments<'_>) {
+    use std::io::Write as _;
+    let line = format!("{line}\n");
+    let _ = std::io::stderr().lock().write_all(line.as_bytes());
+}

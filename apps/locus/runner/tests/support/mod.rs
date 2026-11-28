@@ -440,7 +440,14 @@ impl Service {
     /// Start the binary held to the first `cpus` processors this test may
     /// use, as a runner's quota holds it.
     pub fn start_held(cpus: usize) -> Service {
-        Service::start_held_on(Control::Stdio, &[], Some(cpus))
+        Service::start_held_on(Control::Stdio, &[], Some(cpus), false)
+    }
+
+    /// Start the binary with its standard error a pipe whose reading end
+    /// is already closed, as a runner's is once its service has died:
+    /// every write to it fails.
+    pub fn start_with_stderr_closed() -> Service {
+        Service::start_held_on(Control::Stdio, &[], None, true)
     }
 
     /// Start the binary on `control` with `variables`, held to as many
@@ -451,10 +458,15 @@ impl Service {
         let held = std::env::var("CYFR_TEST_RUNNER_CPUS")
             .ok()
             .map(|cpus| cpus.parse().expect("CYFR_TEST_RUNNER_CPUS is a count"));
-        Service::start_held_on(control, variables, held)
+        Service::start_held_on(control, variables, held, false)
     }
 
-    fn start_held_on(control: Control, variables: &[(&str, &str)], held: Option<usize>) -> Service {
+    fn start_held_on(
+        control: Control,
+        variables: &[(&str, &str)],
+        held: Option<usize>,
+        stderr_closed: bool,
+    ) -> Service {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let dir = std::env::temp_dir().join(format!(
             "cyfr-runner-{}-{}",
@@ -497,8 +509,14 @@ impl Service {
             .env("RUNTIME_RUNNER_ID", RUNNER)
             .env("RUNTIME_SERVICE_ID", SERVICE)
             .env("RUNTIME_BOOT_ID", BOOT)
-            .env("RUNTIME_RELAY_SOCKET", &socket)
-            .stderr(Stdio::piped());
+            .env("RUNTIME_RELAY_SOCKET", &socket);
+        if stderr_closed {
+            let (reader, writer) = std::io::pipe().expect("a pipe");
+            drop(reader);
+            command.stderr(Stdio::from(writer));
+        } else {
+            command.stderr(Stdio::piped());
+        }
         if control == Control::Stdio {
             command.env("RUNTIME_CONTROL_FD", "0");
         }
@@ -533,18 +551,19 @@ impl Service {
         });
         let stderr = Arc::new(Mutex::new(Vec::new()));
         let collected = stderr.clone();
-        let mut errors = child.stderr.take().expect("its errors");
-        let stderr_reader = std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            errors.read_to_end(&mut bytes).expect("read runner stderr");
-            *collected.lock().expect("stderr") = bytes;
+        let stderr_reader = child.stderr.take().map(|mut errors| {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                errors.read_to_end(&mut bytes).expect("read runner stderr");
+                *collected.lock().expect("stderr") = bytes;
+            })
         });
         Service {
             stdin: Some(stdin),
             child,
             lines,
             stderr,
-            stderr_reader: Some(stderr_reader),
+            stderr_reader,
             dir,
             listener: Some(listener),
             calls: Arc::new(Mutex::new(Vec::new())),
