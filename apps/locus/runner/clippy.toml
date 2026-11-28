@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+# A runner's log line is written by `cyfr_runner::log_line!`, which ignores
+# a failed write: `eprintln!` panics when standard error is closed (its
+# service has died), and a panic aborts the runner. Standard output is the
+# control channel when RUNTIME_CONTROL_FD is 0, so nothing prints to it.
+# The tests' own diagnostics allow `eprintln!` where they use it.
+disallowed-macros = [
+    { path = "std::eprintln", reason = "a failed write panics; use cyfr_runner::log_line!" },
+    { path = "std::eprint", reason = "a failed write panics; use cyfr_runner::log_line!" },
+    { path = "std::println", reason = "standard output may be the control channel" },
+    { path = "std::print", reason = "standard output may be the control channel" },
+]

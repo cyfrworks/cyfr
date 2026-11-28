@@ -6,6 +6,10 @@
 //! `formula_probe`, which makes the invoke calls its input lists and
 //! answers every answer; its children are the suite's guests.
 
+// A test prints its own diagnostics to the test harness's standard error
+// (`clippy.toml` refuses `eprintln!` in the runner).
+#![allow(clippy::disallowed_macros)]
+
 mod support;
 
 use std::collections::VecDeque;
@@ -1116,6 +1120,73 @@ fn a_task_is_awaited_polled_and_cancelled_and_one_given_up_on_is_stopped() {
             "formula.await",
             "formula.await_all"
         ]
+    );
+}
+
+#[test]
+fn a_formula_awaiting_in_a_loop_with_no_host_call_writes_its_events_within_the_runners_budget() {
+    // Each await the runner answers itself, with an event; nothing paces
+    // the loop but the runner. Its events past the budget the service
+    // forwards within are not written, and are said once with their count.
+    let v = support::fixture("runner_control.json");
+    let burst = v["events"]["budget"]["burst"].as_u64().expect("the burst");
+    let per_second = v["events"]["budget"]["per_second"]
+        .as_u64()
+        .expect("the rate");
+    const AWAITS: u64 = 3_000;
+    let steps: Vec<(&str, Value)> = (0..AWAITS)
+        .map(|_| ("await-all", json!({"task_ids": ["nope"]})))
+        .collect();
+    let job = formula(&steps);
+    let mut service = Service::start();
+    let started = Instant::now();
+    service.assign(&job, admitting(Vec::new()));
+    let ended = ended(&service, SOON);
+    let elapsed = started.elapsed();
+    assert_eq!(ended.last["type"], "complete", "{}", ended.last);
+    assert_eq!(
+        answers(&service, &job).len() as u64,
+        AWAITS,
+        "every await was answered"
+    );
+    let written = ended.events.len() as u64;
+    let awaited = ended
+        .events
+        .iter()
+        .filter(|event| event["name"] == "formula.await_all")
+        .count() as u64;
+    let bound = burst + (elapsed.as_secs_f64() * per_second as f64).ceil() as u64;
+    assert!(
+        written <= bound,
+        "{written} events in {elapsed:?}, past {burst} at once and {per_second} a second"
+    );
+    service.close_control();
+    assert_eq!(service.exit(SOON).code(), Some(0));
+    let errors = service.errors();
+    let said: Vec<&str> = errors
+        .lines()
+        .filter(|line| line.contains("past the runner's budget"))
+        .collect();
+    assert_eq!(said.len(), 2, "{errors}");
+    assert!(
+        said[0].contains(&format!(
+            "{}'s events are past the runner's budget of {burst} at once and {per_second} a second",
+            job.execution_id
+        )),
+        "{errors}"
+    );
+    let more: u64 = said[1]
+        .strip_prefix(&format!(
+            "cyfr-runner: {} logged an event past the runner's budget ",
+            job.execution_id
+        ))
+        .and_then(|rest| rest.strip_suffix(" more times"))
+        .and_then(|count| count.parse().ok())
+        .unwrap_or_else(|| panic!("{errors}"));
+    assert_eq!(
+        awaited + more + 1,
+        AWAITS,
+        "every await's event written or counted"
     );
 }
 

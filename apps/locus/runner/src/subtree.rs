@@ -491,24 +491,24 @@ where
             received = lines.next(), if !closed => match received {
                 Received::Message(Message::Assign { assignment: token, input, keys }) => {
                     if let Some(running) = &running {
-                        eprintln!(
+                        crate::log_line!(
                             "cyfr-runner: assigned while running {}; ignored",
                             running.execution_id
                         );
                         continue;
                     }
                     let Ok(assignment) = assignment::read(&token) else {
-                        eprintln!("cyfr-runner: the assignment cannot be read; ending");
+                        crate::log_line!("cyfr-runner: the assignment cannot be read; ending");
                         return 1;
                     };
                     if assignment.service != environment.service_id
                         || assignment.boot != environment.boot
                     {
-                        eprintln!("cyfr-runner: the assignment names another service or boot; ending");
+                        crate::log_line!("cyfr-runner: the assignment names another service or boot; ending");
                         return 1;
                     }
                     if ran.unclean {
-                        eprintln!(
+                        crate::log_line!(
                             "cyfr-runner: assigned {} after a subtree completed not clean; ending",
                             assignment.execution_id
                         );
@@ -516,7 +516,7 @@ where
                         return 1;
                     }
                     if ran.athanor_id.as_ref().is_some_and(|athanor| *athanor != assignment.athanor_id) {
-                        eprintln!(
+                        crate::log_line!(
                             "cyfr-runner: assigned {} for another athanor than its first subtree's; ending",
                             assignment.execution_id
                         );
@@ -526,7 +526,7 @@ where
                     let input = match read(&input) {
                         Ok(input) if input.value().is_object() => input,
                         _ => {
-                            eprintln!("cyfr-runner: the assignment's input is no JSON object; ending");
+                            crate::log_line!("cyfr-runner: the assignment's input is no JSON object; ending");
                             return 1;
                         }
                     };
@@ -534,14 +534,14 @@ where
                         match open(relay_at.take()).await {
                             Some(opened) => relay = Some(opened),
                             None => {
-                                eprintln!("cyfr-runner: the relay cannot be opened; ending");
+                                crate::log_line!("cyfr-runner: the relay cannot be opened; ending");
                                 return 1;
                             }
                         }
                     }
                     let relay = relay.as_ref().expect("the relay is open");
                     if relay.bind(&assignment.attempt).await.is_err() {
-                        eprintln!("cyfr-runner: the relay cannot carry the assignment; ending");
+                        crate::log_line!("cyfr-runner: the relay cannot carry the assignment; ending");
                         return 1;
                     }
                     ran.athanor_id = Some(assignment.athanor_id.clone());
@@ -572,28 +572,28 @@ where
                 Received::Message(Message::CancelChild { execution_id }) => {
                     match &running {
                         Some(running) if running.execution_id == execution_id => {
-                            eprintln!("cyfr-runner: cancel_child names the subtree's root {execution_id}; ignored");
+                            crate::log_line!("cyfr-runner: cancel_child names the subtree's root {execution_id}; ignored");
                         }
                         Some(running) if running.tree.cancel(&execution_id) => {
-                            eprintln!("cyfr-runner: cancelled the child {execution_id}");
+                            crate::log_line!("cyfr-runner: cancelled the child {execution_id}");
                         }
                         _ => {
-                            eprintln!("cyfr-runner: cancel_child names no child here ({execution_id}); ignored");
+                            crate::log_line!("cyfr-runner: cancel_child names no child here ({execution_id}); ignored");
                         }
                     }
                 }
                 Received::Message(other) => {
                     // Its type alone: none of its members reaches the log.
-                    eprintln!(
+                    crate::log_line!(
                         "cyfr-runner: the service sent a {} frame; ignored",
                         other.type_name()
                     );
                 }
                 Received::Refused(refusal) => {
-                    eprintln!("cyfr-runner: the service sent a line that is not a frame: {refusal:?}");
+                    crate::log_line!("cyfr-runner: the service sent a line that is not a frame: {refusal:?}");
                 }
                 Received::Oversize => {
-                    eprintln!("cyfr-runner: the service sent a line past the protocol's bound; ending");
+                    crate::log_line!("cyfr-runner: the service sent a line past the protocol's bound; ending");
                     return 1;
                 }
                 Received::Closed => {
@@ -642,7 +642,7 @@ where
                             Some(relay) => (relay.idle().await, relay.carried().await),
                             None => (true, 0),
                         };
-                        eprintln!(
+                        crate::log_line!(
                             "cyfr-runner: {execution_id} completed, holding {} attempt records, \
                              its relay carrying {carried} attempts",
                             tree.held()
@@ -665,7 +665,7 @@ where
                     None => std::future::pending().await,
                 }
             } => {
-                eprintln!("cyfr-runner: the relay is closed; ending");
+                crate::log_line!("cyfr-runner: the relay is closed; ending");
                 let open = running.take().map(|running| running.tree.end_now()).unwrap_or_default();
                 exit(&control, &environment, open).await;
                 return 1;

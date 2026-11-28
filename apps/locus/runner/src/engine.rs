@@ -394,7 +394,7 @@ impl Compiler {
                         match classify(&bytes) {
                             Ok(()) => words::not_compiled(&format!("{error:#}")),
                             Err(refusal) => {
-                                eprintln!(
+                                crate::log_line!(
                                     "cyfr-runner: the component {digest} is refused ({refusal:?})"
                                 );
                                 unadmitted(refusal, &digest)

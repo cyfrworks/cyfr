@@ -89,7 +89,11 @@ defmodule Prima.RunnerControl do
       a frame, and its service forwards one only when every execution it
       names is of the subtree the runner holds or held last, one that
       names none only while the runner holds a subtree, and only within
-      the runner's budget (`event_burst/0`, `events_per_second/0`).
+      the runner's budget (`event_burst/0`, `events_per_second/0`). The
+      runner spends the same budget before it writes an event, so a guest
+      that loops on calls the runner answers itself costs the service no
+      more than the budget; the service's is the bound on a runner that is
+      not honest.
 
   ## Decoding
 
