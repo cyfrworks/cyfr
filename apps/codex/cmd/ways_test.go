@@ -242,18 +242,15 @@ func shownWay(t *testing.T, way desktop.Way) desktop.WaysAsk {
 }
 
 // changeQuitting is the app's change of way in setup's work in the
-// working directory whose cancel, its stdin's end as the app quits, is
-// heard once quit is closed.
-func changeQuitting(t *testing.T, way desktop.WaysAsk, quit <-chan struct{}) error {
+// working directory, whose cancel, its stdin's end as the app quits, is
+// handed to arm, which hears it at the stage it names.
+func changeQuitting(t *testing.T, way desktop.WaysAsk, arm func(quit func())) error {
 	t.Helper()
 	dir, _ := os.Getwd()
 	raw, _ := json.Marshal(way)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go func() {
-		<-quit
-		cancel()
-	}()
+	arm(cancel)
 	var out bytes.Buffer
 	in, held := io.Pipe()
 	defer held.Close()
@@ -269,16 +266,16 @@ func TestAChangeHeedsAQuitOnlyUntilItHoldsTheLock(t *testing.T) {
 	t.Cleanup(func() { machine = saved })
 	way := shownWay(t, desktop.Way{Kind: access.BrowserDomain, Domain: "cyfr.example.com"})
 
-	stalled, quit := make(chan struct{}), make(chan struct{})
-	machine.reachable = func(ctx context.Context) bool {
-		close(stalled)
-		<-ctx.Done()
-		return false
-	}
 	ended := make(chan error, 1)
-	go func() { ended <- changeQuitting(t, way, quit) }()
-	<-stalled
-	close(quit)
+	go func() {
+		ended <- changeQuitting(t, way, func(quit func()) {
+			machine.reachable = func(ctx context.Context) bool {
+				quit()
+				<-ctx.Done()
+				return false
+			}
+		})
+	}()
 	select {
 	case <-ended:
 	case <-time.After(10 * time.Second):
@@ -289,9 +286,7 @@ func TestAChangeHeedsAQuitOnlyUntilItHoldsTheLock(t *testing.T) {
 	}
 	machine = saved
 
-	quit = make(chan struct{})
-	s.resuming = func() { close(quit) }
-	if err := changeQuitting(t, way, quit); err != nil {
+	if err := changeQuitting(t, way, func(quit func()) { s.resuming = quit }); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.switches) != 1 || accessOf(t) != access.BrowserDomain {
