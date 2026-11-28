@@ -250,8 +250,9 @@ func TestServiceDrop(t *testing.T) {
 }
 
 // A key the tailcat server holds and the service does not, the state a
-// drop between the hook's yes and tailcat's add leaves, is never served:
-// not at once, and not once the drop's refusal has lapsed.
+// drop between the hook's yes and tailcat's add leaves, is disconnected
+// with no connection made, and never served: not at once, and not once
+// the drop's refusal has lapsed.
 func TestServiceServesNoKeyItDoesNotHold(t *testing.T) {
 	t.Parallel()
 	clk := newFakeClock()
@@ -259,9 +260,18 @@ func TestServiceServesNoKeyItDoesNotHold(t *testing.T) {
 	c := r.client(t, key.NodePrivate{})
 	r.ep.list(c.PublicKey())
 	r.admitted(t, c)
+	if k, held := r.svc.srv.PeerKey(tunnelAddr(c.PublicKey())); !held || k != c.PublicKey() {
+		t.Fatal("the admitted key is not held at its tunnel address")
+	}
 	r.svc.mu.Lock()
 	delete(r.svc.admitted, c.PublicKey())
 	r.svc.mu.Unlock()
+	// The service's sweep, once a second, disconnects it with no
+	// connection made: a state of the library's that no message announces.
+	waitUntil(t, "the tailcat server to let the key go", func() bool {
+		_, held := r.svc.srv.PeerKey(tunnelAddr(c.PublicKey()))
+		return !held
+	})
 	if r.served(c) {
 		t.Error("a key the service does not hold was served")
 	}
@@ -609,6 +619,15 @@ func readBody(t *testing.T, conn net.Conn) string {
 	}
 	conn.SetReadDeadline(time.Time{})
 	return string(b)
+}
+
+// tunnelAddr is the tunnel address tailcat gives a client's key:
+// Tailscale's ULA prefix fd7a:115c:a1e0::/48 and the key's first 80 bits
+// (tailcat.go:1941-1953 at v0.8.0).
+func tunnelAddr(k key.NodePublic) net.Addr {
+	raw := k.Raw32()
+	ip := append(net.IP{0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0}, raw[:10]...)
+	return &net.TCPAddr{IP: ip, Port: 1}
 }
 
 func isTimeout(err error) bool {
