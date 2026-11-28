@@ -16,8 +16,9 @@
 # stack: candidate_build and candidate_server_use once per run, this
 # tree's cyfr with its scaffold, and its server and Locus images; per
 # guest cyfr_run_guard, which keeps it from cyfr.run,
-# candidate_scaffold_load, candidate_server_load, account_settings and
-# account_service, the box's own account service. On the screen:
+# candidate_scaffold_load, candidate_server_load, and account_standin,
+# account_settings, account_trust and account_service, the box's account
+# service in its guest. On the screen:
 # guest_chord types on its keyboard, screen_press and screen_tap press what
 # its display shows and screen_shows reads it (guest/screen.py), and
 # observe_start, screen_cookie and cookie_answer read the session cookie
@@ -641,19 +642,28 @@ sys.exit(0 if named.count("cyfr") == 1 and named.count("cyfr-locus") >= 1 and le
     test "$(guest_ssh "cd ~/cyfr && $FOLDER_DIGEST")" = "$(aqua_digest "$ROOT/seed")"
 }
 
-# The box serves its own account service (CYFR_DIRECTORY_SERVE=writer):
-# the directory an account's log lives at, the handle registry beside it
-# and /account/config.json, which names both and no policy. Its address is
-# the box's private address, http://<private name>.localhost:4000, the
-# name the tunnel key `cyfr init` minted in ~/cyfr/.env gives it
-# (apps/codex/internal/link), the address the box's CYFR gives out with no
-# browser address and so the one a genesis made there names as its
-# directory: the screen on the guest reaches it through the port Docker
-# publishes on its loopback. The server never asks it over HTTP: it reads
-# the logs of the accounts it keeps in-process (Sanctum.Directory.Client),
-# since in the shipped stack nothing listens on its container's loopback.
+# The box reads its people's accounts at an account service outside its
+# CYFR, as a person's box does: the cyfr.run stand-in
+# (tests/registry-stand-in/standin.py), which checks no signature and no
+# quota, run in the guest by a root unit of the harness's (proof-standin)
+# at https://dir.test, on 0.0.0.0:443 with TLS of its own and this tree's
+# account pages, its state kept across the guest's boots. The run's own
+# authority, made on this host, issued its certificate. Each side resolves
+# and trusts dir.test in its own way:
+#   * the guest, where the screen's shell makes the account and the proof
+#     reads it: dir.test is 127.0.0.1 in /etc/hosts and the authority is
+#     in its system store (account_standin);
+#   * the box's CYFR container: an inetrc naming dir.test at Docker's
+#     default bridge gateway, that gateway among its private egress
+#     targets (account_settings), and the authority loaded into its node
+#     after every boot with CYFR up (account_trust).
+ACCOUNT_SERVICE=https://dir.test
+STANDIN_DIR=/opt/proof-standin
+# The box's private address, http://<private name>.localhost:4000, the name
+# the tunnel key `cyfr init` minted in ~/cyfr/.env gives it
+# (apps/codex/internal/link): the home the proof asks what a cookie opens.
 # account_settings sets it, once init has written .env.
-ACCOUNT_SERVICE=""
+BOX_HOME=""
 
 # box_address: the box's private address, from the public half of the
 # tunnel key in its ~/cyfr/.env.
@@ -666,27 +676,91 @@ if len(public) != 32: sys.exit(1)
 print("http://h-%s.localhost:4000" % base64.b32encode(hashlib.sha256(public).digest()).decode().lower()[:16])' "$public"
 }
 
-# account_settings: before cyfr up, .env makes the box its own account
-# service at its private address and names it as the directory and the
-# registry, and lets the server's calls reach its loopback, so the server
-# never starts naming cyfr.run.
-account_settings() {
-  ACCOUNT_SERVICE=$(box_address) || fail "~/cyfr/.env holds no tunnel key cyfr init minted"
-  printf '%s\n' "CYFR_DIRECTORY_SERVE=writer" "CYFR_DIRECTORY_URL=$ACCOUNT_SERVICE" "CYFR_REGISTRY_URL=${ACCOUNT_SERVICE#http://}" \
-    "CYFR_PRIVATE_EGRESS_TARGETS=locus,127.0.0.1" |
-    guest_ssh_in 'cd ~/cyfr && sed -i -E "/^(CYFR_DIRECTORY_SERVE|CYFR_REGISTRY_URL|CYFR_DIRECTORY_URL|CYFR_PRIVATE_EGRESS_TARGETS)=/d" .env &&
-    { [ -z "$(tail -c 1 .env)" ] || echo; cat; } >>.env' || fail ".env was not made the box's own account service"
-  guest_ssh "grep -E '^(CYFR_DIRECTORY_SERVE|CYFR_REGISTRY_URL|CYFR_DIRECTORY_URL|CYFR_PRIVATE_EGRESS_TARGETS)=' ~/cyfr/.env" >"$GUEST_DIR/env-account.txt" 2>&1
-  check ".env makes the box its own account service, its directory and registry at $ACCOUNT_SERVICE" \
-    sh -c 'grep -qx CYFR_DIRECTORY_SERVE=writer "$1" && grep -qx "CYFR_DIRECTORY_URL=$2" "$1"' sh "$GUEST_DIR/env-account.txt" "$ACCOUNT_SERVICE"
+# account_standin: before the install script, the run's authority and its
+# certificate for dir.test, made on this host, and the stand-in, its pages,
+# that certificate and its key copied into the guest; the unit started and
+# enabled, so it starts at every boot; dir.test in /etc/hosts and the
+# authority in the guest's system store.
+account_standin() {
+  local dir="$WORK/standin" file
+  mkdir -p "$dir/pages" || fail "no folder for the account service's authority"
+  printf '%s\n' "subjectAltName=DNS:dir.test" "basicConstraints=critical,CA:FALSE" "keyUsage=critical,digitalSignature" \
+    "extendedKeyUsage=serverAuth" >"$dir/ext"
+  (umask 077 &&
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=CYFR install proof authority" \
+      -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+      -addext "nameConstraints=critical,permitted;DNS:test" -keyout "$dir/authority.key" -out "$dir/authority.pem" &&
+    openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=dir.test" \
+      -keyout "$dir/key.pem" -out "$dir/cert.csr" &&
+    openssl x509 -req -in "$dir/cert.csr" -CA "$dir/authority.pem" -CAkey "$dir/authority.key" \
+      -set_serial "0x$(openssl rand -hex 16)" -days 2 -extfile "$dir/ext" -out "$dir/cert.pem") >"$dir/openssl.log" 2>&1 ||
+    fail "the account service's authority and certificate were not made ($dir/openssl.log)"
+  chmod a+r "$dir/authority.pem"
+  guest_ssh 'mkdir -p ~/proof-standin/pages' || fail "no folder in the guest for the account service"
+  guest_copy_in "$ROOT/tests/registry-stand-in/standin.py" proof-standin/standin.py &&
+    guest_copy_in "$dir/authority.pem" proof-standin/authority.pem &&
+    guest_copy_in "$dir/cert.pem" proof-standin/cert.pem &&
+    guest_copy_in "$dir/key.pem" proof-standin/key.pem || fail "the account service was not copied into the guest"
+  for file in "$ROOT"/apps/cyfr/priv/static/account/*; do
+    guest_copy_in "$file" "proof-standin/pages/$(basename "$file")" || fail "the account pages were not copied into the guest"
+  done
+  printf '%s\n' '[Unit]' "Description=The install-screen proof's account service, dir.test: the cyfr.run stand-in" \
+    'After=network.target' '' '[Service]' \
+    "ExecStart=/usr/bin/python3 -I $STANDIN_DIR/standin.py --address 0.0.0.0 --port 443 --state /var/lib/proof-standin/state.json --ready-file /run/proof-standin/ready --origin $ACCOUNT_SERVICE --pages $STANDIN_DIR/pages --tls $STANDIN_DIR/cert.pem $STANDIN_DIR/key.pem" \
+    'StateDirectory=proof-standin' 'RuntimeDirectory=proof-standin' 'Restart=on-failure' '' '[Install]' 'WantedBy=multi-user.target' |
+    guest_ssh_in 'cat >proof-standin.service' || fail "the account service's unit was not copied into the guest"
+  guest_root "install -d -m 0755 $STANDIN_DIR $STANDIN_DIR/pages &&
+    install -m 0644 /home/proof/proof-standin/standin.py /home/proof/proof-standin/cert.pem $STANDIN_DIR/ &&
+    install -m 0600 /home/proof/proof-standin/key.pem $STANDIN_DIR/ &&
+    install -m 0644 /home/proof/proof-standin/pages/* $STANDIN_DIR/pages/ &&
+    install -m 0644 /home/proof/proof-standin/authority.pem /usr/local/share/ca-certificates/cyfr-proof-standin.crt &&
+    update-ca-certificates >/dev/null &&
+    { grep -qx '127.0.0.1 dir.test' /etc/hosts || echo '127.0.0.1 dir.test' >>/etc/hosts; } &&
+    install -m 0644 /home/proof/proof-standin.service /etc/systemd/system/ &&
+    rm -rf /home/proof/proof-standin.service /home/proof/proof-standin/standin.py /home/proof/proof-standin/cert.pem /home/proof/proof-standin/key.pem /home/proof/proof-standin/pages &&
+    systemctl daemon-reload && systemctl enable --now proof-standin.service" ||
+    fail "the account service was not started in the guest ($GUEST_DIR/root.txt)"
 }
 
-# account_service WHEN: the box's account service answers the screen's
-# side, the guest, at its address: its directory and its registry that
-# address, and no policy. The server's own reads need no HTTP (above), so
-# nothing is asked from its container; the box's admission after setup
-# shows them. It waits, within the case's budget, for the server to answer
-# after a boot.
+# account_settings: once init has written .env, before cyfr up, .env names
+# the account service as the directory and the registry, lets the server's
+# calls reach Docker's default bridge gateway, where the guest's stand-in
+# answers it, and names the inetrc in ~/cyfr/data/proof/ (the data folder
+# the stack binds at /app/data) that resolves dir.test there; the
+# authority beside it, which account_trust loads.
+account_settings() {
+  local gateway
+  BOX_HOME=$(box_address) || fail "~/cyfr/.env holds no tunnel key cyfr init minted"
+  gateway=$(guest_root_out "docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'") &&
+    [[ "$gateway" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Docker's default bridge in the guest has no IPv4 gateway ($gateway)"
+  printf '{host, {%s}, ["dir.test"]}.\n{lookup, [file, native]}.\n' "${gateway//./,}" |
+    guest_ssh_in 'mkdir -p ~/cyfr/data/proof && cat >~/cyfr/data/proof/inetrc && cp ~/proof-standin/authority.pem ~/cyfr/data/proof/' ||
+    fail "the inetrc and the authority were not put in ~/cyfr/data/proof"
+  printf '%s\n' "CYFR_DIRECTORY_URL=$ACCOUNT_SERVICE" "CYFR_REGISTRY_URL=${ACCOUNT_SERVICE#https://}" \
+    "CYFR_PRIVATE_EGRESS_TARGETS=locus,$gateway" "ERL_INETRC=/app/data/proof/inetrc" |
+    guest_ssh_in 'cd ~/cyfr && sed -i -E "/^(CYFR_REGISTRY_URL|CYFR_DIRECTORY_URL|CYFR_PRIVATE_EGRESS_TARGETS|ERL_INETRC)=/d" .env &&
+    { [ -z "$(tail -c 1 .env)" ] || echo; cat; } >>.env' || fail ".env was not given the account service"
+  guest_ssh "grep -E '^(CYFR_REGISTRY_URL|CYFR_DIRECTORY_URL|CYFR_PRIVATE_EGRESS_TARGETS|ERL_INETRC)=' ~/cyfr/.env" >"$GUEST_DIR/env-account.txt" 2>&1
+  check ".env reads accounts at $ACCOUNT_SERVICE, reached at the guest's Docker bridge gateway $gateway" \
+    sh -c 'grep -qx "CYFR_DIRECTORY_URL=$2" "$1" && grep -qx "CYFR_PRIVATE_EGRESS_TARGETS=locus,$3" "$1" && grep -qx ERL_INETRC=/app/data/proof/inetrc "$1"' \
+    sh "$GUEST_DIR/env-account.txt" "$ACCOUNT_SERVICE" "$gateway"
+}
+
+# account_trust WHEN: the box's CYFR node takes the run's authority as its
+# trusted store (`:public_key.cacerts_load/1` over `bin/cyfr rpc`), as an
+# operator adds a certificate authority to a node's store, after a boot
+# with CYFR up and before anything reads an account: a node's store is
+# its memory's, so each start of the container needs it again.
+account_trust() {
+  guest_root_out "docker exec -u app cyfr /app/bin/cyfr rpc ':public_key.cacerts_load(\"/app/data/proof/authority.pem\"); IO.puts(\"TRUST=ok\")'" \
+    >"$GUEST_DIR/trust-$1.txt" 2>&1
+  check "the box's CYFR trusts the run's authority, which issued dir.test's certificate ($1)" grep -qx TRUST=ok "$GUEST_DIR/trust-$1.txt"
+}
+
+# account_service WHEN: the account service answers the guest, where the
+# screen asks it, at https://dir.test over the guest's trust: its
+# directory and its registry that origin, and the policy a new account
+# accepts. It waits, within the case's budget, for the unit after a boot.
 account_service() {
   local closes
   budget 120 || fail "the case's deadline came before the account service answered"
@@ -695,13 +769,21 @@ account_service() {
     [ "$SECONDS" -lt "$closes" ] || break
     sleep 2
   done
-  guest_ssh "curl -s --max-time 5 $ACCOUNT_SERVICE/account/config.json" >"$GUEST_DIR/account-config-guest-$1.json" 2>&1
-  check "the box answers its account service at $ACCOUNT_SERVICE to the guest, where the screen asks it ($1)" \
+  guest_ssh "curl -sS --max-time 5 $ACCOUNT_SERVICE/account/config.json" >"$GUEST_DIR/account-config-guest-$1.json" 2>&1
+  check "the account service answers the guest at $ACCOUNT_SERVICE, where the screen asks it, naming itself and its policy ($1)" \
     python3 -I -c '
 import json, sys
-want = {"directory": sys.argv[2], "registry": sys.argv[2], "policy": None}
+o = sys.argv[2]
+want = {"directory": o, "registry": o, "policy": {"version": "stand-in-1", "url": o + "/v1/legal/version"}}
 sys.exit(0 if json.load(open(sys.argv[1])) == want else 1)' \
     "$GUEST_DIR/account-config-guest-$1.json" "$ACCOUNT_SERVICE"
+}
+
+# account_seen WHEN: every request the account service answered since the
+# guest first booted it, as its journal has them (the client's address,
+# the request line, the status), in GUEST_DIR/standin-WHEN.txt.
+account_seen() {
+  guest_root_out 'journalctl -u proof-standin --no-pager -o cat' >"$GUEST_DIR/standin-$1.txt" 2>&1
 }
 
 # Nothing in the run reaches cyfr.run: before the install script, the
@@ -806,7 +888,7 @@ screen_cookie() {
 # with this host's time.
 cookie_answer() {
   local got
-  got=$(guest_ssh "curl -s -o /dev/null --max-time 10 -w '%{http_code} %{redirect_url}' -H @\$HOME/proof-cookies/$1.header $ACCOUNT_SERVICE/chat" 2>&1)
+  got=$(guest_ssh "curl -s -o /dev/null --max-time 10 -w '%{http_code} %{redirect_url}' -H @\$HOME/proof-cookies/$1.header $BOX_HOME/chat" 2>&1)
   printf '%s %s\n' "$(date -u +%T)" "$got" >>"$GUEST_DIR/cookie-$1.txt"
   case $got in
     200* | 30[1237]\ *) case $got in *"/login"*) echo "out $got" ;; *) echo "in $got" ;; esac ;;

@@ -18,6 +18,12 @@
 #     and a revalidation naming the ETag, weakly, strongly or as *, answers
 #     304; any other /account/ name answers 404 with the headers; without
 #     --pages a page name answers 404 as any unowned route;
+#   - TLS: a stand-in started with --tls and a certificate the test's own
+#     authority issued for dir.test and 127.0.0.1 answers each of the
+#     pages, the configuration, the policy and a name over TLS, verified
+#     against that authority, as one started without it answers over
+#     plain HTTP; a client that speaks plain HTTP to it gets no answer,
+#     and the next TLS client is answered;
 #   - the directory: every scenario of tests/fixtures/directory_wire.json but
 #     the three of production limits, each step but those whose expected
 #     answer is `unverified` for a signature (the stand-in checks none, and
@@ -41,6 +47,7 @@ import http.client
 import json
 import os
 import signal
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -76,7 +83,8 @@ def jcs(value):
 
 
 class StandIn:
-    def __init__(self, name, *extra, state=None):
+    def __init__(self, name, *extra, state=None, tls=None):
+        self.tls = tls
         self.dir = os.path.join(scratch, name)
         os.makedirs(self.dir, exist_ok=True)
         self.state = state or os.path.join(self.dir, "state.json")
@@ -98,7 +106,8 @@ class StandIn:
     def request(self, method, path, body=None, headers=None, raw=False):
         """The answer's status, its body (the bytes as sent when raw, else
         their text) and its headers."""
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        connection = (http.client.HTTPSConnection("127.0.0.1", self.port, timeout=10, context=self.tls) if self.tls
+                      else http.client.HTTPConnection("127.0.0.1", self.port, timeout=10))
         data = body if isinstance(body, (bytes, type(None))) else (body if isinstance(body, str) else jcs(body)).encode()
         connection.request(method, path, body=data, headers=dict({"Content-Type": "application/json"}, **(headers or {})))
         response = connection.getresponse()
@@ -484,6 +493,56 @@ def unowned_checks():
 
 # ---- stopping and restarting ----------------------------------------------------
 
+# ---- TLS ----------------------------------------------------------------------
+
+def authority(folder):
+    """An authority of the test's own and its certificate for dir.test and
+    127.0.0.1: (authority.pem, cert.pem, key.pem)."""
+    os.makedirs(folder, exist_ok=True)
+    ca, ca_key = os.path.join(folder, "authority.pem"), os.path.join(folder, "authority.key")
+    cert, key, csr = (os.path.join(folder, n) for n in ("cert.pem", "key.pem", "cert.csr"))
+    ext = os.path.join(folder, "ext")
+    with open(ext, "w") as f:
+        f.write("subjectAltName=DNS:dir.test,IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n")
+    for command in (
+        ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1",
+         "-subj", "/CN=stand-in test authority", "-addext", "basicConstraints=critical,CA:TRUE",
+         "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-keyout", ca_key, "-out", ca],
+        ["openssl", "req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+         "-subj", "/CN=dir.test", "-keyout", key, "-out", csr],
+        ["openssl", "x509", "-req", "-in", csr, "-CA", ca, "-CAkey", ca_key, "-set_serial", "1", "-days", "1",
+         "-extfile", ext, "-out", cert],
+    ):
+        subprocess.run(command, check=True, capture_output=True)
+    return ca, cert, key
+
+
+def tls_checks():
+    ca, cert, key = authority(os.path.join(scratch, "tls-authority"))
+    trusting = ssl.create_default_context(cafile=ca)
+    served = ["--origin", "https://dir.test", "--pages", PAGES]
+    secure = StandIn("tls", *served, "--tls", cert, key, tls=trusting)
+    plain = StandIn("tls-plain", *served)
+    check(secure.port is not None, "a stand-in starts with --tls and the authority's certificate", secure.port)
+    for path in ["/account/config.json", "/account/new", "/account/account.js", "/v1/legal/version", "/v1/handles/alice"]:
+        over_tls = secure.request("GET", path, raw=True)
+        over_http = plain.request("GET", path, raw=True)
+        same = lambda a: (a[0], a[1], a[2].get("content-type"), a[2].get("etag"), a[2].get("content-security-policy"))
+        check(same(over_tls) == same(over_http),
+              "over TLS, verified against the authority, %s answers as over plain HTTP" % path, (same(over_tls)[0], same(over_http)[0]))
+    try:
+        connection = http.client.HTTPConnection("127.0.0.1", secure.port, timeout=10)
+        connection.request("GET", "/account/config.json")
+        answered = connection.getresponse().status
+    except (OSError, http.client.HTTPException):
+        answered = None
+    check(answered is None, "a client that speaks plain HTTP to the TLS listener gets no answer", answered)
+    status, _, _ = secure.request("GET", "/account/config.json")
+    check(status == 200, "after it, the next TLS client is answered", status)
+    secure.stop()
+    plain.stop()
+
+
 def lifecycle_checks():
     state = os.path.join(scratch, "restart-state.json")
     first = StandIn("restart-1", "--directory", "https://dir.test", state=state)
@@ -521,6 +580,7 @@ try:
     identity_checks()
     unowned_checks()
     page_checks()
+    tls_checks()
     lifecycle_checks()
 finally:
     for process in running:
