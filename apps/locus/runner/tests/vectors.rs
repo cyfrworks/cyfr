@@ -8,7 +8,8 @@
 //!
 //! - `runner_control.json`: every frame encodes to its line and decodes
 //!   back, every refusal is refused with its reason, and every
-//!   environment reads as its runner or is refused naming its variable.
+//!   environment reads as its runner or is refused naming its variable;
+//!   the runner's events' budget is the one the service forwards within.
 //! - `runner_relay.json`: the runner's half of the exchange, each frame it
 //!   sends encoded to exactly its bytes and each the service sends decoded,
 //!   and every refusal the runner receives.
@@ -403,6 +404,72 @@ fn control_events_roster_and_bounds_are_the_vectors() {
         .collect();
     assert_eq!(&roster, cases(&events["roster"], "roster"));
     // The members' order is the lines': each valid event encodes to its line.
+}
+
+/// One event of the roster's, as a guest's call causes it.
+fn awaited() -> control::Event {
+    control::Event {
+        name: "formula.await_all",
+        measurements: vec![("duration_ms", 0)],
+        metadata: vec![
+            ("parent_execution_id", control::Meta::text("exec_1")),
+            ("count", control::Meta::Integer(1)),
+            ("timed_out", control::Meta::Integer(0)),
+        ],
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn control_the_runners_events_budget_is_the_vectors_spent_before_a_line_is_written() {
+    let v = fixture("runner_control.json");
+    let budget = &v["events"]["budget"];
+    let (burst, per_second) = (n(&budget["burst"]), n(&budget["per_second"]));
+    assert_eq!(u64::from(control::EVENT_BURST), burst);
+    assert_eq!(u64::from(control::EVENTS_PER_SECOND), per_second);
+    let (mut lines, written) = tokio::io::duplex(1 << 24);
+    let writer = control::Writer::start(written);
+    // Its clones are the attempts' writers: they share the one budget.
+    let other = writer.clone();
+    let mut sent = 0u64;
+    let mut refused = 0u64;
+    for round in 0..(2 * burst) {
+        let writer = if round % 2 == 0 { &writer } else { &other };
+        match writer.event(awaited()).await {
+            Ok(()) => sent += 1,
+            Err(control::Unwritten::OverBudget) => refused += 1,
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(
+        (sent, refused),
+        (burst, burst),
+        "a burst at once, and nothing past it"
+    );
+    // A second regains `per_second`, and never more than the burst.
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let mut regained = 0u64;
+    while writer.event(awaited()).await.is_ok() {
+        regained += 1;
+    }
+    assert_eq!(regained, per_second);
+    tokio::time::advance(Duration::from_secs(60)).await;
+    let mut refilled = 0u64;
+    while writer.event(awaited()).await.is_ok() {
+        refilled += 1;
+    }
+    assert_eq!(refilled, burst);
+    // An event past the budget writes no line: the service reads exactly
+    // the events the budget held.
+    drop((writer, other));
+    let mut read = Vec::new();
+    tokio::io::AsyncReadExt::read_to_end(&mut lines, &mut read)
+        .await
+        .expect("the lines");
+    let events = read
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .count() as u64;
+    assert_eq!(events, burst + per_second + burst);
 }
 
 #[test]
