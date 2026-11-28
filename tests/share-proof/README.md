@@ -8,11 +8,12 @@ sign-in binds the administrator's share to everyone, that a person's
 denial writes nothing to a share, and that the administrator enters no
 athanor but their own.
 The home is a `cyfr` release on a SQLite cell, `home.test`, behind the
-harness's HTTPS front (`browser_home`), beside a second cell, the
-directory `dir.test` (`CYFR_DIRECTORY_SERVE=writer`), which serves the
-account pages; `home.test` reads accounts there through the identity
-proof's front (`tests/identity-proof/front.sh` and `cells.sh`). The
-platform administrator makes their account at the directory's pages, the
+harness's HTTPS front (`browser_home`), beside the account service
+`dir.test`, the cyfr.run stand-in (`tests/registry-stand-in/`), which
+serves this tree's account pages; `home.test` reads accounts there
+through the identity proof's front (`tests/identity-proof/front.sh`
+`identity_standin`, and `cells.sh`). The platform administrator makes
+their account at the account service's pages, the
 passkey Chromium's virtual authenticator makes (`tests/browser/account.mjs`),
 and sets `home.test` up by signing in with it through its setup link,
 and their Settings page names them from that sign-in on, with the name

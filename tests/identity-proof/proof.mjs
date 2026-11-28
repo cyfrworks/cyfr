@@ -2,19 +2,20 @@
 // Copyright 2026 CYFR Works Inc.
 //
 // The identity proof, run in the official Playwright image by run.sh
-// against `cyfr` releases behind the harness's HTTPS front (README.md):
-// the directory dir.test, which serves the account pages, and a.test, a
-// CYFR that relies on it. Chromium alone, since a passkey is made and
+// against a `cyfr` release behind the harness's HTTPS front (README.md):
+// a.test, a CYFR that reads its people's accounts at the account service
+// dir.test, the cyfr.run stand-in, which serves the account pages and is
+// routed by the harness's proxy as a home is. Chromium alone, since a passkey is made and
 // used by its virtual authenticator (../browser/account.mjs). The person
 // holds three browsers' passkeys over the run, each its own context: the
 // laptop's, the phone's and a new device's after the account is replaced.
 // Each step is one row of the record; the proof fails when a row does not
 // hold, and stops at the first row a later one rests on.
 //
-// The servers' part of a step (A's setup token, what A holds, the
-// directory down on purpose, the tombstone) is run.sh's, asked for
-// through OUT_DIR (`ask-N.json`, answered `answer-N.json`). The ask that
-// carries the setup token is deleted once read.
+// The servers' part of a step (A's setup token, what A holds, the account
+// service down on purpose, the account closed for good) is run.sh's,
+// asked for through OUT_DIR (`ask-N.json`, answered `answer-N.json`). The
+// ask that carries the setup token is deleted once read.
 //
 // Usage: node proof.mjs HOMES_FILE OUT_DIR
 
@@ -24,7 +25,7 @@ import {
   createAccount, devicesPage, landing, passkeys, readLog, recoveryPage, refusedPasskey, signIn, usePasskey,
 } from "../browser/account.mjs";
 import {
-  ask as askRunSh, askHome, launchBrowser, readHomes, redact as redactKnown, sleep, startProxy,
+  ask as askRunSh, askHome, launchBrowser, readHomes, redact as redactKnown, routedNamed, sleep, startProxy,
 } from "../browser/lib.mjs";
 
 const [homesFile, outDir] = process.argv.slice(2);
@@ -34,9 +35,9 @@ if (!homesFile || !outDir) {
 }
 mkdirSync(outDir, { recursive: true });
 
-const { homes } = readHomes(homesFile);
+const { homes, routed } = readHomes(homesFile);
 const homeNamed = (name) => homes.find((home) => home.name === name) || (() => { throw new Error(`no home ${name}`); })();
-const DIR = homeNamed("dir");
+const DIR = routedNamed(routed, "dir");
 const A = homeNamed("a");
 const NAME = "identity-a";
 // How far past the bound an observation may fall: the browser asks A
@@ -266,10 +267,10 @@ async function main(browser, proxy) {
     fresh: freshAtA, head: headAtA, again, sessions: sessionKids(gonePerson.of), status: gonePerson.of?.status,
   };
   row("gone",
-    reread.head === withP3.head && beforeTombstone !== "/login" && !!tombstoned.tombstoned && goneLog.status === 410 && goneLog.error === "gone" && freshOut !== null &&
+    reread.head === withP3.head && beforeTombstone !== "/login" && tombstoned.result === "gone" && tombstoned.identifier === identifier && goneLog.status === 410 && goneLog.error === "gone" && freshOut !== null &&
       freshOut <= bound + SLACK_S && freshAtA.refused === "identity_gone" && headAtA.gone === true && !again.landed &&
       sessionKids(gonePerson.of).length === 0,
-    "the directory's tombstone answers gone for the account: A ends its last session within the bound, marks the account gone " +
+    "the account service closes the account for good and its log answers gone: A ends its last session within the bound, marks the account gone " +
       "and refuses its passkey's next sign-in",
     record.gone);
 }
@@ -278,7 +279,7 @@ async function main(browser, proxy) {
 
 let proxy;
 try {
-  proxy = await startProxy({ homes, bodies: true });
+  proxy = await startProxy({ homes, routed, bodies: true });
 } catch (error) {
   console.error(`FAIL: ${error.message.split("\n")[0]}`);
   process.exit(1);

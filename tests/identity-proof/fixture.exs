@@ -25,20 +25,7 @@
 #       The head this CYFR trusts now (`Sanctum.IdentityFreshness.fresh?/2`):
 #       the cached one within `identity_freshness_seconds`, else read again;
 #       `{head}`, or `{refused}` (`identity_stale`, `identity_gone`).
-#
-#   tombstone IDENTIFIER SESSION_TOKEN
-#       The operator's tombstone at the directory this CYFR serves, as its
-#       platform administrator's session asks for it: the operation
-#       `directory.tombstone` through the gate, which asks for the
-#       administrator's fresh confirmation, given by the device the
-#       release fixture paired with them (tests/release-boot/fixture.exs,
-#       its `device_confirm`), and the operation asked again under that
-#       confirmation. `{tombstoned}`, or `{refused}` with whatever answered
-#       otherwise, a first call that asked for no confirmation among it.
 
-# Its homes are a browser proof's, whose people's sessions are made at the
-# browser address (tests/release-boot/fixture.exs `person`): each is
-# established at the proxy listener.
 fn args ->
   import Ecto.Query, only: [from: 2]
 
@@ -112,22 +99,5 @@ fn args ->
 
     ["fresh", identifier] ->
       identifier |> Sanctum.IdentityFreshness.fresh?() |> head_answer.() |> answer.()
-
-    ["tombstone", identifier, token] ->
-      {:ok, ctx} = Sanctum.Caller.establish({:session, token}, entry: :proxy)
-      tombstone = %{"action" => "tombstone", "identifier" => identifier}
-      call = fn ctx -> Sanctum.Gate.call_external("directory", ctx, tombstone) end
-
-      with {:error, {:confirmation_required, %{id: id}}} <- call.(ctx),
-           {release_fixture, _binding} =
-             Code.eval_file(Path.expand("../release-boot/fixture.exs", __DIR__)),
-           "FIXTURE=" <> confirmed =
-             release_fixture.(["device_confirm", Prima.Confirmation.ref(id)]),
-           %{"ok" => %{"state" => "confirmed"}} <- Jason.decode!(confirmed),
-           {:ok, %{gone: true}} <- call.(%{ctx | confirmation_id: id}) do
-        answer.(%{tombstoned: identifier})
-      else
-        other -> answer.(%{refused: inspect(other)})
-      end
   end
 end

@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The join proof (README.md): `cyfr` releases started as the browser
-# harness starts homes (tests/browser/harness.sh), each a SQLite cell on a
-# `.test` name behind the harness's HTTPS front: the directory dir.test,
-# which serves the account pages and the names beside its log, and h.test,
-# the CYFR people join, which reaches the directory through the identity
-# proof's front (tests/identity-proof/front.sh and cells.sh). proof.mjs
+# The join proof (README.md): a `cyfr` release started as the browser
+# harness starts homes (tests/browser/harness.sh), h.test, the CYFR people
+# join, a SQLite cell behind the harness's HTTPS front, which reads
+# accounts at the account service dir.test, the cyfr.run stand-in serving
+# the account log, the names beside it and this tree's account pages,
+# reached through the identity proof's front (tests/identity-proof/
+# front.sh `identity_standin`, and cells.sh). proof.mjs
 # drives Chromium through H's setup by its operator, an invitation
 # redeemed by an account in the browser, and a change confirmed at H by
 # passkey; this script answers its
@@ -19,7 +20,7 @@
 # RELEASE_BOOT_SKIP_BUILD=1 reuses a release a previous run built.
 #
 # Everything it starts is removed when it ends, whether it succeeds or
-# fails: the cells' servers, the directory's front container, the
+# fails: H's server, the account service and its front container, the
 # Playwright container, and the scratch directory with the run's authority
 # key and H's setup token.
 set -euo pipefail
@@ -63,23 +64,19 @@ trap cleanup EXIT
 
 release_build
 
-step "the run's authority and the cells"
+step "the run's authority and the cell"
 browser_authority
-DIR="$WORK/dir"
 H="$WORK/h"
-browser_home "$DIR" dir.test
 browser_home "$H" h.test
 openssl rand -hex 32 | tr -d '\n' >"$SECRETS/setup-h"
 
 identity_directory dir.test
-identity_env "$DIR" CYFR_DIRECTORY_SERVE writer
 identity_reaches_directory "$H" dir.test
 identity_env "$H" CYFR_REGISTRY_URL dir.test
 identity_env "$H" CYFR_SETUP_TOKEN "$(cat "$SECRETS/setup-h")"
 
-step "starting the directory, its front, and H"
-server_start "$DIR"
-identity_front_start "$DIR"
+step "starting the account service, its front, and H"
+identity_standin dir.test
 identity_start "$H"
 
 # Each step the proof asks for (harness.sh `answer_asks`, which removes

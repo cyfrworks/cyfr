@@ -150,7 +150,7 @@ case "$1" in
   front)
     BROWSER_AUTHORITY="$DRIVE_SCRATCH/authority"
     identity_directory dir.test "$2"
-    identity_front_start "$DRIVE_SCRATCH/dir"
+    identity_front_start dir.test "$(cell_proxy_port "$DRIVE_SCRATCH/dir")"
     ;;
   cell)
     # A cell function, `$2...`, on a checkout of the test's own and the

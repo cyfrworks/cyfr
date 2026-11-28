@@ -21,8 +21,10 @@ mkdir -p "$BASE/bin"
 : >"$BASE/app.deb"
 cat >"$BASE/bin/docker" <<'STANDIN'
 #!/bin/sh
-# Every call is recorded; the case says what run and rm answer.
+# Every call is recorded; the case says what run and rm answer, and the
+# default bridge has a gateway.
 echo "$*" >>"$STANDIN_CALLS"
+[ "$1 $2" != "network inspect" ] || { echo 172.17.0.1; exit 0; }
 case "$STANDIN_CASE $1" in
   "taken run") case " $* " in *"-client "*)
     echo "docker: Error response from daemon: Conflict. The container name is already in use by container \"0123\"." >&2; exit 125;; esac ;;

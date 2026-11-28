@@ -20,7 +20,7 @@ import { join } from "node:path";
 import {
   confirmInTab, continueToCyfr, createAccount, landing, passkeys, POPUPS_BLOCKED, readLog, usePasskey,
 } from "../browser/account.mjs";
-import { ask as askRunSh, launchBrowser, readHomes, redact as redactKnown, startProxy } from "../browser/lib.mjs";
+import { ask as askRunSh, launchBrowser, readHomes, redact as redactKnown, routedNamed, startProxy } from "../browser/lib.mjs";
 
 const [homesFile, outDir] = process.argv.slice(2);
 if (!homesFile || !outDir) {
@@ -29,9 +29,9 @@ if (!homesFile || !outDir) {
 }
 mkdirSync(outDir, { recursive: true });
 
-const { homes } = readHomes(homesFile);
+const { homes, routed } = readHomes(homesFile);
 const homeNamed = (name) => homes.find((home) => home.name === name) || (() => { throw new Error(`no home ${name}`); })();
-const DIR = homeNamed("dir");
+const DIR = routedNamed(routed, "dir");
 const H = homeNamed("h");
 const layer = "#system-layer-dialog";
 const rows = [];
@@ -151,7 +151,7 @@ async function main(browser) {
 
 let proxy;
 try {
-  proxy = await startProxy({ homes });
+  proxy = await startProxy({ homes, routed });
 } catch (error) {
   console.error(`FAIL: ${error.message.split("\n")[0]}`);
   process.exit(1);

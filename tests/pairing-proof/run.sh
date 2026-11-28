@@ -3,11 +3,11 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # The pairing proof (README.md): `cyfr` releases started as the browser
-# harness starts homes (tests/browser/harness.sh), each a SQLite cell on a
-# `.test` name behind the harness's HTTPS front: the directory dir.test,
-# which serves the account pages, and two CYFRs, x.test and y.test, which
-# reach it through the identity proof's front (tests/identity-proof/front.sh
-# and cells.sh). proof.mjs drives Chromium and test devices through a
+# harness starts homes (tests/browser/harness.sh), two CYFRs, x.test and
+# y.test, each a SQLite cell behind the harness's HTTPS front, which read
+# accounts at the account service dir.test, the cyfr.run stand-in serving
+# this tree's account pages, reached through the identity proof's front
+# (tests/identity-proof/front.sh `identity_standin`, and cells.sh). proof.mjs drives Chromium and test devices through a
 # device added to the person's account by the page, a confirmation from a
 # device, a device's key removed and added again and a declared restore of
 # x.test; this script answers its asks for the CYFRs' part (`ask-N.json`, answered
@@ -21,8 +21,8 @@
 # identity_freshness_seconds.
 #
 # Everything it starts is removed when it ends, whether it succeeds or
-# fails: the cells' servers, the directory's front container, the
-# Playwright container, and the scratch directory with the run's authority key and the setup
+# fails: the cells' servers, the account service and its front container,
+# the Playwright container, and the scratch directory with the run's authority key and the setup
 # tokens.
 set -euo pipefail
 
@@ -68,15 +68,12 @@ release_build
 
 step "the run's authority and the cells"
 browser_authority
-DIR="$WORK/dir"
 X="$WORK/x"
 Y="$WORK/y"
-browser_home "$DIR" dir.test
 browser_home "$X" x.test
 browser_home "$Y" y.test
 
 identity_directory dir.test
-identity_env "$DIR" CYFR_DIRECTORY_SERVE writer
 for cell in "$X" "$Y"; do
   openssl rand -hex 32 | tr -d '\n' >"$SECRETS/setup-$(basename "$cell")"
   identity_reaches_directory "$cell" dir.test "CYFR_IDENTITY_FRESHNESS_SECONDS=$FRESH"
@@ -84,9 +81,8 @@ for cell in "$X" "$Y"; do
   identity_env "$cell" CYFR_SETUP_TOKEN "$(cat "$SECRETS/setup-$(basename "$cell")")"
 done
 
-step "starting the directory, its front, and the CYFRs"
-server_start "$DIR"
-identity_front_start "$DIR"
+step "starting the account service, its front, and the CYFRs"
+identity_standin dir.test
 for cell in "$X" "$Y"; do identity_start "$cell"; done
 
 # Each step the proof asks for (harness.sh `answer_asks`, which removes
