@@ -227,13 +227,19 @@ if [ "${1:-}" = --session ]; then
     broke "no six words of the passphrase list were shown"
   WORDS=$(cat "$OUT/six")
   rm -f "$OUT/six"
-  # The terms box follows the second passphrase: the account service names
-  # a policy, so no account is made until it is ticked.
-  within 30 sees "I accept the terms" || broke "the setup page did not show the account service's terms"
   push "Your name, yours for life" || broke "the setup page's name could not be pressed"
+  # The terms box follows the second passphrase: the account service names
+  # a policy, so no account is made until it is ticked. Its line is drawn
+  # below the fields, where the screen's keyboard may cover it, so the
+  # screen is not read for it; a refusal is drawn at the page's top, and an
+  # account not made says which.
   typed boxperson && key Tab && typed "$WORDS" && key Tab && typed "$WORDS" && key Tab && key space && key Return ||
     broke "wtype did not type"
-  within 60 sees "saved it" || broke "the setup page did not show the recovery code"
+  if ! within 60 sees "saved it"; then
+    ! sees "accept the terms" || broke "the setup page made no account: the account service's terms were not accepted"
+    ! sees "could not be reached" || broke "the setup page made no account: the account service could not be reached"
+    broke "the setup page did not show the recovery code"
+  fi
   push "saved it" || broke "I saved it could not be pressed"
   within 60 sh -c 'python3 -I -c "import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get(\"identifier\") else 1)" ~/.cyfr/device/holder.json 2>/dev/null' ||
     broke "the box's key names no account"
