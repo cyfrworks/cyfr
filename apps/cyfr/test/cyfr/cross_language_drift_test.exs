@@ -563,8 +563,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "directory_wire.json" => [
       {"apps/codex/internal/account/wire_test.go", ~w(keys scenarios)},
-      {"apps/cyfr/test/emissary/web/controllers/directory_wire_test.exs",
-       ~w(directory entries handles keys scenarios)},
+      {"apps/sanctum/test/sanctum/directory/client_wire_test.exs", ~w(entries scenarios)},
       {"tests/handle-proof/models-test.mjs", ~w(entries)},
       {"tests/registry-stand-in/standin_test.py", ~w(directory entries handles scenarios)}
     ],

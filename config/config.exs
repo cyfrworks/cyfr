@@ -97,6 +97,11 @@ config :sanctum,
 # `config/runtime.exs` writes the access settings'.
 config :sanctum, :proxy_trust, :none
 
+# The browser address's kind (`Sanctum.browser/0`): none, as every boot
+# that resolves no browser address has. `config/runtime.exs` writes the
+# access settings'.
+config :sanctum, :browser, :none
+
 # How far the server reaches (`Sanctum.exposure/0`): private, as every
 # boot that resolves no browser address is. `config/runtime.exs` writes
 # the access settings'.
@@ -234,9 +239,11 @@ config :esbuild,
     cd: Path.expand("../apps/cyfr/assets", __DIR__)
   ],
   # The account pages: one script, its service worker, five pages and a
-  # stylesheet, served at /account/* by a directory and vendored built by
-  # cyfr.run. `mix esbuild account` rebuilds them; the built files are
-  # tracked, so a checkout carries what a directory serves.
+  # stylesheet, served at /account/* by an account service, never by a
+  # CYFR: vendored built by cyfr.run, and served by the proofs' stand-in
+  # (tests/registry-stand-in). `mix esbuild account` rebuilds them; the
+  # built files are tracked, so a checkout carries what an account
+  # service serves.
   account: [
     args:
       ~w(account=account/main.js sw=account/sw.js account/new.html account/sign.html account/add.html

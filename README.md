@@ -507,13 +507,13 @@ A server whose release differs from a live server's is refused at boot, naming b
 
 ### How CYFR is reached
 
-CYFR starts with no browser address, reached from this machine alone, as `cyfr init` makes it. `cyfr access browser <kind>` chooses the browser address of the CYFR in the current directory: `cyfr access browser none`, `cyfr access browser tailnet`, `cyfr access browser domain --domain <your domain>` (and `--acme-email <email>` for the certificate authority's account, if you want one), or `cyfr access browser proxy --domain <your domain>` (and `--publish <address:port>` for where your proxy forwards to). It shows the change before making it: who will reach CYFR and at what address (`CYFR will be reached by your devices on Tailscale at https://cyfr.<tailnet>.ts.net.`), with the ports a domain opens, then each other setting that changes, before → after, and what changes when the address changes, unless no one is set up on CYFR yet: CYFR has never started in this directory, or cyfr's log since its start says no one is set up on it. Answering no changes nothing, says what stands (`Nothing changed.`, or after a join `Nothing changed. This machine stays on your tailnet as <name>; run cyfr access browser tailnet again when you want CYFR reached there.`) and exits 0. Once you confirm, or pass `--yes`, it stops the stack and checks it stopped, rewrites `.env`, and starts what was running with the new address, then prints CYFR's address on this computer and its browser address, when it has one, with its QR code. When that start fails, it stops what the new address started, writes the previous one back and starts it, and reports what it reached: CYFR running as before (on this machine only, when its tailnet machine is not ready to serve it), CYFR left stopped when the previous address does not start either, or, when a stop cannot be checked or a write fails, a change to finish with `cyfr access --resume`. `cyfr access status` shows how CYFR is reached, what runs, the proxy's health and the last change's outcome, and changes nothing.
+CYFR starts with no browser address, reached from this machine alone, as `cyfr init` makes it. `cyfr access browser <kind>` chooses the browser address of the CYFR in the current directory: `cyfr access browser none`, `cyfr access browser tailnet`, `cyfr access browser domain --domain <your domain>` (and `--acme-email <email>` for the certificate authority's account, if you want one), or `cyfr access browser proxy --domain <your domain>` (and `--publish <address:port>` for where your proxy forwards to). It shows the change before making it: who will reach CYFR and at what address (`CYFR will be reached by your devices on Tailscale at https://cyfr.<tailnet>.ts.net.`), with the ports a domain opens, then each other setting that changes, before → after, and what changes when the address changes, unless no one is set up on CYFR yet: CYFR has never started in this directory, or cyfr's log since its start says no one is set up on it. Answering no changes nothing, says what stands (`Nothing changed.`, or after a join `Nothing changed. This machine stays on your tailnet as <name>; run cyfr access browser tailnet again when you want CYFR reached there.`) and exits 0. Once you confirm, or pass `--yes`, it stops the stack and checks it stopped, rewrites `.env`, and starts what was running with the new address, then prints CYFR's address on this computer and its browser address, when it has one, with its QR code. When that start fails, it stops what the new address started, writes the previous one back and starts it, and reports what it reached: CYFR running as before (on this machine only, when its tailnet machine is not ready to serve it), CYFR left stopped when the previous address does not start either, or, when a stop cannot be checked or a write fails, a change to finish with `cyfr access --resume`. `cyfr access status` shows how CYFR is reached, what runs, the proxy's health and the last change's outcome, and changes nothing. On the machine that runs CYFR, the CYFR app's **Ways in** shows and makes a change of the browser address for a CYFR set up there, except this machine's first join of a tailnet, which is this command's ([devices guide](devices-guide.md#the-cyfr-app)).
 
 A change holds the stack's lock and keeps its progress in `.cyfr/` in the project directory. When one is interrupted, by a closed terminal or a restart, run `cyfr access --resume`: it finishes the interrupted change under the lock and reports what happened. The next `cyfr up`, `cyfr update`, `cyfr restore` or `cyfr access` does the same before anything else.
 
 A start that leaves CYFR answering on this machine only, because its tailnet machine is not the one `.env` names, has not joined, or has HTTPS certificates off, exits with status 3 and says what to do; Tailscale Serve stays closed until `cyfr access browser tailnet` serves CYFR on the tailnet again.
 
-**Choose the address once.** A new browser address, from another tailnet name, another domain or another kind, means every browser signed in at the old one signs in again and each command line that named it connects to CYFR at the new one anew; what is signed in at the private address, on the server's own machine, stays; your people's accounts and passkeys stay as they are, since they live at the account service (a CYFR that serves its own account service keeps its address for good): [devices-guide.md](devices-guide.md#when-cyfrs-address-changes) lists what changes. On a CYFR that never started, the change ends on `Next: cyfr up. Then open <setup link at the new address> to set up its first person.`, and on a running CYFR no one is set up on, on the setup link at the new address as `cyfr up` says it. When the project shows CYFR on the machine's own screen, `cyfr access` changes nothing of the screen: the screen reads the folder each time it starts, and a running screen whose folder now names another address starts again there.
+**Choose the address once.** A new browser address, from another tailnet name, another domain or another kind, means every browser signed in at the old one signs in again and each command line that named it connects to CYFR at the new one anew; what is signed in at the private address, on the server's own machine, stays; your people's accounts and passkeys stay as they are, since they live at the account service: [devices-guide.md](devices-guide.md#when-cyfrs-address-changes) lists what changes. On a CYFR that never started, the change ends on `Next: cyfr up. Then open <setup link at the new address> to set up its first person.`, and on a running CYFR no one is set up on, on the setup link at the new address as `cyfr up` says it. When the project shows CYFR on the machine's own screen, `cyfr access` changes nothing of the screen: the screen reads the folder each time it starts, and a running screen whose folder now names another address starts again there.
 
 **A tailnet address.** These steps are yours, once:
 
@@ -524,7 +524,6 @@ A start that leaves CYFR answering on this machine only, because its tailnet mac
 
 - **Certificate names are public.** Every HTTPS certificate's name, the machine's full tailnet name included, is published in public certificate logs. Use a randomized tailnet name and a neutral machine name: `cyfr`, unless `--hostname` gives another.
 - **The name is the address.** Renaming the machine gives CYFR a new address (above). `cyfr access browser tailnet --new-node` replaces this machine's tailnet identity, so CYFR can take another name; remove the old machine on the admin console's Machines page.
-- **Your own account service here.** What signing in with the CYFR app on this machine needs, when CYFR serves its own accounts at its tailnet name: [devices-guide.md](devices-guide.md#the-cyfr-app).
 - **Tailscale's hosted service** hands out the tailnet's keys. Tailnet Lock limits that trust, and CYFR's own sign-in applies either way: CYFR reads no Tailscale identity header, so everyone who reaches CYFR still signs in.
 
 **A domain address.** `cyfr access browser domain --domain <your domain>` serves CYFR at `https://<your domain>/` through the `caddy` service, which obtains its certificate over ACME. The domain must point at this machine, and ports 80 and 443 must be open (see [Prerequisites](#prerequisites)). Once the change is made, `cyfr access browser domain` resolves the domain from this machine and says `Done.` only when it resolves; otherwise it says that no one reaches CYFR there, and no certificate is issued, until the domain's DNS names this machine.
@@ -811,12 +810,11 @@ of theirs elsewhere moves:
   are untouched. A deny is the one way out of the CYFR.
 
 CYFR reads its people's accounts at the account service `CYFR_DIRECTORY_URL`
-names, `https://cyfr.run` by default. Any operator, a household or a team
-included, may serve their own (`CYFR_DIRECTORY_SERVE=writer`) and name it
-there; its people's passkeys then live at that CYFR's address, and losing
-that CYFR loses every account it serves. Who runs the account service
-decides how long the accounts it keeps last:
-[identity-guide.md](identity-guide.md) says what each loss costs.
+names, `https://cyfr.run` by default, or a registry its operator runs; no
+CYFR keeps accounts itself. Who runs the account service decides how long
+the accounts it keeps last: [identity-guide.md](identity-guide.md) says
+what each loss costs, and what a CYFR with no account service it can reach
+cannot do.
 
 ### Postgres (bring your own)
 
@@ -1070,15 +1068,7 @@ confirmations are dropped; every invitation link still open and every
 share are revoked; every stored credential is unusable until it is rotated
 where it came from and entered again; and runs open at the backup end
 uncertain and none resumes. No CYFR holds an account's keys, so people
-sign in again with their passkeys and devices. A CYFR that serves its own
-account service (`CYFR_DIRECTORY_SERVE=writer`) keeps its people's account
-logs in the database the snapshot holds, so the restore puts each log back
-as the snapshot held it: a change made after the snapshot (a key added or
-removed, a recovery code added, everything replaced, an account made) is
-gone from that service until its person makes it again, a key removed since
-is listed again until then, and a CYFR that read the later log pauses that
-person's work, since the restored log does not hold what it read; devices
-keeping their keys does not keep the log.
+sign in again with their passkeys and devices.
 [identity-guide.md](identity-guide.md) has the person's side. The
 registry push tokens stay as the backup restored them. An object store (`CYFR_STORAGE=s3`) is
 outside the snapshot: objects written since it stay in the bucket.

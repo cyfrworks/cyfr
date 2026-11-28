@@ -10,6 +10,7 @@ package accounttest
 
 import (
 	"crypto/ed25519"
+	"crypto/x509"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -50,24 +51,44 @@ const Reserved = "admin"
 
 // New starts a service, closed when the test ends.
 func New(t *testing.T) *Service {
-	s := &Service{logs: map[string][]any{}, handles: map[string]string{}, accepted: map[string]string{}}
+	s := newService()
 	s.srv = httptest.NewServer(http.HandlerFunc(s.serve))
 	s.origin = s.srv.URL
 	t.Cleanup(s.srv.Close)
 	return s
 }
 
+// tlsOrigin is where a service NewTLS starts names itself: a name the
+// test servers' certificate holds, on no computer.
+const tlsOrigin = "https://directory.example.com"
+
+// NewTLS starts a service over TLS, as an account service is, closed when
+// the test ends. It names itself at an https origin on no computer, where
+// Client reaches it.
+func NewTLS(t *testing.T) *Service {
+	s := newService()
+	s.srv = httptest.NewTLSServer(http.HandlerFunc(s.serve))
+	s.origin = tlsOrigin
+	t.Cleanup(s.srv.Close)
+	return s
+}
+
+func newService() *Service {
+	return &Service{logs: map[string][]any{}, handles: map[string]string{}, accepted: map[string]string{}}
+}
+
 // URL is the service's origin: its directory and its registry.
 func (s *Service) URL() string { return s.origin }
 
-// ServedAt has the service name itself at origin, as one a CYFR serves at
-// its own address does: a test's front there passes requests on to the
-// address URL answered before.
-func (s *Service) ServedAt(origin string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.origin = origin
-}
+// Client reaches the service at URL, trusting its certificate.
+func (s *Service) Client() *http.Client { return s.srv.Client() }
+
+// Certificate is the certificate the service answers TLS with, nil for
+// one New started.
+func (s *Service) Certificate() *x509.Certificate { return s.srv.Certificate() }
+
+// Addr is the loopback address the service listens at.
+func (s *Service) Addr() string { return s.srv.Listener.Addr().String() }
 
 func (s *Service) host() string {
 	_, at, _ := strings.Cut(s.origin, "://")

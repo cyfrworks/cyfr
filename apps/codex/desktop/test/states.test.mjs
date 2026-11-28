@@ -446,7 +446,7 @@ test("the screen shell's ending closes at once and quits, settling no lock, so n
   }
   const LOOP = boxReady
   const LOCAL = "http://h-xeypbemm44chehc5.localhost:4000"
-  const mine = (attempt) => ({type: "home", message: {type: "home", home: LOCAL, account: LOCAL, attempt}})
+  const mine = (attempt) => ({type: "home", message: {type: "home", home: LOCAL, account: "https://cyfr.run", attempt}})
   const shown = [LOOP, mine(1), taken, openedAt(LOCAL)]
   const ending = {type: "ending", message: {type: "ending"}}
   for (const [name, before] of Object.entries({"open": shown, "locking, the forget still running": [...shown, locked()],
@@ -889,6 +889,8 @@ test("the chooser's links open in the person's browser: Docker's pages, as the v
 // once it read ending.
 test("the screen ends on the CYFR its cyfr committed whatever the order of their messages", () => {
   const CYFR = "http://h-xeypbemm44chehc5.localhost:4000"
+  // Its account service, outside it: no CYFR serves accounts.
+  const ACCOUNTS = "https://cyfr.run"
   // split models a cyfr whose lock moves its epoch in one step and tells
   // main in a later one (what review 9900 found): a selection begun between
   // the two is told before the lock's locked, which names what was
@@ -907,7 +909,7 @@ test("the screen ends on the CYFR its cyfr committed whatever the order of their
     if (w.go.ending) return
     w.go.epoch++
     w.go.proposed = null
-    const m = {type: "locked", message: w.go.committed ? {type: "locked", home: w.go.committed, account: CYFR} : {type: "locked"}}
+    const m = {type: "locked", message: w.go.committed ? {type: "locked", home: w.go.committed, account: ACCOUNTS} : {type: "locked"}}
     if (w.go.split) w.go.telling.push(m)
     else w.toMain.push(m)
   }
@@ -974,7 +976,7 @@ test("the screen ends on the CYFR its cyfr committed whatever the order of their
         x.go.presses--
         x.go.attempt++
         x.go.proposed = {attempt: x.go.attempt, epoch: x.go.epoch}
-        x.toMain.push({type: "home", message: {type: "home", home: CYFR, account: CYFR, attempt: x.go.attempt}})
+        x.toMain.push({type: "home", message: {type: "home", home: CYFR, account: ACCOUNTS, attempt: x.go.attempt}})
       }])
     }
     if (w.go.endable && !w.go.ending) {

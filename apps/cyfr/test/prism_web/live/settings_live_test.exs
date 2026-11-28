@@ -269,7 +269,7 @@ defmodule PrismWeb.SettingsLiveTest do
     assert has_element?(activities, "tr", ~r/invitation\.revoke.*failed/s)
   end
 
-  test "the administrator reads the host's decisions, opens one, and closing an account asks a confirmation",
+  test "the administrator reads the host's decisions and opens one, and no form closes an account",
        %{conn: conn} do
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
@@ -294,13 +294,10 @@ defmodule PrismWeb.SettingsLiveTest do
 
     assert has_element?(view, "#host-decision dd", refused.call_id)
 
-    identifier = "per_" <> Prima.Digest.sha256_hex("closed-#{ops.user_id}")
-    view |> form("#tombstone-form", %{"identifier" => identifier}) |> render_submit()
-
-    assert [%{operation: "directory.tombstone"}] =
-             Arca.Repo.all(
-               from(c in Arca.Schemas.PendingConfirmation, where: c.user_id == ^ops.user_id)
-             )
+    # Closing an account for good is its account service's operator's act:
+    # this CYFR keeps none to close.
+    refute has_element?(view, "#tombstone-form")
+    refute render(view) =~ "Close an account"
 
     # Someone who is not the administrator sees neither.
     person = test_user()
@@ -798,6 +795,33 @@ defmodule PrismWeb.SettingsLiveTest do
       |> Enum.map(&(&1 |> LazyHTML.text() |> String.replace(~r/\s+/, " ") |> String.trim()))
     end
 
+    test "How this CYFR is reached shows the browser address's kind and both addresses, " <>
+           "and changes nothing" do
+      admin = person!(true)
+      Prima.Test.Env.put_app_env(:sanctum, :browser, :tailnet)
+      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.tail1234.ts.net")
+      {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
+
+      assert texts(view, ~s([data-test="setup-reach-now"] dt)) ==
+               ["Kind", "On the machine that runs it", "Browser address"]
+
+      assert texts(view, ~s([data-test="setup-reach-now"] dd)) ==
+               ["tailnet", Sanctum.private_address(), "https://cyfr.tail1234.ts.net"]
+
+      refute has_element?(view, ~s([data-test="setup-reach"] button))
+      refute has_element?(view, ~s([data-test="setup-reach"] form))
+
+      # With no browser address the kind is none and the address says so.
+      Prima.Test.Env.put_app_env(:sanctum, :browser, :none)
+      Prima.Test.Env.put_app_env(:sanctum, :browser_address, nil)
+      {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
+
+      assert texts(view, ~s([data-test="setup-reach-now"] dd)) ==
+               ["none", Sanctum.private_address(), "None"]
+
+      PrismWeb.Vocabulary.refute_vocabulary(view |> element(~s([data-test="setup"])) |> render())
+    end
+
     test "opens for an administrator at ?setup=1, writes that it was seen, says each step, " <>
            "and is offered again from Settings once closed" do
       admin = person!(true)
@@ -822,6 +846,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert let_in =~ "invitation link"
       assert let_in =~ "allowlist"
       assert reach =~ "cyfr access"
+      assert reach =~ "Ways in"
       assert reach =~ "opens only on this computer"
       assert administrators =~ "second administrator"
       assert administrators =~ "cyfr backup"

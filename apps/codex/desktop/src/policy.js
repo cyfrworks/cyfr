@@ -340,13 +340,6 @@ export function setupProject(present, value, platform) {
 export const LOCALHOST_IS_IPV4 = "MAP localhost 127.0.0.1, MAP *.localhost 127.0.0.1"
 
 /**
- * A private name under localhost, `h-` and 16 characters of base32 (a-z,
- * 2-7), as a CYFR's tunnel key names its private address
- * (internal/link PrivateHost).
- */
-const PRIVATE_HOST = /^h-[a-z2-7]{16}\.localhost$/
-
-/**
  * The first switch of `args` (the command line after the executable) the
  * app does not take, as the engine reads switches on `platform`: "-" or
  * "--" before a name, "/" too on Windows, up to an "=" and its value,
@@ -365,16 +358,13 @@ export function unlistedSwitch(args, platform) {
 
 /**
  * Whether `home` and `account` name a CYFR and an account service's origin
- * main takes for it: https, or plain http for a CYFR on this computer
- * alone, at its private address (http://<private name>.localhost, with its
- * port), and only at exactly that address. cyfr holds the same rule
- * (internal/account ServiceOf; tests/fixtures/desktop-process.json,
- * account_services).
+ * main takes for it: an https one, and no other. No CYFR serves accounts,
+ * so no plain http origin is one, a CYFR's own private address included.
+ * cyfr holds the same rule (internal/account ServiceOf;
+ * tests/fixtures/desktop-process.json, account_services).
  */
 export function homeMessage(m) {
-  if (!isHome(m.home) || !isHome(m.account)) return false
-  if (parse(m.account)?.protocol === "https:") return true
-  return m.account === m.home && PRIVATE_HOST.test(parse(m.home)?.hostname ?? "")
+  return isHome(m.home) && isHome(m.account) && parse(m.account)?.protocol === "https:"
 }
 
 /** The relying party of the account service at `account`: its host. */

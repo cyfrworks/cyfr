@@ -78,7 +78,7 @@ test("only the content window's top frame, showing the selected CYFR's page, hop
   assert.equal(top(account + "/account/sign#x", ready, "https://evil.example/"), "block", "from another page")
 })
 
-test("a CYFR that serves its own account pages hops to them, never loads them as its page", () => {
+test("a CYFR and its account service at one https origin: the account pages hop, never load as the CYFR's page", () => {
   const same = {home, account: home, accountRoad: true}
   assert.equal(top(home + "/account/sign#x", same), "hop")
   assert.equal(top(home + "/account/recover", same), "block")
@@ -207,7 +207,7 @@ test("the account window loads the sign-in page and the page that makes an accou
     assert.equal(accountLoad(elsewhere, ready, "sign-in", now), "block", elsewhere)
   }
   const same = {home: account, account, accountRoad: true}
-  assert.equal(accountLoad(account + "/login#a", same), "return", "a CYFR that is its own account service")
+  assert.equal(accountLoad(account + "/login#a", same), "return", "a CYFR at its account service's origin")
   assert.equal(accountLoad(account + "/", same), "block")
 })
 
@@ -344,19 +344,11 @@ test("main takes a home's account service by the rule cyfr holds", () => {
   for (const s of processes.account_services) assert.equal(homeMessage({home: s.home, account: s.account}), s.accepted, s.name)
 })
 
-test("a local CYFR serving its own accounts hops to its sign-in route and the page that makes an account alone, and nothing else of this computer loads", () => {
+test("a local CYFR's own pages load at its private address, and nothing else of this computer loads", () => {
   const origin = "http://h-xeypbemm44chehc5.localhost:4000"
-  const local = {home: origin, account: origin, accountRoad: true}
+  const local = {home: origin, account: "https://cyfr.run", accountRoad: true}
   assert.equal(top(origin + "/threads", local, LOOPBACK + "/"), "allow")
-  assert.equal(top(origin + "/account/sign#x", local, origin + "/login"), "hop")
-  assert.equal(top(origin + "/account/new#x", local, origin + "/setup"), "hop", "Create your account, from its setup page")
-  assert.equal(top(origin + "/account/new#x", {...local, account: "https://cyfr.run"}, origin + "/login"), "allow", "the CYFR's own page")
-  const now = 1790000000000
-  const signing = {...signIn["requests"]["sign_in"].request, audience: origin, return: origin + "/login"}
-  assert.equal(accountLoad(`${origin}/account/sign#${fragment(signing)}`, local, "sign-in", now), "allow")
-  assert.equal(accountLoad(origin + "/account/sign", local, "sign-in", now), "block", "a sign-in page with no request")
-  assert.equal(accountLoad(origin + "/login#answer=x", local), "return")
-  assert.equal(accountLoad(origin + "/threads", local), "block")
+  assert.equal(top(origin + "/account/new#x", local, origin + "/login"), "allow", "the CYFR's own page")
   for (const elsewhere of ["http://h-xeypbemm44chehc5.localhost:4100/", "http://localhost:4000/", "http://127.0.0.1:4000/", "http://h-xeypbemm44chehc5.localhost:4100/account/sign"]) {
     assert.equal(top(elsewhere, local, origin + "/login"), "block", elsewhere)
     assert.equal(accountLoad(elsewhere, local), "block", elsewhere)

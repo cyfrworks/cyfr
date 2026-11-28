@@ -9,7 +9,6 @@ apps/sanctum/test/sanctum/cipher/cipher_test.exs	3	pending
 apps/sanctum/test/sanctum/cipher/rotation_test.exs	3	pending
 apps/sanctum/test/sanctum/client_ip_proxy_trust_test.exs	2	pending
 apps/sanctum/test/sanctum/client_ip_test.exs	8	pending
-apps/sanctum/test/sanctum/directory_test.exs	2	pending
 apps/sanctum/test/sanctum/network_private_policy_test.exs	9	pending
 apps/sanctum/test/sanctum/policy/ceiling_test.exs	5	pending
 apps/sanctum/test/sanctum/tenancy/caps_test.exs	1	pending

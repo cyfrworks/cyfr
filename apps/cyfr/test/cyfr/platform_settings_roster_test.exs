@@ -62,16 +62,15 @@ defmodule Cyfr.PlatformSettingsRosterTest do
   defp mfa?({module, function, 1}) when is_atom(module) and is_atom(function), do: true
   defp mfa?(_other), do: false
 
-  # Caps that gate a creation, the security windows and the directory's
-  # mode and quotas refuse a stale value, and so does the mint rate, the
+  # Caps that gate a creation and the security windows refuse a stale
+  # value, and so does the mint rate, the
   # security bound on how fast strangers are minted an athanor; the other
   # rate limits, stream limits and cache bounds serve one.
   @refuse ~w(max_athanors max_pairs_per_person
              max_shared_threads_per_person max_people_per_thread max_schedules_per_athanor max_feeds_per_athanor
              max_external_servers_per_athanor mint_per_hour athanor_storage_bytes session_ttl_hours
              webhook_max_skew_seconds webhook_idempotency_ttl_seconds
-             directory_serve directory_max_identities directory_log_bytes
-             directory_recovery_reserve_bytes identity_freshness_seconds device_cert_seconds
+             identity_freshness_seconds device_cert_seconds
              clock_skew_seconds confirmation_seconds)
 
   defp stale_violations(entries) do
@@ -337,8 +336,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
                  browser_idle_ms program_silence_ms log_level
                  asset_credential_window_s frame_credential_deadline_s
                  frame_invocation_max frame_invocation_window_ms
-                 directory_serve directory_max_identities directory_log_bytes
-                 directory_recovery_reserve_bytes identity_freshness_seconds
+                 identity_freshness_seconds
                  device_cert_seconds clock_skew_seconds confirmation_seconds
                ))
 
@@ -356,10 +354,6 @@ defmodule Cyfr.PlatformSettingsRosterTest do
 
     test "the identity, device and confirmation settings are Sanctum's, live and read through the store" do
       expected = %{
-        "directory_serve" => {:atom, :off},
-        "directory_max_identities" => {:integer, 100_000},
-        "directory_log_bytes" => {:integer, 1_073_741_824},
-        "directory_recovery_reserve_bytes" => {:integer, 10_485_760},
         "identity_freshness_seconds" => {:duration_s, 300},
         "device_cert_seconds" => {:duration_s, 3_600},
         "clock_skew_seconds" => {:duration_s, 60},
@@ -422,9 +416,8 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       end
     end
 
-    test "zero, a negative and a malformed value are refused; the directory mode is a closed set" do
-      for key <- ~w(directory_max_identities directory_log_bytes directory_recovery_reserve_bytes
-                    identity_freshness_seconds device_cert_seconds clock_skew_seconds
+    test "zero, a negative and a malformed value are refused" do
+      for key <- ~w(identity_freshness_seconds device_cert_seconds clock_skew_seconds
                     confirmation_seconds) do
         {:ok, entry} = Roster.fetch(key)
 
@@ -433,17 +426,6 @@ defmodule Cyfr.PlatformSettingsRosterTest do
         end
 
         assert {:ok, 1} = entry.validator.("1")
-      end
-
-      {:ok, serve} = Roster.fetch("directory_serve")
-
-      for {text, mode} <- [{"off", :off}, {"writer", :writer}, {"mirror", :mirror}] do
-        assert serve.validator.(text) == {:ok, mode}
-        assert serve.validator.(mode) == {:ok, mode}
-      end
-
-      for bad <- ["on", "Writer", "", nil, 1] do
-        assert serve.validator.(bad) == {:error, "must be one of off, writer, mirror"}
       end
     end
 
@@ -491,69 +473,6 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       # host's export roster lists the call that reads them.
       provisioning = Cyfr.Boundaries.sanctum_exports()["Sanctum.Provisioning"]
       assert {:mint_per_hour_range, 0} in provisioning
-    end
-
-    test "the recovery reserve is below the log quota, and a pair not both held is not checked" do
-      assert Roster.below() == [{"directory_recovery_reserve_bytes", "directory_log_bytes"}]
-
-      values = %{"directory_recovery_reserve_bytes" => 10, "directory_log_bytes" => 100}
-      assert Roster.check_below("directory_recovery_reserve_bytes", values) == :ok
-      assert Roster.check_below("directory_log_bytes", values) == :ok
-
-      equal = %{values | "directory_recovery_reserve_bytes" => 100}
-
-      assert Roster.check_below("directory_recovery_reserve_bytes", equal) ==
-               {:error, "must be below directory_log_bytes (100)"}
-
-      assert Roster.check_below("directory_log_bytes", equal) ==
-               {:error, "must be above directory_recovery_reserve_bytes (100)"}
-
-      assert Roster.check_below("directory_log_bytes", %{"directory_log_bytes" => 1}) == :ok
-      assert Roster.check_below("max_athanors", equal) == :ok
-
-      defaults = Map.new(Roster.entries(), &{&1.key, &1.default})
-      assert Roster.check_below("directory_recovery_reserve_bytes", defaults) == :ok
-    end
-
-    test "a pin is held to the bound against the other side as it takes effect, naming the pin" do
-      reserve = "directory_recovery_reserve_bytes"
-      quota = "directory_log_bytes"
-      stored = %{reserve => 900_000_000, quota => 1_073_741_824}
-
-      # The quota pinned under a stored reserve: the quota's variable.
-      assert Roster.check_pinned(%{quota => 536_870_912}, stored) ==
-               {:error,
-                "CYFR_DIRECTORY_LOG_BYTES must be above directory_recovery_reserve_bytes (900000000)"}
-
-      # The reserve pinned over a stored quota: the reserve's.
-      assert Roster.check_pinned(%{reserve => 2_000_000_000}, stored) ==
-               {:error,
-                "CYFR_DIRECTORY_RECOVERY_RESERVE_BYTES must be below directory_log_bytes (1073741824)"}
-
-      # Both pinned: the stored values do not enter, and both variables are named.
-      assert Roster.check_pinned(%{reserve => 5, quota => 5}, stored) ==
-               {:error,
-                "CYFR_DIRECTORY_RECOVERY_RESERVE_BYTES must be below directory_log_bytes (5), " <>
-                  "which CYFR_DIRECTORY_LOG_BYTES pins"}
-
-      assert Roster.check_pinned(%{reserve => 5, quota => 6}, %{reserve => 9, quota => 1}) == :ok
-
-      # A pin that holds passes, and so does a pair the values do not hold
-      # both sides of (the boot's configuration, which holds pins only
-      # against each other).
-      assert Roster.check_pinned(%{quota => 2_000_000_000}, stored) == :ok
-      assert Roster.check_pinned(%{"max_athanors" => 1}, stored) == :ok
-      assert Roster.check_pinned(%{reserve => 2_000_000_000}, %{}) == :ok
-      assert Roster.check_pinned(%{quota => 5}, %{}) == :ok
-
-      # Neither side pinned and out of bound (a stored reserve over the
-      # default a removed deployment row exposes): both settings, and the
-      # variables that can restore the bound.
-      assert Roster.check_pinned(%{"max_athanors" => 1}, %{reserve => 9, quota => 1}) ==
-               {:error,
-                "directory_recovery_reserve_bytes (9) must be below directory_log_bytes (1); " <>
-                  "pin CYFR_DIRECTORY_RECOVERY_RESERVE_BYTES or CYFR_DIRECTORY_LOG_BYTES " <>
-                  "to restore the bound"}
     end
 
     test "absent, only the API rate-limit pair inherits (the MCP pair's value)" do
@@ -1227,39 +1146,20 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       end
     end
 
-    test "a pinned recovery reserve at or above the log quota stops the boot" do
-      with_env(
-        %{
-          "CYFR_DIRECTORY_LOG_BYTES" => "1048576",
-          "CYFR_DIRECTORY_RECOVERY_RESERVE_BYTES" => "1048576"
-        },
-        fn ->
-          assert refusal!() ==
-                   "[Cyfr] FATAL: CYFR_DIRECTORY_RECOVERY_RESERVE_BYTES must be below " <>
-                     "directory_log_bytes (1048576), which CYFR_DIRECTORY_LOG_BYTES pins."
-        end
-      )
+    # No CYFR serves accounts: a .env still naming the account service's
+    # settings names variables this server does not read, and the boot
+    # refuses each by name rather than running without the account service
+    # the operator meant to serve.
+    test "a .env naming a setting of an account service this CYFR would serve refuses the boot, naming it" do
+      for line <-
+            ~w(CYFR_DIRECTORY_SERVE=writer CYFR_DIRECTORY_MAX_IDENTITIES=100000
+                     CYFR_DIRECTORY_LOG_BYTES=1073741824 CYFR_DIRECTORY_RECOVERY_RESERVE_BYTES=10485760) do
+        [name, _value] = String.split(line, "=")
 
-      # One side pinned alone is recorded whatever the default across it:
-      # a stored value may stand there, so the settings process holds the
-      # pin to the store when it settles (platform_settings_test.exs).
-      with_env(%{"CYFR_DIRECTORY_RECOVERY_RESERVE_BYTES" => "2147483648"}, fn ->
-        assert {"directory_recovery_reserve_bytes", 2_147_483_648} in read_prod_config!()[:cyfr][
-                 :deployment_pinned
-               ]
-      end)
-
-      with_env(%{"CYFR_DIRECTORY_LOG_BYTES" => "5242880"}, fn ->
-        assert {"directory_log_bytes", 5_242_880} in read_prod_config!()[:cyfr][
-                 :deployment_pinned
-               ]
-      end)
-
-      with_env(%{"CYFR_DIRECTORY_RECOVERY_RESERVE_BYTES" => "1048576"}, fn ->
-        assert {"directory_recovery_reserve_bytes", 1_048_576} in read_prod_config!()[:cyfr][
-                 :deployment_pinned
-               ]
-      end)
+        with_env_file([line], fn ->
+          assert refusal!() =~ "#{name} is not a variable this server reads"
+        end)
+      end
     end
 
     test "unset, the CORS allowlist is the empty one" do

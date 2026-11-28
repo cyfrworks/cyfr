@@ -16,7 +16,7 @@ import (
 )
 
 // AccountsUnchanged closes the list of what changes with the address.
-const AccountsUnchanged = "Accounts and their passkeys do not change: they live at the account service, not at CYFR's address. A CYFR that serves the account service itself must keep its address."
+const AccountsUnchanged = "Accounts and their passkeys do not change: they live at the account service, not at CYFR's address."
 
 // addressChanges is what changes when the address the server gives out
 // changes with its browser address, shown before the change is made.
