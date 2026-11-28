@@ -55,7 +55,8 @@ type fakeStack struct {
 	stopReceipt          access.Receipt
 	stopErr              error
 	switchErr            error
-	// resuming, when set, is called as recovery begins.
+	// resuming, when set, is called as recovery begins, which then ends
+	// with its ctx.
 	resuming       func()
 	switchReceipt  *access.Receipt
 	addressChanges []string
@@ -228,7 +229,11 @@ func (e *fakeEngine) Lock(holder string) (func(), error) {
 func (e *fakeEngine) Resume(ctx context.Context) ([]access.Receipt, error) {
 	e.s.logLine("resume")
 	if e.s.resuming != nil {
+		// As the engine's recovery, whose docker calls end with ctx.
 		e.s.resuming()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	if err := e.composeRefusal(); err != nil {
 		return nil, err
