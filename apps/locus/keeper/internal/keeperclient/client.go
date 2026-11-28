@@ -82,9 +82,9 @@
 // When the keeper's channel ends, or a line on it cannot be read or
 // written, the client is lost (Lost): every caller waiting on a reply is
 // answered ErrChannelLost, every spawn's owner hears it as its last event,
-// and nothing more reaches anyone. The role ends then: the keeper, which
-// closed its end or will see this one closed, retires every spawn the role
-// held and starts it again alone.
+// and nothing more reaches anyone. The role ends then, which closes its
+// end of the channel: the keeper retires every spawn the role held and
+// starts it again alone.
 //
 // # What leaves the client
 //
@@ -299,12 +299,17 @@ func (c *Client) Cause() error {
 	}
 }
 
-// Close ends the client as a lost channel does.
-func (c *Client) Close() { c.lose(errors.New("the client was closed")) }
+// Close ends the client as a lost channel does, and closes the channel.
+func (c *Client) Close() {
+	c.lose(errors.New("the client was closed"))
+	_ = c.channel.Close()
+}
 
 // lose ends the client once: every caller still waiting is answered
 // ErrChannelLost, every spawn's owner hears it as its last event, and the
-// channel, the attach listener and every relay connection close.
+// attach listener and every relay connection close. The channel is left to
+// the role's end, which closes it: the keeper learns of a role's end by
+// its end alone.
 func (c *Client) lose(cause error) {
 	c.lostOnce.Do(func() {
 		c.mu.Lock()
@@ -329,7 +334,6 @@ func (c *Client) lose(cause error) {
 		}
 		c.asks, c.spawns, c.tokens, c.places, c.named = map[string]*ask{}, map[string]*Spawn{}, map[string]*Spawn{}, map[string]*Place{}, map[string]*Spawn{}
 		c.mu.Unlock()
-		_ = c.channel.Close()
 		_ = c.ln.Close()
 		for _, a := range asks {
 			if a.done != nil {

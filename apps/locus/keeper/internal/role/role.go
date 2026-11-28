@@ -108,7 +108,6 @@ func run(name string, environ []string, stdout, stderr io.Writer, service Servic
 	if err != nil {
 		return fatal(ExitStart, "the "+name+" role's keeper client: "+err.Error())
 	}
-	defer client.Close()
 	address := net.JoinHostPort(settings.Bind, strconv.Itoa(settings.Port))
 	ln, err := net.Listen("tcp", address)
 	if err != nil {

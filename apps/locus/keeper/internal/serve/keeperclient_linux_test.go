@@ -568,20 +568,24 @@ func TestTheKeepersChannelLostAnswersEveryCallerAndOwner(t *testing.T) {
 
 // A line a runner wrote that the client had already read reaches its owner
 // before the close a failed write finds: the runner writes its line and
-// reads no more, the owner, owing its word for the line, writes until a
-// write fails at its bound, and hears the line, then the streams' end
-// (21f6766e2's first case).
+// reads no more; the owner, having taken nothing, writes until a write
+// fails at its bound, the line read by the client long before; and it
+// hears everything it was told before the failure, the line among it,
+// then the streams' end (21f6766e2's first case).
 func TestARunnersLastLineReadBeforeAFailedWriteReachesItsOwnerFirst(t *testing.T) {
 	ck := newClientKeeper(t, false)
 	sp := ck.spawn(t, "s1", `printf 'complete\n' >&3; exec sleep 600`, nil, true)
-	var line keeperclient.Event
-	for line.Kind != evData {
-		line = hear(t, sp)
-	}
-	if string(line.Data) != "complete\n" {
-		t.Fatalf("the runner's line %q", line.Data)
-	}
 	failed(t, sp)
+	var kinds []keeperclient.EventKind
+	var line []byte
+	for len(kinds) < 3 {
+		e := hear(t, sp)
+		kinds = append(kinds, e.Kind)
+		line = append(line, e.Data...)
+	}
+	if !slices.Contains(kinds[:2], evSpawned) || !slices.Contains(kinds[:2], evAttached) || kinds[2] != evData || string(line) != "complete\n" {
+		t.Fatalf("before the close, heard %v and %q", kinds, line)
+	}
 	sp.Taken()
 	sp.Release(0)
 	if h := untilDone(t, sp); !closedThenGone(h.kinds) || len(h.data) != 0 {
