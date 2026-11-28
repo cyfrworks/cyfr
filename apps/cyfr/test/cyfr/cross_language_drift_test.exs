@@ -665,6 +665,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "locus_settings.json" => [
       {"apps/cyfr/test/cyfr/platform_settings_roster_test.exs", ~w(variables)},
+      {"apps/locus/keeper/internal/role/role_test.go", ~w(variables environment reads refusals)},
       {"apps/locus/test/locus/runtime/settings_test.exs",
        ~w(variables environment reads refusals)}
     ],
@@ -789,6 +790,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "worker_api.json" => [
       {"apps/cyfr/test/opus/worker_client_test.exs", ~w(requests status)},
+      {"apps/locus/keeper/internal/role/role_test.go", ~w(window_ms nonces)},
       {"apps/locus/keeper/internal/wire/workerapi/workerapi_test.go",
        ~w(version routes retries timeouts_ms status keeper_refusals report_refusals)},
       {"apps/locus/keeper/internal/wire/workerwire/workerwire_test.go",
