@@ -97,6 +97,11 @@ config :sanctum,
 # `config/runtime.exs` writes the access settings'.
 config :sanctum, :proxy_trust, :none
 
+# The browser address's kind (`Sanctum.browser/0`): none, as every boot
+# that resolves no browser address has. `config/runtime.exs` writes the
+# access settings'.
+config :sanctum, :browser, :none
+
 # How far the server reaches (`Sanctum.exposure/0`): private, as every
 # boot that resolves no browser address is. `config/runtime.exs` writes
 # the access settings'.

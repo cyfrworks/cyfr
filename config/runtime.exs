@@ -407,6 +407,8 @@ if config_env() != :test do
   # (`Sanctum.shared_address/0`).
   config :sanctum, :private_address, private_address
   config :sanctum, :browser_address, access.browser_address
+  # The browser address's kind (`Sanctum.browser/0`), which Settings shows.
+  config :sanctum, :browser, access.browser
 
   # What freshness answers while a directory cannot be read follows the
   # server's exposure (`Sanctum.IdentityFreshness`).
