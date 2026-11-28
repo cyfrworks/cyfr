@@ -12,6 +12,7 @@
 //	cyfr-locus guard-check
 //	cyfr-locus guest-check --kept-root <dir> [--kernel-reporting] [--beside] [-- <command> [args…]]
 //	cyfr-locus image-digest
+//	cyfr-locus role runtime
 //
 // `serve` is the only subcommand an operator runs; `guard-control` is an
 // island's egress guard, which installs its rules and serves the keeper its
@@ -21,7 +22,9 @@
 // as does `guest-check`, which boots one person's machine as the keeper
 // does, has the machine's keeper make and end one space, and reports
 // (package vm). `image-digest` prints the image's identity, which its build
-// writes last (package vm).
+// writes last (package vm). `role` is a role's process, which serve
+// starts in its space with its channel on fd 3 (package role); no
+// deployment starts one this way yet.
 // Every role and spawn is held in a cgroup group of its own, every spawn
 // under one memory bound for all of Locus's work (LOCUS_CORE_RESERVE_BYTES,
 // LOCUS_SERVICE_BYTES), each role's at its LOCUS_<NAME>_CPU_LIMIT, each
@@ -44,6 +47,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/relay"
 	"github.com/cyfr/locus/keeper/internal/retire"
+	"github.com/cyfr/locus/keeper/internal/role"
 	"github.com/cyfr/locus/keeper/internal/serve"
 	"github.com/cyfr/locus/keeper/internal/stage"
 	"github.com/cyfr/locus/keeper/internal/vm"
@@ -73,6 +77,8 @@ func main() {
 		os.Exit(vm.CheckMain(os.Args[2:]))
 	case "image-digest":
 		os.Exit(vm.DigestMain(os.Args[2:]))
+	case "role":
+		os.Exit(role.Main(os.Args[2:]))
 	default:
 		fmt.Fprintln(os.Stderr, "usage: "+serve.Usage)
 		os.Exit(serve.ExitUsage)

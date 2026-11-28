@@ -14,6 +14,7 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/hex"
+	"errors"
 	"regexp"
 	"strconv"
 	"strings"
@@ -32,6 +33,7 @@ type Public [32]byte
 
 var (
 	publicText  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	keyText     = regexp.MustCompile(`^privkey:([0-9a-f]{64}),psk:([0-9a-f]{64})$`)
 	base32Lower = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 )
 
@@ -92,4 +94,26 @@ func Mint() (string, Public, error) {
 	var public Public
 	copy(public[:], k.PublicKey().Bytes())
 	return strings.Join([]string{"privkey:" + hex.EncodeToString(private[:]), "psk:" + hex.EncodeToString(psk[:])}, ","), public, nil
+}
+
+// errKeyText is ParseKey's one refusal. It names the variable and its
+// form and never the value, which is the server's tunnel secret.
+var errKeyText = errors.New(KeyVar + " is not privkey:<64 hex>,psk:<64 hex> with neither key all zero")
+
+// ParseKey reads CYFR_LINK_KEY's text as Mint writes it: the private key
+// and the pre-shared key, 32 bytes each. A zero key of either kind is
+// refused: tailcat takes a zero key as "make a new one" at each start,
+// which would give the server a new address, or its link a new
+// pre-shared key, every time it starts.
+func ParseKey(text string) (private, psk [32]byte, err error) {
+	m := keyText.FindStringSubmatch(text)
+	if m == nil {
+		return private, psk, errKeyText
+	}
+	hex.Decode(private[:], []byte(m[1]))
+	hex.Decode(psk[:], []byte(m[2]))
+	if private == ([32]byte{}) || psk == ([32]byte{}) {
+		return [32]byte{}, [32]byte{}, errKeyText
+	}
+	return private, psk, nil
 }

@@ -2,19 +2,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The identity proof (README.md): `cyfr` releases started as the browser
-# harness starts homes (tests/browser/harness.sh), each a SQLite cell on a
-# `.test` name behind the harness's HTTPS front: the directory dir.test,
-# which serves the account pages and the names beside its log, and a.test,
-# a CYFR that relies on it, with the directory reached by A through a
-# front of this proof's own (front.sh, cells.sh). proof.mjs drives
-# Chromium through an account made at the pages, its sign-in at A, a
-# second recovery code, a key removed and the account replaced with a
-# code, and the account gone; this script answers its asks for the
-# servers' part (`ask-N.json`, answered `answer-N.json`): A's setup token,
-# what A holds, the directory down on purpose and the tombstone, which the
-# directory's platform administrator asks for and confirms with the setup
-# device the release fixture paired with them.
+# The identity proof (README.md): a `cyfr` release started as the browser
+# harness starts homes (tests/browser/harness.sh), a SQLite cell at
+# a.test behind the harness's HTTPS front, which reads its people's
+# accounts at the account service dir.test: the cyfr.run stand-in
+# (tests/registry-stand-in/standin.py), serving the account log, the names
+# beside it and this tree's account pages, reached by A through a front of
+# this proof's own and by the browsers as a routed name (front.sh,
+# cells.sh). proof.mjs drives Chromium through an account made at the
+# pages, its sign-in at A, a second recovery code, a key removed and the
+# account replaced with a code, and the account gone; this script answers
+# its asks for the servers' part (`ask-N.json`, answered `answer-N.json`):
+# A's setup token, what A holds, the account service down on purpose and
+# the account closed for good, which is the account service's operator's
+# act: the stand-in's own tombstone route on its listener.
 #
 # Usage: tests/identity-proof/run.sh
 # Writes identity-proof.json and identity-proof.md into PROOF_OUT (default:
@@ -23,7 +24,7 @@
 # built; IDENTITY_PROOF_FRESHNESS (20) is A's identity_freshness_seconds.
 #
 # Everything it starts is removed when it ends, whether it succeeds or
-# fails: the cells' servers, the directory's front container, the
+# fails: A's server, the account service and its front container, the
 # Playwright container, and the scratch directory with the run's authority
 # key and A's setup token.
 set -euo pipefail
@@ -69,33 +70,20 @@ trap cleanup EXIT
 
 release_build
 
-step "the run's authority and the cells"
+step "the run's authority and the cell"
 browser_authority
-DIR="$WORK/dir"
 A="$WORK/a"
-browser_home "$DIR" dir.test
 browser_home "$A" a.test
 openssl rand -hex 32 | tr -d '\n' >"$SECRETS/setup-a"
 
 identity_directory dir.test
-identity_env "$DIR" CYFR_DIRECTORY_SERVE writer
 identity_reaches_directory "$A" dir.test "CYFR_IDENTITY_FRESHNESS_SECONDS=$FRESH"
 identity_env "$A" CYFR_REGISTRY_URL dir.test
 identity_env "$A" CYFR_SETUP_TOKEN "$(cat "$SECRETS/setup-a")"
 
-step "starting the directory, its front, and A"
-server_start "$DIR"
-identity_front_start "$DIR"
+step "starting the account service, its front, and A"
+identity_standin dir.test
 identity_start "$A"
-
-# The directory's platform administrator, its first person, made by the
-# release fixture with the device its hello pairs with them, which gives
-# the fresh confirmation the tombstone asks of them (fixture.exs).
-step "the directory's platform administrator"
-admin="$(server_fixture "$DIR" person identity-proof-operator)"
-[ -n "$admin" ] || fail "the release fixture made no administrator at the directory"
-ADMIN_TOKEN="$(field "$admin" token)"
-LOG_SECRETS+=("$ADMIN_TOKEN")
 
 # Each step the proof asks for (harness.sh `answer_asks`, which removes
 # each ask before its answer appears).
@@ -120,7 +108,8 @@ answer_ask() {
       ANSWER="{\"mode\": \"$(asked "$ask" mode)\"}"
       ;;
     tombstone)
-      ANSWER="$(identity_fixture "$DIR" tombstone "$(asked "$ask" identifier)" "$ADMIN_TOKEN")"
+      ANSWER="$(curl -sS -m 10 -X POST "$(identity_standin_url dir.test)/stand-in/tombstone/$(asked "$ask" identifier)")" ||
+        ANSWER=""
       ;;
     *) fail "the proof asked for '$op', which this script does not do" ;;
   esac

@@ -4,9 +4,9 @@
 // The directory's front for the cells (front.sh): a TLS listener on the
 // proof's own loopback address, port 443, presenting the certificate the
 // run's authority issued for the directory's name, and forwarding each
-// request to the directory cell's proxy listener as the stack's Caddy
-// forwards to cyfr's (X-Forwarded-For, -Proto and -Host), a WebSocket
-// upgrade included. The homes' directory client reaches it at
+// request to its upstream on 127.0.0.1, the account service's stand-in or
+// a cell's proxy listener, as the stack's Caddy forwards to cyfr's
+// (X-Forwarded-For, -Proto and -Host), a WebSocket upgrade included. The homes' directory client reaches it at
 // https://dir.test, the name each cell's ERL_INETRC maps to this address,
 // and trusts it through the run's authority. The CYFR app's proof
 // (tests/desktop-proof) fronts a CYFR the same way.

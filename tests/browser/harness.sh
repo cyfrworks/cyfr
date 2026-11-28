@@ -47,6 +47,7 @@ BROWSER_HOMES_PORT="${BROWSER_HOMES_PORT:-}"
 # its certificate (`browser_attacker`).
 BROWSER_HOMES=()
 BROWSER_UNSIGNED=()
+BROWSER_ROUTED=()
 BROWSER_ATTACKER=""
 
 # The cell of a proof of one cell: the home `cyfr.test` at `$1` (`$2` the
@@ -225,18 +226,34 @@ browser_unsigned() {
   browser_homes_file
 }
 
-# /authority/homes.json: the run's homes and unsigned names, each with the
-# proxy listener its requests go to and the certificate and key the front
-# presents for it, and the attacker's name with its certificate and key, or
-# null (lib.mjs `readHomes`).
+# A routed name: the service `$1` that is no home, such as an account
+# service a proof starts beside its cells, at the hostname `$2`, whose
+# requests go to its listener on port `$3` of 127.0.0.1, with a
+# certificate for `$2` from the run's authority. The proxy routes it as a
+# home but asks it no readiness check (lib.mjs `startProxy`).
+browser_routed() {
+  local name="$1" host="$2" port="$3"
+  [ -n "$BROWSER_AUTHORITY" ] || fail "no authority: browser_authority comes first"
+  [[ "$host" == *.test ]] || fail "a routed name is a .test name, not '$host'"
+  [[ "$port" =~ ^[0-9]+$ ]] || fail "the routed name $host has no port, but '$port'"
+  browser_certificate "$host"
+  BROWSER_ROUTED+=("$name $host $port $host")
+  browser_homes_file
+}
+
+# /authority/homes.json: the run's homes, unsigned names and routed names,
+# each with the listener its requests go to and the certificate and key
+# the front presents for it, and the attacker's name with its certificate
+# and key, or null (lib.mjs `readHomes`).
 browser_homes_file() {
   local attacker=null
   [ -z "$BROWSER_ATTACKER" ] ||
     attacker="$(printf '{"name":"attacker","host":"%s","cert":"/authority/%s.pem","key":"/authority/%s.key"}' \
       "$BROWSER_ATTACKER" "$BROWSER_ATTACKER" "$BROWSER_ATTACKER")"
-  printf '{"homes":[%s],"unsigned":[%s],"attacker":%s}\n' \
+  printf '{"homes":[%s],"unsigned":[%s],"routed":[%s],"attacker":%s}\n' \
     "$(browser_rows ${BROWSER_HOMES[@]+"${BROWSER_HOMES[@]}"})" \
     "$(browser_rows ${BROWSER_UNSIGNED[@]+"${BROWSER_UNSIGNED[@]}"})" \
+    "$(browser_rows ${BROWSER_ROUTED[@]+"${BROWSER_ROUTED[@]}"})" \
     "$attacker" >"$BROWSER_AUTHORITY/homes.json"
 }
 

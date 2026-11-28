@@ -41,12 +41,12 @@ use zeroize::Zeroizing;
 use crate::assignment::Assignment;
 use crate::auth::AttemptKeys;
 use crate::authority;
-use crate::control::{Event, Message, Meta, Writer};
+use crate::control::{Event, Meta, Writer};
 use crate::engine::{Engine, Failure, Kind};
 use crate::host::{self, Caller, Op, Outcome, Post, Reading};
 use crate::imports::Run;
 use crate::relay::Relay;
-use crate::wire::{Json, MAX_OUTPUT_DEPTH, Unread, decode_base64, depth, read};
+use crate::wire::{Json, MAX_OUTPUT_DEPTH, Unread, decode_base64, read, scan};
 use crate::words;
 
 /// How often a running attempt renews its lease.
@@ -153,7 +153,7 @@ impl Host {
         let count = notes.entry(kind).or_insert(0);
         *count += 1;
         if *count == 1 {
-            eprintln!("cyfr-runner: {}", line());
+            crate::log_line!("cyfr-runner: {}", line());
         }
     }
 
@@ -162,7 +162,7 @@ impl Host {
         let notes = std::mem::take(&mut *self.notes.lock().expect("the attempt's notes"));
         for (kind, count) in notes {
             if count > 1 {
-                eprintln!(
+                crate::log_line!(
                     "cyfr-runner: {} logged {kind} {} more times",
                     self.execution_id(),
                     count - 1
@@ -234,16 +234,31 @@ impl Host {
 
     /// Send one operator event once the control channel's queue has room,
     /// so a guest whose calls cause events is paced by the service's
-    /// reading of them. One no line carries is dropped and noted by its
-    /// name; one the channel no longer takes is dropped.
+    /// reading of them, and within the runner's events' budget, so a guest
+    /// that loops on calls the runner answers itself is bounded too. One no
+    /// line carries is dropped and noted by its name, one past the budget
+    /// dropped and noted, each once an attempt with its count at the end
+    /// (`note`); one the channel no longer takes is dropped.
     pub async fn event(&self, event: Event) {
         let name = event.name;
-        if let Err(crate::control::Unwritten::Invalid(_)) =
-            self.control.send(&Message::Event(event)).await
-        {
-            self.note("an event no line carries", || {
-                format!("the event {name} carries no line, and is not sent")
-            });
+        match self.control.event(event).await {
+            Err(crate::control::Unwritten::Invalid(_)) => {
+                self.note("an event no line carries", || {
+                    format!("the event {name} carries no line, and is not sent")
+                });
+            }
+            Err(crate::control::Unwritten::OverBudget) => {
+                self.note("an event past the runner's budget", || {
+                    format!(
+                        "{}'s events are past the runner's budget of {} at once and {} a second; \
+                         the event {name} and the rest past it are not sent",
+                        self.execution_id(),
+                        crate::control::EVENT_BURST,
+                        crate::control::EVENTS_PER_SECOND
+                    )
+                });
+            }
+            Ok(()) | Err(crate::control::Unwritten::Closed) => {}
         }
     }
 
@@ -348,7 +363,7 @@ async fn attempt(
     ) {
         (Ok(authority), Some(kind)) => (authority, kind),
         _ => {
-            eprintln!(
+            crate::log_line!(
                 "cyfr-runner: {} cannot run its assignment",
                 assignment.execution_id
             );
@@ -485,7 +500,7 @@ async fn attached(start: &Start, host: &Host) -> Result<Fields, (Ended, Answer)>
 }
 
 fn left_open(assignment: &Assignment, why: &str) -> (Ended, Answer) {
-    eprintln!(
+    crate::log_line!(
         "cyfr-runner: {} is left open: {why}",
         assignment.execution_id
     );
@@ -537,7 +552,7 @@ async fn execute(
     };
     drop(turn);
     match engine.run(kind, &component, imports, &input).await {
-        Ok(output) if depth(output.as_bytes()) > MAX_OUTPUT_DEPTH => {
+        Ok(output) if scan(output.as_bytes()).depth > MAX_OUTPUT_DEPTH => {
             Run_::Failed(words::output_too_deep())
         }
         Ok(output) => match read(output.as_bytes()) {
@@ -550,12 +565,12 @@ async fn execute(
     }
 }
 
-// The parser's reason a guest's output is no JSON: a position, never the
-// output's bytes.
+// The reader's reason a guest's output is no JSON: what it met and where,
+// never the output's bytes.
 fn not_json(output: &str) -> String {
-    match serde_json::from_str::<serde::de::IgnoredAny>(output) {
-        Err(reason) => format!("{}: {reason}", words::OUTPUT_NOT_JSON),
-        Ok(_) => words::OUTPUT_NOT_JSON.to_owned(),
+    match crate::wire::malformed(output.as_bytes()) {
+        Some(reason) => format!("{}: {reason}", words::OUTPUT_NOT_JSON),
+        None => words::OUTPUT_NOT_JSON.to_owned(),
     }
 }
 
@@ -573,7 +588,7 @@ async fn fetch(host: &Host, digest: &str) -> Result<Vec<u8>, String> {
         _ => None,
     };
     let Some(bytes) = bytes else {
-        eprintln!("cyfr-runner: the artifact {digest} was not fetched");
+        crate::log_line!("cyfr-runner: the artifact {digest} was not fetched");
         return Err(words::NOT_FETCHED.to_owned());
     };
     if crate::engine::digest(&bytes) != digest {
@@ -638,7 +653,7 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
         _ => None,
     };
     if recorded.is_none() {
-        eprintln!(
+        crate::log_line!(
             "cyfr-runner: {}'s {op} was refused or not answered",
             host.execution_id()
         );

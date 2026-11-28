@@ -10,13 +10,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 )
 
 // vectors is tests/fixtures/link.json, which Cyfr.RuntimeConfig reads
-// too.
+// too: the package's one reader of it, which the grammar's and the
+// service's tests read through.
 type vectors struct {
 	Names []struct {
 		Why     string `json:"why"`
@@ -30,6 +30,35 @@ type vectors struct {
 		Value string `json:"value"`
 		Why   string `json:"why"`
 	} `json:"refused"`
+	Links []struct {
+		Why     string `json:"why"`
+		Text    string `json:"text"`
+		Port    int    `json:"port"`
+		Tailcat string `json:"tailcat"`
+		Role    string `json:"role"`
+		Secret  string `json:"secret"`
+		Public  string `json:"public"`
+	} `json:"links"`
+	LinkRefusals []struct {
+		Why   string `json:"why"`
+		Text  string `json:"text"`
+		Newer bool   `json:"newer"`
+	} `json:"link_refusals"`
+	Control struct {
+		Path         string `json:"path"`
+		Protocol     string `json:"protocol"`
+		SecretHeader string `json:"secret_header"`
+		PeerHeader   string `json:"peer_header"`
+	} `json:"control"`
+	Messages []struct {
+		Why     string          `json:"why"`
+		From    string          `json:"from"`
+		Message json.RawMessage `json:"message"`
+	} `json:"messages"`
+	MessageRefusals []struct {
+		Why  string `json:"why"`
+		Text string `json:"text"`
+	} `json:"message_refusals"`
 }
 
 func readVectors(t *testing.T) vectors {
@@ -42,13 +71,12 @@ func readVectors(t *testing.T) vectors {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Names) == 0 || len(v.Refused) == 0 {
+	if len(v.Names) == 0 || len(v.Refused) == 0 || len(v.Links) == 0 || len(v.LinkRefusals) == 0 ||
+		v.Control.Path == "" || len(v.Messages) == 0 || len(v.MessageRefusals) == 0 {
 		t.Fatal("link.json has an empty or missing section")
 	}
 	return v
 }
-
-var keyText = regexp.MustCompile(`^privkey:([0-9a-f]{64}),psk:([0-9a-f]{64})$`)
 
 // publicOf is the public half of CYFR_LINK_KEY's private key, through
 // crypto/ecdh.

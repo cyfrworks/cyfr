@@ -63,15 +63,23 @@ const MAX_BODY = 256 * 1024;
 // How long a home has to answer the check that it answers at all.
 const HOME_ANSWER_MS = 10_000;
 
-// The run's homes, the names its authority did not sign and the attacker's
-// name when the run has one (/authority/homes.json, harness.sh
+// The run's homes, the names its authority did not sign, the routed names
+// (services that are no home, harness.sh `browser_routed`) and the
+// attacker's name when the run has one (/authority/homes.json, harness.sh
 // `browser_homes_file`): each with its name, hostname, origin and the
-// certificate and key the front presents for it, and a home's and an
-// unsigned name's the port of the proxy listener its requests go to.
+// certificate and key the front presents for it, and a home's, an unsigned
+// name's and a routed name's the port of the listener its requests go to.
 export function readHomes(file = `${AUTHORITY}/homes.json`) {
-  const { homes, unsigned, attacker = null } = JSON.parse(readFileSync(file, "utf8"));
+  const { homes, unsigned, routed, attacker = null } = JSON.parse(readFileSync(file, "utf8"));
   const site = (row) => ({ ...row, origin: `https://${row.host}` });
-  return { homes: homes.map(site), unsigned: unsigned.map(site), attacker: attacker && site(attacker) };
+  return { homes: homes.map(site), unsigned: unsigned.map(site), routed: routed.map(site), attacker: attacker && site(attacker) };
+}
+
+// The routed name `name` among `routed` (`readHomes`), or a throw naming it.
+export function routedNamed(routed, name) {
+  const found = routed.find((r) => r.name === name);
+  if (!found) throw new Error(`the run routes no service named ${name}`);
+  return found;
 }
 
 // The home of `host` among `homes` (`readHomes`), or a throw naming it.

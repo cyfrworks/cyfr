@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The approval proof (README.md): `cyfr` releases started as the browser
-# harness starts homes (tests/browser/harness.sh), home.test and the
-# directory dir.test behind the harness's HTTPS front, home.test reaching
-# the directory through the identity proof's front
-# (tests/identity-proof/front.sh and cells.sh). In Chromium (proof.mjs)
-# one person makes her account at the directory's pages and sets home.test
+# The approval proof (README.md): a `cyfr` release started as the browser
+# harness starts homes (tests/browser/harness.sh), home.test behind the
+# harness's HTTPS front, reading accounts at the account service dir.test,
+# the cyfr.run stand-in serving this tree's account pages, through the
+# identity proof's front (tests/identity-proof/front.sh `identity_standin`,
+# and cells.sh). In Chromium (proof.mjs) one person makes her account at
+# the account service's pages and sets home.test
 # up by signing in with it, then grants the tincture approval-probe on the
 # Components page: a
 # dependency's need its publisher provides takes no key, two entries of one
@@ -128,22 +129,18 @@ with open(sys.argv[2] + '/index.html', 'w') as out:
 
 release_build
 
-step "the run's authority, the home home.test and the directory dir.test"
+step "the run's authority and the home home.test"
 browser_authority
 CELL="$WORK/home"
-DIR="$WORK/dir"
 browser_home "$CELL" home.test
-browser_home "$DIR" dir.test
 openssl rand -hex 32 | tr -d '\n' >"$WORK/setup-token"
 identity_directory dir.test
-identity_env "$DIR" CYFR_DIRECTORY_SERVE writer
 identity_reaches_directory "$CELL" dir.test
 identity_env "$CELL" CYFR_REGISTRY_URL dir.test
 identity_env "$CELL" CYFR_SETUP_TOKEN "$(cat "$WORK/setup-token")"
 
-step "starting the directory, its front, and home.test on fresh SQLite cells"
-server_start "$DIR"
-identity_front_start "$DIR"
+step "starting the account service dir.test, its front, and home.test on a fresh SQLite cell"
+identity_standin dir.test
 identity_start "$CELL"
 
 # The person, once she signed in in the browser (`signed_in`).

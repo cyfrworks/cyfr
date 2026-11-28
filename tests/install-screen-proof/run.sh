@@ -79,9 +79,10 @@
 # :latest, and each only warns. Then, in the terminal that predates the
 # docker group, cyfr down, cyfr up again, cyfr backup and cyfr access
 # status each reach Docker as cyfr up does. Nothing reaches cyfr.run: each guest drops every packet to its
-# addresses, and the box serves its own account service, the directory and
-# registry it names (lib.sh, cyfr_run_guard, account_settings and
-# account_service).
+# addresses, and the box reads its accounts at the cyfr.run stand-in the
+# run stands in its guest at https://dir.test, the directory and registry
+# it names (lib.sh, cyfr_run_guard, account_standin, account_settings,
+# account_trust and account_service).
 #
 # Evidence goes under DIR (default a fresh
 # ${TMPDIR:-/tmp}/<run prefix>cyfr-evidence.install-screen.XXXXXX, printed, which
@@ -264,12 +265,14 @@ screen_runs() {
     up" >"$GUEST_DIR/screen.txt" 2>&1
 }
 
-# After a boot with CYFR up: the screen, CYFR answering again, then the
-# shell's next look at it.
+# After a boot with CYFR up: the screen, CYFR answering again and trusting
+# the run's authority before anything reads an account, then the shell's
+# next look at it.
 screen_back() {
   screen_runs || fail "labwc and the CYFR app did not start on tty1 ($GUEST_DIR/screen.txt)"
   guest_ssh "for n in \$(seq 1 90); do curl -s -o /dev/null --max-time 2 http://localhost:4000/ && exit 0; sleep 2; done; exit 1" ||
     fail "CYFR did not come back after the reboot"
+  account_trust "boot-$REBOOTS"
   sleep 25
 }
 
@@ -328,7 +331,8 @@ device_setup_shown() {
 # session bus of its own, and the app's setup screen, pressed on the
 # guest's display as a person presses it, sets up and starts a second
 # CYFR there through the real sg and opens it at its first person's page. Its docker-compose.yml and .env.example
-# are ~/cyfr's, this tree's server and the box its own account service,
+# are ~/cyfr's, this tree's server reading accounts at the guest's
+# account service, with its inetrc and authority in its own data folder,
 # which the scaffold download keeps, so nothing reaches cyfr.run. The app
 # keeps what it keeps under a home of its own, removed with labwc, so the
 # power-on journey meets nothing of it; the CYFR is taken down, its
@@ -337,9 +341,9 @@ device_setup_shown() {
 setup_in_the_app_before_the_group() {
   local status
   step "cyfr setup opens the CYFR app, from the terminal that started before the group"
-  guest_ssh 'mkdir ~/setup-here ~/setup-home && cd ~/setup-here && cp ~/cyfr/docker-compose.yml . &&
-    grep -vE "^(CYFR_DIRECTORY_SERVE|CYFR_REGISTRY_URL|CYFR_DIRECTORY_URL|CYFR_PRIVATE_EGRESS_TARGETS|CYFR_GITHUB_CLIENT_ID|CYFR_GOOGLE_CLIENT_ID)=" ~/cyfr/.env.example >.env.example &&
-    grep -E "^(CYFR_DIRECTORY_SERVE|CYFR_REGISTRY_URL|CYFR_DIRECTORY_URL|CYFR_PRIVATE_EGRESS_TARGETS)=" ~/cyfr/.env >>.env.example' \
+  guest_ssh 'mkdir -p ~/setup-here/data ~/setup-home && cd ~/setup-here && cp ~/cyfr/docker-compose.yml . && cp -r ~/cyfr/data/proof data/ &&
+    grep -vE "^(CYFR_REGISTRY_URL|CYFR_DIRECTORY_URL|CYFR_PRIVATE_EGRESS_TARGETS|ERL_INETRC|CYFR_GITHUB_CLIENT_ID|CYFR_GOOGLE_CLIENT_ID)=" ~/cyfr/.env.example >.env.example &&
+    grep -E "^(CYFR_REGISTRY_URL|CYFR_DIRECTORY_URL|CYFR_PRIVATE_EGRESS_TARGETS|ERL_INETRC)=" ~/cyfr/.env >>.env.example' \
     >"$GUEST_DIR/setup-here-project.txt" 2>&1 || fail "the setup's project was not made ($GUEST_DIR/setup-here-project.txt)"
   # The guest's virtio display has no 3D, as for the screen's service.
   pane_type 'cd ~/setup-here && HOME=/home/proof/setup-home WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 dbus-run-session -- labwc -s "cyfr setup"; echo "setup exit status $?"' ||
@@ -446,16 +450,17 @@ docker_from_that_terminal() {
   done
 }
 
-# box_install: on the guest under way, the install script typed into
-# tty1's terminal, cyfr init with its screen, this tree's server in the
-# release's place and the box made its own account service in .env, cyfr
-# up, then a reboot: the screen starts, locked to its own pages, and the
-# account service answers.
+# box_install: on the guest under way, the account service in the guest,
+# the install script typed into tty1's terminal, cyfr init with its
+# screen, this tree's server in the release's place and the account
+# service named in .env, cyfr up, then a reboot: the screen starts, locked
+# to its own pages, and the account service answers.
 box_install() {
   local code running
   REBOOTS=0
   printf '%s (%s)\n' "$STAND_IN" "$OUT/candidate.txt" | tee -a "$GUEST_DIR/results.txt"
   cyfr_run_guard
+  account_standin
   box_helpers
   guest_copy_in "$ROOT/scripts/install.sh" install.sh || fail "the install script was not copied into the guest"
 
@@ -504,7 +509,7 @@ box_install() {
   check "no package is left behind, in the account's home or anywhere under /tmp, where root stages ($GUEST_DIR/left-packages.txt)" packages_left_none
   pane_step_end init
 
-  step "this tree's server and Locus images in the scaffold's place, and the box its own account service in .env"
+  step "this tree's server and Locus images in the scaffold's place, and the guest's account service in .env"
   candidate_server_load
   account_settings
 
@@ -588,6 +593,13 @@ added = [e["key"]["kid"] for e in log["entries"] if e["kind"] == "add_key"]
 sys.exit(0 if handle["identifier"] == holder.get("identifier") == log["identifier"] and kid in added else 1)' \
     "$GUEST_DIR/handle-saved.json" "$GUEST_DIR/holder-saved.json" "$GUEST_DIR/log-saved.json"
   check "the box keeps its client at CYFR beside its key" guest_ssh 'grep -q "\"client_id\": *\"pcl_" ~/.cyfr/device/homes.json'
+  # The box's CYFR read the account's log at the stand-in from its own
+  # container, at the guest's Docker bridge gateway: a request from an
+  # address other than the guest's loopback, where the screen and this
+  # proof ask.
+  account_seen signed-in
+  check "the box's CYFR read the account's log at the guest's account service from its container (standin-signed-in.txt)" \
+    sh -c 'grep -E "^standin: [0-9.]+ \"GET /directory/v1/$2" "$1" | grep -qvE "^standin: 127\.0\.0\.1 "' sh "$GUEST_DIR/standin-signed-in.txt" "$id"
   check "the screen sends CYFR the session cookie Prism opened with" screen_cookie prism
   check "the home serves that cookie on a page that needs a session$(uncaptured prism)" cookie_is in prism
 
@@ -1071,7 +1083,7 @@ clean_install() {
     guest_ssh "curl -s --max-time 10 -H 'Origin: http://127.0.0.1:7340' -d x=y http://127.0.0.1:7340/passphrase" >"$GUEST_DIR/shell-drawn.html" 2>&1
     SECRET=$(sed -n 's/.*<p class="code">\([a-z ]*\)<\/p>.*/\1/p' "$GUEST_DIR/shell-drawn.html" | head -n 1)
     check "a draw answers its own request a six-word passphrase" sh -c '[ "$(printf %s "$1" | wc -w)" = 6 ]' sh "$SECRET"
-    printf 'alice\t123456\t123456\n' | guest_keys || fail "QMP did not type"
+    printf 'alice\t123456\t123456\t \n' | guest_keys || fail "QMP did not type"
     sleep 5
     shell_page six-digits
     check "without a chip six digits are refused" grep -q 'needs the six-word passphrase' "$GUEST_DIR/shell-six-digits.html"
@@ -1081,7 +1093,16 @@ clean_install() {
     SECRET=$(printf '%06d' $((RANDOM % 1000000)))
     KIND=chip SECRET_NAME=PIN
   fi
-  printf 'alice\t%s\t%s\n' "$SECRET" "$SECRET" | guest_keys || fail "QMP did not type"
+  # The account service names a policy: the setup page's form offers its
+  # terms after the second field, read here from the page as the guest's
+  # loopback serves it, never off the display, where the screen's keyboard
+  # may cover that line. Each line typed ticks it (Tab, Space) before
+  # Enter; the six digits above meet the PIN's refusal all the same, which
+  # the shell says before it reads the terms.
+  shell_page terms
+  check "the setup page offers the account service's terms, $ACCOUNT_SERVICE/v1/legal/version" \
+    grep -qF "I accept the terms at $ACCOUNT_SERVICE/v1/legal/version" "$GUEST_DIR/shell-terms.html"
+  printf 'alice\t%s\t%s\t \n' "$SECRET" "$SECRET" | guest_keys || fail "QMP did not type"
   sleep 15
   guest_ssh 'stat -c %a ~/.cyfr/device/holder.json && cat ~/.cyfr/device/holder.json' >"$GUEST_DIR/holder.txt" 2>&1
   check "the key record is the box's alone, mode 600" sh -c '[ "$(head -n 1 "$1")" = 600 ]' sh "$GUEST_DIR/holder.txt"
@@ -1091,6 +1112,10 @@ clean_install() {
   shell_page recovery
   if grep -q 'Your recovery code' "$GUEST_DIR/shell-recovery.html"; then
     screen_signed_in
+  elif grep -q 'accept the terms' "$GUEST_DIR/shell-recovery.html"; then
+    check "the setup page made the account: it says the account service's terms were not accepted (shell-recovery.html)" false
+  elif grep -q 'account service could not be reached' "$GUEST_DIR/shell-recovery.html"; then
+    check "the setup page made the account: it says the account service could not be reached (shell-recovery.html)" false
   else
     check "the setup page shows the account's recovery code (it shows shell-recovery.html)" false
   fi
@@ -1228,6 +1253,13 @@ active" ]' sh "$GUEST_DIR/vt-after.txt"
   check "the CYFR app's package is removed, its program with it" guest_ssh '[ "$(dpkg-query -W -f "\${db:Status-Status}" cyfr-desktop 2>/dev/null)" != installed ] && [ ! -e /opt/cyfr/CYFR ]'
   check "Docker and the packages stay" guest_ssh 'docker info >/dev/null && dpkg-query -W -f "\${db:Status-Status}" docker.io cosign | grep -qx installedinstalled'
   cyfr_run_guarded end final
+  # Whether the box's screen loaded a page of the account service: any of
+  # its pages asked from the guest's loopback, where the screen asks (the
+  # shell asks its configuration and the logs, this proof the names and
+  # the logs). An observation, never a check.
+  account_seen end
+  echo "observed: the account service answered $(grep -cE '^standin: 127\.0\.0\.1 "GET /account/(new|sign|add|recover|devices|sw\.js|account\.js|account\.css)[ ?#]' "$GUEST_DIR/standin-end.txt") requests for its pages from the guest's loopback (standin-end.txt)" |
+    tee -a "$GUEST_DIR/results.txt"
   guest_journal
   proof_guest_stop "$GUEST" "$GUEST_DIR"
   part_verdict clean
