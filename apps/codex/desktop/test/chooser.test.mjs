@@ -683,7 +683,7 @@ test("Ways in shows how the folder's CYFR is reached, shows the change pressed, 
   const refused = "How CYFR is reached changed after the change was shown to you (it is now: Who can reach CYFR: only this computer). Nothing was changed. Run the command again to review the change."
   const {$, went} = await chooser("", {folder: "/home/ada/cyfr", found: true}, {}, "#road=words", {docker: [{docker: {ready: true}}],
     setup: {"/bootstrap/ways": [{folder: "/home/ada/cyfr", ways: now}],
-      "/bootstrap/preview": [{ways: {...now, preview, old: "old digest", new: "new digest"}}],
+      "/bootstrap/preview": [{ways: {...now, preview}}],
       "/bootstrap/change": [{ways: {...now, error: refused}}]}})
   $("here").fire("click")
   await settled()
@@ -717,12 +717,74 @@ test("Ways in shows how the folder's CYFR is reached, shows the change pressed, 
 
   $("make").fire("click")
   await settled()
-  assert.deepEqual(went.asked.at(-1), ["/bootstrap/change",
-    {picks: 0, way: {kind: "domain", domain: "cyfr.example.com", acme_email: "ops@example.com", old: "old digest", new: "new digest"}}])
+  // cyfr keeps the change it showed: the page names nothing of it.
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/change", {picks: 0}])
   assert.equal($("notice").textContent, refused)
   assert.equal($("make").hidden, true)
   assert.equal($("leave").hidden, false)
+  // Refused, nothing changed: the change can be shown again.
+  assert.equal($("show").hidden, false)
 })
+
+// The form leaves every judgement of what was typed to the engine: no
+// field of it is checked by the page or the engine's window, so a value a
+// browser would refuse, in a field the kind chosen hides too, never holds
+// a submit.
+test("Ways in's form is checked by the engine alone", () => {
+  assert.match(page, /<form id="way" novalidate>/)
+  for (const [tag] of page.matchAll(/<input [^>]*>/g)) {
+    if (!/id="(domain|acmeemail|publish)"/.test(tag)) continue
+    assert.doesNotMatch(tag, /\b(type="email"|required|pattern=)/, tag)
+  }
+})
+
+test("a preview answered after the form was edited is not shown, and nothing can be made of it", async () => {
+  const kinds = [{kind: "none", who: "only this computer"}, {kind: "domain", who: "anyone on the internet, who still has to sign in", options: ["domain", "acme-email"]}]
+  const now = {kind: "none", private: "http://h-xeypbemm44chehc5.localhost:4000", kinds}
+  let answer
+  const held = new Promise((resolve) => { answer = resolve })
+  const {$, went} = await chooser("", {folder: "/home/ada/cyfr", found: true}, {}, "#road=words", {docker: [{docker: {ready: true}}],
+    setup: {"/bootstrap/ways": [{ways: now}], "/bootstrap/preview": [held]}})
+  $("here").fire("click")
+  await settled()
+  $("wayin").fire("click")
+  await settled()
+  const [none, domain] = $("kinds").children.map((l) => l.children[0])
+  none.checked = false
+  domain.checked = true
+  $("way").fire("input")
+  $("domain").value = "cyfr.example.com"
+  $("way").fire("submit")
+  await settled()
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/preview", {picks: 0, way: {kind: "domain", domain: "cyfr.example.com", acme_email: ""}}])
+  $("domain").value = "elsewhere.example.com"
+  $("way").fire("input")
+  answer({ways: {...now, preview: ["CYFR will be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine."]}})
+  await settled()
+  await settled()
+  assert.deepEqual([$("shown").hidden, $("make").hidden, $("show").hidden], [true, true, false])
+  assert.equal($("notice").textContent, "")
+})
+
+test("a change whose outcome the app does not know says the engine's sentence and offers only Back", async () => {
+  const kinds = [{kind: "none", who: "only this computer"}, {kind: "domain", who: "anyone on the internet, who still has to sign in", options: ["domain"]}]
+  const now = {kind: "none", private: "http://h-xeypbemm44chehc5.localhost:4000", kinds}
+  const unknown = "This command lost track of the change before it finished (setup's work ended before it finished (signal: killed)), so it may have been applied. Do not ask for it again: run `cyfr access --resume`, which finishes it under the lock and reports what happened."
+  const {$} = await chooser("", {folder: "/home/ada/cyfr", found: true}, {}, "#road=words", {docker: [{docker: {ready: true}}],
+    setup: {"/bootstrap/ways": [{ways: now}], "/bootstrap/preview": [{ways: {...now, preview: ["CYFR will be reached from this computer."]}}],
+      "/bootstrap/change": [{ways: {error: unknown}}]}})
+  $("here").fire("click")
+  await settled()
+  $("wayin").fire("click")
+  await settled()
+  $("way").fire("submit")
+  await settled()
+  $("make").fire("click")
+  await settled()
+  assert.equal($("notice").textContent, unknown)
+  assert.deepEqual([$("show").hidden, $("make").hidden, $("keep").hidden, $("leave").hidden], [true, true, true, false])
+})
+
 
 test("a change shown is made only as shown: an edit after it hides Make this change, and Keep it as it is changes nothing", async () => {
   const kinds = [{kind: "none", who: "only this computer"}, {kind: "proxy", who: "whoever your own proxy lets through, who still has to sign in", options: ["domain", "publish"]}]

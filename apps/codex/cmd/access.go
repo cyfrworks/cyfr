@@ -739,49 +739,30 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	if !yes && !askTerminal() {
 		return showUnconfirmed(ctx, target, o, out)
 	}
-	// The switch starts the stack.
-	if err := ensureAppArmor(ctx, out, "cyfr access browser "+browser); err != nil {
-		return err
-	}
-
-	e, unlock, _, err := openLocked(ctx, "access browser "+browser, out)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-
 	in := bufio.NewReader(askInput)
 	choice := joinChoice{optionsGiven: o.hostname != "" || o.keyFile != "", onAuthURL: openJoinLink(o.noOpen, out)}
 	if !yes {
 		choice.confirm = askJoin(ctx, in, out, o)
 	}
-	p, join, err := previewTarget(ctx, e, target, id, o, key, out, choice)
-	if errors.Is(err, errDeclined) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	// Whether anyone can be signed in or connected at the old address: no
-	// one can on a CYFR that never booted, nor on one whose log says no
-	// one is set up (readSetUp). Read before the switch restarts cyfr;
-	// anything else keeps the list.
-	fresh, read := neverBooted(), setUpUnknown
-	if len(p.AddressChanges) > 0 && !fresh {
-		if head, herr := e.Head(); herr == nil {
-			read = readSetUp(ctx, e, head)
+	err = confirmedChange(ctx, target, id, out, true, func(e stackEngine) (accessChange, error) {
+		p, join, err := previewTarget(ctx, e, target, id, o, key, out, choice)
+		if err != nil {
+			return accessChange{}, err
 		}
-	}
-	printPreview(out, p, !fresh && read != setUpNone)
-	if !yes {
+		c := accessChange{p: p, join: join}
+		c.fresh, c.read = setUpAt(ctx, e, p)
+		printPreview(out, p, c.consequences())
+		if yes {
+			return c, nil
+		}
 		a, err := ask(ctx, in, out, "Make this change? (yes/no)", "no")
 		if err != nil {
 			// What the join before the question did stands; the
 			// change is not made.
 			if stands := joinStands(join, p.New.Host); stands != "" {
-				return interruption{errors.New("Interrupted. " + stands)}
+				return accessChange{}, interruption{errors.New("Interrupted. " + stands)}
 			}
-			return interruption{errQuestionInterrupted}
+			return accessChange{}, interruption{errQuestionInterrupted}
 		}
 		if a = strings.ToLower(a); a != "yes" && a != "y" {
 			if stands := joinStands(join, p.New.Host); stands != "" {
@@ -789,15 +770,74 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 			} else {
 				fmt.Fprintln(out, "Nothing changed.")
 			}
-			return nil
+			return accessChange{}, errDeclined
+		}
+		return c, nil
+	})
+	if errors.Is(err, errDeclined) {
+		return nil
+	}
+	return err
+}
+
+// accessChange is a change worked out under the lock as the confirmed path
+// shows it: its preview, the tailnet join it made, and whether anyone can
+// be signed in or connected at the old address (setUpAt).
+type accessChange struct {
+	p     access.Preview
+	join  joined
+	fresh bool
+	read  setUp
+}
+
+// consequences is whether the change's preview lists what an address
+// change breaks: unless CYFR never booted here, or its log says no one is
+// set up on it.
+func (c accessChange) consequences() bool { return !c.fresh && c.read != setUpNone }
+
+// setUpAt is whether anyone can be signed in or connected at the old
+// address of preview p, the one rule a preview's list of what an address
+// change breaks follows: no one can on a CYFR that never booted in the
+// working directory (fresh), nor on one whose log says no one is set up
+// (readSetUp); anything else keeps the list. Read before a switch restarts
+// cyfr.
+func setUpAt(ctx context.Context, e stackEngine, p access.Preview) (fresh bool, read setUp) {
+	fresh, read = neverBooted(), setUpUnknown
+	if len(p.AddressChanges) > 0 && !fresh {
+		if head, err := e.Head(); err == nil {
+			read = readSetUp(ctx, e, head)
 		}
 	}
+	return fresh, read
+}
 
-	// The switch runs to its end once it begins: an interrupt then is the
-	// journal's to recover, never a half-made change this command walks
-	// away from.
+// confirmedChange is cyfr access browser's confirmed path to target, the
+// command's and the CYFR app's alike, in the working directory: the
+// AppArmor check; the lock with recovery; confirm, which works the change
+// out under the lock, shows it and answers whether to make it (an error,
+// errDeclined among them, makes none); the switch, request id id, which
+// runs to its end once it begins: an interrupt then is the journal's to
+// recover, never a half-made change walked away from; and the sentences it
+// ends on. addresses adds the command's own close: CYFR's addresses with
+// the browser address's QR code, and the setup link of a CYFR no one is
+// set up on.
+func confirmedChange(ctx context.Context, target access.Target, id string, out io.Writer, addresses bool, confirm func(stackEngine) (accessChange, error)) error {
+	// The switch starts the stack.
+	if err := ensureAppArmor(ctx, out, "cyfr access browser "+target.Browser); err != nil {
+		return err
+	}
+	e, unlock, _, err := openLocked(ctx, "access browser "+target.Browser, out)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	c, err := confirm(e)
+	if err != nil {
+		return err
+	}
+	p := c.p
 	err = answerFailure(e.Switch(context.WithoutCancel(ctx), access.SwitchRequest{
-		ID: id, Target: target, JoinID: join.id, OldDigest: p.OldDigest, NewDigest: p.NewDigest,
+		ID: id, Target: target, JoinID: c.join.id, OldDigest: p.OldDigest, NewDigest: p.NewDigest,
 	}))
 	if local := (startedLocally{}); err != nil && !errors.As(err, &local) {
 		return err
@@ -807,7 +847,9 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 		if p.Reopen {
 			printTailscale(ctx, e, out)
 		}
-		printAddress(out, p.NewWords)
+		if addresses {
+			printAddress(out, p.NewWords)
+		}
 		if p.New.Browser == access.BrowserProxy {
 			fmt.Fprintln(out, proxyTrustLimit(p.New.Publish))
 		}
@@ -817,12 +859,12 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	// address. One someone is set up on needs nothing more said: the
 	// preview listed what changes, and the screen reads the folder each
 	// time it starts.
-	if len(p.AddressChanges) > 0 {
+	if addresses && len(p.AddressChanges) > 0 {
 		values, _ := access.ReadEnvValues(".env")
 		switch {
-		case fresh:
+		case c.fresh:
 			fmt.Fprintln(out, upThenSetup(hyperlink(out, setupLink(p.NewWords.Shared(), values))))
-		case read == setUpNone:
+		case c.read == setUpNone:
 			setupNext(out, p.New, p.NewWords)
 		}
 	}
@@ -1022,10 +1064,10 @@ func runAccessStatus(ctx context.Context, out io.Writer) error {
 
 // accessInFolder is cyfr access browser's steps for the CYFR app, in
 // setup's work, for the CYFR in dir: look reads how it is reached; preview
-// shows the change to the way asked as the command shows it with no
-// terminal to confirm on (showUnconfirmed), read without the lock; change
-// makes it as the command does once confirmed, under the lock with
-// recovery first, a switch bound to the two digests the preview showed. A
+// shows the change to the way asked as the command's confirmed path shows
+// it, its list of what an address change breaks by the same rule
+// (setUpAt), without the lock, which only the change takes; change makes
+// the change that preview showed, on that path (changeInFolder). A
 // tailnet machine that has not joined is the engine's refusal: the join,
 // with its approval link, is the command's. Each step answers how CYFR is
 // reached as it ends, and a change refused or failed its sentence in
@@ -1039,8 +1081,8 @@ func accessInFolder(ctx context.Context, dir, step string, asked []string) (*des
 			return nil, fmt.Errorf("The way asked does not read (%v). Nothing was changed.", err)
 		}
 	}
-	// A preview reads whether CYFR ever booted in the working directory, as
-	// the command does where it is run.
+	// What a preview lists reads whether CYFR ever booted in the working
+	// directory, as the command does where it is run.
 	if err := os.Chdir(dir); err != nil {
 		return nil, fmt.Errorf("CYFR cannot use the folder %s (%v). Nothing was changed.", dir, err)
 	}
@@ -1053,54 +1095,67 @@ func accessInFolder(ctx context.Context, dir, step string, asked []string) (*des
 	var out bytes.Buffer
 	switch step {
 	case desktop.WaysPreview:
-		p, err := e.Preview(ctx, target, "")
+		c, err := showChange(ctx, e, target, &out)
 		if err != nil {
-			a.Error = engineFailure(err).Error()
+			a.Error = err.Error()
 			break
 		}
-		printPreview(&out, p, !neverBooted())
-		a.Preview, a.Old, a.New = printedLines(&out), p.OldDigest, p.NewDigest
+		a.Preview, a.Old, a.New = printedLines(&out), c.p.OldDigest, c.p.NewDigest
 	case desktop.WaysChange:
-		if err := changeAccess(ctx, e, target, way, &out); err != nil {
+		// A change a person confirmed runs to its end whatever the app
+		// does next: a quit closes this work's stdin, its one cancel,
+		// which nothing from here heeds, and what an end of this process
+		// leaves is the engine's journal to finish.
+		if err := changeInFolder(context.WithoutCancel(ctx), target, way, &out); err != nil {
 			a.Error = err.Error()
 		}
 		a.Said = printedLines(&out)
+		// What the change ended on is said whether or not .env reads now.
+		_ = reachedNow(e, a)
+		return a, nil
 	}
 	return a, reachedNow(e, a)
 }
 
-// changeAccess makes the change a person confirmed, as runAccess makes it
-// once confirmed, printing what it says to out: the switch runs to its end
-// once it begins.
-func changeAccess(ctx context.Context, e stackEngine, target access.Target, way desktop.WaysAsk, out io.Writer) error {
+// showChange works out the change to target on e and prints it to out as
+// the command's confirmed path shows it.
+func showChange(ctx context.Context, e stackEngine, target access.Target, out io.Writer) (accessChange, error) {
+	p, err := e.Preview(ctx, target, "")
+	if err != nil {
+		return accessChange{}, engineFailure(err)
+	}
+	c := accessChange{p: p}
+	c.fresh, c.read = setUpAt(ctx, e, p)
+	printPreview(out, p, c.consequences())
+	return c, nil
+}
+
+// changeInFolder makes the change the app showed (way: its target, its
+// digests and its lines) on the command's confirmed path (confirmedChange),
+// once Docker answers here, as setup's run requires: under the lock and
+// after recovery the change is worked out again, and it is made only if it
+// shows the lines the person was shown; otherwise it is the engine's stale
+// refusal and nothing changed. A list shown that no longer applies is
+// made; a list that would now be shown and was not is refused.
+func changeInFolder(ctx context.Context, target access.Target, way desktop.WaysAsk, out io.Writer) error {
+	if err := dockerAnswersHere(ctx); err != nil {
+		return err
+	}
 	id, err := newRequestID()
 	if err != nil {
 		return err
 	}
-	if err := ensureAppArmor(ctx, out, "cyfr access browser "+target.Browser); err != nil {
-		return err
-	}
-	e, unlock, _, err := lockedEngine(ctx, e, "access browser "+target.Browser, out)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	err = answerFailure(e.Switch(context.WithoutCancel(ctx), access.SwitchRequest{
-		ID: id, Target: target, OldDigest: way.Old, NewDigest: way.New,
-	}))
-	if err != nil {
-		return err
-	}
-	head, herr := e.Head()
-	words, werr := e.Words()
-	if herr != nil || werr != nil {
-		return nil
-	}
-	fmt.Fprintln(out, switchedSentence(ctx, head, words))
-	if head.Browser == access.BrowserProxy {
-		fmt.Fprintln(out, proxyTrustLimit(head.Publish))
-	}
-	return nil
+	return confirmedChange(ctx, target, id, out, false, func(e stackEngine) (accessChange, error) {
+		var shown bytes.Buffer
+		c, err := showChange(ctx, e, target, &shown)
+		if err != nil {
+			return accessChange{}, err
+		}
+		if c.p.OldDigest != way.Old || c.p.NewDigest != way.New || !slices.Equal(printedLines(&shown), way.Lines) {
+			return accessChange{}, refusalError{access.Stale(c.p.OldWords)}
+		}
+		return c, nil
+	})
 }
 
 // reachedNow fills a with how the CYFR e opens is reached now, as .env

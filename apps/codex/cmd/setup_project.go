@@ -212,7 +212,9 @@ func dockerCheck(ctx context.Context, work *shell.Work) desktop.DockerAnswer {
 
 // waysOf is the app's Ways in: setup's work's access step ask for the CYFR
 // in folder, under work, which ends with the answer. What the work could
-// not answer is said as the app saw it.
+// not answer is said as the app saw it; for a change, once the work began
+// whatever it did is the engine's journal's to say, so an end the app
+// cannot read is the engine's own uncertain outcome.
 func waysOf(ctx context.Context, work *shell.Work, folder string, ask desktop.WaysAsk) desktop.WaysAnswer {
 	defer work.End()
 	args := []string{workAccess, folder, ask.Step}
@@ -226,19 +228,40 @@ func waysOf(ctx context.Context, work *shell.Work, folder string, ask desktop.Wa
 	m, err := setupWork(ctx, work, nil, args...)
 	var failed workFailure
 	switch {
+	case m.Ways != nil:
+		return *m.Ways
 	case errors.As(err, &failed):
 		return desktop.WaysAnswer{Error: failed.sentence}
+	case ask.Step == desktop.WaysChange && !workNeverBegan(err):
+		return desktop.WaysAnswer{Error: access.Refuse("access_outcome_unknown", map[string]string{"reason": err.Error()}).Message()}
 	case err != nil && ctx.Err() != nil:
 		return desktop.WaysAnswer{Error: "The app stopped asking before CYFR said how it is reached."}
 	case err != nil:
 		return desktop.WaysAnswer{Error: "The app could not ask how CYFR is reached (" + err.Error() + ")."}
-	case m.Ways == nil:
-		return desktop.WaysAnswer{Error: "The app could not ask how CYFR is reached (setup's work said nothing of it)."}
 	}
-	return *m.Ways
+	return desktop.WaysAnswer{Error: "The app could not ask how CYFR is reached (setup's work said nothing of it)."}
+}
+
+// workNeverBegan is whether setup's work's err says it was never begun: it
+// could not start, its Work had ended, or its caller had gone before it
+// started (workBegunBy waits for a change once begun).
+func workNeverBegan(err error) bool {
+	return errors.Is(err, errWorkNotBegun) || errors.Is(err, shell.ErrEnded) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 var errSetupCancelled = errors.New("Setup was stopped before CYFR was started")
+
+// dockerAnswersHere refuses, in setup's sentence and before anything is
+// written, a Docker that does not run containers on this computer for
+// this process (dockerReady): setup's run and the app's change of how
+// CYFR is reached.
+func dockerAnswersHere(ctx context.Context) error {
+	if ready, why, _ := dockerReady(ctx); !ready {
+		return fmt.Errorf("%s. Nothing was written", why)
+	}
+	return nil
+}
 
 // errWorkNotBegun is setup's work that never began: nothing was asked.
 var errWorkNotBegun = errors.New("setup's work could not begin")
@@ -257,12 +280,12 @@ func setupProject(ctx context.Context, dir string, step func(string)) error {
 		return err
 	}
 	project := access.ProjectName(dir)
-	ready, why, _ := dockerReady(ctx)
+	here := dockerAnswersHere(ctx)
 	if ctx.Err() != nil {
 		return errSetupCancelled
 	}
-	if !ready {
-		return fmt.Errorf("%s. Nothing was written", why)
+	if here != nil {
+		return here
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("CYFR cannot make the folder %s (%v). Nothing was changed", dir, err)
