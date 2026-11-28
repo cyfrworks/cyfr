@@ -1840,7 +1840,7 @@ impl tokio::io::AsyncWrite for BrokenPipe {
 #[tokio::test]
 async fn a_complete_the_control_channel_does_not_take_ends_the_runner_unsent() {
     use cyfr_runner::control::{Environment, Lines, Writer};
-    use cyfr_runner::subtree::{RelayAt, serve};
+    use cyfr_runner::subtree::serve;
     let dir = std::env::temp_dir().join(format!("cyfr-runner-broken-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a test folder");
     let socket = dir.join("relay.sock");
@@ -1874,7 +1874,11 @@ async fn a_complete_the_control_channel_does_not_take_ends_the_runner_unsent() {
         engine,
         Lines::new(runner_end),
         Writer::start(BrokenPipe),
-        Some(RelayAt::Socket(socket.display().to_string())),
+        Some(
+            tokio::net::UnixStream::connect(&socket)
+                .await
+                .expect("the relay socket"),
+        ),
     )
     .await;
     // The attempt closed with CYFR; its complete reached no service, so
