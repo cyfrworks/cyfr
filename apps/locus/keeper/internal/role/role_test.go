@@ -249,7 +249,7 @@ func roleEnv(t *testing.T, channel string, more map[string]string) map[string]st
 type started struct {
 	cmd    *exec.Cmd
 	ready  string
-	stderr *bytes.Buffer
+	stderr *syncBuffer
 }
 
 // start boots service as the role with env and channel as its fd 3, and
@@ -263,17 +263,26 @@ func start(t *testing.T, env map[string]string, service string, channel *os.File
 	if err != nil {
 		t.Fatal(err)
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	stderr := &syncBuffer{}
+	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	line, err := bufio.NewReader(stdout).ReadString('\n')
-	if err != nil {
-		t.Fatalf("the role printed no ready line: %v; its standard error: %s", err, stderr.String())
+	read := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(stdout).ReadString('\n')
+		read <- line
+	}()
+	var line string
+	select {
+	case line = <-read:
+	case <-time.After(30 * time.Second):
 	}
-	return &started{cmd: cmd, ready: strings.TrimSuffix(line, "\n"), stderr: &stderr}
+	if !strings.HasSuffix(line, "\n") {
+		t.Fatalf("the role printed no ready line; its standard error: %s", stderr.String())
+	}
+	return &started{cmd: cmd, ready: strings.TrimSuffix(line, "\n"), stderr: stderr}
 }
 
 // port is the port a ready line names, which a ready line of any other
