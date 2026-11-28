@@ -753,14 +753,37 @@ func TestAnAssignsWaitForTheKeeperEndsByItsDeadline(t *testing.T) {
 }
 
 // What a runner writes to its standard error as it ends is read to its end
-// and logged, its last line among it, though the runner was reaped first.
-func TestARunnersLastLinesAreReadToTheEnd(t *testing.T) {
-	r := newRig(t)
-	script := `i=0; while [ $i -lt 4000 ]; do printf 'line %06d of what a runner writes as it ends, long enough to fill its pipe\n' $i >&2; i=$((i+1)); done; ` +
-		`printf 'the last line\n' >&2; exit 0`
-	h := r.start(fakeRunner(script))
-	r.until(h, RunnerExited)
-	waitFor(t, func() bool { return r.log.has(`"the last line"`) })
-	h.Release(0)
-	r.until(h, RunnerReleased)
+// after it was reaped: here its owner takes nothing until the runner is
+// gone, the first line read and the rest still in the pipe.
+func TestADirectRunnersLastLinesAreReadAfterItIsReaped(t *testing.T) {
+	d := NewDirectLauncher(runnerPath)
+	t.Cleanup(d.Close)
+	// sleep-ok: the runner's own pause, so its first line is read alone before it writes the rest
+	script := `printf 'the first line\n' >&2; sleep 0.2; i=0; while [ $i -lt 100 ]; do printf 'line %03d\n' $i >&2; i=$((i+1)); done; ` +
+		`printf 'the last line\n' >&2; exec 3>&- 4>&-; exit 0`
+	sp, err := d.Spawn(protocol.Request{Argv: []string{"/bin/sh", "-c", script}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := sp.(*directSpawn).pid
+	waitFor(t, func() bool { return syscall.Kill(pid, 0) != nil })
+	ctx, cancel := context.WithTimeout(context.Background(), bounded)
+	defer cancel()
+	var stderr []byte
+	for {
+		e, err := sp.Next(ctx)
+		if err != nil {
+			t.Fatalf("the spawn ended (%v) before its exit; its standard error: %q", err, stderr)
+		}
+		if e.Kind == keeperclient.EventData && e.Stream == frame.StreamStderr {
+			stderr = append(stderr, e.Data...)
+		}
+		sp.Taken()
+		if e.Kind == keeperclient.EventExited {
+			break
+		}
+	}
+	if !bytes.HasSuffix(stderr, []byte("line 099\nthe last line\n")) {
+		t.Fatalf("its standard error ended %q", stderr[max(len(stderr)-64, 0):])
+	}
 }
