@@ -44,7 +44,11 @@ defmodule CyfrWeb.WireDialectTest do
     # nothing of the credential or frame it names; none is an API error
     # body. Its 503 renders through ApiError.
     "emissary/web/controllers/canvas_controller.ex" =>
-      "the canvas page's 200 HTML document, its SDK's 200 script and their bodiless 404"
+      "the canvas page's 200 HTML document, its SDK's 200 script and their bodiless 404",
+    # The 302 that sends a page to the private address. Phoenix's own
+    # `redirect/2` would add a text/html page to it.
+    "cyfr_web/plugs/private_name.ex" =>
+      "a redirect is not a refusal and has no body in any dialect"
   }
 
   test "every bare send_resp is on the roster with a reason" do
