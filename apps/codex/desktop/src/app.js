@@ -256,6 +256,7 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     }
     if (effect.hop) startHop(effect.hop.url, effect.hop.kind)
     if (effect.unhop) endHop()
+    if (effect.unreachable) unreachable(effect.unreachable.account)
     if (effect.deliver && content) {
       const {url} = effect.deliver
       // The engine settles the call after its landing when it succeeds;
@@ -773,16 +774,23 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
   function openAccount(address) {
     const {home, account} = kept(state)
     const ses = kept_(accountPartition(home, account), "account")
-    // Its page failed or lost, the hop ends, which closes it.
+    const ceremony = () => hop && content && hop.from === content ? hop.kind : null
+    // Its page lost, the hop ends, which closes it; its page failed to
+    // load (a refused or replaced load, ABORTED, is none), step ends the
+    // hop too and has main say why (unreachable).
     const w = window(ses, {...overContent(560, 760), parent: frame ?? undefined}, (w) => {
       const gone = () => {
         if (accountWindow === w) endHop()
       }
-      return {failed: closingLoad(gone), lost: gone}
+      const failed = (code, url) => {
+        if (code !== ABORTED) setImmediate(() => {
+          if (accountWindow === w) on({type: "account-failed", url, kind: ceremony()})
+        })
+      }
+      return {failed, lost: gone}
     })
     accountWindow = w
     const contents = w.webContents
-    const ceremony = () => hop && content && hop.from === content ? hop.kind : null
     // Every navigation of the top frame, however it began (the page's own,
     // main's load or reload, a history move, a change of fragment), starts
     // here: the one reader decides it, and a refused one ends the ceremony.
@@ -902,6 +910,17 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     w.on("closed", () => children.delete(w))
     confine(w.webContents, "child")
     w.loadURL(url)
+  }
+
+  // A sign-in whose account pages did not load, said over the app's window
+  // by main, which saw it fail: the page the sign-in began on stays.
+  function unreachable(account) {
+    if (!frame || frame.isDestroyed()) return
+    dialog.showMessageBox(frame, {
+      type: "warning", title: "CYFR",
+      message: `The account pages at ${account} could not be reached from this computer.`,
+      buttons: ["OK"], noLink: true
+    }).catch(() => {})
   }
 
   function endHop() {

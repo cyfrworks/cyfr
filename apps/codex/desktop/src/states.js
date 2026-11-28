@@ -157,6 +157,10 @@
 //   deliver {url}            load a sign-in's answer into the content
 //                            window; answers delivered as that call
 //                            returns, and load-ended as its promise settles
+//   unreachable {account}    tell the person, over the window and the page
+//                            the sign-in began on, which stays as it was,
+//                            that the account pages at account could not
+//                            be reached from this computer
 //   reload                   load the content window's page again
 //   confirmation {url}       open a confirmation's answer in a window of
 //                            the content's session
@@ -598,6 +602,13 @@ function advance(s, e) {
       const where = ["starting", "locking"].includes(s.name) ? "block" : accountLoad(e.url, kept(s), e.kind)
       return where === "allow" || where === "return" ? same(s) : same(s, [{unhop: true}])
     }
+    // The account window's top-frame load failed (main passes no ABORTED
+    // one, and only main observes it): the ceremony ends, and a sign-in's
+    // person is told the account pages it was sent to could not be reached.
+    case "account-failed":
+      return e.kind === "sign-in" && s.name === "open"
+        ? same(s, [{unhop: true}, {unreachable: {account: s.account}}])
+        : same(s, [{unhop: true}])
     case "account-navigate": {
       if (e.target !== "top") return {state: s, allow: false, do: []}
       if (["starting", "locking"].includes(s.name)) return {state: s, allow: false, do: [{unhop: true}]}
