@@ -621,8 +621,13 @@ func readRelay(m relayMember, v any) (any, error) {
 	case seqValue:
 		return readInteger(v, name, 0, wirejson.MaxSafeInteger)
 	case statusValue:
+		// readInteger holds n to 100..599; the conversion keeps its own
+		// bound as well, which code scanning reads.
 		n, err := readInteger(v, name, 100, 599)
-		return int(n), err
+		if err != nil || n > 599 {
+			return nil, err
+		}
+		return int(n), nil
 	case creditValue:
 		return readInteger(v, name, 1, MaxBodyBytes)
 	case headersValue:
