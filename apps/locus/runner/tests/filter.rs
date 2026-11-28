@@ -105,6 +105,32 @@ fn a_childs_case() {
             };
             true
         }
+        "futex-requeue" => {
+            let (one, two) = (
+                std::sync::atomic::AtomicU32::new(0),
+                std::sync::atomic::AtomicU32::new(0),
+            );
+            // SAFETY: a requeue between two words this case owns, waking none.
+            unsafe {
+                libc::syscall(
+                    libc::SYS_futex,
+                    one.as_ptr(),
+                    libc::FUTEX_CMP_REQUEUE | libc::FUTEX_PRIVATE_FLAG,
+                    0,
+                    0,
+                    two.as_ptr(),
+                    0,
+                )
+            };
+            true
+        }
+        "madvise-nohugepage" => {
+            let page = vec![0u8; 8192];
+            let at = (page.as_ptr() as usize + 4095) & !4095;
+            // SAFETY: advice on a page this vector owns.
+            unsafe { libc::madvise(at as *mut libc::c_void, 4096, libc::MADV_NOHUGEPAGE) };
+            true
+        }
         "ioctl-other" => {
             let mut size: libc::winsize = libc::winsize {
                 ws_row: 0,
@@ -228,6 +254,8 @@ fn a_listed_call_past_its_bounds_ends_the_process_with_sigsys() {
         "mprotect-wx",
         "mmap-exec",
         "futex-pi",
+        "futex-requeue",
+        "madvise-nohugepage",
         "ioctl-other",
         "prctl-other",
         "tgkill-other",
