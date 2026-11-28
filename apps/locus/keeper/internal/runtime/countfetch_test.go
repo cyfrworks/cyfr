@@ -34,7 +34,9 @@ func TestAnAskThatLeavesRoomIsGrantedOnlyWhileThatMuchStaysFree(t *testing.T) {
 	go func() { g, _ := c.AskLeaving(context.Background(), 30, 30); leaving <- g }()
 	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.leaving) == 1 })
 	// A plain ask that fits is granted ahead of it.
-	plain, ok := c.Ask(context.Background(), 20)
+	ctx, cancel := context.WithTimeout(context.Background(), bounded)
+	defer cancel()
+	plain, ok := c.Ask(ctx, 20)
 	if !ok || c.Held() != 70 {
 		t.Fatalf("a plain ask beside a waiting leaving one: %v, holding %d", ok, c.Held())
 	}
@@ -68,9 +70,9 @@ func TestAnAskThatLeavesRoomIsGrantedOnlyWhileThatMuchStaysFree(t *testing.T) {
 	}
 	g30.Return()
 	g1.Return()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if g, ok := c.AskLeaving(ctx, 10, 10); !ok || g == nil {
+	ended, end := context.WithCancel(context.Background())
+	end()
+	if g, ok := c.AskLeaving(ended, 10, 10); !ok || g == nil {
 		t.Fatal("an ask asked without waiting that fits at once was refused")
 	}
 }

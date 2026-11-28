@@ -424,9 +424,9 @@ func (s *relayState) verified(b *bound, f runnerwire.Frame) (macenvelope.Message
 }
 
 // checkedBody checks that the body opens as the frame's operation at this
-// wire's version, nested no deeper than runnerwire.MaxCallDepth, and that a push_deltas' text events are each within the
-// attempt's max_request_size; it answers the reason it closes the channel,
-// or none.
+// wire's version, nested no deeper than runnerwire.MaxCallDepth, and that a
+// push_deltas' text events are each within the attempt's max_request_size;
+// it answers the call's args, or the reason it closes the channel.
 func checkedBody(b *bound, fields macenvelope.Message, f runnerwire.Frame) (map[string]any, string) {
 	plain, err := workerauth.OpenCall(b.sealKey, workerauth.Body, fields, string(f.Body))
 	if err != nil {

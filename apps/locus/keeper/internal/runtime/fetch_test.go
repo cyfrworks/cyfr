@@ -295,6 +295,26 @@ func TestAFetchIsCarriedUnderTheRunnersCredit(t *testing.T) {
 	}
 	waitFor(t, func() bool { return r.count.Held() == 0 })
 
+	// A credit that is no whole chunk bounds the next chunk to it.
+	r = newFetchRig(t, func(o *runtimetest.AttemptOptions) { o.Limits = map[string]any{"max_response_size": 4 * size} })
+	pin = r.pin(up.url("/big"), "fetch", "")
+	re := r.fetch(pin, "GET", "/big", nil, nil)
+	isChunk := func(f runnerwire.Frame) bool {
+		return f.Re == re && f.Kind == runnerwire.KindFetchChunk && len(f.Body) > 0
+	}
+	for sent := 0; sent < runnerwire.InitialCredit; {
+		sent += len(r.until("a chunk of the first window", isChunk).Body)
+	}
+	r.credit(re, 1000)
+	if f := r.until("the chunk the credit allows", isChunk); len(f.Body) != 1000 {
+		t.Fatalf("a credit of 1000 bytes was answered with a chunk of %d", len(f.Body))
+	}
+	r.credit(re, runnerwire.InitialCredit)
+	if got := r.read(re, true); got.end != "" || len(got.body) != size-runnerwire.InitialCredit-1000 {
+		t.Fatalf("ended %q with %d more bytes", got.end, len(got.body))
+	}
+	waitFor(t, func() bool { return r.count.Held() == 0 })
+
 	closed := make(chan struct{})
 	stuck := serveUpstream(t, func(w http.ResponseWriter, req *http.Request) {
 		_, _ = w.Write(big)
