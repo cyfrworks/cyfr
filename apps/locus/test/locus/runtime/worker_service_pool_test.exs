@@ -83,7 +83,7 @@ defmodule Locus.Runtime.WorkerServicePoolTest do
     # A machine whose W is under F: cyfr-locus refuses every runner's place
     # at once, since no empty pool could hold one.
     if tags[:no_room] do
-      held = %{need: 171_966_464, free: 0, mine: [], others_bytes: 0}
+      held = %{need: Prima.LocusPool.allowance_bytes(:runner), free: 0, mine: [], others_bytes: 0}
       :ok = ScriptedKeeper.placing(keeper, {:refused, {:no_memory, held}})
     end
 
@@ -403,7 +403,12 @@ defmodule Locus.Runtime.WorkerServicePoolTest do
 
       # Other work fills the room: a runner's place is nobody's until its
       # work is assigned, so all of it is one sum.
-      held = %{need: 171_966_464, free: 0, mine: [], others_bytes: 2_147_483_648}
+      held = %{
+        need: Prima.LocusPool.allowance_bytes(:runner),
+        free: 0,
+        mine: [],
+        others_bytes: 2_147_483_648
+      }
 
       # Only the taken runner's place is refused: the pool's own refill
       # behind it, refused for room, would be the pool's refusal.

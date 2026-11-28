@@ -61,14 +61,17 @@ func Allowance(c Class) uint64 {
 }
 
 // BuildCapBytes is a build's memory bound. A runner's and a session's is
-// half of W, never under its least: a runner's its allowance and the
-// components' hard ceiling together (Prima.Limits.Ceiling's 256 MiB), so a
-// component at any cap an administrator may allow fits beside its runner;
-// a session's its allowance.
+// half of W, never under its least: a runner's a base of its own, the most
+// a runner holds of its own beside a guest at the ceiling
+// (Prima.LocusPool's), and the components' hard ceiling together
+// (Prima.Limits.Ceiling's), so a component at any cap an administrator may
+// allow fits beside its runner; a session's its allowance.
 const BuildCapBytes uint64 = 1 << 30
 
-// LeastCapBytes is a runner's and a session's least memory bound.
-var LeastCapBytes = map[Class]uint64{Runner: FloorBytes + 256<<20, Session: 384 << 20}
+// LeastCapBytes is a runner's and a session's least memory bound: 400 MiB
+// for a runner, its base of 144 MiB and the 256 MiB ceiling, and 384 MiB
+// for a session.
+var LeastCapBytes = map[Class]uint64{Runner: 400 << 20, Session: 384 << 20}
 
 // Processors are each class's processors, its spawns' cpu.max.
 var Processors = map[Class]uint64{Runner: 1, Build: 1, Session: 2}

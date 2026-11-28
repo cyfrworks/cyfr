@@ -402,7 +402,7 @@ func TestSharedRepliesMatchTheEncoders(t *testing.T) {
 		NewError("pl-1", "", CodeBadRequest),
 		NewMeasured("25", Whose{Kind: KindProgram, Athanor: "ath_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1b", Subject: "mcp_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1c"}, Reading{Bytes: 256 << 20}, 412),
 		NewMeasured("25", Whose{Kind: KindWarm}, Reading{Bytes: 192 << 20, Lesser: true}, 0),
-		NewReported("rp-1", Report{Boot: "5f0c3a9e1b7d4c2a8e6f0b3d5a7c9e1f", Budget: 5888 << 20, Work: 4832 << 20, Floor: 164 << 20, Used: 640 << 20, Wall: WallGiven,
+		NewReported("rp-1", Report{Boot: "5f0c3a9e1b7d4c2a8e6f0b3d5a7c9e1f", Budget: 5888 << 20, Work: 4832 << 20, Floor: 40 << 20, Used: 640 << 20, Wall: WallGiven,
 			Counters: []Counter{
 				{Rev: 7, Day: "2026-11-27", Athanor: "ath_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1b", Kind: KindProgram, Subject: "mcp_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1c",
 					Bytes: 256 << 20, MiBMs: 512_000, MeasuredMs: 2000, PeakBytes: 288 << 20, Machine: 1},

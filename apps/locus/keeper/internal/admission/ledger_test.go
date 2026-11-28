@@ -105,21 +105,57 @@ func TestLesserAndUnknownReadingsFreeNothing(t *testing.T) {
 	}
 }
 
-// A runner is charged 164 MiB for its first ten seconds, then its reading.
+// A runner is charged its allowance for its first ten seconds, then its
+// reading, which here is under it.
 func TestARunnerIsChargedItsAllowanceThenItsReading(t *testing.T) {
 	l := New(4096*mib, true)
+	reading := Allowance(Runner) - 10*mib
 	floor, r := runner("runtime"), runner("runtime")
-	spawned(t, l, floor, 0, 100*mib)
-	spawned(t, l, r, 0, 100*mib)
+	spawned(t, l, floor, 0, reading)
+	spawned(t, l, r, 0, reading)
 	l.Assign(r, "run", "ath_a", "", at(1))
 	for _, c := range []struct {
 		s    float64
 		want uint64
-	}{{1, 164 * mib}, {9.9, 164 * mib}, {10, 100 * mib}} {
-		l.Read(r, 100*mib, false, at(c.s))
+	}{{1, Allowance(Runner)}, {9.9, Allowance(Runner)}, {10, reading}} {
+		l.Read(r, reading, false, at(c.s))
 		if got := l.charge(r, at(c.s)); got != c.want {
 			t.Errorf("at %vs: charged %d, want %d", c.s, got, c.want)
 		}
+	}
+}
+
+// A runner's start beside a full floor needs its allowance to the byte:
+// admitted where W leaves exactly that beside F, waiting where it leaves
+// one byte less.
+func TestARunnersStartNeedsItsAllowanceToTheByte(t *testing.T) {
+	for _, c := range []struct {
+		beside uint64
+		fits   bool
+	}{{Allowance(Runner), true}, {Allowance(Runner) - 1, false}} {
+		l := New(FloorBytes+c.beside, true)
+		floor := runner("runtime")
+		spawned(t, l, floor, 0, FloorBytes)
+		r := runner("runtime")
+		ev := l.Place(r, at(1))
+		if got := slices.Contains(ev.Admitted, r); got != c.fits || len(ev.Refused) != 0 {
+			t.Errorf("%d bytes beside F: a runner's start admitted %v, want %v: %+v", c.beside, got, c.fits, ev)
+		}
+	}
+}
+
+// A pool of exactly F keeps the floor's runner, and nothing beside it; a
+// pool one byte smaller keeps no floor at all and refuses its runner.
+func TestAPoolOfFKeepsTheFloorAndOneByteLessNone(t *testing.T) {
+	l := New(FloorBytes, true)
+	floor := runner("runtime")
+	admitted(t, l.Place(floor, at(0)), floor)
+	if got := free(l, 0); got != 0 {
+		t.Fatalf("a pool of F with its floor's runner frees %d", got)
+	}
+	short := New(FloorBytes-1, true)
+	if ev := short.Place(runner("runtime"), at(0)); len(ev.Refused) != 1 || len(ev.Admitted) != 0 {
+		t.Fatalf("a pool a byte short of F: %+v", ev)
 	}
 }
 
@@ -127,12 +163,12 @@ func TestARunnerIsChargedItsAllowanceThenItsReading(t *testing.T) {
 // it reads, and with none F is still held.
 func TestTheFloorIsKeptApart(t *testing.T) {
 	l := New(1024*mib, true)
-	if got := free(l, 0); got != (1024-164)*mib {
+	if got := free(l, 0); got != 1024*mib-FloorBytes {
 		t.Fatalf("an empty pool frees %d", got)
 	}
 	floor := runner("runtime")
 	spawned(t, l, floor, 0, 150*mib)
-	if got := free(l, 20); got != (1024-164)*mib {
+	if got := free(l, 20); got != 1024*mib-FloorBytes {
 		t.Fatalf("with the floor's runner %d is free", got)
 	}
 }
@@ -146,12 +182,12 @@ func TestTheFloorIsKeptThroughAnAssign(t *testing.T) {
 	spawned(t, l, floor, 0, 120*mib)
 	l.Assign(floor, "run", "ath_a", "", at(20))
 	l.Read(floor, 140*mib, false, at(20))
-	if got := free(l, 20); got != (1024-164-140)*mib {
+	if got := free(l, 20); got != 1024*mib-FloorBytes-140*mib {
 		t.Fatalf("with the floor's runner given work %d is free", got)
 	}
 	next := runner("runtime")
 	admitted(t, l.Place(next, at(20)), next)
-	if got := free(l, 20); got != (1024-164-140)*mib {
+	if got := free(l, 20); got != 1024*mib-FloorBytes-140*mib {
 		t.Fatalf("with the floor filled again %d is free", got)
 	}
 }
@@ -177,7 +213,7 @@ func TestStartsAreAdmittedInArrivalOrder(t *testing.T) {
 // floor's and never a busy one, and the start is admitted once they are
 // gone.
 func TestIdleGivesWayBeforeARefusal(t *testing.T) {
-	l := New(1300*mib, true)
+	l := New(FloorBytes+1136*mib, true)
 	floor, fresh, old, young, busy := runner("runtime"), runner("runtime"), runner("runtime"), runner("runtime"), runner("runtime")
 	for i, e := range []*Entry{floor, fresh, old, young, busy} {
 		spawned(t, l, e, float64(i)*0.1, 130*mib)
@@ -188,8 +224,8 @@ func TestIdleGivesWayBeforeARefusal(t *testing.T) {
 	for _, e := range []*Entry{fresh, old, young, busy} {
 		l.Read(e, 130*mib, false, at(30))
 	}
-	// W 1,300, F 164: four runners of 130 hold 520, 616 free; a build
-	// needs 800, 184 short: two runners of 130.
+	// 1,136 for work beside F: four runners of 130 hold 520, 616 free; a
+	// build needs 800, 184 short: two runners of 130.
 	b := build("ath_d")
 	ev := l.Place(b, at(30))
 	if len(ev.Admitted) != 0 || !slices.Equal(ev.GiveWay, []*Entry{old, young}) {
@@ -207,7 +243,7 @@ func TestIdleGivesWayBeforeARefusal(t *testing.T) {
 // A start short by more than one runner's charge is served without waiting
 // a second for each: every runner that covers it is asked at once.
 func TestEveryRunnerThatCoversAShortfallIsAskedAtOnce(t *testing.T) {
-	l := New(1200*mib, true)
+	l := New(FloorBytes+1036*mib, true)
 	floor := runner("runtime")
 	spawned(t, l, floor, 0, 100*mib)
 	var kept []*Entry
@@ -218,8 +254,8 @@ func TestEveryRunnerThatCoversAShortfallIsAskedAtOnce(t *testing.T) {
 		l.Read(e, 134*mib, false, at(30))
 		kept = append(kept, e)
 	}
-	// 1,036 for work, 670 held, 366 free; a build needs 800, 434 short:
-	// four runners of 134.
+	// 1,036 for work beside F, 670 held, 366 free; a build needs 800, 434
+	// short: four runners of 134.
 	b := build("ath_b")
 	ev := l.Place(b, at(30))
 	if !slices.Equal(ev.GiveWay, kept[:4]) {
@@ -254,7 +290,7 @@ func TestAStartIsRefusedAfterSeventeenSeconds(t *testing.T) {
 }
 
 func TestZeroWorkRefusesAtOnce(t *testing.T) {
-	for name, l := range map[string]*Ledger{"no work": New(0, true), "less than F": New(100*mib, true)} {
+	for name, l := range map[string]*Ledger{"no work": New(0, true), "a byte less than F": New(FloorBytes-1, true)} {
 		for _, e := range []*Entry{runner("runtime"), build("ath_a"), session("ath_a", "p1")} {
 			ev := l.Place(e, at(0))
 			if len(ev.Refused) != 1 || ev.Refused[0].Entry != e || len(ev.Admitted) != 0 {
@@ -332,7 +368,7 @@ func TestAnEndingKeepsItsChargeUntilFree(t *testing.T) {
 // A second with less than a program's allowance free asks idle runners to
 // give way, as a waiting start does.
 func TestASecondShortOfAProgramsAllowanceGivesWay(t *testing.T) {
-	l := New(1000*mib, true)
+	l := New(FloorBytes+836*mib, true)
 	floor, kept := runner("runtime"), runner("runtime")
 	spawned(t, l, floor, 0, 100*mib)
 	spawned(t, l, kept, 0, 100*mib)
@@ -368,7 +404,7 @@ func TestAPlaceNeverReadKeepsItsAllowance(t *testing.T) {
 // A refill of the floor never waits: the floor's runner given work while a
 // build waits for room, the runtime's refill is admitted at once, past it.
 func TestARefillDoesNotWaitBehindAStart(t *testing.T) {
-	l := New(1300*mib, true)
+	l := New(FloorBytes+1136*mib, true)
 	floor := runner("runtime")
 	spawned(t, l, floor, 0, 120*mib)
 	s := session("ath_a", "p1")
@@ -388,7 +424,7 @@ func TestARefillDoesNotWaitBehindAStart(t *testing.T) {
 
 // Nor is it refused with the starts it came behind.
 func TestARefillIsNeverRefused(t *testing.T) {
-	l := New(1300*mib, true)
+	l := New(FloorBytes+1136*mib, true)
 	floor := runner("runtime")
 	spawned(t, l, floor, 0, 120*mib)
 	s := session("ath_a", "p1")
@@ -519,7 +555,7 @@ func TestAnAskLastsOneTick(t *testing.T) {
 // too or not: another athanor's kept runner stays. (A second with less
 // than a program's allowance free still asks, by 2.9's own rule.)
 func TestAStartOverItsCeilingAsksNoOneToGiveWay(t *testing.T) {
-	l := New(1100*mib, true)
+	l := New(FloorBytes+936*mib, true)
 	floor := runner("runtime")
 	spawned(t, l, floor, 0, 100*mib)
 	a := session("ath_a", "p1")
@@ -530,7 +566,7 @@ func TestAStartOverItsCeilingAsksNoOneToGiveWay(t *testing.T) {
 	l.Assign(k, "warm", "ath_k", "", at(1))
 	l.Read(a, 384*mib, false, at(20))
 	l.Read(k, 300*mib, false, at(20))
-	// 1,100 less F, 384 and 300: 252 free, short of 384, and ath_a's
+	// 936 beside F, 384 and 300: 252 free, short of 384, and ath_a's
 	// ceiling of 400 holds its second session too.
 	a2 := session("ath_a", "p2")
 	a2.AthanorMax = 400 * mib

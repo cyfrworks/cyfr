@@ -2122,7 +2122,7 @@ defmodule PrismWeb.ProgramsLiveTest do
         boot: @boot,
         budget: 8_000 * @mib,
         work: 4_800 * @mib,
-        floor: 164 * @mib,
+        floor: Prima.LocusPool.floor_bytes(),
         used: 1_000 * @mib,
         wall: :given,
         counters: counters,
@@ -2181,7 +2181,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       recorded!(
         [
           held(1, athanor, "program", row.id, 300),
-          held(2, athanor, "run", nil, 164),
+          held(2, athanor, "run", nil, 40),
           held(3, theirs, "program", their_row.id, 500)
         ],
         %{
@@ -2195,7 +2195,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       assert panel =~ "Memory in use now"
       assert panel =~ "claude uses 300.0 MB"
-      assert panel =~ "A run uses 164.0 MB"
+      assert panel =~ "A run uses 40.0 MB"
       assert panel =~ "Others use 500.0 MB."
       assert panel =~ "Counted a few seconds ago."
       refute panel =~ "their-secret-tool"
