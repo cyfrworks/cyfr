@@ -290,7 +290,10 @@ func TestServiceServesNoKeyItDoesNotHold(t *testing.T) {
 
 // A drop that the service takes after its hook said yes and before tailcat
 // adds the client, and so before the client's first connection, leaves
-// nothing forwarded, then or after the drop's refusal has lapsed.
+// nothing forwarded, even once the drop's refusal has lapsed. The first
+// connection is made only then: one refused while the refusal stands
+// leaves this client unable to connect again at all, which would hide
+// what the gate does.
 func TestServiceDropBeforeTheFirstConnection(t *testing.T) {
 	t.Parallel()
 	clk := newFakeClock()
@@ -327,12 +330,9 @@ func TestServiceDropBeforeTheFirstConnection(t *testing.T) {
 	}
 	r.svc.mu.Unlock()
 	r.admitted(t, c)
-	if r.served(c) {
-		t.Error("the dropped client's first connection was served")
-	}
 	clk.Advance(6 * time.Second)
 	if r.served(c) {
-		t.Error("the dropped client was served after five seconds")
+		t.Error("the dropped client's first connection was served")
 	}
 	r.ep.mu.Lock()
 	defer r.ep.mu.Unlock()
