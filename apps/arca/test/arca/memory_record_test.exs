@@ -49,7 +49,7 @@ defmodule Arca.MemoryRecordTest do
       boot: Keyword.get(opts, :boot, @boot),
       budget: 8_000,
       work: 6_000,
-      floor: 164,
+      floor: 40,
       used: 1_000,
       wall: Keyword.get(opts, :wall, :lacking),
       counters: counters,
@@ -98,7 +98,7 @@ defmodule Arca.MemoryRecordTest do
                after: 4,
                budget: 8_000,
                work: 6_000,
-               floor: 164,
+               floor: 40,
                used: 1_000,
                wall: :lacking
              } = endpoint()

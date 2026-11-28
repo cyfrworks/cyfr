@@ -332,7 +332,7 @@
     { "v": 9, "type": "error", "id": "pl-1", "code": "bad_request" },
     { "v": 9, "type": "measured", "id": "25", "kind": "program", "athanor": "ath_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1b", "subject": "mcp_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1c", "bytes": 268435456, "lesser": false, "age_ms": 412 },
     { "v": 9, "type": "measured", "id": "25", "kind": "warm", "bytes": 201326592, "lesser": true, "age_ms": 0 },
-    { "v": 9, "type": "reported", "id": "rp-1", "report": { "boot": "5f0c3a9e1b7d4c2a8e6f0b3d5a7c9e1f", "budget": 6174015488, "work": 5066719232, "floor": 171966464, "used": 671088640, "wall": "given", "counters": [
+    { "v": 9, "type": "reported", "id": "rp-1", "report": { "boot": "5f0c3a9e1b7d4c2a8e6f0b3d5a7c9e1f", "budget": 6174015488, "work": 5066719232, "floor": 41943040, "used": 671088640, "wall": "given", "counters": [
       { "rev": 7, "day": "2026-11-27", "athanor": "ath_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1b", "kind": "program", "subject": "mcp_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1c", "bytes": 268435456, "mib_ms": 512000, "measured_ms": 2000, "peak_bytes": 301989888, "cap": 0, "machine": 1, "either": 0 },
       { "rev": 9, "day": "2026-11-26", "athanor": "ath_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1b", "kind": "terminal", "subject": "mcp_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1c", "bytes": 0, "mib_ms": 0, "measured_ms": 0, "peak_bytes": 0, "cap": 1, "machine": 0, "either": 0 }
     ], "next": 9 } },

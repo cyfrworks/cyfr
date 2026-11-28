@@ -34,7 +34,7 @@
 # on its person's disk under /var/lib/locus/kept, owned by that disk's
 # one uid (40001-49999, no user entry), inside a memory bound of its own that the keeper sets by
 # its kind (a build 1 GiB, a runner and a backend half of the pool's work,
-# never under 420 MiB and 384 MiB), and inside the
+# never under 384 MiB), and inside the
 # pool's work, one memory bound for all of Locus's work, at its role's
 # processors (LOCUS_CORE_RESERVE_BYTES, LOCUS_SERVICE_BYTES and
 # LOCUS_<ROLE>_CPU_LIMIT). When a runner, a build or a

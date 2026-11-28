@@ -215,7 +215,7 @@ services:
     # backend in one memory bound for all of Locus's work, each role's at
     # its processors (below), and each a group of its own inside it,
     # bounded by its kind: a build at 1 GiB, a runner and a session at half
-    # of that one bound, never under 420 MiB and 384 MiB (Prima.LocusPool).
+    # of that one bound, never under 384 MiB (Prima.LocusPool).
     # Without the option nothing runs unbounded and nothing runs:
     # cyfr-locus refuses to start, since no role's group can be made, and
     # the container restart-loops.

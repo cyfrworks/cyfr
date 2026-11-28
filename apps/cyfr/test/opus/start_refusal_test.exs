@@ -200,7 +200,7 @@ defmodule Opus.StartRefusalTest do
     # keeper says holds the memory names nobody's work as the person's own:
     # all of it is one sum, and the sentence says it is work under way.
     held = %{
-      "need" => 171_966_464,
+      "need" => Prima.LocusPool.allowance_bytes(:runner),
       "free" => 8_388_608,
       "mine" => [],
       "others_bytes" => 2_147_483_648

@@ -757,10 +757,13 @@ class PoolBounds(unittest.TestCase):
             self.assertEqual(imagesuite.cap_bytes("build", work), 1 << 30)
 
     def test_a_runner_and_a_session_take_half_of_the_work_never_under_their_least(self):
+        least = imagesuite.LEAST_CAP_BYTES
+        self.assertEqual(least, {"runner": 384 * self.MIB, "session": 384 * self.MIB})
         self.assertEqual([imagesuite.cap_bytes(kind, 0) for kind in ("warm", "run", "program", "terminal")],
-                         [420 * self.MIB, 420 * self.MIB, 384 * self.MIB, 384 * self.MIB])
-        self.assertEqual(imagesuite.cap_bytes("run", 840 * self.MIB), 420 * self.MIB)
-        self.assertEqual(imagesuite.cap_bytes("program", 840 * self.MIB + 2), 420 * self.MIB + 1)
+                         [least["runner"], least["runner"], least["session"], least["session"]])
+        self.assertEqual(imagesuite.cap_bytes("run", 2 * least["runner"] + 1), least["runner"])
+        self.assertEqual(imagesuite.cap_bytes("run", 2 * least["runner"] + 2), least["runner"] + 1)
+        self.assertEqual(imagesuite.cap_bytes("program", 1000 * self.MIB + 2), 500 * self.MIB + 1)
 
     def meminfo(self, status, stdout):
         calls = []

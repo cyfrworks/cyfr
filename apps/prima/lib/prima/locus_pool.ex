@@ -34,12 +34,31 @@ defmodule Prima.LocusPool do
   allowance (`machine_bytes/1`), which follows the guest's size, beside its
   session's.
 
-  A runner's least is its allowance and the components' hard ceiling
+  A runner's least is a base of its own and the components' hard ceiling
   together (`Prima.Limits.Ceiling`'s compiled `max_memory_bytes`), so one
   component at any cap an administrator may allow fits beside its runner on
   every machine, and on a machine with room a chain of several fits too.
   A limit: a chain that runs several large components at once on a small
   machine ends at the runner's cap.
+
+  A runner's figures are the shipped `cyfr-runner`'s, read as its group's
+  `memory.peak` from its spawn: its process, its two stage helpers and
+  the kernel's memory for them together. Each leaves room above what was
+  read for what was not, another architecture's code.
+  - **Its allowance, which is F,** is 40 MiB. Through a call of the
+    largest shipped component, http, a fresh runner holds at most
+    33.7 MiB for a fetch of 700,000 bytes, and 30.7 MiB for one of 6.
+  - **Its least's base** is 128 MiB. With the largest admitted component
+    (`Prima.HostAPI.max_artifact_bytes/0`) compiled and kept, a fresh
+    runner holds at most 119.0 MiB.
+
+  A limit: a start whose guest holds an answer near the host's bound
+  (`Prima.HostAPI.max_answer_bytes/0`) holds more for under a second, and
+  is under-charged until the keeper's first reading. That is 58 MiB for
+  http's fetch of 5 MiB, whose output no host call carries, and 92 MiB for
+  its links of a 5 MiB page, which is under-charged by up to about 52 MiB.
+  It stays within its own cap, and within W, to which the kernel holds
+  all the work, so CYFR's reserve is never reached.
 
   A start refused for room carries what holds the pool (`t:held/0`), in
   one wire form every wire that passes it on speaks (`encode_held/1`,
@@ -120,7 +139,10 @@ defmodule Prima.LocusPool do
   """
 
   @mib 1024 * 1024
-  @floor_bytes 164 * @mib
+  @floor_bytes 40 * @mib
+  # A runner's least's base: what one holds with the largest admitted
+  # component compiled and kept.
+  @runner_base_bytes 128 * @mib
   @machine_base_bytes 340 * @mib
   @machine_per_gib_bytes 20 * @mib
   @kinds %{
@@ -133,7 +155,7 @@ defmodule Prima.LocusPool do
   @allowance_bytes %{runner: @floor_bytes, build: 800 * @mib, session: 384 * @mib}
   @build_cap_bytes 1024 * @mib
   @least_cap_bytes %{
-    runner: @allowance_bytes.runner + Prima.Limits.Ceiling.lowered(%{}).max_memory_bytes,
+    runner: @runner_base_bytes + Prima.Limits.Ceiling.lowered(%{}).max_memory_bytes,
     session: @allowance_bytes.session
   }
   @processors %{runner: 1, build: 1, session: 2}
@@ -218,7 +240,7 @@ defmodule Prima.LocusPool do
   @typedoc "A service that serves the pool wire."
   @type service :: :runtime | :builds | :backends
 
-  @doc "F, the memory the warm floor keeps from builds and programs: its one runner's allowance, 164 MiB."
+  @doc "F, the memory the warm floor keeps from builds and programs: its one runner's allowance, 40 MiB."
   @spec floor_bytes() :: pos_integer()
   def floor_bytes, do: @floor_bytes
 
@@ -274,8 +296,8 @@ defmodule Prima.LocusPool do
 
   @doc """
   The least memory bound of a runner and of a session, whose bound is half
-  of W, never under it: a runner's its allowance and the components' hard
-  ceiling together, a session's its allowance.
+  of W, never under it: a runner's its base, 128 MiB, and the components'
+  hard ceiling together, 384 MiB; a session's its allowance.
   """
   @spec least_cap_bytes(:runner | :session) :: pos_integer()
   def least_cap_bytes(class), do: Map.fetch!(@least_cap_bytes, class)

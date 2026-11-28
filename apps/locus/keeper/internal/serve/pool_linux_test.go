@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/cgroup"
 	"github.com/cyfr/locus/keeper/internal/logx"
 )
@@ -84,9 +85,9 @@ func TestThePoolIsMadeByTheSizingRuleAndBoundLast(t *testing.T) {
 		work, rest   uint64
 		warning      string
 	}{
-		"an 8 GiB machine":             {"8126464", "max", true, 4832 * poolMiB, 4668 * poolMiB, ""},
-		"a 4 GiB machine":              {"3801088", "max", true, 608 * poolMiB, 444 * poolMiB, ""},
-		"a container's smaller limit":  {"8126464", "2147483648", true, 1248 * poolMiB, 1084 * poolMiB, ""},
+		"an 8 GiB machine":             {"8126464", "max", true, 4832 * poolMiB, 4832*poolMiB - admission.FloorBytes, ""},
+		"a 4 GiB machine":              {"3801088", "max", true, 608 * poolMiB, 608*poolMiB - admission.FloorBytes, ""},
+		"a container's smaller limit":  {"8126464", "2147483648", true, 1248 * poolMiB, 1248*poolMiB - admission.FloorBytes, ""},
 		"no role keeping the floor":    {"3801088", "max", false, 608 * poolMiB, 608 * poolMiB, ""},
 		"a machine of no work":         {"3178496", "max", true, 0, 0, "the machine's 3104 MiB less the reserve, 2304 MiB,"},
 		"a container that leaves none": {"8126464", "629145600", true, 0, 0, "the container's own limit of 600 MiB"},

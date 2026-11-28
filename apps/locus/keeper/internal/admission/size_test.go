@@ -98,8 +98,9 @@ func TestThePoolsNumbersArePrimasLocusPools(t *testing.T) {
 const mib = 1 << 20
 
 // The sizing rule, at the machines the plan names, beside core (a reserve
-// of 2,304 MiB and a share of 800): at 8 GiB W is 4,832 and rest 4,668; at
-// 4 GiB 608 and 444; at 3,104 MiB and under no work at all. A container's
+// of 2,304 MiB and a share of 800): at 8 GiB W is 4,832 and rest 4,792; at
+// 4 GiB 608 and 568; at 3,104 MiB and under no work at all. Rest is W less
+// F to the byte, and none where W is one byte short of F. A container's
 // own limit below the machine's less the reserve is the budget, and a
 // keeper with no floor's role keeps no F.
 func TestTheSizingRule(t *testing.T) {
@@ -108,13 +109,15 @@ func TestTheSizingRule(t *testing.T) {
 		limited, floor  bool
 		budget, w, rest uint64
 	}{
-		"8 GiB":                   {7936 * mib, 0, false, true, 5632 * mib, 4832 * mib, 4668 * mib},
-		"4 GiB":                   {3712 * mib, 0, false, true, 1408 * mib, 608 * mib, 444 * mib},
+		"8 GiB":                   {7936 * mib, 0, false, true, 5632 * mib, 4832 * mib, 4792 * mib},
+		"4 GiB":                   {3712 * mib, 0, false, true, 1408 * mib, 608 * mib, 568 * mib},
 		"3,104 MiB":               {3104 * mib, 0, false, true, 800 * mib, 0, 0},
 		"under the reserve":       {2048 * mib, 0, false, true, 0, 0, 0},
-		"a smaller container":     {7936 * mib, 2048 * mib, true, true, 2048 * mib, 1248 * mib, 1084 * mib},
-		"a larger container":      {7936 * mib, 16384 * mib, true, true, 5632 * mib, 4832 * mib, 4668 * mib},
-		"W under F":               {3104*mib + 100*mib, 0, false, true, 900 * mib, 100 * mib, 0},
+		"a smaller container":     {7936 * mib, 2048 * mib, true, true, 2048 * mib, 1248 * mib, 1208 * mib},
+		"a larger container":      {7936 * mib, 16384 * mib, true, true, 5632 * mib, 4832 * mib, 4792 * mib},
+		"W a byte over F":         {3104*mib + FloorBytes + 1, 0, false, true, 800*mib + FloorBytes + 1, FloorBytes + 1, 1},
+		"W at F":                  {3104*mib + FloorBytes, 0, false, true, 800*mib + FloorBytes, FloorBytes, 0},
+		"W a byte under F":        {3104*mib + FloorBytes - 1, 0, false, true, 800*mib + FloorBytes - 1, FloorBytes - 1, 0},
 		"no role keeps the floor": {3712 * mib, 0, false, false, 1408 * mib, 608 * mib, 608 * mib},
 	} {
 		got := Size(c.total, c.limit, c.limited, 2304*mib, 800*mib, c.floor)
@@ -128,8 +131,9 @@ func TestTheSizingRule(t *testing.T) {
 }
 
 // A build's bound is fixed; a runner's and a session's is half of W, never
-// under its least: 420 MiB for a runner, which holds a component at the
-// hard ceiling beside the runner's own allowance, and 384 for a session.
+// under its least: 384 MiB for a runner, which holds a component at the
+// hard ceiling beside the runner's own base of 128, and 384 for a session.
+// Half of W takes over a byte past twice the least, and not at it.
 func TestTheBoundsByKind(t *testing.T) {
 	for _, c := range []struct {
 		kind   string
@@ -140,9 +144,13 @@ func TestTheBoundsByKind(t *testing.T) {
 		{"build", 4832 * mib, 1024 * mib, 1},
 		{"build", 0, 1024 * mib, 1},
 		{"warm", 4832 * mib, 2416 * mib, 1},
-		{"run", 608 * mib, 420 * mib, 1},
+		{"run", 608 * mib, 384 * mib, 1},
+		{"run", 768 * mib, 384 * mib, 1},
+		{"run", 768*mib + 1, 384 * mib, 1},
+		{"run", 768*mib + 2, 384*mib + 1, 1},
 		{"program", 4832 * mib, 2416 * mib, 2},
 		{"terminal", 608 * mib, 384 * mib, 2},
+		{"terminal", 768*mib + 2, 384*mib + 1, 2},
 	} {
 		if got := LimitsOf(c.kind, c.work); got != (Limits{MemoryBytes: c.memory, Processors: c.cpus}) {
 			t.Errorf("a %s at W %d MiB: %+v", c.kind, c.work/mib, got)
