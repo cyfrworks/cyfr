@@ -217,12 +217,16 @@ lib.run("setup", {
     await judged("first_person", "Open CYFR opens it at its first person's page, and the first person's setup ends in Prism, live", async () => {
       const d = await contentAt(atDevice, "the device's pages")
       const offered = (await lib.text(d.webContents)).includes("Set up CYFR")
+      // The folder's CYFR, answering now, trusts the run's authority before
+      // it reads its first person's account at dir.test.
+      const trusted = await ask("trust-again", 200_000)
       await submit(d.webContents, "/passphrase")
       const passphrase = await waitFor(() => js(d.webContents, `document.querySelector("p.code")?.textContent.trim() || null`), "the passphrase")
-      await submit(d.webContents, "/setup", {name: "desk-setup", secret: passphrase, again: passphrase})
+      // The account service names a policy: its terms box ticked.
+      await submit(d.webContents, "/setup", {name: "desk-setup", secret: passphrase, again: passphrase, accept: "yes"})
       await waitFor(() => js(d.webContents, `[...document.querySelectorAll("h1")].some((h) => h.textContent === "Your recovery code") || null`), "the recovery code")
       await submit(d.webContents, "/saved")
-      return [offered && await prism(), {offered}]
+      return [offered && trusted === "ok" && await prism(), {offered, trusted}]
     })
   },
   // The passkey road, as on macOS and Windows, on a second folder: its
@@ -251,11 +255,15 @@ lib.run("setup", {
       const opened = setup.webContents.getURL() === `${lib.HOME}/setup#${token}`
       await waitFor(() => js(setup.webContents, `!!document.querySelector('[data-test="setup-create"]') && !!document.querySelector(".phx-connected")`),
         "Create your account")
+      // The CYFR answers: it trusts the run's authority before it reads
+      // the account made at dir.test.
+      const trusted = await ask("trust-passkey", 200_000)
       await js(setup.webContents, `document.querySelector('[data-test="setup-create"]').click(); 1`)
       const a = await waitFor(() => accountWindow(), "the app's account window")
       await armWindow(a)
       await lib.section(a.webContents, ["choose"])
       const at = new URL(a.webContents.getURL()).pathname
+      const atOrigin = new URL(a.webContents.getURL()).origin
       await js(a.webContents, `document.querySelector("#name").value = "desk-first";
         document.querySelector("#name").dispatchEvent(new Event("input", {bubbles: true}));
         const ok = document.querySelector("#acceptance:not([hidden]) #accept"); if (ok) ok.click();
@@ -266,7 +274,8 @@ lib.run("setup", {
       await armWindow(a)
       await js(a.webContents, `document.querySelector("#continue").click(); 1`)
       const live = await prism()
-      return {ok: opened && at === "/account/new" && !!live && !accountWindow(), detail: {opened, at}}
+      return {ok: opened && trusted === "ok" && atOrigin === lib.DIRECTORY && at === "/account/new" && !!live && !accountWindow(),
+        detail: {opened, trusted, at: atOrigin + at}}
     })().catch((e) => ({ok: false, threw: String(e?.message ?? e)}))
     writeFileSync(path.join(FIXTURE, "first-passkey.json"), JSON.stringify(part))
     // The sign-in it leaves, by digest, which the later launches' CYFR is

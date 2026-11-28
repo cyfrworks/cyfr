@@ -9,7 +9,15 @@
 #     taken name, an unknown name and a malformed body, and the account
 #     service's configuration (/account/config.json); a stand-in started
 #     without --directory names its own directory routes, one started with
-#     --directory names that URL;
+#     --directory names that URL; one started with --origin names that
+#     origin as its directory and registry, and its host in its name
+#     answers;
+#   - the account pages, served with --pages from the tree's built bundle
+#     (apps/cyfr/priv/static/account): each of the eight names answers its
+#     file's bytes with its type, the pages' three headers and its ETag,
+#     and a revalidation naming the ETag, weakly, strongly or as *, answers
+#     304; any other /account/ name answers 404 with the headers; without
+#     --pages a page name answers 404 as any unowned route;
 #   - the directory: every scenario of tests/fixtures/directory_wire.json but
 #     the three of production limits, each step but those whose expected
 #     answer is `unverified` for a signature (the stand-in checks none, and
@@ -43,6 +51,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 STANDIN = os.path.join(HERE, "standin.py")
 REGISTRY = json.load(open(os.path.join(ROOT, "tests", "fixtures", "registry_wire.json"), encoding="utf-8"))
 DIRECTORY = json.load(open(os.path.join(ROOT, "tests", "fixtures", "directory_wire.json"), encoding="utf-8"))
+PAGES = os.path.join(ROOT, "apps", "cyfr", "priv", "static", "account")
 IDENTITY = json.load(open(os.path.join(ROOT, "tests", "fixtures", "identity.json"), encoding="utf-8"))
 LIMITS = {"sixth genesis from one source", "identity capacity", "log capacity and recovery reserve"}
 
@@ -201,6 +210,87 @@ def registry_checks():
     check(status == 200 and json.loads(text).get("directory") == "https://dir.test",
           "a stand-in started with --directory names that directory in its answers", (status, text))
     pinned.stop()
+
+    served = StandIn("registry-origin", "--origin", "https://dir.test")
+    status, text, _ = served.request("GET", "/account/config.json")
+    want = jcs({"directory": "https://dir.test", "registry": "https://dir.test",
+                "policy": {"version": version, "url": "https://dir.test/v1/legal/version"}})
+    check(status == 200 and text == want,
+          "a stand-in started with --origin names that origin as its directory and registry, its policy under it",
+          (status, text, want))
+    served.request("POST", "/v1/legal/accept", request_of("policy_accept", policy_version=version))
+    served.request("POST", "/v1/namespaces/personal/claim", claim)
+    status, text, _ = served.request("GET", "/v1/handles/alice")
+    want = jcs(dict(answer_named("an answer")["result"], registry="dir.test", directory="https://dir.test",
+                    protocol="cyfr-handle/v1"))
+    check(status == 200 and text == want,
+          "a stand-in started with --origin names the origin's host as the registry in its name answers", (status, text))
+    genesis = json.loads(DIRECTORY["entries"]["genesis-alice"])
+    status, text, _ = served.request("POST", "/directory/v1/register", genesis)
+    check(status == 200 and json.loads(text).get("result") == "created",
+          "a stand-in started with --origin https://dir.test takes a genesis naming https://dir.test", (status, text))
+    served.stop()
+
+
+# ---- the account pages ---------------------------------------------------------
+
+PAGE_NAMES = [
+    ("new", "new.html", "text/html"),
+    ("sign", "sign.html", "text/html"),
+    ("add", "add.html", "text/html"),
+    ("recover", "recover.html", "text/html"),
+    ("devices", "devices.html", "text/html"),
+    ("sw.js", "sw.js", "text/javascript"),
+    ("account.js", "account.js", "text/javascript"),
+    ("account.css", "account.css", "text/css"),
+]
+PAGE_HEADERS = {
+    "referrer-policy": "no-referrer",
+    "cache-control": "public, max-age=0, must-revalidate",
+    "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://dir.test",
+}
+
+
+def page_checks():
+    pages = StandIn("pages", "--origin", "https://dir.test", "--pages", PAGES)
+    headed = lambda headers: all(headers.get(k) == v for k, v in PAGE_HEADERS.items())
+    for name, file, content_type in PAGE_NAMES:
+        body = open(os.path.join(PAGES, file), "rb").read()
+        tag = '"%s"' % hashlib.sha256(body).hexdigest()
+        status, sent, headers = pages.request("GET", "/account/" + name, raw=True)
+        check(status == 200 and sent == body and headers.get("content-type") == content_type and headed(headers)
+              and headers.get("etag") == tag,
+              "the page %s answers %s's bytes as %s, with the pages' headers and its digest as ETag" % (name, file, content_type),
+              (status, len(sent), len(body), headers))
+        for named in [tag, "W/" + tag, '"other", ' + tag, "*"]:
+            status, sent, headers = pages.request("GET", "/account/" + name, headers={"If-None-Match": named}, raw=True)
+            check(status == 304 and sent == b"" and headed(headers) and headers.get("etag") == tag,
+                  "a revalidation of %s naming %s answers 304 with no body and the headers" % (name, named), (status, sent, headers))
+        status, sent, _ = pages.request("GET", "/account/" + name, headers={"If-None-Match": '"other"'}, raw=True)
+        check(status == 200 and sent == body, "a revalidation of %s naming another tag answers the page" % name, status)
+    for other in ["/account/", "/account/new.html", "/account/config", "/account/manage", "/account/a/b"]:
+        status, _, headers = pages.request("GET", other)
+        check(status == 404 and headed(headers), "%s, no page of the bundle, answers 404 with the pages' headers" % other,
+              (status, headers))
+    status, text, headers = pages.request("GET", "/account/config.json")
+    check(status == 200 and json.loads(text)["directory"] == "https://dir.test" and headed(headers)
+          and headers.get("etag") == '"%s"' % hashlib.sha256(text.encode()).hexdigest(),
+          "with the pages, config.json carries the pages' headers and its digest as ETag", (status, headers))
+    status, _, _ = pages.request("POST", "/account/new", "{}")
+    check(status == 405, "a POST to a page answers 405", status)
+    pages.stop()
+
+    bare = StandIn("pages-none")
+    status, _, headers = bare.request("GET", "/account/new")
+    check(status == 404 and "content-security-policy" not in headers,
+          "without --pages a page name answers 404 as a route the stand-in does not own", (status, headers))
+    bare.stop()
+
+    missing = os.path.join(scratch, "pages-missing")
+    os.makedirs(missing, exist_ok=True)
+    refused = StandIn("pages-refused", "--pages", missing)
+    code = refused.process.wait(timeout=10)
+    check(code not in (0, None) and refused.port is None, "--pages naming a folder without the bundle refuses the start", code)
 
 
 # ---- the directory ------------------------------------------------------------
@@ -430,6 +520,7 @@ try:
     name_checks()
     identity_checks()
     unowned_checks()
+    page_checks()
     lifecycle_checks()
 finally:
     for process in running:

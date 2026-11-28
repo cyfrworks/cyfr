@@ -10,11 +10,12 @@ grant opened for a named account binds it, and a revoked entry's next use
 is refused; and that an entry made with no label, under a field name of the
 person's own, is offered to a shipped catalyst's need by its destination
 and bound under the map from the need's field to hers. The home is a `cyfr` release on a SQLite cell, `home.test`,
-behind the harness's HTTPS front (`browser_home`), beside a second cell,
-the directory `dir.test` (`CYFR_DIRECTORY_SERVE=writer`), which serves the
-account pages; `home.test` reads accounts there through the identity
-proof's front (`tests/identity-proof/front.sh` and `cells.sh`). One person
-makes her account at the directory's pages, the passkey Chromium's virtual
+behind the harness's HTTPS front (`browser_home`), beside the account
+service `dir.test`, the cyfr.run stand-in (`tests/registry-stand-in/`),
+which serves this tree's account pages; `home.test` reads accounts there
+through the identity proof's front (`tests/identity-proof/front.sh`
+`identity_standin`, and `cells.sh`). One person makes her account at the
+account service's pages, the passkey Chromium's virtual
 authenticator makes (`tests/browser/account.mjs`), and sets `home.test` up
 by signing in with it through its setup link; `run.sh` then reads the
 session her browser holds from its cookie (`browser_session` in

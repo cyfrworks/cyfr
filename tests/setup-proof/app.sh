@@ -7,7 +7,16 @@
 # behind its socket, run as an account in the docker group whose app
 # process lacks that group (a stale group: setup's work goes through the
 # real sg), sets CYFR up in a folder seeded as a release's download would
-# leave it, with the loaded app image, and opens it. app/proof.js drives
+# leave it, with the loaded app image, and opens it. Its CYFR reads its
+# people's accounts at the account service dir.test, the cyfr.run
+# stand-in serving this tree's account pages (tests/identity-proof/
+# front.sh `identity_standin`), behind a TLS front on Docker's default
+# bridge gateway, which the folder's CYFR container reaches through its own
+# network's gateway and the client, on this host's network, directly, as
+# tests/desktop-proof/box/box.sh's. Each side trusts the run's authority:
+# the folder's CYFR by its node's store, loaded once it answers, and the
+# client by its system store (the device's pages, in cyfr) and its NSS
+# store (the app's account window). app/proof.js drives
 # the app from inside its main process; this script does what the host
 # does between its steps. Five launches:
 #
@@ -149,6 +158,7 @@ cleanup() {
   # it is stopped would otherwise never end for whoever reads that output.
   [ -z "${ANSWERER:-}" ] || kill "$ANSWERER" 2>/dev/null || true
   for s in ${SCRUBS:-}; do kill "$s" 2>/dev/null || true; done
+  identity_front_stop
   if build_upload; then
     [ "${MET:-0}" = 0 ] || { echo "FAIL upload: the one scrub met a value the run withholds $MET times in what it kept, and cut it"; [ "$code" != 0 ] || code=1; }
   else
@@ -180,14 +190,37 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 failed() { echo "FAIL $1"; exit 1; }
 
-# The folder as a release's download leaves it, for a CYFR serving its
-# own accounts (folder.sh, seed).
+# The account service, dir.test: the run's authority, its front's address
+# and the names the folders' CYFRs resolve it by. release.sh asks for an
+# adapter, and no cell of it runs here.
+ADAPTER=sqlite
+WORK="$W/harness"
+mkdir -p "$WORK"
+# shellcheck source=../release-boot/release.sh
+source "$ROOT/tests/release-boot/release.sh"
+# shellcheck source=../browser/harness.sh
+source "$ROOT/tests/browser/harness.sh"
+# shellcheck source=../identity-proof/front.sh
+source "$ROOT/tests/identity-proof/front.sh"
+GATEWAY="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"
+[[ "$GATEWAY" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || failed "Docker's default bridge has no IPv4 gateway"
+browser_authority
+identity_directory dir.test 9443 "$GATEWAY"
+cp "$BROWSER_AUTHORITY/authority.pem" "$W/fixture/authority.pem"
+printf '{host, {%s}, ["dir.test"]}.\n{lookup, [file, native]}.\n' "${GATEWAY//./,}" >"$W/fixture/inetrc"
+chmod a+r "$W/fixture/authority.pem" "$W/fixture/inetrc"
+SEED_MOUNTS="$W/fixture/authority.pem:/run/cyfr-proof/authority.pem:ro $W/fixture/inetrc:/run/cyfr-proof/inetrc:ro"
+ACCOUNTS=(CYFR_DIRECTORY_URL=https://dir.test CYFR_REGISTRY_URL=dir.test ERL_INETRC=/run/cyfr-proof/inetrc
+  "CYFR_PRIVATE_EGRESS_TARGETS=locus,$GATEWAY")
+# The folder as a release's download leaves it, for a CYFR that reads its
+# people's accounts at dir.test (folder.sh, seed).
 # shellcheck source=folder.sh
 source "$ROOT/tests/setup-proof/folder.sh"
 # The proof's inputs for a launch: the CYFR at ADDR in folder DIR.
-inputs() { printf '{"home": "%s", "directory": "%s", "fronts": {}, "folder": "%s", "docker_gid": %s}\n' "$1" "$1" "$2" "$GID" >"$W/fixture/inputs.json"; }
+inputs() { printf '{"home": "%s", "directory": "https://dir.test", "fronts": {"dir.test": "%s"}, "folder": "%s", "docker_gid": %s}\n' \
+  "$1" "$(identity_front_control dir.test)" "$2" "$GID" >"$W/fixture/inputs.json"; }
 PORT=$(free_port)
-seed "$D" "$PORT"
+seed "$D" "$PORT" "${ACCOUNTS[@]}"
 ADDR=$SEED_ADDRESS
 GID=$(stat -c %g /var/run/docker.sock)
 inputs "$ADDR" "$D"
@@ -233,30 +266,56 @@ WRAP
 # The client is removed by the id its create returned: a create that failed,
 # a name taken by another among them, made nothing of this run's.
 CLIENT_ID=$(docker run -d --init --name "$CLIENT" --network host --security-opt seccomp=unconfined -v "$W:$W" \
+  --add-host "dir.test:$GATEWAY" \
   -v "$DEB:/deb/app.deb:ro" -v /var/run/docker.sock:/hostrun/docker.sock ubuntu:26.04 sleep infinity) ||
   failed "the client $CLIENT could not be made (docker run failed): nothing of this run's was made in its name"
 docker exec "$CLIENT_ID" bash -c "set -e; export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null
-apt-get install -y -qq --no-install-recommends /deb/app.deb xvfb xauth dbus-x11 docker.io docker-compose-v2 util-linux-extra ca-certificates >/dev/null 2>&1
+apt-get install -y -qq --no-install-recommends /deb/app.deb xvfb xauth dbus-x11 docker.io docker-compose-v2 util-linux-extra ca-certificates libnss3-tools >/dev/null 2>&1
+cp $W/fixture/authority.pem /usr/local/share/ca-certificates/cyfr-proof.crt
+update-ca-certificates >/dev/null
 getent group docker >/dev/null || groupadd docker
 groupmod -o -g $GID docker
 other=\$(getent passwd $(id -u) | cut -d: -f1); [ -z \"\$other\" ] || userdel \"\$other\"
 useradd -m -u $(id -u) proof; usermod -aG docker proof
+su proof -c 'mkdir -p ~/.pki/nssdb && certutil -d sql:\$HOME/.pki/nssdb -N --empty-password &&
+  certutil -d sql:\$HOME/.pki/nssdb -A -t C,, -n \"cyfr proof run\" -i $W/fixture/authority.pem'
 install -m 0644 $W/fixture/proof.asar /opt/cyfr/resources/app.asar
 mkdir -p /opt/wrap
 install -m 755 $W/fixture/wrap-docker /opt/wrap/docker
 : >/tmp/docker-calls; : >/tmp/docker-times; chmod 666 /tmp/docker-calls /tmp/docker-times"
 PG=$(docker exec "$CLIENT_ID" id -g proof)
 echo "client: $(docker exec "$CLIENT_ID" sh -c '. /etc/os-release; echo $PRETTY_NAME'), the app's account in the docker group ($GID), its process launched without it"
+identity_standin dir.test
+echo "the account service dir.test: its front at $GATEWAY"
 
 mkfifo "$W/fixture/app-output"
 # cyfr in the folder DIR, as the app's account runs it at a terminal
 # (its docker group among its groups), its docker calls logged as the app's.
 person() { timeout 300 docker exec -u proof -w "$1" -e HOME=/home/proof -e PATH=/opt/wrap:/usr/bin:/bin "$CLIENT_ID" cyfr "${@:2}"; }
+# The run's authority loaded into the node of the CYFR in the folder `$1`,
+# as an operator adds a certificate authority to a node's store, tried
+# until the node answers or two minutes pass: `ok`, or what answered.
+trust() {
+  local cid said="no container of the folder's stack serves it" closes=$((SECONDS + 120))
+  while [ "$SECONDS" -lt "$closes" ]; do
+    cid=$(docker ps -q --filter "label=com.docker.compose.project.working_dir=$1" --filter label=com.docker.compose.service=cyfr | head -n 1)
+    if [ -n "$cid" ]; then
+      said=$(timeout 60 docker exec -u app "$cid" /app/bin/cyfr rpc \
+        ':public_key.cacerts_load("/run/cyfr-proof/authority.pem"); IO.puts("TRUST=ok")' 2>&1 | sed -n 's/^TRUST=//p' | tail -n 1)
+      [ "$said" != ok ] || { echo ok; return; }
+      said=${said:-"its node did not answer"}
+    fi
+    sleep 2 # sleep-ok: polls the folder's node until it answers, bounded
+  done
+  echo "refused: $said"
+}
 # The proof's asks, answered as the host: the socket given; cyfr up in the
-# launch's folder, answered with its exit status.
+# launch's folder, answered with its exit status, and its node then
+# trusting the run's authority (or what refused it); the authority loaded
+# into the launch's folder's CYFR (trust-NAME), answered as `trust` does.
 answer() {
-  local folder
+  local folder asked name trusted
   while :; do
     if [ -e "$W/fixture/asked-give-docker" ] && [ ! -e "$W/fixture/done-give-docker" ]; then
       docker exec "$CLIENT_ID" ln -sf /hostrun/docker.sock /var/run/docker.sock
@@ -264,9 +323,22 @@ answer() {
     fi
     if [ -e "$W/fixture/asked-up" ] && [ ! -e "$W/fixture/done-up" ]; then
       folder=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["folder"])' "$W/fixture/inputs.json")
-      person "$folder" up >"$KEPT/cyfr-up.log" 2>&1; echo $? >"$W/fixture/up-status"
+      if person "$folder" up >"$KEPT/cyfr-up.log" 2>&1; then
+        trusted=$(trust "$folder")
+        if [ "$trusted" = ok ]; then echo 0; else echo "trust $trusted"; fi >"$W/fixture/up-status"
+      else
+        echo $? >"$W/fixture/up-status"
+      fi
       mv "$W/fixture/up-status" "$W/fixture/done-up"
     fi
+    for asked in "$W"/fixture/asked-trust-*; do
+      [ -e "$asked" ] || continue
+      name=${asked##*/asked-}
+      [ ! -e "$W/fixture/done-$name" ] || continue
+      folder=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["folder"])' "$W/fixture/inputs.json")
+      trust "$folder" >"$W/fixture/$name-status"
+      mv "$W/fixture/$name-status" "$W/fixture/done-$name"
+    done
     sleep 0.2 # sleep-ok: polls the proof's asks
   done
 }
@@ -340,17 +412,20 @@ case "$last" in *" pull "*|"pull "*) ;; *) failed "quit: setup's last docker cal
 [ "$after" = 0 ] && [ "$running" = 0 ] ||
   failed "quit: once the held pull was released, $after docker calls followed and $running containers of the stack were there"
 echo "PASS quit: the person quit during the download: 15 s after the app's end nothing of setup's work runs and nothing of the stack, .env is written, and the held pull, released, is taken by nothing"
+# The again and passkey launches ask for their folder's CYFR's trust.
+answer & ANSWERER=$!
 launch again "$(grep -cE "^(PASS|FAIL)" "$W/fixture/out/setup.txt")"
 # The passkey road, as on macOS and Windows, on a second folder seeded as
 # the first: the first CYFR taken down, its own port and Compose project.
 compose down -v --remove-orphans >/dev/null 2>&1 || failed "first_passkey: the first folder's CYFR could not be taken down"
 PORT2=$(free_port); RUN2="$RUN-2"; D2="$W/$RUN2"
 mkdir -p "$D2"; PROJECTS="$PROJECTS $RUN2:$D2"
-seed "$D2" "$PORT2"
+seed "$D2" "$PORT2" "${ACCOUNTS[@]}"
 ADDR2=$SEED_ADDRESS
 inputs "$ADDR2" "$D2"
 docker exec "$CLIENT_ID" touch /tmp/pull-done
 launch passkey "$(grep -cE "^(PASS|FAIL)" "$W/fixture/out/setup.txt")"
+kill "$ANSWERER" 2>/dev/null || true
 # first_passkey, once the app has quit: what the person saw (the launch's
 # part), then the setup token nowhere it must not be. It spends itself when
 # the first person is made; until then it is in the folder's .env, the

@@ -12,19 +12,25 @@
 # one container of the pinned Playwright image, `cyfr-identity-front-
 # <run>-<name>`, running front.mjs on the host network as root, so it may
 # listen on port 443 of that address. It presents the certificate the
-# run's authority issued for the directory's name and forwards to the
-# directory cell's proxy listener. Cells reach it by name through their
-# ERL_INETRC (cells.sh), so no DNS, /etc/hosts or other system
+# run's authority issued for the directory's name and forwards to a
+# listener on 127.0.0.1: a cell's proxy listener, or the account service
+# the run stands up (`identity_standin`). Cells reach it by name through
+# their ERL_INETRC (cells.sh), so no DNS, /etc/hosts or other system
 # configuration is read or changed.
 #
-# The browsers never use a front: they reach every home, the
-# directories' included, through the harness's own proxy.
+# The account service of every proof is the cyfr.run stand-in
+# (tests/registry-stand-in/standin.py), serving this tree's account pages,
+# never a CYFR: a CYFR keeps no accounts. The browsers never use a front:
+# they reach every home, and the account service as a routed name
+# (harness.sh `browser_routed`), through the harness's own proxy.
 
 # Each declared directory: its front address, and its control port.
 declare -A IDENTITY_FRONTS=()
 declare -A IDENTITY_FRONT_CONTROLS=()
 # Each started front's container, by directory.
 declare -A IDENTITY_FRONT_NAMES=()
+# Each started account service's pid, by directory.
+declare -A IDENTITY_STANDINS=()
 
 # The front address of this run's directory number `$1` (0 or 1): 127,
 # then one bit for the directory and the 22 bits of the run's pid, which
@@ -43,14 +49,18 @@ identity_front_address() {
 }
 
 # Declare the directory `$1` (its hostname), reached at a front address of
-# this run's own, its control listener on port `$2` (9443) of the same
-# address. Every directory is declared before any cell that reaches one
-# is configured (cells.sh).
+# this run's own, or at the address `$3` when one is given (Docker's
+# default bridge gateway, which a CYFR in a container reaches and a run's
+# own two addresses do not leave room for: a second run on one machine
+# meets the first there, at its front's own step), its control listener
+# on port `$2` (9443) of the same address. Every directory is declared
+# before any cell that reaches one is configured (cells.sh).
 identity_directory() {
-  local host="$1" control="${2:-9443}"
+  local host="$1" control="${2:-9443}" address="${3:-}"
   [[ "$host" == *.test ]] || fail "a directory's name is a .test name, not '$host'"
   [ -z "${IDENTITY_FRONTS[$host]:-}" ] || fail "the directory $host is declared already"
-  IDENTITY_FRONTS[$host]="$(identity_front_address "${#IDENTITY_FRONTS[@]}")"
+  [ -n "$address" ] || address="$(identity_front_address "${#IDENTITY_FRONTS[@]}")"
+  IDENTITY_FRONTS[$host]="$address"
   IDENTITY_FRONT_CONTROLS[$host]="$control"
 }
 
@@ -61,20 +71,62 @@ identity_front_control() {
   printf 'http://%s:%s' "${IDENTITY_FRONTS[$host]}" "${IDENTITY_FRONT_CONTROLS[$host]}"
 }
 
-# Start the front of the directory cell `$1`, answering as its hostname
-# (the run's authority issued its certificate when the cell became a home,
-# `browser_home`), at the address its directory was declared at. The
-# container is named for this run and that directory, and removed by
-# `identity_front_stop`. Its health answer carries a token made for this
-# start, so a stale or concurrent front on the same address, which
-# answers without it, is never taken for this one: the start fails once
-# its own container has stopped (it could not listen) or a minute passes.
-identity_front_start() {
-  local cell="$1" host port name control token health
-  host="$(sed -n 's/^CYFR_HOST=//p' "$cell/.env" | tail -1)"
-  port="$(cell_proxy_port "$cell")"
+# The account service `$1` (a declared directory's hostname): the cyfr.run
+# stand-in on 127.0.0.1 at a port it picks, its origin https://$1, serving
+# the account pages this tree built (apps/cyfr/priv/static/account), its
+# state, ready file and log in `$WORK/standin-$1/`; the browsers' routed
+# name `${1%%.*}` (`browser_routed`, which issues its certificate); and
+# its front. The cells' inetrc and egress lines are as
+# `identity_reaches_directory` writes them (cells.sh). It stops with the
+# fronts (`identity_front_stop`). One that ends, or does not serve within
+# 30 s, fails the run.
+identity_standin() {
+  local host="$1" dir pid port closes=$((SECONDS + 30))
   [ -n "${IDENTITY_FRONTS[$host]:-}" ] || fail "no directory $host is declared: identity_directory comes first"
-  [ -f "$BROWSER_AUTHORITY/$host.pem" ] || fail "no certificate for $host: make $cell a home first"
+  [ -z "${IDENTITY_STANDINS[$host]:-}" ] || fail "the account service $host is started already"
+  dir="$WORK/standin-$host"
+  mkdir -p "$dir"
+  python3 -I "$ROOT/tests/registry-stand-in/standin.py" --address 127.0.0.1 --port 0 \
+    --state "$dir/state.json" --ready-file "$dir/ready" \
+    --origin "https://$host" --pages "$ROOT/apps/cyfr/priv/static/account" \
+    </dev/null >>"$dir/log" 2>&1 &
+  pid=$!
+  IDENTITY_STANDINS[$host]="$pid"
+  until [ -s "$dir/ready" ]; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      tail -n 20 "$dir/log" >&2 || true
+      fail "the account service $host ended before it served"
+    fi
+    [ "$SECONDS" -lt "$closes" ] || fail "the account service $host did not serve within 30 s"
+    sleep 0.1
+  done
+  port="$(cat "$dir/ready")"
+  browser_routed "${host%%.*}" "$host" "$port"
+  identity_front_start "$host" "$port"
+}
+
+# The listener of the account service `$1` (`identity_standin`), as its
+# operator reaches it: http://127.0.0.1:PORT, with no front.
+identity_standin_url() {
+  local host="$1"
+  [ -n "${IDENTITY_STANDINS[$host]:-}" ] || fail "no account service $host is started"
+  printf 'http://127.0.0.1:%s' "$(cat "$WORK/standin-$host/ready")"
+}
+
+# Start the front of the directory `$1` (its hostname, whose certificate
+# the run's authority issued: `browser_home` for a cell, `browser_routed`
+# for an account service), forwarding to port `$2` of 127.0.0.1, at the
+# address its directory was declared at. The container is named for this
+# run and that directory, and removed by `identity_front_stop`. Its health
+# answer carries a token made for this start, so a stale or concurrent
+# front on the same address, which answers without it, is never taken for
+# this one: the start fails once its own container has stopped (it could
+# not listen) or a minute passes.
+identity_front_start() {
+  local host="$1" port="$2" name control token health
+  [ -n "${IDENTITY_FRONTS[$host]:-}" ] || fail "no directory $host is declared: identity_directory comes first"
+  [[ "$port" =~ ^[0-9]+$ ]] || fail "the front of $host forwards to no port, but '$port'"
+  [ -f "$BROWSER_AUTHORITY/$host.pem" ] || fail "no certificate for $host: issue it first"
   name="${PROOF_RUN_PREFIX:-}cyfr-identity-front-$$-${host//./-}"
   control="$(identity_front_control "$host")"
   token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
@@ -118,11 +170,23 @@ identity_front_seen() {
   curl -fsS -m 5 "$(identity_front_control "$1")/seen"
 }
 
-# Every front this run started, removed.
+# Every front this run started, removed, and every account service it
+# started stopped, by SIGTERM, which it takes, killed after five seconds.
 identity_front_stop() {
-  local host
+  local host pid _
   for host in "${!IDENTITY_FRONT_NAMES[@]}"; do
     docker rm -f "${IDENTITY_FRONT_NAMES[$host]}" >/dev/null 2>&1 || true
     unset "IDENTITY_FRONT_NAMES[$host]"
+  done
+  for host in "${!IDENTITY_STANDINS[@]}"; do
+    pid="${IDENTITY_STANDINS[$host]}"
+    kill "$pid" 2>/dev/null || true
+    for _ in $(seq 1 50); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -9 "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    unset "IDENTITY_STANDINS[$host]"
   done
 }

@@ -3,19 +3,26 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # The cyfr.run stand-in, a tool for the proofs only (the dev loop runs a
-# local cyfr.run, scripts/dev-stack.sh). It answers for cyfr.run's registry and its identity
-# directory on one plain-HTTP listener, and it checks no signature on any
-# registry request or directory entry: a request is read for its fields
-# alone. CYFR's client verifies every chain it reads
+# local cyfr.run, scripts/dev-stack.sh). It answers for cyfr.run's registry,
+# its identity directory and, with --pages, its account pages on one
+# plain-HTTP listener, and it checks no signature on any registry request
+# or directory entry and enforces no rate window or quota: a request is
+# read for its fields alone. CYFR's client verifies every chain it reads
 # (Sanctum.Directory.Client, resolve/3), so honest use behaves as at
-# cyfr.run. The identity and join proofs, with their real directory nodes
-# (tests/identity-proof/cells.sh), keep the production directory proven.
+# cyfr.run. It is every proof's account service: a release cell's own
+# (tests/release-boot/release.sh), and dir.test behind a TLS front
+# (tests/identity-proof/front.sh `identity_standin`). The signed requests
+# are proved against the real registry by cyfr.run's own tests and the
+# host's nightly handle proof (tests/handle-proof).
 #
 #   python3 -I tests/registry-stand-in/standin.py --address A --port P \
-#     --state FILE --ready-file R [--directory URL]
+#     --state FILE --ready-file R [--origin URL] [--directory URL] \
+#     [--pages DIR]
 #
 # It listens on A:P (P 0 takes a free port) and writes the port it took,
 # and a line feed, to R once it serves. It stops on SIGTERM and SIGINT.
+# Its origin is --origin URL, the https origin a front reaches it at, such
+# as https://dir.test, else http://A:P, its own listener.
 #
 # The registry (the shapes of tests/fixtures/registry_wire.json):
 #   GET  /v1/handles/{h}               the handle's answer, cyfr-handle/v1,
@@ -33,13 +40,32 @@
 #                                      HANDLE_NOT_FOUND, as at cyfr.run
 #   GET  /account/config.json          the account service's configuration
 #                                      (CYFR plan user-system §7): its
-#                                      directory, itself as the registry,
-#                                      and its policy, which a first claim
-#                                      needs accepted
+#                                      directory, its origin as the
+#                                      registry, and its policy, under its
+#                                      origin, which a first claim needs
+#                                      accepted
+#   GET  /account/{name}               with --pages DIR, the account pages
+#                                      of that built bundle
+#                                      (apps/cyfr/priv/static/account):
+#                                      new, sign, add, recover and devices
+#                                      from their .html files, and sw.js,
+#                                      account.js and account.css, each with
+#                                      the quoted SHA-256 hex of its bytes
+#                                      as ETag, answered 304 to an
+#                                      If-None-Match naming it, weakly or
+#                                      not, or naming *; any other name is
+#                                      404. Every /account/ answer then
+#                                      carries cyfr.run's headers for the
+#                                      pages: no referrer, a cache that
+#                                      revalidates, and a CSP that lets them
+#                                      load their own script and style and
+#                                      talk to the origin. Without --pages
+#                                      no page is served.
 # A signed request carries no directory, so, as the real registry reads
 # every identity at its one configured directory, every handle answer names
-# the stand-in's one directory: --directory URL, else its own directory
-# routes at http://A:P. The registry it names is A, the host CYFR asks.
+# the stand-in's one directory: --directory URL, else its origin, whose
+# directory routes it serves. The registry it names is the host CYFR asks:
+# the origin's host with --origin, else A.
 #
 # The directory (the shapes of tests/fixtures/directory_wire.json,
 # cyfr-directory/v2 over cyfr-identity/v2 entries):
@@ -77,6 +103,18 @@ import threading
 import urllib.parse
 
 MAX_BODY = 16_384
+# Each account page served with --pages: its name under /account/, its
+# file in the bundle and its type, as CYFR builds and cyfr.run serves them.
+PAGES = [
+    ("new", "new.html", "text/html"),
+    ("sign", "sign.html", "text/html"),
+    ("add", "add.html", "text/html"),
+    ("recover", "recover.html", "text/html"),
+    ("devices", "devices.html", "text/html"),
+    ("sw.js", "sw.js", "text/javascript"),
+    ("account.js", "account.js", "text/javascript"),
+    ("account.css", "account.css", "text/css"),
+]
 MAX_ENTRY = 16_384
 PAGE_BYTES = 65_536 - 1_024
 MAX_POSITION = 2_147_483_647
@@ -166,10 +204,28 @@ class State:
         os.replace(tmp, self.path)
 
 
+def etag(body):
+    return '"%s"' % hashlib.sha256(body).hexdigest()
+
+
+def read_pages(folder):
+    """Each page's bytes, type and ETag, read once at the start: a file
+    missing from the bundle refuses it."""
+    pages = {}
+    for name, file, content_type in PAGES:
+        path = os.path.join(folder, file)
+        if not os.path.isfile(path):
+            raise SystemExit("standin: %s is not in the account pages' bundle %s" % (file, folder))
+        with open(path, "rb") as f:
+            body = f.read()
+        pages[name] = (body, content_type, etag(body))
+    return pages
+
+
 class StandIn:
-    def __init__(self, state, address, directory, origin):
-        self.state, self.address, self.directory = state, address, directory
-        self.origin = origin
+    def __init__(self, state, registry, directory, origin, pages=None):
+        self.state, self.registry, self.directory = state, registry, directory
+        self.origin, self.pages = origin, pages
 
     def config(self):
         return 200, jcs({
@@ -177,6 +233,33 @@ class StandIn:
             "registry": self.origin,
             "policy": {"version": POLICY_VERSION, "url": self.origin + "/v1/legal/version"},
         })
+
+    # ---- the account pages --------------------------------------------------
+
+    def page_headers(self):
+        return {
+            "Referrer-Policy": "no-referrer",
+            "Cache-Control": "public, max-age=0, must-revalidate",
+            "Content-Security-Policy":
+                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' " + self.origin,
+        }
+
+    def account(self, name, request_headers):
+        """An answer under /account/ while the pages are served: a page,
+        config.json, or 404, each with the pages' headers."""
+        headers = self.page_headers()
+        if name == "config.json":
+            _, text = self.config()
+            body, content_type = text.encode("utf-8"), "application/json"
+        elif name in self.pages:
+            body, content_type, _ = self.pages[name]
+        else:
+            return 404, jcs({"error": "not_found"}), "application/json", headers
+        tag = etag(body)
+        headers["ETag"] = tag
+        if revalidated(request_headers.get_all("If-None-Match") or [], tag):
+            return 304, b"", content_type, headers
+        return 200, body, content_type, headers
 
     # ---- the registry -------------------------------------------------------
 
@@ -186,7 +269,7 @@ class StandIn:
             "handle": handle,
             "identifier": identifier,
             "protocol": HANDLE_PROTOCOL,
-            "registry": self.address,
+            "registry": self.registry,
         }
 
     def signed(self, raw, operation, body_keys):
@@ -408,11 +491,15 @@ class StandIn:
 
     # ---- routing ------------------------------------------------------------
 
-    def route(self, method, path, query, read_body):
-        """The answer of an owned route, (status, text); None for a route
-        the stand-in does not own; Refused for a method an owned route does
-        not take."""
+    def route(self, method, path, query, read_body, headers):
+        """The answer of an owned route, (status, text) or (status, body,
+        type, headers); None for a route the stand-in does not own; Refused
+        for a method an owned route does not take."""
         parts = path.split("/")[1:]
+        if self.pages is not None and len(parts) >= 2 and parts[0] == "account":
+            if method != "GET":
+                raise Refused(405, {"error": "method_not_allowed"})
+            return self.account("/".join(parts[1:]), headers)
         routes = {
             ("account", "config.json"): ("GET", self.config),
             ("v1", "legal", "version"): ("GET", lambda: (200, jcs({"policies": [], "policy_version": POLICY_VERSION}))),
@@ -440,6 +527,12 @@ class StandIn:
         return owned[1]()
 
 
+def revalidated(values, tag):
+    """Whether an If-None-Match names `tag`, weakly or not, or names *."""
+    named = [v.strip() for value in values for v in value.split(",")]
+    return any(v == "*" or v.removeprefix("W/") == tag for v in named)
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
     server_version = "cyfr-run-stand-in"
@@ -448,15 +541,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         sys.stderr.write("standin: %s %s\n" % (self.address_string(), format % args))
 
-    def send(self, status, text, content_type="application/json", allow=None):
+    def send(self, status, text, content_type="application/json", headers=None):
         data = text.encode("utf-8") if isinstance(text, str) else text
         self.send_response(status)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(data)))
-        if allow:
-            self.send_header("Allow", allow)
+        if status != 304:
+            self.send_header("Content-Length", str(len(data)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
-        if self.command != "HEAD":
+        if self.command != "HEAD" and status != 304:
             self.wfile.write(data)
 
     def read_body(self):
@@ -472,7 +566,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         url = urllib.parse.urlsplit(self.path)
         query = urllib.parse.parse_qs(url.query, keep_blank_values=True)
         try:
-            answer = stand_in.route(self.command, url.path, query, lambda: self.read_body().decode("utf-8", "replace"))
+            answer = stand_in.route(self.command, url.path, query, lambda: self.read_body().decode("utf-8", "replace"),
+                                    self.headers)
         except Refused as refused:
             if refused.status == 413:
                 return self.send(413, "request body too large", "text/plain")
@@ -483,7 +578,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if answer is not None:
             return self.send(*answer)
         if self.command != "GET":
-            return self.send(405, jcs({"error": "method_not_allowed"}), allow="GET")
+            return self.send(405, jcs({"error": "method_not_allowed"}), headers={"Allow": "GET"})
         self.send(404, jcs({"error": "not_found"}))
 
     # Every method, TRACE and CONNECT and any other included, goes to the
@@ -501,16 +596,21 @@ def main(argv):
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--state", required=True)
     parser.add_argument("--ready-file", required=True)
+    parser.add_argument("--origin")
     parser.add_argument("--directory")
+    parser.add_argument("--pages")
     args = parser.parse_args(argv)
+
+    pages = read_pages(args.pages) if args.pages is not None else None
 
     server = http.server.ThreadingHTTPServer((args.address, args.port), Handler)
     server.daemon_threads = True
     port = server.server_address[1]
-    origin = "http://%s:%d" % (args.address, port)
+    origin = args.origin or "http://%s:%d" % (args.address, port)
+    registry = urllib.parse.urlsplit(origin).netloc if args.origin else args.address
     directory = args.directory or origin
     state = State(args.state, directory)
-    server.stand_in = StandIn(state, args.address, directory, origin)
+    server.stand_in = StandIn(state, registry, directory, origin, pages)
 
     def stop(_signum, _frame):
         raise SystemExit(0)

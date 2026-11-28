@@ -26,7 +26,7 @@ import {
 } from "../browser/account.mjs";
 import { answer, connectDevice, helloDevice, newDevice } from "../browser/device.mjs";
 import {
-  ask as askRunSh, launchBrowser, readHomes, redact as redactKnown, sleep, startProxy,
+  ask as askRunSh, launchBrowser, readHomes, redact as redactKnown, routedNamed, sleep, startProxy,
 } from "../browser/lib.mjs";
 
 const [homesFile, outDir] = process.argv.slice(2);
@@ -36,9 +36,9 @@ if (!homesFile || !outDir) {
 }
 mkdirSync(outDir, { recursive: true });
 
-const { homes } = readHomes(homesFile);
+const { homes, routed } = readHomes(homesFile);
 const homeNamed = (name) => homes.find((home) => home.name === name) || (() => { throw new Error(`no home ${name}`); })();
-const DIR = homeNamed("dir");
+const DIR = routedNamed(routed, "dir");
 const X = homeNamed("x");
 const Y = homeNamed("y");
 const NAME = "pair-a";
@@ -280,7 +280,7 @@ async function main(browser) {
 
 let proxy;
 try {
-  proxy = await startProxy({ homes });
+  proxy = await startProxy({ homes, routed });
 } catch (error) {
   console.error(`FAIL: ${error.message.split("\n")[0]}`);
   process.exit(1);

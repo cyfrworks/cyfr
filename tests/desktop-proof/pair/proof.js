@@ -2,17 +2,17 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Two CYFRs in one app window (../README.md, the `pair` shape): A, x.test,
-// whose people's accounts are at dir.test, and B, dir.test itself, its own
-// account service, both set up by one account @desk-a. The app runs with
-// the passkey road on, as on macOS and Windows; its account window is
-// given that account's passkey, as the person's platform keeps it.
+// and B, b.test, whose people's accounts are both at the account service
+// dir.test, both set up by one account @desk-a. The app runs with the
+// passkey road on, as on macOS and Windows; its account window is given
+// that account's passkey, as the person's platform keeps it.
 //
 // A CYFR's public address carries no port (CYFR_PUBLIC_URL is exactly
 // https://<CYFR_HOST>), so two real CYFRs on one hostname cannot be run:
-// the two here differ by name, and dir.test is at once B and A's account
-// service, so B's pages and A's sign-in ceremonies share one origin in
-// two stores of their own. Stores that differ by port alone are main's
-// own tests' (apps/codex/desktop/test/main.test.mjs).
+// the two here differ by name. Their sign-in ceremonies share the account
+// service's origin, each in a store of its own (src/policy.js
+// accountPartition). Stores that differ by port alone are main's own
+// tests' (apps/codex/desktop/test/main.test.mjs).
 //
 // The app is launched three times: `pair`, A and B signed in and moved
 // between, ended by a kill while B is being selected; `selected`, A open
@@ -31,12 +31,13 @@ import {DIRECTORY, HOME, NAME, OUT, PROBE, arm, atBootstrap, childOfThis, conten
   client, inputs, js, judged, literal, load, opens, passkeys, rail, refused, row, run, said, secondClient, section, seen, sessionCookie,
   sessionMark, waitFor} from "../lib.js"
 
-// B, its account service its own.
+// B, reading accounts at the account service A reads them at.
 const SECOND = inputs.second
 const A_HOST = new URL(HOME).hostname
 const B_HOST = new URL(SECOND).hostname
+const DIR_HOST = new URL(DIRECTORY).hostname
 // Where each CYFR's people's accounts are.
-const ACCOUNT_OF = {[HOME]: DIRECTORY, [SECOND]: SECOND}
+const ACCOUNT_OF = {[HOME]: DIRECTORY, [SECOND]: DIRECTORY}
 
 // Each CYFR's stores, as main names them (src/policy.js homePartition,
 // accountPartition).
@@ -45,7 +46,8 @@ const contentStore = (home) => session.fromPartition(`persist:cyfr-home-v2-${dig
 const accountStore = (home) => session.fromPartition(`persist:cyfr-account-v2-${digest(home)}-${digest(ACCOUNT_OF[home])}`)
 
 // The marks of the proof's own each CYFR's content store keeps, and one in
-// A's ceremony store at the account service, which is B's origin too.
+// A's ceremony store at the account service, whose origin B's ceremonies
+// share.
 const MARK = {[HOME]: "proof_a", [SECOND]: "proof_b"}
 const CEREMONY_MARK = "proof_ceremony"
 // What the first launch left for the next: each session's mark alone.
@@ -224,7 +226,7 @@ async function pairPhase() {
   await connect(HOME)
   const a = await signIn(HOME)
   await plant(a.w, HOME)
-  await a.ceremony.cookies.set({url: SECOND, name: CEREMONY_MARK, value: "1", secure: true,
+  await a.ceremony.cookies.set({url: DIRECTORY, name: CEREMONY_MARK, value: "1", secure: true,
     expirationDate: Math.floor(Date.now() / 1000) + 3600})
   const aCookie = await sessionCookie(a.w)
   row("a_signed_in", a.own && !!aCookie, "A's sign-in page opens in A's own view and store, and Prism opens signed in there", {own: a.own})
@@ -246,18 +248,24 @@ async function pairPhase() {
     "A's live socket was closed at A's front before B's first request", {live: live.map((r) => ({path: r.path, at: r.at, closedAt: r.closedAt ?? null})), firstAtB})
 
   // apart: each store holds its own CYFR's alone, and each front saw only
-  // its own CYFR's cookies: B's pages, at the account service's origin,
-  // never carry what A's sign-in ceremonies keep there.
-  const [aStore, bStore, aCeremony] = await Promise.all([storageOf(contentStore(HOME)), storageOf(contentStore(SECOND)), storageOf(a.ceremony)])
-  const bPages = (await appSeen(B_HOST)).filter((r) => r.at >= pressed && !r.path.startsWith("/account/") && !r.path.startsWith("/.well-known/"))
+  // its own CYFR's cookies: B's sign-in ceremony, at the account service's
+  // origin as A's is, carries nothing of what A's keeps there, and B's
+  // pages nothing of A's.
+  const [aStore, bStore, aCeremony, bCeremony] = await Promise.all([storageOf(contentStore(HOME)), storageOf(contentStore(SECOND)),
+    storageOf(a.ceremony), storageOf(b.ceremony)])
+  const bPages = (await appSeen(B_HOST)).filter((r) => r.at >= pressed && !r.path.startsWith("/.well-known/"))
   const carried = bPages.filter((r) => (r.cookies ?? []).includes(CEREMONY_MARK) || (r.cookies ?? []).includes(MARK[HOME]))
+  const bAtService = (await appSeen(DIR_HOST)).filter((r) => r.at >= pressed)
+  const ceremonyCarried = bAtService.filter((r) => (r.cookies ?? []).includes(CEREMONY_MARK))
   const aSaw = (await appSeen(A_HOST)).filter((r) => (r.cookies ?? []).includes(MARK[SECOND]))
-  row("apart", holds(aStore, MARK[HOME], A_HOST) && !holds(aStore, MARK[SECOND], B_HOST) && !holds(aStore, CEREMONY_MARK, B_HOST) &&
-    holds(bStore, MARK[SECOND], B_HOST) && !holds(bStore, MARK[HOME], A_HOST) && !holds(bStore, CEREMONY_MARK, B_HOST) &&
+  row("apart", holds(aStore, MARK[HOME], A_HOST) && !holds(aStore, MARK[SECOND], B_HOST) && !holds(aStore, CEREMONY_MARK, DIR_HOST) &&
+    holds(bStore, MARK[SECOND], B_HOST) && !holds(bStore, MARK[HOME], A_HOST) && !holds(bStore, CEREMONY_MARK, DIR_HOST) &&
     aStore.local[HOME] === MARK[HOME] && aStore.local[SECOND] === null && bStore.local[SECOND] === MARK[SECOND] && bStore.local[HOME] === null &&
-    holds(aCeremony, CEREMONY_MARK, B_HOST) && bPages.length > 0 && carried.length === 0 && aSaw.length === 0,
-  "each CYFR's store holds its own alone, and B's pages, at A's account service's origin, carry nothing of A's",
-  {aStore, bStore, aCeremony: aCeremony.cookies, bPages: bPages.length, carried: carried.map((r) => r.path), aSaw: aSaw.map((r) => r.path)})
+    holds(aCeremony, CEREMONY_MARK, DIR_HOST) && b.ceremony !== a.ceremony && !holds(bCeremony, CEREMONY_MARK, DIR_HOST) &&
+    bPages.length > 0 && carried.length === 0 && bAtService.length > 0 && ceremonyCarried.length === 0 && aSaw.length === 0,
+  "each CYFR's store holds its own alone, and B's sign-in ceremony, at the account service's origin as A's is, carries nothing of A's",
+  {aStore, bStore, aCeremony: aCeremony.cookies, bCeremony: bCeremony.cookies, bPages: bPages.length, carried: carried.map((r) => r.path),
+    bAtService: bAtService.length, ceremonyCarried: ceremonyCarried.map((r) => r.path), aSaw: aSaw.map((r) => r.path)})
 
   // a_again: A on the rail opens A again, signed in under the very session
   // it had, asking nothing.
