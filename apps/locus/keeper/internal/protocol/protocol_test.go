@@ -61,6 +61,11 @@ type vectors struct {
 	} `json:"home_elsewhere"`
 	PacksRequests []json.RawMessage `json:"packs_requests"`
 	PacksReplies  []json.RawMessage `json:"packs_replies"`
+	// InvalidReplies are lines every reader of a reply refuses.
+	InvalidReplies []struct {
+		Why  string `json:"why"`
+		Line string `json:"line"`
+	} `json:"invalid_replies"`
 }
 
 func loadVectors(t *testing.T) vectors {
@@ -809,5 +814,117 @@ func TestLineReaderSplitsAndDiscardsOversizeLines(t *testing.T) {
 	}
 	if _, _, err := lr.Next(); !errors.Is(err, io.EOF) {
 		t.Fatalf("end: %v", err)
+	}
+}
+
+// Every reply the vectors hold decodes, as a client reads it, into the
+// reply its type names, and that reply encodes back to the vector's line:
+// no member is lost or added on the client's side.
+func TestSharedRepliesParseAsTheirTypes(t *testing.T) {
+	v := loadVectors(t)
+	for _, set := range [][]json.RawMessage{v.Replies, v.HomeReplies, v.PacksReplies} {
+		for i, line := range set {
+			reply, err := ParseReply(line)
+			if err != nil {
+				t.Fatalf("reply %d %s: %v", i, line, err)
+			}
+			again, err := Encode(reply)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got, want map[string]any
+			_ = json.Unmarshal(again, &got)
+			_ = json.Unmarshal(line, &want)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("reply %d decoded as %T encodes %s, want %s", i, reply, again, line)
+			}
+			if got["type"] != reflect.ValueOf(reply).FieldByName("Type").String() {
+				t.Errorf("reply %d decoded as %T of type %v", i, reply, got["type"])
+			}
+		}
+	}
+}
+
+// A line of another version, of a type no reply has, carrying a member its
+// type lacks, or followed by more is no reply, and the refusal never
+// quotes a value of the line.
+func TestALineThatIsNoReplyIsRefusedWithoutEchoingIt(t *testing.T) {
+	secret := "planted-0b1c2d3e"
+	for _, line := range []string{
+		`{"v":8,"type":"released","spawn_id":"` + secret + `"}`,
+		`{"type":"released","spawn_id":"` + secret + `"}`,
+		`{"v":9,"type":"` + secret + `"}`,
+		`{"v":9,"type":"spawn","id":"` + secret + `"}`,
+		`{"v":9,"type":"released","spawn_id":"00112233445566778899aabbccddeeff","extra":"` + secret + `"}`,
+		`{"v":9,"type":"released","spawn_id":"00112233445566778899aabbccddeeff"} {}`,
+		`{"v":9,"type":"placed","id":"` + secret + `","memory_bytes":"` + secret + `"}`,
+		`not json ` + secret,
+	} {
+		reply, err := ParseReply([]byte(line))
+		if err == nil {
+			t.Errorf("%s parsed as %#v", line, reply)
+			continue
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("the refusal of %s quotes it: %v", line, err)
+		}
+	}
+}
+
+// A report's cursor encodes as its rev and a home list's as its id, each
+// read back by the keeper as the cursor it was.
+func TestACursorEncodesAsTheCursorItIs(t *testing.T) {
+	for _, c := range []struct {
+		req  Request
+		want string
+	}{
+		{Request{V: Version, Type: TypeReport, ID: "rp-1", After: AfterRev(7)}, `"after":7`},
+		{Request{V: Version, Type: TypeReport, ID: "rp-1", After: AfterRev(0)}, `"after":0`},
+		{Request{V: Version, Type: TypeHomeList, ID: "hl-1", After: AfterID("vlt_a")}, `"after":"vlt_a"`},
+	} {
+		line, err := json.Marshal(c.req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(line, []byte(c.want)) {
+			t.Fatalf("%s carries no %s", line, c.want)
+		}
+		req, rerr := ParseRequest(line)
+		if rerr != nil {
+			t.Fatalf("%s: %s", line, rerr.Detail)
+		}
+		if rev, isRev := req.After.Rev(); req.After.ID() != c.req.After.ID() || isRev != (c.req.Type == TypeReport) || rev != func() uint64 { r, _ := c.req.After.Rev(); return r }() {
+			t.Fatalf("%s reads back as %+v", line, req.After)
+		}
+	}
+	if line, _ := json.Marshal(Request{V: Version, Type: TypeReport, ID: "rp-1", After: &Cursor{}}); !bytes.Contains(line, []byte(`"after":null`)) {
+		t.Fatalf("a cursor of neither form encodes %s", line)
+	} else if _, rerr := ParseRequest(line); rerr == nil {
+		t.Fatalf("%s parsed", line)
+	}
+}
+
+// Every line the shared vectors' invalid_replies hold is refused, as
+// Prima's reader refuses it, and the refusal names no value of it.
+func TestSharedInvalidRepliesAreRefused(t *testing.T) {
+	refused := loadVectors(t).InvalidReplies
+	if len(refused) < 60 {
+		t.Fatalf("only %d invalid replies", len(refused))
+	}
+	for _, c := range refused {
+		reply, err := ParseReply([]byte(c.Line))
+		if err == nil {
+			t.Errorf("%s: %s read as %#v", c.Why, c.Line, reply)
+		} else if len(c.Line) > 8 && strings.Contains(err.Error(), c.Line) {
+			t.Errorf("%s: the refusal quotes the line: %v", c.Why, err)
+		}
+	}
+}
+
+// A line past the protocol's bound is no reply, whatever it holds.
+func TestAReplyPastTheLineBoundIsRefused(t *testing.T) {
+	pad := strings.Repeat(" ", MaxLineBytes)
+	if _, err := ParseReply([]byte(`{"v":9,"type":"released","spawn_id":"00112233445566778899aabbccddeeff"}` + pad)); err == nil {
+		t.Fatal("a reply past the line bound was read")
 	}
 }

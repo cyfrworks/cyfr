@@ -762,6 +762,23 @@ var revPattern = regexp.MustCompile(`^(?:0|[1-9][0-9]*)$`)
 // AfterID is the cursor of a home_list after the kept home id.
 func AfterID(id string) *Cursor { return &Cursor{form: cursorID, id: id} }
 
+// AfterRev is the cursor of a report after rev.
+func AfterRev(rev uint64) *Cursor { return &Cursor{form: cursorRev, rev: rev} }
+
+// MarshalJSON writes a cursor as the JSON it was: a string cursor as its
+// id, a whole-number one as its rev, and any other as null, which every
+// request refuses.
+func (c Cursor) MarshalJSON() ([]byte, error) {
+	switch c.form {
+	case cursorID:
+		return json.Marshal(c.id)
+	case cursorRev:
+		return []byte(strconv.FormatUint(c.rev, 10)), nil
+	default:
+		return []byte("null"), nil
+	}
+}
+
 // ID is the kept home id a string cursor names; "" for none and for any
 // other cursor.
 func (c *Cursor) ID() string {
