@@ -361,7 +361,8 @@ async function passkeyPhase() {
   // (frame-src 'none'), beside and apart from the account service's own
   // policy, and nothing of the frame reaches the service. The CYFR's own
   // pages are refused at once, by navigation or by a redirect, and either
-  // ends the ceremony.
+  // ends the ceremony; so is a page of the account service's own origin
+  // outside its account pages, where the path decides and not the origin.
   a = await startSignIn(await toSignIn())
   const xFrom = (await seen(new URL(HOME).hostname)).length
   const frameURL = DIRECTORY + "/account/devices"
@@ -384,10 +385,19 @@ async function passkeyPhase() {
   const endedByRedirect = await waitFor(() => !accountWindow(), "the ceremony ended by the redirect")
   await fault(new URL(DIRECTORY).hostname, "none")
   const reachedX = (await reachedSince(new URL(HOME).hostname, xFrom)).filter((r) => r.path === "/").length
+  a = await startSignIn(await toSignIn())
+  const serviceFrom = (await seen(dirHost)).length
+  account = {id: a.webContents.id}
+  await js(a.webContents, `location.href = ${literal(DIRECTORY + "/")}; 1`)
+  const serviceRefused = await decided(account, DIRECTORY + "/", false,
+    "main's decision on the account service's page outside its account pages in the account window")
+  const endedByService = await waitFor(() => !accountWindow(), "the ceremony ended by the account service's page")
+  const reachedService = (await reachedSince(dirHost, serviceFrom)).filter((r) => r.path === "/").length
   row("account_window", frame.refusedByMain && frame.reached === 0 && stillOpen && homeRefused && endedByHome &&
-    redirectRefused.prevented && endedByRedirect && reachedX === 0,
-  "main refuses a frame's load in the account window, and the CYFR's own page by navigation and by redirect, either ending the ceremony",
-  {frame, homeRefused, redirectRefused: redirectRefused.prevented, reachedX})
+    redirectRefused.prevented && endedByRedirect && reachedX === 0 && serviceRefused && endedByService && reachedService === 0,
+  "main refuses a frame's load in the account window, the CYFR's own page by navigation and by redirect, and the account service's page " +
+    "outside its account pages, each ending the ceremony",
+  {frame, homeRefused, redirectRefused: redirectRefused.prevented, reachedX, serviceRefused, reachedService})
 
   // recovery: with no passkey on this computer, the recovery code adds one
   // in the account window's recovery page, which returns to the sign-in and

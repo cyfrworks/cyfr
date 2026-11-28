@@ -63,7 +63,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { confirmInTab, createAccount, passkeys, POPUPS_BLOCKED, sessionCookie, setUp } from "../browser/account.mjs";
-import { ask as askRunSh, homeOf, launchBrowser, readHomes, startProxy } from "../browser/lib.mjs";
+import { ask as askRunSh, homeOf, launchBrowser, readHomes, routedNamed, startProxy } from "../browser/lib.mjs";
 
 const [homesFile, outDir, viewportName] = process.argv.slice(2);
 if (!homesFile || !outDir || !viewportName) {
@@ -81,9 +81,9 @@ if (!viewport) {
 mkdirSync(outDir, { recursive: true });
 
 const STEPS = ["share_key", "first_sign_in", "claim_cap", "narrow_audience", "revoke", "deny_person", "admin_focus"];
-const { homes } = readHomes(homesFile);
+const { homes, routed } = readHomes(homesFile);
 const HOME = homeOf(homes, "home.test");
-const DIR = homeOf(homes, "dir.test");
+const DIR = routedNamed(routed, "dir");
 const base = HOME.origin;
 // The administrator's passkeys, held by the proof as their platform keeps
 // them, and their recovery code, which no record holds.

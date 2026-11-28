@@ -108,7 +108,9 @@ certificate and key are in `$WORK/authority`, which the Playwright
 container mounts read-only at `/authority`; its private key is in
 `$WORK/authority-keys`, which nothing mounts, and goes with the scratch
 directory, so it never enters the tree. `browser_certificate` issues a
-name's certificate, and `browser_unsigned` routes a name the authority did
+name's certificate, `browser_routed` routes a service that is no home,
+such as an account service, to its listener under a certificate for its
+name, and `browser_unsigned` routes a name the authority did
 not sign: its certificate issued by a second authority, the stranger,
 which no browser trusts, or a home's own certificate, which names another
 host.
@@ -141,7 +143,8 @@ helpers:
 
 | Export | What it is |
 |---|---|
-| `readHomes()` | the run's homes, unsigned names and attacker's name from `/authority/homes.json` |
+| `readHomes()` | the run's homes, unsigned names, routed names (`browser_routed`) and attacker's name from `/authority/homes.json` |
+| `routedNamed(routed, name)` | the routed name of a service, such as the account service `dir` |
 | `homeOf(homes, host)` | the home of a hostname, `cyfr.test` unless named |
 | `askHome(home, path, headers)` | a GET of a home's cell as the front forwards a browser's request: a check of the server itself |
 | `launchBrowser(name, proxy)` | a browser of the matrix through the proxy, trusting the authority |

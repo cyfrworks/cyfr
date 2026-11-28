@@ -3,10 +3,11 @@
 # Copyright 2026 CYFR Works Inc.
 #
 # The CYFR app against a real CYFR (README.md): for each tracked
-# tests/desktop-proof/*/run.sh, in sorted order, a fresh CYFR and account
-# directory, both the release of the loaded app image IMAGE in the pairing
-# proof's topology (tests/pairing-proof/README.md), each behind a TLS
-# front of its own (tests/identity-proof/front.sh); then the installed app
+# tests/desktop-proof/*/run.sh, in sorted order, a fresh CYFR, the release
+# of the loaded app image IMAGE, and its account service, the cyfr.run
+# stand-in, in the pairing proof's topology (tests/pairing-proof/
+# README.md), each behind a TLS front of its own (tests/identity-proof/
+# front.sh); then the installed app
 # from the DEB in a client container of its own, with no Docker in it, the
 # run's authority trusted and nothing else configured; then
 #
@@ -168,73 +169,67 @@ image_release "$IMAGE" "$CELLS"
 
 # The CYFR a script runs against (README.md), named by its folder's
 # `home` file, `separate` without one:
-#   separate  x.test, reading accounts at the directory dir.test
-#   self      x.test serving its own account pages: home and account
-#             service share one origin
-#   pair      separate's two, with dir.test a CYFR of its own too, its own
-#             account service, set up with a setup token of its own: two
-#             CYFRs of one account
+#   separate  x.test, reading accounts at the account service dir.test
+#   pair      separate's x.test and a second CYFR, b.test, reading
+#             accounts at dir.test as x.test does, set up with a setup
+#             token of its own: two CYFRs of one account
 SHAPE=separate
 if [ -f "$(dirname "$SCRIPT")/home" ]; then SHAPE="$(tr -d '[:space:]' <"$(dirname "$SCRIPT")/home")"; fi
-case "$SHAPE" in separate | self | pair) ;; *) fail "$(dirname "$SCRIPT")/home names no shape this driver makes: '$SHAPE'" ;; esac
+case "$SHAPE" in separate | pair) ;; *) fail "$(dirname "$SCRIPT")/home names no shape this driver makes: '$SHAPE'" ;; esac
 
-step "the run's authority and the CYFR ($SHAPE), from $IMAGE"
+step "the run's authority, the account service and the CYFR ($SHAPE), from $IMAGE"
 browser_authority
 X="$WORK/x"
 SETUP_TOKEN="$(openssl rand -hex 32)"
 LOG_SECRETS+=("$SETUP_TOKEN")
 browser_home "$X" x.test
 identity_directory x.test
-case "$SHAPE" in
-  separate | pair)
-    DIR="$WORK/dir"
-    browser_home "$DIR" dir.test
-    identity_directory dir.test
-    identity_env "$DIR" CYFR_DIRECTORY_SERVE writer
-    DIRECTORY_HOST=dir.test
-    ;;
-  self)
-    identity_env "$X" CYFR_DIRECTORY_SERVE writer
-    DIRECTORY_HOST=x.test
-    ;;
-esac
-identity_reaches_directory "$X" "$DIRECTORY_HOST"
 SECOND_SETUP_TOKEN=""
 if [ "$SHAPE" = pair ]; then
-  # The second CYFR, its people's accounts at itself as self's x.test.
-  identity_reaches_directory "$DIR" dir.test
-  identity_env "$DIR" CYFR_REGISTRY_URL dir.test
+  B="$WORK/b"
+  browser_home "$B" b.test
+  identity_directory b.test
+  # The run's two front addresses are x.test's and b.test's, so dir.test's
+  # front stands on Docker's default bridge gateway, as box/box.sh's does.
+  gateway="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"
+  [[ "$gateway" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Docker's default bridge has no IPv4 gateway"
+  identity_directory dir.test 9443 "$gateway"
+else
+  identity_directory dir.test
+fi
+for cell in "$X" ${B:+"$B"}; do
+  identity_reaches_directory "$cell" dir.test
+  identity_env "$cell" CYFR_REGISTRY_URL dir.test
+done
+identity_env "$X" CYFR_SETUP_TOKEN "$SETUP_TOKEN"
+if [ "$SHAPE" = pair ]; then
   SECOND_SETUP_TOKEN="$(openssl rand -hex 32)"
   LOG_SECRETS+=("$SECOND_SETUP_TOKEN")
-  identity_env "$DIR" CYFR_SETUP_TOKEN "$SECOND_SETUP_TOKEN"
+  identity_env "$B" CYFR_SETUP_TOKEN "$SECOND_SETUP_TOKEN"
 fi
-identity_env "$X" CYFR_REGISTRY_URL "$DIRECTORY_HOST"
-identity_env "$X" CYFR_SETUP_TOKEN "$SETUP_TOKEN"
 # The CYFR's worker service, at a port of the run's own where nothing
 # listens unless a proof answers its status (media/).
 cell_pick_port WORKER_PORT
 identity_env "$X" CYFR_LOCUS_RUNTIME_WORKERS "wrk_proof=http://127.0.0.1:$WORKER_PORT"
 
 step "starting them and their fronts"
-case "$SHAPE" in
-  separate) server_start "$DIR" ;;
-  pair) identity_start "$DIR" ;;
-esac
-if [ -n "${DIR:-}" ]; then identity_front_start "$DIR"; fi
-identity_start "$X"
-identity_front_start "$X"
+identity_standin dir.test
+for cell in "$X" ${B:+"$B"}; do
+  identity_start "$cell"
+  identity_front_start "$(basename "$cell").test" "$(cell_proxy_port "$cell")"
+done
 
 # What the script and its proof get: the CYFR's address, its account
-# directory, the run's authority, the setup token, the worker service's
+# service, the run's authority, the setup token, the worker service's
 # port and each front's control address, and in pair the second CYFR's
 # address and setup token. The app gets the address alone.
 cp "$BROWSER_AUTHORITY/authority.pem" "$FIXTURE/authority.pem"
 fronts=()
 for host in "${!IDENTITY_FRONTS[@]}"; do fronts+=("$host" "$(identity_front_control "$host")"); done
-python3 -I -c 'import json, sys; a = sys.argv; json.dump({"home": "https://x.test", "directory": "https://" + a[1], "setup_token": a[2],
-  "worker_port": int(a[4]), "fronts": dict(zip(a[6::2], a[7::2])),
-  **({"second": "https://dir.test", "second_setup_token": a[5]} if a[5] else {})}, open(a[3], "w"))' \
-  "$DIRECTORY_HOST" "$SETUP_TOKEN" "$FIXTURE/inputs.json" "$WORKER_PORT" "$SECOND_SETUP_TOKEN" "${fronts[@]}"
+python3 -I -c 'import json, sys; a = sys.argv; json.dump({"home": "https://x.test", "directory": "https://dir.test", "setup_token": a[1],
+  "worker_port": int(a[3]), "fronts": dict(zip(a[5::2], a[6::2])),
+  **({"second": "https://b.test", "second_setup_token": a[4]} if a[4] else {})}, open(a[2], "w"))' \
+  "$SETUP_TOKEN" "$FIXTURE/inputs.json" "$WORKER_PORT" "$SECOND_SETUP_TOKEN" "${fronts[@]}"
 if [ -f "$(dirname "$SCRIPT")/proof.js" ]; then
   node "$HERE/pack.mjs" "$(dirname "$SCRIPT")/proof.js" "$FIXTURE/proof.asar"
 fi

@@ -56,7 +56,7 @@ import { join } from "node:path";
 import { confirmInTab, createAccount, passkeys, POPUPS_BLOCKED, sessionCookie, setUp } from "../browser/account.mjs";
 import {
   ask as askRunSh, homeOf, launchBrowser, MARKER, pageTokens, readHomes, recordText, redact, redactFrames, sleep,
-  startProxy, waitFor,
+  routedNamed, startProxy, waitFor,
 } from "../browser/lib.mjs";
 
 const [homesFile, outDir, viewportName] = process.argv.slice(2);
@@ -78,9 +78,9 @@ const STEPS = [
   "provided_preview", "account_choices", "commit_bindings", "lifetime_decisions", "named_prompt", "revocation",
   "destination_match",
 ];
-const { homes } = readHomes(homesFile);
+const { homes, routed } = readHomes(homesFile);
 const CELL_HOME = homeOf(homes, "home.test");
-const DIR = homeOf(homes, "dir.test");
+const DIR = routedNamed(routed, "dir");
 const base = CELL_HOME.origin;
 // The person's passkeys, held by the proof as their platform keeps them;
 // the session cookie and route segment their sign-in leaves; and the

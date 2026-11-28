@@ -1,30 +1,24 @@
 # The identity proof
 
 `run.sh` proves, on the browser harness (`tests/browser/`), that a person
-makes their account at the account pages of a directory, signs in with
-it at a CYFR that relies on that directory, keeps a second recovery code,
-and changes the account with their codes and passkeys, and that the CYFR
-follows each change in the account's log within its freshness bound: a
-removed key loses what it signed in, a replaced account loses every
-session, and an account the directory marks gone signs in nowhere. Every
-cell is a `cyfr` release on a SQLite cell of its own, on a `.test` name
-behind the harness's TLS front (`browser_home`), since a passkey needs a
-secure origin:
+makes their account at the account pages of an account service, signs in
+with it at a CYFR that reads accounts there, keeps a second recovery
+code, and changes the account with their codes and passkeys, and that
+the CYFR follows each change in the account's log within its freshness
+bound: a removed key loses what it signed in, a replaced account loses
+every session, and an account the account service closes for good signs
+in nowhere. A passkey needs a secure origin, so both are behind the
+harness's TLS front on `.test` names:
 
-| Cell | Name | Configured |
+| Server | Name | Configured |
 |---|---|---|
-| the directory | `dir.test` | `CYFR_DIRECTORY_SERVE=writer`: the account's log, the names beside it and the account pages, whose passkeys are bound to `dir.test`; its first person, the platform administrator who tombstones the account, made by the release fixture's `person` with a device its hello pairs, their own account at the cell's directory stand-in |
-| A | `a.test` | a CYFR that reads accounts at `CYFR_DIRECTORY_URL=https://dir.test` and names at `CYFR_REGISTRY_URL=dir.test`; a `CYFR_SETUP_TOKEN` of the run's own, under which the person sets it up; `CYFR_IDENTITY_FRESHNESS_SECONDS` short (20, `IDENTITY_PROOF_FRESHNESS`) |
+| the account service | `dir.test` | the cyfr.run stand-in (`tests/registry-stand-in/`), started by `identity_standin dir.test` with `--origin https://dir.test` and this tree's account pages: the account's log, the names beside it and the pages, whose passkeys are bound to `dir.test`, reached by the browsers as a routed name (`browser_routed`). It checks no signature, so the real program's refusals of a bad one are proved elsewhere (the handle proof, cyfr.run's own tests) |
+| A | `a.test` | a `cyfr` release on a SQLite cell of its own (`browser_home`) that reads accounts at `CYFR_DIRECTORY_URL=https://dir.test` and names at `CYFR_REGISTRY_URL=dir.test`; a `CYFR_SETUP_TOKEN` of the run's own, under which the person sets it up; `CYFR_IDENTITY_FRESHNESS_SECONDS` short (20, `IDENTITY_PROOF_FRESHNESS`) |
 
-The account pages live only at a directory that serves them over HTTPS,
-so the directory is a CYFR cell rather than the registry stand-in
-(`tests/registry-stand-in/`), which serves no pages and is reached over
-plain HTTP, where no browser makes a passkey.
+## How A reaches the account service
 
-## How A reaches the directory
-
-The browsers reach every cell through the harness's proxy. A's own
-directory client speaks HTTPS to `https://dir.test` through Sanctum's
+The browsers reach A and the account service through the harness's
+proxy. A's own directory client speaks HTTPS to `https://dir.test` through Sanctum's
 pinned egress, and the harness resolves no name. So this proof adds, in
 pieces another proof sources (`tests/join-proof/` and
 `tests/pairing-proof/` among them):
@@ -36,8 +30,9 @@ pieces another proof sources (`tests/join-proof/` and
   image per run and directory, `cyfr-identity-front-<pid>-<name>`, on the
   host network as root so it can listen on port 443 of its own loopback
   address, presenting the certificate the run's authority issued for its
-  name and forwarding to its directory cell as Caddy forwards. Its control
-  listener (port 9443 of that address) takes the directory down on purpose
+  name and forwarding to its listener on 127.0.0.1 as Caddy forwards: the
+  stand-in `identity_standin` starts, or a cell's proxy listener. Its
+  control listener (port 9443 of that address) takes the directory down on purpose
   (`identity_front_fault NAME down`, and `none` again) and reports every
   request that reached it (`identity_front_seen NAME`). A front answers
   `/health` with a token the run passed it, and its readiness is accepted
@@ -54,8 +49,8 @@ pieces another proof sources (`tests/join-proof/` and
   cell.
 
 No DNS, `/etc/hosts`, trust store or other configuration outside the
-scratch directory is read or changed. Everything the run starts (the
-cells' servers, the front, the Playwright container) and the scratch
+scratch directory is read or changed. Everything the run starts (A's
+server, the account service and its front, the Playwright container) and the scratch
 directory, with the run's authority key and the setup token, is removed
 when it ends, whether it succeeds or fails.
 
@@ -84,13 +79,14 @@ proof stops at the first row a later one rests on.
 | `remove_key` | the phone adds a passkey with the second code and signs in at A; the laptop removes that passkey at the devices page (`remove_key`); the phone's next page at A lands on the sign-in page within A's freshness bound (plus six seconds for the page loads that ask), its paired client is revoked, and the laptop's session stands |
 | `recover` | "Replace everything" with the second code leaves the account one new code and no key (`recover`); the laptop's next page at A lands on the sign-in page within the bound; the first code no longer opens the recovery page and the laptop's passkey signs in nowhere; a passkey the new code adds on a new device signs in at A as the same person |
 | `directory_down` | with `dir.test` down, A answers the head it verified within its bound and pauses the person past it (`identity_stale`) |
-| `gone` | `dir.test`'s tombstone, the operation `directory.tombstone` through the gate under the directory's platform administrator's session and confirmed by the device the release fixture paired with them (`tests/release-boot/fixture.exs`, `person` and `device_confirm`), answers `410 gone` for the log; the new device's next page at A lands on the sign-in page within the bound, A's cached head is marked gone and answers `identity_gone`, and the passkey's next sign-in at A is refused |
+| `gone` | the account service closes the account for good, its operator's act: `run.sh` posts the stand-in's own `POST /stand-in/tombstone/{identifier}` on its listener, which answers `{"identifier": …, "result": "gone"}`, and the log answers `410 gone`; the new device's next page at A lands on the sign-in page within the bound, A's cached head is marked gone and answers `identity_gone`, and the passkey's next sign-in at A is refused |
 
 Each retirement is observed by loading a page of A every two seconds from
-the moment the directory took the change, so it includes up to one page
+the moment the account service took the change, so it includes up to one page
 load past the moment A retired the session.
 
 What this proof does not cover is the join proof's (`tests/join-proof/`),
 admission by invitation, and the pairing proof's (`tests/pairing-proof/`),
-devices. An externally operated directory is not provided: the directory
-here is a disposable writer the run starts, which proves no hosted service.
+devices. An externally operated account service is not provided: the one
+here is the disposable stand-in the run starts, which proves no hosted
+service.

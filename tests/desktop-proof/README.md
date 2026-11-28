@@ -23,7 +23,9 @@ it. Its header names the rest.
 workflow's `desktop-home` job, last, Linux amd64 and arm64): the package as
 the box's screen under Ubuntu 26.04's labwc, This box a folder's CYFR on the
 machine's Docker and `x.test` a CYFR elsewhere, both reading their people's
-accounts at `dir.test`, pressed as a person presses what the screen shows.
+accounts at `dir.test`, the cyfr.run stand-in (`tests/registry-stand-in/`),
+pressed as a person presses what the screen shows; the setup page's terms
+box is ticked, since the account service names a policy.
 It is given the machine's Docker socket, so it runs on a disposable machine
 alone. Its header lists its rows, its stand-ins and what stays the installed
 box's.
@@ -40,23 +42,28 @@ For each script `home.sh` starts afresh, in the pairing proof's topology
 
 | Shape | The CYFR |
 |---|---|
-| `separate` | `x.test`, reading accounts at the account directory `dir.test` (`CYFR_DIRECTORY_SERVE=writer`) and names there |
-| `self` | `x.test` serving its own account pages: the CYFR and its account service share one origin |
-| `pair` | `separate`'s two, with `dir.test` set up as a CYFR of its own too, its people's accounts at itself, with a setup token of its own: two CYFRs of one account. A CYFR's public address carries no port, so the two differ by name |
+| `separate` | `x.test`, reading accounts and names at the account service `dir.test` |
+| `pair` | `separate`'s `x.test` and a second CYFR, `b.test`, reading accounts at `dir.test` as `x.test` does, with a setup token of its own: two CYFRs of one account. A CYFR's public address carries no port, so the two differ by name |
 
-Each has a setup token of the run's own.
+Each CYFR has a setup token of the run's own. The account service is the
+cyfr.run stand-in (`tests/registry-stand-in/`, `identity_standin` in
+`tests/identity-proof/front.sh`), serving this tree's account pages; it
+checks no signature. In `pair` the run's two loopback front addresses are
+the CYFRs', so `dir.test`'s front stands on Docker's default bridge
+gateway, as `box/box.sh`'s does: two `pair` or box runs at once on one
+machine meet on its port 443, and the second fails at its front's step.
 
 | Part | What it is |
 |---|---|
 | the fronts | the identity proof's TLS front for each name (`tests/identity-proof/front.sh`), on the run's own loopback addresses, forwarding WebSocket upgrades too; each records what reached it, by user agent, and can go down on demand |
 | the client | a container of the run's client image on the host's network: `ubuntu:24.04` with the DEB installed by apt as a person installs it, its sandbox under the container's own namespaces, a display (Xvfb) and a session bus, the user `proof`, and the run's authority trusted by the system (which `cyfr` reads) and by that user's NSS store (which the app's engine reads); no Docker program or socket, and nothing else configured |
 
-Both CYFRs are the release inside `IMAGE`, the app image of the DEB's
+Every CYFR is the release inside `IMAGE`, the app image of the DEB's
 architecture, run as this user on the host's network with each cell's own
 settings (`tests/release-boot/release.sh` cells, whose `bin/cyfr` here runs
 the image's). The app is given the CYFR's address and the trust alone: the
 script and its proof get `FIXTURE_DIR/inputs.json` (the CYFR's and its
-account directory's addresses, the setup token, the port the CYFR asks
+account service's addresses, the setup token, the port the CYFR asks
 its worker service at, where nothing listens unless a proof answers, and
 each front's control address) and `authority.pem`.
 
@@ -85,7 +92,7 @@ failed; the install from what it fetched runs once, in a container with no
 network. Each script's client is a fresh container of it, whose user,
 trust, bundle and writes are its own.
 
-Everything a script's run starts, the homes, fronts, client and scratch
+Everything a script's run starts, the CYFRs, the account service, fronts, client and scratch
 directory with the run's authority key and setup token, is removed when it
 ends, and the client image when the run ends; an image that could not be
 removed fails the run. A script's record (`out/`) is copied to
@@ -211,7 +218,7 @@ An unanswered browser prompt can outlast the composer: its end doesn't
 withdraw the prompt, and whatever the prompt then gives is stopped at
 once and makes no file.
 
-## The passkey road: `passkey/`, `passkey-self/`
+## The passkey road: `passkey/`
 
 The app runs with the passkey road on, as on macOS and Windows; on Linux it
 offers the six-word road alone. The road is main's to say, in the chooser's
@@ -251,7 +258,7 @@ account window makes. The app is launched four times (`run.sh`):
 | `sign_in_again` | after signing out only a fresh assertion opens Prism | the sign-in page by the chooser's button; a new session; the old cookie refused |
 | `choose_cancel` | with two accounts' passkeys the app offers both; Cancel signs no one in; choosing @desk-a signs in as @desk-a | what the dialog offered; the page's refusal; Prism |
 | `account_unavailable` | with the account service unreachable, main closes the account window whose page did not load, the CYFR's sign-in page stays, and once the service answers again its Sign in opens the account page; in the app no worker serves a stored copy | the service's front taking `down` and answering none of it; the account window gone; the content still at the sign-in page; the account page then shown with no worker controlling it |
-| `account_window` | main refuses a frame's load in the account window, and the CYFR's own page by navigation and by redirect, and either of those ends the ceremony | the engine's report of the policy main adds refusing that frame's address, apart from the account service's own policy, and nothing of it at the service's front; main's decisions; the window gone; nothing at the CYFR's front |
+| `account_window` | main refuses a frame's load in the account window, the CYFR's own page by navigation and by redirect, and a page of the account service's own origin outside its account pages (`/`), and each of those ends the ceremony: at the account service's origin the path decides, not the origin | the engine's report of the policy main adds refusing that frame's address, apart from the account service's own policy, and nothing of it at the service's front; main's decisions; the window gone; nothing at the CYFR's front |
 | `recovery` | the recovery code adds a passkey in the account window's recovery page, which returns to the sign-in and signs in | the passkey added; Prism |
 | `wrong_window` | an answer made for another browser's sign-in signs no one in when given to the content window. This is the CYFR's binding of an answer to the browser that asked, holding in the app | the CYFR's refusal; the page's cookie opens nothing |
 | `kept_after_kill`, `kept_after_quit`, `kept_after_loss` | killed right after a sign-in, quit, or left by `cyfr`'s loss, the app opens Prism by itself when it is launched again, signed in as before | Prism with nothing pressed; the first launch's cookie by its digest, its end where it was; that cookie opening a page |
@@ -266,23 +273,17 @@ account window makes. The app is launched four times (`run.sh`):
 | `forget_unerased` | Forget that could not erase leaves the CYFR on the rail, not forgotten, and its sign-in as it was | the row's menu answered Forget and confirmed; the engine's clear made to fail; the rail's row marked so; the marks still kept |
 | `forgot` | Forget again erases all this computer kept of the CYFR, and the rail lists it no more | no cookie of any site and no item of that origin in its kept storage; the rail without the row |
 
-**`passkey-self/`** (shape `self`): `same_origin_hop` (the sign-in opens
-the CYFR's own account page in the account window), `same_origin_sign_in`,
-`passkeys_policy` (Prism's page, at the account pages' own origin, refused
-both calls) and `home_paths` (the account window refuses the CYFR's own
-page at that same origin, and the ceremony ends).
-
 The chooser is `cyfr`'s own, with nothing stood in: on the passkey road it
 stays with both ways on, and with a notice to show it stays on either road
 until a way on is taken.
 
 ## `pair/`: two CYFRs in one window (shape `pair`)
 
-The passkey road with two CYFRs: A, `x.test`, whose account service is
-`dir.test`, and B, `dir.test` itself. One account sets up both on the
-second client; the app's account window is given that account's passkey,
-as the person's platform keeps it. B's pages and A's sign-in ceremonies
-share `dir.test`'s origin, each in a store of its own. Each front records
+The passkey road with two CYFRs: A, `x.test`, and B, `b.test`, both
+reading accounts at `dir.test`. One account sets up both on the second
+client; the app's account window is given that account's passkey, as the
+person's platform keeps it. A's and B's sign-in ceremonies share
+`dir.test`'s origin, each in a store of its own. Each front records
 the names of the cookies each request carried, never their values, and
 when each upgrade's connection closed. Three launches: `pair`, ended by a
 kill while B is being selected; `selected`, ended by a kill while B is
@@ -294,7 +295,7 @@ being erased; `resumed`, ended by the system.
 | `a_signed_in` | Sign in with your passkey on A's chooser opens A's sign-in page in A's own view and store, and Prism opens signed in there | the view and its store; A's session cookie |
 | `b_signed_in` | Connect on the rail leaves A; B's sign-in opens in B's own view and store | as `a_signed_in`, at B |
 | `a_socket_first` | A's live socket is closed at A's server before the app's first request reaches B | A's front: each upgrade open at the press and when it closed; B's front: the app's first request after the press |
-| `apart` | each CYFR's store holds its own alone; B's pages, at A's account service's origin, carry nothing A's ceremonies keep there, and A's front sees nothing of B's | each store's cookies by name and site and its local storage at both origins; the cookie names each front saw on the app's requests |
+| `apart` | each CYFR's store holds its own alone; B's sign-in ceremony, at the account service's origin as A's is, carries nothing A's ceremony keeps there, B's pages carry nothing of A's, and A's front sees nothing of B's | each store's cookies by name and site and its local storage at both origins; the cookie names each front saw on the app's requests |
 | `a_again` | A on the rail opens A again under the session it had, asking nothing | the session cookie's digest and expiry before and after; A's store |
 | `read_only` | the rail's page keeps its read credential alone, in no address, and `cyfr` refuses it every change | the rail's own requests with that credential, each 403 where the run token goes (the chooser's header) and each 400 in a body, where cyfr reads none; its session storage's keys; its address |
 | `sign_out_alone` | Sign out at A ends A's session alone | A's cookie refused; B's still opening B |

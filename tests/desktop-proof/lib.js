@@ -175,7 +175,8 @@ export const atBootstrap = (url) => url.startsWith(LOOPBACK + "/bootstrap/")
 export const atDevice = (url) => url.startsWith(LOOPBACK + "/") && !atBootstrap(url)
 export const atHome = (url) => url.startsWith(HOME + "/") && !/^\/(login|setup|auth\/)/.test(new URL(url).pathname)
 
-// A form of the device's pages, by its action, its fields set, submitted.
+// A form of the device's pages, by its action, its fields set (a checkbox
+// ticked when its value is the one given), submitted.
 export async function submit(wc, action, fields = {}, button = null) {
   await js(wc, `(() => {
     const f = document.querySelector('form[action="${action}"]')
@@ -183,7 +184,7 @@ export async function submit(wc, action, fields = {}, button = null) {
     for (const [k, v] of Object.entries(${literal(fields)})) {
       const inputs = f.querySelectorAll('[name="' + k + '"]')
       if (!inputs.length) throw new Error("no field " + k)
-      for (const i of inputs) i.value = v
+      for (const i of inputs) if (i.type === "checkbox") i.checked = i.value === v; else i.value = v
     }
     const b = ${button ? `f.querySelector(${literal(button)})` : "null"}
     f.requestSubmit(b || undefined)

@@ -8,20 +8,19 @@ in the browser and renews its certificate on its open channel; a key removed fro
 at every CYFR within the bound; a key removed and added again is
 retired and admitted afresh; and a declared restore suspends a CYFR's
 own bindings and no key of the account, a device coming back by its
-hello. Every cell is a `cyfr` release on a SQLite cell of its own,
-on a `.test` name behind the harness's TLS front (`browser_home`):
+hello. Each is on a `.test` name behind the harness's TLS front:
 
-| Cell | Name | Configured |
+| Server | Name | Configured |
 |---|---|---|
-| the directory | `dir.test` | `CYFR_DIRECTORY_SERVE=writer`: every account's log, the names beside it and the account pages |
-| X, Y | `x.test`, `y.test` | CYFRs the person sets up in the browser; read accounts at `CYFR_DIRECTORY_URL=https://dir.test` and names at `CYFR_REGISTRY_URL=dir.test`; a `CYFR_SETUP_TOKEN` of the run's own each; `CYFR_IDENTITY_FRESHNESS_SECONDS` short (20, `PAIRING_PROOF_FRESHNESS`) |
+| the account service | `dir.test` | the cyfr.run stand-in (`tests/registry-stand-in/`, `identity_standin dir.test` in `tests/identity-proof/front.sh`): every account's log, the names beside it and this tree's account pages, reached by the browsers as a routed name |
+| X, Y | `x.test`, `y.test` | `cyfr` releases on SQLite cells of their own (`browser_home`), CYFRs the person sets up in the browser; read accounts at `CYFR_DIRECTORY_URL=https://dir.test` and names at `CYFR_REGISTRY_URL=dir.test`; a `CYFR_SETUP_TOKEN` of the run's own each; `CYFR_IDENTITY_FRESHNESS_SECONDS` short (20, `PAIRING_PROOF_FRESHNESS`) |
 
-The CYFRs reach the directory through the identity proof's front
+The CYFRs reach the account service through the identity proof's front
 (`tests/identity-proof/front.sh` and `cells.sh`, on the run's own
 loopback address). No
 DNS, `/etc/hosts`, trust store or other configuration outside the scratch
 directory is read or changed. Everything the run starts (the cells'
-servers, the front, the Playwright container) and the scratch directory,
+servers, the account service and its front, the Playwright container) and the scratch directory,
 with the run's authority key and the setup tokens, is removed when it
 ends, whether it succeeds or fails.
 
