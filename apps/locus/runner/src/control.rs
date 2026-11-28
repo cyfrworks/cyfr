@@ -1107,15 +1107,6 @@ impl Writer {
             .map_err(|_| Unwritten::Closed)
     }
 
-    /// Send `message` once the queue has room.
-    pub async fn send(&self, message: &Message) -> Result<(), Unwritten> {
-        let line = encode(message).map_err(Unwritten::Invalid)?;
-        self.lines
-            .send((line, None))
-            .await
-            .map_err(|_| Unwritten::Closed)
-    }
-
     /// Send `message` and wait until its line is written: `Closed` when the
     /// writer stopped first, its write failed or the channel ended.
     pub async fn send_flushed(&self, message: &Message) -> Result<(), Unwritten> {
