@@ -36,8 +36,12 @@ func TestRefusedEnvironment(t *testing.T) {
 				env[k] = v
 			}
 		}
+		// A context already ended: were the refusal gone, the start would
+		// fail at once with 1 and reach no network.
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
 		var stdout, stderr bytes.Buffer
-		if code := run(context.Background(), func(k string) string { return env[k] }, &stdout, &stderr); code != 2 {
+		if code := run(ctx, func(k string) string { return env[k] }, &stdout, &stderr); code != 2 {
 			t.Errorf("%s: exit %d, want 2", row.name, code)
 		}
 		if stdout.Len() != 0 {
