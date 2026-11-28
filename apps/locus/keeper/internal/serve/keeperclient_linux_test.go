@@ -236,34 +236,38 @@ const (
 // A runner's spawn asks for its control channel and its explicit
 // environment in the runner pool: its owner hears it made, under a pooled
 // uid, and its relay attached; control bytes written before the attach
-// reach its fd 3 once it attaches, the relay stream opened after them
-// carries its fd 4 both ways, and what it writes to either reaches the
-// owner; then the ends of both streams, its exit and its release, last,
-// each after what the connection carried.
+// reach its fd 3 once it attaches; the relay stream, opened after them by
+// the client, carries what the runner writes first on its fd 4, unasked,
+// and then both ways; what it writes reaches the owner; then the ends of
+// both streams, its exit and its release, last, each after what the
+// connection carried.
 func TestAGoRolesRunnerSpawnCarriesItsControlChannelAndRelay(t *testing.T) {
 	ck := newClientKeeper(t, false)
-	script := `IFS= read -r a <&3; printf 'control:%s:%s\n' "$a" "$RUNNER_SETTING" >&3; ` +
+	script := `IFS= read -r a <&3; printf 'control:%s:%s\n' "$a" "$RUNNER_SETTING" >&3; printf 'relay:first\n' >&4; ` +
 		`IFS= read -r b <&4; printf 'relay:%s\n' "$b" >&4; printf out; exit 7`
 	sp := ck.spawn(t, "s1", script, map[string]string{"RUNNER_SETTING": "given"}, true)
 	wrote := make(chan error, 1)
 	go func() { wrote <- sp.Write(context.Background(), frame.StreamControl, []byte("one\n")) }()
+	// The runner's control line and its first relay line come in either
+	// order: the relay's pumps race.
 	var made keeperclient.Event
-	for seen := 0; seen < 3; {
+	attached := false
+	got := map[byte]string{}
+	for made.Kind == 0 || !attached || got[frame.StreamControl] != "control:one:given\n" || got[frame.StreamRelay] != "relay:first\n" {
 		e := hear(t, sp)
 		switch e.Kind {
 		case evSpawned:
 			made = e
-			seen++
 		case evAttached:
-			seen++
+			attached = true
 		case evData:
-			if e.Stream != frame.StreamControl || string(e.Data) != "control:one:given\n" {
+			if e.Stream != frame.StreamControl && e.Stream != frame.StreamRelay {
 				t.Fatalf("the runner's first bytes: %d %q", e.Stream, e.Data)
 			}
+			got[e.Stream] += string(e.Data)
 			sp.Taken()
-			seen++
 		default:
-			t.Fatalf("heard %+v before the runner's control line", e)
+			t.Fatalf("heard %+v before the runner's first lines, after %q", e, got)
 		}
 	}
 	if made.UID < testPoolFirst || made.UID > testPoolLast || made.PID <= 0 || made.SpawnID == "" || sp.SpawnID() != made.SpawnID {
