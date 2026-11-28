@@ -12,8 +12,9 @@ defmodule Prima.KeeperProtocolTest do
   order and all; every invalid request is refused, naming the member its
   `why` is about; a spawn names no bound of its own; every reserved prefix is
   refused in a spawn's env; every home request (a kept spawn, a pty spawn
-  and the three home requests) encodes to its line; and every reply, the home replies among them,
-  decodes to its typed shape. Beyond the vectors: an
+  and the three home requests) encodes to its line; every reply, the home replies among them,
+  decodes to its typed shape; and every line of `invalid_replies` is refused,
+  as the keeper's Go reader of replies refuses it. Beyond the vectors: an
   oversized or unknown frame header, an attach frame of the wrong shape, a
   line past the bound, and a reply of another version, type, member or
   exit shape are refused.
@@ -29,7 +30,7 @@ defmodule Prima.KeeperProtocolTest do
            |> File.read!()
            |> Jason.decode!()
 
-  @categories ~w(reserved_env_prefixes reserved_env signals bounds request_bounds rlimits kept_unbounded_rlimits frames control_frames relay_frames relay_streams valid_requests invalid_requests replies home_requests home_replies home_elsewhere packs_requests packs_replies pack_bounds pack_waits pack_archive pack_paths)
+  @categories ~w(reserved_env_prefixes reserved_env signals bounds request_bounds rlimits kept_unbounded_rlimits frames control_frames relay_frames relay_streams valid_requests invalid_requests replies home_requests home_replies home_elsewhere packs_requests packs_replies invalid_replies pack_bounds pack_waits pack_archive pack_paths)
 
   @request_types %{
     "place" => :place,
@@ -902,6 +903,14 @@ defmodule Prima.KeeperProtocolTest do
   end
 
   describe "replies" do
+    test "every line the shared vectors' invalid_replies hold is refused, as every reader of a reply refuses it" do
+      assert length(@vectors["invalid_replies"]) >= 60
+
+      for %{"line" => line, "why" => why} <- @vectors["invalid_replies"] do
+        assert {:error, _reason} = KeeperProtocol.decode_reply(line), why
+      end
+    end
+
     test "of another version, type or member, or not one object, are refused" do
       base = %{"v" => 9, "type" => "released", "spawn_id" => @spawn_id}
       decode = &KeeperProtocol.decode_reply(Jason.encode!(&1))

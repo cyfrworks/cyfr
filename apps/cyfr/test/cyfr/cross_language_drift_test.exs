@@ -587,7 +587,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(reserved_env_prefixes request_bounds)},
       {"apps/cyfr/test/opus/programs/session_test.exs", ~w(pack_waits)},
       {"apps/locus/keeper/internal/protocol/protocol_test.go",
-       ~w(reserved_env_prefixes reserved_env signals bounds request_bounds rlimits kept_unbounded_rlimits frames control_frames relay_frames valid_requests invalid_requests home_requests replies home_replies home_elsewhere packs_requests packs_replies)},
+       ~w(reserved_env_prefixes reserved_env signals bounds request_bounds rlimits kept_unbounded_rlimits frames control_frames relay_frames valid_requests invalid_requests home_requests replies home_replies home_elsewhere packs_requests packs_replies invalid_replies)},
       {"apps/locus/keeper/internal/packview/packview_test.go",
        ~w(pack_bounds pack_waits pack_archive pack_paths)},
       {"apps/locus/keeper/internal/relay/relay_test.go", ~w(relay_streams)},
@@ -599,7 +599,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/test/locus/runtime/keeper_channel_test.exs", ~w(control_frames replies)},
       {"apps/locus/test/locus/runtime/keeper_memory_test.exs", ~w(valid_requests replies)},
       {"apps/prima/test/prima/keeper_protocol_test.exs",
-       ~w(reserved_env_prefixes reserved_env signals bounds request_bounds rlimits kept_unbounded_rlimits frames control_frames relay_frames relay_streams valid_requests invalid_requests home_requests replies home_replies home_elsewhere packs_requests packs_replies)},
+       ~w(reserved_env_prefixes reserved_env signals bounds request_bounds rlimits kept_unbounded_rlimits frames control_frames relay_frames relay_streams valid_requests invalid_requests home_requests replies home_replies home_elsewhere packs_requests packs_replies invalid_replies)},
       {"apps/prima/test/prima/locus_pool_test.exs", ~w(replies)}
     ],
     "layout.json" => [
@@ -666,6 +666,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "locus_settings.json" => [
       {"apps/cyfr/test/cyfr/platform_settings_roster_test.exs", ~w(variables)},
+      {"apps/locus/keeper/internal/role/role_test.go", ~w(variables environment reads refusals)},
       {"apps/locus/test/locus/runtime/settings_test.exs",
        ~w(variables environment reads refusals)}
     ],
@@ -791,6 +792,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "worker_api.json" => [
       {"apps/cyfr/test/opus/worker_client_test.exs", ~w(requests status)},
+      {"apps/locus/keeper/internal/role/role_test.go", ~w(window_ms nonces)},
       {"apps/locus/keeper/internal/wire/workerapi/workerapi_test.go",
        ~w(version routes retries timeouts_ms status keeper_refusals report_refusals)},
       {"apps/locus/keeper/internal/wire/workerwire/workerwire_test.go",
