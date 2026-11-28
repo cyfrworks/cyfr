@@ -48,9 +48,12 @@ defmodule Arca.DirectoryHeads do
 
   ## The issuance fence
 
-  An advance and a gone mark lock the identifier's people first, in the
-  standing lock order (`Arca.SecurityTransitions`), then the cached head,
-  then what they retire. Every write that binds an account's key holds the
+  An advance locks the identifier's people first, in the standing lock
+  order (`Arca.SecurityTransitions`), then the cached head, then what it
+  retires. A gone mark takes the administrators' lock before them
+  (`Arca.Users.lock_admins/0`), since a gone account's person can no
+  longer act as an administrator, then the same people, head and
+  retirements. Every write that binds an account's key holds the
   same person's lock and names the head it was verified under, which must
   be the cached head under that lock (`fence!/2`, `:stale_head`
   otherwise). So a binding verified against an old head either commits
