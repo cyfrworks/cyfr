@@ -6,6 +6,10 @@
 //! from its environment, and each way a runner's subtree or the runner
 //! itself ends.
 
+// A test prints its own diagnostics to the test harness's standard error
+// (`clippy.toml` refuses `eprintln!` in the runner).
+#![allow(clippy::disallowed_macros)]
+
 mod support;
 
 use std::time::Duration;
@@ -375,6 +379,35 @@ fn the_relays_end_ends_the_runner_with_an_exit_naming_what_it_held() {
     let exit = service.frame(SOON);
     assert_eq!(
         exit,
+        json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
+    );
+    assert_eq!(service.exit(SOON).code(), Some(1));
+}
+
+#[test]
+fn a_runner_whose_standard_error_is_closed_ends_with_its_own_status_and_its_exit_frame() {
+    // Its service has died: every log line's write fails. The runner logs
+    // as each subtree completes and as its relay ends, and ends as it
+    // would with its log read: 0 after a clean complete and its channel's
+    // end, 1 with its exit frame after the relay's end.
+    let mut service = Service::start_with_stderr_closed();
+    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    service.assign(&job, Box::new(standard));
+    assert_eq!(service.frame(SOON)["type"], "complete");
+    service.close_control();
+    assert_eq!(service.exit(SOON).code(), Some(0));
+
+    let mut service = Service::start_with_stderr_closed();
+    let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "fetch_artifact" => Reply::Close,
+            _ => standard(call, job),
+        }),
+    );
+    assert_eq!(
+        service.frame(SOON),
         json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
     );
     assert_eq!(service.exit(SOON).code(), Some(1));
