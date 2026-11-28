@@ -2518,7 +2518,7 @@ defmodule Cyfr.DocsDriftTest do
     declared = MapSet.new(Roster.deployment() ++ Roster.variables())
 
     seen =
-      for guide <- @people_guides, reduce: %{keys: 0, variables: 0, defaults: 0} do
+      for guide <- @people_guides, reduce: %{keys: 0, variables: MapSet.new(), defaults: 0} do
         seen ->
           text = SourceTree.read(Path.join(@repo_root, guide))
 
@@ -2568,13 +2568,19 @@ defmodule Cyfr.DocsDriftTest do
 
           %{
             keys: seen.keys + length(keys),
-            variables: seen.variables + length(variables),
+            variables: MapSet.union(seen.variables, MapSet.new(variables, &elem(&1, 0))),
             defaults: seen.defaults + length(defaults)
           }
       end
 
-    # Guards against the scans quietly matching nothing.
-    assert seen.keys >= 5 and seen.variables >= 5 and seen.defaults >= 5, inspect(seen)
+    # Guards against the scans quietly matching nothing. The guides name two
+    # variables since no CYFR serves accounts: the account service's
+    # address (`CYFR_DIRECTORY_URL`) and the browser address's kind
+    # (`CYFR_BROWSER`).
+    assert seen.keys >= 5 and seen.defaults >= 5, inspect(seen)
+
+    assert MapSet.subset?(MapSet.new(~w(CYFR_DIRECTORY_URL CYFR_BROWSER)), seen.variables),
+           inspect(seen)
   end
 
   # The identity guide's loss table has no owner in code to drift from; it

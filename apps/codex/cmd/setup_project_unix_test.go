@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/account/accounttest"
 	"github.com/cyfr/codex/internal/desktop"
 	"github.com/cyfr/codex/internal/shell"
 )
@@ -917,7 +918,7 @@ func TestAFirstPersonWhereOnlySetupsWorkReachesDocker(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newWorkProject(t)
-			cyfr := servingAccounts(t, "")
+			cyfr, accounts := newListening(t, http.NotFoundHandler()), accounttest.NewTLS(t)
 			home := testPrivateAt + strconv.Itoa(cyfr.port)
 			var lines []string
 			for _, line := range strings.Split(readShippedTemplate(t), "\n") {
@@ -926,8 +927,8 @@ func TestAFirstPersonWhereOnlySetupsWorkReachesDocker(t *testing.T) {
 				}
 			}
 			// The tunnel key the template carries is kept, so the CYFR set
-			// up here is at the private address its accounts name.
-			lines = append(lines, "CYFR_PORT="+strconv.Itoa(cyfr.port), directoryVar+"="+home, "CYFR_LINK_KEY="+testLinkKey, strings.TrimSuffix(testLinkLine, "\n"), "")
+			// up here is at the private address home names.
+			lines = append(lines, "CYFR_PORT="+strconv.Itoa(cyfr.port), directoryVar+"="+accounts.URL(), "CYFR_LINK_KEY="+testLinkKey, strings.TrimSuffix(testLinkLine, "\n"), "")
 			if err := os.WriteFile(filepath.Join(p.project, ".env.example"), []byte(strings.Join(lines, "\n")), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -939,7 +940,7 @@ func TestAFirstPersonWhereOnlySetupsWorkReachesDocker(t *testing.T) {
 				t.Fatal(err)
 			}
 			p.publishing(p.project, cyfr.port, logNotSetUp)
-			a := newLocalApp(t, p.project)
+			a := newLocalApp(t, p.project, accounts)
 			token, _ := parseEnvFile(readEnv(t, p.project)).value(setupTokenVar)
 			a.setup = token
 			a.open(home, home)

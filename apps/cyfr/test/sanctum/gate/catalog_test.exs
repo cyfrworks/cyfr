@@ -187,6 +187,18 @@ defmodule Sanctum.Gate.CatalogTest do
       assert message =~ "Unknown tool"
     end
 
+    # No CYFR serves accounts: closing one for good is its account
+    # service operator's act, and no operation of this CYFR's does it.
+    test "no operation closes an account: directory.tombstone is no tool, to the administrator too" do
+      ctx = %{Sanctum.TestContext.local() | platform_admin: true}
+      args = %{"action" => "tombstone", "identifier" => "per_" <> String.duplicate("ab", 32)}
+
+      assert {:error, %Refusal{stage: :admission, reason: {:unknown_tool, "directory"}}} =
+               Sanctum.Gate.call_external("directory", ctx, args)
+
+      refute Enum.any?(Catalog.list_tools(), &(&1["name"] == "directory"))
+    end
+
     test "handles provider errors gracefully" do
       ctx = Sanctum.TestContext.local()
 

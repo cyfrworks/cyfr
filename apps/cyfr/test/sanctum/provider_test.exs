@@ -33,9 +33,9 @@ defmodule Sanctum.ProviderTest do
   # ============================================================================
 
   describe "tools/0" do
-    test "returns 16 action-based tools" do
+    test "returns 15 action-based tools" do
       tools = Provider.tools()
-      assert length(tools) == 16
+      assert length(tools) == 15
 
       tool_names = Enum.map(tools, & &1.name)
       assert "session" in tool_names

@@ -814,8 +814,8 @@ func (s *Service) openLocal(run context.Context, epoch uint64, project string, l
 	home := l.Shell.Address
 	found, ok := account.ServiceOf(home, l.Shell.Directory)
 	if !ok {
-		return answer{Error: fmt.Sprintf("The CYFR in %s names %s as its account service. The app takes an https address, "+
-			"or a plain http one only at a CYFR's own address on this computer.", project, l.Shell.Directory)}
+		return answer{Error: fmt.Sprintf("The CYFR in %s names %s as its account service. The app takes an https address.",
+			project, l.Shell.Directory)}
 	}
 	// This box is not asked at the press: its pages ask, apart, and wait.
 	l.waits = s.Box != "" && project == s.Box

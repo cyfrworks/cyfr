@@ -135,21 +135,22 @@ defmodule Sanctum.Directory.ClientTest do
   end
 
   describe "the loopback rule" do
-    # `localhost` is no longer a server's address, and another server's
-    # private name is not this one's: neither is this machine's loopback.
+    # `localhost` is no longer a server's address, and no private name is
+    # an account service's, this server's own included: it serves none.
     @loopback ~w(http://127.0.0.1 http://127.79.0.1:4702)
     @refused ~w(http://10.0.0.5 http://dir.example http://127.0.0.1.example
                 http://localhost:4000 http://h-aaaaaaaaaaaaaaaa.localhost:4002)
 
-    test "this server's own private name is its loopback, for the transport" do
-      assert Sanctum.directory_transport?(Sanctum.private_address())
+    test "this server's own private name is no account service's transport" do
+      refute Sanctum.directory_transport?(Sanctum.private_address())
+      refute Sanctum.enrollment_directory?(Sanctum.private_address())
       refute Sanctum.directory_transport?("http://localhost:4002")
       refute Sanctum.directory_transport?("http://h-aaaaaaaaaaaaaaaa.localhost:4002")
     end
 
     test "plain HTTP to any other host is insecure_directory, before any lookup or request",
          ctx do
-      for url <- @refused do
+      for url <- [Sanctum.private_address() | @refused] do
         alice = composed(url)
 
         assert {:error, :insecure_directory} = Client.log(alice.identifier, url, opts(ctx)), url
@@ -431,96 +432,22 @@ defmodule Sanctum.Directory.ClientTest do
     end
   end
 
-  # ---- a log this node serves -------------------------------------------------
+  # ---- a log at this node's own origin ----------------------------------------
 
-  # This node serves the account service at the origin of a scripted
-  # directory, which would answer, and tell the test, any request sent to
-  # it: so a read that sends none shows it was made where the log is kept.
-  describe "a log this node serves" do
+  # A scripted directory at this node's own origin: this node serves no
+  # account service, so a log there is read over the wire like any other.
+  describe "a log at this node's own origin" do
     setup ctx do
       dir = DirectoryServer.start!(ctx.tls)
       Prima.Test.Env.put_app_env(:sanctum, :browser_address, dir.url)
-      Sanctum.Test.Settings.put("directory_serve", "writer")
-
-      # The account as this node's own directory holds it, and the
-      # scripted one at the same origin serving the same log.
-      alice = DirectoryServer.account!(dir.dir, dir.url)
-      [genesis, added] = alice.log
-      source = "203.0.113.7"
-
-      assert {:ok, %{result: :created}} =
-               Sanctum.Directory.register(%{genesis: Entry.encode(genesis), source: source})
-
-      assert {:ok, %{result: :accepted}} =
-               Sanctum.Directory.append(alice.identifier, %{
-                 entry: Entry.encode(added),
-                 source: source
-               })
-
-      %{dir: dir, alice: alice}
+      %{dir: dir, alice: DirectoryServer.account!(dir.dir, dir.url)}
     end
 
-    test "is read where it is kept, its log and a suffix, and no request is sent", ctx do
+    test "is read over the wire, as any other directory's", ctx do
       %{dir: dir, alice: alice} = ctx
 
-      assert {:ok, %{entries: entries, head: head, length: 2}} =
-               Client.log(alice.identifier, dir.url, opts(ctx))
-
-      assert entries == Enum.map(alice.log, &Entry.encode/1)
-      assert head == DirectoryServer.head(alice)
-
-      # This node's origin is compared in the one spelling a genesis names
-      # its directory in, however it is configured.
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, String.upcase(dir.url, :ascii))
       assert {:ok, %{length: 2}} = Client.log(alice.identifier, dir.url, opts(ctx))
-
-      at = Identity.hash(genesis(alice))
-
-      assert {:ok, %{entries: [added], head: ^head, length: 2}} =
-               Client.entries_after(alice.identifier, dir.url, at, 0, opts(ctx))
-
-      assert added == Entry.encode(last(alice))
-
-      assert {:ok, %{entries: [], head: ^head}} =
-               Client.entries_after(alice.identifier, dir.url, head, 1, opts(ctx))
-
-      unknown = Prima.Digest.sha256("not in the log")
-
-      assert {:error, :not_found} =
-               Client.entries_after(alice.identifier, dir.url, unknown, 1, opts(ctx))
-
-      assert requests() == []
-      refute_received {:resolved, _}
-    end
-
-    test "a tombstoned account is gone, as the wire would answer it", ctx do
-      %{dir: dir, alice: alice} = ctx
-      assert :ok = Sanctum.Directory.tombstone(alice.identifier)
-
-      assert {:error, :gone} = Client.log(alice.identifier, dir.url, opts(ctx))
-
-      assert {:error, :gone} =
-               Client.entries_after(
-                 alice.identifier,
-                 dir.url,
-                 DirectoryServer.head(alice),
-                 1,
-                 opts(ctx)
-               )
-
-      assert requests() == []
-      refute_received {:resolved, _}
-    end
-
-    test "a node that does not serve the account service reads its own origin over the wire",
-         ctx do
-      %{dir: dir, alice: alice} = ctx
-
-      for mode <- ["mirror", "off"] do
-        Sanctum.Test.Settings.put("directory_serve", mode)
-        assert {:ok, %{length: 2}} = Client.log(alice.identifier, dir.url, opts(ctx)), mode
-        assert [%{target: "/directory/v1/" <> _}] = requests(), mode
-      end
+      assert [%{target: "/directory/v1/" <> _}] = requests()
     end
 
     test "another directory is read over the wire", ctx do
@@ -544,11 +471,13 @@ defmodule Sanctum.Directory.ClientTest do
         json(409, %{"error" => "conflict"}),
         json(410, %{"error" => "gone"}),
         json(429, %{"error" => "rate_limited", "retry_after" => 7}, [{"retry-after", "7"}]),
+        # No account service is a mirror: a 405 is a status like another.
         json(405, %{"error" => "read_only"}, [{"allow", "GET"}]),
         json(422, %{"error" => "unverified", "reason" => "broken_link"}),
         json(422, %{"error" => "invalid", "reason" => "invalid_field", "field" => "key"}),
         json(422, %{"error" => "invalid", "reason" => "Not A Word!"}),
         json(422, %{"error" => "wrong_directory"}),
+        # No CYFR answers not_served: a 404 is not_found whatever its body.
         json(404, %{"error" => "not_served"}),
         json(404, %{"error" => "not_found"}),
         json(500, %{"error" => "corrupt"}),
@@ -576,12 +505,12 @@ defmodule Sanctum.Directory.ClientTest do
       assert {:error, :conflict} = append.()
       assert {:error, :gone} = append.()
       assert {:error, {:rate_limited, 7}} = append.()
-      assert {:error, :read_only} = append.()
+      assert {:error, {:status, 405}} = append.()
       assert {:error, {:refused, :unverified, "broken_link"}} = append.()
       assert {:error, {:refused, :invalid, "invalid_field"}} = append.()
       assert {:error, {:refused, :invalid, nil}} = append.()
       assert {:error, {:refused, :wrong_directory, nil}} = append.()
-      assert {:error, :not_served} = append.()
+      assert {:error, :not_found} = append.()
       assert {:error, :not_found} = append.()
       assert {:error, :corrupt} = append.()
       assert {:error, {:unavailable, 1}} = append.()

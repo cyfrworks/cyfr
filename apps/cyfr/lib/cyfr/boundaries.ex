@@ -338,7 +338,7 @@ defmodule Cyfr.Boundaries do
     Arca.VaultStorage Arca.SessionStorage Arca.ApiKeyStorage Arca.RegistryTokenStorage
     Arca.ProviderCredentialStorage Arca.WebhookStorage Arca.FrameCredentials
     Arca.PairedClients Arca.Users Arca.Athanors Arca.Doors
-    Arca.PersonIdentities Arca.IdentityLog
+    Arca.PersonIdentities
     Arca.DirectoryHeads Arca.DeviceCertificates
     Arca.PendingConfirmations Arca.InstallationClaims Arca.Questions
     Arca.Invitations Arca.RequestRateWindows Arca.Shares Arca.ShareUsage
@@ -552,7 +552,7 @@ defmodule Cyfr.Boundaries do
         Sanctum Sanctum.Caller Sanctum.Catalog
         Sanctum.Catalog.NotLoadedError Sanctum.ClientIp Sanctum.Consent
         Sanctum.Context Sanctum.Decisions Sanctum.DeviceCerts
-        Sanctum.DeviceUnlock Sanctum.Directory Sanctum.Directory.Handles Sanctum.Egress
+        Sanctum.DeviceUnlock Sanctum.Egress
         Sanctum.ExecutionStanding Sanctum.Gate
         Sanctum.Network Sanctum.Proxy Sanctum.Refusals Sanctum.Resources
         Sanctum.RunningTasks Sanctum.TinctureAccess
@@ -580,10 +580,8 @@ defmodule Cyfr.Boundaries do
           "vault's OAuth grant and a webhook's row. `Sanctum.Consent` is the tincture " <>
           "data routes' read of the grant revision a frame credential names " <>
           "(`Sanctum.Consent.tincture_grant/2`), read as the shell reads it when it " <>
-          "mints. The directory's routes are `Sanctum.Directory`'s " <>
-          "decisions, the handle registry's beside it `Sanctum.Directory.Handles`'s, the " <>
-          "account pages' served only by the directory's writer, a device's hello and " <>
-          "its admission `Sanctum.DeviceUnlock`'s, and the device channel checks each " <>
+          "mints. A device's hello and " <>
+          "its admission are `Sanctum.DeviceUnlock`'s, and the device channel checks each " <>
           "certificate and proof through `Sanctum.DeviceCerts` and slides, and at its end " <>
           "retires, the sessions its unlocks reserved and holds its device's storage report " <>
           "through `Sanctum.DeviceUnlock`. " <>
@@ -1249,8 +1247,8 @@ defmodule Cyfr.Boundaries do
           "provider credentials, webhooks, " <>
           "the identities, athanors and sign-in permissions that decide standing, " <>
           "the invitations that admit a person and seat them, a " <>
-          "person's identity row, the directory's logs " <>
-          "and cached heads, pending confirmations, the installation claim, " <>
+          "person's identity row, the cached heads of the accounts it reads, " <>
+          "pending confirmations, the installation claim, " <>
           "the pre-authentication rate windows, shares and " <>
           "their use counts, the admission decisions and the request-log rows " <>
           "that project them, and the policy consultation log " <>
@@ -1968,7 +1966,7 @@ defmodule Cyfr.Boundaries do
     # (`ungranted/2`), and a setup plan reads ready only where the head
     # stands for the release a run would start (`head_stands/4`).
     # Every other confirmed operation is decided inside the Sanctum module
-    # that owns its data (vault, shares, api keys, pairing, directory),
+    # that owns its data (vault, shares, api keys, pairing),
     # while a program row is written by Emissary's provider through Arca,
     # so no Sanctum module decides it; `confirm_program_definition/2` asks
     # for and consumes that one action only.
@@ -2040,15 +2038,6 @@ defmodule Cyfr.Boundaries do
       report_storage: 2,
       slide: 2
     ],
-    "Sanctum.Directory" => [
-      append: 2,
-      from: 1,
-      register: 1,
-      resolve: 1,
-      served: 0,
-      writer?: 0
-    ],
-    "Sanctum.Directory.Handles" => [claim: 1, name_of: 1, resolve: 1],
     "Sanctum.Door" => [refusal_message: 0],
     "Sanctum.Door.Store" => [requests: 0],
     "Sanctum.Egress" => [pinned_request: 5],
@@ -2345,20 +2334,6 @@ defmodule Cyfr.Boundaries do
         "the sign-out post drops whatever session the browser has and needs none to " <>
           "be told to; POST and not GET, so the browser pipeline's CSRF token guards it"
     },
-    public_directory: %{
-      admits: :nothing,
-      why:
-        "the identity directory's reads, a genesis registration, a handle's answer and the " <>
-          "account pages, which any caller may ask: a log and a handle are public, a genesis " <>
-          "names its own keys and is its own identifier, and the pages are static. No " <>
-          "session; every directory and handle request is bounded per source and per installation"
-    },
-    directory_signed: %{
-      admits: :credential,
-      why:
-        "a directory entry, or a handle claim, signed by a key the identifier's verified " <>
-          "chain lists and verified against that chain before anything is written; no session"
-    },
     device_unlock_ticket: %{
       admits: :credential,
       why:
@@ -2381,18 +2356,12 @@ defmodule Cyfr.Boundaries do
   }
 
   @public_routes [
-    {:get, "/account/:name"},
     {:get, "/api/health"},
     {:get, "/api/health/ready"},
     {:post, "/auth/logout"},
-    {:get, "/directory/v1/:identifier"},
-    {:get, "/directory/v1/:identifier/from/:hash"},
-    {:post, "/directory/v1/register"},
     {:get, "/invite"},
     {:get, "/login"},
-    {:get, "/setup"},
-    {:get, "/v1/handles/:handle"},
-    {:get, "/v1/identities/:identifier/handle"}
+    {:get, "/setup"}
   ]
 
   @doc """
@@ -2895,22 +2864,6 @@ defmodule Cyfr.Boundaries do
       plane: :external,
       origin: :none
     },
-    # The identity directory's routes, which `Sanctum.Directory` decides:
-    # a node serving no directory, an unknown identifier or request, a
-    # write its chain does not verify, the directory's windows and
-    # capacity. No person of this home admits a directory request; the
-    # identifier's own chain authorizes each write.
-    %{module: Emissary.Web.DirectoryController, site: :register, plane: :external, origin: :none},
-    %{module: Emissary.Web.DirectoryController, site: :resolve, plane: :external, origin: :none},
-    %{module: Emissary.Web.DirectoryController, site: :from, plane: :external, origin: :none},
-    %{module: Emissary.Web.DirectoryController, site: :append, plane: :external, origin: :none},
-    # The handle registry beside the directory, which
-    # `Sanctum.Directory.Handles` decides: a node serving no directory, a
-    # handle no one holds, a claim its account's log does not verify, the
-    # directory's windows. The account's own chain authorizes a claim.
-    %{module: Emissary.Web.HandleController, site: :resolve, plane: :external, origin: :none},
-    %{module: Emissary.Web.HandleController, site: :name_of, plane: :external, origin: :none},
-    %{module: Emissary.Web.HandleController, site: :claim, plane: :external, origin: :none},
     # The OAuth callback, which completes a `vault.authorize` the gate
     # admitted: a state no admission left, a provider's denial, and the
     # grant's refusals once the originating context's standing is read

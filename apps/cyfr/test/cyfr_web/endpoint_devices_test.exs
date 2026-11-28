@@ -20,7 +20,6 @@ defmodule CyfrWeb.EndpointDevicesTest do
     {:get, "/api/health", {200, 200, 406}},
     {:get, "/api/executions/exec_x/events", {401, 403, 406}},
     {:get, "/auth/oauth/callback", {400, 400, 406}},
-    {:get, "/directory/v1/abc", {404, 404, 406}},
     {:post, "/hooks/none", {404, 404, 406}},
     {:delete, "/mcp", {405, 403, 406}},
     {:options, "/mcp", {404, 404, 404}},
@@ -55,7 +54,7 @@ defmodule CyfrWeb.EndpointDevicesTest do
         {{verb, path, asked}, answer(status, request), {status, [@refused]}}
       end
 
-    assert length(answers) == 45
+    assert length(answers) == 42
 
     assert for({what, got, want} <- answers, got != want, do: {what, got}) == []
   end

@@ -289,6 +289,29 @@ defmodule CyfrWeb.RouterTest do
       end
     end
 
+    # No CYFR serves accounts: an account service's paths are no routes here,
+    # so a request for one is answered as any unrouted path is.
+    test "no route answers at an account service's paths" do
+      router = Boundaries.router()
+      identifier = "per_" <> String.duplicate("ab", 32)
+      hash = "sha256:" <> String.duplicate("cd", 32)
+
+      for {verb, path} <- [
+            {"POST", "/directory/v1/register"},
+            {"GET", "/directory/v1/" <> identifier},
+            {"GET", "/directory/v1/#{identifier}/from/#{hash}"},
+            {"POST", "/directory/v1/#{identifier}/append"},
+            {"GET", "/v1/handles/mira"},
+            {"GET", "/v1/identities/#{identifier}/handle"},
+            {"POST", "/v1/namespaces/personal/claim"},
+            {"GET", "/account/sign"},
+            {"GET", "/account/config.json"}
+          ] do
+        assert Phoenix.Router.route_info(router, verb, path, "example.com") == :error,
+               "#{verb} #{path} is routed"
+      end
+    end
+
     test "every tincture pipeline scrubs the credential before it rate-limits" do
       tinctures =
         for {provider, section} <- sections(),

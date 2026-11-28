@@ -5,9 +5,8 @@ defmodule Emissary.Web do
   @moduledoc """
   Emissary's HTTP adapters' `use` definitions: MCP, the HTTP API and its
   event streams, health, inbound webhooks, the vault's OAuth callback,
-  tinctures' served files and data routes, a canvas's page
-  (`Emissary.Web.CanvasController`) and the identity directory's
-  endpoints. The device channel
+  tinctures' served files and data routes, and a canvas's page
+  (`Emissary.Web.CanvasController`). The device channel
   (`Emissary.Web.DeviceChannel`) is the socket the endpoint mounts beside
   them, and a frame's stream connection (`Emissary.Web.FrameSocket`) the
   socket its data routes upgrade to.
@@ -26,13 +25,10 @@ defmodule Emissary.Web do
     top_level?: true,
     deps: [Emissary, Sanctum, Arca, Cyfr, Compendium, Opus, CyfrWeb],
     exports: [
-      AccountController,
       CanvasController,
       DeviceChannel,
-      DirectoryController,
       ExecutionEventsController,
       FrameSocket,
-      HandleController,
       HealthController,
       MCPController,
       MCPError,

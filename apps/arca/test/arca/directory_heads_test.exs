@@ -558,6 +558,57 @@ defmodule Arca.DirectoryHeadsTest do
     assert {:error, :not_found} = DirectoryHeads.gone(server(), identifier())
   end
 
+  # The only marks are `people`'s: every other person's is cleared.
+  defp only_admins!(people) do
+    ids = Enum.map(people, & &1.person.id)
+    now = DateTime.utc_now()
+
+    Arca.Repo.update_all(from(u in Arca.Schemas.User, where: u.id not in ^ids),
+      set: [platform_admin_at: nil]
+    )
+
+    Arca.Repo.update_all(from(u in Arca.Schemas.User, where: u.id in ^ids),
+      set: [platform_admin_at: now, status: "active"]
+    )
+  end
+
+  defp clear_mark(of, by),
+    do: Arca.Users.set_platform_admin(server(), of.person.id, false, by: by.person.id)
+
+  describe "an administrator whose account was read gone" do
+    test "is not counted when the last administrator who can still act steps down" do
+      a = account!(digest("a"))
+      b = account!(digest("b"))
+      only_admins!([a, b])
+
+      assert {:ok, _} = DirectoryHeads.gone(server(), a.identifier)
+
+      assert clear_mark(b, b) == {:error, :last_admin}
+      assert %{platform_admin_at: %DateTime{}} = Arca.Repo.get!(Arca.Schemas.User, b.person.id)
+    end
+
+    test "cannot ask for a mark change" do
+      a = account!(digest("a"))
+      b = account!(digest("b"))
+      c = account!(digest("c"))
+      only_admins!([a, b, c])
+
+      assert {:ok, _} = DirectoryHeads.gone(server(), a.identifier)
+
+      assert clear_mark(c, a) == {:error, :not_admin}
+      assert %{platform_admin_at: %DateTime{}} = Arca.Repo.get!(Arca.Schemas.User, c.person.id)
+    end
+
+    test "is counted as before while the account is not gone" do
+      a = account!(digest("a"))
+      b = account!(digest("b"))
+      only_admins!([a, b])
+
+      assert {:ok, %{platform_admin_at: nil}} = clear_mark(b, b)
+      assert clear_mark(a, a) == {:error, :last_admin}
+    end
+  end
+
   test "only the platform's own actor reads or writes the cache" do
     member = Prima.Actor.in_athanor("ath_test")
     assert {:error, :cross_tenant} = DirectoryHeads.get(member, identifier())

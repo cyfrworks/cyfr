@@ -14,7 +14,7 @@ defmodule Cyfr.Admission do
       routes, and the console's LiveView socket, each through the gate but
       at the entries that admit for themselves: a webhook's delivery, an
       execution's event stream, and what no person of this home admits,
-      the identity directory, the OAuth callback that completes a
+      the OAuth callback that completes a
       `vault.authorize`, and the browser's sign-in, re-authentication and
       policy acceptance.
     * `:http` — the endpoint's proxy listener, in a tailnet or public
@@ -93,8 +93,6 @@ defmodule Cyfr.Admission do
     "Emissary.Web.FrameSocket",
     "Emissary.Web.WebhookController",
     "Emissary.Web.ExecutionEventsController",
-    "Emissary.Web.DirectoryController",
-    "Emissary.Web.HandleController",
     "Emissary.Web.OAuthCallbackController",
     "PrismWeb.PasskeyController",
     "PrismWeb.DeviceUnlockController",
@@ -119,9 +117,7 @@ defmodule Cyfr.Admission do
                      "frame's stream connection, which admits each subscription under the " <>
                      "frame credential it carries before the gate's stream entry opens it; an " <>
                      "execution's event stream, read under the caller's own standing; " <>
-                     "and what no person of this CYFR admits: the identity directory, " <>
-                     "whose writes the identifier's own chain authorizes (§9.1), the " <>
-                     "OAuth callback, which " <>
+                     "and what no person of this CYFR admits: the OAuth callback, which " <>
                      "completes the vault.authorize the gate admitted under the state it " <>
                      "left, and the browser's sign-in, the answer to a request this CYFR " <>
                      "minted, policy acceptance and a protected device's unlock ticket, " <>
