@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cyfr/locus/keeper/internal/admission"
 )
 
 // namespaceRoot is a directory holding the files Delegate reads at the root
@@ -630,16 +632,13 @@ func TestATreeLeftBoundedIsMadeAgain(t *testing.T) {
 			t.Fatalf("%s before work's and rest's bounds were lifted: %q", act, *acts)
 		}
 	}
-	if err := again.Bound(2<<30, 2<<30-FloorBytesForTest); err != nil {
+	if err := again.Bound(2<<30, 2<<30-admission.FloorBytes); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(filepath.Join(root, "work", "rest", "memory.max")); string(got) != strconv.FormatUint(2<<30-FloorBytesForTest, 10) {
+	if got, _ := os.ReadFile(filepath.Join(root, "work", "rest", "memory.max")); string(got) != strconv.FormatUint(2<<30-admission.FloorBytes, 10) {
 		t.Errorf("rest's bound %q", got)
 	}
 }
-
-// FloorBytesForTest is any floor: the tree writes the bounds it is given.
-const FloorBytesForTest = 164 << 20
 
 // The namespace root's own memory.max is the container's limit, none where
 // it reads max.
