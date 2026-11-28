@@ -698,9 +698,7 @@ func writeValue(m member, name string, v any, values map[string]any) (any, error
 		if !ok || k.Zero() {
 			return nil, invalid
 		}
-		digits := k.AppendHex(make([]byte, 0, 64))
-		defer clear(digits)
-		return string(digits), nil
+		return string(k.AppendHex(make([]byte, 0, 64))), nil
 	case integerValue:
 		n, ok := integer(v)
 		if !ok {

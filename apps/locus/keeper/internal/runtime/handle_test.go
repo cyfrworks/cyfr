@@ -7,19 +7,24 @@ package runtime
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
+	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
 // A run on the checkout's runner, through its handle and relay: the runner
@@ -488,4 +493,274 @@ func TestARunnersLinesAreLoggedQuoted(t *testing.T) {
 	if !r.log.has(`info: runner ` + h.ID() + `: "[Locus] error: forged"`) {
 		t.Fatalf("the log: %q", r.log.all())
 	}
+}
+
+// nestedInput is an object levels deep, the object itself the first, as
+// the core's input depth test nests one.
+func nestedInput(levels int) []byte {
+	return []byte(strings.Repeat(`{"a":`, levels-1) + `{"leaf":true}` + strings.Repeat("}", levels-1))
+}
+
+// A guest's output as deep as the runner reads one completes through the
+// relay: an input one level under the bound, which the guest echoes, is
+// answered whole, its complete's body nesting three levels deeper. One at
+// the bound the runner reads and runs, and refuses the echo before it
+// sends it: the run fails on its output, and no complete reaches CYFR.
+func TestAnOutputAsDeepAsTheRunnerReadsCompletesThroughTheRelay(t *testing.T) {
+	r := newRig(t)
+	h := r.start()
+	input := nestedInput(runnerwire.MaxInputDepth - 1)
+	a := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) { o.Input = input })
+	if err := h.Assign(r.work(a)); err != nil {
+		t.Fatal(err)
+	}
+	if m := r.until(h, RunnerMessage); !isClean(m.Message) {
+		t.Fatalf("the run ended %#v; CYFR saw %v", m.Message, r.host.Requests(""))
+	}
+	completes := r.host.Requests("complete")
+	if len(completes) != 1 {
+		t.Fatalf("CYFR saw %d completions; every call it saw: %v", len(completes), r.host.Requests(""))
+	}
+	output, err := wirejson.Write(completes[0].Args["outcome"].(map[string]any)["output"])
+	if err != nil || !bytes.Equal(output, input) {
+		t.Fatalf("the output came back %d bytes (%v), the input was %d", len(output), err, len(input))
+	}
+
+	b := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) { o.Input = nestedInput(runnerwire.MaxInputDepth) })
+	if err := h.Assign(r.work(b)); err != nil {
+		t.Fatal(err)
+	}
+	r.until(h, RunnerMessage)
+	fails := r.host.Requests("fail")
+	if len(fails) != 1 || len(r.host.Requests("complete")) != 1 {
+		t.Fatalf("CYFR saw %d failures and %d completions", len(fails), len(r.host.Requests("complete")))
+	}
+	said, _ := fails[0].Args["outcome"].(map[string]any)["error"].(string)
+	if want := fmt.Sprintf("nested deeper than %d levels", runnerwire.MaxInputDepth-1); !strings.Contains(said, want) {
+		t.Fatalf("the run failed with %q", said)
+	}
+}
+
+// isClean is whether m is a clean complete.
+func isClean(m runnerwire.Message) bool {
+	complete, ok := m.(runnerwire.Complete)
+	return ok && complete.Clean
+}
+
+// writeThenPanic is a spawn whose control writes are written whole, then
+// panic, as any fault on the handle's goroutine past a write would.
+type writeThenPanic struct {
+	Spawn
+	wrote *atomic.Bool
+}
+
+func (s writeThenPanic) Write(ctx context.Context, stream byte, data []byte) error {
+	err := s.Spawn.Write(ctx, stream, data)
+	if stream == frame.StreamControl && err == nil {
+		s.wrote.Store(true)
+		panic("past the write")
+	}
+	return err
+}
+
+type panickingWrites struct {
+	*scriptedKeeper
+	wrote *atomic.Bool
+}
+
+func (k panickingWrites) Spawn(req protocol.Request) (Spawn, error) {
+	s, err := k.scriptedKeeper.Spawn(req)
+	if err != nil {
+		return nil, err
+	}
+	return writeThenPanic{Spawn: s, wrote: k.wrote}, nil
+}
+
+// A handle that dies holding an assign answers that its handle failed,
+// never that the work reached no runner: a line written whole before its
+// panic, or one whose write may have arrived, may have been read, and an
+// attempt the runner read never goes to another.
+func TestAHandleThatDiesHoldingAnAssignAnswersItFailedNeverUnsent(t *testing.T) {
+	t.Run("its line written whole", func(t *testing.T) {
+		r := newRig(t)
+		wrote := &atomic.Bool{}
+		h := r.start(func(o *HandleOptions) { o.Keeper = panickingWrites{scriptedKeeper: r.keeper, wrote: wrote} })
+		r.until(h, RunnerReady)
+		err := h.Assign(r.work(r.attempt(component(t, "echo.wasm"))))
+		if !wrote.Load() || !errors.Is(err, ErrHandleFailed) {
+			t.Fatalf("an assign written whole before its handle died answered %v", err)
+		}
+		r.until(h, RunnerFailed)
+		r.until(h, RunnerReleased)
+	})
+	t.Run("a write that may have arrived", func(t *testing.T) {
+		r := newRig(t)
+		h := r.start(fakeRunner("exec sleep 60"), func(o *HandleOptions) {
+			o.Owner = func(e HandleEvent) {
+				if e.Kind == RunnerFailed {
+					panic("at the failure")
+				}
+				r.heard.Put(e)
+			}
+		})
+		r.until(h, RunnerReady)
+		a := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) {
+			o.Input = []byte(`{"pad":"` + strings.Repeat("a", 8<<20) + `"}`)
+		})
+		if err := h.Assign(r.work(a)); !errors.Is(err, ErrHandleFailed) {
+			t.Fatalf("an assign whose write may have arrived answered %v once its handle died", err)
+		}
+		r.until(h, RunnerReleased)
+	})
+}
+
+// A handle that dies with its place made, before any spawn named it, drops
+// the place: nothing of the runner is left at the keeper when it tells its
+// release.
+func TestAHandleThatDiesPlacedDropsItsPlace(t *testing.T) {
+	r := newRig(t)
+	h := r.start(func(o *HandleOptions) {
+		o.Owner = func(e HandleEvent) {
+			if e.Kind == RunnerPlaced {
+				panic("at the place")
+			}
+			r.heard.Put(e)
+		}
+	})
+	r.until(h, RunnerFailed)
+	r.until(h, RunnerReleased)
+	<-h.Done()
+	if drops, spawns := r.keeper.dropped(); len(drops) != 1 || drops[0] != h.ID() || spawns != 0 {
+		t.Fatalf("the handle told released with drops %v and %d spawns", drops, spawns)
+	}
+}
+
+// A work no assign line carries reaches no runner and leaves its place as
+// it was: the keeper is not asked to make the place the work's, and the
+// next work is assigned as the first.
+func TestAWorkNoLineCarriesLeavesThePlaceAsItWas(t *testing.T) {
+	r := newRig(t)
+	h := r.start()
+	r.until(h, RunnerReady)
+	big := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) {
+		o.Input = []byte(`{"pad":"` + strings.Repeat("a", runnerwire.MaxInputBytes) + `"}`)
+	})
+	var unsent *Unsent
+	if err := h.Assign(r.work(big)); !errors.As(err, &unsent) || unsent.Reason != "malformed" {
+		t.Fatalf("a work no line carries answered %v", err)
+	}
+	if kinds := r.keeper.placeKinds(); len(kinds) != 0 {
+		t.Fatalf("the place was assigned %v for a work no line carries", kinds)
+	}
+	if err := h.Assign(r.work(r.attempt(component(t, "echo.wasm")))); err != nil {
+		t.Fatal(err)
+	}
+	if !isClean(r.until(h, RunnerMessage).Message) {
+		t.Fatal("the next work did not complete")
+	}
+}
+
+// A release whose grace is past what the keeper takes is sent with the
+// longest grace it takes, so the runner is still released.
+func TestAReleasePastTheKeepersGraceIsSentWithItsLongest(t *testing.T) {
+	r := newRig(t)
+	h := r.start(fakeRunner("exec sleep 60"))
+	r.until(h, RunnerReady)
+	h.Release(protocol.MaxGraceMs + 1)
+	r.until(h, RunnerExited)
+	r.until(h, RunnerReleased)
+}
+
+// Info answers within its bound whatever its handle waits on: here a
+// failed handle waiting for a release the keeper holds.
+func TestInfoAnswersWithinItsBoundWhateverItsHandleWaitsOn(t *testing.T) {
+	r := newRig(t)
+	r.keeper.holdReleases = true
+	h := r.start(fakeRunner("exec sleep 60"), func(o *HandleOptions) {
+		o.Owner = func(e HandleEvent) {
+			if e.Kind == RunnerReady {
+				panic("at the attach")
+			}
+			r.heard.Put(e)
+		}
+	})
+	r.until(h, RunnerFailed)
+	t.Cleanup(func() { r.keeper.last().Spawn.Release(0) })
+	started := time.Now()
+	answered := make(chan HandleInfo, 1)
+	go func() { answered <- h.Info() }()
+	select {
+	case info := <-answered:
+		if info.ID != h.ID() || info.PID != 0 || time.Since(started) < infoWait-time.Second {
+			t.Fatalf("info %+v after %v", info, time.Since(started))
+		}
+	case <-time.After(infoWait + bounded):
+		t.Fatal("info did not answer")
+	}
+}
+
+// The watch ends with its hold however the runner's end came: at the
+// exit's arrival, at its control channel's close, at its exit frame. None
+// is watched past it.
+func TestTheWatchEndsAtTheRunnersEndHoweverItCame(t *testing.T) {
+	for _, c := range []struct {
+		name, script string
+		end          func(r *rig, h *Handle)
+	}{
+		{"the exit's arrival", "exec sleep 60", func(r *rig, h *Handle) {
+			code := 0
+			r.keeper.last().inject(keeperclient.Event{Kind: keeperclient.EventExited, Exit: protocolExited(&code)})
+		}},
+		{"the channel's close", "head -n 1 <&3 >/dev/null; exec 3>&-; exec sleep 60", func(r *rig, h *Handle) {
+			r.until(h, RunnerClosed)
+		}},
+		{"an exit frame", "exec sleep 60", func(r *rig, h *Handle) {
+			line, _ := runnerwire.Encode(runnerwire.Exit{Runner: h.ID(), Open: []string{}})
+			r.keeper.last().inject(keeperclient.Event{Kind: keeperclient.EventData, Stream: frame.StreamControl, Data: line})
+			r.until(h, RunnerMessage)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			h := r.start(fakeRunner(c.script), func(o *HandleOptions) { o.WatchdogGrace = 200 * time.Millisecond })
+			r.until(h, RunnerReady)
+			a := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) { o.Timeout = time.Second })
+			if err := h.Assign(r.work(a)); err != nil {
+				t.Fatal(err)
+			}
+			c.end(r, h)
+			r.settle(2500 * time.Millisecond)
+			if r.told(h, RunnerWatched) != 0 {
+				t.Fatalf("the watch outlived %s: %v", c.name, r.history(h))
+			}
+		})
+	}
+}
+
+// An assign's wait for the keeper ends by its start's deadline, so its
+// caller hears the place was not made before it stops listening.
+func TestAnAssignsWaitForTheKeeperEndsByItsDeadline(t *testing.T) {
+	r := newRig(t)
+	h := r.start()
+	r.until(h, RunnerReady)
+	r.keeper.holdAssigns = true
+	w := r.work(r.attempt(component(t, "echo.wasm")))
+	w.Deadline = time.Now().Add(300 * time.Millisecond)
+	var unsent *Unsent
+	if err := h.Assign(w); !errors.As(err, &unsent) || unsent.Reason != "assign: timeout" {
+		t.Fatalf("an assign the keeper held past its deadline answered %v", err)
+	}
+}
+
+// What a runner writes to its standard error as it ends is read to its end
+// and logged, its last line among it, though the runner was reaped first.
+func TestARunnersLastLinesAreReadToTheEnd(t *testing.T) {
+	r := newRig(t)
+	script := `i=0; while [ $i -lt 4000 ]; do printf 'line %06d of what a runner writes as it ends, long enough to fill its pipe\n' $i >&2; i=$((i+1)); done; ` +
+		`printf 'the last line\n' >&2; exit 0`
+	h := r.start(fakeRunner(script))
+	r.until(h, RunnerExited)
+	waitFor(t, func() bool { return r.log.has(`"the last line"`) })
+	h.Release(0)
+	r.until(h, RunnerReleased)
 }

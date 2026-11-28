@@ -47,9 +47,6 @@ type countAsk struct {
 // NewCount is a count of bound bytes.
 func NewCount(bound int64) *Count { return &Count{bound: bound} }
 
-// Bound is the count's bound.
-func (c *Count) Bound() int64 { return c.bound }
-
 // Held is what the count's grants hold now.
 func (c *Count) Held() int64 {
 	c.mu.Lock()

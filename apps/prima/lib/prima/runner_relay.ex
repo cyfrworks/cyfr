@@ -180,7 +180,7 @@ defmodule Prima.RunnerRelay do
   The channel is at fault on any refusal, and nothing after it is read.
   """
 
-  alias Prima.{AttachedRequest, HostAPI, PinnedTarget}
+  alias Prima.{AttachedRequest, HostAPI, PinnedTarget, RunnerControl}
 
   @version 1
 
@@ -498,6 +498,20 @@ defmodule Prima.RunnerRelay do
   @doc "The most fetches a service carries of a runner open at once, each until its `fetch_end`."
   @spec max_fetches() :: pos_integer()
   def max_fetches, do: @max_fetches
+
+  @doc """
+  The deepest a host call's body nests, the body itself the first, that a
+  worker service reads. A guest's output, which the runner reads to one
+  level under `Prima.RunnerControl.max_input_depth/0`, sits three levels
+  into `complete`'s body (`{"v": 3, "op": "complete", "args": {"outcome":
+  {"output": ...}}}`), and no other part of a guest's document a call
+  carries sits deeper: `max_input_depth/0` and two. CYFR reads a body of
+  any depth; a service reads one to this depth and closes the channel for
+  one deeper (`malformed_call`), so no body recurses its reader without
+  end, and the runner sends none deeper.
+  """
+  @spec max_call_depth() :: pos_integer()
+  def max_call_depth, do: RunnerControl.max_input_depth() + 2
 
   @doc "The most bytes a frame's envelope takes beside its body's base64."
   @spec envelope_bytes() :: pos_integer()

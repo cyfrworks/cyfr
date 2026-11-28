@@ -739,19 +739,19 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "runner_relay.json" => [
       {"apps/locus/keeper/internal/runnerwire/relay_test.go",
-       ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches codes counted exchange refusals encode_refusals)},
+       ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches max_call_depth codes counted exchange refusals encode_refusals)},
       {"apps/locus/keeper/internal/runtime/relay_test.go", ~w(call_checks)},
       {"apps/locus/keeper/internal/wire/network/network_test.go", ~w(methods)},
       {"apps/locus/keeper/internal/wire/workerauth/workerauth_test.go",
        ~w(max_signed_header_bytes)},
       {"apps/locus/runner/tests/process.rs", ~w(refusals)},
       {"apps/locus/runner/tests/vectors.rs",
-       ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches codes exchange refusals encode_refusals)},
+       ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches max_call_depth codes exchange refusals encode_refusals)},
       {"apps/locus/test/locus/runtime/relay_test.exs", ~w(call_checks)},
       {"apps/locus/test/locus/runtime/relay_vectors_test.exs",
        ~w(attempt max_calls max_fetches codes refusals)},
       {"apps/prima/test/prima/runner_relay_test.exs",
-       ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches codes counted exchange refusals encode_refusals)},
+       ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches max_call_depth codes counted exchange refusals encode_refusals)},
       {"tests/locus-runtime-image/namespace_test.py", ~w(exchange)}
     ],
     "setup-folders.json" => [

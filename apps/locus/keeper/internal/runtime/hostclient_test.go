@@ -4,8 +4,10 @@
 package runtime
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -132,6 +134,58 @@ func TestAnAnswerPastTheBoundOrWithoutRoomDidNotArriveButARefusalKeepsItsStatus(
 	}
 }
 
+// rawCYFR answers every call with answer's bytes once its head is read,
+// then closes the connection, or holds it open while hold is.
+func rawCYFR(t *testing.T, answer string, hold <-chan struct{}) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				req, err := http.ReadRequest(bufio.NewReader(c))
+				if err != nil {
+					return
+				}
+				_, _ = io.Copy(io.Discard, req.Body)
+				_, _ = c.Write([]byte(answer))
+				if hold != nil {
+					<-hold
+				}
+			}()
+		}
+	}()
+	return "http://" + ln.Addr().String()
+}
+
+// A refusal whose body is cut short of the length it declares, or is still
+// being read at the call's deadline, did not arrive: it is answered with no
+// status, as a lost answer, never with its status.
+func TestARefusalWhoseBodyIsCutShortOrNotReadByItsDeadlineIsLost(t *testing.T) {
+	for _, status := range []string{"413 Payload Too Large", "503 Service Unavailable"} {
+		url := rawCYFR(t, "HTTP/1.1 "+status+"\r\nContent-Length: 100\r\n\r\n0123456789", nil)
+		if got := post(NewHostClient(), url, func(int64) bool { return true }); got.Status != 0 || got.Unsent || len(got.Body) != 0 {
+			t.Errorf("a %s cut short answered %+v", status, got)
+		}
+	}
+	hold := make(chan struct{})
+	defer close(hold)
+	url := rawCYFR(t, "HTTP/1.1 413 Payload Too Large\r\nContent-Length: 100\r\n\r\n0123", hold)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if got := NewHostClient().Post(ctx, url, "renew", "h", []byte("b"), nil); got.Status != 0 || got.Unsent {
+		t.Errorf("a 413 still read at its deadline answered %+v", got)
+	}
+}
+
 // An answer with no body asks the count for nothing; one that declares no
 // length asks for the answer bound.
 func TestAnAnswerAsksTheCountForWhatItDeclaresOrTheBound(t *testing.T) {
@@ -190,4 +244,21 @@ func ownAddress(t *testing.T) string {
 	}
 	t.Fatal("this machine has no IPv4 address but loopback")
 	return ""
+}
+
+// A call dials CYFR over IPv4 alone: an address CYFR answers on over IPv6
+// is never reached, and nothing of the call is sent.
+func TestACallDialsCYFROverIPv4Alone(t *testing.T) {
+	ln, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("this machine has no IPv6 loopback: %v", err)
+	}
+	var reached atomic.Int64
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Add(1) })}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	got := post(NewHostClient(), "http://"+ln.Addr().String(), nil)
+	if !got.Unsent || got.Status != 0 || reached.Load() != 0 {
+		t.Fatalf("a call to CYFR over IPv6 answered %+v, and CYFR saw %d calls", got, reached.Load())
+	}
 }

@@ -77,7 +77,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	launcher := NewDirectLauncher(runnerPath, 8)
+	launcher := NewDirectLauncher(runnerPath)
 	t.Cleanup(launcher.Close)
 	return &rig{
 		t: t, host: runtimetest.Start(t), launcher: launcher,
@@ -99,7 +99,7 @@ func (r *rig) start(options ...func(*HandleOptions)) *Handle {
 	id := fmt.Sprintf("runner_test_%d", runners.n)
 	runners.Unlock()
 	o := HandleOptions{
-		ID: id, ServiceID: testService, Boot: testBoot, Keeper: r.keeper, PlaceWait: PlaceWait,
+		ID: id, ServiceID: testService, Boot: testBoot, Keeper: r.keeper,
 		Owner:  r.heard.Put,
 		Events: r.forwarded.Put,
 		Relay:  RelayOptions{Host: NewHostClient(), Count: r.count},
@@ -207,17 +207,21 @@ func (r *rig) told(h *Handle, kind HandleEventKind) int {
 }
 
 // scriptedKeeper is the keeper a test drives over the direct launcher: it
-// records every assign, and can refuse every place, leave every assign
-// unanswered, answer one late, or hand a spawn an event no runner makes.
+// records every assign and every drop, and can refuse every place, leave
+// every assign unanswered, answer one late, hold its spawns' releases, or
+// hand a spawn an event no runner makes. A spawn's release is sent as the
+// keeper's client sends one: a grace past what the keeper takes is not.
 type scriptedKeeper struct {
 	inner Keeper
 
-	mu          sync.Mutex
-	assigns     []protocol.Request
-	refusePlace error
-	holdAssigns bool
-	lateAssigns time.Duration
-	spawns      []*scriptedSpawn
+	mu           sync.Mutex
+	assigns      []protocol.Request
+	drops        []string
+	refusePlace  error
+	holdAssigns  bool
+	lateAssigns  time.Duration
+	holdReleases bool
+	spawns       []*scriptedSpawn
 }
 
 func (k *scriptedKeeper) Place(ctx context.Context, req protocol.Request) (Placed, error) {
@@ -250,14 +254,26 @@ func (k *scriptedKeeper) Spawn(req protocol.Request) (Spawn, error) {
 	if err != nil {
 		return nil, err
 	}
-	scripted := &scriptedSpawn{Spawn: s}
 	k.mu.Lock()
+	scripted := &scriptedSpawn{Spawn: s, holdRelease: k.holdReleases}
 	k.spawns = append(k.spawns, scripted)
 	k.mu.Unlock()
 	return scripted, nil
 }
 
-func (k *scriptedKeeper) Drop(id string) { k.inner.Drop(id) }
+func (k *scriptedKeeper) Drop(id string) {
+	k.mu.Lock()
+	k.drops = append(k.drops, id)
+	k.mu.Unlock()
+	k.inner.Drop(id)
+}
+
+// dropped are the places dropped, and how many spawns were asked.
+func (k *scriptedKeeper) dropped() ([]string, int) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return append([]string(nil), k.drops...), len(k.spawns)
+}
 
 // placeKinds are the kinds every assign asked, in order.
 func (k *scriptedKeeper) placeKinds() []string {
@@ -283,9 +299,22 @@ func (k *scriptedKeeper) last() *scriptedSpawn {
 type scriptedSpawn struct {
 	Spawn
 
-	mu       sync.Mutex
-	injected []keeperclient.Event
-	waiting  context.CancelFunc
+	mu          sync.Mutex
+	injected    []keeperclient.Event
+	waiting     context.CancelFunc
+	holdRelease bool
+}
+
+// Release sends the release as the keeper's client does, none past what
+// the keeper takes, and none while the test holds it.
+func (s *scriptedSpawn) Release(graceMs int64) {
+	s.mu.Lock()
+	held := s.holdRelease
+	s.mu.Unlock()
+	if held || graceMs < 0 || graceMs > protocol.MaxGraceMs {
+		return
+	}
+	s.Spawn.Release(graceMs)
 }
 
 func (s *scriptedSpawn) inject(e keeperclient.Event) {

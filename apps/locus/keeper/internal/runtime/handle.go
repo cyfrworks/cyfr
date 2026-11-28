@@ -73,9 +73,9 @@ var longestSubtree = func() time.Duration {
 	return time.Duration(ms) * time.Millisecond
 }()
 
-// PlaceWait is how long a runner's place is waited for: the keeper's own
+// placeWait is how long a runner's place is waited for: the keeper's own
 // wait for room, then placeMargin.
-const PlaceWait = admission.RoomWait + placeMargin
+const placeWait = admission.RoomWait + placeMargin
 
 // Logger is the service's log: its lines carry ids, sizes and reasons,
 // never a key, a token, an input, a header or a body.
@@ -95,8 +95,6 @@ type HandleOptions struct {
 	Keeper Keeper
 	// Command is the program it runs, RunnerCommand when empty.
 	Command []string
-	// PlaceWait is how long its place is waited for, PlaceWait when zero.
-	PlaceWait time.Duration
 	// Owner hears what happens to it (HandleEvent); it must not block.
 	Owner func(HandleEvent)
 	// Events takes each operator event it forwards; it must not block.
@@ -108,7 +106,8 @@ type HandleOptions struct {
 	WatchdogGrace time.Duration
 	// Log is the service's log.
 	Log Logger
-	// Clock is the monotonic clock its events' budget counts by.
+	// Clock is the monotonic clock its events' budget counts by, time.Now
+	// when nil.
 	Clock func() time.Time
 }
 
@@ -178,7 +177,7 @@ type Unsent struct{ Reason string }
 func (u *Unsent) Error() string { return "runtime: the assign reached no runner: " + u.Reason }
 
 // ErrHandleFailed answers an assign whose handle did not answer by its
-// deadline: it may have reached the runner.
+// deadline, or died holding it: it may have reached the runner.
 var ErrHandleFailed = errors.New("runtime: the runner's handle did not answer the assign")
 
 // Work is what an assign hands a runner: the assignment read, its input,
@@ -220,8 +219,8 @@ func (w Work) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, w.String())
 // (Closed), a write that fails or a relay that ends abnormally while the
 // runner lives (Failed), the keeper's channel lost (Failed, then the role
 // ends), a release (Released, last), the watch (Watched, then the release),
-// and the handle's own panic (Failed, its spawn released with no grace and
-// its release still told).
+// and the handle's own panic (Failed, its spawn released with no grace, or
+// its place dropped, and its release still told).
 type Handle struct {
 	id   string
 	cmds *mailbox[handleCmd]
@@ -251,11 +250,8 @@ func StartHandle(o HandleOptions) *Handle {
 	if o.Clock == nil {
 		o.Clock = time.Now
 	}
-	if o.PlaceWait == 0 {
-		o.PlaceWait = PlaceWait
-	}
 	h := &Handle{id: o.ID, cmds: newMailbox[handleCmd](), done: make(chan struct{})}
-	s := &handleState{h: h, o: o, budget: float64(runnerwire.EventBurst), budgetAt: o.Clock()}
+	s := &handleState{h: h, o: o, budget: float64(runnerwire.EventBurst), clockZero: o.Clock()}
 	go s.run()
 	return h
 }
@@ -274,8 +270,8 @@ func (h *Handle) Done() <-chan struct{} { return h.done }
 
 // Assign hands the runner w: nil once written or held for the channel's
 // attach, *Unsent when none of it reached the runner, ErrHandleFailed when
-// the handle did not answer by w's deadline, and any other error for a
-// write that may have arrived.
+// the handle did not answer by w's deadline or died holding it, and any
+// other error for a write that may have arrived.
 func (h *Handle) Assign(w Work) error {
 	reply := make(chan error, 1)
 	h.cmds.Put(handleCmd{assign: &assignCmd{work: w, reply: reply}})
@@ -303,19 +299,32 @@ func (h *Handle) CancelChild(executionID string) {
 }
 
 // Release ends the runner: a term signal, graceMs to report, then the kill.
-func (h *Handle) Release(graceMs int64) { h.cmds.Put(handleCmd{release: &graceMs}) }
+// A grace is held to what the keeper takes, from none to
+// protocol.MaxGraceMs, so every release asked is one the keeper is sent.
+func (h *Handle) Release(graceMs int64) {
+	graceMs = min(max(graceMs, 0), protocol.MaxGraceMs)
+	h.cmds.Put(handleCmd{release: &graceMs})
+}
 
-// Info is the runner's id and OS pid; a handle that has ended answers its id
-// alone.
+// infoWait is the longest Info waits for its handle, which may be in a
+// write or an assign's wait for the keeper: Locus.Runtime.RunnerProcess'
+// info call's timeout.
+const infoWait = 5 * time.Second
+
+// Info is the runner's id and OS pid; a handle that has ended, or that does
+// not answer within infoWait, answers its id alone.
 func (h *Handle) Info() HandleInfo {
 	reply := make(chan HandleInfo, 1)
 	h.cmds.Put(handleCmd{info: reply})
+	timer := time.NewTimer(infoWait)
+	defer timer.Stop()
 	select {
 	case info := <-reply:
 		return info
 	case <-h.done:
-		return HandleInfo{ID: h.id}
+	case <-timer.C:
 	}
+	return HandleInfo{ID: h.id}
 }
 
 // handleState is the handle's goroutine's own.
@@ -326,9 +335,12 @@ type handleState struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	placing   context.CancelFunc // set while its place is asked for
-	placed    chan placeResult
-	unplaced  error // why the keeper refused its place
+	placing  context.CancelFunc // set while its place is asked for
+	placed   chan placeResult
+	unplaced error // why the keeper refused its place
+	// held is whether the keeper holds a place it made for it that no
+	// spawn named and the handle has not dropped.
+	held      bool
 	spawn     Spawn
 	events    chan spawnEvent
 	pid       int
@@ -355,10 +367,15 @@ type handleState struct {
 	watch    *time.Timer
 	watchFor string
 
-	budget   float64
-	budgetAt time.Time
-	unheld   int
-	over     int
+	// budget is the events its runner has left, counted at budgetAt: whole
+	// milliseconds of its clock since clockZero. Each reading is cut to its
+	// millisecond, never each gap, so no fraction of one is lost between
+	// readings (Locus.Runtime.RunnerProcess.taken_from/2).
+	budget    float64
+	budgetAt  int64
+	clockZero time.Time
+	unheld    int
+	over      int
 }
 
 type placeResult struct {
@@ -397,7 +414,7 @@ func (s *handleState) run() {
 // place asks for the runner's place, warm and no athanor's, on a goroutine
 // of its own, so a release while the keeper has no room gives it up.
 func (s *handleState) place() {
-	ctx, cancel := context.WithTimeout(s.ctx, s.o.PlaceWait)
+	ctx, cancel := context.WithTimeout(s.ctx, placeWait)
 	s.placing = cancel
 	s.placed = make(chan placeResult, 1)
 	go func() {
@@ -476,9 +493,10 @@ func (s *handleState) onPlaced(r placeResult) bool {
 		s.answerWaiting()
 		return true
 	}
+	s.held = true
 	s.notify(HandleEvent{Kind: RunnerPlaced, MemoryBytes: r.placed.MemoryBytes})
 	if s.releasing {
-		s.o.Keeper.Drop(s.o.ID)
+		s.drop()
 		s.notify(HandleEvent{Kind: RunnerReleased})
 		return false
 	}
@@ -489,17 +507,28 @@ func (s *handleState) onPlaced(r placeResult) bool {
 	sp, err := s.o.Keeper.Spawn(protocol.Request{Place: s.o.ID, Argv: command,
 		Env: RunnerEnvironment(s.o.ID, s.o.ServiceID, s.o.Boot), Pool: RunnerPool, Control: true})
 	if err != nil {
-		s.o.Keeper.Drop(s.o.ID)
+		s.drop()
 		s.unplaced = err
 		s.notify(HandleEvent{Kind: RunnerRefused, Err: err})
 		s.answerWaiting()
 		return true
 	}
+	// The spawn names the place: what is left of it is the spawn's
+	// release.
+	s.held = false
 	s.spawn = sp
 	s.events = make(chan spawnEvent)
 	go s.pump(sp)
 	s.answerWaiting()
 	return true
+}
+
+// drop gives up a place no spawn named.
+func (s *handleState) drop() {
+	if s.held {
+		s.held = false
+		s.o.Keeper.Drop(s.o.ID)
+	}
 }
 
 // pump hands the loop the spawn's events in order, until its last.
@@ -556,9 +585,19 @@ func (s *handleState) command(c handleCmd) bool {
 	return true
 }
 
-// assign hands the runner a's work, and answers a.
+// assign hands the runner a's work, and answers a. A handle that dies in
+// it answers ErrHandleFailed: some of the work may have reached the runner,
+// so it is never answered unsent.
 func (s *handleState) assign(a *assignCmd) {
-	a.reply <- s.assigned(a.work)
+	answered := false
+	defer func() {
+		if !answered {
+			a.reply <- ErrHandleFailed
+		}
+	}()
+	err := s.assigned(a.work)
+	answered = true
+	a.reply <- err
 }
 
 func (s *handleState) assigned(w Work) error {
@@ -569,6 +608,11 @@ func (s *handleState) assigned(w Work) error {
 		return &Unsent{Reason: "gone"}
 	case s.attached && s.relay == nil:
 		return &Unsent{Reason: "relay closed"}
+	}
+	// A work no line carries leaves the place as it was.
+	line, err := runnerwire.Encode(runnerwire.Assign{Assignment: w.Assignment.Token, Input: w.Input, Keys: w.Keys})
+	if err != nil {
+		return &Unsent{Reason: "malformed"}
 	}
 	athanor := w.Assignment.AthanorID
 	until := time.Now().Add(assignWait)
@@ -582,10 +626,6 @@ func (s *handleState) assigned(w Work) error {
 		return &Unsent{Reason: "past_deadline"}
 	}
 	s.athanor = athanor
-	line, err := runnerwire.Encode(runnerwire.Assign{Assignment: w.Assignment.Token, Input: w.Input, Keys: w.Keys})
-	if err != nil {
-		return &Unsent{Reason: "malformed"}
-	}
 	b := &binding{assignment: w.Assignment, keys: w.Keys, hostURL: w.HostURL}
 	if s.relay == nil {
 		// Held until the runner attaches, its relay bound first.
@@ -921,9 +961,9 @@ func (s *handleState) forwarded(ev runnerwire.Event) {
 		s.dropped(&s.unheld, "not of a subtree it holds")
 		return
 	}
-	now := s.o.Clock()
+	now := s.o.Clock().Sub(s.clockZero).Milliseconds()
 	s.budget = min(float64(runnerwire.EventBurst),
-		s.budget+float64(now.Sub(s.budgetAt).Milliseconds())*float64(runnerwire.EventsPerSecond)/1000)
+		s.budget+float64(now-s.budgetAt)*float64(runnerwire.EventsPerSecond)/1000)
 	s.budgetAt = now
 	if s.budget < 1 {
 		s.dropped(&s.over, fmt.Sprintf("past its budget of %d at once and %d a second",
@@ -1003,15 +1043,22 @@ func (s *handleState) failed(r any) {
 		why = re.Error()
 	}
 	s.o.Log.Error("runner %s's handle failed (%s); the runner is released", s.o.ID, why)
+	s.saidDropped()
 	s.notify(HandleEvent{Kind: RunnerFailed, Err: errors.New("the runner's handle failed")})
 	if s.relay != nil {
 		s.relay.stop()
 	}
 	switch {
 	case s.placing != nil:
+		// A place the keeper made as its wait was given up is dropped.
 		s.placing()
+		if r := <-s.placed; r.err == nil {
+			s.held = true
+		}
+		s.drop()
 		s.notify(HandleEvent{Kind: RunnerReleased})
 	case s.spawn == nil:
+		s.drop()
 		s.notify(HandleEvent{Kind: RunnerReleased})
 	default:
 		if !s.releasing {

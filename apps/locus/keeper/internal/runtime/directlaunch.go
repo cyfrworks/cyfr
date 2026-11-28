@@ -39,7 +39,6 @@ import (
 // runs as it is.
 type DirectLauncher struct {
 	runner string
-	pool   int
 
 	mu    sync.Mutex
 	seq   int
@@ -47,10 +46,9 @@ type DirectLauncher struct {
 	ended bool
 }
 
-// NewDirectLauncher runs runner where the service names the runner program,
-// and answers a pool of pool runners.
-func NewDirectLauncher(runner string, pool int) *DirectLauncher {
-	return &DirectLauncher{runner: runner, pool: pool, live: map[*directSpawn]bool{}}
+// NewDirectLauncher runs runner where the service names the runner program.
+func NewDirectLauncher(runner string) *DirectLauncher {
+	return &DirectLauncher{runner: runner, live: map[*directSpawn]bool{}}
 }
 
 // Place places every runner at once, with no memory bound.
@@ -61,23 +59,15 @@ func (d *DirectLauncher) Place(ctx context.Context, _ protocol.Request) (Placed,
 	return Placed{}, nil
 }
 
-// Ask answers an assign and the pool; nothing else is the direct
-// launcher's.
+// Ask answers an assign; nothing else is the direct launcher's.
 func (d *DirectLauncher) Ask(ctx context.Context, req protocol.Request) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	switch req.Type {
-	case protocol.TypeAssign:
-		return protocol.NewAssigned(req.ID), nil
-	case protocol.TypePool:
-		d.mu.Lock()
-		free := max(d.pool-len(d.live), 0)
-		d.mu.Unlock()
-		return protocol.NewPoolReply(req.ID, req.Pool, d.pool, free, 0), nil
-	default:
+	if req.Type != protocol.TypeAssign {
 		return nil, &keeperclient.Refusal{Code: protocol.CodeUnavailable}
 	}
+	return protocol.NewAssigned(req.ID), nil
 }
 
 // Drop has nothing to free: no place is held.
@@ -142,6 +132,7 @@ type directSpawn struct {
 	forget func(*directSpawn)
 
 	control, relay net.Conn
+	stderr         *os.File
 	writeMu        [2]sync.Mutex // the control's writes, the relay's
 
 	mu          sync.Mutex
@@ -168,9 +159,19 @@ func startDirect(id string, argv []string, env map[string]string, forget func(*d
 		controlChild.Close()
 		return nil, err
 	}
-	home, err := os.MkdirTemp("", "cyfr-runner-")
+	// Its standard error is a pipe of the launcher's own, not exec's, which
+	// Wait would close at the runner's reaping: so what the runner wrote
+	// last is read to its end, after it.
+	stderr, stderrChild, err := os.Pipe()
 	if err != nil {
 		for _, c := range []io.Closer{controlParent, controlChild, relayParent, relayChild} {
+			c.Close()
+		}
+		return nil, err
+	}
+	home, err := os.MkdirTemp("", "cyfr-runner-")
+	if err != nil {
+		for _, c := range []io.Closer{controlParent, controlChild, relayParent, relayChild, stderr, stderrChild} {
 			c.Close()
 		}
 		return nil, err
@@ -182,21 +183,21 @@ func startDirect(id string, argv []string, env map[string]string, forget func(*d
 	}
 	cmd.Dir = home
 	cmd.ExtraFiles = []*os.File{controlChild, relayChild}
-	stderr, err := cmd.StderrPipe()
-	if err == nil {
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-		err = cmd.Start()
-	}
+	cmd.Stderr = stderrChild
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	err = cmd.Start()
 	controlChild.Close()
 	relayChild.Close()
+	stderrChild.Close()
 	if err != nil {
 		controlParent.Close()
 		relayParent.Close()
+		stderr.Close()
 		os.RemoveAll(home)
 		return nil, err
 	}
 	s := &directSpawn{id: id, pid: cmd.Process.Pid, home: home, forget: forget,
-		control: controlParent, relay: relayParent}
+		control: controlParent, relay: relayParent, stderr: stderr}
 	s.cond = sync.NewCond(&s.mu)
 	s.push(keeperclient.Event{Kind: keeperclient.EventSpawned, SpawnID: id, PID: s.pid})
 	s.push(keeperclient.Event{Kind: keeperclient.EventAttached, SpawnID: id})
@@ -260,8 +261,9 @@ func (s *directSpawn) read(readers *sync.WaitGroup, r io.Reader, stream byte) {
 }
 
 // wait hears the runner's end: what is left of its group is killed, the
-// exit is told once its streams have ended or a second has passed, and the
-// release follows once it was asked.
+// exit is told once its streams, its standard error among them, have been
+// read to their ends or a second has passed, and the release follows once
+// it was asked.
 func (s *directSpawn) wait(cmd *exec.Cmd, readers *sync.WaitGroup) {
 	_ = cmd.Wait()
 	_ = syscall.Kill(-s.pid, syscall.SIGKILL)
@@ -272,10 +274,12 @@ func (s *directSpawn) wait(cmd *exec.Cmd, readers *sync.WaitGroup) {
 	case <-time.After(time.Second):
 		s.control.Close()
 		s.relay.Close()
+		s.stderr.Close()
 		<-ended
 	}
 	s.control.Close()
 	s.relay.Close()
+	s.stderr.Close()
 	exit := exitOf(s.id, cmd.ProcessState)
 	s.mu.Lock()
 	s.exited = true
@@ -347,8 +351,6 @@ func (s *directSpawn) String() string { return "direct spawn " + s.id }
 
 // Format is String under every verb.
 func (s *directSpawn) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.String()) }
-
-func (s *directSpawn) SpawnID() string { return s.id }
 
 func (s *directSpawn) Next(ctx context.Context) (keeperclient.Event, error) {
 	s.mu.Lock()
@@ -466,21 +468,4 @@ func (s *directSpawn) Release(graceMs int64) {
 	s.killTimer = time.AfterFunc(time.Duration(graceMs)*time.Millisecond, func() {
 		_ = syscall.Kill(-s.pid, syscall.SIGKILL)
 	})
-}
-
-// Signal signals the runner's leader.
-func (s *directSpawn) Signal(sig string) error {
-	s.mu.Lock()
-	gone := s.exited || s.released
-	s.mu.Unlock()
-	if gone {
-		return keeperclient.ErrNotSpawned
-	}
-	for n, name := range map[syscall.Signal]string{syscall.SIGTERM: "TERM", syscall.SIGKILL: "KILL",
-		syscall.SIGSTOP: "STOP", syscall.SIGCONT: "CONT", syscall.SIGINT: "INT", syscall.SIGHUP: "HUP"} {
-		if sig == name || sig == "SIG"+name {
-			return syscall.Kill(s.pid, n)
-		}
-	}
-	return fmt.Errorf("runtime: no signal %q", sig)
 }
