@@ -61,6 +61,11 @@ type vectors struct {
 	} `json:"home_elsewhere"`
 	PacksRequests []json.RawMessage `json:"packs_requests"`
 	PacksReplies  []json.RawMessage `json:"packs_replies"`
+	// InvalidReplies are lines every reader of a reply refuses.
+	InvalidReplies []struct {
+		Why  string `json:"why"`
+		Line string `json:"line"`
+	} `json:"invalid_replies"`
 }
 
 func loadVectors(t *testing.T) vectors {
@@ -896,5 +901,30 @@ func TestACursorEncodesAsTheCursorItIs(t *testing.T) {
 		t.Fatalf("a cursor of neither form encodes %s", line)
 	} else if _, rerr := ParseRequest(line); rerr == nil {
 		t.Fatalf("%s parsed", line)
+	}
+}
+
+// Every line the shared vectors' invalid_replies hold is refused, as
+// Prima's reader refuses it, and the refusal names no value of it.
+func TestSharedInvalidRepliesAreRefused(t *testing.T) {
+	refused := loadVectors(t).InvalidReplies
+	if len(refused) < 60 {
+		t.Fatalf("only %d invalid replies", len(refused))
+	}
+	for _, c := range refused {
+		reply, err := ParseReply([]byte(c.Line))
+		if err == nil {
+			t.Errorf("%s: %s read as %#v", c.Why, c.Line, reply)
+		} else if len(c.Line) > 8 && strings.Contains(err.Error(), c.Line) {
+			t.Errorf("%s: the refusal quotes the line: %v", c.Why, err)
+		}
+	}
+}
+
+// A line past the protocol's bound is no reply, whatever it holds.
+func TestAReplyPastTheLineBoundIsRefused(t *testing.T) {
+	pad := strings.Repeat(" ", MaxLineBytes)
+	if _, err := ParseReply([]byte(`{"v":9,"type":"released","spawn_id":"00112233445566778899aabbccddeeff"}` + pad)); err == nil {
+		t.Fatal("a reply past the line bound was read")
 	}
 }

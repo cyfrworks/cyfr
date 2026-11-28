@@ -21,10 +21,10 @@ import (
 // EventKind is what an Event says.
 type EventKind int
 
-// What a spawn's owner hears, in the order the keeper and the relay said
-// it: Spawned or Refused, and Attached, which may come before either, then
-// what the relay's connection carried; Released, a Refused that carries no
-// spawn id, or ChannelLost comes last.
+// What a spawn's owner hears, in the order the package's doc gives: the
+// keeper's events and the relay's, each in its own order, joined as they
+// arrive, an exit held while the connection is open. Released, a Refused
+// that carries no spawn id, or ChannelLost comes last.
 const (
 	// EventSpawned: the keeper made the spawn (SpawnID, UID, PID).
 	EventSpawned EventKind = iota + 1
@@ -53,7 +53,9 @@ const (
 	EventChannelLost
 )
 
-// Event is one thing a spawn's owner hears.
+// Event is one thing a spawn's owner hears. It formats, under every verb,
+// as its kind, spawn id, stream and size alone: a data event's bytes, a
+// control frame's attempt keys among them, are never shown.
 type Event struct {
 	Kind    EventKind
 	SpawnID string
@@ -64,6 +66,30 @@ type Event struct {
 	Data    []byte
 	Exit    protocol.Exited
 }
+
+var kindNames = map[EventKind]string{
+	EventSpawned: "spawned", EventRefused: "refused", EventAttached: "attached", EventData: "data",
+	EventControlClosed: "control closed", EventRelayClosed: "relay closed", EventRelayFault: "relay fault",
+	EventExited: "exited", EventGiveWay: "give way", EventReleased: "released", EventChannelLost: "channel lost",
+}
+
+// String is the event's kind, spawn id, code, stream and size.
+func (e Event) String() string {
+	out := "event " + kindNames[e.Kind]
+	if e.SpawnID != "" {
+		out += " of spawn " + e.SpawnID
+	}
+	if e.Code != "" {
+		out += " (" + e.Code + ")"
+	}
+	if e.Kind == EventData {
+		out += fmt.Sprintf(", stream %d, %d bytes", e.Stream, len(e.Data))
+	}
+	return out
+}
+
+// Format is String under every verb.
+func (e Event) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, e.String()) }
 
 var (
 	// ErrSpawnDone answers Next once a spawn's last event was read.
@@ -147,8 +173,8 @@ func (s *Spawn) String() string {
 	return "spawn " + s.spawnID
 }
 
-// GoString is String: no field of the spawn is shown.
-func (s *Spawn) GoString() string { return s.String() }
+// Format is String under every verb: no field of the spawn is shown.
+func (s *Spawn) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.String()) }
 
 // SpawnID is the id the keeper gave the spawn, "" until it did.
 func (s *Spawn) SpawnID() string {
@@ -207,13 +233,17 @@ func (s *Spawn) pushLocked(e Event) {
 }
 
 // Taken is the owner's word that it took one data event: once it took
-// every one of the last read, the connection is read again.
+// every one of the last read, the connection is read again. A take
+// restarts the drain's clock on what the owner still owes, and one that
+// leaves nothing owed stops it: the next read handed starts it anew.
 func (s *Spawn) Taken() {
 	s.mu.Lock()
 	if s.owed > 0 {
 		s.owed--
 		if s.owed > 0 {
 			s.owingSince = time.Now()
+		} else {
+			s.owingSince = time.Time{}
 		}
 	}
 	s.mu.Unlock()
@@ -350,17 +380,19 @@ func (s *Spawn) Release(graceMs int64) {
 	s.sendRelease(line)
 }
 
-// releaseLocked marks the release sent and its end under way, and answers
-// its line.
+// releaseLocked answers the release's line, and marks it sent and the
+// spawn's end under way. A release the keeper would refuse, a grace past
+// protocol.MaxGraceMs, is logged and leaves the spawn as it was, a later
+// release still to be sent.
 func (s *Spawn) releaseLocked(graceMs int64) []byte {
-	s.releaseSent = true
-	s.ending = true
-	s.watchDrainLocked()
 	line, err := encode(protocol.Request{Type: protocol.TypeRelease, SpawnID: s.spawnID, GraceMs: &graceMs})
 	if err != nil {
 		s.c.log.Error("a spawn was not released: a grace of %d ms is past what the keeper accepts", graceMs)
 		return nil
 	}
+	s.releaseSent = true
+	s.ending = true
+	s.watchDrainLocked()
 	return line
 }
 
@@ -708,12 +740,12 @@ func (s *Spawn) connGone(fault bool) {
 		s.relayOpen = false
 		s.pushLocked(Event{Kind: EventRelayClosed, SpawnID: s.spawnID})
 	}
-	if fault {
-		s.pushLocked(Event{Kind: EventRelayFault, SpawnID: s.spawnID})
-	}
 	if s.exit != nil {
 		s.pushLocked(*s.exit)
 		s.exit = nil
+	}
+	if fault {
+		s.pushLocked(Event{Kind: EventRelayFault, SpawnID: s.spawnID})
 	}
 	released := s.released
 	if released {

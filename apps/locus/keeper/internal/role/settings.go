@@ -6,6 +6,7 @@ package role
 import (
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -33,6 +34,16 @@ type Settings struct {
 	LogLevel        string
 	LogFormat       string
 }
+
+// String is the settings as their names read them, the key as its length
+// alone: no format of the settings shows it.
+func (s Settings) String() string {
+	return fmt.Sprintf("{service_id: %s, service_key: (%d hexadecimal digits), host_url: %s, bind: %s, port: %d, idle_ttl_ms: %d, watchdog_grace_ms: %d, release_grace_ms: %d, attach_dir: %s, log_level: %s, log_format: %s}",
+		s.ServiceID, len(s.ServiceKey), s.HostURL, s.Bind, s.Port, s.IdleTTLMs, s.WatchdogGraceMs, s.ReleaseGraceMs, s.AttachDir, s.LogLevel, s.LogFormat)
+}
+
+// Format is String under every verb.
+func (s Settings) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.String()) }
 
 // Variable is one name the runtime role reads: its setting, what it
 // accepts (Accepted, or for the log's two the values Values), its default,
@@ -64,7 +75,9 @@ const DefaultAttachDir = "/run/locus"
 const maxWholeLength = 12
 
 // Variables are the names the runtime role reads, in the order its reader
-// reads them: the runtime's, then the log's. tests/fixtures/locus_settings.json
+// reads them: the runtime's, then the log's. The release grace ends at the
+// longest grace the keeper takes (protocol.MaxGraceMs), so no release of
+// the role's is one the keeper refuses. tests/fixtures/locus_settings.json
 // holds each, and Locus.Config is held to the same file.
 var Variables = []Variable{
 	{Name: "LOCUS_RUNTIME_SERVICE_ID", Setting: "service_id", Accepted: "`wrk_` followed by 1 to 64 letters, digits, `_` or `-`", Default: "wrk_local"},
@@ -74,7 +87,7 @@ var Variables = []Variable{
 	{Name: "LOCUS_RUNTIME_PORT", Setting: "port", Accepted: "an integer from 0 to 65535", Default: 4200, Min: 0, Max: 65535, MaxLength: maxWholeLength},
 	{Name: "LOCUS_RUNTIME_IDLE_TTL_MS", Setting: "idle_ttl_ms", Accepted: "a whole number of milliseconds", Default: 900000, Min: 1, Max: 86400000, MaxLength: maxWholeLength},
 	{Name: "LOCUS_RUNTIME_WATCHDOG_GRACE_MS", Setting: "watchdog_grace_ms", Accepted: "a whole number of milliseconds", Default: 5000, Min: 1, Max: 600000, MaxLength: maxWholeLength},
-	{Name: "LOCUS_RUNTIME_RELEASE_GRACE_MS", Setting: "release_grace_ms", Accepted: "a whole number of milliseconds", Default: 2000, Min: 1, Max: 600000, MaxLength: maxWholeLength},
+	{Name: "LOCUS_RUNTIME_RELEASE_GRACE_MS", Setting: "release_grace_ms", Accepted: "a whole number of milliseconds", Default: 2000, Min: 1, Max: protocol.MaxGraceMs, MaxLength: maxWholeLength},
 	{Name: "LOCUS_RUNTIME_ATTACH_DIR", Setting: "attach_dir", Accepted: "a clean absolute directory path", Default: DefaultAttachDir},
 	{Name: "LOCUS_LOG_LEVEL", Setting: "log_level", Values: LogLevels, Default: "info"},
 	{Name: "LOCUS_LOG_FORMAT", Setting: "log_format", Values: LogFormats, Default: "text"},

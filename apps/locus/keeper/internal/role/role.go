@@ -118,9 +118,15 @@ func run(name string, environ []string, stdout, stderr io.Writer, service Servic
 		_ = ln.Close()
 		return fatal(ExitStart, "the "+name+" role's service: "+err.Error())
 	}
+	fmt.Fprintln(stdout, ReadyLine(name, ln.Addr()))
+	return serveUntil(name, ln, handler, client, log)
+}
+
+// serveUntil serves handler on ln until the role's keeper channel is lost
+// or its listener fails, says which, and answers ExitLost.
+func serveUntil(name string, ln net.Listener, handler http.Handler, client *keeperclient.Client, log *Log) int {
 	served := make(chan error, 1)
 	go func() { served <- Serve(ln, handler, log) }()
-	fmt.Fprintln(stdout, ReadyLine(name, ln.Addr()))
 	select {
 	case <-client.Lost():
 		log.Error("the keeper's channel is lost (%v); the %s role ends, and every spawn it held with it", client.Cause(), name)

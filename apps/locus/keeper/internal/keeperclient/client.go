@@ -39,12 +39,18 @@
 //
 // Spawn writes a spawn request with an attach token of its own and answers
 // the spawn's handle as soon as it is written, before the keeper answers:
-// its owner then reads, in order (Spawn.Next), the spawn made or refused,
-// the relay attached, what each read of the relay's connection carried, the
-// ends of its control and relay streams, the leader's exit and the spawn's
-// release, the last. A spawn refused before the keeper made anything of it
-// has nothing after its refusal; one refused once made is released by the
-// keeper, whose `released` follows.
+// its owner then reads its events (Spawn.Next) from two sources, each in
+// its own order, joined in the order they arrive: the keeper's (the spawn
+// made or refused, its leader's exit, its release) and the relay's (the
+// relay attached, what each read of its connection carried, the ends of
+// the control channel and the relay stream). So a runner's data may come
+// before the keeper's `spawned`, and an exit before the relay attaches.
+// Two orders are the client's own: an exit the keeper reports while the
+// connection is open is held until the connection ends, and at a
+// connection's end its streams' ends come first, then a held exit, then a
+// fault, then the release, last. A spawn refused before the keeper made
+// anything of it has nothing after its refusal; one refused once made is
+// released by the keeper, whose `released` follows.
 //
 // A relay's connection is read one read at a time, of at most one frame's
 // bytes beside a frame left partial by the last, and read again only once
@@ -95,6 +101,7 @@
 package keeperclient
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -108,6 +115,7 @@ import (
 	"strconv"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -142,6 +150,8 @@ var (
 	ErrInFlight = errors.New("keeperclient: a request under that id is already followed")
 	// ErrNotAsked refuses a request of a type Ask does not send.
 	ErrNotAsked = errors.New("keeperclient: not a request Ask sends")
+	// ErrDropped answers a place dropped while it waited for the keeper.
+	ErrDropped = errors.New("keeperclient: the place was dropped while it waited")
 )
 
 // Refusal is the keeper's refusal of a request: its code, and for a place
@@ -283,8 +293,8 @@ func listen(dir string) (*net.UnixListener, string, error) {
 // String names the client by its attach socket alone.
 func (c *Client) String() string { return "keeper client at " + c.attach }
 
-// GoString is String: no field of the client is shown.
-func (c *Client) GoString() string { return c.String() }
+// Format is String under every verb: no field of the client is shown.
+func (c *Client) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, c.String()) }
 
 // Lost closes once the keeper's channel is lost.
 func (c *Client) Lost() <-chan struct{} { return c.lost }
@@ -508,17 +518,45 @@ func (c *Client) mint() string {
 	}
 }
 
-// encode is req's line, refused as the keeper's own reader would refuse it.
+// encode is req's line, written with HTML escaping off as every Go wire
+// is, and refused as the keeper would refuse it: argv or environment text
+// that is no UTF-8, which JSON would carry altered; a line past the
+// keeper's bound (protocol.MaxLineBytes), which it refuses naming no
+// request; and whatever the keeper's own reader refuses.
 func encode(req protocol.Request) ([]byte, error) {
 	req.V = protocol.Version
-	line, err := json.Marshal(req)
-	if err != nil {
+	if !textual(req) {
+		return nil, &Unsendable{Detail: "argv and env must be UTF-8 text"}
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(req); err != nil {
 		return nil, &Unsendable{Detail: "it cannot be encoded"}
 	}
-	if _, rerr := protocol.ParseRequest(line); rerr != nil {
+	line := buf.Bytes()
+	if len(line)-1 > protocol.MaxLineBytes {
+		return nil, &Unsendable{Detail: fmt.Sprintf("its line is longer than the keeper's %d bytes", protocol.MaxLineBytes)}
+	}
+	if _, rerr := protocol.ParseRequest(line[:len(line)-1]); rerr != nil {
 		return nil, &Unsendable{Detail: rerr.Detail}
 	}
-	return append(line, '\n'), nil
+	return line, nil
+}
+
+// textual is whether req's argv and environment are UTF-8 text.
+func textual(req protocol.Request) bool {
+	for _, arg := range req.Argv {
+		if !utf8.ValidString(arg) {
+			return false
+		}
+	}
+	for name, value := range req.Env {
+		if !utf8.ValidString(name) || !utf8.ValidString(value) {
+			return false
+		}
+	}
+	return true
 }
 
 // send writes one line to the keeper; a write that fails, its bound among
@@ -616,8 +654,10 @@ func (c *Client) unask(id string, a *ask) bool {
 }
 
 // Drop frees the place id, which no spawn named: the keeper never answers
-// it, and a place it no longer holds leaves it nothing to do. A place a
-// spawn named is the spawn's, freed at its release, and is not dropped.
+// it, and a place it no longer holds leaves it nothing to do. A place
+// still waiting for the keeper's answer is answered ErrDropped, and the
+// keeper's late answer to it reaches no one. A place a spawn named is the
+// spawn's, freed at its release, and is not dropped.
 func (c *Client) Drop(id string) {
 	c.mu.Lock()
 	if c.named[id] != nil {
@@ -625,7 +665,16 @@ func (c *Client) Drop(id string) {
 		return
 	}
 	delete(c.places, id)
+	waiting := c.asks[id]
+	if waiting != nil && waiting.place != nil {
+		delete(c.asks, id)
+	} else {
+		waiting = nil
+	}
 	c.mu.Unlock()
+	if waiting != nil {
+		waiting.done <- answer{err: ErrDropped}
+	}
 	if line, err := encode(protocol.Request{Type: protocol.TypeDrop, Place: id}); err == nil {
 		_ = c.send(line)
 	}

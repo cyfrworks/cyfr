@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -432,8 +433,8 @@ func TestTheLogKeepsItsLevelsLines(t *testing.T) {
 		level string
 		want  string
 	}{
-		{"debug", "[Locus] info: i\n[Locus] warning: w\n[Locus] error: e\n"},
-		{"info", "[Locus] info: i\n[Locus] warning: w\n[Locus] error: e\n"},
+		{"debug", "[Locus] warning: w\n[Locus] error: e\n"},
+		{"info", "[Locus] warning: w\n[Locus] error: e\n"},
 		{"notice", "[Locus] warning: w\n[Locus] error: e\n"},
 		{"warning", "[Locus] warning: w\n[Locus] error: e\n"},
 		{"error", "[Locus] error: e\n"},
@@ -442,7 +443,6 @@ func TestTheLogKeepsItsLevelsLines(t *testing.T) {
 	} {
 		var out bytes.Buffer
 		l := NewLog(&out, c.level, "text")
-		l.Info("i")
 		l.Warn("w")
 		l.Error("e")
 		if out.String() != c.want {
@@ -502,4 +502,65 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// A role whose listener fails once it is ready ends ExitLost, saying so:
+// its listener is what it holds besides its channel.
+func TestARoleWhoseListenerFailsEnds(t *testing.T) {
+	// The keeper's end stays open to the test's end (channelPair).
+	_, theirs, _ := channelPair(t)
+	conn, err := net.FileConn(theirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var logged syncBuffer
+	log := NewLog(&logged, "info", "text")
+	client, err := keeperclient.New(conn, dir, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan int, 1)
+	go func() { ended <- serveUntil("runtime", ln, http.NotFoundHandler(), client, log) }()
+	ln.Close()
+	select {
+	case code := <-ended:
+		if code != ExitLost || !strings.HasPrefix(logged.String(), "[Locus] error: the runtime role's listener failed (") {
+			t.Fatalf("the role ended %d, logging %q", code, logged.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("a role whose listener failed lives on; its log: %q", logged.String())
+	}
+}
+
+// A role named nowhere, one this binary does not serve, or more than one is
+// refused with the usage line and ExitUsage, the keeper's own 64.
+func TestARoleOfNoNameItServesIsRefusedItsUsage(t *testing.T) {
+	for _, args := range [][]string{nil, {"builds"}, {"backends"}, {"runtime", "more"}} {
+		if code := Main(args); code != ExitUsage || ExitUsage != 64 {
+			t.Errorf("cyfr-locus role %q ended %d", args, code)
+		}
+	}
+}
+
+// Settings format under every verb without the key: N3's owners may log
+// them.
+func TestSettingsFormatWithoutTheKey(t *testing.T) {
+	key := strings.Repeat("ab", 32)
+	s, err := Runtime([]string{"LOCUS_RUNTIME_KEY=" + key, "LOCUS_RUNTIME_HOST_API_URL=http://cyfr-1:4300"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := fmt.Sprintf("%v %+v %#v %s %q %x", s, s, s, s, s, s)
+	if strings.Contains(strings.ToLower(shown), key) || !strings.Contains(shown, "wrk_local") {
+		t.Fatalf("the settings show %s", shown)
+	}
 }

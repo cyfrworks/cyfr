@@ -749,3 +749,66 @@ func TestNoCredentialOnAGoRolesExitPaths(t *testing.T) {
 		t.Fatalf("the drain's bound was not reached: %s", ck.log)
 	}
 }
+
+// lastLinesToAPromptOwner (Opus3's): a runner speaks, waits when old, then
+// speaks twice more and exits; its owner takes each read at once but the
+// second, which it holds 1.5 s. Every line reaches the owner, however long
+// ago its first read was taken: the drain's clock counts from what is owed
+// now.
+func lastLinesToAPromptOwner(t *testing.T, old bool) {
+	ck := newClientKeeper(t, false)
+	wait := ""
+	if old {
+		wait = "sleep 6; "
+	}
+	sp := ck.spawn(t, "p1", `printf a >&3; `+wait+`printf b >&3; sleep 0.5; printf c >&3; exit 0`, nil, true)
+	var data strings.Builder
+	held := false
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		e, err := sp.Next(ctx)
+		cancel()
+		if err != nil {
+			break
+		}
+		if e.Kind == keeperclient.EventData {
+			data.Write(e.Data)
+			if strings.Contains(string(e.Data), "b") && !held {
+				held = true
+				time.Sleep(1500 * time.Millisecond) // sleep-ok: an owner that takes within 1.5 s
+			}
+			sp.Taken()
+		}
+	}
+	if data.String() != "abc" || strings.Contains(ck.log.String(), "took nothing") {
+		t.Fatalf("old=%t: the owner was told %q; the client's log: %s", old, data.String(), ck.log)
+	}
+}
+
+func TestARunnersLastLinesReachAPromptOwnerAfterAFreshRead(t *testing.T) {
+	lastLinesToAPromptOwner(t, false)
+}
+
+func TestARunnersLastLinesReachAPromptOwnerLongAfterItsFirstRead(t *testing.T) {
+	lastLinesToAPromptOwner(t, true)
+}
+
+// A spawn whose environment is markup, which encoding/json would have
+// written past the keeper's line bound, is written as it is, and the keeper
+// answers it (Opus3's): no request waits on a reply that will not come.
+func TestASpawnOfMuchMarkupIsAnsweredByTheKeeper(t *testing.T) {
+	ck := newClientKeeper(t, false)
+	ck.place(t, "p1")
+	env := map[string]string{}
+	for i := range 6 {
+		env["V"+string(rune('A'+i))] = strings.Repeat("<", protocol.MaxValueBytes)
+	}
+	sp, err := ck.client.Spawn(protocol.Request{Place: "p1", Pool: "runner", Argv: []string{"/bin/true"}, Env: env, Control: true})
+	if err != nil {
+		t.Fatalf("a spawn of markup: %v", err)
+	}
+	if e := hear(t, sp); e.Kind != evSpawned && e.Kind != evAttached {
+		t.Fatalf("heard %+v", e)
+	}
+	untilDone(t, sp)
+}
