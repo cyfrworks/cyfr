@@ -326,3 +326,6 @@ func (s *scriptedSpawn) Next(ctx context.Context) (keeperclient.Event, error) {
 func fakeRunner(script string) func(*HandleOptions) {
 	return func(o *HandleOptions) { o.Command = []string{"/bin/sh", "-c", script} }
 }
+
+// protocolExited is the keeper's exit of a runner that ended with code.
+func protocolExited(code *int) protocol.Exited { return protocol.NewExited("", code, nil, nil) }

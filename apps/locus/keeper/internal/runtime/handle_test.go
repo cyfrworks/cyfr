@@ -437,3 +437,55 @@ func TestNoKeyTokenOrInputReachesALogOrAnError(t *testing.T) {
 		}
 	}
 }
+
+// An exit the keeper tells while the runner's control channel is still
+// open is held until the channel closes, so the frames the runner wrote
+// before it ended reach its owner first, and no longer than the drain's
+// bound.
+func TestAnExitToldBeforeTheControlChannelClosesIsHeldForIt(t *testing.T) {
+	r := newRig(t)
+	h := r.start(fakeRunner("exec sleep 60"))
+	r.until(h, RunnerReady)
+	code := 0
+	early := keeperclient.Event{Kind: keeperclient.EventExited, Exit: protocolExited(&code)}
+	r.keeper.last().inject(early)
+	r.settle(controlDrain / 2)
+	if r.told(h, RunnerExited) != 0 {
+		t.Fatal("an exit was told while the control channel was open")
+	}
+	r.until(h, RunnerExited)
+	h.Release(0)
+	r.until(h, RunnerReleased)
+
+	h = r.start(fakeRunner("exec sleep 60"))
+	r.until(h, RunnerReady)
+	r.keeper.last().inject(early)
+	if err := syscall.Kill(h.Info().PID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	r.until(h, RunnerClosed)
+	r.until(h, RunnerExited)
+	// The runner's own exit, the keeper's second word here, may follow.
+	if got := r.history(h); len(got) < 4 || !reflect.DeepEqual(got[:4], []string{"placed", "ready", "closed", "exited"}) {
+		t.Fatalf("the held exit came out of its place: %v", got)
+	}
+	h.Release(0)
+	r.until(h, RunnerReleased)
+}
+
+// A runner's own lines are logged under its id, each quoted, so none ends
+// the service's line or makes another.
+func TestARunnersLinesAreLoggedQuoted(t *testing.T) {
+	r := newRig(t)
+	h := r.start(fakeRunner(`printf 'one\033[31m\n[Locus] error: forged\n' >&2; exec sleep 60`))
+	r.until(h, RunnerReady)
+	waitFor(t, func() bool { return r.log.has("forged") })
+	for _, line := range r.log.all() {
+		if strings.HasPrefix(line, "[Locus]") || strings.Contains(line, "\x1b") {
+			t.Fatalf("a runner's line was logged as it came: %q", line)
+		}
+	}
+	if !r.log.has(`info: runner ` + h.ID() + `: "[Locus] error: forged"`) {
+		t.Fatalf("the log: %q", r.log.all())
+	}
+}
