@@ -369,6 +369,10 @@ func TestTheServicesOwnCallsAnswersWaitForRoom(t *testing.T) {
 	full, _ := r.count.Ask(context.Background(), r.count.Bound())
 	re := r.fetch(pin, "GET", "/", nil, nil)
 	waitFor(t, func() bool { return len(r.host.Requests("take_rate")) == 1 })
+	time.Sleep(300 * time.Millisecond) // sleep-ok: the rate's answer, had it room, would have let the fetch on by now
+	if n := len(r.host.Requests("egress_pin")); n != 1 {
+		t.Fatalf("the fetch went on past a rate whose answer had no room: CYFR was asked %d pins", n)
+	}
 	full.Return()
 	if got := r.read(re, true); got.end != "" || string(got.body) != "reached /" {
 		t.Fatalf("a fetch whose rate's answer waited for room ended %q", got.end)
