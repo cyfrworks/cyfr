@@ -1,0 +1,837 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package link
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/tailscale/tailcat"
+	"tailscale.com/derp/derpserver"
+	"tailscale.com/envknob"
+	"tailscale.com/net/netcheck"
+	"tailscale.com/net/stun/stuntest"
+	"tailscale.com/syncs"
+	"tailscale.com/tailcfg"
+	"tailscale.com/types/key"
+	"tailscale.com/types/logger"
+	"tailscale.com/types/nettype"
+)
+
+// The tests reach no network but loopback: magicsock's test knob skips
+// its probes of outside servers, and captive portal detection is stubbed
+// as done, as tailcat's own tests do.
+func TestMain(m *testing.M) {
+	envknob.Setenv("IN_TS_TEST", "true")
+	netcheck.HookStartCaptivePortalDetection.SetForTest(func(context.Context, *netcheck.Client, *tailcfg.DERPMap, tailcfg.DERPRegionID, func(bool)) (<-chan struct{}, func()) {
+		return syncs.ClosedChan(), func() {}
+	})
+	os.Exit(m.Run())
+}
+
+const testPort = 4000
+
+// A key the endpoint does not list gets no answer; a listed key's
+// requests, plain and upgraded, reach the endpoint with exactly one peer
+// header, its own key, whatever peer headers it sent, and the Host it
+// sent. The control channel opened with the secret, the protocol and no
+// peer header, and sent the link first, which names the server's key and
+// port; every message the service sent is the shape the vectors pin. No
+// secret reaches the service's log.
+func TestServiceAdmitsListedKeysAlone(t *testing.T) {
+	t.Parallel()
+	r := start(t, nil)
+
+	listed := r.client(t, key.NodePrivate{})
+	r.ep.list(listed.PublicKey())
+	r.admitted(t, listed)
+
+	unlisted := r.client(t, key.NodePrivate{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	answered := make(chan error, 1)
+	go func() {
+		_, err := unlisted.Ping(ctx)
+		answered <- err
+	}()
+	r.ep.await(t, "the service to ask about the unlisted key", func() bool {
+		return slices.Contains(r.ep.asked, hexKey(unlisted.PublicKey()))
+	})
+	// No event marks a refusal: the unlisted client is given three
+	// seconds, three of its retries, after the endpoint said no.
+	select {
+	case err := <-answered:
+		if err == nil {
+			t.Fatal("the unlisted key was answered")
+		}
+	case <-time.After(3 * time.Second):
+	}
+
+	host := r.host()
+	conn := r.dial(t, listed)
+	fmt.Fprintf(conn, "GET /hello HTTP/1.1\r\nHost: %s\r\nX-Cyfr-Link-Peer: %s\r\nx-cyfr-link-peer: forged\r\nX-CYFR-LINK-PEER: forged\r\nConnection: X-Cyfr-Link-Peer\r\n\r\n", host, hexKey(unlisted.PublicKey()))
+	if got := readBody(t, conn); got != hexKey(listed.PublicKey()) {
+		t.Errorf("the endpoint saw the peer headers %q, want exactly %s", got, hexKey(listed.PublicKey()))
+	}
+	r.ep.await(t, "the request at the endpoint", func() bool { return len(r.ep.requests) == 1 })
+	if got := r.ep.requests[0]; got.host != host || got.path != "/hello" {
+		t.Errorf("the endpoint saw %+v, want host %s", got, host)
+	}
+
+	ws, _, err := websocket.Dial(context.Background(), "ws://"+host+"/socket", &websocket.DialOptions{
+		HTTPClient: httpVia(listed),
+		HTTPHeader: http.Header{PeerHeader: {"forged", hexKey(unlisted.PublicKey())}},
+	})
+	if err != nil {
+		t.Fatalf("upgrade through the tunnel: %v", err)
+	}
+	_, got, err := ws.Read(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.CloseNow()
+	if string(got) != hexKey(listed.PublicKey()) {
+		t.Errorf("the upgraded request carried the peer headers %q, want exactly %s", got, hexKey(listed.PublicKey()))
+	}
+
+	r.ep.mu.Lock()
+	defer r.ep.mu.Unlock()
+	if len(r.ep.opens) != 1 {
+		t.Fatalf("the control channel was opened %d times", len(r.ep.opens))
+	}
+	open := r.ep.opens[0]
+	if open.Get(SecretHeader) != r.secret || open.Get("Sec-WebSocket-Protocol") != ControlProtocol || len(open.Values(PeerHeader)) != 0 {
+		t.Errorf("the control channel opened with %v", open)
+	}
+	if len(r.ep.got) == 0 || r.ep.got[0].Type != "link" {
+		t.Fatalf("the first message was not the link: %v", r.ep.got)
+	}
+	l, err := ParseLink(r.ep.got[0].Text)
+	if err != nil || l.Role != Reach || l.Port != testPort || l.Public() != Public(r.cfg.Key.Public().Raw32()) || l.Tailcat != r.svc.srv.TailcatAddr() {
+		t.Errorf("the link %q reads as %+v, %v", r.ep.got[0].Text, l, err)
+	}
+	for _, m := range r.ep.raw {
+		strict(t, m)
+	}
+	private, psk, _ := ParseKey(r.keyText)
+	logs := r.logs.String()
+	if logs == "" {
+		t.Error("the service logged nothing")
+	}
+	for _, secret := range []string{r.secret, fmt.Sprintf("%x", private), fmt.Sprintf("%x", psk), string(l.Tailcat)} {
+		if strings.Contains(logs, secret) {
+			t.Errorf("the log holds a secret:\n%s", logs)
+		}
+	}
+}
+
+// A peer's request under /link/, however its path is spelled, is answered
+// 403 by the service and never reaches the endpoint, which sees only the
+// service's own control channel; a path that only begins with "link" is
+// forwarded.
+func TestServiceForwardsNoControlPath(t *testing.T) {
+	t.Parallel()
+	r := start(t, nil)
+	c := r.client(t, key.NodePrivate{})
+	r.ep.list(c.PublicKey())
+	r.admitted(t, c)
+	hc := httpVia(c)
+	for _, path := range []string{"/link/control", "/link/", "/link", "/link/other", "//link/control", "/%6Cink/control", "/link%2Fcontrol", "/./link/control"} {
+		resp, err := hc.Get("http://" + r.host() + path)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		resp.Body.Close()
+		if path == "/./link/control" {
+			// A dot segment is no path under /link/ to a router that
+			// matches segments, so it is forwarded.
+			continue
+		}
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s answered %d", path, resp.StatusCode)
+		}
+	}
+	if _, _, err := websocket.Dial(context.Background(), "ws://"+r.host()+ControlPath, &websocket.DialOptions{
+		HTTPClient: hc, Subprotocols: []string{ControlProtocol}, HTTPHeader: http.Header{SecretHeader: {r.secret}},
+	}); err == nil {
+		t.Error("a peer opened the control channel")
+	}
+	resp, err := hc.Get("http://" + r.host() + "/linked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	r.ep.await(t, "the forwarded request", func() bool { return len(r.ep.requests) == 2 })
+	r.ep.mu.Lock()
+	defer r.ep.mu.Unlock()
+	if paths := []string{r.ep.requests[0].path, r.ep.requests[1].path}; !slices.Equal(paths, []string{"/./link/control", "/linked"}) {
+		t.Errorf("the endpoint saw %v", paths)
+	}
+	if len(r.ep.opens) != 1 {
+		t.Errorf("the control path was asked for %d times, the service's own once", len(r.ep.opens))
+	}
+}
+
+// After the endpoint's drop the peer leaves the service's peers, its open
+// connection stalls, a new connection is refused, and the key is not
+// asked about again while its refusal is remembered: the service's clock
+// stands still, so the memory lasts the whole test.
+func TestServiceDrop(t *testing.T) {
+	t.Parallel()
+	r := start(t, newFakeClock())
+	k := key.NewNode()
+	c := r.client(t, k)
+	r.ep.list(c.PublicKey())
+	r.admitted(t, c)
+	open := r.dial(t, c)
+	fmt.Fprintf(open, "GET /before HTTP/1.1\r\nHost: %s\r\n\r\n", r.host())
+	readBody(t, open)
+	r.ep.await(t, "peers naming the client", func() bool { return r.ep.lastPeersHas(hexKey(c.PublicKey())) })
+	asked := r.ep.askedCount(hexKey(c.PublicKey()))
+
+	r.ep.list()
+	r.ep.send(t, endpointMessage{Type: "drop", Key: hexKey(c.PublicKey())})
+	r.ep.await(t, "peers without the client", func() bool { return !r.ep.lastPeersHas(hexKey(c.PublicKey())) })
+
+	fmt.Fprintf(open, "GET /after HTTP/1.1\r\nHost: %s\r\n\r\n", r.host())
+	open.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if b, err := io.ReadAll(open); len(b) > 0 || !isTimeout(err) {
+		t.Errorf("the open connection read %q, %v after the drop; want it to stall", b, err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if conn, err := c.DialTCPPort(ctx, testPort); err == nil {
+		conn.Close()
+		t.Error("the dropped client opened a new connection")
+	}
+	again := r.client(t, k)
+	ctx, cancel = context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, err := again.Ping(ctx); err == nil {
+		t.Error("a new client with the dropped key was admitted")
+	}
+	if n := r.ep.askedCount(hexKey(c.PublicKey())); n != asked {
+		t.Errorf("the dropped key was asked about %d times more while its refusal was remembered", n-asked)
+	}
+}
+
+// With the control channel down no one is admitted and the endpoint is
+// asked nothing; a peer already admitted is served until the channel has
+// been down for DownGrace, and then dropped.
+func TestServiceChannelDown(t *testing.T) {
+	t.Parallel()
+	clk := newFakeClock()
+	r := start(t, clk)
+	a := r.client(t, key.NodePrivate{})
+	b := r.client(t, key.NodePrivate{})
+	r.ep.list(a.PublicKey(), b.PublicKey())
+	r.admitted(t, a)
+
+	r.ep.mu.Lock()
+	r.ep.refuse = true
+	r.ep.mu.Unlock()
+	r.ep.closeControl()
+	waitUntil(t, "the service to see the channel down", func() bool { return r.svc.channel() == nil })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, err := b.Ping(ctx); err == nil {
+		t.Error("a listed key was admitted with the channel down")
+	}
+	if n := r.ep.askedCount(hexKey(b.PublicKey())); n != 0 {
+		t.Errorf("the endpoint was asked about %d keys with the channel down", n)
+	}
+
+	clk.Advance(DownGrace - time.Millisecond)
+	if !r.served(a) {
+		t.Fatal("the admitted peer was not served within the grace")
+	}
+	clk.Advance(time.Millisecond)
+	if slices.Contains(r.svc.peers(), a.PublicKey()) {
+		t.Error("the peer is held after the grace")
+	}
+	if r.served(a) {
+		t.Error("the peer was served after the grace")
+	}
+}
+
+// The service asks about at most AsksPerSecond unknown keys in a second
+// and refuses the rest unasked, and asks about a refused key again only
+// once RefusalMemory has passed.
+func TestServiceAskLimits(t *testing.T) {
+	t.Parallel()
+	clk := newFakeClock()
+	r := start(t, clk)
+	var keys []key.NodePublic
+	for range AsksPerSecond + 6 {
+		keys = append(keys, key.NewNode().Public())
+	}
+	for _, k := range keys[:AsksPerSecond+5] {
+		if r.svc.allow(k) {
+			t.Fatal("an unlisted key was admitted")
+		}
+	}
+	if got := r.ep.askedTotal(); got != AsksPerSecond {
+		t.Fatalf("asked about %d keys in one instant, want %d", got, AsksPerSecond)
+	}
+	clk.Advance(time.Second - time.Millisecond)
+	r.svc.allow(keys[AsksPerSecond+5])
+	if got := r.ep.askedTotal(); got != AsksPerSecond {
+		t.Errorf("asked again %v after the first asks", time.Second-time.Millisecond)
+	}
+	clk.Advance(time.Millisecond)
+	for _, k := range keys[AsksPerSecond : AsksPerSecond+5] {
+		r.svc.allow(k)
+	}
+	if got := r.ep.askedTotal(); got != AsksPerSecond+5 {
+		t.Errorf("asked about %d keys after a second, want %d", got, AsksPerSecond+5)
+	}
+
+	clk.Advance(RefusalMemory - time.Second - time.Millisecond)
+	r.svc.allow(keys[0])
+	if n := r.ep.askedCount(hexKey(keys[0])); n != 1 {
+		t.Errorf("a refused key was asked about again %v later", RefusalMemory-time.Millisecond)
+	}
+	clk.Advance(time.Millisecond)
+	r.svc.allow(keys[0])
+	if n := r.ep.askedCount(hexKey(keys[0])); n != 2 {
+		t.Errorf("a refused key was not asked about %v later", RefusalMemory)
+	}
+}
+
+// Every refusal of the environment names the variable and never the
+// value given; a minted key and a full environment are read.
+func TestConfigFromEnv(t *testing.T) {
+	keyText, _, err := Mint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := strings.Repeat("ab", 32)
+	good := map[string]string{KeyVar: keyText, SecretVar: secret, SocketVar: "/run/cyfr-link/endpoint.sock", PortVar: "4000", RegionVar: "304"}
+	c, err := ConfigFromEnv(env(good, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, psk, _ := ParseKey(keyText)
+	if c.Key.Raw32() != private || [32]byte(c.PSK) != psk || c.Secret != secret || c.Socket != good[SocketVar] || c.Port != 4000 || c.Region != 304 {
+		t.Errorf("read as %+v", c)
+	}
+	if c, err := ConfigFromEnv(env(good, map[string]string{RegionVar: ""})); err != nil || c.Region != 0 {
+		t.Errorf("an empty region read as %d, %v", c.Region, err)
+	}
+	zeroKey := "privkey:" + strings.Repeat("0", 64) + ",psk:" + strings.Repeat("1", 64)
+	zeroPSK := "privkey:" + strings.Repeat("1", 64) + ",psk:" + strings.Repeat("0", 64)
+	for _, bad := range []map[string]string{
+		{KeyVar: ""}, {KeyVar: strings.ToUpper(keyText)}, {KeyVar: keyText + ","}, {KeyVar: zeroKey}, {KeyVar: zeroPSK},
+		{SecretVar: ""}, {SecretVar: secret[:63]}, {SecretVar: strings.ToUpper(secret)},
+		{SocketVar: ""}, {SocketVar: "run/endpoint.sock"}, {SocketVar: "/run//endpoint.sock"}, {SocketVar: "/" + strings.Repeat("s", socketMax)},
+		{PortVar: ""}, {PortVar: "0"}, {PortVar: "65536"}, {PortVar: "04000"}, {PortVar: "x"},
+		{RegionVar: "0"}, {RegionVar: "-1"}, {RegionVar: "0304"}, {RegionVar: "tok"},
+	} {
+		_, err := ConfigFromEnv(env(good, bad))
+		if err == nil {
+			t.Errorf("%v is read", bad)
+			continue
+		}
+		for name, value := range bad {
+			if !strings.Contains(err.Error(), name) {
+				t.Errorf("%v: the refusal %q does not name %s", bad, err, name)
+			}
+			if len(value) > 8 && strings.Contains(err.Error(), value[len(value)/2:]) {
+				t.Errorf("%v: the refusal %q quotes the value", bad, err)
+			}
+		}
+	}
+	if _, err := ConfigFromEnv(env(good, map[string]string{SocketVar: "/" + strings.Repeat("s", socketMax-1)})); err != nil {
+		t.Errorf("a socket path of %d bytes is refused: %v", socketMax, err)
+	}
+}
+
+func env(base, over map[string]string) func(string) string {
+	return func(name string) string {
+		if v, ok := over[name]; ok {
+			return v
+		}
+		return base[name]
+	}
+}
+
+// rig is a running service on a relay of its own on loopback, proxying to
+// a stub endpoint on a Unix socket.
+type rig struct {
+	svc     *Service
+	cfg     Config
+	ep      *endpoint
+	secret  string
+	keyText string
+	logs    *syncBuffer
+}
+
+func start(t *testing.T, clk clock) *rig {
+	t.Helper()
+	dm := relay(t)
+	dir, err := os.MkdirTemp("", "link")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "endpoint.sock")
+	keyText, _, err := Mint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &rig{secret: strings.Repeat("5e", 32), keyText: keyText, logs: &syncBuffer{}}
+	r.ep = newEndpoint(r.secret)
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: r.ep, ErrorLog: log.New(io.Discard, "", 0)}
+	go hs.Serve(ln)
+	t.Cleanup(func() { hs.Close(); r.ep.closeControl() })
+
+	r.cfg, err = ConfigFromEnv(env(map[string]string{KeyVar: keyText, SecretVar: r.secret, SocketVar: socket, PortVar: fmt.Sprint(testPort), RegionVar: "1"}, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.cfg.DERPMap = dm
+	r.cfg.Logf = func(format string, args ...any) { fmt.Fprintf(r.logs, format+"\n", args...) }
+	r.cfg.clock = clk
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	r.svc, err = Start(ctx, r.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.svc.Close() })
+	if r.svc.Region() != 1 {
+		t.Errorf("the service runs on region %d", r.svc.Region())
+	}
+	r.ep.await(t, "the control channel to open", func() bool { return len(r.ep.got) > 0 })
+	waitUntil(t, "the service to hold the channel open", func() bool { return r.svc.channel() != nil })
+	return r
+}
+
+// host is the Host a peer's browser sends: the server's private address.
+func (r *rig) host() string {
+	return strings.TrimPrefix(Public(r.cfg.Key.Public().Raw32()).Address(testPort), "http://")
+}
+
+// client is a tailcat client of the rig's server, made from its link.
+func (r *rig) client(t *testing.T, k key.NodePrivate) *tailcat.Client {
+	t.Helper()
+	l, err := ParseLink(r.svc.Link())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &tailcat.Client{Server: l.Tailcat, Key: k, Logf: logger.Discard}
+	t.Cleanup(func() { c.Close() })
+	return c
+}
+
+// admitted waits for c to be admitted: its ping answered.
+func (r *rig) admitted(t *testing.T, c *tailcat.Client) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for {
+		if _, err := c.Ping(ctx); err == nil {
+			return
+		} else if ctx.Err() != nil {
+			t.Fatalf("the listed client was not admitted: %v", err)
+		}
+	}
+}
+
+func (r *rig) dial(t *testing.T, c *tailcat.Client) net.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := c.DialTCPPort(ctx, testPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn
+}
+
+// served reports whether a request from c reaches the endpoint within
+// five seconds.
+func (r *rig) served(c *tailcat.Client) bool {
+	hc := httpVia(c)
+	hc.Timeout = 5 * time.Second
+	resp, err := hc.Get("http://" + r.host() + "/served")
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+func httpVia(c *tailcat.Client) *http.Client {
+	return &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			DisableKeepAlives: true,
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return c.DialTCPPort(ctx, testPort)
+			},
+		},
+	}
+}
+
+func readBody(t *testing.T, conn net.Conn) string {
+	t.Helper()
+	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.SetReadDeadline(time.Time{})
+	return string(b)
+}
+
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
+// relay is tailscale.com's DERP server and a STUN server on loopback, as
+// the one region of a relay map.
+func relay(t *testing.T) *tailcfg.DERPMap {
+	t.Helper()
+	d := derpserver.New(key.NewNode(), logger.Discard)
+	srv := httptest.NewUnstartedServer(derpserver.Handler(d))
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){}
+	srv.StartTLS()
+	stun, stunDone := stuntest.ServeWithPacketListener(t, nettype.Std{})
+	t.Cleanup(func() {
+		srv.CloseClientConnections()
+		srv.Close()
+		d.Close()
+		stunDone()
+	})
+	return &tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{
+		1: {RegionID: 1, RegionCode: "test", Nodes: []*tailcfg.DERPNode{{
+			Name: "t1", RegionID: 1, HostName: "127.0.0.1", IPv4: "127.0.0.1", IPv6: "none",
+			STUNPort: stun.Port, DERPPort: srv.Listener.Addr().(*net.TCPAddr).Port,
+			InsecureForTests: true, STUNTestIP: "127.0.0.1",
+		}}},
+	}}
+}
+
+// endpoint is a stub of the server's tunnel listener: it answers admits
+// for the keys it lists, records what reaches it, and answers a peer's
+// request with the peer headers it carried.
+type endpoint struct {
+	secret string
+
+	mu       sync.Mutex
+	changed  chan struct{}
+	listed   map[string]bool
+	refuse   bool
+	ctl      *websocket.Conn
+	opens    []http.Header
+	got      []endpointSeen
+	raw      [][]byte
+	asked    []string
+	requests []forwarded
+}
+
+type endpointSeen struct {
+	Type  string   `json:"type"`
+	Text  string   `json:"text"`
+	Key   string   `json:"key"`
+	Keys  []string `json:"keys"`
+	Paths []string `json:"paths"`
+}
+
+type forwarded struct{ host, path string }
+
+func newEndpoint(secret string) *endpoint {
+	return &endpoint{secret: secret, changed: make(chan struct{}), listed: map[string]bool{}}
+}
+
+func (e *endpoint) changeLocked() {
+	close(e.changed)
+	e.changed = make(chan struct{})
+}
+
+// await waits up to 30 seconds for cond, checked with e.mu held at each
+// change the endpoint records.
+func (e *endpoint) await(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.After(30 * time.Second)
+	for {
+		e.mu.Lock()
+		ok, ch := cond(), e.changed
+		e.mu.Unlock()
+		if ok {
+			return
+		}
+		select {
+		case <-ch:
+		case <-deadline:
+			t.Fatalf("waited 30s for %s", what)
+		}
+	}
+}
+
+func (e *endpoint) list(keys ...key.NodePublic) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.listed = map[string]bool{}
+	for _, k := range keys {
+		e.listed[hexKey(k)] = true
+	}
+}
+
+func (e *endpoint) askedCount(k string) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := 0
+	for _, a := range e.asked {
+		if a == k {
+			n++
+		}
+	}
+	return n
+}
+
+func (e *endpoint) askedTotal() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.asked)
+}
+
+// lastPeersHas reports whether the last peers the service sent name k;
+// e.mu is held.
+func (e *endpoint) lastPeersHas(k string) bool {
+	for i := len(e.got) - 1; i >= 0; i-- {
+		if e.got[i].Type == "peers" {
+			return slices.Contains(e.got[i].Keys, k)
+		}
+	}
+	return false
+}
+
+func (e *endpoint) send(t *testing.T, m endpointMessage) {
+	t.Helper()
+	e.mu.Lock()
+	ws := e.ctl
+	e.mu.Unlock()
+	b, _ := json.Marshal(m)
+	if err := ws.Write(context.Background(), websocket.MessageText, b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *endpoint) closeControl() {
+	e.mu.Lock()
+	ws := e.ctl
+	e.mu.Unlock()
+	if ws != nil {
+		ws.CloseNow()
+	}
+}
+
+func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == ControlPath {
+		e.control(w, r)
+		return
+	}
+	peers := strings.Join(r.Header.Values(PeerHeader), ",")
+	e.mu.Lock()
+	e.requests = append(e.requests, forwarded{host: r.Host, path: r.URL.Path})
+	e.changeLocked()
+	e.mu.Unlock()
+	if r.Header.Get("Upgrade") != "" {
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		ws.Write(context.Background(), websocket.MessageText, []byte(peers))
+		ws.Close(websocket.StatusNormalClosure, "")
+		return
+	}
+	io.WriteString(w, peers)
+}
+
+func (e *endpoint) control(w http.ResponseWriter, r *http.Request) {
+	e.mu.Lock()
+	e.opens = append(e.opens, r.Header.Clone())
+	refuse := e.refuse
+	e.changeLocked()
+	e.mu.Unlock()
+	if refuse || r.Header.Get(SecretHeader) != e.secret || len(r.Header.Values(PeerHeader)) != 0 {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{ControlProtocol}})
+	if err != nil {
+		return
+	}
+	e.mu.Lock()
+	e.ctl = ws
+	e.mu.Unlock()
+	for {
+		_, b, err := ws.Read(context.Background())
+		if err != nil {
+			return
+		}
+		var m endpointSeen
+		json.Unmarshal(b, &m)
+		e.mu.Lock()
+		e.got = append(e.got, m)
+		e.raw = append(e.raw, b)
+		yes := e.listed[m.Key]
+		if m.Type == "admit" {
+			e.asked = append(e.asked, m.Key)
+		}
+		e.changeLocked()
+		e.mu.Unlock()
+		if m.Type == "admit" {
+			answer, _ := json.Marshal(endpointMessage{Type: "answer", Key: m.Key, Admit: &yes})
+			ws.Write(context.Background(), websocket.MessageText, answer)
+		}
+	}
+}
+
+// strict fails unless b is one of the service's messages in the shape
+// the vectors pin, with no field more.
+func strict(t *testing.T, b []byte) {
+	t.Helper()
+	var head struct {
+		Type string `json:"type"`
+	}
+	json.Unmarshal(b, &head)
+	var m any
+	switch head.Type {
+	case "link":
+		m = &linkMessage{}
+	case "admit":
+		m = &admitMessage{}
+	case "peers":
+		m = &peersMessage{}
+	default:
+		t.Errorf("the service sent %s", b)
+		return
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if err := d.Decode(m); err != nil {
+		t.Errorf("the service sent %s: %v", b, err)
+	}
+	sameJSON(t, "the service's message", m, b)
+}
+
+// waitUntil checks cond every millisecond for up to ten seconds, for
+// state of the service's own that no message announces.
+func waitUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("waited 10s for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// fakeClock is a clock the test moves; Advance runs the functions that
+// fall due.
+type fakeClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	timers []*fakeTimer
+}
+
+type fakeTimer struct {
+	c    *fakeClock
+	at   time.Time
+	f    func()
+	done bool
+}
+
+func newFakeClock() *fakeClock { return &fakeClock{now: time.Unix(1_800_000_000, 0)} }
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeClock) AfterFunc(d time.Duration, f func()) stopper {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ft := &fakeTimer{c: c, at: c.now.Add(d), f: f}
+	c.timers = append(c.timers, ft)
+	return ft
+}
+
+func (t *fakeTimer) Stop() bool {
+	t.c.mu.Lock()
+	defer t.c.mu.Unlock()
+	was := !t.done
+	t.done = true
+	return was
+}
+
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	var due []func()
+	for _, ft := range c.timers {
+		if !ft.done && !c.now.Before(ft.at) {
+			ft.done = true
+			due = append(due, ft.f)
+		}
+	}
+	c.mu.Unlock()
+	for _, f := range due {
+		f()
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}

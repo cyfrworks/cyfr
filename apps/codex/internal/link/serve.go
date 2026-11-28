@@ -1,0 +1,792 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package link
+
+import (
+	"cmp"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/tailscale/tailcat"
+	"tailscale.com/tailcfg"
+	"tailscale.com/types/key"
+	"tailscale.com/types/logger"
+)
+
+// The rest of the link service's environment, beside KeyVar: the key to
+// its control channel, the endpoint's tunnel listener, the server's port,
+// which is the one tunnel port served and the port the private address
+// carries, and the relay region, empty until the link first starts.
+const (
+	SecretVar = "CYFR_LINK_SECRET"
+	SocketVar = "CYFR_LINK_SOCKET"
+	PortVar   = "CYFR_PORT"
+	RegionVar = "CYFR_LINK_REGION"
+)
+
+// The service's admission bounds. A key the endpoint refused, or told the
+// service to drop, is not asked about again for RefusalMemory; across keys
+// at most AsksPerSecond are asked about in any second, and the rest are
+// refused unasked. With the control channel down no one is admitted, and
+// once it has been down for DownGrace every peer is dropped. The peers are
+// reported every PeersEvery and on change.
+const (
+	RefusalMemory = 5 * time.Second
+	AsksPerSecond = 20
+	DownGrace     = 60 * time.Second
+	PeersEvery    = 30 * time.Second
+)
+
+const (
+	// answerWithin bounds the wait for the endpoint's answer to an admit;
+	// no answer is a refusal, and is not remembered.
+	answerWithin = 5 * time.Second
+	// writeWithin bounds a write or a ping on the control channel; one
+	// that does not finish closes it.
+	writeWithin = 10 * time.Second
+	// peersPoll is how often the service looks for a change in its peers.
+	peersPoll = time.Second
+	// redialMax caps the wait between attempts to open the control
+	// channel.
+	redialMax = 10 * time.Second
+	// socketMax is the longest path a Unix socket's address holds with
+	// its terminating NUL.
+	socketMax = 107
+)
+
+// Config is what the service runs with. ConfigFromEnv fills it from the
+// environment; DERPMap and Logf are a caller's.
+type Config struct {
+	Key    key.NodePrivate
+	PSK    tailcat.PresharedKey
+	Secret string
+	Socket string
+	Port   uint16
+	// Region is the relay region's number; zero picks the nearest.
+	Region tailcfg.DERPRegionID
+	// DERPMap is the relay regions to pick from; nil is Tailscale's,
+	// fetched at start.
+	DERPMap *tailcfg.DERPMap
+	// Logf is where the service says what it does; nil is log.Printf.
+	Logf logger.Logf
+
+	clock clock
+}
+
+var secretText = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// ConfigFromEnv reads the service's configuration from getenv. Every
+// value is required but the region; a refusal names the variable and
+// what it must be, never its value.
+func ConfigFromEnv(getenv func(string) string) (Config, error) {
+	var c Config
+	private, psk, err := ParseKey(getenv(KeyVar))
+	if err != nil {
+		return c, err
+	}
+	if err := c.Key.UnmarshalText([]byte("privkey:" + hex.EncodeToString(private[:]))); err != nil {
+		return c, errKeyText
+	}
+	c.PSK = tailcat.PresharedKey(psk)
+	if c.Secret = getenv(SecretVar); !secretText.MatchString(c.Secret) {
+		return Config{}, errors.New(SecretVar + " is not 64 lowercase hexadecimal digits")
+	}
+	c.Socket = getenv(SocketVar)
+	if !filepath.IsAbs(c.Socket) || filepath.Clean(c.Socket) != c.Socket || len(c.Socket) > socketMax {
+		return Config{}, fmt.Errorf("%s is not a clean absolute path of at most %d bytes", SocketVar, socketMax)
+	}
+	port, err := strconv.Atoi(getenv(PortVar))
+	if err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != getenv(PortVar) {
+		return Config{}, errors.New(PortVar + " is not a port from 1 to 65535")
+	}
+	c.Port = uint16(port)
+	if region := getenv(RegionVar); region != "" {
+		n, err := strconv.Atoi(region)
+		if err != nil || n < 1 || strconv.Itoa(n) != region {
+			return Config{}, errors.New(RegionVar + " is not a relay region's number")
+		}
+		c.Region = tailcfg.DERPRegionID(n)
+	}
+	return c, nil
+}
+
+// Service is a running link service: a tailcat server that admits the
+// keys the endpoint answers yes for and proxies its one tunnel port to the
+// endpoint's tunnel listener, naming each request's peer.
+type Service struct {
+	cfg    Config
+	logf   logger.Logf
+	clock  clock
+	srv    *tailcat.Server
+	ln     net.Listener
+	http   *http.Server
+	region tailcfg.DERPRegionID
+	link   string
+	gate   gate
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	failed chan error
+	nudge  chan struct{}
+
+	mu      sync.Mutex
+	ctl     *control // nil while the channel is down
+	downGen int      // counts the channel's downs, so a stale grace does nothing
+	grace   stopper
+	conns   map[key.NodePublic]map[*peerConn]struct{}
+	// admitted is the keys allow said yes to and nothing dropped since:
+	// the tailcat server's connected clients, which it adds for each yes
+	// and forgets only at DisconnectClient. Its Status cannot stand in,
+	// since the WireGuard engine keeps reporting a peer it has had a
+	// session with after the server forgot it.
+	admitted map[key.NodePublic]bool
+}
+
+// Start starts the tailcat server on cfg's relay region, serves the
+// tunnel port and opens the control channel, which it keeps reopening
+// while the service runs. ctx bounds the start alone.
+func Start(ctx context.Context, cfg Config) (*Service, error) {
+	s := &Service{
+		cfg:    cfg,
+		logf:   cfg.Logf,
+		clock:  cmp.Or[clock](cfg.clock, realClock{}),
+		failed: make(chan error, 1),
+		nudge:  make(chan struct{}, 1),
+		conns:  map[key.NodePublic]map[*peerConn]struct{}{},
+
+		admitted: map[key.NodePublic]bool{},
+	}
+	if s.logf == nil {
+		s.logf = log.Printf
+	}
+	s.gate.now = s.clock.Now
+	ci := tailcat.ConnInfo{RegionID: cmp.Or(cfg.Region, -1)}
+	opts := []any{tailcat.ExpandForServer}
+	if cfg.DERPMap != nil {
+		opts = append(opts, cfg.DERPMap)
+	}
+	if err := ci.Expand(ctx, opts...); err != nil {
+		return nil, fmt.Errorf("choose the relay region: %w", err)
+	}
+	reg := ci.Region[0]
+	s.region = reg.RegionID
+	s.srv = &tailcat.Server{
+		Key:          cfg.Key,
+		PresharedKey: cfg.PSK,
+		Region:       reg,
+		Logf:         logger.Discard,
+		AllowClient:  s.allow,
+	}
+	ln, err := s.srv.Listen(ctx, "tcp", ":"+strconv.Itoa(int(cfg.Port)))
+	if err != nil {
+		s.srv.Close()
+		return nil, fmt.Errorf("serve the tunnel port: %w", err)
+	}
+	s.ln = &peerListener{Listener: ln, s: s}
+	s.link = Link{Port: int(cfg.Port), Tailcat: s.srv.TailcatAddr()}.String()
+	s.http = &http.Server{
+		Handler:           s.proxy(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		ErrorLog:          log.New(logWriter(s.logf), "", 0),
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			if pc, ok := c.(*peerConn); ok {
+				return context.WithValue(ctx, peerKey{}, pc.key)
+			}
+			return ctx
+		},
+	}
+	s.ctx, s.cancel = context.WithCancel(context.Background())
+	s.wg.Add(3)
+	go func() {
+		defer s.wg.Done()
+		if err := s.http.Serve(s.ln); !errors.Is(err, http.ErrServerClosed) {
+			s.fail(fmt.Errorf("the tunnel port stopped: %w", err))
+		}
+	}()
+	go func() { defer s.wg.Done(); s.keepControl() }()
+	go func() { defer s.wg.Done(); s.reportPeers() }()
+	s.logf("serving tunnel port %d on relay region %d", cfg.Port, s.region)
+	return s, nil
+}
+
+// Region is the relay region the service runs on: CYFR_LINK_REGION's, or
+// the nearest when that was empty.
+func (s *Service) Region() tailcfg.DERPRegionID { return s.region }
+
+// Link is the server's link, with no role. It carries the pre-shared key,
+// so it goes to the endpoint alone and never to a log.
+func (s *Service) Link() string { return s.link }
+
+// Failed answers once if the service stops serving its tunnel port by
+// itself.
+func (s *Service) Failed() <-chan error { return s.failed }
+
+// Close stops the service: the tunnel port and every connection through
+// it, the control channel, and the tailcat server.
+func (s *Service) Close() error {
+	s.cancel()
+	s.http.Close()
+	s.mu.Lock()
+	var open []*peerConn
+	for _, set := range s.conns {
+		for pc := range set {
+			open = append(open, pc)
+		}
+	}
+	if s.grace != nil {
+		s.grace.Stop()
+	}
+	s.mu.Unlock()
+	for _, pc := range open {
+		pc.Close()
+	}
+	s.wg.Wait()
+	return s.srv.Close()
+}
+
+func (s *Service) fail(err error) {
+	select {
+	case s.failed <- err:
+	default:
+	}
+}
+
+// allow is the tailcat server's admission hook, asked when a key that is
+// not connected announces itself. It is an early filter: the endpoint
+// decides each request again.
+func (s *Service) allow(k key.NodePublic) bool {
+	c := s.channel()
+	if c == nil || !s.gate.mayAsk(k) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, answerWithin)
+	defer cancel()
+	yes, err := c.ask(ctx, k)
+	if err != nil {
+		return false
+	}
+	if !yes {
+		s.gate.refuse(k)
+		return false
+	}
+	// A drop for k that arrived while the endpoint was answering wins.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gate.refused(k) || s.ctl != c {
+		return false
+	}
+	s.admitted[k] = true
+	s.poke()
+	return true
+}
+
+// drop is the endpoint's drop: k is refused unasked for RefusalMemory,
+// disconnected, and its connections closed. Its open connections stall
+// at the peer, since the tunnel no longer carries its packets.
+func (s *Service) drop(k key.NodePublic) {
+	s.gate.refuse(k)
+	s.disconnect(k)
+	s.poke()
+}
+
+func (s *Service) disconnect(k key.NodePublic) {
+	s.mu.Lock()
+	delete(s.admitted, k)
+	s.srv.DisconnectClient(k)
+	var open []*peerConn
+	for pc := range s.conns[k] {
+		open = append(open, pc)
+	}
+	s.mu.Unlock()
+	for _, pc := range open {
+		pc.Close()
+	}
+}
+
+// dropAll drops every peer once the channel has been down for DownGrace,
+// unless it opened again meanwhile.
+func (s *Service) dropAll(gen int) {
+	s.mu.Lock()
+	stale := s.ctl != nil || s.downGen != gen
+	s.mu.Unlock()
+	if stale {
+		return
+	}
+	peers := s.peers()
+	for _, k := range peers {
+		s.disconnect(k)
+	}
+	s.logf("the control channel has been down for %v: dropped %d peers", DownGrace, len(peers))
+	s.poke()
+}
+
+func (s *Service) channel() *control {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ctl
+}
+
+// keepControl opens the control channel and opens it again whenever it
+// closes, until the service stops.
+func (s *Service) keepControl() {
+	wait := time.Second
+	quiet := false
+	for s.ctx.Err() == nil {
+		c, err := s.openControl()
+		if err != nil {
+			if !quiet {
+				s.logf("the control channel did not open: %v", err)
+				quiet = true
+			}
+			select {
+			case <-s.ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			wait = min(wait*2, redialMax)
+			continue
+		}
+		wait, quiet = time.Second, false
+		s.mu.Lock()
+		s.ctl = c
+		if s.grace != nil {
+			s.grace.Stop()
+			s.grace = nil
+		}
+		s.mu.Unlock()
+		s.logf("the control channel is open")
+		s.poke()
+		err = c.run(s.ctx)
+		s.mu.Lock()
+		s.ctl = nil
+		s.downGen++
+		gen := s.downGen
+		if s.ctx.Err() == nil {
+			s.grace = s.clock.AfterFunc(DownGrace, func() { s.dropAll(gen) })
+		}
+		s.mu.Unlock()
+		if s.ctx.Err() == nil {
+			s.logf("the control channel closed: %v", err)
+		}
+	}
+}
+
+// openControl opens the control channel to the endpoint and sends the
+// link first.
+func (s *Service) openControl() (*control, error) {
+	ctx, cancel := context.WithTimeout(s.ctx, writeWithin)
+	defer cancel()
+	target := "ws" + strings.TrimPrefix(Public(s.cfg.Key.Public().Raw32()).Address(int(s.cfg.Port)), "http") + ControlPath
+	ws, resp, err := websocket.Dial(ctx, target, &websocket.DialOptions{
+		HTTPClient:   &http.Client{Transport: s.socketTransport()},
+		HTTPHeader:   http.Header{SecretHeader: {s.cfg.Secret}},
+		Subprotocols: []string{ControlProtocol},
+	})
+	if err != nil {
+		if resp != nil {
+			return nil, fmt.Errorf("the endpoint answered %d", resp.StatusCode)
+		}
+		return nil, errors.New("the endpoint's tunnel listener cannot be reached")
+	}
+	if ws.Subprotocol() != ControlProtocol {
+		ws.CloseNow()
+		return nil, errors.New("the endpoint does not speak " + ControlProtocol)
+	}
+	c := &control{s: s, ws: ws, waiting: map[key.NodePublic]chan bool{}, done: make(chan struct{})}
+	if err := c.send(ctx, linkMessage{Type: "link", Text: s.link}); err != nil {
+		ws.CloseNow()
+		return nil, errors.New("the link could not be sent")
+	}
+	return c, nil
+}
+
+// reportPeers sends the peers when they change and every PeersEvery, on
+// each channel that opens.
+func (s *Service) reportPeers() {
+	tick := time.NewTicker(peersPoll)
+	defer tick.Stop()
+	var sentTo *control
+	var sent peersMessage
+	var at time.Time
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-tick.C:
+		case <-s.nudge:
+		}
+		c := s.channel()
+		if c == nil {
+			continue
+		}
+		now := s.peersMessage()
+		if c == sentTo && slices.Equal(now.Keys, sent.Keys) && slices.Equal(now.Paths, sent.Paths) && time.Since(at) < PeersEvery {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(s.ctx, writeWithin)
+		err := c.send(ctx, now)
+		cancel()
+		if err != nil {
+			c.close()
+			continue
+		}
+		sentTo, sent, at = c, now, time.Now()
+	}
+}
+
+func (s *Service) poke() {
+	select {
+	case s.nudge <- struct{}{}:
+	default:
+	}
+}
+
+// peers is the keys the tailcat server holds as connected clients.
+func (s *Service) peers() []key.NodePublic {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ks []key.NodePublic
+	for k := range s.admitted {
+		ks = append(ks, k)
+	}
+	return ks
+}
+
+// peersMessage is the peers, each with its path: direct while the
+// WireGuard engine has a direct address for it, else the relay.
+func (s *Service) peersMessage() peersMessage {
+	m := peersMessage{Type: "peers", Keys: []string{}, Paths: []string{}}
+	status := s.srv.Status().Peer
+	paths := map[string]string{}
+	for _, k := range s.peers() {
+		path := Relay
+		if ps, ok := status[k]; ok && ps.CurAddr != "" {
+			path = Direct
+		}
+		paths[hexKey(k)] = path
+	}
+	for k := range paths {
+		m.Keys = append(m.Keys, k)
+	}
+	slices.Sort(m.Keys)
+	for _, k := range m.Keys {
+		m.Paths = append(m.Paths, paths[k])
+	}
+	return m
+}
+
+// socketTransport dials the endpoint's tunnel listener whatever the
+// request's host.
+func (s *Service) socketTransport() *http.Transport {
+	return &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", s.cfg.Socket)
+		},
+		MaxIdleConnsPerHost: 64,
+		IdleConnTimeout:     90 * time.Second,
+	}
+}
+
+type peerKey struct{}
+
+// proxy forwards a peer's request, upgrades included, to the endpoint's
+// tunnel listener with the Host it was sent and exactly one PeerHeader,
+// the peer's; a request whose path is under /link/ is not forwarded.
+func (s *Service) proxy() http.Handler {
+	upstream := &url.URL{Scheme: "http", Host: "link"}
+	rp := &httputil.ReverseProxy{
+		Transport: s.socketTransport(),
+		ErrorLog:  log.New(logWriter(s.logf), "", 0),
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(upstream)
+			r.Out.Host = r.In.Host
+			for name := range r.Out.Header {
+				if strings.EqualFold(name, PeerHeader) {
+					delete(r.Out.Header, name)
+				}
+			}
+			k := r.In.Context().Value(peerKey{}).(key.NodePublic)
+			r.Out.Header[PeerHeader] = []string{hexKey(k)}
+		},
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := r.Context().Value(peerKey{}).(key.NodePublic); !ok || underLink(r.URL.Path) {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		rp.ServeHTTP(w, r)
+	})
+}
+
+// underLink reports whether path is under /link/ as the endpoint routes
+// it: its first non-empty segment is link, whatever empty segments lead
+// it, since a router drops those.
+func underLink(path string) bool {
+	for seg := range strings.SplitSeq(path, "/") {
+		if seg != "" {
+			return seg == "link"
+		}
+	}
+	return false
+}
+
+// peerListener is the tunnel port's listener: it accepts only connections
+// whose peer the tailcat server knows, and tracks each by its peer so a
+// drop can close them.
+type peerListener struct {
+	net.Listener
+	s *Service
+}
+
+func (l *peerListener) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		k, ok := l.s.srv.PeerKey(c.RemoteAddr())
+		if !ok || l.s.gate.refused(k) {
+			c.Close()
+			continue
+		}
+		pc := &peerConn{Conn: c, key: k, s: l.s}
+		l.s.mu.Lock()
+		if l.s.conns[k] == nil {
+			l.s.conns[k] = map[*peerConn]struct{}{}
+		}
+		l.s.conns[k][pc] = struct{}{}
+		l.s.mu.Unlock()
+		return pc, nil
+	}
+}
+
+type peerConn struct {
+	net.Conn
+	key  key.NodePublic
+	s    *Service
+	once sync.Once
+}
+
+func (c *peerConn) Close() error {
+	c.once.Do(func() {
+		c.s.mu.Lock()
+		delete(c.s.conns[c.key], c)
+		if len(c.s.conns[c.key]) == 0 {
+			delete(c.s.conns, c.key)
+		}
+		c.s.mu.Unlock()
+	})
+	return c.Conn.Close()
+}
+
+// control is one open control channel.
+type control struct {
+	s       *Service
+	ws      *websocket.Conn
+	mu      sync.Mutex
+	waiting map[key.NodePublic]chan bool
+	done    chan struct{}
+	once    sync.Once
+}
+
+// run reads the endpoint's messages and pings it every PeersEvery until
+// the channel closes or ctx ends.
+func (c *control) run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer c.close()
+	go func() {
+		tick := time.NewTicker(PeersEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-c.done:
+				return
+			case <-tick.C:
+				pctx, pcancel := context.WithTimeout(ctx, writeWithin)
+				err := c.ws.Ping(pctx)
+				pcancel()
+				if err != nil {
+					c.close()
+					return
+				}
+			}
+		}
+	}()
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-c.done:
+		}
+		c.close()
+	}()
+	for {
+		typ, b, err := c.ws.Read(ctx)
+		if err != nil {
+			return errors.New("the endpoint closed it or stopped answering")
+		}
+		if typ != websocket.MessageText {
+			return errMessage
+		}
+		m, k, err := readEndpointMessage(b)
+		if err != nil {
+			return err
+		}
+		switch m.Type {
+		case "answer":
+			c.mu.Lock()
+			ch := c.waiting[k]
+			delete(c.waiting, k)
+			c.mu.Unlock()
+			if ch != nil {
+				ch <- *m.Admit
+			}
+		case "drop":
+			c.s.drop(k)
+		}
+	}
+}
+
+// ask sends admit for k and waits for the endpoint's answer. Only one ask
+// for a key is open at a time; tailcat asks about a key once at a time.
+func (c *control) ask(ctx context.Context, k key.NodePublic) (bool, error) {
+	ch := make(chan bool, 1)
+	c.mu.Lock()
+	if _, busy := c.waiting[k]; busy {
+		c.mu.Unlock()
+		return false, errors.New("already asking")
+	}
+	c.waiting[k] = ch
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		if c.waiting[k] == ch {
+			delete(c.waiting, k)
+		}
+		c.mu.Unlock()
+	}()
+	if err := c.send(ctx, admitMessage{Type: "admit", Key: hexKey(k)}); err != nil {
+		c.close()
+		return false, err
+	}
+	select {
+	case yes := <-ch:
+		return yes, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case <-c.done:
+		return false, errors.New("the control channel closed")
+	}
+}
+
+func (c *control) send(ctx context.Context, m any) error {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return c.ws.Write(ctx, websocket.MessageText, b)
+}
+
+func (c *control) close() {
+	c.once.Do(func() {
+		close(c.done)
+		c.ws.CloseNow()
+	})
+}
+
+// gate holds the refusals the service remembers and the asks of the last
+// second.
+type gate struct {
+	now     func() time.Time
+	mu      sync.Mutex
+	refusal map[key.NodePublic]time.Time // until when each key is refused unasked
+	asks    [AsksPerSecond]time.Time     // the last asks, oldest at next
+	next    int
+}
+
+// mayAsk reports whether k may be asked about now, and counts the ask if
+// so: not while a refusal of k is remembered, and not while
+// AsksPerSecond asks have been made in the last second.
+func (g *gate) mayAsk(k key.NodePublic) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := g.now()
+	if g.refusedLocked(k, now) {
+		return false
+	}
+	if oldest := g.asks[g.next]; !oldest.IsZero() && now.Sub(oldest) < time.Second {
+		return false
+	}
+	g.asks[g.next] = now
+	g.next = (g.next + 1) % AsksPerSecond
+	return true
+}
+
+func (g *gate) refuse(k key.NodePublic) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := g.now()
+	for k, until := range g.refusal {
+		if !now.Before(until) {
+			delete(g.refusal, k)
+		}
+	}
+	if g.refusal == nil {
+		g.refusal = map[key.NodePublic]time.Time{}
+	}
+	g.refusal[k] = now.Add(RefusalMemory)
+}
+
+func (g *gate) refused(k key.NodePublic) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.refusedLocked(k, g.now())
+}
+
+func (g *gate) refusedLocked(k key.NodePublic, now time.Time) bool {
+	until, ok := g.refusal[k]
+	return ok && now.Before(until)
+}
+
+// clock is the time the service's admission bounds and its grace run on.
+type clock interface {
+	Now() time.Time
+	AfterFunc(time.Duration, func()) stopper
+}
+
+type stopper interface{ Stop() bool }
+
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+
+func (realClock) AfterFunc(d time.Duration, f func()) stopper { return time.AfterFunc(d, f) }
+
+// logWriter carries the HTTP server's and the proxy's own lines to logf.
+type logWriter logger.Logf
+
+func (w logWriter) Write(p []byte) (int, error) {
+	w("%s", strings.TrimSuffix(string(p), "\n"))
+	return len(p), nil
+}
