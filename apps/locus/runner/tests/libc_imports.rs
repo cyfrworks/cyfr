@@ -7,7 +7,7 @@
 //! filter's list or why a running runner never reaches it. A dependency or
 //! toolchain that brings a new import fails this until someone accounts for
 //! it. The binary's own call sites (rustix's and std's raw calls) are not
-//! imports and are held by the pull request's recorded reading.
+//! imports: no test holds them, only a reading of the binary.
 //!
 //! The imports are read from the ELF's dynamic symbol table, the undefined
 //! ones, with no tool and no dependency.

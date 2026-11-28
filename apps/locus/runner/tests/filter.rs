@@ -180,24 +180,39 @@ fn a_childs_case() {
         }
         // The compile queue's channel, three senders and one receiver as
         // fast as they go for two seconds: a receiver meets a slot taken and
-        // not yet written within milliseconds, and std's channel yields.
+        // not yet written within milliseconds, and std's channel yields. A
+        // sender waits while the receiver is a million behind, so the queue
+        // holds megabytes and not the hundreds a free run does.
         "channel" => {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            const BEHIND: u64 = 1 << 20;
             let (jobs, queue) = std::sync::mpsc::channel::<u64>();
             let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            let sent = std::sync::Arc::new(AtomicU64::new(0));
+            let taken = std::sync::Arc::new(AtomicU64::new(0));
             let senders: Vec<_> = (0..3)
                 .map(|_| {
-                    let jobs = jobs.clone();
+                    let (jobs, sent, taken) = (jobs.clone(), sent.clone(), taken.clone());
                     std::thread::spawn(move || {
                         while std::time::Instant::now() < until {
+                            if sent.load(Ordering::Relaxed) - taken.load(Ordering::Relaxed) > BEHIND {
+                                std::hint::spin_loop();
+                                continue;
+                            }
                             for n in 0..64 {
                                 let _ = jobs.send(n);
                             }
+                            sent.fetch_add(64, Ordering::Relaxed);
                         }
                     })
                 })
                 .collect();
             drop(jobs);
-            let receiver = std::thread::spawn(move || queue.into_iter().count());
+            let receiver = std::thread::spawn(move || {
+                for _ in queue {
+                    taken.fetch_add(1, Ordering::Relaxed);
+                }
+            });
             senders.into_iter().all(|sender| sender.join().is_ok()) && receiver.join().is_ok()
         }
         // An ioctl's request with a stray upper bit: the kernel reads 32.
