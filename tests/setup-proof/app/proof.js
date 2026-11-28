@@ -113,6 +113,10 @@ const answered = (w) => waitFor(async () => {
 const press = (w, id) => js(w.webContents, `document.querySelector("#${id}").click(); 1`)
 const envHash = () => createHash("sha256").update(readFileSync(path.join(FOLDER, ".env"))).digest("hex")
 
+// The engine's refusal of a tailnet change for a machine that has not
+// joined (Prima.Refusal's tailnet_not_joined), word for word.
+const NOT_JOINED = "This machine has not joined your tailnet. Nothing was changed. Run `cyfr access browser tailnet` and approve the machine with the link it prints."
+
 // The folder picked through Change…, as main's answer names it.
 async function pick(w) {
   await press(w, "change")
@@ -213,6 +217,24 @@ lib.run("setup", {
     row("partial", s.progress.join("|") === `Setting up CYFR in ${FOLDER}|Starting CYFR` && envHash() === before,
       "a folder whose setup stopped in its download goes on from what is there: its one step is the start, and .env is as it was",
       {progress: s.progress, envUnchanged: envHash() === before})
+    await judged("ways_in", "Ways in reads the folder's CYFR through setup's work, its private address, no browser address, the kind none and the engine's kinds, and a tailnet change shown before this machine joined is the engine's refusal, with nothing started or written", async () => {
+      const from = calls().length
+      await press(c, "wayin")
+      const now = await waitFor(() => js(c.webContents, `(() => {
+        const $ = (i) => document.querySelector("#" + i)
+        return $("private").textContent ? {private: $("private").textContent, browser: $("browser").textContent, kind: $("kind").textContent,
+          kinds: [...document.querySelectorAll("#kinds input")].map((r) => r.value)} : null
+      })()`), "Ways in's reading")
+      await js(c.webContents, `document.querySelector('#kinds input[value="tailnet"]').click(); document.querySelector("#show").click(); 1`)
+      const refused = await waitFor(async () => {
+        const n = await said(c)
+        return n && !n.endsWith("\u2026") ? n : null
+      }, "the engine's answer to the tailnet change")
+      await press(c, "leave")
+      const ok = /^http:\/\/h-[a-z2-7]{16}\.localhost:\d+$/.test(now.private) && now.browser === "None" && now.kind === "none" &&
+        now.kinds.join() === "none,tailnet,domain,proxy" && refused === NOT_JOINED && envHash() === before && starts(from).length === 0
+      return [ok, {now, refused, starts: starts(from), envUnchanged: envHash() === before}]
+    })
     await press(c, "go")
     await judged("first_person", "Open CYFR opens it at its first person's page, and the first person's setup ends in Prism, live", async () => {
       const d = await contentAt(atDevice, "the device's pages")

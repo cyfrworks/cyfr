@@ -43,6 +43,10 @@ import (
 //	look DIR          one reading of DIR and Docker's word of it (lookInFolder)
 //	token DIR HOLDER  that, and the setup token while no one is set up
 //	                  (lookForToken), HOLDER named in the stack's lock
+//	access DIR STEP [WAY]
+//	                  how the CYFR in DIR is reached (look), the change
+//	                  to WAY shown (preview) or made (change), as cyfr
+//	                  access browser shows and makes it (accessInFolder)
 //
 // It answers on stdout a JSON object a line (workMessage): a step begun,
 // then one end, done or failed. What else a shell prints there as it
@@ -52,6 +56,9 @@ const (
 	workRun   = "run"
 	workLook  = "look"
 	workToken = "token"
+	// workAccess's change is no reading: like a run, once begun it is
+	// waited for to its end.
+	workAccess = "access"
 
 	workStep   = "step"
 	workDone   = "done"
@@ -69,6 +76,8 @@ type workMessage struct {
 	Commands []string    `json:"commands,omitempty"`
 	Page     string      `json:"page,omitempty"`
 	Look     *folderLook `json:"look,omitempty"`
+	// Ways is access's answer.
+	Ways *desktop.WaysAnswer `json:"ways,omitempty"`
 }
 
 // maxWorkLine bounds one line the work writes.
@@ -83,7 +92,7 @@ const (
 )
 
 var setupProjectCmd = &cobra.Command{
-	Use:    "setup-project probe | run DIR | look DIR | token DIR HOLDER",
+	Use:    "setup-project probe | run DIR | look DIR | token DIR HOLDER | access DIR look|preview|change [WAY]",
 	Short:  "Do setup's work in a folder",
 	Hidden: true,
 	Args: func(_ *cobra.Command, args []string) error {
@@ -91,8 +100,10 @@ var setupProjectCmd = &cobra.Command{
 		case len(args) == 1 && args[0] == workProbe:
 		case len(args) == 2 && (args[0] == workRun || args[0] == workLook) && filepath.IsAbs(args[1]):
 		case len(args) == 3 && args[0] == workToken && filepath.IsAbs(args[1]) && args[2] != "":
+		case len(args) == 3 && args[0] == workAccess && filepath.IsAbs(args[1]) && args[2] == desktop.WaysLook:
+		case len(args) == 4 && args[0] == workAccess && filepath.IsAbs(args[1]) && (args[2] == desktop.WaysPreview || args[2] == desktop.WaysChange):
 		default:
-			return errors.New("setup-project takes probe, run or look and a folder's whole path, or token, that path and who asks")
+			return errors.New("setup-project takes probe, run or look and a folder's whole path, token, that path and who asks, or access, that path, look, preview or change, and the way asked")
 		}
 		return nil
 	},
@@ -132,6 +143,8 @@ func runSetupWork(ctx context.Context, in io.Reader, out io.Writer, args []strin
 		end.Look, err = lookForToken(ctx, args[1], args[2])
 	case workRun:
 		err = setupProject(ctx, args[1], func(step string) { say(workMessage{Type: workStep, Step: step}) })
+	case workAccess:
+		end.Ways, err = accessInFolder(ctx, args[1], args[2], args[3:])
 	}
 	if err != nil {
 		say(workMessage{Type: workFailed, Sentence: err.Error()})
@@ -197,7 +210,58 @@ func dockerCheck(ctx context.Context, work *shell.Work) desktop.DockerAnswer {
 	return desktop.DockerAnswer{Ready: m.Ready, Sentence: m.Sentence, Commands: m.Commands, Page: m.Page}
 }
 
+// waysOf is the app's Ways in: setup's work's access step ask for the CYFR
+// in folder, under work, which ends with the answer. What the work could
+// not answer is said as the app saw it; for a change, once the work began
+// whatever it did is the engine's journal's to say, so an end the app
+// cannot read is the engine's own uncertain outcome.
+func waysOf(ctx context.Context, work *shell.Work, folder string, ask desktop.WaysAsk) desktop.WaysAnswer {
+	defer work.End()
+	args := []string{workAccess, folder, ask.Step}
+	if ask.Step != desktop.WaysLook {
+		way, err := json.Marshal(ask)
+		if err != nil {
+			return desktop.WaysAnswer{Error: "The way asked could not be written (" + err.Error() + "). Nothing was changed."}
+		}
+		args = append(args, string(way))
+	}
+	m, err := setupWork(ctx, work, nil, args...)
+	var failed workFailure
+	switch {
+	case m.Ways != nil:
+		return *m.Ways
+	case errors.As(err, &failed):
+		return desktop.WaysAnswer{Error: failed.sentence}
+	case ask.Step == desktop.WaysChange && !workNeverBegan(err):
+		return desktop.WaysAnswer{Error: access.Refuse("access_outcome_unknown", map[string]string{"reason": err.Error()}).Message()}
+	case err != nil && ctx.Err() != nil:
+		return desktop.WaysAnswer{Error: "The app stopped asking before CYFR said how it is reached."}
+	case err != nil:
+		return desktop.WaysAnswer{Error: "The app could not ask how CYFR is reached (" + err.Error() + ")."}
+	}
+	return desktop.WaysAnswer{Error: "The app could not ask how CYFR is reached (setup's work said nothing of it)."}
+}
+
+// workNeverBegan is whether setup's work's err says it was never begun: it
+// could not start, its Work had ended, or its caller had gone before it
+// started (workBegunBy waits for a change once begun).
+func workNeverBegan(err error) bool {
+	return errors.Is(err, errWorkNotBegun) || errors.Is(err, shell.ErrEnded) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
 var errSetupCancelled = errors.New("Setup was stopped before CYFR was started")
+
+// dockerAnswersHere refuses, in setup's sentence and before anything is
+// written, a Docker that does not run containers on this computer for
+// this process (dockerReady): setup's run and the app's change of how
+// CYFR is reached.
+func dockerAnswersHere(ctx context.Context) error {
+	if ready, why, _ := dockerReady(ctx); !ready {
+		return fmt.Errorf("%s. Nothing was written", why)
+	}
+	return nil
+}
 
 // errWorkNotBegun is setup's work that never began: nothing was asked.
 var errWorkNotBegun = errors.New("setup's work could not begin")
@@ -216,12 +280,12 @@ func setupProject(ctx context.Context, dir string, step func(string)) error {
 		return err
 	}
 	project := access.ProjectName(dir)
-	ready, why, _ := dockerReady(ctx)
+	here := dockerAnswersHere(ctx)
 	if ctx.Err() != nil {
 		return errSetupCancelled
 	}
-	if !ready {
-		return fmt.Errorf("%s. Nothing was written", why)
+	if here != nil {
+		return here
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("CYFR cannot make the folder %s (%v). Nothing was changed", dir, err)
@@ -351,8 +415,8 @@ type workProcess struct {
 // told to stop: then it is killed with its process group. A reading's
 // work ends by itself within its calls to Docker, each bounded by its own
 // deadline: 30 s for each probe (context, ps, inspect), two minutes for
-// the token's docker logs. A run, setup a person started, is never ended
-// so.
+// the token's docker logs. A run, setup a person started, and access's
+// change are never ended so.
 const workEndsWithin = 5 * time.Second
 
 // startWork stands in for the launcher (workLauncher.prepare) in a test;
@@ -460,14 +524,15 @@ func beginUnder(work *shell.Work, prepare func(context.Context, []string) (workB
 // The work is told to stop (stop) when ctx ends and when its stdout ends,
 // whichever comes first: its stdin closes, its one cancel, since sg is the
 // work's parent on some systems, so a kill of what was started alone
-// would leave the work running. A run, setup a person started, is waited
-// for to its end, since a start must finish under its lock. A reading is
-// not waited for past ctx.
+// would leave the work running. A run, setup a person started, and a
+// change of how CYFR is reached a person confirmed are waited for to
+// their end, since a start must finish under its lock. A reading is not
+// waited for past ctx.
 func workBegunBy(ctx context.Context, begin func(context.Context, []string) (*workProcess, error), step func(string), args ...string) (workMessage, error) {
 	if err := ctx.Err(); err != nil {
 		return workMessage{}, err
 	}
-	reading := args[0] != workRun
+	reading := args[0] != workRun && !(args[0] == workAccess && len(args) > 2 && args[2] == desktop.WaysChange)
 	type launch struct {
 		work *workProcess
 		err  error
