@@ -1,0 +1,44 @@
+# R7 ONLY, removed before the pull request is marked ready: the Locus image
+# built on a native arm64 runner and the runtime image suite's runners,
+# memory, namespace and canary cases run on it once, under the runner's own
+# filter (room "Locus in rust", #7529). After this, arm64 is held by the
+# crate's suite under the filter and not by the image suite.
+name: R7 arm64 image
+on:
+  push:
+    branches: [native/r7-filter]
+permissions:
+  contents: read
+jobs:
+  runtime-image-arm64:
+    name: Runtime image on arm64, under the runner's filter
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Build the Locus image on arm64
+        uses: ./.github/actions/image-build
+        with:
+          image: locus
+          write: 'false'
+      - name: Load the Locus containers' AppArmor profile
+        run: scripts/ci/apparmor-profile.sh
+      - name: The image's architecture and Docker
+        run: |
+          set -euo pipefail
+          docker tag cyfr-locus:ci cyfr-locus:runtime
+          docker image inspect cyfr-locus:runtime --format '{{.Architecture}} {{.Os}}'
+          docker version --format '{{.Server.Version}}'; docker info --format '{{.CgroupVersion}}'
+      - name: Runner kills, memory bound, settlement and cleanup
+        run: python3 tests/locus-runtime-image/runners.py cyfr-locus:runtime
+      - name: Each runner in namespaces of its own, under two filters of its own
+        if: ${{ !cancelled() }}
+        run: python3 -I tests/locus-runtime-image/namespace.py cyfr-locus:runtime
+      - name: The credential canary
+        if: ${{ !cancelled() }}
+        run: python3 tests/locus-runtime-image/canary.py cyfr-locus:runtime
+      - name: The runners' memory, measured
+        if: ${{ !cancelled() }}
+        run: python3 tests/locus-runtime-image/memory.py cyfr-locus:runtime --measure 1

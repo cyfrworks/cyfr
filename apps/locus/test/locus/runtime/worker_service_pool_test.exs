@@ -566,21 +566,25 @@ defmodule Locus.Runtime.WorkerServicePoolTest do
                post(context, :kill, %{"execution_id" => "exec_nobody_ran"})
     end
 
-    test "a runner that ends without an exit is reported holding its root and its children",
-         context do
-      {root, runner} = started!(context)
-      write(runner, %{type: :child, execution_id: "exec_child", attempt: "att_child"})
-      wait_until(fn -> "att_child" in elem(WorkerService.status(), 1).attempts end)
+    # By a status, and by SIGSYS, as the kernel ends a runner for a call
+    # outside its own filter: one report each.
+    for ended <- [137, {:signal, "SIGSYS"}] do
+      test "a runner that ends without an exit (#{inspect(ended)}) is reported holding its root and its children",
+           context do
+        {root, runner} = started!(context)
+        write(runner, %{type: :child, execution_id: "exec_child", attempt: "att_child"})
+        wait_until(fn -> "att_child" in elem(WorkerService.status(), 1).attempts end)
 
-      ScriptedKeeper.exit(runner, 137)
+        ScriptedKeeper.exit(runner, unquote(Macro.escape(ended)))
 
-      wait_until(fn -> ScriptedHost.requests(context.host, "runner_exited") != [] end, 5_000)
+        wait_until(fn -> ScriptedHost.requests(context.host, "runner_exited") != [] end, 5_000)
 
-      assert [%{args: %{"attempts" => held} = args}] =
-               ScriptedHost.requests(context.host, "runner_exited")
+        assert [%{args: %{"attempts" => held} = args}] =
+                 ScriptedHost.requests(context.host, "runner_exited")
 
-      assert Enum.sort(held) == Enum.sort([root.attempt, "att_child"])
-      refute Map.has_key?(args, "refusal")
+        assert Enum.sort(held) == Enum.sort([root.attempt, "att_child"])
+        refute Map.has_key?(args, "refusal")
+      end
     end
 
     # The pool tells a runner's assignee the keeper's refusal of it

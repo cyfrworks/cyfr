@@ -340,36 +340,52 @@ defmodule Locus.Runtime.KeeperChannelTest do
     Task.shutdown(sending, :brutal_kill)
   end
 
-  test "a release carries its grace, and a signal-ended runner is reported so", %{
-    keeper: keeper,
-    name: name,
-    dir: dir
-  } do
-    handle = start_handle!(keeper, name)
-    %{"id" => id, "attach" => %{"token" => token}} = request(keeper)
-    spawn_id = String.duplicate("cd", 16)
-    reply(keeper, %{v: 9, type: "spawned", id: id, spawn_id: spawn_id, uid: 30_102, pid: 4243})
-    relay = attach!(dir, token)
-    assert_receive {RunnerProcess, ^handle, :ready}, 5_000
+  # SIGKILL, as any kill ends a runner, and SIGSYS, as the kernel ends one
+  # for a call outside its own filter, which alone is logged as that.
+  for signal <- ["SIGKILL", "SIGSYS"] do
+    test "a release carries its grace, and a runner ended by #{signal} is reported so", %{
+      keeper: keeper,
+      name: name,
+      dir: dir
+    } do
+      signal = unquote(signal)
+      handle = start_handle!(keeper, name)
+      %{"id" => id, "attach" => %{"token" => token}} = request(keeper)
+      spawn_id = String.duplicate("cd", 16)
+      reply(keeper, %{v: 9, type: "spawned", id: id, spawn_id: spawn_id, uid: 30_102, pid: 4243})
+      relay = attach!(dir, token)
+      assert_receive {RunnerProcess, ^handle, :ready}, 5_000
 
-    RunnerProcess.release(handle, 750)
+      RunnerProcess.release(handle, 750)
 
-    assert %{"v" => 9, "type" => "release", "spawn_id" => ^spawn_id, "grace_ms" => 750} =
-             request(keeper)
+      assert %{"v" => 9, "type" => "release", "spawn_id" => ^spawn_id, "grace_ms" => 750} =
+               request(keeper)
 
-    reply(keeper, %{
-      v: 9,
-      type: "exited",
-      spawn_id: spawn_id,
-      code: nil,
-      signal: "SIGKILL",
-      memory: nil
-    })
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          reply(keeper, %{
+            v: 9,
+            type: "exited",
+            spawn_id: spawn_id,
+            code: nil,
+            signal: signal,
+            memory: nil
+          })
 
-    # Its end follows its connection's.
-    :gen_tcp.close(relay)
-    assert_receive {RunnerProcess, ^handle, :closed}, 5_000
-    assert_receive {RunnerProcess, ^handle, {:exited, {:signal, "SIGKILL"}, nil}}, 5_000
+          # Its end follows its connection's.
+          :gen_tcp.close(relay)
+          assert_receive {RunnerProcess, ^handle, :closed}, 5_000
+          assert_receive {RunnerProcess, ^handle, {:exited, {:signal, ^signal}, nil}}, 5_000
+        end)
+
+      filtered =
+        "runner runner_1 was ended by SIGSYS, a system call outside its filter: a call its list " <>
+          "lacks or a guest past its sandbox, either worth a report (spawn #{spawn_id}, signal SIGSYS)"
+
+      if signal == "SIGSYS",
+        do: assert(log =~ filtered),
+        else: refute(log =~ "runner runner_1 was ended by")
+    end
   end
 
   test "a release is written once, and a runner whose owner is gone is followed until it is retired",

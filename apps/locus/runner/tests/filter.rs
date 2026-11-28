@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+//! The runner's own system-call filter (`cyfr_runner::filter`), installed
+//! for real: each case runs in a child of this test binary, which installs
+//! the filter on its thread and then makes the case's call, and the parent
+//! reads how the child ended. A call outside the list, or one inside it
+//! past its bounds, ends the child with SIGSYS; an abort stays an abort; a
+//! failed write is its error; the calls the runner makes run.
+//!
+//! The binary's own tests (`process.rs`, `formula.rs`, `requests.rs`,
+//! `engine.rs`) run the real runner, which installs the filter in `main`:
+//! every one of them runs under it.
+
+// A test prints its own diagnostics to the test harness's standard error
+// (`clippy.toml` refuses `eprintln!` in the runner).
+#![allow(clippy::disallowed_macros)]
+
+use std::io::Write as _;
+use std::os::unix::process::ExitStatusExt as _;
+use std::process::{Command, ExitStatus, Stdio};
+
+const CASE: &str = "CYFR_FILTER_CASE";
+const SIGSYS: i32 = 31;
+
+/// Runs `case` in a child of this binary, under the filter, its standard
+/// error as `stderr` gives it.
+fn child(case: &str, stderr: Stdio) -> ExitStatus {
+    Command::new(std::env::current_exe().expect("this test binary"))
+        .args([
+            "--exact",
+            "a_childs_case",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CASE, case)
+        .stdout(Stdio::null())
+        .stderr(stderr)
+        .status()
+        .expect("the child runs")
+}
+
+fn signal(status: ExitStatus) -> Option<i32> {
+    status.signal()
+}
+
+/// The child's side: install the filter, then make the case's call. A case
+/// whose call is allowed exits 0 after it, or 1 when the call did not do
+/// what it should; one that is not allowed never returns from it.
+#[test]
+fn a_childs_case() {
+    let Ok(case) = std::env::var(CASE) else {
+        return;
+    };
+    cyfr_runner::filter::install().expect("the filter installs");
+    let ok = match case.as_str() {
+        // Outside the list.
+        "socket" => std::net::TcpListener::bind("127.0.0.1:0").is_ok(),
+        "fork" => Command::new("/bin/true").status().is_ok(),
+        // Inside it, past its bounds.
+        "openat-write" => std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/null")
+            .is_ok(),
+        "mprotect-wx" => {
+            let page = vec![0u8; 8192];
+            let at = (page.as_ptr() as usize + 4095) & !4095;
+            // SAFETY: changes the protection of a page this vector owns; the
+            // filter ends the process before the call returns.
+            unsafe {
+                libc::mprotect(
+                    at as *mut libc::c_void,
+                    4096,
+                    libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC,
+                )
+            };
+            true
+        }
+        "mmap-exec" => {
+            // SAFETY: an anonymous mapping this case never touches.
+            unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    4096,
+                    libc::PROT_READ | libc::PROT_EXEC,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            true
+        }
+        "futex-pi" => {
+            let word = std::sync::atomic::AtomicU32::new(0);
+            // SAFETY: a futex call on a word this case owns.
+            unsafe {
+                libc::syscall(
+                    libc::SYS_futex,
+                    word.as_ptr(),
+                    libc::FUTEX_LOCK_PI | libc::FUTEX_PRIVATE_FLAG,
+                    0,
+                    std::ptr::null::<libc::timespec>(),
+                )
+            };
+            true
+        }
+        "ioctl-other" => {
+            let mut size: libc::winsize = libc::winsize {
+                ws_row: 0,
+                ws_col: 0,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            };
+            // SAFETY: a terminal query on standard input into a local.
+            unsafe { libc::ioctl(0, libc::TIOCGWINSZ, &mut size) };
+            true
+        }
+        "prctl-other" => {
+            // SAFETY: a read of the process's dumpable flag.
+            unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
+            true
+        }
+        "tgkill-other" => {
+            // SAFETY: a signal the process ignores, sent to itself.
+            unsafe {
+                libc::syscall(
+                    libc::SYS_tgkill,
+                    libc::getpid(),
+                    libc::syscall(libc::SYS_gettid),
+                    libc::SIGWINCH,
+                )
+            };
+            true
+        }
+        // The abort path: SIGABRT, not SIGSYS.
+        "abort" => std::process::abort(),
+        // A failed write is its error.
+        "write-closed" => matches!(
+            std::io::stderr().write_all(b"a line nobody reads\n"),
+            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe
+        ),
+        // What the runner does: threads (through clone3's ENOSYS and
+        // clone), their names, the files its start reads, a pipe of the
+        // clock, memory, a write and a read.
+        "listed" => {
+            let named = std::thread::Builder::new()
+                .name("filtered".to_owned())
+                .spawn(|| std::thread::available_parallelism().is_ok())
+                .expect("a thread")
+                .join()
+                .expect("the thread's answer");
+            let cgroup = std::fs::read_to_string("/proc/self/cgroup").is_ok();
+            let quota = std::fs::metadata("/proc/self/fd/0").is_ok();
+            let now = std::time::Instant::now();
+            std::thread::sleep(std::time::Duration::from_millis(2)); // sleep-ok: clock_nanosleep under the filter, once
+            let slept = now.elapsed() >= std::time::Duration::from_millis(2);
+            let grown: Vec<u8> = (0..(16 << 20)).map(|i| i as u8).collect();
+            named && cgroup && quota && slept && grown.len() == 16 << 20
+        }
+        other => panic!("no case {other}"),
+    };
+    std::process::exit(if ok { 0 } else { 1 });
+}
+
+#[test]
+fn a_call_outside_the_list_ends_the_process_with_sigsys() {
+    for case in ["socket", "fork"] {
+        let status = child(case, Stdio::null());
+        assert_eq!(signal(status), Some(SIGSYS), "{case}: {status:?}");
+    }
+}
+
+#[test]
+fn a_listed_call_past_its_bounds_ends_the_process_with_sigsys() {
+    for case in [
+        "openat-write",
+        "mprotect-wx",
+        "mmap-exec",
+        "futex-pi",
+        "ioctl-other",
+        "prctl-other",
+        "tgkill-other",
+    ] {
+        let status = child(case, Stdio::null());
+        assert_eq!(signal(status), Some(SIGSYS), "{case}: {status:?}");
+    }
+}
+
+#[test]
+fn an_abort_under_the_filter_is_an_abort() {
+    let status = child("abort", Stdio::null());
+    assert_eq!(signal(status), Some(libc::SIGABRT), "{status:?}");
+}
+
+#[test]
+fn a_write_to_a_closed_log_under_the_filter_is_its_error() {
+    let (reader, writer) = std::io::pipe().expect("a pipe");
+    drop(reader);
+    let status = child("write-closed", Stdio::from(writer));
+    assert_eq!(status.code(), Some(0), "{status:?}");
+}
+
+#[test]
+fn the_calls_the_runner_makes_run_under_the_filter() {
+    let status = child("listed", Stdio::inherit());
+    assert_eq!(status.code(), Some(0), "{status:?}");
+}
+
+#[test]
+fn each_call_is_listed_once_with_its_number() {
+    let list = cyfr_runner::filter::allowed();
+    let mut names: Vec<&str> = list.iter().map(|call| call.name).collect();
+    names.sort_unstable();
+    let total = names.len();
+    names.dedup();
+    assert_eq!(names.len(), total, "a call listed twice");
+    let mut numbers: Vec<i64> = list.iter().map(|call| call.nr).collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    assert_eq!(numbers.len(), total, "two names of one number");
+    cyfr_runner::filter::programs().expect("the programs compile");
+}

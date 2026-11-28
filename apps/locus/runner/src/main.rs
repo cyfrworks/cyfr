@@ -7,8 +7,9 @@
 //! (`cyfr_runner::subtree::serve`) until it ends:
 //! 0 when its control channel ends with nothing running, 1 when it ends
 //! otherwise (after an `exit` frame where it has one to write), 69 when its
-//! engine cannot be built, and 78 when its environment is refused or names
-//! a channel it was not given. A panic aborts it, and its keeper reports
+//! system-call filter cannot be installed or its engine cannot be built,
+//! and 78 when its environment is refused or names a channel it was not
+//! given or cannot connect to. A panic aborts it, and its keeper reports
 //! the exit.
 //!
 //! Its control channel is descriptor 3, or standard input and output when
@@ -79,9 +80,15 @@ fn main() -> ExitCode {
             }
         },
     };
-    // R7 BOOTSTRAP ONLY (removed before the filter lands): marks in a trace
-    // the point where the filter will be installed.
-    let _ = std::fs::symlink_metadata("/cyfr-runner-r7-filter-point");
+    // From here every call the runner makes, on every thread it starts, is
+    // one its list allows (`cyfr_runner::filter`); a runner that cannot
+    // install it does not run.
+    if let Err(unfiltered) = cyfr_runner::filter::install() {
+        cyfr_runner::log_line!(
+            "cyfr-runner: the system-call filter cannot be installed: {unfiltered}"
+        );
+        return ExitCode::from(69);
+    }
     let engine = match Engine::new() {
         Ok(engine) => engine,
         Err(error) => {
