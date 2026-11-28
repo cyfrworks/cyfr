@@ -154,14 +154,40 @@ func TestAnAnswerAsksTheCountForWhatItDeclaresOrTheBound(t *testing.T) {
 
 // No proxy the environment names and no redirect carries a call
 // elsewhere: it reaches the address it names, and a redirect is its
-// answer.
+// answer. The stub listens on an address of the machine's own that is not
+// loopback, which Go's environment proxy would take.
 func TestACallGoesWhereItNamesThroughNoProxyAndNoRedirect(t *testing.T) {
+	ip := ownAddress(t)
+	ln, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://127.0.0.1:1/elsewhere", http.StatusFound)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
 	t.Setenv("http_proxy", "http://127.0.0.1:1")
-	url, _ := cyfrStub(t, func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "http://127.0.0.1:1/elsewhere", http.StatusFound)
-	})
-	if got := post(NewHostClient(), url, nil); got.Status != http.StatusFound {
+	t.Setenv("NO_PROXY", "")
+	t.Setenv("no_proxy", "")
+	if got := post(NewHostClient(), "http://"+ln.Addr().String(), nil); got.Status != http.StatusFound {
 		t.Fatalf("a call through the environment's proxy or a redirect answered %+v", got)
 	}
+}
+
+// ownAddress is an IPv4 address of this machine's that is not loopback.
+func ownAddress(t *testing.T) string {
+	t.Helper()
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && !n.IP.IsLoopback() && n.IP.To4() != nil {
+			return n.IP.String()
+		}
+	}
+	t.Fatal("this machine has no IPv4 address but loopback")
+	return ""
 }
