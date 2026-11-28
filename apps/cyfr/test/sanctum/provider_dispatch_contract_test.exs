@@ -14,7 +14,7 @@ defmodule Sanctum.ProviderDispatchContractTest do
 
   alias Sanctum.Provider
 
-  @tool_names ~w(session athanor shared_thread invitation door directory oauth key
+  @tool_names ~w(session athanor shared_thread invitation door oauth key
                   tincture_visibility webhook vault profile pairing
                   confirmation share question)
 
@@ -58,7 +58,6 @@ defmodule Sanctum.ProviderDispatchContractTest do
       "mark_admin",
       "clear_admin"
     ],
-    "directory" => ["tombstone"],
     "oauth" => ["set_client", "list", "delete_client"],
     "key" => ["create", "get", "list", "revoke", "rotate", "reenable"],
     "tincture_visibility" => ["get"],
@@ -88,7 +87,6 @@ defmodule Sanctum.ProviderDispatchContractTest do
     "shared_thread" => "Unknown action: shared_thread.___no_such_action___",
     "invitation" => "Unknown action: invitation.___no_such_action___",
     "door" => "Unknown action: door.___no_such_action___",
-    "directory" => "Unknown action: directory.___no_such_action___",
     "oauth" => "Invalid oauth action. Use: set_client, list, or delete_client",
     "key" => "Invalid key action. Use: create, get, list, revoke, rotate, or reenable",
     "tincture_visibility" => "Invalid tincture_visibility action. Use: get",
@@ -106,7 +104,7 @@ defmodule Sanctum.ProviderDispatchContractTest do
   }
 
   describe "tools/0 — frozen surface" do
-    test "exactly these 16 tools, in order" do
+    test "exactly these 15 tools, in order" do
       assert Enum.map(Provider.tools(), & &1.name) == @tool_names
     end
 
