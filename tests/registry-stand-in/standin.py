@@ -10,20 +10,25 @@
 # read for its fields alone. CYFR's client verifies every chain it reads
 # (Sanctum.Directory.Client, resolve/3), so honest use behaves as at
 # cyfr.run. It is the account service of each release cell
-# (tests/release-boot/release.sh) and of the proofs' dir.test behind a TLS
-# front (tests/identity-proof/front.sh `identity_standin`). The handle
-# proof (tests/handle-proof) runs the real registry, which proves the
-# signed requests with cyfr.run's own tests, and the install-screen
-# proof's box serves its own accounts.
+# (tests/release-boot/release.sh), of the proofs' dir.test behind a TLS
+# front (tests/identity-proof/front.sh `identity_standin`), and of the
+# install-screen proof's box, in its guest, on TLS of its own (--tls,
+# tests/install-screen-proof/lib.sh `account_standin`). The handle proof
+# (tests/handle-proof) runs the real registry, which proves the signed
+# requests with cyfr.run's own tests.
 #
 #   python3 -I tests/registry-stand-in/standin.py --address A --port P \
 #     --state FILE --ready-file R [--origin URL] [--directory URL] \
-#     [--pages DIR]
+#     [--pages DIR] [--tls CERT KEY]
 #
 # It listens on A:P (P 0 takes a free port) and writes the port it took,
 # and a line feed, to R once it serves. It stops on SIGTERM and SIGINT.
-# Its origin is --origin URL, the https origin a front reaches it at, such
-# as https://dir.test, else http://A:P, its own listener.
+# With --tls its listener speaks TLS with the certificate CERT (a PEM
+# file, its chain after it) and the key KEY, where no front stands; each
+# connection's handshake is made in the thread that answers it. Its origin
+# is --origin URL, the https origin a front or its own TLS reaches it at,
+# such as https://dir.test, else its own listener, http://A:P, or
+# https://A:P with --tls.
 #
 # The registry (the shapes of tests/fixtures/registry_wire.json):
 #   GET  /v1/handles/{h}               the handle's answer, cyfr-handle/v1,
@@ -99,6 +104,7 @@ import json
 import os
 import re
 import signal
+import ssl
 import sys
 import threading
 import urllib.parse
@@ -600,14 +606,20 @@ def main(argv):
     parser.add_argument("--origin")
     parser.add_argument("--directory")
     parser.add_argument("--pages")
+    parser.add_argument("--tls", nargs=2, metavar=("CERT", "KEY"))
     args = parser.parse_args(argv)
 
     pages = read_pages(args.pages) if args.pages is not None else None
 
     server = http.server.ThreadingHTTPServer((args.address, args.port), Handler)
     server.daemon_threads = True
+    if args.tls:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(*args.tls)
+        server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
     port = server.server_address[1]
-    origin = args.origin or "http://%s:%d" % (args.address, port)
+    origin = args.origin or "%s://%s:%d" % ("https" if args.tls else "http", args.address, port)
     registry = urllib.parse.urlsplit(origin).netloc if args.origin else args.address
     directory = args.directory or origin
     state = State(args.state, directory)

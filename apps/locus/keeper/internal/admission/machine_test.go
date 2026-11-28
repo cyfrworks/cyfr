@@ -470,3 +470,111 @@ func TestAHeldVMIsNotAtRestAndRestsFromItsLetGo(t *testing.T) {
 		t.Fatalf("asked %v to give way, want b, at rest longer than a let go at 24", ev.GiveWay)
 	}
 }
+
+// The ledger of a person's VM beside the warm floor (the image suite's
+// ledger cases run with no floor kept): the runtime's fresh runner keeps F,
+// and the person's VM, whose guest is the work pool less F as the keeper
+// sizes it, is charged in what W leaves beside F. At every step the
+// report's floor is F, its used the sum of every charge outside the floor,
+// and what is free W less both. A first session boots the VM with its
+// reservation; a second joins and adds nothing but its start; at a full
+// pool another person's start is refused while the first person's sessions
+// live, and once they have ended their idle VM gives way to it; with every
+// VM released, free is what it was before the first boot.
+func TestTheLedgerOfAPersonsVMBesideTheFloor(t *testing.T) {
+	work := uint64(1536 * mib)
+	guest := work - FloorBytes
+	first := Allowance(Session) + MachineBytes(guest)
+	l := New(work, true)
+	floor := runner("runtime")
+	spawned(t, l, floor, 0, 30*mib)
+	var places []*Entry
+	step := func(name string, s float64, want uint64) {
+		t.Helper()
+		var sum uint64
+		for _, e := range places {
+			if slices.Contains(l.admitted, e) {
+				sum += l.charge(e, at(s))
+			}
+		}
+		r := l.Report("backends", 0, at(s))
+		var counted uint64
+		for _, c := range r.Counters {
+			counted += c.Bytes
+		}
+		if r.Work != work || r.Floor != FloorBytes || r.Used != want || r.Used != sum ||
+			free(l, s) != work-FloorBytes-want || counted > r.Used {
+			t.Fatalf("%s: work %d, floor %d, used %d, free %d, counted %d; want floor %d, used %d (the charges' sum %d), "+
+				"free %d", name, r.Work, r.Floor, r.Used, free(l, s), counted, FloorBytes, want, sum, work-FloorBytes-want)
+		}
+	}
+	step("before the first boot", 0, 0)
+
+	// A first session boots the person's VM: it holds a session's
+	// allowance and the VM's own, then the VM's reading alone.
+	m := NewMachine("backends", "ath_a", guest, "vm-a")
+	a := inVM(m, "p1")
+	places = append(places, m, a)
+	admitted(t, l.Place(a, at(1)), a)
+	step("a first session's start", 1, first)
+	l.Spawned(m, at(2))
+	l.Read(m, 200*mib, false, at(2))
+	l.Spawned(a, at(3))
+	l.Read(a, 90*mib, false, at(3))
+	step("the VM starting", 5, first)
+	l.Read(m, 450*mib, false, at(13.5))
+	step("the VM's reading", 13.5, 450*mib)
+
+	// A second session joins: its start holds its allowance above the VM's
+	// reading, then the VM's reading is the charge, its sessions' never
+	// added.
+	b := inVM(m, "p2")
+	places = append(places, b)
+	admitted(t, l.Place(b, at(14)), b)
+	step("a second session's start", 14.5, 450*mib+Allowance(Session))
+	l.Spawned(b, at(14.5))
+	l.Read(b, 60*mib, false, at(15))
+	l.Read(m, 900*mib, false, at(25))
+	l.Read(a, 95*mib, false, at(25))
+	step("two sessions in the VM", 25, 900*mib)
+
+	// Pressure: another person's first start does not fit beside the VM
+	// while its sessions live, is refused at the wait's end, and the busy
+	// VM is never asked to give way.
+	o := NewMachine("backends", "ath_b", guest, "vm-b")
+	c := inVM(o, "q1")
+	if ev := l.Place(c, at(26)); len(ev.Admitted) != 0 || len(ev.GiveWay) != 0 {
+		t.Fatalf("another person's start beside a busy VM: %+v", ev)
+	}
+	ev := l.Tick(at(26 + RoomWait.Seconds()))
+	if len(ev.Refused) != 1 || ev.Refused[0].Entry != c || ev.Refused[0].Held.Need != first ||
+		ev.Refused[0].Held.Free != work-FloorBytes-900*mib || len(ev.Refused[0].Held.Mine) != 0 {
+		t.Fatalf("another person's start at a full pool: %+v, want refused needing %d", ev, first)
+	}
+	step("a start refused", 26+RoomWait.Seconds(), 900*mib)
+	// The first person's sessions end; their VM, at rest, gives way to the
+	// other person's start, which is admitted once it is released.
+	l.Drop(a, at(45))
+	l.Drop(b, at(45))
+	d := inVM(o, "q2")
+	places = append(places, o, d)
+	if ev := l.Place(d, at(46)); !slices.Equal(ev.GiveWay, []*Entry{m}) || len(ev.Admitted) != 0 {
+		t.Fatalf("a start at a full pool beside an idle VM: %+v, want that VM asked", ev)
+	}
+	l.Ending(m, at(46.5))
+	admitted(t, l.Drop(m, at(47)), d)
+	step("the idle VM released, the other's start admitted", 47, first)
+
+	// The last release: with the other VM's session and VM gone, what is
+	// free is what it was before the first boot.
+	l.Spawned(o, at(48))
+	l.Read(o, 300*mib, false, at(48))
+	l.Spawned(d, at(48))
+	l.Drop(d, at(70))
+	l.Ending(o, at(70))
+	l.Drop(o, at(71))
+	step("every VM released", 71, 0)
+	if got := free(l, 71); got != work-FloorBytes {
+		t.Fatalf("after the last release %d is free, want %d as before the first boot", got, work-FloorBytes)
+	}
+}

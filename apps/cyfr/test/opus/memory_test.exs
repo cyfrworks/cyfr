@@ -69,7 +69,7 @@ defmodule Opus.MemoryTest do
       boot: Keyword.get(opts, :boot, @boot),
       budget: 8_000_000,
       work: 6_000_000,
-      floor: 164,
+      floor: 40,
       used: 2_000,
       wall: Keyword.get(opts, :wall, :given),
       counters: counters,
