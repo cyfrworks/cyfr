@@ -1037,6 +1037,19 @@ func PieceHeld(bytes int) int { return Held(bytes, max((bytes+ChunkBytes-1)/Chun
 // workerauth.MaxCallHeaderBytes and as long again escaped.
 func RefusalHeld(bytes int) int { return Held(bytes, 1) + 2*workerauth.MaxCallHeaderBytes }
 
+// HeadHeld is what a service holds of a pinned fetch's head it writes to a
+// runner, headers as it filters them (Prima.RunnerRelay.head_held/1): each
+// name and value at most three times over (its bytes, and in the frame's
+// JSON escaped as long again twice), each pair's punctuation, and the
+// frame's envelope.
+func HeadHeld(headers [][2]string) int {
+	bytes := 0
+	for _, h := range headers {
+		bytes += len(h[0]) + len(h[1])
+	}
+	return 3*bytes + 8*len(headers) + EnvelopeBytes
+}
+
 // AnswerRoom is the room a fetch's ask leaves free in a service's count
 // for the answers (Prima.RunnerRelay.answer_room/0): the largest one ask
 // a service makes of it, CYFR's refusal of an attached fetch at the host

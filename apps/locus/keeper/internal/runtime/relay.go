@@ -13,9 +13,11 @@ import (
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/wire/assignment"
+	"github.com/cyfr/locus/keeper/internal/wire/authority"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 	"github.com/cyfr/locus/keeper/internal/wire/limits"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
+	"github.com/cyfr/locus/keeper/internal/wire/pinned"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/workerauth"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
@@ -52,6 +54,10 @@ type bound struct {
 	boot, member     string
 	hostURL          string
 	limits           limits.Limits
+	edge             authority.Egress
+	deadline         uint64 // the assignment's, Unix milliseconds
+	componentRef     string
+	pins             map[string]heldPin
 }
 
 // attemptFields are what of the attempt a call's header must name as the
@@ -94,8 +100,9 @@ var (
 // whether or not anything of it was sent. The relay keeps no nonces: CYFR
 // refuses one it has seen.
 //
-// A fetch ends fetch_failed: the relay's fetches are not built yet, and
-// this one line is their place.
+// A fetch (fetch.go) goes to the address CYFR pins for it, or, naming a
+// connection, is CYFR's own attached request, each checked again outside
+// the runner and carried under the runner's credit.
 //
 // Its ordinary end, the runner closing its end of the stream, is quiet. Any
 // other (a frame the codec refuses, a check that fails, a write that fails,
@@ -110,12 +117,14 @@ type relay struct {
 }
 
 type relayIn struct {
-	data   []byte
-	ended  bool
-	stop   bool
-	bind   *binding
-	reply  chan error
-	posted *poster
+	data          []byte
+	ended         bool
+	stop          bool
+	bind          *binding
+	reply         chan error
+	posted        *poster
+	fetch         *fetchWord
+	fetchDeadline *uint64
 }
 
 // poster is one host call posted beside the relay: it holds its answer and
@@ -125,6 +134,8 @@ type poster struct {
 	attempt string
 	op      string
 	fields  macenvelope.Message
+	// asked is what an egress_pin asked with, kept with the pin it grants.
+	asked   *heldPin
 	result  Posted
 	grant   *Grant
 	written chan struct{}
@@ -140,12 +151,14 @@ type relayState struct {
 	buffer   []byte
 	attempts map[string]*bound
 	calls    map[*poster]bool
+	fetches  map[uint64]*fetch
 }
 
 func startRelay(p RelayParams) *relay {
 	r := &relay{in: newMailbox[relayIn](), done: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &relayState{r: r, p: p, ctx: ctx, attempts: map[string]*bound{}, calls: map[*poster]bool{}}
+	s := &relayState{r: r, p: p, ctx: ctx, attempts: map[string]*bound{}, calls: map[*poster]bool{},
+		fetches: map[uint64]*fetch{}}
 	go s.run(cancel)
 	return r
 }
@@ -211,6 +224,10 @@ func (s *relayState) handle(in relayIn) (error, bool) {
 		in.reply <- s.bindTo(in.bind)
 	case in.posted != nil:
 		return s.answer(in.posted)
+	case in.fetch != nil:
+		return s.onFetchWord(in.fetch)
+	case in.fetchDeadline != nil:
+		return s.onFetchDeadline(*in.fetchDeadline)
 	case in.data != nil:
 		s.p.Spawn.Taken()
 		return s.readIn(in.data)
@@ -233,7 +250,7 @@ func (s *relayState) bindTo(b *binding) error {
 		}
 		s.channel = channel
 	} else {
-		if len(s.calls) > 0 {
+		if len(s.calls) > 0 || len(s.fetches) > 0 {
 			return errBusy
 		}
 		if err := s.channel.Rebind(b.assignment.Attempt); errors.Is(err, runnerwire.ErrOpen) {
@@ -271,6 +288,8 @@ func boundOf(a assignment.Assignment, keys workerauth.AttemptKeys, hostURL strin
 	return &bound{
 		attempt: keys.Attempt, callKey: keys.Call, sealKey: keys.Seal,
 		boot: a.Boot, member: a.Member, hostURL: hostURL, limits: a.Authority.Limits,
+		edge: a.Authority.Egress, deadline: a.Deadline, componentRef: a.Component.Ref,
+		pins: map[string]heldPin{},
 	}, true
 }
 
@@ -334,12 +353,9 @@ func (s *relayState) onFrame(f runnerwire.Frame) (error, bool) {
 	case runnerwire.KindHostCall:
 		return s.hostCall(f)
 	case runnerwire.KindFetch:
-		// The relay's fetches are not built yet: a fetch ends as one whose
-		// worker ended without an end does. This line is their place.
-		return s.send(runnerwire.Frame{Kind: runnerwire.KindFetchEnd, Attempt: f.Attempt, Re: f.Seq,
-			Error: "fetch_failed"})
+		return s.fetchFrame(f)
 	case runnerwire.KindCredit:
-		return nil, false
+		return s.onCredit(f.Re)
 	case runnerwire.KindClose:
 		s.p.Log.Warn("runner %s closed its relay: %s", s.p.Runner, f.Reason)
 		return fmt.Errorf("the runner closed its relay: %s", f.Reason), true
@@ -358,13 +374,15 @@ func (s *relayState) hostCall(f runnerwire.Frame) (error, bool) {
 	}
 	b := s.attempts[f.Attempt]
 	fields, reason := s.verified(b, f)
+	var args map[string]any
 	if reason == "" {
-		reason = checkedBody(b, fields, f)
+		args, reason = checkedBody(b, fields, f)
 	}
 	if reason != "" {
 		return s.close(reason)
 	}
-	p := &poster{re: f.Seq, attempt: f.Attempt, op: f.Op, fields: fields, written: make(chan struct{})}
+	p := &poster{re: f.Seq, attempt: f.Attempt, op: f.Op, fields: fields, asked: asked(f.Op, args),
+		written: make(chan struct{})}
 	s.calls[p] = true
 	go s.post(p, b.hostURL, f.Header, f.Body)
 	return nil, false
@@ -409,30 +427,43 @@ func (s *relayState) verified(b *bound, f runnerwire.Frame) (macenvelope.Message
 // wire's version, and that a push_deltas' text events are each within the
 // attempt's max_request_size; it answers the reason it closes the channel,
 // or none.
-func checkedBody(b *bound, fields macenvelope.Message, f runnerwire.Frame) string {
+func checkedBody(b *bound, fields macenvelope.Message, f runnerwire.Frame) (map[string]any, string) {
 	plain, err := workerauth.OpenCall(b.sealKey, workerauth.Body, fields, string(f.Body))
 	if err != nil {
-		return "malformed_call"
+		return nil, "malformed_call"
 	}
 	decoded, err := wirejson.Read(plain)
 	if err != nil {
-		return "malformed_call"
+		return nil, "malformed_call"
 	}
 	op, args, err := workerwire.ReadRequestBody(hostCallbacks, decoded)
 	if err != nil || op != f.Op {
-		return "malformed_call"
+		return nil, "malformed_call"
 	}
 	if op == "push_deltas" {
 		if deltas, ok := args["deltas"].([]any); ok {
 			for _, d := range deltas {
 				delta, _ := d.(map[string]any)
 				if event, isText := delta["event"].(string); isText && uint64(len(event)) > b.limits.MaxRequestSize {
-					return "request_too_large"
+					return nil, "request_too_large"
 				}
 			}
 		}
 	}
-	return ""
+	return args, ""
+}
+
+// asked is what an egress_pin asks a pin for, its purpose and its from,
+// which the relay asks again with before it connects a fetch through the
+// pin answered; nothing for any other call, or a request Prima would
+// refuse.
+func asked(op string, args map[string]any) *heldPin {
+	if op != "egress_pin" || !pinned.ReadRequest(args) {
+		return nil
+	}
+	purpose, _ := args["purpose"].(string)
+	from, _ := args["from"].(string)
+	return &heldPin{purpose: purpose, from: from}
 }
 
 // post posts one call to CYFR and waits until the relay has written its
@@ -483,11 +514,37 @@ func (s *relayState) answer(p *poster) (error, bool) {
 	if p.result.Status != 0 {
 		f.Status = p.result.Status
 		f.Body = p.result.Body
-		if p.result.Status == 200 && p.op == "admit_child" {
+		switch {
+		case p.result.Status == 200 && p.op == "admit_child":
 			s.admitted(p)
+		case p.result.Status == 200 && p.asked != nil:
+			s.pinned(p)
 		}
 	}
 	return s.send(f)
+}
+
+// pinned keeps the pin an egress_pin answer grants the attempt, with what
+// it was asked with.
+func (s *relayState) pinned(p *poster) {
+	b := s.attempts[p.attempt]
+	plain, err := workerauth.OpenCall(b.sealKey, workerauth.Answer, p.fields, string(p.result.Body))
+	if err != nil {
+		return
+	}
+	decoded, err := wirejson.Read(plain)
+	if err != nil {
+		return
+	}
+	reading, value, _, _ := workerwire.ReadAnswer(decoded)
+	if reading != workerwire.Answered {
+		return
+	}
+	pin, ok := pinned.Read(value)
+	if !ok {
+		return
+	}
+	b.remember(heldPin{pin: pin, purpose: p.asked.purpose, from: p.asked.from})
 }
 
 // admitted carries the child an admit_child answer admits: its keys open

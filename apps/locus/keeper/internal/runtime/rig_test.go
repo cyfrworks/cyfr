@@ -55,10 +55,6 @@ func component(t *testing.T, name string) []byte {
 	return b
 }
 
-// bounded is a wait sized for a loaded host: a runner's first attach and
-// compile among it.
-const bounded = 60 * time.Second
-
 // rig is one test's service parts: CYFR's stand-in, the keeper (the direct
 // launcher behind a scripted keeper), the count, the log, and what each
 // handle tells its owner.
