@@ -227,9 +227,10 @@ if [ "${1:-}" = --session ]; then
     broke "no six words of the passphrase list were shown"
   WORDS=$(cat "$OUT/six")
   rm -f "$OUT/six"
-  push "Your name, yours for life" || broke "the setup page's name could not be pressed"
   # The terms box follows the second passphrase: the account service names
   # a policy, so no account is made until it is ticked.
+  within 30 sees "I accept the terms" || broke "the setup page did not show the account service's terms"
+  push "Your name, yours for life" || broke "the setup page's name could not be pressed"
   typed boxperson && key Tab && typed "$WORDS" && key Tab && typed "$WORDS" && key Tab && key space && key Return ||
     broke "wtype did not type"
   within 60 sees "saved it" || broke "the setup page did not show the recovery code"

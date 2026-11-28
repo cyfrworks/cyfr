@@ -18,9 +18,9 @@
 # their ERL_INETRC (cells.sh), so no DNS, /etc/hosts or other system
 # configuration is read or changed.
 #
-# The account service of every proof is the cyfr.run stand-in
-# (tests/registry-stand-in/standin.py), serving this tree's account pages,
-# never a CYFR: a CYFR keeps no accounts. The browsers never use a front:
+# The account service of the proofs that source this file is the cyfr.run
+# stand-in (tests/registry-stand-in/standin.py), serving this tree's
+# account pages, never a CYFR: a CYFR keeps no accounts. The browsers never use a front:
 # they reach every home, and the account service as a routed name
 # (harness.sh `browser_routed`), through the harness's own proxy.
 

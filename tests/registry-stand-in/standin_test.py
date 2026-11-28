@@ -235,14 +235,14 @@ def registry_checks():
 # ---- the account pages ---------------------------------------------------------
 
 PAGE_NAMES = [
-    ("new", "new.html", "text/html"),
-    ("sign", "sign.html", "text/html"),
-    ("add", "add.html", "text/html"),
-    ("recover", "recover.html", "text/html"),
-    ("devices", "devices.html", "text/html"),
-    ("sw.js", "sw.js", "text/javascript"),
-    ("account.js", "account.js", "text/javascript"),
-    ("account.css", "account.css", "text/css"),
+    ("new", "new.html", "text/html; charset=utf-8"),
+    ("sign", "sign.html", "text/html; charset=utf-8"),
+    ("add", "add.html", "text/html; charset=utf-8"),
+    ("recover", "recover.html", "text/html; charset=utf-8"),
+    ("devices", "devices.html", "text/html; charset=utf-8"),
+    ("sw.js", "sw.js", "text/javascript; charset=utf-8"),
+    ("account.js", "account.js", "text/javascript; charset=utf-8"),
+    ("account.css", "account.css", "text/css; charset=utf-8"),
 ]
 PAGE_HEADERS = {
     "referrer-policy": "no-referrer",

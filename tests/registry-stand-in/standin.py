@@ -9,11 +9,12 @@
 # or directory entry and enforces no rate window or quota: a request is
 # read for its fields alone. CYFR's client verifies every chain it reads
 # (Sanctum.Directory.Client, resolve/3), so honest use behaves as at
-# cyfr.run. It is every proof's account service: a release cell's own
-# (tests/release-boot/release.sh), and dir.test behind a TLS front
-# (tests/identity-proof/front.sh `identity_standin`). The signed requests
-# are proved against the real registry by cyfr.run's own tests and the
-# host's nightly handle proof (tests/handle-proof).
+# cyfr.run. It is the account service of each release cell
+# (tests/release-boot/release.sh) and of the proofs' dir.test behind a TLS
+# front (tests/identity-proof/front.sh `identity_standin`). The handle
+# proof (tests/handle-proof) runs the real registry, which proves the
+# signed requests with cyfr.run's own tests, and the install-screen
+# proof's box serves its own accounts.
 #
 #   python3 -I tests/registry-stand-in/standin.py --address A --port P \
 #     --state FILE --ready-file R [--origin URL] [--directory URL] \
@@ -106,14 +107,14 @@ MAX_BODY = 16_384
 # Each account page served with --pages: its name under /account/, its
 # file in the bundle and its type, as CYFR builds and cyfr.run serves them.
 PAGES = [
-    ("new", "new.html", "text/html"),
-    ("sign", "sign.html", "text/html"),
-    ("add", "add.html", "text/html"),
-    ("recover", "recover.html", "text/html"),
-    ("devices", "devices.html", "text/html"),
-    ("sw.js", "sw.js", "text/javascript"),
-    ("account.js", "account.js", "text/javascript"),
-    ("account.css", "account.css", "text/css"),
+    ("new", "new.html", "text/html; charset=utf-8"),
+    ("sign", "sign.html", "text/html; charset=utf-8"),
+    ("add", "add.html", "text/html; charset=utf-8"),
+    ("recover", "recover.html", "text/html; charset=utf-8"),
+    ("devices", "devices.html", "text/html; charset=utf-8"),
+    ("sw.js", "sw.js", "text/javascript; charset=utf-8"),
+    ("account.js", "account.js", "text/javascript; charset=utf-8"),
+    ("account.css", "account.css", "text/css; charset=utf-8"),
 ]
 MAX_ENTRY = 16_384
 PAGE_BYTES = 65_536 - 1_024

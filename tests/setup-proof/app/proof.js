@@ -301,7 +301,9 @@ lib.run("setup", {
       })
     await judged("try_again", "after cyfr up in its folder, Try again opens it, signed in as the passkey launch left it, from its own store kept on disk",
       async () => {
-        const up = await ask("up", 330_000)
+        // cyfr up (300 s), then the trust load (120 s, and one last try of
+        // at most 60 s begun inside them), and a margin.
+        const up = await ask("up", 510_000)
         await press(w, "reopen")
         const c = await contentAt(atCYFR, "the CYFR's Prism")
         const live = await waitFor(() => js(c.webContents, `!!document.querySelector("[data-phx-main].phx-connected") || null`), "Prism live")

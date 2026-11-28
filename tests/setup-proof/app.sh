@@ -186,13 +186,9 @@ cleanup() {
   echo "setup app proof: exit $code"
   exit "$code"
 }
-trap cleanup EXIT
-trap 'exit 130' INT TERM
-failed() { echo "FAIL $1"; exit 1; }
-
-# The account service, dir.test: the run's authority, its front's address
-# and the names the folders' CYFRs resolve it by. release.sh asks for an
-# adapter, and no cell of it runs here.
+# The account service's harness (dir.test, below), sourced before the trap
+# whose cleanup stops its front. release.sh asks for an adapter, and no
+# cell of it runs here.
 ADAPTER=sqlite
 WORK="$W/harness"
 mkdir -p "$WORK"
@@ -202,6 +198,12 @@ source "$ROOT/tests/release-boot/release.sh"
 source "$ROOT/tests/browser/harness.sh"
 # shellcheck source=../identity-proof/front.sh
 source "$ROOT/tests/identity-proof/front.sh"
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+failed() { echo "FAIL $1"; exit 1; }
+
+# The account service, dir.test: the run's authority, its front's address
+# and the names the folders' CYFRs resolve it by.
 GATEWAY="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"
 [[ "$GATEWAY" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || failed "Docker's default bridge has no IPv4 gateway"
 browser_authority
