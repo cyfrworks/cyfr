@@ -171,9 +171,11 @@ func rawCYFR(t *testing.T, answer string, hold <-chan struct{}) string {
 // status, as a lost answer, never with its status.
 func TestARefusalWhoseBodyIsCutShortOrNotReadByItsDeadlineIsLost(t *testing.T) {
 	for _, status := range []string{"413 Payload Too Large", "503 Service Unavailable"} {
-		url := rawCYFR(t, "HTTP/1.1 "+status+"\r\nContent-Length: 100\r\n\r\n0123456789", nil)
-		if got := post(NewHostClient(), url, func(int64) bool { return true }); got.Status != 0 || got.Unsent || len(got.Body) != 0 {
-			t.Errorf("a %s cut short answered %+v", status, got)
+		for _, body := range []string{"0123456789", ""} {
+			url := rawCYFR(t, "HTTP/1.1 "+status+"\r\nContent-Length: 100\r\n\r\n"+body, nil)
+			if got := post(NewHostClient(), url, func(int64) bool { return true }); got.Status != 0 || got.Unsent || len(got.Body) != 0 {
+				t.Errorf("a %s cut short at %d bytes answered %+v", status, len(body), got)
+			}
 		}
 	}
 	hold := make(chan struct{})
