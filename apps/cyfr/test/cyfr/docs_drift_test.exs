@@ -2590,8 +2590,10 @@ defmodule Cyfr.DocsDriftTest do
           }
       end
 
-    # Guards against the scans quietly matching nothing.
-    assert seen.keys >= 5 and seen.variables >= 5 and seen.defaults >= 5, inspect(seen)
+    # Guards against the scans quietly matching nothing. The guides name
+    # few variables since no CYFR serves accounts: the account service's
+    # address and the registry's, which an operator names.
+    assert seen.keys >= 5 and seen.variables >= 1 and seen.defaults >= 5, inspect(seen)
   end
 
   # The identity guide's loss table has no owner in code to drift from; it

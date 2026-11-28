@@ -961,11 +961,25 @@ func sameEntry(a, b shell.ClientRecord) bool {
 // chooser's field and the one the chooser presses by itself (Resume), and
 // that press opens it with the account service its own settings name,
 // reading no sign-in page and asking nothing, cyfr.run or not.
+// A remembered local CYFR whose folder names its own address as its
+// account service opens nothing, and says the app takes an https one: no
+// CYFR serves accounts, its own private address included.
+func TestALocalCYFRNamingItsOwnAddressAsItsAccountServiceIsRefused(t *testing.T) {
+	var running atomic.Bool
+	running.Store(true)
+	a := rememberLocal(t, t.TempDir(), localAddress, &running)
+	got := a.post(t, "/bootstrap/connect", map[string]string{"address": localAddress})
+	want := "The CYFR in " + localFolder + " names " + localAddress + " as its account service. The app takes an https address."
+	if got.Error != want {
+		t.Fatalf("answered %+v, not %q", got, want)
+	}
+	a.quiet(t)
+}
+
 func TestARememberedLocalCYFROpensOnOnePress(t *testing.T) {
 	for _, tc := range []struct{ name, directory, origin string }{
 		{"cyfr.run", account.DefaultDirectory, account.DefaultDirectory},
 		{"another https service", "https://accounts.example.com/cyfr", "https://accounts.example.com"},
-		{"its own", localAddress, localAddress},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var running atomic.Bool

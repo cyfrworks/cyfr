@@ -73,7 +73,6 @@ defmodule Sanctum.Pairing do
   | `:restore_reenable` | a fresh confirmation |
   | `:program_definition` | a fresh confirmation |
   | `:question_always_any` | a fresh confirmation |
-  | `:directory_tombstone` | a fresh confirmation, the platform administrator's |
   | `:platform_admin_marking` | a fresh confirmation, the platform administrator's |
 
   `sensitive?/1` answers the table. `vault_unlock` and `home_transfer`
@@ -127,7 +126,6 @@ defmodule Sanctum.Pairing do
     restore_reenable: :fresh,
     program_definition: :fresh,
     question_always_any: :fresh,
-    directory_tombstone: :fresh,
     platform_admin_marking: :fresh
   }
 
@@ -145,7 +143,6 @@ defmodule Sanctum.Pairing do
           | :restore_reenable
           | :program_definition
           | :question_always_any
-          | :directory_tombstone
           | :platform_admin_marking
 
   @typedoc "A paired client and the certificate it connects under."

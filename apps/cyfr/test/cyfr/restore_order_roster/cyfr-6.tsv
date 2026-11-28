@@ -15,7 +15,7 @@ apps/cyfr/test/cyfr/keyring_rotation_runbook_test.exs	3	pending
 apps/cyfr/test/cyfr/locus_dev_stack_task_test.exs	14	pending
 apps/cyfr/test/cyfr/locus_runtime_key_task_test.exs	7	pending
 apps/cyfr/test/cyfr/platform_settings_roster_test.exs	4	pending
-apps/cyfr/test/cyfr/platform_settings_test.exs	23	pending
+apps/cyfr/test/cyfr/platform_settings_test.exs	17	pending
 apps/cyfr/test/cyfr/providers/settings_test.exs	2	pending
 apps/cyfr/test/cyfr/retention_scheduler_test.exs	2	pending
 apps/cyfr/test/cyfr/retention_staged_revisions_test.exs	2	pending

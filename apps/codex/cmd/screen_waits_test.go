@@ -6,16 +6,21 @@
 package cmd
 
 import (
+	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"html"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -40,12 +45,13 @@ func startHungScreen(t *testing.T, edit ...func(*holder.Record)) *hungScreen {
 	t.Helper()
 	screenProject(t)
 	// The folder's account service too, or a test of making an account asks
-	// cyfr.run: the folder's own CYFR, which Docker never answers for.
+	// cyfr.run: one on this computer, which the folder's client sends
+	// nothing (localFolder.transport).
 	env, err := os.OpenFile(".env", os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = env.WriteString("CYFR_DIRECTORY_URL=" + testPrivateAt + "4321\n")
+	_, err = env.WriteString("CYFR_DIRECTORY_URL=" + unreachedAccounts + "\n")
 	if err = errors.Join(err, env.Close()); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +63,7 @@ func startHungScreen(t *testing.T, edit ...func(*holder.Record)) *hungScreen {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec.Identifier, rec.Directory = "per_"+strings.Repeat("e", 64), testPrivateAt+"4321"
+	rec.Identifier, rec.Directory = "per_"+strings.Repeat("e", 64), unreachedAccounts
 	for _, e := range edit {
 		e(rec)
 	}
@@ -77,6 +83,59 @@ func startHungScreen(t *testing.T, edit ...func(*holder.Record)) *hungScreen {
 	screenPrograms(t, programs)
 	h.runningScreen = startScreen(t)
 	return h
+}
+
+// unreachedAccounts is the hung screen's account service.
+const unreachedAccounts = "https://accounts.localhost"
+
+// screenAccounts is the folder's account service, accounts, as the
+// screen's shell reaches it: the screen makes its shell itself
+// (runScreenShell), whose client reaches an account service this
+// computer's own way, by its own roots and a connection to the service's
+// name (localFolder.transport). The roots trust the test servers'
+// certificate from now on, and that connection reaches accounts here and
+// through no proxy.
+func screenAccounts(t *testing.T, accounts *accounttest.Service) {
+	t.Helper()
+	trustTestServers(accounts.Certificate())
+	at, err := url.Parse(accounts.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := hostPort(at)
+	savedDial, savedProxy := dialTCP, computersProxy
+	t.Cleanup(func() { dialTCP, computersProxy = savedDial, savedProxy })
+	dialTCP = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address == name {
+			address = accounts.Addr()
+		}
+		return savedDial(ctx, network, address)
+	}
+	computersProxy = func(*http.Request) (*url.URL, error) { return nil, nil }
+}
+
+var trustedTestServers sync.Once
+
+// trustTestServers adds certificate, the one every test server answers
+// with, to this process's own roots, once and for the rest of the run:
+// roots set later replace the system's only under GODEBUG
+// x509usefallbackroots, which is read as they are set.
+func trustTestServers(certificate *x509.Certificate) {
+	trustedTestServers.Do(func() {
+		roots, err := x509.SystemCertPool()
+		if err != nil {
+			roots = x509.NewCertPool()
+		}
+		roots.AddCert(certificate)
+		godebug, had := os.LookupEnv("GODEBUG")
+		os.Setenv("GODEBUG", strings.TrimPrefix(godebug+",x509usefallbackroots=1", ","))
+		x509.SetFallbackRoots(roots)
+		if had {
+			os.Setenv("GODEBUG", godebug)
+		} else {
+			os.Unsetenv("GODEBUG")
+		}
+	})
 }
 
 func (h *hungScreen) timesAsked() int {
@@ -213,20 +272,17 @@ func TestScreenShell_TheAppsLockEndsAnUnsavedRecoveryCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	accounts := accounttest.New(t)
-	at, err := url.Parse(accounts.URL())
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The folder's own CYFR serves its accounts, so the test asks no network.
-	home := testPrivateAt + at.Port()
-	env := "CYFR_BROWSER=none\nCYFR_PORT=" + at.Port() + "\nCYFR_SETUP_TOKEN=the-token\nCYFR_DIRECTORY_URL=" + home + "\n" + testLinkLine
+	// The folder's account service is this test's own, so the test asks
+	// no network.
+	accounts := accounttest.NewTLS(t)
+	screenAccounts(t, accounts)
+	port := screenCYFR(t)
+	env := "CYFR_BROWSER=none\nCYFR_PORT=" + port + "\nCYFR_SETUP_TOKEN=the-token\nCYFR_DIRECTORY_URL=" + accounts.URL() + "\n" + testLinkLine
 	if err := os.WriteFile(".env", []byte(env), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	accounts.ServedAt(home)
 	container, err := json.Marshal(map[string]any{"id": "c0ffee", "running": true, "started": "t1", "dir": dir,
-		"ports": map[string]any{at.Port() + "/tcp": []map[string]string{{"HostIp": "127.0.0.1", "HostPort": at.Port()}}}})
+		"ports": map[string]any{port + "/tcp": []map[string]string{{"HostIp": "127.0.0.1", "HostPort": port}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,6 +311,19 @@ func TestScreenShell_TheAppsLockEndsAnUnsavedRecoveryCode(t *testing.T) {
 	if page := h.posted("/saved", url.Values{"proof": {proof[1]}}); !strings.Contains(page, onlyThatPage) {
 		t.Fatalf("the code's proof outlived the app's lock:\n%s", page)
 	}
+}
+
+// screenCYFR is the port of a stand-in for the folder's CYFR on loopback,
+// which answers every request not found.
+func screenCYFR(t *testing.T) string {
+	t.Helper()
+	cyfr := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(cyfr.Close)
+	at, err := url.Parse(cyfr.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at.Port()
 }
 
 // posted is the page a form is answered with, or with no fields the page
@@ -364,19 +433,15 @@ func TestScreenShell_TheNextLockPageNamesTheFolderUpdatedAtItsAddress(t *testing
 		}
 	}
 	compose("0.6.0")
-	accounts := accounttest.New(t)
-	at, err := url.Parse(accounts.URL())
-	if err != nil {
-		t.Fatal(err)
-	}
-	home := testPrivateAt + at.Port()
-	env := "CYFR_BROWSER=none\nCYFR_PORT=" + at.Port() + "\nCYFR_SETUP_TOKEN=the-token\nCYFR_DIRECTORY_URL=" + home + "\n" + testLinkLine
+	accounts := accounttest.NewTLS(t)
+	screenAccounts(t, accounts)
+	port := screenCYFR(t)
+	env := "CYFR_BROWSER=none\nCYFR_PORT=" + port + "\nCYFR_SETUP_TOKEN=the-token\nCYFR_DIRECTORY_URL=" + accounts.URL() + "\n" + testLinkLine
 	if err := os.WriteFile(".env", []byte(env), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	accounts.ServedAt(home)
 	container, err := json.Marshal(map[string]any{"id": "c0ffee", "running": true, "started": "t1", "dir": dir,
-		"ports": map[string]any{at.Port() + "/tcp": []map[string]string{{"HostIp": "127.0.0.1", "HostPort": at.Port()}}}})
+		"ports": map[string]any{port + "/tcp": []map[string]string{{"HostIp": "127.0.0.1", "HostPort": port}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

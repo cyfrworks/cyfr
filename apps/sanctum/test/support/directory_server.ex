@@ -14,7 +14,7 @@ defmodule Sanctum.Test.DirectoryServer do
       answers `handler.(request)`: `{status, headers, body}`, `:close` to
       close without answering, or `:hang` to answer nothing.
     * `start!/2` serves a directory that keeps its logs in an agent, held
-      to `Prima.Identity`'s rules as `Emissary.Web.DirectoryController`
+      to `Prima.Identity`'s rules as an account service
       answers: it registers a genesis, appends an entry naming its head
       (`exists` for one already after its `prev`, `stale_head`,
       `duplicate_key`, `unverified`), serves a log from a position or
@@ -53,6 +53,8 @@ defmodule Sanctum.Test.DirectoryServer do
       case name do
         "metadata.test" -> {:ok, {169, 254, 169, 254}}
         "dir-" <> _ -> {:ok, {127, 0, 0, 1}}
+        # The account service the vectors name (`tests/fixtures/directory_wire.json`).
+        "dir.test" -> {:ok, {127, 0, 0, 1}}
         "loopback.test" -> {:ok, {127, 0, 0, 1}}
         _ -> {:error, :nxdomain}
       end

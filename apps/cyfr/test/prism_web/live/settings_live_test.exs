@@ -269,7 +269,7 @@ defmodule PrismWeb.SettingsLiveTest do
     assert has_element?(activities, "tr", ~r/invitation\.revoke.*failed/s)
   end
 
-  test "the administrator reads the host's decisions, opens one, and closing an account asks a confirmation",
+  test "the administrator reads the host's decisions and opens one, and no form closes an account",
        %{conn: conn} do
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
@@ -294,13 +294,10 @@ defmodule PrismWeb.SettingsLiveTest do
 
     assert has_element?(view, "#host-decision dd", refused.call_id)
 
-    identifier = "per_" <> Prima.Digest.sha256_hex("closed-#{ops.user_id}")
-    view |> form("#tombstone-form", %{"identifier" => identifier}) |> render_submit()
-
-    assert [%{operation: "directory.tombstone"}] =
-             Arca.Repo.all(
-               from(c in Arca.Schemas.PendingConfirmation, where: c.user_id == ^ops.user_id)
-             )
+    # Closing an account for good is its account service's operator's act:
+    # this CYFR keeps none to close.
+    refute has_element?(view, "#tombstone-form")
+    refute render(view) =~ "Close an account"
 
     # Someone who is not the administrator sees neither.
     person = test_user()

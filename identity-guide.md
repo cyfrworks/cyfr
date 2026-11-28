@@ -33,9 +33,7 @@ A CYFR sends your browser to `/account/sign` and `/account/new` with its request
 
 A CYFR sends its people to one account service, the one `CYFR_DIRECTORY_URL` names, `https://cyfr.run` unless the operator names another, and reads every account it admits there. An account lives at one account service, and signs in at the CYFRs that use that one.
 
-Any CYFR can serve its own account service (`CYFR_DIRECTORY_SERVE=writer`, the [configuration guide](configuration-guide.md)) and name itself in `CYFR_DIRECTORY_URL` and `CYFR_REGISTRY_URL`. Its people's passkeys then live at the address that CYFR gives out, its browser address when it has one and otherwise its private address (`http://h-<16 letters and digits>.localhost:<port>`, which only its own computer opens), and every account made there names it, so it keeps that address for good, and losing it loses every account it serves. At a tailnet address, what signing in with the CYFR app on that CYFR's own computer needs is in the [devices guide](devices-guide.md#the-cyfr-app). Its operator can close an account for good: every CYFR that admitted it then ends its sessions and devices, and its name stays reserved.
-
-Such a CYFR serves its people's accounts and names, and no component registry: no component search, no publish tokens, no registry policies and no component storage. Its athanors fill from what CYFR ships, and the components that ship still pull and are still found: a search answers the local matches and says its results are incomplete. What needs the registry does not work there: a pull of a published component, a sync of push tokens on the Registry page, and a publish, which refuses for want of the push token a sync would have minted.
+No CYFR keeps accounts itself: every account lives at an account service outside the CYFRs that admit it, cyfr.run or a registry its operator runs at an address of their own, and a CYFR reads accounts there and serves none. That registry program is not published for operators yet, so a CYFR with no internet, or a household that wants no outside service, cannot be set up today: a CYFR admits its first person with their account. Closing an account for good is the account service operator's act: every CYFR that admitted it then ends its sessions and devices, and its name stays reserved.
 
 The account service is trusted to keep each log in one order and to answer honestly. Signatures stop it forging a change, but a dishonest service could withhold a change or keep answering an old log as current, and nothing detects that.
 
@@ -135,14 +133,12 @@ When the account service cannot be reached past that bound, what a CYFR does fol
 
 ## When a CYFR Is Restored from a Backup
 
-Putting a backup back is the operator's `cyfr restore`, which declares it, and the CYFR retires the authority the backup carried before it admits anything. No CYFR holds a key of yours, so your passkeys and devices still sign you in, unless the restored CYFR serves your account service (below). When you next open it:
+Putting a backup back is the operator's `cyfr restore`, which declares it, and the CYFR retires the authority the backup carried before it admits anything. No CYFR holds a key of yours, so your passkeys and devices still sign you in. When you next open it:
 
 - **You sign in again.** Every session there ended.
 - **Your devices connect again.** Every device connected there was suspended and its certificate revoked; each comes back by connecting as it did the first time, with the same key, and nothing needs approving.
 - **Re-enable your API keys and webhooks** from the restore checklist on your pages, each under a fresh confirmation.
 - **Consent again, and rotate.** Every component's grant asks for consent again from the checklist, and every stored credential needs rotating where it came from and entering again, since the backup's copy may be known. The restore revokes every key you shared: share it again once you have rotated it. Every invitation link still open was revoked. A run open at the backup ended uncertain and is never resumed; start it again.
-
-A CYFR that serves its own account service keeps its people's account logs in its database, which the snapshot holds, so a restore puts each log back as the snapshot held it. A change made after the snapshot (a key added or removed, a recovery code added, everything replaced, an account made) is gone from that service until its person makes it again: a key removed since is listed again until then, and a CYFR that read the later log pauses that person's work there, since the restored log does not hold what it read. Your devices keeping their keys does not keep the log.
 
 ---
 
@@ -161,6 +157,6 @@ The address of each CYFR you use, saved as a tab, a bookmark, a command line's c
 | Every passkey and device | Your account and your name, through your recovery code | At `/account/recover`: add a passkey, and remove the lost keys. |
 | A recovery code, with another one | Everything | Add a new code with the one you hold. The lost code stays valid until you replace everything with a code you hold: until then, whoever finds it can take your account. |
 | Your only recovery code | Your passkeys and devices | Nothing adds a code without one. Your account stands on its passkeys and devices alone: keep more than one, on more than one machine. |
-| A CYFR you use | Your account, your name and every other CYFR | Your account was never there, unless that CYFR serves your account service (next row). The CYFR's own data comes back only from its backup; a CYFR made anew admits you again by its setup or an invitation, with a new athanor. |
+| A CYFR you use | Your account, your name and every other CYFR | Your account was never there. The CYFR's own data comes back only from its backup; a CYFR made anew admits you again by its setup or an invitation, with a new athanor. |
 | The account service, for good | A local or tailnet CYFR's work, on the keys it last read | No key can be added, removed or recovered, and a public CYFR pauses your work. Make a new account at another account service, and be admitted again by each CYFR. |
 | Every passkey, every device and every recovery code at once | Nothing of the account | Start again as a new person, with a new name: a new account, admitted again by each CYFR. |

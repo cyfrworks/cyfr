@@ -30,7 +30,7 @@ defmodule Arca.Users do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Arca.Schemas.{IdentityLogEntry, PersonIdentity, User}
+  alias Arca.Schemas.{PersonIdentity, User}
 
   @type refusal :: {:error, :cross_tenant | :database_error}
   @type write_refusal ::
@@ -163,16 +163,13 @@ defmodule Arca.Users do
   order to change it or to decide by it takes this one lock before it
   reads: a marking or a clearing (`set_platform_admin/4`, and so the
   marking's own check of a deny and its allow), the door's deny and
-  removal (`with_admins_locked/2`), a denial
-  (`Arca.SecurityTransitions.deny_user/3`) and the closure of an account
-  (`closable/2`). Under it the set of administrators and their standing
+  removal (`with_admins_locked/2`) and a denial
+  (`Arca.SecurityTransitions.deny_user/3`). Under it the set of administrators and their standing
   cannot change, so it is counted once, and no order among people's rows
   is needed for it.
 
-  It is taken before any person's or door entry's row. A closure takes it
-  after the directory's lock (`Arca.IdentityLog.tombstone/3` locks its
-  usage row, then runs `closable/2`); no holder of this lock takes the
-  directory's lock or the census lock (`Arca.AthanorCensus`) after it.
+  It is taken before any person's or door entry's row; no holder of this
+  lock takes the census lock (`Arca.AthanorCensus`) after it.
   """
   @spec lock_admins() :: :ok
   # arca:db-raise-ok raises outside a transaction, as its doc says; its caller holds one
@@ -184,8 +181,8 @@ defmodule Arca.Users do
   plane's holder runs (`Arca.Repo.owned/2`), under the administrators'
   lock (`lock_admins/0`), so two changes never each count the other's
   administrator and leave none: clearing the mark of the last
-  administrator who can still act (active, marked, and holding no account
-  this CYFR's directory has closed) is refused `:last_admin`. `by:`
+  administrator who can still act (active and marked) is refused
+  `:last_admin`. `by:`
   (required) is the administrator who asks, read under that lock: one who
   can no longer act is refused `:not_admin`. Only an active person is
   marked (`:not_active`); marking a marked person, or clearing an unmarked
@@ -224,16 +221,16 @@ defmodule Arca.Users do
     do: from(u in User, where: not is_nil(u.platform_admin_at) and u.status == "active")
 
   # The administrator who asks is read under the lock the change holds, so
-  # one whose mark was cleared or whose account was closed since their
-  # session last read it changes nothing.
+  # one whose mark was cleared since their session last read it changes
+  # nothing.
   defp acting(by, marked),
-    do: if(by in standing(marked), do: :ok, else: {:error, :not_admin})
+    do: if(by in marked, do: :ok, else: {:error, :not_admin})
 
   defp markable(%User{status: "active"}, true, _marked), do: :ok
   defp markable(%User{}, true, _marked), do: {:error, :not_active}
 
   defp markable(%User{id: id}, false, marked) do
-    if id in marked and standing(marked -- [id]) == [], do: {:error, :last_admin}, else: :ok
+    if id in marked and marked -- [id] == [], do: {:error, :last_admin}, else: :ok
   end
 
   defp marked(%User{platform_admin_at: %DateTime{}} = user, true), do: {:ok, user}
@@ -287,66 +284,6 @@ defmodule Arca.Users do
   defp named("identifier", identifier) do
     holder = from(p in PersonIdentity, where: p.identifier == ^identifier, select: p.user_id)
     from(u in User, where: u.id in subquery(holder))
-  end
-
-  @doc """
-  Whether the account `identifier` may be closed without leaving this CYFR
-  with no platform administrator who can still act. `{:error, :only_admin}`
-  when the person it names carries the mark and no other administrator can
-  still act; `:ok` otherwise, also for an account no person here holds.
-
-  An administrator who can still act is active, marked, and holds no
-  account this CYFR's directory has closed (a genesis here with `gone_at`);
-  an account another directory keeps has no log here and stands.
-
-  Asked inside the closing transaction (`Arca.IdentityLog.tombstone/3`'s
-  `verify:`), it decides under the directory's lock, after every earlier
-  closure committed, and then under the administrators' lock
-  (`lock_admins/0`), so a change of the mark is decided before or after
-  it, never beside it. Asked alone it reads in a transaction of its own.
-  A read that fails answers `{:error, :database_error}`, which refuses.
-  """
-  @spec closable(Prima.Actor.t(), String.t()) :: :ok | {:error, :only_admin} | refusal()
-  # arca:unscoped-ok the platform administrators are the instance's, held by no athanor.
-  def closable(%Prima.Actor{scope: :platform}, identifier) when is_binary(identifier) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Users.closable", fn ->
-      Arca.Repo.read_transaction(fn ->
-        :ok = lock_admins()
-        marked = Arca.Repo.all(from(u in admins(), select: u.id))
-
-        holder =
-          Arca.Repo.one(
-            from(p in PersonIdentity, where: p.identifier == ^identifier, select: p.user_id)
-          )
-
-        if holder in marked and standing(marked -- [holder]) == [],
-          do: {:error, :only_admin},
-          else: :ok
-      end)
-      |> case do
-        {:ok, answer} -> answer
-        {:error, _} = refused -> refused
-      end
-    end)
-  end
-
-  def closable(%Prima.Actor{}, _identifier), do: {:error, :cross_tenant}
-
-  # Of `user_ids`, those whose account this CYFR's directory has not closed.
-  defp standing([]), do: []
-
-  defp standing(user_ids) do
-    closed =
-      Arca.Repo.all(
-        from(p in PersonIdentity,
-          join: e in IdentityLogEntry,
-          on: e.identifier == p.identifier and e.seq == 0,
-          where: p.user_id in ^user_ids and not is_nil(e.gone_at),
-          select: p.user_id
-        )
-      )
-
-    user_ids -- closed
   end
 
   @doc """
