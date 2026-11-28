@@ -27,26 +27,12 @@ import (
 	"github.com/coder/websocket"
 	"github.com/tailscale/tailcat"
 	"tailscale.com/derp/derpserver"
-	"tailscale.com/envknob"
-	"tailscale.com/net/netcheck"
 	"tailscale.com/net/stun/stuntest"
-	"tailscale.com/syncs"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
 	"tailscale.com/types/nettype"
 )
-
-// The tests reach no network but loopback: magicsock's test knob skips
-// its probes of outside servers, and captive portal detection is stubbed
-// as done, as tailcat's own tests do.
-func TestMain(m *testing.M) {
-	envknob.Setenv("IN_TS_TEST", "true")
-	netcheck.HookStartCaptivePortalDetection.SetForTest(func(context.Context, *netcheck.Client, *tailcfg.DERPMap, tailcfg.DERPRegionID, func(bool)) (<-chan struct{}, func()) {
-		return syncs.ClosedChan(), func() {}
-	})
-	os.Exit(m.Run())
-}
 
 const testPort = 4000
 
@@ -250,34 +236,50 @@ func TestServiceDrop(t *testing.T) {
 }
 
 // A key the tailcat server holds and the service does not, the state a
-// drop between the hook's yes and tailcat's add leaves, is disconnected
-// with no connection made, and never served: not at once, and not once
-// the drop's refusal has lapsed.
+// drop between the hook's yes and tailcat's add leaves, is never served,
+// by the connection gate alone before any sweep has run; the sweep, with
+// no connection made, makes the tailcat server let such a key go; and
+// neither key is served once the drop's refusal would have lapsed. The
+// sweep runs on the service's clock, which stands still until the test
+// moves it.
 func TestServiceServesNoKeyItDoesNotHold(t *testing.T) {
 	t.Parallel()
 	clk := newFakeClock()
 	r := start(t, clk)
-	c := r.client(t, key.NodePrivate{})
-	r.ep.list(c.PublicKey())
-	r.admitted(t, c)
-	if k, held := r.svc.srv.PeerKey(tunnelAddr(c.PublicKey())); !held || k != c.PublicKey() {
-		t.Fatal("the admitted key is not held at its tunnel address")
+	gated := r.client(t, key.NodePrivate{})
+	swept := r.client(t, key.NodePrivate{})
+	r.ep.list(gated.PublicKey(), swept.PublicKey())
+	for _, c := range []*tailcat.Client{gated, swept} {
+		r.admitted(t, c)
+		if k, held := r.svc.srv.PeerKey(tunnelAddr(c.PublicKey())); !held || k != c.PublicKey() {
+			t.Fatal("an admitted key is not held at its tunnel address")
+		}
 	}
-	r.svc.mu.Lock()
-	delete(r.svc.admitted, c.PublicKey())
-	r.svc.mu.Unlock()
-	// The service's sweep, once a second, disconnects it with no
-	// connection made: a state of the library's that no message announces.
-	waitUntil(t, "the tailcat server to let the key go", func() bool {
-		_, held := r.svc.srv.PeerKey(tunnelAddr(c.PublicKey()))
-		return !held
-	})
-	if r.served(c) {
+	forget := func(c *tailcat.Client) {
+		r.svc.mu.Lock()
+		delete(r.svc.admitted, c.PublicKey())
+		r.svc.mu.Unlock()
+	}
+
+	forget(gated)
+	if r.served(gated) {
 		t.Error("a key the service does not hold was served")
 	}
+
+	forget(swept)
+	clk.Advance(time.Second)
+	// The sweep's effect is a state of the library's that no message
+	// announces.
+	waitUntil(t, "the tailcat server to let the key go", func() bool {
+		_, held := r.svc.srv.PeerKey(tunnelAddr(swept.PublicKey()))
+		return !held
+	})
+
 	clk.Advance(6 * time.Second)
-	if r.served(c) {
-		t.Error("a key the service does not hold was served after five seconds")
+	for _, c := range []*tailcat.Client{gated, swept} {
+		if r.served(c) {
+			t.Error("a key the service does not hold was served after five seconds")
+		}
 	}
 	r.ep.mu.Lock()
 	defer r.ep.mu.Unlock()
@@ -636,7 +638,10 @@ func isTimeout(err error) bool {
 }
 
 // relay is tailscale.com's DERP server and a STUN server on loopback, as
-// the one region of a relay map.
+// the one region of a relay map. The tests reach no network but loopback
+// because this map is the only one the service and its clients are given:
+// the service fetches none, and this build compiles in neither captive
+// portal detection nor a port mapper.
 func relay(t *testing.T) *tailcfg.DERPMap {
 	t.Helper()
 	d := derpserver.New(key.NewNode(), logger.Discard)

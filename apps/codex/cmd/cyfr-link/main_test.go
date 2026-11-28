@@ -13,26 +13,38 @@ import (
 )
 
 // A refused environment exits 2 before anything starts, prints nothing
-// to standard output, and names the variable without its value.
+// to standard output, and names the variable without its value; tailcat's
+// debug knob that would print the link's address is one.
 func TestRefusedEnvironment(t *testing.T) {
 	keyText, _, err := link.Mint()
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := map[string]string{
+	good := map[string]string{
 		link.KeyVar:    keyText,
-		link.SecretVar: "not the secret's form " + keyText[8:40],
+		link.SecretVar: strings.Repeat("ab", 32),
 		link.SocketVar: "/run/cyfr-link/endpoint.sock",
 		link.PortVar:   "4000",
 	}
-	var stdout, stderr bytes.Buffer
-	if code := run(context.Background(), func(k string) string { return env[k] }, &stdout, &stderr); code != 2 {
-		t.Errorf("exit %d, want 2", code)
-	}
-	if stdout.Len() != 0 {
-		t.Errorf("printed %q", stdout.String())
-	}
-	if !strings.Contains(stderr.String(), link.SecretVar) || strings.Contains(stderr.String(), keyText[8:40]) {
-		t.Errorf("said %q", stderr.String())
+	for _, row := range []struct{ name, value string }{
+		{link.SecretVar, "not the secret's form " + keyText[8:40]},
+		{"TS_DEBUG_ADDR", "true-" + keyText[8:40]},
+	} {
+		env := map[string]string{row.name: row.value}
+		for k, v := range good {
+			if k != row.name {
+				env[k] = v
+			}
+		}
+		var stdout, stderr bytes.Buffer
+		if code := run(context.Background(), func(k string) string { return env[k] }, &stdout, &stderr); code != 2 {
+			t.Errorf("%s: exit %d, want 2", row.name, code)
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("%s: printed %q", row.name, stdout.String())
+		}
+		if !strings.Contains(stderr.String(), row.name) || strings.Contains(stderr.String(), keyText[8:40]) {
+			t.Errorf("%s: said %q", row.name, stderr.String())
+		}
 	}
 }

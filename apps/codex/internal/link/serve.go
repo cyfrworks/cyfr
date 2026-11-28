@@ -93,11 +93,19 @@ type Config struct {
 
 var secretText = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// debugAddrVar is tailcat's debug knob that prints the server's address,
+// its pre-shared key inside, to the standard log whenever the address is
+// made (tailcat.go:1096-1098, :1145-1148 at v0.8.0), whatever Logf is.
+const debugAddrVar = "TS_DEBUG_ADDR"
+
 // ConfigFromEnv reads the service's configuration from getenv. Every
 // value is required but the region; a refusal names the variable and
 // what it must be, never its value.
 func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	var c Config
+	if getenv(debugAddrVar) != "" {
+		return c, errors.New(debugAddrVar + " is set: with it tailcat prints the link's address, pre-shared key and all, so cyfr-link does not start")
+	}
 	private, psk, err := ParseKey(getenv(KeyVar))
 	if err != nil {
 		return c, err
@@ -151,6 +159,7 @@ type Service struct {
 	ctl     *control // nil while the channel is down
 	downGen int      // counts the channel's downs, so a stale grace does nothing
 	grace   stopper
+	poll    stopper // the next look at the peers
 	conns   map[key.NodePublic]map[*peerConn]struct{}
 	// admitted is the keys allow said yes to and nothing dropped since,
 	// and the one gate: a connection is served only while its key is
@@ -262,6 +271,9 @@ func (s *Service) Close() error {
 	}
 	if s.grace != nil {
 		s.grace.Stop()
+	}
+	if s.poll != nil {
+		s.poll.Stop()
 	}
 	s.mu.Unlock()
 	for _, pc := range open {
@@ -438,11 +450,26 @@ func (s *Service) openControl() (*control, error) {
 	return c, nil
 }
 
-// reportPeers sends the peers when they change and every PeersEvery, on
-// each channel that opens.
+// reportPeers looks at the peers every peersPoll and when nudged: it
+// sweeps the tailcat server's clients and sends the peers when they
+// change and every PeersEvery, on each channel that opens.
 func (s *Service) reportPeers() {
-	tick := time.NewTicker(peersPoll)
-	defer tick.Stop()
+	tick := make(chan struct{}, 1)
+	var schedule func()
+	schedule = func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.ctx.Err() == nil {
+			s.poll = s.clock.AfterFunc(peersPoll, func() {
+				select {
+				case tick <- struct{}{}:
+				default:
+				}
+				schedule()
+			})
+		}
+	}
+	schedule()
 	var sentTo *control
 	var sent peersMessage
 	var at time.Time
@@ -450,7 +477,7 @@ func (s *Service) reportPeers() {
 		select {
 		case <-s.ctx.Done():
 			return
-		case <-tick.C:
+		case <-tick:
 		case <-s.nudge:
 		}
 		s.sweep()
@@ -459,7 +486,7 @@ func (s *Service) reportPeers() {
 			continue
 		}
 		now := s.peersMessage()
-		if c == sentTo && slices.Equal(now.Keys, sent.Keys) && slices.Equal(now.Paths, sent.Paths) && time.Since(at) < PeersEvery {
+		if c == sentTo && slices.Equal(now.Keys, sent.Keys) && slices.Equal(now.Paths, sent.Paths) && s.clock.Now().Sub(at) < PeersEvery {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(s.ctx, writeWithin)
@@ -469,7 +496,7 @@ func (s *Service) reportPeers() {
 			c.close()
 			continue
 		}
-		sentTo, sent, at = c, now, time.Now()
+		sentTo, sent, at = c, now, s.clock.Now()
 	}
 }
 
@@ -827,7 +854,8 @@ func (g *gate) refusedLocked(k key.NodePublic, now time.Time) bool {
 	return ok && now.Before(until)
 }
 
-// clock is the time the service's admission bounds and its grace run on.
+// clock is the time the service's admission bounds, its grace and its
+// looks at the peers run on.
 type clock interface {
 	Now() time.Time
 	AfterFunc(time.Duration, func()) stopper
