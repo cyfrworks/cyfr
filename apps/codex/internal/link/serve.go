@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -82,8 +81,9 @@ type Config struct {
 	Port   uint16
 	// Region is the relay region's number; zero picks the nearest.
 	Region tailcfg.DERPRegionID
-	// DERPMap is the relay regions to pick from; nil is Tailscale's,
-	// fetched at start.
+	// DERPMap is the relay regions to pick from; nil is tailcat's,
+	// fetched from tailcat.DefaultDERPMapURL (https://tailcat.dev/derpmap.json)
+	// at every start, the region set or not.
 	DERPMap *tailcfg.DERPMap
 	// Logf is where the service says what it does; nil is log.Printf.
 	Logf logger.Logf
@@ -152,12 +152,18 @@ type Service struct {
 	downGen int      // counts the channel's downs, so a stale grace does nothing
 	grace   stopper
 	conns   map[key.NodePublic]map[*peerConn]struct{}
-	// admitted is the keys allow said yes to and nothing dropped since:
-	// the tailcat server's connected clients, which it adds for each yes
-	// and forgets only at DisconnectClient. Its Status cannot stand in,
-	// since the WireGuard engine keeps reporting a peer it has had a
-	// session with after the server forgot it.
+	// admitted is the keys allow said yes to and nothing dropped since,
+	// and the one gate: a connection is served only while its key is
+	// here, and a key the tailcat server holds that is not here is
+	// disconnected. tailcat adds a client only after the hook returns,
+	// so a drop in between leaves it holding a key the service dropped.
+	// Its Status cannot stand in for the set, since the WireGuard engine
+	// keeps reporting a peer it has had a session with after the server
+	// forgot it.
 	admitted map[key.NodePublic]bool
+	// afterYes, a test's, runs once allow has said yes and before it
+	// returns, the window in which a drop finds no client to disconnect.
+	afterYes func(key.NodePublic)
 }
 
 // Start starts the tailcat server on cfg's relay region, serves the
@@ -298,6 +304,12 @@ func (s *Service) allow(k key.NodePublic) bool {
 	}
 	s.admitted[k] = true
 	s.poke()
+	if s.afterYes != nil {
+		after := s.afterYes
+		s.mu.Unlock()
+		after(k)
+		s.mu.Lock()
+	}
 	return true
 }
 
@@ -441,6 +453,7 @@ func (s *Service) reportPeers() {
 		case <-tick.C:
 		case <-s.nudge:
 		}
+		s.sweep()
 		c := s.channel()
 		if c == nil {
 			continue
@@ -457,6 +470,20 @@ func (s *Service) reportPeers() {
 			continue
 		}
 		sentTo, sent, at = c, now, time.Now()
+	}
+}
+
+// sweep disconnects every key the tailcat server reports that the
+// service does not hold admitted: a client tailcat added after a drop
+// that came between the hook's yes and the add.
+func (s *Service) sweep() {
+	status := s.srv.Status().Peer
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k := range status {
+		if !s.admitted[k] {
+			s.srv.DisconnectClient(k)
+		}
 	}
 }
 
@@ -537,7 +564,7 @@ func (s *Service) proxy() http.Handler {
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := r.Context().Value(peerKey{}).(key.NodePublic); !ok || underLink(r.URL.Path) {
+		if _, ok := r.Context().Value(peerKey{}).(key.NodePublic); !ok || refusedTarget(r.URL) {
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
@@ -545,17 +572,44 @@ func (s *Service) proxy() http.Handler {
 	})
 }
 
-// underLink reports whether p is /link or under it once its empty and
-// dot segments are resolved, so no spelling a router might take for a
-// path under /link/ is forwarded.
-func underLink(p string) bool {
-	first, _, _ := strings.Cut(strings.TrimPrefix(path.Clean("/"+p), "/"), "/")
+// refusedTarget reports whether a peer's request target is not
+// forwarded: an opaque one, one under /link/, or one holding a dot
+// segment. The path is read both as it is forwarded, split on / with
+// each segment percent-decoded once, as Plug reads it, and as Go decodes
+// it whole; under /link/ means a first non-empty segment of link in
+// either. A dot segment, . or .., refuses whatever follows it: no honest
+// client sends one, and so no router's resolving of them counts.
+func refusedTarget(u *url.URL) bool {
+	if u.Opaque != "" {
+		return true
+	}
+	var forwarded []string
+	for _, seg := range strings.Split(u.EscapedPath(), "/") {
+		decoded, err := url.PathUnescape(seg)
+		if err != nil {
+			return true
+		}
+		forwarded = append(forwarded, decoded)
+	}
+	return linkOrDots(forwarded) || linkOrDots(strings.Split(u.Path, "/"))
+}
+
+func linkOrDots(segs []string) bool {
+	first := ""
+	for _, seg := range segs {
+		if seg == "." || seg == ".." {
+			return true
+		}
+		if first == "" {
+			first = seg
+		}
+	}
 	return first == "link"
 }
 
 // peerListener is the tunnel port's listener: it accepts only connections
-// whose peer the tailcat server knows, and tracks each by its peer so a
-// drop can close them.
+// whose peer is admitted, and tracks each by its peer, in the same
+// critical section, so a drop closes every connection it let through.
 type peerListener struct {
 	net.Listener
 	s *Service
@@ -568,12 +622,18 @@ func (l *peerListener) Accept() (net.Conn, error) {
 			return nil, err
 		}
 		k, ok := l.s.srv.PeerKey(c.RemoteAddr())
-		if !ok || l.s.gate.refused(k) {
+		if !ok {
+			c.Close()
+			continue
+		}
+		l.s.mu.Lock()
+		if !l.s.admitted[k] {
+			l.s.srv.DisconnectClient(k)
+			l.s.mu.Unlock()
 			c.Close()
 			continue
 		}
 		pc := &peerConn{Conn: c, key: k, s: l.s}
-		l.s.mu.Lock()
 		if l.s.conns[k] == nil {
 			l.s.conns[k] = map[*peerConn]struct{}{}
 		}

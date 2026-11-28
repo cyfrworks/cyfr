@@ -150,10 +150,11 @@ func TestServiceAdmitsListedKeysAlone(t *testing.T) {
 	}
 }
 
-// A peer's request under /link/, however its path is spelled, is answered
-// 403 by the service and never reaches the endpoint, which sees only the
-// service's own control channel; a path that only begins with "link", or
-// has it further down, is forwarded.
+// A peer's request under /link/, however its path is spelled, one with a
+// dot segment, and one with an opaque target are answered 403 by the
+// service and never reach the endpoint, which sees only the service's own
+// control channel; a path that only begins with "link", or has it further
+// down, is forwarded.
 func TestServiceForwardsNoControlPath(t *testing.T) {
 	t.Parallel()
 	r := start(t, nil)
@@ -161,7 +162,11 @@ func TestServiceForwardsNoControlPath(t *testing.T) {
 	r.ep.list(c.PublicKey())
 	r.admitted(t, c)
 	hc := httpVia(c)
-	for _, path := range []string{"/link/control", "/link/", "/link", "/link/other", "//link/control", "/%6Cink/control", "/link%2Fcontrol", "/./link/control", "/x/../link/control"} {
+	for _, path := range []string{
+		"/link/control", "/link/", "/link", "/link/other", "//link/control", "/%6Cink/control", "/link%2Fcontrol",
+		"/./link/control", "/x/../link/control", "/link/../control", "/link/%2e%2e/control", "/link/..%2Fcontrol",
+		"/link/..", "/x/%2e%2e/link/control",
+	} {
 		resp, err := hc.Get("http://" + r.host() + path)
 		if err != nil {
 			t.Fatalf("%s: %v", path, err)
@@ -176,7 +181,13 @@ func TestServiceForwardsNoControlPath(t *testing.T) {
 	}); err == nil {
 		t.Error("a peer opened the control channel")
 	}
-	for _, path := range []string{"/linked", "/x/link/control"} {
+	opaque := r.dial(t, c)
+	fmt.Fprintf(opaque, "GET x:link/control HTTP/1.1\r\nHost: %s\r\n\r\n", r.host())
+	opaque.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if resp, err := http.ReadResponse(bufio.NewReader(opaque), nil); err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Errorf("an opaque target answered %v, %v", resp, err)
+	}
+	for _, path := range []string{"/linker", "/x/link/control"} {
 		resp, err := hc.Get("http://" + r.host() + path)
 		if err != nil {
 			t.Fatal(err)
@@ -186,7 +197,7 @@ func TestServiceForwardsNoControlPath(t *testing.T) {
 	r.ep.await(t, "the forwarded requests", func() bool { return len(r.ep.requests) == 2 })
 	r.ep.mu.Lock()
 	defer r.ep.mu.Unlock()
-	if paths := []string{r.ep.requests[0].path, r.ep.requests[1].path}; !slices.Equal(paths, []string{"/linked", "/x/link/control"}) {
+	if paths := []string{r.ep.requests[0].path, r.ep.requests[1].path}; !slices.Equal(paths, []string{"/linker", "/x/link/control"}) {
 		t.Errorf("the endpoint saw %v", paths)
 	}
 	if len(r.ep.opens) != 1 {
@@ -235,6 +246,86 @@ func TestServiceDrop(t *testing.T) {
 	}
 	if n := r.ep.askedCount(hexKey(c.PublicKey())); n != asked {
 		t.Errorf("the dropped key was asked about %d times more while its refusal was remembered", n-asked)
+	}
+}
+
+// A key the tailcat server holds and the service does not, the state a
+// drop between the hook's yes and tailcat's add leaves, is never served:
+// not at once, and not once the drop's refusal has lapsed.
+func TestServiceServesNoKeyItDoesNotHold(t *testing.T) {
+	t.Parallel()
+	clk := newFakeClock()
+	r := start(t, clk)
+	c := r.client(t, key.NodePrivate{})
+	r.ep.list(c.PublicKey())
+	r.admitted(t, c)
+	r.svc.mu.Lock()
+	delete(r.svc.admitted, c.PublicKey())
+	r.svc.mu.Unlock()
+	if r.served(c) {
+		t.Error("a key the service does not hold was served")
+	}
+	clk.Advance(6 * time.Second)
+	if r.served(c) {
+		t.Error("a key the service does not hold was served after five seconds")
+	}
+	r.ep.mu.Lock()
+	defer r.ep.mu.Unlock()
+	if len(r.ep.requests) != 0 {
+		t.Errorf("the endpoint saw %v", r.ep.requests)
+	}
+}
+
+// A drop that the service takes after its hook said yes and before tailcat
+// adds the client, and so before the client's first connection, leaves
+// nothing forwarded, then or after the drop's refusal has lapsed.
+func TestServiceDropBeforeTheFirstConnection(t *testing.T) {
+	t.Parallel()
+	clk := newFakeClock()
+	r := start(t, clk)
+	c := r.client(t, key.NodePrivate{})
+	r.ep.list(c.PublicKey())
+	r.svc.mu.Lock()
+	r.svc.afterYes = func(k key.NodePublic) {
+		// tailcat's goroutine, not the test's: it fails with Error alone.
+		r.ep.list()
+		r.ep.mu.Lock()
+		ws := r.ep.ctl
+		r.ep.mu.Unlock()
+		b, _ := json.Marshal(endpointMessage{Type: "drop", Key: hexKey(k)})
+		if err := ws.Write(context.Background(), websocket.MessageText, b); err != nil {
+			t.Error(err)
+			return
+		}
+		// The drop is the control reader's: the hook holds tailcat's add
+		// back until the service has taken it, a state of the service's
+		// own that no message announces, checked every millisecond.
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+			r.svc.mu.Lock()
+			taken := !r.svc.admitted[k]
+			r.svc.mu.Unlock()
+			if taken {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Error("waited 10s for the service to take the drop")
+				return
+			}
+		}
+	}
+	r.svc.mu.Unlock()
+	r.admitted(t, c)
+	if r.served(c) {
+		t.Error("the dropped client's first connection was served")
+	}
+	clk.Advance(6 * time.Second)
+	if r.served(c) {
+		t.Error("the dropped client was served after five seconds")
+	}
+	r.ep.mu.Lock()
+	defer r.ep.mu.Unlock()
+	if len(r.ep.requests) != 0 {
+		t.Errorf("the endpoint saw %v", r.ep.requests)
 	}
 }
 
