@@ -113,10 +113,6 @@ defmodule Cyfr.Platform.Settings.Roster do
   # The Logger levels, most to least severe: the log level's closed set.
   @levels ~w(emergency alert critical error warning notice info debug)
 
-  # Whether this node serves a directory: not at all, as the one writer
-  # of the identifiers it orders, or as a mirror of their history.
-  @directory_serve %{"off" => :off, "writer" => :writer, "mirror" => :mirror}
-
   # The largest byte count a quota takes: 1 PiB.
   @max_bytes 1_125_899_906_842_624
 
@@ -168,7 +164,7 @@ defmodule Cyfr.Platform.Settings.Roster do
     {"CYFR_DB_POOL_SIZE", "The database connection pool's size (default 20)."},
     {"CYFR_DB_SSL", "TLS to the PostgreSQL server (default off)."},
     {"CYFR_DIRECTORY_URL",
-     "The account service this deployment's people sign in through, whose account pages a browser is sent to and whose accounts this CYFR reads: an `https` URL, or an `http` one on this machine's loopback (this CYFR's own private name, `127.0.0.0/8` or `::1`), since loopback has no network path for TLS to protect and an account service is trusted only to order signed entries; the address is still reached only when `CYFR_PRIVATE_EGRESS_TARGETS` lists it, and accounts made there sign in at no CYFR on another machine. Default `https://cyfr.run` in every build, the account service cyfr.run hosts, whose registry takes requests only from the accounts it keeps. Choosing another is a choice about how long an account lasts. A malformed value, `http` on any other host, or one longer than 1,024 bytes refuses the boot."},
+     "The account service this deployment's people sign in through, whose account pages a browser is sent to and whose accounts this CYFR reads: an `https` URL, or an `http` one on this machine's loopback (`127.0.0.0/8` or `::1`), since loopback has no network path for TLS to protect and an account service is trusted only to order signed entries; the address is still reached only when `CYFR_PRIVATE_EGRESS_TARGETS` lists it, and accounts made there sign in at no CYFR on another machine. Default `https://cyfr.run` in every build, the account service cyfr.run hosts, whose registry takes requests only from the accounts it keeps; another is a registry its operator runs, since no CYFR keeps accounts itself. Choosing another is a choice about how long an account lasts. A malformed value, `http` on any other host, or one longer than 1,024 bytes refuses the boot."},
     {"CYFR_HOST",
      "CYFR's hostname, which `cyfr access browser` writes with the kind: `localhost` with none, the tailnet machine's name (`<machine>.<tailnet>.ts.net`) with `tailnet`, and the domain with `domain` (the name Caddy's certificate names) and `proxy` (the name your own proxy serves). The boot refuses a host the kind does not allow."},
     {"CYFR_HOST_API_BIND",
@@ -216,7 +212,7 @@ defmodule Cyfr.Platform.Settings.Roster do
     {"CYFR_PUBLIC_URL",
      "CYFR's browser address, exactly `https://<CYFR_HOST>`, which `cyfr access browser` writes with the kind; with none CYFR has no such setting and no browser address. A webhook's URL, a copied address and an invitation's link are at it when it is set, and at the private address when it is not."},
     {"CYFR_REGISTRY_URL",
-     "The component registry: a host name or IPv4 address, with an optional port and an optional path a proxy serves it under, whose segments are not empty and which does not end in `/` (default `cyfr.run` in every build), which a person's registry requests are signed for and names resolve at. Every CYFR names one and calls it: cyfr.run, or its own, which an install cut off from the internet names. A CYFR that serves an account service (`CYFR_DIRECTORY_SERVE`) and names itself here answers its people's names and serves no components. A registry it cannot reach is answered as unavailable, and an athanor fills from what CYFR ships without it. An IPv6 address is not one, since a signed registry request names its registry by a host name's grammar; any other value, and `none` in any case, refuses the boot."},
+     "The component registry: a host name or IPv4 address, with an optional port and an optional path a proxy serves it under, whose segments are not empty and which does not end in `/` (default `cyfr.run` in every build), which a person's registry requests are signed for and names resolve at. Every CYFR names one and calls it: cyfr.run, or a registry its operator runs. A registry it cannot reach is answered as unavailable, and an athanor fills from what CYFR ships without it. An IPv6 address is not one, since a signed registry request names its registry by a host name's grammar; any other value, and `none` in any case, refuses the boot."},
     {"CYFR_REQUIRE_SIGNED_PULLS",
      "Refuse a component pull whose OCI signature cannot be verified (default off: the component is stored as unverified)."},
     {"CYFR_S3_ACCESS_KEY_ID", "The object store's access key ID, with `CYFR_STORAGE=s3`."},
@@ -385,14 +381,6 @@ defmodule Cyfr.Platform.Settings.Roster do
       "How long one frame credential lives before it is refused, in seconds; the shell renews a running frame's before then.",
     "frame_invocation_max" => "The invocations one tincture frame may make per window.",
     "frame_invocation_window_ms" => "The frame invocation limit's window, in milliseconds.",
-    "directory_serve" =>
-      "Whether this CYFR serves an account service: `off`, `writer` (the one writer of the accounts it keeps, with their names and account pages) or `mirror` (their history, accepting no write). Either way it serves no component registry: no component search, publish tokens, registry policies or component storage.",
-    "directory_max_identities" =>
-      "Accounts an account service this CYFR serves keeps; at capacity a new account is refused, while existing accounts and their recovery stay available.",
-    "directory_log_bytes" =>
-      "Bytes an account service this CYFR serves keeps across its accounts' logs; existing history is never deleted to meet a lowered quota.",
-    "directory_recovery_reserve_bytes" =>
-      "Bytes of `directory_log_bytes` kept for the changes a recovery code signs to an existing account, which a new account and a change signed by a passkey or device never spend; below `directory_log_bytes`.",
     "identity_freshness_seconds" =>
       "How long this CYFR acts on the keys it last read of an account before reading them again at its account service, in seconds: how long a removed key can still act here. Past it, with the account service unreachable, a public CYFR pauses that person's work and a local or tailnet one keeps the keys it last read.",
     "device_cert_seconds" =>
@@ -716,38 +704,6 @@ defmodule Cyfr.Platform.Settings.Roster do
       ),
 
       # ——— identity, devices and confirmation: Sanctum's, refused stale ———
-      %Entry{
-        key: "directory_serve",
-        app: :sanctum,
-        variable: "CYFR_DIRECTORY_SERVE",
-        type: :atom,
-        default: :off,
-        validator: &directory_serve/1,
-        group: :directory,
-        scope: :live,
-        stale: :refuse
-      },
-      identity(
-        :directory_max_identities,
-        :integer,
-        100_000,
-        whole(1..1_000_000_000, "identifiers"),
-        :directory
-      ),
-      identity(
-        :directory_log_bytes,
-        :integer,
-        1_073_741_824,
-        byte_count(1..@max_bytes),
-        :directory
-      ),
-      identity(
-        :directory_recovery_reserve_bytes,
-        :integer,
-        10_485_760,
-        byte_count(1..@max_bytes),
-        :directory
-      ),
       identity(
         :identity_freshness_seconds,
         :duration_s,
@@ -814,10 +770,10 @@ defmodule Cyfr.Platform.Settings.Roster do
     }
   end
 
-  # A security window or a directory quota Sanctum reads through
+  # A security window Sanctum reads through
   # `Arca.PlatformSettings.effective/1`. Each refuses a stale value, and
-  # none is zero: a window of no time or a quota of nothing is a
-  # misconfiguration, not a way to turn one off.
+  # none is zero: a window of no time is a misconfiguration, not a way to
+  # turn one off.
   defp identity(key, type, default, validator, group) do
     %Entry{
       key: Atom.to_string(key),
@@ -874,15 +830,6 @@ defmodule Cyfr.Platform.Settings.Roster do
     do: {:ok, String.to_existing_atom(text)}
 
   defp level(_other), do: {:error, "must be a Logger level: #{Enum.join(@levels, ", ")}"}
-
-  defp directory_serve(value) when is_atom(value) and not is_nil(value),
-    do: directory_serve(Atom.to_string(value))
-
-  defp directory_serve(text) when is_binary(text) and is_map_key(@directory_serve, text),
-    do: {:ok, Map.fetch!(@directory_serve, text)}
-
-  defp directory_serve(_other),
-    do: {:error, "must be one of off, writer, mirror"}
 
   defp label(text) when is_binary(text) do
     trimmed = String.trim(text)
@@ -949,101 +896,6 @@ defmodule Cyfr.Platform.Settings.Roster do
   """
   @spec defaults() :: %{String.t() => %{default: term(), stale: :refuse | :serve}}
   def defaults, do: Map.new(entries(), &{&1.key, %{default: &1.default, stale: &1.stale}})
-
-  # Settings whose values bound each other: the first key's value is
-  # strictly below the second's.
-  @below [{"directory_recovery_reserve_bytes", "directory_log_bytes"}]
-
-  @doc """
-  The settings whose values bound each other, as `{key, other}`: `key`'s
-  value must be strictly below `other`'s. The recovery reserve is part of
-  the log quota, so it is below it.
-  """
-  @spec below() :: [{String.t(), String.t()}]
-  def below, do: @below
-
-  @doc """
-  `key`'s value in `values` (store key to value, each as it would take
-  effect) held to every pair of `below/0` it is in: `:ok`, or
-  `{:error, form}`, the form `key`'s value must take, naming the other
-  setting and its value. A pair `values` does not hold both of is not
-  checked.
-  """
-  @spec check_below(String.t(), %{String.t() => term()}) :: :ok | {:error, String.t()}
-  def check_below(key, values) when is_binary(key) and is_map(values) do
-    Enum.find_value(@below, :ok, fn {low, high} ->
-      with true <- key in [low, high],
-           {:ok, value} when is_integer(value) <- Map.fetch(values, low),
-           {:ok, bound} when is_integer(bound) <- Map.fetch(values, high),
-           true <- value >= bound do
-        if key == low,
-          do: {:error, "must be below #{high} (#{bound})"},
-          else: {:error, "must be above #{low} (#{value})"}
-      else
-        _holds_or_absent -> nil
-      end
-    end)
-  end
-
-  @doc """
-  The pairs of `below/0` that `values` (store key to value, each as it
-  would take effect) holds out of bound. A pair `values` does not hold
-  both keys of is not checked.
-  """
-  @spec out_of_bound(%{String.t() => term()}) :: [{String.t(), String.t()}]
-  def out_of_bound(values) when is_map(values) do
-    for {low, _high} = pair <- @below, check_below(low, values) != :ok, do: pair
-  end
-
-  @doc """
-  The environment's pins, `pinned` (store key to value), and `others`
-  held to every pair of `below/0`. Each key of a pair reads as `pinned`
-  sets it, else as `others` holds it: the stored value or the default, as
-  it takes effect; a pair that does not hold both keys is not checked.
-  Answers `:ok`, or `{:error, sentence}` naming the variable at fault,
-  which is the pinned side of the pair. When both sides are pinned it
-  names the lower one's variable and the other's; when neither is, it
-  names both settings and the variables that can restore the bound.
-  """
-  @spec check_pinned(%{String.t() => term()}, %{String.t() => term()}) ::
-          :ok | {:error, String.t()}
-  def check_pinned(pinned, others) when is_map(pinned) and is_map(others) do
-    Enum.find_value(@below, :ok, fn {low, high} ->
-      values = Map.merge(Map.take(others, [low, high]), Map.take(pinned, [low, high]))
-
-      case {Map.has_key?(pinned, low), Map.has_key?(pinned, high)} do
-        {false, false} -> unpinned_refusal(low, high, values)
-        {true, false} -> pinned_refusal(low, values, nil)
-        {false, true} -> pinned_refusal(high, values, nil)
-        {true, true} -> pinned_refusal(low, values, high)
-      end
-    end)
-  end
-
-  defp unpinned_refusal(low, high, values) do
-    case check_below(low, values) do
-      :ok ->
-        nil
-
-      {:error, form} ->
-        {:error,
-         "#{low} (#{Map.fetch!(values, low)}) #{form}; pin #{variable!(low)} or " <>
-           "#{variable!(high)} to restore the bound"}
-    end
-  end
-
-  defp pinned_refusal(key, values, also) do
-    case check_below(key, values) do
-      :ok -> nil
-      {:error, form} when is_nil(also) -> {:error, "#{variable!(key)} #{form}"}
-      {:error, form} -> {:error, "#{variable!(key)} #{form}, which #{variable!(also)} pins"}
-    end
-  end
-
-  defp variable!(key) do
-    {:ok, %Entry{variable: variable}} = fetch(key)
-    variable
-  end
 
   @doc """
   The settings this boot's environment pinned, as `config/runtime.exs`

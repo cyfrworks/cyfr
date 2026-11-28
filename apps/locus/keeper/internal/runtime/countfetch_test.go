@@ -53,7 +53,7 @@ func TestAnAskThatLeavesRoomIsGrantedOnlyWhileThatMuchStaysFree(t *testing.T) {
 	go func() { g, _ := c.AskLeaving(context.Background(), 1, 1); small <- g }()
 	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.leaving) == 2 })
 	held.Return()
-	g60 := <-big
+	g60 := granted(t, big)
 	select {
 	case <-small:
 		t.Fatal("a leaving ask was granted while a plain one waited")
@@ -62,7 +62,7 @@ func TestAnAskThatLeavesRoomIsGrantedOnlyWhileThatMuchStaysFree(t *testing.T) {
 	default:
 	}
 	g60.Return()
-	g30, g1 := <-leaving, <-small
+	g30, g1 := granted(t, leaving), granted(t, small)
 	if c.Held() != 31 {
 		t.Fatalf("the leaving asks hold %d", c.Held())
 	}
@@ -72,6 +72,19 @@ func TestAnAskThatLeavesRoomIsGrantedOnlyWhileThatMuchStaysFree(t *testing.T) {
 	cancel()
 	if g, ok := c.AskLeaving(ctx, 10, 10); !ok || g == nil {
 		t.Fatal("an ask asked without waiting that fits at once was refused")
+	}
+}
+
+// granted is the grant an ask waiting on its own goroutine hands back,
+// bounded for a loaded host.
+func granted(t *testing.T, grants <-chan *Grant) *Grant {
+	t.Helper()
+	select {
+	case g := <-grants:
+		return g
+	case <-time.After(bounded):
+		t.Fatalf("an ask was not granted within %v", bounded)
+		return nil
 	}
 }
 
@@ -209,7 +222,7 @@ func TestAPinnedFetchReadsAheadOnlyWithTheRoomItLeaves(t *testing.T) {
 			r := newFetchRig(t, func(o *runtimetest.AttemptOptions) { o.Limits = map[string]any{"max_response_size": 2 * len(big)} })
 			fill := c.fill
 			if fill < 0 {
-				fill += r.count.Bound()
+				fill += r.count.bound
 			}
 			full, _ := r.count.Ask(context.Background(), fill)
 			got := r.read(r.fetch(r.pin(up.url("/big"), "fetch", ""), "GET", "/big", nil, nil), true)
@@ -342,7 +355,7 @@ func TestAHeadAPieceOrAFrameWithNoRoomEndsTheFetchTimeout(t *testing.T) {
 			r := newFetchRig(t, short)
 			r.host.Answer("attached_fetch", runtimetest.Frames([]byte("cframe")))
 			pin := r.pin(up.url("/"), "fetch", "")
-			full, _ := r.count.Ask(context.Background(), r.count.Bound()-c.left)
+			full, _ := r.count.Ask(context.Background(), r.count.bound-c.left)
 			var got fetched
 			if c.attached {
 				got = r.read(r.attached("call_1", "GET", "https://api.test/x", nil, nil), true)
@@ -366,7 +379,7 @@ func TestTheServicesOwnCallsAnswersWaitForRoom(t *testing.T) {
 	up := serveUpstream(t, reached)
 	r := newFetchRig(t)
 	pin := r.pin(up.url("/"), "fetch", "")
-	full, _ := r.count.Ask(context.Background(), r.count.Bound())
+	full, _ := r.count.Ask(context.Background(), r.count.bound)
 	re := r.fetch(pin, "GET", "/", nil, nil)
 	waitFor(t, func() bool { return len(r.host.Requests("take_rate")) == 1 })
 	time.Sleep(300 * time.Millisecond) // sleep-ok: the rate's answer, had it room, would have let the fetch on by now
@@ -431,7 +444,7 @@ func TestAnswersAskingTogetherForSeveralTimesTheCountAreEachAnswered(t *testing.
 // runner hears no status.
 func TestAHostCallsAnswerWithNoRoomByItsWindowDidNotArrive(t *testing.T) {
 	r := newFetchRig(t)
-	full, _ := r.count.Ask(context.Background(), r.count.Bound())
+	full, _ := r.count.Ask(context.Background(), r.count.bound)
 	seq, _ := r.sendCall(call{op: "renew"})
 	f := r.until("the answer", answerTo(seq))
 	full.Return()

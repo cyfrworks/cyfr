@@ -424,7 +424,7 @@ func (s *relayState) verified(b *bound, f runnerwire.Frame) (macenvelope.Message
 }
 
 // checkedBody checks that the body opens as the frame's operation at this
-// wire's version, and that a push_deltas' text events are each within the
+// wire's version, nested no deeper than runnerwire.MaxCallDepth, and that a push_deltas' text events are each within the
 // attempt's max_request_size; it answers the reason it closes the channel,
 // or none.
 func checkedBody(b *bound, fields macenvelope.Message, f runnerwire.Frame) (map[string]any, string) {
@@ -432,7 +432,9 @@ func checkedBody(b *bound, fields macenvelope.Message, f runnerwire.Frame) (map[
 	if err != nil {
 		return nil, "malformed_call"
 	}
-	decoded, err := wirejson.Read(plain)
+	// A guest's document, its output among them, travels inside the body,
+	// which nests past a document's own bound by the call's envelope.
+	decoded, err := wirejson.ReadTo(plain, runnerwire.MaxCallDepth)
 	if err != nil {
 		return nil, "malformed_call"
 	}

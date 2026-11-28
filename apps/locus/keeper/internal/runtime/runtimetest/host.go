@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/wire/assignment"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
@@ -278,7 +279,9 @@ func (h *Host) serve(w http.ResponseWriter, req *http.Request) {
 		h.refuse(w, op, "unsealable", http.StatusBadRequest)
 		return
 	}
-	decoded, err := wirejson.Read(plain)
+	// CYFR reads a body of any depth; the stand-in reads what a service
+	// passes.
+	decoded, err := wirejson.ReadTo(plain, runnerwire.MaxCallDepth)
 	var args map[string]any
 	if err == nil {
 		var named string

@@ -154,6 +154,7 @@ defmodule Prima.RunnerRelayTest do
   test "the caps and the codes are the fixture's" do
     assert RunnerRelay.max_calls() == @vectors["max_calls"]
     assert RunnerRelay.max_fetches() == @vectors["max_fetches"]
+    assert RunnerRelay.max_call_depth() == @vectors["max_call_depth"]
 
     pairs = fn section ->
       Enum.map(@vectors["codes"][section], &{&1["code"], &1["why"]})

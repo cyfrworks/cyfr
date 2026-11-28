@@ -191,20 +191,6 @@ if config_env() != :test do
          :deployment_pinned,
          Enum.sort(for({entry, value} <- settings, value != nil, do: {entry.key, value}))
 
-  # Settings that bound each other (the recovery reserve below the log
-  # quota) hold together where this environment pins both, and a refusal
-  # names the variables. A pin is held to a side it leaves unpinned only
-  # when the settings process settles the pins against the store, which
-  # this file cannot read: a stored value, not the default, may stand
-  # there (`Cyfr.Platform.Settings`). A stored value is held to the bound
-  # where it is written (`Cyfr.Platform.Settings.set/4`).
-  pinned = for {entry, value} <- settings, value != nil, into: %{}, do: {entry.key, value}
-
-  case roster.check_pinned(pinned, %{}) do
-    :ok -> :ok
-    {:error, sentence} -> raise "[Cyfr] FATAL: #{sentence}."
-  end
-
   # A restart-scoped setting (the execution slots) is read once at boot
   # from the application environment, so a set value is written there
   # too; unset, the stored row the boot applies or the roster's default
@@ -407,6 +393,8 @@ if config_env() != :test do
   # (`Sanctum.shared_address/0`).
   config :sanctum, :private_address, private_address
   config :sanctum, :browser_address, access.browser_address
+  # The browser address's kind (`Sanctum.browser/0`), which Settings shows.
+  config :sanctum, :browser, access.browser
 
   # What freshness answers while a directory cannot be read follows the
   # server's exposure (`Sanctum.IdentityFreshness`).
@@ -573,7 +561,7 @@ if config_env() != :test do
   config :sanctum, :registry_url, registry_url_config
 
   # The directory this deployment registers its local people at: an https
-  # directory URL, or an http one on a loopback host
+  # directory URL, or an http one on a loopback address
   # (`Sanctum.enrollment_directory?/1`). Unset, it is `https://cyfr.run`
   # (the directory cyfr.run hosts) in every build, as the registry is.
   # Nothing reads a directory from a request. The
@@ -582,12 +570,11 @@ if config_env() != :test do
   {:ok, directory_url} = Prima.EnvValue.text(getenv, "CYFR_DIRECTORY_URL")
   directory_url = directory_url || "https://cyfr.run"
 
-  unless Sanctum.enrollment_directory?(directory_url, private_address) do
+  unless Sanctum.enrollment_directory?(directory_url) do
     raise "[Cyfr] FATAL: CYFR_DIRECTORY_URL must be a directory URL: an origin and an " <>
             "optional path, with no user, query or fragment, at most " <>
             "#{Prima.Confirmation.Preview.max_text()} bytes long, over https, or over " <>
-            "http on this machine's loopback (this CYFR's private name " <>
-            "#{URI.parse(private_address).host}, 127.0.0.0/8 or ::1)."
+            "http on this machine's loopback (127.0.0.0/8 or ::1)."
   end
 
   config :sanctum, :directory_url, directory_url

@@ -42,10 +42,8 @@ type relayEnd struct {
 func (e *relayEnd) Next(context.Context) (keeperclient.Event, error) {
 	return keeperclient.Event{}, keeperclient.ErrSpawnDone
 }
-func (e *relayEnd) Taken()              {}
-func (e *relayEnd) Release(int64)       {}
-func (e *relayEnd) Signal(string) error { return nil }
-func (e *relayEnd) SpawnID() string     { return "spawn_relay_test" }
+func (e *relayEnd) Taken()        {}
+func (e *relayEnd) Release(int64) {}
 func (e *relayEnd) Write(_ context.Context, stream byte, data []byte) error {
 	if stream != frame.StreamRelay {
 		e.t.Errorf("the relay wrote on stream %d", stream)
@@ -498,5 +496,47 @@ func TestAChildCYFRAdmitsIsCarried(t *testing.T) {
 	}
 	if got := r.host.Requests("renew"); len(got) != 1 || got[0].Fields["attempt"] != child.Assignment.Attempt {
 		t.Fatalf("CYFR saw %v", got)
+	}
+}
+
+// nestedArray is an array levels deep.
+func nestedArray(levels int) string {
+	return strings.Repeat("[", levels) + strings.Repeat("]", levels)
+}
+
+// A body as deep as a runner sends one is posted: a guest's output at the
+// runner's own bound, three levels into complete's body, and a tool's args
+// at a guest request's, two levels into tool_call's; one level past the
+// relay's bound closes the channel, nothing of it posted.
+func TestABodyAsDeepAsARunnerSendsIsPostedAndOneDeeperClosesTheChannel(t *testing.T) {
+	output := runnerwire.MaxInputDepth - 1
+	for _, c := range []struct {
+		op, body string
+		depth    int
+	}{
+		{"complete", `{"v":3,"op":"complete","args":{"outcome":{"output":` + nestedArray(output) + `,"status":"completed"}}}`, output + 3},
+		{"tool_call", `{"v":3,"op":"tool_call","args":{"args":` + nestedArray(runnerwire.MaxInputDepth-1) + `,"guest_fn":"run","name":"t"}}`,
+			runnerwire.MaxInputDepth + 1},
+	} {
+		if got := wirejson.Depth([]byte(c.body)); got != c.depth || got > runnerwire.MaxCallDepth {
+			t.Fatalf("%s's body nests %d, the case says %d", c.op, got, c.depth)
+		}
+		r := newRelayRig(t)
+		r.send(call{op: c.op, plaintext: []byte(c.body)})
+		if f := r.until("the answer or the close", func(f runnerwire.Frame) bool { return isClose(f) || answerTo(0)(f) }); f.Kind != runnerwire.KindHostAnswer || f.Status == 0 {
+			t.Fatalf("a %s %d deep was answered %s %q, status %d", c.op, c.depth, f.Kind, f.Reason, f.Status)
+		}
+		if n := len(r.host.Requests(c.op)); n != 1 {
+			t.Fatalf("CYFR saw %d %s calls", n, c.op)
+		}
+	}
+	r := newRelayRig(t)
+	past := `{"v":3,"op":"complete","args":{"outcome":{"output":` + nestedArray(output+1) + `,"status":"completed"}}}`
+	r.send(call{op: "complete", plaintext: []byte(past)})
+	if f := r.until("the channel's close", isClose); f.Reason != "malformed_call" {
+		t.Fatalf("a body past the bound closed the channel for %q", f.Reason)
+	}
+	if n := len(r.host.Requests("")); n != 0 {
+		t.Fatalf("CYFR saw %d calls of a body past the bound", n)
 	}
 }

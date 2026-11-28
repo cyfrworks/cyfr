@@ -116,9 +116,6 @@ func TestNameVectors(t *testing.T) {
 		if got := p.Address(row.Port); got != row.Address {
 			t.Errorf("%s: address %s, want %s", row.Why, got, row.Address)
 		}
-		if !PrivateHost(row.Name + ".localhost") {
-			t.Errorf("%s: %s.localhost is not a private host", row.Why, row.Name)
-		}
 	}
 	for _, row := range v.Refused {
 		if _, ok := ParsePublic(row.Value); ok {
@@ -127,19 +124,6 @@ func TestNameVectors(t *testing.T) {
 	}
 	if _, ok := ParsePublic(""); ok {
 		t.Error("an empty value is taken as a public key")
-	}
-}
-
-// A private host is a private name under localhost and nothing wider.
-func TestPrivateHostIsThePrivateNameAlone(t *testing.T) {
-	for _, host := range []string{
-		"localhost", "127.0.0.1", "h-xeypbemm44chehc5", "x.localhost", "h-xeypbemm44chehc.localhost",
-		"h-xeypbemm44chehc55.localhost", "h-XEYPBEMM44CHEHC5.localhost", "h-xeypbemm44chehc1.localhost",
-		"a.h-xeypbemm44chehc5.localhost", "h-xeypbemm44chehc5.localhost.", "h-xeypbemm44chehc5.localhost.example.com",
-	} {
-		if PrivateHost(host) {
-			t.Errorf("%q is taken as a private host", host)
-		}
 	}
 }
 

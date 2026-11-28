@@ -133,12 +133,9 @@ defmodule Arca.TenantTables do
   # each member's environment pins of them: node facts every member reads
   # alike, which no athanor owns.
   #
-  # `person_identities`, `identity_log_entries` and `directory_heads` are
-  # a person's identity, which is not an athanor's to delete: a person's
-  # identifier outlives their athanor, and a directory orders identifiers.
-  # `directory_handles` and `directory_nonces` are the handle registry a
-  # directory serves beside it: an account's name and the requests it
-  # spent, which no athanor holds.
+  # `person_identities` and `directory_heads` are a person's identity,
+  # which is not an athanor's to delete: a person's identifier outlives
+  # their athanor, and an account service outside this CYFR orders it.
   #
   # `request_rate_windows` are the node's pre-authentication limits: no
   # session, and so no athanor, stands behind them.
@@ -161,10 +158,7 @@ defmodule Arca.TenantTables do
     "platform_settings",
     "settings_pins",
     "person_identities",
-    "identity_log_entries",
     "directory_heads",
-    "directory_handles",
-    "directory_nonces",
     "request_rate_windows",
     "shared_threads",
     "shared_thread_members",

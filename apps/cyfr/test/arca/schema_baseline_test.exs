@@ -30,8 +30,16 @@ defmodule Arca.SchemaBaselineTest do
   @migration Path.expand("../../../arca/priv/repo/migrations/*_baseline.exs", __DIR__)
 
   # The retired vocabularies, spelled split so the vocabulary gate does not
-  # trip on the assertions that prove they are gone.
-  @retired_tables ["orgs", "projects", "conver" <> "sations"]
+  # trip on the assertions that prove they are gone, and the account
+  # service's tables, which no CYFR keeps: it serves no accounts.
+  @retired_tables [
+    "orgs",
+    "projects",
+    "conver" <> "sations",
+    "identity_log_entries",
+    "directory_handles",
+    "directory_nonces"
+  ]
   @retired_columns ["org" <> "_id", "project" <> "_id", "conver" <> "sation_id"]
 
   setup_all do

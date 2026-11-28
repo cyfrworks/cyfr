@@ -103,7 +103,7 @@ defmodule Cyfr.BoundaryDeclarationsTest do
           Users VaultStorage WebhookStorage),
        "the security rows, which Sanctum reads; that no other layer reads them is " <>
          "`Cyfr.Boundaries`' security row"},
-      {~w(DeviceCertificates DirectoryHandles DirectoryHeads IdentityLog
+      {~w(DeviceCertificates DirectoryHeads
           Invitations PendingConfirmations PersonIdentities
           RequestRateWindows),
        "the identity, device, confirmation, " <>
@@ -169,9 +169,6 @@ defmodule Cyfr.BoundaryDeclarationsTest do
       {~w(Directory.Client IdentityFreshness),
        "the directory client and identity freshness, which the identity domain composes " <>
          "and the host's suites drive"},
-      {~w(Directory.Handles),
-       "the handle registry a CYFR serving a directory serves beside it, whose routes " <>
-         "Emissary's handle controller answers, rostered in `Cyfr.Boundaries`' surface rows"},
       {~w(Consent.Accounts),
        "the assistant's read of which named accounts an app's own ingress binds and " <>
          "which entry a name resolves to, never a value, never a write"},

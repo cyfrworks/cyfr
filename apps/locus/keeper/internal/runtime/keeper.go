@@ -37,24 +37,20 @@ type Keeper interface {
 }
 
 // Placed is a place the keeper made: the memory bound its spawn will run
-// under (0 for a keeper that applies none), and the keeper's asks that its
-// idle runner give way, while no spawn names it.
+// under (0 for a keeper that applies none).
 type Placed struct {
 	MemoryBytes uint64
-	GiveWay     <-chan struct{}
 }
 
 // Spawn is a spawn's handle, as keeperclient.Spawn is: its events in order
 // (Next), the owner's word for each data event taken (Taken), its writes,
-// its relay's end, its release and its signals.
+// its relay's end and its release.
 type Spawn interface {
 	Next(ctx context.Context) (keeperclient.Event, error)
 	Taken()
 	Write(ctx context.Context, stream byte, data []byte) error
 	CloseRelay()
 	Release(graceMs int64)
-	Signal(sig string) error
-	SpawnID() string
 }
 
 // Keepers is the keeper behind the role's client c.
@@ -67,7 +63,7 @@ func (k clientKeeper) Place(ctx context.Context, req protocol.Request) (Placed, 
 	if err != nil {
 		return Placed{}, err
 	}
-	return Placed{MemoryBytes: p.MemoryBytes, GiveWay: p.GiveWay()}, nil
+	return Placed{MemoryBytes: p.MemoryBytes}, nil
 }
 
 func (k clientKeeper) Ask(ctx context.Context, req protocol.Request) (any, error) {
