@@ -164,6 +164,45 @@ kept_home() {
   done
 }
 
+# A failed kept_home: the failure's words `$1` printed first, as fail
+# prints them, then what the teardown would remove, read for a reader and
+# printed (kept_home_seen), then the exit, 1. Nothing in the reading can
+# end the shell, and each Docker read is bounded by KEPT_HOME_READ_WAIT
+# seconds, so neither a refused nor a stalled read hides or holds up the
+# red. `$2` is the program's home, `$3` the compose project, `$4` cyfr's
+# container.
+KEPT_HOME_READ_WAIT=${KEPT_HOME_READ_WAIT:-20}
+kept_home_red() {
+  echo "::error::$1" >&2
+  (set +e; kept_home_seen "$2" "$3" "$4") || true
+  exit 1
+}
+
+# What a failed kept_home leaves to read: the home `$1` and its marker as
+# the Locus container of project `$2` holds them (inode, size, owner, birth
+# and change times, the listings from the home up to the kept homes' root,
+# where a person's VM's disk is an image), and the lines of Locus's and of
+# cyfr's (container `$3`) logs that name the program, its home or a cell's
+# owner.
+kept_home_seen() {
+  local home="$1" project="$2" cyfr="$3" locus names="kept|owner|Opus.Programs"
+  local bounded=(timeout -k 2 "$KEPT_HOME_READ_WAIT")
+  [ -z "$home" ] || names="$names|${home##*/}"
+  locus="$("${bounded[@]}" docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=locus" 2>/dev/null | head -n 1)"
+  echo "----- the kept home $home in Locus's container, read at $(date -u +%FT%T.%NZ) -----" >&2
+  if [ -n "$locus" ]; then
+    # shellcheck disable=SC2016 # the container's shell expands $1.
+    "${bounded[@]}" docker exec -u 0 "$locus" sh -c 'for f in "$1" "$1/mark"; do stat -c "%n inode=%i size=%s uid=%u mode=%a born=%w modified=%y changed=%z" "$f"; done
+      for d in "$1" "${1%/*}" "${1%/*/*}" "${1%/*/*/*}"; do echo "-- $d"; ls -la --time-style=full-iso "$d"; done' sh "$home" >&2
+    echo "----- Locus's lines naming the program, its home or a cell's owner -----" >&2
+    "${bounded[@]}" docker logs "$locus" 2>&1 | grep -E "$names" | tail -n 80 | cut -c1-400 >&2
+  else
+    echo "----- no Locus container of project $project was found -----" >&2
+  fi
+  echo "----- cyfr's lines naming the program or a cell's owner -----" >&2
+  [ -z "$cyfr" ] || "${bounded[@]}" docker logs "$cyfr" 2>&1 | grep -E "$names" | tail -n 80 | cut -c1-400 >&2
+}
+
 # The fixture's read of the thread under the person's session (`$1`,
 # session_thread_read) is that person's (`$2`) and reads exactly the one
 # message `$3`.

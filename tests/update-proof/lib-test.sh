@@ -111,6 +111,31 @@ passes "a marker emptied is red, naming the program's whole answer" names_answer
 passes "another home is red, naming the program's whole answer" names_answer "{\"uid\":40001,\"home\":\"/elsewhere\",\"home_owner\":40001,\"mark\":\"m1\",\"mark_owner\":40001}"
 passes "a marker owned by root is red, naming the program's whole answer" names_answer "{\"uid\":40001,\"home\":\"$home\",\"home_owner\":40001,\"mark\":\"m1\",\"mark_owner\":0}"
 
+# A kept-home red whose reading meets a Docker that refuses (17) or
+# stalls: the failure's words, the mark and the program's whole answer,
+# come first, and the run still ends red within the reads' bounds.
+mkdir -p "$S/refuse" "$S/stall"
+printf '#!/bin/sh\nexit 17\n' >"$S/refuse/docker"
+printf '#!/bin/sh\nsleep 60\n' >"$S/stall/docker"
+chmod +x "$S/refuse/docker" "$S/stall/docker"
+red_first() {
+  local stub="$1" answer="{\"uid\":40001,\"home\":\"$home\",\"home_owner\":40001,\"mark\":\"\",\"mark_owner\":40001}" out status began took
+  began=$SECONDS
+  # shellcheck disable=SC2016 # the child shell expands its own arguments.
+  out="$(PATH="$S/$stub:$PATH" KEPT_HOME_READ_WAIT=1 timeout 30 bash -c '
+    set -euo pipefail
+    . "$1"
+    why="$(kept_home "$2" "$3" m1 40001)" || kept_home_red "after the update, $why" "$3" project cyfr_1
+    echo "the run went on past a red"' sh "$HERE/lib.sh" "$answer" "$home" 2>&1)"
+  status=$? took=$((SECONDS - began))
+  [ "$status" = 1 ] || { echo "it exited $status, not 1, after ${took}s: $out"; return 1; }
+  [ "$took" -le 12 ] || { echo "it took ${took}s, past the reads' bounds: $out"; return 1; }
+  [ "$(head -n 1 <<<"$out")" = "::error::after the update, the program's home holds '', not m1; the program answered $answer" ] ||
+    { echo "its first line is not the failure's words with the program's answer: $out"; return 1; }
+}
+passes "a kept-home red whose reading Docker refuses prints its words first and ends red" red_first refuse
+passes "a kept-home red whose reading Docker stalls prints its words first and ends red in bound" red_first stall
+
 # 6. The second build is a build of its own.
 passes "another build, compiled, passes" another_build build_1 build_2 compiled
 red "the first build's record answered again is red" another_build build_1 build_1 compiled
