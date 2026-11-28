@@ -39,7 +39,7 @@ defmodule Locus.Config do
   | `LOCUS_RUNTIME_PORT` | `:runtime`, `:port` | 0..65535 | 4200 |
   | `LOCUS_RUNTIME_IDLE_TTL_MS` | `:runtime`, `:idle_ttl_ms` | 1..86400000 | 900000 |
   | `LOCUS_RUNTIME_WATCHDOG_GRACE_MS` | `:runtime`, `:watchdog_grace_ms` | 1..600000 | 5000 |
-  | `LOCUS_RUNTIME_RELEASE_GRACE_MS` | `:runtime`, `:release_grace_ms` | 1..600000 | 2000 |
+  | `LOCUS_RUNTIME_RELEASE_GRACE_MS` | `:runtime`, `:release_grace_ms` | 1 to the keeper's longest grace (`Prima.KeeperProtocol.request_bounds/0`'s `max_grace_ms`, 60000) | 2000 |
   | `LOCUS_RUNTIME_ATTACH_DIR` | `:runtime`, `:attach_dir` | a clean absolute directory path | the role's run folder (`KEEPER_RUN_DIR`) |
 
   An unset runtime identity or listener row takes the default above; a
@@ -353,7 +353,8 @@ defmodule Locus.Config do
     reads = [
       idle_ttl_ms: &EnvValue.milliseconds(&1, &2, 1..86_400_000),
       watchdog_grace_ms: &EnvValue.milliseconds(&1, &2, 1..600_000),
-      release_grace_ms: &EnvValue.milliseconds(&1, &2, 1..600_000),
+      release_grace_ms:
+        &EnvValue.milliseconds(&1, &2, 1..Prima.KeeperProtocol.request_bounds().max_grace_ms),
       attach_dir: &EnvValue.text(&1, &2)
     ]
 
