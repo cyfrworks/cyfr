@@ -28,8 +28,8 @@ func TestARaiseKeepsTheLimitThatStopsEveryCore(t *testing.T) {
 		os.Exit(0)
 	}
 	var own unix.Rlimit
-	if err := unix.Getrlimit(unix.RLIMIT_CORE, &own); err != nil || own.Max < NoCoreDump.Max {
-		t.Skipf("this test's own hard core limit is below %d: %+v %v", NoCoreDump.Max, own, err)
+	if err := unix.Getrlimit(unix.RLIMIT_CORE, &own); err != nil || own.Max < 1 {
+		t.Skipf("this test's own hard core limit is below 1: %+v %v", own, err)
 	}
 	pid, err := syscall.ForkExec(os.Args[0], []string{os.Args[0], "-test.run=^TestARaiseKeepsTheLimitThatStopsEveryCore$"}, &syscall.ProcAttr{
 		Env:   append(os.Environ(), raiseHelperEnv+"=1"),
@@ -54,8 +54,11 @@ func TestARaiseKeepsTheLimitThatStopsEveryCore(t *testing.T) {
 			got = strings.Join(strings.Fields(rest)[:2], " ")
 		}
 	}
-	if want := fmt.Sprintf("%d %d", NoCoreDump.Cur, NoCoreDump.Max); got != want {
-		t.Fatalf("the stage raised its signal at the core limit %q, not %q", got, want)
+	// 1, soft and hard: the limit at which the kernel writes no core file
+	// and pipes nothing to a piped core_pattern (fs/coredump.c's
+	// coredump_pipe).
+	if got != "1 1" {
+		t.Fatalf("the stage raised its signal at the core limit %q, not \"1 1\"", got)
 	}
 }
 

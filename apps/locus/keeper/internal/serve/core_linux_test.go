@@ -24,8 +24,10 @@ import (
 	"github.com/cyfr/locus/keeper/internal/stage"
 )
 
-// noCoreDump is stage.NoCoreDump as coreLimit reads it.
-var noCoreDump = fmt.Sprintf("%d %d", stage.NoCoreDump.Cur, stage.NoCoreDump.Max)
+// noCoreDump is the core limit, as coreLimit reads it, at which the kernel
+// writes no core file and pipes nothing to a piped core_pattern
+// (fs/coredump.c's coredump_pipe): 1, soft and hard.
+const noCoreDump = "1 1"
 
 // coreLimit is the calling process's core limit as /proc/self/limits
 // gives it, `<soft> <hard>`.
@@ -131,8 +133,8 @@ func TestTheKeeperRefusesToStartWhereItCannotForbidCoreDumps(t *testing.T) {
 		}
 	}
 	var own unix.Rlimit
-	if err := unix.Getrlimit(unix.RLIMIT_CORE, &own); err != nil || own.Max < stage.NoCoreDump.Max {
-		t.Skipf("this test's own hard core limit is below %d: %+v %v", stage.NoCoreDump.Max, own, err)
+	if err := unix.Getrlimit(unix.RLIMIT_CORE, &own); err != nil || own.Max < 1 {
+		t.Skipf("this test's own hard core limit is below 1: %+v %v", own, err)
 	}
 	binary := keeperBinary(t)
 	run := func(script string) (int, string) {
@@ -148,7 +150,7 @@ func TestTheKeeperRefusesToStartWhereItCannotForbidCoreDumps(t *testing.T) {
 		t.Fatalf("with its core limit settable, the keeper ended %d, not at its usage (%d): %s", code, ExitUsage, out)
 	}
 	code, out := run(`ulimit -c 0 && exec "$0" serve`)
-	if code != ExitConfig || !strings.Contains(out, fmt.Sprintf("refusing to start: setting the core limit to %d", stage.NoCoreDump.Max)) {
+	if code != ExitConfig || !strings.Contains(out, "refusing to start: setting the core limit to 1") {
 		t.Fatalf("under a hard core limit of 0, the keeper ended %d: %s", code, out)
 	}
 }
