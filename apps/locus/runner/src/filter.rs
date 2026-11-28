@@ -114,7 +114,10 @@ fn u(value: libc::c_int) -> u64 {
 
 /// The threads' `clone`: exactly the flags `pthread_create` passes, which a
 /// thread of Rust's std and of Tokio is made with. No process, no new
-/// namespace, no shared-nothing child.
+/// namespace, no shared-nothing child. glibc asks `clone3` first and, the
+/// first program answering it ENOSYS, makes the thread with `clone`: so
+/// every thread is made here, though a trace taken without either filter
+/// shows `clone3` alone.
 const THREAD_FLAGS: u64 = (libc::CLONE_VM
     | libc::CLONE_FS
     | libc::CLONE_FILES
