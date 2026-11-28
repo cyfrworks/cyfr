@@ -555,6 +555,7 @@ function models(S) {
     email: nil(),
     provider: exact("passkey"),
     expires_at: derived(plusHours(row?.inserted_at ?? "1970-01-01T00:00:00Z", S.ttlHours), "inserted_at plus session_ttl_hours (Sanctum.Session)"),
+    address: derived(S.origins.b, "B's browser address, the address of the proxy entry the sign-in came in at (Sanctum.address/1)"),
     athanor_id: derived(athanor, "the person's own athanor here"),
     kid: derived(kid, "the kid of the key the browser's authenticator holds"),
     head: derived(head, "the head it signed in under"),
