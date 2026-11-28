@@ -400,7 +400,6 @@ pub fn standard(call: &Call, job: &Job) -> Reply {
     }
 }
 
-/// A runner under test and the service end it talks to.
 /// SIGSYS: what the kernel ends a process with on a system call its filter
 /// does not allow (`cyfr_runner::filter`, `SECCOMP_RET_KILL_PROCESS`).
 pub const SIGSYS: i32 = 31;
@@ -418,6 +417,9 @@ pub fn died_of(signal: i32) -> String {
     }
 }
 
+/// A runner under test and the service end it talks to. A test that fails
+/// while its runner has died of a signal says which as the service is
+/// dropped, wherever it failed (`died_of`).
 pub struct Service {
     child: Mutex<Child>,
     stdin: Option<Box<dyn std::io::Write + Send>>,
@@ -678,7 +680,7 @@ impl Service {
     /// How the runner ended, when it has died of a signal: said in a test's
     /// failure (`died_of`).
     pub fn death(&self) -> Option<String> {
-        let status = self.child.lock().expect("the runner").try_wait().ok()??;
+        let status = self.child.lock().ok()?.try_wait().ok()??;
         std::os::unix::process::ExitStatusExt::signal(&status).map(died_of)
     }
 
@@ -780,6 +782,14 @@ impl Service {
 
 impl Drop for Service {
     fn drop(&mut self) {
+        // A test failing (an `eventually` that never held, a line or a log
+        // line missing) as its runner lay dead names the death first.
+        if std::thread::panicking()
+            && let Some(death) = self.death()
+        {
+            let _ =
+                std::io::Write::write_all(&mut std::io::stderr(), format!("{death}\n").as_bytes());
+        }
         let child = self.child.get_mut().expect("the runner");
         let _ = child.kill();
         let _ = child.wait();

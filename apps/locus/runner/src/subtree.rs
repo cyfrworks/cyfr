@@ -8,8 +8,8 @@
 //! and the attempt's opened keys. The runner reads the assignment, which
 //! must name the service and boot its environment does, and the input,
 //! which must be a JSON object; binds its relay to the attempt, opening
-//! the relay with its first assignment; and runs the root's attempt
-//! (`crate::attempt`). An assignment that does not read, or a relay that
+//! the relay over the stream it was given with its first assignment; and
+//! runs the root's attempt (`crate::attempt`). An assignment that does not read, or a relay that
 //! cannot carry it, is not the service's to have sent: the runner ends
 //! with 1 and the service reports what it assigned.
 //!

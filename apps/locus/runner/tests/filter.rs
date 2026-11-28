@@ -34,6 +34,7 @@ fn child(case: &str, stderr: Stdio) -> ExitStatus {
             "--test-threads=1",
         ])
         .env(CASE, case)
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(stderr)
         .status()
@@ -134,6 +135,56 @@ fn a_childs_case() {
         }
         // The abort path: SIGABRT, not SIGSYS.
         "abort" => std::process::abort(),
+        // glibc's own abort on a corrupted heap writes its message to
+        // standard error with `writev` first: a free of what malloc never
+        // gave is "free(): invalid pointer" or, in 2.43, "invalid size".
+        "glibc-fatal" => {
+            // SAFETY: a deliberate invalid free, which glibc catches and ends
+            // the process for.
+            unsafe {
+                let block = libc::calloc(1, 256).cast::<u8>();
+                libc::free(block.add(32).cast());
+            }
+            true
+        }
+        // std's yield, which its channel makes when a sender holds a slot.
+        "yield" => {
+            std::thread::yield_now();
+            true
+        }
+        // The compile queue's channel, three senders and one receiver as
+        // fast as they go for two seconds: a receiver meets a slot taken and
+        // not yet written within milliseconds, and std's channel yields.
+        "channel" => {
+            let (jobs, queue) = std::sync::mpsc::channel::<u64>();
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            let senders: Vec<_> = (0..3)
+                .map(|_| {
+                    let jobs = jobs.clone();
+                    std::thread::spawn(move || {
+                        while std::time::Instant::now() < until {
+                            for n in 0..64 {
+                                let _ = jobs.send(n);
+                            }
+                        }
+                    })
+                })
+                .collect();
+            drop(jobs);
+            let receiver = std::thread::spawn(move || queue.into_iter().count());
+            senders.into_iter().all(|sender| sender.join().is_ok()) && receiver.join().is_ok()
+        }
+        // An ioctl's request with a stray upper bit: the kernel reads 32.
+        // (Standard input is /dev/null, whose blocking mode any descriptor
+        // may set.)
+        "ioctl-highbit" => {
+            let on: libc::c_int = 1;
+            // SAFETY: FIONBIO on standard input, its argument a local.
+            let answered = unsafe {
+                libc::syscall(libc::SYS_ioctl, 0, libc::FIONBIO | (1 << 32), &raw const on)
+            };
+            answered == 0
+        }
         // A failed write is its error.
         "write-closed" => matches!(
             std::io::stderr().write_all(b"a line nobody reads\n"),
@@ -190,6 +241,48 @@ fn a_listed_call_past_its_bounds_ends_the_process_with_sigsys() {
 fn an_abort_under_the_filter_is_an_abort() {
     let status = child("abort", Stdio::null());
     assert_eq!(signal(status), Some(libc::SIGABRT), "{status:?}");
+}
+
+#[test]
+fn glibcs_own_abort_under_the_filter_is_an_abort_with_its_message() {
+    let output = Command::new(std::env::current_exe().expect("this test binary"))
+        .args([
+            "--exact",
+            "a_childs_case",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CASE, "glibc-fatal")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("the child runs");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        signal(output.status),
+        Some(libc::SIGABRT),
+        "{:?}: {said}",
+        output.status
+    );
+    assert!(said.contains("free(): invalid "), "{said}");
+}
+
+#[test]
+fn a_yield_under_the_filter_runs() {
+    let status = child("yield", Stdio::null());
+    assert_eq!(status.code(), Some(0), "{status:?}");
+}
+
+#[test]
+fn the_compile_queues_channel_under_contention_runs_under_the_filter() {
+    let status = child("channel", Stdio::null());
+    assert_eq!(status.code(), Some(0), "{status:?}");
+}
+
+#[test]
+fn a_bounded_argument_is_compared_as_the_32_bits_the_kernel_reads() {
+    let status = child("ioctl-highbit", Stdio::null());
+    assert_eq!(status.code(), Some(0), "{status:?}");
 }
 
 #[test]
