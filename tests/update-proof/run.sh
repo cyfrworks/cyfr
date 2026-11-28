@@ -41,12 +41,12 @@
 # tests/update-proof/lib-test.sh. Then:
 #
 #   - every service the new file declares (under every profile but the
-#     access proxies', public and tailnet, which a local install never
-#     starts) has a container, running, healthy where it has a health
-#     check, none restarted; the project holds no container of a service
-#     the file does not declare and no network it does not use; and cyfr
-#     runs the new release's image, which the compose file names by its
-#     digest;
+#     browser addresses', domain and tailnet, which an install with no
+#     browser address never starts) has a container, running, healthy
+#     where it has a health check, none restarted; the project holds no
+#     container of a service the file does not declare and no network it
+#     does not use; and cyfr runs the new release's image, which the
+#     compose file names by its digest;
 #   - the report's advice: every line it names comes with an edit a person
 #     can follow, and the egress line, when it names a service the update
 #     retires, gets advice naming the host the new release ships for it,
@@ -335,16 +335,17 @@ states() {
     --format '{{.Label "com.docker.compose.service"}}={{.State}}/{{.Status}}' | sort
 }
 
-# Every service the compose file `$1` declares under the profiles a local
-# install runs has a container, running, healthy where it has a health
-# check, within 180 s, and the project holds none of a service it does not
-# declare: cyfr's container in cyfr_id. A local install runs every profile
-# of the file but the access proxies' (public, tailnet), which builds on
-# (the old releases' locus-builds) makes true of this one.
+# Every service the compose file `$1` declares under the profiles an
+# install with no browser address runs has a container, running, healthy
+# where it has a health check, within 180 s, and the project holds none of
+# a service it does not declare: cyfr's container in cyfr_id. Such an
+# install runs every profile of the file but the browser addresses'
+# (domain, tailnet), which builds on (the old releases' locus-builds) makes
+# true of this one.
 stack_healthy() {
   local closes=$((SECONDS + 180)) declared now why profiles=() profile
   for profile in $(docker compose -f "$1" --project-directory "$WORK" config --profiles); do
-    case "$profile" in public | tailnet) ;; *) profiles+=(--profile "$profile") ;; esac
+    case "$profile" in domain | tailnet) ;; *) profiles+=(--profile "$profile") ;; esac
   done
   declared="$(compose ${profiles[@]+"${profiles[@]}"} config --services | sort)"
   now="$(states)" || fail "the project's containers could not be listed"
