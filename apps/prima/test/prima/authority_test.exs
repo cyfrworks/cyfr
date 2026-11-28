@@ -537,6 +537,13 @@ defmodule Prima.AuthorityTest do
       end
     end
 
+    test "the ceiling is the platform's hard ceiling, which no override raises" do
+      assert @wire["ceiling"] ==
+               Map.new(Prima.Limits.Ceiling.lowered(%{}), fn {field, value} ->
+                 {Atom.to_string(field), value}
+               end)
+    end
+
     test "every egress reads as its lists, as written, or is refused" do
       assert length(@wire["egress"]) >= 10
 

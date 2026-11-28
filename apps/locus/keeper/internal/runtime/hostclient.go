@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package runtime
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptrace"
+	"sync/atomic"
+	"time"
+
+	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
+	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
+)
+
+// HostClient posts host calls to CYFR's host API (Prima.HostAPI): a
+// runner's, which its relay hands over signed and sealed (Post), and, from
+// the slices that follow, the service's own. Every call reaches CYFR from
+// the service, never from a runner.
+//
+// A call dials a connection of its own and closes it when its HTTP
+// transaction ends: no connection is kept for a run or shared between
+// calls, so the connections open are never more than the calls in flight,
+// and no call waits for a connection another holds. Nothing is proxied,
+// redirected, compressed or spoken as HTTP/2.
+//
+// Nothing a call carries (its header, its body, its answer) is logged or
+// shows in any error this client answers.
+type HostClient struct {
+	client *http.Client
+}
+
+// NewHostClient is a client of CYFR's host API.
+func NewHostClient() *HostClient {
+	transport := &http.Transport{
+		Proxy:              nil,
+		DialContext:        (&net.Dialer{}).DialContext,
+		DisableKeepAlives:  true,
+		DisableCompression: true,
+		ForceAttemptHTTP2:  false,
+		TLSNextProto:       map[string]func(string, *tls.Conn) http.RoundTripper{},
+	}
+	return &HostClient{client: &http.Client{
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+}
+
+// Posted is what one post came to: CYFR's status and answer, or none.
+type Posted struct {
+	// Status is CYFR's status, 0 when none reached the service.
+	Status int
+	// Body is the answer's bytes, read up to hostapi.MaxAnswerBytes; none
+	// for a refusal past that bound.
+	Body []byte
+	// Unsent is a call of which nothing was sent: no connection to CYFR was
+	// made before it failed or its context ended, so nothing of it
+	// happened.
+	Unsent bool
+}
+
+// Room is what an answer asks of the count as its first piece is read,
+// for the whole answer: the length it declares, or the answer bound when it
+// declares none or more. True keeps the answer; false stops its read, and
+// the answer is then one that did not arrive.
+type Room func(bytes int64) bool
+
+// Post posts one host call of callback, its signed header and its body,
+// to the host API at hostURL, once, by ctx's deadline (the callback's
+// timeout): CYFR's status and the answer's bytes; no status for a transport
+// failure, a 200 answer past the bound, one that did not come by the
+// deadline or one room refused; and Unsent where nothing was sent. A
+// refusal, any status but 200, keeps its status where its body was past
+// the bound or room refused it, with none of its body: its status is what
+// a refusal says. room, when not nil, is asked once, before any of the
+// answer is kept; an answer with no body asks for nothing.
+func (h *HostClient) Post(ctx context.Context, hostURL, callback, header string, body []byte, room Room) Posted {
+	route, ok := hostapi.Route(callback)
+	if !ok {
+		return Posted{Unsent: true}
+	}
+	var connected atomic.Bool
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodPost,
+		hostURL+route, bytes.NewReader(body))
+	if err != nil {
+		return Posted{Unsent: true}
+	}
+	req.Header.Set(workerwire.AuthHeader, header)
+	req.Header.Set("content-type", "application/json")
+	resp, err := h.client.Do(req)
+	if err != nil {
+		// A connection that was never made sent nothing.
+		return Posted{Unsent: !connected.Load()}
+	}
+	defer resp.Body.Close()
+	answer, kept := readAnswer(resp, room)
+	switch {
+	case kept:
+		return Posted{Status: resp.StatusCode, Body: answer}
+	case resp.StatusCode != http.StatusOK:
+		return Posted{Status: resp.StatusCode}
+	default:
+		return Posted{}
+	}
+}
+
+// readAnswer reads resp's body within hostapi.MaxAnswerBytes, room asked
+// once before any of it is kept, and answers it, or false where it ran past
+// the bound, room refused it or its read failed.
+func readAnswer(resp *http.Response, room Room) ([]byte, bool) {
+	max := int64(hostapi.MaxAnswerBytes)
+	r := bufio.NewReader(io.LimitReader(resp.Body, max+1))
+	if _, err := r.Peek(1); err != nil {
+		return nil, errors.Is(err, io.EOF)
+	}
+	if room != nil {
+		declared := max
+		if resp.ContentLength >= 1 && resp.ContentLength <= max {
+			declared = resp.ContentLength
+		}
+		if !room(declared) {
+			return nil, false
+		}
+	}
+	answer, err := io.ReadAll(r)
+	if err != nil || int64(len(answer)) > max {
+		return nil, false
+	}
+	return answer, true
+}
+
+// callWindow is a host call's own window, the callback's timeout.
+const callWindow = time.Duration(hostapi.TimeoutMs) * time.Millisecond

@@ -101,6 +101,19 @@ func (Key) Format(f fmt.State, _ rune)   { io.WriteString(f, redacted) }
 func (Key) MarshalText() ([]byte, error) { return nil, errUnwritten }
 func (Key) MarshalJSON() ([]byte, error) { return nil, errUnwritten }
 
+// AppendHex appends k's bytes to dst as lowercase hexadecimal digits and
+// answers it; the zero Key appends nothing. It is the one way a key's bytes
+// leave this package: a worker service writes an attempt's opened keys so
+// into the assign that hands its runner the attempt
+// (tests/fixtures/runner_control.json). The caller clears what it no
+// longer needs.
+func (k Key) AppendHex(dst []byte) []byte {
+	if k.Zero() {
+		return dst
+	}
+	return hex.AppendEncode(dst, []byte(*k.b))
+}
+
 // Zero is whether k is the zero Key, which is no key.
 func (k Key) Zero() bool { return k.b == nil }
 

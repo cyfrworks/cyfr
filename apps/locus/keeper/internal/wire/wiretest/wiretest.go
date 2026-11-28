@@ -45,15 +45,38 @@ import (
 	"testing"
 )
 
-// Load decodes the named vector file, read from a wire package's
-// directory, into v, a pointer to a struct of the sections its test reads:
+// Fixture is the path of the named vector file: tests/fixtures under the
+// nearest directory above the test's own that holds it, so a test at any
+// depth of the module reads the checkout's vectors.
+func Fixture(t testing.TB, file string) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		path := filepath.Join(dir, "tests", "fixtures", file)
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatalf("no tests/fixtures/%s above the test's directory", file)
+		}
+		dir = parent
+	}
+}
+
+// Load decodes the named vector file, read from the checkout's
+// tests/fixtures (Fixture), into v, a pointer to a struct of the sections
+// its test reads:
 // each section v names is present, held to its field's type at every
 // level, and decoded from its own bytes. A section v does not name is
 // passed over, for a file holds the sections of many readers, but no
 // object anywhere in the file names a member twice.
 func Load(t testing.TB, file string, v any) {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "..", "tests", "fixtures", file))
+	data, err := os.ReadFile(Fixture(t, file))
 	if err != nil {
 		t.Fatal(err)
 	}

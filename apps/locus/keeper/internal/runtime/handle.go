@@ -1,0 +1,1078 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	goruntime "runtime"
+	"time"
+
+	"github.com/cyfr/locus/keeper/internal/admission"
+	"github.com/cyfr/locus/keeper/internal/frame"
+	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/runnerwire"
+	"github.com/cyfr/locus/keeper/internal/wire/assignment"
+	"github.com/cyfr/locus/keeper/internal/wire/limits"
+	"github.com/cyfr/locus/keeper/internal/wire/workerauth"
+	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
+)
+
+// RunnerCommand is how a runner is started: the runner program at the path
+// the image installs it at, with no argument; its environment is
+// RunnerEnvironment's alone.
+var RunnerCommand = []string{"/usr/local/bin/cyfr-runner"}
+
+// RunnerPool is the keeper's uid pool every runner is spawned in.
+const RunnerPool = "runner"
+
+// RunnerEnvironment is the environment the service gives a runner
+// (Locus.Runtime.Settings.runner_environment/1): the id it presents in its
+// host calls, and the worker service and boot it presents from, which an
+// assignment must name. Nothing else: the keeper adds the control and relay
+// descriptors, and no address of CYFR's is among them, since the runner
+// reaches CYFR only through its relay.
+func RunnerEnvironment(runnerID, serviceID, boot string) map[string]string {
+	return map[string]string{
+		"RUNTIME_RUNNER_ID":  runnerID,
+		"RUNTIME_SERVICE_ID": serviceID,
+		"RUNTIME_BOOT_ID":    boot,
+	}
+}
+
+// Service timings no wire carries; each is the Elixir service's, which
+// Locus.Runtime.RunnerProcess and Locus.Runtime.WorkerService define until
+// the swap removes them.
+const (
+	// assignWait is the longest an assign of a runner's place waits for
+	// the keeper, so a start whose first runner's keeper does not answer
+	// has time left to go to another.
+	assignWait = 3 * time.Second
+	// assignAnswer is how long past a start's deadline its caller waits for
+	// the handle's answer to an assign.
+	assignAnswer = 500 * time.Millisecond
+	// controlDrain is how long a runner's end is held for its control
+	// stream to close, so the frames it wrote before it ended reach the
+	// owner first.
+	controlDrain = time.Second
+	// placeMargin is how long past the keeper's own wait for room a place
+	// is waited for.
+	placeMargin = 5 * time.Second
+)
+
+// longestSubtree is the longest a subtree runs: no run's timeout passes the
+// platform's ceiling, so the watch waits this and the grace at most,
+// whatever an assignment's deadline says.
+var longestSubtree = func() time.Duration {
+	ms, _ := limits.Duration(limits.CeilingTimeout)
+	return time.Duration(ms) * time.Millisecond
+}()
+
+// PlaceWait is how long a runner's place is waited for: the keeper's own
+// wait for room, then placeMargin.
+const PlaceWait = admission.RoomWait + placeMargin
+
+// Logger is the service's log: its lines carry ids, sizes and reasons,
+// never a key, a token, an input, a header or a body.
+type Logger interface {
+	Info(format string, args ...any)
+	Warn(format string, args ...any)
+	Error(format string, args ...any)
+}
+
+// HandleOptions are what a runner's handle is started with.
+type HandleOptions struct {
+	// ID is the runner's id, which names its place and which it presents.
+	ID string
+	// ServiceID and Boot are the worker service and boot it presents from.
+	ServiceID, Boot string
+	// Keeper runs it.
+	Keeper Keeper
+	// Command is the program it runs, RunnerCommand when empty.
+	Command []string
+	// PlaceWait is how long its place is waited for, PlaceWait when zero.
+	PlaceWait time.Duration
+	// Owner hears what happens to it (HandleEvent); it must not block.
+	Owner func(HandleEvent)
+	// Events takes each operator event it forwards; it must not block.
+	Events func(runnerwire.Event)
+	// Relay is what its relay posts with.
+	Relay RelayOptions
+	// WatchdogGrace is how far past an assignment's deadline it may hold
+	// the subtree before it is released (LOCUS_RUNTIME_WATCHDOG_GRACE_MS).
+	WatchdogGrace time.Duration
+	// Log is the service's log.
+	Log Logger
+	// Clock is the monotonic clock its events' budget counts by.
+	Clock func() time.Time
+}
+
+// HandleEventKind is what a HandleEvent says.
+type HandleEventKind int
+
+const (
+	// RunnerPlaced: the keeper placed the runner, with the memory bound it runs
+	// under (MemoryBytes, 0 for none).
+	RunnerPlaced HandleEventKind = iota + 1
+	// RunnerRefused: the keeper refused its place or its spawn (Err); with
+	// ReleaseFollows the keeper made something of it first, which it frees
+	// unasked, its Released following; without, nothing of it ran and
+	// nothing is left.
+	RunnerRefused
+	// RunnerReady: its control channel attached.
+	RunnerReady
+	// RunnerMessage: it sent a child, complete or exit (Message). A clean
+	// complete whose place the keeper did not make warm again carries Err.
+	RunnerMessage
+	// RunnerClosed: its end of the control channel closed.
+	RunnerClosed
+	// RunnerExited: its process ended (Exit).
+	RunnerExited
+	// RunnerFailed: the handle cannot go on with it (Err): a protocol failure, its
+	// relay's, a write's, the keeper's, or the handle's own panic. Its owner
+	// retires it.
+	RunnerFailed
+	// RunnerGiveWay: the keeper asked that it be released if it is idle.
+	RunnerGiveWay
+	// RunnerWatched: it held its subtree (ExecutionID) past the assignment's
+	// deadline and the grace, and was released with no grace.
+	RunnerWatched
+	// RunnerReleased: nothing of it is left at the keeper; nothing follows.
+	RunnerReleased
+)
+
+// HandleEvent is one thing a handle tells its owner. It formats as its kind
+// and the runner's id alone.
+type HandleEvent struct {
+	Handle         *Handle
+	Kind           HandleEventKind
+	MemoryBytes    uint64
+	Err            error
+	ReleaseFollows bool
+	Message        runnerwire.Message
+	Exit           protocol.Exited
+	ExecutionID    string
+}
+
+var handleEventNames = map[HandleEventKind]string{
+	RunnerPlaced: "placed", RunnerRefused: "refused", RunnerReady: "ready", RunnerMessage: "message", RunnerClosed: "closed",
+	RunnerExited: "exited", RunnerFailed: "failed", RunnerGiveWay: "give way", RunnerWatched: "watched", RunnerReleased: "released",
+}
+
+func (e HandleEvent) String() string {
+	return "runner " + e.Handle.id + ": " + handleEventNames[e.Kind]
+}
+
+// Format is String under every verb.
+func (e HandleEvent) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, e.String()) }
+
+// Unsent is an assign none of which reached the runner: it may go to
+// another.
+type Unsent struct{ Reason string }
+
+func (u *Unsent) Error() string { return "runtime: the assign reached no runner: " + u.Reason }
+
+// ErrHandleFailed answers an assign whose handle did not answer by its
+// deadline: it may have reached the runner.
+var ErrHandleFailed = errors.New("runtime: the runner's handle did not answer the assign")
+
+// Work is what an assign hands a runner: the assignment read, its input,
+// the attempt's opened keys, where its calls go when the assignment names
+// no address, and the start's deadline, after which nothing of it is
+// written.
+type Work struct {
+	Assignment assignment.Assignment
+	Input      []byte
+	Keys       workerauth.AttemptKeys
+	HostURL    string
+	Deadline   time.Time
+}
+
+// String is the work's attempt and the size of its input: no key, token or
+// input is shown.
+func (w Work) String() string {
+	return fmt.Sprintf("work of attempt %s (%d input bytes)", w.Assignment.Attempt, len(w.Input))
+}
+
+// Format is String under every verb.
+func (w Work) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, w.String()) }
+
+// Handle is the service's handle on one runner (Locus.Runtime.RunnerProcess):
+// the owner of its place, its spawn, its control channel and its relay. One
+// goroutine holds its state; Assign, CancelChild, Release and Info ask it.
+//
+// It places the runner warm and no athanor's, spawns it once placed, and
+// tells its owner what happens (HandleEvent). An assign makes the place the
+// work's athanor's run before anything of the work is bound, held or
+// written, and nothing of the work once the start's deadline has passed; it
+// is held until the control channel attaches, then written once the relay
+// is bound to the attempt. A clean complete makes the place warm again,
+// still that athanor's, before the owner hears it.
+//
+// Every end is told once and releases what the handle holds: the runner's
+// death (Exited, held until its control stream closes, at most
+// controlDrain, so its last frames come first), its control channel's end
+// (Closed), a write that fails or a relay that ends abnormally while the
+// runner lives (Failed), the keeper's channel lost (Failed, then the role
+// ends), a release (Released, last), the watch (Watched, then the release),
+// and the handle's own panic (Failed, its spawn released with no grace and
+// its release still told).
+type Handle struct {
+	id   string
+	cmds *mailbox[handleCmd]
+	done chan struct{}
+}
+
+type handleCmd struct {
+	assign  *assignCmd
+	cancel  string // a cancel_child's execution id
+	release *int64
+	info    chan HandleInfo
+}
+
+type assignCmd struct {
+	work  Work
+	reply chan error
+}
+
+// HandleInfo is a runner's id and OS pid, as far as known.
+type HandleInfo struct {
+	ID  string
+	PID int
+}
+
+// StartHandle starts the handle of the runner o names.
+func StartHandle(o HandleOptions) *Handle {
+	if o.Clock == nil {
+		o.Clock = time.Now
+	}
+	if o.PlaceWait == 0 {
+		o.PlaceWait = PlaceWait
+	}
+	h := &Handle{id: o.ID, cmds: newMailbox[handleCmd](), done: make(chan struct{})}
+	s := &handleState{h: h, o: o, budget: float64(runnerwire.EventBurst), budgetAt: o.Clock()}
+	go s.run()
+	return h
+}
+
+// ID is the runner's id.
+func (h *Handle) ID() string { return h.id }
+
+func (h *Handle) String() string { return "handle of runner " + h.id }
+
+// Format is String under every verb.
+func (h *Handle) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, h.String()) }
+
+// Done is closed once the handle has ended: its runner released, or its
+// own failure handled.
+func (h *Handle) Done() <-chan struct{} { return h.done }
+
+// Assign hands the runner w: nil once written or held for the channel's
+// attach, *Unsent when none of it reached the runner, ErrHandleFailed when
+// the handle did not answer by w's deadline, and any other error for a
+// write that may have arrived.
+func (h *Handle) Assign(w Work) error {
+	reply := make(chan error, 1)
+	h.cmds.Put(handleCmd{assign: &assignCmd{work: w, reply: reply}})
+	timer := time.NewTimer(max(time.Until(w.Deadline), 0) + assignAnswer)
+	defer timer.Stop()
+	select {
+	case err := <-reply:
+		return err
+	case <-h.done:
+		select {
+		case err := <-reply:
+			return err
+		default:
+			return &Unsent{Reason: "gone"}
+		}
+	case <-timer.C:
+		return ErrHandleFailed
+	}
+}
+
+// CancelChild sends the runner a cancel_child for executionID, without
+// waiting; one held until the channel attaches is written then.
+func (h *Handle) CancelChild(executionID string) {
+	h.cmds.Put(handleCmd{cancel: executionID})
+}
+
+// Release ends the runner: a term signal, graceMs to report, then the kill.
+func (h *Handle) Release(graceMs int64) { h.cmds.Put(handleCmd{release: &graceMs}) }
+
+// Info is the runner's id and OS pid; a handle that has ended answers its id
+// alone.
+func (h *Handle) Info() HandleInfo {
+	reply := make(chan HandleInfo, 1)
+	h.cmds.Put(handleCmd{info: reply})
+	select {
+	case info := <-reply:
+		return info
+	case <-h.done:
+		return HandleInfo{ID: h.id}
+	}
+}
+
+// handleState is the handle's goroutine's own.
+type handleState struct {
+	h *Handle
+	o HandleOptions
+
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	placing   context.CancelFunc // set while its place is asked for
+	placed    chan placeResult
+	unplaced  error // why the keeper refused its place
+	spawn     Spawn
+	events    chan spawnEvent
+	pid       int
+	attached  bool
+	relay     *relay
+	binding   *binding // an assign's, held until the relay starts
+	pending   [][]byte // lines held until the channel attaches
+	waiting   []*assignCmd
+	athanor   string
+	buffer    []byte
+	closed    bool
+	exited    *protocol.Exited
+	drain     *time.Timer
+	releasing bool // its release asked
+	released  bool
+	// failedTold is whether its failure was told.
+	failedTold bool
+
+	// holds and heldLast are the executions of the subtree the runner holds
+	// and of the one it held last, whose events are its own.
+	holds    map[string]bool
+	heldLast map[string]bool
+	holding  string // the root it holds, watched
+	watch    *time.Timer
+	watchFor string
+
+	budget   float64
+	budgetAt time.Time
+	unheld   int
+	over     int
+}
+
+type placeResult struct {
+	placed Placed
+	err    error
+}
+
+type spawnEvent struct {
+	e   keeperclient.Event
+	err error
+}
+
+// The handle's timers, read by its loop.
+type handleTimers struct {
+	drain <-chan time.Time
+	watch <-chan time.Time
+}
+
+// run is the handle's goroutine. A panic in it is the handle's failure:
+// recovered here, told as Failed, its runner released with no grace, and its
+// release still told once it comes.
+func (s *handleState) run() {
+	s.ctx, s.cancel = context.WithCancel(context.Background())
+	defer close(s.h.done)
+	defer func() {
+		if r := recover(); r != nil {
+			s.failed(r)
+		}
+	}()
+	s.place()
+	for s.loop() {
+	}
+	s.end()
+}
+
+// place asks for the runner's place, warm and no athanor's, on a goroutine
+// of its own, so a release while the keeper has no room gives it up.
+func (s *handleState) place() {
+	ctx, cancel := context.WithTimeout(s.ctx, s.o.PlaceWait)
+	s.placing = cancel
+	s.placed = make(chan placeResult, 1)
+	go func() {
+		p, err := s.o.Keeper.Place(ctx, protocol.Request{ID: s.o.ID, Kind: protocol.KindWarm})
+		s.placed <- placeResult{p, err}
+	}()
+}
+
+// loop handles one thing, and answers false once the handle has ended.
+func (s *handleState) loop() bool {
+	var t handleTimers
+	if s.drain != nil {
+		t.drain = s.drain.C
+	}
+	if s.watch != nil {
+		t.watch = s.watch.C
+	}
+	select {
+	case r := <-s.placed:
+		s.placed = nil
+		s.placing()
+		s.placing = nil
+		return s.onPlaced(r)
+	case <-s.h.cmds.C():
+		for _, c := range s.h.cmds.Take() {
+			if !s.command(c) {
+				return false
+			}
+		}
+	case ev := <-s.events:
+		return s.onSpawnEvent(ev)
+	case <-s.relayDone():
+		s.onRelayEnd()
+	case <-t.drain:
+		s.drain = nil
+		s.flushExited()
+	case <-t.watch:
+		s.watch = nil
+		s.onWatch()
+	}
+	return true
+}
+
+func (s *handleState) relayDone() <-chan struct{} {
+	if s.relay == nil {
+		return nil
+	}
+	return s.relay.done
+}
+
+// notify tells the owner e. A runner fails once: a later failure is
+// logged, not told again.
+func (s *handleState) notify(e HandleEvent) {
+	if e.Kind == RunnerFailed {
+		if s.failedTold {
+			s.o.Log.Warn("runner %s failed again: %v", s.o.ID, e.Err)
+			return
+		}
+		s.failedTold = true
+	}
+	e.Handle = s.h
+	s.o.Owner(e)
+}
+
+// onPlaced spawns the runner in the place the keeper made, or tells the
+// refusal, which leaves nothing of the runner.
+func (s *handleState) onPlaced(r placeResult) bool {
+	if r.err != nil {
+		if s.releasing {
+			// A release while its place waited gave the place up.
+			s.notify(HandleEvent{Kind: RunnerReleased})
+			return false
+		}
+		s.unplaced = r.err
+		s.notify(HandleEvent{Kind: RunnerRefused, Err: r.err})
+		s.answerWaiting()
+		return true
+	}
+	s.notify(HandleEvent{Kind: RunnerPlaced, MemoryBytes: r.placed.MemoryBytes})
+	if s.releasing {
+		s.o.Keeper.Drop(s.o.ID)
+		s.notify(HandleEvent{Kind: RunnerReleased})
+		return false
+	}
+	command := s.o.Command
+	if len(command) == 0 {
+		command = RunnerCommand
+	}
+	sp, err := s.o.Keeper.Spawn(protocol.Request{Place: s.o.ID, Argv: command,
+		Env: RunnerEnvironment(s.o.ID, s.o.ServiceID, s.o.Boot), Pool: RunnerPool, Control: true})
+	if err != nil {
+		s.o.Keeper.Drop(s.o.ID)
+		s.unplaced = err
+		s.notify(HandleEvent{Kind: RunnerRefused, Err: err})
+		s.answerWaiting()
+		return true
+	}
+	s.spawn = sp
+	s.events = make(chan spawnEvent)
+	go s.pump(sp)
+	s.answerWaiting()
+	return true
+}
+
+// pump hands the loop the spawn's events in order, until its last.
+func (s *handleState) pump(sp Spawn) {
+	for {
+		e, err := sp.Next(s.ctx)
+		select {
+		case s.events <- spawnEvent{e, err}:
+		case <-s.ctx.Done():
+			return
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// answerWaiting answers the assigns that waited for the place.
+func (s *handleState) answerWaiting() {
+	waiting := s.waiting
+	s.waiting = nil
+	for _, a := range waiting {
+		s.assign(a)
+	}
+}
+
+// command handles one ask of the handle's, and answers false once the
+// handle has ended.
+func (s *handleState) command(c handleCmd) bool {
+	switch {
+	case c.assign != nil:
+		if s.placed != nil {
+			s.waiting = append(s.waiting, c.assign)
+			return true
+		}
+		s.assign(c.assign)
+	case c.cancel != "":
+		line, err := runnerwire.Encode(runnerwire.CancelChild{ExecutionID: c.cancel})
+		if err != nil {
+			return true
+		}
+		if s.attached {
+			if err := s.write(line); err != nil {
+				s.notify(HandleEvent{Kind: RunnerFailed, Err: fmt.Errorf("a cancel_child's write failed: %w", err)})
+			}
+		} else {
+			s.pending = append(s.pending, line)
+		}
+	case c.release != nil:
+		return s.release(*c.release)
+	case c.info != nil:
+		c.info <- HandleInfo{ID: s.o.ID, PID: s.pid}
+	}
+	return true
+}
+
+// assign hands the runner a's work, and answers a.
+func (s *handleState) assign(a *assignCmd) {
+	a.reply <- s.assigned(a.work)
+}
+
+func (s *handleState) assigned(w Work) error {
+	switch {
+	case s.unplaced != nil:
+		return &Unsent{Reason: "refused: " + refusalOf(s.unplaced)}
+	case s.releasing || s.released || s.spawn == nil:
+		return &Unsent{Reason: "gone"}
+	case s.attached && s.relay == nil:
+		return &Unsent{Reason: "relay closed"}
+	}
+	athanor := w.Assignment.AthanorID
+	until := time.Now().Add(assignWait)
+	if w.Deadline.Before(until) {
+		until = w.Deadline
+	}
+	if err := s.assignPlace(protocol.KindRun, athanor, until); err != nil {
+		return &Unsent{Reason: "assign: " + refusalOf(err)}
+	}
+	if !time.Now().Before(w.Deadline) {
+		return &Unsent{Reason: "past_deadline"}
+	}
+	s.athanor = athanor
+	line, err := runnerwire.Encode(runnerwire.Assign{Assignment: w.Assignment.Token, Input: w.Input, Keys: w.Keys})
+	if err != nil {
+		return &Unsent{Reason: "malformed"}
+	}
+	b := &binding{assignment: w.Assignment, keys: w.Keys, hostURL: w.HostURL}
+	if s.relay == nil {
+		// Held until the runner attaches, its relay bound first.
+		s.binding = b
+		s.pending = append(s.pending, line)
+		s.hold(w.Assignment)
+		return nil
+	}
+	if err := s.relay.bind(b); err != nil {
+		return &Unsent{Reason: "relay: " + err.Error()}
+	}
+	if err := s.write(line); err != nil {
+		if unwritten(err) {
+			return &Unsent{Reason: "write refused"}
+		}
+		// It may have arrived: the runner is held to what it may run, and
+		// fails.
+		s.hold(w.Assignment)
+		s.notify(HandleEvent{Kind: RunnerFailed, Err: fmt.Errorf("an assign's write failed: %w", err)})
+		return err
+	}
+	s.hold(w.Assignment)
+	return nil
+}
+
+// assignPlace makes the runner's place kind, athanor's, waiting for the
+// keeper's answer until until.
+func (s *handleState) assignPlace(kind, athanor string, until time.Time) error {
+	ctx, cancel := context.WithDeadline(s.ctx, until)
+	defer cancel()
+	reply, err := s.o.Keeper.Ask(ctx, protocol.Request{Type: protocol.TypeAssign, Place: s.o.ID, Kind: kind, Athanor: athanor})
+	if err != nil {
+		return err
+	}
+	if _, ok := reply.(protocol.Assigned); !ok {
+		return errors.New("the keeper answered the assign with another reply")
+	}
+	return nil
+}
+
+// refusalOf is an error's reason as the keeper or the client spells it.
+func refusalOf(err error) string {
+	var refusal *keeperclient.Refusal
+	switch {
+	case errors.As(err, &refusal):
+		return refusal.Code
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	default:
+		return err.Error()
+	}
+}
+
+// unwritten is whether a control write failed before any byte of it was
+// written: its channel closed or gone, or too many writes waiting.
+func unwritten(err error) bool {
+	return errors.Is(err, keeperclient.ErrControlClosed) || errors.Is(err, keeperclient.ErrBusy) ||
+		errors.Is(err, keeperclient.ErrSpawnDone) || errors.Is(err, keeperclient.ErrChannelLost)
+}
+
+// write writes a control line to the runner, within the client's own bound.
+func (s *handleState) write(line []byte) error {
+	return s.spawn.Write(context.Background(), frame.StreamControl, line)
+}
+
+// hold makes the work's root the subtree the runner holds, and arms its
+// watch: a runner that still holds it the grace past its deadline, on the
+// clock the deadline was set on, and never later than the grace past the
+// longest a subtree runs, is released.
+func (s *handleState) hold(a assignment.Assignment) {
+	s.saidDropped()
+	s.holds = map[string]bool{a.ExecutionID: true}
+	s.holding = a.ExecutionID
+	s.stopWatch()
+	s.watch = time.NewTimer(watchDelay(a.Deadline, time.Now().UnixMilli(), s.o.WatchdogGrace))
+	s.watchFor = a.ExecutionID
+}
+
+// watchDelay is how long the watch of a subtree whose deadline is
+// deadlineMs (CYFR's clock, Unix milliseconds) waits at nowMs: the grace
+// past the deadline, at once for one already past it, and never more than
+// the grace past the longest a subtree runs, however far the deadline is.
+func watchDelay(deadlineMs uint64, nowMs int64, grace time.Duration) time.Duration {
+	most := longestSubtree + grace
+	left := int64(deadlineMs) - nowMs
+	if deadlineMs > uint64(1<<62) || time.Duration(left) > most/time.Millisecond {
+		return most
+	}
+	return min(max(time.Duration(left)*time.Millisecond+grace, 0), most)
+}
+
+func (s *handleState) stopWatch() {
+	if s.watch != nil {
+		s.watch.Stop()
+		s.watch = nil
+	}
+	s.watchFor = ""
+}
+
+// onWatch releases a runner that holds its subtree past the deadline and
+// the grace.
+func (s *handleState) onWatch() {
+	execution := s.watchFor
+	s.watchFor = ""
+	if s.holds == nil || !s.holds[execution] {
+		return
+	}
+	s.o.Log.Warn("runner %s holds %s %d ms past its deadline, and is released", s.o.ID, execution,
+		s.o.WatchdogGrace.Milliseconds())
+	s.notify(HandleEvent{Kind: RunnerWatched, ExecutionID: execution})
+	s.releaseSpawn(0)
+}
+
+// release ends the runner with graceMs, and answers false where nothing of
+// it is left to wait for.
+func (s *handleState) release(graceMs int64) bool {
+	if s.releasing {
+		return true
+	}
+	s.releasing = true
+	switch {
+	case s.placed != nil:
+		// Its place still waits for room: given up, nothing spawned.
+		s.placing()
+		return true
+	case s.spawn == nil:
+		// Refused: nothing of it was left.
+		return false
+	}
+	s.spawn.Release(graceMs)
+	return true
+}
+
+func (s *handleState) releaseSpawn(graceMs int64) {
+	if s.spawn != nil && !s.releasing {
+		s.releasing = true
+		s.spawn.Release(graceMs)
+	}
+}
+
+// onSpawnEvent handles one of the spawn's events, and answers false once
+// nothing more of it follows.
+func (s *handleState) onSpawnEvent(ev spawnEvent) bool {
+	if ev.err != nil {
+		// The spawn's last event was read before its release: nothing
+		// more of it can come.
+		return false
+	}
+	e := ev.e
+	switch e.Kind {
+	case keeperclient.EventSpawned:
+		s.pid = e.PID
+	case keeperclient.EventRefused:
+		// One the keeper made something of first is freed by the keeper,
+		// unasked, its release following.
+		follows := e.SpawnID != ""
+		if follows {
+			s.releasing = true
+		}
+		s.notify(HandleEvent{Kind: RunnerRefused, Err: &keeperclient.Refusal{Code: e.Code}, ReleaseFollows: follows})
+	case keeperclient.EventAttached:
+		s.onAttached()
+	case keeperclient.EventData:
+		s.onData(e)
+	case keeperclient.EventControlClosed:
+		if !s.closed {
+			s.closed = true
+			s.endHold()
+			s.notify(HandleEvent{Kind: RunnerClosed})
+			s.flushExited()
+		}
+	case keeperclient.EventRelayClosed:
+		if s.relay != nil {
+			s.relay.ended()
+		}
+	case keeperclient.EventRelayFault:
+		s.notify(HandleEvent{Kind: RunnerFailed, Err: errors.New("the keeper closed the runner's connection: it sent what the frames refuse")})
+	case keeperclient.EventExited:
+		exit := e.Exit
+		s.endHold()
+		if s.attached && !s.closed {
+			s.exited = &exit
+			s.drain = time.NewTimer(controlDrain)
+		} else {
+			s.notify(HandleEvent{Kind: RunnerExited, Exit: exit})
+		}
+	case keeperclient.EventGiveWay:
+		s.notify(HandleEvent{Kind: RunnerGiveWay})
+	case keeperclient.EventChannelLost:
+		s.notify(HandleEvent{Kind: RunnerFailed, Err: keeperclient.ErrChannelLost})
+		return false
+	case keeperclient.EventReleased:
+		s.flushExited()
+		s.released = true
+		s.notify(HandleEvent{Kind: RunnerReleased})
+		return false
+	}
+	return true
+}
+
+// onAttached starts the relay, binds it to an assignment made before the
+// attach, and writes what was held for the channel.
+func (s *handleState) onAttached() {
+	s.attached = true
+	s.relay = startRelay(RelayParams{Options: s.o.Relay, Runner: s.o.ID, Spawn: s.spawn, Log: s.o.Log})
+	if s.binding != nil {
+		if err := s.relay.bind(s.binding); err != nil {
+			s.notify(HandleEvent{Kind: RunnerFailed, Err: fmt.Errorf("the relay refused the held assignment: %w", err)})
+		}
+		s.binding = nil
+	}
+	pending := s.pending
+	s.pending = nil
+	for _, line := range pending {
+		if err := s.write(line); err != nil {
+			s.notify(HandleEvent{Kind: RunnerFailed, Err: fmt.Errorf("a held control write failed: %w", err)})
+			break
+		}
+	}
+	s.notify(HandleEvent{Kind: RunnerReady})
+}
+
+// onData takes one data event: control lines are read here, relay bytes by
+// the relay, which takes them as it reads them, and the runner's standard
+// error is its log.
+func (s *handleState) onData(e keeperclient.Event) {
+	switch e.Stream {
+	case frame.StreamControl:
+		s.buffer = append(s.buffer, e.Data...)
+		s.lines()
+		s.spawn.Taken()
+	case frame.StreamRelay:
+		if s.relay != nil {
+			s.relay.deliver(e.Data)
+		} else {
+			s.spawn.Taken()
+		}
+	default:
+		// The runner is no party the service trusts: each of its lines is
+		// quoted, so none ends the log's line or makes another.
+		for _, line := range splitLog(e.Data) {
+			s.o.Log.Info("runner %s: %q", s.o.ID, line)
+		}
+		s.spawn.Taken()
+	}
+}
+
+// lines reads each whole line of the buffer as one frame from the runner,
+// and keeps the partial one after them. A line past the protocol's bound
+// before its newline is not a frame either.
+func (s *handleState) lines() {
+	rest := s.buffer
+	for {
+		i := bytes.IndexByte(rest, '\n')
+		if i < 0 {
+			break
+		}
+		m, err := runnerwire.Decode(rest[:i])
+		rest = rest[i+1:]
+		switch {
+		case err != nil:
+			s.notify(HandleEvent{Kind: RunnerFailed, Err: fmt.Errorf("protocol: %w", err)})
+		case m.Type().Sender() != runnerwire.Runner:
+			s.notify(HandleEvent{Kind: RunnerFailed, Err: fmt.Errorf("protocol: not_a_runner_frame %s", m.Type())})
+		default:
+			s.heard(m)
+		}
+	}
+	switch {
+	case len(rest) > runnerwire.MaxLineBytes:
+		s.buffer = nil
+		s.notify(HandleEvent{Kind: RunnerFailed, Err: errors.New("protocol: oversize_line")})
+	case len(rest) == 0:
+		s.buffer = nil
+	default:
+		s.buffer = append([]byte(nil), rest...)
+	}
+}
+
+// heard handles one frame the runner may send.
+func (s *handleState) heard(m runnerwire.Message) {
+	switch m := m.(type) {
+	case runnerwire.Event:
+		s.forwarded(m)
+	case runnerwire.Child:
+		s.notify(HandleEvent{Kind: RunnerMessage, Message: m})
+		if s.holds != nil && len(s.holds) < workerwire.MaxReportAttempts {
+			s.holds[m.ExecutionID] = true
+		}
+	case runnerwire.Complete:
+		var unwarmed error
+		if m.Clean && s.athanor != "" {
+			// The place goes back to rest, still the athanor's, before the
+			// owner hears the completion, so the next work's assign follows
+			// it; one the keeper does not apply is told with it.
+			if err := s.assignPlace(protocol.KindWarm, s.athanor, time.Now().Add(assignWait)); err != nil {
+				unwarmed = fmt.Errorf("assign: %s", refusalOf(err))
+			}
+		}
+		s.notify(HandleEvent{Kind: RunnerMessage, Message: m, Err: unwarmed})
+		s.completed()
+	default:
+		s.notify(HandleEvent{Kind: RunnerMessage, Message: m})
+		if _, exit := m.(runnerwire.Exit); exit {
+			s.stopWatch()
+		}
+	}
+}
+
+// completed closes the subtree: its executions are the ones held last, so
+// its final events, which may follow the complete, are still its own.
+func (s *handleState) completed() {
+	s.stopWatch()
+	if s.holds == nil {
+		return
+	}
+	s.heldLast = s.holds
+	s.holds = nil
+	s.holding = ""
+	s.saidDropped()
+}
+
+// endHold ends the watch with the runner's end, however it came.
+func (s *handleState) endHold() { s.stopWatch() }
+
+// forwarded hands the forwarder an event every execution of which is of the
+// subtree held now or held last, one naming none only while a subtree is
+// held, while the runner's budget has an event left; any other is dropped
+// and counted. The subtree is checked before the budget, so an event not
+// the runner's spends none of it.
+func (s *handleState) forwarded(ev runnerwire.Event) {
+	if !s.heldEvent(ev) {
+		s.dropped(&s.unheld, "not of a subtree it holds")
+		return
+	}
+	now := s.o.Clock()
+	s.budget = min(float64(runnerwire.EventBurst),
+		s.budget+float64(now.Sub(s.budgetAt).Milliseconds())*float64(runnerwire.EventsPerSecond)/1000)
+	s.budgetAt = now
+	if s.budget < 1 {
+		s.dropped(&s.over, fmt.Sprintf("past its budget of %d at once and %d a second",
+			runnerwire.EventBurst, runnerwire.EventsPerSecond))
+		return
+	}
+	s.budget--
+	if s.o.Events != nil {
+		s.o.Events(ev)
+	}
+}
+
+func (s *handleState) heldEvent(ev runnerwire.Event) bool {
+	named := ev.Executions()
+	if len(named) == 0 {
+		return s.holds != nil
+	}
+	for _, e := range named {
+		if !s.holds[e] && !s.heldLast[e] {
+			return false
+		}
+	}
+	return true
+}
+
+// dropped counts one event dropped, logging the first since the count was
+// last said.
+func (s *handleState) dropped(count *int, why string) {
+	if s.unheld == 0 && s.over == 0 {
+		s.o.Log.Warn("runner %s: an event was dropped, %s; how many follows as its subtree begins or ends, or its handle does", s.o.ID, why)
+	}
+	*count++
+}
+
+// saidDropped says how many events were dropped, as a subtree begins and
+// ends and as the handle ends.
+func (s *handleState) saidDropped() {
+	if s.unheld == 0 && s.over == 0 {
+		return
+	}
+	s.o.Log.Warn("runner %s: %d of its events were dropped, %d not of a subtree it held and %d past its budget of %d at once and %d a second",
+		s.o.ID, s.unheld+s.over, s.unheld, s.over, runnerwire.EventBurst, runnerwire.EventsPerSecond)
+	s.unheld, s.over = 0, 0
+}
+
+// flushExited tells a held exit.
+func (s *handleState) flushExited() {
+	if s.drain != nil {
+		s.drain.Stop()
+		s.drain = nil
+	}
+	if s.exited != nil {
+		exit := *s.exited
+		s.exited = nil
+		s.notify(HandleEvent{Kind: RunnerExited, Exit: exit})
+	}
+}
+
+// onRelayEnd hears the relay stop. One whose runner's end of the stream
+// ended is the runner's own end, heard as its channel's close and its
+// process's; one that closed the channel or failed fails a runner still
+// running.
+func (s *handleState) onRelayEnd() {
+	cause := s.relay.cause
+	s.relay = nil
+	if cause != nil && !s.closed && !s.releasing && !s.released {
+		s.notify(HandleEvent{Kind: RunnerFailed, Err: fmt.Errorf("relay: %w", cause)})
+	}
+}
+
+// failed is the handle's own failure: its panic is told as Failed, never
+// with its value, which may carry what the handle held; what it holds is
+// released with no grace, and its release is still told.
+func (s *handleState) failed(r any) {
+	why := "a panic"
+	if re, ok := r.(goruntime.Error); ok {
+		why = re.Error()
+	}
+	s.o.Log.Error("runner %s's handle failed (%s); the runner is released", s.o.ID, why)
+	s.notify(HandleEvent{Kind: RunnerFailed, Err: errors.New("the runner's handle failed")})
+	if s.relay != nil {
+		s.relay.stop()
+	}
+	switch {
+	case s.placing != nil:
+		s.placing()
+		s.notify(HandleEvent{Kind: RunnerReleased})
+	case s.spawn == nil:
+		s.notify(HandleEvent{Kind: RunnerReleased})
+	default:
+		if !s.releasing {
+			s.spawn.Release(0)
+		}
+		s.heir()
+	}
+	s.cancel()
+}
+
+// heir reads what is left of the spawn once its handle failed, through the
+// spawn's one reader, until its release, which is told.
+func (s *handleState) heir() {
+	for {
+		ev := <-s.events
+		if ev.err != nil {
+			return
+		}
+		e := ev.e
+		switch e.Kind {
+		case keeperclient.EventData:
+			s.spawn.Taken()
+		case keeperclient.EventReleased:
+			s.notify(HandleEvent{Kind: RunnerReleased})
+			return
+		case keeperclient.EventChannelLost:
+			return
+		}
+	}
+}
+
+// end is the handle's ordinary end: what it holds is released and its
+// count of dropped events said.
+func (s *handleState) end() {
+	s.saidDropped()
+	s.stopWatch()
+	s.flushExited()
+	if s.relay != nil {
+		s.relay.stop()
+	}
+	s.cancel()
+	for _, a := range s.waiting {
+		a.reply <- &Unsent{Reason: "gone"}
+	}
+}
+
+// splitLog cuts a runner's standard error into its lines, empty ones
+// dropped.
+func splitLog(data []byte) []string {
+	var out []string
+	start := 0
+	for i, c := range data {
+		if c == '\n' {
+			if i > start {
+				out = append(out, string(data[start:i]))
+			}
+			start = i + 1
+		}
+	}
+	if start < len(data) {
+		out = append(out, string(data[start:]))
+	}
+	return out
+}

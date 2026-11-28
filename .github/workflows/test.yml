@@ -1184,6 +1184,16 @@ jobs:
           key: ${{ runner.os }}-${{ matrix.arch }}-runner-build-${{ hashFiles('rust-toolchain.toml', 'apps/locus/runner/Cargo.lock') }}
       - name: Build the release binary and its stamp
         run: scripts/runner.sh build
+      # The runtime service's tests run here, where the pair is built: its
+      # direct launcher runs the pair as each runner (internal/runtime,
+      # under the directlaunch build tag, which no shipped binary carries).
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/locus/keeper/go.mod
+          cache-dependency-path: apps/locus/keeper/go.sum
+      - name: The runtime service's tests on the real runner
+        working-directory: apps/locus/keeper
+        run: go test -tags directlaunch -count=1 ./internal/runtime/...
       # The archive keeps the binary's mode, which an artifact does not.
       - name: Pack the pair
         run: tar -C _build/runner/release -cf "$RUNNER_TEMP/runner.tar" cyfr-runner cyfr-runner.stamp
