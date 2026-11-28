@@ -52,14 +52,21 @@ type waysAsked struct {
 }
 
 // waysSpy stands a Ways in for setup's work on a: each step asked is
-// recorded, and answered with what the test gives it. The folder shown
-// reads as a CYFR set up there.
+// recorded, and answered with what the test queued for it, or at once with
+// a refusal where it queued nothing, so a step the test did not expect
+// fails it rather than waits. The folder shown reads as a CYFR set up
+// there.
 func waysSpy(a *app) (asked chan waysAsked, answers chan WaysAnswer) {
-	asked, answers = make(chan waysAsked, 1), make(chan WaysAnswer, 1)
+	asked, answers = make(chan waysAsked, 8), make(chan WaysAnswer, 1)
 	a.Local = func(string) (Local, error) { return Local{}, nil }
 	a.Ways = func(ctx context.Context, folder string, ask WaysAsk) WaysAnswer {
 		asked <- waysAsked{folder, ask, ctx}
-		return <-answers
+		select {
+		case w := <-answers:
+			return w
+		default:
+			return WaysAnswer{Error: "The test answered nothing."}
+		}
 	}
 	return asked, answers
 }
@@ -128,6 +135,11 @@ func TestWaysInReachesTheEngineAsPressedAndShowsItsSentences(t *testing.T) {
 
 	// A change runs on once its request has gone.
 	ask("/bootstrap/preview", &toDomain, WaysAnswer{Preview: shownTo, Old: "old", New: "new"})
+	spied := a.Ways
+	a.Ways = func(ctx context.Context, folder string, ask WaysAsk) WaysAnswer {
+		asked <- waysAsked{folder, ask, ctx}
+		return <-answers
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan answer, 1)
 	go func() { done <- a.postWay(t, ctx, "/bootstrap/change", nil) }()
@@ -143,6 +155,7 @@ func TestWaysInReachesTheEngineAsPressedAndShowsItsSentences(t *testing.T) {
 	}
 	answers <- WaysAnswer{Said: []string{"Done."}}
 	<-done
+	a.Ways = spied
 
 	// Nothing is asked of a folder a setup still runs in.
 	d := driveSetup(a)
