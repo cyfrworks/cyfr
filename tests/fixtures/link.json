@@ -1,5 +1,5 @@
 {
-  "about": "A server's tunnel key and the private name and address it gives. `cyfr init` mints the key: `key` is CYFR_LINK_KEY, the private half and the pre-shared key in the text forms the link service reads (`privkey:` and `psk:`, each 64 lowercase hexadecimal digits, joined by a comma), and `public` is CYFR_LINK_PUBLIC, the X25519 public half. The name is `h-` and the first 16 characters of the lowercase, unpadded base32 (RFC 4648) of the SHA-256 of the public half's 32 bytes; the address is `http://<name>.localhost:<port>`, the origin as a browser serialises it, with no port on port 80, http's default. Cyfr.RuntimeConfig (Elixir) and apps/codex/internal/link (Go) each derive every row; `refused` holds CYFR_LINK_PUBLIC values the boot refuses as not a public key.",
+  "about": "A server's tunnel key and the private name and address it gives. `cyfr init` mints the key: `key` is CYFR_LINK_KEY, the private half and the pre-shared key in the text forms the link service reads (`privkey:` and `psk:`, each 64 lowercase hexadecimal digits, joined by a comma), and `public` is CYFR_LINK_PUBLIC, the X25519 public half. The name is `h-` and the first 16 characters of the lowercase, unpadded base32 (RFC 4648) of the SHA-256 of the public half's 32 bytes; the address is `http://<name>.localhost:<port>`, the origin as a browser serialises it, with no port on port 80, http's default. Cyfr.RuntimeConfig (Elixir) and apps/codex/internal/link (Go) each derive every row; `refused` holds CYFR_LINK_PUBLIC values the boot refuses as not a public key. `links` holds links, `cyfr://link/<version>/<port>/<tailcat address>[/setup|/invite][#<secret>]`, with what each reads as: the version is 1; the port is 1 to 65535 with no leading zero; the tailcat address is `tc` and unpadded base64url, in the self-contained form tailcat's Server.TailcatAddr answers, naming the server's key and pre-shared key and holding its relay region (here a made-up region at relay.example, 192.0.2.1); `public` is the server key the address names, which the private name is derived from; a setup link's secret is the setup token, 64 lowercase hexadecimal digits, and an invitation's its code, 32 bytes of unpadded base64url in their one spelling. `link_refusals` holds texts that are not links; `newer` marks the ones refused as made by a newer CYFR application. `control` names the control channel, cyfr-link-control/v1: the link service opens one WebSocket to `path` on the endpoint's tunnel listener offering `protocol`, carrying CYFR_LINK_SECRET (64 lowercase hexadecimal digits) in `secret_header` and no `peer_header`; every other request the service forwards there carries exactly one `peer_header`, the peer's tunnel public key in 64 lowercase hexadecimal digits. `messages` holds the channel's messages, one JSON object per text frame, each with who sends it: the service's `link` when the channel opens, `admit` for a key that is not connected, and `peers` every 30 seconds and on change, each key with its path, `direct` or `relay`, at the same index; the endpoint's `answer` to an admit and `drop`. `message_refusals` holds texts the service takes as no message from the endpoint, closing the channel.",
   "names": [
     {
       "why": "the private key is the clamped sha256 of \"cyfr link vector 1\", the pre-shared key sha256 of \"cyfr psk vector 1\"",
@@ -58,6 +58,296 @@
     {
       "value": "6b6b937aca103230d149eb148efbcfb5 9e6d1f05bb04dc648ac3e92339eae74a",
       "why": "a space inside"
+    }
+  ],
+  "links": [
+    {
+      "why": "a link that only reaches: the first names row's key on port 4000",
+      "text": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "port": 4000,
+      "tailcat": "tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "role": "",
+      "secret": "",
+      "public": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+    },
+    {
+      "why": "the same server's setup link, the setup token sha256 of \"cyfr setup vector 1\"",
+      "text": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/setup#a2db831e972d6d7ba751b5556317a103b9ded2ee000eaf8dcc2448e67026efc9",
+      "port": 4000,
+      "tailcat": "tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "role": "setup",
+      "secret": "a2db831e972d6d7ba751b5556317a103b9ded2ee000eaf8dcc2448e67026efc9",
+      "public": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+    },
+    {
+      "why": "the second names row's key's invitation on port 4030, the code sha256 of \"cyfr invite vector 1\"",
+      "text": "cyfr://link/1/4030/tcpGFwWCBSe-MFXZGAOsyaTIzRZSFlT8Q6_6PIkyLtuqIPnlztCmFrWCB3jYZ1i5j0uPO9fcNkPAvsAODV7DLx-xx0DnLhICdGUWFxWCBSmaTXPEWVhDTx-qC5vQIXhvK-HDYhvrnTgfwCTbFnpWFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/invite#ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A0",
+      "port": 4030,
+      "tailcat": "tcpGFwWCBSe-MFXZGAOsyaTIzRZSFlT8Q6_6PIkyLtuqIPnlztCmFrWCB3jYZ1i5j0uPO9fcNkPAvsAODV7DLx-xx0DnLhICdGUWFxWCBSmaTXPEWVhDTx-qC5vQIXhvK-HDYhvrnTgfwCTbFnpWFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "role": "invite",
+      "secret": "ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A0",
+      "public": "527be3055d91803acc9a4c8cd16521654fc43affa3c89322edbaa20f9e5ced0a"
+    },
+    {
+      "why": "the highest port",
+      "text": "cyfr://link/1/65535/tcpGFwWCBSe-MFXZGAOsyaTIzRZSFlT8Q6_6PIkyLtuqIPnlztCmFrWCB3jYZ1i5j0uPO9fcNkPAvsAODV7DLx-xx0DnLhICdGUWFxWCBSmaTXPEWVhDTx-qC5vQIXhvK-HDYhvrnTgfwCTbFnpWFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "port": 65535,
+      "tailcat": "tcpGFwWCBSe-MFXZGAOsyaTIzRZSFlT8Q6_6PIkyLtuqIPnlztCmFrWCB3jYZ1i5j0uPO9fcNkPAvsAODV7DLx-xx0DnLhICdGUWFxWCBSmaTXPEWVhDTx-qC5vQIXhvK-HDYhvrnTgfwCTbFnpWFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "role": "",
+      "secret": "",
+      "public": "527be3055d91803acc9a4c8cd16521654fc43affa3c89322edbaa20f9e5ced0a"
+    }
+  ],
+  "link_refusals": [
+    {
+      "why": "version 2",
+      "text": "cyfr://link/2/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "newer": true
+    },
+    {
+      "why": "version 10, whatever follows",
+      "text": "cyfr://link/10/anything",
+      "newer": true
+    },
+    {
+      "why": "version 0",
+      "text": "cyfr://link/0/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "newer": false
+    },
+    {
+      "why": "a version with a leading zero",
+      "text": "cyfr://link/01/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "newer": false
+    },
+    {
+      "why": "no version",
+      "text": "cyfr://link/",
+      "newer": false
+    },
+    {
+      "why": "another scheme",
+      "text": "https://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "newer": false
+    },
+    {
+      "why": "the scheme in capitals",
+      "text": "CYFR://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "newer": false
+    },
+    {
+      "why": "port 0",
+      "text": "cyfr://link/1/0/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "newer": false
+    },
+    {
+      "why": "port 65536",
+      "text": "cyfr://link/1/65536/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "newer": false
+    },
+    {
+      "why": "a port with a leading zero",
+      "text": "cyfr://link/1/04000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "newer": false
+    },
+    {
+      "why": "no port",
+      "text": "cyfr://link/1/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "newer": false
+    },
+    {
+      "why": "an address that names its relay region by number",
+      "text": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFpGQOE",
+      "newer": false
+    },
+    {
+      "why": "an address with no pre-shared key",
+      "text": "cyfr://link/1/4000/tco2FwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "newer": false
+    },
+    {
+      "why": "an address without its tc prefix",
+      "text": "cyfr://link/1/4000/pGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "newer": false
+    },
+    {
+      "why": "an address cut short",
+      "text": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6",
+      "newer": false
+    },
+    {
+      "why": "an address with a character outside base64url",
+      "text": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMN+J6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox",
+      "newer": false
+    },
+    {
+      "why": "a setup link with no token",
+      "text": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/setup",
+      "newer": false
+    },
+    {
+      "why": "a setup token of 63 digits",
+      "text": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/setup#a2db831e972d6d7ba751b5556317a103b9ded2ee000eaf8dcc2448e67026efc",
+      "newer": false
+    },
+    {
+      "why": "a setup token in capitals",
+      "text": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/setup#A2DB831E972D6D7BA751B5556317A103B9DED2EE000EAF8DCC2448E67026EFC9",
+      "newer": false
+    },
+    {
+      "why": "a secret with no role",
+      "text": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox#a2db831e972d6d7ba751b5556317a103b9ded2ee000eaf8dcc2448e67026efc9",
+      "newer": false
+    },
+    {
+      "why": "an invitation code in another spelling of its bytes",
+      "text": "cyfr://link/1/4030/tcpGFwWCBSe-MFXZGAOsyaTIzRZSFlT8Q6_6PIkyLtuqIPnlztCmFrWCB3jYZ1i5j0uPO9fcNkPAvsAODV7DLx-xx0DnLhICdGUWFxWCBSmaTXPEWVhDTx-qC5vQIXhvK-HDYhvrnTgfwCTbFnpWFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/invite#ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A1",
+      "newer": false
+    },
+    {
+      "why": "an invitation code of 33 bytes",
+      "text": "cyfr://link/1/4030/tcpGFwWCBSe-MFXZGAOsyaTIzRZSFlT8Q6_6PIkyLtuqIPnlztCmFrWCB3jYZ1i5j0uPO9fcNkPAvsAODV7DLx-xx0DnLhICdGUWFxWCBSmaTXPEWVhDTx-qC5vQIXhvK-HDYhvrnTgfwCTbFnpWFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/invite#ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A0AAA",
+      "newer": false
+    },
+    {
+      "why": "a role that is neither setup nor invite",
+      "text": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/join#a2db831e972d6d7ba751b5556317a103b9ded2ee000eaf8dcc2448e67026efc9",
+      "newer": false
+    },
+    {
+      "why": "a trailing slash",
+      "text": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/",
+      "newer": false
+    },
+    {
+      "why": "a query",
+      "text": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox?x=1",
+      "newer": false
+    },
+    {
+      "why": "a segment past the role",
+      "text": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox/setup/x#a2db831e972d6d7ba751b5556317a103b9ded2ee000eaf8dcc2448e67026efc9",
+      "newer": false
+    }
+  ],
+  "control": {
+    "path": "/link/control",
+    "protocol": "cyfr-link-control/v1",
+    "secret_header": "x-cyfr-link-secret",
+    "peer_header": "x-cyfr-link-peer"
+  },
+  "messages": [
+    {
+      "why": "the link, when the channel opens",
+      "from": "service",
+      "message": {
+        "type": "link",
+        "text": "cyfr://link/1/4000/tcpGFwWCBra5N6yhAyMNFJ6xSO-8-1nm0fBbsE3GSKw-kjOernSmFrWCANudc-E8tN26iYsnFxtnWZKFNQQ3aUU3rW1E2Dj-m9R2FxWCBqaBv0BkZlSYZF9mbjn5w5Fwcbrs-GhbCSNGj9dpxHvGFygaFhToGjYWhtcmVsYXkuZXhhbXBsZWE0aTE5Mi4wLjIuMWE2azIwMDE6ZGI4Ojox"
+      }
+    },
+    {
+      "why": "a key to admit",
+      "from": "service",
+      "message": {
+        "type": "admit",
+        "key": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      }
+    },
+    {
+      "why": "the peers, sorted by key, each path at its key's index",
+      "from": "service",
+      "message": {
+        "type": "peers",
+        "keys": [
+          "285feb8081eb6a3100c78dadd7925e33e956499e1ebe80b85111368ddf63174e",
+          "527be3055d91803acc9a4c8cd16521654fc43affa3c89322edbaa20f9e5ced0a"
+        ],
+        "paths": [
+          "relay",
+          "direct"
+        ]
+      }
+    },
+    {
+      "why": "no peers",
+      "from": "service",
+      "message": {
+        "type": "peers",
+        "keys": [],
+        "paths": []
+      }
+    },
+    {
+      "why": "yes to an admit",
+      "from": "endpoint",
+      "message": {
+        "type": "answer",
+        "key": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a",
+        "admit": true
+      }
+    },
+    {
+      "why": "no to an admit",
+      "from": "endpoint",
+      "message": {
+        "type": "answer",
+        "key": "527be3055d91803acc9a4c8cd16521654fc43affa3c89322edbaa20f9e5ced0a",
+        "admit": false
+      }
+    },
+    {
+      "why": "a key to drop",
+      "from": "endpoint",
+      "message": {
+        "type": "drop",
+        "key": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      }
+    }
+  ],
+  "message_refusals": [
+    {
+      "why": "a type the endpoint does not send",
+      "text": "{\"type\": \"admit\", \"key\": \"6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a\"}"
+    },
+    {
+      "why": "an answer with no admit",
+      "text": "{\"type\": \"answer\", \"key\": \"6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a\"}"
+    },
+    {
+      "why": "an admit that is not true or false",
+      "text": "{\"type\": \"answer\", \"key\": \"6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a\", \"admit\": \"true\"}"
+    },
+    {
+      "why": "a drop with an admit",
+      "text": "{\"type\": \"drop\", \"key\": \"6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a\", \"admit\": false}"
+    },
+    {
+      "why": "a key in capitals",
+      "text": "{\"type\": \"drop\", \"key\": \"6B6B937ACA103230D149EB148EFBCFB59E6D1F05BB04DC648AC3E92339EAE74A\"}"
+    },
+    {
+      "why": "a key in its nodekey: form",
+      "text": "{\"type\": \"drop\", \"key\": \"nodekey:6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a\"}"
+    },
+    {
+      "why": "a field no message has",
+      "text": "{\"type\": \"drop\", \"key\": \"6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a\", \"why\": \"removed\"}"
+    },
+    {
+      "why": "no type",
+      "text": "{\"key\": \"6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a\"}"
+    },
+    {
+      "why": "two messages in one frame",
+      "text": "{\"type\": \"drop\", \"key\": \"6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a\"}{\"type\": \"drop\", \"key\": \"527be3055d91803acc9a4c8cd16521654fc43affa3c89322edbaa20f9e5ced0a\"}"
+    },
+    {
+      "why": "a list",
+      "text": "[{\"type\": \"drop\", \"key\": \"6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a\"}]"
+    },
+    {
+      "why": "an empty frame",
+      "text": ""
     }
   ]
 }
