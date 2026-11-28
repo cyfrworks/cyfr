@@ -5,21 +5,19 @@ join a CYFR someone else runs with their accounts: its operator sets it
 up by signing in with their own account, a newcomer redeems the
 operator's invitation in the browser by creating their account at the
 account pages, and the CYFR confirms a newcomer's change by their
-passkey. Every cell is a
-`cyfr` release on a SQLite cell of its own, on a `.test` name behind the
-harness's TLS front (`browser_home`):
+passkey. Both are on `.test` names behind the harness's TLS front:
 
-| Cell | Name | Configured |
+| Server | Name | Configured |
 |---|---|---|
-| the directory | `dir.test` | `CYFR_DIRECTORY_SERVE=writer`: every account's log, the names beside it and the account pages |
-| H | `h.test` | the CYFR people join; reads accounts at `CYFR_DIRECTORY_URL=https://dir.test` and names at `CYFR_REGISTRY_URL=dir.test`; a `CYFR_SETUP_TOKEN` of the run's own, under which its operator sets it up |
+| the account service | `dir.test` | the cyfr.run stand-in (`tests/registry-stand-in/`, `identity_standin dir.test` in `tests/identity-proof/front.sh`): every account's log, the names beside it and this tree's account pages, reached by the browsers as a routed name |
+| H | `h.test` | a `cyfr` release on a SQLite cell of its own (`browser_home`), the CYFR people join; reads accounts at `CYFR_DIRECTORY_URL=https://dir.test` and names at `CYFR_REGISTRY_URL=dir.test`; a `CYFR_SETUP_TOKEN` of the run's own, under which its operator sets it up |
 
-H reaches the directory through the identity proof's front
+H reaches the account service through the identity proof's front
 (`tests/identity-proof/front.sh` and `cells.sh`, on the run's own
 loopback address). No
 DNS, `/etc/hosts`, trust store or other configuration outside the scratch
-directory is read or changed. Everything the run starts (the cells'
-servers, the front, the Playwright container) and the scratch directory,
+directory is read or changed. Everything the run starts (H's server, the
+account service and its front, the Playwright container) and the scratch directory,
 with the run's authority key and the setup token, is removed when it
 ends, whether it succeeds or fails.
 
@@ -47,5 +45,5 @@ proof stops at the first row a later one rests on.
 The refusals of a sign-in or confirmation answer (another browser's
 binding, a replay, another audience, no user verification, another
 person's confirmation, an expired request) are the Elixir suites' to
-prove, not this proof's. An externally operated directory is not
-provided: the directory here is a disposable writer the run starts.
+prove, not this proof's. An externally operated account service is not
+provided: the one here is the disposable stand-in the run starts.
