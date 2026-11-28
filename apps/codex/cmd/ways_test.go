@@ -233,11 +233,14 @@ func TestAChangeNeedsDockerHereAndOutlivesTheApp(t *testing.T) {
 	}
 	machine = saved
 
-	// The app quit as the change began: the work's stdin is closed.
+	// The app quit as the change began: the work's stdin is closed, and
+	// its cancel heard before the change's first step.
 	dir, _ := os.Getwd()
 	raw, _ := json.Marshal(way)
 	var out bytes.Buffer
-	if err := runSetupWork(t.Context(), strings.NewReader(""), &out, []string{workAccess, dir, desktop.WaysChange, string(raw)}); err != nil {
+	quit, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := runSetupWork(quit, strings.NewReader(""), &out, []string{workAccess, dir, desktop.WaysChange, string(raw)}); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.switches) != 1 || accessOf(t) != access.BrowserDomain {
