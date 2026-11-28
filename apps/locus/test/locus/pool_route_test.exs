@@ -57,7 +57,7 @@ defmodule Locus.PoolRouteTest do
       boot: "0123456789abcdef0123456789abcdef",
       budget: 6_174_015_488,
       work: 5_066_719_232,
-      floor: 171_966_464,
+      floor: Prima.LocusPool.floor_bytes(),
       used: 268_435_456,
       wall: :given,
       next: nil,

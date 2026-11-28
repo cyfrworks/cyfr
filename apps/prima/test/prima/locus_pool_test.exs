@@ -68,7 +68,10 @@ defmodule Prima.LocusPoolTest do
 
   test "the pool's numbers are the plan's" do
     mib = 1024 * 1024
-    assert LocusPool.floor_bytes() == 164 * mib
+    # A runner's allowance and F: what the shipped runner holds at its most
+    # through a call of http, the largest shipped component, with room above it.
+    assert LocusPool.floor_bytes() == 40 * mib
+    assert LocusPool.floor_bytes() == 41_943_040
     assert LocusPool.machine_bytes(8 * 1024 * mib) == 500 * mib
     assert LocusPool.allowance_bytes(:runner) == LocusPool.floor_bytes()
 
@@ -76,19 +79,28 @@ defmodule Prima.LocusPoolTest do
              {800 * mib, 384 * mib}
 
     assert LocusPool.build_cap_bytes() == 1024 * mib
-    # A runner's least holds a component at the hard ceiling beside its own allowance.
-    assert LocusPool.least_cap_bytes(:runner) ==
-             LocusPool.allowance_bytes(:runner) +
-               Prima.Limits.Ceiling.lowered(%{}).max_memory_bytes
-
-    assert LocusPool.least_cap_bytes(:runner) == 420 * mib
+    # A runner's least holds a component at the hard ceiling beside a base of
+    # its own, 144 MiB: the most the runner holds of its own while such a
+    # component runs, not its allowance.
+    ceiling = Prima.Limits.Ceiling.lowered(%{}).max_memory_bytes
+    assert ceiling == 256 * mib
+    assert LocusPool.least_cap_bytes(:runner) - ceiling == 144 * mib
+    assert LocusPool.least_cap_bytes(:runner) == 400 * mib
+    assert LocusPool.least_cap_bytes(:runner) == 419_430_400
     assert LocusPool.least_cap_bytes(:session) == LocusPool.allowance_bytes(:session)
 
     assert {LocusPool.cap_bytes(:runner, 608 * mib), LocusPool.cap_bytes(:runner, 4832 * mib)} ==
-             {420 * mib, 2416 * mib}
+             {400 * mib, 2416 * mib}
 
     assert {LocusPool.cap_bytes(:session, 608 * mib), LocusPool.cap_bytes(:build, 4832 * mib)} ==
              {384 * mib, 1024 * mib}
+
+    # Half of W takes over from the least a byte past twice it, and not at it.
+    for class <- [:runner, :session], least = LocusPool.least_cap_bytes(class) do
+      assert LocusPool.cap_bytes(class, 2 * least) == least
+      assert LocusPool.cap_bytes(class, 2 * least + 1) == least
+      assert LocusPool.cap_bytes(class, 2 * least + 2) == least + 1
+    end
 
     assert LocusPool.room_wait_ms() == Prima.LocusBackends.close_wait_ms()
     assert Enum.sort(Map.keys(LocusPool.kinds())) == Enum.sort(Prima.KeeperProtocol.kinds())
@@ -515,7 +527,7 @@ defmodule Prima.LocusPoolTest do
 
     test "with nothing of the person's own, says what is under way uses it and never others or yours" do
       # A refused run's held: a runner's place is no athanor's yet.
-      held = %{need: 164 * @mib, free: 20 * @mib, mine: [], others_bytes: 2 * @gib}
+      held = %{need: LocusPool.floor_bytes(), free: 20 * @mib, mine: [], others_bytes: 2 * @gib}
       sentence = plain!(LocusPool.refusal_sentence(held))
 
       assert sentence ==
@@ -546,26 +558,26 @@ defmodule Prima.LocusPoolTest do
       assert plain!(
                LocusPool.refusal_sentence(%{
                  need: 800 * @mib,
-                 free: 444 * @mib,
+                 free: 568 * @mib,
                  mine: [],
                  others_bytes: 0
                })
              ) ==
-               "This CYFR has not enough memory for it: it needs 800.0 MB, and has 444.0 MB for all its work."
+               "This CYFR has not enough memory for it: it needs 800.0 MB, and has 568.0 MB for all its work."
     end
 
     test "when nothing anyone stops makes room, says only that this CYFR has not enough memory for it" do
-      # A 4 GB machine at the default reserves: work's memory less the
-      # floor's is 623 MiB, less than a build needs, whoever's program holds
-      # 384 MiB of it.
+      # A 4 GB machine whose kernel reports 3,712 MiB, at the default
+      # reserves: work's memory less the floor's is 568 MiB, less than a
+      # build needs, whoever's program holds 384 MiB of it.
       program = %{kind: "program", subject: nil, bytes: 384 * @mib}
 
       sentence =
-        "This CYFR has not enough memory for it: it needs 800.0 MB, and has 623.0 MB for all its work."
+        "This CYFR has not enough memory for it: it needs 800.0 MB, and has 568.0 MB for all its work."
 
       for held <- [
-            %{need: 800 * @mib, free: 239 * @mib, mine: [program], others_bytes: 0},
-            %{need: 800 * @mib, free: 239 * @mib, mine: [], others_bytes: 384 * @mib}
+            %{need: 800 * @mib, free: 184 * @mib, mine: [program], others_bytes: 0},
+            %{need: 800 * @mib, free: 184 * @mib, mine: [], others_bytes: 384 * @mib}
           ] do
         assert plain!(LocusPool.refusal_sentence(held)) == sentence, inspect(held)
       end

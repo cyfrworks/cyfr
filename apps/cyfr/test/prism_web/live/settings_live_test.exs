@@ -1077,7 +1077,7 @@ defmodule PrismWeb.SettingsLiveTest do
         boot: @boot,
         budget: 8_000 * @mib,
         work: 4_800 * @mib,
-        floor: 164 * @mib,
+        floor: Prima.LocusPool.floor_bytes(),
         used: 1_000 * @mib,
         wall: wall,
         counters: counters,
@@ -1130,7 +1130,7 @@ defmodule PrismWeb.SettingsLiveTest do
             peak: 700,
             cap: 1
           ),
-          used(2, a, kind: "run", mib: 164, measured_ms: 45_000, peak: 164, machine: 2)
+          used(2, a, kind: "run", mib: 40, measured_ms: 45_000, peak: 40, machine: 2)
         ],
         %{{t, "srv_t"} => %{name: "claude", shown: "program"}}
       )
@@ -1141,8 +1141,8 @@ defmodule PrismWeb.SettingsLiveTest do
       assert section =~ "Memory use"
 
       assert section =~
-               "In use: 1000.0 MB of 4.7 GB, of which the work listed below uses 664.0 MB now; " <>
-                 "164.0 MB more is kept ready for the next run."
+               "In use: 1000.0 MB of 4.7 GB, of which the work listed below uses 540.0 MB now; " <>
+                 "40.0 MB more is kept ready for the next run."
 
       assert section =~ "claude"
       assert section =~ "500.0 MB"
@@ -1157,7 +1157,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
       assert [
                "0 B on average",
-               "at most 164.0 MB, for 45 seconds in all",
+               "at most 40.0 MB, for 45 seconds in all",
                "Ended for memory: " <> ended(machine: 2)
              ] in used
 
@@ -1183,7 +1183,7 @@ defmodule PrismWeb.SettingsLiveTest do
       record!(
         [
           used(1, o, kind: "program", subject: "srv_o", mib: 500),
-          used(2, o, kind: "run", mib: 164)
+          used(2, o, kind: "run", mib: 40)
         ],
         %{{o, "srv_o"} => %{name: "everything", shown: "program"}}
       )
@@ -1200,8 +1200,8 @@ defmodule PrismWeb.SettingsLiveTest do
       end
 
       assert use_line.() ==
-               "In use: 1000.0 MB of 4.7 GB, of which the work listed below uses 664.0 MB now; " <>
-                 "164.0 MB more is kept ready for the next run."
+               "In use: 1000.0 MB of 4.7 GB, of which the work listed below uses 540.0 MB now; " <>
+                 "40.0 MB more is kept ready for the next run."
 
       set_endpoint = fn fields ->
         Arca.Repo.update_all(
@@ -1215,13 +1215,13 @@ defmodule PrismWeb.SettingsLiveTest do
       set_endpoint.(floor: 0)
 
       assert use_line.() ==
-               "In use: 1000.0 MB of 4.7 GB, of which the work listed below uses 664.0 MB now."
+               "In use: 1000.0 MB of 4.7 GB, of which the work listed below uses 540.0 MB now."
 
-      set_endpoint.(used: 664 * @mib)
-      assert use_line.() == "In use: 664.0 MB of 4.7 GB."
+      set_endpoint.(used: 540 * @mib)
+      assert use_line.() == "In use: 540.0 MB of 4.7 GB."
 
-      set_endpoint.(used: 600 * @mib)
-      assert use_line.() == "In use: 600.0 MB of 4.7 GB."
+      set_endpoint.(used: 500 * @mib)
+      assert use_line.() == "In use: 500.0 MB of 4.7 GB."
     end
 
     # The ledger check (plan native-locus §23): where each person's work
@@ -1253,23 +1253,30 @@ defmodule PrismWeb.SettingsLiveTest do
         |> String.trim()
       end
 
+      # The machine keeps the warm floor beside the person's VM, which the
+      # page says apart from what is in use.
+      floor = Prima.LocusPool.floor_bytes()
+      kept = "; #{div(floor, @mib)}.0 MB more is kept ready for the next run."
+      assert kept == "; 40.0 MB more is kept ready for the next run."
+
       charged = fn used ->
         Arca.Repo.update_all(
           from(e in Arca.Schemas.MemoryEndpoint, where: e.endpoint == "wrk_page"),
-          set: [used: used * @mib, floor: 0]
+          set: [used: used * @mib, floor: floor]
         )
       end
 
       # A first session boots the VM: its start holds its allowance and
-      # the VM's own, 384 MiB and the own of a guest of the work, 4,800 MiB
-      # (433 MiB, whole), and its guest reads it at 90 MiB.
-      first = 384 + div(Prima.LocusPool.machine_bytes(4_800 * @mib), @mib)
+      # the VM's own, 384 MiB and the own of a guest of the work less the
+      # floor, 4,760 MiB (432 MiB, whole), and its guest reads it at 90 MiB.
+      first = 384 + div(Prima.LocusPool.machine_bytes(4_800 * @mib - floor), @mib)
       record!([used(1, o, subject: "srv_a", mib: 90)], names)
       charged.(first)
       {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
 
       assert use_line.(view) ==
-               "In use: #{first}.0 MB of 4.7 GB, of which the work listed below uses 90.0 MB now."
+               "In use: #{first}.0 MB of 4.7 GB, of which the work listed below uses 90.0 MB now" <>
+                 kept
 
       assert cells(view, ~s(#memory-use [data-test="memory-machine"] table)) == [
                ["@#{ops_name(o)}", "program", "claude", "90.0 MB"]
@@ -1288,7 +1295,8 @@ defmodule PrismWeb.SettingsLiveTest do
       send(view.pid, :memory)
 
       assert use_line.(view) ==
-               "In use: 520.0 MB of 4.7 GB, of which the work listed below uses 200.0 MB now."
+               "In use: 520.0 MB of 4.7 GB, of which the work listed below uses 200.0 MB now" <>
+                 kept
 
       # The VM's release: nothing is in use, as before its boot.
       record!(
@@ -1300,7 +1308,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
       charged.(0)
       send(view.pid, :memory)
-      assert use_line.(view) == "In use: 0 B of 4.7 GB."
+      assert use_line.(view) == "In use: 0 B of 4.7 GB" <> kept
     end
 
     test "a program marked mcp reads as an mcp program, its terminal as a terminal" do
@@ -1720,7 +1728,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
       # The line under the total says the rows account for none of it.
       assert section =~
-               "In use: 1000.0 MB of 4.7 GB; 164.0 MB more is kept ready for the next run."
+               "In use: 1000.0 MB of 4.7 GB; 40.0 MB more is kept ready for the next run."
     end
 
     test "a row keeps its place when its size passes another's" do
