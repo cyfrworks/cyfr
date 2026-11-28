@@ -182,7 +182,10 @@ func readValue(kind valueKind, v any) (any, bool) {
 		return i, err == nil
 	case kCount:
 		n, ok := wirejson.Uint(v, maxCount)
-		return int(n), ok
+		if !ok || n > math.MaxInt {
+			return nil, false
+		}
+		return int(n), true
 	case kMeasuredBytes:
 		n, ok := wirejson.Uint(v, maxMeasuredBytes)
 		return n, ok

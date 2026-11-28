@@ -91,7 +91,11 @@ func TestAPlaceRefusedForRoomCarriesWhatHeldThePool(t *testing.T) {
 func TestAPlaceOfAnIDTheClientFollowsIsRefusedUnasked(t *testing.T) {
 	c, p, _ := newPeer(t)
 	placed(t, c, p, "pl-1")
-	if _, err := c.Place(context.Background(), protocol.Request{ID: "pl-1", Kind: protocol.KindWarm}); !errors.Is(err, ErrInFlight) {
+	// Bounded, so a client that asks instead of refusing fails here and
+	// does not wait out the test binary's own limit.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.Place(ctx, protocol.Request{ID: "pl-1", Kind: protocol.KindWarm}); !errors.Is(err, ErrInFlight) {
 		t.Fatalf("a place of an id followed: %v", err)
 	}
 	_ = p.conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond))

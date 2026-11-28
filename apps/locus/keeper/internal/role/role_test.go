@@ -183,12 +183,21 @@ func TestEveryRefusalOfTheVectorEndsTheBootWithItsMessage(t *testing.T) {
 	}
 }
 
+// coverDir is the setting that gives the test binary, run again as the
+// role, a folder for its coverage data: built with coverage and without
+// one, it ends by writing a warning to the standard error these tests
+// compare whole.
+func coverDir(t *testing.T) string {
+	t.Helper()
+	return "GOCOVERDIR=" + t.TempDir()
+}
+
 // boot runs this test binary as the role booting service, with env alone
 // as its environment and channel, if any, as its fd 3, until it ends.
 func boot(t *testing.T, env map[string]string, service string, channel *os.File) (stdout, stderr string, code int) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(environ(env), helperEnv+"="+service)
+	cmd.Env = append(environ(env), helperEnv+"="+service, coverDir(t))
 	if channel != nil {
 		cmd.ExtraFiles = []*os.File{channel}
 	}
@@ -258,7 +267,7 @@ type started struct {
 func start(t *testing.T, env map[string]string, service string, channel *os.File) *started {
 	t.Helper()
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(environ(env), helperEnv+"="+service)
+	cmd.Env = append(environ(env), helperEnv+"="+service, coverDir(t))
 	cmd.ExtraFiles = []*os.File{channel}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

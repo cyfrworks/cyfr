@@ -173,6 +173,11 @@ type heard struct {
 	kinds []keeperclient.EventKind
 	data  map[byte][]byte
 	first map[keeperclient.EventKind]keeperclient.Event
+	// late are the streams whose data was heard out of the connection's
+	// order: the control channel's after its end, the relay stream's after
+	// its end, any stream's after the exit. The relay pumps each stream on
+	// its own, so one stream's data may follow another's end.
+	late []byte
 }
 
 func untilDone(t *testing.T, sp *keeperclient.Spawn) heard {
@@ -189,6 +194,12 @@ func untilDone(t *testing.T, sp *keeperclient.Spawn) heard {
 			t.Fatalf("after %v: %v", h.kinds, err)
 		}
 		if e.Kind == keeperclient.EventData {
+			_, exited := h.first[evExited]
+			_, controlEnded := h.first[evControl]
+			_, relayEnded := h.first[evRelay]
+			if exited || e.Stream == frame.StreamControl && controlEnded || e.Stream == frame.StreamRelay && relayEnded {
+				h.late = append(h.late, e.Stream)
+			}
 			h.data[e.Stream] = append(h.data[e.Stream], e.Data...)
 			sp.Taken()
 			if len(h.kinds) > 0 && h.kinds[len(h.kinds)-1] == keeperclient.EventData {
@@ -286,9 +297,9 @@ func TestAGoRolesRunnerSpawnCarriesItsControlChannelAndRelay(t *testing.T) {
 	if got := string(h.data[frame.StreamStdout]); got != "out" {
 		t.Fatalf("stdout carried %q", got)
 	}
-	if !h.before(evData, evControl) || !h.before(evData, evRelay) || !h.before(evControl, evExited) ||
+	if len(h.late) > 0 || !h.before(evControl, evExited) ||
 		!h.before(evRelay, evExited) || !h.before(evExited, evReleased) || h.kinds[len(h.kinds)-1] != evReleased {
-		t.Fatalf("heard %v", h.kinds)
+		t.Fatalf("heard %v, late on streams %v", h.kinds, h.late)
 	}
 	if exit := h.first[evExited].Exit; exit.Code == nil || *exit.Code != 7 || exit.Signal != nil {
 		t.Fatalf("the exit %+v", exit)
