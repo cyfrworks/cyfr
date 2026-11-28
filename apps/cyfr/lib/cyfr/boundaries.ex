@@ -1879,6 +1879,10 @@ defmodule Cyfr.Boundaries do
       # The address of a request's listener, which the ingress, the MCP
       # origin check and a tincture's frame policy hold a request to.
       address: 1,
+      # Settings' How this CYFR is reached shows the browser address and
+      # its kind (`PrismWeb.SettingsLive`).
+      browser: 0,
+      browser_address: 0,
       build_tincture_context: 2,
       # The sign-in page names the directory (`PrismWeb.LoginLive`).
       directory_url: 0,

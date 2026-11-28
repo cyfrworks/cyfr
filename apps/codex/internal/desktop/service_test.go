@@ -2402,6 +2402,8 @@ func TestEveryRequestAndMessageThatActsIsRefusedWhenStale(t *testing.T) {
 		"/bootstrap/start":   carriesEpoch | carriesPicks | carriesRun,
 		"/bootstrap/open":    carriesEpoch | carriesPicks | carriesRun,
 		"/bootstrap/box":     carriesEpoch,
+		"/bootstrap/preview": carriesEpoch | carriesPicks,
+		"/bootstrap/change":  carriesEpoch | carriesPicks,
 	}
 	for path, route := range chooserRoutes {
 		if route.carries != routes[path] {

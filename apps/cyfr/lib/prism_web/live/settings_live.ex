@@ -1538,8 +1538,16 @@ defmodule PrismWeb.SettingsLive do
   attr :athanor_route, :any, default: nil
 
   # The administrator's setup: a guided order over controls that exist,
-  # each step saying what it does and opening its control.
+  # each step saying what it does and opening its control. How this CYFR
+  # is reached shows its addresses and changes none of them.
   defp setup_panel(assigns) do
+    assigns =
+      assign(assigns,
+        browser_kind: Sanctum.browser(),
+        private_address: Sanctum.private_address(),
+        browser_address: Sanctum.browser_address()
+      )
+
     ~H"""
     <.card>
       <section id="setup" data-test="setup" class="space-y-4">
@@ -1619,10 +1627,27 @@ defmodule PrismWeb.SettingsLive do
             <span class="font-medium">How this CYFR is reached.</span>
             <p class="text-xs text-gray-400 mt-1">
               A link works only where this CYFR's address does: one that opens only on this
-              computer is no use to anyone else. On the machine that runs CYFR,
-              <code>cyfr access</code>
-              changes how it is reached.
+              computer is no use to anyone else. On the machine that runs CYFR, the CYFR app's
+              Ways in, or <code>cyfr access</code>, changes how it is reached.
             </p>
+            <dl class="mt-2 space-y-1 text-xs" data-test="setup-reach-now">
+              <div class="flex gap-2">
+                <dt class="text-gray-500">Kind</dt>
+                <dd class="text-white" data-test="setup-reach-kind">{@browser_kind}</dd>
+              </div>
+              <div class="flex gap-2">
+                <dt class="text-gray-500">On the machine that runs it</dt>
+                <dd class="text-white font-mono break-all" data-test="setup-reach-private">
+                  {@private_address}
+                </dd>
+              </div>
+              <div class="flex gap-2">
+                <dt class="text-gray-500">Browser address</dt>
+                <dd class="text-white font-mono break-all" data-test="setup-reach-browser">
+                  {@browser_address || "None"}
+                </dd>
+              </div>
+            </dl>
           </li>
 
           <li data-test="setup-administrators">

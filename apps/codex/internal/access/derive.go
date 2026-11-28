@@ -81,6 +81,19 @@ var optionKinds = []struct {
 	{"--publish", []string{BrowserProxy}, func(t Target) string { return strings.TrimSpace(t.Publish) }},
 }
 
+// Options are the options of a target kind takes, by their names without
+// the dashes ("domain", "acme-email", "publish"), in optionKinds' order:
+// what a page asks for beside the kind.
+func Options(kind string) []string {
+	var takes []string
+	for _, o := range optionKinds {
+		if slices.Contains(o.kinds, kind) {
+			takes = append(takes, strings.TrimPrefix(o.option, "--"))
+		}
+	}
+	return takes
+}
+
 // Derive is the head a target makes from the current settings and, for
 // tailnet, the join record, with the .env change that writes it. A domain
 // is read without case; every other input is taken as given. An input that

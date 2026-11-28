@@ -35,6 +35,12 @@ func Refuse(code string, payload map[string]string) *Refusal {
 	return r
 }
 
+// Stale is the refusal of a change shown before how CYFR is reached moved
+// to now, as the switch refuses it (access_stale).
+func Stale(now Words) *Refusal {
+	return Refuse("access_stale", map[string]string{"words": wordsText(now)})
+}
+
 // Message is the sentence the CLI prints for r, word for word the one
 // Prima.Refusal holds for the same code and payload: an engine row from
 // its generated template, a boot refusal as the release says it. A payload
