@@ -9,7 +9,7 @@
   "kinds": { "warm": "runner", "run": "runner", "build": "build", "program": "session", "terminal": "session" },
   "allowance_bytes": { "runner": 41943040, "build": 838860800, "session": 402653184 },
   "cap_bytes": { "build": 1073741824 },
-  "least_cap_bytes": { "runner": 402653184, "session": 402653184 },
+  "least_cap_bytes": { "runner": 419430400, "session": 402653184 },
   "processors": { "runner": 1, "build": 1, "session": 2 },
   "counters": { "max_counters": 16384, "report_counters": 256, "keep_ms": 172800000, "reading_gap_ms": 2000 },
   "wire": {

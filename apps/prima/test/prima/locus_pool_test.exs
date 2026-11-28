@@ -80,16 +80,17 @@ defmodule Prima.LocusPoolTest do
 
     assert LocusPool.build_cap_bytes() == 1024 * mib
     # A runner's least holds a component at the hard ceiling beside a base of
-    # its own: what the runner holds with the largest admitted component
-    # compiled and kept, 128 MiB, not its allowance.
+    # its own, 144 MiB: the most the runner holds of its own while such a
+    # component runs, not its allowance.
     ceiling = Prima.Limits.Ceiling.lowered(%{}).max_memory_bytes
     assert ceiling == 256 * mib
-    assert LocusPool.least_cap_bytes(:runner) - ceiling == 128 * mib
-    assert LocusPool.least_cap_bytes(:runner) == 384 * mib
+    assert LocusPool.least_cap_bytes(:runner) - ceiling == 144 * mib
+    assert LocusPool.least_cap_bytes(:runner) == 400 * mib
+    assert LocusPool.least_cap_bytes(:runner) == 419_430_400
     assert LocusPool.least_cap_bytes(:session) == LocusPool.allowance_bytes(:session)
 
     assert {LocusPool.cap_bytes(:runner, 608 * mib), LocusPool.cap_bytes(:runner, 4832 * mib)} ==
-             {384 * mib, 2416 * mib}
+             {400 * mib, 2416 * mib}
 
     assert {LocusPool.cap_bytes(:session, 608 * mib), LocusPool.cap_bytes(:build, 4832 * mib)} ==
              {384 * mib, 1024 * mib}
@@ -566,17 +567,17 @@ defmodule Prima.LocusPoolTest do
     end
 
     test "when nothing anyone stops makes room, says only that this CYFR has not enough memory for it" do
-      # A 4 GB machine at the default reserves: work's memory less the
-      # floor's is 747 MiB, less than a build needs, whoever's program holds
-      # 384 MiB of it.
+      # A 4 GB machine whose kernel reports 3,712 MiB, at the default
+      # reserves: work's memory less the floor's is 568 MiB, less than a
+      # build needs, whoever's program holds 384 MiB of it.
       program = %{kind: "program", subject: nil, bytes: 384 * @mib}
 
       sentence =
-        "This CYFR has not enough memory for it: it needs 800.0 MB, and has 747.0 MB for all its work."
+        "This CYFR has not enough memory for it: it needs 800.0 MB, and has 568.0 MB for all its work."
 
       for held <- [
-            %{need: 800 * @mib, free: 363 * @mib, mine: [program], others_bytes: 0},
-            %{need: 800 * @mib, free: 363 * @mib, mine: [], others_bytes: 384 * @mib}
+            %{need: 800 * @mib, free: 184 * @mib, mine: [program], others_bytes: 0},
+            %{need: 800 * @mib, free: 184 * @mib, mine: [], others_bytes: 384 * @mib}
           ] do
         assert plain!(LocusPool.refusal_sentence(held)) == sentence, inspect(held)
       end

@@ -131,8 +131,8 @@ func TestTheSizingRule(t *testing.T) {
 }
 
 // A build's bound is fixed; a runner's and a session's is half of W, never
-// under its least: 384 MiB for a runner, which holds a component at the
-// hard ceiling beside the runner's own base of 128, and 384 for a session.
+// under its least: 400 MiB for a runner, which holds a component at the
+// hard ceiling beside the runner's own base of 144, and 384 for a session.
 // Half of W takes over a byte past twice the least, and not at it.
 func TestTheBoundsByKind(t *testing.T) {
 	for _, c := range []struct {
@@ -144,10 +144,10 @@ func TestTheBoundsByKind(t *testing.T) {
 		{"build", 4832 * mib, 1024 * mib, 1},
 		{"build", 0, 1024 * mib, 1},
 		{"warm", 4832 * mib, 2416 * mib, 1},
-		{"run", 608 * mib, 384 * mib, 1},
-		{"run", 768 * mib, 384 * mib, 1},
-		{"run", 768*mib + 1, 384 * mib, 1},
-		{"run", 768*mib + 2, 384*mib + 1, 1},
+		{"run", 608 * mib, 400 * mib, 1},
+		{"run", 800 * mib, 400 * mib, 1},
+		{"run", 800*mib + 1, 400 * mib, 1},
+		{"run", 800*mib + 2, 400*mib + 1, 1},
 		{"program", 4832 * mib, 2416 * mib, 2},
 		{"terminal", 608 * mib, 384 * mib, 2},
 		{"terminal", 768*mib + 2, 384*mib + 1, 2},

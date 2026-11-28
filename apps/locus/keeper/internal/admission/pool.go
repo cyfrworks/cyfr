@@ -68,10 +68,10 @@ func Allowance(c Class) uint64 {
 // a session's its allowance.
 const BuildCapBytes uint64 = 1 << 30
 
-// LeastCapBytes is a runner's and a session's least memory bound: 384 MiB
-// for a runner, its base of 128 MiB and the 256 MiB ceiling, and 384 MiB
+// LeastCapBytes is a runner's and a session's least memory bound: 400 MiB
+// for a runner, its base of 144 MiB and the 256 MiB ceiling, and 384 MiB
 // for a session.
-var LeastCapBytes = map[Class]uint64{Runner: 384 << 20, Session: 384 << 20}
+var LeastCapBytes = map[Class]uint64{Runner: 400 << 20, Session: 384 << 20}
 
 // Processors are each class's processors, its spawns' cpu.max.
 var Processors = map[Class]uint64{Runner: 1, Build: 1, Session: 2}
