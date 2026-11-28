@@ -101,6 +101,15 @@ passes "a home and marker owned by the program's uid pass" kept_home "{\"uid\":4
 red "a home owned by root that 40001 can still read is red" kept_home "{\"uid\":40001,\"home\":\"$home\",\"home_owner\":0,\"mark\":\"m1\",\"mark_owner\":40001}" "$home" m1 40001
 red "a marker owned by root is red" kept_home "{\"uid\":40001,\"home\":\"$home\",\"home_owner\":40001,\"mark\":\"m1\",\"mark_owner\":0}" "$home" m1 40001
 red "a program under another uid is red" kept_home "{\"uid\":40002,\"home\":\"$home\",\"home_owner\":40002,\"mark\":\"m1\",\"mark_owner\":40002}" "$home" m1 40001
+# Each red names the program's whole answer, so a reader sees what it found.
+names_answer() {
+  local out
+  if out="$(kept_home "$1" "$home" m1 40001)"; then echo "it passed"; return 1; fi
+  grep -qF -- "the program answered $1" <<<"$out" || { echo "the red does not name the answer: $out"; return 1; }
+}
+passes "a marker emptied is red, naming the program's whole answer" names_answer "{\"uid\":40001,\"home\":\"$home\",\"home_owner\":40001,\"mark\":\"\",\"mark_owner\":40001}"
+passes "another home is red, naming the program's whole answer" names_answer "{\"uid\":40001,\"home\":\"/elsewhere\",\"home_owner\":40001,\"mark\":\"m1\",\"mark_owner\":40001}"
+passes "a marker owned by root is red, naming the program's whole answer" names_answer "{\"uid\":40001,\"home\":\"$home\",\"home_owner\":40001,\"mark\":\"m1\",\"mark_owner\":0}"
 
 # 6. The second build is a build of its own.
 passes "another build, compiled, passes" another_build build_1 build_2 compiled

@@ -448,8 +448,27 @@ program_make() {
   said="$(program_call write "$OLD_TREE" "{\"mark\":\"$MARK\"}")" || exit 1
   PROGRAM_UID="$(jget "$said" uid)" PROGRAM_HOME="$(jget "$said" home)"
   [[ $PROGRAM_UID =~ ^[0-9]+$ ]] && [ "$PROGRAM_UID" -ne 0 ] || fail "the program runs under no uid of its own: $said"
-  why="$(kept_home "$said" "$PROGRAM_HOME" "$MARK" "$PROGRAM_UID")" || fail "before the update, $why"
+  why="$(kept_home "$said" "$PROGRAM_HOME" "$MARK" "$PROGRAM_UID")" || { kept_home_seen; fail "before the update, $why"; }
   ok "the program update-proof-kept wrote $MARK into its kept home $PROGRAM_HOME, home and file owned by uid $PROGRAM_UID, its own"
+}
+
+# What a failed kept_home leaves to read before the teardown removes it,
+# printed: the home and its marker as Locus's container holds them (inode,
+# size, owner, birth and change times, the listings from the home up to
+# the kept homes' root, where a person's VM's disk is an image), and the
+# lines of Locus's and cyfr's logs that name the
+# program, its home or a cell's owner.
+kept_home_seen() {
+  local locus names="kept|owner|Opus.Programs"
+  [ -z "$PROGRAM_HOME" ] || names="$names|${PROGRAM_HOME##*/}"
+  locus="$(compose ps -q locus 2>/dev/null)"
+  echo "----- the kept home $PROGRAM_HOME in Locus's container, read at $(date -u +%FT%T.%NZ) -----" >&2
+  [ -n "$locus" ] && docker exec -u 0 "$locus" sh -c 'for f in "$1" "$1/mark"; do stat -c "%n inode=%i size=%s uid=%u mode=%a born=%w modified=%y changed=%z" "$f"; done
+    for d in "$1" "${1%/*}" "${1%/*/*}" "${1%/*/*/*}"; do echo "-- $d"; ls -la --time-style=full-iso "$d"; done' sh "$PROGRAM_HOME" >&2 || true
+  echo "----- Locus's lines naming the program, its home or a cell's owner -----" >&2
+  [ -n "$locus" ] && docker logs "$locus" 2>&1 | grep -E "$names" | tail -n 80 | cut -c1-400 >&2 || true
+  echo "----- cyfr's lines naming the program or a cell's owner -----" >&2
+  docker logs "$cyfr_id" 2>&1 | grep -E "$names" | tail -n 80 | cut -c1-400 >&2 || true
 }
 
 # The program started again by the new release finds its file in its home
@@ -457,7 +476,7 @@ program_make() {
 program_reopened() {
   local said why
   said="$(program_call read "$ROOT" '{}')" || exit 1
-  why="$(kept_home "$said" "$PROGRAM_HOME" "$MARK" "$PROGRAM_UID")" || fail "after the update, $why"
+  why="$(kept_home "$said" "$PROGRAM_HOME" "$MARK" "$PROGRAM_UID")" || { kept_home_seen; fail "after the update, $why"; }
   ok "the program, started again by release $NEW_VERSION, reads $MARK in $PROGRAM_HOME, home and file owned by uid $PROGRAM_UID as before"
 }
 

@@ -153,13 +153,14 @@ print("\n".join(sorted({b + " " + a for b, a in zip(before, after) if b != a})))
 
 # The program's answer `$1` (its uid, home, the owners of its home and of
 # the marker as the filesystem gives them, and the marker's bytes) holds
-# the home `$2`, the marker `$3` and the uid `$4` throughout.
+# the home `$2`, the marker `$3` and the uid `$4` throughout. A red names
+# the whole answer beside what it found.
 kept_home() {
-  local field
-  [ "$(jget "$1" home)" = "$2" ] || { echo "the program's home is $(jget "$1" home), not $2"; return 1; }
-  [ "$(jget "$1" mark)" = "$3" ] || { echo "the program's home holds '$(jget "$1" mark)', not $3"; return 1; }
+  local field said="the program answered $1"
+  [ "$(jget "$1" home)" = "$2" ] || { echo "the program's home is $(jget "$1" home), not $2; $said"; return 1; }
+  [ "$(jget "$1" mark)" = "$3" ] || { echo "the program's home holds '$(jget "$1" mark)', not $3; $said"; return 1; }
   for field in uid home_owner mark_owner; do
-    [ "$(jget "$1" "$field")" = "$4" ] || { echo "the program's $field is $(jget "$1" "$field"), not $4"; return 1; }
+    [ "$(jget "$1" "$field")" = "$4" ] || { echo "the program's $field is $(jget "$1" "$field"), not $4; $said"; return 1; }
   done
 }
 
