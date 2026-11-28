@@ -1281,10 +1281,16 @@ func (s *Service) preview(ctx context.Context, _ uint64, req request) answer {
 // the engine's journal's to finish.
 func (s *Service) change(ctx context.Context, _ uint64, req request) answer {
 	s.mu.Lock()
-	if a := s.stale(req); a != nil {
-		s.mu.Unlock()
+	a := s.stale(req)
+	s.mu.Unlock()
+	if a != nil {
 		return *a
 	}
+	folder, picks, refused := s.waysHere()
+	if refused != nil {
+		return *refused
+	}
+	s.mu.Lock()
 	kept := s.waysKept
 	if kept == nil || req.Shown == 0 || kept.shown != req.Shown {
 		s.mu.Unlock()
@@ -1292,10 +1298,6 @@ func (s *Service) change(ctx context.Context, _ uint64, req request) answer {
 	}
 	s.waysKept = nil
 	s.mu.Unlock()
-	folder, picks, refused := s.waysHere()
-	if refused != nil {
-		return *refused
-	}
 	ask := kept.ask
 	ask.Step = WaysChange
 	return s.waysOf(context.WithoutCancel(ctx), folder, picks, ask)
