@@ -16,8 +16,9 @@ on:
     paths:
       - 'apps/locus/keeper/**'
       # The keeper-protocol, pool, browser-framing and brain-wire vectors
-      # the suite reproduces, the worker protocol's (internal/wire), and the
-      # residue canary, which the gofmt step checks with them.
+      # the suite reproduces, the worker protocol's (internal/wire), a Go
+      # role's settings (internal/role), and the residue canary, which the
+      # gofmt step checks with them.
       - 'tests/fixtures/keeper_protocol.json'
       - 'tests/fixtures/locus_pool.json'
       - 'tests/fixtures/browser_frames.json'
@@ -28,6 +29,7 @@ on:
       - 'tests/fixtures/host_api.json'
       - 'tests/fixtures/authority_wire.json'
       - 'tests/fixtures/locus_roles.json'
+      - 'tests/fixtures/locus_settings.json'
       - 'tests/fixtures/runner_relay.json'
       - 'tests/fixtures/residue-canary.go'
       - '.github/workflows/keeper-ci.yml'
@@ -44,6 +46,7 @@ on:
       - 'tests/fixtures/host_api.json'
       - 'tests/fixtures/authority_wire.json'
       - 'tests/fixtures/locus_roles.json'
+      - 'tests/fixtures/locus_settings.json'
       - 'tests/fixtures/runner_relay.json'
       - 'tests/fixtures/residue-canary.go'
       - '.github/workflows/keeper-ci.yml'
@@ -164,7 +167,7 @@ jobs:
             echo "::error::a real-kernel test skipped for want of root or of a memory bound"
             exit 1
           fi
-          for t in TestTheProbeProvesTheSpaceWhereTheHostAllowsIt TestARelaySpaceHasItsOwnNamespacesAndNoCapability TestARelaySpacesRelayIsCarriedOnceOpened TestARelaySpacesRelayIsSilentUnopened TestASpaceRunsInItsBoundedGroup TestTwoSessionsOfOneFolderSeeAndSignalOnlyTheirOwn TestASpacesProcessesEndWithItsCommand TestASignalReachesTheCommandInsideItsSpace TestNoThreadOfASpaceHoldsACapability TestTheProbeRefusesAHostThatCannotBuildASpacesFiles TestTheProfileDeniesWhatDockerMasks TestTheWaiterNeverSignalsAPidItReaped TestARoleRunsInItsOwnSpace TestARoleNamesOnlyItsOwn TestEachRolesGroupReadsItsLimits TestAPoolOfNoWorkStartsItsRolesAndRefusesEachSpawn TestARoleThatEndsStartsAgainAloneWhileTheOtherRunsOn TestARoleKilledStartsAgain TestTheGuardsLossUnderARoleEndsTheKeeper TestEachRolesRunFolderIsItsOwn TestAMachinesRouteJoinsItsTapToTheGuardsEnd TestAGuestsForgedSourcesCarryNothingOut TestAGuestsCardIsSetAsItsMachineRouteExpects TestADisksImageIsASparseExt4FileMadeOnce TestAFailedMakingLeavesNoImage TestAnImageDiskIsRecordedAndMadeWithNoFolder TestAPersonsMachineSpaceHasTheTunDeviceAtItsOwnPath TestAPersonsMachineSpaceHoldsNoIPv6 TestAMachinesRouteLetsOnlyAWholeIPv4PacketIn TestTheGuardsStartTriesAMachinesIngressFilter TestAMachinesRouteIsRecordedAndWithdrawnAsTheKernelListsIt TestAVMMsStageIsStartedAndReapedByItsKeepersStart; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/keeper-kernel.log" || { echo "::error::the isolation test $t did not run and pass"; exit 1; }; done
+          for t in TestTheProbeProvesTheSpaceWhereTheHostAllowsIt TestARelaySpaceHasItsOwnNamespacesAndNoCapability TestARelaySpacesRelayIsCarriedOnceOpened TestARelaySpacesRelayIsSilentUnopened TestASpaceRunsInItsBoundedGroup TestTwoSessionsOfOneFolderSeeAndSignalOnlyTheirOwn TestASpacesProcessesEndWithItsCommand TestASignalReachesTheCommandInsideItsSpace TestNoThreadOfASpaceHoldsACapability TestTheProbeRefusesAHostThatCannotBuildASpacesFiles TestTheProfileDeniesWhatDockerMasks TestTheWaiterNeverSignalsAPidItReaped TestARoleRunsInItsOwnSpace TestARoleNamesOnlyItsOwn TestEachRolesGroupReadsItsLimits TestAPoolOfNoWorkStartsItsRolesAndRefusesEachSpawn TestARoleThatEndsStartsAgainAloneWhileTheOtherRunsOn TestARoleKilledStartsAgain TestTheGuardsLossUnderARoleEndsTheKeeper TestEachRolesRunFolderIsItsOwn TestAMachinesRouteJoinsItsTapToTheGuardsEnd TestAGuestsForgedSourcesCarryNothingOut TestAGuestsCardIsSetAsItsMachineRouteExpects TestADisksImageIsASparseExt4FileMadeOnce TestAFailedMakingLeavesNoImage TestAnImageDiskIsRecordedAndMadeWithNoFolder TestAPersonsMachineSpaceHasTheTunDeviceAtItsOwnPath TestAPersonsMachineSpaceHoldsNoIPv6 TestAMachinesRouteLetsOnlyAWholeIPv4PacketIn TestTheGuardsStartTriesAMachinesIngressFilter TestAMachinesRouteIsRecordedAndWithdrawnAsTheKernelListsIt TestAVMMsStageIsStartedAndReapedByItsKeepersStart TestAGoRolesRunnerSpawnCarriesItsControlChannelAndRelay TestASpawnTheKeeperRefusesIsItsRefusal TestAReleaseAskedBeforeTheSpawnWasMadeFollowsItsSpawned TestARelaysConnectionIsReadOnlyOnItsOwnersWord TestARelayThatStopsReadingIsClosedAtTheWriteBound TestAFifthWriteWaitingForAConnectionIsRefusedAtOnce TestAWriteBeforeTheAttachIsWrittenOnceItAttaches TestTheKeepersChannelLostAnswersEveryCallerAndOwner TestARunnersLastLineReadBeforeAFailedWriteReachesItsOwnerFirst TestARunnersLineUnreadWhenAWriteFailsIsLostWithTheConnection TestARunnersLastFramesReachItsOwnerBeforeItsRelease TestAnOwnerThatTakesNothingOnceTheEndBeganLosesWhatWasUnread TestNoCredentialOnAGoRolesExitPaths TestAGoRoleThatLosesItsChannelEndsAndStartsAgainAlone TestAGoRoleThatLosesItsChannelPastItsEndsBoundEndsTheKeeper TestARunnersLastLinesReachAPromptOwnerAfterAFreshRead TestARunnersLastLinesReachAPromptOwnerLongAfterItsFirstRead TestASpawnOfMuchMarkupIsAnsweredByTheKeeper; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/keeper-kernel.log" || { echo "::error::the real-kernel test $t did not run and pass"; exit 1; }; done
 
       - name: Static build
         run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/cyfr-locus" .
