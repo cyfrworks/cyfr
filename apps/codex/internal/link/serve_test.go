@@ -152,8 +152,8 @@ func TestServiceAdmitsListedKeysAlone(t *testing.T) {
 
 // A peer's request under /link/, however its path is spelled, is answered
 // 403 by the service and never reaches the endpoint, which sees only the
-// service's own control channel; a path that only begins with "link" is
-// forwarded.
+// service's own control channel; a path that only begins with "link", or
+// has it further down, is forwarded.
 func TestServiceForwardsNoControlPath(t *testing.T) {
 	t.Parallel()
 	r := start(t, nil)
@@ -161,17 +161,12 @@ func TestServiceForwardsNoControlPath(t *testing.T) {
 	r.ep.list(c.PublicKey())
 	r.admitted(t, c)
 	hc := httpVia(c)
-	for _, path := range []string{"/link/control", "/link/", "/link", "/link/other", "//link/control", "/%6Cink/control", "/link%2Fcontrol", "/./link/control"} {
+	for _, path := range []string{"/link/control", "/link/", "/link", "/link/other", "//link/control", "/%6Cink/control", "/link%2Fcontrol", "/./link/control", "/x/../link/control"} {
 		resp, err := hc.Get("http://" + r.host() + path)
 		if err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}
 		resp.Body.Close()
-		if path == "/./link/control" {
-			// A dot segment is no path under /link/ to a router that
-			// matches segments, so it is forwarded.
-			continue
-		}
 		if resp.StatusCode != http.StatusForbidden {
 			t.Errorf("%s answered %d", path, resp.StatusCode)
 		}
@@ -181,15 +176,17 @@ func TestServiceForwardsNoControlPath(t *testing.T) {
 	}); err == nil {
 		t.Error("a peer opened the control channel")
 	}
-	resp, err := hc.Get("http://" + r.host() + "/linked")
-	if err != nil {
-		t.Fatal(err)
+	for _, path := range []string{"/linked", "/x/link/control"} {
+		resp, err := hc.Get("http://" + r.host() + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
 	}
-	resp.Body.Close()
-	r.ep.await(t, "the forwarded request", func() bool { return len(r.ep.requests) == 2 })
+	r.ep.await(t, "the forwarded requests", func() bool { return len(r.ep.requests) == 2 })
 	r.ep.mu.Lock()
 	defer r.ep.mu.Unlock()
-	if paths := []string{r.ep.requests[0].path, r.ep.requests[1].path}; !slices.Equal(paths, []string{"/./link/control", "/linked"}) {
+	if paths := []string{r.ep.requests[0].path, r.ep.requests[1].path}; !slices.Equal(paths, []string{"/linked", "/x/link/control"}) {
 		t.Errorf("the endpoint saw %v", paths)
 	}
 	if len(r.ep.opens) != 1 {

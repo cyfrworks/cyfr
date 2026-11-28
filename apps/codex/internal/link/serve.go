@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -544,16 +545,12 @@ func (s *Service) proxy() http.Handler {
 	})
 }
 
-// underLink reports whether path is under /link/ as the endpoint routes
-// it: its first non-empty segment is link, whatever empty segments lead
-// it, since a router drops those.
-func underLink(path string) bool {
-	for seg := range strings.SplitSeq(path, "/") {
-		if seg != "" {
-			return seg == "link"
-		}
-	}
-	return false
+// underLink reports whether p is /link or under it once its empty and
+// dot segments are resolved, so no spelling a router might take for a
+// path under /link/ is forwarded.
+func underLink(p string) bool {
+	first, _, _ := strings.Cut(strings.TrimPrefix(path.Clean("/"+p), "/"), "/")
+	return first == "link"
 }
 
 // peerListener is the tunnel port's listener: it accepts only connections
