@@ -505,7 +505,7 @@ func runScreenShell(ctx context.Context, listen func() (net.Listener, error), in
 	// gives way to the one that says why (shell.Shell.Lock).
 	watches := newScreenWatches(screenIdle, nil)
 	svc := newDesktopService(ctx, device, dir, app.say)
-	svc.Docker, svc.Setup = nil, nil
+	svc.Docker, svc.Setup, svc.Ways = nil, nil, nil
 	svc.Box, svc.Hide = dir, app.hide
 	svc.Shell = func(c *shell.Config) {
 		c.Unwatched = watches.Unwatched

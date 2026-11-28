@@ -21,11 +21,6 @@
           "CyfrWeb.Plugs.MCPRateLimit",
           "CyfrWeb.Plugs.Authenticate"
         ],
-        "directory" => [
-          "CyfrWeb.Plugs.CallIdentity",
-          ":accepts",
-          "CyfrWeb.Plugs.ApiSecurityHeaders"
-        ],
         "health_throttle" => ["CyfrWeb.Plugs.AuthRateLimit"],
         "mcp" => [
           "CyfrWeb.Plugs.CallIdentity",
@@ -158,15 +153,6 @@
         },
         %{
           verb: "GET",
-          path: "/account/:name",
-          plug: "Emissary.Web.AccountController",
-          plug_opts: ":show",
-          auth: "public_directory",
-          live_view: nil,
-          pipe_through: []
-        },
-        %{
-          verb: "GET",
           path: "/api/executions/:id/events",
           plug: "Emissary.Web.ExecutionEventsController",
           plug_opts: ":stream",
@@ -200,42 +186,6 @@
           auth: "public_oauth_state",
           live_view: nil,
           pipe_through: ["oauth_callback", "oauth_callback_throttle"]
-        },
-        %{
-          verb: "GET",
-          path: "/directory/v1/:identifier",
-          plug: "Emissary.Web.DirectoryController",
-          plug_opts: ":resolve",
-          auth: "public_directory",
-          live_view: nil,
-          pipe_through: ["directory"]
-        },
-        %{
-          verb: "POST",
-          path: "/directory/v1/:identifier/append",
-          plug: "Emissary.Web.DirectoryController",
-          plug_opts: ":append",
-          auth: "directory_signed",
-          live_view: nil,
-          pipe_through: ["directory"]
-        },
-        %{
-          verb: "GET",
-          path: "/directory/v1/:identifier/from/:hash",
-          plug: "Emissary.Web.DirectoryController",
-          plug_opts: ":from",
-          auth: "public_directory",
-          live_view: nil,
-          pipe_through: ["directory"]
-        },
-        %{
-          verb: "POST",
-          path: "/directory/v1/register",
-          plug: "Emissary.Web.DirectoryController",
-          plug_opts: ":register",
-          auth: "public_directory",
-          live_view: nil,
-          pipe_through: ["directory"]
         },
         %{
           verb: "POST",
@@ -290,33 +240,6 @@
           auth: "tincture_handler_auth",
           live_view: nil,
           pipe_through: ["tincture_asset"]
-        },
-        %{
-          verb: "GET",
-          path: "/v1/handles/:handle",
-          plug: "Emissary.Web.HandleController",
-          plug_opts: ":resolve",
-          auth: "public_directory",
-          live_view: nil,
-          pipe_through: ["directory"]
-        },
-        %{
-          verb: "GET",
-          path: "/v1/identities/:identifier/handle",
-          plug: "Emissary.Web.HandleController",
-          plug_opts: ":name_of",
-          auth: "public_directory",
-          live_view: nil,
-          pipe_through: ["directory"]
-        },
-        %{
-          verb: "POST",
-          path: "/v1/namespaces/personal/claim",
-          plug: "Emissary.Web.HandleController",
-          plug_opts: ":claim",
-          auth: "directory_signed",
-          live_view: nil,
-          pipe_through: ["directory"]
         }
       ]
     },

@@ -99,86 +99,6 @@ defmodule CyfrWeb.Plugs.RawBodyReaderTest do
     assert byte_size(chunk) == cap
   end
 
-  describe "the directory's write-body limit" do
-    test "caps a /directory/* body at 16 KiB, whatever the endpoint allows, and caches nothing" do
-      body = :binary.copy(<<?x>>, Prima.Identity.max_entry_bytes() + 1)
-      conn = build_conn(:post, "/directory/v1/register", body)
-
-      assert {:more, chunk, conn} = RawBodyReader.read_body(conn, length: 28_000_000)
-      assert byte_size(chunk) == Prima.Identity.max_entry_bytes()
-      refute Map.has_key?(conn.assigns, :raw_body)
-    end
-
-    test "reads a /directory/* body at the limit whole" do
-      body = :binary.copy(<<?x>>, Prima.Identity.max_entry_bytes())
-      conn = build_conn(:post, "/directory/v1/per_x/append", body)
-
-      assert {:ok, ^body, _conn} = RawBodyReader.read_body(conn, length: 28_000_000)
-    end
-
-    test "a doubled slash, which the router still routes to the directory, meets the same cap" do
-      body = :binary.copy(<<?x>>, Prima.Identity.max_entry_bytes() + 1)
-
-      for url <- [
-            "http://www.example.com//directory/v1/register",
-            "http://www.example.com///directory//v1/per_x/append"
-          ] do
-        conn = build_conn(:post, url, body)
-        assert ["directory" | _] = conn.path_info
-
-        assert {:more, chunk, _conn} = RawBodyReader.read_body(conn, length: 28_000_000)
-        assert byte_size(chunk) == Prima.Identity.max_entry_bytes()
-      end
-    end
-
-    test "caps the handle registry's bodies beside the directory the same way" do
-      body = :binary.copy(<<?x>>, Prima.RegistryRequest.max_bytes() + 1)
-
-      for url <- [
-            "/v1/namespaces/personal/claim",
-            "http://www.example.com//v1//namespaces/personal/claim"
-          ] do
-        conn = build_conn(:post, url, body)
-        assert ["v1" | _] = conn.path_info
-
-        assert {:more, chunk, conn} = RawBodyReader.read_body(conn, length: 28_000_000)
-        assert byte_size(chunk) == Prima.RegistryRequest.max_bytes()
-        refute Map.has_key?(conn.assigns, :raw_body)
-      end
-    end
-
-    test "never raises a smaller cap set upstream" do
-      conn = build_conn(:post, "/directory/v1/per_x/append", :binary.copy(<<?x>>, 200))
-
-      assert {:more, chunk, _conn} = RawBodyReader.read_body(conn, length: 100)
-      assert byte_size(chunk) == 100
-    end
-
-    test "Plug.Parsers refuses an oversized directory body as too large, before decoding it" do
-      opts =
-        Plug.Parsers.init(
-          parsers: [:json],
-          pass: ["*/*"],
-          json_decoder: Jason,
-          length: 28_000_000,
-          body_reader: {RawBodyReader, :read_body, []}
-        )
-
-      # Not JSON at all: a body past the limit is refused as large, never
-      # as unparseable, because no byte of it is decoded.
-      body = :binary.copy(<<?{>>, Prima.Identity.max_entry_bytes() + 1)
-
-      assert_raise Plug.Parsers.RequestTooLargeError, fn ->
-        Plug.Parsers.call(build_conn(:post, "/directory/v1/register", body), opts)
-      end
-
-      # The same bytes elsewhere reach the decoder.
-      assert_raise Plug.Parsers.ParseError, fn ->
-        Plug.Parsers.call(build_conn(:post, "/api/elsewhere", body), opts)
-      end
-    end
-  end
-
   test "accumulates correctly when final read returns {:ok, last_chunk, conn}" do
     # 250KB body, read in 100KB chunks → two :more, then one :ok with 50KB tail.
     body = :binary.copy(<<?z>>, 250_000)
@@ -196,13 +116,14 @@ defmodule CyfrWeb.Plugs.RawBodyReaderTest do
   describe "a caller no pipeline has authenticated" do
     # The webhook cap is configurable, and another module may change it; the
     # endpoint's own suite covers it.
-    test "is held to a host call's body on every path, the capped families tighter still" do
+    test "is held to a host call's body on every path, the account service's former paths included" do
       for {path, cap} <- [
             {"/_f/v1/invoke", Prima.HostAPI.max_body_bytes()},
             {"/auth/logout", Prima.HostAPI.max_body_bytes()},
             {"/mcp", Prima.HostAPI.max_body_bytes()},
             {"/no-route-matches-this", Prima.HostAPI.max_body_bytes()},
-            {"/directory/v1/register", Prima.Identity.max_entry_bytes()}
+            {"/directory/v1/register", Prima.HostAPI.max_body_bytes()},
+            {"/v1/namespaces/personal/claim", Prima.HostAPI.max_body_bytes()}
           ] do
         conn = build_conn(:post, path, :binary.copy(<<?x>>, cap + 1))
         assert RawBodyReader.cap(conn) == {:ok, cap}, path
@@ -212,8 +133,7 @@ defmodule CyfrWeb.Plugs.RawBodyReaderTest do
       end
     end
 
-    test "a context its pipeline authenticated is granted the attachment allowance, " <>
-           "never past a family's cap" do
+    test "a context its pipeline authenticated is granted the attachment allowance" do
       authenticated = &Plug.Conn.assign(&1, :context, %Sanctum.Context{authenticated: true})
       unauthenticated = &Plug.Conn.assign(&1, :context, %Sanctum.Context{authenticated: false})
 
@@ -221,9 +141,6 @@ defmodule CyfrWeb.Plugs.RawBodyReaderTest do
 
       assert RawBodyReader.cap(unauthenticated.(build_conn(:post, "/mcp", ""))) ==
                {:ok, Prima.HostAPI.max_body_bytes()}
-
-      assert RawBodyReader.cap(authenticated.(build_conn(:post, "/directory/v1/register", ""))) ==
-               {:ok, Prima.Identity.max_entry_bytes()}
     end
   end
 

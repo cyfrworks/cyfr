@@ -558,16 +558,14 @@ defmodule Arca.Repo.Migrations.Baseline do
   end
 
   # ==========================================================================
-  # People: identity, the directory, rate windows
+  # People: identity, the accounts' cached heads, rate windows
   # ==========================================================================
 
   # None of these rows is an athanor's: a person's identity outlives
-  # their athanor, a directory orders identifiers, and the
+  # their athanor, an account service outside this CYFR orders it, and the
   # pre-authentication rate windows are the node's. Arca stores bytes and
   # hashes here and verifies no signature.
   defp people do
-    sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
-
     # One row per person this home knows: the account they were admitted
     # by, its identifier (`per_…`), the directory that orders it and the
     # head this home last read, which the cached head's advance moves
@@ -586,71 +584,6 @@ defmodule Arca.Repo.Migrations.Baseline do
 
     create unique_index(:person_identities, [:user_id])
     create unique_index(:person_identities, [:identifier])
-
-    log_checks = [
-      known(
-        "identity_log_entries_kind_known",
-        "kind",
-        ~w(genesis add_key remove_key recover add_recovery)
-      )
-    ]
-
-    # The directory's store: one log per identifier, an entry per accepted
-    # write at its position (`seq`, 0 for the genesis) beside the verified
-    # state it leaves (`state`, `Prima.Identity.State`'s JSON), so the next
-    # entry is checked against its head alone. `bytes` is what the row
-    # counts against the directory's log-byte quota. The genesis row
-    # carries the operator's tombstone (`gone_at`).
-    create table(:identity_log_entries, primary_key: false) do
-      add :id, :string, primary_key: true, null: false
-      add :identifier, :string, null: false
-      add :seq, :integer, null: false
-      add :kind, :string, null: false, check: if(sqlite?, do: Enum.at(log_checks, 0))
-      add :entry_hash, :string, null: false
-      add :prev_hash, :string
-      add :entry, :binary, null: false
-      add :state, :text, null: false
-      add :bytes, :integer, null: false
-      add :gone_at, :utc_datetime_usec
-      add :inserted_at, :utc_datetime_usec, null: false
-    end
-
-    checked(sqlite?, :identity_log_entries, log_checks)
-    create index(:identity_log_entries, [:identifier])
-
-    create unique_index(:identity_log_entries, [:identifier, :seq],
-             name: :identity_log_entries_position_index
-           )
-
-    create unique_index(:identity_log_entries, [:identifier, :prev_hash],
-             where: "prev_hash IS NOT NULL",
-             name: :identity_log_entries_prev_index
-           )
-
-    create unique_index(:identity_log_entries, [:identifier, :entry_hash],
-             name: :identity_log_entries_hash_index
-           )
-
-    # The handle registry a CYFR serving a directory serves beside it
-    # (`Arca.DirectoryHandles`): one personal handle per account of that
-    # directory, and one per handle, for good; and the nonce of every
-    # signed request it accepted, spent once, with the request's expiry.
-    create table(:directory_handles, primary_key: false) do
-      add :handle, :string, primary_key: true, null: false
-      add :identifier, :string, null: false
-      add :inserted_at, :utc_datetime_usec, null: false
-    end
-
-    create unique_index(:directory_handles, [:identifier])
-
-    create table(:directory_nonces, primary_key: false) do
-      add :identifier, :string, null: false
-      add :nonce, :binary, null: false
-      add :expires_at, :utc_datetime_usec, null: false
-      add :inserted_at, :utc_datetime_usec, null: false
-    end
-
-    create unique_index(:directory_nonces, [:identifier, :nonce])
 
     # A home's verified cache of an account's head: the genesis it was
     # verified from and the directory it names, both immutable, and the

@@ -644,7 +644,7 @@ defmodule Cyfr.BoundariesTest do
                  Arca.WebhookStorage Arca.FrameCredentials Arca.PairedClients Arca.Users
                  Arca.Athanors Arca.Doors
                  Arca.PersonIdentities
-                 Arca.IdentityLog Arca.DirectoryHeads Arca.DeviceCertificates
+                 Arca.DirectoryHeads Arca.DeviceCertificates
                  Arca.PendingConfirmations Arca.Questions
                  Arca.InstallationClaims Arca.RequestRateWindows Arca.Shares Arca.ShareUsage
                  Arca.DecisionLog Arca.McpLog Arca.PolicyLog

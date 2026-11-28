@@ -125,7 +125,7 @@ func TestAccessShowsTheChangeAndSwitchesOnceConfirmed(t *testing.T) {
 	preview := "CYFR will be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine.\n" +
 		"  Certificate email: none → ops@example.com\n" +
 		"The address changes, so:\n  1. Every browser signs in again.\n  2. Update your OAuth apps.\n" +
-		"Accounts and their passkeys do not change: they live at the account service, not at CYFR's address. A CYFR that serves the account service itself must keep its address.\n" +
+		"Accounts and their passkeys do not change: they live at the account service, not at CYFR's address.\n" +
 		"Make this change? (yes/no) [no]: "
 	// After the change nothing more is said but the address and its QR
 	// code: the preview listed what changes, and the setup link opens

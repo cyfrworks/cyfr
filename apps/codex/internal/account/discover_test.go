@@ -154,8 +154,8 @@ func TestAccountServiceVectors(t *testing.T) {
 		})
 	}
 	const private = "http://h-xeypbemm44chehc5.localhost:4000"
-	if got, ok := ServiceOf(private, private+"/accounts"); !ok || got.Origin != private {
-		t.Fatalf("a local CYFR's own directory under a path: %+v, %v", got, ok)
+	if got, ok := ServiceOf(private, private+"/accounts"); ok {
+		t.Fatalf("a local CYFR's own address under a path is taken as its account service: %+v", got)
 	}
 }
 

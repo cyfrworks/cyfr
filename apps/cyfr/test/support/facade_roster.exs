@@ -26,7 +26,6 @@
     "Sanctum.Consent",
     "Sanctum.Decisions",
     "Sanctum.DeviceCerts",
-    "Sanctum.Directory",
     "Sanctum.Gate",
     "Sanctum.Pairing",
     "Sanctum.Questions",

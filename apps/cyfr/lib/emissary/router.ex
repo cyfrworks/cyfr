@@ -6,8 +6,8 @@ defmodule Emissary.Router do
   Emissary's routes, with the pipelines they pass through: MCP, the
   vault's OAuth grant callback, tincture serving, a canvas's page and
   the tincture data routes (a canvas's among them), health, the
-  execution-events stream, inbound webhooks, and the identity directory
-  with the handle registry and the account pages served beside it.
+  execution-events stream and inbound webhooks. No route serves an
+  account: accounts live at an account service outside this CYFR.
 
   The composition router invokes `routes/0` where the adapter's routes
   stand, so its `__routes__/0` stays the total table. The quoted calls
@@ -174,16 +174,6 @@ defmodule Emissary.Router do
         plug CyfrWeb.Plugs.WebhookIdempotency
       end
 
-      # The identity directory's routes (`Sanctum.Directory`), which decide
-      # every request and record their own refusals: a directory request is
-      # admitted by the identifier's own chain, never by a person of this
-      # home.
-      pipeline :directory do
-        plug CyfrWeb.Plugs.CallIdentity, tool: "directory"
-        plug :accepts, ["json"]
-        plug CyfrWeb.Plugs.ApiSecurityHeaders
-      end
-
       # MCP endpoint. POST is the only verb this revision defines: a request's own
       # response stream carries its progress, so there is no standalone stream to
       # open, and there is no session to terminate.
@@ -296,63 +286,6 @@ defmodule Emissary.Router do
       scope "/hooks", Emissary.Web do
         pipe_through :webhook
         post "/:slug", WebhookController, :invoke, metadata: %{auth: :webhook_hmac}
-      end
-
-      # The identity directory (`Sanctum.Directory`): no session, since a log
-      # is public history and every signed write is verified against the
-      # identifier's chain. A write's body is bounded to 16 KiB before it is
-      # decoded (`CyfrWeb.Plugs.RawBodyReader`), and every request to the
-      # directory's per-source and per-installation windows before any
-      # signature is checked. The literal `register` is declared above the
-      # `:identifier` routes. These routes, the handle registry's and the
-      # account pages' log no dispatch, whose parameters would name an
-      # account or carry what was submitted, and the request log line names
-      # their route pattern alone (`CyfrWeb.Plugs.ScrubTinctureCredentials`).
-      scope "/directory/v1", Emissary.Web do
-        pipe_through :directory
-
-        post "/register", DirectoryController, :register,
-          metadata: %{auth: :public_directory},
-          log: false
-
-        get "/:identifier", DirectoryController, :resolve,
-          metadata: %{auth: :public_directory},
-          log: false
-
-        get "/:identifier/from/:hash", DirectoryController, :from,
-          metadata: %{auth: :public_directory},
-          log: false
-
-        post "/:identifier/append", DirectoryController, :append,
-          metadata: %{auth: :directory_signed},
-          log: false
-      end
-
-      # The handle registry a CYFR serving a directory serves beside it
-      # (`Sanctum.Directory.Handles`): a handle's answer by its name and by
-      # the account holding it, and a personal handle's signed claim, and no
-      # other registry route. Bounded and metered as the directory is.
-      scope "/v1", Emissary.Web do
-        pipe_through :directory
-
-        get "/handles/:handle", HandleController, :resolve,
-          metadata: %{auth: :public_directory},
-          log: false
-
-        get "/identities/:identifier/handle", HandleController, :name_of,
-          metadata: %{auth: :public_directory},
-          log: false
-
-        post "/namespaces/personal/claim", HandleController, :claim,
-          metadata: %{auth: :directory_signed},
-          log: false
-      end
-
-      # The account pages the directory's writer serves beside it
-      # (`Emissary.Web.AccountController`): the static bundle and its
-      # `config.json`, with their own headers, no session and no cookie.
-      scope "/account", Emissary.Web do
-        get "/:name", AccountController, :show, metadata: %{auth: :public_directory}, log: false
       end
     end
   end
