@@ -516,6 +516,19 @@ defmodule Cyfr.RuntimeConfigTest do
     end
   end
 
+  describe "resolve_link_secret/1" do
+    test "takes 64 lowercase hexadecimal digits and refuses any other form without quoting it" do
+      secret = String.duplicate("0123456789abcdef", 4)
+      assert RuntimeConfig.resolve_link_secret(secret) == {:ok, secret}
+
+      for bad <- [nil, "", "  ", String.upcase(secret), binary_part(secret, 0, 63), secret <> "0"] do
+        assert {:error, sentence} = RuntimeConfig.resolve_link_secret(bad)
+        assert sentence =~ "CYFR_LINK_SECRET"
+        refute is_binary(bad) and bad != "" and String.trim(bad) != "" and sentence =~ bad
+      end
+    end
+  end
+
   describe "resolve_access/1, as tests/fixtures/access.json holds it" do
     # The access engine (apps/codex/internal/access) reads the same file and
     # agrees with every answer here.
@@ -543,7 +556,7 @@ defmodule Cyfr.RuntimeConfigTest do
       assert Map.keys(access) |> Enum.sort() ==
                ~w(assertion browser browser_address canonical digest exposure head hsts listeners trust)a
 
-      assert Map.keys(access.listeners) |> Enum.sort() == ~w(loopback proxy published)a
+      assert Map.keys(access.listeners) |> Enum.sort() == ~w(loopback proxy published tunnel)a
 
       %{
         "access" => %{
@@ -556,7 +569,9 @@ defmodule Cyfr.RuntimeConfigTest do
           "listeners" => %{
             "loopback" => listener.(access.listeners.loopback),
             "proxy" => listener.(access.listeners.proxy),
-            "published" => listener.(access.listeners.published)
+            "published" => listener.(access.listeners.published),
+            "tunnel" =>
+              if(access.listeners.tunnel == :none, do: "none", else: access.listeners.tunnel)
           },
           "trust" => trust,
           "hsts" => Atom.to_string(access.hsts),
@@ -645,8 +660,8 @@ defmodule Cyfr.RuntimeConfigTest do
       profiles = access_vectors()["profiles"]
       assert profiles != []
 
-      for %{"browser" => browser, "profiles" => expected} = vector <- profiles do
-        assert RuntimeConfig.access_profiles(browser) == expected, inspect(vector)
+      for %{"browser" => browser, "link" => link?, "profiles" => expected} = vector <- profiles do
+        assert RuntimeConfig.access_profiles(browser, link?) == expected, inspect(vector)
       end
     end
 

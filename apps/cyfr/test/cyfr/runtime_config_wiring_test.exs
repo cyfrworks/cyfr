@@ -31,7 +31,7 @@ defmodule Cyfr.RuntimeConfigWiringTest do
   @access_keys ~w(CYFR_BROWSER CYFR_HOST CYFR_TAILNET_NODE_ID CYFR_PUBLIC_URL CADDY_ACME_EMAIL
                  CYFR_PORT CYFR_BIND_ADDRESS CYFR_LOCAL_INGRESS_ASSERTED CYFR_PROXY_BIND_ADDRESS
                  CYFR_PROXY_PORT CYFR_PROXY_PUBLISH CYFR_TRUSTED_PROXY_HOPS
-                 CYFR_TRUSTED_PROXY_CIDRS)
+                 CYFR_TRUSTED_PROXY_CIDRS CYFR_LINK CYFR_LINK_SOCKET)
 
   # The tunnel key of every boot below: tests/fixtures/link.json's first,
   # whose private name a resolved boot names.
@@ -45,6 +45,8 @@ defmodule Cyfr.RuntimeConfigWiringTest do
   # has a default or is gated behind a knob this test does not set. A
   # server with no browser address, which a release must name: a case that
   # points RELEASE_ROOT at a directory of its own is a release.
+  @link_secret String.duplicate("5eed", 16)
+
   defp base_env do
     @access_keys
     |> Map.new(&{&1, nil})
@@ -53,7 +55,8 @@ defmodule Cyfr.RuntimeConfigWiringTest do
       "RELEASE_NAME" => "cyfr",
       "CYFR_BROWSER" => "none",
       "CYFR_LINK_KEY" => @link["key"],
-      "CYFR_LINK_PUBLIC" => @link["public"]
+      "CYFR_LINK_PUBLIC" => @link["public"],
+      "CYFR_LINK_SECRET" => @link_secret
     })
   end
 
@@ -486,6 +489,18 @@ defmodule Cyfr.RuntimeConfigWiringTest do
 
             [proxy, proxy_port] ->
               assert endpoint[:proxy] == [ip: address(proxy), port: proxy_port], name
+          end
+
+          # The tunnel listener, while the link is on, and the control
+          # channel's key with it.
+          case access["listeners"]["tunnel"] do
+            "none" ->
+              refute Keyword.has_key?(endpoint, :tunnel), name
+              assert config[:sanctum][:link_secret] == nil, name
+
+            socket ->
+              assert endpoint[:tunnel] == socket, name
+              assert config[:sanctum][:link_secret] == @link_secret, name
           end
 
           private = "http://#{@link["name"]}.localhost:#{port}"

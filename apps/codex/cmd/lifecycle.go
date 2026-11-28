@@ -243,6 +243,13 @@ func stackKeys(values map[string]string, fresh bool) (map[string]string, []envCh
 		set(link.KeyVar, key)
 		set(link.PublicVar, public.String())
 	}
+	// The link service's key to cyfr's control channel, which the two
+	// alone read.
+	if fresh && values[link.SecretVar] == "" {
+		if err := mint(link.SecretVar, generateHexKey); err != nil {
+			return nil, nil, err
+		}
+	}
 
 	return add, changes, nil
 }
@@ -800,7 +807,7 @@ func existingAccess(path string) (string, error) {
 }
 
 // localHead is the head a new server's .env starts from, with no browser
-// address, its port the one values hold.
+// address and the link on, its port the one values hold.
 func localHead(values map[string]string) (access.Derivation, error) {
 	cur := access.Current{Port: 4000}
 	if text := values["CYFR_PORT"]; text != "" {
@@ -810,7 +817,7 @@ func localHead(values map[string]string) (access.Derivation, error) {
 		}
 		cur.Port = port
 	}
-	d, err := access.Derive(access.Target{Browser: access.BrowserNone}, cur, nil)
+	d, err := access.Derive(access.Target{Browser: access.BrowserNone, Link: access.LinkOn}, cur, nil)
 	return d, engineFailure(err)
 }
 
@@ -830,7 +837,7 @@ func existingSelection(path string) selection {
 		return sel
 	}
 	if browser := values["CYFR_BROWSER"]; browser != "" {
-		sel.profiles = access.Profiles(browser)
+		sel.profiles = access.Profiles(browser, values["CYFR_LINK"] == access.LinkOn)
 	}
 	if text := values["CYFR_PORT"]; text != "" {
 		if port, err := strconv.Atoi(text); err == nil && port >= 1 && port <= 65535 {

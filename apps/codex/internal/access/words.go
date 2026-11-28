@@ -69,6 +69,8 @@ var settingForms = map[string]string{
 	"CYFR_TRUSTED_PROXY_HOPS":     "a whole number of proxy hops from 0 to 16",
 	"CYFR_TRUSTED_PROXY_CIDRS":    "a comma-separated list of IP addresses and CIDRs",
 	"CYFR_PROXY_PUBLISH":          "an IPv4 loopback address and a port, as 127.0.0.1:4001",
+	"CYFR_LINK":                   "on or off",
+	"CYFR_LINK_SOCKET":            "a clean absolute path of at most 107 bytes",
 }
 
 // Sentence is a boot refusal's sentence, word for word the release's

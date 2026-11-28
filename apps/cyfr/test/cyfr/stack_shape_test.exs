@@ -969,13 +969,13 @@ defmodule Cyfr.StackShapeTest do
     refute caddy =~ ~r/CYFR_PORT\b|4000/
   end
 
-  test "compose runs cyfr, locus, its guard, caddy and tailscale — one web origin" do
+  test "compose runs cyfr, locus, its guard, the link, caddy and tailscale — one web origin" do
     compose = read!("docker-compose.yml")
     release = LocusRoles.release()
     parsed = services(compose)
 
     assert Enum.sort(Map.keys(parsed)) ==
-             Enum.sort(["caddy", "cyfr", "tailscale", release.service, release.guard])
+             Enum.sort(["caddy", "cyfr", "link", "tailscale", release.service, release.guard])
 
     cyfr = parsed["cyfr"]
     [runtime, backends] = Enum.map([:runtime, :backends], &LocusRoles.role!/1)
@@ -1024,7 +1024,7 @@ defmodule Cyfr.StackShapeTest do
     assert Enum.sort(attached) == Enum.sort(["cyfr", release.guard])
 
     assert Enum.sort(Map.keys(parsed["networks"])) ==
-             Enum.sort(["default", "edge", release.network])
+             Enum.sort(["default", "edge", "link", release.network])
   end
 
   # cyfr holds three fixed addresses, each bound by one listener and never
@@ -1779,7 +1779,7 @@ defmodule Cyfr.StackShapeTest do
   # alone: an `environment:` entry here would be a second, unchecked
   # source of the server's access settings.
   @head_keys ~w(CYFR_BROWSER CYFR_HOST CYFR_PORT CYFR_PUBLIC_URL CYFR_TAILNET_NODE_ID
-                CYFR_PROXY_PUBLISH CADDY_ACME_EMAIL)
+                CYFR_PROXY_PUBLISH CADDY_ACME_EMAIL CYFR_LINK)
 
   test "cyfr asserts its loopback listener's address, and takes its access settings from .env alone" do
     cyfr = compose!()["services"]["cyfr"]
@@ -2072,6 +2072,65 @@ defmodule Cyfr.StackShapeTest do
           uniq: true,
           do: profile
 
-    assert Enum.sort(profiles) == ["domain", "tailnet"]
+    assert Enum.sort(profiles) == ["domain", "link", "tailnet"]
+  end
+
+  # The link service reaches the relay on a network of its own and cyfr
+  # through the tunnel listener's socket alone: the socket's volume is
+  # mounted by the two and no other, and the service reads its own
+  # settings, never the whole .env, as the image's app user, the user
+  # cyfr runs as. tailcat's TS_DEBUG_ADDR would print the link, pre-shared
+  # key and all, to the log.
+  test "the link service shares only the socket's volume with cyfr, as app, reading its own settings" do
+    parsed = compose!()
+    link = parsed["services"]["link"]
+    socket = "CYFR_LINK_SOCKET=/run/cyfr-link/endpoint.sock"
+
+    assert link["profiles"] == ["link"]
+    assert link["image"] == parsed["services"]["cyfr"]["image"]
+    assert link["user"] == "app"
+    assert link["entrypoint"] == ["/usr/local/bin/cyfr-link"]
+    refute Map.has_key?(link, "env_file")
+    refute Map.has_key?(link, "ports")
+    assert link["networks"] == ["link"]
+    assert link["read_only"] == true
+    assert link["cap_drop"] == ["ALL"]
+    assert "no-new-privileges:true" in link["security_opt"]
+
+    assert Enum.sort(link["environment"]) ==
+             Enum.sort([
+               "CYFR_LINK_KEY=${CYFR_LINK_KEY:-}",
+               "CYFR_LINK_SECRET=${CYFR_LINK_SECRET:-}",
+               "CYFR_LINK_REGION=${CYFR_LINK_REGION:-}",
+               "CYFR_PORT=${CYFR_PORT:-4000}",
+               socket,
+               "TS_DEBUG_OMIT_LOCAL_ADDRS=false"
+             ])
+
+    assert socket in parsed["services"]["cyfr"]["environment"]
+
+    mounting =
+      for {name, service} <- parsed["services"],
+          volume <- List.wrap(service["volumes"]),
+          is_binary(volume) and String.starts_with?(volume, "link-socket:"),
+          do: {name, volume}
+
+    assert Enum.sort(mounting) == [
+             {"cyfr", "link-socket:/run/cyfr-link"},
+             {"link", "link-socket:/run/cyfr-link"}
+           ]
+
+    joining =
+      for {name, service} <- parsed["services"],
+          "link" in network_names(service["networks"] || []),
+          do: name
+
+    assert joining == ["link"]
+    refute read!("docker-compose.yml") =~ "TS_DEBUG_ADDR"
+
+    dockerfile = read!("Dockerfile")
+    assert dockerfile =~ ~r{^COPY --from=link /out/cyfr-link /usr/local/bin/cyfr-link$}m
+    assert dockerfile =~ ~r{chown app:app /run/cyfr-link \\\n    && chmod 0700 /run/cyfr-link$}m
+    assert dockerfile =~ "build-tags.txt"
   end
 end

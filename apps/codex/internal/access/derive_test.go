@@ -4,6 +4,7 @@
 package access
 
 import (
+	"cmp"
 	"errors"
 	"maps"
 	"reflect"
@@ -15,7 +16,7 @@ import (
 func TestDeriveVectors(t *testing.T) {
 	var refused int
 	for _, v := range readVectors(t).Derive {
-		target := Target{Browser: v.Target["browser"], Domain: v.Target["domain"], ACMEEmail: v.Target["acme_email"], Publish: v.Target["publish"]}
+		target := Target{Browser: v.Target["browser"], Domain: v.Target["domain"], ACMEEmail: v.Target["acme_email"], Publish: v.Target["publish"], Link: v.Target["link"]}
 		d, err := Derive(target, v.Current, v.Join)
 		if v.Refusal != nil {
 			refused++
@@ -154,7 +155,7 @@ func bootJSON(b Boot) map[string]any {
 		"canonical":       string(b.Head.Canonical()),
 		"digest":          b.Head.Digest(),
 		"browser_address": browserAddress,
-		"listeners":       map[string]any{"loopback": listener(&loopback), "proxy": listener(b.Proxy), "published": listener(b.Published)},
+		"listeners":       map[string]any{"loopback": listener(&loopback), "proxy": listener(b.Proxy), "published": listener(b.Published), "tunnel": cmp.Or(b.Tunnel, "none")},
 		"trust":           trust,
 		"hsts":            b.HSTS,
 		"assertion":       b.Assertion,
@@ -288,7 +289,7 @@ func TestDeriveProxyPublication(t *testing.T) {
 			t.Errorf("%s: head\n got %+v\nwant %+v", c.name, d.Head, want)
 		}
 		assigned := map[string]string{"CYFR_BROWSER": "proxy", "CYFR_HOST": "cyfr.example.com", "CYFR_PORT": "4000", "CYFR_PROXY_PUBLISH": c.want, "CYFR_PUBLIC_URL": "https://cyfr.example.com"}
-		if !reflect.DeepEqual(d.Assignments, assigned) || !reflect.DeepEqual(d.Removals, []string{"CADDY_ACME_EMAIL", "CYFR_TAILNET_NODE_ID"}) {
+		if !reflect.DeepEqual(d.Assignments, assigned) || !reflect.DeepEqual(d.Removals, []string{"CADDY_ACME_EMAIL", "CYFR_LINK", "CYFR_TAILNET_NODE_ID"}) {
 			t.Errorf("%s: assigns %v and removes %v", c.name, d.Assignments, d.Removals)
 		}
 	}

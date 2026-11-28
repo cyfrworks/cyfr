@@ -107,6 +107,11 @@ config :sanctum, :browser, :none
 # the access settings'.
 config :sanctum, :exposure, :private
 
+# The link service's key to the control channel (`Sanctum.Link`):
+# `config/runtime.exs` sets it while the link is on, and with none the
+# channel opens to no one.
+config :sanctum, :link_secret, nil
+
 # Whose HSTS a response carries (`CyfrWeb.Plugs.ApiSecurityHeaders.maybe_hsts/1`):
 # none, as with no browser address. `config/runtime.exs` writes the access
 # settings': the endpoint's on the proxy listener with `tailnet` and

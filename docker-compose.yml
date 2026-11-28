@@ -43,6 +43,13 @@
 # own compares those arguments whole, so a domain whose low 32 bits are
 # AF_VSOCK's passes it and makes an AF_VSOCK socket. keeper.seccomp.json is
 # this profile and the keeper's three differences.
+#   link       — the link service, cyfr-link from the cyfr image: it holds
+#                 the server's tunnel on a relay, admits the installations
+#                 of the CYFR application cyfr answers yes for, and carries
+#                 their requests to cyfr's tunnel listener, the Unix socket
+#                 in the link-socket volume the two alone mount. It shares
+#                 no network with cyfr: its own reaches the relay.
+#                                                         [profile: link]
 #   caddy      — TLS and the reverse proxy in front of a server whose
 #                 browser address is a domain, on :80 and :443, forwarding
 #                 to cyfr's proxy listener on the edge network.
@@ -53,9 +60,11 @@
 #
 # The server's browser address is CYFR_BROWSER in .env (none, tailnet,
 # domain or proxy), which `cyfr init` and `cyfr access browser` write with
-# every setting it implies. `cyfr up`, `cyfr access`, `cyfr update` and
-# `cyfr restore` start the stack with the kind's proxy profile (`tailnet`
-# or `domain`; none for `none` and for `proxy`, whose proxy is your own).
+# every setting it implies, and its link is CYFR_LINK (on or off), which
+# `cyfr init` and `cyfr access link` write. `cyfr up`, `cyfr access`,
+# `cyfr update` and `cyfr restore` start the stack with the kind's proxy
+# profile (`tailnet` or `domain`; none for `none` and for `proxy`, whose
+# proxy is your own) and with `link` while the link is on.
 # With `proxy` they also publish cyfr's proxy listener on this machine's
 # loopback at CYFR_PROXY_PUBLISH, which this file never does: a compose
 # file of cyfr's own, read after this one, publishes it and binds the
@@ -88,16 +97,16 @@ services:
     volumes:
       - ./data:/app/data
       - ./aqua:/app/seed/aqua
+      - link-socket:/run/cyfr-link
       # The seed bundle is baked into the image. To serve a custom bundle,
       # mount one over the image's copy:
       #   - ./my-bundle:/app/seed/components:ro
     env_file:
       - .env
     # Every access setting (CYFR_BROWSER, CYFR_HOST, CYFR_PUBLIC_URL,
-    # CYFR_TAILNET_NODE_ID, CYFR_PROXY_PUBLISH, CYFR_PORT) reaches cyfr from
-    # .env through
-    # env_file alone: `cyfr` refuses to start a stack whose configuration
-    # assigns one here.
+    # CYFR_TAILNET_NODE_ID, CYFR_PROXY_PUBLISH, CYFR_PORT, CYFR_LINK)
+    # reaches cyfr from .env through env_file alone: `cyfr` refuses to
+    # start a stack whose configuration assigns one here.
     environment:
       # The private hosts outbound calls may reach; Locus is one.
       - CYFR_PRIVATE_EGRESS_TARGETS=${CYFR_PRIVATE_EGRESS_TARGETS:-locus}
@@ -130,6 +139,12 @@ services:
       # network's address and takes the trust from .env alone.
       - CYFR_PROXY_BIND_ADDRESS=172.16.234.2
       - CYFR_TRUSTED_PROXY_CIDRS=${CYFR_TRUSTED_PROXY_CIDRS:-172.16.234.3,172.16.234.4}
+      # The tunnel listener, served while the link is on: a Unix socket in
+      # the link-socket volume, which only the link service also mounts,
+      # as the one user both run as. This file alone names it, as it alone
+      # names the loopback listener's address; a .env that sets it
+      # otherwise is refused.
+      - CYFR_LINK_SOCKET=/run/cyfr-link/endpoint.sock
     networks:
       # A fixed address, the one CYFR_BIND_ADDRESS names: outside the
       # network's ip_range, so no container started first can take it. The
@@ -447,6 +462,58 @@ services:
         limits:
           memory: 32M
 
+  # The link service: cyfr-link, from the cyfr image, as its app user. It
+  # reads its own settings alone, never the whole .env: the tunnel key
+  # CYFR_LINK_KEY, the key to cyfr's control channel CYFR_LINK_SECRET, the
+  # relay region CYFR_LINK_REGION, which `cyfr up` writes once the link
+  # first serves, and the port the private address carries.
+  link:
+    profiles: ["link"]
+    container_name: cyfr-link
+    image: ghcr.io/cyfrworks/cyfr:latest
+    user: app
+    entrypoint: ["/usr/local/bin/cyfr-link"]
+    environment:
+      - CYFR_LINK_KEY=${CYFR_LINK_KEY:-}
+      - CYFR_LINK_SECRET=${CYFR_LINK_SECRET:-}
+      - CYFR_LINK_REGION=${CYFR_LINK_REGION:-}
+      - CYFR_PORT=${CYFR_PORT:-4000}
+      - CYFR_LINK_SOCKET=/run/cyfr-link/endpoint.sock
+      # Whether an admitted installation is told this container's own
+      # interface addresses beside the public address and port its relay
+      # sees, so both ends can try a direct path before the relay: false
+      # tells them, true tells none and every connection goes through the
+      # relay. This line alone decides it.
+      - TS_DEBUG_OMIT_LOCAL_ADDRS=false
+    volumes:
+      - link-socket:/run/cyfr-link
+    networks:
+      - link
+    # The image's health check asks cyfr's loopback listener, which this
+    # container does not serve; a link that stops serving exits and is
+    # restarted.
+    healthcheck:
+      disable: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./container.seccomp.json
+    restart: unless-stopped
+    stop_grace_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
   caddy:
     profiles: ["domain"]
     # Pinned by digest, the tag kept for the reader: the release's manifest
@@ -613,8 +680,14 @@ networks:
       config:
         - subnet: 172.16.231.0/24
           ip_range: 172.16.231.128/25
+  # The link service's own network, its one way to the relay; no other
+  # service joins it, and Docker picks its range.
+  link: {}
 
 volumes:
+  # The tunnel listener's directory, mounted by cyfr and the link service
+  # alone (the Dockerfile gives it to app, mode 0700).
+  link-socket:
   homes:
   # The machines' device: the image's programs as one read-only squashfs,
   # which the keeper makes from its own root the first time it starts a

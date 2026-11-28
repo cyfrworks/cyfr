@@ -2802,7 +2802,7 @@ func (u *updater) ownServices(ctx context.Context) (apart map[string][]string, w
 	if err != nil {
 		return nil, nil, fmt.Errorf("docker compose could not list the stack's profiles (%v)", engineFailure(err))
 	}
-	wide = slices.DeleteFunc(declared, func(p string) bool { return slices.Contains(access.BrowserProfiles(), p) })
+	wide = slices.DeleteFunc(declared, func(p string) bool { return slices.Contains(access.HeadProfiles(), p) })
 	if len(wide) == 0 {
 		return nil, nil, nil
 	}

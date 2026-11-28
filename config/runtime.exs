@@ -367,6 +367,26 @@ if config_env() != :test do
     proxy -> config :cyfr, CyfrWeb.Endpoint, proxy: listener.(proxy)
   end
 
+  # The link (CYFR_LINK): while it is on, the endpoint serves its tunnel
+  # listener on the Unix socket the link service reaches it at
+  # (CYFR_LINK_SOCKET, `CyfrWeb.Ingress`), and opens its control channel
+  # only to a request that carries CYFR_LINK_SECRET (`Sanctum.Link`); a
+  # secret of another form refuses the boot.
+  case access.listeners.tunnel do
+    :none ->
+      :ok
+
+    socket ->
+      case Cyfr.RuntimeConfig.resolve_link_secret(sourced["CYFR_LINK_SECRET"]) do
+        {:ok, secret} ->
+          config :cyfr, CyfrWeb.Endpoint, tunnel: socket
+          config :sanctum, :link_secret, secret
+
+        {:error, message} ->
+          raise "[Cyfr] FATAL: " <> message
+      end
+  end
+
   # The MCP Origin check (CyfrWeb.Plugs.MCPOrigin) takes the address of the
   # request's entry, and these extras beside it
   # (`Cyfr.RuntimeConfig.mcp_extra_origins/0`).
