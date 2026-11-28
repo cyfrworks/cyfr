@@ -195,15 +195,19 @@ fn a_childs_case() {
                     let (jobs, sent, taken) = (jobs.clone(), sent.clone(), taken.clone());
                     std::thread::spawn(move || {
                         while std::time::Instant::now() < until {
-                            if sent.load(Ordering::Relaxed) - taken.load(Ordering::Relaxed) > BEHIND
-                            {
+                            // Counted before it is sent, so the receiver's
+                            // count never passes the senders'.
+                            let behind = sent
+                                .load(Ordering::Relaxed)
+                                .saturating_sub(taken.load(Ordering::Relaxed));
+                            if behind > BEHIND {
                                 std::hint::spin_loop();
                                 continue;
                             }
+                            sent.fetch_add(64, Ordering::Relaxed);
                             for n in 0..64 {
                                 let _ = jobs.send(n);
                             }
-                            sent.fetch_add(64, Ordering::Relaxed);
                         }
                     })
                 })
