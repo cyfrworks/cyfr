@@ -524,6 +524,9 @@ def tls_checks():
     secure = StandIn("tls", *served, "--tls", cert, key, tls=trusting)
     plain = StandIn("tls-plain", *served)
     check(secure.port is not None, "a stand-in starts with --tls and the authority's certificate", secure.port)
+    if secure.port is None:
+        plain.stop()
+        return
     for path in ["/account/config.json", "/account/new", "/account/account.js", "/v1/legal/version", "/v1/handles/alice"]:
         over_tls = secure.request("GET", path, raw=True)
         over_http = plain.request("GET", path, raw=True)

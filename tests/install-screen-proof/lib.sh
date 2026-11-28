@@ -750,9 +750,11 @@ account_settings() {
 # trusted store (`:public_key.cacerts_load/1` over `bin/cyfr rpc`), as an
 # operator adds a certificate authority to a node's store, after a boot
 # with CYFR up and before anything reads an account: a node's store is
-# its memory's, so each start of the container needs it again.
+# its memory's, so each start of the container needs it again. A load
+# that fails (no file, or none it can read) does not match :ok, so it
+# raises and the mark is never printed.
 account_trust() {
-  guest_root_out "docker exec -u app cyfr /app/bin/cyfr rpc ':public_key.cacerts_load(\"/app/data/proof/authority.pem\"); IO.puts(\"TRUST=ok\")'" \
+  guest_root_out "docker exec -u app cyfr /app/bin/cyfr rpc ':ok = :public_key.cacerts_load(\"/app/data/proof/authority.pem\"); IO.puts(\"TRUST=ok\")'" \
     >"$GUEST_DIR/trust-$1.txt" 2>&1
   check "the box's CYFR trusts the run's authority, which issued dir.test's certificate ($1)" grep -qx TRUST=ok "$GUEST_DIR/trust-$1.txt"
 }
