@@ -465,16 +465,8 @@ defmodule Arca.UnscopedQuerySeamTest do
     "Arca.Schemas.PersonIdentity" =>
       "a person's identity, keyed by their user_id and identifier; a person's " <>
         "identity is not an athanor's to delete",
-    "Arca.Schemas.IdentityLogEntry" =>
-      "the directory's log, keyed by the person identifier it orders; a directory holds " <>
-        "no athanor",
     "Arca.Schemas.DirectoryHead" =>
       "this home's cache of an account's head, keyed by its identifier",
-    "Arca.Schemas.DirectoryHandle" =>
-      "a personal handle of the registry beside this node's directory, keyed by the handle " <>
-        "and the account's identifier; a directory holds no athanor",
-    "Arca.Schemas.DirectoryNonce" =>
-      "a nonce a signed registry request spent, keyed by the account's identifier",
     "Arca.Schemas.RequestRateWindow" =>
       "a pre-authentication limit, keyed by bucket and hashed key; no session, and so no " <>
         "athanor, stands behind the requests it bounds",

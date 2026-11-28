@@ -29,18 +29,6 @@ defmodule CyfrWeb.Plugs.RawBodyReader do
   `{:more, _, _}` — `Plug.Parsers` then raises `Plug.Parsers.RequestTooLargeError`,
   which Phoenix maps to a 413 response.
 
-  ## The directory's write-body limit
-
-  The identity directory's routes (a routed path beginning `directory`,
-  `//directory/…` included) take requests no session
-  stands behind, so their bodies are bounded to the largest entry
-  (`Prima.Identity.max_entry_bytes/0`, 16 KiB) here, before any byte of
-  them is decoded: a larger body is refused 413 the same way. So are the
-  routes of the handle registry served beside it (`/v1/…`), whose largest
-  body is a signed request of the same size
-  (`Prima.RegistryRequest.max_bytes/0`). Their raw
-  bytes are not cached.
-
   ## A caller no pipeline has authenticated
 
   Every request whose context is not authenticated — no credential, or
@@ -87,9 +75,6 @@ defmodule CyfrWeb.Plugs.RawBodyReader do
   payloads that exceed the per-chunk read length.
   """
 
-  # The directory's write-body limit is its largest entry.
-  @directory_max_body_bytes Prima.Identity.max_entry_bytes()
-
   # The limit for a caller no pipeline has authenticated is a host call's body.
   @unauthenticated_max_body_bytes Prima.HostAPI.max_body_bytes()
 
@@ -125,8 +110,7 @@ defmodule CyfrWeb.Plugs.RawBodyReader do
   The most bytes of `conn`'s body this reader reads: a host call's body
   (`Prima.HostAPI.max_body_bytes/0`) for a caller no pipeline has
   authenticated, the attachment allowance (28 MB) for one its pipeline
-  has; never more than the webhook cap under `/hooks/*`, nor the
-  directory's 16 KiB write-body limit under `/directory/*` and `/v1/*`.
+  has; never more than the webhook cap under `/hooks/*`.
   `{:error, message}` when the webhook cap's
   configuration is out of its range.
   """
@@ -137,8 +121,7 @@ defmodule CyfrWeb.Plugs.RawBodyReader do
        Enum.min([
          @max_body_bytes,
          unauthenticated_cap(conn),
-         webhook_cap,
-         directory_cap(conn)
+         webhook_cap
        ])}
     end
   end
@@ -193,18 +176,12 @@ defmodule CyfrWeb.Plugs.RawBodyReader do
     end
   end
 
-  # Both families are recognized by the path the router routes on,
+  # The family is recognized by the path the router routes on,
   # `path_info`, which drops empty segments: matched on the raw request
-  # path instead, `//directory/…` would reach the directory's routes under
-  # a longer limit than theirs.
+  # path instead, `//hooks/…` would reach the webhook's routes under a
+  # longer limit than theirs.
   defp hooks_path?(%Plug.Conn{path_info: ["hooks" | _]}), do: true
   defp hooks_path?(_), do: false
-
-  defp directory_path?(%Plug.Conn{path_info: [family | _]})
-       when family in ["directory", "v1"],
-       do: true
-
-  defp directory_path?(_), do: false
 
   # Established by `CyfrWeb.Plugs.Authenticate`, which runs in a route's
   # pipeline, never before the endpoint's parse: a credential that
@@ -226,10 +203,6 @@ defmodule CyfrWeb.Plugs.RawBodyReader do
       do: Cyfr.RuntimeConfig.webhook_max_body_bytes(),
       else: {:ok, @max_body_bytes}
   end
-
-  # The directory's routes take no body past their largest entry.
-  defp directory_cap(conn),
-    do: if(directory_path?(conn), do: @directory_max_body_bytes, else: @max_body_bytes)
 
   # No body past a host call's from a caller no pipeline has authenticated.
   defp unauthenticated_cap(conn),

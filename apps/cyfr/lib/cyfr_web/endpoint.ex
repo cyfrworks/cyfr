@@ -229,8 +229,8 @@ defmodule CyfrWeb.Endpoint do
   # up to the endpoint's length whatever the route's own cap. Multipart is
   # therefore not parsed, and a multipart request is refused 415 before
   # any byte of its body is read: every body the parsers read passes
-  # RawBodyReader, whose caps hold for webhooks, the directory, the
-  # restore ingress and a renewal.
+  # RawBodyReader, whose caps hold for webhooks, the restore ingress and a
+  # renewal.
   #
   # `/mcp`'s body is not read here. Its pipeline (`Emissary.Router`)
   # parses it under the same options, answered in JSON-RPC, only after

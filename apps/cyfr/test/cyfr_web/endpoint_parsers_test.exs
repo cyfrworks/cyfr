@@ -129,7 +129,7 @@ defmodule CyfrWeb.EndpointParsersTest do
       paths = CyfrWeb.Router.__routes__() |> Enum.map(& &1.path) |> Enum.uniq()
 
       # The sweep covers the routes the failure cases name.
-      for path <- ["/hooks/:slug", "/directory/v1/register", "/mcp"] do
+      for path <- ["/hooks/:slug", "/mcp"] do
         assert path in paths
       end
 
@@ -141,15 +141,11 @@ defmodule CyfrWeb.EndpointParsersTest do
   end
 
   describe "a multipart body" do
-    test "of 28 MB to a webhook or the directory is refused unread, " <>
-           "however its path is spelled",
+    test "of 28 MB to a webhook is refused unread, however its path is spelled",
          %{upload: upload} do
       for url <- [
             "/hooks/wh_any",
-            "http://www.example.com//hooks/wh_any",
-            "/directory/v1/register",
-            "/directory/v1/per_x/append",
-            "http://www.example.com//directory//v1/register"
+            "http://www.example.com//hooks/wh_any"
           ] do
         assert_api_refusal(request(:post, url, upload, @multipart))
         assert bytes_read() == 0, "#{url} read the multipart body"
@@ -164,8 +160,6 @@ defmodule CyfrWeb.EndpointParsersTest do
 
   describe "every other body" do
     test "is held to its route's cap, read only up to it, and answered with the endpoint's own 413" do
-      directory_cap = Prima.Identity.max_entry_bytes()
-
       webhook_cap =
         Application.get_env(
           :cyfr,
@@ -173,12 +167,7 @@ defmodule CyfrWeb.EndpointParsersTest do
           Prima.Limits.default_max_request_size()
         )
 
-      for {url, cap} <- [
-            {"/directory/v1/register", directory_cap},
-            {"http://www.example.com//directory/v1/register", directory_cap},
-            {"/v1/namespaces/personal/claim", Prima.RegistryRequest.max_bytes()},
-            {"/hooks/wh_any", webhook_cap}
-          ] do
+      for {url, cap} <- [{"/hooks/wh_any", webhook_cap}] do
         body = ~s({"pad":") <> :binary.copy(<<?x>>, cap) <> ~s("})
         conn = request(:post, url, body, "application/json")
 
@@ -214,7 +203,7 @@ defmodule CyfrWeb.EndpointParsersTest do
     test "a multipart request is answered 415 from its headers alone, and its connection " <>
            "ends without its body",
          %{port: port} do
-      for path <- ["/hooks/wh_any", "/directory/v1/register"] do
+      for path <- ["/hooks/wh_any"] do
         {:ok, socket} =
           :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false, packet: :raw], 5_000)
 
@@ -914,8 +903,7 @@ defmodule CyfrWeb.EndpointParsersTest.UnauthenticatedBodyTest do
             "/_f/v1/action",
             "/auth/logout",
             "/mcp",
-            "/hooks/:slug",
-            "/directory/v1/register"
+            "/hooks/:slug"
           ] do
         assert path in paths, "#{path} takes no body"
       end

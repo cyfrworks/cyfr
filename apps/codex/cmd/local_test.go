@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -56,6 +55,9 @@ type localApp struct {
 	*desktop.Service
 	t    *testing.T
 	sent chan desktop.Message
+	// account is the origin of the folder's account service, which main
+	// is told with the CYFR.
+	account string
 	// proposed counts the attempts open heard; setup is the setup token
 	// the next open's home carries: the one the folder's reading offers at
 	// the press while no one is set up there, else none.
@@ -63,15 +65,18 @@ type localApp struct {
 	setup    string
 }
 
-func newLocalApp(t *testing.T, project string) *localApp {
+// newLocalApp is the app over the folder in project, whose .env names
+// accounts as its account service.
+func newLocalApp(t *testing.T, project string, accounts *accounttest.Service) *localApp {
 	t.Helper()
 	// A folder's stand-in says no one is set up there until a test says
 	// otherwise: its home carries the folder's setup token.
-	a := &localApp{t: t, sent: make(chan desktop.Message, 16), setup: testToken}
+	a := &localApp{t: t, sent: make(chan desktop.Message, 16), account: accounts.URL(), setup: testToken}
 	a.Service = newDesktopService(t.Context(), t.TempDir(), "", func(m desktop.Message) { a.sent <- m })
 	a.Shell = func(c *shell.Config) {
 		c.Chip = func() bool { return false }
 		c.Detect = func(string) disk.Report { return disk.Report{Root: disk.Unknown, Data: disk.Unknown} }
+		c.Client = reachingAccounts(c.Client, accounts)
 	}
 	// The folder is the CYFR selected last, at the address its reading
 	// names.
@@ -148,7 +153,7 @@ func (a *localApp) form(path string, fields url.Values) string {
 func (a *localApp) open(typed, home string) {
 	a.t.Helper()
 	a.proposed++
-	want := desktop.Message{Type: desktop.TypeHome, Home: home, Account: home, Attempt: a.proposed, Setup: a.setup}
+	want := desktop.Message{Type: desktop.TypeHome, Home: home, Account: a.account, Attempt: a.proposed, Setup: a.setup}
 	done := make(chan chooserAnswer, 1)
 	go func() { done <- a.chooser("/bootstrap/connect", map[string]string{"address": typed}) }()
 	select {
@@ -322,18 +327,34 @@ func newListening(t *testing.T, handler http.Handler) *listening {
 	return l
 }
 
-// servingAccounts is a CYFR on loopback serving its own accounts at home
-// (its address when that is "").
-func servingAccounts(t *testing.T, home string) *listening {
-	t.Helper()
-	accounts := accounttest.New(t)
-	raw, err := url.Parse(accounts.URL())
+// reachingAccounts is the folder's client c, with every request to
+// accounts, the https account service apart from the folder's CYFR, sent
+// to that test server: c sends such a request this computer's own way
+// (localFolder.transport), which reaches no test server.
+func reachingAccounts(c *http.Client, accounts *accounttest.Service) *http.Client {
+	at, err := url.Parse(accounts.URL())
 	if err != nil {
-		t.Fatal(err)
+		panic(err)
 	}
-	l := newListening(t, httputil.NewSingleHostReverseProxy(raw))
-	accounts.ServedAt(cmp.Or(home, testPrivateAt+strconv.Itoa(l.port)))
-	return l
+	folder := c.Transport
+	if folder == nil {
+		folder = http.DefaultTransport
+	}
+	routed := *c
+	routed.Transport = accountsRoute{name: hostPort(at), accounts: accounts.Client().Transport, folder: folder}
+	return &routed
+}
+
+type accountsRoute struct {
+	name             string
+	accounts, folder http.RoundTripper
+}
+
+func (r accountsRoute) RoundTrip(req *http.Request) (*http.Response, error) {
+	if hostPort(req.URL) == r.name {
+		return r.accounts.RoundTrip(req)
+	}
+	return r.folder.RoundTrip(req)
 }
 
 // folderDocker answers in this process from the scenario's files. A
@@ -401,11 +422,13 @@ func answeredHere(s *updateScenario, after map[string]func()) {
 	}
 }
 
-// localStack is a folder with what Docker says of it.
+// localStack is a folder with what Docker says of it, and the https
+// account service its .env names, apart from its CYFR.
 type localStack struct {
 	*updateScenario
 	// afterDocker is folderDocker's after.
 	afterDocker map[string]func()
+	accounts    *accounttest.Service
 }
 
 func newLocalStack(t *testing.T) localStack {
@@ -418,13 +441,13 @@ func newLocalStack(t *testing.T) localStack {
 	s.answer("context.out", "unix:///var/run/docker.sock\n")
 	s.answer("cyfrps.out", "")
 	s.answer("logs.out", "booting\n"+logNotSetUp)
-	return localStack{s, after}
+	return localStack{s, after, accounttest.NewTLS(t)}
 }
 
 // envReached writes the folder's .env for a browser address, domain,
-// proxy or tailnet, with port the one published here and its accounts its
-// own at its private address, and answers that address, which this
-// computer reaches it at whatever its browser address.
+// proxy or tailnet, with port the one published here and the stack's
+// account service, and answers its private address, which this computer
+// reaches it at whatever its browser address.
 func (s localStack) envReached(browser string, port int) string {
 	s.t.Helper()
 	host, more := "cyfr.example.com", ""
@@ -437,7 +460,7 @@ func (s localStack) envReached(browser string, port int) string {
 	home := testPrivateAt + strconv.Itoa(port)
 	text := "CYFR_BROWSER=" + browser + "\nCYFR_HOST=" + host + "\nCYFR_PUBLIC_URL=https://" + host + "\n" + more +
 		"CYFR_PORT=" + strconv.Itoa(port) + "\n" + testLinkLine +
-		"CYFR_DIRECTORY_URL=" + home + "\n" + setupTokenVar + "=" + testToken + "\n"
+		"CYFR_DIRECTORY_URL=" + s.accounts.URL() + "\n" + setupTokenVar + "=" + testToken + "\n"
 	if err := os.WriteFile(filepath.Join(s.project, ".env"), []byte(text), 0o600); err != nil {
 		s.t.Fatal(err)
 	}
@@ -479,16 +502,12 @@ func onlyOnThisComputer(t *testing.T, at string, proxy *url.URL) (dialled, proxi
 	return copied(&to), copied(&asked)
 }
 
-// env writes the folder's .env: no browser address, at port, the accounts
-// its own at its private address, with the setup token and extra.
+// env writes the folder's .env: no browser address, at port, the stack's
+// account service, with the setup token and extra.
 func (s localStack) env(port int, extra ...string) {
 	s.t.Helper()
-	home := strings.TrimSuffix(testPrivateAt, ":")
-	if port != 80 {
-		home += ":" + strconv.Itoa(port)
-	}
 	text := "CYFR_BROWSER=none\nCYFR_PORT=" + strconv.Itoa(port) + "\n" + testLinkLine +
-		"CYFR_DIRECTORY_URL=" + home + "\n" + setupTokenVar + "=" + testToken + "\n" + strings.Join(extra, "")
+		"CYFR_DIRECTORY_URL=" + s.accounts.URL() + "\n" + setupTokenVar + "=" + testToken + "\n" + strings.Join(extra, "")
 	if err := os.WriteFile(filepath.Join(s.project, ".env"), []byte(text), 0o600); err != nil {
 		s.t.Fatal(err)
 	}
@@ -562,8 +581,8 @@ func noHello(t *testing.T, l *listening, who string) {
 
 // The app opens the CYFR of the folder remembered, wherever cyfr's working
 // directory is and whatever its environment says, by one reading of the
-// folder's own .env: its address, and its account service, here the CYFR's
-// own origin. The device's first hello brings the setup token only while
+// folder's own .env: its address, and its account service, an https one
+// apart from it. The device's first hello brings the setup token only while
 // that container's log says no one is set up, and no start is asked of the
 // engine.
 func TestTheAppOpensTheRememberedFoldersCYFR(t *testing.T) {
@@ -583,7 +602,7 @@ func TestTheAppOpensTheRememberedFoldersCYFR(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newLocalStack(t)
-			cyfr := servingAccounts(t, "")
+			cyfr := newListening(t, http.NotFoundHandler())
 			s.env(cyfr.port)
 			s.runs("c0ffee", s.project, nil, cyfr.port)
 			s.answer("logs.out", c.log)
@@ -593,7 +612,7 @@ func TestTheAppOpensTheRememberedFoldersCYFR(t *testing.T) {
 			t.Setenv("CYFR_PORT", "4999")
 
 			home := testPrivateAt + strconv.Itoa(cyfr.port)
-			a := newLocalApp(t, s.project)
+			a := newLocalApp(t, s.project, s.accounts)
 			if got := a.chooser("/bootstrap/state", nil); got.Home != home || got.Next != "" || got.Error != "" {
 				t.Fatalf("the chooser shows %+v", got)
 			}
@@ -669,7 +688,7 @@ func TestAStandInOnTheFoldersPortIsNotItsCYFR(t *testing.T) {
 				other := newListening(t, program.handler)
 				s.env(other.port)
 				docker.says(s, other.port)
-				a := newLocalApp(t, s.project)
+				a := newLocalApp(t, s.project, s.accounts)
 				a.refused(testPrivateAt+strconv.Itoa(other.port), docker.words)
 				if conns, requests := other.reached(); conns != 0 || requests != 0 {
 					t.Fatalf("the other program got %d connections, %d requests", conns, requests)
@@ -702,7 +721,7 @@ func TestAConnectionOutlivingItsContainerCarriesNothing(t *testing.T) {
 			s.env(other.port)
 			s.runs("c0ffee", s.project, nil, other.port)
 			standInDial(t, "", nil, func() { c.change(s, other.port) })
-			a := newLocalApp(t, s.project)
+			a := newLocalApp(t, s.project, s.accounts)
 			a.refused(testPrivateAt+strconv.Itoa(other.port), c.words)
 			if _, requests := other.reached(); requests != 0 {
 				t.Fatalf("%d requests were sent on it", requests)
@@ -734,11 +753,11 @@ func TestARetainedAddressNeverReceivesTheSetupToken(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newLocalStack(t)
-			first, second := servingAccounts(t, ""), newListening(t, http.NotFoundHandler())
+			first, second := newListening(t, http.NotFoundHandler()), newListening(t, http.NotFoundHandler())
 			s.env(first.port)
 			s.runs("c0ffee", s.project, nil, first.port)
 			home := testPrivateAt + strconv.Itoa(first.port)
-			a := newLocalApp(t, s.project)
+			a := newLocalApp(t, s.project, s.accounts)
 			a.open(home, home)
 			passphrase := a.makeAccount()
 			helloOf(t, first) // refused by this stand-in, so the next unlock says hello again
@@ -799,7 +818,7 @@ func TestTheTokensConnectionIsTheContainerRead(t *testing.T) {
 		for _, when := range []string{"before the dial", "during the dial"} {
 			t.Run(c.name+" "+when, func(t *testing.T) {
 				s := newLocalStack(t)
-				cyfr := servingAccounts(t, "")
+				cyfr := newListening(t, http.NotFoundHandler())
 				s.env(cyfr.port)
 				s.runs("c0ffee", s.project, nil, cyfr.port)
 				home := testPrivateAt + strconv.Itoa(cyfr.port)
@@ -810,7 +829,7 @@ func TestTheTokensConnectionIsTheContainerRead(t *testing.T) {
 						c.change(s, cyfr.port)
 					}
 				})
-				a := newLocalApp(t, s.project)
+				a := newLocalApp(t, s.project, s.accounts)
 				a.open(home, home)
 				s.afterDocker["logs"] = func() {
 					read = true
@@ -840,7 +859,7 @@ func TestTheTokensConnectionIsTheContainerRead(t *testing.T) {
 // follows no redirect off it.
 func TestTheTokensConnectionFollowsNoRedirect(t *testing.T) {
 	s := newLocalStack(t)
-	accounts := servingAccounts(t, "")
+	cyfr := newListening(t, http.NotFoundHandler())
 	var turned bool
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/device/websocket" {
@@ -848,17 +867,17 @@ func TestTheTokensConnectionFollowsNoRedirect(t *testing.T) {
 			http.Redirect(w, r, "https://elsewhere.example.com/device/websocket", http.StatusTemporaryRedirect)
 			return
 		}
-		accounts.srv.Config.Handler.ServeHTTP(w, r)
+		cyfr.srv.Config.Handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(front.Close)
-	home := testPrivateAt + strconv.Itoa(accounts.port)
-	s.env(accounts.port)
-	s.runs("c0ffee", s.project, nil, accounts.port)
+	home := testPrivateAt + strconv.Itoa(cyfr.port)
+	s.env(cyfr.port)
+	s.runs("c0ffee", s.project, nil, cyfr.port)
 	saved := dialTCP
 	t.Cleanup(func() { dialTCP = saved })
 	var strayed []string
 	dialTCP = func(ctx context.Context, network, address string) (net.Conn, error) {
-		if address != "127.0.0.1:"+strconv.Itoa(accounts.port) {
+		if address != "127.0.0.1:"+strconv.Itoa(cyfr.port) {
 			strayed = append(strayed, address)
 			return nil, errors.New("the test makes no such connection")
 		}
@@ -867,7 +886,7 @@ func TestTheTokensConnectionFollowsNoRedirect(t *testing.T) {
 	savedProxy := computersProxy
 	t.Cleanup(func() { computersProxy = savedProxy })
 	computersProxy = func(*http.Request) (*url.URL, error) { return nil, nil }
-	a := newLocalApp(t, s.project)
+	a := newLocalApp(t, s.project, s.accounts)
 	a.open(home, home)
 	a.makeAccount()
 	if !turned || len(strayed) != 0 {
@@ -880,25 +899,18 @@ func TestTheTokensConnectionFollowsNoRedirect(t *testing.T) {
 // everything cyfr sends that CYFR, the setup token and the channel among
 // it, goes to the loopback listener its folder's container publishes,
 // under the private address's name, and nothing to its browser address or
-// through a proxy, and main is told no route for its pages. Its own
-// account service at its private address is taken.
+// through a proxy, and main is told no route for its pages.
 func TestEveryBrowserAddressIsReachedOnThisComputer(t *testing.T) {
 	for _, c := range []struct{ mode string }{{access.BrowserDomain}, {access.BrowserProxy}, {access.BrowserTailnet}} {
 		t.Run(c.mode, func(t *testing.T) {
 			s := newLocalStack(t)
-			accounts := accounttest.New(t)
-			raw, err := url.Parse(accounts.URL())
-			if err != nil {
-				t.Fatal(err)
-			}
-			cyfr := newListening(t, httputil.NewSingleHostReverseProxy(raw))
+			cyfr := newListening(t, http.NotFoundHandler())
 			home := s.envReached(c.mode, cyfr.port)
-			accounts.ServedAt(home)
 			cyfr.admitting = home
 			s.runs("c0ffee", s.project, nil, cyfr.port) // and no proxy's container
 			here := "127.0.0.1:" + strconv.Itoa(cyfr.port)
 			dialled, proxied := onlyOnThisComputer(t, here, nil)
-			a := newLocalApp(t, s.project)
+			a := newLocalApp(t, s.project, s.accounts)
 			if !strings.HasPrefix(home, testPrivateAt) {
 				t.Fatalf("the folder is read at %s", home)
 			}
@@ -938,14 +950,8 @@ func TestEveryBrowserAddressIsReachedOnThisComputer(t *testing.T) {
 // setup token to the loopback listener and that person is admitted.
 func TestAFirstPersonIsAdmittedAtABoxInTailnetAccess(t *testing.T) {
 	s := newLocalStack(t)
-	accounts := accounttest.New(t)
-	raw, err := url.Parse(accounts.URL())
-	if err != nil {
-		t.Fatal(err)
-	}
-	cyfr := newListening(t, httputil.NewSingleHostReverseProxy(raw))
+	cyfr := newListening(t, http.NotFoundHandler())
 	home := s.envReached(access.BrowserTailnet, cyfr.port)
-	accounts.ServedAt(home)
 	cyfr.admitting = home
 	s.runs("c0ffee", s.project, nil, cyfr.port)
 	here := "127.0.0.1:" + strconv.Itoa(cyfr.port)
@@ -965,6 +971,7 @@ func TestAFirstPersonIsAdmittedAtABoxInTailnetAccess(t *testing.T) {
 	}
 	cfg := local.Shell
 	cfg.Record, cfg.Clients = filepath.Join(device, "holder.json"), clients
+	cfg.Client = reachingAccounts(cfg.Client, s.accounts)
 	cfg.Chip = func() bool { return false }
 	cfg.Detect = func(string) disk.Report { return disk.Report{Root: disk.Unknown, Data: disk.Unknown} }
 	screen, err := shell.New(cfg)
@@ -981,18 +988,18 @@ func TestAFirstPersonIsAdmittedAtABoxInTailnetAccess(t *testing.T) {
 }
 
 // A folder on port 80 goes all the way through: the one spelling its CYFR
-// signs, in the chooser, at Connect however typed, to main, to the account
-// service and in the hello that carries the setup token.
+// signs, in the chooser, at Connect however typed, to main and in the
+// hello that carries the setup token.
 func TestAFolderOnPort80GoesAllTheWayThrough(t *testing.T) {
 	const home = "http://h-xeypbemm44chehc5.localhost"
 	for _, typed := range []string{"", home + ":80"} {
 		t.Run("typed "+typed, func(t *testing.T) {
 			s := newLocalStack(t)
-			cyfr := servingAccounts(t, home)
+			cyfr := newListening(t, http.NotFoundHandler())
 			s.env(80)
 			s.runs("c0ffee", s.project, nil, 80)
 			dialled := standInDial(t, "127.0.0.1:80", cyfr, nil)
-			a := newLocalApp(t, s.project)
+			a := newLocalApp(t, s.project, s.accounts)
 			shown := a.chooser("/bootstrap/state", nil)
 			if shown.Home != home || shown.Error != "" {
 				t.Fatalf("the chooser shows %+v", shown)
@@ -1126,12 +1133,12 @@ func TestAFolderThatCannotBeOpenedBlamesNoDocker(t *testing.T) {
 func unlockedLocalApp(t *testing.T, restarted func()) (a *localApp, home string) {
 	t.Helper()
 	s := newLocalStack(t)
-	cyfr := servingAccounts(t, "")
+	cyfr := newListening(t, http.NotFoundHandler())
 	home = testPrivateAt + strconv.Itoa(cyfr.port)
 	cyfr.admitting, cyfr.holds = home, true
 	s.env(cyfr.port)
 	s.runs("c0ffee", s.project, nil, cyfr.port)
-	a = newLocalApp(t, s.project)
+	a = newLocalApp(t, s.project, s.accounts)
 	adapt := a.Shell
 	a.Shell = func(c *shell.Config) {
 		adapt(c)
@@ -1283,14 +1290,8 @@ func TestALeaveDuringTheShellsOwnLockLeavesMainOnNone(t *testing.T) {
 // that reading's start, deaf to its end.
 func TestALockWaitsForNoWorkStarting(t *testing.T) {
 	s := newLocalStack(t)
-	accounts := accounttest.New(t)
-	raw, err := url.Parse(accounts.URL())
-	if err != nil {
-		t.Fatal(err)
-	}
-	cyfr := newListening(t, httputil.NewSingleHostReverseProxy(raw))
+	cyfr := newListening(t, http.NotFoundHandler())
 	home := s.envReached(access.BrowserTailnet, cyfr.port)
-	accounts.ServedAt(home)
 	cyfr.admitting = home
 	s.runs("c0ffee", s.project, nil, cyfr.port)
 	onlyOnThisComputer(t, "127.0.0.1:"+strconv.Itoa(cyfr.port), nil)
@@ -1312,6 +1313,7 @@ func TestALockWaitsForNoWorkStarting(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := l.Shell
+	cfg.Client = reachingAccounts(cfg.Client, s.accounts)
 	cfg.Chip = func() bool { return false }
 	cfg.Record = filepath.Join(t.TempDir(), "holder.json")
 	sh, err := shell.New(cfg)

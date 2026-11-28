@@ -87,7 +87,7 @@
 # beside a device key or in another spelling, a body over 16 KiB (413),
 # not_found and gone. POST /stand-in/tombstone/{identifier} is its
 # operator's tombstone, the stand-in's alone: cyfr.run's is an
-# administrator's action, a CYFR's the operation directory.tombstone.
+# administrator's action, and a CYFR closes no account.
 #
 # A GET of a route it does not own answers 404, and any other method on
 # one answers 405: nothing is forwarded, and nothing leaves the machine.

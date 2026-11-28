@@ -38,7 +38,6 @@
 0.8	apps/arca/test/arca/db_rescue_coverage_test.exs
 26.5	apps/arca/test/arca/decision_log_test.exs
 0.1	apps/arca/test/arca/device_certificates_test.exs
-0.1	apps/arca/test/arca/directory_handles_test.exs
 1.3	apps/arca/test/arca/directory_heads_test.exs
 0.7	apps/arca/test/arca/doors_test.exs
 0.1	apps/arca/test/arca/ensure_roots_test.exs
@@ -52,7 +51,6 @@
 7.2	apps/arca/test/arca/file_offers_test.exs
 0.3	apps/arca/test/arca/frame_credentials_test.exs
 0.1	apps/arca/test/arca/health_test.exs
-0.9	apps/arca/test/arca/identity_log_test.exs
 0.8	apps/arca/test/arca/installation_claims_test.exs
 1.5	apps/arca/test/arca/invitations_test.exs
 1.1	apps/arca/test/arca/job_claims_test.exs
@@ -439,15 +437,10 @@
 0.2	apps/cyfr/test/emissary/mcp_test.exs
 0.4	apps/cyfr/test/emissary/security_test.exs
 0.2	apps/cyfr/test/emissary/telemetry_test.exs
-0.2	apps/cyfr/test/emissary/web/controllers/account_controller_test.exs
 3.2	apps/cyfr/test/emissary/web/controllers/canvas_controller_test.exs
-1.4	apps/cyfr/test/emissary/web/controllers/directory_controller_test.exs
-0.2	apps/cyfr/test/emissary/web/controllers/directory_privacy_test.exs
-1.5	apps/cyfr/test/emissary/web/controllers/directory_wire_test.exs
 0.6	apps/cyfr/test/emissary/web/controllers/execution_events_controller_test.exs
 0.1	apps/cyfr/test/emissary/web/controllers/execution_events_slot_release_test.exs
 5.0	apps/cyfr/test/emissary/web/controllers/execution_events_stream_test.exs
-0.2	apps/cyfr/test/emissary/web/controllers/handle_controller_test.exs
 0.3	apps/cyfr/test/emissary/web/controllers/health_controller_test.exs
 0.9	apps/cyfr/test/emissary/web/controllers/mcp_confirmation_repeat_test.exs
 3.7	apps/cyfr/test/emissary/web/controllers/mcp_controller_test.exs
@@ -698,7 +691,6 @@
 1.2	apps/cyfr/test/sanctum/providers/athanor_member_door_tools_test.exs
 1.3	apps/cyfr/test/sanctum/providers/confirmation_test.exs
 1.4	apps/cyfr/test/sanctum/providers/decision_test.exs
-0.4	apps/cyfr/test/sanctum/providers/directory_test.exs
 0.2	apps/cyfr/test/sanctum/providers/invitation_test.exs
 0.5	apps/cyfr/test/sanctum/providers/mcp_log_test.exs
 0.6	apps/cyfr/test/sanctum/providers/policy_log_test.exs
@@ -937,8 +929,6 @@
 0.6	apps/sanctum/test/sanctum/device_hello_test.exs
 0.8	apps/sanctum/test/sanctum/device_unlock_test.exs
 5.8	apps/sanctum/test/sanctum/directory/client_test.exs
-0.3	apps/sanctum/test/sanctum/directory/handles_test.exs
-2.8	apps/sanctum/test/sanctum/directory_test.exs
 2.0	apps/sanctum/test/sanctum/door_test.exs
 0.2	apps/sanctum/test/sanctum/egress_test.exs
 0.0	apps/sanctum/test/sanctum/execution_read_authorization_test.exs

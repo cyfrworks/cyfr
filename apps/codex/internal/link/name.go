@@ -34,7 +34,6 @@ type Public [32]byte
 var (
 	publicText  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	keyText     = regexp.MustCompile(`^privkey:([0-9a-f]{64}),psk:([0-9a-f]{64})$`)
-	privateHost = regexp.MustCompile(`^h-[a-z2-7]{16}\.localhost$`)
 	base32Lower = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 )
 
@@ -70,13 +69,6 @@ func (p Public) Address(port int) string {
 	}
 	return "http://" + p.Name() + ".localhost:" + strconv.Itoa(port)
 }
-
-// PrivateHost reports whether host is a private name under localhost, as
-// Address spells it: the one host at which a server's own machine takes
-// that server's plain-http account service. The name says nothing of
-// which server it is: a caller compares it with the address it derived
-// from the server's own key.
-func PrivateHost(host string) bool { return privateHost.MatchString(host) }
 
 // Mint is a new tunnel key: CYFR_LINK_KEY's text, the private key and the
 // pre-shared key in the text forms the link service reads

@@ -65,7 +65,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 ### Sanctum: decisions and the gate
 
-- Accounts as a home relies on them: sign-in, sessions, admission, devices and fresh confirmation, and the directory a home may serve.
+- Accounts as a home relies on them: sign-in, sessions, admission, devices and fresh confirmation.
 - Tenancy, shared threads and their people, caps and the caller context (`Sanctum.Caller`).
 - Consent, the vault and its shares, credential attachment, a component's question to its person, and frame credentials.
 - The gate: the operation table (`Sanctum.Catalog`), its entries (`Sanctum.Gate`, `Sanctum.Streams`) and the decision record (`Sanctum.Decisions`).
@@ -103,7 +103,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 ### Emissary: external application protocols
 
 - MCP in both directions, the HTTP API, webhooks and the OAuth callback, carrying declared operations through the gate, or deciding at an entry of its own (§5.3).
-- Tinctures' files and data routes (§7), the device channel (§9.3), and the directory's endpoints and account pages where a home serves a directory (§9.1).
+- Tinctures' files and data routes (§7) and the device channel (§9.3).
 
 ### Prism: the screen
 
@@ -288,7 +288,7 @@ Prism is one screen in two layers: the desktop and its apps, tinctures in frames
 
 ### 9.1 Identity
 
-A person has one account: an identifier and a log of public keys that only the account's own keys extend, ordered by one directory (`Prima.Identity`), cyfr.run's by default or a home's that serves one with its name registry and account pages. Every key lives only on the person's devices and in their recovery codes, and no home holds a key of anyone's. A home admits accounts by identifier, where a name is optional, and holds its own membership, never written at the directory. It reads and verifies an account's log itself, fresh within a bound (`Sanctum.IdentityFreshness`). *Not built yet:* delegated work between homes, and the mail transport an emailed invitation needs.
+A person has one account: an identifier and a log of public keys that only the account's own keys extend, ordered by one directory outside every home (`Prima.Identity`), cyfr.run's by default or one an operator runs, with its name registry and account pages. Every key lives only on the person's devices and in their recovery codes, and no home holds a key of anyone's. A home admits accounts by identifier, where a name is optional, and holds its own membership, never written at the directory. It reads and verifies an account's log itself, fresh within a bound (`Sanctum.IdentityFreshness`). *Not built yet:* delegated work between homes, and the mail transport an emailed invitation needs.
 
 ### 9.2 Joining a home that is not your own
 

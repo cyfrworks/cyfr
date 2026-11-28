@@ -52,8 +52,7 @@ async function call(fetchFn, url, {method = "GET", body} = {}) {
 
 /**
  * The directory's configuration: its URL, the registry it names, and the
- * policy a first claim accepts, or null for a registry that asks for none
- * (a CYFR serving its own).
+ * policy a first claim accepts, or null for a registry that asks for none.
  */
 export async function readConfig(origin, fetchFn) {
   const {status, json} = await call(fetchFn, `${origin}/account/config.json`)

@@ -53,9 +53,7 @@ defmodule Sanctum do
       Decisions,
       DeviceCerts,
       DeviceUnlock,
-      Directory,
       Directory.Client,
-      Directory.Handles,
       Door,
       Door.Store,
       Egress,
@@ -238,7 +236,8 @@ defmodule Sanctum do
   The directory this deployment enrolls its local people at
   (`:sanctum, :directory_url`, from `CYFR_DIRECTORY_URL`; unset, it is
   `https://cyfr.run` in every build). Every CYFR names one, cyfr.run or
-  its own. No operation takes a directory URL. `Sanctum.Supervisor`
+  a registry its operator runs, and serves none itself. No operation takes
+  a directory URL. `Sanctum.Supervisor`
   refuses the boot on a value `enrollment_directory?/1` refuses, and on
   none.
   """
@@ -344,23 +343,27 @@ defmodule Sanctum do
   @doc """
   The base URL of a registry host (a name or address with an optional
   port): `http://` for a registry on this machine, at `localhost` or a
-  loopback host (`loopback_host?/1`), and `https://` for every other. A
-  registry is another service, never this server, so `localhost` names
-  this machine's loopback here.
+  loopback address (`127.0.0.0/8` or `::1`), and `https://` for every
+  other. A registry is another service, never this server, so `localhost`
+  names this machine's loopback here, and this server's own private name
+  is no registry's.
   """
   @spec registry_base_url(String.t()) :: String.t()
   def registry_base_url(host) when is_binary(host) do
     local? = match?(%URI{host: "localhost"}, URI.parse("//" <> host))
-    if local? or loopback_host?(host), do: "http://" <> host, else: "https://" <> host
+    if local? or loopback_host?(host, nil), do: "http://" <> host, else: "https://" <> host
   end
 
   @doc """
   Whether `host` (a name or address with an optional port) is this
   machine's loopback as this server names it: its own private name
-  (`private_address/0`'s host, or `own`'s when given), an address in
-  `127.0.0.0/8`, or `::1`. No other name is: not `localhost`, which is no
-  longer a server's address, and not another server's private name. A
-  name that only begins like one, such as `127.0.0.1.example`, is not.
+  (`private_address/0`'s host, or `own`'s when given; none when `own` is
+  `nil`), an address in `127.0.0.0/8`, or `::1`. No other name is: not
+  `localhost`, which is no longer a server's address, and not another
+  server's private name. A name that only begins like one, such as
+  `127.0.0.1.example`, is not. An invitation's address asks it
+  (`Sanctum.Providers.Invitation`); an account service's and a registry's
+  never take the private name, since this server serves neither.
   """
   @spec loopback_host?(String.t(), String.t() | nil) :: boolean()
   def loopback_host?(host, own \\ own_address()) when is_binary(host) do
@@ -392,9 +395,8 @@ defmodule Sanctum do
   @doc """
   Whether `value` is a directory this deployment may pin for registering
   its people: a directory URL (`Prima.Identity.Encoding.directory_url?/1`)
-  served over `https`, or over `http` on a loopback host
-  (`loopback_host?/2`, of the private address `own`, by default the one
-  configured), no longer than a confirmation preview's text
+  served over `https`, or over `http` on a loopback address (`127.0.0.0/8`
+  or `::1`), no longer than a confirmation preview's text
   (`Prima.Confirmation.Preview.max_text/0`, 1,024 bytes).
 
   Plain HTTP is allowed on loopback alone because TLS protects a network
@@ -405,22 +407,22 @@ defmodule Sanctum do
   An identity whose genesis names a loopback directory cannot be resolved
   by any other CYFR, which then fails closed.
   """
-  @spec enrollment_directory?(term(), String.t() | nil) :: boolean()
-  def enrollment_directory?(value, own \\ own_address()) do
-    Prima.Identity.Encoding.directory_url?(value) and directory_transport?(value, own) and
+  @spec enrollment_directory?(term()) :: boolean()
+  def enrollment_directory?(value) do
+    Prima.Identity.Encoding.directory_url?(value) and directory_transport?(value) and
       byte_size(value) <= Prima.Confirmation.Preview.max_text()
   end
 
   @doc """
   Whether a directory URL is spoken to over a transport this deployment
-  accepts: `https`, or `http` on a loopback host (`enrollment_directory?/2`
-  says why).
+  accepts: `https`, or `http` on a loopback address
+  (`enrollment_directory?/1` says why).
   """
-  @spec directory_transport?(String.t(), String.t() | nil) :: boolean()
-  def directory_transport?(url, own \\ own_address()) when is_binary(url) do
+  @spec directory_transport?(String.t()) :: boolean()
+  def directory_transport?(url) when is_binary(url) do
     case URI.parse(url) do
       %URI{scheme: "https", host: host} when is_binary(host) and host != "" -> true
-      %URI{scheme: "http", host: host} when is_binary(host) -> loopback_name?(host, own)
+      %URI{scheme: "http", host: host} when is_binary(host) -> loopback_name?(host, nil)
       _other -> false
     end
   end

@@ -66,7 +66,7 @@ The app never gives a page your camera, microphone, screen or other devices.
 
 **Limits, with a CYFR on this computer.** Whatever CYFR's browser address, the box's screen and the app open that CYFR at its private address, `http://h-<16 letters and digits>.localhost:<port>`, the name its folder's tunnel key gives it: they make their own connections to it at this computer's loopback address, to the container of its folder alone, sign and show that address, and load CYFR's pages from it, which the app takes to this computer's 127.0.0.1. So:
 
-- **A browser address can be down while CYFR opens here.** With the tailnet, its proxy on this computer or the lookup of a public name down, the screen and the app still connect, set up, unlock and load Prism's pages. Setup and a sign-in with your passkey still need an account service this computer can reach: cyfr.run, an https one this computer resolves and routes, or CYFR's own at its private address; one at a tailnet name is reached only if the computer itself resolves and routes that name. So on a CYFR that serves its own accounts at its tailnet address, signing in with the app on CYFR's own computer needs that computer itself on the tailnet; your other devices on the tailnet sign in there as before. Where the app cannot load the account pages, it says, over the page the sign-in began on, that the account pages at their address could not be reached from this computer.
+- **A browser address can be down while CYFR opens here.** With the tailnet, its proxy on this computer or the lookup of a public name down, the screen and the app still connect, set up, unlock and load Prism's pages. Setup and a sign-in with your passkey still need an account service this computer can reach: cyfr.run, or an https one this computer resolves and routes; one at a tailnet name is reached only if the computer itself resolves and routes that name. Where the app cannot load the account pages, it says, over the page the sign-in began on, that the account pages at their address could not be reached from this computer.
 - **CYFR sees this computer, not its browser address.** The screen's and the app's own connections arrive from the one address Docker gives every program on this computer and every SSH tunnel to it, so whatever CYFR counts by address counts all of them together.
 - **Pages and the ticket go to this computer's loopback.** Prism's pages and the one-time ticket that starts their session go to 127.0.0.1 at CYFR's port, whichever program listens there. The check of the folder's container covers the screen's and the app's own connections, not those.
 - **Letting go of it waits for the lock first.** When the app leaves that CYFR, or ends, what it was still reading of the folder (from Docker) is stopped once the lock has hidden the page and told CYFR: where CYFR accepts and answers nothing, that is up to about fifteen seconds later.
@@ -107,7 +107,6 @@ Using what was granted and making a grant need only your session. A short list o
 - issuing or rotating a credential that outlives the session: an API key, a webhook secret, or registry push tokens minted under a stored push token;
 - removing a device from that CYFR, or allowing a removed one again;
 - re-enabling an API key or a webhook after a declared restore;
-- for the platform administrator of a CYFR that serves its own account service, closing an account there.
 
 A request to the registry that your passkey signs, over the exact operation the account page shows in words, is that operation's own confirmation: **Sync push tokens** and verifying a publisher namespace on the Registry page ask nothing more.
 
@@ -137,4 +136,4 @@ Every CYFR has a private address, `http://h-<16 letters and digits>.localhost:<p
 3. **Clients and callbacks.** Update the redirect address in OAuth apps you registered (vault credentials), the URL your webhook senders call, the command line's contexts and MCP clients.
 4. **Saved addresses.** Every device that saved the old address needs the new one.
 
-A CYFR that serves its own account service is the exception: its people's passkeys live at the address it gives out, and every account made there names it, so it keeps that address for good, and losing it loses every account it serves: adding or removing its browser address, or another host for it, moves it. With a tailnet address, choose CYFR's machine name once: a new name is a new address.
+With a tailnet address, choose CYFR's machine name once: a new name is a new address.
