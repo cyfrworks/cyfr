@@ -30,7 +30,7 @@ defmodule Arca.Users do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Arca.Schemas.{PersonIdentity, User}
+  alias Arca.Schemas.{DirectoryHead, PersonIdentity, User}
 
   @type refusal :: {:error, :cross_tenant | :database_error}
   @type write_refusal ::
@@ -163,10 +163,12 @@ defmodule Arca.Users do
   order to change it or to decide by it takes this one lock before it
   reads: a marking or a clearing (`set_platform_admin/4`, and so the
   marking's own check of a deny and its allow), the door's deny and
-  removal (`with_admins_locked/2`) and a denial
-  (`Arca.SecurityTransitions.deny_user/3`). Under it the set of administrators and their standing
-  cannot change, so it is counted once, and no order among people's rows
-  is needed for it.
+  removal (`with_admins_locked/2`), a denial
+  (`Arca.SecurityTransitions.deny_user/3`), and the record of an account
+  its account service answered gone (`Arca.DirectoryHeads.gone/2`), which
+  changes who can still act. Under it the set of administrators and their
+  standing cannot change, so it is counted once, and no order among
+  people's rows is needed for it.
 
   It is taken before any person's or door entry's row; no holder of this
   lock takes the census lock (`Arca.AthanorCensus`) after it.
@@ -181,8 +183,11 @@ defmodule Arca.Users do
   plane's holder runs (`Arca.Repo.owned/2`), under the administrators'
   lock (`lock_admins/0`), so two changes never each count the other's
   administrator and leave none: clearing the mark of the last
-  administrator who can still act (active and marked) is refused
-  `:last_admin`. `by:`
+  administrator who can still act is refused `:last_admin`. An
+  administrator who can still act is active, marked, and holds no account
+  this CYFR has read gone at its account service (`Arca.DirectoryHeads`,
+  `gone_at`): the record of a closure is taken under the same lock, so a
+  change of the mark is decided before or after it, never beside it. `by:`
   (required) is the administrator who asks, read under that lock: one who
   can no longer act is refused `:not_admin`. Only an active person is
   marked (`:not_active`); marking a marked person, or clearing an unmarked
@@ -221,16 +226,34 @@ defmodule Arca.Users do
     do: from(u in User, where: not is_nil(u.platform_admin_at) and u.status == "active")
 
   # The administrator who asks is read under the lock the change holds, so
-  # one whose mark was cleared since their session last read it changes
-  # nothing.
+  # one whose mark was cleared, or whose account was read gone, since their
+  # session last read it changes nothing.
   defp acting(by, marked),
-    do: if(by in marked, do: :ok, else: {:error, :not_admin})
+    do: if(by in standing(marked), do: :ok, else: {:error, :not_admin})
 
   defp markable(%User{status: "active"}, true, _marked), do: :ok
   defp markable(%User{}, true, _marked), do: {:error, :not_active}
 
   defp markable(%User{id: id}, false, marked) do
-    if id in marked and marked -- [id] == [], do: {:error, :last_admin}, else: :ok
+    if id in marked and standing(marked -- [id]) == [], do: {:error, :last_admin}, else: :ok
+  end
+
+  # Of `user_ids`, those who can still act: none whose account this CYFR
+  # has read gone at its account service.
+  defp standing([]), do: []
+
+  defp standing(user_ids) do
+    gone =
+      Arca.Repo.all(
+        from(p in PersonIdentity,
+          join: h in DirectoryHead,
+          on: h.identifier == p.identifier,
+          where: p.user_id in ^user_ids and not is_nil(h.gone_at),
+          select: p.user_id
+        )
+      )
+
+    user_ids -- gone
   end
 
   defp marked(%User{platform_admin_at: %DateTime{}} = user, true), do: {:ok, user}

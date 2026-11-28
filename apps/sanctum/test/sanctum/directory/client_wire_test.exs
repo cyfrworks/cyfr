@@ -19,6 +19,11 @@ defmodule Sanctum.Directory.ClientWireTest do
   genesis names, which the address policy then refuses, nothing sent.
   The reads the client never asks (a position past its own walk) are
   server conformance alone, and so are the operator's tombstone steps.
+
+  Every request the listener receives is held to its step's method and
+  target, each page of a read included, and an appended entry to the
+  vector's own canonical bytes. Every canonical entry of the vector
+  decodes and reads back as those bytes.
   """
 
   # The private-egress configuration, the resolver's observer and this
@@ -98,6 +103,26 @@ defmodule Sanctum.Directory.ClientWireTest do
     after
       0 -> []
     end
+  end
+
+  # What the listener received, as `{method, target}`, oldest first.
+  defp received, do: Enum.map(requests(), &{&1.method, &1.target})
+
+  # The target a step's request names: its path, and for a read of a log
+  # the position it asks after (`-1`, the default, when it names none).
+  defp target(%{"request" => %{"method" => "GET", "path" => path} = request}) do
+    if String.contains?(path, "/from/"),
+      do: path,
+      else: path <> "?after=" <> Map.get(Map.get(request, "query", %{}), "after", "-1")
+  end
+
+  defp target(%{"request" => %{"path" => path}}), do: path
+
+  # The vector's canonical bytes for an entry its step carries as an object.
+  defp canonical(entry) do
+    Enum.find_value(@vectors["entries"], fn {_name, bytes} ->
+      if Jason.decode!(bytes) == entry, do: bytes
+    end) || flunk("no canonical entry of the vector is #{inspect(entry)}")
   end
 
   # The identifier a request's path names: `/directory/v1/<identifier>…`.
@@ -201,8 +226,9 @@ defmodule Sanctum.Directory.ClientWireTest do
       assert sent == [], "#{name}: a refused entry was sent"
       {rest, :append_refused}
     else
-      assert [%{method: "POST", body: body}] = sent, name
-      assert Jason.decode!(body) == entry, "#{name}: the entry sent is not the vector's"
+      assert [%{method: "POST", target: target, body: body}] = sent, name
+      assert target == target(step), "#{name}: sent to #{target}"
+      assert body == canonical(entry), "#{name}: the bytes sent are not the vector's entry"
 
       case step["expect"] do
         %{"status" => 200, "body" => %{"result" => result} = expected} ->
@@ -226,7 +252,7 @@ defmodule Sanctum.Directory.ClientWireTest do
     {pages, rest} = pages([step], rest)
     script(ctx, pages)
     answer = Client.log(identifier(step), ctx.url, opts(ctx))
-    assert length(requests()) == length(pages), name
+    assert received() == Enum.map(pages, &{"GET", target(&1)}), name
 
     case List.last(pages)["expect"] do
       %{"status" => 200, "body" => last} ->
@@ -256,7 +282,7 @@ defmodule Sanctum.Directory.ClientWireTest do
                  {:ok, %{entries: page["entries"], head: page["head"], length: page["length"]}},
                name
 
-        assert length(requests()) == 1
+        assert received() == [{"GET", target(step)}], name
         {rest, :from}
 
       refused ->
@@ -264,7 +290,7 @@ defmodule Sanctum.Directory.ClientWireTest do
 
         if Prima.Identity.Encoding.digest?(hash) do
           assert answer == {:error, refusal(refused)}, "#{name}: #{inspect(answer)}"
-          assert length(requests()) == 1
+          assert received() == [{"GET", target(step)}], name
           {rest, :from}
         else
           assert answer == {:error, :invalid_locator}, name
@@ -285,6 +311,15 @@ defmodule Sanctum.Directory.ClientWireTest do
 
       _last ->
         {pages, rest}
+    end
+  end
+
+  test "every canonical entry of the vector reads back as its own bytes" do
+    assert map_size(@vectors["entries"]) > 0
+
+    for {name, bytes} <- @vectors["entries"] do
+      {:ok, entry} = bytes |> Jason.decode!() |> Prima.Identity.Entry.decode()
+      assert Prima.Identity.canonical(entry) == bytes, name
     end
   end
 

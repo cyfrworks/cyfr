@@ -17,7 +17,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -88,15 +90,45 @@ func startHungScreen(t *testing.T, edit ...func(*holder.Record)) *hungScreen {
 // unreachedAccounts is the hung screen's account service.
 const unreachedAccounts = "https://accounts.localhost"
 
+// ownProcessVar names the case a run of this test binary runs alone
+// (inOwnProcess).
+const ownProcessVar = "CYFR_CMD_TEST_OWN_PROCESS"
+
+// inOwnProcess reports whether the calling case was run, and passed, in a
+// run of this test binary of its own, where it alone runs: the caller
+// then returns. In that run it answers false, and the case runs. What the
+// case changes for its whole process, such as the roots it trusts
+// (trustTestServers), ends with that run, and no other case meets it.
+func inOwnProcess(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv(ownProcessVar) == t.Name() {
+		return false
+	}
+	run := exec.Command(os.Args[0], "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.v")
+	run.Env = append(os.Environ(), ownProcessVar+"="+t.Name())
+	out, err := run.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s in its own process: %v\n%s", t.Name(), err, out)
+	}
+	if !strings.Contains(string(out), "--- PASS: "+t.Name()) {
+		t.Fatalf("%s did not run in its own process:\n%s", t.Name(), out)
+	}
+	return true
+}
+
 // screenAccounts is the folder's account service, accounts, as the
 // screen's shell reaches it: the screen makes its shell itself
 // (runScreenShell), whose client reaches an account service this
 // computer's own way, by its own roots and a connection to the service's
 // name (localFolder.transport). The roots trust the test servers'
-// certificate from now on, and that connection reaches accounts here and
-// through no proxy.
+// certificate for the rest of this process, which is the case's own
+// (inOwnProcess), and that connection reaches accounts here and through
+// no proxy.
 func screenAccounts(t *testing.T, accounts *accounttest.Service) {
 	t.Helper()
+	if os.Getenv(ownProcessVar) != t.Name() {
+		t.Fatal("the test servers' certificate is trusted only in a case's own process (inOwnProcess)")
+	}
 	trustTestServers(accounts.Certificate())
 	at, err := url.Parse(accounts.URL())
 	if err != nil {
@@ -117,9 +149,10 @@ func screenAccounts(t *testing.T, accounts *accounttest.Service) {
 var trustedTestServers sync.Once
 
 // trustTestServers adds certificate, the one every test server answers
-// with, to this process's own roots, once and for the rest of the run:
-// roots set later replace the system's only under GODEBUG
-// x509usefallbackroots, which is read as they are set.
+// with, to this process's own roots, once and for the rest of the run,
+// which is one case's alone (screenAccounts): roots set later replace the
+// system's only under GODEBUG x509usefallbackroots, which is read as they
+// are set.
 func trustTestServers(certificate *x509.Certificate) {
 	trustedTestServers.Do(func() {
 		roots, err := x509.SystemCertPool()
@@ -267,6 +300,9 @@ func TestScreenShell_TheAppsLockLocksWithNothingInFlight(t *testing.T) {
 // A recovery code shown and not yet saved ends with the app's lock: the
 // screen's next page is the account made again.
 func TestScreenShell_TheAppsLockEndsAnUnsavedRecoveryCode(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	screenProject(t)
 	dir, err := os.Getwd()
 	if err != nil {
@@ -419,6 +455,9 @@ func TestScreenShell_AScreenThatEndsEndsItsReadings(t *testing.T) {
 // changes, as a `cyfr update` at the same address leaves it, the next
 // lock page from that listener names the folder's release.
 func TestScreenShell_TheNextLockPageNamesTheFolderUpdatedAtItsAddress(t *testing.T) {
+	if inOwnProcess(t) {
+		return
+	}
 	screenProject(t)
 	saved := version.Version
 	t.Cleanup(func() { version.Version = saved })
@@ -470,5 +509,22 @@ func TestScreenShell_TheNextLockPageNamesTheFolderUpdatedAtItsAddress(t *testing
 	compose("0.6.1")
 	if page := h.posted("/", nil); !strings.Contains(page, "CYFR is locked") || !strings.Contains(page, named) {
 		t.Fatalf("the next lock page does not name the folder's release:\n%s", page)
+	}
+}
+
+// No case's trust of the test servers' certificate reaches another case:
+// after the cases that trust it, each in its own process (inOwnProcess),
+// this process still refuses a TLS test server it never trusted.
+func TestTheTestServersCertificateIsTrustedInNoOtherCase(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	resp, err := (&http.Client{Transport: &http.Transport{}}).Get(srv.URL)
+	if err == nil {
+		resp.Body.Close()
+		t.Fatal("this process trusts the test servers' certificate")
+	}
+	var unknown x509.UnknownAuthorityError
+	if !errors.As(err, &unknown) {
+		t.Fatalf("the test server was refused for another reason: %v", err)
 	}
 }

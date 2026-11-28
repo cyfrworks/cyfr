@@ -78,7 +78,7 @@ test("only the content window's top frame, showing the selected CYFR's page, hop
   assert.equal(top(account + "/account/sign#x", ready, "https://evil.example/"), "block", "from another page")
 })
 
-test("a CYFR that serves its own account pages hops to them, never loads them as its page", () => {
+test("a CYFR and its account service at one https origin: the account pages hop, never load as the CYFR's page", () => {
   const same = {home, account: home, accountRoad: true}
   assert.equal(top(home + "/account/sign#x", same), "hop")
   assert.equal(top(home + "/account/recover", same), "block")
@@ -207,7 +207,7 @@ test("the account window loads the sign-in page and the page that makes an accou
     assert.equal(accountLoad(elsewhere, ready, "sign-in", now), "block", elsewhere)
   }
   const same = {home: account, account, accountRoad: true}
-  assert.equal(accountLoad(account + "/login#a", same), "return", "a CYFR that is its own account service")
+  assert.equal(accountLoad(account + "/login#a", same), "return", "a CYFR at its account service's origin")
   assert.equal(accountLoad(account + "/", same), "block")
 })
 

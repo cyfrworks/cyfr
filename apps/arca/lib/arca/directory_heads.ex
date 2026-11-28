@@ -245,7 +245,9 @@ defmodule Arca.DirectoryHeads do
   retired}}`; marking a gone account again retires what still stands and
   keeps its first `gone_at`. `{:error, :not_found}` for an identifier
   never cached: there is nothing here to mark, and an account never read
-  binds nothing.
+  binds nothing. A person whose account is gone can no longer act as a
+  platform administrator (`Arca.Users.set_platform_admin/4`), so this
+  takes the administrators' lock first.
   """
   @spec gone(Prima.Actor.t(), String.t()) ::
           {:ok, %{head: row(), retired: retired()}} | {:error, term()}
@@ -389,7 +391,11 @@ defmodule Arca.DirectoryHeads do
     end
   end
 
+  # The administrators' lock first (`Arca.Users.lock_admins/0`), before
+  # any person's row: a gone account's person can no longer act as an
+  # administrator, so a mark change is decided before or after this record.
   defp gone_in(identifier) do
+    :ok = Arca.Users.lock_admins()
     user_ids = lock_people!(identifier)
 
     with %DirectoryHead{} = cached <- locked(identifier) || {:error, :not_found} do
