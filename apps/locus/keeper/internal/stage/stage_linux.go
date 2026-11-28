@@ -428,6 +428,8 @@ func checkCgroup(spec Spec) error {
 	return nil
 }
 
+// setLimits gives the process l's limits, and the core limit NoCoreDump
+// whatever l's Core, which can only be 0.
 func setLimits(l protocol.Limits) error {
 	for _, r := range []struct {
 		name     string
@@ -436,12 +438,14 @@ func setLimits(l protocol.Limits) error {
 	}{
 		{"nofile", unix.RLIMIT_NOFILE, l.Nofile},
 		{"nproc", unix.RLIMIT_NPROC, l.Nproc},
-		{"core", unix.RLIMIT_CORE, l.Core},
 		{"fsize", unix.RLIMIT_FSIZE, l.Fsize},
 	} {
 		if err := syscall.Setrlimit(r.resource, &syscall.Rlimit{Cur: r.value, Max: r.value}); err != nil {
 			return fmt.Errorf("%s: %w", r.name, err)
 		}
+	}
+	if err := ForbidCoreDumps(); err != nil {
+		return fmt.Errorf("core: %w", err)
 	}
 	return nil
 }
