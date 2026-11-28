@@ -227,10 +227,10 @@ type Service struct {
 	departed chan struct{}
 	// update is Update CYFR's offer and run (update.go).
 	update updating
-	// waysKept is Ways in's one change shown, and previews counts its
-	// previews asked, the last of which alone may be kept.
-	waysKept *waysShown
-	previews uint64
+	// waysKept is Ways in's one change shown, and waysShown the number
+	// dropShown last moved it on to.
+	waysKept  *waysShown
+	waysShown uint64
 }
 
 type selection struct {
@@ -517,8 +517,10 @@ type request struct {
 	Directory string `json:"directory,omitempty"`
 	Picks     uint64 `json:"picks,omitempty"`
 	Seen      uint64 `json:"seen,omitempty"`
-	// Way is the browser address a Ways in page previews or changes to.
-	Way *Way `json:"way,omitempty"`
+	// Way is the browser address a Ways in page previews, and Shown the
+	// number of the preview whose change it makes (answer.Shown).
+	Way   *Way   `json:"way,omitempty"`
+	Shown uint64 `json:"shown,omitempty"`
 	// Attempt is a main's answer's proposal (mainCarries), never a
 	// chooser's.
 	Attempt uint64 `json:"-"`
@@ -550,8 +552,10 @@ type answer struct {
 	// box, which the chooser presses by itself once in its place.
 	ResumeBox bool `json:"resume_box,omitempty"`
 	// Ways is how the CYFR in Folder is reached, and the change previewed
-	// or made (Ways in).
+	// or made (Ways in); Shown is the number of a preview kept, which Make
+	// this change names.
 	Ways  *WaysAnswer `json:"ways,omitempty"`
+	Shown uint64      `json:"shown,omitempty"`
 	Error string      `json:"error,omitempty"`
 	// ended is the service's end, met by a wait: answered 503.
 	ended bool
@@ -1074,7 +1078,7 @@ func (s *Service) FolderPicked(m Message) {
 		s.folder = *m.Path
 	}
 	s.picks++
-	s.waysKept = nil
+	s.dropShown()
 	s.wake()
 }
 
@@ -1124,7 +1128,7 @@ func (s *Service) start(_ context.Context, _ uint64, req request) answer {
 		seq, run = s.setting.Seq+1, s.setting.Run+1
 	}
 	s.setting = &SetupState{Run: run, Folder: folder, Steps: []string{}, Seq: seq}
-	s.waysKept = nil
+	s.dropShown()
 	cur := s.setting
 	s.wake()
 	go func() {
@@ -1210,15 +1214,21 @@ type WayKind struct {
 	Options []string `json:"options,omitempty"`
 }
 
-// waysShown is the one change this chooser was shown (preview), which
-// Make this change makes and nothing else: its folder, the epoch and picks
-// it was shown under, and the change with its digests and lines. A new
-// preview, a pick answered, a lock or a setup begun drops it, and so does
-// the change that takes it.
+// waysShown is the one change shown (preview) that Make this change may
+// make: the change with its digests and lines, and the number of the
+// preview that showed it, which the page names back.
 type waysShown struct {
-	folder       string
-	epoch, picks uint64
-	ask          WaysAsk
+	shown uint64
+	ask   WaysAsk
+}
+
+// dropShown moves Ways in's preview number on and drops the change kept,
+// under s.mu: a preview beginning, a pick answered, a setup begun and a
+// lock each do, so that a preview still running keeps nothing when it
+// ends.
+func (s *Service) dropShown() {
+	s.waysShown++
+	s.waysKept = nil
 }
 
 // waysNow is how the CYFR set up in the folder the page shows is reached.
@@ -1231,17 +1241,17 @@ func (s *Service) waysNow(ctx context.Context, _ uint64, _ request) answer {
 }
 
 // preview is Ways in's press of Show the change: the change to the way
-// the page asks for, shown and not made, and kept as the one this chooser
-// may make while nothing it was shown under moves.
-func (s *Service) preview(ctx context.Context, epoch uint64, req request) answer {
+// the page asks for, shown and not made. It is kept as the one change
+// this chooser may make, under its number, which its answer gives the
+// page, only if nothing that drops the kept change came while it ran.
+func (s *Service) preview(ctx context.Context, _ uint64, req request) answer {
 	s.mu.Lock()
 	if a := s.stale(req); a != nil {
 		s.mu.Unlock()
 		return *a
 	}
-	s.waysKept = nil
-	s.previews++
-	mine := s.previews
+	s.dropShown()
+	mine := s.waysShown
 	s.mu.Unlock()
 	folder, picks, refused := s.waysHere()
 	switch {
@@ -1255,38 +1265,38 @@ func (s *Service) preview(ctx context.Context, epoch uint64, req request) answer
 	w := a.Ways
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	nowFolder, nowPicks := s.folderNow()
-	if w.Error == "" && w.Preview != nil && w.Old != "" && w.New != "" &&
-		s.previews == mine && s.epoch == epoch && nowFolder == folder && nowPicks == picks {
+	if w.Error == "" && w.Preview != nil && w.Old != "" && w.New != "" && s.waysShown == mine {
 		ask.Old, ask.New, ask.Lines = w.Old, w.New, w.Preview
-		s.waysKept = &waysShown{folder: folder, epoch: epoch, picks: picks, ask: ask}
+		s.waysKept = &waysShown{shown: mine, ask: ask}
+		a.Shown = mine
 	}
 	w.Old, w.New = "", ""
 	return a
 }
 
-// change is Ways in's press of Make this change: the change this chooser
-// was shown, and only while nothing it was shown under moved. The page
-// names nothing of it. Once asked it runs to its end, whatever the page or
-// a lock does next, as cyfr access browser's switch does: an interrupted
-// change is the engine's journal's to finish.
-func (s *Service) change(ctx context.Context, epoch uint64, req request) answer {
+// change is Ways in's press of Make this change: the change kept, when
+// the page names its number (request.Shown), once. The page names nothing
+// else of it. Once asked it runs to its end, whatever the page or a lock
+// does next, as cyfr access browser's switch does: an interrupted change is
+// the engine's journal's to finish.
+func (s *Service) change(ctx context.Context, _ uint64, req request) answer {
 	s.mu.Lock()
 	if a := s.stale(req); a != nil {
 		s.mu.Unlock()
 		return *a
 	}
-	shown := s.waysKept
+	kept := s.waysKept
+	if kept == nil || req.Shown == 0 || kept.shown != req.Shown {
+		s.mu.Unlock()
+		return answer{Error: "Show the change first, then make it."}
+	}
 	s.waysKept = nil
 	s.mu.Unlock()
 	folder, picks, refused := s.waysHere()
-	switch {
-	case refused != nil:
+	if refused != nil {
 		return *refused
-	case shown == nil || shown.folder != folder || shown.picks != picks || shown.epoch != epoch:
-		return answer{Error: "Show the change first, then make it."}
 	}
-	ask := shown.ask
+	ask := kept.ask
 	ask.Step = WaysChange
 	return s.waysOf(context.WithoutCancel(ctx), folder, picks, ask)
 }
@@ -1522,7 +1532,7 @@ func (s *Service) lockStep(from *shell.Shell) {
 		s.stop()
 	}
 	s.pending = nil
-	s.waysKept = nil
+	s.dropShown()
 	// An offer is the CYFR's selected at a time, which a lock ends.
 	s.voidOffer()
 	if s.pages == nil {

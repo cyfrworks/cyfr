@@ -55,10 +55,12 @@ type fakeStack struct {
 	stopReceipt          access.Receipt
 	stopErr              error
 	switchErr            error
-	switchReceipt        *access.Receipt
-	addressChanges       []string
-	join                 func(ctx context.Context, r access.JoinRequest) (access.Receipt, error)
-	joined               map[string]access.Join
+	// resuming, when set, is called as recovery begins.
+	resuming       func()
+	switchReceipt  *access.Receipt
+	addressChanges []string
+	join           func(ctx context.Context, r access.JoinRequest) (access.Receipt, error)
+	joined         map[string]access.Join
 	// serveClosed is a tailnet server's Serve closed, which a preview of the
 	// head .env holds answers as a reopen; reopenReceipt, when set, is the
 	// reopen's answer.
@@ -225,6 +227,9 @@ func (e *fakeEngine) Lock(holder string) (func(), error) {
 
 func (e *fakeEngine) Resume(ctx context.Context) ([]access.Receipt, error) {
 	e.s.logLine("resume")
+	if e.s.resuming != nil {
+		e.s.resuming()
+	}
 	if err := e.composeRefusal(); err != nil {
 		return nil, err
 	}

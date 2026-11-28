@@ -30,13 +30,13 @@
 <dt>Browser address</dt><dd class="code" id="browser"></dd>
 <dt>Kind</dt><dd id="kind"></dd>
 </dl>
-<form id="way" novalidate>
+<form id="way" novalidate><fieldset id="taking" class="bare">
 <fieldset><legend>Choose its browser address</legend><div id="kinds"></div></fieldset>
 <label id="fordomain" hidden>Its domain<input id="domain" placeholder="cyfr.example.com"></label>
 <label id="foracmeemail" hidden>Certificate email, if you want one<input id="acmeemail"></label>
 <label id="forpublish" hidden>Where your proxy forwards to, if not CYFR's default<input id="publish"></label>
 <button id="show">Show the change</button>
-</form>
+</fieldset></form>
 <p class="lines" id="shown" hidden></p>
 <button id="make" hidden>Make this change</button><button id="keep" class="quiet" hidden>Keep it as it is</button>
 <button id="leave" class="quiet">Back</button>

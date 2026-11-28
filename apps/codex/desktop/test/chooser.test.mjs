@@ -683,7 +683,7 @@ test("Ways in shows how the folder's CYFR is reached, shows the change pressed, 
   const refused = "How CYFR is reached changed after the change was shown to you (it is now: Who can reach CYFR: only this computer). Nothing was changed. Run the command again to review the change."
   const {$, went} = await chooser("", {folder: "/home/ada/cyfr", found: true}, {}, "#road=words", {docker: [{docker: {ready: true}}],
     setup: {"/bootstrap/ways": [{folder: "/home/ada/cyfr", ways: now}],
-      "/bootstrap/preview": [{ways: {...now, preview}}],
+      "/bootstrap/preview": [{ways: {...now, preview}, shown: 7}],
       "/bootstrap/change": [{ways: {...now, error: refused}}]}})
   $("here").fire("click")
   await settled()
@@ -717,8 +717,8 @@ test("Ways in shows how the folder's CYFR is reached, shows the change pressed, 
 
   $("make").fire("click")
   await settled()
-  // cyfr keeps the change it showed: the page names nothing of it.
-  assert.deepEqual(went.asked.at(-1), ["/bootstrap/change", {picks: 0}])
+  // cyfr keeps the change it showed: the page names its number alone.
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/change", {picks: 0, shown: 7}])
   assert.equal($("notice").textContent, refused)
   assert.equal($("make").hidden, true)
   assert.equal($("leave").hidden, false)
@@ -770,8 +770,8 @@ test("a change whose outcome the app does not know says the engine's sentence an
   const kinds = [{kind: "none", who: "only this computer"}, {kind: "domain", who: "anyone on the internet, who still has to sign in", options: ["domain"]}]
   const now = {kind: "none", private: "http://h-xeypbemm44chehc5.localhost:4000", kinds}
   const unknown = "This command lost track of the change before it finished (setup's work ended before it finished (signal: killed)), so it may have been applied. Do not ask for it again: run `cyfr access --resume`, which finishes it under the lock and reports what happened."
-  const {$} = await chooser("", {folder: "/home/ada/cyfr", found: true}, {}, "#road=words", {docker: [{docker: {ready: true}}],
-    setup: {"/bootstrap/ways": [{ways: now}], "/bootstrap/preview": [{ways: {...now, preview: ["CYFR will be reached from this computer."]}}],
+  const {$, went} = await chooser("", {folder: "/home/ada/cyfr", found: true}, {}, "#road=words", {docker: [{docker: {ready: true}}],
+    setup: {"/bootstrap/ways": [{ways: now}, {ways: now}], "/bootstrap/preview": [{ways: {...now, preview: ["CYFR will be reached from this computer."]}, shown: 3}],
       "/bootstrap/change": [{ways: {error: unknown}}]}})
   $("here").fire("click")
   await settled()
@@ -783,6 +783,27 @@ test("a change whose outcome the app does not know says the engine's sentence an
   await settled()
   assert.equal($("notice").textContent, unknown)
   assert.deepEqual([$("show").hidden, $("make").hidden, $("keep").hidden, $("leave").hidden], [true, true, true, false])
+  // Until Back, the form takes no input: an edit or a kind chosen, and a
+  // submit, change nothing on the page and ask nothing.
+  assert.equal($("taking").disabled, true)
+  const asked = went.asked.length
+  const [none, domain] = $("kinds").children.map((l) => l.children[0])
+  none.checked = false
+  domain.checked = true
+  $("way").fire("input")
+  $("domain").value = "cyfr.example.com"
+  $("way").fire("input")
+  $("way").fire("submit")
+  await settled()
+  assert.equal($("notice").textContent, unknown)
+  assert.deepEqual([$("show").hidden, $("make").hidden, $("fordomain").hidden], [true, true, true])
+  assert.equal(went.asked.length, asked)
+  // Ways in again reads the state afresh, and takes input.
+  $("leave").fire("click")
+  $("wayin").fire("click")
+  await settled()
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/ways", {}])
+  assert.deepEqual([$("taking").disabled, $("show").hidden], [false, false])
 })
 
 
@@ -790,7 +811,7 @@ test("a change shown is made only as shown: an edit after it hides Make this cha
   const kinds = [{kind: "none", who: "only this computer"}, {kind: "proxy", who: "whoever your own proxy lets through, who still has to sign in", options: ["domain", "publish"]}]
   const now = {kind: "proxy", private: "http://h-xeypbemm44chehc5.localhost:4000", browser: "https://cyfr.example.com", kinds}
   const {$, went} = await chooser("", {folder: "/home/ada/cyfr", found: true}, {}, "#road=words", {docker: [{docker: {ready: true}}],
-    setup: {"/bootstrap/ways": [{ways: now}], "/bootstrap/preview": [1, 2].map(() => ({ways: {...now, preview: ["CYFR will be reached from this computer at http://h-xeypbemm44chehc5.localhost:4000."], old: "a", new: "b"}}))}})
+    setup: {"/bootstrap/ways": [{ways: now}], "/bootstrap/preview": [1, 2].map((n) => ({ways: {...now, preview: ["CYFR will be reached from this computer at http://h-xeypbemm44chehc5.localhost:4000."]}, shown: n}))}})
   $("here").fire("click")
   await settled()
   $("wayin").fire("click")

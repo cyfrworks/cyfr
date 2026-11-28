@@ -12,8 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/desktop"
@@ -209,19 +211,12 @@ func TestAChangeWhoseListMovedSinceItWasShownIsRefused(t *testing.T) {
 
 // A change is made only with this computer's own Docker answering, as
 // setup's run requires, in setup's sentence, before anything is recovered
-// or written; and once asked it runs to its end though the app quit: the
-// work's stdin closed, its one cancel, is not heeded.
-func TestAChangeNeedsDockerHereAndOutlivesTheApp(t *testing.T) {
+// or written.
+func TestAChangeNeedsDockerHere(t *testing.T) {
 	s := newAccessProject(t)
 	saved := machine
 	t.Cleanup(func() { machine = saved })
-	way := desktop.WaysAsk{Way: desktop.Way{Kind: access.BrowserDomain, Domain: "cyfr.example.com"}}
-	shown, err := waysWork(t, desktop.WaysPreview, &way)
-	if err != nil {
-		t.Fatal(err)
-	}
-	way.Old, way.New, way.Lines = shown.Old, shown.New, shown.Preview
-
+	way := shownWay(t, desktop.Way{Kind: access.BrowserDomain, Domain: "cyfr.example.com"})
 	machine.dockerHere = func(context.Context) (bool, error) { return false, nil }
 	made, err := waysWork(t, desktop.WaysChange, &way)
 	if err != nil {
@@ -231,20 +226,102 @@ func TestAChangeNeedsDockerHereAndOutlivesTheApp(t *testing.T) {
 	if made.Error != want || s.locks != 0 || len(s.switches) != 0 {
 		t.Fatalf("with Docker elsewhere the change answered %+v after %d locks and %d switches", *made, s.locks, len(s.switches))
 	}
-	machine = saved
+}
 
-	// The app quit as the change began: the work's stdin is closed, and
-	// its cancel heard before the change's first step.
+// shownWay is the change to way as the app's preview shows it, with its
+// digests and lines, in the working directory.
+func shownWay(t *testing.T, way desktop.Way) desktop.WaysAsk {
+	t.Helper()
+	ask := desktop.WaysAsk{Way: way}
+	shown, err := waysWork(t, desktop.WaysPreview, &ask)
+	if err != nil || shown.Error != "" {
+		t.Fatalf("the preview answered %+v, %v", shown, err)
+	}
+	ask.Old, ask.New, ask.Lines = shown.Old, shown.New, shown.Preview
+	return ask
+}
+
+// changeQuitting is the app's change of way in setup's work in the
+// working directory whose cancel, its stdin's end as the app quits, is
+// heard once quit is closed.
+func changeQuitting(t *testing.T, way desktop.WaysAsk, quit <-chan struct{}) error {
+	t.Helper()
 	dir, _ := os.Getwd()
 	raw, _ := json.Marshal(way)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		<-quit
+		cancel()
+	}()
 	var out bytes.Buffer
-	quit, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := runSetupWork(quit, strings.NewReader(""), &out, []string{workAccess, dir, desktop.WaysChange, string(raw)}); err != nil {
+	in, held := io.Pipe()
+	defer held.Close()
+	return runSetupWork(ctx, in, &out, []string{workAccess, dir, desktop.WaysChange, string(raw)})
+}
+
+// Until the change holds the lock a quit stops it with nothing recovered
+// or written, a stalled Docker question included; from recovery on, the
+// first step that may write, a quit stops nothing and the change is made.
+func TestAChangeHeedsAQuitOnlyUntilItHoldsTheLock(t *testing.T) {
+	s := newAccessProject(t)
+	saved := machine
+	t.Cleanup(func() { machine = saved })
+	way := shownWay(t, desktop.Way{Kind: access.BrowserDomain, Domain: "cyfr.example.com"})
+
+	stalled, quit := make(chan struct{}), make(chan struct{})
+	machine.reachable = func(ctx context.Context) bool {
+		close(stalled)
+		<-ctx.Done()
+		return false
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- changeQuitting(t, way, quit) }()
+	<-stalled
+	close(quit)
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a change stalled on Docker outlived the app's quit")
+	}
+	if s.locks != 0 || len(s.switches) != 0 || accessOf(t) != access.BrowserNone {
+		t.Fatalf("a change quit on Docker's question took %d locks and made %d switches", s.locks, len(s.switches))
+	}
+	machine = saved
+
+	quit = make(chan struct{})
+	s.resuming = func() { close(quit) }
+	if err := changeQuitting(t, way, quit); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.switches) != 1 || accessOf(t) != access.BrowserDomain {
-		t.Fatalf("a change whose app quit made %d switches; .env holds %s\n%s", len(s.switches), accessOf(t), out.String())
+		t.Fatalf("a change whose app quit in recovery made %d switches; .env holds %s", len(s.switches), accessOf(t))
+	}
+}
+
+// A CYFR that booted and waits for its first person: the preview, which
+// cannot read cyfr's log without the lock, lists what an address change
+// breaks; the change, which reads under the lock that no one is set up,
+// would list nothing, and is made all the same.
+func TestAChangeShownWithAListThatNoLongerAppliesIsMade(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.edit(".env", scenarioEnv)
+	s.engine.addressChanges = []string{"Every browser signs in again."}
+	s.answer("ps.out", "c0ffee\n")
+	s.answer("inspect.out", "2026-10-28T00:01:02.123456789Z\n")
+	s.answer("logs.out", "booting\n[Cyfr] Not set up: no one is set up on this CYFR yet.\n")
+	s.answer("logs.exit", "0")
+	stubLauncher(t, true, nil)
+	way := shownWay(t, desktop.Way{Kind: access.BrowserNone})
+	if !slices.Contains(way.Lines, "The address changes, so:") {
+		t.Fatalf("the preview, without the lock, showed %q", way.Lines)
+	}
+	made, err := waysWork(t, desktop.WaysChange, &way)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if made.Error != "" || len(s.engine.switches) != 1 {
+		t.Fatalf("a change shown with a list that no longer applies answered %+v after %d switches", *made, len(s.engine.switches))
 	}
 }
 

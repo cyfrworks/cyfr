@@ -53,11 +53,13 @@ $("decline").addEventListener("click",()=>{show({});say("Nothing was sent to tha
 // Ways in: how the CYFR set up in the folder shown is reached, and a change
 // of its browser address. The kinds, who reaches CYFR by each, the options
 // each takes and every sentence are the engine's, as cyfr access says them.
-// A change is shown first; cyfr keeps the one it showed, and Make this
-// change makes that one, naming nothing of it. An edit drops what was
-// shown, and a preview answered after an edit is not shown.
-let ways={kinds:[]},radios=[],asking=0
-function reach(){$("setup").hidden=true;$("reach").hidden=false;$("where").textContent=$("folder").textContent;unshown();say("Reading how CYFR is reached\u2026");post("/bootstrap/ways",{}).then(a=>{reached(a);say(a.error||(a.ways||{}).error)})}
+// A change is shown first; cyfr keeps the one it showed under a number, and
+// Make this change names that number and nothing else of it. An edit drops
+// what was shown, and a preview answered after an edit is not shown. After
+// a change whose outcome the app does not know, the page takes no input
+// and offers only Back; Ways in reads the state afresh.
+let ways={kinds:[]},radios=[],asking=0,shownNo=0,lost=false
+function reach(){lost=$("taking").disabled=false;$("setup").hidden=true;$("reach").hidden=false;$("where").textContent=$("folder").textContent;unshown();say("Reading how CYFR is reached\u2026");post("/bootstrap/ways",{}).then(a=>{reached(a);say(a.error||(a.ways||{}).error)})}
 function now(w){$("private").textContent=w.private;$("browser").textContent=w.browser||"None";$("kind").textContent=w.kind}
 function reached(a){const w=a.ways||{};if(!w.kinds)return;ways=w;now(w);radios=[];
 $("kinds").replaceChildren(...w.kinds.map(k=>{const l=document.createElement("label"),r=document.createElement("input"),b=document.createElement("b"),who=document.createElement("span");
@@ -65,19 +67,20 @@ r.type="radio";r.name="kind";r.value=k.kind;r.checked=k.kind===w.kind;b.textCont
 function chosen(){const r=radios.find(r=>r.checked);return ways.kinds.find(k=>r&&k.kind===r.value)}
 function field(o){return o.replace("-","")}
 function fields(){const k=chosen()||{};for(const o of new Set(ways.kinds.flatMap(k=>k.options||[])))$("for"+field(o)).hidden=!(k.options||[]).includes(o);unshown()}
-function unshown(){asking++;$("shown").hidden=$("make").hidden=$("keep").hidden=true;$("show").hidden=false}
-function preview(){const k=chosen();if(!k)return;const way={kind:k.kind};for(const o of k.options||[])way[o.replace("-","_")]=$(field(o)).value.trim();
+function unshown(){asking++;shownNo=0;$("shown").hidden=$("make").hidden=$("keep").hidden=true;$("show").hidden=false}
+function preview(){const k=chosen();if(!k||lost)return;const way={kind:k.kind};for(const o of k.options||[])way[o.replace("-","_")]=$(field(o)).value.trim();
 const mine=++asking;say("Working out the change\u2026");post("/bootstrap/preview",{picks,way}).then(a=>{if(mine!==asking)return;const w=a.ways||{};if(w.private)now(w);say(a.error||w.error);if(!w.preview)return;
-$("shown").textContent=w.preview.join("\n");$("shown").hidden=$("make").hidden=$("keep").hidden=false;$("show").hidden=true})}
+shownNo=a.shown||0;$("shown").textContent=w.preview.join("\n");$("shown").hidden=false;$("make").hidden=$("keep").hidden=!shownNo;$("show").hidden=!!shownNo})}
 // A change setup's work answered with no reading of how CYFR is reached
 // now is one whose outcome the app does not know: its sentence says what to
 // do, and only Back is offered. One cyfr refused before asking anything
 // offers the change shown again.
 function make(){$("make").hidden=$("keep").hidden=$("leave").hidden=true;say("Making the change\u2026");
-post("/bootstrap/change",{picks}).then(a=>{const w=a.ways||{};reached(a);$("leave").hidden=false;$("shown").textContent=(w.said||[]).join("\n");$("shown").hidden=!w.said;if(a.ways&&!w.kinds)$("show").hidden=true;else if(!w.kinds)unshown();say(a.error||w.error)})}
+post("/bootstrap/change",{picks,shown:shownNo}).then(a=>{const w=a.ways||{};reached(a);$("leave").hidden=false;$("shown").textContent=(w.said||[]).join("\n");$("shown").hidden=!w.said;
+if(a.ways&&!w.kinds){lost=$("taking").disabled=true;$("show").hidden=true}else if(!w.kinds)unshown();say(a.error||w.error)})}
 $("wayin").addEventListener("click",reach);
 $("way").addEventListener("submit",e=>{e.preventDefault();preview()});
-$("way").addEventListener("input",()=>{fields();say("")});
+$("way").addEventListener("input",()=>{if(lost)return;fields();say("")});
 $("make").addEventListener("click",make);
 $("keep").addEventListener("click",()=>{unshown();say("Nothing changed.")});
 $("leave").addEventListener("click",()=>{$("reach").hidden=true;$("setup").hidden=false;say("")});

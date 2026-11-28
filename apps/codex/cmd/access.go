@@ -744,7 +744,7 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	if !yes {
 		choice.confirm = askJoin(ctx, in, out, o)
 	}
-	err = confirmedChange(ctx, target, id, out, true, func(e stackEngine) (accessChange, error) {
+	err = confirmedChange(ctx, target, id, out, false, func(e stackEngine) (accessChange, error) {
 		p, join, err := previewTarget(ctx, e, target, id, o, key, out, choice)
 		if err != nil {
 			return accessChange{}, err
@@ -779,6 +779,9 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	}
 	return err
 }
+
+// errChangeStopped is an app's change stopped before it took the lock.
+var errChangeStopped = errors.New("The change was stopped before it began. Nothing was changed.")
 
 // accessChange is a change worked out under the lock as the confirmed path
 // shows it: its preview, the tailnet join it made, and whether anyone can
@@ -818,13 +821,23 @@ func setUpAt(ctx context.Context, e stackEngine, p access.Preview) (fresh bool, 
 // errDeclined among them, makes none); the switch, request id id, which
 // runs to its end once it begins: an interrupt then is the journal's to
 // recover, never a half-made change walked away from; and the sentences it
-// ends on. addresses adds the command's own close: CYFR's addresses with
-// the browser address's QR code, and the setup link of a CYFR no one is
-// set up on.
-func confirmedChange(ctx context.Context, target access.Target, id string, out io.Writer, addresses bool, confirm func(stackEngine) (accessChange, error)) error {
+// ends on. The command adds its own close: CYFR's addresses with the
+// browser address's QR code, and the setup link of a CYFR no one is set up
+// on. The CYFR app's change (app) ends on the change's sentences alone, and
+// heeds ctx only until it holds the lock: a quit before then changes
+// nothing, and from recovery on, the first step that may write, nothing
+// stops it.
+func confirmedChange(ctx context.Context, target access.Target, id string, out io.Writer, app bool, confirm func(stackEngine) (accessChange, error)) error {
+	addresses := !app
 	// The switch starts the stack.
 	if err := ensureAppArmor(ctx, out, "cyfr access browser "+target.Browser); err != nil {
 		return err
+	}
+	if app {
+		if ctx.Err() != nil {
+			return errChangeStopped
+		}
+		ctx = context.WithoutCancel(ctx)
 	}
 	e, unlock, _, err := openLocked(ctx, "access browser "+target.Browser, out)
 	if err != nil {
@@ -1102,11 +1115,11 @@ func accessInFolder(ctx context.Context, dir, step string, asked []string) (*des
 		}
 		a.Preview, a.Old, a.New = printedLines(&out), c.p.OldDigest, c.p.NewDigest
 	case desktop.WaysChange:
-		// A change a person confirmed runs to its end whatever the app
-		// does next: a quit closes this work's stdin, its one cancel,
-		// which nothing from here heeds, and what an end of this process
-		// leaves is the engine's journal to finish.
-		if err := changeInFolder(context.WithoutCancel(ctx), target, way, &out); err != nil {
+		// A quit closes this work's stdin, its one cancel: it is heeded
+		// until the change holds the lock, and nothing from recovery on
+		// heeds it (confirmedChange); what an end of this process leaves
+		// then is the engine's journal to finish.
+		if err := changeInFolder(ctx, target, way, &out); err != nil {
 			a.Error = err.Error()
 		}
 		a.Said = printedLines(&out)
@@ -1133,10 +1146,12 @@ func showChange(ctx context.Context, e stackEngine, target access.Target, out io
 // changeInFolder makes the change the app showed (way: its target, its
 // digests and its lines) on the command's confirmed path (confirmedChange),
 // once Docker answers here, as setup's run requires: under the lock and
-// after recovery the change is worked out again, and it is made only if it
-// shows the lines the person was shown; otherwise it is the engine's stale
-// refusal and nothing changed. A list shown that no longer applies is
-// made; a list that would now be shown and was not is refused.
+// after recovery the change is worked out again, and it is made only with
+// the digests shown and nothing listed that the person was not shown;
+// otherwise it is the engine's stale refusal and nothing changed. A list of
+// what an address change breaks shown and no longer applying is made: the
+// preview, without the lock, cannot read cyfr's log and lists it whenever
+// someone may be set up.
 func changeInFolder(ctx context.Context, target access.Target, way desktop.WaysAsk, out io.Writer) error {
 	if err := dockerAnswersHere(ctx); err != nil {
 		return err
@@ -1145,13 +1160,16 @@ func changeInFolder(ctx context.Context, target access.Target, way desktop.WaysA
 	if err != nil {
 		return err
 	}
-	return confirmedChange(ctx, target, id, out, false, func(e stackEngine) (accessChange, error) {
-		var shown bytes.Buffer
-		c, err := showChange(ctx, e, target, &shown)
+	return confirmedChange(ctx, target, id, out, true, func(e stackEngine) (accessChange, error) {
+		var now, listed bytes.Buffer
+		c, err := showChange(ctx, e, target, &now)
 		if err != nil {
 			return accessChange{}, err
 		}
-		if c.p.OldDigest != way.Old || c.p.NewDigest != way.New || !slices.Equal(printedLines(&shown), way.Lines) {
+		printPreview(&listed, c.p, true)
+		asShown := slices.Equal(printedLines(&now), way.Lines) ||
+			!c.consequences() && slices.Equal(printedLines(&listed), way.Lines)
+		if c.p.OldDigest != way.Old || c.p.NewDigest != way.New || !asShown {
 			return accessChange{}, refusalError{access.Stale(c.p.OldWords)}
 		}
 		return c, nil
