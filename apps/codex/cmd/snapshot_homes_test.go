@@ -321,7 +321,8 @@ func TestARoomThatCannotBeMeasuredIsSaidAndTheBackupGoesOn(t *testing.T) {
 		t.Errorf("the backup said\n%s", out)
 	}
 	logs, _ := filepath.Glob(filepath.Join(s.project, "backups", "cyfr-backup-*.log"))
-	if len(logs) != 1 || !strings.Contains(out, logs[0]) || !strings.Contains(read(t, logs[0]), "work/private") {
+	// By its name: macOS's temporary folder is reached through a link.
+	if len(logs) != 1 || !strings.Contains(out, filepath.Base(logs[0])+")") || !strings.Contains(read(t, logs[0]), "work/private") {
 		t.Errorf("the measure's own lines are not kept in the one file the backup names: %v\n%s", logs, out)
 	}
 	if info, err := os.Stat(logs[0]); err != nil || info.Mode().Perm() != 0o600 {

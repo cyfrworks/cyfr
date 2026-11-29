@@ -6,6 +6,7 @@
 package cmd
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,9 +22,24 @@ func TestASocketIsLeftOutAsACountAndItsNameIsNotSaid(t *testing.T) {
 	s.backupScaffold()
 	volume := s.addLocus()
 	keptFile(t, volume, signIn, "token-of-the-program")
-	if err := unix.Mknod(filepath.Join(volume, "0a1b", "programs", "mcp_1", "agent.sock"), unix.S_IFSOCK|0o600, 0); err != nil {
+	// A socket by its relative name, since a temporary folder's path can
+	// pass a socket address's bound (104 bytes on macOS), and kept open, so
+	// it stays there.
+	here, err := os.Getwd()
+	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chdir(filepath.Join(volume, "0a1b", "programs", "mcp_1")); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", "agent.sock")
+	if cerr := os.Chdir(here); cerr != nil {
+		t.Fatal(cerr)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
 	out, err := s.backup()
 	if err != nil {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
