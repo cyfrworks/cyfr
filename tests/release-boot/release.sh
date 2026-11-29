@@ -274,7 +274,10 @@ cell_value() {
 # loopback, the runtime's service id, the operators, and the pinned
 # validator, and the cell's own directory (`cell_directory_start`), which
 # is its registry too, its address a private egress target as an operator
-# names one, and no OCI registry. `$2` is the
+# names one, and no OCI registry. The link that init turns on is turned
+# off: a cell is a release on this host, with no link service beside it
+# and no folder for the tunnel listener's socket, which the image makes
+# (/run/cyfr-link). `$2` is the
 # PostgreSQL URL of the cell's database, ignored for SQLite.
 cell_new() {
   local cell="$1" url="${2:-}" directory_port targets backends_url
@@ -294,6 +297,7 @@ cell_new() {
   cell_set "$cell" CYFR_HOST_API_BIND 127.0.0.1
   cell_set "$cell" CYFR_HOST_API_PORT "$HOST_API_PORT"
   cell_set "$cell" LOCUS_RUNTIME_SERVICE_ID wrk_locus
+  cell_set "$cell" CYFR_LINK off
   # The pinned validator, which the release checks as it starts; outside
   # its image it is the checkout's own (scripts/wasm-tools.sh).
   cell_set "$cell" CYFR_WASM_TOOLS "$ROOT/_tools/wasm-tools"
