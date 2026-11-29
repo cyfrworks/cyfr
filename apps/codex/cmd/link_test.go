@@ -646,7 +646,7 @@ func addressBreaks() string {
 		breaks += "  " + strconv.Itoa(i+1) + ". " + change + "\n"
 	}
 	return breaks + access.AccountsUnchanged + "\n" +
-		"On this computer, a page open at the old address is signed out at its next request: the box's screen opens This box at the new one, and the CYFR app's entry for the old one names the new address to connect to.\n"
+		"On this computer, the CYFR app and the box's screen send nothing more to the old address: press Connect, then choose this CYFR again, on a box's screen This box, to open it at the new one.\n"
 }
 
 // `cyfr access status` says whether the link is on, and with it on no

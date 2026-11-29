@@ -219,7 +219,7 @@ func runLinkRotate(ctx context.Context, yes bool, out io.Writer) error {
 		}
 		if c.consequences() {
 			printAddressChanges(out, access.AddressChanges())
-			fmt.Fprintln(out, "On this computer, a page open at the old address is signed out at its next request: the box's screen opens This box at the new one, and the CYFR app's entry for the old one names the new address to connect to.")
+			fmt.Fprintln(out, "On this computer, the CYFR app and the box's screen send nothing more to the old address: press Connect, then choose this CYFR again, on a box's screen This box, to open it at the new one.")
 		}
 		return head, next, nil
 	}
