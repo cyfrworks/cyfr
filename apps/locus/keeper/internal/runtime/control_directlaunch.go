@@ -28,9 +28,11 @@ import (
 //     none is left being ended, each released, with the ids of those it
 //     ended. It is the one way anything but the service taints a runner.
 //   - await_reports: answered once no report of a runner's end is in
-//     flight, each answered by CYFR or given up.
+//     flight, each answered by CYFR or given up; answered unavailable, 503,
+//     once the service has ended, since no report of it will be.
 //
-// A control whose caller goes is answered unavailable.
+// A pool that has ended holds no runner: runners and retire_busy then
+// answer none. A control whose caller goes is answered nothing.
 var testControls = map[string]func(*Service, http.ResponseWriter, *http.Request){
 	ControlPrefix + "runners":       runnersControl,
 	ControlPrefix + "retire_busy":   retireBusyControl,
@@ -87,7 +89,7 @@ func runnersControl(s *Service, w http.ResponseWriter, _ *http.Request) {
 func retireBusyControl(s *Service, w http.ResponseWriter, r *http.Request) {
 	ended, err := s.pool.RetireBusy(r.Context())
 	if err != nil {
-		answer(w, http.StatusServiceUnavailable, workerwire.Error("unavailable", nil))
+		// Only the request's own context ends the wait: its caller is gone.
 		return
 	}
 	answer(w, http.StatusOK, workerwire.Ok(idsValue(ended)))

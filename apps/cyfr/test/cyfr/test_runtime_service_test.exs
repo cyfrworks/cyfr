@@ -27,7 +27,7 @@ defmodule Cyfr.Test.RuntimeServiceTest do
 
   test "every answer of the vector reads back to its value" do
     answers = @vector["answers"]
-    assert length(answers) >= 7
+    assert length(answers) >= 6
 
     for %{"name" => name, "route" => route, "status" => status, "answer" => answer} = c <- answers do
       assert RuntimeService.decoded(route, status, answer) == value(c), name
@@ -87,6 +87,55 @@ defmodule Cyfr.Test.RuntimeServiceTest do
     assert log =~ ~s([warning] [Locus] POST "#{route}" refused: not_found)
   end
 
+  test "a restart leaves no runner's home outside this VM's temp folder" do
+    wait_until(fn -> Enum.any?(RuntimeService.runners(), &(&1.pid > 0)) end)
+
+    homes =
+      for %{pid: pid} <- RuntimeService.runners(),
+          pid > 0,
+          {:ok, home} <- [File.read_link("/proc/#{pid}/cwd")],
+          do: home
+
+    assert homes != []
+    RuntimeService.restart!()
+    tmp = System.tmp_dir!()
+
+    for home <- homes,
+        do:
+          assert(
+            String.starts_with?(home, Path.join(tmp, "cyfr-runner-")),
+            "#{home} is outside #{tmp}"
+          )
+  end
+
+  test "a restart asked while the role's end waits unread signals nothing and boots anew" do
+    owner = GenServer.whereis(RuntimeService)
+    old = RuntimeService.os_pid()
+    port = URI.parse(RuntimeService.url()).port
+    :ok = :sys.suspend(owner)
+    on_exit(fn -> :sys.resume(owner) end)
+    restart = Task.async(fn -> GenServer.call(owner, :restart, 60_000) end)
+    wait_until(fn -> Enum.any?(queued(owner), &match?({:"$gen_call", _from, :restart}, &1)) end)
+
+    # The role ends now and is reaped, its end queued behind the restart.
+    {_, 0} =
+      System.cmd("kill", ["-KILL", Integer.to_string(old)], env: bare(), stderr_to_stdout: true)
+
+    wait_until(fn -> Enum.any?(queued(owner), &match?({_port, {:exit_status, _code}}, &1)) end)
+    refute File.exists?("/proc/#{old}")
+    :ok = :sys.resume(owner)
+
+    assert :ok = Task.await(restart, 60_000)
+    assert RuntimeService.os_pid() != old
+    assert URI.parse(RuntimeService.url()).port == port
+    assert %{service: "wrk_local"} = RuntimeService.status()
+  end
+
+  defp queued(pid), do: pid |> Process.info(:messages) |> elem(1)
+
+  # `kill` reads nothing from the environment, so it inherits none of it.
+  defp bare, do: Enum.map(System.get_env(), fn {name, _value} -> {name, nil} end)
+
   defp runners(state),
     do:
       Jason.encode!(%{
@@ -101,8 +150,6 @@ defmodule Cyfr.Test.RuntimeServiceTest do
           }
         ]
       })
-
-  defp value(%{"status" => 503}), do: {:error, :unavailable}
 
   defp value(%{"route" => "runners", "value" => runners}) do
     for r <- runners do

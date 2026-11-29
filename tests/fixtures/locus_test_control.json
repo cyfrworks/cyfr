@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors pinning the runtime role's test control (the native Locus plan, D13), its one definition: the routes the test build's runtime role serves on its listener beside the worker routes, unsigned and in that build alone (apps/locus/keeper/internal/runtime/control_directlaunch.go), and the answers the core's test helper reads back (apps/cyfr/test/support/runtime_service.ex). Every route is prefix then its name, a POST whose body is ignored, answered 200 with a WorkerWire answer at v 3 once done, or 503 unavailable when the service has ended or its caller went first. runners lists every runner the role's pool holds, in the order they were spawned: its id, its state (one of states), the OS pid of its process (0 before it has one), and the athanor and execution it was given for, each null while it holds none. retire_busy ends every runner busy when it is asked with no grace and answers, once no runner is left being ended, the ids of those it ended, in the pool's order: the core's sandbox repeats its sweep while one was. await_reports answers true once no report of a runner's end is in flight, each answered by CYFR or given up. answers are each route's answer bytes for its value: the Go control writes the value as these bytes, and the core's helper reads these bytes back to the value.",
+  "comment": "The vectors pinning the runtime role's test control (the native Locus plan, D13), its one definition: the routes the test build's runtime role serves on its listener beside the worker routes, unsigned and in that build alone (apps/locus/keeper/internal/runtime/control_directlaunch.go), and the answers the core's test helper reads back (apps/cyfr/test/support/runtime_service.ex). Every route is prefix then its name, a POST whose body is ignored, answered 200 with a WorkerWire answer at v 3 once done. runners lists every runner the role's pool holds, in the order they were spawned: its id, its state (one of states), the OS pid of its process (0 before it has one), and the athanor and execution it was given for, each null while it holds none. retire_busy ends every runner busy when it is asked with no grace and answers, once no runner is left being ended, the ids of those it ended, in the pool's order: the core's sandbox repeats its sweep while one was. await_reports answers true once no report of a runner's end is in flight, each answered by CYFR or given up. answers are each route's answer bytes for its value: the Go control writes the value as these bytes, the control's listener test compares its real answers with them, and the core's helper reads these bytes back to the value.",
   "prefix": "/locus/test/v1/",
   "routes": ["runners", "retire_busy", "await_reports"],
   "states": ["spawning", "fresh", "idle", "busy", "tainted", "retiring", "refused"],
@@ -50,13 +50,6 @@
       "status": 200,
       "value": true,
       "answer": "{\"v\":3,\"ok\":true}"
-    },
-    {
-      "name": "the_service_ended",
-      "route": "await_reports",
-      "status": 503,
-      "value": null,
-      "answer": "{\"v\":3,\"error\":\"unavailable\"}"
     }
   ]
 }

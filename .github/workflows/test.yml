@@ -413,6 +413,7 @@ jobs:
   # into the one _build/boundary_plant, so they run in turn on one runner.
   boundary-plants:
     name: Boundary plants
+    needs: locus-bins
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -423,6 +424,11 @@ jobs:
         uses: ./.github/actions/setup-elixir
         with:
           cache-key-prefix: mix-boundary-plants
+      # The plants' `mix test` loads the core's test helper, which starts
+      # the runtime role as Locus's test binaries.
+      - uses: ./.github/actions/locus-bins
+        with:
+          arch: amd64
       - name: Install dependencies
         run: |
           scripts/ci/retry.sh mix deps.get
@@ -1264,6 +1270,7 @@ jobs:
 
   s3-minio:
     name: S3 adapter vs MinIO
+    needs: locus-bins
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -1274,6 +1281,11 @@ jobs:
         uses: ./.github/actions/setup-elixir
         with:
           cache-key-prefix: mix-minio
+      # The suite's cyfr file loads the core's test helper, which starts the
+      # runtime role as Locus's test binaries.
+      - uses: ./.github/actions/locus-bins
+        with:
+          arch: amd64
       # The stub suite verifies request shape; only a real implementation
       # verifies the signature over pre-percent-encoded URLs and the
       # Content-MD5-signed DeleteObjects batch. Credentials are non-secret

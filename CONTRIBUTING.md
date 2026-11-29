@@ -220,7 +220,9 @@ same worktree refuses, naming the run that holds it.
   its own stamp (`scripts/locus-bins.sh`). Each refuses a binary that is
   missing or stale: a stage builds both before its tests
   (`scripts/lib/stage-deps.sh`), and outside a stage `scripts/locus-bins.sh
-  build` does. Without the Rust and Go toolchains every other suite runs.
+  build` does. The core's suite therefore needs the Rust and Go toolchains,
+  as Locus's runtime suites do: its test helper starts the runtime role at
+  its boot, and without the binaries no core test runs.
 - A test waits on an event or a bounded condition (`assert_receive`,
   `Prima.Test.Wait.wait_until/3`), not on a clock. A `Process.sleep` or
   `:timer.sleep` under `apps/*/test` carries its reason on its line or in

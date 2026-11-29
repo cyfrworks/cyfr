@@ -32,8 +32,8 @@ type controlVector struct {
 }
 
 // The control serves the vector's routes under its prefix and no other,
-// names the vector's states and no other, and writes each answer of the
-// vector as its bytes from its value.
+// names the vector's states and no other, and writes each runners and
+// retire_busy answer of the vector as its bytes from its value.
 func TestTheTestControlIsTheVectors(t *testing.T) {
 	var v controlVector
 	vector(t, "locus_test_control.json", &v)
@@ -54,14 +54,14 @@ func TestTheTestControlIsTheVectors(t *testing.T) {
 	slices.Sort(states)
 	slices.Sort(want)
 	equal(t, "the states", states, want)
-	if len(v.Answers) < 7 {
+	if len(v.Answers) < 6 {
 		t.Fatalf("%d answers", len(v.Answers))
 	}
 	for _, c := range v.Answers {
 		var answer wirejson.Ordered
 		switch {
-		case c.Status == 503:
-			answer = workerwire.Error("unavailable", nil)
+		case c.Status != 200:
+			t.Fatalf("%s: the control answers no status %d the helper reads", c.Name, c.Status)
 		case c.Route == "runners":
 			var rs []struct {
 				ID          string  `json:"id"`
@@ -85,13 +85,46 @@ func TestTheTestControlIsTheVectors(t *testing.T) {
 			}
 			answer = workerwire.Ok(idsValue(ids))
 		case c.Route == "await_reports":
-			answer = workerwire.Ok(true)
+			// Its one answer is the real handler's, compared in the
+			// listener's test below.
+			continue
 		default:
 			t.Fatalf("%s names no route of the control", c.Name)
 		}
 		got, err := wirejson.Write(answer)
 		if err != nil || string(got) != c.Answer {
 			t.Errorf("%s: the control writes %s (%v); the vector says %s", c.Name, got, err, c.Answer)
+		}
+	}
+}
+
+// vectorAnswer is the bytes of the vector's answer named name.
+func vectorAnswer(t *testing.T, name string) string {
+	t.Helper()
+	var v controlVector
+	vector(t, "locus_test_control.json", &v)
+	for _, c := range v.Answers {
+		if c.Name == name {
+			return c.Answer
+		}
+	}
+	t.Fatalf("the vector has no answer %s", name)
+	return ""
+}
+
+// The control asked after its service has ended: await_reports is answered
+// unavailable, since no report will come, and the ended pool's runners and
+// busy runners are none.
+func TestTheControlAskedAfterItsServiceEndedAnswersSo(t *testing.T) {
+	r := startService(t)
+	addr := strings.TrimPrefix(r.url, "http://")
+	r.cancel()
+	if a := postTo(t, addr, ControlPrefix+"await_reports"); a.status != 503 || a.body != `{"v":3,"error":"unavailable"}` {
+		t.Fatalf("await_reports was answered %+v", a)
+	}
+	for _, route := range []string{"runners", "retire_busy"} {
+		if a := postTo(t, addr, ControlPrefix+route); a.status != 200 || a.body != `{"v":3,"ok":[]}` {
+			t.Fatalf("%s was answered %+v", route, a)
 		}
 	}
 }
@@ -136,6 +169,15 @@ func TestTheTestControlReadsRunnersRetiresTheBusyAndAwaitsReports(t *testing.T) 
 	if busy != 1 {
 		t.Fatalf("%d busy runners: %s", busy, got.body)
 	}
+	// The runners answer is the bytes the vector's codec writes for the
+	// runners it reports.
+	var listed []controlRunner
+	for _, p := range runners.Ok {
+		listed = append(listed, controlRunner{ID: p.ID, State: p.State, PID: p.PID, Athanor: deref(p.Athanor), ExecutionID: deref(p.ExecutionID)})
+	}
+	if want, _ := wirejson.Write(workerwire.Ok(runnersValue(listed))); got.body != string(want) {
+		t.Fatalf("runners was answered %s; its codec writes %s", got.body, want)
+	}
 	done := make(chan answered, 1)
 	go func() { done <- postTo(t, addr, ControlPrefix+"retire_busy") }()
 	r.waitUntil("the busy runner released", func() bool { return len(r.keeper.released()) == 1 })
@@ -143,7 +185,10 @@ func TestTheTestControlReadsRunnersRetiresTheBusyAndAwaitsReports(t *testing.T) 
 	if a := <-done; a.status != 200 || a.body != `{"v":3,"ok":["`+h.ID()+`"]}` {
 		t.Fatalf("retire_busy was answered %+v", a)
 	}
-	if a := postTo(t, addr, ControlPrefix+"await_reports"); a.status != 200 || a.body != okAnswer {
+	if a := postTo(t, addr, ControlPrefix+"retire_busy"); a.status != 200 || a.body != vectorAnswer(t, "none_busy") {
+		t.Fatalf("retire_busy with none busy was answered %+v", a)
+	}
+	if a := postTo(t, addr, ControlPrefix+"await_reports"); a.status != 200 || a.body != vectorAnswer(t, "reports_answered") {
 		t.Fatalf("await_reports was answered %+v", a)
 	}
 	equal(t, "the report's attempts", attemptsOf(r.reports()[0]), []string{a.Assignment.Attempt})

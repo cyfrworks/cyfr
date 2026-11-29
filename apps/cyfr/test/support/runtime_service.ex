@@ -24,12 +24,15 @@ defmodule Cyfr.Test.RuntimeService do
   it found.
 
   The role is held by this module's process, registered under its name:
-  its environment is built from nothing but its settings, it binds
+  its environment is built from nothing but its settings and this VM's
+  temp folder, where its runners' homes go, it binds
   loopback alone, and its first boot takes a port of the system's choosing,
   read from its ready line, which every later boot takes again, so an
   endpoint a test holds names the role across a restart. Its standard
   input is the test build's keeper channel: when this VM ends, the role
-  and its runners end with it. Every line the role logs is logged here at
+  and its runners end with it. Every request the helper makes of the role
+  goes by a client of its own, which no test's Req defaults reach. Every
+  line the role logs is logged here at
   its level, so a test's captured log holds the role's lines as it held
   the in-VM service's. An end of the role that no restart asked for is
   logged as an error with its last lines, and every later call refuses.
@@ -47,9 +50,9 @@ defmodule Cyfr.Test.RuntimeService do
 
   require Logger
 
-  alias Opus.{HostListener, Keys, WorkerClient}
+  alias Opus.{HostListener, Keys}
   alias Cyfr.Test.TwoServices
-  alias Prima.{WorkerAuth, WorkerWire}
+  alias Prima.{WorkerAPI, WorkerAuth, WorkerWire}
 
   @service "wrk_local"
 
@@ -106,7 +109,11 @@ defmodule Cyfr.Test.RuntimeService do
       "LOCUS_RUNTIME_HOST_API_URL" => reached,
       "LOCUS_RUNTIME_BIND" => "127.0.0.1",
       "LOCUS_LOG_LEVEL" => "warning",
-      "LOCUS_LOG_FORMAT" => "json"
+      "LOCUS_LOG_FORMAT" => "json",
+      # The direct launcher makes each runner's home in the role's temp
+      # folder, and a role ended by a restart or with this VM leaves them:
+      # this VM's own, which the harness that ran it sweeps.
+      "TMPDIR" => System.tmp_dir!()
     }
 
     with nil <- GenServer.whereis(__MODULE__),
@@ -144,10 +151,15 @@ defmodule Cyfr.Test.RuntimeService do
   @spec endpoint() :: Prima.WorkerAPI.endpoint()
   def endpoint, do: %{id: @service, url: url(), components: nil}
 
-  @doc "The service's status, asked over the wire by CYFR's own client."
+  @doc """
+  The service's status, asked over the wire: signed as CYFR's own client
+  signs it, by this boot, and read as it reads it.
+  """
   @spec status() :: Prima.WorkerAPI.status()
   def status do
-    {:ok, status} = WorkerClient.status(endpoint())
+    {200, answer} = request!(:status, %{}, boot: Prima.Boot.id())
+    {:ok, value} = WorkerWire.read_answer(answer)
+    {:ok, status} = WorkerAPI.read_status(value)
     status
   end
 
@@ -231,12 +243,12 @@ defmodule Cyfr.Test.RuntimeService do
 
     {:ok, header} = WorkerAuth.request_header(WorkerAuth.dispatch_key(worker_key), request, body)
 
-    {:ok, %Req.Response{status: status, body: answer}} =
-      Req.post(url() <> WorkerWire.worker_route(callback),
-        headers: [{WorkerWire.auth_header(), header}],
-        body: body,
-        retry: false,
-        decode_body: false
+    {:ok, {status, answer}} =
+      post_role(
+        WorkerWire.worker_route(callback),
+        [{WorkerWire.auth_header(), header}],
+        body,
+        @end_ms
       )
 
     {status, Jason.decode!(answer)}
@@ -291,11 +303,6 @@ defmodule Cyfr.Test.RuntimeService do
     value(route, value)
   end
 
-  def decoded(route, 503, body) when is_map_key(@routes, route) do
-    %{"v" => 3, "error" => "unavailable"} = Jason.decode!(body)
-    {:error, :unavailable}
-  end
-
   defp value("runners", runners) when is_list(runners), do: Enum.map(runners, &runner/1)
 
   defp value("retire_busy", ids) when is_list(ids) do
@@ -330,21 +337,40 @@ defmodule Cyfr.Test.RuntimeService do
   end
 
   @doc false
+  # The OS pid of the role's process.
+  @spec os_pid() :: pos_integer()
+  def os_pid, do: GenServer.call(__MODULE__, :os_pid, call_ms())
+
+  @doc false
   # The role's last lines, each once this process has logged it.
   @spec lines() :: [String.t()]
   def lines, do: GenServer.call(__MODULE__, :lines, call_ms())
 
   # A control's answer, or unreachable where the role is not listening, as
   # while a test starts it again.
-  defp control(route, bound_ms) do
-    case Req.post(url() <> Map.fetch!(@routes, route),
-           body: "",
-           retry: false,
-           decode_body: false,
-           receive_timeout: bound_ms
-         ) do
-      {:ok, %Req.Response{status: status, body: body}} -> {:ok, {status, body}}
-      {:error, %Req.TransportError{reason: :econnrefused}} -> {:error, :unreachable}
+  defp control(route, bound_ms), do: post_role(Map.fetch!(@routes, route), [], "", bound_ms)
+
+  # Every request the helper makes of the role goes by Finch, on Req's own
+  # pool, and never through Req: a test may set this VM's Req defaults (a
+  # stub's plug, among them) until its end, after this sweep has run, and
+  # none of the helper's requests may take them. Answers the status and
+  # body, or unreachable where the role is not listening, as while a test
+  # starts it again.
+  defp post_role(path, headers, body, bound_ms) do
+    request = Finch.build(:post, url() <> path, headers, body)
+
+    case Finch.request(request, Req.Finch, receive_timeout: bound_ms) do
+      {:ok, %Finch.Response{status: status, body: answer}} ->
+        {:ok, {status, answer}}
+
+      {:error, %Mint.TransportError{reason: :econnrefused}} ->
+        {:error, :unreachable}
+
+      {:error, %Mint.TransportError{reason: :timeout}} ->
+        raise "the runtime role did not answer POST #{path} within #{bound_ms} ms"
+
+      {:error, error} ->
+        raise "the runtime role's POST #{path} failed: #{Exception.message(error)}"
     end
   end
 
@@ -377,6 +403,7 @@ defmodule Cyfr.Test.RuntimeService do
   def handle_call({:settings, settings}, _from, state), do: again(%{state | settings: settings})
   def handle_call(:restart, _from, state), do: again(state)
   def handle_call(:lines, _from, state), do: {:reply, :queue.to_list(state.lines), state}
+  def handle_call(:os_pid, _from, state), do: {:reply, state.os_pid, state}
 
   @impl true
   def handle_info({os, {:data, data}}, %{os: os} = state), do: {:noreply, read(state, data)}
@@ -404,17 +431,26 @@ defmodule Cyfr.Test.RuntimeService do
 
   defp stop(%{os: nil}), do: :ok
 
+  # The role's process ended, and its end read. An end already waiting is
+  # read first, and then nothing is signalled: its pid was reaped, and may
+  # by now be another process's. Only a child this process has not seen
+  # end is signalled.
   defp stop(%{os: os, os_pid: os_pid}) do
-    {_, 0} =
-      System.cmd("kill", ["-KILL", Integer.to_string(os_pid)],
-        env: bare_env(),
-        stderr_to_stdout: true
-      )
-
     receive do
       {^os, {:exit_status, _code}} -> :ok
     after
-      @end_ms -> raise "the runtime role, pid #{os_pid}, did not end within #{@end_ms} ms"
+      0 ->
+        {_, 0} =
+          System.cmd("kill", ["-KILL", Integer.to_string(os_pid)],
+            env: bare_env(),
+            stderr_to_stdout: true
+          )
+
+        receive do
+          {^os, {:exit_status, _code}} -> :ok
+        after
+          @end_ms -> raise "the runtime role, pid #{os_pid}, did not end within #{@end_ms} ms"
+        end
     end
   end
 

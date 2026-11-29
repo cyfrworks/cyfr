@@ -784,9 +784,15 @@ defmodule Cyfr.Test.SandboxTest do
       assert_receive {:held, ^root_id, _call}, 30_000
 
       runners = Cyfr.Test.RuntimeService.runners()
-      assert [%{id: busy}] = for(%{state: :busy} = runner <- runners, do: runner)
+      assert [%{id: busy, pid: busy_pid}] = for(%{state: :busy} = runner <- runners, do: runner)
       fresh = for %{state: :fresh, id: id} <- runners, do: id
       Agent.update(seen, fn _ -> %{busy: busy, fresh: fresh} end)
+
+      # Stopped, the runner cannot end at its kill: the role ends it only at
+      # the release's grace, so the sweep's check holds only if the sweep
+      # waits for it (`Cyfr.Test.RuntimeService.retire_busy/0`'s wait).
+      unset_all = Enum.map(System.get_env(), fn {name, _value} -> {name, nil} end)
+      {_, 0} = System.cmd("kill", ["-STOP", Integer.to_string(busy_pid)], env: unset_all)
     end
   end
 

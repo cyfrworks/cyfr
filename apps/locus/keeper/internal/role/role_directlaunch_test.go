@@ -108,7 +108,10 @@ func startTagged(t *testing.T) *tagged {
 	cmd := exec.Command(os.Args[0])
 	cmd.Env = []string{helperRunner + "=" + checkoutRunner(t), "LOCUS_RUNTIME_KEY=" + keyHex,
 		"LOCUS_RUNTIME_HOST_API_URL=http://127.0.0.1:9", "LOCUS_RUNTIME_PORT=0", "LOCUS_RUNTIME_BIND=127.0.0.1",
-		"LOCUS_RUNTIME_ATTACH_DIR=" + t.TempDir(), "HOME=" + t.TempDir(), "GOCOVERDIR=" + t.TempDir()}
+		"LOCUS_RUNTIME_ATTACH_DIR=" + t.TempDir(), "HOME=" + t.TempDir(), "GOCOVERDIR=" + t.TempDir(),
+		// The runners' homes go in a folder of the test's own, removed
+		// after the role and its runners have ended.
+		"TMPDIR=" + t.TempDir()}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
