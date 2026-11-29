@@ -97,14 +97,8 @@ func Main(args []string) int {
 	log := logx.New("cyfr-locus")
 	// First, so that no process this one starts, and not this one, can
 	// give its memory to the host's core collector or a core file.
-	if err := stage.ForbidCoreDumps(); err != nil {
-		log.Error("refusing to start: setting the core limit to %d: %v", stage.NoCoreDump.Max, err)
+	if !stage.StartWithoutCoreDumps(log) {
 		return ExitConfig
-	}
-	if pattern, err := os.ReadFile(stage.CorePatternPath); err == nil {
-		if warning := stage.CorePatternWarning(string(pattern)); warning != "" {
-			log.Warn("%s", warning)
-		}
 	}
 	cfg, err := ParseArgs(args)
 	if err != nil {

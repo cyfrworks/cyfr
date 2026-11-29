@@ -62,18 +62,23 @@ func TestARaiseKeepsTheLimitThatStopsEveryCore(t *testing.T) {
 	}
 }
 
-// The keeper warns of a host's core_pattern that names a socket, which
-// ignores every core limit, and of no other.
-func TestTheKeeperWarnsOfASocketCorePatternAlone(t *testing.T) {
+// The start warns of a host's core_pattern that names a socket, which
+// ignores every core limit, saying what an operator can do, and of one it
+// cannot read; of no pipe and no file pattern.
+func TestTheStartWarnsOfASocketCorePatternAndAnUnreadOne(t *testing.T) {
 	for _, pattern := range []string{"@/run/coredump.socket\n", "@@/run/coredump.socket"} {
-		got := CorePatternWarning(pattern)
+		got := CorePatternLine(pattern, nil)
 		if !strings.Contains(got, strings.TrimSpace(pattern)) ||
-			!strings.Contains(got, "on this host a crashing program's memory is sent to the host's core collector, and CYFR cannot prevent it") {
+			!strings.Contains(got, "on this host a crashing program's memory may be sent to the host's core collector, and CYFR cannot prevent it") ||
+			!strings.Contains(got, "a pipe (|) or file form of the host's kernel.core_pattern keeps it from the collector") {
 			t.Errorf("%q warned %q", pattern, got)
 		}
 	}
+	if got := CorePatternLine("", os.ErrPermission); !strings.Contains(got, "could not be read (permission denied)") {
+		t.Errorf("an unread pattern warned %q", got)
+	}
 	for _, pattern := range []string{"|/usr/share/apport/apport -p%p -s%s -c%c -d%d -P%P -u%u -g%g -F%F -- %E\n", "|/usr/lib/systemd/systemd-coredump %P %u %g %s %t %c %h %d %F", "core\n", "/var/crash/core.%e.%p", ""} {
-		if got := CorePatternWarning(pattern); got != "" {
+		if got := CorePatternLine(pattern, nil); got != "" {
 			t.Errorf("%q warned %q", pattern, got)
 		}
 	}

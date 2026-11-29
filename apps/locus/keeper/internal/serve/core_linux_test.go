@@ -77,6 +77,13 @@ func TestASpawnAndItsChildHoldTheLimitThatStopsEveryCore(t *testing.T) {
 	rc.readUntil(t, func() bool { return false })
 	out := string(rc.got[frame.StreamStdout])
 	t.Logf("the spawn said:\n%s%s", out, rc.got[frame.StreamStderr])
+	if pattern, err := os.ReadFile(stage.CorePatternPath); err != nil {
+		t.Logf("the host's core_pattern is unread: %v", err)
+	} else if kind := stage.CorePatternKind(strings.TrimSpace(string(pattern))); kind == "pipe" {
+		t.Logf("the host's core_pattern is a pipe: the child's clear core bit shows by run that the kernel piped nothing")
+	} else {
+		t.Logf("the host's core_pattern is a %s: the child's clear core bit shows no core file, not the pipe's skip", kind)
+	}
 	for _, want := range []string{"core " + noCoreDump + "\n", "child SIGSEGV dumped false\n", "cores 0\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the spawn did not say %q", want)
@@ -116,11 +123,12 @@ func TestAToolTheKeeperStartsHoldsItsCoreLimit(t *testing.T) {
 	}
 }
 
-// The keeper refuses to start where it cannot set its core limit, its
-// first step: a hard limit of 0 cannot be raised without CAP_SYS_RESOURCE,
-// and at 0 a piped core_pattern is given every crashing process's memory.
-// With a hard limit it can lower, it goes on to its usage.
-func TestTheKeeperRefusesToStartWhereItCannotForbidCoreDumps(t *testing.T) {
+// The keeper and the guard refuse to start where they cannot set their
+// core limit, their first step, saying what to change: a hard limit of 0
+// cannot be raised without CAP_SYS_RESOURCE, and at 0 a piped core_pattern
+// is given every crashing process's memory. With a hard limit they can
+// lower, each goes on to its usage.
+func TestTheKeeperAndTheGuardRefuseToStartWhereTheyCannotForbidCoreDumps(t *testing.T) {
 	raw, err := os.ReadFile("/proc/self/status")
 	if err != nil {
 		t.Fatal(err)
@@ -137,20 +145,25 @@ func TestTheKeeperRefusesToStartWhereItCannotForbidCoreDumps(t *testing.T) {
 		t.Skipf("this test's own hard core limit is below 1: %+v %v", own, err)
 	}
 	binary := keeperBinary(t)
-	run := func(script string) (int, string) {
+	run := func(script, command string) (int, string) {
 		t.Helper()
-		cmd := exec.Command("/bin/sh", "-c", script, binary)
+		cmd := exec.Command("/bin/sh", "-c", script, binary, command)
 		out, _ := cmd.CombinedOutput()
 		if cmd.ProcessState == nil {
 			t.Fatalf("%s did not start: %s", script, out)
 		}
 		return cmd.ProcessState.ExitCode(), string(out)
 	}
-	if code, out := run(`exec "$0" serve`); code != ExitUsage {
-		t.Fatalf("with its core limit settable, the keeper ended %d, not at its usage (%d): %s", code, ExitUsage, out)
-	}
-	code, out := run(`ulimit -c 0 && exec "$0" serve`)
-	if code != ExitConfig || !strings.Contains(out, "refusing to start: setting the core limit to 1") {
-		t.Fatalf("under a hard core limit of 0, the keeper ended %d: %s", code, out)
+	refusal := "refusing to start: the container's hard core limit is 0 (operation not permitted), and CYFR needs to set it to 1 to keep a crashing program's memory from the host's core collector: " +
+		"start the container with a core limit of 1, in compose's ulimits (as the shipped docker-compose.yml does), the engine's default-ulimits (daemon.json) or its own unit's LimitCORE"
+	for _, command := range []string{"serve", "guard-control"} {
+		// guard-control takes no argument, so one gives its usage.
+		if code, out := run(`exec "$0" "$1" usage`, command); code != ExitUsage {
+			t.Errorf("with its core limit settable, %s ended %d, not at its usage (%d): %s", command, code, ExitUsage, out)
+		}
+		code, out := run(`ulimit -c 0 && exec "$0" "$1" usage`, command)
+		if code != ExitConfig || !strings.Contains(out, refusal) {
+			t.Errorf("under a hard core limit of 0, %s ended %d: %s", command, code, out)
+		}
 	}
 }
