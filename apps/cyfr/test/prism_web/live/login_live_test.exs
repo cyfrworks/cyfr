@@ -91,6 +91,34 @@ defmodule PrismWeb.LoginLiveTest do
     refute html =~ ~r/class="[^"]*\buppercase\b[^"]*"[^>]*>\s*Aqua\s*</
   end
 
+  # The page as first drawn is all a browser shows when its live connection
+  # never opens: it carries the notice hidden, which LiveView's client
+  # shows when the connection drops or fails and hides once it connects.
+  test "the sign-in page says it could not connect to CYFR when its live connection fails",
+       %{conn: conn} do
+    html = conn |> get(~p"/login") |> html_response(200)
+
+    [notice] =
+      html
+      |> LazyHTML.from_document()
+      |> LazyHTML.query(~s([data-test="connection-lost"]))
+      |> Enum.to_list()
+
+    assert LazyHTML.attribute(notice, "hidden") == [""]
+    assert notice |> LazyHTML.attribute("role") == ["alert"]
+
+    assert notice |> LazyHTML.attribute("phx-disconnected") |> hd() |> Jason.decode!() ==
+             [["remove_attr", %{"attr" => "hidden"}]]
+
+    assert notice |> LazyHTML.attribute("phx-connected") |> hd() |> Jason.decode!() ==
+             [["set_attr", %{"attr" => ["hidden", ""]}]]
+
+    assert notice |> LazyHTML.text() |> String.trim() ==
+             "This page could not connect to CYFR, so nothing on it works until it does; it keeps trying."
+
+    refute_vocabulary(html)
+  end
+
   test "the one button sends the browser to the account pages with a request bound to it", %{
     conn: conn,
     dir: dir
