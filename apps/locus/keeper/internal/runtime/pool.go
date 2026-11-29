@@ -652,6 +652,13 @@ func (s *poolState) on(r *pooled, e HandleEvent, taken bool) {
 	}
 }
 
+// NotStartedLine is the operator's line at error for a runner the keeper
+// did not start because the container cannot bound its memory, naming the
+// runner and the refusal's message (workerapi.KeeperRefusal): logged once
+// for each run of such refusals, which a runner's start or a spawn's
+// release ends (started, released).
+const NotStartedLine = "runner %s was not started: %s"
+
 // onRefused is the keeper's refusal of r. One it made nothing of leaves the
 // pool at once; one it made is the keeper's until its release, and keeps its
 // place among the runners ahead until then. A refusal for room of a runner a
@@ -659,6 +666,9 @@ func (s *poolState) on(r *pooled, e HandleEvent, taken bool) {
 // remembers.
 func (s *poolState) onRefused(r *pooled, e HandleEvent, taken bool) {
 	refusal := keeperRefusal(e.Err)
+	if refusal.Reason == protocol.CodeMemoryUnavailable && (s.refusal == nil || s.refusal.Reason != refusal.Reason) {
+		s.o.Log.Error(NotStartedLine, r.id, refusal.Message)
+	}
 	// A take that waits for the runner's uid makes it taken too: its place
 	// refused for room as it was being ended, before its release reached
 	// it, is that take's (runner_pool.ex:612).

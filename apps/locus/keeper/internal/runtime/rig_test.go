@@ -42,7 +42,24 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	runnerPath = strings.TrimSpace(string(out))
-	os.Exit(m.Run())
+	// Every runner's home, which the direct launcher makes in the temporary
+	// folder, and every test's t.TempDir, are in a folder of this run's own,
+	// removed at its end: a run leaves no homes in the folder it was given,
+	// and one it could not remove is said and left to the janitor.
+	tmp, err := os.MkdirTemp("", "runtime-test-")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "runtime: the run's temporary folder: %v\n", err)
+		os.Exit(1)
+	}
+	if err := os.Setenv("TMPDIR", tmp); err != nil {
+		fmt.Fprintf(os.Stderr, "runtime: TMPDIR: %v\n", err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	if err := os.RemoveAll(tmp); err != nil {
+		fmt.Fprintf(os.Stderr, "runtime: removing the run's temporary folder: %v\n", err)
+	}
+	os.Exit(code)
 }
 
 // component is a test component's bytes.

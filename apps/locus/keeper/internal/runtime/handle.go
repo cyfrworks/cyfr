@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	goruntime "runtime"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -31,6 +32,19 @@ var RunnerCommand = []string{"/usr/local/bin/cyfr-runner"}
 
 // RunnerPool is the keeper's uid pool every runner is spawned in.
 const RunnerPool = "runner"
+
+// The operator's lines for a runner's end, each logged as the keeper tells
+// it, before the pool hears it: MemoryBoundLine at warning, for an end the
+// keeper read from the runner's own group's counters as its bound
+// (protocol.MemoryCap), naming the runner, its bound in bytes, its spawn
+// and its exit; and SIGSYSLine at error, for any other end by SIGSYS, a
+// system call outside the runner's own filter (cyfr_runner::filter),
+// naming the runner, its spawn and its exit. An exit is "status N" or
+// "signal NAME".
+const (
+	MemoryBoundLine = "runner %s was ended at its memory bound of %d bytes (spawn %s, %s)"
+	SIGSYSLine      = "runner %s was ended by SIGSYS, a system call outside its filter: a call its list lacks or a guest past its sandbox, either worth a report (spawn %s, %s)"
+)
 
 // RunnerEnvironment is the environment the service gives a runner
 // (Locus.Runtime.Settings.runner_environment/1): the id it presents in its
@@ -360,6 +374,8 @@ type handleState struct {
 	drain     *time.Timer
 	releasing bool // its release asked
 	released  bool
+	// memoryBytes is the bound of the place the keeper made, 0 for none.
+	memoryBytes uint64
 	// failedTold is whether its failure was told.
 	failedTold bool
 	// owed is whether the spawn is owed the word for a data event the
@@ -507,6 +523,7 @@ func (s *handleState) onPlaced(r placeResult) bool {
 		return true
 	}
 	s.held = true
+	s.memoryBytes = r.placed.MemoryBytes
 	s.notify(HandleEvent{Kind: RunnerPlaced, MemoryBytes: r.placed.MemoryBytes})
 	if s.releasing {
 		s.drop()
@@ -818,6 +835,7 @@ func (s *handleState) onSpawnEvent(ev spawnEvent) bool {
 		s.notify(HandleEvent{Kind: RunnerFailed, Err: errors.New("the keeper closed the runner's connection: it sent what the frames refuse")})
 	case keeperclient.EventExited:
 		exit := e.Exit
+		s.logExit(exit)
 		s.endHold()
 		if s.attached && !s.closed {
 			s.exited = &exit
@@ -968,6 +986,24 @@ func (s *handleState) completed() {
 
 // endHold ends the watch with the runner's end, however it came.
 func (s *handleState) endHold() { s.stopWatch() }
+
+// logExit logs the operator's line for an end at the runner's memory bound
+// or by SIGSYS (MemoryBoundLine, SIGSYSLine), and nothing for any other.
+func (s *handleState) logExit(exit protocol.Exited) {
+	var how string
+	switch {
+	case exit.Signal != nil:
+		how = "signal " + *exit.Signal
+	case exit.Code != nil:
+		how = "status " + strconv.Itoa(*exit.Code)
+	}
+	switch {
+	case exit.Memory != nil && *exit.Memory == protocol.MemoryCap:
+		s.o.Log.Warn(MemoryBoundLine, s.o.ID, s.memoryBytes, exit.SpawnID, how)
+	case exit.Signal != nil && *exit.Signal == "SIGSYS":
+		s.o.Log.Error(SIGSYSLine, s.o.ID, exit.SpawnID, how)
+	}
+}
 
 // forwarded hands the forwarder an event every execution of which is of the
 // subtree held now or held last, one naming none only while a subtree is
