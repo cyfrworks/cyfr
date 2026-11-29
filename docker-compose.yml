@@ -19,7 +19,7 @@
 #                            programs CYFR registers (`mcp_servers` rows
 #                            with transport `stdio` or `pipe`), one owner
 #                            a row; its one state is the kept homes on its
-#                            `homes` volume, which no backup holds.
+#                            `homes` volume, which every snapshot holds whole.
 #                 No role holds tenant state, and none sees another's key,
 #                 processes, files, port or spawns.
 #   locus-guard — Locus's egress guard: the same image running
@@ -350,8 +350,8 @@ services:
     # Kept homes: a program's home that outlives its process, one 0700
     # folder per login entry on its person's disk, under the disk's one uid,
     # which the keeper alone finds, lists and draws. The volume is the homes' whole disk and their
-    # only bound beside a row's own home_max_bytes; it is never under data/
-    # and no backup carries it. The image makes its root root's and the
+    # only bound beside a row's own home_max_bytes; it is never under data/,
+    # and every snapshot `cyfr backup` and `cyfr update` take holds it whole. The image makes its root root's and the
     # locus group's, 1773, which a new volume takes; no role mounts it or
     # is of that group. The guard's control, read-only here: its folder is
     # root's own, 0700, so in this container the keeper alone reaches it.

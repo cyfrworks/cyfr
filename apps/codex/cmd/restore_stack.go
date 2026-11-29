@@ -76,7 +76,7 @@ type restoreWrite struct {
 // server resolves them (dbReal), and whether it is there.
 func (r *restorer) placeRestoredDatabase() error {
 	c := r.config
-	if c.adapter != "sqlite" && c.storage != "local" {
+	if c.adapter != "sqlite" && c.storage != "local" && c.kept == nil {
 		return nil
 	}
 	if err := r.haveImage(); err != nil {

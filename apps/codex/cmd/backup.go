@@ -31,9 +31,9 @@ var backupCmd = &cobra.Command{
 	GroupID:     "server",
 	Long: `Take a snapshot of the CYFR in this directory into backups/<UTC timestamp>/, the one cyfr update takes before it changes anything, which 'cyfr restore backups/<timestamp>' puts back.
 
-The snapshot holds the database, the local storage root, the managed scaffold files this directory holds (the guides, the WIT definitions, the seccomp profiles and the shipped Aqua files), the keyring, .env and docker-compose.yml, then snapshot.json, written last. A snapshot holds the keyring and the database: keep it as you keep the data. Storage on S3 is not in it.
+The snapshot holds the database, the local storage root, the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), the managed scaffold files this directory holds (the guides, the WIT definitions, the seccomp profiles and the shipped Aqua files), the keyring, .env and docker-compose.yml, then snapshot.json, written last. A snapshot holds the keyring, the database and every program's sign-in: keep it as you keep the data. Storage on S3 is not in it.
 
-It takes the stack's lock first. A running CYFR is stopped for the snapshot, as cyfr update stops it, and started again afterwards, also when the snapshot fails; a stopped one stays stopped. A backup killed while it holds CYFR stopped leaves the start to the next cyfr command that takes the lock, which says so.`,
+It takes the stack's lock first, and refuses before anything stops a snapshot the disk that holds backups/ has not the room for, saying what it needs and what is free. A running CYFR is stopped for the snapshot, as cyfr update stops it, and started again afterwards, also when the snapshot fails; a stopped one stays stopped. A backup killed while it holds CYFR stopped leaves the start to the next cyfr command that takes the lock, which says so.`,
 	Example: "  cyfr backup",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
@@ -82,7 +82,7 @@ func runBackup(ctx context.Context, out, errOut io.Writer) error {
 		defer cancel()
 		return u.listRunning(ctx)
 	}
-	for _, step := range []func() error{u.readConfig, u.placeDatabase, u.probePostgres, listRunning} {
+	for _, step := range []func() error{u.readConfig, u.placeDatabase, u.probePostgres, listRunning, u.checkRoom} {
 		if err := step(); err != nil {
 			if ctx.Err() != nil {
 				return errBackupInterrupted
@@ -279,6 +279,12 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 		parts = append(parts, "database")
 	}
 	parts = append(parts, read...)
+	if c.kept != nil {
+		if err := u.readHomes(dir); err != nil {
+			return err
+		}
+		parts = append(parts, "homes")
+	}
 	if c.storage != "local" {
 		fmt.Fprintln(u.out, s3OutsideSnapshot)
 	}
@@ -331,7 +337,7 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 }
 
 // backupsIgnore is backups/.gitignore: nothing under backups/ is tracked.
-const backupsIgnore = "# Snapshots hold the keyring and the database; never commit them.\n*\n"
+const backupsIgnore = "# Snapshots hold the keyring, the database and every program's sign-in; never commit them.\n*\n"
 
 // copyScaffold copies each of the scaffold files names that is there into
 // dst at its own relative path, the absent ones left out.

@@ -94,6 +94,8 @@ func standInStackRead(ctx context.Context, c access.Call) (access.Result, error)
 		fmt.Fprintln(c.Stdout, real)
 	case "find":
 		err = v.find(c.Stdout, args)
+	case "du":
+		err = v.du(c.Stdout, args)
 	case "tar":
 		err = v.tar(c.Stdout, args, stdin)
 	default:
@@ -128,6 +130,12 @@ func parseStackRun(args []string) (binds []composeMount, readonly map[string]boo
 			case "target":
 				b.Target = value
 			}
+		}
+		if b.Type == "volume" {
+			// A named volume is a folder of the scenario's, made as
+			// docker makes a volume it does not have.
+			b.Type, b.Source = "bind", filepath.Join(os.Getenv("FAKE_DOCKER_DIR"), "volumes", b.Source)
+			os.MkdirAll(b.Source, 0o755)
 		}
 		if b.Type == "bind" {
 			binds = append(binds, b)
@@ -291,13 +299,20 @@ func (v containerView) find(w io.Writer, args []string) error {
 	return walk(args[0], 0)
 }
 
-// tar writes the archive tar -C / -cf - writes of its members, named after
-// -- or read NUL-separated from stdin (-T -); --dereference follows a
-// member that is a link, and --no-recursion archives a directory alone.
+// tar writes the archive tar -C DIR -cf - writes of its members, named
+// after -- or read NUL-separated from stdin (-T -), or the one member
+// last; --dereference follows a member that is a link, and
+// --no-recursion archives a directory alone.
 func (v containerView) tar(w io.Writer, args []string, stdin []byte) error {
 	var members []string
+	base := "/"
+	if i := slices.Index(args, "-C"); i >= 0 {
+		base = args[i+1]
+	}
 	if i := slices.Index(args, "--"); i >= 0 {
 		members = args[i+1:]
+	} else if !slices.Contains(args, "-T") {
+		members = args[len(args)-1:]
 	}
 	if slices.Contains(args, "-T") {
 		for _, name := range bytes.Split(stdin, []byte{0}) {
@@ -310,7 +325,7 @@ func (v containerView) tar(w io.Writer, args []string, stdin []byte) error {
 	tw := tar.NewWriter(w)
 	var add func(name string) error
 	add = func(name string) error {
-		p := "/" + name
+		p := path.Join(base, name)
 		h, info, err := v.lstat(p)
 		if err != nil {
 			return err
@@ -365,6 +380,40 @@ func (v containerView) tar(w io.Writer, args []string, stdin []byte) error {
 		}
 	}
 	return tw.Close()
+}
+
+// du writes what du -s -c -B1 -- PATHS writes: each path's bytes, its
+// files' sizes summed, then their total; or the scenario's du.out.
+func (v containerView) du(w io.Writer, args []string) error {
+	if canned, err := os.ReadFile(filepath.Join(os.Getenv("FAKE_DOCKER_DIR"), "du.out")); err == nil {
+		_, err = w.Write(canned)
+		return err
+	}
+	i := slices.Index(args, "--")
+	var total int64
+	for _, p := range args[i+1:] {
+		h, err := v.host(p)
+		if err != nil {
+			return err
+		}
+		var n int64
+		err = filepath.WalkDir(h, func(_ string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if info, err := d.Info(); err == nil && info.Mode().IsRegular() {
+				n += info.Size()
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "%d\t%s\n", n, p)
+		total += n
+	}
+	fmt.Fprintf(w, "%d\ttotal\n", total)
+	return nil
 }
 
 // standInArchive is the archive of the storage root the stack would

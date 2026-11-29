@@ -67,29 +67,44 @@ type stackEntry struct {
 }
 
 // stackRunArgs are the docker arguments of a run through the stack named
-// name that runs program with args, stdin open when the program reads its
-// standard input. A read (writable nil) mounts every mount of the service
-// read only and holds no capability but reading past permissions; a
-// write mounts the mounts at the container paths writable writable, every
-// other read only, and holds no capability but writing past permissions,
-// and is labelled the project's (restoreWriteLabel), so a later restore of
-// the project removes one an earlier one left (removeLeftWrites).
-func stackRunArgs(name string, c *stackConfig, stdin bool, writable []string, program string, args ...string) []string {
-	capability := "DAC_READ_SEARCH"
-	if writable != nil {
-		capability = "DAC_OVERRIDE"
+// name that runs program with args as call says, stdin open when the
+// program reads its standard input. A read (call.writable nil) mounts
+// every mount of the service read only and holds no capability but
+// reading past permissions; a write mounts the mounts at the container
+// paths call.writable writable, every other read only, and holds no
+// capability but writing past permissions, and is labelled the project's
+// (restoreWriteLabel), so a later restore of the project removes one an
+// earlier one left (removeLeftWrites). A run of the folders programs keep
+// (call.kept) mounts the Locus service's kept-homes mount alone, at
+// keptRoot, and a write of them holds keptWriteCapabilities.
+func stackRunArgs(name string, c *stackConfig, call stackCall, program string, args ...string) []string {
+	writable := call.writable
+	capabilities := []string{"DAC_READ_SEARCH"}
+	switch {
+	case writable != nil && call.kept:
+		capabilities = keptWriteCapabilities
+	case writable != nil:
+		capabilities = []string{"DAC_OVERRIDE"}
 	}
 	run := access.ContainerRun("--rm", "--name", name)
 	if writable != nil {
 		run = append(run, "--label", restoreWriteLabel+"="+access.ProjectName("."))
 	}
 	run = append(run, "--pull", "never", "--network", "none", "--log-driver", "none",
-		"--user", "0:0", "--cap-drop", "ALL", "--cap-add", capability, "--security-opt", "no-new-privileges", "--read-only")
-	if stdin {
+		"--user", "0:0", "--cap-drop", "ALL")
+	for _, capability := range capabilities {
+		run = append(run, "--cap-add", capability)
+	}
+	run = append(run, "--security-opt", "no-new-privileges", "--read-only")
+	if call.stdin != nil {
 		run = append(run, "-i")
 	}
 	run = append(run, "--entrypoint", program)
-	for _, m := range c.mounts {
+	mounts := c.mounts
+	if call.kept {
+		mounts = []composeMount{c.kept.mount}
+	}
+	for _, m := range mounts {
 		run = append(run, "--mount", mountSpec(m, !slices.Contains(writable, path.Clean(m.Target))))
 	}
 	return append(append(run, c.image), args...)
@@ -136,12 +151,14 @@ func stackRunName(write bool) string {
 
 // stackCall is one run through the stack: its standard input (nil for
 // none), the container paths of the mounts it writes (nil for a read,
-// which writes none), and what consumes its standard output as it
-// arrives (nil discards it).
+// which writes none), what consumes its standard output as it arrives
+// (nil discards it), and whether it runs on the folders programs keep
+// (kept) rather than the cyfr service's storage.
 type stackCall struct {
 	stdin    io.Reader
 	writable []string
 	consume  func(io.Reader) error
+	kept     bool
 }
 
 // runThroughStack is a read through the stack (runStack) whose standard
@@ -173,7 +190,12 @@ func (u *updater) runStack(base context.Context, call stackCall, program string,
 	defer cancel()
 	write := call.writable != nil
 	what := "read of its storage"
-	if write {
+	switch {
+	case write && call.kept:
+		what = "write of the folders programs keep"
+	case call.kept:
+		what = "read of the folders programs keep"
+	case write:
 		what = "write of its storage"
 	}
 	name := stackRunName(write)
@@ -193,7 +215,7 @@ func (u *updater) runStack(base context.Context, call stackCall, program string,
 	pr, pw := io.Pipe()
 	ran := make(chan error, 1)
 	go func() {
-		err := u.dockerRemoving(ctx, name, stdin, pw, stackRunArgs(name, u.config, call.stdin != nil, call.writable, program, args...)...)
+		err := u.dockerRemoving(ctx, name, stdin, pw, stackRunArgs(name, u.config, call, program, args...)...)
 		if err != nil {
 			pw.CloseWithError(runFailed{err})
 		} else {

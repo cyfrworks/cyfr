@@ -180,7 +180,10 @@
 #          the version scripts/cosign.sh pins and verifies a signed image
 #          keyed and keyless (scripts/cosign.sh check). The runs wait for
 #          the person's athanor to read filled, the product's own
-#          readiness, before the first one.
+#          readiness, before the first one. Last, a program's sign-in
+#          written into a person's kept folder on the homes volume comes
+#          back after `cyfr backup`, `cyfr down`, the volume's removal and
+#          `cyfr restore`, its bytes, owner, group and mode as they were.
 #
 #   update, update-refused, update-fail, update-interrupt
 #          `cyfr update` of a home on the previous release to the
@@ -2988,6 +2991,44 @@ runtime_case() {
   compose stop cyfr >"$WORK/stop-cyfr.log" 2>&1 || fail "docker compose stop cyfr failed: $(cat "$WORK/stop-cyfr.log")"
   "$ROOT/scripts/cosign.sh" check run cyfr "${COMPOSE_CMD[@]}" run --rm --no-deps -T || fail "the cyfr service's cosign does not verify"
   ok "cyfr finds $cosign, which verifies keyed and keyless as the service runs it"
+
+  kept_folder_round_trip
+}
+
+# A program's sign-in in a person's kept folder, on the Locus service's
+# homes volume, comes back whole after `cyfr backup`, the volume's loss and
+# `cyfr restore`: its bytes, its owner and group as numbers and its mode.
+# The folder lies where the keeper lays a person's folder out
+# (apps/locus/keeper/internal/home/disk.go), under a uid of the kept range,
+# with no record of the keeper's, which leaves an unrecorded folder alone.
+kept_folder_round_trip() {
+  local volume file sign_in before after status
+  step "a program's sign-in in a person's kept folder comes back whole after cyfr backup, the homes volume's loss and cyfr restore"
+  cli_ok homes-up up
+  await_healthy
+  volume="$(jget "$(compose config --format json)" volumes homes name)"
+  [ -n "$volume" ] && [ "$volume" != null ] || fail "the project's configuration names no homes volume"
+  file=/k/0a1b/programs/mcp_proof/.config/sign-in
+  sign_in="$(mark)"
+  docker run --rm ${PROOF_RUN_PREFIX:+--name "$RUN-kept-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"} --network none --user 0 \
+    -v "$volume:/k" --entrypoint sh "$IMAGE" -c "set -e; mkdir -p ${file%/*}; printf %s '$sign_in' > $file; chown -R 40001:40001 /k/0a1b; chmod -R 700 /k/0a1b; chmod 600 $file" ||
+    fail "the person's kept folder could not be written"
+  kept_file() {
+    docker run --rm ${PROOF_RUN_PREFIX:+--name "$RUN-kept-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"} --network none --user 0 \
+      -v "$volume:/k:ro" --entrypoint sh "$IMAGE" -c "stat -c '%u %g %a %s' $file && cat $file"
+  }
+  before="$(kept_file)" || fail "the sign-in could not be read before the backup"
+  backup_take homes-backup
+  python3 -I -c 'import json, sys; sys.exit("homes" not in json.load(open(sys.argv[1]))["parts"])' "$SNAPSHOT/snapshot.json" ||
+    fail "the snapshot $SNAPSHOT lists no part homes: $(cat "$SNAPSHOT/snapshot.json")"
+  cli_ok homes-down down
+  docker volume rm "$volume" >"$WORK/homes-rm.log" 2>&1 || fail "the homes volume could not be removed: $(cat "$WORK/homes-rm.log")"
+  status=0
+  cli_run homes-restore restore "$SNAPSHOT" || status=$?
+  [ "$status" -eq 0 ] || fail "cyfr restore exited $status: $(tail -n 20 "$WORK/homes-restore.log")"
+  after="$(kept_file)" || fail "the sign-in is not there after the restore: $(tail -n 20 "$WORK/homes-restore.log")"
+  [ "$after" = "$before" ] || fail "the sign-in reads '$after' after the restore, '$before' before the backup"
+  ok "the sign-in is back: $(printf '%s' "$after" | head -n 1) (uid, gid, mode, bytes), its bytes the same"
 }
 
 # ---------------------------------------------------------------------------

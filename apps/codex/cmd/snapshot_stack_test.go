@@ -62,6 +62,12 @@ func (s *updateScenario) placeReads() []string {
 	}
 }
 
+// roomRead is the scenario's read through the stack, before the stop,
+// that measures what the snapshot will take of the storage root.
+func (s *updateScenario) roomRead() string {
+	return s.stackRun(false, "du") + " -s -c -B1 -- /app/data"
+}
+
 // snapshotReads are the scenario's reads through the stack for the
 // snapshot: the storage root's listing, the database's archive and the
 // storage's.
@@ -86,7 +92,7 @@ func TestTheSnapshotReadsTheStorageThroughTheStack(t *testing.T) {
 	if out, err := s.backup(); err != nil {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
-	want := append(s.placeReads(), s.snapshotReads()...)
+	want := append(append(s.placeReads(), s.roomRead()), s.snapshotReads()...)
 	if got := s.stackReads(); !slices.Equal(got, want) {
 		t.Errorf("the snapshot read the storage with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
@@ -243,8 +249,9 @@ func TestAnInterruptLetsTheStackReadFinish(t *testing.T) {
 	t.Cleanup(func() { standInAsRoot = saved })
 	reads := 0
 	standInAsRoot = func() func() {
-		// The interrupt arrives during the snapshot's first read.
-		if reads++; reads == 3 {
+		// The interrupt arrives during the snapshot's first read, after
+		// the two that place the database and the room's measure.
+		if reads++; reads == 4 {
 			interrupt()
 		}
 		return func() {}
