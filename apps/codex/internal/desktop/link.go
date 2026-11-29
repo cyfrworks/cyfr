@@ -25,11 +25,15 @@ import (
 // CYFR lets this computer in, the chooser shows its request, as text and
 // as a QR code, with its code and check, at once where that CYFR never
 // opened here and the link only reaches, and asks again while it shows
-// it, through that tunnel alone (request.Again). The person's Cancel
-// there, or of the account service asked about, Forget of that CYFR, a
-// lock, a chooser shown anew (its first ask, Service.state), another CYFR
-// opened and the app's end each close the tunnel at once, with the link's
-// role and secret (Service.unjoin). Once let in, the CYFR
+// it, through that tunnel alone (request.Again). Every answer to a
+// Connect through the link, and to the approval of its account service,
+// is given by one function (answeredFor), which closes the tunnel with
+// the link's role and secret unless that answer is the request still
+// waiting, the account service asked about or the CYFR opened; and what
+// ends it without an answer closes it too: the person's Cancel there or of
+// the account service asked about (Service.cancel), Forget of that CYFR,
+// a lock, a chooser shown anew (its first ask, Service.state), another
+// link given or CYFR opened, and the app's end. Once let in, the CYFR
 // is opened as one elsewhere, its account
 // service read and approved as any, with every connection of the
 // device's shell, HTTP and its channel, through the tunnel (Tunnel), and
@@ -63,9 +67,8 @@ type through struct {
 	// mu holds what follows. role and secret are what the link given
 	// last for it adds (a setup token or an invitation's code), in memory
 	// alone, until they are handed on (routed) or t closes; route is the
-	// engine's, served from that CYFR's proposal to main until the
-	// proposal opens nothing (unrouted) or t closes. Once closed, t
-	// serves no route again.
+	// engine's, served from that CYFR's proposal to main until t closes.
+	// Once closed, t serves no route again.
 	mu     sync.Mutex
 	role   link.Role
 	secret string
@@ -160,23 +163,30 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 	if s.Tunnel == nil {
 		return answer{Error: "This app reaches no CYFR by its link."}
 	}
-	var t *through
 	if again {
-		if t = s.joiningFor(home, l); t == nil {
+		t := s.joiningFor(home, l)
+		if t == nil {
 			return answer{Error: stoppedAsking(home)}
 		}
-	} else {
-		key, opened, err := s.Homes.Join(l)
-		if err != nil {
-			return answer{Error: "This computer cannot keep the CYFR at " + home + ": " + err.Error() + "."}
-		}
-		if t, err = s.joinedTo(home, l, key); err != nil {
-			return answer{Error: "This app could not open the link to " + home + " (" + err.Error() + ")."}
-		}
-		if !opened && l.Role == link.Reach {
-			return joinAt(home, key)
-		}
+		return s.answeredFor(t, s.ask(run, epoch, home, from, t))
 	}
+	key, opened, err := s.Homes.Join(l)
+	if err != nil {
+		return answer{Error: "This computer cannot keep the CYFR at " + home + ": " + err.Error() + "."}
+	}
+	t, err := s.joinedTo(home, l, key)
+	if err != nil {
+		return answer{Error: "This app could not open the link to " + home + " (" + err.Error() + ")."}
+	}
+	if !opened && l.Role == link.Reach {
+		return s.answeredFor(t, joinAt(home, key))
+	}
+	return s.answeredFor(t, s.ask(run, epoch, home, from, t))
+}
+
+// ask asks the CYFR at home through t to let this computer in: its
+// request while it does not, else its opening as one elsewhere.
+func (s *Service) ask(run context.Context, epoch uint64, home string, from shell.Row, t *through) answer {
 	if err := t.tunnel.Ask(run); err != nil {
 		switch {
 		case !s.live(epoch):
@@ -195,6 +205,20 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 		return joinAt(home, t.key)
 	}
 	return s.elsewhere(run, epoch, home, from, t)
+}
+
+// answeredFor is a, the answer to a Connect at a CYFR reached by its link
+// through t or to the approval of its account service: the one way the
+// service gives either. Unless a is that CYFR's request still waiting
+// (Join), its account service asked about (Confirm) or that CYFR opened
+// (Next), nothing asks for t any more, whatever ended it, so t closes, its
+// route and its role's secret with it, where it is still the tunnel
+// joining (drop).
+func (s *Service) answeredFor(t *through, a answer) answer {
+	if t != nil && a.Join == nil && a.Confirm == "" && a.Next == "" {
+		s.drop(t)
+	}
+	return a
 }
 
 // joinAt is the chooser's answer showing this computer's request, under
@@ -235,7 +259,18 @@ func (s *Service) joiningFor(home string, l link.Link) *through {
 func (s *Service) unjoin(home string) {
 	s.mu.Lock()
 	t := s.joining
-	if t == nil || t.home != home {
+	s.mu.Unlock()
+	if t != nil && t.home == home {
+		s.drop(t)
+	}
+}
+
+// drop closes t, and the account service a Connect through it waits on
+// approval for, where t is still the tunnel joining; one no longer
+// joining was closed by what took its place.
+func (s *Service) drop(t *through) {
+	s.mu.Lock()
+	if s.joining != t {
 		s.mu.Unlock()
 		return
 	}
@@ -346,19 +381,4 @@ func (t *through) routed(cfg *shell.Config, proposal *Message) error {
 	}
 	t.role, t.secret = link.Reach, ""
 	return nil
-}
-
-// unrouted ends t's route, the proposal it was served for having opened
-// nothing; its tunnel stays joining, for the next Connect.
-func (t *through) unrouted() {
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	route := t.route
-	t.route = nil
-	t.mu.Unlock()
-	if route != nil {
-		route.Close()
-	}
 }

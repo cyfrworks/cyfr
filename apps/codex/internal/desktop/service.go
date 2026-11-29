@@ -792,7 +792,7 @@ func (s *Service) approve(ctx context.Context, epoch uint64, req request) answer
 	if p.via != nil && !s.stillJoining(p.via) {
 		return answer{Error: "That is not the account service this app asked about. Connect again."}
 	}
-	return s.selectRemote(run, epoch, p.home, p.found, true, p.from, p.via)
+	return s.answeredFor(p.via, s.selectRemote(run, epoch, p.home, p.found, true, p.from, p.via))
 }
 
 // cancel is the person's Cancel on the chooser of the CYFR at req.Home:
@@ -960,19 +960,13 @@ func (s *Service) selectRemote(run context.Context, epoch uint64, home string, f
 //
 // A CYFR reached by its link (via) is proposed with the engine's route to
 // it, served from the proposal until the service lets go of that CYFR
-// (linked), and ended with any outcome that opens nothing; its tunnel
-// stays joining until another is given.
+// (linked); an outcome that opens nothing is an answer that closes via
+// with its route (answeredFor).
 func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selection, cfg shell.Config, l *Local, via *through, proposal Message) answer {
 	home := proposal.Home
 	if err := via.routed(&cfg, &proposal); err != nil {
 		return answer{Error: "This app could not open its way to " + home + " (" + err.Error() + ")."}
 	}
-	opened := false
-	defer func() {
-		if !opened {
-			via.unrouted()
-		}
-	}()
 	// Every lock of this shell, the service's own or the shell's (its
 	// Lock page, its channel ending), reaches the one lock step.
 	var mine atomic.Pointer[shell.Shell]
@@ -1041,7 +1035,7 @@ func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selec
 	if stale == via {
 		stale = nil
 	}
-	s.joining, s.linked, opened = nil, via, true
+	s.joining, s.linked = nil, via
 	if stale != nil {
 		go stale.close()
 	}

@@ -201,8 +201,9 @@ func linked(home string, rec ClientRecord) bool {
 // reaches by, at its private address: the one its entry there keeps, or,
 // where the list holds none there, a new one kept in a new entry with the
 // link, which moves the list's count; and whether that CYFR opened here
-// before, its entry naming the account service it was opened with, as it
-// does only once that CYFR let this installation in and opened (opened).
+// before, its entry naming an account service it kept a ceremony's
+// storage for, as every opening of a CYFR elsewhere adds and nothing but
+// a Forget removes, once that CYFR let this installation in (opened).
 // A link the entry holds is replaced by l, which names the same server
 // and port, so a link given anew (its relay region chosen again) is the
 // one kept. An entry being forgotten or a folder's is refused.
@@ -220,7 +221,7 @@ func (f Homes) Join(l link.Link) (key string, opened bool, err error) {
 			refused = fmt.Errorf("this computer lists %s as the CYFR in %s, not as one reached by its link", home, rec.Project)
 			return false
 		case held && rec.InstallKey != "":
-			key, opened = rec.InstallKey, rec.Directory != ""
+			key, opened = rec.InstallKey, len(rec.Ceremonies) > 0
 			if rec.Link == l.String() {
 				return false
 			}

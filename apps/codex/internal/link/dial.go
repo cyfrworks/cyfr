@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/tailscale/tailcat"
+	"tailscale.com/net/tshttpproxy"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
 )
@@ -28,7 +31,8 @@ import (
 // fetches a region list: the region's relay on 443 and its STUN, and a
 // network check every 5 minutes and on a network change; and, after an ask
 // the server did not answer, one TCP connection to that relay's host and
-// port, closed at once (relayAnswers). It advertises its
+// port, closed at once, made only where no proxy carries the relay's
+// traffic (relayAnswers). It advertises its
 // own interface addresses and the public address STUN sees to the server
 // alone, inside the tunnel's encrypted discovery messages, so that the
 // server, which tells an installation none of its own (name.go), can reach
@@ -104,9 +108,11 @@ type Tunnel struct {
 	key    key.NodePrivate
 	port   uint16
 	host   string
-	relay  string
-	every  time.Duration
-	misses int
+	// relay is the relay's host and port as a dial names them, and
+	// relayName the name its client asks a proxy for.
+	relay, relayName string
+	every            time.Duration
+	misses           int
 
 	mu      sync.Mutex
 	client  *tailcat.Client
@@ -126,11 +132,12 @@ func OpenTunnel(l Link, keyText string) (*Tunnel, error) {
 	if err := selfContained(string(l.Tailcat)); err != nil {
 		return nil, err
 	}
-	relay, err := relayOf(l.Tailcat)
+	relay, relayName, err := relayOf(l.Tailcat)
 	if err != nil {
 		return nil, err
 	}
-	t := &Tunnel{server: l.Tailcat, key: k, port: uint16(l.Port), host: Host(l), relay: relay, every: PingEvery, misses: Misses,
+	t := &Tunnel{server: l.Tailcat, key: k, port: uint16(l.Port), host: Host(l), relay: relay, relayName: relayName,
+		every: PingEvery, misses: Misses,
 		stop: make(chan struct{}), done: make(chan struct{})}
 	t.client = t.newClient()
 	return t, nil
@@ -145,13 +152,13 @@ func Host(l Link) string {
 }
 
 // relayOf is the host and port of the relay the self-contained address a
-// names, as its client dials it: its region's first node that relays, at
-// its IPv4 address, else its IPv6 one, else its name, and its relay port,
-// 443 where it names none.
-func relayOf(a tailcat.Addr) (string, error) {
+// names, as its client dials it, and its name: its region's first node
+// that relays, at its IPv4 address, else its IPv6 one, else its name, and
+// its relay port, 443 where it names none.
+func relayOf(a tailcat.Addr) (relay, name string, err error) {
 	ci, err := tailcat.ParseAddr(a)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	for _, r := range ci.Region {
 		for _, n := range r.Nodes {
@@ -169,16 +176,25 @@ func relayOf(a tailcat.Addr) (string, error) {
 			if port == 0 {
 				port = 443
 			}
-			return net.JoinHostPort(host, strconv.Itoa(port)), nil
+			return net.JoinHostPort(host, strconv.Itoa(port)), n.HostName, nil
 		}
 	}
-	return "", errors.New("its address names no relay")
+	return "", "", errors.New("its address names no relay")
 }
 
 // relayAnswers is nil when a TCP connection to the link's relay opens
 // within relayWithin: one connection, closed at once, to a host the
-// tunnel uses already.
+// tunnel uses already. Where a proxy carries the relay's traffic, as the
+// library's own relay connection asks (tshttpproxy.ProxyFromEnvironment:
+// HTTPS_PROXY and the environment's other proxy settings, and on Windows
+// the system's), no connection is made and nil is answered: one direct
+// would leave the proxy the person set, and says nothing of the proxy's
+// way.
 func (t *Tunnel) relayAnswers(ctx context.Context) error {
+	asked := &http.Request{Method: http.MethodGet, URL: &url.URL{Scheme: "https", Host: t.relayName, Path: "/"}}
+	if through, err := tshttpproxy.ProxyFromEnvironment(asked); err == nil && through != nil {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, relayWithin)
 	defer cancel()
 	var d net.Dialer

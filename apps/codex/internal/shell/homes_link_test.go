@@ -96,7 +96,8 @@ func TestJoinKeepsOneInstallationKeyFromTheFirstPaste(t *testing.T) {
 	if l := listOf(t, f); len(l.Homes) != 1 || l.Homes[home].Link != moved.String() || l.Homes[home].InstallKey != key {
 		t.Fatalf("a link given anew left the list %+v", l)
 	}
-	// Opened once, its entry names its account service: Join says so.
+	// Opened once, its entry names the account service it kept a
+	// ceremony's storage for: Join says so.
 	sel, err := f.Select(home, account.DefaultDirectory, true, Typed)
 	if err != nil {
 		t.Fatal(err)
@@ -106,6 +107,17 @@ func TestJoinKeepsOneInstallationKeyFromTheFirstPaste(t *testing.T) {
 	}
 	if again, opened, err := f.Join(moved); err != nil || again != key || !opened {
 		t.Fatalf("a Join after the CYFR opened answered %q, opened %v, %v", again, opened, err)
+	}
+	// Its CYFR naming another account service ends that approval, and
+	// not what says it opened here.
+	if err := f.EndApproval(home, "https://accounts.example.com/directory"); err != nil {
+		t.Fatal(err)
+	}
+	if l := listOf(t, f); l.Homes[home].Directory != "" {
+		t.Fatalf("the approval stands: %+v", l.Homes[home])
+	}
+	if _, opened, err := f.Join(moved); err != nil || !opened {
+		t.Fatalf("a Join after its approval ended answered opened %v, %v", opened, err)
 	}
 
 	if err := f.Update(func(l *HomeList) bool {

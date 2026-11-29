@@ -590,3 +590,93 @@ func TestAnAskWhoseRelayIsOutOfReachShowsTheRequestSayingSo(t *testing.T) {
 		t.Fatalf("with the relay reached the ask answered %+v", got)
 	}
 }
+
+// A link's Connect that ends in an error before any request showed
+// closes its tunnel with the link's secret: a setup link let in, whose
+// CYFR's sign-in page cannot be read.
+func TestALinksConnectEndingInAnErrorClosesItsTunnel(t *testing.T) {
+	la := newLinkedApp(t, t.TempDir())
+	la.in.Store(true)
+	text, _ := linkVector(t, "setup")
+	var held *through
+	la.Discover = func(context.Context, *http.Client, string) (account.Discovered, error) {
+		la.mu.Lock()
+		held = la.joining
+		la.mu.Unlock()
+		return account.Discovered{}, fmt.Errorf("its sign-in page did not answer")
+	}
+	got := la.post(t, "/bootstrap/connect", map[string]string{"address": text})
+	if got.Error == "" || got.Join != nil || got.Next != "" {
+		t.Fatalf("Connect answered %+v", got)
+	}
+	la.mu.Lock()
+	joining := la.joining
+	la.mu.Unlock()
+	if held == nil || held.held() != "" || joining != nil || !la.tunnels[0].isClosed() {
+		t.Fatalf("after the error: secret %q, joining %v, tunnel closed %v", held.held(), joining, la.tunnels[0].isClosed())
+	}
+}
+
+// A link's CYFR whose selection cannot be remembered opens nothing, and
+// its tunnel and the route served for its proposal close with that error:
+// at the chooser's ask, and at the approval of an account service asked
+// about.
+func TestALinksCommitEndingInAnErrorClosesItsTunnel(t *testing.T) {
+	for _, way := range []string{"the ask", "the approval"} {
+		t.Run(way, func(t *testing.T) {
+			dir := t.TempDir()
+			la := newLinkedApp(t, dir)
+			text, l := linkVector(t, "")
+			home := l.Public().Address(l.Port)
+			if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); got.Join == nil {
+				t.Fatalf("a link given first answered %+v", got)
+			}
+			la.in.Store(true)
+			var done <-chan answer
+			if way == "the approval" {
+				const other = "https://accounts.example.com/directory"
+				la.directory.Store(other)
+				if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"}); got.Confirm == "" {
+					t.Fatalf("the account service was not asked about: %+v", got)
+				}
+				readOnly(t, dir)
+				done = la.connect(t, "/bootstrap/approve", map[string]string{"cyfr": home, "directory": other})
+			} else {
+				readOnly(t, dir)
+				done = la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
+			}
+			m := la.next(t)
+			if m.Type != TypeHome || m.Proxy == "" {
+				t.Fatalf("main heard %+v", m)
+			}
+			la.ready(home)
+			if got := answered(t, done); got.Next != "" || !strings.Contains(got.Error, "could not remember") {
+				t.Fatalf("answered %+v", got)
+			}
+			la.quiet(t)
+			la.mu.Lock()
+			joining, linked := la.joining, la.linked
+			la.mu.Unlock()
+			if joining != nil || linked != nil || !la.tunnels[0].isClosed() {
+				t.Fatalf("after the error: joining %v, linked %v, tunnel closed %v", joining, linked, la.tunnels[0].isClosed())
+			}
+			socks, err := proxy.SOCKS5("tcp", strings.TrimPrefix(m.Proxy, "socks5://"), nil, proxy.Direct)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := (&http.Client{Transport: &http.Transport{Dial: socks.Dial}}).Get(home + "/"); err == nil {
+				t.Error("the route served for the proposal still carries the CYFR")
+			}
+		})
+	}
+}
+
+// readOnly makes dir, the list's folder, refuse every write until the
+// test ends.
+func readOnly(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+}

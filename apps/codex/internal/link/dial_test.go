@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -311,8 +312,8 @@ func TestTheRelayIsAskedWhereTheLinkNamesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := relayOf(l.Tailcat); err != nil || got != "192.0.2.1:443" {
-		t.Fatalf("the vector's relay reads as %q, %v", got, err)
+	if got, name, err := relayOf(l.Tailcat); err != nil || got != "192.0.2.1:443" || name != "relay.example" {
+		t.Fatalf("the vector's relay reads as %q named %q, %v", got, name, err)
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -378,5 +379,45 @@ func TestACloseEndsAnAskInFlight(t *testing.T) {
 		}
 	case <-time.After(8 * time.Second):
 		t.Fatal("the ask ran on after the close")
+	}
+}
+
+// Behind a proxy that carries the relay's traffic, as the environment's
+// HTTPS_PROXY says, the relay is not asked: no connection is made, and the
+// answer is that of a relay reached. Run in a process of its own, whose
+// proxy lookup reads this environment first.
+func TestTheRelayIsNotAskedBehindAProxy(t *testing.T) {
+	if os.Getenv("CYFR_RELAY_PROXY_CHILD") != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestTheRelayIsNotAskedBehindAProxy$", "-test.count=1")
+		cmd.Env = append(os.Environ(), "CYFR_RELAY_PROXY_CHILD=1", "HTTPS_PROXY=http://127.0.0.1:9", "https_proxy=", "NO_PROXY=", "no_proxy=")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("the child answered %v:\n%s", err, out)
+		}
+		return
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	accepted := make(chan struct{}, 1)
+	go func() {
+		if c, err := ln.Accept(); err == nil {
+			c.Close()
+			accepted <- struct{}{}
+		}
+	}()
+	tun, err := OpenTunnel(relayedAt(t, ln.Addr().(*net.TCPAddr).Port), NewInstallKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tun.Close()
+	if err := tun.relayAnswers(context.Background()); err != nil {
+		t.Fatalf("behind a proxy the relay check answered %v", err)
+	}
+	select {
+	case <-accepted:
+		t.Fatal("a connection was made to the relay outside the proxy")
+	case <-time.After(300 * time.Millisecond): // sleep-ok: a dial made would have been accepted by now; none is the outcome
 	}
 }
