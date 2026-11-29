@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/link"
 )
 
 // backup runs `cyfr backup` in the scenario's project, and fails if the
@@ -497,5 +498,103 @@ func TestBackupWhoseStopAndStartFailSaysTheBuildsStayStopped(t *testing.T) {
 	said := "; 'cyfr up' starts it. These services are not started, since .env selects none of their profiles: builder, builder-guard; 'docker compose --profile builds up -d builder builder-guard' starts them."
 	if err == nil || !strings.Contains(err.Error(), "\nThe stack did not start again (") || !strings.HasSuffix(err.Error(), said) {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
+	}
+}
+
+// regionMount is the link service's volume as a read through the stack
+// mounts it: read only, where the link service keeps its region.
+func (s *updateScenario) regionMount() string {
+	return "--mount type=volume,source=" + filepath.Base(s.linkVolume()) + ",target=" + filepath.Dir(link.RegionFile) + ",readonly"
+}
+
+// A snapshot holds the relay region the link service keeps, read through
+// the stack from the volume that service alone mounts, mounted read only:
+// the part link-region, after the storage, which cyfr restore reads as the
+// link service reads its own.
+func TestBackupHoldsTheLinksRegion(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.backupScaffold()
+	s.linkRegion("7\n")
+	out, err := s.backup()
+	if err != nil {
+		t.Fatalf("cyfr backup answered %v\n%s", err, out)
+	}
+	dir := s.snapshotDir()
+	file := filepath.Join(dir, linkRegionPart)
+	if info, err := os.Lstat(file); err != nil || info.Mode().Perm() != 0600 || read(t, file) != "7\n" {
+		t.Errorf("%s holds %q (%v, %v), want the region's file at 0600", linkRegionPart, read(t, file), info, err)
+	}
+	var manifest snapshotManifest
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(dir, "snapshot.json"))), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"database", "database-wal", "storage", linkRegionPart, "scaffold", "keyring", ".env", "compose"}; !slices.Equal(manifest.Parts, want) {
+		t.Errorf("snapshot.json lists %v, want %v", manifest.Parts, want)
+	}
+	if snap, err := readSnapshot(dir); err != nil || snap.region != 7 {
+		t.Errorf("cyfr restore reads the backup's region as %v (%v), want 7", snap, err)
+	}
+	reads := slices.DeleteFunc(s.stackReads(), func(line string) bool { return !strings.Contains(line, "type=volume") })
+	if len(reads) != 1 || !strings.Contains(reads[0], s.regionMount()+" "+stackImage+" -C / -cf - -- var/lib/cyfr-link") || !strings.Contains(reads[0], "--entrypoint tar") || !strings.Contains(reads[0], "--cap-add DAC_READ_SEARCH") {
+		t.Errorf("the region was read through the stack by %q, want one read of the volume, read only:\n%s", reads, strings.Join(s.log(), "\n"))
+	}
+}
+
+// A CYFR whose link never started has no volume, and one whose volume
+// holds no region has no region: the snapshot holds none, a restore of it
+// puts none back, and no run mounts a volume that is not there, which
+// docker would make.
+func TestBackupWithNoRegionHoldsNone(t *testing.T) {
+	for name, prepare := range map[string]func(*updateScenario){
+		"no volume": func(*updateScenario) {},
+		"no region": func(s *updateScenario) { s.linkRegion("") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.backupScaffold()
+			prepare(s)
+			out, err := s.backup()
+			if err != nil {
+				t.Fatalf("cyfr backup answered %v\n%s", err, out)
+			}
+			dir := s.snapshotDir()
+			if got := read(t, filepath.Join(dir, linkRegionPart)); got != "<absent>" {
+				t.Errorf("the snapshot holds a region, %q", got)
+			}
+			snap, err := readSnapshot(dir)
+			if err != nil || snap.parts[linkRegionPart] || snap.region != 0 {
+				t.Errorf("cyfr restore reads the backup as %v (%v), want no region part", snap, err)
+			}
+			if !s.hasCall("volume ls -q --filter label=com.docker.compose.project=" + access.ProjectName(s.project) + " --filter label=com.docker.compose.volume=" + linkStateVolume) {
+				t.Errorf("the backup did not ask docker for the link's volume:\n%s", strings.Join(s.log(), "\n"))
+			}
+			mounted := slices.ContainsFunc(s.log(), func(line string) bool { return strings.Contains(line, "type=volume") })
+			if mounted != (name == "no region") {
+				t.Errorf("a run mounted a volume: %v:\n%s", mounted, strings.Join(s.log(), "\n"))
+			}
+		})
+	}
+}
+
+// A region the link service would not start on fails the snapshot, as
+// that service's own reader refuses it: no snapshot.json is written, and
+// the stack that ran is started again.
+func TestBackupFailsOnARegionThatDoesNotRead(t *testing.T) {
+	for name, content := range map[string]string{"no number": "eu\n", "zero": "0\n", "padded": "07\n", "two lines": "7\n7\n"} {
+		t.Run(name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.backupScaffold()
+			s.linkRegion(content)
+			out, err := s.backup()
+			if err == nil || !strings.Contains(err.Error(), "The snapshot failed: "+link.RegionFile+", where the link keeps its relay region, does not hold a region's number") || !strings.Contains(err.Error(), "The stack was started again") {
+				t.Fatalf("cyfr backup answered %v\n%s", err, out)
+			}
+			if got := read(t, filepath.Join(s.snapshotDir(), "snapshot.json")); got != "<absent>" {
+				t.Errorf("the failed snapshot holds snapshot.json: %s", got)
+			}
+			if !s.hasCall("ENGINE start backup") {
+				t.Errorf("the stack was not started again:\n%s", strings.Join(s.log(), "\n"))
+			}
+		})
 	}
 }

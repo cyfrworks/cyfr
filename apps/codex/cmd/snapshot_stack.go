@@ -137,11 +137,13 @@ func stackRunName(write bool) string {
 // stackCall is one run through the stack: its standard input (nil for
 // none), the container paths of the mounts it writes (nil for a read,
 // which writes none), and what consumes its standard output as it
-// arrives (nil discards it).
+// arrives (nil discards it). config is the image and the mounts it runs
+// with, the cyfr service's (the updater's) when nil.
 type stackCall struct {
 	stdin    io.Reader
 	writable []string
 	consume  func(io.Reader) error
+	config   *stackConfig
 }
 
 // runThroughStack is a read through the stack (runStack) whose standard
@@ -169,6 +171,10 @@ func (u *updater) runStack(base context.Context, call stackCall, program string,
 	// The bounds are read once, here: the watcher below outlives the run
 	// by up to a tick.
 	stall := stackReadStall
+	config := u.config
+	if call.config != nil {
+		config = call.config
+	}
 	ctx, cancel := context.WithTimeout(base, stackReadBackstop)
 	defer cancel()
 	write := call.writable != nil
@@ -193,7 +199,7 @@ func (u *updater) runStack(base context.Context, call stackCall, program string,
 	pr, pw := io.Pipe()
 	ran := make(chan error, 1)
 	go func() {
-		err := u.dockerRemoving(ctx, name, stdin, pw, stackRunArgs(name, u.config, call.stdin != nil, call.writable, program, args...)...)
+		err := u.dockerRemoving(ctx, name, stdin, pw, stackRunArgs(name, config, call.stdin != nil, call.writable, program, args...)...)
 		if err != nil {
 			pw.CloseWithError(runFailed{err})
 		} else {
@@ -244,9 +250,9 @@ func (u *updater) runStack(base context.Context, call stackCall, program string,
 	case err != nil && !errors.As(err, new(runFailed)):
 		return err
 	case runErr != nil && write:
-		return fmt.Errorf("the stack's %s through its image %s failed (%v)", what, u.config.image, runErr)
+		return fmt.Errorf("the stack's %s through its image %s failed (%v)", what, config.image, runErr)
 	case runErr != nil:
-		return fmt.Errorf("the stack's %s through its image %s failed (%v); a stack that never ran may lack the image: run 'cyfr up' or 'docker compose pull cyfr' first", what, u.config.image, runErr)
+		return fmt.Errorf("the stack's %s through its image %s failed (%v); a stack that never ran may lack the image: run 'cyfr up' or 'docker compose pull cyfr' first", what, config.image, runErr)
 	}
 	return nil
 }

@@ -106,7 +106,9 @@ func standInStackRead(ctx context.Context, c access.Call) (access.Result, error)
 }
 
 // parseStackRun reads stackRunArgs back: the binds mounted, the targets
-// of those mounted read only, the program and its arguments.
+// of those mounted read only, the program and its arguments. A named
+// volume the scenario keeps as a folder (volumes/<name> in the fake
+// docker's directory) is mounted as that folder; any other is left out.
 func parseStackRun(args []string) (binds []composeMount, readonly map[string]bool, program string, rest []string) {
 	readonly = map[string]bool{}
 	i := slices.Index(args, "--entrypoint")
@@ -127,6 +129,12 @@ func parseStackRun(args []string) (binds []composeMount, readonly map[string]boo
 				b.Source = value
 			case "target":
 				b.Target = value
+			}
+		}
+		if b.Type == "volume" {
+			kept := filepath.Join(os.Getenv("FAKE_DOCKER_DIR"), "volumes", b.Source)
+			if _, err := os.Stat(kept); err == nil {
+				b.Type, b.Source = "bind", kept
 			}
 		}
 		if b.Type == "bind" {
