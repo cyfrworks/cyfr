@@ -17,7 +17,6 @@ import (
 	"strings"
 
 	"github.com/cyfr/codex/internal/access"
-	"github.com/cyfr/codex/internal/release"
 )
 
 // The folders programs keep (a person's disk on the Locus service's
@@ -54,9 +53,10 @@ type keptHomes struct {
 }
 
 // keptIn answers the kept-homes mount of the configuration's Locus
-// service, the one whose image is the Locus image's repository, or nil
-// when the configuration runs no Locus service; problem says why a mount
-// there is one no snapshot can hold.
+// service, the service that mounts something at keptRoot, whatever image
+// it runs (a release's, or one built from the tree), or nil when no
+// service of the configuration does; problem says why a mount there is
+// one no snapshot can hold.
 func keptIn(config composeConfig) (kept *keptHomes, problem string) {
 	names := make([]string, 0, len(config.Services))
 	for name := range config.Services {
@@ -64,17 +64,13 @@ func keptIn(config composeConfig) (kept *keptHomes, problem string) {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		svc := config.Services[name]
-		if repository, _, _ := splitImageReference(svc.Image); normalizeRepository(repository) != release.RepoCyfrLocus {
-			continue
-		}
-		mounts, err := svc.mounts()
+		mounts, err := config.Services[name].mounts()
 		if err != nil {
 			return nil, err.Error()
 		}
 		i := slices.IndexFunc(mounts, func(m composeMount) bool { return path.Clean(m.Target) == keptRoot })
 		if i < 0 {
-			return nil, fmt.Sprintf("the Locus service %s mounts nothing at %s, where the folders programs keep lie", name, keptRoot)
+			continue
 		}
 		declared := mounts[i]
 		resolved := config.resolve([]composeMount{declared})

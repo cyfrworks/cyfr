@@ -15,9 +15,11 @@ import (
 )
 
 // addLocus gives the scenario's `compose config` answer the Locus service
-// as the shipped file declares it: the Locus image, its kept-homes mount
-// the homes volume, named after the project, and answers that volume's
-// folder in the fake docker, where a run through the stack mounts it.
+// as the shipped file declares it, on an image built from the tree as the
+// Compose proof's runtime case runs it (the service is known by its
+// kept-homes mount, not its image): its kept-homes mount the homes
+// volume, named after the project; and answers that volume's folder in
+// the fake docker, where a run through the stack mounts it.
 func (s *updateScenario) addLocus() string {
 	s.t.Helper()
 	raw, err := os.ReadFile(filepath.Join(s.fake, "config.out"))
@@ -30,7 +32,7 @@ func (s *updateScenario) addLocus() string {
 	}
 	name := access.ProjectName(s.project) + "_homes"
 	config["services"].(map[string]any)["locus"] = map[string]any{
-		"image":   "ghcr.io/cyfrworks/cyfr-locus:latest",
+		"image":   "cyfr-locus:built-from-the-tree",
 		"volumes": []map[string]any{{"type": "volume", "source": "homes", "target": keptRoot, "volume": map[string]any{}}},
 	}
 	config["volumes"] = map[string]any{"homes": map[string]any{"name": name}}
