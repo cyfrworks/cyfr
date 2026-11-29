@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -70,3 +71,18 @@ func (l *testLog) has(part string) bool {
 	}
 	return false
 }
+
+func equal(t *testing.T, what string, got, want any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%s: got %v; want %v", what, got, want)
+	}
+}
+
+// The listener's plain answers, as the tests read them.
+const (
+	okAnswer          = `{"v":3,"ok":true}`
+	malformedAnswer   = `{"v":3,"error":"malformed"}`
+	unavailableAnswer = `{"v":3,"error":"unavailable"}`
+	notFoundAnswer    = `{"v":3,"error":"not_found"}`
+)

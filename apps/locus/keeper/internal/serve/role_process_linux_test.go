@@ -21,6 +21,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/logx"
 	"github.com/cyfr/locus/keeper/internal/pool"
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/runtime"
 )
 
 // A Go role's process (package role), `cyfr-locus role runtime` from the
@@ -82,7 +83,9 @@ func newRuntimeRole(t *testing.T, reach string) *runtimeRole {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := pool.Spec{Name: "pruntime", First: 39011, Last: 39012, Reach: reach}
+	// The runtime role's pool is the keeper's runner pool, whose size its
+	// service asks for as it boots.
+	spec := pool.Spec{Name: runtime.RunnerPool, First: 39011, Last: 39012, Reach: reach}
 	k.s.pools[spec.Name] = pool.New(spec)
 	for uid := spec.First; uid <= spec.Last; uid++ {
 		k.s.accounts[uid] = Account{UID: uid, GID: uid, Name: strconv.Itoa(uid)}

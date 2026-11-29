@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
+//go:build !directlaunch
+
 package role
 
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +27,7 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/runtime"
 )
 
 // helperEnv names the service a re-run of this test binary boots as the
@@ -31,10 +35,15 @@ import (
 const helperEnv = "ROLE_TEST_SERVICE"
 
 // testServices are the services a helper boots: the runtime as the binary
-// serves it, and one whose owner fails outside any handler.
+// serves it (runtime_test.go plays the keeper it asks), a stand-in for it
+// that asks the keeper nothing, for what the role itself does whatever its
+// service, and one whose owner fails outside any handler.
 var testServices = map[string]Service{
 	"runtime": services["runtime"],
-	"failing-owner": func(Settings, *keeperclient.Client, *Log) (http.Handler, error) {
+	"stand-in": func(context.Context, Settings, runtime.Keeper, *Log) (http.Handler, error) {
+		return http.NotFoundHandler(), nil
+	},
+	"failing-owner": func(context.Context, Settings, runtime.Keeper, *Log) (http.Handler, error) {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			go func() { panic("an owner of the role's state failed") }()
 			w.WriteHeader(http.StatusAccepted)
@@ -44,7 +53,7 @@ var testServices = map[string]Service{
 
 func TestMain(m *testing.M) {
 	if name := os.Getenv(helperEnv); name != "" {
-		os.Exit(run("runtime", os.Environ(), os.Stdout, os.Stderr, testServices[name]))
+		os.Exit(run("runtime", nil, os.Environ(), os.Stdout, os.Stderr, testServices[name]))
 	}
 	os.Exit(m.Run())
 }
@@ -325,7 +334,7 @@ func (s *started) ended(t *testing.T) int {
 // channel is lost, saying so.
 func TestTheReadyLineNamesThePortTheRoleListensOn(t *testing.T) {
 	keeper, theirs, name := channelPair(t)
-	role := start(t, roleEnv(t, name, nil), "runtime", theirs)
+	role := start(t, roleEnv(t, name, nil), "stand-in", theirs)
 	p := port(t, role.ready)
 	resp, err := http.Get("http://127.0.0.1:" + p + "/worker/v1/status")
 	if err != nil {
@@ -539,7 +548,8 @@ func TestARoleWhoseListenerFailsEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	ended := make(chan int, 1)
-	go func() { ended <- serveUntil("runtime", ln, http.NotFoundHandler(), client, log) }()
+	k := keeperOf{lost: client.Lost(), cause: client.Cause, close: func() {}}
+	go func() { ended <- serveUntil("runtime", ln, http.NotFoundHandler(), k, log) }()
 	ln.Close()
 	select {
 	case code := <-ended:
