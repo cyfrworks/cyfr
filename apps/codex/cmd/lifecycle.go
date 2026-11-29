@@ -549,7 +549,7 @@ func initEnding(out io.Writer, screen bool) {
 	}
 	fmt.Fprintf(out, "Next: cyfr up. Then open %s to set up its first person.\n", hyperlink(out, setupLink(address, values)))
 	if !hasDisplay() {
-		fmt.Fprintln(out, sshTunnel(port))
+		fmt.Fprintln(out, sshTunnel(port, true))
 	}
 }
 
@@ -559,17 +559,23 @@ func initEnding(out io.Writer, screen bool) {
 // computer, whose browser then opens the link at the same private
 // address, a name under localhost that a browser takes to its own
 // loopback, where the tunnel listens, and, for someone with no other
-// computer, the tailnet address a phone opens.
-func sshTunnel(port int) string {
+// computer, the tailnet address a phone opens: invited says the lines
+// above already offered it (init's ending), so it is named, not offered
+// again.
+func sshTunnel(port int, invited bool) string {
 	account := ""
 	if u, err := user.Current(); err == nil {
 		account = u.Username
 	}
 	host, _ := os.Hostname()
 	p := strconv.Itoa(port)
+	tailnet := "run cyfr access browser tailnet"
+	if invited {
+		tailnet = "that tailnet address"
+	}
 	return "The first person is set up in a browser, not from this terminal alone.\n" +
 		"From another computer: ssh -L " + p + ":127.0.0.1:" + p + " " + account + "@" + host + ", then open the link there.\n" +
-		"With no other computer: cyfr access browser tailnet (it needs a Tailscale account), then open the setup link it gives on your phone or tablet."
+		"With no other computer: " + tailnet + " (needs a Tailscale account); your phone opens its link."
 }
 
 // initProject is cyfr init in the working directory; step, when set, is
@@ -1103,7 +1109,7 @@ func setupNext(out io.Writer, head access.Head, words access.Words) {
 	default:
 		fmt.Fprintf(out, "Open %s to set up its first person.\n", opens)
 		if head.Browser == access.BrowserNone && !hasDisplay() {
-			fmt.Fprintln(out, sshTunnel(head.Port))
+			fmt.Fprintln(out, sshTunnel(head.Port, false))
 		}
 	}
 }

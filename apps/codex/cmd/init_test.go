@@ -343,7 +343,7 @@ func TestInitEndsWithTheSSHLineOnAMachineWithNoDisplay(t *testing.T) {
 		if !display {
 			want += "The first person is set up in a browser, not from this terminal alone.\n" +
 				"From another computer: ssh -L 4000:127.0.0.1:4000 " + account.Username + "@" + host + ", then open the link there.\n" +
-				"With no other computer: cyfr access browser tailnet (it needs a Tailscale account), then open the setup link it gives on your phone or tablet.\n"
+				"With no other computer: that tailnet address (needs a Tailscale account); your phone opens its link.\n"
 		}
 		if !strings.HasSuffix(out.String(), want) {
 			t.Errorf("with a display %v init printed:\n%s\nwant it to end on:\n%s", display, out.String(), want)

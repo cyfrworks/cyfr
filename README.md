@@ -113,8 +113,9 @@ cyfr up
 # makes you its first person and its administrator. Prism, your
 # athanor's chat, is there from then on.
 
-# Grant a component the vault entries it needs: on Components, open
-# c:local.claude and choose Grant access
+# Grant a component the vault entries it needs: on Components (a page
+# of the dev view: Settings, Preferences, Mode), open c:local.claude and
+# choose Grant access
 
 # This command line calls CYFR with an API key: make one on the API Keys
 # page (the preset "Build components" also registers and builds)
@@ -452,10 +453,10 @@ The first person is made in a browser or on the machine's own screen, never from
 ```
 The first person is set up in a browser, not from this terminal alone.
 From another computer: ssh -L 4000:127.0.0.1:4000 <account>@<this machine's name>, then open the link there.
-With no other computer: cyfr access browser tailnet (it needs a Tailscale account), then open the setup link it gives on your phone or tablet.
+With no other computer: that tailnet address (needs a Tailscale account); your phone opens its link.
 ```
 
-`cyfr access browser tailnet` prints a link that approves the machine in your Tailscale account, which any browser opens, your phone's too; run before `cyfr up` it ends on `Next: cyfr up. Then open <setup link> to set up its first person.`, at the new address. On a first start, with no one set up yet, `cyfr up` ends on the same step: `Open <setup link> to set up its first person.`, the three lines beside it as above, or, with a tailnet address, `Open <setup link> on your phone or laptop, with Tailscale on, to set up its first person.` A later start prints `CYFR server started.` and Prism's addresses alone: on this computer, and in a browser when CYFR has a browser address. Run again in a project whose `.env` exists, `cyfr init` prints `Added to .env: <names>.` when it added keys `.env` lacked, and ends `Next: cyfr up.`
+What a tailnet address needs of you is under **A tailnet address** below. On a first start, with no one set up yet, `cyfr up` ends on the same step: `Open <setup link> to set up its first person.`, the same three lines beside it, the third naming `cyfr access browser tailnet`, or, with a tailnet address, `Open <setup link> on your phone or laptop, with Tailscale on, to set up its first person.` A later start prints `CYFR server started.` and Prism's addresses alone: on this computer, and in a browser when CYFR has a browser address. Run again in a project whose `.env` exists, `cyfr init` prints `Added to .env: <names>.` when it added keys `.env` lacked, and ends `Next: cyfr up.`
 
 `cyfr init` mints every key the stack needs into `.env`: `CYFR_SECRET_KEY_BASE`, `CYFR_LOCUS_BACKENDS_KEY`, the [execution worker](#execution-workers)'s root `CYFR_LOCUS_RUNTIME_ROOT` with the `LOCUS_RUNTIME_KEY` derived from it for the worker's service id (`wrk_locus` unless `.env` names another `LOCUS_RUNTIME_SERVICE_ID`), the [builds](#builds) key `CYFR_LOCUS_BUILDS_KEY`, and the setup token `CYFR_SETUP_TOKEN`, which nothing removes. It also assigns [`CYFR_CORS_ALLOWED_ORIGINS`](#cors-allowlist) the empty allowlist, which admits no cross-origin caller and which the shipped stack's same-origin clients never notice. Run in a project whose `.env` already exists, it adds only the keys `.env` lacks and never rewrites one: with no root and no service key it mints both, with a root alone it derives the service key from it. A service key with no root beside it, or one the root beside it does not derive, is refused with a sentence naming the fix, and nothing is written.
 
@@ -619,7 +620,7 @@ Builds are on after `cyfr init`: it writes `CYFR_LOCUS_BUILDS_KEY` into `.env`, 
 
 ### Reaching Prism on the server
 
-Prism is served by the same endpoint as everything else, at CYFR's address: `https://<machine>.<tailnet>.ts.net/` from any device on your tailnet, or `https://<your domain>/` with a domain address, through Caddy or your own proxy, and on the server's own machine at its private address. With no browser address, CYFR answers on the server's loopback alone; forward it over SSH from another computer (with none, give CYFR a tailnet address and open it on your phone or tablet):
+Prism is served by the same endpoint as everything else, at CYFR's address: `https://<machine>.<tailnet>.ts.net/` from any device on your tailnet, or `https://<your domain>/` with a domain address, through Caddy or your own proxy, and on the server's own machine at its private address. With no browser address, CYFR answers on the server's loopback alone; forward it over SSH from another computer (with none, give CYFR a tailnet address, **A tailnet address** above):
 
 ```bash
 ssh -L 4000:127.0.0.1:4000 <user>@<server>

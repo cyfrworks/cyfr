@@ -519,6 +519,11 @@ defmodule PrismWeb.ConsentSheetComponentTest do
              "/a/home/components?" <>
                URI.encode_query(%{"ref" => "catalyst:local.sheet-model", "setup" => "true"})
            ]
+
+    # With no athanor to link at, the words say where the page is.
+    assert texts(sheet(plan), ~s(span[data-test="grant-update"])) == [
+             "Update catalyst:local.sheet-model to 1.4.0 on the Components page, in the dev view (Settings, Preferences, Mode)"
+           ]
   end
 
   # ---------------------------------------------------------------------------

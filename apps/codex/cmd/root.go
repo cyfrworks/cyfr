@@ -317,33 +317,42 @@ func explainConsentError(err error) (string, bool) {
 	if !errors.As(err, &ce) {
 		return "", false
 	}
-	return formatConsentError(ce.Tag, ce.Payload, grantPage), true
+	return formatConsentError(ce, func(ref string) string { return grantPage(ce, ref) }), true
 }
 
-// page answers the address of the page that grants a component, "" when
-// it cannot say (grantPage); only a grant's refusal asks it.
-func formatConsentError(tag string, payload map[string]any, page func(ref string) string) string {
+// formatConsentError is ce as a person reads it. page answers the address
+// that opens a component's grant, "" when it cannot say (grantPage); only
+// a refusal whose next step is that page asks it. A refusal that names
+// no component is the server's own sentence.
+func formatConsentError(ce *mcp.ConsentError, page func(ref string) string) string {
+	tag, payload := ce.Tag, ce.Payload
 	switch tag {
 	case "setup_required":
 		ref, _ := payload["node_ref"].(string)
 		need, _ := payload["need"].(string)
-		if need != "" {
-			return fmt.Sprintf("Setup required: %s needs a vault entry for %q.\n  %s", ref, need, grantHint(ref, page))
+		switch {
+		case ref == "":
+			return ce.Message
+		case need != "":
+			return fmt.Sprintf("Setup required: %s needs a vault entry for %q.\n  %s", ref, need, grantHint(ref, ce.Profile, page))
 		}
-		return fmt.Sprintf("Setup required: %s is not ready.\n  %s", ref, grantHint(ref, page))
+		return fmt.Sprintf("Setup required: %s is not ready.\n  %s", ref, grantHint(ref, ce.Profile, page))
 
 	case "consent_required":
 		// The payload names its cause and the component (Sanctum.Consent's
 		// errors), so each refusal reads as itself.
 		ref, _ := payload["ref"].(string)
+		if ref == "" {
+			return ce.Message
+		}
 		switch cause, _ := payload["cause"].(string); cause {
 		case "no_grant":
-			return fmt.Sprintf("%s has not been granted.\n  %s", ref, grantHint(ref, page))
+			return fmt.Sprintf("%s has not been granted.\n  %s", ref, grantHint(ref, ce.Profile, page))
 		case "revoked":
-			return fmt.Sprintf("Your grant for %s was revoked.\n  %s", ref, grantHint(ref, page))
+			return fmt.Sprintf("Your grant for %s was revoked.\n  %s", ref, grantHint(ref, ce.Profile, page))
 		default:
 			rev, _ := payload["current_revision"].(float64)
-			return fmt.Sprintf("%s asks for more than your grant holds (consent rev %.0f).\n  %s", ref, rev, grantHint(ref, page))
+			return fmt.Sprintf("%s asks for more than your grant holds (consent rev %.0f).\n  %s", ref, rev, grantHint(ref, ce.Profile, page))
 		}
 
 	case "consent_conflict":
@@ -375,30 +384,50 @@ func formatConsentError(tag string, payload map[string]any, page func(ref string
 	return ""
 }
 
+// componentsPage names the page that grants, for a person in either
+// view: the everyday view's menu and Search leave Components out.
+const componentsPage = "Components (a page of the dev view: Settings, Preferences, Mode)"
+
 // grantHint is the next step for a component the person has not granted:
 // the grant sheet, on the screen, since the command line grants nothing.
-// It gives the sheet's own address, which opens in either view; when page
-// cannot say it, the hint names the page and where its view is chosen,
-// since the everyday view's menu and Search leave Components out.
-func grantHint(ref string, page func(ref string) string) string {
+// It gives the sheet's own address, which opens in either view, where that
+// address opens this grant: a reference with no version, under the
+// default profile. The page's Grant access grants what the newest
+// installed version asks, as the default grant, so a reference pinned to
+// a version and a named profile are told that and given no address; so is
+// a grant whose address page cannot say.
+func grantHint(ref, profile string, page func(ref string) string) string {
+	name, version := ref, ""
+	if strings.Count(ref, ":") == 2 {
+		at := strings.LastIndex(ref, ":")
+		name, version = ref[:at], ref[at+1:]
+	}
+	switch {
+	case profile != "":
+		return "No page grants a named profile yet: on " + componentsPage + ", " + name + "'s Grant access makes your default grant, not " + profile + "'s."
+	case version != "":
+		return "Grant it in CYFR: on " + componentsPage + ", open " + name + " and choose Grant access, which grants what its newest version asks; this one is " + version + "."
+	}
 	if at := page(ref); at != "" {
 		return "Grant it in CYFR: open " + at + " and choose what to grant."
 	}
-	return "Grant it in CYFR: on Components (a page of the dev view: Settings, Preferences, Mode), open " + ref + " and choose Grant access."
+	return "Grant it in CYFR: on " + componentsPage + ", open " + ref + " and choose Grant access."
 }
 
-// grantPageDeadline bounds the one call a refused grant's hint makes.
+// grantPageDeadline bounds the one read a refused grant's hint makes.
 const grantPageDeadline = 5 * time.Second
 
-// grantPage is the address that opens ref's grant sheet at the CYFR this
-// command asked: the Components page of the caller's athanor, whose route
-// athanor.get answers. "" when the route cannot be read.
-func grantPage(ref string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), grantPageDeadline)
-	defer cancel()
-	client := newClient()
-	client.Confirm = nil
-	result, err := client.CallTool(ctx, ops.Athanor, ops.AthanorGetArgs{})
+// grantPage is the address that opens ref's grant sheet at the CYFR that
+// refused: the Components page of the caller's athanor, whose route
+// athanor.get answers there (ConsentError.Read). The address is that
+// CYFR's scheme, host and port alone, never a URL's user information.
+// "" when the route cannot be read.
+func grantPage(ce *mcp.ConsentError, ref string) string {
+	asked, err := url.Parse(ce.Address())
+	if err != nil || asked.Host == "" {
+		return ""
+	}
+	result, err := ce.Read(grantPageDeadline, ops.Athanor, ops.AthanorGetArgs{})
 	if err != nil {
 		return ""
 	}
@@ -407,7 +436,7 @@ func grantPage(ref string) string {
 		return ""
 	}
 	query := strings.ReplaceAll(url.Values{"ref": {ref}}.Encode(), "%3A", ":")
-	return strings.TrimRight(client.BaseURL, "/") + "/a/" + url.PathEscape(route) + "/components?" + query + "&setup=true"
+	return asked.Scheme + "://" + asked.Host + "/a/" + url.PathEscape(route) + "/components?" + query + "&setup=true"
 }
 
 // The terminal a wait for a fresh confirmation talks to: whether there is
@@ -444,7 +473,7 @@ func (w *confirmationWait) wait(ctx context.Context, pending *mcp.ConsentError, 
 	if again {
 		fmt.Fprintf(w.out, "Not confirmed yet: %s is still waiting.\n", confirmation.Ref(id))
 	} else {
-		fmt.Fprintln(w.out, formatConsentError(pending.Tag, pending.Payload, nil))
+		fmt.Fprintln(w.out, formatConsentError(pending, nil))
 	}
 	var expired <-chan time.Time
 	if expires {

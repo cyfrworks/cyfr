@@ -1331,6 +1331,14 @@ defmodule PrismWeb.AquaLiveTest do
                  "revoke the damaged profile and grant it again."
              )
 
+      # Setup's line sends the person to Components by a link, which the
+      # lite view's menu and Search leave out.
+      assert has_element?(
+               view,
+               ~s([data-test="setup-consent-damaged"] a[href$="/components"]),
+               "Components"
+             )
+
       refute render(view) =~ "the model has no key yet"
       refute has_element?(view, ~s(#aqua-card-aqua a[data-test="connect"]))
       refute has_element?(view, "#aqua-card-aqua button[phx-click=open_consent]")

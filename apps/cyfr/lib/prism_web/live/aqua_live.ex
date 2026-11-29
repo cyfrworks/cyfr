@@ -1107,7 +1107,16 @@ defmodule PrismWeb.AquaLive do
                 {standing_line(brain)}
               </span>
               <span
-                :if={brain.state in [:consent_damaged, :consent_unavailable, :model_unavailable]}
+                :if={brain.state == :consent_damaged}
+                data-test="setup-consent-damaged"
+                class="text-amber-300"
+              >
+                its consent is damaged: revoke it on
+                <.link navigate={PrismWeb.Focus.path(@athanor, "/components")} class="underline">Components</.link>
+                and grant it again
+              </span>
+              <span
+                :if={brain.state in [:consent_unavailable, :model_unavailable]}
                 class="text-amber-300"
               >
                 {unready_line(brain.state)}
@@ -1438,9 +1447,6 @@ defmodule PrismWeb.AquaLive do
   defp need_line(%{reason: reason}) when is_binary(reason), do: "a key: " <> reason
   defp need_line(%{qualifier: provider}) when is_binary(provider), do: "a key from " <> provider
   defp need_line(_need), do: "a key"
-
-  defp unready_line(:consent_damaged),
-    do: "its consent is damaged: revoke it on Components and grant it again"
 
   defp unready_line(:consent_unavailable), do: "its consent cannot be read right now — try again"
   defp unready_line(:model_unavailable), do: "it cannot be read right now — try again"
