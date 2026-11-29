@@ -146,22 +146,27 @@ func (h *HostClient) report(ctx context.Context, c Credentials, boot, hostURL, c
 // code of the keeper's refusal of it where CYFR has words for one
 // (workerapi.Reported), and the memory limit that ended it, if one did.
 func (h *HostClient) runnerExited(ctx context.Context, c Credentials, boot string, at at, runner string, attempts []string, refusal string, memory *string, count *Count, log Logger) (reported, string) {
+	body, err := exitBody(at.member, runner, attempts, refusal, memory)
+	if err != nil {
+		return reportedNot, "malformed"
+	}
+	return h.report(ctx, c, boot, at.hostURL, "runner_exited", body, count, log)
+}
+
+// exitBody is a runner_exited report's body.
+func exitBody(member, runner string, attempts []string, refusal string, memory *string) ([]byte, error) {
 	named := make([]any, len(attempts))
 	for i, a := range attempts {
 		named[i] = a
 	}
-	args := map[string]any{"member": at.member, "runner": runner, "attempts": named}
+	args := map[string]any{"member": member, "runner": runner, "attempts": named}
 	if workerapi.Reported(refusal) {
 		args["refusal"] = refusal
 	}
 	if memory != nil {
 		args["memory"] = *memory
 	}
-	body, err := wirejson.Write(workerwire.RequestBody("runner_exited", args))
-	if err != nil {
-		return reportedNot, "malformed"
-	}
-	return h.report(ctx, c, boot, at.hostURL, "runner_exited", body, count, log)
+	return wirejson.Write(workerwire.RequestBody("runner_exited", args))
 }
 
 // reportEvents posts one batch of the runners' operator events, at most
@@ -169,6 +174,15 @@ func (h *HostClient) runnerExited(ctx context.Context, c Credentials, boot strin
 // (Prima.HostAPI.report_events_args/1): each record an event's name,
 // measurements and metadata.
 func (h *HostClient) reportEvents(ctx context.Context, c Credentials, boot string, events []runnerwire.Event, count *Count, log Logger) (reported, string) {
+	body, err := eventsBody(events)
+	if err != nil {
+		return reportedNot, "malformed"
+	}
+	return h.report(ctx, c, boot, c.HostURL, "report_events", body, count, log)
+}
+
+// eventsBody is a report_events batch's body.
+func eventsBody(events []runnerwire.Event) ([]byte, error) {
 	records := make([]any, len(events))
 	for i, e := range events {
 		measurements := map[string]any{}
@@ -181,11 +195,7 @@ func (h *HostClient) reportEvents(ctx context.Context, c Credentials, boot strin
 		}
 		records[i] = map[string]any{"name": e.Name, "measurements": measurements, "metadata": metadata}
 	}
-	body, err := wirejson.Write(workerwire.RequestBody("report_events", map[string]any{"events": records}))
-	if err != nil {
-		return reportedNot, "malformed"
-	}
-	return h.report(ctx, c, boot, c.HostURL, "report_events", body, count, log)
+	return wirejson.Write(workerwire.RequestBody("report_events", map[string]any{"events": records}))
 }
 
 // at is the member an assignment was issued by and the address its host

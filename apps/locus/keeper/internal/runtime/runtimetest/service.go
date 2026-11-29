@@ -59,7 +59,14 @@ const attemptKeysLabel = "cyfr-locus/v1/runtime/attempt-keys"
 // under s's dispatch seal key to that attempt.
 func SealedKeys(t testing.TB, s ServiceKey, a Attempt) string {
 	t.Helper()
-	named, err := wirejson.Write(map[string]any(a.Keys.Attempt))
+	attempt := map[string]any{}
+	for k, v := range a.Keys.Attempt {
+		if n, isCount := v.(uint64); isCount {
+			v = int(n)
+		}
+		attempt[k] = v
+	}
+	named, err := wirejson.Write(attempt)
 	if err != nil {
 		t.Fatal(err)
 	}

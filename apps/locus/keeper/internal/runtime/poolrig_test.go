@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -783,13 +782,6 @@ func (p *poolRig) assign(h *Handle, athanor string, c []byte) string {
 func (p *poolRig) gone(h *Handle) Gone {
 	p.t.Helper()
 	return p.until(of(h, PoolGone), "runner "+h.ID()+"'s end").Gone
-}
-
-func equal(t *testing.T, what string, got, want any) {
-	t.Helper()
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("%s: got %v; want %v", what, got, want)
-	}
 }
 
 var errTest = errors.New("the test's")
