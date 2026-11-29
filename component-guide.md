@@ -505,7 +505,7 @@ See the bundled `seed/components/formulas/local/list-models` formula for a produ
 
 ## Manifest (`cyfr-manifest.json`)
 
-The manifest is the component's machine-readable contract. `needs` and `caps` are the component's *ask* — rendered on the consent sheet when an operator grants the component (on the Components page, open it and choose **Grant access**). A name-level `<ref>` grants what the newest installed version asks for; one pinned to an installed version, what that version asks for.
+The manifest is the component's machine-readable contract. `needs` and `caps` are the component's *ask* — rendered on the consent sheet when an operator grants the component (on the Components page, a page of the dev view: Settings, Preferences, Mode, open it and choose **Grant access**). A name-level `<ref>` grants what the newest installed version asks for; one pinned to an installed version, what that version asks for.
 
 ### Field Reference
 
