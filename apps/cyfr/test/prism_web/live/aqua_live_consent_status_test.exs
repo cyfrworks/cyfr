@@ -40,6 +40,7 @@ defmodule PrismWeb.AquaLiveConsentStatusTest do
   defp warning(ref, state, gaps) do
     html =
       render_component(&AquaLive.consent_status/1, stale_consents: {:ok, [row(ref, state, gaps)]})
+
     {html, texts(html, ~s([id="aqua-consent-drift-#{ref}"] p))}
   end
 
