@@ -394,8 +394,9 @@ const componentsPage = "Components (a page of the dev view: Settings, Preference
 // address opens this grant: a reference with no version, under the
 // default profile. The page's Grant access grants what the newest
 // installed version asks, as the default grant, so a reference pinned to
-// a version and a named profile are told that and given no address; so is
-// a grant whose address page cannot say.
+// a version and a profile named other than default are told what that
+// button grants, with no address and no instruction to press it; a grant
+// whose address page cannot say gets the page's name.
 func grantHint(ref, profile string, page func(ref string) string) string {
 	name, version := ref, ""
 	if strings.Count(ref, ":") == 2 {
@@ -403,10 +404,10 @@ func grantHint(ref, profile string, page func(ref string) string) string {
 		name, version = ref[:at], ref[at+1:]
 	}
 	switch {
-	case profile != "":
+	case profile != "" && profile != "default":
 		return "No page grants a named profile yet: on " + componentsPage + ", " + name + "'s Grant access makes your default grant, not " + profile + "'s."
 	case version != "":
-		return "Grant it in CYFR: on " + componentsPage + ", open " + name + " and choose Grant access, which grants what its newest version asks; this one is " + version + "."
+		return "On " + componentsPage + ", " + name + "'s Grant access grants what its newest version asks, which is this grant only if " + version + " is the newest."
 	}
 	if at := page(ref); at != "" {
 		return "Grant it in CYFR: open " + at + " and choose what to grant."

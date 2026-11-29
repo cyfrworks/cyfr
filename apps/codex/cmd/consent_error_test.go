@@ -679,15 +679,19 @@ func TestFormatConsentError_AnAddressOnlyWhereItOpensThisGrant(t *testing.T) {
 		{"pinned", &mcp.ConsentError{Tag: "setup_required",
 			Payload: map[string]any{"node_ref": "catalyst:local.shelf:1.0.1", "need": "SHELF_KEY"}},
 			"Setup required: catalyst:local.shelf:1.0.1 needs a vault entry for \"SHELF_KEY\".\n" +
-				"  Grant it in CYFR: " + on + "open catalyst:local.shelf and choose Grant access, which grants what its newest version asks; this one is 1.0.1.", 0},
+				"  On Components (a page of the dev view: Settings, Preferences, Mode), catalyst:local.shelf's Grant access grants what its newest version asks, which is this grant only if 1.0.1 is the newest.", 0},
 		{"pinned, with build metadata", &mcp.ConsentError{Tag: "setup_required",
 			Payload: map[string]any{"node_ref": "catalyst:local.shelf:1.0.1+b.2"}},
 			"Setup required: catalyst:local.shelf:1.0.1+b.2 is not ready.\n" +
-				"  Grant it in CYFR: " + on + "open catalyst:local.shelf and choose Grant access, which grants what its newest version asks; this one is 1.0.1+b.2.", 0},
+				"  On Components (a page of the dev view: Settings, Preferences, Mode), catalyst:local.shelf's Grant access grants what its newest version asks, which is this grant only if 1.0.1+b.2 is the newest.", 0},
 		{"a named profile", &mcp.ConsentError{Tag: "consent_required", Profile: "staging",
 			Payload: map[string]any{"cause": "shape_moved", "ref": "catalyst:local.shelf", "current_revision": float64(3)}},
 			"catalyst:local.shelf asks for more than your grant holds (consent rev 3).\n" +
 				"  No page grants a named profile yet: " + on + "catalyst:local.shelf's Grant access makes your default grant, not staging's.", 0},
+		{"the profile named default", &mcp.ConsentError{Tag: "consent_required", Profile: "default",
+			Payload: map[string]any{"cause": "no_grant", "ref": "catalyst:local.shelf"}},
+			"catalyst:local.shelf has not been granted.\n" +
+				"  Grant it in CYFR: open http://cyfr.example/a/@me/components?ref=catalyst:local.shelf&setup=true and choose what to grant.", 1},
 		{"plain", &mcp.ConsentError{Tag: "setup_required",
 			Payload: map[string]any{"node_ref": "catalyst:local.shelf", "need": "SHELF_KEY"}},
 			"Setup required: catalyst:local.shelf needs a vault entry for \"SHELF_KEY\".\n" +
