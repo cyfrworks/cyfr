@@ -17,6 +17,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
+	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -35,6 +36,25 @@ type relayEnd struct {
 	written []byte
 	closed  bool
 	wake    chan struct{}
+	// sent is the seq of the runner's next frame.
+	sent uint64
+	// gateAt, when not 0, holds the write it counts down to until gate
+	// closes, its bytes handed to gated as it is held: a write the relay is
+	// in.
+	gateAt int
+	gate   chan struct{}
+	gated  chan []byte
+}
+
+// holdWrite holds the relay's k-th write from now, 1 its next, answering
+// the bytes it holds once it is held, and the release.
+func (e *relayEnd) holdWrite(k int) (<-chan []byte, func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.gateAt, e.gate, e.gated = k, make(chan struct{}), make(chan []byte, 1)
+	gate := e.gate
+	var once sync.Once
+	return e.gated, func() { once.Do(func() { close(gate) }) }
 }
 
 func (e *relayEnd) Next(context.Context) (keeperclient.Event, error) {
@@ -47,6 +67,16 @@ func (e *relayEnd) Write(_ context.Context, stream byte, data []byte) error {
 		e.t.Errorf("the relay wrote on stream %d", stream)
 	}
 	e.mu.Lock()
+	if e.gateAt > 0 {
+		e.gateAt--
+		if e.gateAt == 0 {
+			gate, gated := e.gate, e.gated
+			e.mu.Unlock()
+			gated <- append([]byte(nil), data...)
+			<-gate
+			e.mu.Lock()
+		}
+	}
 	defer e.mu.Unlock()
 	if e.closed {
 		return keeperclient.ErrRelayClosed
@@ -96,7 +126,13 @@ const relayRunner = "runner_relay_test"
 
 func newRelayRig(t *testing.T, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
-	host := runtimetest.Start(t)
+	return relayOn(t, runtimetest.Start(t), NewCount(int64(locusroles.Runtime.Memory.Answering)), options...)
+}
+
+// relayOn is a relay rig on host, its relay counting under count, as each
+// runner's relay of one service counts under the service's one count.
+func relayOn(t *testing.T, host *runtimetest.Host, count *Count, options ...func(*runtimetest.AttemptOptions)) *relayRig {
+	t.Helper()
 	o := runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Component: []byte("component")}
 	for _, option := range options {
 		option(&o)
@@ -107,8 +143,7 @@ func newRelayRig(t *testing.T, options ...func(*runtimetest.AttemptOptions)) *re
 		t.Fatal(err)
 	}
 	end := &relayEnd{t: t, channel: channel, wake: make(chan struct{}, 1)}
-	r := &relayRig{t: t, host: host, count: NewCount(int64(locusroles.Runtime.Memory.Answering)), log: &testLog{},
-		end: end, attempt: a}
+	r := &relayRig{t: t, host: host, count: count, log: &testLog{}, end: end, attempt: a}
 	r.relay = startRelay(RelayParams{Options: RelayOptions{Host: NewHostClient(), Count: r.count},
 		Runner: relayRunner, Spawn: end, Log: r.log})
 	t.Cleanup(func() { r.relay.stop(); <-r.relay.done })
@@ -154,6 +189,12 @@ func (r *relayRig) fieldsOf(tsMs int64, over map[string]any) macenvelope.Message
 // send writes c as the runner would, signed and sealed under the attempt's
 // keys unless c names others.
 func (r *relayRig) send(c call) {
+	r.t.Helper()
+	r.sendCall(c)
+}
+
+// sendCall sends c and answers its seq and its header's fields.
+func (r *relayRig) sendCall(c call) (uint64, macenvelope.Message) {
 	r.t.Helper()
 	callKey, sealKey := r.attempt.Keys.Call, r.attempt.Keys.Seal
 	if !c.callKey.Zero() {
@@ -201,18 +242,28 @@ func (r *relayRig) send(c call) {
 	if c.frameOp != "" {
 		op = c.frameOp
 	}
-	data, err := r.end.channel.Encode(runnerwire.Frame{Kind: runnerwire.KindHostCall, Attempt: r.attempt.Assignment.Attempt,
+	seq := r.frame(runnerwire.Frame{Kind: runnerwire.KindHostCall, Attempt: r.attempt.Assignment.Attempt,
 		Op: op, Header: header, Body: []byte(sealed)})
+	return seq, fields
+}
+
+// frame sends f as the runner's next frame, and answers its seq.
+func (r *relayRig) frame(f runnerwire.Frame) uint64 {
+	r.t.Helper()
+	data, err := r.end.channel.Encode(f)
 	if err != nil {
-		r.t.Fatalf("the runner's end refused to send the call: %v", err)
+		r.t.Fatalf("the runner's end refused to send %v: %v", f, err)
 	}
+	seq := r.end.sent
+	r.end.sent++
 	r.relay.deliver(data)
+	return seq
 }
 
 // until waits for the service's frame that pred takes, keeping the others.
 func (r *relayRig) until(what string, pred func(runnerwire.Frame) bool) runnerwire.Frame {
 	r.t.Helper()
-	deadline := time.After(30 * time.Second)
+	deadline := time.After(bounded)
 	for {
 		r.seen = append(r.seen, r.end.frames()...)
 		for i, f := range r.seen {
@@ -233,7 +284,7 @@ func (r *relayRig) until(what string, pred func(runnerwire.Frame) bool) runnerwi
 			}
 			r.t.Fatalf("the relay ended (%v) before %s; it wrote %v", r.relay.cause, what, r.seen)
 		case <-deadline:
-			r.t.Fatalf("no %s within 30 s; the service wrote %v", what, r.seen)
+			r.t.Fatalf("no %s within %v; the service wrote %v", what, bounded, r.seen)
 		}
 	}
 }
@@ -515,5 +566,51 @@ func TestABodyAsDeepAsARunnerSendsIsPostedAndOneDeeperClosesTheChannel(t *testin
 	}
 	if n := len(r.host.Requests("")); n != 0 {
 		t.Fatalf("CYFR saw %d calls of a body past the bound", n)
+	}
+}
+
+// A call whose body is past the host API's bound, which CYFR refuses and
+// the runner never sends, closes the channel before it is opened, nothing of
+// it posted; one at the bound is posted. A sealed body is unpadded
+// base64url, whose length is never one more than a multiple of four, so the
+// bound's 1,048,576 is reached exactly and the smallest body past it is two
+// bytes past.
+func TestABodyPastTheHostAPIsBoundClosesTheChannelUnopened(t *testing.T) {
+	r := newRelayRig(t)
+	fields := r.fieldsOf(0, nil)
+	body := func(pad int) []byte {
+		return []byte(`{"v":3,"op":"renew","args":{"attempts":[],"pad":"` + strings.Repeat("a", pad) + `"}}`)
+	}
+	sealedLen := func(pad int) int {
+		sealed, err := workerauth.SealCall(r.attempt.Keys.Seal, workerauth.Body, fields, body(pad))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(sealed)
+	}
+	at := hostapi.MaxBodyBytes*3/4 - len(body(0))
+	for sealedLen(at) < hostapi.MaxBodyBytes {
+		at++
+	}
+	for sealedLen(at) > hostapi.MaxBodyBytes {
+		at--
+	}
+	if sealedLen(at) != hostapi.MaxBodyBytes {
+		t.Fatalf("no body seals to the bound's %d bytes", hostapi.MaxBodyBytes)
+	}
+	r.send(call{op: "renew", plaintext: body(at)})
+	if f := r.until("the answer at the bound", answerTo(0)); f.Status != 200 {
+		t.Fatalf("a body at the bound was answered %d", f.Status)
+	}
+	past := at + 1
+	if n := sealedLen(past); n != hostapi.MaxBodyBytes+2 {
+		t.Fatalf("the smallest body past the bound seals to %d bytes", n)
+	}
+	r.send(call{op: "renew", plaintext: body(past)})
+	if f := r.until("the channel's close", isClose); f.Reason != "malformed_call" {
+		t.Fatalf("a body past the bound closed the channel for %q", f.Reason)
+	}
+	if n := len(r.host.Requests("renew")); n != 1 {
+		t.Fatalf("CYFR saw %d renews; the body past the bound reached it", n)
 	}
 }

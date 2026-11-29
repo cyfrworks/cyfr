@@ -21,9 +21,11 @@ import (
 )
 
 // HostClient posts host calls to CYFR's host API (Prima.HostAPI): a
-// runner's, which its relay hands over signed and sealed (Post), and, from
-// the slices that follow, the service's own. Every call reaches CYFR from
-// the service, never from a runner.
+// runner's, which its relay hands over signed and sealed (Post), the
+// relay's own for a fetch (Post, through hostapi.Call, and Open for an
+// attached fetch's streamed answer), and, from the slices that follow, the
+// service's reports. Every call reaches CYFR from the service, never from a
+// runner.
 //
 // A call dials a connection of its own, over IPv4 alone, and closes it
 // when its HTTP transaction ends: no connection is kept for a run or shared
@@ -89,23 +91,9 @@ type Room func(bytes int64) bool
 // nil, is asked once, before any of the answer is kept; an answer with no
 // body asks for nothing.
 func (h *HostClient) Post(ctx context.Context, hostURL, callback, header string, body []byte, room Room) Posted {
-	route, ok := hostapi.Route(callback)
-	if !ok {
-		return Posted{Unsent: true}
-	}
-	var connected atomic.Bool
-	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
-	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodPost,
-		hostURL+route, bytes.NewReader(body))
+	resp, unsent, err := h.open(ctx, hostURL, callback, header, body)
 	if err != nil {
-		return Posted{Unsent: true}
-	}
-	req.Header.Set(workerwire.AuthHeader, header)
-	req.Header.Set("content-type", "application/json")
-	resp, err := h.client.Do(req)
-	if err != nil {
-		// A connection that was never made sent nothing.
-		return Posted{Unsent: !connected.Load()}
+		return Posted{Unsent: unsent}
 	}
 	defer resp.Body.Close()
 	answer, reading := readAnswer(resp, room)
@@ -117,6 +105,38 @@ func (h *HostClient) Post(ctx context.Context, hostURL, callback, header string,
 	default:
 		return Posted{}
 	}
+}
+
+// Open posts one host call as Post does and answers CYFR's response, its
+// body the caller's to read and close; an error where no status reached
+// the service, whether or not anything of the call was sent.
+func (h *HostClient) Open(ctx context.Context, hostURL, callback, header string, body []byte) (*http.Response, error) {
+	resp, _, err := h.open(ctx, hostURL, callback, header, body)
+	return resp, err
+}
+
+// open posts one call and answers its response, or the failure and whether
+// nothing of the call was sent: no connection to CYFR was made.
+func (h *HostClient) open(ctx context.Context, hostURL, callback, header string, body []byte) (*http.Response, bool, error) {
+	route, ok := hostapi.Route(callback)
+	if !ok {
+		return nil, true, hostapi.ErrUnknownCallback
+	}
+	var connected atomic.Bool
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodPost,
+		hostURL+route, bytes.NewReader(body))
+	if err != nil {
+		return nil, true, err
+	}
+	req.Header.Set(workerwire.AuthHeader, header)
+	req.Header.Set("content-type", "application/json")
+	resp, err := h.client.Do(req)
+	if err != nil {
+		// A connection that was never made sent nothing.
+		return nil, !connected.Load(), err
+	}
+	return resp, false, nil
 }
 
 // answerReading is how an answer's body read.

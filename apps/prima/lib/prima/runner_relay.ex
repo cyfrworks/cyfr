@@ -553,6 +553,22 @@ defmodule Prima.RunnerRelay do
     do: held(bytes, 1) + 2 * @max_signed_header_bytes
 
   @doc """
+  What a service holds of a pinned fetch's head it writes to a runner,
+  `headers` as it filters them: each name and value at most three times
+  over (its bytes, and in the frame's JSON escaped as long again twice),
+  each pair's punctuation, and the frame's envelope.
+  """
+  @spec head_held([{String.t(), String.t()}]) :: pos_integer()
+  def head_held(headers) when is_list(headers),
+    do: 3 * header_bytes(headers, 0) + 8 * length(headers) + @envelope_bytes
+
+  # The bytes of a head's names and values, an integer at every step.
+  defp header_bytes([], sum), do: sum
+
+  defp header_bytes([{name, value} | rest], sum),
+    do: header_bytes(rest, sum + byte_size(name) + byte_size(value))
+
+  @doc """
   The room a fetch's ask leaves free in a service's count, for the
   answers: the largest one ask a service makes of it, CYFR's refusal of
   an attached fetch at the host answer bound

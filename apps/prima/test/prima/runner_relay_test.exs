@@ -141,6 +141,14 @@ defmodule Prima.RunnerRelayTest do
       assert %{"bytes" => bytes, "held" => held} = row
       assert RunnerRelay.refusal_held(bytes) === held, "a refusal of #{bytes} bytes"
     end
+
+    assert length(counted["heads"]) >= 6
+
+    for row <- counted["heads"] do
+      assert %{"headers" => headers, "held" => held} = row
+      pairs = Enum.map(headers, fn [name, value] -> {name, value} end)
+      assert RunnerRelay.head_held(pairs) === held, inspect(headers)
+    end
   end
 
   test "the caps and the codes are the fixture's" do

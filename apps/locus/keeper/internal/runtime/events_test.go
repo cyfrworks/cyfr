@@ -152,8 +152,8 @@ func storageEvent() runnerwire.Event {
 		Metadata: map[string]any{"component_ref": "c:local.x:0.1.0", "action": "read", "status": "ok"}}
 }
 
-// names are the events' names, each with the execution or task it names.
-func names(events []runnerwire.Event) []string {
+// eventNames are the events' names, each with the execution or task it names.
+func eventNames(events []runnerwire.Event) []string {
 	out := make([]string, 0, len(events))
 	for _, e := range events {
 		named := e.Executions()
@@ -167,7 +167,7 @@ func names(events []runnerwire.Event) []string {
 
 func sameNames(t *testing.T, got, want []runnerwire.Event) {
 	t.Helper()
-	if g, w := names(got), names(want); fmt.Sprint(g) != fmt.Sprint(w) {
+	if g, w := eventNames(got), eventNames(want); fmt.Sprint(g) != fmt.Sprint(w) {
 		t.Fatalf("forwarded %v; want %v", g, w)
 	}
 }
@@ -178,7 +178,7 @@ func TestARunnerThatHeldNothingHasEveryEventDropped(t *testing.T) {
 	e := newEventsRig(t)
 	e.write(cancelEvent("exec_somebody", 1), requestEvent("c:local.x:0.1.0"), toolEvent("exec_somebody"))
 	if got := e.forwarded(); len(got) != 0 {
-		t.Fatalf("forwarded %v", names(got))
+		t.Fatalf("forwarded %v", eventNames(got))
 	}
 	lines := e.ended()
 	if counts, _ := counted(lines); counts != 1 || !said(lines, "3 of its events were dropped, 3 not of a subtree it held") {
@@ -253,7 +253,7 @@ func TestASubtreesFirstDropIsSaidOnceAndItsCountAsItEnds(t *testing.T) {
 	root := e.assign()
 	e.write(toolEvent("exec_somebody"), toolEvent("exec_somebody_else"), cancelEvent(root, 1))
 	if got := e.forwarded(); len(got) != 1 {
-		t.Fatalf("forwarded %v", names(got))
+		t.Fatalf("forwarded %v", eventNames(got))
 	}
 	lines := e.dropLines()
 	if counts, firsts := counted(lines); counts != 0 || firsts != 1 ||
@@ -269,7 +269,7 @@ func TestASubtreesFirstDropIsSaidOnceAndItsCountAsItEnds(t *testing.T) {
 	second := e.assign()
 	e.write(toolEvent("exec_somebody"), cancelEvent(second, 2))
 	if got := e.forwarded(); len(got) != 1 {
-		t.Fatalf("forwarded %v", names(got))
+		t.Fatalf("forwarded %v", eventNames(got))
 	}
 	lines = e.ended()
 	if counts, firsts := counted(lines); counts != 2 || firsts != 2 ||

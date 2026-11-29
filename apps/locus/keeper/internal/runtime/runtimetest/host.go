@@ -24,6 +24,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/assignment"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
+	"github.com/cyfr/locus/keeper/internal/wire/network"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/workerauth"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
@@ -48,6 +49,8 @@ type Host struct {
 	generation uint64
 	seq        int
 	attempts   map[string]workerauth.AttemptKeys
+	pins       map[string]string
+	pinTTL     time.Duration
 	scripts    map[string]Script
 	artifacts  map[string][]byte
 	requests   []Request
@@ -74,6 +77,8 @@ type Answer struct {
 	hold   <-chan struct{}
 	then   *Answer
 	after  time.Duration
+	// midway, when set, holds a sealed answer after half its body.
+	midway <-chan struct{}
 }
 
 type answerKind int
@@ -85,6 +90,7 @@ const (
 	answerDrop
 	answerHold
 	answerSealed
+	answerFrames
 )
 
 // Ok answers value.
@@ -107,6 +113,19 @@ func Drop() Answer { return Answer{kind: answerDrop} }
 // as the test wrote them.
 func Sealed(plaintext []byte) Answer { return Answer{kind: answerSealed, raw: plaintext} }
 
+// Frames answers an attached_fetch as CYFR answers an admitted request: a
+// 200 of the frames content type whose body is each frame behind its 4-byte
+// length, unsealed here, since the service relays frames unopened.
+func Frames(frames ...[]byte) Answer {
+	var body []byte
+	for _, f := range frames {
+		n := len(f)
+		body = append(body, byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
+		body = append(body, f...)
+	}
+	return Answer{kind: answerFrames, raw: body}
+}
+
 // Hold holds the call until until closes, then answers then.
 func Hold(until <-chan struct{}, then Answer) Answer {
 	return Answer{kind: answerHold, hold: until, then: &then}
@@ -114,6 +133,10 @@ func Hold(until <-chan struct{}, then Answer) Answer {
 
 // After answers a after d.
 func After(d time.Duration, a Answer) Answer { a.after = d; return a }
+
+// Midway answers a, sealed, its length declared, writing half its body and
+// the rest once until closes: an answer whose reading has begun.
+func Midway(until <-chan struct{}, a Answer) Answer { a.midway = until; return a }
 
 // Call is a call a script answers: its header's fields.
 type Call struct {
@@ -143,6 +166,41 @@ func Start(t testing.TB) *Host {
 
 // Close stops the host: a call made after reaches no CYFR.
 func (h *Host) Close() { _ = h.srv.Close() }
+
+// Pins answers egress_pin from addresses, each host's IP, as CYFR pins a
+// guest's URL to the address it resolves to, for ttl; a host it does not
+// hold is refused resolution.
+func (h *Host) Pins(addresses map[string]string, ttl time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.pins = addresses
+	h.pinTTL = ttl
+}
+
+// pin is the pin of an egress_pin's URL.
+func (h *Host) pin(args map[string]any) Answer {
+	url, _ := args["url"].(string)
+	u := network.ParseURI(url)
+	h.mu.Lock()
+	ip, ok := "", false
+	if u.Host != nil {
+		ip, ok = h.pins[*u.Host]
+	}
+	ttl := h.pinTTL
+	h.seq++
+	id := "pin_" + strconv.Itoa(h.seq)
+	h.mu.Unlock()
+	if !ok || u.Port == nil {
+		return Refuse("resolution", nil)
+	}
+	port, _ := strconv.Atoi(*u.Port)
+	family := 4
+	if strings.Contains(ip, ":") {
+		family = 6
+	}
+	return Ok(map[string]any{"id": id, "ip": ip, "family": family, "scheme": u.Scheme, "port": port,
+		"host": *u.Host, "expires_at": uint64(time.Now().Add(ttl).UnixMilli())})
+}
 
 // Script sets what op answers.
 func (h *Host) Script(op string, s Script) {
@@ -284,6 +342,11 @@ func (h *Host) write(w http.ResponseWriter, req *http.Request, keys workerauth.A
 		w.WriteHeader(a.status)
 		_, _ = w.Write(a.raw)
 		return
+	case answerFrames:
+		w.Header().Set("content-type", hostapi.FramesContentType)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(a.raw)
+		return
 	case answerDrop:
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("not an answer"))
@@ -302,6 +365,17 @@ func (h *Host) write(w http.ResponseWriter, req *http.Request, keys workerauth.A
 	}
 	w.Header().Set("content-length", strconv.Itoa(len(sealed)))
 	w.WriteHeader(http.StatusOK)
+	if a.midway != nil {
+		half := len(sealed) / 2
+		_, _ = w.Write([]byte(sealed[:half]))
+		w.(http.Flusher).Flush()
+		select {
+		case <-a.midway:
+		case <-req.Context().Done():
+			return
+		}
+		sealed = sealed[half:]
+	}
 	_, _ = w.Write([]byte(sealed))
 }
 
@@ -345,6 +419,8 @@ func (h *Host) byDefault(op string, args map[string]any) Answer {
 		return Ok(base64.StdEncoding.EncodeToString(component))
 	case "take_rate", "record_denial", "release_child":
 		return Ok(true)
+	case "egress_pin":
+		return h.pin(args)
 	}
 	return Refuse("guest_error", map[string]any{"type": "dispatch_error", "message": "The scripted host has no answer for this call."})
 }
@@ -358,8 +434,14 @@ type AttemptOptions struct {
 	Input         []byte // its input JSON; {"fixture":true} when nil
 	Timeout       time.Duration
 	// MaxRequestSize, when not zero, binds the authority to a node whose
-	// limits are the zero limits but for it.
+	// limits are the zero limits but for it, and for Limits.
 	MaxRequestSize uint64
+	// Limits, when given, binds the authority to a node whose limits are
+	// the zero limits but for these members.
+	Limits map[string]any
+	// Egress, when given, is the bound node's resources' egress: its
+	// domains, methods, schemes and private addresses.
+	Egress map[string]any
 	// NoHostURL leaves the assignment naming no address.
 	NoHostURL bool
 	// Parent, when given, makes the attempt that parent's child, of its
@@ -427,7 +509,7 @@ func (h *Host) Attempt(o AttemptOptions) Attempt {
 		"issued_at": now, "claim_by": now + 30_000, "execution_id": execution, "attempt": attempt, "fence": 1,
 		"root_execution_id": root, "athanor_id": o.AthanorID,
 		"actor":        map[string]any{"authenticated": true, "user_id": "usr_01a09fee-0000-7000-8000-000000000003"},
-		"authority":    authorityOf(o.MaxRequestSize),
+		"authority":    authorityOf(o),
 		"component":    map[string]any{"ref": o.Type + ":local.fixture-" + strconv.Itoa(seq) + ":0.1.0", "type": o.Type, "digest": digest, "declared_needs": []any{}},
 		"input_digest": "sha256:" + hex.EncodeToString(inputSum[:]),
 		"timeout_ms":   uint64(o.Timeout.Milliseconds()), "deadline": now + uint64(o.Timeout.Milliseconds()),
@@ -459,21 +541,30 @@ func (h *Host) Attempt(o AttemptOptions) Attempt {
 
 // authorityOf is an unbound authority, or one bound to a node whose limits
 // are the zero limits but for maxRequestSize.
-func authorityOf(maxRequestSize uint64) map[string]any {
+func authorityOf(o AttemptOptions) map[string]any {
 	a := map[string]any{"activation": map[string]any{}, "budget": map[string]any{"id": "bgt_AAAAAAAAAAHKmY6r"},
 		"chain": []any{}, "cursor": "unbound", "depth": 0, "invoke_mode": "open_inert"}
-	if maxRequestSize == 0 {
+	if o.MaxRequestSize == 0 && o.Limits == nil && o.Egress == nil {
 		return a
+	}
+	limits := map[string]any{"batch_timeout": "30s", "max_concurrent_tasks": 1, "max_memory_bytes": 67108864,
+		"max_request_size": 1048576, "max_response_size": 5242880,
+		"rate_limit": map[string]any{"requests": 100, "window": "1m"}, "timeout": "30s"}
+	if o.MaxRequestSize != 0 {
+		limits["max_request_size"] = o.MaxRequestSize
+	}
+	for k, v := range o.Limits {
+		limits[k] = v
 	}
 	node := "reagent:local.bound:0.1.0"
 	a["cursor"] = map[string]any{"bound": node}
 	a["chain"] = []any{node}
 	a["policy"] = map[string]any{"canonical": "jcs-1", "nodes": map[string]any{node: map[string]any{
-		"edges": map[string]any{"@ingress": map[string]any{}},
-		"limits": map[string]any{"batch_timeout": "30s", "max_concurrent_tasks": 1, "max_memory_bytes": 67108864,
-			"max_request_size": maxRequestSize, "max_response_size": 5242880,
-			"rate_limit": map[string]any{"requests": 100, "window": "1m"}, "timeout": "30s"}}}}
+		"edges": map[string]any{"@ingress": map[string]any{}}, "limits": limits}}}
 	a["resources"] = map[string]any{}
+	if o.Egress != nil {
+		a["resources"] = map[string]any{"egress": o.Egress}
+	}
 	a["source_ref"] = node
 	return a
 }
