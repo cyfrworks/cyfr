@@ -3,14 +3,14 @@
 
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
 
-defmodule Locus.Runtime.ExecutionProvenanceTest do
+defmodule Cyfr.ExecutionProvenanceTest do
   # What a row keeps of an output and where the bytes go. These tests
   # reach the record through the executor, the way production does, so a
   # hop that drops the retention class is caught here and not only in a
   # record built by hand.
   use ExUnit.Case, async: false
 
-  alias Locus.Runtime.Test.NestedExecution, as: Probe
+  alias Cyfr.Test.NestedExecution, as: Probe
   alias Sanctum.Consent.Bootstrap
 
   @moduletag timeout: 120_000

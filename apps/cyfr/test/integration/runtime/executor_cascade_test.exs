@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.ExecutorCascadeTest do
+defmodule Cyfr.ExecutorCascadeTest do
   use ExUnit.Case, async: false
 
   alias Arca.Execution

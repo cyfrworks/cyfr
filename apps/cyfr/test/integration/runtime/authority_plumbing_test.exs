@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.AuthorityPlumbingTest do
+defmodule Cyfr.AuthorityPlumbingTest do
   # Verify the authority a run is dispatched with is the one its runner is
   # handed at its attach, read on the suite's wire, and that a run without
   # one fails closed at admission, with nothing attached. The runtime's own

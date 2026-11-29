@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.SecretAuditTest do
+defmodule Cyfr.SecretAuditTest do
   @moduledoc """
   What a runner does with a credential reaches the audit trail, which lives
   in the control plane: a runner is an OS process of its own, and nothing

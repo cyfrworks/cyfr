@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.MemoryBoundTest do
+defmodule Cyfr.MemoryBoundTest do
   @moduledoc """
   The engine bounds a guest's memory by its consent, in the runner, before
   the runner's own memory bound is reached, and the runner stays clean for

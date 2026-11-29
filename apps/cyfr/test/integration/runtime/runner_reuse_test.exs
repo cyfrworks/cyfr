@@ -3,7 +3,7 @@
 
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
 
-defmodule Locus.Runtime.RunnerReuseTest do
+defmodule Cyfr.RunnerReuseTest do
   @moduledoc """
   A runner the pool reuses carries nothing of the subtree it ran before.
   The pool keeps a runner that completed clean idle for its athanor and
@@ -28,7 +28,7 @@ defmodule Locus.Runtime.RunnerReuseTest do
 
   alias Opus.WorkerClient
   alias Cyfr.Test.{RuntimeService, TwoServices}
-  alias Locus.Runtime.Test.NestedExecution, as: Probe
+  alias Cyfr.Test.NestedExecution, as: Probe
   alias Sanctum.Consent.{Bootstrap}
 
   @moduletag timeout: 120_000

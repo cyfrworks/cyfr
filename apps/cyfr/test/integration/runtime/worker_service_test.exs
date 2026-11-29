@@ -3,7 +3,7 @@
 
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
 
-defmodule Locus.Runtime.WorkerServiceWireTest do
+defmodule Cyfr.WorkerServiceWireTest do
   @moduledoc """
   The worker service as CYFR drives it, over the wire and with real
   runners; `Locus.Runtime.WorkerServiceTest` in `apps/locus` is the service's own
@@ -42,7 +42,7 @@ defmodule Locus.Runtime.WorkerServiceWireTest do
   alias Opus.{Attempt, Keys}
   alias Prima.Slots
   alias Cyfr.Test.{AttemptFixtures, RuntimeService, TwoServices}
-  alias Locus.Runtime.Test.NestedExecution, as: Probe
+  alias Cyfr.Test.NestedExecution, as: Probe
   alias Sanctum.Consent.{Bootstrap}
 
   @moduletag timeout: 120_000

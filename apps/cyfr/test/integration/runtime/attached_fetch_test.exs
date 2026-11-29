@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.AttachedFetchTest do
+defmodule Cyfr.AttachedFetchTest do
   @moduledoc """
   A guest's request naming a connection, end to end: the hostile
   `attached_header_probe` (`test_wasm/hostile/` of the runtime's suite) run by

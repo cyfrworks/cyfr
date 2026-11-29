@@ -100,7 +100,7 @@ defmodule Cyfr.Test.SandboxTest do
 
   alias Cyfr.Test.{Sandbox, TwoServices}
   alias Cyfr.Test.SandboxTest.WorkingView
-  alias Locus.Runtime.Test.NestedExecution, as: Probe
+  alias Cyfr.Test.NestedExecution, as: Probe
   alias Sanctum.Consent.{Bootstrap}
 
   @endpoint CyfrWeb.Endpoint

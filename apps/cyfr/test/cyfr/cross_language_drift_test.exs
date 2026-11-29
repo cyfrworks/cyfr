@@ -812,6 +812,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(reads max_integer_chars refused writes base64url base64)}
     ],
     "worker_api.json" => [
+      {"apps/cyfr/test/opus/start_refusal_test.exs", ~w(keeper_refusals)},
       {"apps/cyfr/test/opus/worker_client_test.exs", ~w(requests status)},
       {"apps/locus/keeper/internal/role/role_test.go", ~w(window_ms nonces)},
       {"apps/locus/keeper/internal/runtime/listener_test.go", ~w(listener starts)},

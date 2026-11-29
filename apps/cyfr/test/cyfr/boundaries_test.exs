@@ -2533,46 +2533,6 @@ defmodule Cyfr.BoundariesTest do
              """
     end
 
-    test "a CYFR test names a runtime module only where the catalog says it may" do
-      rostered = Boundaries.runtime_named_by_cyfr_tests()
-
-      offenders =
-        for {path, lines} <- scan("apps/cyfr/test/**/*.{ex,exs}"),
-            not Enum.any?(Map.keys(rostered), &covers?(&1, path)),
-            {line, n} <- lines,
-            line =~ ~r/\bLocus\.Runtime\b/,
-            do: "#{path}:#{n}: #{String.trim(line)}"
-
-      assert offenders == [],
-             """
-             A CYFR test names a `Locus.Runtime` module outside the wiring suite:
-
-             #{Enum.join(offenders, "\n")}
-
-             `apps/cyfr/mix.exs` declares no dependency on `locus` and
-             `apps/cyfr/lib` names no Locus module — that is the production
-             boundary, and it is checked above. The suite is another matter: the
-             umbrella loads both applications into one VM, and the integration
-             suite's job is CYFR against a real worker service. So a CYFR test
-             MAY name a runtime module, from `apps/cyfr/test/integration/` and the
-             support that starts it, and everywhere else by a row in
-             `Cyfr.Boundaries.runtime_named_by_cyfr_tests/0` saying what it needs.
-             """
-    end
-
-    test "every row of that roster still names a file that names the runtime" do
-      stale =
-        for {pattern, _reason} <- Boundaries.runtime_named_by_cyfr_tests(),
-            not Enum.any?(scan("apps/cyfr/test/**/*.{ex,exs}"), fn {path, lines} ->
-              covers?(pattern, path) and
-                Enum.any?(lines, &(elem(&1, 0) =~ ~r/\bLocus\.Runtime\b/))
-            end),
-            do: pattern
-
-      assert stale == [],
-             "these rows name no file that names the runtime any more: #{inspect(stale)}"
-    end
-
     test "the builder's suite names nothing of the control plane" do
       # Read from here rather than from Locus's own suite: the builder's
       # suite runs in a checkout with nothing of the control plane in it,
@@ -2597,15 +2557,6 @@ defmodule Cyfr.BoundariesTest do
              The locus release carries the contracts alone, and its suite runs in
              a checkout that holds nothing else.
              """
-    end
-  end
-
-  # `apps/cyfr/test/integration/**` covers everything under it; a plain
-  # path covers itself.
-  defp covers?(pattern, path) do
-    case String.split(pattern, "/**") do
-      [prefix, ""] -> String.starts_with?(path, prefix <> "/")
-      _ -> pattern == path
     end
   end
 

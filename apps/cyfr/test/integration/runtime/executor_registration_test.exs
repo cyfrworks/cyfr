@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.ExecutorRegistrationTest do
+defmodule Cyfr.ExecutorRegistrationTest do
   use ExUnit.Case, async: false
 
   @node "reagent:local.reg-math"

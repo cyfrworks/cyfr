@@ -2199,7 +2199,7 @@ defmodule Opus.Schedules.SchedulerTest do
       # meanwhile, so the one fire after it is the case's own. The instant
       # passes on the binding's row, which each use reads; the wall clock
       # passing it is waited out once, end to end, by
-      # `Locus.Runtime.AttachedFetchTest`.
+      # `Cyfr.AttachedFetchTest`.
       park!(schedule)
       ConsentFixtures.lapse_bindings!(ctx, profile_id)
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.ResourceLimitsTest do
+defmodule Cyfr.ResourceLimitsTest do
   use ExUnit.Case, async: false
 
   alias Prima.Authority

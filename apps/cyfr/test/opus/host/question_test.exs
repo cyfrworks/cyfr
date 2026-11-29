@@ -10,7 +10,7 @@ defmodule Opus.Host.QuestionTest do
   run whose attempt is no longer live is answered lost, ask and wait
   alike, with nothing recorded. The decision itself is
   `Sanctum.Questions`'; the runner's loop and the run's ends are proved end
-  to end (`Locus.Runtime.QuestionTest`).
+  to end (`Cyfr.QuestionTest`).
   """
 
   use ExUnit.Case, async: false
