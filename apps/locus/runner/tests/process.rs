@@ -1850,6 +1850,12 @@ fn nothing_of_the_token_or_the_keys_is_left_in_the_runners_memory_after_its_clos
         &format!("{HOSTILE}/vault_probe.wasm"),
         &json!({"a_padding": "0123456789abcdef0123456789abcdef", "note": input}).to_string(),
     );
+    // A vault field attach answers that the guest never reads: the runner
+    // holds it in the run's fields, cleared before the store goes. Looked
+    // for past its first 16 bytes too. A value the guest reads crosses to
+    // it as the plain `String` the generated binding takes, which this
+    // scan neither holds the runner to nor looks for (`imports/mod.rs`).
+    let unread = "vault-value-head-VAULTNEEDLEsk-live-fedcba9876543210";
     let token = job.token();
     let sent = Message::Assign {
         assignment: zeroize::Zeroizing::new(token.clone()),
@@ -1860,15 +1866,18 @@ fn nothing_of_the_token_or_the_keys_is_left_in_the_runners_memory_after_its_clos
     service.send_line(&line);
     service.serve(
         job.clone(),
-        Box::new(|call, job| match call.op.as_str() {
-            "attach" => Reply::Ok(json!({"PROBE_KEY": "the-value"})),
+        Box::new(move |call, job| match call.op.as_str() {
+            "attach" => Reply::Ok(json!({"PROBE_KEY": "the-value", "PROBE_UNREAD": unread})),
             _ => standard(call, job),
         }),
     );
     assert_eq!(service.frame(SOON)["clean"], true);
+    // The guest was handed the value: it read the field it was granted.
+    let output = &service.calls_of("complete")[0].args["outcome"]["output"];
+    assert_eq!(output, &json!({"status": 200, "data": {"read": "OEEE"}}));
     let call_hex = cyfr_runner::wire::hex(&job.call_key);
     let seal_hex = cyfr_runner::wire::hex(&job.seal_key);
-    let needles: [&[u8]; 7] = [
+    let needles: [&[u8]; 8] = [
         support::RUNNER.as_bytes(),
         &token.as_bytes()[..64],
         call_hex.as_bytes(),
@@ -1876,14 +1885,15 @@ fn nothing_of_the_token_or_the_keys_is_left_in_the_runners_memory_after_its_clos
         &job.call_key,
         &job.seal_key,
         input.as_bytes(),
+        &unread.as_bytes()[16..],
     ];
     let found = support::scan(service.pid(), &needles);
     // The scan finds what is there: the runner's own id.
     assert!(found[0] > 0, "the scan read the runner's memory: {found:?}");
     assert_eq!(
         &found[1..],
-        &[0, 0, 0, 0, 0, 0],
-        "token, keys' hex, keys' bytes, input"
+        &[0, 0, 0, 0, 0, 0, 0],
+        "token, keys' hex, keys' bytes, input, unread vault value"
     );
 }
 
