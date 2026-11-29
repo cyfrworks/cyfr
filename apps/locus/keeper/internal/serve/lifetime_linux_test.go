@@ -4,12 +4,14 @@
 package serve
 
 import (
+	"os"
 	"strconv"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/admission"
+	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/logx"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/vm"
@@ -260,4 +262,147 @@ func TestAVMTheGuardsLossKilledIsNotAskedToEndAtTheKeepersEnd(t *testing.T) {
 	if !f.ended() || f.HowEnded() != vm.EndKilled {
 		t.Fatalf("the VM the guard's loss killed ended %t, %q: want killed", f.ended(), f.HowEnded())
 	}
+}
+
+// releaseNow releases spawn id at once, answered released.
+func releaseNow(t *testing.T, k *vmKeeper, id string) {
+	t.Helper()
+	ms := int64(0)
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: id, GraceMs: &ms})
+	k.expect(t, "released")
+}
+
+// endingFollowerGone begins the end of athanor's idle VM, one whose guest's
+// end never ends by itself, then places a session of the person's, which
+// names their next VM, waiting for that one's release, and drops the place
+// before that VM boots, as a role's end frees its places (endClient): the
+// next VM goes unbooted. It answers the ending VM and its machine.
+func endingFollowerGone(t *testing.T, k *vmKeeper, athanor string) (*fakeVM, *machine) {
+	t.Helper()
+	m := k.machineOfAthanor(athanor)
+	f := m.vm.(*fakeVM)
+	f.mu.Lock()
+	f.stuck = true
+	f.mu.Unlock()
+	k.s.endMachine(m, "it held no session for a while")
+	vmEventually(t, "the VM's end to begin", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.asked != 0
+	})
+	k.place(t, "p-next", athanor)
+	next := k.machineOfAthanor(athanor)
+	if next == m || next.prev != m {
+		t.Fatalf("the person's place names %p, following %p, want a VM that follows the ending one %p", next, next.prev, m)
+	}
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeDrop, Place: "p-next"})
+	vmEventually(t, "the next VM to go unbooted", func() bool { return released(next) })
+	if f.ended() {
+		t.Fatal("the ending VM ended before the test's ask")
+	}
+	return f, m
+}
+
+// A person's VM whose end began, followed by their next VM, which went
+// unbooted when its place was dropped, is still the person's: the keeper's
+// end waits for it within the close's bound and kills it there.
+func TestAnEndingVMWhoseFollowerWentIsWaitedForAtTheKeepersEnd(t *testing.T) {
+	idleFor(t, time.Hour)
+	const bound = time.Second
+	closeWithin(t, bound)
+	k := newVMKeeper(t)
+	k.disk(t, "ath_a", "vlt_a1")
+	id, _ := k.session(t, "s1", "ath_a", "vlt_a1", nil)
+	releaseNow(t, k, id)
+	f, _ := endingFollowerGone(t, k, "ath_a")
+	began := time.Now()
+	k.s.endMachines()
+	took := time.Since(began)
+	if !f.ended() || f.HowEnded() != vm.EndKilled {
+		t.Fatalf("the ending VM whose follower went ended %t, %q at the keeper's end (in %s): want it waited for and killed",
+			f.ended(), f.HowEnded(), took)
+	}
+	if took < bound || took > bound+time.Second {
+		t.Fatalf("the keeper's end took %s, want the close's bound %s", took, bound)
+	}
+}
+
+// A person's next VM, once the one that followed their ending VM went
+// unbooted, still waits for the ending VM's release before it boots: two
+// VMs never run on one disk.
+func TestAPersonsNextVMWaitsForTheEndingOneWhoseFollowerWent(t *testing.T) {
+	idleFor(t, time.Hour)
+	k := newVMKeeper(t)
+	k.disk(t, "ath_a", "vlt_a1")
+	id, _ := k.session(t, "s1", "ath_a", "vlt_a1", nil)
+	releaseNow(t, k, id)
+	f, m := endingFollowerGone(t, k, "ath_a")
+	var mu sync.Mutex
+	var endedAtBoot []bool
+	boot := k.s.bootVM
+	k.s.bootVM = func(b vmBoot) (guestVM, error) {
+		mu.Lock()
+		endedAtBoot = append(endedAtBoot, f.ended())
+		mu.Unlock()
+		return boot(b)
+	}
+	k.place(t, "p-s2", "ath_a")
+	go k.s.handleSpawn(k.c, k.spawnReq("s2", "p-s2", "vlt_a1", nil))
+	var next *machine
+	vmEventually(t, "the person's next VM to begin its boot", func() bool {
+		k.s.mu.Lock()
+		defer k.s.mu.Unlock()
+		next = k.s.vms["ath_a"]
+		return next != m && next != nil && (next.booting || next.vm != nil)
+	})
+	k.s.mu.Lock()
+	prev := next.prev
+	k.s.mu.Unlock()
+	if prev != m {
+		t.Fatalf("the person's next VM follows %p, want the ending VM %p: it boots beside it", prev, m)
+	}
+	f.Kill()
+	if got := k.expect(t, "spawned"); got["id"] != "s2" {
+		t.Fatalf("the person's next session answered %v", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(endedAtBoot) != 1 || !endedAtBoot[0] {
+		t.Fatalf("the person's next VM booted with the ending one ended %v, want once, after its end", endedAtBoot)
+	}
+}
+
+// A never-kept disk is not retired while its person's VM still runs, though
+// the VM that followed it went unbooted, whose going retires such a disk;
+// it is retired at the VM's release.
+func TestANeverKeptDiskStaysWhileItsEndingVMRuns(t *testing.T) {
+	if _, err := os.Stat(home.Mke2fs); err != nil {
+		t.Skipf("this host has no %s for the person's image: %v", home.Mke2fs, err)
+	}
+	anyUID(t)
+	idleFor(t, time.Hour)
+	k := newVMKeeper(t)
+	k.place(t, "p-s1", "ath_a")
+	k.s.handleSpawn(k.c, k.scratchReq("s1", "p-s1"))
+	m := k.next(t)
+	if m["type"] != "spawned" {
+		t.Fatalf("the scratch session answered %v", m)
+	}
+	releaseNow(t, k, m["spawn_id"].(string))
+	if d := diskOf(k, "ath_a"); d == nil || !d.Unkept {
+		t.Fatalf("the scratch-only person's disk is %+v, want one never kept", d)
+	}
+	f, vmOf := endingFollowerGone(t, k, "ath_a")
+	// Its going asked the disk's retirement; this one, under the same lock,
+	// comes after it.
+	k.s.retireUnkept("ath_a")
+	if d := diskOf(k, "ath_a"); d == nil {
+		t.Fatal("the never-kept disk was retired while its person's VM still runs")
+	}
+	if _, err := os.Stat(k.kept.ImagePath("ath_a")); err != nil {
+		t.Fatalf("the never-kept disk's image while its VM runs: %v", err)
+	}
+	f.Kill()
+	vmEventually(t, "the VM's release", func() bool { return released(vmOf) })
+	vmEventually(t, "the never-kept disk's retirement at its VM's release", func() bool { return diskOf(k, "ath_a") == nil })
 }

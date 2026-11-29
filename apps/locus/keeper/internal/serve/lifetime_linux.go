@@ -79,7 +79,8 @@ func (s *server) endMachines() {
 	s.mu.Lock()
 	for _, last := range s.vms {
 		// A person's VM that ends is followed by the one that waits for
-		// its release (machineFor), so it is that one's prev.
+		// its release (machineFor), so it is that one's prev, or the
+		// person's entry again once that one went unbooted (forgetUnbooted).
 		for _, m := range []*machine{last, last.prev} {
 			if m == nil || m.vm == nil {
 				continue

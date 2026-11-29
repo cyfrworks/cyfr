@@ -267,13 +267,23 @@ func (s *server) unplaced(m *machine) {
 // forgetUnbooted lets m go, with s.mu held, where no place names it and no
 // VM of it runs or boots: its place leaves the ledger and the person's map,
 // so nothing of it is charged or found again. A boot that ends with its
-// places gone lets it go so (bootMachine).
+// places gone lets it go so (bootMachine). The VM m followed, where its
+// end has not yet released it, is the person's entry again: the keeper's
+// end finds it (endMachines), the person's next VM waits for its release
+// (machineFor), and their disk is not retired under it (retireUnkept).
 func (s *server) forgetUnbooted(m *machine) {
 	if m.places > 0 || m.vm != nil || m.booting {
 		return
 	}
 	if s.vms[m.athanor] == m {
 		delete(s.vms, m.athanor)
+		if p := m.prev; p != nil {
+			select {
+			case <-p.done:
+			default:
+				s.vms[m.athanor] = p
+			}
+		}
 	}
 	if m.entry.Admitted() {
 		s.admit(s.ledger.Drop(m.entry, now()))
