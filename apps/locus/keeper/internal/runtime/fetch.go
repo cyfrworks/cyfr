@@ -470,9 +470,9 @@ func (b *bound) remember(h heldPin) {
 // and its opening), by the call's window, as its reading begins, and given
 // back once it is read and decoded. unsent is a call none of whose tries
 // was sent: nothing of it happened, whatever its class. A host that speaks
-// another version of the wire is logged; an answer lost and asked once
-// more, and a body past the host's bound, are not, where
-// Locus.Runtime.HostClient logs them too.
+// another version of the wire is logged, as Locus.Runtime.HostClient logs
+// it; an answer lost and asked once more, and a body past the host's bound,
+// which it logs as well, are not.
 func (s *relayState) ownCall(ctx context.Context, b *bound, callback string, args any) (result hostapi.Result, unsent bool) {
 	plain, err := wirejson.Write(workerwire.RequestBody(callback, args))
 	if err != nil {
