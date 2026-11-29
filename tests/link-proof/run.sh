@@ -10,41 +10,50 @@
 # https://tailcat.dev/derpmap.json, a relay map of one region, and as that
 # region's relay, tailscale.com's DERP server and STUN (`link-proof relay`,
 # main.go), under an authority it makes at its start, which the link trusts
-# through SSL_CERT_FILE; the link is given no setting of its own. The
-# installations of the CYFR application are tailcat clients of the link's
-# own address (`link-proof hold`), in a container of the run's on the link
-# network. The steps, each asserting on what it made:
+# alone (SSL_CERT_FILE and SSL_CERT_DIR); the link is given no setting of
+# its own, and its network is internal, so nothing of the run reaches the
+# real tailcat.dev or Tailscale's relays. The installations of the CYFR
+# application are tailcat clients of the link's own address (`link-proof
+# hold`), in a container of the run's on the link network. The person is
+# the release proofs' fixture's (tests/release-boot/fixture.exs), whose
+# device confirms the person's changes. The steps, each asserting on what
+# it made:
 #
 #   relay        the link fetched its map from the stand-in as a server
 #                (Tailcat-Mode: server) and serves on the stand-in's region,
 #                and the link it sent the endpoint names that relay
 #   socket       the tunnel listener's socket opens to the image's user in
-#                cyfr, where a request naming no peer answers 400, and is
-#                refused for permission to a container of another user with
-#                the socket's volume mounted
+#                cyfr, where a request naming no peer answers 400, and a
+#                process of another user, in a container that mounts the
+#                socket's volume, is refused it for permission: the
+#                directory's owner and mode keep out every user but the
+#                image's, which root on the host is not kept from
 #   provisional  while no person is set up, a new installation is let
 #                through and served /setup, its live socket opens, and the
 #                ready path, which exists, and a path that does not answer
 #                the same 403
 #   setup        the first person set up by the product's own setup
-#                admission, Sanctum.Newcomer.admit/3 under the setup token,
-#                run in the server by `bin/cyfr rpc` (it asks no account
-#                service): the provisional installation's live socket ends,
-#                its next request is not served, and the endpoint answers
-#                that peer 403 from then on
+#                admission, a device's hello under the setup token
+#                (Sanctum.DeviceUnlock, the fixture's `person`, run in the
+#                server by `bin/cyfr rpc`; it asks no account service): the
+#                provisional installation's live socket ends, its next
+#                request is not served, and the endpoint answers that peer
+#                403 from then on
 #   unlisted     an installation on no list gets no connection, and the
 #                endpoint holds its key as a pending request: the link's
 #                admission hook asked, and was refused
-#   listed       an installation put on the device list
-#                (Arca.PairedClients.record_install/3, then
-#                Sanctum.Link.changed/1, in the server) is served whatever
-#                peer headers it sends; the endpoint answers two headers
-#                400 and another key 403, so each answer it served carried
-#                exactly one header, the installation's own
-#   removed      once it is removed (Arca.PairedClients.remove/2, then
-#                Sanctum.Link.changed/1), its open connection stalls or
-#                closes, a new one is refused, a new client under its key
-#                gets no connection, and the endpoint answers it 403
+#   listed       an installation the person allows onto the device list
+#                (the pairing tool's approve, Sanctum.Pairing.approve/2,
+#                confirmed by the person's device: the fixture's
+#                `confirmed`) is served whatever peer headers it sends; the
+#                endpoint answers two headers 400 and another key 403, so
+#                each answer it served carried exactly one header, the
+#                installation's own
+#   removed      once the person removes it (the pairing tool's remove,
+#                Sanctum.Pairing.remove/2, confirmed the same way), its open
+#                connection stalls or closes, a new one is refused, a new
+#                client under its key gets no connection, and the endpoint
+#                answers it 403
 #
 # The project is the run's own: its name, its directory under TMPDIR and
 # each container the run starts beside it are named for the run, under
@@ -80,8 +89,8 @@ RELAY_HOST=relay.link-proof.test
 SOCKET=/run/cyfr-link/endpoint.sock
 READY=/api/health/ready
 # Learned as the run goes: the endpoint's private address, the first
-# person and their athanor, the listed installation's row.
-HOSTPORT="" PERSON="" ATHANOR="" INSTALL=""
+# person, their session's token, the listed installation's row.
+HOSTPORT="" PERSON="" TOKEN="" INSTALL=""
 
 step() { echo; echo "==> $*"; }
 ok() { echo "ok: $*"; }
@@ -198,6 +207,25 @@ cyfr_cli() {
 # `bin/cyfr rpc` of `$1` in the running cyfr, as the image's user.
 # Its error, when it raises, is in its output.
 rpc() { compose exec -T -u app cyfr /app/bin/cyfr rpc "$1" </dev/null 2>&1; }
+
+# One command of the release proofs' fixture (tests/release-boot/fixture.exs)
+# in the running cyfr, each argument an Elixir string with `\`, `"` and `#`
+# escaped: its one JSON answer, or nothing when it raised.
+fixture() {
+  local args="" arg
+  docker cp "$ROOT/tests/release-boot/fixture.exs" "$(compose ps -q cyfr):/tmp/fixture.exs" >/dev/null || return 1
+  for arg in "$@"; do
+    args="$args\"$(printf '%s' "$arg" | sed 's/[\\"#]/\\&/g')\","
+  done
+  { rpc "{answer, _} = Code.eval_file(\"/tmp/fixture.exs\"); IO.puts(answer.([${args%,}]))" || true; } |
+    sed -n 's/^FIXTURE=//p' | tail -1
+}
+
+# The value at the path `$2...` of the JSON document `$1`, or nothing.
+json() { python3 -I -c 'import json, sys
+v = json.loads(sys.argv[1] or "null")
+for k in sys.argv[2:]: v = v.get(k) if isinstance(v, dict) else None
+print("" if v is None else v)' "$@"; }
 
 # The status the tunnel listener answers GET `$1` with, asked on its
 # socket inside cyfr as the image's user, as the link service asks it,
@@ -339,7 +367,7 @@ HOSTPORT="${address#http://}"
 (umask 077 && printf '%s\n' "$link" >"$WORK/link.txt")
 docker run -d --name "$CLIENT" --network "${RUN}_link" \
   -v "$WORK/bin/link-proof:/link-proof:ro" -v "$WORK/relay/ca.pem:/run/link-proof/ca.pem:ro" \
-  -v "$WORK/link.txt:/link.txt:ro" -e SSL_CERT_FILE=/run/link-proof/ca.pem \
+  -v "$WORK/link.txt:/link.txt:ro" -e SSL_CERT_FILE=/run/link-proof/ca.pem -e SSL_CERT_DIR=/run/link-proof \
   --entrypoint /link-proof "$IMAGE" hold --link /link.txt --host "$HOSTPORT" >/dev/null ||
   fail "the client did not start"
 client_holds() { LOGGED='^holding$' logged docker logs "$CLIENT"; }
@@ -373,23 +401,14 @@ status="$(through_socket /setup "$P")" || fail "the tunnel listener's socket did
 served "$status" || fail "the endpoint answered the provisional key's GET /setup $status"
 ok "the endpoint answers the provisional key's GET /setup $status on its socket"
 
-step "setup: the first person, set up by Sanctum.Newcomer.admit/3, ends what was provisional"
+step "setup: the first person, set up by a device's hello under the setup token, ends what was provisional"
 ask open name=provisional
-out="$(rpc '
-hex = fn -> Base.encode16(:crypto.strong_rand_bytes(32), case: :lower) end
-account = %{identifier: "per_" <> hex.(), directory_url: Sanctum.directory_url(), head_hash: "sha256:" <> hex.()}
-case Sanctum.Newcomer.admit({:setup, Application.fetch_env!(:sanctum, :setup_token)}, account, []) do
-  {:ok, %{person: person}} ->
-    {:ok, %{id: athanor}} = Sanctum.Tenancy.Athanors.get_by_owner(person.id)
-    IO.puts("PERSON=" <> person.id)
-    IO.puts("ATHANOR=" <> athanor)
-  refused ->
-    IO.puts("REFUSED=" <> inspect(refused))
-end')" || fail "the setup admission raised: $out"
-PERSON="$(field PERSON "$out")"
-ATHANOR="$(field ATHANOR "$out")"
-[ -n "$PERSON" ] && [ -n "$ATHANOR" ] || fail "the setup admission made no person: $out"
-ok "the first person $PERSON is set up under the setup token, with the athanor $ATHANOR"
+out="$(fixture person link-proof)"
+PERSON="$(json "$out" user_id)"
+TOKEN="$(json "$out" token)"
+# The answer holds the session's token: a failure does not print it.
+[ -n "$PERSON" ] && [ -n "$TOKEN" ] || fail "the setup admission made no person and session: the fixture answered ${out:+what has neither}${out:-nothing}"
+ok "the first person $PERSON is set up under the setup token, with a session of theirs"
 ask ended name=provisional
 status="$(through_socket /setup "$P")" || fail "the tunnel listener's socket did not answer: $status"
 [ "$status" = 403 ] || fail "the endpoint answered the once provisional key's GET /setup $status after setup, not 403"
@@ -408,13 +427,10 @@ ok "the endpoint holds the unlisted key as a pending request: the link's admissi
 
 step "listed: an installation on the device list is served, under exactly one peer header, its own"
 L="$(new_key listed)"
-out="$(rpc "
-{:ok, row} = Arca.PairedClients.record_install(Prima.Actor.in_athanor(\"$ATHANOR\"), %{user_id: \"$PERSON\", tunnel_key: Base.decode16!(\"$L\", case: :lower)})
-:ok = Sanctum.Link.changed([\"$L\"])
-IO.puts(\"INSTALL=\" <> row.id)")" || fail "no install row was written for the listed key: $out"
-INSTALL="$(field INSTALL "$out")"
-[ -n "$INSTALL" ] || fail "no install row was written for the listed key: $out"
-ok "the listed key is on the first person's device list, the install row $INSTALL"
+out="$(fixture confirmed "$TOKEN" pairing "{\"action\":\"approve\",\"request\":\"cyfr-join/1/$L\"}")"
+INSTALL="$(json "$out" ok client_id)"
+[ -n "$INSTALL" ] && [ "$(json "$out" ok standing)" = active ] || fail "the listed key was not allowed onto the device list: ${out:-the fixture raised}"
+ok "the person allowed the listed key onto their device list, confirmed by their device: the install row $INSTALL"
 ask listed name=listed "forged=$U"
 for peers in "$L $L" "$U"; do
   # shellcheck disable=SC2086 # each word is one header's key
@@ -428,12 +444,10 @@ for peers in "$L $L" "$U"; do
 done
 
 step "removed: the removed installation is cut off"
-out="$(rpc "
-{:ok, _row} = Arca.PairedClients.remove(Prima.Actor.in_athanor(\"$ATHANOR\"), \"$INSTALL\")
-:ok = Sanctum.Link.changed([\"$L\"])
-IO.puts(\"REMOVED=$INSTALL\")")" || fail "the install row $INSTALL was not removed: $out"
-[ "$(field REMOVED "$out")" = "$INSTALL" ] || fail "the install row $INSTALL was not removed: $out"
-ok "the install row $INSTALL is removed"
+out="$(fixture confirmed "$TOKEN" pairing "{\"action\":\"remove\",\"client_id\":\"$INSTALL\"}")"
+[ "$(json "$out" ok client_id)" = "$INSTALL" ] && [ "$(json "$out" ok standing)" = removed ] ||
+  fail "the install row $INSTALL was not removed: ${out:-the fixture raised}"
+ok "the person removed the install row $INSTALL, confirmed by their device"
 ask removed name=listed
 status="$(through_socket "$READY" "$L")" || fail "the tunnel listener's socket did not answer: $status"
 [ "$status" = 403 ] || fail "the endpoint answered the removed key $status, not 403"

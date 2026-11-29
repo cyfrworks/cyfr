@@ -16,8 +16,13 @@
 #     standin (`link-proof relay`, the proof's own program) on the link's
 #     own network, which answers there as tailcat.dev and as the relay its
 #     map names, under an authority it makes at its start; the link trusts
-#     that authority through SSL_CERT_FILE, which Go reads for its roots,
-#     and is given no setting of its own;
+#     that authority alone, through SSL_CERT_FILE and SSL_CERT_DIR, which
+#     Go reads for its roots in place of the system's, and is given no
+#     setting of its own;
+#   - the link's network made internal, so it has no route out: were the
+#     stand-in's name not answered on it, nothing would reach the real
+#     tailcat.dev or Tailscale's relays, and the stand-in's relay and STUN
+#     are on that network;
 #   - Locus and its guard under a profile nothing selects: the proof is of
 #     cyfr and its link, and starts no Locus.
 services:
@@ -33,6 +38,7 @@ services:
     container_name: !reset null
     environment:
       - SSL_CERT_FILE=/run/link-proof/ca.pem
+      - SSL_CERT_DIR=/run/link-proof
     volumes:
       - ./relay/ca.pem:/run/link-proof/ca.pem:ro
   standin:
@@ -60,3 +66,6 @@ services:
     profiles: ["proof-never"]
   locus-guard:
     profiles: ["proof-never"]
+networks:
+  link:
+    internal: true
