@@ -639,13 +639,20 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(version service label auth_header boot_header window_ms routes statuses bounds key_hex control_key_hex seal_key_hex owner owner_key_hex release status home seal refusals open_terminal input output resize open_packs packs_hold packs_put)}
     ],
     "locus_builds.json" => [
+      {"apps/cyfr/test/cyfr/path_safety_test.exs", ~w(paths)},
       {"apps/cyfr/test/support/scripted_builder.ex", ~w(key_hex request_key_hex lines)},
+      {"apps/locus/keeper/internal/wire/builderprotocol/builderprotocol_test.go",
+       ~w(version domain service label auth_header window_ms routes statuses bounds languages language_for stages component_wasm component_lockfile key_hex request_key_hex key_text request health_request lines auth_rejected auth_accepted invalid_requests invalid_health_requests request_reads writes log invalid_lines)},
+      {"apps/locus/keeper/internal/wire/pathsafety/pathsafety_test.go", ~w(paths)},
       {"apps/locus/test/locus/backends/auth_test.exs",
        ~w(auth_header routes key_hex backends_key_hex request auth_rejected)},
       {"apps/locus/test/locus/builds_vectors_test.exs",
-       ~w(auth_header routes statuses bounds key_hex request_key_hex request health_request lines invalid_requests auth_rejected)},
+       ~w(auth_header routes statuses bounds key_hex request_key_hex request health_request lines invalid_requests invalid_health_requests auth_rejected counted)},
+      {"apps/locus/test/locus/diagnostics_test.exs", ~w(log)},
+      {"apps/locus/test/locus/listener_test.exs",
+       ~w(request key_hex backends_request_key_hex listener)},
       {"apps/prima/test/prima/builder_protocol_test.exs",
-       ~w(version domain service label auth_header window_ms routes statuses bounds languages language_for stages component_wasm component_lockfile key_hex request_key_hex backends_key_hex backends_request_key_hex key_text request health_request lines invalid_requests invalid_lines auth_rejected)},
+       ~w(version domain service label auth_header window_ms routes statuses bounds languages language_for stages component_wasm component_lockfile key_hex request_key_hex backends_key_hex backends_request_key_hex key_text request health_request lines invalid_requests invalid_health_requests request_reads invalid_lines auth_rejected auth_accepted writes)},
       {"tests/builder-image/stack.py",
        ~w(version service label auth_header routes statuses key_hex request_key_hex request)},
       {"tests/builder-image/stack_test.py", ~w(bounds lines)}
@@ -675,7 +682,9 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "locus_settings.json" => [
       {"apps/cyfr/test/cyfr/platform_settings_roster_test.exs", ~w(variables)},
+      {"apps/locus/keeper/internal/role/builds_test.go", ~w(builds)},
       {"apps/locus/keeper/internal/role/role_test.go", ~w(variables environment reads refusals)},
+      {"apps/locus/test/locus/config_test.exs", ~w(builds)},
       {"apps/locus/test/locus/runtime/settings_test.exs",
        ~w(variables environment reads refusals)}
     ],
