@@ -73,7 +73,8 @@ const BuildCapBytes uint64 = 1 << 30
 // for a session.
 var LeastCapBytes = map[Class]uint64{Runner: 400 << 20, Session: 384 << 20}
 
-// Processors are each class's processors, its spawns' cpu.max.
+// Processors are each class's processors, its spawns' cpu.max: a runner's
+// the default of the keeper's setting of them (serve.RunnerProcessors).
 var Processors = map[Class]uint64{Runner: 1, Build: 1, Session: 2}
 
 // Limits are one spawn's bounds, which the keeper sets by its kind: its
@@ -83,14 +84,19 @@ type Limits struct {
 	Processors  uint64
 }
 
-// LimitsOf is the bounds of a spawn of the kind on a pool of work W.
-func LimitsOf(kind string, work uint64) Limits {
+// LimitsOf is the bounds of a spawn of the kind on a pool of work W, a
+// runner's at runner processors.
+func LimitsOf(kind string, work, runner uint64) Limits {
 	c := Kinds[kind]
 	memory := BuildCapBytes
 	if c != Build {
 		memory = max(work/2, LeastCapBytes[c])
 	}
-	return Limits{MemoryBytes: memory, Processors: Processors[c]}
+	processors := Processors[c]
+	if c == Runner {
+		processors = runner
+	}
+	return Limits{MemoryBytes: memory, Processors: processors}
 }
 
 // MachineBaseBytes and MachinePerGiBBytes make a person's VM's own

@@ -54,6 +54,7 @@ func placesKeeper(t *testing.T) (*keeper, *os.File) {
 		unremoved: map[*spawn]*removal{},
 		waiters:   map[int]*child{},
 		ledger:    admission.New(testWork, true),
+		runner:    admission.Processors[admission.Runner],
 	}
 	c := testClient(ours, pool.Spec{Name: "runner"}, Account{})
 	done := make(chan struct{})
@@ -81,7 +82,7 @@ func admittedPlace(s *server, c *client, whose protocol.Whose) *place {
 // placedOf is the `placed` of a place of the kind, with the bound the
 // keeper sets its spawn to now.
 func placedOf(id, kind string) protocol.Placed {
-	return protocol.NewPlaced(id, limitsOf(kind, testWork).MemoryBytes)
+	return protocol.NewPlaced(id, limitsOf(kind, testWork, admission.Processors[admission.Runner]).MemoryBytes)
 }
 
 // placedRunner is the `placed` of a runner's place.
