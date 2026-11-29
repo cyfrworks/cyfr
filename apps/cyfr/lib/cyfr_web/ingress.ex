@@ -215,6 +215,7 @@ defmodule CyfrWeb.Ingress do
         {:error, unfit_folder(path, folder, "does not exist")}
 
       {:error, reason} ->
+        # arca:bypass-ok=D — the words of the stat's own error above; it touches no file.
         {:error, unfit_folder(path, folder, "could not be read (#{:file.format_error(reason)})")}
     end
   end
