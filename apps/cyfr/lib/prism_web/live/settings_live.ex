@@ -92,6 +92,8 @@ defmodule PrismWeb.SettingsLive do
   page's `keys`, `keys-scope`, `keys-account`, `key` (with `data-kid`),
   `session` (with `data-id`), `session-end`; `invite-cyfr`, `invitation-create`, `invitation-new`,
   `invitation-local`, `invitation-link`, `invitation-copy`, `invitation-name` and `invitation-revoke`;
+  `installs`, `installs-none`, `installs-unread`, `install-person`, `install-code` and
+  `install-path` (with `data-path`);
   `setup`, `setup-open`, `setup-close`, `setup-key`, `setup-key-share`, `setup-no-key`,
   `setup-not-own` and `setup-unread`.
   """
