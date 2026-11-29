@@ -66,8 +66,9 @@ func TestRegionKeptIsUsed(t *testing.T) {
 	}
 }
 
-// A kept region the relay map no longer holds fails the start, and no
-// other region is chosen: the file stays as it was.
+// A kept region the relay map no longer holds fails the start, saying the
+// region, its file and that removing it chooses anew, and no other region
+// is chosen: the file stays as it was.
 func TestRegionKeptThatTheMapLacksFailsTheStart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "region")
 	if err := os.WriteFile(path, []byte("5\n"), 0o600); err != nil {
@@ -90,7 +91,8 @@ func TestRegionKeptThatTheMapLacksFailsTheStart(t *testing.T) {
 		svc.Close()
 		t.Fatalf("the service started on region %d", svc.Region())
 	}
-	if errors.As(err, new(RegionRefusal)) || !strings.Contains(err.Error(), "choose the relay region") {
+	said := "(on relay region 5, kept in " + path + "; removing that file chooses a region anew, which is a new link to give every installation)"
+	if errors.As(err, new(RegionRefusal)) || !strings.Contains(err.Error(), "choose the relay region") || !strings.HasSuffix(err.Error(), said) {
 		t.Errorf("the start failed with %v", err)
 	}
 	if b, _ := os.ReadFile(path); string(b) != "5\n" {

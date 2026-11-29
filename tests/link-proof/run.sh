@@ -480,8 +480,8 @@ ok "started again, the link service serves on relay region $REGION, and the endp
 id="$(compose ps -q link)"
 compose up -d --no-deps --force-recreate link >"$WORK/remade.log" 2>&1 || fail "the link service was not made again: $(tail -n 20 "$WORK/remade.log")"
 [ "$(compose ps -q link)" != "$id" ] || fail "the link service's container was not made again"
-served() { [ "$(starts)" -ge 1 ]; }
-await "the new link container to serve" 90 served
+serves_anew() { [ "$(starts)" -ge 1 ]; }
+await "the new link container to serve" 90 serves_anew
 same_link "a new container of the link service"
 ok "made again with its volume kept, the link service serves on relay region $REGION, and the endpoint holds the link it held before"
 offered="$(compose logs --no-log-prefix standin | grep -c ' next$' || true)"
