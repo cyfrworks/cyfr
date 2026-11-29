@@ -48,7 +48,7 @@ func TestRefusedEnvironment(t *testing.T) {
 			}
 		}
 		// A context already ended: were the refusal gone, the start would
-		// fail at once with 1 and reach no network.
+		// fail at once with 1 and reach no network (refused's comment).
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		var stderr bytes.Buffer
@@ -91,8 +91,11 @@ func TestRefusedRegionFile(t *testing.T) {
 
 func refused(t *testing.T, name string, env map[string]string, path, why string) {
 	t.Helper()
-	// A context already ended: were the refusal gone, the start would fail
-	// at once with 1 and reach no network.
+	// A context already ended: were the refusal gone, the start's one
+	// outside call, its fetch of tailcat.dev's relay map, fails at once
+	// with 1 and reaches no network, since net/http answers a request whose
+	// context has ended before it resolves or dials anything
+	// (Transport.roundTrip).
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var stderr bytes.Buffer

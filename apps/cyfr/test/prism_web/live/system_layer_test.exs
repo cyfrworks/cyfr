@@ -558,7 +558,8 @@ defmodule PrismWeb.SystemLayerTest do
 
       assert {:refused, reason} = outcome("g-refused")
       html = render(view)
-      assert html =~ ~s(role="alert")
+      # The layout holds the connection notice, hidden, as an alert too.
+      assert has_element?(view, ~s{[role="alert"]:not([data-test="connection-lost"])})
       sentence = reason |> PrismWeb.Ops.error_message() |> Phoenix.HTML.html_escape()
       assert html =~ Phoenix.HTML.safe_to_string(sentence)
       assert open_prompt(view) == "g-refused"
@@ -847,8 +848,8 @@ defmodule PrismWeb.SystemLayerTest do
 
       view |> element(~s(button[phx-click="confirm"])) |> render_click()
       assert {:refused, _reason} = outcome("g-again")
-      html = render(view)
-      assert html =~ ~s(role="alert")
+      # The layout holds the connection notice, hidden, as an alert too.
+      assert has_element?(view, ~s{[role="alert"]:not([data-test="connection-lost"])})
       assert open_prompt(view) == "g-again"
 
       # The sheet planned again, the same entry still bound, and the layer
@@ -3695,6 +3696,109 @@ defmodule PrismWeb.SystemLayerTest do
 
   describe "the person's exact choices" do
     setup [:signed_in, :asking_more]
+
+    # The sheet's line above Grant, in its words.
+    defp leaves_out(view) do
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s([data-test="grant-leaves-out"]))
+      |> Enum.map(&(&1 |> LazyHTML.text() |> String.split() |> Enum.join(" ")))
+    end
+
+    # A component that asks for every tool, granted with that one box
+    # unticked: opened again, the box is marked not in the grant and the
+    # line above Grant counts it.
+    test "an every-tool box the grant left unticked is marked, and counted above Grant",
+         %{view: view, ref: ref, name_ref: node, local: local} do
+      {:ok, _} = commit_with!(local, node, %{subset: %{node => %{"tools" => []}}})
+      {:ok, grant} = PrismWeb.SystemLayer.grant_prompt(view_context(view), "g-every", ref)
+      prompt(view, grant)
+
+      assert has_element?(view, ~s{input[phx-click="toggle_every_tool"]:not([checked])})
+
+      assert has_element?(
+               view,
+               ~s([data-row="tools"] [data-test="grant-not-held"]),
+               "not in your grant"
+             )
+
+      assert leaves_out(view) == [
+               "One box marked not in your grant is still unticked: Grant as it stands " <>
+                 "leaves it out."
+             ]
+
+      click(view, ~s(input[phx-click="toggle_every_tool"]))
+      assert leaves_out(view) == []
+    end
+
+    # Two values the grant left out, one of them ticked again: both still
+    # carry the mark, and the line counts the one still unticked.
+    test "the line above Grant counts the marked boxes still unticked",
+         %{view: view, ref: ref, name_ref: node, local: local} do
+      {:ok, _} =
+        commit_with!(local, node, %{subset: %{node => %{"egress" => %{"domains" => []}}}})
+
+      {:ok, grant} = PrismWeb.SystemLayer.grant_prompt(view_context(view), "g-remaining", ref)
+      prompt(view, grant)
+
+      assert leaves_out(view) == [
+               "2 boxes marked not in your grant are still unticked: Grant as it stands " <>
+                 "leaves them out."
+             ]
+
+      domain = ~s(input[phx-click="toggle_value"][phx-value-field="domains"])
+      click(view, domain <> ~s([phx-value-choice="b.layer.example"]))
+
+      marked = ~s( ~ [data-test="grant-not-held"])
+
+      assert has_element?(
+               view,
+               domain <> ~s{[phx-value-choice="b.layer.example"][checked]} <> marked
+             )
+
+      assert has_element?(
+               view,
+               domain <> ~s{[phx-value-choice="a.layer.example"]:not([checked])} <> marked
+             )
+
+      assert leaves_out(view) == [
+               "One box marked not in your grant is still unticked: Grant as it stands " <>
+                 "leaves it out."
+             ]
+    end
+
+    # A formula pinned to a release of the component that asks for a
+    # domain, granted all of it but GET: the gap is read against that
+    # release, the one the formula calls, so a newer release that asks for
+    # no domain, which it does not call, leaves the gap as it is.
+    test "a grant's gap is read against the release its source calls, not a newer one",
+         %{local: local, name: name, name_ref: dep} do
+      formula = "#{name}-pinned"
+      ref = "formula:local.#{formula}"
+
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:formula), %{
+          name: formula,
+          version: "1.0.0",
+          type: "formula",
+          manifest:
+            Jason.encode!(%{
+              "caps" => %{"tools" => ["execution.run"]},
+              "dependencies" => %{"static" => [%{"ref" => "#{dep}:0.1.0"}]}
+            })
+        })
+
+      {:ok, _} = commit_with!(local, ref, %{subset: %{dep => %{"egress" => %{"methods" => []}}}})
+
+      assert {:ok, {:narrowed, %{actions: [], parts: [^dep]}}} =
+               Aqua.ConsentStatus.state(local, ref)
+
+      publish_asking!(local, name, "0.2.0", [])
+
+      assert {:ok, {:narrowed, %{actions: [], parts: [^dep]}}} =
+               Aqua.ConsentStatus.state(local, ref)
+    end
 
     test "narrowing and lowered limits are submitted exactly, and are what is granted",
          %{view: view, ref: ref, name: name, name_ref: node, local: local} do

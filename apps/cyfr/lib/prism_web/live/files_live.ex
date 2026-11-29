@@ -703,7 +703,7 @@ defmodule PrismWeb.FilesLive do
   defp tier_hint(:shaped, "components" <> _),
     do:
       "A shaped folder: files live inside a component's version directory and are edited " <>
-        "in place. Create, pull or reset a component from the Components page."
+        "in place. Create, pull or reset a component on"
 
   defp tier_hint(:shaped, "aqua/scrolls" <> _),
     do:
@@ -780,6 +780,12 @@ defmodule PrismWeb.FilesLive do
 
       <p :if={@listing && tier_hint(@listing.tier, @path)} class="text-xs text-gray-500">
         {tier_hint(@listing.tier, @path)}
+        <.link
+          :if={@listing.tier == :shaped and String.starts_with?(@path, "components")}
+          navigate={PrismWeb.Focus.path(@athanor_route, "/components")}
+          data-test="files-components-page"
+          class="underline"
+        >the Components page</.link>
       </p>
 
       <div

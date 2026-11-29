@@ -44,7 +44,7 @@ defmodule Sanctum.Providers.Webhook do
             Arg.new("profile_id", :string,
               required: true,
               description:
-                "Profile the webhook fires under (required on create). Deliveries run with this profile's consented authority; binding takes the consent authorization class, so an interactive session or consent-capable key is needed."
+                "Profile the webhook fires under (required on create). Deliveries run with this profile's consented authority; binding takes the consent authorization class, so an interactive session or a paired device is needed: no operation gives an API key the consent capability."
             ),
             Arg.new("input_template", {:map, Arg.new(nil, :json)},
               description:
@@ -113,7 +113,7 @@ defmodule Sanctum.Providers.Webhook do
             ),
             Arg.new("profile_id", :string,
               description:
-                "Profile the webhook fires under (required on create). Deliveries run with this profile's consented authority; binding takes the consent authorization class, so an interactive session or consent-capable key is needed."
+                "Profile the webhook fires under (required on create). Deliveries run with this profile's consented authority; binding takes the consent authorization class, so an interactive session or a paired device is needed: no operation gives an API key the consent capability."
             ),
             Arg.new("input_template", {:map, Arg.new(nil, :json)},
               description:

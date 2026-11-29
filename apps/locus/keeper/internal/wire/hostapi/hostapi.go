@@ -35,7 +35,10 @@ const (
 	// FramesContentType is an admitted attached_fetch answer's content
 	// type: its sealed frames.
 	FramesContentType = "application/vnd.cyfr.frames"
-	hostPrefix        = "/host/v1/"
+	// MaxReportEvents is the most events one report_events batch carries
+	// (Prima.HostAPI.max_report_events/0).
+	MaxReportEvents = 64
+	hostPrefix      = "/host/v1/"
 )
 
 // ErrUnknownCallback is a call of a callback the host API has not: it
@@ -186,11 +189,13 @@ type Sent struct {
 type Try func() (call macenvelope.Message, sent Sent)
 
 // Result is a call's outcome, its answer's reading, and how many times it
-// was posted.
+// was posted. OtherVersion is a call Lost because the host speaks another
+// version of the wire, which its caller logs.
 type Result struct {
-	Outcome Outcome
-	Reading Reading
-	Posted  int
+	Outcome      Outcome
+	Reading      Reading
+	Posted       int
+	OtherVersion bool
 }
 
 // Call makes a call of callback under the attempt's seal key: each try is
@@ -201,6 +206,27 @@ type Result struct {
 // loss is Lost. A callback the host API has not is ErrUnknownCallback,
 // before any try.
 func Call(callback string, seal macenvelope.Key, try Try) (Result, error) {
+	open := func(call macenvelope.Message, body []byte) ([]byte, error) {
+		return workerauth.OpenCall(seal, workerauth.Answer, call, string(body))
+	}
+	return call(callback, open, false, try)
+}
+
+// Report makes a worker service's own report of callback, signed with its
+// dispatch key, whose answers are plain (Locus.Runtime.HostClient's
+// runner_exited/7 and report_events/3): Call's rule, each answer read as it
+// came. A report_events refusal of another status than 200 that names
+// unavailable at this version is answered so, never asked again: the
+// member that answered does not hold the control plane, and read nothing
+// of the batch, which its forwarder keeps.
+func Report(callback string, try Try) (Result, error) {
+	plain := func(_ macenvelope.Message, body []byte) ([]byte, error) { return body, nil }
+	return call(callback, plain, callback == "report_events", try)
+}
+
+// call is Call's and Report's rule: each try's answer opened by open, and
+// unavailable a plain refusal's answer where unavailable says so.
+func call(callback string, open func(macenvelope.Message, []byte) ([]byte, error), unavailable bool, try Try) (Result, error) {
 	class, known := retries[callback]
 	if !known {
 		return Result{}, ErrUnknownCallback
@@ -209,9 +235,9 @@ func Call(callback string, seal macenvelope.Key, try Try) (Result, error) {
 	for {
 		call, sent := try()
 		posted++
-		r, outcome, lost := meet(callback, seal, call, sent)
+		r, outcome, lost, other := meet(callback, open, unavailable, call, sent)
 		if !lost {
-			return Result{Outcome: outcome, Reading: r, Posted: posted}, nil
+			return Result{Outcome: outcome, Reading: r, Posted: posted, OtherVersion: other}, nil
 		}
 		if class == "never" {
 			return Result{Outcome: Uncertain, Posted: posted}, nil
@@ -222,31 +248,39 @@ func Call(callback string, seal macenvelope.Key, try Try) (Result, error) {
 	}
 }
 
-// meet is what one try's answer comes to, or lost.
-func meet(callback string, seal macenvelope.Key, call macenvelope.Message, sent Sent) (Reading, Outcome, bool) {
+// meet is what one try's answer comes to, or lost, and whether it says the
+// host speaks another version.
+func meet(callback string, open func(macenvelope.Message, []byte) ([]byte, error), unavailable bool, call macenvelope.Message, sent Sent) (r Reading, outcome Outcome, lost, other bool) {
 	switch {
 	case !sent.Arrived:
-		return Reading{}, 0, true
+		return Reading{}, 0, true, false
 	case sent.Status == 413:
-		return Reading{}, TooLarge, false
+		return Reading{}, TooLarge, false, false
 	case sent.Status != 200:
 		if o, err := wirejson.Object(sent.Body); err == nil && o["error"] == "unknown_version" {
-			return Reading{}, Lost, false
+			return Reading{}, Lost, false, true
 		}
-		return Reading{}, 0, true
+		if unavailable {
+			if decoded, err := wirejson.Read(sent.Body); err == nil {
+				if kind, _, name, _ := workerwire.ReadAnswer(decoded); kind == workerwire.Refused && name == "unavailable" {
+					return Reading{Kind: "refused", Name: name}, Answered, false, false
+				}
+			}
+		}
+		return Reading{}, 0, true, false
 	}
-	plain, err := workerauth.OpenCall(seal, workerauth.Answer, call, string(sent.Body))
+	plain, err := open(call, sent.Body)
 	if err != nil {
-		return Reading{}, 0, true
+		return Reading{}, 0, true, false
 	}
 	r, ok, final := read(callback, plain)
 	switch {
 	case final:
-		return Reading{}, Lost, false
+		return Reading{}, Lost, false, true
 	case !ok:
-		return Reading{}, 0, true
+		return Reading{}, 0, true, false
 	}
-	return r, Answered, false
+	return r, Answered, false, false
 }
 
 // Bounded is an answer's body as a caller keeps it, read to max bytes:

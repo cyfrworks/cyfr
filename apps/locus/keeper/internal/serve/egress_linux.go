@@ -286,7 +286,11 @@ func (s *server) guardLost(conn uint64) {
 	}
 	// A person's VM routed over conn ends at once: the VMM's group is
 	// killed, every session in it with it, before the client dials again.
+	// Its end has begun, so nothing asks it to end after (endMachines).
 	machines := s.machineRoutes(conn)
+	for _, m := range machines {
+		m.ending = true
+	}
 	// No role starts again from here, nor any spawn: the end is marked in
 	// the critical section every start's last check takes (owns).
 	if len(roles) > 0 {

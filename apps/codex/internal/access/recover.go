@@ -139,9 +139,11 @@ func (e *Engine) recoverSwitch(ctx context.Context, j *journal) (Receipt, error)
 		// setting; the switch stays unfinished until .env reads.
 		return Receipt{}, ref
 	}
-	held := keysOf(Head{})
+	// The keys the switch writes, as .env holds them now.
+	keys := slices.Sorted(maps.Keys(j.NewKeys))
+	held := (&dotenv{}).heldKeys(keys)
 	if err == nil {
-		held = st.heldKeys()
+		held = st.heldKeys(keys)
 	}
 	// A .env that holds no coherent head is the person's edit, kept as
 	// it is: only one still incoherent with the head keys it held when

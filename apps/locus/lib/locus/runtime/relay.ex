@@ -188,7 +188,6 @@ defmodule Locus.Runtime.Relay do
   @chunk_bytes RunnerRelay.chunk_bytes()
 
   @count Locus.Output.server(:runtime)
-  @envelope_bytes RunnerRelay.envelope_bytes()
 
   @purposes %{"fetch" => :fetch, "stream" => :stream}
 
@@ -1205,7 +1204,7 @@ defmodule Locus.Runtime.Relay do
   defp hand_head(relay, re, resp, bound) do
     headers = response_headers(resp.headers)
 
-    case reserve(head_held(headers), by(bound.deadline)) do
+    case reserve(RunnerRelay.head_held(headers), by(bound.deadline)) do
       {:ok, grant} ->
         send(relay, {:fetch_head, re, resp.status, headers})
 
@@ -1221,18 +1220,6 @@ defmodule Locus.Runtime.Relay do
       :full ->
         false
     end
-  end
-
-  # What the service holds of a head it hands on: the headers as filtered,
-  # and the frame's JSON of them, each name and value at most twice over
-  # once escaped, with each pair's punctuation, and the frame's envelope.
-  defp head_held(headers) do
-    bytes =
-      Enum.reduce(headers, 0, fn {name, value}, sum ->
-        sum + byte_size(name) + byte_size(value)
-      end)
-
-    3 * bytes + 8 * length(headers) + @envelope_bytes
   end
 
   # A piece is asked for, by the attempt's deadline, before it is handed

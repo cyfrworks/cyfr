@@ -389,6 +389,7 @@ cat >"$scratch/bin/cyfr" <<SH
   printf 'dir=%s\\n' "\$(basename "\$PWD")"
   printf 'env=%s\\n' "\$(env | cut -d= -f1 | sort | tr '\\n' ' ')"
   if cmp -s .env.example "$scratch/checkout/.env.example"; then echo example=same; else echo example=other; fi
+  if cmp -s docker-compose.yml "$scratch/checkout/docker-compose.yml"; then echo compose=same; else echo compose=other; fi
 } >>"$scratch/calls.log"
 if [ -s "$scratch/cli-fails" ]; then
   # Failing after it wrote .env and printed a secret of it.
@@ -424,6 +425,7 @@ mkdir -p "$scratch/cells"
 [ "$(calls home)" = "$scratch/cells/local/home" ] || fail "the command line ran with HOME $(calls home), not the cell's"
 [[ "$(calls dir)" == cyfr-cell-local-* ]] || fail "the command line ran in $(calls dir), not a directory of the run's own"
 [ "$(calls example)" = same ] || fail "the command line's .env.example is not the checkout's"
+[ "$(calls compose)" = same ] || fail "the command line's directory holds no docker-compose.yml, the checkout's, as a released cyfr init leaves it"
 case " $(calls env) " in
   *" COMPOSE_PROFILES "* | *" CYFR_LEFTOVER "*) fail "the caller's environment reached the command line: $(calls env)" ;;
 esac

@@ -1641,6 +1641,10 @@ defmodule PrismWeb.VaultLive do
         <p :if={@redirect_uri} class="text-xs text-gray-500 mb-3" data-test="client-redirect-uri">
           Register this return address with the provider's OAuth app:
           <span class="font-mono text-gray-300">{@redirect_uri}</span>
+          <span :if={is_nil(Sanctum.browser_address())}>
+            CYFR has no browser address, so the provider returns to this address on the machine
+            that runs CYFR, and connecting finishes only in a browser on that machine.
+          </span>
         </p>
 
         <form

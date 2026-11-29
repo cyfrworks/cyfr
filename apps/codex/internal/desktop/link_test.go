@@ -323,6 +323,33 @@ func TestALinkJoinsOnceLetInAndReachesItsPrivateAddressAlone(t *testing.T) {
 	}
 }
 
+// A link pasted into the chooser lists its CYFR, at its private address,
+// on the rail as its request shows: the rail waiting on the list it showed
+// hears the change.
+func TestALinksRequestListsItsCYFROnTheRail(t *testing.T) {
+	la := newLinkedApp(t, t.TempDir())
+	text, l := linkVector(t, "")
+	before := la.rail(t, 0)
+	if len(before.CYFRs) != 0 {
+		t.Fatalf("the rail shows %+v before the link", before.CYFRs)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	read := make(chan *httptest.ResponseRecorder, 1)
+	go func() { read <- la.readRail(ctx, la.ReadToken, before.Seq) }()
+	if a := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); a.Join == nil {
+		t.Fatalf("the link answered %+v", a)
+	}
+	w := <-read
+	var got railList
+	if w.Body.Len() == 0 || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+		t.Fatalf("the rail did not hear the link's CYFR listed: %d %q", w.Code, w.Body)
+	}
+	if want := []RailCYFR{{Home: l.Public().Address(l.Port)}}; len(got.CYFRs) != 1 || got.CYFRs[0] != want[0] {
+		t.Fatalf("the rail shows %+v", got.CYFRs)
+	}
+}
+
 // A link of a higher version says to update the app, and one that is not
 // a whole link says what is wrong without quoting it: neither keeps
 // anything or opens a tunnel.

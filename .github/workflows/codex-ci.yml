@@ -274,10 +274,11 @@ jobs:
     name: vet + test (macOS)
     runs-on: macos-latest
     # The suite on this runner is long, not stuck: its go test step takes
-    # about 8 minutes and up to 9.5 on a slow runner, cmd's tests, which run
-    # one after another, about 7 of them. 15 minutes leaves the step half
-    # again its slowest passing run.
-    timeout-minutes: 15
+    # about 10 minutes, cmd's tests, which run one after another, about 9.5
+    # to 10 of them. go test's 20 minutes a package leaves cmd twice its
+    # slowest passing run, and the job's 25 leave the step that and the
+    # checkout, the toolchain and vet five minutes more.
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: apps/codex
@@ -293,7 +294,7 @@ jobs:
         run: go vet ./...
 
       - name: go test
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -timeout 20m ./...
 
   screen-idle:
     # The device screen's five minutes are of input alone: under Ubuntu

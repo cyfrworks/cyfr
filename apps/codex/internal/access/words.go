@@ -3,6 +3,8 @@
 
 package access
 
+import "strings"
+
 // Words are what a person reads for a head, each shown as before → after
 // when a change is previewed. None names a compose term. Private is the
 // address the server's own machine reaches it at, which every server has;
@@ -106,7 +108,7 @@ func (r *Refusal) Sentence() string {
 	case "access_missing":
 		return "CYFR_BROWSER is not set in .env, so CYFR does not know what browser address it has. Nothing started. Run `cyfr init` for a new CYFR, or `cyfr access browser none|tailnet|domain|proxy` for this one."
 	case "access_proxy_trust_missing":
-		return "CYFR_BROWSER is `proxy`, and .env states no trust in your proxy's forwarded headers: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Set CYFR_TRUSTED_PROXY_HOPS in .env to the number of proxies in front of CYFR (1 for your proxy alone), or list them in CYFR_TRUSTED_PROXY_CIDRS, then run the command again."
+		return "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, with the number of proxies in front of CYFR (1 for your proxy alone), or give `--proxy-cidrs` the addresses your proxy connects from."
 	case "access_unknown_browser":
 		return "CYFR_BROWSER is `" + p["value"] + "`; it must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>` to set it with the address it implies."
 	case "access_none_mismatch":
@@ -119,6 +121,10 @@ func (r *Refusal) Sentence() string {
 		}
 		return tailnet("CYFR_TAILNET_NODE_ID is missing")
 	case "access_domain_host_invalid":
+		if p["port"] == "443" {
+			name := strings.TrimSuffix(p["host"], ":443")
+			return "CYFR_BROWSER is `proxy`, but CYFR_HOST `" + p["host"] + "` writes out port 443, which a browser leaves out of the address, so no page's origin would match it. Run `cyfr access browser proxy --domain " + name + "`, which writes CYFR_HOST without the port."
+		}
 		return "CYFR_BROWSER is `" + p["browser"] + "`, but " + hostIs("CYFR_HOST is not set to") + " a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser " + p["browser"] + " --domain <your domain>`."
 	case "access_public_url_mismatch":
 		now := "it is not set"

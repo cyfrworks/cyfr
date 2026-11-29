@@ -115,8 +115,10 @@
 // athanor's sessions here, which it is admitted within.
 //
 // A spawn names no bound: the keeper sets each one's by its place's kind
-// (admission.LimitsOf), a runner's and a build's fixed, a session's half of
-// W, never under its allowance, each with its processors, and a spawn
+// (admission.LimitsOf), a build's memory fixed, a runner's and a session's
+// half of W, never under its least, each with its class's processors, a
+// runner's those the keeper was given for its runners
+// (LOCUS_<NAME>_RUNNER_PROCESSORS), and a spawn
 // carrying `memory_bytes` or `cpu_quota` is refused as CodeBadRequest. The
 // keeper puts the command in a cgroup of its own limited to that many bytes
 // with no swap, so its processes, the pages of what it writes to a tmpfs
@@ -552,8 +554,11 @@ func ValidHost(host string) bool {
 type Limits struct {
 	Nofile uint64 `json:"nofile"`
 	Nproc  uint64 `json:"nproc"`
-	Core   uint64 `json:"core"`
-	Fsize  uint64 `json:"fsize"`
+	// Core can only be 0, no core. The stage enforces it as the core
+	// limit 1 whatever a request carries (stage.NoCoreDump), since a
+	// piped core_pattern ignores a limit of 0.
+	Core  uint64 `json:"core"`
+	Fsize uint64 `json:"fsize"`
 }
 
 // Ceilings are the default limits and the most a request may ask for.

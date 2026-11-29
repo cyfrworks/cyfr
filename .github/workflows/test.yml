@@ -1117,9 +1117,12 @@ jobs:
   # tests/fixtures, every step --locked under the Rust release
   # rust-toolchain.toml names (scripts/runner.sh), and the guard that
   # refuses a pair built from other sources (tests/runner-pair-test.sh).
-  # Its release build is runner-build's.
+  # Its release build is runner-build's, whose binary the imports test
+  # reads too: the list beside the filter holds for what ships, not only
+  # for the test build's binary (tests/libc_imports.rs).
   runner:
     name: The runner's crate (${{ matrix.arch }})
+    needs: runner-build
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -1146,6 +1149,12 @@ jobs:
           key: ${{ runner.os }}-${{ matrix.arch }}-runner-${{ hashFiles('rust-toolchain.toml', 'apps/locus/runner/Cargo.lock') }}
       - name: Check the crate
         run: scripts/runner.sh check
+      - uses: ./.github/actions/runner-pair
+        with:
+          arch: ${{ matrix.arch }}
+      - name: The release binary's imports
+        working-directory: apps/locus/runner
+        run: CYFR_TEST_RUNNER_BINARY="$(../../../scripts/runner.sh pair)" cargo test --locked --test libc_imports
       - name: Check the pair's guard
         run: bash tests/runner-pair-test.sh
 
@@ -1184,6 +1193,17 @@ jobs:
           key: ${{ runner.os }}-${{ matrix.arch }}-runner-build-${{ hashFiles('rust-toolchain.toml', 'apps/locus/runner/Cargo.lock') }}
       - name: Build the release binary and its stamp
         run: scripts/runner.sh build
+      # The runtime service's tests run here, where the pair is built: its
+      # direct launcher runs the pair as each runner (internal/runtime, and
+      # the test build's runtime role in internal/role, under the
+      # directlaunch build tag, which no shipped binary carries).
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/locus/keeper/go.mod
+          cache-dependency-path: apps/locus/keeper/go.sum
+      - name: The runtime service's tests on the real runner
+        working-directory: apps/locus/keeper
+        run: go test -tags directlaunch -count=1 ./internal/runtime/... ./internal/role/
       # The archive keeps the binary's mode, which an artifact does not.
       - name: Pack the pair
         run: tar -C _build/runner/release -cf "$RUNNER_TEMP/runner.tar" cyfr-runner cyfr-runner.stamp
@@ -2196,11 +2216,11 @@ jobs:
   # The link proof (tests/link-proof/run.sh) on the app image built above:
   # the shipped docker-compose.yml with the link on, started by cyfr up,
   # tailcat.dev and its relay stood in for from outside the product on the
-  # link's network, the relay region kept in .env and in the link's
-  # container, and from outside both containers the link's admission of a listed, an
-  # unlisted and a provisional installation, setup's end of what was
-  # provisional, a removal's cut, and the tunnel listener's socket closed
-  # to another user.
+  # link's network, and from outside both containers the link's admission
+  # of a listed, an unlisted and a provisional installation, setup's end of
+  # what was provisional, a removal's cut, the tunnel listener's socket
+  # closed to another user, and the relay region kept in the link service's
+  # own volume and held, with its link, across a restart and a remake.
   link-proof:
     name: The link proof
     runs-on: ubuntu-latest

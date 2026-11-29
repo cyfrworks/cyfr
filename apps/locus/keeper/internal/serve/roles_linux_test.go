@@ -33,6 +33,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/pool"
 	"github.com/cyfr/locus/keeper/internal/procfs"
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/vm"
 )
 
 // roleReport is what a role's process says of itself as it starts
@@ -40,7 +41,8 @@ import (
 type roleReport struct {
 	UID, GID int
 	Groups   []int
-	// Status holds /proc/self/status's capability sets and NoNewPrivs.
+	// Status holds /proc/self/status's capability sets and NoNewPrivs, and
+	// Core its core limit (coreLimit).
 	Status map[string]string
 	// NS names each namespace it is in.
 	NS  map[string]string
@@ -75,6 +77,7 @@ func roleHelper(args []string) int {
 			}
 		}
 	}
+	r.Status["Core"] = coreLimit()
 	for _, ns := range []string{"user", "pid", "ipc", "mnt", "net", "cgroup"} {
 		r.NS[ns], _ = os.Readlink("/proc/self/ns/" + ns)
 	}
@@ -400,11 +403,12 @@ func (ru *roleUnderTest) spawn(t *testing.T, id string) (string, int, *relayConn
 	return spawned["spawn_id"].(string), int(spawned["uid"].(float64)), rc
 }
 
-// A role's process runs in a space of its own: its uid, no capability, no
-// namespace of the keeper's nor of the other role's, its environment
-// alone, its own processes, /tmp, /dev/shm, loopback and abstract sockets,
-// the image read-only and its own run folder writable at its path, and no
-// other role's run folder, home root or kept root.
+// A role's process runs in a space of its own: its uid, no capability, the
+// keeper's core limit, no namespace of the keeper's nor of the other
+// role's, its environment alone, its own processes, /tmp, /dev/shm,
+// loopback and abstract sockets, the image read-only and its own run
+// folder writable at its path, and no other role's run folder, home root
+// or kept root.
 func TestARoleRunsInItsOwnSpace(t *testing.T) {
 	rk := newRolesKeeper(t, nil)
 	rk.start(t)
@@ -429,6 +433,9 @@ func TestARoleRunsInItsOwnSpace(t *testing.T) {
 		}
 		if rep.Status["NoNewPrivs"] != "1" {
 			t.Errorf("role %s: NoNewPrivs %q", name, rep.Status["NoNewPrivs"])
+		}
+		if rep.Status["Core"] != noCoreDump {
+			t.Errorf("role %s's core limit is %q, not %q", name, rep.Status["Core"], noCoreDump)
 		}
 		for ns, own := range rep.NS {
 			if own == "" || own == keeperNS[ns] || own == other.report.NS[ns] {
@@ -1155,6 +1162,69 @@ func TestAStartPastItsRolesEndBoundIsKilledAtTheKeepersEnd(t *testing.T) {
 	case <-held.retired:
 	case <-time.After(30 * time.Second):
 		t.Fatal("the released start was not retired")
+	}
+}
+
+// A stop asks every person's VM to end once the roles have ended and
+// before the kill of the roles' groups, the last act of every exit: a VMM
+// in the kept role's group in work still runs when its VM is asked, and
+// that kill takes what outlives the ask. Served as run serves.
+func TestAStopAsksEveryVMToEndBeforeTheRolesGroupsAreKilled(t *testing.T) {
+	rk := newRolesKeeper(t, nil)
+	stop := make(chan os.Signal, 1)
+	code := make(chan int, 1)
+	go func() {
+		code <- rk.s.serve(stop)
+		close(rk.running)
+	}()
+	for _, ru := range rk.roles {
+		ru.accept(t)
+	}
+	// A VM of the kept role's, its VMM a process in a group of that role's
+	// group in work, as vm.Start makes it, and a VMM the ask leaves running.
+	group, err := rk.roles["beta"].r.groups.Create(cgroup.Name(40998), 64<<20, cgroup.CPUPeriod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		group.Kill(0)
+		_ = group.Remove()
+	})
+	vmm, _ := rk.runIn(t, group, "exec sleep 600")
+	f := &fakeVM{done: make(chan struct{}), group: group, silent: true}
+	asked := make(chan bool, 1)
+	f.onEnd = func() {
+		procs, err := group.Procs()
+		asked <- err == nil && len(procs) == 1 && !vmm.reaped()
+	}
+	closeWithin(t, time.Second)
+	rk.s.mu.Lock()
+	rk.s.vms = map[string]*machine{"ath_x": {athanor: "ath_x", vm: f, sessions: map[string]*spawn{}, done: make(chan struct{})}}
+	rk.s.mu.Unlock()
+	stop <- unix.SIGTERM
+	select {
+	case c := <-code:
+		if c != ExitStopped {
+			t.Fatalf("the stop ends %d, want %d", c, ExitStopped)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("the keeper did not stop")
+	}
+	select {
+	case running := <-asked:
+		if !running {
+			t.Fatal("the VM was asked to end after its VMM's group was killed")
+		}
+	default:
+		t.Fatal("the stop did not ask the VM to end")
+	}
+	if f.HowEnded() != vm.EndKilled {
+		t.Fatalf("the VM that did not end within the close's bound ended %q, want killed", f.HowEnded())
+	}
+	select {
+	case <-vmm.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the VMM outlived the kill of the roles' groups")
 	}
 }
 

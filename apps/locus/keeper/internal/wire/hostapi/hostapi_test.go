@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
@@ -17,13 +18,14 @@ import (
 
 // hostSections are the sections of tests/fixtures/host_api.json this test reads.
 type hostSections struct {
-	Version        int               `json:"version"`
-	Routes         map[string]string `json:"routes"`
-	Retries        map[string]string `json:"retries"`
-	TimeoutsMs     map[string]int    `json:"timeouts_ms"`
-	MaxBodyBytes   int               `json:"max_body_bytes"`
-	MaxAnswerBytes int               `json:"max_answer_bytes"`
-	Keys           map[string]string `json:"keys"`
+	Version         int               `json:"version"`
+	Routes          map[string]string `json:"routes"`
+	Retries         map[string]string `json:"retries"`
+	TimeoutsMs      map[string]int    `json:"timeouts_ms"`
+	MaxBodyBytes    int               `json:"max_body_bytes"`
+	MaxAnswerBytes  int               `json:"max_answer_bytes"`
+	MaxReportEvents int               `json:"max_report_events"`
+	Keys            map[string]string `json:"keys"`
 	// A call's members this test reads are its fields; the rest are
 	// Prima's and the relay's.
 	Calls              []map[string]json.RawMessage `json:"calls"`
@@ -60,8 +62,8 @@ func TestEveryCallbacksRouteRetryAndTimeoutAreTheVectors(t *testing.T) {
 			t.Errorf("%s: route %q, %v, timeout %d", callback, got, ok, timeouts[callback])
 		}
 	}
-	if maxBody != MaxBodyBytes || maxAnswer != MaxAnswerBytes {
-		t.Errorf("bounds %d and %d", maxBody, maxAnswer)
+	if maxBody != MaxBodyBytes || maxAnswer != MaxAnswerBytes || top.MaxReportEvents != MaxReportEvents {
+		t.Errorf("bounds %d, %d and %d", maxBody, maxAnswer, top.MaxReportEvents)
 	}
 	Retries()["renew"] = "never"
 	if Retries()["renew"] != retries["renew"] {
@@ -202,6 +204,12 @@ func TestEveryAnswerOutcomeIsTheCallersAsTheVectorsSay(t *testing.T) {
 			t.Errorf("%s: %s posted %d, %v; want %s posted %d", c.Why, names[r.Outcome], r.Posted, err, c.Outcome, c.Posted)
 			continue
 		}
+		// The try the call ended on says the host speaks another version,
+		// or it does not.
+		last := answers[tries-1]
+		if other := strings.Contains(last.Answer+last.Plain, `"unknown_version"`); r.OtherVersion != other {
+			t.Errorf("%s: another version %v; want %v", c.Why, r.OtherVersion, other)
+		}
 		if r.Outcome != Answered {
 			continue
 		}
@@ -222,6 +230,90 @@ func TestEveryAnswerOutcomeIsTheCallersAsTheVectorsSay(t *testing.T) {
 		if got := written(t, readingOf(t, r.Reading)); got != written(t, want) {
 			t.Errorf("%s: read as %.200s; want %.200s", c.Why, got, written(t, want))
 		}
+	}
+}
+
+// A worker service's reports meet what each try met by the same rule, their
+// answers plain (Locus.Runtime.HostClient's runner_exited/7 and
+// report_events/3): every idempotent vector played as runner_exited and
+// every never-retried one as report_events, as host_client_test plays
+// renew's by runner_exited.
+func TestEveryAnswerOutcomeIsAReportsAsTheVectorsSay(t *testing.T) {
+	names := map[Outcome]string{Answered: "answer", Lost: "lost", Uncertain: "uncertain", TooLarge: "too_large"}
+	as := map[string]string{"renew": "runner_exited", "take_rate": "report_events"}
+	played := 0
+	for _, raw := range wiretest.Cases(t, load(t).AnswerOutcomes, 49) {
+		var c struct {
+			Why      string            `json:"why"`
+			Callback string            `json:"callback"`
+			Answers  []json.RawMessage `json:"answers"`
+			Outcome  string            `json:"outcome"`
+			Posted   int               `json:"posted"`
+			Reading  json.RawMessage   `json:"reading"`
+		}
+		wiretest.Decode(t, raw, &c, []string{"why", "callback", "answers", "outcome", "posted"})
+		report, ok := as[c.Callback]
+		if !ok {
+			continue
+		}
+		played++
+		tries := 0
+		r, err := Report(report, func() (macenvelope.Message, Sent) {
+			var a struct {
+				Status *int   `json:"status"`
+				Answer string `json:"answer"`
+				Plain  string `json:"plain"`
+			}
+			if tries >= len(c.Answers) {
+				t.Fatalf("%s: posted past its answers", c.Why)
+			}
+			wiretest.Decode(t, c.Answers[tries], &a, []string{"status"}, "status")
+			tries++
+			switch {
+			case a.Status == nil:
+				return nil, Sent{}
+			case *a.Status == 200:
+				return nil, Sent{Arrived: true, Status: 200, Body: []byte(a.Answer)}
+			default:
+				return nil, Sent{Arrived: true, Status: *a.Status, Body: []byte(a.Plain)}
+			}
+		})
+		if err != nil || names[r.Outcome] != c.Outcome || r.Posted != c.Posted {
+			t.Errorf("%s, as %s: %s posted %d, %v; want %s posted %d", c.Why, report, names[r.Outcome], r.Posted, err, c.Outcome, c.Posted)
+		}
+	}
+	if played < 40 {
+		t.Fatalf("played %d vectors as reports", played)
+	}
+}
+
+// A batch of events a member that does not hold the control plane refuses
+// 503 unavailable is answered so and posted once: its forwarder keeps it.
+// An exit report so refused is lost, asked once more as its class allows
+// (host_client_test.exs:302).
+func TestAnUnavailableRefusalAnswersABatchAndLosesAnExitReport(t *testing.T) {
+	refusal := []byte(`{"v":3,"error":"unavailable"}`)
+	for _, c := range []struct {
+		report  string
+		outcome Outcome
+		posted  int
+	}{{"report_events", Answered, 1}, {"runner_exited", Lost, 2}} {
+		r, err := Report(c.report, func() (macenvelope.Message, Sent) {
+			return nil, Sent{Arrived: true, Status: 503, Body: refusal}
+		})
+		if err != nil || r.Outcome != c.outcome || r.Posted != c.posted {
+			t.Errorf("%s: %+v, %v", c.report, r, err)
+		}
+		if c.outcome == Answered && (r.Reading.Kind != "refused" || r.Reading.Name != "unavailable") {
+			t.Errorf("%s read as %+v", c.report, r.Reading)
+		}
+	}
+	// Another refusal of a batch is no answer, and is never asked again.
+	r, _ := Report("report_events", func() (macenvelope.Message, Sent) {
+		return nil, Sent{Arrived: true, Status: 400, Body: []byte(`{"v":3,"error":"malformed"}`)}
+	})
+	if r.Outcome != Uncertain || r.Posted != 1 {
+		t.Errorf("a batch refused 400: %+v", r)
 	}
 }
 

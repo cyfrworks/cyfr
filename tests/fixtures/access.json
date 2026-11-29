@@ -336,6 +336,267 @@
       ]
     },
     {
+      "name": "proxy, the trust stated as hops",
+      "target": {
+        "browser": "proxy",
+        "domain": "cyfr.example.com",
+        "hops": "1"
+      },
+      "current": {
+        "port": 4200
+      },
+      "head": {
+        "browser": "proxy",
+        "host": "cyfr.example.com",
+        "port": 4200,
+        "public_url": "https://cyfr.example.com",
+        "publish": "127.0.0.1:4001",
+        "profiles": []
+      },
+      "canonical": "{\"browser\":\"proxy\",\"host\":\"cyfr.example.com\",\"port\":4200,\"profiles\":[],\"public_url\":\"https://cyfr.example.com\",\"publish\":\"127.0.0.1:4001\"}",
+      "digest": "sha256:2f34251d10c00b20faa62af3e6c1e1035dbe14d0275441541e0144233930cbfc",
+      "assignments": {
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PORT": "4200",
+        "CYFR_BROWSER": "proxy",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_TRUSTED_PROXY_HOPS": "1"
+      },
+      "removals": [
+        "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
+        "CYFR_TAILNET_NODE_ID",
+        "CYFR_TRUSTED_PROXY_CIDRS"
+      ]
+    },
+    {
+      "name": "proxy, the trust stated as CIDRs, over hops as the boot reads them",
+      "target": {
+        "browser": "proxy",
+        "domain": "cyfr.example.com",
+        "cidrs": " 172.16.230.1, 10.0.0.0/8 ",
+        "hops": "2"
+      },
+      "current": {
+        "port": 4300
+      },
+      "head": {
+        "browser": "proxy",
+        "host": "cyfr.example.com",
+        "port": 4300,
+        "public_url": "https://cyfr.example.com",
+        "publish": "127.0.0.1:4001",
+        "profiles": []
+      },
+      "canonical": "{\"browser\":\"proxy\",\"host\":\"cyfr.example.com\",\"port\":4300,\"profiles\":[],\"public_url\":\"https://cyfr.example.com\",\"publish\":\"127.0.0.1:4001\"}",
+      "digest": "sha256:4b0cccf4192fe9cd500752910ef6e1d38999e56efc052c767f1e248df59053f3",
+      "assignments": {
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PORT": "4300",
+        "CYFR_BROWSER": "proxy",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_TRUSTED_PROXY_CIDRS": "172.16.230.1,10.0.0.0/8"
+      },
+      "removals": [
+        "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
+        "CYFR_TAILNET_NODE_ID",
+        "CYFR_TRUSTED_PROXY_HOPS"
+      ]
+    },
+    {
+      "name": "proxy, hops past 16",
+      "target": {
+        "browser": "proxy",
+        "domain": "cyfr.example.com",
+        "hops": "17"
+      },
+      "current": {
+        "port": 4000
+      },
+      "refusal": {
+        "code": "access_invalid",
+        "class": "invalid_argument",
+        "payload": {
+          "input": "17",
+          "kind": "proxy_hops",
+          "rule": "the number of proxies in front of CYFR, a whole number from 0 to 16 (1 for your proxy alone)"
+        },
+        "sentence": "`17` is not a valid number of proxies: the number of proxies in front of CYFR, a whole number from 0 to 16 (1 for your proxy alone). Nothing was changed. Correct it and run the command again."
+      }
+    },
+    {
+      "name": "proxy, a CIDR that is not one",
+      "target": {
+        "browser": "proxy",
+        "domain": "cyfr.example.com",
+        "cidrs": "172.16.230.1, proxy.example.com"
+      },
+      "current": {
+        "port": 4000
+      },
+      "refusal": {
+        "code": "access_invalid",
+        "class": "invalid_argument",
+        "payload": {
+          "input": "172.16.230.1, proxy.example.com",
+          "kind": "proxy_cidrs",
+          "rule": "a comma-separated list of the IP addresses and CIDRs your proxy connects to CYFR from"
+        },
+        "sentence": "`172.16.230.1, proxy.example.com` is not a valid list of proxy addresses: a comma-separated list of the IP addresses and CIDRs your proxy connects to CYFR from. Nothing was changed. Correct it and run the command again."
+      }
+    },
+    {
+      "name": "domain, a trust, which only a proxy takes",
+      "target": {
+        "browser": "domain",
+        "domain": "cyfr.example.com",
+        "hops": "1"
+      },
+      "current": {
+        "port": 4000
+      },
+      "refusal": {
+        "code": "access_option_outside_browser",
+        "class": "invalid_argument",
+        "payload": {
+          "option": "--proxy-hops",
+          "browser": "domain"
+        },
+        "sentence": "`--proxy-hops` is for your own proxy, and this command chooses `domain`. Nothing was changed. Run it again without `--proxy-hops`, or run `cyfr access browser proxy` with it."
+      }
+    },
+    {
+      "name": "proxy, a proxy on another port than 443",
+      "target": {
+        "browser": "proxy",
+        "domain": "cyfr.example.com:8443"
+      },
+      "current": {
+        "port": 4000,
+        "trusted": true
+      },
+      "head": {
+        "browser": "proxy",
+        "host": "cyfr.example.com:8443",
+        "port": 4000,
+        "public_url": "https://cyfr.example.com:8443",
+        "publish": "127.0.0.1:4001",
+        "profiles": []
+      },
+      "canonical": "{\"browser\":\"proxy\",\"host\":\"cyfr.example.com:8443\",\"port\":4000,\"profiles\":[],\"public_url\":\"https://cyfr.example.com:8443\",\"publish\":\"127.0.0.1:4001\"}",
+      "digest": "sha256:35836de08807c603502a5b248398ea9229569a021f30a9a15cbdfb5c0d47b5eb",
+      "assignments": {
+        "CYFR_HOST": "cyfr.example.com:8443",
+        "CYFR_PORT": "4000",
+        "CYFR_BROWSER": "proxy",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com:8443"
+      },
+      "removals": [
+        "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
+        "CYFR_TAILNET_NODE_ID"
+      ]
+    },
+    {
+      "name": "proxy, port 443 written out, which a browser leaves out",
+      "target": {
+        "browser": "proxy",
+        "domain": "cyfr.example.com:443"
+      },
+      "current": {
+        "port": 4100,
+        "trusted": true
+      },
+      "head": {
+        "browser": "proxy",
+        "host": "cyfr.example.com",
+        "port": 4100,
+        "public_url": "https://cyfr.example.com",
+        "publish": "127.0.0.1:4001",
+        "profiles": []
+      },
+      "canonical": "{\"browser\":\"proxy\",\"host\":\"cyfr.example.com\",\"port\":4100,\"profiles\":[],\"public_url\":\"https://cyfr.example.com\",\"publish\":\"127.0.0.1:4001\"}",
+      "digest": "sha256:4115b71d0d0c3ee3cd233862671e75bd4c30476f6abefcd7ac7a3cb7c0a6ca98",
+      "assignments": {
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PORT": "4100",
+        "CYFR_BROWSER": "proxy",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com"
+      },
+      "removals": [
+        "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
+        "CYFR_TAILNET_NODE_ID"
+      ]
+    },
+    {
+      "name": "proxy, a port with a leading zero",
+      "target": {
+        "browser": "proxy",
+        "domain": "cyfr.example.com:08443"
+      },
+      "current": {
+        "port": 4000,
+        "trusted": true
+      },
+      "refusal": {
+        "code": "access_invalid",
+        "class": "invalid_argument",
+        "payload": {
+          "input": "cyfr.example.com:08443",
+          "kind": "domain",
+          "rule": "a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name, with :<port> after it when your proxy serves another port than 443, as the browser's address shows it"
+        },
+        "sentence": "`cyfr.example.com:08443` is not a valid domain: a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name, with :<port> after it when your proxy serves another port than 443, as the browser's address shows it. Nothing was changed. Correct it and run the command again."
+      }
+    },
+    {
+      "name": "proxy, two ports, the last 443",
+      "target": {
+        "browser": "proxy",
+        "domain": "cyfr.example.com:8443:443"
+      },
+      "current": {
+        "port": 4000,
+        "trusted": true
+      },
+      "refusal": {
+        "code": "access_invalid",
+        "class": "invalid_argument",
+        "payload": {
+          "input": "cyfr.example.com:8443:443",
+          "kind": "domain",
+          "rule": "a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name, with :<port> after it when your proxy serves another port than 443, as the browser's address shows it"
+        },
+        "sentence": "`cyfr.example.com:8443:443` is not a valid domain: a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name, with :<port> after it when your proxy serves another port than 443, as the browser's address shows it. Nothing was changed. Correct it and run the command again."
+      }
+    },
+    {
+      "name": "domain, a port, which only a proxy takes",
+      "target": {
+        "browser": "domain",
+        "domain": "cyfr.example.com:8443"
+      },
+      "current": {
+        "port": 4000
+      },
+      "refusal": {
+        "code": "access_invalid",
+        "class": "invalid_argument",
+        "payload": {
+          "input": "cyfr.example.com:8443",
+          "kind": "domain",
+          "rule": "a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name"
+        },
+        "sentence": "`cyfr.example.com:8443` is not a valid domain: a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name. Nothing was changed. Correct it and run the command again."
+      }
+    },
+    {
       "name": "proxy, a publication of its own",
       "target": {
         "browser": "proxy",
@@ -669,7 +930,7 @@
         "code": "access_proxy_trust_missing",
         "class": "setup_required",
         "payload": {},
-        "sentence": "CYFR_BROWSER is `proxy`, and .env states no trust in your proxy's forwarded headers: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Set CYFR_TRUSTED_PROXY_HOPS in .env to the number of proxies in front of CYFR (1 for your proxy alone), or list them in CYFR_TRUSTED_PROXY_CIDRS, then run the command again."
+        "sentence": "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, with the number of proxies in front of CYFR (1 for your proxy alone), or give `--proxy-cidrs` the addresses your proxy connects from."
       }
     },
     {
@@ -2800,6 +3061,118 @@
       }
     },
     {
+      "name": "proxy, a proxy on another port than 443",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "cyfr.example.com:8443",
+          "CYFR_PUBLIC_URL": "https://cyfr.example.com:8443",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000",
+          "CYFR_TRUSTED_PROXY_HOPS": "1"
+        },
+        "process": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "cyfr.example.com:8443",
+          "CYFR_PUBLIC_URL": "https://cyfr.example.com:8443",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_PORT": "4000",
+          "CYFR_TRUSTED_PROXY_HOPS": "1"
+        },
+        "release?": true
+      },
+      "access": {
+        "assertion": "absent",
+        "browser": "proxy",
+        "browser_address": "https://cyfr.example.com:8443",
+        "canonical": "{\"browser\":\"proxy\",\"host\":\"cyfr.example.com:8443\",\"port\":4000,\"profiles\":[],\"public_url\":\"https://cyfr.example.com:8443\",\"publish\":\"127.0.0.1:4001\"}",
+        "digest": "sha256:35836de08807c603502a5b248398ea9229569a021f30a9a15cbdfb5c0d47b5eb",
+        "exposure": "public",
+        "head": {
+          "browser": "proxy",
+          "host": "cyfr.example.com:8443",
+          "port": 4000,
+          "profiles": [],
+          "public_url": "https://cyfr.example.com:8443",
+          "publish": "127.0.0.1:4001"
+        },
+        "hsts": "endpoint_on_proxy",
+        "listeners": {
+          "loopback": [
+            "127.0.0.1",
+            4000
+          ],
+          "proxy": [
+            "127.0.0.1",
+            4001
+          ],
+          "published": [
+            "127.0.0.1",
+            4001
+          ],
+          "tunnel": "none"
+        },
+        "trust": {
+          "hops": 1
+        }
+      }
+    },
+    {
+      "name": "proxy, port 443 written out, which no browser sends",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "cyfr.example.com:443",
+          "CYFR_PUBLIC_URL": "https://cyfr.example.com:443",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_TRUSTED_PROXY_HOPS": "1"
+        },
+        "process": {
+          "CYFR_BROWSER": "proxy",
+          "CYFR_HOST": "cyfr.example.com:443",
+          "CYFR_PUBLIC_URL": "https://cyfr.example.com:443",
+          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+          "CYFR_TRUSTED_PROXY_HOPS": "1"
+        },
+        "release?": true
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_domain_host_invalid",
+        "payload": {
+          "browser": "proxy",
+          "host": "cyfr.example.com:443",
+          "port": "443"
+        },
+        "sentence": "CYFR_BROWSER is `proxy`, but CYFR_HOST `cyfr.example.com:443` writes out port 443, which a browser leaves out of the address, so no page's origin would match it. Run `cyfr access browser proxy --domain cyfr.example.com`, which writes CYFR_HOST without the port."
+      }
+    },
+    {
+      "name": "domain, a port, which only a proxy takes",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "domain",
+          "CYFR_HOST": "cyfr.example.com:8443",
+          "CYFR_PUBLIC_URL": "https://cyfr.example.com:8443"
+        },
+        "process": {
+          "CYFR_BROWSER": "domain",
+          "CYFR_HOST": "cyfr.example.com:8443",
+          "CYFR_PUBLIC_URL": "https://cyfr.example.com:8443"
+        },
+        "release?": true
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_domain_host_invalid",
+        "payload": {
+          "browser": "domain",
+          "host": "cyfr.example.com:8443"
+        },
+        "sentence": "CYFR_BROWSER is `domain`, but CYFR_HOST `cyfr.example.com:8443` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser domain --domain <your domain>`."
+      }
+    },
+    {
       "name": "proxy, as the stack starts it",
       "input": {
         "file": {
@@ -3075,7 +3448,7 @@
         "class": "setup_required",
         "code": "access_proxy_trust_missing",
         "payload": {},
-        "sentence": "CYFR_BROWSER is `proxy`, and .env states no trust in your proxy's forwarded headers: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Set CYFR_TRUSTED_PROXY_HOPS in .env to the number of proxies in front of CYFR (1 for your proxy alone), or list them in CYFR_TRUSTED_PROXY_CIDRS, then run the command again."
+        "sentence": "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, with the number of proxies in front of CYFR (1 for your proxy alone), or give `--proxy-cidrs` the addresses your proxy connects from."
       }
     },
     {
@@ -3103,7 +3476,7 @@
         "class": "setup_required",
         "code": "access_proxy_trust_missing",
         "payload": {},
-        "sentence": "CYFR_BROWSER is `proxy`, and .env states no trust in your proxy's forwarded headers: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Set CYFR_TRUSTED_PROXY_HOPS in .env to the number of proxies in front of CYFR (1 for your proxy alone), or list them in CYFR_TRUSTED_PROXY_CIDRS, then run the command again."
+        "sentence": "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, with the number of proxies in front of CYFR (1 for your proxy alone), or give `--proxy-cidrs` the addresses your proxy connects from."
       }
     },
     {
@@ -4152,6 +4525,103 @@
         "valid": false,
         "why": "empty"
       }
+    ],
+    "proxy_hosts": [
+      {
+        "value": "cyfr.example.com",
+        "valid": true,
+        "why": "a domain, on 443"
+      },
+      {
+        "value": "cyfr.example.com:8443",
+        "valid": true,
+        "why": "a domain and a port"
+      },
+      {
+        "value": "cyfr.example.com:1",
+        "valid": true,
+        "why": "the first port"
+      },
+      {
+        "value": "cyfr.example.com:65535",
+        "valid": true,
+        "why": "the last port"
+      },
+      {
+        "value": "cyfr.example.com:443",
+        "valid": false,
+        "why": "443, which a browser leaves out"
+      },
+      {
+        "value": "cyfr.example.com:08443",
+        "valid": false,
+        "why": "a leading zero"
+      },
+      {
+        "value": "cyfr.example.com:0",
+        "valid": false,
+        "why": "port zero"
+      },
+      {
+        "value": "cyfr.example.com:65536",
+        "valid": false,
+        "why": "past 65535"
+      },
+      {
+        "value": "cyfr.example.com:",
+        "valid": false,
+        "why": "an empty port"
+      },
+      {
+        "value": "cyfr.example.com:84a3",
+        "valid": false,
+        "why": "a port that is not digits"
+      },
+      {
+        "value": "cyfr.example.com:8443:1",
+        "valid": false,
+        "why": "two ports"
+      },
+      {
+        "value": "localhost:8443",
+        "valid": false,
+        "why": "localhost"
+      },
+      {
+        "value": "192.0.2.10:8443",
+        "valid": false,
+        "why": "an IP address"
+      },
+      {
+        "value": "[2001:db8::1]:8443",
+        "valid": false,
+        "why": "bracketed IPv6"
+      },
+      {
+        "value": "cyfr.tail1a2b3c.ts.net:8443",
+        "valid": false,
+        "why": "a ts.net name"
+      },
+      {
+        "value": "Cyfr.example.com:8443",
+        "valid": false,
+        "why": "uppercase"
+      },
+      {
+        "value": "https://cyfr.example.com:8443",
+        "valid": false,
+        "why": "a URL"
+      },
+      {
+        "value": ":8443",
+        "valid": false,
+        "why": "a port alone"
+      },
+      {
+        "value": "",
+        "valid": false,
+        "why": "empty"
+      }
     ]
   },
   "words": [
@@ -4501,6 +4971,42 @@
             },
             "sentence": "`x-input` is not a valid email address: x-rule. Nothing was changed. Correct it and run the command again."
           }
+        },
+        {
+          "fixed": {
+            "kind": "proxy_hops"
+          },
+          "slots": [
+            "input",
+            "rule"
+          ],
+          "template": "`{input}` is not a valid number of proxies: {rule}. Nothing was changed. Correct it and run the command again.",
+          "example": {
+            "payload": {
+              "input": "x-input",
+              "kind": "proxy_hops",
+              "rule": "x-rule"
+            },
+            "sentence": "`x-input` is not a valid number of proxies: x-rule. Nothing was changed. Correct it and run the command again."
+          }
+        },
+        {
+          "fixed": {
+            "kind": "proxy_cidrs"
+          },
+          "slots": [
+            "input",
+            "rule"
+          ],
+          "template": "`{input}` is not a valid list of proxy addresses: {rule}. Nothing was changed. Correct it and run the command again.",
+          "example": {
+            "payload": {
+              "input": "x-input",
+              "kind": "proxy_cidrs",
+              "rule": "x-rule"
+            },
+            "sentence": "`x-input` is not a valid list of proxy addresses: x-rule. Nothing was changed. Correct it and run the command again."
+          }
         }
       ]
     },
@@ -4626,6 +5132,96 @@
               "option": "--publish"
             },
             "sentence": "`--publish` is for your own proxy, and this command chooses `domain`. Nothing was changed. Run it again without `--publish`, or run `cyfr access browser proxy` with it."
+          }
+        },
+        {
+          "fixed": {
+            "browser": "none",
+            "option": "--proxy-hops"
+          },
+          "slots": [],
+          "template": "`--proxy-hops` is for your own proxy, and this command chooses `none`. Nothing was changed. Run it again without `--proxy-hops`, or run `cyfr access browser proxy` with it.",
+          "example": {
+            "payload": {
+              "browser": "none",
+              "option": "--proxy-hops"
+            },
+            "sentence": "`--proxy-hops` is for your own proxy, and this command chooses `none`. Nothing was changed. Run it again without `--proxy-hops`, or run `cyfr access browser proxy` with it."
+          }
+        },
+        {
+          "fixed": {
+            "browser": "tailnet",
+            "option": "--proxy-hops"
+          },
+          "slots": [],
+          "template": "`--proxy-hops` is for your own proxy, and this command chooses `tailnet`. Nothing was changed. Run it again without `--proxy-hops`, or run `cyfr access browser proxy` with it.",
+          "example": {
+            "payload": {
+              "browser": "tailnet",
+              "option": "--proxy-hops"
+            },
+            "sentence": "`--proxy-hops` is for your own proxy, and this command chooses `tailnet`. Nothing was changed. Run it again without `--proxy-hops`, or run `cyfr access browser proxy` with it."
+          }
+        },
+        {
+          "fixed": {
+            "browser": "domain",
+            "option": "--proxy-hops"
+          },
+          "slots": [],
+          "template": "`--proxy-hops` is for your own proxy, and this command chooses `domain`. Nothing was changed. Run it again without `--proxy-hops`, or run `cyfr access browser proxy` with it.",
+          "example": {
+            "payload": {
+              "browser": "domain",
+              "option": "--proxy-hops"
+            },
+            "sentence": "`--proxy-hops` is for your own proxy, and this command chooses `domain`. Nothing was changed. Run it again without `--proxy-hops`, or run `cyfr access browser proxy` with it."
+          }
+        },
+        {
+          "fixed": {
+            "browser": "none",
+            "option": "--proxy-cidrs"
+          },
+          "slots": [],
+          "template": "`--proxy-cidrs` is for your own proxy, and this command chooses `none`. Nothing was changed. Run it again without `--proxy-cidrs`, or run `cyfr access browser proxy` with it.",
+          "example": {
+            "payload": {
+              "browser": "none",
+              "option": "--proxy-cidrs"
+            },
+            "sentence": "`--proxy-cidrs` is for your own proxy, and this command chooses `none`. Nothing was changed. Run it again without `--proxy-cidrs`, or run `cyfr access browser proxy` with it."
+          }
+        },
+        {
+          "fixed": {
+            "browser": "tailnet",
+            "option": "--proxy-cidrs"
+          },
+          "slots": [],
+          "template": "`--proxy-cidrs` is for your own proxy, and this command chooses `tailnet`. Nothing was changed. Run it again without `--proxy-cidrs`, or run `cyfr access browser proxy` with it.",
+          "example": {
+            "payload": {
+              "browser": "tailnet",
+              "option": "--proxy-cidrs"
+            },
+            "sentence": "`--proxy-cidrs` is for your own proxy, and this command chooses `tailnet`. Nothing was changed. Run it again without `--proxy-cidrs`, or run `cyfr access browser proxy` with it."
+          }
+        },
+        {
+          "fixed": {
+            "browser": "domain",
+            "option": "--proxy-cidrs"
+          },
+          "slots": [],
+          "template": "`--proxy-cidrs` is for your own proxy, and this command chooses `domain`. Nothing was changed. Run it again without `--proxy-cidrs`, or run `cyfr access browser proxy` with it.",
+          "example": {
+            "payload": {
+              "browser": "domain",
+              "option": "--proxy-cidrs"
+            },
+            "sentence": "`--proxy-cidrs` is for your own proxy, and this command chooses `domain`. Nothing was changed. Run it again without `--proxy-cidrs`, or run `cyfr access browser proxy` with it."
           }
         }
       ]

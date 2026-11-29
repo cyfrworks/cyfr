@@ -14,8 +14,10 @@ defmodule CyfrWeb.IngressTunnelTest do
   a path that exists and one that does not, and reaches no plug; a
   provisional peer reaches the setup surface alone, which on the product's
   own endpoint is its setup and sign-in pages, its two sockets and its
-  static paths; a standing peer is served as its installation, and its
-  open socket ends when its install row is removed. The header is read
+  static paths; a standing peer is served as its installation, its socket
+  opens from a page at the private address alone, a refusal logged as on
+  every listener, and its open socket ends when its install row is
+  removed. The header is read
   on every request: two peers' requests in turn over one kept-alive
   connection are each answered as their own.
   """
@@ -23,6 +25,8 @@ defmodule CyfrWeb.IngressTunnelTest do
   # The endpoint's configuration, the link's secret, the shared state of
   # `Sanctum.Link` and a registered observer are global.
   use ExUnit.Case, async: false
+
+  import ExUnit.CaptureLog
 
   alias Sanctum.ClientIp
   alias Sanctum.Link
@@ -470,6 +474,54 @@ defmodule CyfrWeb.IngressTunnelTest do
                "peer" => peer,
                "client_ip" => "link:" <> peer
              }
+    end
+
+    test "opens its socket from a page at the private address alone, and a refused one says " <>
+           "so in the server's log, a few lines a minute at most, as on every listener",
+         %{path: path} do
+      %{peer: peer} = standing()
+      key = {CyfrWeb.Ingress, :origin_refused, :tunnel}
+      table = Prima.RateLimiter.table_name()
+      on_exit(fn -> :ets.delete(table, key) end)
+      :ets.delete(table, key)
+      private = Sanctum.private_address()
+      live = "/live/websocket?vsn=2.0.0"
+
+      assert {"HTTP/1.1 101 Switching Protocols", _none, socket} =
+               upgrade(path, live, [peer_header(peer), {"origin", private}])
+
+      assert_receive {:connected, _info, _holder}, 5_000
+      :ok = :gen_tcp.close(socket)
+
+      log =
+        capture_log(fn ->
+          assert {"HTTP/1.1 403 Forbidden", body, socket} =
+                   upgrade(path, live, [
+                     peer_header(peer),
+                     {"origin", "https://elsewhere.example"}
+                   ])
+
+          :ok = :gen_tcp.close(socket)
+          assert Jason.decode!(body) == refusal(:origin_rejected)
+        end)
+
+      refute_received {:connected, _info, _holder}
+
+      assert log =~
+               ~s(refused a live connection on the tunnel listener: its page is at ) <>
+                 ~s("https://elsewhere.example", and this listener answers #{private}.)
+
+      flood =
+        capture_log(fn ->
+          for _ <- 1..20 do
+            {_status, _body, socket} =
+              upgrade(path, live, [peer_header(peer), {"origin", "https://elsewhere.example"}])
+
+            :ok = :gen_tcp.close(socket)
+          end
+        end)
+
+      assert length(Regex.scan(~r/refused a live connection/, flood)) == 4
     end
 
     test "its open socket closes once its install row is removed, and its next request is 403",

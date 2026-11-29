@@ -142,6 +142,7 @@ defmodule Prima.HostAPITest do
 
       assert @vectors["max_body_bytes"] == HostAPI.max_body_bytes()
       assert @vectors["max_answer_bytes"] == HostAPI.max_answer_bytes()
+      assert @vectors["max_report_events"] == HostAPI.max_report_events()
       assert @vectors["window_ms"] == WorkerAuth.window_ms()
     end
 

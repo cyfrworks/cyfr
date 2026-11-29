@@ -51,7 +51,7 @@ func TestCapsOverWAreAdmitted(t *testing.T) {
 	for _, e := range []*Entry{a, b, c} {
 		admitted(t, l.Place(e, at(0)), e)
 	}
-	caps := LimitsOf("program", work).MemoryBytes*2 + LimitsOf("build", work).MemoryBytes
+	caps := LimitsOf("program", work, Processors[Runner]).MemoryBytes*2 + LimitsOf("build", work, Processors[Runner]).MemoryBytes
 	if caps <= work {
 		t.Fatalf("the caps %d do not pass W %d", caps, work)
 	}

@@ -47,12 +47,25 @@ defmodule CyfrWeb.Ingress do
 
   Every socket transport is a WebSocket upgrade (`socket_transports/1`),
   and one whose `Origin` is not its listener's address (`Sanctum.address/1`:
-  the private address on the loopback listener, the browser address on the
-  proxy listener) is refused 403 through `CyfrWeb.ApiError`
+  the private address on the loopback and tunnel listeners, the browser
+  address on the proxy listener) is refused 403 through `CyfrWeb.ApiError`
   (`:origin_rejected`, the MCP origin check's refusal), so a page at one
   address opens no socket at the other. An upgrade with no `Origin`, a program's and not a browser's,
   passes, as Phoenix's own check passes it; the endpoint's `check_origin`
   is off, since it cannot see the listener.
+
+  A refused upgrade writes one line to the server's log, the origin it
+  was sent from and the address its listener answers, a few a minute at
+  most, since the page that opened it shows nothing.
+
+  On the proxy listener it also sets the request's scheme and port to
+  `https` and the browser address's port: the proxy terminated the TLS
+  the client spoke, so a URL the request names itself by
+  (`Plug.Conn.request_url/1`, the OAuth grant callback's) is the home's
+  own address. And it registers the endpoint's HSTS
+  (`CyfrWeb.Plugs.ApiSecurityHeaders.maybe_hsts/1`) on every response the
+  listener sends, success, error and a refusal made before any pipeline
+  alike, its own socket refusal among them.
 
   ## The tunnel listener
 
@@ -74,22 +87,18 @@ defmodule CyfrWeb.Ingress do
       every other request is refused 403, the one answer for a path that
       exists and for one that does not, so it shows no route.
 
-  A socket a served peer upgrades is tracked by its peer
-  (`Sanctum.Link.track/2`), so a change that ends the peer's standing
-  closes it at once.
-
-  On the proxy listener it also sets the request's scheme and port to
-  `https` and 443: the proxy terminated the TLS the client spoke, so a URL
-  the request names itself by (`Plug.Conn.request_url/1`, the OAuth
-  grant callback's) is the home's own address. And it registers the
-  endpoint's HSTS (`CyfrWeb.Plugs.ApiSecurityHeaders.maybe_hsts/1`) on
-  every response the listener sends, success, error and a refusal made
-  before any pipeline alike, its own socket refusal among them.
+  A served peer's socket upgrade then meets the origin check above, as on
+  every listener: its `Origin` is the private address or none, and a
+  refused one is logged alike. A socket a served peer upgrades is tracked
+  by its peer (`Sanctum.Link.track/2`), so a change that ends the peer's
+  standing closes it at once.
   """
 
   @behaviour Plug
 
   import Plug.Conn, only: [get_req_header: 2, register_before_send: 2]
+
+  require Logger
 
   alias CyfrWeb.Plugs.ApiSecurityHeaders
 
@@ -311,10 +320,12 @@ defmodule CyfrWeb.Ingress do
   def call(conn, {ingress, module, opts, sockets}) do
     conn = conn |> Sanctum.ClientIp.put_ingress(ingress) |> listener(ingress)
 
-    if socket_origin?(conn, ingress, sockets) do
-      module.call(conn, opts)
-    else
-      CyfrWeb.ApiError.halt(conn, 403, :origin_rejected, nil)
+    case socket_origin(conn, ingress, sockets) do
+      :ok ->
+        module.call(conn, opts)
+
+      {:refused, origin} ->
+        refuse_origin(conn, ingress, origin)
     end
   end
 
@@ -332,17 +343,18 @@ defmodule CyfrWeb.Ingress do
         :refused -> false
       end
 
-    cond do
-      not served? ->
-        CyfrWeb.ApiError.halt(conn, 403, :link_refused, nil)
+    if served? do
+      case socket_origin(conn, :tunnel, sockets) do
+        :ok ->
+          conn = module.call(conn, opts)
+          if conn.state == :upgraded, do: Sanctum.Link.track(peer, self())
+          conn
 
-      not socket_origin?(conn, :tunnel, sockets) ->
-        CyfrWeb.ApiError.halt(conn, 403, :origin_rejected, nil)
-
-      true ->
-        conn = module.call(conn, opts)
-        if conn.state == :upgraded, do: Sanctum.Link.track(peer, self())
-        conn
+        {:refused, origin} ->
+          refuse_origin(conn, :tunnel, origin)
+      end
+    else
+      CyfrWeb.ApiError.halt(conn, 403, :link_refused, nil)
     end
   end
 
@@ -353,19 +365,71 @@ defmodule CyfrWeb.Ingress do
 
   # A socket's upgrade from a page at another address than its listener's:
   # the origin is compared with the entry's address alone.
-  defp socket_origin?(conn, ingress, sockets) do
+  defp socket_origin(conn, ingress, sockets) do
     with true <- conn.path_info in sockets,
-         [origin | _] <- get_req_header(conn, "origin") do
-      origin == Sanctum.address(ingress)
+         [origin | _] <- get_req_header(conn, "origin"),
+         false <- origin == Sanctum.address(ingress) do
+      {:refused, origin}
     else
-      _not_a_socket_or_no_origin -> true
+      _not_a_socket_no_origin_or_its_own -> :ok
     end
+  end
+
+  # A refused upgrade, on any listener the tunnel's among them: its line in
+  # the log (`log_refused_origin/3`), then the MCP origin check's 403.
+  defp refuse_origin(conn, ingress, origin) do
+    log_refused_origin(ingress, origin, fn quoted ->
+      "[CyfrWeb.Ingress] refused a live connection on the #{ingress} listener: its page is " <>
+        "at #{quoted}, and this listener answers " <>
+        "#{Sanctum.address(ingress) || "no address"}. A page opens a live connection only " <>
+        "at the address it was served from; behind a proxy, give cyfr access the address " <>
+        "the browser shows, port included."
+    end)
+
+    CyfrWeb.ApiError.halt(conn, 403, :origin_rejected, nil)
+  end
+
+  @refusals_logged 5
+  @origin_bytes 200
+
+  @doc """
+  Logs a refused Origin as a warning, the line `line` makes of it: the
+  origin is a client's text, so the line takes it quoted and cut to its
+  first #{@origin_bytes} bytes, each byte that is not UTF-8 there (a
+  character the cut split) replaced, so the line stays well formed
+  whatever was sent; and at most #{@refusals_logged} lines a minute are
+  written per `key` (`Prima.RateLimiter`), so a flood of refusals cannot
+  fill the log. A socket's upgrade refused here logs by its listener; the
+  MCP Origin check (`CyfrWeb.Plugs.MCPOrigin`) logs through it too.
+
+  A refused socket upgrade is why a page's live connection fails with
+  nothing in the browser to say so: its line names the origin the upgrade
+  was sent from and the address its listener answers.
+  """
+  @spec log_refused_origin(term(), String.t(), (String.t() -> String.t())) :: :ok
+  def log_refused_origin(key, origin, line) when is_binary(origin) and is_function(line, 1) do
+    if Prima.RateLimiter.check({__MODULE__, :origin_refused, key}, @refusals_logged, 60_000) ==
+         :ok do
+      quoted =
+        origin
+        |> binary_part(0, min(byte_size(origin), @origin_bytes))
+        |> String.replace_invalid()
+
+      Logger.warning(line.(inspect(quoted)))
+    end
+
+    :ok
   end
 
   defp listener(conn, :loopback), do: conn
 
+  # The proxy listener's request names itself by the browser address:
+  # https, on that address's port (443 with none, as a test's proxy
+  # listener may have).
   defp listener(conn, :proxy) do
-    %{conn | scheme: :https, port: 443}
+    %URI{port: port} = URI.parse(Sanctum.browser_address() || "https:")
+
+    %{conn | scheme: :https, port: port}
     |> register_before_send(&ApiSecurityHeaders.maybe_hsts/1)
   end
 end

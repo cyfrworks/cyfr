@@ -22,7 +22,8 @@ var profileCmd = &cobra.Command{
 	GroupID: "security",
 	Long: "A profile is a component you granted: which vault entries it may use, " +
 		"what it may reach, recorded as an immutable consent revision. You grant " +
-		"one in CYFR, and take it back there: on Components, open the component " +
+		"one in CYFR, and take it back there: on Components (a page of the dev view: " +
+		"Settings, Preferences, Mode), open the component " +
 		"and choose Grant access, or Revoke on one of its grants.",
 }
 

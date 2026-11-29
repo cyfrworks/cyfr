@@ -16,10 +16,14 @@ import (
 	"github.com/cyfr/codex/internal/link"
 )
 
-// Target is the browser address a person asks for, and the link: "on"
-// or "off", or "" to keep the one the current settings hold.
+// Target is the browser address a person asks for, with proxy the trust
+// in its forwarded headers they state with it (Hops or CIDRs, as
+// CYFR_TRUSTED_PROXY_HOPS and CYFR_TRUSTED_PROXY_CIDRS read them, CIDRs
+// over hops as the boot reads both), and the link: "on" or "off", or ""
+// to keep the one the current settings hold.
 type Target struct {
 	Browser, Domain, ACMEEmail, Publish string
+	Hops, CIDRs                         string
 	Link                                string
 }
 
@@ -44,11 +48,14 @@ type Join struct {
 
 // Derivation is a target's head and the .env change that writes it: the
 // access settings assigned, and the access settings removed because the
-// head holds no value for them.
+// head holds no value for them, a stated trust's among them. Trust is
+// that trust's keys, each its value or "" for removed, nil when the
+// target states none and .env's stays.
 type Derivation struct {
 	Head        Head
 	Assignments map[string]string
 	Removals    []string
+	Trust       map[string]string
 }
 
 // envKeys are the .env names of the head's keys, the access settings a switch
@@ -77,6 +84,7 @@ var emailLocal = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
 
 const (
 	domainRule      = "a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name"
+	proxyDomainRule = domainRule + ", with :<port> after it when your proxy serves another port than 443, as the browser's address shows it"
 	tailnetNameRule = "a tailnet machine name is <machine>.<tailnet>.ts.net"
 	emailRule       = "an email address is a name of letters, digits, dots, plus signs, hyphens and underscores, then @ and a domain"
 )
@@ -90,7 +98,13 @@ var optionKinds = []struct {
 	{"--domain", []string{BrowserDomain, BrowserProxy}, func(t Target) string { return strings.TrimSpace(t.Domain) }},
 	{"--acme-email", []string{BrowserDomain}, func(t Target) string { return strings.TrimSpace(t.ACMEEmail) }},
 	{"--publish", []string{BrowserProxy}, func(t Target) string { return strings.TrimSpace(t.Publish) }},
+	{"--proxy-hops", []string{BrowserProxy}, func(t Target) string { return strings.TrimSpace(t.Hops) }},
+	{"--proxy-cidrs", []string{BrowserProxy}, func(t Target) string { return strings.TrimSpace(t.CIDRs) }},
 }
+
+// commandOnly are the options the command takes and a page does not ask
+// for: the app's Ways in states no trust.
+var commandOnly = []string{"--proxy-hops", "--proxy-cidrs"}
 
 // Options are the options of a target kind takes, by their names without
 // the dashes ("domain", "acme-email", "publish"), in optionKinds' order:
@@ -98,7 +112,7 @@ var optionKinds = []struct {
 func Options(kind string) []string {
 	var takes []string
 	for _, o := range optionKinds {
-		if slices.Contains(o.kinds, kind) {
+		if slices.Contains(o.kinds, kind) && !slices.Contains(commandOnly, o.option) {
 			takes = append(takes, strings.TrimPrefix(o.option, "--"))
 		}
 	}
@@ -142,8 +156,10 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 		return Derivation{}, settingInvalid("CYFR_LINK", t.Link)
 	}
 	// A trust every start would refuse is refused before .env is written,
-	// whether or not the stack runs.
-	if cur.TrustErr != nil {
+	// whether or not the stack runs, unless the target states the one
+	// that replaces it.
+	stated := strings.TrimSpace(t.Hops) != "" || strings.TrimSpace(t.CIDRs) != ""
+	if cur.TrustErr != nil && !stated {
 		return Derivation{}, cur.TrustErr
 	}
 	for _, o := range optionKinds {
@@ -170,8 +186,17 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 		if domain == "" {
 			return Derivation{}, refuse("access_domain_host_invalid", map[string]string{"browser": t.Browser})
 		}
-		if !PublicDomain(domain) {
-			return Derivation{}, invalid(t.Domain, "domain", domainRule)
+		valid, rule := PublicDomain, domainRule
+		if t.Browser == BrowserProxy {
+			// A browser's address leaves out port 443, and so does this
+			// one: a bare domain with :443 typed after it is that domain.
+			if name, ported := strings.CutSuffix(domain, ":443"); ported && PublicDomain(name) {
+				domain = name
+			}
+			valid, rule = ProxyHost, proxyDomainRule
+		}
+		if !valid(domain) {
+			return Derivation{}, invalid(t.Domain, "domain", rule)
 		}
 		if email != "" && !validEmail(email) {
 			return Derivation{}, invalid(email, "email", emailRule)
@@ -186,7 +211,7 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 		if _, err := publishOf(h.Publish, h.Port); err != nil {
 			return Derivation{}, err
 		}
-		if !cur.Trusted {
+		if !cur.Trusted && !stated {
 			return Derivation{}, refuse("access_proxy_trust_missing", nil)
 		}
 	}
@@ -200,7 +225,45 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 			d.Removals = append(d.Removals, k.name)
 		}
 	}
+	if stated {
+		trust, err := statedTrust(t)
+		if err != nil {
+			return Derivation{}, err
+		}
+		d.Trust = trust
+		for _, key := range trustKeys {
+			if v := trust[key]; v != "" {
+				d.Assignments[key] = v
+			} else {
+				d.Removals = append(d.Removals, key)
+			}
+		}
+	}
 	return d, nil
+}
+
+const (
+	hopsRule  = "the number of proxies in front of CYFR, a whole number from 0 to 16 (1 for your proxy alone)"
+	cidrsRule = "a comma-separated list of the IP addresses and CIDRs your proxy connects to CYFR from"
+)
+
+// statedTrust is the trust a target states, as .env would hold it: its
+// CIDRs when it gives them, else its hops, read by the boot's rules
+// (proxyTrust); the other key removed.
+func statedTrust(t Target) (map[string]string, error) {
+	get := func(key string) string {
+		return map[string]string{"CYFR_TRUSTED_PROXY_CIDRS": strings.TrimSpace(t.CIDRs), "CYFR_TRUSTED_PROXY_HOPS": strings.TrimSpace(t.Hops)}[key]
+	}
+	trust, err := proxyTrust(get)
+	switch {
+	case err != nil && get("CYFR_TRUSTED_PROXY_CIDRS") != "":
+		return nil, invalid(t.CIDRs, "proxy_cidrs", cidrsRule)
+	case err != nil:
+		return nil, invalid(t.Hops, "proxy_hops", hopsRule)
+	case trust.Kind == "cidrs":
+		return map[string]string{"CYFR_TRUSTED_PROXY_CIDRS": strings.Join(trust.CIDRs, ","), "CYFR_TRUSTED_PROXY_HOPS": ""}, nil
+	}
+	return map[string]string{"CYFR_TRUSTED_PROXY_CIDRS": "", "CYFR_TRUSTED_PROXY_HOPS": strconv.Itoa(trust.Hops)}, nil
 }
 
 func invalid(input, kind, rule string) *Refusal {
@@ -459,8 +522,17 @@ func bootHead(browser string, get func(string) string) (Head, error) {
 			return Head{}, refuse("access_tailnet_node_invalid", omitEmpty(map[string]string{"value": nodeID}))
 		}
 	case BrowserDomain, BrowserProxy:
-		if !PublicDomain(host) {
-			return Head{}, refuse("access_domain_host_invalid", omitEmpty(map[string]string{"browser": browser, "host": host}))
+		valid := PublicDomain
+		if browser == BrowserProxy {
+			valid = ProxyHost
+		}
+		if !valid(host) {
+			payload := omitEmpty(map[string]string{"browser": browser, "host": host})
+			if name, ported := strings.CutSuffix(host, ":443"); browser == BrowserProxy && ported && PublicDomain(name) {
+				// The one fault is the default port written out.
+				payload["port"] = "443"
+			}
+			return Head{}, refuse("access_domain_host_invalid", payload)
 		}
 	}
 	switch {

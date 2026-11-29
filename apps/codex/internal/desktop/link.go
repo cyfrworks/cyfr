@@ -178,6 +178,11 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 	if err != nil {
 		return answer{Error: "This computer cannot keep the CYFR at " + home + ": " + err.Error() + "."}
 	}
+	// The entry Join keeps lists that CYFR on the rail from the link's
+	// paste on, before it lets this computer in.
+	s.mu.Lock()
+	s.changed()
+	s.mu.Unlock()
 	t, err := s.joinedTo(home, l, key)
 	if err != nil {
 		return answer{Error: "This app could not open the link to " + home + " (" + err.Error() + ")."}

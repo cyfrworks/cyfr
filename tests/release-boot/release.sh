@@ -207,7 +207,8 @@ cell_cli_build() {
 
 # Run the command line in a directory of its own for cell `$1`, holding the
 # cell's deployment file when it has one and the checkout's .env.example
-# (a development build downloads no scaffold), as a person runs `cyfr` in
+# and docker-compose.yml, which a released `cyfr init` lays down and a
+# development build downloads no copy of, as a person runs `cyfr` in
 # their project: `$2...` are its arguments. HOME is the cell's own and the
 # environment is nothing of the caller's but PATH and how Docker is
 # reached, which the access engine asks for the project's containers. The
@@ -222,6 +223,7 @@ cell_cli() {
   dir="$WORK/cyfr-cell-$(basename "$cell")-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
   mkdir -p "$dir" "$cell/home"
   cp "$ROOT/.env.example" "$dir/.env.example"
+  cp "$ROOT/docker-compose.yml" "$dir/docker-compose.yml"
   [ ! -f "$cell/.env" ] || cp "$cell/.env" "$dir/.env"
   printf '\n$ cyfr %s\n' "$*" >>"$log"
   (
