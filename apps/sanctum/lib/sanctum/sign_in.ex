@@ -1097,12 +1097,26 @@ defmodule Sanctum.SignIn do
   # A sign-in at the tunnel entry carries its peer to a first person's
   # setup, which lists that installation (`Sanctum.Newcomer.admit/3`).
   defp signed_in(identifier, admission, head, also, opts) do
-    case Users.get_by_identifier(identifier) do
-      {:ok, user} -> redeemed(user, admission, also, opts)
-      {:error, :not_found} -> newcomer(identifier, admission, head, also, tunnel_peer(opts))
-      {:error, _unanswered} -> {:error, :unavailable}
+    with :ok <- listed(admission, tunnel_peer(opts)) do
+      case Users.get_by_identifier(identifier) do
+        {:ok, user} -> redeemed(user, admission, also, opts)
+        {:error, :not_found} -> newcomer(identifier, admission, head, also, tunnel_peer(opts))
+        {:error, _unanswered} -> {:error, :unavailable}
+      end
     end
   end
+
+  # Through the tunnel a session or a device stands only on its peer's
+  # install row (`Sanctum.Link.via/2`). A peer on none, under an invitation
+  # other than the one made for that installation, whose redemption alone
+  # lists it, is refused before anything is redeemed or made.
+  defp listed({:invitation, hash}, peer) when is_binary(peer) do
+    if Sanctum.Link.via(:tunnel, peer) == :none,
+      do: Sanctum.Invitations.made_for(hash, peer),
+      else: :ok
+  end
+
+  defp listed(_admission, _peer), do: :ok
 
   defp also(nil, user), do: {:ok, user}
 
@@ -1138,6 +1152,10 @@ defmodule Sanctum.SignIn do
         {:error, refused}
 
       {:error, {:also, reason}} ->
+        {:error, reason}
+
+      # Refused for its installation: final, told as a newcomer is told it.
+      {:error, reason} when reason in [:install_removed, :install_listed, :not_standing] ->
         {:error, reason}
 
       {:error, _reason} ->

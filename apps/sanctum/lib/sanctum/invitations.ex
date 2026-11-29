@@ -274,6 +274,32 @@ defmodule Sanctum.Invitations do
   end
 
   @doc """
+  Whether the invitation `code_hash` names is the private one made for the
+  installation whose tunnel peer is `peer`: `:ok`, or `:link_refused` for
+  any other code, an unknown one among them, in one answer, so it tells
+  nothing of whether a code exists; `:unavailable` when the store does not
+  answer. A sign-in through a peer on no install row asks it before
+  anything is redeemed (`Sanctum.SignIn`).
+  """
+  @spec made_for(String.t(), Sanctum.ClientIp.peer()) ::
+          :ok | {:error, :link_refused | :unavailable}
+  def made_for(code_hash, peer) when is_binary(code_hash) and is_binary(peer) do
+    case Arca.Invitations.by_code_hash(server(), code_hash) do
+      {:ok, %{tunnel_key: <<_::256>> = key}} ->
+        if Base.encode16(key, case: :lower) == peer, do: :ok, else: {:error, :link_refused}
+
+      {:ok, _browser} ->
+        {:error, :link_refused}
+
+      {:error, :not_found} ->
+        {:error, :link_refused}
+
+      {:error, _unanswered} ->
+        {:error, :unavailable}
+    end
+  end
+
+  @doc """
   Redeem the invitation `code_hash` names for the person `user_id`, whom
   this CYFR already knows by their identifier, through the tunnel peer
   `peer` or none (the module doc): after `redeemable_hash/2` agreed, in

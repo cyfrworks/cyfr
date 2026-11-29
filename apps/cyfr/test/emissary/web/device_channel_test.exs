@@ -1904,14 +1904,17 @@ defmodule Emissary.Web.DeviceChannelTest do
       refute log =~ code
     end
 
-    for {name, way} <- [
-          {"through another installation", :another_peer},
-          {"once used", :used},
-          {"once expired", :expired},
-          {"once revoked", :revoked},
-          {"unknown here", :unknown}
+    # Through an installation on no install row, any code but the one made
+    # for it is told that installation is not on the list, an unknown one
+    # alike; the one made for it, no longer good, is told so.
+    for {name, way, reason} <- [
+          {"through another installation", :another_peer, :link_refused},
+          {"once used", :used, :invitation_invalid},
+          {"once expired", :expired, :invitation_invalid},
+          {"once revoked", :revoked, :invitation_invalid},
+          {"unknown here", :unknown, :link_refused}
         ] do
-      test "#{name} is told as an unknown code is, closes 4401 and leaves every invitation as it was",
+      test "#{name} is refused #{reason}, closes 4401 and leaves every invitation as it was",
            %{account: account, key: key, code: code, tunnel_key: tunnel_key} = context do
         {code, info} = refused_way(unquote(way), context, code, hex(tunnel_key))
         before = invitations()
@@ -1924,7 +1927,7 @@ defmodule Emissary.Web.DeviceChannelTest do
           send_frame(state, answer_message(request, key)),
           4401,
           "unauthenticated",
-          Prima.Refusal.message(:invitation_invalid)
+          Prima.Refusal.message(unquote(reason))
         )
 
         assert invitations() == before
@@ -2024,6 +2027,38 @@ defmodule Emissary.Web.DeviceChannelTest do
              ] = installs()
 
       assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Arca.Schemas.Invitation, invitation.id)
+    end
+
+    # A redemption refused for its installation is final, told as a newcomer
+    # is told it, so the application drops the code; nothing is spent.
+    for {name, refused, code_class} <- [
+          {"already on the list", :install_listed, {4401, "unauthenticated"}},
+          {"removed from the list", :install_removed, {4401, "unauthenticated"}},
+          {"with no space of its person's here", :not_standing, {4403, "forbidden"}}
+        ] do
+      test "a person this CYFR holds, through an installation #{name}, is refused " <>
+             "#{refused} with the invitation unspent",
+           %{account: account, key: key, code: code, tunnel_key: tunnel_key} = context do
+        refused_install!(unquote(refused), context)
+        before = invitations()
+        devices = device_clients()
+        listed = installs()
+        {close, class} = unquote(code_class)
+
+        {state, request} =
+          asked(hello_message(account, key, {:invitation, code}), tunneled(hex(tunnel_key)))
+
+        assert_told(
+          send_frame(state, answer_message(request, key)),
+          close,
+          class,
+          Prima.Refusal.message(unquote(refused))
+        )
+
+        assert invitations() == before
+        assert device_clients() == devices
+        assert installs() == listed
+      end
     end
 
     # The pairing is written in the redemption's transaction, so a device
@@ -2746,6 +2781,30 @@ defmodule Emissary.Web.DeviceChannelTest do
 
   defp refused_way(:unknown, _context, _code, peer),
     do: {Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false), tunneled(peer)}
+
+  # The account's person held here, and the invitation's installation as
+  # the refusal `reason` of its redemption finds it: listed in another's
+  # space, removed from it, or the person holding no space here.
+  defp refused_install!(:not_standing, %{account: account, dir: dir}) do
+    head = DirectoryServer.cached!(account)
+
+    {:ok, _person} =
+      Sanctum.Test.People.remote(
+        %{id: "github|https://github.com|channel-#{System.unique_integer([:positive])}"},
+        %{identifier: account.identifier, directory_url: dir.url, head_hash: head.head_hash}
+      )
+  end
+
+  defp refused_install!(reason, %{first: first, tunnel_key: tunnel_key} = context) do
+    _user = held!(context)
+    actor = Prima.Actor.in_athanor(Sanctum.Test.People.athanor!(first.id).id)
+
+    {:ok, row} =
+      Arca.PairedClients.record_install(actor, %{user_id: first.id, tunnel_key: tunnel_key})
+
+    if reason == :install_removed,
+      do: {:ok, %{standing: "removed"}} = Arca.PairedClients.remove(actor, row.id)
+  end
 
   # The account's person, held here before its hello: let in by an open
   # door with the account's device, which is paired.
