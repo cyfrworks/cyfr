@@ -343,7 +343,7 @@ func TestConfirmationRequired_WithoutDataStillSendsThePersonToPrism(t *testing.T
 // the payload's id and the expiry, as the wire carries them.
 func TestFormatConsentError_ConfirmationRequired(t *testing.T) {
 	tag, payload := loadSignal(t).value(t)
-	text := formatConsentError(tag, payload)
+	text := formatConsentError(&mcp.ConsentError{Tag: tag, Payload: payload}, nil)
 
 	want := "Confirmation required: vault.create needs a fresh confirmation; nothing was changed.\n" +
 		"  Confirm " + pendingRef + " in Prism or on the box before 2026-09-21T14:18:20.000000Z, where this key or client is named as the one asking."
@@ -618,31 +618,294 @@ func TestNewClient_OffATerminalRepeatsNothing(t *testing.T) {
 
 // Each consent_required names its cause and the component it refuses:
 // never granted, revoked, or a release asking for more than the grant.
+// Its next step is the address that opens the grant, and, when that
+// cannot be read, the page with where its view is chosen.
 func TestFormatConsentError_ConsentRequiredNamesItsCause(t *testing.T) {
+	const at = "http://cyfr.example:4000/a/@saskia/components?ref=r:local.city-greeting&setup=true"
+	hints := []struct {
+		page func(string) string
+		hint string
+	}{
+		{func(string) string { return at },
+			"  Grant it in CYFR: open " + at + " and choose what to grant."},
+		{func(string) string { return "" },
+			"  Grant it in CYFR: on Components (a page of the dev view: Settings, Preferences, Mode), open r:local.city-greeting and choose Grant access."},
+	}
 	cases := []struct {
 		payload map[string]any
 		want    string
 	}{
 		{
 			map[string]any{"cause": "no_grant", "ref": "r:local.city-greeting"},
-			"r:local.city-greeting has not been granted.\n" +
-				"  Grant it in CYFR: on Components, open r:local.city-greeting and choose Grant access.",
+			"r:local.city-greeting has not been granted.\n",
 		},
 		{
 			map[string]any{"cause": "revoked", "ref": "r:local.city-greeting"},
-			"Your grant for r:local.city-greeting was revoked.\n" +
-				"  Grant it in CYFR: on Components, open r:local.city-greeting and choose Grant access.",
+			"Your grant for r:local.city-greeting was revoked.\n",
 		},
 		{
 			map[string]any{"cause": "shape_moved", "ref": "r:local.city-greeting",
 				"profile_id": "prof_1", "current_revision": float64(2), "shape_diff": []any{}},
-			"r:local.city-greeting asks for more than your grant holds (consent rev 2).\n" +
-				"  Grant it in CYFR: on Components, open r:local.city-greeting and choose Grant access.",
+			"r:local.city-greeting asks for more than your grant holds (consent rev 2).\n",
 		},
 	}
-	for _, c := range cases {
-		if got := formatConsentError("consent_required", c.payload); got != c.want {
-			t.Errorf("%v:\ngot:\n%s\nwant:\n%s", c.payload["cause"], got, c.want)
+	for _, h := range hints {
+		for _, c := range cases {
+			refused := &mcp.ConsentError{Tag: "consent_required", Payload: c.payload}
+			if got := formatConsentError(refused, h.page); got != c.want+h.hint {
+				t.Errorf("%v:\ngot:\n%s\nwant:\n%s", c.payload["cause"], got, c.want+h.hint)
+			}
 		}
+	}
+}
+
+// The address opens the newest version's ask as the default grant, so a
+// refusal that names a version, and one under a named profile, get the
+// page's name with what its Grant access grants, and no address is asked
+// for; a reference with no version under no named profile gets it.
+func TestFormatConsentError_AnAddressOnlyWhereItOpensThisGrant(t *testing.T) {
+	asked := 0
+	page := func(ref string) string {
+		asked++
+		return "http://cyfr.example/a/@me/components?ref=" + ref + "&setup=true"
+	}
+	const on = "on Components (a page of the dev view: Settings, Preferences, Mode), "
+	for _, c := range []struct {
+		name    string
+		refused *mcp.ConsentError
+		want    string
+		asks    int
+	}{
+		{"pinned", &mcp.ConsentError{Tag: "setup_required",
+			Payload: map[string]any{"node_ref": "catalyst:local.shelf:1.0.1", "need": "SHELF_KEY"}},
+			"Setup required: catalyst:local.shelf:1.0.1 needs a vault entry for \"SHELF_KEY\".\n" +
+				"  On Components (a page of the dev view: Settings, Preferences, Mode), catalyst:local.shelf's Grant access grants what its newest version asks, which is this grant only if 1.0.1 is the newest.", 0},
+		{"pinned, with build metadata", &mcp.ConsentError{Tag: "setup_required",
+			Payload: map[string]any{"node_ref": "catalyst:local.shelf:1.0.1+b.2"}},
+			"Setup required: catalyst:local.shelf:1.0.1+b.2 is not ready.\n" +
+				"  On Components (a page of the dev view: Settings, Preferences, Mode), catalyst:local.shelf's Grant access grants what its newest version asks, which is this grant only if 1.0.1+b.2 is the newest.", 0},
+		{"a named profile", &mcp.ConsentError{Tag: "consent_required", Profile: "staging",
+			Payload: map[string]any{"cause": "shape_moved", "ref": "catalyst:local.shelf", "current_revision": float64(3)}},
+			"catalyst:local.shelf asks for more than your grant holds (consent rev 3).\n" +
+				"  No page grants a named profile yet: " + on + "catalyst:local.shelf's Grant access makes your default grant, not staging's.", 0},
+		{"the profile named default", &mcp.ConsentError{Tag: "consent_required", Profile: "default",
+			Payload: map[string]any{"cause": "no_grant", "ref": "catalyst:local.shelf"}},
+			"catalyst:local.shelf has not been granted.\n" +
+				"  Grant it in CYFR: open http://cyfr.example/a/@me/components?ref=catalyst:local.shelf&setup=true and choose what to grant.", 1},
+		{"plain", &mcp.ConsentError{Tag: "setup_required",
+			Payload: map[string]any{"node_ref": "catalyst:local.shelf", "need": "SHELF_KEY"}},
+			"Setup required: catalyst:local.shelf needs a vault entry for \"SHELF_KEY\".\n" +
+				"  Grant it in CYFR: open http://cyfr.example/a/@me/components?ref=catalyst:local.shelf&setup=true and choose what to grant.", 1},
+	} {
+		asked = 0
+		if got := formatConsentError(c.refused, page); got != c.want || asked != c.asks {
+			t.Errorf("%s (%d addresses asked, want %d):\ngot:\n%s\nwant:\n%s", c.name, asked, c.asks, got, c.want)
+		}
+	}
+}
+
+// grantServer stands in for a CYFR that refuses its first tools/call with
+// the JSON-RPC error refusal and answers each later one with the next of
+// answers, a result's JSON text; it keeps what each request named.
+type grantServer struct {
+	*httptest.Server
+	mu    sync.Mutex
+	calls []map[string]any
+}
+
+func newGrantServer(t *testing.T, refusal string, answers ...string) *grantServer {
+	t.Helper()
+	s := &grantServer{}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var req struct {
+			Params map[string]any `json:"params"`
+		}
+		_ = json.Unmarshal(raw, &req)
+		s.mu.Lock()
+		s.calls = append(s.calls, req.Params)
+		n := len(s.calls)
+		s.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if n == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"error":`+refusal+`}`)
+			return
+		}
+		answer := `{}`
+		if n-2 < len(answers) {
+			answer = answers[n-2]
+		}
+		text, _ := json.Marshal(answer)
+		io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":`+string(text)+`}]}}`)
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+// asked is the tool and arguments of each request so far.
+func (s *grantServer) asked() []map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]map[string]any(nil), s.calls...)
+}
+
+const notGranted = `{"code":-33502,"message":"reagent:local.city-greeting is not granted",` +
+	`"data":{"tag":"consent_required","payload":{"cause":"no_grant","ref":"reagent:local.city-greeting"}}}`
+
+const namedPage = "reagent:local.city-greeting has not been granted.\n" +
+	"  Grant it in CYFR: on Components (a page of the dev view: Settings, Preferences, Mode), open reagent:local.city-greeting and choose Grant access."
+
+// refusedAt is a command's tool call at the CYFR at address, refused.
+func refusedAt(t *testing.T, address string) error {
+	t.Helper()
+	flagURL = address
+	t.Cleanup(func() { flagURL = "" })
+	_, err := newClient().CallTool(t.Context(), "execution", map[string]any{"action": "run"})
+	if err == nil {
+		t.Fatal("the call was not refused")
+	}
+	return err
+}
+
+// A refused grant, as a command prints it: the hint's address is the
+// grant's page in the caller's athanor at the CYFR the command asked,
+// read by one athanor.get; an answer with no route, and a CYFR that
+// does not answer, leave the page's name.
+func TestARefusedGrantNamesItsPageAtTheCYFRAsked(t *testing.T) {
+	srv := newGrantServer(t, notGranted, `{"name":"Saskia","route":"@saskia","status":"active"}`)
+	want := "reagent:local.city-greeting has not been granted.\n" +
+		"  Grant it in CYFR: open " + srv.URL + "/a/@saskia/components?ref=reagent:local.city-greeting&setup=true and choose what to grant."
+	if got := handleToolError(refusedAt(t, srv.URL)).Error(); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	calls := srv.asked()
+	if len(calls) != 2 {
+		t.Fatalf("%d requests, want the refused call and one read of the route", len(calls))
+	}
+	if args, _ := calls[1]["arguments"].(map[string]any); calls[1]["name"] != "athanor" || args["action"] != "get" || len(args) != 1 {
+		t.Errorf("the route was asked of %v with %v", calls[1]["name"], args)
+	}
+
+	noRoute := newGrantServer(t, notGranted, `{"name":"Saskia"}`)
+	if got := handleToolError(refusedAt(t, noRoute.URL)).Error(); got != namedPage {
+		t.Errorf("with no route answered, got:\n%s\nwant:\n%s", got, namedPage)
+	}
+	if n := len(noRoute.asked()); n != 2 {
+		t.Errorf("%d requests with no route answered, want 2", n)
+	}
+
+	gone := newGrantServer(t, notGranted)
+	refused := refusedAt(t, gone.URL)
+	gone.Close()
+	if got := handleToolError(refused).Error(); got != namedPage {
+		t.Errorf("with no CYFR answering, got:\n%s\nwant:\n%s", got, namedPage)
+	}
+	if n := len(gone.asked()); n != 1 {
+		t.Errorf("%d requests reached a CYFR that was gone, want the refused call alone", n)
+	}
+}
+
+// The route is read at the CYFR that refused, by the client that was
+// refused: a command line pointed elsewhere between the refusal and the
+// hint sends that CYFR nothing, and the hint names the first.
+func TestARefusedGrantsRouteIsReadWhereItWasRefused(t *testing.T) {
+	first := newGrantServer(t, notGranted, `{"route":"@saskia"}`)
+	second := newGrantServer(t, notGranted, `{"route":"@other"}`)
+	refused := refusedAt(t, first.URL)
+	flagURL = second.URL
+
+	want := "reagent:local.city-greeting has not been granted.\n" +
+		"  Grant it in CYFR: open " + first.URL + "/a/@saskia/components?ref=reagent:local.city-greeting&setup=true and choose what to grant."
+	if got := handleToolError(refused).Error(); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if a, b := len(first.asked()), len(second.asked()); a != 2 || b != 0 {
+		t.Errorf("%d requests at the CYFR that refused and %d at the other, want 2 and 0", a, b)
+	}
+}
+
+// A command that has ended reads no route: the read is under the refused
+// call's own context.
+func TestARefusedGrantsRouteIsNotReadOnceTheCommandEnded(t *testing.T) {
+	srv := newGrantServer(t, notGranted, `{"route":"@saskia"}`)
+	flagURL = srv.URL
+	t.Cleanup(func() { flagURL = "" })
+	ctx, end := context.WithCancel(t.Context())
+	_, refused := newClient().CallTool(ctx, "execution", map[string]any{"action": "run"})
+	end()
+	if got := handleToolError(refused).Error(); got != namedPage {
+		t.Errorf("got:\n%s\nwant:\n%s", got, namedPage)
+	}
+	if n := len(srv.asked()); n != 1 {
+		t.Errorf("%d requests, want the refused call alone", n)
+	}
+}
+
+// A refusal that names no component keeps the server's own sentence:
+// no route is read and no address is printed.
+func TestARefusalThatNamesNoComponentGetsNoAddress(t *testing.T) {
+	for _, refusal := range []string{
+		`{"code":-33501,"message":"This account is not granted to the component"}`,
+		`{"code":-33502,"message":"This run has no grant to stand on"}`,
+	} {
+		srv := newGrantServer(t, refusal, `{"route":"@saskia"}`)
+		got := handleToolError(refusedAt(t, srv.URL)).Error()
+		var said struct{ Message string }
+		_ = json.Unmarshal([]byte(refusal), &said)
+		if got != said.Message {
+			t.Errorf("got:\n%s\nwant the server's sentence:\n%s", got, said.Message)
+		}
+		if n := len(srv.asked()); n != 1 {
+			t.Errorf("%d requests, want the refused call alone", n)
+		}
+	}
+}
+
+// The address is the CYFR's scheme, host and port alone: user
+// information in the address the command line was given is never printed.
+func TestARefusedGrantsAddressCarriesNoUserInformation(t *testing.T) {
+	srv := newGrantServer(t, notGranted, `{"route":"@saskia"}`)
+	host := strings.TrimPrefix(srv.URL, "http://")
+	want := "reagent:local.city-greeting has not been granted.\n" +
+		"  Grant it in CYFR: open http://" + host + "/a/@saskia/components?ref=reagent:local.city-greeting&setup=true and choose what to grant."
+	if got := handleToolError(refusedAt(t, "http://someone:marker@"+host)).Error(); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// cyfr run names its profile selector on the refusal, which the hint reads.
+func TestRunNamesItsProfileOnARefusedGrant(t *testing.T) {
+	srv := newGrantServer(t, notGranted, `{"route":"@saskia"}`)
+	flagURL = srv.URL
+	t.Cleanup(func() { flagURL = "" })
+	cmd := *runCmd
+	cmd.SetContext(t.Context())
+	if err := cmd.Flags().Set("profile", "staging"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Flags().Set("profile", "") })
+	err := cmd.RunE(&cmd, []string{"reagent:local.city-greeting"})
+	want := "reagent:local.city-greeting has not been granted.\n" +
+		"  No page grants a named profile yet: on Components (a page of the dev view: Settings, Preferences, Mode), reagent:local.city-greeting's Grant access makes your default grant, not staging's."
+	if err == nil || err.Error() != want {
+		t.Errorf("got:\n%v\nwant:\n%s", err, want)
+	}
+	if n := len(srv.asked()); n != 1 {
+		t.Errorf("%d requests, want the refused run alone", n)
+	}
+}
+
+// The help that sends a person to Components says where the page is: the
+// everyday view's menu and Search leave it out.
+func TestHelpThatNamesComponentsSaysWhereThePageIs(t *testing.T) {
+	const where = "Components (a page of the dev view: Settings, Preferences, Mode)"
+	for name, long := range map[string]string{"register": registerCmd.Long, "profile": profileCmd.Long} {
+		if !strings.Contains(strings.Join(strings.Fields(long), " "), where) {
+			t.Errorf("cyfr %s --help does not say %q:\n%s", name, where, long)
+		}
+	}
+	if strings.Contains(registerCmd.Long, "Compendium") {
+		t.Errorf("cyfr register --help names Compendium:\n%s", registerCmd.Long)
 	}
 }

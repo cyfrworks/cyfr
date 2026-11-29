@@ -24,6 +24,8 @@ defmodule CyfrWeb.IngressTest do
   # observer are global.
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureLog
+
   alias Sanctum.ClientIp
 
   @observer __MODULE__.Observer
@@ -321,6 +323,101 @@ defmodule CyfrWeb.IngressTest do
       assert upgrade(ports.loopback, [{"origin", origin}]) == "HTTP/1.1 101 Switching Protocols"
       assert ClientIp.ingress_from_connect_info(connected()) == :loopback
       assert upgrade(ports.loopback, [{"origin", origin <> ":80"}]) == "HTTP/1.1 403 Forbidden"
+    end
+
+    # A proxy the person runs on another port than 443 gives the browser
+    # address that port, as the boot resolves it from .env, and the
+    # socket's origin is compared with it whole.
+    test "behind a proxy on another port, its own origin opens the socket and no other does",
+         %{ports: ports} do
+      env = %{
+        "CYFR_BROWSER" => "proxy",
+        "CYFR_HOST" => "cyfr.example.com:8443",
+        "CYFR_PUBLIC_URL" => "https://cyfr.example.com:8443",
+        "CYFR_TRUSTED_PROXY_HOPS" => "1"
+      }
+
+      assert {:ok, %{browser_address: "https://cyfr.example.com:8443" = browser}} =
+               Cyfr.RuntimeConfig.resolve_access(%{file: env, process: env, release?: true})
+
+      Prima.Test.Env.put_app_env(:sanctum, :browser_address, browser)
+
+      assert upgrade(ports.proxy, [{"origin", browser}]) == "HTTP/1.1 101 Switching Protocols"
+      assert ClientIp.ingress_from_connect_info(connected()) == :proxy
+
+      for origin <- [
+            "https://cyfr.example.com",
+            "https://cyfr.example.com:443",
+            "https://cyfr.example.com:8444",
+            "http://cyfr.example.com:8443"
+          ] do
+        assert upgrade(ports.proxy, [{"origin", origin}]) == "HTTP/1.1 403 Forbidden", origin
+        refute_received {:connected, _info}
+      end
+
+      # A request there names itself on that port too.
+      assert {_, body} = answer(ports.proxy, "/auth/oauth/callback?code=1", [])
+
+      assert Jason.decode!(body)["url"] ==
+               "https://cyfr.tail.ts.net:8443/auth/oauth/callback?code=1"
+    end
+
+    test "a refused upgrade says so in the server's log, a few lines a minute at most",
+         %{ports: ports} do
+      key = {CyfrWeb.Ingress, :origin_refused, :proxy}
+      table = Prima.RateLimiter.table_name()
+      on_exit(fn -> :ets.delete(table, key) end)
+      :ets.delete(table, key)
+
+      log =
+        capture_log(fn ->
+          assert upgrade(ports.proxy, [{"origin", "https://cyfr.tail.ts.net:8443"}]) ==
+                   "HTTP/1.1 403 Forbidden"
+        end)
+
+      assert log =~
+               ~s(refused a live connection on the proxy listener: its page is at ) <>
+                 ~s("https://cyfr.tail.ts.net:8443", and this listener answers ) <>
+                 ~s(https://cyfr.tail.ts.net. A page opens a live connection only at the ) <>
+                 ~s(address it was served from)
+
+      flood =
+        capture_log(fn ->
+          for _ <- 1..20, do: upgrade(ports.proxy, [{"origin", "https://elsewhere.example"}])
+        end)
+
+      assert length(Regex.scan(~r/refused a live connection/, flood)) == 4
+    end
+
+    # A client writes the origin: the line takes its first 200 bytes,
+    # whatever characters they are, and stays well formed UTF-8 whatever
+    # bytes were sent.
+    test "a refused upgrade's line holds at most 200 bytes of the origin sent, well formed",
+         %{ports: ports} do
+      key = {CyfrWeb.Ingress, :origin_refused, :proxy}
+      table = Prima.RateLimiter.table_name()
+      on_exit(fn -> :ets.delete(table, key) end)
+
+      for origin <- [
+            "https://a.example/" <> String.duplicate("\u0301", 3_000),
+            "https://a.example/" <> String.duplicate(<<0xFF, 0xFE>>, 300)
+          ] do
+        :ets.delete(table, key)
+
+        log =
+          capture_log(fn ->
+            assert upgrade(ports.proxy, [{"origin", origin}]) == "HTTP/1.1 403 Forbidden"
+          end)
+
+        assert [_, logged] =
+                 Regex.run(~r/its page is at (".*"), and this listener answers/su, log)
+
+        assert String.valid?(log)
+        {quoted, _} = Code.eval_string(logged)
+        assert byte_size(quoted) <= 200 * 3
+        assert String.starts_with?(quoted, "https://a.example/")
+        assert byte_size(String.replace(quoted, "\uFFFD", "")) <= 200
+      end
     end
 
     test "a request to any other path is not held to its origin", %{ports: ports} do

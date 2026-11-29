@@ -490,7 +490,7 @@ defmodule Arca.Files do
   defp above_unit_message([@components_root | _], segments) do
     "'#{join(segments)}' is outside any component: component files live inside a version " <>
       "directory (components/{type}s/local/{name}/{version}/…) — scaffold or pull one from " <>
-      "the Components page"
+      "the Components page (in the dev view: Settings, Preferences, Mode)"
   end
 
   defp above_unit_message(["aqua" | _], segments) do

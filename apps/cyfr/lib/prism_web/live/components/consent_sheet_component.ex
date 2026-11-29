@@ -1749,7 +1749,8 @@ defmodule PrismWeb.ConsentSheetComponent do
           Update {@component} to {field(@need, :newer_shipped)}
         </.link>
         <span :if={!@athanor_route} data-test="grant-update">
-          Update {@component} to {field(@need, :newer_shipped)} on the Components page
+          Update {@component} to {field(@need, :newer_shipped)} on the Components page, in the dev view
+          (Settings, Preferences, Mode)
         </span>
       </p>
 

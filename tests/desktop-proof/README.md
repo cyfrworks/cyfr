@@ -43,7 +43,7 @@ For each script `home.sh` starts afresh, in the pairing proof's topology
 | Shape | The CYFR |
 |---|---|
 | `separate` | `x.test`, reading accounts and names at the account service `dir.test` |
-| `pair` | `separate`'s `x.test` and a second CYFR, `b.test`, reading accounts at `dir.test` as `x.test` does, with a setup token of its own: two CYFRs of one account. A CYFR's public address carries no port, so the two differ by name |
+| `pair` | `separate`'s `x.test` and a second CYFR, `b.test`, reading accounts at `dir.test` as `x.test` does, with a setup token of its own: two CYFRs of one account. A domain address carries no port (only a proxy's names one), so the two differ by name |
 
 Each CYFR has a setup token of the run's own. The account service is the
 cyfr.run stand-in (`tests/registry-stand-in/`, `identity_standin` in

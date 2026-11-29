@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/cyfr/codex/internal/mcp"
 	"github.com/cyfr/codex/internal/ops"
 	"strings"
 
@@ -239,6 +240,10 @@ func runWork(cmd *cobra.Command, args []string, reached *runReached) error {
 	reached.run = true
 	result, err := client.CallTool(cmd.Context(), ops.Execution, toolArgs)
 	if err != nil {
+		// A refused grant's next step differs under a named profile.
+		if ce := (*mcp.ConsentError)(nil); errors.As(err, &ce) {
+			ce.Profile, _ = cmd.Flags().GetString("profile")
+		}
 		return handleToolError(err)
 	}
 	return renderResult(result)
