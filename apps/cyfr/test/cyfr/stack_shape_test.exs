@@ -1142,10 +1142,6 @@ defmodule Cyfr.StackShapeTest do
     refute Enum.any?(environment, &String.starts_with?(&1, "LOCUS_BACKENDS_CPU_LIMIT="))
   end
 
-  # cyfr-locus bounds each role and each spawn only where the container's
-  # cgroup is mounted writable, and clones each into a space of its own,
-  # which takes the keeper's seccomp profile too. The container carries no
-  # compose limit: the keeper writes the pool's bounds into its groups.
   # Every service holds a person's data or a key: cyfr the decrypted
   # credentials and the sessions, Locus every run's keys and a person's
   # work, its guard every routed space's names, Caddy the TLS keys and the
@@ -1181,6 +1177,10 @@ defmodule Cyfr.StackShapeTest do
     |> Enum.sort()
   end
 
+  # cyfr-locus bounds each role and each spawn only where the container's
+  # cgroup is mounted writable, and clones each into a space of its own,
+  # which takes the keeper's seccomp profile too. The container carries no
+  # compose memory limit: the keeper writes the pool's bounds into its groups.
   test "the locus service keeps its hardening, its mounts and its guard's namespace" do
     assert locus_violations(read!("docker-compose.yml")) == []
   end
