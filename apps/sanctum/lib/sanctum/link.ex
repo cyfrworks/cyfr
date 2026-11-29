@@ -22,10 +22,35 @@ defmodule Sanctum.Link do
     * `:refused` for every other key.
 
   The roster is read server-wide by the platform actor, since reach is
-  decided before any person is known. A reach is memoized for the
-  session memo's bound (`Sanctum.Caller`) and every standing change drops
-  the memo (`changed/1`, `changed_all/0`) before it closes anything, so a
-  removed peer misses on its very next request.
+  decided before any person is known. A standing reach is memoized for
+  the session memo's bound (`Sanctum.Caller`), so the memo holds at most
+  the roster; a refused or provisional key is read afresh each time it is
+  asked, and the link service's own memory of a refusal and its bound on
+  questions limit how often that is. Every standing change drops the
+  memo (`changed/1`, `changed_all/0`) before it closes anything, so a
+  removed peer misses on its very next request. A cold read that began
+  before a removal committed can still write the standing it read after
+  the drop, for the memo's bound; meanwhile the store's own checks of the
+  install row keep sessions and certificates from it
+  (`Arca.PairedClients.install_stands/1`).
+
+  ## Standing changes
+
+  Each transition that changes whether an install row or a private
+  invitation stands tells the link once it commits: an approval and a
+  removal (`Sanctum.Pairing`) and a private invitation's issue and
+  revocation (`Sanctum.Invitations`) name their peer (`changed/1`); a
+  denial or an allow of a person, the platform administrator's mark
+  taken away (`Sanctum.Tenancy.Users`), a thread's change
+  (`Sanctum.SharedThreads`), a private invitation's redemption, the
+  first person's setup (`Sanctum.Newcomer`) and a declared restore read
+  every connected peer again (`changed_all/0`). A change that can only
+  let a key stand, a mark given or a thread reopened, needs nothing of
+  the link, which memoizes no refusal, and an allow-again leaves an
+  installation refused until its request is approved anew. This server
+  deletes no person and no athanor. Nothing acts on an invitation's
+  expiry: its key is read afresh past the memo's bound and dropped at the
+  link service's next report.
 
   ## Pending requests
 
@@ -44,11 +69,17 @@ defmodule Sanctum.Link do
   first person set up while it was provisional, every one is ended at
   once, and the link service is told to drop the peer (`drop` on every
   open control channel, `CyfrWeb.Ingress.LinkControl`), which neither
-  waits on. A control channel's `peers` is reconciled the same way: each
-  reported peer that is refused is dropped, and a provisional one kept
-  (`reconcile/1`). The link
+  waits on. A socket is tracked once its upgrade is served, and the
+  standing is read once more from the store then, so a drop that landed
+  between the request's reach and its tracking still ends it. A control
+  channel's `peers` is reconciled the same way: each reported peer that
+  is refused is dropped, and a provisional one kept (`reconcile/1`); the
+  report is kept, so a change of every peer's standing reads the peers
+  the service holds as well as the sockets (`changed_all/0`). The link
   the service sends when its channel opens is kept for whoever shows it
-  (`link/0`).
+  (`link/0`), and stays after the channel closes: it is still what the
+  CYFR app reaches this server at, which the service sends again when it
+  reconnects.
 
   Everything here is this server's own memory: a restart forgets the
   pending requests and the link until the service reconnects, and tracks
@@ -139,8 +170,9 @@ defmodule Sanctum.Link do
 
   def installed(_entry, _peer), do: nil
 
-  # A reach read from the store, memoized for what the session memo is
-  # bound to. A store that does not answer refuses, and is not memoized.
+  # A reach read from the store, a standing one memoized for what the
+  # session memo is bound to (the module doc). A store that does not
+  # answer refuses.
   defp memoized(peer) do
     now = System.monotonic_time(:millisecond)
 
@@ -150,9 +182,12 @@ defmodule Sanctum.Link do
 
       _miss ->
         case read(peer) do
-          {:ok, reach} ->
+          {:ok, {:standing, _install} = reach} ->
             ttl = Sanctum.Caller.memo_ttl_ms()
             if ttl > 0, do: :ets.insert(@memo, {{:reach, peer}, {reach, now + ttl}})
+            reach
+
+          {:ok, reach} ->
             reach
 
           :error ->
@@ -209,18 +244,11 @@ defmodule Sanctum.Link do
   case, spaces or dashes.
   """
   @spec resolve(String.t()) :: {:ok, ClientIp.peer()} | {:error, :no_match | :ambiguous}
-  def resolve(code) when is_binary(code), do: resolve(code, &code/1)
-
-  @doc false
-  # `resolve/1` with the codes `code_of` gives the pending keys: a test
-  # makes two keys share one, which no two keys' digests do in practice.
-  @spec resolve(String.t(), (ClientIp.peer() -> %{code: String.t()})) ::
-          {:ok, ClientIp.peer()} | {:error, :no_match | :ambiguous}
-  def resolve(code, code_of) when is_binary(code) and is_function(code_of, 1) do
+  def resolve(code) when is_binary(code) do
     typed = code |> String.downcase() |> String.replace([" ", "-"], "")
 
     if Regex.match?(~r/\A[0-9a-f]{16}\z/, typed),
-      do: GenServer.call(__MODULE__, {:resolve, typed, code_of}),
+      do: GenServer.call(__MODULE__, {:resolve, typed}),
       else: {:error, :no_match}
   end
 
@@ -261,11 +289,20 @@ defmodule Sanctum.Link do
 
   @doc """
   Track the calling process, a socket the tunnel peer `peer` opened, so a
-  change that ends the peer's standing ends it.
+  change that ends the peer's standing ends it. Once it is tracked, the
+  standing is read again from the store: a peer refused by then is
+  ended, the calling process with it (`drop/1`).
   """
   @spec track(ClientIp.peer(), pid()) :: :ok
   def track(peer, pid) when pid == self() do
     {:ok, _owner} = Registry.register(@peers, peer, nil)
+
+    case read(peer) do
+      {:ok, :refused} -> drop(peer)
+      :error -> drop(peer)
+      {:ok, _standing_or_provisional} -> :ok
+    end
+
     :ok
   end
 
@@ -281,34 +318,46 @@ defmodule Sanctum.Link do
   end
 
   @doc """
-  A change of every peer's standing committed (the first person set up, a
-  restore declared): the memo is dropped, and every tracked peer that is
-  refused now is ended.
+  A change of standing committed whose peers the caller does not name
+  (the module doc): the memo is dropped, and every peer with a tracked
+  socket or in the link service's last report that is refused now is
+  ended.
   """
   @spec changed_all() :: :ok
   def changed_all do
-    changed(Registry.select(@peers, [{{:"$1", :_, :_}, [], [:"$1"]}]))
+    tracked = Registry.select(@peers, [{{:"$1", :_, :_}, [], [:"$1"]}])
+
+    reported =
+      case lookup(:reported) do
+        peers when is_list(peers) -> peers
+        nil -> []
+      end
+
+    changed(tracked ++ reported)
   end
 
   @doc """
   The control channel's `peers`: every reported peer that is refused is
   dropped. A provisional peer, served the setup surface while no person
-  is set up, is kept.
+  is set up, is kept. The report is kept for `changed_all/0`.
   """
   @spec reconcile([ClientIp.peer()]) :: :ok
   def reconcile(peers) when is_list(peers) do
-    for peer <- peers, ClientIp.peer?(peer), refused?(peer), do: drop(peer)
+    peers = peers |> Enum.filter(&ClientIp.peer?/1) |> Enum.uniq()
+    :ets.insert(@memo, {:reported, peers})
+    for peer <- peers, refused?(peer), do: drop(peer)
     :ok
   end
 
-  # A peer is ended: each socket it opened, and the link service told to
-  # drop it on every open control channel.
+  # A peer is ended: the link service told to drop it on every open
+  # control channel, then each socket it opened. The service is told
+  # first, since a socket that ends itself (`track/2`) is among them.
   defp drop(peer) do
-    for {pid, _value} <- Registry.lookup(@peers, peer), do: Process.exit(pid, :kill)
-
     Registry.dispatch(@channels, :control, fn channels ->
       for {pid, _value} <- channels, do: send(pid, {:link_drop, peer})
     end)
+
+    for {pid, _value} <- Registry.lookup(@peers, peer), do: Process.exit(pid, :kill)
   end
 
   defp refused?(peer), do: reach(peer) == :refused
@@ -354,6 +403,9 @@ defmodule Sanctum.Link do
 
   # ---- the server: the memo's owner and the pending requests ---------------------
 
+  # The pending requests: each key with when it last asked, in an order
+  # that breaks a tie, and its code, found once as the request is kept.
+
   @impl GenServer
   def init([]) do
     _memo = :ets.new(@memo, [:named_table, :public, :set, read_concurrency: true])
@@ -363,12 +415,12 @@ defmodule Sanctum.Link do
   @impl GenServer
   def handle_cast({:pending, peer}, state) do
     now = System.monotonic_time(:millisecond)
-    asked = {now, System.unique_integer([:monotonic])}
+    asked = {now, System.unique_integer([:monotonic]), code(peer).code}
     pending = state.pending |> live(now) |> Map.put(peer, asked)
 
     pending =
       if map_size(pending) > @pending_max do
-        {oldest, _asked} = Enum.min_by(pending, fn {_peer, {_at, order}} -> order end)
+        {oldest, _asked} = Enum.min_by(pending, fn {_peer, {_at, order, _code}} -> order end)
         Map.delete(pending, oldest)
       else
         pending
@@ -378,10 +430,10 @@ defmodule Sanctum.Link do
   end
 
   @impl GenServer
-  def handle_call({:resolve, typed, code_of}, _from, state) do
+  def handle_call({:resolve, typed}, _from, state) do
     pending = live(state.pending, System.monotonic_time(:millisecond))
 
-    case Enum.filter(Map.keys(pending), &(code_of.(&1).code == typed)) do
+    case for({peer, {_at, _order, ^typed}} <- pending, do: peer) do
       [peer] -> {:reply, {:ok, peer}, %{state | pending: pending}}
       [] -> {:reply, {:error, :no_match}, %{state | pending: pending}}
       many -> {:reply, {:error, :ambiguous}, %{state | pending: Map.drop(pending, many)}}
@@ -389,5 +441,5 @@ defmodule Sanctum.Link do
   end
 
   defp live(pending, now),
-    do: Map.reject(pending, fn {_peer, {at, _order}} -> now - at > @pending_ms end)
+    do: Map.reject(pending, fn {_peer, {at, _order, _code}} -> now - at > @pending_ms end)
 end

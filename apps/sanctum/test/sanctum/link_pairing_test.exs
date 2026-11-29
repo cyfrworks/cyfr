@@ -154,6 +154,20 @@ defmodule Sanctum.LinkPairingTest do
     |> Enum.sort()
   end
 
+  # The pending requests of `peers` given the code `code`.
+  defp coded!(peers, code) do
+    :sys.replace_state(Link, fn state ->
+      update_in(state.pending, fn pending ->
+        Map.new(pending, fn
+          {peer, {at, order, held}} ->
+            {peer, {at, order, if(peer in peers, do: code, else: held)}}
+        end)
+      end)
+    end)
+
+    :ok
+  end
+
   # A socket the tunnel peer `peer` opened, tracked by the link, and a
   # monitor on it.
   defp socket!(peer) do
@@ -300,19 +314,18 @@ defmodule Sanctum.LinkPairingTest do
       proven = device_proven!(session_ctx, device, &Pairing.approve(&1, request))
 
       # The first key's pending entry goes, dropped with another that
-      # shares its code, and a later key now holds the code.
+      # shares its code, and a later key now holds the code. No two keys'
+      # digests share a code in practice: the kept requests are given it,
+      # as the server keeps a request's code.
       refute Link.admit(dropped)
+      coded!([dropped], code)
 
-      shared = fn peer ->
-        if peer in [first, dropped], do: %{code: code}, else: Link.code(peer)
-      end
-
-      assert Link.resolve(code, shared) == {:error, :ambiguous}
+      assert Link.resolve(code) == {:error, :ambiguous}
       assert Link.resolve(code) == {:error, :no_match}
 
       refute Link.admit(later)
-      held_by_later = fn peer -> if peer == later, do: %{code: code}, else: Link.code(peer) end
-      assert Link.resolve(code, held_by_later) == {:ok, later}
+      coded!([later], code)
+      assert Link.resolve(code) == {:ok, later}
 
       # The confirmation names the first key's whole request: the later
       # key's is asked afresh, and nothing is written for it.

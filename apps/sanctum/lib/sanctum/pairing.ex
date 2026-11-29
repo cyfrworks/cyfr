@@ -488,8 +488,10 @@ defmodule Sanctum.Pairing do
   transaction (`Sanctum.Consent.Authz.consume/2`), so a member that lost
   its slot changes nothing (`:not_owner`) and a write that rolls back
   leaves the confirmation unspent. A client that is not one of theirs
-  removed here is `{:not_found, _, _}`. Answers the client's row as
-  revoked.
+  removed here is `{:not_found, _, _}`. An installation's row moves from
+  removed to revoked, both of which the link refuses, so its key reaches
+  nothing until its request is approved anew (`approve/2`), which tells
+  the link. Answers the client's row as revoked.
   """
   @spec allow_again(Context.t(), String.t()) :: {:ok, map()} | {:error, refusal()}
   def allow_again(%Context{} = ctx, client_id) when is_binary(client_id) do

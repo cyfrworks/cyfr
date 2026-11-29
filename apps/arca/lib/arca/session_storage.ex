@@ -161,25 +161,9 @@ defmodule Arca.SessionStorage do
 
   defp passkey_client_stands(_attrs), do: :ok
 
-  # A session made through an installation stands on its install row,
-  # read and locked in the session's transaction: a removal that
-  # committed first leaves none to make, and one that starts later waits
-  # and deletes it.
-  # arca:unscoped-ok the install row the caller's tunnel entry named, by its id alone: reach is decided before any athanor.
-  defp install_stands(%{via: via}) when is_binary(via) do
-    from(p in Arca.Schemas.PairedClient,
-      where: p.id == ^via and p.source_kind == "install" and p.standing == "active",
-      select: p.id
-    )
-    |> Arca.QueryHelpers.for_update()
-    |> Arca.Repo.one()
-    |> case do
-      nil -> {:error, :client_not_active}
-      _id -> :ok
-    end
-  end
-
-  defp install_stands(_attrs), do: :ok
+  # A session made through an installation stands on its install row
+  # (`Arca.PairedClients.install_stands/1`).
+  defp install_stands(attrs), do: Arca.PairedClients.install_stands(Map.get(attrs, :via))
 
   @doc """
   Get a session by token_hash. Returns `{:ok, row}` or `{:error, :not_found}`.

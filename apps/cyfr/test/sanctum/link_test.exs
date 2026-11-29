@@ -117,11 +117,21 @@ defmodule Sanctum.LinkTest do
       refute Link.admit(b)
       :sys.get_state(Link)
 
-      shared = fn peer ->
-        if peer in [a, b], do: %{code: "00000000000000aa"}, else: Link.code(peer)
-      end
+      # No two keys' digests share a code in practice: the two kept
+      # requests are given one, as the server keeps a request's code.
+      :sys.replace_state(Link, fn state ->
+        update_in(state.pending, fn pending ->
+          Map.new(pending, fn
+            {peer, {at, order, _code}} when peer in [a, b] ->
+              {peer, {at, order, "00000000000000aa"}}
 
-      assert Link.resolve("00000000000000aa", shared) == {:error, :ambiguous}
+            other ->
+              other
+          end)
+        end)
+      end)
+
+      assert Link.resolve("00000000000000aa") == {:error, :ambiguous}
       assert Link.resolve(Link.code(a).code) == {:error, :no_match}
       assert Link.resolve(Link.code(b).code) == {:error, :no_match}
     end
@@ -187,7 +197,61 @@ defmodule Sanctum.LinkTest do
     end
   end
 
+  describe "the memo" do
+    test "keeps no refused key: keys asked and refused leave its size as it was" do
+      Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 60_000)
+      _person = person()
+      size = :ets.info(Sanctum.Link.Memo, :size)
+
+      for _ <- 1..50, do: refute(Link.admit(hex(key())))
+
+      assert :ets.info(Sanctum.Link.Memo, :size) == size
+    end
+  end
+
+  describe "a tracked socket" do
+    test "tracked after its peer stopped standing, is ended at once, and the link service " <>
+           "told to drop the peer" do
+      _person = person()
+      peer = hex(key())
+      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, :control, nil)
+      test = self()
+
+      socket =
+        spawn(fn ->
+          :ok = Link.track(peer, self())
+          send(test, :still_open)
+          receive do: (:never -> :ok)
+        end)
+
+      ref = Process.monitor(socket)
+
+      assert_receive {:DOWN, ^ref, :process, ^socket, :killed}
+      refute_received :still_open
+      assert_received {:link_drop, ^peer}
+    end
+  end
+
   describe "the control channel's peers" do
+    test "a change of every standing drops a peer the link service reported, though it " <>
+           "holds no socket here" do
+      {user_id, athanor_id} = person()
+      key = key()
+
+      {:ok, row} =
+        Arca.PairedClients.record_install(actor(athanor_id), %{user_id: user_id, tunnel_key: key})
+
+      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, :control, nil)
+      :ok = Link.reconcile([hex(key)])
+      refute_received {:link_drop, _peer}
+
+      {:ok, _removed} = Arca.PairedClients.remove(actor(athanor_id), row.id)
+      :ok = Link.changed_all()
+
+      peer = hex(key)
+      assert_received {:link_drop, ^peer}
+    end
+
     test "a provisional peer is kept while no person is set up, and dropped once one is" do
       peer = hex(key())
       {:ok, _owner} = Registry.register(Sanctum.Link.Channels, :control, nil)

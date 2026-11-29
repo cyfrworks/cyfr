@@ -356,7 +356,7 @@ defmodule Arca.PairedClients do
   (`Sanctum.Link`).
   """
   @spec standing_install(Prima.Actor.t(), binary()) ::
-          {:ok, row() | nil} | {:error, :no_athanor | :database_error}
+          {:ok, row() | nil} | {:error, :not_platform | :database_error}
   # arca:unscoped-ok the device list's roster is server-wide: a tunnel peer's reach is decided before any person or athanor is known.
   def standing_install(%Prima.Actor{scope: :platform, system: true}, <<_::256>> = key) do
     Arca.Repo.Errors.with_db_rescue("Arca.PairedClients.standing_install", fn ->
@@ -372,7 +372,32 @@ defmodule Arca.PairedClients do
     |> Arca.Data.project()
   end
 
-  def standing_install(%Prima.Actor{}, _key), do: {:error, :no_athanor}
+  def standing_install(%Prima.Actor{}, _key), do: {:error, :not_platform}
+
+  @doc false
+  @spec install_stands(term()) :: :ok | {:error, :client_not_active}
+  # What comes through an installation stands on its install row `via`,
+  # read and locked in the caller's transaction before the client's row,
+  # in the order an installation's removal takes them (`remove/2`): a
+  # removal that committed first leaves nothing to make, and one that
+  # starts later waits and takes it. What came through no install row
+  # (`via` no id) stands on none.
+  # arca:unscoped-ok the install row the caller's tunnel entry named, by its id alone: reach is decided before any athanor.
+  # arca:db-raise-ok a transaction step: its callers rescue around the transaction.
+  def install_stands(via) when is_binary(via) do
+    from(p in PairedClient,
+      where: p.id == ^via and p.source_kind == "install" and p.standing == "active",
+      select: p.id
+    )
+    |> QueryHelpers.for_update()
+    |> Arca.Repo.one()
+    |> case do
+      nil -> {:error, :client_not_active}
+      _id -> :ok
+    end
+  end
+
+  def install_stands(_no_install), do: :ok
 
   @doc """
   Revoke the row `id` in the actor's athanor, with its device

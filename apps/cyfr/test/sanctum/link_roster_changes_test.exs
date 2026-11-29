@@ -15,7 +15,10 @@ defmodule Sanctum.LinkRosterChangesTest do
   key alone and at once, though it was refused a moment before, is
   answered as the link with `/invite#<code>`, is refused while no link
   was received, and its redemption, by a newcomer or by a person already
-  here, lists the installation in the redeemer's athanor.
+  here, lists the installation in the redeemer's athanor. Every transition that ends an installation's standing or
+  a private invitation's (a denial, an allow, the administrator's mark
+  taken, a thread archived) ends what the key holds open, tells the link
+  service to drop it and refuses it at once.
   """
 
   # The setup token, the directory seam, the memo's bound, the link's
@@ -139,12 +142,53 @@ defmodule Sanctum.LinkRosterChangesTest do
   defp create(ctx, args),
     do: Sanctum.Gate.call_external("invitation", ctx, Map.put(args, "action", "create"))
 
-  defp private!(ctx, key) do
+  defp private!(ctx, key, thread_id \\ nil) do
     {:ok, %{invitation: invitation, code: code}} =
-      Sanctum.Invitations.create(ctx, nil, nil, Link.request(hex(key)))
+      Sanctum.Invitations.create(ctx, thread_id, nil, Link.request(hex(key)))
 
     {:ok, hash} = Sanctum.Invitations.code_hash(code)
-    %{invitation: invitation, hash: hash}
+    %{invitation: invitation, hash: hash, code: code}
+  end
+
+  # A person besides the first, with their athanor.
+  defp person! do
+    {:ok, person} =
+      People.linked(%{
+        id: "github|https://github.com|link-roster-#{System.unique_integer([:positive])}",
+        provider: "github"
+      })
+
+    person
+  end
+
+  defp installed!(user_id, key) do
+    {:ok, row} =
+      Arca.PairedClients.record_install(Prima.Actor.in_athanor(athanor_of(user_id)), %{
+        user_id: user_id,
+        tunnel_key: key
+      })
+
+    row
+  end
+
+  defp user!(user_id) do
+    {:ok, user} = Sanctum.Tenancy.Users.get(user_id)
+    user
+  end
+
+  # A key that stood, memoized as standing, with a socket open and the
+  # test as the link service's open channel: what a transition that ends
+  # its standing must end.
+  defp connected!(peer, standing) do
+    link!(@link)
+    assert Link.reach(peer) == standing
+    tracked!(peer)
+  end
+
+  defp ended!(peer, {socket, ref}) do
+    assert_receive {:DOWN, ^ref, :process, ^socket, :killed}
+    assert_receive {:link_drop, ^peer}
+    assert Link.reach(peer) == :refused
   end
 
   describe "setup" do
@@ -350,6 +394,63 @@ defmodule Sanctum.LinkRosterChangesTest do
       assert row.user_id == person.id
       assert Link.reach(peer) == {:standing, row.id}
       assert %{redeemed_at: %DateTime{}} = Arca.Repo.get!(Invitation, invitation.id)
+    end
+  end
+
+  describe "a transition that ends a standing" do
+    setup do
+      first = People.first!()
+      %{first: first, ctx: admin(first.id)}
+    end
+
+    test "denying a person ends what their installation holds open, tells the link " <>
+           "service to drop it, and refuses it at once" do
+      person = person!()
+      key = key()
+      row = installed!(person.id, key)
+      socket = connected!(hex(key), {:standing, row.id})
+
+      assert {:ok, _denied} = Sanctum.Tenancy.Users.deny(user!(person.id))
+
+      ended!(hex(key), socket)
+    end
+
+    test "allowing a person again ends an installation they still held" do
+      person = person!()
+      assert {:ok, _denied} = Sanctum.Tenancy.Users.deny(user!(person.id))
+      key = key()
+      row = installed!(person.id, key)
+      socket = connected!(hex(key), {:standing, row.id})
+
+      assert {:ok, _allowed} = Sanctum.Tenancy.Users.allow(user!(person.id))
+
+      ended!(hex(key), socket)
+    end
+
+    test "the administrator's mark taken ends the private invitations they issued " <>
+           "naming no thread",
+         %{first: first} do
+      second = person!()
+      assert {:ok, _marked} = Sanctum.Tenancy.Users.mark_platform_admin(second, first.id)
+      key = key()
+      _private = private!(admin(first.id), key)
+      socket = connected!(hex(key), {:standing, nil})
+
+      assert {:ok, _cleared} = Sanctum.Tenancy.Users.clear_platform_admin(first, second.id)
+
+      ended!(hex(key), socket)
+    end
+
+    test "a thread archived ends the private invitations its people issued for it",
+         %{first: first, ctx: ctx} do
+      {:ok, thread} = Sanctum.SharedThreads.create(first.id, "Link roster")
+      key = key()
+      _private = private!(ctx, key, thread.id)
+      socket = connected!(hex(key), {:standing, nil})
+
+      assert {:ok, _archived} = Sanctum.SharedThreads.archive(first.id, thread.id)
+
+      ended!(hex(key), socket)
     end
   end
 end
