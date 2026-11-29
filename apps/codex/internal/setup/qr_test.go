@@ -141,3 +141,16 @@ func TestQRTextDrawsTheCodeWithAQuietZone(t *testing.T) {
 		t.Error("text no QR code holds is drawn")
 	}
 }
+
+// A Linux console's font holds no half blocks, so no code is drawn there,
+// and the address is shown as text alone; any other terminal draws it.
+func TestQRTextDrawsNoCodeOnALinuxConsole(t *testing.T) {
+	t.Setenv("TERM", "linux")
+	if code, err := QRText("https://cyfr.example.com"); err == nil || code != "" {
+		t.Fatalf("on a Linux console QRText drew %q, %v", code, err)
+	}
+	t.Setenv("TERM", "xterm-256color")
+	if code, err := QRText("https://cyfr.example.com"); err != nil || code == "" {
+		t.Fatalf("in a terminal emulator QRText drew %q, %v", code, err)
+	}
+}

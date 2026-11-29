@@ -906,7 +906,8 @@ func proxyTrustLimit(publish string) string {
 // printAddress prints CYFR's addresses after a change: its private
 // address, which this computer opens, and its browser address when it has
 // one, with its QR code for a phone to open it from; an address no QR code
-// holds is printed alone.
+// holds, or one on a terminal that cannot draw it (setup.QRText), is
+// printed alone.
 func printAddress(out io.Writer, w access.Words) {
 	fmt.Fprintln(out, "CYFR's address on this computer: "+hyperlink(out, w.Private))
 	if w.Browser == "" {

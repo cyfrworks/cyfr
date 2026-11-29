@@ -8,7 +8,9 @@
 package setup
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/boombuler/barcode/qr"
@@ -61,7 +63,13 @@ func qrModules(text string) ([][]bool, error) {
 // character cell high with half blocks, quiet zone included. The light
 // modules are drawn, since a terminal's text is light on a dark ground
 // more often than not; a phone's camera reads the code either way round.
+// A Linux console (TERM=linux) gets none: the fonts console-setup gives it
+// hold no half blocks (Ubuntu 26.04's Lat15, Uni2 and Uni3 lack U+2580 and
+// U+2584), so the code would draw as a jumble, and the text alone is shown.
 func QRText(text string) (string, error) {
+	if os.Getenv("TERM") == "linux" {
+		return "", errors.New("a Linux console's font draws no half blocks")
+	}
 	m, err := qrModules(text)
 	if err != nil {
 		return "", err
