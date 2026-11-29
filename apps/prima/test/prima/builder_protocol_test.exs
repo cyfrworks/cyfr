@@ -64,6 +64,37 @@ defmodule Prima.BuilderProtocolTest do
 
   defp auth, do: %{ts: @vectors["request"]["ts"], nonce: @vectors["request"]["nonce"]}
 
+  # The vector's one grammar for a large text (its comment): the template
+  # with each @@, in order, replaced by its fill's item written `times` times
+  # joined by `joiner`, {n} in the item its count from 1, an item itself
+  # text or a template with fills; the text made is held to its sha256.
+  defp synthesize(%{"sha256" => sha256} = s) do
+    text = synthesized(s)
+    assert hex(:crypto.hash(:sha256, text)) == sha256, "a synthesize entry makes other bytes"
+    text
+  end
+
+  defp synthesized(%{"template" => template, "fills" => fills}) do
+    parts = String.split(template, "@@")
+    assert length(parts) == length(fills) + 1
+
+    parts
+    |> Enum.zip(fills ++ [nil])
+    |> Enum.map(fn
+      {part, nil} -> part
+      {part, fill} -> [part, fill(fill)]
+    end)
+    |> IO.iodata_to_binary()
+  end
+
+  defp fill(%{"item" => item, "times" => times, "joiner" => joiner}) do
+    item = if is_map(item), do: synthesized(item), else: item
+
+    1..times//1
+    |> Enum.map(&String.replace(item, "{n}", Integer.to_string(&1)))
+    |> Enum.intersperse(joiner)
+  end
+
   # A wire body built from the valid request with other sources.
   defp request_wire(sources) do
     @vectors["request"]["body"]
@@ -75,41 +106,14 @@ defmodule Prima.BuilderProtocolTest do
     |> Jason.encode!()
   end
 
-  defp zero_files(count, bytes) do
-    b64 = Base.encode64(:binary.copy(<<0>>, bytes))
-    for index <- 1..count, do: {"f/#{index}.bin", b64}
-  end
+  # An input's text: as written, {"base64": b} for bytes that are no UTF-8,
+  # or {"synthesize": s} for a large one.
+  defp text(%{"base64" => b64}), do: Base.decode64!(b64)
+  defp text(%{"synthesize" => s}), do: synthesize(s)
+  defp text(text) when is_binary(text), do: text
 
-  defp synthesized(%{"files" => count, "bytes" => bytes}, :request),
-    do: request_wire(zero_files(count, bytes))
-
-  defp synthesized(%{"files" => count} = synthesize, :line) do
-    size = Map.get(synthesize, "size", 0)
-
-    @vectors["lines"]["tincture_result"]["body"]
-    |> Jason.decode!()
-    |> Map.put(
-      "outputs",
-      for index <- 1..count do
-        %{"path" => "f/#{index}.bin", "size" => size, "digest" => Prima.Digest.sha256("")}
-      end
-    )
-    |> Jason.encode!()
-  end
-
-  defp synthesized(%{"chunk_bytes" => bytes}, :line) do
-    @vectors["lines"]["output"]["body"]
-    |> Jason.decode!()
-    |> Map.put("bytes", Base.encode64(:binary.copy(<<0>>, bytes)))
-    |> Jason.encode!()
-  end
-
-  defp synthesized(%{"message_bytes" => bytes}, :line) do
-    @vectors["lines"]["progress"]["body"]
-    |> Jason.decode!()
-    |> Map.put("message", String.duplicate("a", bytes))
-    |> Jason.encode!()
-  end
+  defp body(%{"body" => body}), do: body
+  defp body(%{"synthesize" => s}), do: synthesize(s)
 
   describe "the shared vectors" do
     test "the protocol's data is what the vectors say" do
@@ -313,38 +317,147 @@ defmodule Prima.BuilderProtocolTest do
       for %{"name" => name, "error" => error} = v <- @vectors["invalid_requests"] do
         expected = String.to_existing_atom(error)
 
-        cond do
-          body = v["body"] ->
-            assert {:error, err} = BuilderProtocol.read_request(body), name
-            assert tag(err) == expected, "#{name}: #{inspect(err)}"
+        err =
+          case v do
+            %{"declared_bytes" => declared} ->
+              assert {:error, {:too_large, :request, ^declared, max} = err} =
+                       BuilderProtocol.admit_request_bytes(declared)
 
-          synthesize = v["synthesize"] ->
-            assert {:error, err} = BuilderProtocol.read_request(synthesized(synthesize, :request)),
-                   name
+              assert max == BuilderProtocol.max_request_bytes()
+              err
 
-            assert tag(err) == expected, "#{name}: #{inspect(err)}"
+            v ->
+              assert {:error, err} = BuilderProtocol.read_request(body(v)), name
+              err
+          end
 
-            zeros = :binary.copy(<<0>>, synthesize["bytes"])
-            sources = Map.new(1..synthesize["files"], &{"f/#{&1}.bin", zeros})
+        assert tag(err) == expected, "#{name}: #{inspect(err)}"
+        refusal = BuilderProtocol.refusal_for(err)
+        assert Atom.to_string(elem(refusal, 0)) == v["class"], name
+        assert BuilderProtocol.status(refusal) == v["status"], name
 
-            assert {:error, err} = BuilderProtocol.encode_request(%{request() | sources: sources}),
-                   name
+        case {v, refusal} do
+          {%{"unknown" => unknown}, {:malformed, _}} ->
+            assert {:unknown_field, field} = err
+            assert field in unknown, name
 
-            assert tag(err) == expected, "#{name} on write: #{inspect(err)}"
+          {%{"reason" => sentence}, {:malformed, described}} ->
+            # The service cuts the sentence to the wire's bound; Prima's is whole.
+            assert String.starts_with?(described, sentence), name
 
-          declared = v["declared_bytes"] ->
-            assert {:error, {:too_large, :request, ^declared, max}} =
-                     BuilderProtocol.admit_request_bytes(declared)
+            if described == sentence,
+              do: assert({:ok, v["answer"]} == BuilderProtocol.encode_refusal(refusal), name)
 
-            assert max == BuilderProtocol.max_request_bytes()
+          {%{"answer" => answer}, refusal} ->
+            assert {:ok, ^answer} = BuilderProtocol.encode_refusal(refusal), name
+        end
+
+        # A request too large in its count or its bytes is refused on write too.
+        decoded =
+          v["synthesize"] && expected in [:too_many, :too_large] &&
+            Enum.map(
+              Jason.decode!(body(v))["sources"],
+              &{&1["path"], Base.decode64(&1["base64"])}
+            )
+
+        if decoded && Enum.all?(decoded, &match?({_path, {:ok, _bytes}}, &1)) do
+          sources = Map.new(decoded, fn {path, {:ok, bytes}} -> {path, bytes} end)
+
+          assert {:error, err} = BuilderProtocol.encode_request(%{request() | sources: sources}),
+                 name
+
+          assert tag(err) == expected, "#{name} on write: #{inspect(err)}"
         end
       end
+    end
+
+    test "every invalid health request is refused with its error, in the refusal and line it is answered with" do
+      for %{"name" => name, "body" => body} = v <- @vectors["invalid_health_requests"] do
+        assert {:error, err} = BuilderProtocol.read_health_request(body), name
+        assert tag(err) == String.to_existing_atom(v["error"]), name
+        refusal = BuilderProtocol.refusal_for(err)
+        assert BuilderProtocol.status(refusal) == v["status"], name
+        assert {:ok, v["answer"]} == BuilderProtocol.encode_refusal(refusal), name
+      end
+    end
+
+    test "every request read reads to its fields" do
+      for %{"name" => name, "fields" => f} = v <- @vectors["request_reads"] do
+        assert {:ok, r} = BuilderProtocol.read_request(body(v)), name
+
+        assert %{
+                 "athanor_id" => r.athanor_id,
+                 "language" => Atom.to_string(r.language),
+                 "target_type" => Atom.to_string(r.target_type),
+                 "resolve" => r.resolve,
+                 "deadline" => r.deadline
+               } == Map.drop(f, ~w(sources sources_count sources_sha256)),
+               name
+
+        case f do
+          %{"sources" => sources} ->
+            assert r.sources == files(sources), name
+
+          %{"sources_count" => count, "sources_sha256" => sha256} ->
+            all = r.sources |> Enum.sort() |> Enum.map(fn {p, b} -> [p, 0, b] end)
+            assert map_size(r.sources) == count, name
+            assert hex(:crypto.hash(:sha256, all)) == sha256, name
+        end
+      end
+    end
+
+    test "every accepted header verifies to its fields at its instant, one-step and header-first" do
+      for %{"name" => name, "header" => header, "body" => body, "now" => now} = v <-
+            @vectors["auth_accepted"] do
+        auth = %{ts: v["ts"], nonce: v["nonce"]}
+
+        assert {:ok, ^auth} = BuilderProtocol.verify_request(request_key(), header, body, now),
+               name
+
+        assert {:ok, ^auth, hash} =
+                 BuilderProtocol.verify_request_header(request_key(), header, now),
+               name
+
+        assert :ok = BuilderProtocol.verify_body(hash, body), name
+      end
+    end
+
+    test "every write is the encoder's line for its input, or its refusal" do
+      for %{"name" => name, "line" => line, "input" => input} = v <- @vectors["writes"] do
+        case {written(line, input), v} do
+          {{:ok, body}, %{"body" => expected}} ->
+            assert body == expected, name
+
+          {{:ok, body}, %{"sha256" => sha256, "bytes" => bytes}} ->
+            assert byte_size(body) == bytes, name
+            assert hex(:crypto.hash(:sha256, body)) == sha256, name
+
+          {{:error, err}, %{"error" => error, "sentence" => sentence}} ->
+            assert tag(err) == String.to_existing_atom(error), "#{name}: #{inspect(err)}"
+            assert BuilderProtocol.describe(err) == sentence, name
+
+          {written, _v} ->
+            flunk("#{name} wrote #{inspect(written, limit: 5)}")
+        end
+      end
+    end
+
+    test "every synthesize entry makes the bytes its sha256 names" do
+      entries =
+        for section <- ~w(invalid_requests request_reads invalid_lines),
+            %{"synthesize" => s} <- @vectors[section],
+            do: s
+
+      streams = for %{"synthesize" => s} <- @vectors["lines"]["streams"], do: s
+      assert length(entries ++ streams) >= 8
+
+      for s <- entries ++ streams, do: synthesize(s)
     end
 
     test "every invalid line is refused with its error" do
       for %{"name" => name, "error" => error} = v <- @vectors["invalid_lines"] do
         expected = String.to_existing_atom(error)
-        body = v["body"] || synthesized(v["synthesize"], :line)
+        body = body(v)
 
         assert {:error, err} = BuilderProtocol.read_line(body), name
         assert tag(err) == expected, "#{name}: #{inspect(err)}"
@@ -353,7 +466,7 @@ defmodule Prima.BuilderProtocolTest do
 
     test "every stream reads to the files and log a reader keeps, or is refused with its error" do
       for %{"name" => name} = v <- @vectors["lines"]["streams"] do
-        lines = v["lines"] || synthesized_stream(v["synthesize"])
+        lines = v["lines"] || String.split(synthesize(v["synthesize"]), "\n")
 
         case {read_stream(lines), v} do
           {{:ok, files, log}, %{"outputs" => outputs, "diagnostics" => diagnostics}} ->
@@ -404,28 +517,58 @@ defmodule Prima.BuilderProtocolTest do
     end)
   end
 
-  defp synthesized_stream(%{"files" => count}) do
-    for seq <- 1..count do
-      {:ok, line} = BuilderProtocol.encode_output("f/#{seq}.bin", seq, <<0>>)
-      line
-    end
+  # The atoms the vector's writes name that no wire takes, a language, a
+  # memory cause, an unauthorized reason and a stage, so each is read as an atom
+  # that exists.
+  @not_the_wires [:go, :swap, :expired, :linking]
+
+  defp atom(text),
+    do: Enum.find(@not_the_wires, &(Atom.to_string(&1) == text)) || String.to_existing_atom(text)
+
+  # What an encoder writes of a write's input (the vector's writes).
+  defp written("progress", %{"stage" => stage, "message" => message}),
+    do: BuilderProtocol.encode_progress(atom(stage), text(message))
+
+  defp written("output", %{"path" => path, "seq" => seq, "chunk" => chunk}),
+    do: BuilderProtocol.encode_output(text(path), seq, Base.decode64!(text(chunk)))
+
+  defp written("result", %{"language" => language, "target_type" => type, "outputs" => outputs}) do
+    outputs = if is_map(outputs), do: Jason.decode!(text(outputs)), else: outputs
+
+    BuilderProtocol.encode_result(%{
+      language: atom(language),
+      target_type: String.to_existing_atom(type),
+      outputs: Enum.map(outputs, &%{path: &1["path"], size: &1["size"], digest: &1["digest"]})
+    })
   end
 
-  defp synthesized_stream(%{"bytes" => bytes}) do
-    max = BuilderProtocol.max_chunk_bytes()
-    full = :binary.copy(<<0>>, max)
+  defp written("refusal", %{"class" => class, "reason" => reason}),
+    do: BuilderProtocol.encode_refusal(refusal(class, reason))
 
-    Stream.unfold({bytes, 1}, fn
-      {0, _seq} ->
-        nil
-
-      {left, seq} ->
-        chunk = if left >= max, do: full, else: :binary.copy(<<0>>, left)
-        {:ok, line} = BuilderProtocol.encode_output("big.bin", seq, chunk)
-        {line, {left - byte_size(chunk), seq + 1}}
-    end)
-    |> Enum.to_list()
+  defp written("health", %{"toolchains" => toolchains}) do
+    BuilderProtocol.encode_health(%{
+      toolchains:
+        Map.new(toolchains, fn {language, t} ->
+          {atom(language),
+           %{
+             available: t["available"],
+             command: text(t["command"]),
+             description: text(t["description"])
+           }}
+        end)
+    })
   end
+
+  defp refusal(class, text) when class in ~w(malformed unavailable),
+    do: {String.to_existing_atom(class), text(text)}
+
+  defp refusal("unauthorized", why), do: {:unauthorized, atom(why)}
+  defp refusal("capacity", %{"max" => max}), do: {:capacity, max}
+  defp refusal("timeout", %{"budget_ms" => budget}), do: {:timeout, budget}
+  defp refusal("memory", %{"limit_bytes" => limit}), do: {:memory, limit}
+  defp refusal("memory", %{"cause" => cause}), do: {:memory, atom(cause)}
+  defp refusal("failed", %{"status" => status}), do: {:failed, {:status, status}}
+  defp refusal("failed", %{"signal" => signal}), do: {:failed, {:signal, text(signal)}}
 
   describe "bounds" do
     test "a request over the declared size is refused before any MAC work or parsing" do

@@ -15,6 +15,11 @@ defmodule Locus.DiagnosticsTest do
   alias Prima.BuilderProtocol
   alias Locus.Diagnostics
 
+  @log Path.expand("../../../../tests/fixtures/locus_builds.json", __DIR__)
+       |> File.read!()
+       |> Jason.decode!()
+       |> Map.fetch!("log")
+
   # What each admitted line spells, read back from its progress line.
   defp read!(admitted) do
     for progress <- admitted do
@@ -179,4 +184,91 @@ defmodule Locus.DiagnosticsTest do
     [_, share] = Regex.run(~r/passed (\d+) bytes/, progress)
     BuilderProtocol.max_log_bytes() - String.to_integer(share)
   end
+
+  describe "the vectors' log" do
+    test "its bounds are the service's" do
+      assert @log["piece_bytes"] == BuilderProtocol.max_line_bytes() - byte_size("validating: ")
+      assert reserve() == @log["reserve_bytes"]
+
+      share = BuilderProtocol.max_log_bytes() - @log["reserve_bytes"]
+
+      assert @log["cut_message"] ==
+               "the build's log passed #{share} bytes; the rest of it is not kept"
+    end
+
+    test "every case's lines are admitted to one budget as it says" do
+      for %{"name" => name, "lines" => lines} = c <- @log["cases"] do
+        budget = Diagnostics.budget()
+
+        admitted =
+          Enum.flat_map(lines, fn %{"stage" => stage, "message" => message} ->
+            Diagnostics.admit(budget, String.to_existing_atom(stage), text(message))
+          end)
+
+        assert length(admitted) == c["admitted_lines"], name
+        assert Enum.sum_by(admitted, &(byte_size(&1) + 1)) == c["charged"], name
+
+        case c do
+          %{"admitted" => expected} ->
+            assert admitted == expected, name
+
+          %{"admitted_sha256" => sha256} ->
+            joined = Enum.join(admitted, "\n")
+            assert Base.encode16(:crypto.hash(:sha256, joined), case: :lower) == sha256, name
+        end
+      end
+    end
+
+    test "every sentence is cut as it says" do
+      for %{"name" => name, "text" => text} = c <- @log["sentences"] do
+        sentence = Diagnostics.sentence(text(text))
+
+        case c do
+          %{"sentence" => expected} ->
+            assert sentence == expected, name
+
+          %{"sentence_bytes" => bytes, "sentence_sha256" => sha256} ->
+            assert byte_size(sentence) == bytes, name
+            assert Base.encode16(:crypto.hash(:sha256, sentence), case: :lower) == sha256, name
+        end
+      end
+    end
+  end
+
+  # The vector's one grammar for a large text (its comment), held to its
+  # sha256 before it is used.
+  defp synthesize(%{"sha256" => sha256} = s) do
+    text = synthesized(s)
+    assert Base.encode16(:crypto.hash(:sha256, text), case: :lower) == sha256
+    text
+  end
+
+  defp synthesized(%{"template" => template, "fills" => fills}) do
+    parts = String.split(template, "@@")
+    assert length(parts) == length(fills) + 1
+
+    parts
+    |> Enum.zip(fills ++ [nil])
+    |> Enum.map(fn
+      {part, nil} ->
+        part
+
+      {part, %{"item" => item, "times" => times, "joiner" => joiner}} ->
+        item = if is_map(item), do: synthesized(item), else: item
+
+        [
+          part,
+          1..times//1
+          |> Enum.map(&String.replace(item, "{n}", Integer.to_string(&1)))
+          |> Enum.intersperse(joiner)
+        ]
+    end)
+    |> IO.iodata_to_binary()
+  end
+
+  # A case's text: as written, {"base64": b} for bytes that are no UTF-8,
+  # or {"synthesize": s} for a large one.
+  defp text(%{"base64" => b64}), do: Base.decode64!(b64)
+  defp text(%{"synthesize" => s}), do: synthesize(s)
+  defp text(text) when is_binary(text), do: text
 end

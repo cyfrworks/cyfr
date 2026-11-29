@@ -153,4 +153,25 @@ defmodule Cyfr.PathSafetyTest do
       assert message =~ "not allowed"
     end
   end
+
+  describe "the builds vectors' paths (tests/fixtures/locus_builds.json)" do
+    @paths Path.expand("../../../../tests/fixtures/locus_builds.json", __DIR__)
+           |> File.read!()
+           |> Jason.decode!()
+           |> Map.fetch!("paths")
+
+    test "every relative path is safe or refused with its refusal" do
+      assert length(@paths) > 40
+
+      for %{"path" => path, "refusal" => refusal} <- @paths do
+        answer =
+          case PathSafety.validate_relative_path(path) do
+            :ok -> nil
+            {:error, {reason, _message}} -> Atom.to_string(reason)
+          end
+
+        assert answer == refusal, inspect(path)
+      end
+    end
+  end
 end

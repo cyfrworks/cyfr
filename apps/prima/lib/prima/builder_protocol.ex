@@ -1038,8 +1038,11 @@ defmodule Prima.BuilderProtocol do
 
   defp reason(:failed, %{"signal" => signal} = wire)
        when map_size(wire) == 1 and is_binary(signal) and signal != "" and
-              byte_size(signal) <= @max_text_bytes,
-       do: {:ok, {:failed, {:signal, signal}}}
+              byte_size(signal) <= @max_text_bytes do
+    if String.valid?(signal),
+      do: {:ok, {:failed, {:signal, signal}}},
+      else: {:error, {:invalid_field, "reason"}}
+  end
 
   defp reason(:protocol_mismatch, %{"builder" => builder, "client" => client} = wire)
        when map_size(wire) == 2 and is_integer(builder) and builder > 0 and
@@ -1293,12 +1296,13 @@ defmodule Prima.BuilderProtocol do
   end
 
   # An output's path is bounded on its own bytes, before PathSafety splits
-  # it, and holds no control character: a line's bound counts each of its
-  # bytes as at most two once escaped.
+  # it, holds no control character, since a line's bound counts each of its
+  # bytes as at most two once escaped, and is UTF-8, which every line is.
   defp output_path(path, at) when is_binary(path) do
-    if byte_size(path) > @max_output_path_bytes or String.contains?(path, @control_bytes),
-      do: {:error, {:invalid_field, at <> "path"}},
-      else: :ok
+    if byte_size(path) > @max_output_path_bytes or String.contains?(path, @control_bytes) or
+         not String.valid?(path),
+       do: {:error, {:invalid_field, at <> "path"}},
+       else: :ok
   end
 
   defp output_path(_path, at), do: {:error, {:invalid_field, at <> "path"}}

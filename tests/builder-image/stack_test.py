@@ -214,20 +214,31 @@ class ReadAnswer(unittest.TestCase):
                 stack.read_answer([output("a", 1, b"x"), result(named)])
 
 
+def synthesized(s):
+    """The text a synthesize entry makes, by the vector's one grammar (its comment): the template with each @@, in
+    order, replaced by its fill's item written times times joined by joiner, {n} in the item its count from 1, an
+    item itself text or a template with fills."""
+    parts = s["template"].split("@@")
+    assert len(parts) == len(s["fills"]) + 1
+    out = [parts[0]]
+    for fill, part in zip(s["fills"], parts[1:]):
+        item = synthesized(fill["item"]) if isinstance(fill["item"], dict) else fill["item"]
+        out.append(fill["joiner"].join(item.replace("{n}", str(n)) for n in range(1, fill["times"] + 1)))
+        out.append(part)
+    return "".join(out)
+
+
+def synthesize(s):
+    """A synthesize entry's text, held to its sha256."""
+    text = synthesized(s)
+    assert hashlib.sha256(text.encode()).hexdigest() == s["sha256"], "a synthesize entry makes other bytes"
+    return text
+
+
 def vector_lines(vector):
-    """A stream's lines: the vector's own, or those it names synthesized as every reader synthesizes them."""
-    if "lines" in vector:
-        return [json.loads(line) for line in vector["lines"]]
-    synthesize = vector["synthesize"]
-    if "files" in synthesize:
-        return [output(f"f/{seq}.bin", seq, b"\0") for seq in range(1, synthesize["files"] + 1)]
-    most = stack.WIRE["bounds"]["max_chunk_bytes"]
-    full = output("big.bin", 1, bytes(most))
-    lines, left = [], synthesize["bytes"]
-    while left:
-        lines.append({**full, "seq": len(lines) + 1} if left >= most else output("big.bin", len(lines) + 1, bytes(left)))
-        left -= min(left, most)
-    return lines
+    """A stream's lines: the vector's own, or those its synthesize entry makes, one a newline."""
+    lines = vector["lines"] if "lines" in vector else synthesize(vector["synthesize"]).split("\n")
+    return [json.loads(line) for line in lines]
 
 
 class Streams(unittest.TestCase):
