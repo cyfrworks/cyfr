@@ -26,7 +26,7 @@
                 "minimised": true
               },
               {
-                "tincture": "tincture:local.flappy-bird",
+                "tincture": "tincture:local.weather-lookup",
                 "placement": "window",
                 "order": 2,
                 "geometry": {
@@ -64,8 +64,8 @@
       }
     ]
   },
-  "canonical": "{\"canvases\":[{\"id\":\"main\",\"postures\":{\"desk\":{\"apps\":[{\"minimised\":false,\"order\":0,\"placement\":\"tile\",\"share\":2500,\"side\":\"right\",\"tincture\":\"tincture:local.weather-look\"},{\"minimised\":true,\"order\":1,\"placement\":\"tile\",\"share\":2000,\"side\":\"left\",\"tincture\":\"tincture:example.com.not-installed\"},{\"geometry\":{\"h\":5000,\"w\":2300,\"x\":4700,\"y\":4400},\"minimised\":false,\"order\":2,\"placement\":\"window\",\"tincture\":\"tincture:local.flappy-bird\"},{\"minimised\":true,\"order\":3,\"placement\":\"full\",\"tincture\":\"tincture:local.vault\"}]},\"hand\":{\"apps\":[{\"minimised\":false,\"order\":0,\"placement\":\"full\",\"tincture\":\"tincture:local.vault\"}]}},\"tincture\":\"tincture:local.canvas\"},{\"id\":\"markets\",\"postures\":{},\"tincture\":\"tincture:local.markets\"}],\"version\":3}",
-  "digest": "sha256:5443453e712a25e7924f267e320eb04d9c0422163965cb4d78f79fc7b38a1a50",
+  "canonical": "{\"canvases\":[{\"id\":\"main\",\"postures\":{\"desk\":{\"apps\":[{\"minimised\":false,\"order\":0,\"placement\":\"tile\",\"share\":2500,\"side\":\"right\",\"tincture\":\"tincture:local.weather-look\"},{\"minimised\":true,\"order\":1,\"placement\":\"tile\",\"share\":2000,\"side\":\"left\",\"tincture\":\"tincture:example.com.not-installed\"},{\"geometry\":{\"h\":5000,\"w\":2300,\"x\":4700,\"y\":4400},\"minimised\":false,\"order\":2,\"placement\":\"window\",\"tincture\":\"tincture:local.weather-lookup\"},{\"minimised\":true,\"order\":3,\"placement\":\"full\",\"tincture\":\"tincture:local.vault\"}]},\"hand\":{\"apps\":[{\"minimised\":false,\"order\":0,\"placement\":\"full\",\"tincture\":\"tincture:local.vault\"}]}},\"tincture\":\"tincture:local.canvas\"},{\"id\":\"markets\",\"postures\":{},\"tincture\":\"tincture:local.markets\"}],\"version\":3}",
+  "digest": "sha256:f1e5c4a5804a56d1f2597b5e7c4313a59046f564eaba05d3bfaa98b60a7d075c",
   "invalid": [
     {
       "why": "an app names an operation: a layout can only arrange",

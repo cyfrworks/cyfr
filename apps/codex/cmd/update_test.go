@@ -636,6 +636,7 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 		"pull tailscale/tailscale@"+digestTailscale,
 		profiles+"ps --services --status running",
 		profiles+"exec -T cyfr bin/cyfr rpc "+testRoster,
+		s.roomRead(),
 		"ENGINE cancel-waiting-join",
 		"ENGINE hold update",
 		"ENGINE close-serve",
@@ -783,7 +784,7 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 		t.Errorf("backups/.gitignore is %q, want it to ignore everything", got)
 	}
 
-	if !slices.Equal(snapshotParts, []string{"database", "database-wal", "storage", "scaffold", "keyring", ".env", "compose"}) {
+	if !slices.Equal(snapshotParts, []string{"database", "database-wal", "storage", "homes", "scaffold", "keyring", ".env", "compose"}) {
 		t.Errorf("snapshotParts %v is not the roster this snapshot was taken with", snapshotParts)
 	}
 	// The update names the root with its links resolved: macOS's temporary
