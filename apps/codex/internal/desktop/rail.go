@@ -242,6 +242,9 @@ func (s *Service) Forget(home string) {
 			return
 		}
 	}
+	// A link given for it closes at once: nothing of its installation key
+	// is held here from now on.
+	s.unjoin(home)
 	rec, held, err := s.Homes.Forgetting(home)
 	s.mu.Lock()
 	defer s.mu.Unlock()

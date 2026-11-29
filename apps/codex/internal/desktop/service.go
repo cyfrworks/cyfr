@@ -411,6 +411,7 @@ var chooserRoutes = map[string]struct {
 	"/bootstrap/state":   {(*Service).state, 0},
 	"/bootstrap/connect": {(*Service).connect, carriesEpoch},
 	"/bootstrap/approve": {(*Service).approve, carriesEpoch},
+	"/bootstrap/cancel":  {(*Service).cancel, carriesEpoch},
 	"/bootstrap/folder":  {(*Service).awaitFolder, 0},
 	"/bootstrap/docker":  {(*Service).docker, 0},
 	"/bootstrap/start":   {(*Service).start, carriesEpoch | carriesPicks | carriesRun},
@@ -523,7 +524,11 @@ type request struct {
 	Address string `json:"address,omitempty"`
 	// Kept is a press of a CYFR this computer keeps (a row of the rail, or
 	// the last one opened): it selects one that is listed and adds none.
-	Kept      bool   `json:"kept,omitempty"`
+	Kept bool `json:"kept,omitempty"`
+	// Again is the chooser asking again while it shows this computer's
+	// request to a CYFR reached by its link: through the tunnel kept for
+	// that request alone, opening none (link.go).
+	Again     bool   `json:"again,omitempty"`
 	Home      string `json:"cyfr,omitempty"`
 	Directory string `json:"directory,omitempty"`
 	Picks     uint64 `json:"picks,omitempty"`
@@ -705,10 +710,10 @@ func (s *Service) connect(ctx context.Context, epoch uint64, req request) answer
 		if err != nil {
 			return answer{Error: "This computer cannot read the link it keeps for " + home + "."}
 		}
-		return s.connectLink(run, epoch, home, l, from)
+		return s.connectLink(run, epoch, home, l, from, req.Again)
 	}
 	if isLink {
-		return s.connectLink(run, epoch, home, l, from)
+		return s.connectLink(run, epoch, home, l, from, req.Again)
 	}
 	if !ok {
 		return answer{Error: "Type the CYFR's address, such as https://cyfr.example.com, or paste its link."}
@@ -779,6 +784,24 @@ func (s *Service) approve(ctx context.Context, epoch uint64, req request) answer
 		return answer{Error: "That is not the account service this app asked about. Connect again."}
 	}
 	return s.selectRemote(run, epoch, p.home, p.found, true, p.from, p.via)
+}
+
+// cancel is the person's Cancel on the chooser of the CYFR at req.Home:
+// of this computer's request shown for it, or of the account service
+// asked about. That service waits on no approval, and the tunnel a link
+// was given for there closes at once, with what it holds (unjoin).
+func (s *Service) cancel(_ context.Context, _ uint64, req request) answer {
+	s.mu.Lock()
+	if a := s.stale(req); a != nil {
+		s.mu.Unlock()
+		return *a
+	}
+	if s.pending != nil && s.pending.home == req.Home {
+		s.pending = nil
+	}
+	s.mu.Unlock()
+	s.unjoin(req.Home)
+	return answer{}
 }
 
 // again answers a Connect at the CYFR open, which the chooser's passkey
@@ -993,6 +1016,10 @@ func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selec
 	}
 	if run.Err() != nil {
 		return answer{Error: "The app did not get ready to open " + home + ". Connect again."}
+	}
+	if via != nil && s.joining != via {
+		// Its tunnel closed while it was proposed (unjoin).
+		return answer{Error: stoppedAsking(home)}
 	}
 	if err := sel.Commit(proposal.Account); err != nil {
 		return answer{Error: "This computer could not remember the CYFR (" + err.Error() + ")."}
@@ -1623,6 +1650,12 @@ func (s *Service) lockStep(from *shell.Shell) {
 		s.stop()
 	}
 	s.pending = nil
+	// The request a link's CYFR was asked with is the chooser's, which the
+	// lock ends: its tunnel closes, nothing of it held (unjoin).
+	if j := s.joining; j != nil {
+		s.joining = nil
+		go j.close()
+	}
 	s.dropShown()
 	// An offer is the CYFR's selected at a time, which a lock ends.
 	s.voidOffer()

@@ -200,16 +200,15 @@ func linked(home string, rec ClientRecord) bool {
 // Join is the installation key this computer is let into the CYFR l
 // reaches by, at its private address: the one its entry there keeps, or,
 // where the list holds none there, a new one kept in a new entry with the
-// link, which moves the list's count. A link the entry holds is replaced
-// by l, which names the same server and port, so a link given anew (its
-// relay region chosen again) is the one kept. An entry being forgotten or
-// a folder's is refused.
-func (f Homes) Join(l link.Link) (string, error) {
+// link, which moves the list's count (made). A link the entry holds is
+// replaced by l, which names the same server and port, so a link given
+// anew (its relay region chosen again) is the one kept. An entry being
+// forgotten or a folder's is refused.
+func (f Homes) Join(l link.Link) (key string, made bool, err error) {
 	l.Role, l.Secret = link.Reach, ""
 	home := l.Public().Address(l.Port)
-	var key string
 	var refused error
-	err := f.Update(func(list *HomeList) bool {
+	err = f.Update(func(list *HomeList) bool {
 		rec, held := list.Homes[home]
 		switch {
 		case held && rec.Forgetting:
@@ -230,14 +229,14 @@ func (f Homes) Join(l link.Link) (string, error) {
 			refused = fmt.Errorf("this computer lists %s as a CYFR it reaches without a link", home)
 			return false
 		}
-		key = link.NewInstallKey()
+		key, made = link.NewInstallKey(), true
 		list.add(home, ClientRecord{Link: l.String(), InstallKey: key})
 		return true
 	})
 	if err := errors.Join(err, refused); err != nil {
-		return "", err
+		return "", false, err
 	}
-	return key, nil
+	return key, made, nil
 }
 
 // homesLocks holds one lock a list's path: every writer of a list in this

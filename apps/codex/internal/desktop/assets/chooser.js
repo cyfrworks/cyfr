@@ -31,15 +31,17 @@ function post(p,b){return ask(p,b).then(answer,stopped)}
 function state(wait){return ask("/bootstrap/state",{}).then(r=>r.status===403&&wait<2000?new Promise(t=>setTimeout(t,wait)).then(()=>state(wait*2)):answer(r),stopped)}
 // A CYFR reached by its link that has not let this computer in: its
 // request, drawn here as a QR code from the modules cyfr answers with, its
-// code in groups of four and its check; the same Connect is asked again
-// every three seconds while it shows, until the CYFR lets this computer in
-// or the person cancels.
-let joinAt=null,joinNo=0;
+// code in groups of four and its check. Three seconds after each answer
+// while it shows, the same Connect is asked again (again), through the
+// tunnel cyfr keeps for that request alone, until the CYFR lets this
+// computer in or the person cancels, which cyfr is told (cancel): an ask
+// the CYFR does not answer takes the link's ten seconds.
+let joinAt=null,joinNo=0,joinHome="";
 function draw(j){const n="http://www.w3.org/2000/svg",svg=document.createElementNS(n,"svg"),bg=document.createElementNS(n,"rect"),dark=document.createElementNS(n,"path");
 svg.setAttribute("viewBox","0 0 "+j.size+" "+j.size);svg.setAttribute("shape-rendering","crispEdges");svg.setAttribute("role","img");svg.setAttribute("aria-label","This computer's request as a QR code");
 bg.setAttribute("width",j.size);bg.setAttribute("height",j.size);bg.setAttribute("fill","#fff");dark.setAttribute("d",j.path);dark.setAttribute("fill","#000");svg.append(bg,dark);$("qr").replaceChildren(svg)}
-function joined(a){$("joining").textContent=a.cyfr;$("request").textContent=a.join.request;$("code").textContent=a.join.code.replace(/(.{4})(?=.)/g,"$1 ");$("check").textContent=a.join.check;draw(a.join);
-const at=joinAt,no=++joinNo;setTimeout(()=>{if(at===joinAt&&no===joinNo)post("/bootstrap/connect",at).then(a=>{if(at===joinAt&&no===joinNo)connected(a)})},3000)}
+function joined(a){joinHome=a.cyfr;$("joining").textContent=a.cyfr;$("request").textContent=a.join.request;$("code").textContent=a.join.code.replace(/(.{4})(?=.)/g,"$1 ");$("check").textContent=a.join.check;draw(a.join);
+const at=joinAt,no=++joinNo;setTimeout(()=>{if(at===joinAt&&no===joinNo)post("/bootstrap/connect",Object.assign({again:true},at)).then(a=>{if(at===joinAt&&no===joinNo)connected(a)})},3000)}
 function unjoin(){joinAt=null;joinNo++}
 function show(a,told){say(a.error||told);asked=a.confirm?a:null;const stay=!!(a.next&&(passkey||told)),join=!!(a.join&&joinAt);if(!join)unjoin();$("join").hidden=!join;if(join)joined(a);$("confirm").hidden=!asked;$("choose").hidden=!!asked||stay||join;$("road").hidden=!stay;
 if(asked){$("named").textContent=a.cyfr;$("service").textContent=a.confirm}
@@ -61,8 +63,8 @@ $("go").addEventListener("click",opening);
 $("back").addEventListener("click",()=>{$("setup").hidden=true;$("choose").hidden=false});
 $("change").addEventListener("click",()=>{post("/bootstrap/folder",{picks}).then(a=>a.error?say(a.error):folder(a));location.assign("/bootstrap/pick?epoch="+epoch+"&pick="+picks)});
 $("approve").addEventListener("click",()=>{say("Connecting\u2026");post("/bootstrap/approve",{cyfr:asked.cyfr,directory:asked.confirm}).then(connected)});
-$("decline").addEventListener("click",()=>{show({});say("Nothing was sent to that account service.")});
-$("unjoin").addEventListener("click",()=>{unjoin();show({});say("This computer is not let in. Its request stays the same: connect again to show it.")});
+$("decline").addEventListener("click",()=>{const at=asked;show({});if(at)post("/bootstrap/cancel",{cyfr:at.cyfr});say("Nothing was sent to that account service.")});
+$("unjoin").addEventListener("click",()=>{const at=joinAt&&joinHome;unjoin();show({});if(at)post("/bootstrap/cancel",{cyfr:at});say("This computer is not let in. Its request stays the same: connect again to show it.")});
 // Ways in: how the CYFR set up in the folder shown is reached, and a change
 // of its browser address. The kinds, who reaches CYFR by each, the options
 // each takes and every sentence are the engine's, as cyfr access says them.

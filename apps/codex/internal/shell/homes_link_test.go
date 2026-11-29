@@ -55,9 +55,9 @@ func TestJoinKeepsOneInstallationKeyFromTheFirstPaste(t *testing.T) {
 	reach, setup := linkOf(t, ""), linkOf(t, "setup")
 	home := reach.Public().Address(reach.Port)
 
-	key, err := f.Join(setup)
-	if err != nil {
-		t.Fatal(err)
+	key, made, err := f.Join(setup)
+	if err != nil || !made {
+		t.Fatal(made, err)
 	}
 	if _, err := link.ParseInstallKey(key); err != nil {
 		t.Fatalf("Join answered %q: %v", key, err)
@@ -70,8 +70,8 @@ func TestJoinKeepsOneInstallationKeyFromTheFirstPaste(t *testing.T) {
 	if strings.Contains(string(raw), setup.Secret) {
 		t.Fatalf("the list keeps the setup token: %s", raw)
 	}
-	if again, err := f.Join(reach); err != nil || again != key {
-		t.Fatalf("a second Join answered %q, %v", again, err)
+	if again, made, err := f.Join(reach); err != nil || again != key || made {
+		t.Fatalf("a second Join answered %q, made %v, %v", again, made, err)
 	}
 	if l := listOf(t, f); l.Generations != 1 {
 		t.Fatalf("a second Join moved the count: %+v", l)
@@ -89,8 +89,8 @@ func TestJoinKeepsOneInstallationKeyFromTheFirstPaste(t *testing.T) {
 	if moved.String() == reach.String() || moved.Public() != reach.Public() {
 		t.Fatal("the link given anew is not another link of the same server")
 	}
-	if again, err := f.Join(moved); err != nil || again != key {
-		t.Fatalf("a link given anew answered %q, %v", again, err)
+	if again, made, err := f.Join(moved); err != nil || again != key || made {
+		t.Fatalf("a link given anew answered %q, made %v, %v", again, made, err)
 	}
 	if l := listOf(t, f); len(l.Homes) != 1 || l.Homes[home].Link != moved.String() || l.Homes[home].InstallKey != key {
 		t.Fatalf("a link given anew left the list %+v", l)
@@ -104,7 +104,7 @@ func TestJoinKeepsOneInstallationKeyFromTheFirstPaste(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Join(reach); err == nil {
+	if _, _, err := f.Join(reach); err == nil {
 		t.Error("a Join of an entry being forgotten was taken")
 	}
 
@@ -114,7 +114,7 @@ func TestJoinKeepsOneInstallationKeyFromTheFirstPaste(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(string(folder))
-	if _, err := folder.Join(reach); err == nil {
+	if _, _, err := folder.Join(reach); err == nil {
 		t.Error("a Join of a folder's entry was taken")
 	}
 	if after, _ := os.ReadFile(string(folder)); string(after) != string(before) {

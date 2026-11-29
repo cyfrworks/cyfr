@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/net/proxy"
 
@@ -131,7 +132,7 @@ func newLinkedApp(t *testing.T, dir string) *linkedApp {
 		la.hosts = append(la.hosts, r.Host)
 		la.mu.Unlock()
 		if r.URL.Path == "/login" {
-			fmt.Fprintf(w, `<main data-account-directory="%s"></main>`, account.DefaultDirectory)
+			fmt.Fprintf(w, `<main data-account-directory="%s"></main>`, la.directory.Load().(string))
 			return
 		}
 		io.WriteString(w, "prism")
@@ -168,8 +169,9 @@ func newLinkedApp(t *testing.T, dir string) *linkedApp {
 // A link pasted into the chooser makes this computer's installation key
 // for that CYFR, kept with the link alone in its entry at the private
 // address, and shows the request that key names, its code and check and
-// its QR code, while the CYFR does not let this computer in; asked again,
-// it shows the same request through the same tunnel. Once let in, the
+// its QR code, at once, asking nothing, since no device list holds a key
+// made now; pasted again, it asks through the same tunnel and shows the
+// same request while the CYFR does not let this computer in. Once let in, the
 // CYFR's sign-in page is read through the tunnel at its private address,
 // the CYFR is proposed at that address with the engine's route, a proxy
 // that reaches it through the tunnel, and opened. Nothing for the CYFR
@@ -186,6 +188,9 @@ func TestALinkJoinsOnceLetInAndReachesItsPrivateAddressAlone(t *testing.T) {
 	first := la.post(t, "/bootstrap/connect", map[string]string{"address": " " + text + " "})
 	if first.Join == nil || first.Home != home || first.Next != "" || first.Error != "" {
 		t.Fatalf("an installation not let in answered %+v", first)
+	}
+	if len(la.tunnels) != 1 || la.tunnels[0].asks != 0 {
+		t.Fatalf("the request was shown after asking: %d tunnels, %d asks", len(la.tunnels), la.tunnels[0].asks)
 	}
 	list, err := la.Homes.Load()
 	if err != nil {
@@ -205,7 +210,7 @@ func TestALinkJoinsOnceLetInAndReachesItsPrivateAddressAlone(t *testing.T) {
 		t.Fatalf("the request shown is %+v", first.Join)
 	}
 	again := la.post(t, "/bootstrap/connect", map[string]string{"address": text})
-	if again.Join == nil || again.Join.Request != first.Join.Request || len(la.tunnels) != 1 || la.tunnels[0].asks != 2 {
+	if again.Join == nil || again.Join.Request != first.Join.Request || len(la.tunnels) != 1 || la.tunnels[0].asks != 1 {
 		t.Fatalf("asked again: %+v, %d tunnels", again, len(la.tunnels))
 	}
 	la.quiet(t)
@@ -325,8 +330,10 @@ func TestALinkTheAppCannotReadSaysWhyAndKeepsNothing(t *testing.T) {
 }
 
 // A setup link's token goes to main with the proposal and to the device's
-// first hello, and an invitation link's code to main alone; the list keeps
-// the link that only reaches, never a token or a code.
+// first hello, and an invitation link's code to main alone, from the
+// chooser's ask once its request was shown; the list keeps the link that
+// only reaches, never a token or a code, and once handed on neither is
+// held with the tunnel.
 func TestALinksRoleGoesWithItsProposalAndIsNeverKept(t *testing.T) {
 	for _, role := range []string{"setup", "invite"} {
 		t.Run(role, func(t *testing.T) {
@@ -341,7 +348,10 @@ func TestALinksRoleGoesWithItsProposalAndIsNeverKept(t *testing.T) {
 					hello, _ = c.SetupToken(context.Background())
 				}
 			}
-			done := la.connect(t, "/bootstrap/connect", map[string]string{"address": text})
+			if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); got.Join == nil {
+				t.Fatalf("a link given first answered %+v", got)
+			}
+			done := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
 			m := la.next(t)
 			want := Message{Type: TypeHome, Home: l.Public().Address(l.Port), Account: account.DefaultDirectory, Attempt: m.Attempt, Proxy: m.Proxy}
 			if role == "setup" {
@@ -355,6 +365,12 @@ func TestALinksRoleGoesWithItsProposalAndIsNeverKept(t *testing.T) {
 			la.ready(want.Home)
 			if got := answered(t, done); got.Next != "/" {
 				t.Fatalf("Connect answered %+v", got)
+			}
+			la.mu.Lock()
+			linked := la.linked
+			la.mu.Unlock()
+			if linked == nil || linked.held() != "" {
+				t.Fatal("the tunnel of the CYFR open still holds the link's secret")
 			}
 			raw, _ := os.ReadFile(filepath.Join(dir, "homes.json"))
 			if strings.Contains(string(raw), l.Secret) {
@@ -388,5 +404,84 @@ func TestARowReachedByItsLinkAsksWithTheKeyItKeeps(t *testing.T) {
 	got := again.post(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"})
 	if got.Join == nil || got.Join.Request != first.Join.Request || len(again.keys) != 1 || again.keys[0] != la.keys[0] {
 		t.Fatalf("the row answered %+v, keys %v then %v", got, la.keys, again.keys)
+	}
+}
+
+// held is the role's secret t holds.
+func (t *through) held() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.secret
+}
+
+// Each way away from a link's request closes the tunnel its link was
+// given for at once: the person's Cancel of the request, their Cancel of
+// the account service asked about, Forget of that CYFR, and a lock. The
+// link's secret goes with it, nothing of that link is held after it, the
+// chooser's next ask opens no tunnel and asks nothing, and the account
+// service declined cannot be approved.
+func TestEveryWayAwayFromALinksRequestClosesItsTunnel(t *testing.T) {
+	for name, away := range map[string]func(la *linkedApp, home string){
+		"Cancel": func(la *linkedApp, home string) {
+			if got := la.post(t, "/bootstrap/cancel", map[string]string{"cyfr": home}); got.Error != "" {
+				t.Fatalf("Cancel answered %+v", got)
+			}
+		},
+		"Cancel of the account service": func(la *linkedApp, home string) {
+			if got := la.post(t, "/bootstrap/cancel", map[string]string{"cyfr": home}); got.Error != "" {
+				t.Fatalf("Cancel answered %+v", got)
+			}
+			if got := la.post(t, "/bootstrap/approve", map[string]string{"cyfr": home, "directory": "https://accounts.example.com/directory"}); got.Error == "" {
+				t.Fatalf("an account service declined was approved: %+v", got)
+			}
+		},
+		"Forget": func(la *linkedApp, home string) { la.Forget(home) },
+		"a lock": func(la *linkedApp, _ string) {
+			la.Lock("the test")
+			if m := la.next(t); m.Type != TypeLocked {
+				t.Fatalf("main heard %+v", m)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			la := newLinkedApp(t, t.TempDir())
+			text, l := linkVector(t, "setup")
+			home := l.Public().Address(l.Port)
+			if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); got.Join == nil {
+				t.Fatalf("a link given first answered %+v", got)
+			}
+			if name == "Cancel of the account service" {
+				la.directory.Store("https://accounts.example.com/directory")
+				la.in.Store(true)
+				if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"}); got.Confirm == "" {
+					t.Fatalf("the CYFR's account service was not asked about: %+v", got)
+				}
+			}
+			la.mu.Lock()
+			held := la.joining
+			la.mu.Unlock()
+			if held == nil || held.held() != l.Secret {
+				t.Fatal("no tunnel holds the link given")
+			}
+			away(la, home)
+			tun := la.tunnels[0]
+			for bound := time.Now().Add(5 * time.Second); !tun.isClosed(); {
+				if time.Now().After(bound) {
+					t.Fatal("the tunnel is still open")
+				}
+				time.Sleep(10 * time.Millisecond) // sleep-ok: a lock closes the tunnel apart from its answer; bounded above
+			}
+			la.mu.Lock()
+			joining, pending := la.joining, la.pending
+			la.mu.Unlock()
+			if joining != nil || pending != nil || held.held() != "" {
+				t.Fatalf("still held: joining %v, pending %v, secret %q", joining, pending, held.held())
+			}
+			asks := tun.asks
+			got := la.post(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
+			if got.Join != nil || got.Error != stoppedAsking(home) || len(la.tunnels) != 1 || tun.asks != asks {
+				t.Fatalf("the chooser's next ask answered %+v, %d tunnels, %d asks", got, len(la.tunnels), tun.asks)
+			}
+		})
 	}
 }

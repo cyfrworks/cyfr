@@ -839,9 +839,10 @@ test("a change shown is made only as shown: an edit after it hides Make this cha
 
 // A link's CYFR that has not let this computer in: the chooser shows the
 // request cyfr answers with, its QR code drawn from the modules alone, the
-// code in groups of four and the check, and asks the same Connect again
-// three seconds later, until cyfr answers with the CYFR open; Cancel stops
-// asking.
+// code in groups of four and the check, and asks the same Connect again,
+// as an ask (again), three seconds after each answer, until cyfr answers
+// with the CYFR open; Cancel stops asking and tells cyfr, which closes
+// the link's tunnel.
 test("a link's CYFR not letting this computer in shows its request and asks again until it does", async () => {
   const LINK = "cyfr://link/1/4000/tcabc"
   const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
@@ -860,10 +861,26 @@ test("a link's CYFR not letting this computer in shows its request and asks agai
   assert.equal(svg.attributes.viewBox, "0 0 29 29")
   assert.deepEqual(svg.children.map((c) => [c.tag, c.attributes.d ?? c.attributes.width]), [["rect", "29"], ["path", "M4 4h1v1h-1z"]])
   assert.equal(await wait(went), 3000, "asked again after three seconds")
-  assert.deepEqual(went.asked.at(-1), ["/bootstrap/connect", {address: LINK}])
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/connect", {again: true, address: LINK}])
   assert.equal(went.timers.length, 1, "and again after that")
   $("unjoin").fire("click")
+  await settled()
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/cancel", {cyfr: PRIVATE}], "cyfr is told")
   await wait(went)
-  assert.equal(went.asked.length, 2, "Cancel stops asking")
+  assert.equal(went.asked.length, 3, "Cancel stops asking")
   assert.deepEqual([$("join").hidden, $("choose").hidden], [true, false])
+})
+
+test("Cancel of the account service a CYFR names tells cyfr, which closes a link's tunnel for it", async () => {
+  const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
+  const {$, went} = await chooser("", {}, {cyfr: PRIVATE, confirm: "https://accounts.example.com/directory"})
+  $("address").value = "cyfr://link/1/4000/tcabc"
+  $("connect").fire("submit")
+  await settled()
+  assert.equal($("confirm").hidden, false)
+  $("decline").fire("click")
+  await settled()
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/cancel", {cyfr: PRIVATE}])
+  assert.equal($("notice").textContent, "Nothing was sent to that account service.")
+  assert.equal($("confirm").hidden, true)
 })

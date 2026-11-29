@@ -104,7 +104,7 @@ func (a *app) setupGone(t *testing.T) {
 // request is a request as the chooser's page sends it, main's RunHeader
 // added (body's "token" in its place, none where that is empty), changed by
 // edit: in the epoch now unless body names one, its numbers as numbers and
-// kept as a bool.
+// kept and again as bools.
 func (a *app) request(ctx context.Context, path string, body map[string]string, edit func(*http.Request)) *httptest.ResponseRecorder {
 	token, named := body["token"]
 	if !named {
@@ -117,7 +117,7 @@ func (a *app) request(ctx context.Context, path string, body map[string]string, 
 		if n, err := strconv.ParseUint(v, 10, 64); err == nil && (k == "epoch" || k == "picks" || k == "run") {
 			sent[k] = n
 		}
-		if k == "kept" {
+		if k == "kept" || k == "again" {
 			sent[k] = v == "true"
 		}
 	}
@@ -2399,6 +2399,7 @@ func TestEveryRequestAndMessageThatActsIsRefusedWhenStale(t *testing.T) {
 	routes := map[string]generation{
 		"/bootstrap/connect": carriesEpoch,
 		"/bootstrap/approve": carriesEpoch,
+		"/bootstrap/cancel":  carriesEpoch,
 		"/bootstrap/start":   carriesEpoch | carriesPicks | carriesRun,
 		"/bootstrap/open":    carriesEpoch | carriesPicks | carriesRun,
 		"/bootstrap/box":     carriesEpoch,
