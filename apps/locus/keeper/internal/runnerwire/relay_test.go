@@ -79,6 +79,10 @@ type relayVectors struct {
 		ReadAheadBytes uint64    `json:"read_ahead_bytes"`
 		ReadAheadRoom  int       `json:"read_ahead_room"`
 		Refusals       []heldRow `json:"refusals"`
+		Heads          []struct {
+			Headers [][2]string `json:"headers"`
+			Held    int         `json:"held"`
+		} `json:"heads"`
 	} `json:"counted"`
 }
 
@@ -307,6 +311,14 @@ func TestWhatAServiceHoldsOfTheFramesItWritesIsTheCountedVectors(t *testing.T) {
 	for _, r := range v.Refusals {
 		if got := RefusalHeld(r.Bytes); got != r.Held {
 			t.Errorf("a refusal of %d bytes holds %d", r.Bytes, got)
+		}
+	}
+	if len(v.Heads) < 6 {
+		t.Fatalf("%d heads", len(v.Heads))
+	}
+	for _, r := range v.Heads {
+		if got := HeadHeld(r.Headers); got != r.Held {
+			t.Errorf("a head of %d headers holds %d; the vector's %d", len(r.Headers), got, r.Held)
 		}
 	}
 }

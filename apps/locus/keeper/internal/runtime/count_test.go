@@ -74,10 +74,10 @@ func TestAnAskPastTheBoundOrItsContextIsRefusedAndHoldsNothing(t *testing.T) {
 // waitFor waits for cond, bounded for a loaded host.
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(bounded)
 	for !cond() {
 		if time.Now().After(deadline) {
-			t.Fatal("the condition did not come within 10 s")
+			t.Fatalf("the condition did not come within %v", bounded)
 		}
 		time.Sleep(5 * time.Millisecond) // sleep-ok: a bounded poll of a condition only the count's state shows
 	}

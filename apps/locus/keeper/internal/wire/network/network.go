@@ -17,6 +17,11 @@ import (
 	"unicode/utf8"
 )
 
+// ConnectTimeoutMs is the longest a connection to a pinned address may
+// take, its TLS handshake included, or the request's own receive timeout
+// where that is shorter (Prima.Network.connect_timeout_ms/0).
+const ConnectTimeoutMs = 5_000
+
 // Methods are the HTTP methods a destination admits and a relay frame
 // carries (Prima.Destination.methods/0), a fresh list each call.
 func Methods() []string { return []string{"DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"} }

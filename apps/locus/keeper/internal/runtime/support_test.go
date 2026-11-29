@@ -11,9 +11,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
 )
+
+// bounded is a wait sized for a loaded host: a runner's first attach and
+// compile among it.
+const bounded = 60 * time.Second
 
 // checkout is the checkout's root.
 var checkout = func() string { p, _ := filepath.Abs("../../../../.."); return p }()
