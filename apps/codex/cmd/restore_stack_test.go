@@ -36,7 +36,7 @@ func (r *restoreScenario) shortLog() []string {
 		switch {
 		case strings.HasPrefix(line, "rm --force cyfr-"):
 			line = "rm --force NAME"
-		case strings.HasPrefix(line, "run --rm --name cyfr-") && name.MatchString(line):
+		case strings.HasPrefix(line, "run --ulimit core=1:1 --rm --name cyfr-") && name.MatchString(line):
 			_, rest, _ := strings.Cut(line, " --entrypoint ")
 			program, _, _ := strings.Cut(rest, " ")
 			_, args, _ := strings.Cut(rest, " "+stackImage+" ")
@@ -93,7 +93,7 @@ func TestTheRestoreWritesThroughTheStack(t *testing.T) {
 	if out, err := r.restore(false); err != nil {
 		t.Fatalf("restore: %v\n%s", err, out)
 	}
-	head := "run --rm --name NAME --label cyfr.restore-write=" + access.ProjectName(r.project) + " --pull never --network none --log-driver none --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges --read-only"
+	head := "run --ulimit core=1:1 --rm --name NAME --label cyfr.restore-write=" + access.ProjectName(r.project) + " --pull never --network none --log-driver none --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges --read-only"
 	mounts := func(storage bool) string {
 		ro := map[bool]string{true: "", false: ",readonly"}
 		return " --mount type=bind,source=" + filepath.Join(r.project, "data") + ",target=/app/data" +

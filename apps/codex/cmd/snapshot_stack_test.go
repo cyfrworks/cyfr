@@ -44,7 +44,7 @@ func (s *updateScenario) stackReads() []string {
 // stackRun is the start of the scenario's read through the stack that
 // runs program, its name NAME: every mount of the cyfr service, read only.
 func (s *updateScenario) stackRun(stdin bool, program string) string {
-	line := "run --rm --name NAME --pull never --network none --log-driver none --user 0:0 --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges --read-only"
+	line := "run --ulimit core=1:1 --rm --name NAME --pull never --network none --log-driver none --user 0:0 --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges --read-only"
 	if stdin {
 		line += " -i"
 	}

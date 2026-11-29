@@ -79,7 +79,7 @@ func stackRunArgs(name string, c *stackConfig, stdin bool, writable []string, pr
 	if writable != nil {
 		capability = "DAC_OVERRIDE"
 	}
-	run := []string{"run", "--rm", "--name", name}
+	run := access.ContainerRun("--rm", "--name", name)
 	if writable != nil {
 		run = append(run, "--label", restoreWriteLabel+"="+access.ProjectName("."))
 	}
