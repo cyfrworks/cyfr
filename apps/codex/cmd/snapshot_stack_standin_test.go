@@ -66,7 +66,14 @@ func standInStackRead(ctx context.Context, c access.Call) (access.Result, error)
 		if raw, err := os.ReadFile(filepath.Join(d, "tar.exit")); err == nil {
 			var status int
 			fmt.Sscan(string(raw), &status)
-			return access.Result{ExitCode: status, Stderr: []byte("tar: the scenario's failure\n")}, nil
+			said := []byte("tar: the scenario's failure\n")
+			if canned, err := os.ReadFile(filepath.Join(d, "tar.err")); err == nil {
+				said = canned
+			}
+			if c.Stderr != nil {
+				c.Stderr.Write(said)
+			}
+			return access.Result{ExitCode: status, Stderr: said}, nil
 		}
 		if _, err := os.Stat(filepath.Join(d, "tar.stall")); err == nil {
 			<-ctx.Done()
