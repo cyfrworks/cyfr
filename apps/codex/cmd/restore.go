@@ -18,11 +18,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/apparmor"
+	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/scaffold"
 	"github.com/spf13/cobra"
 )
@@ -40,12 +42,12 @@ var restoreCmd = &cobra.Command{
 	Short:       "Put a snapshot from backups/ back with the whole cluster stopped, and declare the restore",
 	Long: `Put back a snapshot 'cyfr update' took (backups/<timestamp>/) and declare the restore, so the next start suspends every credential the backup carried until its owner re-enables it, but for each program's own sign-in, which comes back live with the folders programs keep.
 
-1. Read the snapshot: snapshot.json must be there and say complete, its parts must be exactly what the directory holds, and its .env must be one cyfr can start CYFR from (no COMPOSE_* setting, and access settings that agree); an incomplete snapshot, a layout cyfr restore cannot invert or a .env cyfr refuses refuses before anything stops. So does a project directory or scaffold directory this account cannot write, and a scaffold file whose path leads outside the project.
+1. Read the snapshot: snapshot.json must be there and say complete, its parts must be exactly what the directory holds, a relay region it holds must be one the link runs on, and its .env must be one cyfr can start CYFR from (no COMPOSE_* setting, and access settings that agree); an incomplete snapshot, a layout cyfr restore cannot invert or a .env cyfr refuses refuses before anything stops. So does a project directory or scaffold directory this account cannot write, and a scaffold file whose path leads outside the project.
 2. Take the stack's lock, finishing a change an interrupted command left; cancel a tailnet join that waits for approval; then stop this host's stack, timing each service.
 3. Bar CYFR from starting: set CYFR_RESTORE_INCOMPLETE=<snapshot> in .env, synced, and remove the stopped cyfr container, so every start of the cyfr service until the restore is declared is a new container that reads the setting and refuses (the image's entrypoint), and 'cyfr up' and 'cyfr update' refuse it too.
 4. Put the snapshot's .env (with the setting) back and its docker-compose.yml beside the project's, and read the configuration they give cyfr: the setting must reach the cyfr service, the database, the storage root and every bind mounted under it must be where the snapshot can be put back, the keyring must be the snapshot's, and the snapshot must hold the folders programs keep exactly where its Locus service mounts them: a snapshot taken before a snapshot held them is refused here, since putting it back would leave every program's folder and its sign-in as they are now. Only then does the snapshot's docker-compose.yml replace the project's, the seccomp profiles the snapshot holds with it, since its services name them, so the compose file in place delivers the setting at every step and each one-off container it runs has its profile. A refusal here puts those files back as they were, which lifts the bar.
 5. Read the cluster's live slots offline, in the snapshot's image: a live server on any host refuses, whatever its release, since every server of the cluster shares the database.
-6. Put the scaffold files back as they stood before the update (the seccomp profiles among them), then the storage root, each bind mounted under it at its own source, then the folders programs keep and every person's /work (the homes volume emptied, then written back whole, its owners, modes and links as they were), then the database (the SQLite file, or the dump through pg_restore in the PostgreSQL server's own major). The storage root, the folders programs keep and the SQLite file are written through the stack, as the snapshot read them: one-off containers of the snapshot's image (pulled first when this machine has none), the binds they replace writable and every other mount of the cyfr service read only, with no network, from what cyfr streams them of the snapshot; the declaration's run hands them to the image's user, as every start does. cyfr itself runs as you, so the restore needs no sudo where the server's container owns ./data.
+6. Put the scaffold files back as they stood before the update (the seccomp profiles among them), then the storage root, each bind mounted under it at its own source, then the folders programs keep and every person's /work (the homes volume emptied, then written back whole, its owners, modes and links as they were), then the database (the SQLite file, or the dump through pg_restore in the PostgreSQL server's own major), then the relay region the link ran on, when the snapshot holds one, in place of this machine's, so every link an installation saved stays good. The storage root, the folders programs keep and the SQLite file are written through the stack, as the snapshot read them: one-off containers of the snapshot's image (pulled first when this machine has none), the binds they replace writable and every other mount of the cyfr service read only, with no network, from what cyfr streams them of the snapshot; the declaration's run hands them to the image's user, as every start does. The relay region is written by a one-off container of the snapshot's link service, as that service's user, in the volume it alone mounts. cyfr itself runs as you, so the restore needs no sudo where the server's container owns ./data.
 7. Declare the restore: bin/cyfr eval 'IO.puts("CYFR_RESTORE_ID=" <> Cyfr.Release.mark_restore())' in the snapshot's image, then take CYFR_RESTORE_INCOMPLETE out of .env. A restore that is not declared never starts.
 8. Forget the record of the machine's last tailnet join, since the snapshot's .env names its own tailnet machine, then start the stack as every cyfr start runs, waiting for cyfr's health, unless --no-start.
 
@@ -96,7 +98,9 @@ const (
 // writes them. None holds the tailnet's state volume (tailscale_state) or
 // the access engine's .cyfr/: a node's keys stay out of every backup, and a
 // restored home's node is validated against its .env before Serve opens.
-var snapshotParts = []string{"database", "database-wal", "storage", "homes", "scaffold", "keyring", ".env", "compose"}
+// The link's relay region is held (linkRegionPart): it is part of the link
+// every installation saved, as the tunnel key in .env is.
+var snapshotParts = []string{"database", "database-wal", "storage", "homes", linkRegionPart, "scaffold", "keyring", ".env", "compose"}
 
 // restoredSignIns is the declared restore's one exception, said once: a
 // program's own sign-in is no credential CYFR holds, so the restore cannot
@@ -120,6 +124,9 @@ type snapshotFiles struct {
 	database string
 	// keyring are the keyring file's settings, read as .env is read.
 	keyring map[string]string
+	// region is the relay region the snapshot's link-region holds, 0 for
+	// a snapshot without the part.
+	region int
 }
 
 func (s *snapshotFiles) path(part string) string { return filepath.Join(s.dir, part) }
@@ -129,7 +136,9 @@ func (s *snapshotFiles) path(part string) string { return filepath.Join(s.dir, p
 // or missing, an entry no part names, a database of neither kind, a WAL
 // beside a dump, storage/ against the storage adapter, scaffold files
 // snapshot.json does not list as managed ones, a keyring file with no
-// key, or a .env the engine refuses (access.CheckEnvFile). A snapshot
+// key, a link-region the link service would not start on (link.ReadRegion)
+// or one beside a compose file that declares no link service, or a .env
+// the engine refuses (access.CheckEnvFile). A snapshot
 // without the scaffold part, which no released cyfr took, is refused as
 // one it cannot put back whole.
 func readSnapshot(dir string) (*snapshotFiles, error) {
@@ -228,6 +237,22 @@ func readSnapshot(dir string) (*snapshotFiles, error) {
 	}
 	if !slices.ContainsFunc(keyringSettings, func(name string) bool { _, ok := s.keyring[name]; return ok }) {
 		return nil, refuse("its keyring file holds neither %s", strings.Join(keyringSettings, " nor "))
+	}
+	if s.parts[linkRegionPart] {
+		// The link service's own reader: what it refuses, the restored
+		// link service would not start on.
+		region, err := link.ReadRegion(s.path(linkRegionPart))
+		if err != nil {
+			return nil, refuse("its %s does not hold a relay region's number, so the link could not run on it", linkRegionPart)
+		}
+		s.region = int(region)
+		compose, err := os.ReadFile(s.path("compose"))
+		if err != nil {
+			return nil, refuse("its compose file does not read (%v)", err)
+		}
+		if !declaredServices(compose)[linkService] {
+			return nil, refuse("it holds the link's relay region (%s), but its compose file declares no %s service to put it back for", linkRegionPart, linkService)
+		}
 	}
 	// The snapshot's .env becomes the project's, so it is refused before
 	// anything stops as the engine refuses a home's .env before anything
@@ -1252,9 +1277,9 @@ func (r *restorer) refuseLiveMembers() error {
 }
 
 // putParts puts the scaffold files back, then the storage root, each mount
-// under it at its own source, then the database. Each part is replaced
-// whole, so a restore run again after a failure puts every part back from
-// the start.
+// under it at its own source, then the database, then the link's relay
+// region when the snapshot holds one. Each part is replaced whole, so a
+// restore run again after a failure puts every part back from the start.
 func (r *restorer) putParts() error {
 	c := r.config
 	fmt.Fprintln(r.out, "Putting the scaffold files back...")
@@ -1274,10 +1299,49 @@ func (r *restorer) putParts() error {
 		}
 	}
 	fmt.Fprintln(r.out, "Putting the database back...")
+	var err error
 	if c.adapter == "sqlite" {
-		return r.writeDatabase()
+		err = r.writeDatabase()
+	} else {
+		err = r.restorePostgres()
 	}
-	return r.restorePostgres()
+	if err != nil || r.snap.region == 0 {
+		return err
+	}
+	fmt.Fprintln(r.out, "Putting the link's relay region back...")
+	return r.writeLinkRegion()
+}
+
+// linkService is the compose service that runs the link, cyfr-link.
+const linkService = "link"
+
+// linkRegionScript writes the region it is given, its second argument,
+// over the file it is given, its first, as the link service writes its
+// region (link's writeRegion): a file beside it, synced, renamed into
+// place, and the folder synced, so the region is the one before or the
+// snapshot's whole, never a part of it; a run that fails part-way removes
+// the file beside it.
+const linkRegionScript = `set -e; umask 077; f="$1"; t="${f%/*}/.region-restore"; trap 'rm -f "$t"' EXIT; printf '%s\n' "$2" >"$t"; sync "$t"; mv -f "$t" "$f"; sync "${f%/*}"`
+
+// writeLinkRegion puts the snapshot's relay region where the restored
+// link service reads it (link.RegionFile), in place of this machine's:
+// through a one-off container of the restored compose file's link
+// service, so the file is its user's in its own volume, which compose
+// makes, as a start would, on a machine that has none. It is the last
+// part put back and the stack is stopped, so the link service next starts
+// on it, and a restore refused or cut short before it leaves the
+// machine's region as it was.
+func (r *restorer) writeLinkRegion() error {
+	ctx, cancel := r.detached(composeRunTimeout)
+	defer cancel()
+	args, err := r.composeArgs(ctx, "run", "--rm", "--no-deps", "-T", "--entrypoint", "sh", linkService, "-c", linkRegionScript, "sh", link.RegionFile, strconv.Itoa(r.snap.region))
+	if err != nil {
+		return err
+	}
+	if err := r.docker(ctx, nil, nil, args...); err != nil {
+		return fmt.Errorf("the link's relay region could not be written through the %s service (%v)", linkService, err)
+	}
+	return nil
 }
 
 // restorePostgres loads the snapshot's dump into the configured database in

@@ -200,7 +200,7 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 	kept := tailcfg.DERPRegionID(0)
 	if cfg.RegionFile != "" {
 		var err error
-		if kept, err = readRegion(cfg.RegionFile); err != nil {
+		if kept, err = ReadRegion(cfg.RegionFile); err != nil {
 			return nil, err
 		}
 	}
