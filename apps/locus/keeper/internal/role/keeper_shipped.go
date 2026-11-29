@@ -6,6 +6,8 @@
 package role
 
 import (
+	"io"
+
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/runtime"
 )
@@ -19,8 +21,9 @@ func keeperArgs(args []string) bool { return len(args) == 0 }
 
 // openKeeper opens the role's keeper: the keeper's channel on fd 3, which
 // only cyfr-locus hands a role, and its client's attach socket; or the
-// exit code and message of a boot that cannot have one.
-func openKeeper(name string, _ []string, s Settings, log *Log) (keeperOf, int, string) {
+// exit code and message of a boot that cannot have one. The role's standard
+// input is never read: only the keeper's channel is the role's.
+func openKeeper(name string, _ []string, s Settings, log *Log, _ io.Reader) (keeperOf, int, string) {
 	if !keeperclient.Inherited() {
 		return keeperOf{}, ExitConfig, "a Locus role runs only under cyfr-locus, which starts it with its channel on fd 3 (KEEPER_CHANNEL); fd 3 is not that channel. Start it through `cyfr-locus serve`."
 	}

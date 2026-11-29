@@ -56,13 +56,16 @@ func (p *Pool) Runners() []PoolRunner {
 	}
 }
 
-// RetireBusy taints every busy runner with no grace and answers once no
-// runner is left being ended, each released by its keeper; fresh and idle
-// runners stay. It answers ctx's error past ctx.
-func (p *Pool) RetireBusy(ctx context.Context) error {
+// RetireBusy taints every busy runner with no grace and answers, once no
+// runner is left being ended, each released by its keeper, the ids of the
+// runners it tainted, in the pool's order; fresh and idle runners stay. It
+// answers ctx's error past ctx.
+func (p *Pool) RetireBusy(ctx context.Context) ([]string, error) {
+	ended := []string{}
 	for _, r := range p.Runners() {
 		if r.State == "busy" {
 			p.Taint(r.ID, 0, r.ExecutionID)
+			ended = append(ended, r.ID)
 		}
 	}
 	for {
@@ -71,11 +74,11 @@ func (p *Pool) RetireBusy(ctx context.Context) error {
 			left = left || r.State == "tainted" || r.State == "retiring"
 		}
 		if !left {
-			return nil
+			return ended, nil
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-time.After(20 * time.Millisecond):
 		}
 	}

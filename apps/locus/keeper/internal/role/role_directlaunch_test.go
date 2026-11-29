@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -35,7 +36,7 @@ const helperRunner = "ROLE_TEST_RUNNER"
 
 func TestMain(m *testing.M) {
 	if runner := os.Getenv(helperRunner); runner != "" {
-		os.Exit(run("runtime", []string{"--runner", runner}, os.Environ(), os.Stdout, os.Stderr, services["runtime"]))
+		os.Exit(run("runtime", []string{"--runner", runner}, os.Environ(), os.Stdin, os.Stdout, os.Stderr, services["runtime"]))
 	}
 	os.Exit(m.Run())
 }
@@ -58,27 +59,8 @@ func checkoutRunner(t *testing.T) string {
 // control on that one listener, and listens nowhere else: one socket, on
 // the address its setting binds.
 func TestTheTestBuildsRuntimeRoleBootsWithoutTheKeeperAndListensOnlyWhereItBinds(t *testing.T) {
-	keyHex := hex.EncodeToString(bytes.Repeat([]byte{0xab}, 32))
-	cmd := exec.Command(os.Args[0])
-	cmd.Env = []string{helperRunner + "=" + checkoutRunner(t), "LOCUS_RUNTIME_KEY=" + keyHex,
-		"LOCUS_RUNTIME_HOST_API_URL=http://127.0.0.1:9", "LOCUS_RUNTIME_PORT=0", "LOCUS_RUNTIME_BIND=127.0.0.1",
-		"LOCUS_RUNTIME_ATTACH_DIR=" + t.TempDir(), "HOME=" + t.TempDir(), "GOCOVERDIR=" + t.TempDir()}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	line, err := bufio.NewReader(stdout).ReadString('\n')
-	if err != nil || !strings.HasPrefix(line, "[Locus] runtime ready on 127.0.0.1:") {
-		t.Fatalf("the ready line is %q (%v); standard error: %s", line, err, stderr.String())
-	}
-	addr := strings.TrimSpace(strings.TrimPrefix(line, "[Locus] runtime ready on "))
-	_, port, _ := strings.Cut(addr, ":")
+	role := startTagged(t)
+	addr, port, keyHex := role.addr, role.port, role.keyHex
 
 	// The test control answers there, unsigned.
 	resp, err := http.Post("http://"+addr+runtime.ControlPrefix+"runners", "application/json", nil)
@@ -103,7 +85,136 @@ func TestTheTestBuildsRuntimeRoleBootsWithoutTheKeeperAndListensOnlyWhereItBinds
 	if resp.StatusCode != 200 {
 		t.Fatalf("the status was answered %d", resp.StatusCode)
 	}
-	equal(t, "the role's listening sockets", listening(t, cmd.Process.Pid), []string{"127.0.0.1:" + port})
+	equal(t, "the role's listening sockets", listening(t, role.cmd.Process.Pid), []string{"127.0.0.1:" + port})
+}
+
+// tagged is the test build's role booted as a process of its own: its
+// address, port and key, its standard input, which it reads as its
+// keeper's channel, and what it printed on its standard error.
+type tagged struct {
+	cmd        *exec.Cmd
+	addr, port string
+	keyHex     string
+	stdin      io.WriteCloser
+	stderr     *bytes.Buffer
+}
+
+// startTagged boots the test build's role with the checkout's runner and
+// answers once its ready line was read; its input stays open until the
+// test closes it or ends.
+func startTagged(t *testing.T) *tagged {
+	t.Helper()
+	keyHex := hex.EncodeToString(bytes.Repeat([]byte{0xab}, 32))
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = []string{helperRunner + "=" + checkoutRunner(t), "LOCUS_RUNTIME_KEY=" + keyHex,
+		"LOCUS_RUNTIME_HOST_API_URL=http://127.0.0.1:9", "LOCUS_RUNTIME_PORT=0", "LOCUS_RUNTIME_BIND=127.0.0.1",
+		"LOCUS_RUNTIME_ATTACH_DIR=" + t.TempDir(), "HOME=" + t.TempDir(), "GOCOVERDIR=" + t.TempDir()}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := &bytes.Buffer{}
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	read := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(stdout).ReadString('\n')
+		read <- line
+	}()
+	var line string
+	select {
+	case line = <-read:
+	case <-time.After(30 * time.Second):
+	}
+	if !strings.HasPrefix(line, "[Locus] runtime ready on 127.0.0.1:") {
+		t.Fatalf("the ready line is %q", line)
+	}
+	addr := strings.TrimSpace(strings.TrimPrefix(line, "[Locus] runtime ready on "))
+	_, port, _ := strings.Cut(addr, ":")
+	return &tagged{cmd: cmd, addr: addr, port: port, keyHex: keyHex, stdin: stdin, stderr: stderr}
+}
+
+// The test build's role ends ExitLost when its standard input ends, as a
+// shipped role ends at its keeper's channel's loss, saying so, and its
+// runners end with it: a suite that started it and died leaves neither
+// behind.
+func TestTheTestBuildsRoleEndsWithItsRunnersWhenItsInputEnds(t *testing.T) {
+	role := startTagged(t)
+	var pids []int
+	deadline := time.Now().Add(30 * time.Second)
+	for len(pids) == 0 {
+		pids = runnerPIDs(t, role.addr)
+		if len(pids) == 0 && time.Now().After(deadline) {
+			t.Fatal("the role's pool spawned no runner")
+		}
+		time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded condition's poll
+	}
+	_ = role.stdin.Close()
+	done := make(chan struct{})
+	go func() { _ = role.cmd.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the role did not end when its input ended")
+	}
+	if code := role.cmd.ProcessState.ExitCode(); code != ExitLost {
+		t.Fatalf("the role ended %d; its standard error: %s", code, role.stderr.String())
+	}
+	if want := "the keeper's channel is lost (its standard input ended); the runtime role ends, and every spawn it held with it"; !strings.Contains(role.stderr.String(), want) {
+		t.Fatalf("the role's standard error is %q", role.stderr.String())
+	}
+	for _, pid := range pids {
+		deadline := time.Now().Add(10 * time.Second)
+		for alive(pid) {
+			if time.Now().After(deadline) {
+				t.Fatalf("runner process %d outlived its role", pid)
+			}
+			time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded condition's poll
+		}
+	}
+}
+
+// runnerPIDs are the OS pids of the runners the role at addr holds, as its
+// test control lists them: those spawned so far.
+func runnerPIDs(t *testing.T, addr string) []int {
+	t.Helper()
+	resp, err := http.Post("http://"+addr+runtime.ControlPrefix+"runners", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var answer struct {
+		Ok []struct {
+			PID int `json:"pid"`
+		} `json:"ok"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&answer); err != nil {
+		t.Fatal(err)
+	}
+	var pids []int
+	for _, r := range answer.Ok {
+		if r.PID > 0 {
+			pids = append(pids, r.PID)
+		}
+	}
+	return pids
+}
+
+// alive is whether process pid still runs: listed, and no zombie.
+func alive(pid int) bool {
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return false
+	}
+	_, rest, _ := strings.Cut(string(stat), ") ")
+	return !strings.HasPrefix(rest, "Z")
 }
 
 // listening are the TCP sockets process pid listens on, each its address.
@@ -176,7 +287,7 @@ func TestTheTestBuildsRoleRefusesABindThatIsNotLoopback(t *testing.T) {
 			"LOCUS_RUNTIME_PORT=0", "LOCUS_RUNTIME_BIND=" + bind, "LOCUS_RUNTIME_ATTACH_DIR=" + t.TempDir()}
 		ended := make(chan int, 1)
 		go func() {
-			ended <- run("runtime", []string{"--runner", "/nowhere/cyfr-runner"}, env, &stdout, &stderr, services["runtime"])
+			ended <- run("runtime", []string{"--runner", "/nowhere/cyfr-runner"}, env, strings.NewReader(""), &stdout, &stderr, services["runtime"])
 		}()
 		var code int
 		select {
