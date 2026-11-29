@@ -134,18 +134,22 @@ defmodule PrismWeb.LinkScreensTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # The link carries its pre-shared key: a thread where no invitation is
-    # made shows none, even to an event the page never offered.
-    test "an archived thread, where no invitation is made, shows no link", %{conn: conn} do
+    # The link carries its pre-shared key: a pair, where no invitation is
+    # made and the page offers no invite, shows none, even to the event.
+    test "a pair, where no invitation is made, shows no link", %{conn: conn} do
       link!(@link)
       alice = test_user()
-      {:ok, thread} = Sanctum.SharedThreads.create(alice.user_id, "Link #{alice.namespace}")
-      {:ok, _archived} = Sanctum.SharedThreads.archive(alice.user_id, thread.id)
+      bob = test_user()
+      {:ok, plans} = Sanctum.SharedThreads.create(alice.user_id, "Link #{alice.namespace}")
+      {:ok, :added} = Sanctum.SharedThreads.add(alice.user_id, plans.id, user_id: bob.user_id)
+      {:ok, pair} = Sanctum.SharedThreads.pair(alice.user_id, bob.user_id)
 
       {:ok, pane, _html} =
         conn
         |> log_in_user(alice)
-        |> live_isolated(PrismWeb.SharedThreadLive, session: %{"thread_id" => thread.id})
+        |> live_isolated(PrismWeb.SharedThreadLive, session: %{"thread_id" => pair.id})
+
+      refute has_element?(pane, "#shared-invite")
 
       render_click(pane, "toggle_invite", %{})
 
