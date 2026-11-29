@@ -650,7 +650,7 @@ jobs:
 
       # Its default, cosign v3.1.4, reads the log entry back when Rekor
       # answers 409 to the retry of a write whose answer was lost.
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       # By exact name: cyfr is a prefix of cyfr-locus. Outside the
       # checkout, so GoReleaser finds the tree as the tag left it.
