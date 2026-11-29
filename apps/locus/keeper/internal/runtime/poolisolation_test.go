@@ -128,7 +128,7 @@ func TestNoOrderOfTakesReleasesAndIdleExpiriesGivesARunnerToASecondAthanor(t *te
 			pooled := func(state string) *Handle {
 				var out []*Handle
 				for _, r := range p.pool.Runners() {
-					if state == "" || r.State == state {
+					if r.State == state {
 						out = append(out, r.Handle)
 					}
 				}
@@ -168,8 +168,20 @@ func TestNoOrderOfTakesReleasesAndIdleExpiriesGivesARunnerToASecondAthanor(t *te
 						p.pool.box.Put(poolMsg{timer: &poolTimer{kind: idleDue, runner: h.ID()}})
 					}
 				default:
-					if h := pooled(""); h != nil {
-						p.spawnOf(h).inject(keeperclient.Event{Kind: keeperclient.EventGiveWay})
+					// The keeper asks only a spawn it made: a runner given up
+					// before its spawn (tainted while its place was asked
+					// for) is the pool's still, and has none.
+					var spawned []*poolSpawn
+					runners := p.pool.Runners()
+					k.mu.Lock()
+					for _, r := range runners {
+						if ps := k.spawns[r.ID]; ps != nil {
+							spawned = append(spawned, ps)
+						}
+					}
+					k.mu.Unlock()
+					if len(spawned) > 0 {
+						spawned[rng.IntN(len(spawned))].inject(keeperclient.Event{Kind: keeperclient.EventGiveWay})
 					}
 				}
 			}
