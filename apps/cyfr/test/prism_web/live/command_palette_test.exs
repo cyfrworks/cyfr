@@ -64,7 +64,7 @@ defmodule PrismWeb.CommandPaletteTest do
 
     assert has_element?(
              view,
-             ~s(#command-palette input[placeholder="Search pages, apps, threads…  (Esc to close)"])
+             ~s|#command-palette input[placeholder="Search pages, apps, threads…  (Esc to close)"]|
            )
   end
 
