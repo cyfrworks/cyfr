@@ -208,7 +208,7 @@ A credential a component uses lives in one vault entry bound to its destination.
 
 ### 5.6 Egress
 
-Guest egress is a HostAPI operation: Opus decides it under the attempt's authority, never resolving a host that authority refuses, and pins the address and every redirect. The control plane's and the link service's outbound calls are inventories (`Sanctum.Egress`, `apps/codex/internal/link`), and an owner's call to an outside service goes through Sanctum's pinned transport.
+Guest egress is a HostAPI operation: Opus decides it under the attempt's authority, never resolving a host that authority refuses, and pins the address and every redirect. The control plane's and link service's outbound calls are inventories (`Sanctum.Egress`, `apps/codex/internal/link`), and an owner's call to an outside service goes through Sanctum's pinned transport.
 
 ### 5.7 Isolation of untrusted processes
 
@@ -252,7 +252,7 @@ One baseline migration is the schema, on both adapters alike, and a database run
 
 ### 6.8 Configuration and settings
 
-Configuration is parsed explicitly, and an invalid security-relevant value is refused. An unreadable settings store refuses the boot. Beside the private address, the browser address and the link are deployment settings the listeners, exposure and proxy trust follow (`Cyfr.RuntimeConfig`): only the machine's own `cyfr` writes it, and the boot refuses a setting that contradicts it.
+Configuration is parsed explicitly, and an invalid security-relevant value is refused. An unreadable settings store refuses the boot. Beside the private address, the browser address and the link are deployment settings the listeners, exposure and proxy trust follow (`Cyfr.RuntimeConfig`): only the machine's own `cyfr` writes them, and the boot refuses a setting that contradicts it.
 
 ### 6.9 Backup, runtime and budgets
 
