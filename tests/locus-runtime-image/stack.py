@@ -105,6 +105,8 @@ class Stack(imagesuite.Stack):
         # The pool's work `up` sizes, or None for the shipped reserve and share, and the settings it made for it.
         self.work_bytes = work_bytes
         self.pool_settings = {}
+        # Each runner's processors (LOCUS_RUNTIME_RUNNER_PROCESSORS), or None for the keeper's default.
+        self.runner_processors = None
         self.idle_ttl_ms = idle_ttl_ms
         self.watchdog_grace_ms = watchdog_grace_ms
         self.release_grace_ms = release_grace_ms
@@ -123,6 +125,7 @@ class Stack(imagesuite.Stack):
             "LOCUS_RUNTIME_IDLE_TTL_MS": str(self.idle_ttl_ms),
             "LOCUS_RUNTIME_WATCHDOG_GRACE_MS": str(self.watchdog_grace_ms),
             "LOCUS_RUNTIME_RELEASE_GRACE_MS": str(self.release_grace_ms),
+            "LOCUS_RUNTIME_RUNNER_PROCESSORS": "" if self.runner_processors is None else str(self.runner_processors),
             **self.pool_settings,
         }
 

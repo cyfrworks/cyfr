@@ -1,0 +1,632 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package runtime
+
+import (
+	"bufio"
+	"bytes"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cyfr/locus/keeper/internal/runnerwire"
+	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
+	"github.com/cyfr/locus/keeper/internal/wire/network"
+	"github.com/cyfr/locus/keeper/internal/wire/pinned"
+)
+
+// A pinned fetch goes to the address CYFR pins, the rate taken by the
+// service first and CYFR asked again as it leaves; the answer reaches the
+// runner its head, then its body, then its end.
+func TestAPinnedFetchGoesToThePinnedAddressTheRateTakenFirst(t *testing.T) {
+	r := newFetchRig(t)
+	up := serveUpstream(t, reached)
+	pin := r.pin(up.url("/hello"), "fetch", "")
+	got := r.read(r.fetch(pin, "GET", "/hello", nil, nil), true)
+	if got.status != 200 || string(got.body) != "reached /hello" || got.end != "" {
+		t.Fatalf("the fetch brought %d %q, ended %q", got.status, got.body, got.end)
+	}
+	if !hasHeader(got.headers, "x-upstream", "yes") {
+		t.Fatalf("the head's headers %v", got.headers)
+	}
+	var order []string
+	for _, req := range r.host.Requests("") {
+		order = append(order, req.Op)
+	}
+	if strings.Join(order, " ") != "egress_pin take_rate egress_pin" {
+		t.Fatalf("CYFR saw %v", order)
+	}
+	if n := len(up.requests()); n != 1 {
+		t.Fatalf("the upstream saw %d requests", n)
+	}
+	waitFor(t, func() bool { return r.count.Held() == 0 })
+}
+
+func hasHeader(headers [][2]string, name, value string) bool {
+	for _, h := range headers {
+		if h[0] == name && h[1] == value {
+			return true
+		}
+	}
+	return false
+}
+
+// The upstream sees exactly one Host, the pin's host and port; a runner
+// sending the guest's own Host, or a header that frames, routes or
+// overrides the request, has its fetch ended invalid_request before the
+// rate, nothing connected.
+func TestTheUpstreamSeesOneHostThePinsAndAFramingHeaderEndsTheFetch(t *testing.T) {
+	r := newFetchRig(t)
+	up := serveUpstream(t, reached)
+	pin := r.pin(up.url("/hello"), "fetch", "")
+	got := r.read(r.fetch(pin, "GET", "/hello", [][2]string{{"host", "admin.internal"}, {"x-forwarded-host", "admin.internal"}}, nil), true)
+	if got.end != "invalid_request" || len(up.requests()) != 0 || len(r.host.Requests("take_rate")) != 0 {
+		t.Fatalf("a fetch naming the guest's Host ended %q, the upstream saw %d", got.end, len(up.requests()))
+	}
+	pin = r.pin(up.url("/hello"), "fetch", "")
+	got = r.read(r.fetch(pin, "POST", "/hello?x=1", [][2]string{{"x-trace", "t"}}, []byte("the body")), true)
+	if got.end != "" {
+		t.Fatalf("ended %q", got.end)
+	}
+	seen := up.requests()[0]
+	want := "api.test:" + strconv.Itoa(up.port)
+	if seen.host != want || seen.header.Get("x-trace") != "t" || string(seen.body) != "the body" ||
+		seen.path != "/hello?x=1" || seen.method != "POST" || seen.header.Get("User-Agent") != "" {
+		t.Fatalf("the upstream saw %+v", seen)
+	}
+}
+
+// A pin serves one fetch: one CYFR never granted, or one a fetch named
+// already, refused or not, closes the channel, and connects nowhere.
+func TestAPinServesOneFetch(t *testing.T) {
+	r := newFetchRig(t)
+	up := serveUpstream(t, reached)
+	r.fetch("pin_never", "GET", "/", nil, nil)
+	if f := r.until("the close", isClose); f.Reason != "unknown_pin" {
+		t.Fatalf("closed for %q", f.Reason)
+	}
+	r = newFetchRig(t)
+	pin := r.pin(up.url("/hello"), "fetch", "")
+	if got := r.read(r.fetch(pin, "DELETE", "/hello", [][2]string{{"host", "x"}}, nil), true); got.end != "invalid_request" {
+		t.Fatalf("ended %q", got.end)
+	}
+	r.fetch(pin, "GET", "/hello", nil, nil)
+	if f := r.until("the close", isClose); f.Reason != "unknown_pin" {
+		t.Fatalf("a spent pin closed for %q", f.Reason)
+	}
+	if len(up.requests()) != 0 {
+		t.Fatal("a fetch connected")
+	}
+}
+
+// A pin past its expiry is refused before the rate, and nothing is asked or
+// connected.
+func TestAPinPastItsExpiryIsRefusedBeforeTheRate(t *testing.T) {
+	r := newFetchRig(t)
+	r.host.Pins(map[string]string{"api.test": "127.0.0.1"}, -time.Second)
+	up := serveUpstream(t, reached)
+	pin := r.pin(up.url("/"), "fetch", "")
+	if got := r.read(r.fetch(pin, "GET", "/", nil, nil), true); got.end != "pin_expired" {
+		t.Fatalf("ended %q", got.end)
+	}
+	if len(r.host.Requests("take_rate")) != 0 || len(up.requests()) != 0 {
+		t.Fatal("an expired pin was charged or connected")
+	}
+}
+
+// CYFR decides the send itself, after the rate: a refusal, an answer
+// naming another target, or a lost one ends the fetch, and the connection
+// goes only to the address of the relay's own answer.
+func TestCYFRDecidesTheSendAndTheConnectionGoesToItsAnswer(t *testing.T) {
+	up := serveUpstream(t, reached)
+	for _, c := range []struct {
+		name   string
+		answer runtimetest.Answer
+		want   string
+	}{
+		{"denied", runtimetest.Refuse("denied", nil), "pin_denied"},
+		{"unavailable", runtimetest.Refuse("unavailable", nil), "pin_unavailable"},
+		{"lost", runtimetest.Drop(), "pin_lost"},
+		{"elsewhere", runtimetest.Ok(map[string]any{"id": "pin_x", "ip": "127.0.0.1", "family": 4, "scheme": "http",
+			"port": up.port, "host": "other.test", "expires_at": uint64(time.Now().Add(time.Minute).UnixMilli())}), "pin_elsewhere"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newFetchRig(t)
+			pin := r.pin(up.url("/"), "fetch", "")
+			r.host.Answer("egress_pin", c.answer)
+			if got := r.read(r.fetch(pin, "GET", "/", nil, nil), true); got.end != c.want {
+				t.Fatalf("ended %q", got.end)
+			}
+		})
+	}
+	if len(up.requests()) != 0 {
+		t.Fatal("a fetch CYFR did not decide connected")
+	}
+	// The runner's pin names an address no one listens on; the relay's own
+	// answer names the upstream's.
+	r := newFetchRig(t)
+	r.host.Pins(map[string]string{"api.test": "127.0.0.2"}, time.Minute)
+	pin := r.pin(up.url("/own"), "fetch", "")
+	r.host.Pins(map[string]string{"api.test": "127.0.0.1"}, time.Minute)
+	if got := r.read(r.fetch(pin, "GET", "/own", nil, nil), true); got.end != "" || string(got.body) != "reached /own" {
+		t.Fatalf("ended %q with %q", got.end, got.body)
+	}
+}
+
+// A redirect's hop is asked again as the runner asked it, from the pin it
+// came from.
+func TestARedirectsHopIsAskedAgainAsTheRunnerAskedIt(t *testing.T) {
+	r := newFetchRig(t)
+	up := serveUpstream(t, reached)
+	origin := r.pin(up.url("/start"), "fetch", "")
+	hop := r.pin(up.url("/moved"), "redirect", origin)
+	if got := r.read(r.fetch(hop, "GET", "/moved", nil, nil), true); string(got.body) != "reached /moved" {
+		t.Fatalf("the hop brought %q, ended %q", got.body, got.end)
+	}
+	pins := r.host.Requests("egress_pin")
+	want := map[string]any{"url": up.url("/moved"), "purpose": "redirect", "from": origin}
+	if len(pins) != 3 || !sameArgs(pins[1].Args, want) || !sameArgs(pins[2].Args, want) {
+		t.Fatalf("CYFR was asked %v", pins)
+	}
+}
+
+func sameArgs(got, want map[string]any) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for k, v := range want {
+		if got[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// A rate CYFR refuses ends the fetch before any connection.
+func TestARefusedRateEndsTheFetchBeforeAnyConnection(t *testing.T) {
+	r := newFetchRig(t)
+	up := serveUpstream(t, reached)
+	r.host.Answer("take_rate", runtimetest.Refuse("guest_error", map[string]any{"type": "rate_limited", "message": "no"}))
+	pin := r.pin(up.url("/"), "fetch", "")
+	if got := r.read(r.fetch(pin, "GET", "/", nil, nil), true); got.end != "rate_limited" || len(up.requests()) != 0 {
+		t.Fatalf("ended %q, the upstream saw %d", got.end, len(up.requests()))
+	}
+}
+
+// The attempt's edge and limits are checked again, outside the runner.
+func TestTheEdgeAndLimitsAreCheckedAgainOutsideTheRunner(t *testing.T) {
+	up := serveUpstream(t, reached)
+	for _, c := range []struct {
+		name    string
+		egress  map[string]any
+		limits  map[string]any
+		method  string
+		headers [][2]string
+		want    string
+	}{
+		{"method", map[string]any{"domains": []any{"api.test"}, "methods": []any{"POST"}, "schemes": []any{"http"}}, nil, "GET", nil, "method_blocked"},
+		{"scheme", map[string]any{"domains": []any{"api.test"}, "methods": []any{"GET"}, "schemes": []any{"https"}}, nil, "GET", nil, "scheme_blocked"},
+		{"domain", map[string]any{"domains": []any{"other.test"}, "methods": []any{"GET"}, "schemes": []any{"http"}}, nil, "GET", nil, "domain_blocked"},
+		{"size", openEgress, map[string]any{"max_request_size": 64}, "GET", [][2]string{{"x-pad", strings.Repeat("a", 64)}}, "request_too_large"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newFetchRig(t, func(o *runtimetest.AttemptOptions) { o.Egress, o.Limits = c.egress, c.limits })
+			pin := r.pin(up.url("/"), "fetch", "")
+			if got := r.read(r.fetch(pin, c.method, "/", c.headers, nil), true); got.end != c.want {
+				t.Fatalf("ended %q", got.end)
+			}
+		})
+	}
+	if len(up.requests()) != 0 {
+		t.Fatal("a fetch outside the edge connected")
+	}
+}
+
+// An answer past the attempt's max_response_size ends the fetch, a
+// fetch's and a stream's alike.
+func TestAnAnswerPastMaxResponseSizeEndsTheFetch(t *testing.T) {
+	up := serveUpstream(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(bytes.Repeat([]byte("a"), 4096)) })
+	for _, purpose := range []string{"fetch", "stream"} {
+		r := newFetchRig(t, func(o *runtimetest.AttemptOptions) { o.Limits = map[string]any{"max_response_size": 1000} })
+		pin := r.pin(up.url("/"), purpose, "")
+		if got := r.read(r.fetch(pin, "GET", "/", nil, nil), true); got.end != "response_too_large" {
+			t.Fatalf("a %s ended %q", purpose, got.end)
+		}
+	}
+}
+
+// A stream outlives its pin: it is read on past the pin's expiry to its
+// end; the pin decides the connect, not the reads after it.
+func TestAStreamOutlivesItsPin(t *testing.T) {
+	r := newFetchRig(t)
+	r.host.Pins(map[string]string{"api.test": "127.0.0.1"}, 400*time.Millisecond)
+	up := serveUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
+		for i := range 4 {
+			_, _ = io.WriteString(w, strconv.Itoa(i))
+			w.(http.Flusher).Flush()
+			time.Sleep(250 * time.Millisecond) // sleep-ok: the upstream's own pace, past the pin's expiry
+		}
+	})
+	pin := r.pin(up.url("/"), "stream", "")
+	if got := r.read(r.fetch(pin, "GET", "/", nil, nil), true); got.end != "" || string(got.body) != "0123" {
+		t.Fatalf("the stream ended %q with %q", got.end, got.body)
+	}
+}
+
+// A pin CYFR grants for a metadata address ends the fetch
+// private_ip_blocked after the rate and CYFR's decision, and connects
+// nowhere.
+func TestAMetadataAddressIsRefusedWhateverPinNamesIt(t *testing.T) {
+	for _, ip := range []string{"169.254.169.254", "fe80::1%lo"} {
+		r := newFetchRig(t)
+		r.host.Pins(map[string]string{"api.test": ip}, time.Minute)
+		pin := r.pin("http://api.test/latest", "fetch", "")
+		if got := r.read(r.fetch(pin, "GET", "/latest", nil, nil), true); got.end != "private_ip_blocked" {
+			t.Fatalf("a pin to %s ended %q", ip, got.end)
+		}
+		if len(r.host.Requests("take_rate")) != 1 || len(r.host.Requests("egress_pin")) != 2 {
+			t.Fatalf("the refusal of %s came before the rate or the decision", ip)
+		}
+	}
+}
+
+// A body past one credit window completes as the runner grants credit, each
+// chunk within the credit and the chunk bound; a runner that grants none
+// holds the service at its credit until the deadline, which ends the fetch
+// timeout and closes the upstream.
+func TestAFetchIsCarriedUnderTheRunnersCredit(t *testing.T) {
+	size := runnerwire.InitialCredit + 3*runnerwire.ChunkBytes + 17
+	big := bytes.Repeat([]byte("b"), size)
+	up := serveUpstream(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(big) })
+	r := newFetchRig(t, func(o *runtimetest.AttemptOptions) { o.Limits = map[string]any{"max_response_size": 4 * size} })
+	pin := r.pin(up.url("/big"), "fetch", "")
+	got := r.read(r.fetch(pin, "GET", "/big", nil, nil), true)
+	if got.end != "" || !bytes.Equal(got.body, big) {
+		t.Fatalf("ended %q with %d bytes of %d", got.end, len(got.body), size)
+	}
+	for _, n := range got.chunks {
+		if n > runnerwire.ChunkBytes {
+			t.Fatalf("a chunk of %d bytes", n)
+		}
+	}
+	waitFor(t, func() bool { return r.count.Held() == 0 })
+
+	// A credit that is no whole chunk bounds the next chunk to it.
+	r = newFetchRig(t, func(o *runtimetest.AttemptOptions) { o.Limits = map[string]any{"max_response_size": 4 * size} })
+	pin = r.pin(up.url("/big"), "fetch", "")
+	re := r.fetch(pin, "GET", "/big", nil, nil)
+	isChunk := func(f runnerwire.Frame) bool {
+		return f.Re == re && f.Kind == runnerwire.KindFetchChunk && len(f.Body) > 0
+	}
+	for sent := 0; sent < runnerwire.InitialCredit; {
+		sent += len(r.until("a chunk of the first window", isChunk).Body)
+	}
+	r.credit(re, 1000)
+	if f := r.until("the chunk the credit allows", isChunk); len(f.Body) != 1000 {
+		t.Fatalf("a credit of 1000 bytes was answered with a chunk of %d", len(f.Body))
+	}
+	r.credit(re, runnerwire.InitialCredit)
+	if got := r.read(re, true); got.end != "" || len(got.body) != size-runnerwire.InitialCredit-1000 {
+		t.Fatalf("ended %q with %d more bytes", got.end, len(got.body))
+	}
+	waitFor(t, func() bool { return r.count.Held() == 0 })
+
+	closed := make(chan struct{})
+	stuck := serveUpstream(t, func(w http.ResponseWriter, req *http.Request) {
+		_, _ = w.Write(big)
+		<-req.Context().Done()
+		close(closed)
+	})
+	r = newFetchRig(t, func(o *runtimetest.AttemptOptions) {
+		o.Limits = map[string]any{"max_response_size": 4 * size}
+		o.Timeout = 2 * time.Second
+	})
+	pin = r.pin(stuck.url("/big"), "fetch", "")
+	got = r.read(r.fetch(pin, "GET", "/big", nil, nil), false)
+	if got.end != "timeout" || len(got.body) != runnerwire.InitialCredit {
+		t.Fatalf("a runner granting nothing got %d bytes, ended %q", len(got.body), got.end)
+	}
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the upstream was not closed at the deadline")
+	}
+	waitFor(t, func() bool { return r.count.Held() == 0 })
+}
+
+// A peer that never speaks ends the fetch at the node's timeout: over https
+// connect_timeout, its handshake part of the connect, and over http
+// timeout, long before the attempt's deadline.
+func TestAPeerThatNeverSpeaksEndsAtTheNodesTimeout(t *testing.T) {
+	for _, c := range []struct{ scheme, want string }{{"https", "connect_timeout"}, {"http", "timeout"}} {
+		port := peer(t, func(c net.Conn) { time.Sleep(10 * time.Second) }) // sleep-ok: a peer that never speaks
+		r := newFetchRig(t, func(o *runtimetest.AttemptOptions) {
+			o.Limits = map[string]any{"timeout": "1s"}
+			o.Timeout = time.Minute
+		})
+		pin := r.pin(c.scheme+"://api.test:"+strconv.Itoa(port)+"/", "fetch", "")
+		started := time.Now()
+		got := r.read(r.fetch(pin, "GET", "/", nil, nil), true)
+		if got.end != c.want || time.Since(started) < time.Second || time.Since(started) > 20*time.Second {
+			t.Fatalf("over %s ended %q after %v", c.scheme, got.end, time.Since(started))
+		}
+	}
+}
+
+// A transport's failure is named as the Elixir service names the same
+// failure, the name a guest's words carry: a connection refused
+// econnrefused; any close or reset, at once, after the request or within
+// the answer, closed; a malformed answer, a head past its bound or a TLS
+// failure http_error.
+func TestATransportFailureIsNamedAsTheElixirServiceNamesIt(t *testing.T) {
+	refused := func() int {
+		ln, _ := net.Listen("tcp", "127.0.0.1:0")
+		port := ln.Addr().(*net.TCPAddr).Port
+		ln.Close()
+		return port
+	}
+	readRequest := func(c net.Conn) { _, _ = bufio.NewReader(c).ReadString('\n') }
+	reset := func(c net.Conn) { _ = c.(*net.TCPConn).SetLinger(0) }
+	tlsUpstream := httptest.NewTLSServer(http.HandlerFunc(reached))
+	t.Cleanup(tlsUpstream.Close)
+	tlsPort := tlsUpstream.Listener.Addr().(*net.TCPAddr).Port
+	for _, c := range []struct {
+		name, scheme string
+		port         int
+		want         string
+	}{
+		{"refused", "http", refused(), "econnrefused"},
+		{"closed at once", "http", peer(t, func(net.Conn) {}), "closed"},
+		{"reset at once", "http", peer(t, reset), "closed"},
+		{"closed after the request", "http", peer(t, readRequest), "closed"},
+		{"reset after the request", "http", peer(t, func(c net.Conn) { readRequest(c); reset(c) }), "closed"},
+		{"closed within the body", "http", peer(t, func(c net.Conn) {
+			readRequest(c)
+			_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\nabc")
+			time.Sleep(200 * time.Millisecond) // sleep-ok: the body's first bytes read before the close
+		}), "closed"},
+		{"garbage", "http", peer(t, func(c net.Conn) {
+			readRequest(c)
+			_, _ = io.WriteString(c, "hello there\r\n\r\n")
+			time.Sleep(time.Second) // sleep-ok: the answer read before the close
+		}), "http_error"},
+		{"a head past its bound", "http", peer(t, func(c net.Conn) {
+			readRequest(c)
+			_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\n"+strings.Repeat("x-pad: "+strings.Repeat("a", 8000)+"\r\n", 64)+"content-length: 0\r\n\r\n")
+			time.Sleep(time.Second) // sleep-ok: the head read before the close
+		}), "http_error"},
+		{"closed at once over https", "https", peer(t, func(net.Conn) {}), "closed"},
+		{"plain to https", "https", peer(t, func(c net.Conn) {
+			readRequest(c)
+			_, _ = io.WriteString(c, "HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\n\r\n")
+			time.Sleep(time.Second) // sleep-ok: the answer read before the close
+		}), "http_error"},
+		{"a certificate no root signs", "https", tlsPort, "http_error"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newFetchRig(t)
+			pin := r.pin(c.scheme+"://api.test:"+strconv.Itoa(c.port)+"/", "fetch", "")
+			if got := r.read(r.fetch(pin, "GET", "/", nil, nil), true); got.end != c.want {
+				t.Fatalf("ended %q; the Elixir service names it %q", got.end, c.want)
+			}
+		})
+	}
+}
+
+// An attached fetch is posted by the service as the host call
+// attached_fetch, its frames relayed unopened, each whole under the
+// runner's credit; CYFR's refusal is relayed as its attached_refusal and
+// the fetch ends refused; any other status is lost; and the edge is
+// checked again before any call.
+func TestAnAttachedFetchIsPostedAndItsAnswerRelayedUnopened(t *testing.T) {
+	r := newFetchRig(t)
+	frames := [][]byte{[]byte("hsealed-head"), []byte("csealed-chunk"), []byte("esealed-end")}
+	r.host.Answer("attached_fetch", runtimetest.Frames(frames...))
+	got := r.read(r.attached("call_1", "GET", "https://api.test/x", [][2]string{{"accept", "*/*"}}, nil), true)
+	if got.end != "" || len(got.frames) != 3 || !bytes.Equal(got.frames[1], frames[1]) {
+		t.Fatalf("ended %q with %q", got.end, got.frames)
+	}
+	posted := r.host.Requests("attached_fetch")
+	if len(posted) != 1 || posted[0].Args["call_id"] != callIDOf("call_1") || posted[0].Args["connection"] != "api_key" ||
+		posted[0].Args["url"] != "https://api.test/x" {
+		t.Fatalf("CYFR saw %v", posted)
+	}
+	if len(r.host.Requests("take_rate")) != 0 {
+		t.Fatal("the service took a rate CYFR takes itself")
+	}
+
+	r.host.Answer("attached_fetch", runtimetest.Sealed([]byte(`{"v":3,"error":"destination_mismatch"}`)))
+	got = r.read(r.attached("call_2", "GET", "https://api.test/x", nil, nil), true)
+	if got.end != "refused" || got.refusal == nil || got.refusal.Header == "" || len(got.refusal.Body) == 0 {
+		t.Fatalf("a refusal ended %q with %+v", got.end, got.refusal)
+	}
+
+	r.host.Answer("attached_fetch", runtimetest.Status(503, []byte(`{"v":3,"error":"unavailable"}`)))
+	if got = r.read(r.attached("call_3", "GET", "https://api.test/x", nil, nil), true); got.end != "lost" {
+		t.Fatalf("a 503 ended %q", got.end)
+	}
+
+	before := len(r.host.Requests("attached_fetch"))
+	if got = r.read(r.attached("call_4", "GET", "https://elsewhere.example/x", nil, nil), true); got.end != "domain_blocked" ||
+		len(r.host.Requests("attached_fetch")) != before {
+		t.Fatalf("an attached fetch outside the edge ended %q", got.end)
+	}
+}
+
+// An attached fetch's call that reached no CYFR ends uncertain, as one
+// whose answer never came does: no code tells a runner it was not sent.
+func TestAnAttachedFetchThatReachedNoCYFREndsUncertain(t *testing.T) {
+	r := newFetchRig(t)
+	r.host.Close()
+	if got := r.read(r.attached("call_1", "GET", "https://api.test/x", nil, nil), true); got.end != "uncertain" {
+		t.Fatalf("ended %q", got.end)
+	}
+}
+
+// An attached fetch's frames are carried under the runner's credit: a
+// runner granting nothing holds the service at its credit until the
+// deadline; the chunks' bodies are bounded by max_response_size.
+func TestAnAttachedFetchIsCarriedUnderTheRunnersCredit(t *testing.T) {
+	piece := bytes.Repeat([]byte("z"), 32_000)
+	var frames [][]byte
+	for range runnerwire.InitialCredit/len(piece) + 10 {
+		frames = append(frames, append([]byte("c"), piece...))
+	}
+	r := newFetchRig(t, func(o *runtimetest.AttemptOptions) {
+		o.Limits = map[string]any{"max_response_size": 100 * len(piece)}
+		o.Timeout = 2 * time.Second
+	})
+	r.host.Answer("attached_fetch", runtimetest.Frames(frames...))
+	got := r.read(r.attached("call_1", "GET", "https://api.test/x", nil, nil), false)
+	if got.end != "timeout" || len(got.frames) == 0 || len(got.frames) == len(frames) {
+		t.Fatalf("a runner granting nothing got %d frames, ended %q", len(got.frames), got.end)
+	}
+	r = newFetchRig(t, func(o *runtimetest.AttemptOptions) { o.Limits = map[string]any{"max_response_size": 3 * len(piece)} })
+	r.host.Answer("attached_fetch", runtimetest.Frames(frames[:5]...))
+	if got = r.read(r.attached("call_2", "GET", "https://api.test/x", nil, nil), true); got.end != "response_too_large" {
+		t.Fatalf("ended %q", got.end)
+	}
+}
+
+// Past max_fetches open, the next fetch closes the channel.
+func TestAFetchPastMaxFetchesClosesTheChannel(t *testing.T) {
+	r := newFetchRig(t)
+	hold := make(chan struct{})
+	t.Cleanup(func() { close(hold) })
+	r.host.Answer("attached_fetch", runtimetest.Hold(hold, runtimetest.Frames()))
+	for i := range runnerwire.MaxFetches {
+		r.attached("call_"+strconv.Itoa(i), "GET", "https://api.test/x", nil, nil)
+	}
+	waitFor(t, func() bool { return len(r.host.Requests("attached_fetch")) == runnerwire.MaxFetches })
+	r.attached("call_past", "GET", "https://api.test/x", nil, nil)
+	if f := r.until("the close", isClose); f.Reason != "too_many_fetches" {
+		t.Fatalf("closed for %q", f.Reason)
+	}
+}
+
+// An authority whose resources name no egress grants no fetch: its every
+// list is empty, and an empty list denies.
+func TestAnEdgeThatGrantsNothingDeniesEveryFetch(t *testing.T) {
+	r := newRelayRig(t)
+	r.host.Pins(map[string]string{"api.test": "127.0.0.1"}, time.Minute)
+	up := serveUpstream(t, reached)
+	pin := r.pin(up.url("/"), "fetch", "")
+	if got := r.read(r.fetch(pin, "GET", "/", nil, nil), true); got.end != "method_blocked" || len(up.requests()) != 0 {
+		t.Fatalf("ended %q", got.end)
+	}
+}
+
+// A pin names a URL only by its own scheme, host and effective port: a
+// hostname in any case, an IP literal bracketed or not.
+func TestAPinNamesAURLByItsOwnSchemeHostAndPort(t *testing.T) {
+	pin := func(scheme, host string, port int) pinned.Pin {
+		return pinned.Pin{Scheme: scheme, Host: host, Port: port}
+	}
+	for _, c := range []struct {
+		pin  pinned.Pin
+		url  string
+		want bool
+	}{
+		{pin("https", "api.test", 443), "https://API.test/x", true},
+		{pin("https", "api.test", 443), "https://api.test:443/x", true},
+		{pin("http", "api.test", 80), "https://api.test/x", false},
+		{pin("https", "api.test", 8443), "https://api.test/x", false},
+		{pin("https", "other.test", 443), "https://api.test/x", false},
+		{pin("http", "[::1]", 8080), "http://[::1]:8080/", true},
+		{pin("http", "::1", 8080), "http://[::1]:8080/", true},
+	} {
+		if got := names(c.pin, network.ParseURI(c.url)); got != c.want {
+			t.Errorf("%+v names %s: %v", c.pin, c.url, got)
+		}
+	}
+}
+
+// An IPv6 pin connects to its literal, the Host its own host's.
+func TestAnIPv6PinConnectsToItsLiteral(t *testing.T) {
+	ln, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		t.Skipf("this machine has no IPv6 loopback: %v", err)
+	}
+	var host string
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		host = req.Host
+		_, _ = io.WriteString(w, "six")
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	port := ln.Addr().(*net.TCPAddr).Port
+	r := newFetchRig(t)
+	r.host.Pins(map[string]string{"api.test": "::1"}, time.Minute)
+	pin := r.pin("http://api.test:"+strconv.Itoa(port)+"/", "fetch", "")
+	if got := r.read(r.fetch(pin, "GET", "/", nil, nil), true); got.end != "" || string(got.body) != "six" ||
+		host != "api.test:"+strconv.Itoa(port) {
+		t.Fatalf("ended %q with %q, the Host %q", got.end, got.body, host)
+	}
+}
+
+// The service's own calls are asked again as their class says: an
+// egress_pin whose answer was lost once more, then pin_lost; a take_rate,
+// never asked again, rate_limited at once.
+func TestTheServicesOwnCallsAreAskedAgainAsTheirClassSays(t *testing.T) {
+	up := serveUpstream(t, reached)
+	r := newFetchRig(t)
+	pin := r.pin(up.url("/"), "fetch", "")
+	r.host.Answer("egress_pin", runtimetest.Drop())
+	if got := r.read(r.fetch(pin, "GET", "/", nil, nil), true); got.end != "pin_lost" || len(r.host.Requests("egress_pin")) != 3 {
+		t.Fatalf("ended %q after %d asks", got.end, len(r.host.Requests("egress_pin")))
+	}
+	r = newFetchRig(t)
+	pin = r.pin(up.url("/"), "fetch", "")
+	r.host.Answer("take_rate", runtimetest.Drop())
+	if got := r.read(r.fetch(pin, "GET", "/", nil, nil), true); got.end != "rate_limited" || len(r.host.Requests("take_rate")) != 1 {
+		t.Fatalf("ended %q after %d takes", got.end, len(r.host.Requests("take_rate")))
+	}
+	if !r.log.has("take_rate's answer was lost; its effect is uncertain") {
+		t.Fatalf("the log: %v", r.log.all())
+	}
+}
+
+// A take_rate that reached no CYFR was never sent: its fetch ends
+// rate_limited, and nothing says its effect is uncertain.
+func TestATakeRateNeverSentIsNotUncertain(t *testing.T) {
+	up := serveUpstream(t, reached)
+	r := newFetchRig(t)
+	pin := r.pin(up.url("/"), "fetch", "")
+	r.host.Close()
+	if got := r.read(r.fetch(pin, "GET", "/", nil, nil), true); got.end != "rate_limited" {
+		t.Fatalf("ended %q", got.end)
+	}
+	if r.log.has("uncertain") {
+		t.Fatalf("a call never sent was said uncertain: %v", r.log.all())
+	}
+}
+
+// A header name with a space or a colon is refused by the relay's codec
+// before the relay reads the fetch: the channel closes, and nothing reaches
+// the upstream or CYFR.
+func TestAHeaderNameWithASpaceOrAColonClosesTheChannel(t *testing.T) {
+	up := serveUpstream(t, reached)
+	for _, name := range []string{"x bad", "x:bad"} {
+		r := newFetchRig(t)
+		pin := r.pin(up.url("/"), "fetch", "")
+		before := len(r.host.Requests(""))
+		body := `{"v":1,"attempt":"` + r.attempt.Assignment.Attempt + `","seq":` + strconv.FormatUint(r.end.sent, 10) +
+			`,"kind":"fetch","pin":"` + pin + `","method":"GET","path":"/","headers":[["` + name + `","v"]],"body":""}`
+		r.relay.deliver(append([]byte{0, 0, 0, byte(len(body))}, body...))
+		if f := r.until("the close", isClose); f.Reason != "malformed" {
+			t.Fatalf("a header %q closed for %q", name, f.Reason)
+		}
+		if len(r.host.Requests("")) != before {
+			t.Fatal("a refused fetch reached CYFR")
+		}
+	}
+	if len(up.requests()) != 0 {
+		t.Fatal("a refused fetch reached the upstream")
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -120,10 +121,17 @@ func Main(args []string) int {
 		log.Error("refusing to start: %v", err)
 		return ExitConfig
 	}
+	runner := admission.Processors[admission.Runner]
 	for i, r := range cfg.Roles {
 		if cpus[i], err = RoleCPU(environ, r); err != nil {
 			log.Error("refusing to start: role %s: %v", r.Name, err)
 			return ExitConfig
+		}
+		if r.Floor {
+			if runner, err = RunnerProcessors(environ, r, cgroup.WorkCPU(cpus[i]), runtime.NumCPU()); err != nil {
+				log.Error("refusing to start: role %s: %v", r.Name, err)
+				return ExitConfig
+			}
 		}
 		if Keyed(environ, r) {
 			keyed = append(keyed, i)
@@ -241,6 +249,7 @@ func Main(args []string) int {
 		keptLive:  map[int]int{},
 		keptOps:   map[int]*sync.Mutex{},
 		packs:     packs,
+		runner:    runner,
 		ended:     make(chan struct{}),
 	}
 	for _, spec := range cfg.Pools {
@@ -293,7 +302,7 @@ func Main(args []string) int {
 		})
 		roleCPUs = append(roleCPUs, cpus[i])
 	}
-	sizes, err := makePool(log, tree, s.roles, roleCPUs, memory, "/proc/meminfo", reserve, share)
+	sizes, err := makePool(log, tree, s.roles, roleCPUs, runner, memory, "/proc/meminfo", reserve, share)
 	if err != nil {
 		log.Error("refusing to start: %v", err)
 		return ExitConfig
@@ -576,12 +585,13 @@ type containerLimit interface {
 }
 
 // makePool is the boot's making of the pool: each role's groups in tree,
-// at its processors cpus[i], and only once every group is made, since the
+// at its processors cpus[i], the floor's role's said with its runners'
+// processors each, runner, and only once every group is made, since the
 // kernel makes no group under one already bounded to 0, work's and rest's
 // memory bounds by the sizing rule, from the meminfo file's MemTotal, the
 // container's own limit, the reserve and the share, F kept where a role
 // keeps the floor. It sets each role's groups and answers the sizes.
-func makePool(log *logx.Logger, tree poolTree, roles []*role, cpus []uint64, container containerLimit, meminfo string,
+func makePool(log *logx.Logger, tree poolTree, roles []*role, cpus []uint64, runner uint64, container containerLimit, meminfo string,
 	reserve, share uint64) (admission.Sizes, error) {
 	floor := false
 	for i, r := range roles {
@@ -590,10 +600,13 @@ func makePool(log *logx.Logger, tree poolTree, roles []*role, cpus []uint64, con
 			return admission.Sizes{}, fmt.Errorf("role %s's group: %w", r.spec.Name, err)
 		}
 		floor = floor || r.spec.Floor
-		service := cgroup.ServiceCPU(cpus[i])
-		r.workCPU = cpus[i] - service
-		log.Info("role %s: processors %s for its service and %s for its work, its spawns' groups in %s", r.spec.Name,
-			describeQuota(service), describeQuota(cpus[i]-service), r.groups.Path())
+		r.workCPU = cgroup.WorkCPU(cpus[i])
+		runners := ""
+		if r.spec.Floor {
+			runners = fmt.Sprintf(", %d for each of its runners", runner)
+		}
+		log.Info("role %s: processors %s for its service and %s for its work%s, its spawns' groups in %s", r.spec.Name,
+			describeQuota(cgroup.ServiceCPU(cpus[i])), describeQuota(r.workCPU), runners, r.groups.Path())
 	}
 	total, err := memTotal(meminfo)
 	if err != nil {
@@ -849,6 +862,9 @@ type server struct {
 	// ledger is the one admission of every role's places (package
 	// admission), and what it counts of who used what.
 	ledger *admission.Ledger
+	// runner is each runner's processors (RunnerProcessors), its spawn's
+	// group's cpu.max in admission.LimitsOf.
+	runner uint64
 	pools  map[string]*pool.Pool
 	spawns map[string]*spawn
 	// unremoved holds every retired spawn whose group could not be removed,
@@ -962,10 +978,12 @@ func (s *server) run() int {
 }
 
 // serve boots the roles (bootRoles) and keeps each until a stop signal on
-// stop or the keeper's end, then retires every spawn. Its last act on
-// every exit is the kernel's kill of every role's group (killRoleGroups),
-// so no process of a role, a spawn or a start still in flight, registered
-// or not, outlives the keeper.
+// stop or the keeper's end, then retires every spawn and ends every
+// person's VM (endMachines). Its last act on every exit is the kernel's
+// kill of every role's group (killRoleGroups), so no process of a role, a
+// spawn or a start still in flight, registered or not, outlives the
+// keeper. A boot that fails ends before any role's channel is served, so
+// no session ran and no VM stands.
 func (s *server) serve(stop <-chan os.Signal) int {
 	defer s.killRoleGroups()
 	// The wall is decided, and a disk of the directory form retired as its
@@ -1021,8 +1039,13 @@ loop:
 	for _, sp := range live {
 		s.retire(sp, lostGrace, false)
 	}
-	if !s.awaitRetired(live) {
+	retired := s.awaitRetired(live)
+	if !retired {
 		s.log.Error("retirement did not finish within %v", retireTimeout)
+	}
+	// Every person's VM writes its disk and ends before the group kill.
+	s.endMachines()
+	if !retired {
 		return ExitLost
 	}
 	select {

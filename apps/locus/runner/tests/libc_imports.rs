@@ -11,6 +11,13 @@
 //!
 //! The imports are read from the ELF's dynamic symbol table, the undefined
 //! ones, with no tool and no dependency.
+//!
+//! The binary read is the one `CYFR_TEST_RUNNER_BINARY` names when it names
+//! one, or else the one this test build built (`CARGO_BIN_EXE_cyfr-runner`),
+//! whose profile and features are the tests'. test.yml's runner job also
+//! names the release binary its architecture's runner-build job built
+//! (`scripts/runner.sh pair`), built as the Locus image builds the one it
+//! ships: so the list holds for both, on amd64 and arm64.
 
 use cyfr_runner::filter::{self, Reach};
 
@@ -74,7 +81,12 @@ fn imports(bytes: &[u8]) -> Vec<String> {
 
 #[test]
 fn every_libc_import_of_the_runner_is_accounted_for_beside_its_filter() {
-    let bytes = std::fs::read(env!("CARGO_BIN_EXE_cyfr-runner")).expect("the built runner");
+    let binary = std::env::var_os("CYFR_TEST_RUNNER_BINARY").map_or_else(
+        || std::path::PathBuf::from(env!("CARGO_BIN_EXE_cyfr-runner")),
+        std::path::PathBuf::from,
+    );
+    let bytes = std::fs::read(&binary)
+        .unwrap_or_else(|error| panic!("the built runner {}: {error}", binary.display()));
     let imported = imports(&bytes);
     assert!(imported.len() > 50, "{imported:?}");
     let known: Vec<&str> = filter::LIBC_IMPORTS.iter().map(|(name, _)| *name).collect();

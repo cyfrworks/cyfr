@@ -67,8 +67,12 @@ import (
 //     VM stays, and its next session connects again.
 //   - A guest that does not answer within its bound, or answers from
 //     another boot: the VM is in no known state, and ends.
-//   - The keeper ends: its VMMs end with it, and its successor ends any it
-//     left in their groups before it admits anything (cgroup.Tree.Role).
+//   - The keeper stops or ends: once its sessions are retired each VM is
+//     asked to end, its guest writing the person's disk first
+//     (endMachines). A keeper killed, its container with it, asks nothing:
+//     its VMMs end with it, losing what their guests had not written, and
+//     its successor ends any it left in their groups before it admits
+//     anything (cgroup.Tree.Role).
 
 // guestWait bounds one answer of the guest's keeper: a place's past its
 // own wait for room (admission.RoomWait), every other's alone. A variable
@@ -263,13 +267,23 @@ func (s *server) unplaced(m *machine) {
 // forgetUnbooted lets m go, with s.mu held, where no place names it and no
 // VM of it runs or boots: its place leaves the ledger and the person's map,
 // so nothing of it is charged or found again. A boot that ends with its
-// places gone lets it go so (bootMachine).
+// places gone lets it go so (bootMachine). The VM m followed, where its
+// end has not yet released it, is the person's entry again: the keeper's
+// end finds it (endMachines), the person's next VM waits for its release
+// (machineFor), and their disk is not retired under it (retireUnkept).
 func (s *server) forgetUnbooted(m *machine) {
 	if m.places > 0 || m.vm != nil || m.booting {
 		return
 	}
 	if s.vms[m.athanor] == m {
 		delete(s.vms, m.athanor)
+		if p := m.prev; p != nil {
+			select {
+			case <-p.done:
+			default:
+				s.vms[m.athanor] = p
+			}
+		}
 	}
 	if m.entry.Admitted() {
 		s.admit(s.ledger.Drop(m.entry, now()))

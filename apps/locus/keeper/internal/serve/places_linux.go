@@ -27,8 +27,8 @@ var (
 )
 
 // limitsOf is the bounds the keeper sets a spawn of a kind to, on a pool
-// of work W (admission.LimitsOf); a test sets the bound its spawns' work
-// needs.
+// of work W, a runner's at the keeper's runners' processors
+// (admission.LimitsOf); a test sets the bound its spawns' work needs.
 var limitsOf = admission.LimitsOf
 
 // place is one piece of work the keeper follows from before its preparation
@@ -169,7 +169,7 @@ func (s *server) admit(ev admission.Events) {
 			continue
 		}
 		ref := e.Ref.(placeRef)
-		limits := limitsOf(e.Kind, s.ledger.Work())
+		limits := limitsOf(e.Kind, s.ledger.Work(), s.runner)
 		ref.c.queue(protocol.NewPlaced(ref.id, limits.MemoryBytes))
 	}
 	for _, r := range ev.Refused {
@@ -297,7 +297,7 @@ func (s *server) claimPlace(c *client, req *protocol.Request) (claim, admission.
 		}
 	}
 	p.named = true
-	return claimed, limitsOf(p.whose.Kind, s.ledger.Work())
+	return claimed, limitsOf(p.whose.Kind, s.ledger.Work(), s.runner)
 }
 
 // madeIn makes sp the spawn made in the place id it claimed: from here its
