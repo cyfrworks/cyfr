@@ -69,7 +69,6 @@ defmodule Cyfr.TwoWorkersTest do
   @scripted TwoServices.scripted()
   @soul "agent:local.aqua"
   @slots Opus.Slots
-  @version TwoServices.version()
   @stub_text "The stub answers at once."
   @stub_deltas ["The stub ", "answers ", "at ", "once."]
   @lapsed "Execution terminated: runner stopped without cleanup"
