@@ -103,7 +103,7 @@ func TestTunnelReachesThePrivateAddressAlone(t *testing.T) {
 	for _, at := range []struct{ network, addr string }{
 		{"tcp", "127.0.0.1:" + strings.Split(Host(l), ":")[1]},
 		{"tcp", "h-aaaaaaaaaaaaaaaa.localhost:" + strings.Split(Host(l), ":")[1]},
-		{"tcp", strings.Split(Host(l), ":")[0] + ":4001"},
+		{"tcp", strings.Split(Host(l), ":")[0] + ":4010"},
 		{"udp", Host(l)},
 		{"tcp", "cyfr.run:443"},
 	} {

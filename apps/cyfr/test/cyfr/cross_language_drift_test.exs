@@ -605,9 +605,11 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/prima/test/prima/layout_test.exs", ~w(valid canonical digest invalid unsupported)}
     ],
     "link.json" => [
+      {"apps/codex/internal/desktop/link_test.go", ~w(links)},
       {"apps/codex/internal/link/name_test.go",
        ~w(names refused links link_refusals control messages message_refusals requests request_refusals) ++
          ~w(secrets secret_refusals)},
+      {"apps/codex/internal/shell/homes_link_test.go", ~w(links)},
       {"apps/cyfr/test/cyfr/locus_dev_stack_task_test.exs", ~w(names)},
       {"apps/cyfr/test/cyfr/platform_settings_roster_test.exs", ~w(names)},
       {"apps/cyfr/test/cyfr/runtime_config_test.exs", ~w(names refused secrets secret_refusals)},

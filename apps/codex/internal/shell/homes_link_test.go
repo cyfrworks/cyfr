@@ -141,7 +141,7 @@ func TestAListReadsALinkOnlyAtItsOwnPrivateAddress(t *testing.T) {
 		{"a link and its key", home, good, true},
 		{"a setup link", home, ClientRecord{Link: setup.String(), InstallKey: key, Generation: 1}, false},
 		{"another server's link", home, ClientRecord{Link: other.String(), InstallKey: key, Generation: 1}, false},
-		{"its link at another port", strings.Replace(home, ":4000", ":4001", 1), good, false},
+		{"its link at another port", strings.Replace(home, ":4000", ":4010", 1), good, false},
 		{"a link without a key", home, ClientRecord{Link: reach.String(), Generation: 1}, false},
 		{"a key without a link", home, ClientRecord{InstallKey: key, Generation: 1}, false},
 		{"a key in another form", home, ClientRecord{Link: reach.String(), InstallKey: strings.TrimPrefix(key, "privkey:"), Generation: 1}, false},
