@@ -313,10 +313,24 @@ func transportCode(err error, connecting bool) string {
 	switch {
 	case errors.As(err, &tlsErr), errors.As(err, &recordErr), errors.As(err, &certErr):
 		return "http_error"
-	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed):
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed), closedBeforeAnswer(err):
 		return "closed"
 	}
 	return "http_error"
+}
+
+// closedBeforeAnswer is whether err is net/http's word for a connection the
+// server closed before the answer's first byte: its readLoopPeekFailLocked
+// answers an EOF there as errServerClosedIdle, undecorated, which wraps no
+// EOF and is not exported, so it is known by its words. A fresh connection,
+// as every fetch's is, is never asked again on it.
+func closedBeforeAnswer(err error) bool {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if err.Error() == "http: server closed idle connection" {
+			return true
+		}
+	}
+	return false
 }
 
 // socketBuffers sets a connection's receive and send buffers each to half

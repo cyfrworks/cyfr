@@ -12,6 +12,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -224,6 +225,9 @@ func TestASocketsErrorIsNamedByItsErrno(t *testing.T) {
 		op(syscall.ECONNREFUSED): "econnrefused", op(syscall.EACCES): "eacces", op(syscall.ENETUNREACH): "enetunreach",
 		op(syscall.EHOSTDOWN): "ehostdown", op(syscall.ETIMEDOUT): "etimedout", op(syscall.ECONNRESET): "closed",
 		op(syscall.EPIPE): "closed", io.ErrUnexpectedEOF: "closed", errors.New("malformed"): "http_error",
+		// net/http's words for a connection closed before the answer's
+		// first byte, as its client hands them on.
+		&url.Error{Op: "Get", URL: "http://api.test/", Err: errors.New("http: server closed idle connection")}: "closed",
 	} {
 		if got := transportCode(err, false); got != want {
 			t.Errorf("%v is named %q; want %q", err, got, want)
