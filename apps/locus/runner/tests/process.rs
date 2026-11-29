@@ -179,6 +179,39 @@ fn a_trap_closes_the_attempt_in_the_traps_own_words() {
 }
 
 #[test]
+fn a_trap_after_the_store_refused_memory_at_the_nodes_limit_says_so() {
+    // F4: a component that runs out of memory and one that crashes end in
+    // the same trap; the store knows which was refused memory at the node's
+    // consent, and the sentence says so with the limit, in MiB when whole.
+    const MIB: u64 = 1024 * 1024;
+    const TRAP: &str = "Component call failed for cyfr:reagent/compute@0.1.0: wasm trap: wasm \
+                        `unreachable` instruction executed";
+    for (consent, limit) in [
+        (64 * MIB, "64 MiB"),
+        (8 * MIB, "8 MiB"),
+        (70_000_000, "70000000 byte"),
+    ] {
+        let job = Job::new("reagent", &format!("{HOSTILE}/exhaust.wasm"), "{}")
+            .bound(json!({"max_memory_bytes": consent}));
+        let (_service, frame, fail) = failed(&job);
+        assert_eq!(frame["clean"], true, "{consent}");
+        assert_eq!(
+            fail.expect("a fail")["error"],
+            format!(
+                "{TRAP}. Before the trap, the component asked for more memory than its {limit} \
+                 limit and was refused, so it most likely ran out of memory."
+            ),
+            "{consent}"
+        );
+    }
+    // Refused by its memory's own declared maximum, below the node's
+    // consent: the trap's words alone, as a crash's.
+    let job = Job::new("reagent", &format!("{HOSTILE}/exhaust_declared.wasm"), "{}");
+    let (_service, _frame, fail) = failed(&job);
+    assert_eq!(fail.expect("a fail")["error"], TRAP);
+}
+
+#[test]
 fn a_run_past_its_budget_is_stopped_and_its_runner_is_not_clean() {
     let mut job = Job::new("reagent", &format!("{TEST_WASM}/spin.wasm"), "{}");
     job.timeout_ms = 1_000;

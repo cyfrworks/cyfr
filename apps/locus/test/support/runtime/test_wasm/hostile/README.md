@@ -31,6 +31,8 @@ image's `tests/locus-runtime-image/runners.py` and
 | `attached_header_probe` | catalyst | sends its input as its one request, naming a connection, and answers the request's answer; an input that adds an `Authorization` header is refused by shape |
 | `credential_canary` | catalyst | sends its input as its one request, naming a connection, reads `CANARY_KEY` from its vault, and writes the request's answer and the read's result to one event and to its output |
 | `trapper` | reagent | traps on the input `{"trap":true}` and answers `{"ran":true}` to any other |
+| `exhaust` | reagent | grows its memory until refused, then reaches `unreachable`, as a Rust allocation failure does: out of memory at the store's bound |
+| `exhaust_declared` | reagent | `exhaust` with a memory declaring its own maximum of 1 MiB, so the refusal is the component's own, not the store's |
 | `async_lift` | reagent | lifts `compute` async with a callback; refused for the component-model async feature |
 | `sync_lift` | reagent | `async_lift` lifted synchronously; admitted |
 | `gc_alloc` | reagent | allocates a GC struct; refused for the GC feature |
@@ -100,6 +102,10 @@ credential_canary.wat      sha256:1a6454ba0eb640603d8e19e53798ab1b40f651857c2bd7
 credential_canary.wasm     sha256:de98bb4ac754308e506ef44ef50e3c9c65ac48528f300e0c434ce69300af3815
 trapper.wat                sha256:bd87bb0835163c620f3b0b67ec482798faace66aec66781581285421392c94f9
 trapper.wasm               sha256:585bdd27e68350494160b2a2f050e1159b926b4564921083b6484a57129584fd
+exhaust.wat                sha256:555780c27532975601323ecbf8b194bcf3fce4f0ca0290203e34b6105e5b56b2
+exhaust.wasm               sha256:a48214b39628f98502af9944cd5058c9fa5a017dd89362d56b493ad7d3936001
+exhaust_declared.wat       sha256:f84a926befc1c6920bec765a616f7c733799149759a08cf9f24f86ca077f1bf8
+exhaust_declared.wasm      sha256:14a8a028dab05223c3d722dc51da49b57859012d09c9fd29c74999446859f0df
 async_lift.wat             sha256:c990b80ab5dc7f5ae6051c16e3722f8e402b38b123f385f63785302a8f470e8f
 async_lift.wasm            sha256:e1429137b0c6056577d31a5bff20be298e28a0690ef1259e393d34e345273c39
 sync_lift.wat              sha256:83a4419d4e24ab767b75cfe637a0e8a765533ffcd142b500c535074a58ca7df9
