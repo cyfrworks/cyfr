@@ -314,14 +314,14 @@ defmodule Cyfr.TwoWorkersTest do
 
       # The parent holds no grant: one that discloses a readable credential,
       # as the stub's own does, runs no children
-      # (`Prima.Authority.credential_holder?/2`), so its child of the stub
-      # is admitted inert.
+      # (`Prima.Authority.credential_holder?/2`). Its child is the reagent
+      # the setup published, which needs nothing, admitted inert.
       parent =
         FormulaHost.attached!(ctx: ctx, component_ref: "formula:local.two-workers-parent:0.1.0")
 
       Wire.plan(wire, WorkerWire.host_route(:admit_child), [:forward_then_drop])
-      admit = %{"input" => chat(), "child_key" => "two-workers-child"}
-      reference = "#{@stub}:#{@version}"
+      admit = %{"input" => %{}, "child_key" => "two-workers-child"}
+      reference = "reagent:local.two-workers:1.0.0"
 
       assert {:refused, 502, ""} = FormulaHost.admit_child(parent, reference, "spawn", admit)
       assert {:ok, admitted} = FormulaHost.admit_child(parent, reference, "spawn", admit)
