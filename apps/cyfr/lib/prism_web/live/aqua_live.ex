@@ -170,17 +170,25 @@ defmodule PrismWeb.AquaLive do
 
   @grant_gone "That grant is no longer there: reload the page to see your grants as they stand."
 
+  # The button pressed says what its grant is for: a source's own (the
+  # banner's Grant again, Aqua's grant line) sends `source`, a brain's
+  # (its setup step, its key) does not. A component can be both, so the
+  # ref alone cannot tell.
+  #
   # The banner's Grant again names the grant its row compared: opened by
   # that grant's label, so a grant under a name of its own is given again,
   # never a second one beside it.
   @impl true
-  def handle_event("open_consent", %{"ref" => ref, "profile" => profile_id}, socket)
+  def handle_event("open_consent", %{"ref" => ref, "profile" => profile_id} = params, socket)
       when is_binary(ref) and ref != "" and is_binary(profile_id) and profile_id != "" do
     case PrismWeb.Ops.call_tool(socket, "profile/list", %{"ref" => ref}) do
       {:ok, %{profiles: profiles}} ->
         case Enum.find(profiles, &(&1[:id] == profile_id)) do
-          %{label: label} when is_binary(label) -> {:noreply, ask_grant(socket, ref, label)}
-          _gone -> {:noreply, put_flash(socket, :error, @grant_gone)}
+          %{label: label} when is_binary(label) ->
+            {:noreply, ask_grant(socket, ref, source?(params), label)}
+
+          _gone ->
+            {:noreply, put_flash(socket, :error, @grant_gone)}
         end
 
       {:error, reason} ->
@@ -189,8 +197,9 @@ defmodule PrismWeb.AquaLive do
     end
   end
 
-  def handle_event("open_consent", %{"ref" => ref}, socket) when is_binary(ref) and ref != "" do
-    {:noreply, ask_grant(socket, ref)}
+  def handle_event("open_consent", %{"ref" => ref} = params, socket)
+      when is_binary(ref) and ref != "" do
+    {:noreply, ask_grant(socket, ref, source?(params))}
   end
 
   def handle_event("setup_tick", %{"provider" => provider}, socket) when is_binary(provider) do
@@ -211,9 +220,8 @@ defmodule PrismWeb.AquaLive do
 
   # The grant for `ref`, asked in the page's system layer, whose sheet
   # binds the key; a walk that cannot be read is said instead. The prompt
-  # keeps whether it consents a source again, an agent or a component the
-  # page's consent status names, or grants a brain.
-  defp ask_grant(socket, ref, label \\ nil) do
+  # keeps whether it consents a source or grants a brain.
+  defp ask_grant(socket, ref, source?, label \\ nil) do
     seq = socket.assigns.prompt_seq + 1
     id = "grant-#{seq}"
     socket = assign(socket, :prompt_seq, seq)
@@ -221,7 +229,7 @@ defmodule PrismWeb.AquaLive do
     case SystemLayer.grant_prompt(socket, id, ref, if(label, do: [label: label], else: [])) do
       {:ok, prompt} ->
         SystemLayer.show(prompt)
-        assign(socket, :grant_prompt, {id, ref, source?(socket, ref)})
+        assign(socket, :grant_prompt, {id, ref, source?})
 
       {:error, reason} ->
         put_flash(socket, :error, "Cannot ask for this grant: #{error_message(reason)}")
@@ -1027,6 +1035,7 @@ defmodule PrismWeb.AquaLive do
         phx-click="open_consent"
         phx-value-ref={row.ref}
         phx-value-profile={row.profile_id}
+        phx-value-source="true"
         class="shrink-0 rounded bg-amber-700 hover:bg-amber-600 px-2 py-1 text-[11px] font-medium text-white"
       >
         Grant again
@@ -1630,18 +1639,7 @@ defmodule PrismWeb.AquaLive do
 
   defp down_line(_agent, _providers), do: nil
 
-  # Whether `ref` is a source the page consents again: an agent, or a
-  # component its read of the consent status names.
-  defp source?(socket, ref) do
-    rows =
-      case socket.assigns.stale_consents do
-        {:ok, rows} -> rows
-        {:error, _refused, rows} -> rows
-        {:error, _refused} -> []
-      end
-
-    Prima.AgentRef.agent_ref?(ref) or Enum.any?(rows, &(&1.ref == ref))
-  end
+  defp source?(params), do: params["source"] == "true"
 
   # A local source, an agent or a component of any kind, by its name.
   defp short_ref(ref) do

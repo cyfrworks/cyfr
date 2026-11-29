@@ -971,6 +971,36 @@ defmodule Compendium.ProviderTest do
       refute Map.has_key?(action_schema(tool, "register")["properties"], "directory")
     end
 
+    # Two components share two missing dependencies, each requiring the one
+    # the other marks optional: both are required, so the local one is
+    # reported missing and the published one is pulled (here the registry
+    # refuses it, so it is a failed pull), and neither is merely optional.
+    test "a dependency any registered component requires is required, whoever declared it first",
+         %{ctx: ctx, test_dir: test_dir} do
+      local = "catalyst:local.shared-local:1.0.0"
+      published = "catalyst:acme.shared-published:1.0.0"
+
+      for {type, optional} <- [{"formula", published}, {"catalyst", local}] do
+        setup_dep_test_dir(test_dir, type, "shares-#{type}", "1.0.0", %{
+          "type" => type,
+          "version" => "1.0.0",
+          "description" => "A #{type} sharing two dependencies",
+          "dependencies" => %{
+            "static" =>
+              for ref <- [local, published] do
+                %{"ref" => ref, "optional" => ref == optional, "reason" => "Shared"}
+              end
+          }
+        })
+      end
+
+      assert {:ok, result} = Provider.handle("component", ctx, %{"action" => "register"})
+
+      assert result.missing_local_deps == [local]
+      assert result.failed_pulls == [published]
+      assert result.optional_missing == []
+    end
+
     test "a registered component's declared dependencies are checked whatever its kind",
          %{ctx: ctx, test_dir: test_dir} do
       for type <- ["reagent", "catalyst"] do

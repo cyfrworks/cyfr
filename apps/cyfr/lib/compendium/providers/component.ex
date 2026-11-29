@@ -1231,8 +1231,9 @@ defmodule Compendium.Providers.Component do
       {:error, {:dependency_check_failed, Exception.message(e)}}
   end
 
-  # The dependencies the registered components declare, or the damage that
-  # stops one from being read.
+  # The dependencies the registered components declare, one entry per
+  # reference, or the damage that stops one from being read. A reference
+  # any of them requires is required, whichever declared it first.
   defp registered_deps(ctx, components) do
     components
     |> Enum.reduce_while({:ok, []}, fn comp, {:ok, acc} ->
@@ -1243,9 +1244,21 @@ defmodule Compendium.Providers.Component do
       end
     end)
     |> case do
-      {:ok, deps} -> {:ok, Enum.uniq_by(deps, & &1[:dependency_ref])}
+      {:ok, deps} -> {:ok, one_per_reference(deps)}
       damaged -> damaged
     end
+  end
+
+  defp one_per_reference(deps) do
+    declared = Enum.group_by(deps, & &1.dependency_ref)
+
+    deps
+    |> Enum.map(& &1.dependency_ref)
+    |> Enum.uniq()
+    |> Enum.map(fn ref ->
+      group = Map.fetch!(declared, ref)
+      Enum.find(group, &(&1.optional != true)) || hd(group)
+    end)
   end
 
   # Look up a freshly registered component and extract its dependencies.

@@ -1973,6 +1973,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       type="button"
       phx-click="open_consent"
       phx-value-ref={Prima.AgentRef.soul_ref()}
+      phx-value-source="true"
       class="rounded bg-blue-600 hover:bg-blue-500 px-2 py-1 text-[11px] font-medium text-white"
     >
       {if @state == :consent_absent, do: "Grant", else: "Grant again"}
