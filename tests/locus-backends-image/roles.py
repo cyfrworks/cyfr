@@ -94,6 +94,7 @@ def load(name, path):
 
 builder = load("builder_stack", os.path.join(ROOT, "tests", "builder-image", "stack.py"))
 plane_module = load("runtime_control_plane", os.path.join(ROOT, "tests", "locus-runtime-image", "control_plane.py"))
+runtime_stack = load("runtime_stack", os.path.join(ROOT, "tests", "locus-runtime-image", "stack.py"))
 
 OWNER = owner_of("roles")
 SERVICE_ID = "wrk_roles"
@@ -117,7 +118,8 @@ REACH = (
                            + [ROLES["backends"]["kept_root"]]) + "; do\n"
     '  if ls -A "$p" >/dev/null 2>&1; then echo "path $p:listed"; else echo "path $p:refused"; fi\n'
     "done\n"
-    'echo "beam:$(grep -l "beam[.]smp" /proc/[0-9]*/cmdline 2>/dev/null | wc -l)"\n'
+    'echo "roles:$(for f in /proc/[0-9]*/cmdline; do tr "\\0" " " 2>/dev/null < "$f"; echo; done '
+    '| grep -c -E "beam[.]smp|cyfr-locus rol[e] ")"\n'
     "echo \"keys:$(cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c '^LOCUS_.*_KEY=')\"\n"
     "echo \"ipc:$(cat /proc/sysvipc/shm /proc/sysvipc/sem /proc/sysvipc/msg 2>/dev/null | grep -vc '^ *key')\"\n"
     "for port in " + " ".join(str(role["port"]) for role in ROLES.values()) + "; do\n"
@@ -154,10 +156,11 @@ class RolesStack(Stack):
         return "http://" + self.compose("port", GUARD, str(ROLES[role]["port"])).stdout.strip().splitlines()[0]
 
     def role_pids(self):
-        """The role processes, by role: the release whose uid is the role's."""
+        """The role processes, by role, each under the role's uid: the runtime's cyfr-locus's own `role runtime`
+        (`runtime_role`), and each other role's the release."""
         uids = {role["uid"]: name for name, role in ROLES.items()}
-        return {uids[p["uids"][0]]: p["pid"] for p in self.processes()
-                if "beam.smp" in p["cmd"] and p["uids"][0] in uids}
+        return {uids[p["uids"][0]]: p["pid"] for p in self.processes() if p["uids"][0] in uids
+                and (runtime_stack.runtime_role(p["cmd"]) if uids[p["uids"][0]] == "runtime" else "beam.smp" in p["cmd"])}
 
     def healthy(self, timeout_s=180):
         def health():
@@ -211,7 +214,7 @@ def judge_reach(where, got, own):
     others = {key: value for key, value in paths.items() if key != f"path {ROLES[own]['home_root']}"}
     expect(len(paths) == 7 and all(value == "refused" for value in others.values()),
            f"from {where}, no role's run folder, no other role's home root and no kept root is reachable", got)
-    expect(got.get("beam") == "0" and got.get("keys") == "0",
+    expect(got.get("roles") == "0" and got.get("keys") == "0",
            f"from {where}, no role's process and no role's key is in sight", got)
     expect(got.get("ipc") == "0", f"from {where}, no IPC object of another is in sight", got)
     ports = {key: value for key, value in got.items() if key.startswith("port ")}

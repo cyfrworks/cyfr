@@ -90,7 +90,7 @@ runner's own uid, outside that namespace, may not):
   uid, its home scrubbed and its group removed, and the pool refills.
 - `reuse`: runners are killed until a uid is lent again; the runner that
   gets it has a fresh home and a fresh namespace, isolated as the first.
-- `restart`: the service's VM is killed, the keeper retires every runner
+- `restart`: the runtime role is killed, the keeper retires every runner
   and exits, the container restarts in place in the same cgroup, and the
   new keeper serves with its memory bounds (its start-time drain moved
   every process of the reused cgroup root, or its refusal names each pid
@@ -676,9 +676,9 @@ def test_compat_killed(image):
                "as every 32-bit call is", {"stdout": ran.stdout, "stderr": ran.stderr[-1000:]})
 
 
-# The runner as the shipped service spawns it (Locus.Runtime.Settings.runner_command/0): the runner program, with no
-# argument and none of the service's environment, and the runner's own (Locus.Runtime.Settings.runner_environment/1),
-# under the bound the keeper sets on a runner. Its id names its place, as the runner pool's does.
+# The runner as the shipped service spawns it (the Go runtime's RunnerCommand): the runner program, with no argument
+# and none of the service's environment, and the runner's own (its RunnerEnvironment), under the bound the keeper sets
+# on a runner. Its id names its place, as the runner pool's does.
 RUNNER_ARGV = ["/usr/local/bin/cyfr-runner"]
 RUNNER = "runner_measured"
 RUNNER_ENV = {"RUNTIME_RUNNER_ID": RUNNER, "RUNTIME_SERVICE_ID": SERVICE, "RUNTIME_BOOT_ID": "boot_measured"}
@@ -1085,19 +1085,19 @@ def runner_facts(stack, runner):
 def service_filters(stack):
     """How many seccomp filters the service's process runs under: the container's profile and the keeper's space
     filter, which every role process and spawn has (`/proc/PID/status`' Seccomp_filters)."""
-    beam = stack.service_beam_pid()
-    out = read_output(stack.observe(f"sed -n 's/^Seccomp_filters:[[:space:]]*//p' /proc/{beam}/status"),
+    role = stack.service_pid()
+    out = read_output(stack.observe(f"sed -n 's/^Seccomp_filters:[[:space:]]*//p' /proc/{role}/status"),
                       "the service's filters").strip()
     return int(out) if out.isdigit() else None
 
 
 def service_namespaces(stack):
-    beam = stack.service_beam_pid()
+    role = stack.service_pid()
     # Read by the observer (`Stack.observe`): the role's uid outside its own
     # user namespace reads none of its links, and the container's root
     # holds no capability to.
-    out = stack.observe(f"readlink /proc/{beam}/ns/net; readlink /proc/{beam}/ns/user; readlink /proc/{beam}/ns/ipc; "
-                     f"readlink /proc/{beam}/fd/3").stdout.split()
+    out = stack.observe(f"readlink /proc/{role}/ns/net; readlink /proc/{role}/ns/user; readlink /proc/{role}/ns/ipc; "
+                     f"readlink /proc/{role}/fd/3").stdout.split()
     return {"net": out[0], "user": out[1], "ipc": out[2], "channel": out[3]} if len(out) == 4 else None
 
 
@@ -1215,9 +1215,9 @@ def test_restart(stack):
     # The runtime role killed starts again alone; the container then
     # restarts, its keeper draining the cgroup the last one left.
     state = stack.container_state()
-    beam = stack.service_beam_pid()
-    stack.exec(f"kill -9 {beam}")
-    wait_until(lambda: stack.service_beam_pid() not in (None, beam), 60, "the runtime role to start again")
+    role = stack.service_pid()
+    stack.exec(f"kill -9 {role}")
+    wait_until(lambda: stack.service_pid() not in (None, role), 60, "the runtime role to start again")
     expect(stack.container_state()["restarts"] == state["restarts"],
            "restart: the runtime role killed starts again alone, in the same container", stack.container_state())
     stack.wait_listener()

@@ -208,13 +208,13 @@ def oom_killed_flag(stack):
 
 
 def release_identity(stack):
-    """The service's VM as its pid and the kernel's start time for it: a restarted release changes it."""
-    pid = stack.service_beam_pid()
+    """The runtime role's process as its pid and the kernel's start time for it: a restarted role changes it."""
+    pid = stack.service_pid()
     if pid is None:
-        sys.exit("FAIL: no service VM is listed, so its identity cannot be read")
-    started = imagesuite.read_output(stack.exec(f"cut -d' ' -f22 /proc/{pid}/stat"), "the service VM's start time").strip()
+        sys.exit("FAIL: no runtime role is listed, so its identity cannot be read")
+    started = imagesuite.read_output(stack.exec(f"cut -d' ' -f22 /proc/{pid}/stat"), "the runtime role's start time").strip()
     if not started:
-        sys.exit(f"FAIL: the service VM {pid} has no start time")
+        sys.exit(f"FAIL: the runtime role {pid} has no start time")
     return (pid, started)
 
 

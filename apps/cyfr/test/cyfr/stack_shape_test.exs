@@ -120,6 +120,11 @@ defmodule Cyfr.StackShapeTest do
   @guard_control "#{@guard_control_dir}/guard.sock"
   @control_volume "guard-control"
 
+  # The roles the image runs as cyfr-locus's own `role NAME`
+  # (`--self-role`); each other role runs the release. Which command a role
+  # runs is the deployment's: Prima.LocusRoles holds none.
+  @self_roles [:runtime]
+
   defp read!(rel), do: File.read!(Path.join(@root, rel))
 
   # Where a space's first process builds the space's files: the keeper's
@@ -315,7 +320,8 @@ defmodule Cyfr.StackShapeTest do
 
   # The command that serves Locus: cyfr-locus over every role and its pool,
   # the homes' root, the kept homes' root and range, and the guard's
-  # control, starting the release for each role.
+  # control, running each of @self_roles as cyfr-locus's own `role NAME`
+  # and starting the release for each other role.
   defp keeper_argv(release, roles) do
     ["cyfr-locus", "serve"] ++
       Enum.flat_map(roles, &["--role", role_spec(&1)]) ++
@@ -324,7 +330,10 @@ defmodule Cyfr.StackShapeTest do
       Enum.flat_map(
         for(%{kept_root: root} = role <- roles, root != nil, do: role),
         &["--kept-homes", "#{&1.kept_root}:#{&1.kept_uids.first}-#{&1.kept_uids.last}"]
-      ) ++ ["--guard", @guard_control, "--", release.bin, "start"]
+      ) ++
+      ["--guard", @guard_control] ++
+      Enum.flat_map(@self_roles, &["--self-role", Atom.to_string(&1)]) ++
+      ["--", release.bin, "start"]
   end
 
   # ————— the role table, and every spelling of it —————
@@ -1481,6 +1490,8 @@ defmodule Cyfr.StackShapeTest do
       {"the runtime's pool not isolated",
        {@dockerfile, ~s("#{pool_spec(runtime)}"), ~s("#{runtime.pool}:#{first}-#{last}")},
        [{@dockerfile, :entrypoint, :release}]},
+      {"the runtime role started as the release",
+       {@dockerfile, ~s("--self-role", "runtime", ), ""}, [{@dockerfile, :entrypoint, :release}]},
       {"the runtime role no longer private",
        {@dockerfile, ~s("#{role_spec(runtime)}"),
         ~s("#{role_spec(%{runtime | private: false})}")}, [{@dockerfile, :entrypoint, :release}]},

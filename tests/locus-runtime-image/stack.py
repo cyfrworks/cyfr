@@ -70,6 +70,13 @@ POOL_FIRST, POOL_LAST = ROLE["first_uid"], ROLE["last_uid"]
 # The runtime role's process: its user and uid, its spawns' homes' root and
 # its run folder.
 SERVICE_UID = ROLE["uid"]
+
+
+def runtime_role(cmd):
+    """Whether a process's command line, its arguments joined by spaces, is the runtime role's: the keeper's own
+    executable as `role runtime`, which it starts for its --self-role."""
+    argv = cmd.split()
+    return len(argv) == 3 and os.path.basename(argv[0]) == "cyfr-locus" and argv[1:] == ["role", "runtime"]
 SERVICE_USER = ROLE["user"]
 HOME_ROOT = ROLE["home_root"]
 RUN_DIR = ROLE["run_dir"]
@@ -332,8 +339,9 @@ class Stack(imagesuite.Stack):
     def uid_processes(self, uid):
         return [p for p in self.processes() if uid in p["uids"]]
 
-    def service_beam_pid(self):
-        return next((p["pid"] for p in self.processes() if p["uids"][0] == SERVICE_UID and "beam.smp" in p["cmd"]), None)
+    def service_pid(self):
+        """The runtime role's process under its uid (`runtime_role`), None when none is listed."""
+        return next((p["pid"] for p in self.processes() if p["uids"][0] == SERVICE_UID and runtime_role(p["cmd"])), None)
 
     def homes(self):
         """The entries of the home root, read as root inside the container."""
