@@ -742,8 +742,9 @@ volumes:
   link-socket:
   # The link service's own: the relay region it runs on, which it chose at
   # its first start. Mounted by it alone (the Dockerfile gives the folder
-  # to app, mode 0700). No backup holds it: a restore onto another
-  # machine, or its removal, chooses a region anew, and a new link.
+  # to app, mode 0700). A snapshot carries the region and a restore puts
+  # it back; its removal with no snapshot to restore chooses a region
+  # anew, and a new link.
   link-state:
   homes:
   # The machines' device: the image's programs as one read-only squashfs,
