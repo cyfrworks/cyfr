@@ -1895,6 +1895,8 @@ type InvitationCreateArgs struct {
 	ThreadId Field[string] `json:"thread_id,omitzero"`
 	// The name offered to the newcomer, filled in on their invitation page; they may choose another (create)
 	Name Field[string] `json:"name,omitzero"`
+	// A private invitation: the request the newcomer's CYFR app shows, cyfr-join/1/<key>. That installation alone reaches this CYFR through its link until the invitation is used, and is on the newcomer's device list after (create)
+	Request Field[string] `json:"request,omitzero"`
 }
 
 // MarshalJSON supplies the operation's fixed action discriminator.

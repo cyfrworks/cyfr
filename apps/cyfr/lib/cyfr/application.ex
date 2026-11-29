@@ -712,6 +712,11 @@ defmodule Cyfr.Application do
         "#{length(change.uncertain_turn_ids)} turns ended uncertain"
     )
 
+    # The restore suspended every install row and ended every open
+    # invitation, so the link's roster is empty: what the link memoized or
+    # holds open is ended, and only the machine's own entry reaches.
+    :ok = Sanctum.Link.changed_all()
+
     # From the committed answer: the recipients of every share it revoked,
     # in other athanors, read what they are offered again.
     Sanctum.Shares.announce_each(nil, :revoked, change.revoked_share_ids)

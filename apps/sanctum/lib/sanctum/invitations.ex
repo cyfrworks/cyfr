@@ -61,7 +61,9 @@ defmodule Sanctum.Invitations do
   the invitation names, under the thread's lock with its issuer's
   standing and seat read there once more (`issuer_seated/1`), the
   thread's people cap counted there too
-  (`Sanctum.SharedThreads.seat_invited/4`), and the identifier's
+  (`Sanctum.SharedThreads.seat_invited/4`), a private invitation's
+  installation as an install row in the redeemer's athanor
+  (`installed/2`), and the identifier's
   allow (`Sanctum.Door.Store.allow_unless_denied/4`), the row `door.allow`
   writes, added by the issuer, noting the invitation, labelled with the
   person's name here when they have one. A deny of the identifier, even
@@ -103,14 +105,20 @@ defmodule Sanctum.Invitations do
   @doc """
   Issue an invitation naming the shared thread `thread_id`, or none
   (`nil`), offering its newcomer `name`, or none (`nil`), a name by
-  `Sanctum.Newcomer.name/1`. Answers the invitation and its code, which is
-  given once and never stored.
+  `Sanctum.Newcomer.name/1`, and, for a private invitation, bound to the
+  one installation of the CYFR app whose `request` it names
+  (`Sanctum.Link.request_key/1`), or none (`nil`): that installation
+  reaches this server through the link until the invitation is redeemed
+  or closes, and its redemption puts it on the redeemer's device list
+  (`Arca.PairedClients.record_install/3`). Answers the invitation and its
+  code, which is given once and never stored.
   """
-  @spec create(Context.t(), String.t() | nil, String.t() | nil) ::
+  @spec create(Context.t(), String.t() | nil, String.t() | nil, String.t() | nil) ::
           {:ok, %{invitation: view(), code: String.t()}} | {:error, term()}
-  def create(%Context{user_id: user_id} = ctx, thread_id, name \\ nil)
+  def create(%Context{user_id: user_id} = ctx, thread_id, name \\ nil, request \\ nil)
       when is_binary(user_id) do
     with :ok <- offered(name),
+         {:ok, tunnel_key} <- bound(request),
          :ok <- issuable(ctx, thread_id) do
       bytes = :crypto.strong_rand_bytes(@code_bytes)
 
@@ -119,13 +127,35 @@ defmodule Sanctum.Invitations do
         issued_by: user_id,
         lifetime_ms: @lifetime_ms,
         thread_id: thread_id,
-        name: name
+        name: name,
+        tunnel_key: tunnel_key
       }
 
       case Arca.Invitations.insert(server(), attrs) do
-        {:ok, row} -> {:ok, %{invitation: view(row, seats(user_id)), code: encode(bytes)}}
-        {:error, reason} -> {:error, unavailable(reason)}
+        {:ok, row} ->
+          :ok = relinked(row)
+          {:ok, %{invitation: view(row, seats(user_id)), code: encode(bytes)}}
+
+        {:error, reason} ->
+          {:error, unavailable(reason)}
       end
+    end
+  end
+
+  # A private invitation puts its key on the link's roster while it is
+  # open: making or revoking one is a standing change of that key, which
+  # the link reads afresh at once, and a revoked one's connections end.
+  defp relinked(%{tunnel_key: <<_::256>> = key}),
+    do: Sanctum.Link.changed([Base.encode16(key, case: :lower)])
+
+  defp relinked(_invitation), do: :ok
+
+  defp bound(nil), do: {:ok, nil}
+
+  defp bound(request) do
+    case Sanctum.Link.request_key(request) do
+      {:ok, peer} -> {:ok, Base.decode16!(peer, case: :lower)}
+      :error -> {:error, :install_request_invalid}
     end
   end
 
@@ -135,6 +165,7 @@ defmodule Sanctum.Invitations do
     with {:ok, _row} <- visible(ctx, id) do
       case Arca.Invitations.revoke(server(), id) do
         {:ok, row} ->
+          :ok = relinked(row)
           {:ok, view(row, seats(user_id))}
 
         {:error, :redeemed} ->
@@ -255,6 +286,9 @@ defmodule Sanctum.Invitations do
              also: &seat_and_allow(&1, person)
            ) do
         {:ok, row} ->
+          # A private invitation's installation stands on the redeemer's
+          # install row from this commit, which the link reads afresh.
+          :ok = Sanctum.Link.changed([])
           joined(row, user_id)
           {:ok, row}
 
@@ -273,6 +307,10 @@ defmodule Sanctum.Invitations do
   defp spent_by(code_hash, %{user_id: user_id}) do
     case Arca.Invitations.by_code_hash(server(), code_hash) do
       {:ok, %{thread_id: thread_id}} when is_binary(thread_id) ->
+        :spend
+
+      # A private invitation lists its installation, whoever redeems it.
+      {:ok, %{tunnel_key: <<_::256>>}} ->
         :spend
 
       {:ok, _no_thread} ->
@@ -338,6 +376,7 @@ defmodule Sanctum.Invitations do
   # then the door's deny read once more.
   defp seat_and_allow(invitation, %{user_id: user_id, identifier: identifier} = person) do
     with :ok <- invited_seat(invitation, user_id),
+         :ok <- installed(invitation, user_id),
          :ok <- allowed(invitation, person) do
       case Sanctum.Door.Store.denied(user_id, identifier) do
         {:ok, false} -> :ok
@@ -360,6 +399,29 @@ defmodule Sanctum.Invitations do
       when is_binary(thread_id) do
     with {:ok, _user} <- issuer(invitation), do: seated(issuer, thread_id)
   end
+
+  # A private invitation's installation, on the redeemer's device list in
+  # their athanor, in the redemption's transaction: an installation
+  # already listed or removed here refuses the redemption, which writes
+  # nothing.
+  defp installed(%{tunnel_key: <<_::256>> = key}, user_id) do
+    with {:ok, %{id: athanor_id}} <- Arca.Athanors.get_by_owner(Prima.Actor.system(), user_id),
+         {:ok, _row} <-
+           Arca.PairedClients.record_install(Prima.Actor.in_athanor(athanor_id), %{
+             user_id: user_id,
+             tunnel_key: key
+           }) do
+      :ok
+    else
+      {:error, :removed} -> {:error, :install_removed}
+      {:error, :conflict} -> {:error, :install_listed}
+      {:error, :not_found} -> {:error, :not_standing}
+      {:error, :database_error} -> {:error, :unavailable}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp installed(_invitation, _user_id), do: :ok
 
   @doc """
   The seat the invitation `invitation` names for the person `user_id`,

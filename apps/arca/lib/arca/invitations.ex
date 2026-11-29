@@ -55,8 +55,10 @@ defmodule Arca.Invitations do
   Write an invitation: `attrs` names its `:code_hash`, the person it is
   `:issued_by`, its `:lifetime_ms`, from which its expiry is set on the
   database's clock, and optionally the shared thread (`:thread_id`) it
-  seats its newcomer in and the `:name` it offers them. The issuer's
-  generation is read from their row (the module doc).
+  seats its newcomer in, the `:name` it offers them, and the
+  `:tunnel_key` (32 bytes) of the one installation of the CYFR app a
+  private invitation is bound to from birth. The issuer's generation is
+  read from their row (the module doc).
 
   An invitation widens who reaches this CYFR, so it is written only by
   the member holding the control plane's slot (`Arca.Repo.owned/2`).
@@ -78,6 +80,7 @@ defmodule Arca.Invitations do
             issuer_generation: generation,
             thread_id: Map.get(fields, :thread_id),
             name: Map.get(fields, :name),
+            tunnel_key: Map.get(fields, :tunnel_key),
             expires_at: DateTime.add(now, fields.lifetime_ms, :millisecond),
             inserted_at: now,
             updated_at: now
@@ -308,13 +311,16 @@ defmodule Arca.Invitations do
         {:issued_by, Prima.PersonId.person?(attrs[:issued_by])},
         {:lifetime_ms, is_integer(lifetime) and lifetime > 0},
         {:thread_id, thread?(attrs[:thread_id])},
-        {:name, is_nil(attrs[:name]) or (is_binary(attrs[:name]) and attrs[:name] != "")}
+        {:name, is_nil(attrs[:name]) or (is_binary(attrs[:name]) and attrs[:name] != "")},
+        {:tunnel_key, is_nil(attrs[:tunnel_key]) or match?(<<_::256>>, attrs[:tunnel_key])}
       ]
       |> Enum.reject(&elem(&1, 1))
       |> Map.new(fn {field, _ok} -> {field, ["is required or malformed"]} end)
 
     if errors == %{},
-      do: {:ok, Map.take(attrs, [:code_hash, :issued_by, :lifetime_ms, :thread_id, :name])},
+      do:
+        {:ok,
+         Map.take(attrs, [:code_hash, :issued_by, :lifetime_ms, :thread_id, :name, :tunnel_key])},
       else: {:error, {:invalid, errors}}
   end
 

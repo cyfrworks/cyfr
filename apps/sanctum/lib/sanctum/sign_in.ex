@@ -950,7 +950,7 @@ defmodule Sanctum.SignIn do
 
       pair = &Sanctum.DeviceUnlock.pair(&1, device, key, head.head_hash)
 
-      with {:ok, user} <- signed_in(identifier, held.admission, head, pair),
+      with {:ok, user} <- signed_in(identifier, held.admission, head, pair, opts),
            do: {:ok, %{purpose: :sign_in, user: learned(user), kid: kid}}
     else
       refused(:wrong_key)
@@ -968,7 +968,7 @@ defmodule Sanctum.SignIn do
        do: refused(:wrong_key)
 
   defp done(%{request: %{purpose: :sign_in}} = held, _answer, identifier, key, head, opts) do
-    with {:ok, user} <- signed_in(identifier, held.admission, head, nil),
+    with {:ok, user} <- signed_in(identifier, held.admission, head, nil, opts),
          {:ok, token} <- session(user, key, head, opts) do
       {:ok, %{purpose: :sign_in, user: named(user, held[:name]), session_token: token}}
     end
@@ -1093,10 +1093,12 @@ defmodule Sanctum.SignIn do
   # The person the identifier names here, or a new one, and what `also`
   # writes for them: in a new person's admission, or once the door
   # admitted a person this CYFR holds.
-  defp signed_in(identifier, admission, head, also) do
+  # A sign-in at the tunnel entry carries its peer to a first person's
+  # setup, which lists that installation (`Sanctum.Newcomer.admit/3`).
+  defp signed_in(identifier, admission, head, also, opts) do
     case Users.get_by_identifier(identifier) do
       {:ok, user} -> with {:ok, user} <- admitted(user, admission), do: also(also, user)
-      {:error, :not_found} -> newcomer(identifier, admission, head, also)
+      {:error, :not_found} -> newcomer(identifier, admission, head, also, tunnel_peer(opts))
       {:error, _unanswered} -> {:error, :unavailable}
     end
   end
@@ -1142,14 +1144,16 @@ defmodule Sanctum.SignIn do
   # A new person: admitted under the request's admission, or as the door
   # admits their identifier. One another answer made meanwhile is the
   # person this answer signs in.
-  defp newcomer(identifier, admission, head, also) do
+  defp tunnel_peer(opts), do: if(opts[:entry] == :tunnel, do: opts[:peer])
+
+  defp newcomer(identifier, admission, head, also, peer) do
     account = %{
       identifier: identifier,
       directory_url: head.directory_url,
       head_hash: head.head_hash
     }
 
-    case Sanctum.Newcomer.admit(admission || :open, account, also: also) do
+    case Sanctum.Newcomer.admit(admission || :open, account, also: also, peer: peer) do
       {:ok, %{person: user}} ->
         {:ok, user}
 

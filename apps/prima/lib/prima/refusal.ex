@@ -1365,6 +1365,12 @@ defmodule Prima.Refusal do
        "Two installations asked with that code, so neither was allowed and both must ask " <>
          "again. Paste the whole request instead of typing the code."}
 
+  defp row(:link_unavailable),
+    do:
+      {:unavailable,
+       "This CYFR's link is not connected yet, so a private invitation cannot be made now. " <>
+         "Try again in a minute."}
+
   defp row(:install_listed),
     do: {:conflict, "That installation of the CYFR app is already on this CYFR's device list."}
 

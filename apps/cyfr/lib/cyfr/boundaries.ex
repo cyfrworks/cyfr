@@ -466,7 +466,7 @@ defmodule Cyfr.Boundaries do
         Sanctum Sanctum.ApiKey Sanctum.Attach Sanctum.Authority Sanctum.Caller
         Sanctum.Catalog Sanctum.Cipher Sanctum.Consent Sanctum.Context Sanctum.Decisions
         Sanctum.Egress Sanctum.ExecutionStanding Sanctum.Gate Sanctum.IdentityFreshness
-        Sanctum.Network Sanctum.Policy Sanctum.Provisioning Sanctum.Proxy
+        Sanctum.Link Sanctum.Network Sanctum.Policy Sanctum.Provisioning Sanctum.Proxy
         Sanctum.Questions Sanctum.Refusals Sanctum.RunningTasks
         Sanctum.Session Sanctum.Shares Sanctum.SharedThreads Sanctum.Tenancy
         Sanctum.TinctureAccess Sanctum.Vault Sanctum.VaultReader
@@ -474,7 +474,8 @@ defmodule Cyfr.Boundaries do
       reason:
         "the glue and application namespace: boot wiring, the operation table, " <>
           "admission, the invoke budget, the vault edge a run is attached with, and " <>
-          "the policy record of every admission. The programs controller " <>
+          "the policy record of every admission. A declared restore's commit ends what " <>
+          "the link held open (`Sanctum.Link.changed_all/0`). The programs controller " <>
           "(`Opus.Programs`) posts to the backends service through `Sanctum.Egress` and " <>
           "checks a program's env templates from the vault's metadata " <>
           "(`Sanctum.Vault.disclosed?/2`) before it unseals any. " <>
@@ -644,8 +645,8 @@ defmodule Cyfr.Boundaries do
           "ingress plugs (`CyfrWeb.Plugs.*`), which are the auth fabric's own " <>
           "ingress — a wide roster is the entry point doing its job. " <>
           "`Sanctum.Link` is the tunnel listener's decision of each peer's reach, its " <>
-          "control channel (`CyfrWeb.Ingress.LinkControl`), and a pasted request the " <>
-          "console reads. " <>
+          "control channel (`CyfrWeb.Ingress.LinkControl`), and the link and a pasted " <>
+          "request the console shows and reads. " <>
           "`Sanctum` bare is the address of the listener a request came in by " <>
           "(`address/1`): the one origin the ingress lets a socket's request carry " <>
           "(`CyfrWeb.Ingress`) and the MCP origin check allows beside its extras " <>
@@ -2060,10 +2061,13 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Invitations" => [code_hash: 1, lookup: 1],
     # The device list's roster: the tunnel listener decides each peer's
     # reach and tracks its sockets, its control channel answers the link
-    # service, and the console reads a pasted request.
+    # service, the console shows the link and reads a pasted request, and
+    # a declared restore's commit ends what the link held open.
     "Sanctum.Link" => [
       admit: 1,
+      changed_all: 0,
       channel_open: 1,
+      link: 0,
       reach: 1,
       reconcile: 1,
       request_key: 1,
