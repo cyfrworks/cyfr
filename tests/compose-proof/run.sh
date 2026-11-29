@@ -3004,7 +3004,7 @@ runtime_case() {
 # Beside it lies a name of the longest the restore writes back, 4,095
 # bytes as the archive names it from the kept root (keptNameMax in
 # apps/codex/cmd/snapshot_homes.go), which comes back too; then one byte
-# longer refuses the next backup, which starts the stack again. Every file
+# longer refuses the next backup before it stops anything. Every file
 # here is empty but the sign-in: nothing written is large.
 kept_folder_round_trip() {
   local volume file sign_in before after status long shapes
@@ -3076,18 +3076,18 @@ kept_folder_round_trip() {
   ok "a 0555 folder with a 0444 file, a 0000 folder with a file, a link in a 0555 folder and one file under two names in two 0700 folders are back, each entry's owner, group, mode, link and bytes as they were"
   ok "the sign-in is back: $(printf '%s' "$after" | head -n 1) (uid, gid, mode, bytes), its bytes the same, and the name of 4,095 bytes with it"
 
-  step "a name of 4,096 bytes in a person's kept folder refuses cyfr backup, which starts the stack again"
+  step "a name of 4,096 bytes in a person's kept folder refuses cyfr backup before it stops anything"
   await_healthy
   kept_long 64 || fail "the name past the limit could not be written"
   status=0
   cli_run homes-long backup || status=$?
   [ "$status" -ne 0 ] || fail "cyfr backup took a snapshot of a name no restore can write back: $(tail -n 20 "$WORK/homes-long.log")"
   grep -qF "the folders programs keep hold a path too long for a restore to put back, in a folder the keeper has no record of" "$WORK/homes-long.log" &&
-    grep -qF "The stack was started again" "$WORK/homes-long.log" ||
+    grep -qF "; nothing was stopped or changed" "$WORK/homes-long.log" ||
     fail "cyfr backup refused otherwise: $(tail -n 20 "$WORK/homes-long.log")"
   ! grep -q 'llllllll\|dddddddd' "$WORK/homes-long.log" || fail "the refusal says a name from the person's folder"
   await_healthy
-  ok "cyfr backup refused it in its own words and started the stack again"
+  ok "cyfr backup refused it in its own words before it stopped anything, and the stack runs"
 }
 
 # ---------------------------------------------------------------------------
