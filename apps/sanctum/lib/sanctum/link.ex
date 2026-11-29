@@ -42,7 +42,7 @@ defmodule Sanctum.Link do
   A socket a tunnel peer opens is tracked by its peer (`track/2`, the
   tunnel listener's): when the peer's standing ends, every one is ended at
   once, and the link service is told to drop the peer (`drop` on every
-  open control channel, `Emissary.Web.LinkControl`), which neither
+  open control channel, `CyfrWeb.Ingress.LinkControl`), which neither
   waits on. A control channel's `peers` is reconciled the same way: each
   reported peer that does not stand is dropped (`reconcile/1`). The link
   the service sends when its channel opens is kept for whoever shows it

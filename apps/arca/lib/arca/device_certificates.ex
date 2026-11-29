@@ -262,19 +262,20 @@ defmodule Arca.DeviceCertificates do
   end
 
   @doc false
-  @spec standing_count!(String.t(), String.t()) :: non_neg_integer()
-  # How many certificates of the paired client `client_id` in `athanor_id`
-  # still stand (not revoked, not expired), read in the caller's transaction.
+  @spec standing_count!(Prima.Actor.t(), String.t()) :: non_neg_integer()
+  # How many certificates of the paired client `client_id` in the actor's
+  # athanor still stand (not revoked, not expired), read in the caller's
+  # transaction.
   # arca:db-raise-ok a transaction step: its callers rescue around it.
-  def standing_count!(athanor_id, client_id) do
+  def standing_count!(%Prima.Actor{athanor_id: athanor_id} = actor, client_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(client_id) do
     now = Arca.ServerMetaStorage.now!()
 
     Arca.Repo.aggregate(
       from(c in DeviceCertificate,
-        where:
-          c.athanor_id == ^athanor_id and c.paired_client_id == ^client_id and
-            c.state != "revoked" and c.expires_at > ^now
-      ),
+        where: c.paired_client_id == ^client_id and c.state != "revoked" and c.expires_at > ^now
+      )
+      |> QueryHelpers.where_tenant(actor),
       :count
     )
   end

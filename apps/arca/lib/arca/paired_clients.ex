@@ -838,7 +838,7 @@ defmodule Arca.PairedClients do
         |> Enum.map(&{&1.athanor_id, &1.paired_client_id})
         |> Enum.uniq()
         |> Enum.filter(fn {athanor_id, client_id} ->
-          DeviceCertificates.standing_count!(athanor_id, client_id) == 0
+          DeviceCertificates.standing_count!(Prima.Actor.in_athanor(athanor_id), client_id) == 0
         end)
         |> Enum.flat_map(fn {athanor_id, client_id} ->
           PairedClient

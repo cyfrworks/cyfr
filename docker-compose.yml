@@ -479,12 +479,11 @@ services:
       - CYFR_LINK_REGION=${CYFR_LINK_REGION:-}
       - CYFR_PORT=${CYFR_PORT:-4000}
       - CYFR_LINK_SOCKET=/run/cyfr-link/endpoint.sock
-      # Whether an admitted installation is told this container's own
-      # interface addresses beside the public address and port its relay
-      # sees, so both ends can try a direct path before the relay: false
-      # tells them, true tells none and every connection goes through the
-      # relay. This line alone decides it.
-      - TS_DEBUG_OMIT_LOCAL_ADDRS=false
+      # An admitted installation is told the public address and port the
+      # relay's STUN sees, never this container's own interface addresses,
+      # which on Docker's bridge network no other machine can use. This
+      # line alone decides it: false would tell them too.
+      - TS_DEBUG_OMIT_LOCAL_ADDRS=true
     volumes:
       - link-socket:/run/cyfr-link
     networks:

@@ -142,7 +142,10 @@ defmodule Sanctum.LinkTest do
     test "every service message decodes, and every refusal is no message" do
       for %{"from" => "service", "message" => message, "why" => why} <- @vectors["messages"],
           do:
-            assert(Emissary.Web.LinkControl.decode(Jason.encode!(message)) == {:ok, message}, why)
+            assert(
+              CyfrWeb.Ingress.LinkControl.decode(Jason.encode!(message)) == {:ok, message},
+              why
+            )
 
       # No service message but these three, each with exactly its fields.
       key = hd(@vectors["names"])["public"]
@@ -158,7 +161,7 @@ defmodule Sanctum.LinkTest do
             ~s([{"type": "admit", "key": "#{key}"}]),
             ""
           ],
-          do: assert(Emissary.Web.LinkControl.decode(text) == :error, text)
+          do: assert(CyfrWeb.Ingress.LinkControl.decode(text) == :error, text)
 
       assert @vectors["control"] == %{
                "path" => "/link/control",

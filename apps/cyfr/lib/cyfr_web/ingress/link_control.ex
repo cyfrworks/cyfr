@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Emissary.Web.LinkControl do
+defmodule CyfrWeb.Ingress.LinkControl do
   @moduledoc """
   The link service's control channel, `cyfr-link-control/v1`: one
   WebSocket from the link service to `/link/control` on the tunnel

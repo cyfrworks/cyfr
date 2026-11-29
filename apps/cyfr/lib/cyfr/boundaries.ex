@@ -630,7 +630,7 @@ defmodule Cyfr.Boundaries do
         Sanctum Sanctum.Annotations Sanctum.ApiKey Sanctum.BearerToken Sanctum.Caller
         Sanctum.Catalog Sanctum.ClientIp Sanctum.Consent
         Sanctum.Context Sanctum.Decisions
-        Sanctum.DeviceUnlock Sanctum.Door Sanctum.Gate Sanctum.Invitations
+        Sanctum.DeviceUnlock Sanctum.Door Sanctum.Gate Sanctum.Invitations Sanctum.Link
         Sanctum.Newcomer Sanctum.Pairing Sanctum.PolicyLog
         Sanctum.Refusals Sanctum.RequestLog Sanctum.Session
         Sanctum.SharedThreads Sanctum.SignIn
@@ -643,6 +643,8 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.Caller` and `Sanctum.Context` alone) and the web tier's shared " <>
           "ingress plugs (`CyfrWeb.Plugs.*`), which are the auth fabric's own " <>
           "ingress — a wide roster is the entry point doing its job. " <>
+          "`Sanctum.Link` is the tunnel listener's decision of each peer's reach and its " <>
+          "control channel (`CyfrWeb.Ingress.LinkControl`). " <>
           "`Sanctum` bare is the address of the listener a request came in by " <>
           "(`address/1`): the one origin the ingress lets a socket's request carry " <>
           "(`CyfrWeb.Ingress`) and the MCP origin check allows beside its extras " <>
@@ -1951,7 +1953,11 @@ defmodule Cyfr.Boundaries do
       from_connect_info: 1,
       ingress: 1,
       ingress_from_connect_info: 1,
+      peer: 1,
+      peer?: 1,
+      peer_from_connect_info: 1,
       put_ingress: 2,
+      put_peer: 1,
       resolve: 1
     ],
     # A tincture version's frame opens, and its data routes answer, under
@@ -2051,6 +2057,17 @@ defmodule Cyfr.Boundaries do
     ],
     "Sanctum.IdentityFreshness" => [sweep: 1],
     "Sanctum.Invitations" => [code_hash: 1, lookup: 1],
+    # The device list's roster: the tunnel listener decides each peer's
+    # reach and tracks its sockets, and its control channel answers the
+    # link service.
+    "Sanctum.Link" => [
+      admit: 1,
+      channel_open: 1,
+      reach: 1,
+      reconcile: 1,
+      secret?: 1,
+      track: 2
+    ],
     "Sanctum.Namespace" => [lookup_status: 1],
     "Sanctum.Mount" => [granted_to: 2, orphaned_homes: 1],
     "Sanctum.Network" => [pin: 2, validate_redirect_url: 2],

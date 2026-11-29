@@ -60,7 +60,7 @@ defmodule CyfrWeb.Ingress do
   socket's upgrade among them (`tests/fixtures/link.json`'s `control`):
 
     * `/link/control` is the link service's control channel
-      (`Emissary.Web.LinkControl`), the one request that carries no peer:
+      (`CyfrWeb.Ingress.LinkControl`), the one request that carries no peer:
       one that names a peer, or does not carry the link's secret, is
       refused 403.
     * Every other request names its peer in exactly one well-formed
@@ -256,7 +256,7 @@ defmodule CyfrWeb.Ingress do
 
     case conn.path_info do
       ["link", "control"] ->
-        Emissary.Web.LinkControl.call(conn)
+        CyfrWeb.Ingress.LinkControl.call(conn)
 
       path ->
         case Sanctum.ClientIp.put_peer(conn) do

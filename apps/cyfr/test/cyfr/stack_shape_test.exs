@@ -2104,7 +2104,7 @@ defmodule Cyfr.StackShapeTest do
                "CYFR_LINK_REGION=${CYFR_LINK_REGION:-}",
                "CYFR_PORT=${CYFR_PORT:-4000}",
                socket,
-               "TS_DEBUG_OMIT_LOCAL_ADDRS=false"
+               "TS_DEBUG_OMIT_LOCAL_ADDRS=true"
              ])
 
     assert socket in parsed["services"]["cyfr"]["environment"]
