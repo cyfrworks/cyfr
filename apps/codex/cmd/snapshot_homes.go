@@ -243,9 +243,12 @@ func (u *updater) longNames(ctx context.Context) error {
 }
 
 // keptOwner names the person whose kept folder folder is: the athanor the
-// keeper's record for it names, where that record is there and names the
-// athanor whose folder name it is; else that the keeper has no record of
-// it.
+// keeper's record for it names, where that record is there, no larger
+// than the keeper writes one, and names an athanor's id (athanorID) whose
+// folder name it is; else that the keeper has no record of it. An edited
+// record restored from an edited archive can hold any text: only an id of
+// the grammar is said, and the grammar bounds the length and the bytes,
+// not the words.
 func (u *updater) keptOwner(ctx context.Context, folder string) string {
 	unknown := "a folder the keeper has no record of"
 	if !personFolder.MatchString(folder) {
@@ -254,16 +257,20 @@ func (u *updater) keptOwner(ctx context.Context, folder string) string {
 	var record bytes.Buffer
 	err := u.runStack(ctx, stackCall{kept: true, mayFail: true, consume: func(r io.Reader) error {
 		tr := tar.NewReader(r)
-		if _, err := tr.Next(); err != nil {
+		h, err := tr.Next()
+		if err != nil {
 			return err
 		}
-		_, err := io.Copy(&record, io.LimitReader(tr, 1<<20))
+		if h.Size > keptRecordMax {
+			return errors.New("the record is larger than the keeper writes one")
+		}
+		_, err = io.Copy(&record, io.LimitReader(tr, keptRecordMax))
 		return err
 	}}, "tar", "-C", keptRoot, "-cf", "-", "--", ".disks/"+folder+".json")
 	var disk struct {
 		Athanor string `json:"athanor"`
 	}
-	if err != nil || json.Unmarshal(record.Bytes(), &disk) != nil {
+	if err != nil || json.Unmarshal(record.Bytes(), &disk) != nil || !athanorID.MatchString(disk.Athanor) {
 		return unknown
 	}
 	if sum := sha256.Sum256([]byte(disk.Athanor)); hex.EncodeToString(sum[:]) != folder {
@@ -271,6 +278,16 @@ func (u *updater) keptOwner(ctx context.Context, folder string) string {
 	}
 	return "the kept folder of athanor " + strconv.Quote(disk.Athanor)
 }
+
+// athanorID is an athanor's id as every Locus wire gives it and the keeper
+// records it: 1 to 256 printable ASCII bytes, no space. The keeper's
+// protocol and Prima.RunnerControl hold the same grammar; the three are
+// held to tests/fixtures/keeper_protocol.json's athanor_ids.
+var athanorID = regexp.MustCompile(`^[\x21-\x7E]{1,256}$`)
+
+// keptRecordMax is the most a disk's record may be: the keeper reads no
+// larger one (maxRecordBytes, apps/locus/keeper/internal/home/disk.go).
+const keptRecordMax = 1 << 20
 
 // personFolder is a person's folder's name on the kept-homes mount: the
 // SHA-256 of their athanor's id, in lowercase hex.
