@@ -9,7 +9,8 @@
 //! and the engine that runs a subtree on them: the loop over a runner's
 //! assignments (`subtree`), one attempt from attach to close (`attempt`),
 //! the engine and its bounds (`engine`), what a component imports
-//! (`imports`) and the runner's own sentences (`words`).
+//! (`imports`), the runner's own system-call filter (`filter`) and its
+//! own sentences (`words`).
 
 #![forbid(unsafe_code)]
 
@@ -19,6 +20,7 @@ pub mod auth;
 pub mod authority;
 pub mod control;
 pub mod engine;
+pub mod filter;
 pub mod host;
 pub mod imports;
 pub mod relay;

@@ -442,8 +442,8 @@ func TestTheLogKeepsItsLevelsLines(t *testing.T) {
 		level string
 		want  string
 	}{
-		{"debug", "[Locus] warning: w\n[Locus] error: e\n"},
-		{"info", "[Locus] warning: w\n[Locus] error: e\n"},
+		{"debug", "[Locus] info: i\n[Locus] warning: w\n[Locus] error: e\n"},
+		{"info", "[Locus] info: i\n[Locus] warning: w\n[Locus] error: e\n"},
 		{"notice", "[Locus] warning: w\n[Locus] error: e\n"},
 		{"warning", "[Locus] warning: w\n[Locus] error: e\n"},
 		{"error", "[Locus] error: e\n"},
@@ -452,6 +452,7 @@ func TestTheLogKeepsItsLevelsLines(t *testing.T) {
 	} {
 		var out bytes.Buffer
 		l := NewLog(&out, c.level, "text")
+		l.Info("i")
 		l.Warn("w")
 		l.Error("e")
 		if out.String() != c.want {

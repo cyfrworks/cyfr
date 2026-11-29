@@ -507,8 +507,14 @@ defmodule Cyfr.RuntimeConfigWiringTest do
 
           expected_url =
             case access["browser"] do
-              "none" -> [scheme: "http", host: "#{@link["name"]}.localhost", port: port]
-              _addressed -> [scheme: "https", host: access["head"]["host"], port: 443]
+              "none" ->
+                [scheme: "http", host: "#{@link["name"]}.localhost", port: port]
+
+              # The browser address's host and port: 443, or the port a
+              # person's own proxy serves on.
+              _addressed ->
+                %URI{host: host, port: port} = URI.parse(access["browser_address"])
+                [scheme: "https", host: host, port: port]
             end
 
           assert endpoint[:url] == expected_url, name

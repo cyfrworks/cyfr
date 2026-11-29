@@ -111,6 +111,10 @@ defmodule Prima.NetworkTest do
              Prima.AttachedRequest.read(Map.put(request, "headers", [["accept", "*/*"]]))
   end
 
+  test "the connect limit is tests/fixtures/host_api.json's" do
+    assert @vectors["connect_timeout_ms"] === Network.connect_timeout_ms()
+  end
+
   test "the credential roster is tests/fixtures/host_api.json's" do
     assert @vectors["credential_headers"] == Network.credential_headers()
   end

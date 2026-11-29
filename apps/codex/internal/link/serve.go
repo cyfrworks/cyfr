@@ -204,6 +204,14 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 			return nil, err
 		}
 	}
+	// A start that fails on a kept region says so, whatever failed: the
+	// region may be the reason, and its file is the one way to another.
+	failed := func(err error) error {
+		if kept == 0 {
+			return err
+		}
+		return fmt.Errorf("%w (on relay region %d, kept in %s; removing that file chooses a region anew, which is a new link to give every installation)", err, kept, cfg.RegionFile)
+	}
 	s := &Service{
 		cfg:    cfg,
 		logf:   cfg.Logf,
@@ -226,7 +234,7 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 	}
 	if err := ci.Expand(ctx, opts...); err != nil {
 		s.cancel()
-		return nil, fmt.Errorf("choose the relay region: %w", err)
+		return nil, failed(fmt.Errorf("choose the relay region: %w", err))
 	}
 	reg := ci.Region[0]
 	s.region = reg.RegionID
@@ -247,7 +255,7 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 	if err != nil {
 		s.cancel()
 		s.srv.Close()
-		return nil, fmt.Errorf("serve the tunnel port: %w", err)
+		return nil, failed(fmt.Errorf("serve the tunnel port: %w", err))
 	}
 	s.ln = &peerListener{Listener: ln, s: s}
 	s.link = Link{Port: int(cfg.Port), Tailcat: s.srv.TailcatAddr()}.String()

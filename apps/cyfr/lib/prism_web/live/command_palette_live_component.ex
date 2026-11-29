@@ -451,7 +451,11 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
             <input
               type="text"
               name="value"
-              placeholder="Search pages, components, requests…  (Esc to close)"
+              placeholder={
+                if Prism.Labels.dev?(assigns[:ui_mode]),
+                  do: "Search pages, components, requests…  (Esc to close)",
+                  else: "Search pages, apps, threads…  (Esc to close)"
+              }
               value={@query}
               phx-keyup="search"
               phx-target={@myself}

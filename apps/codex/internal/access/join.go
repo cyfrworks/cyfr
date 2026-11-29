@@ -391,7 +391,7 @@ func (e *Engine) startJoinContainer(ctx context.Context, a *joinAttempt) (string
 		seconds = 1
 	}
 	name := e.project + "-tailnet-join-" + a.JoinID[:12]
-	args := []string{"run", "-d"}
+	args := ContainerRun("-d")
 	if a.Key {
 		args = append(args, "-i")
 	}

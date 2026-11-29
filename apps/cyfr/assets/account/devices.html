@@ -19,7 +19,7 @@
 </section>
 <section id="ask" hidden>
 <h1>Your devices</h1>
-<p>Use your passkey to see the passkeys and devices on your account.</p>
+<p>Use your passkey to see, add or remove the passkeys and devices on your account.</p>
 <div class="actions"><button type="button" class="primary" id="open">Use your passkey</button></div>
 <p class="error" id="ask-error" role="alert" hidden></p>
 <div id="ways" hidden>
@@ -30,6 +30,13 @@
 <h1>Your devices</h1>
 <ul class="keys" id="keys"></ul>
 <p class="hint">To remove the passkey you are using, use another passkey, a device or <a href="recover">your recovery code</a>.</p>
+<h2>Add a passkey</h2>
+<p class="hint">A passkey on another device or password manager works beside the one you used. You confirm the change with the passkey you used.</p>
+<label for="passkey-name">Your account's name</label>
+<div class="name"><span>@</span><input id="passkey-name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="39"></div>
+<p class="hint">The new passkey shows this name when you pick it.</p>
+<div class="actions"><button type="button" class="primary" id="add-passkey">Add a passkey</button></div>
+<p class="hint" id="add-note" hidden></p>
 <p class="error" id="list-error" role="alert" hidden></p>
 </section>
 </main>

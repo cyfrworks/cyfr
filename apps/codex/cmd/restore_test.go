@@ -148,6 +148,7 @@ case "$1" in
         case "$*" in *compose.project=*) answer "network-ours-$n" ;; *) answer "network-all-$n" ;; esac ;;
     esac ;;
   rm) answer rm ;;
+  volume) answer volume ;;
   image) answer image ;;
   pull) answer pull ;;
   run)
@@ -1109,8 +1110,8 @@ func TestRestoreLoadsTheDumpWithoutTheURLOnArgv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore: %v\n%s", err, out)
 	}
-	probe := `run --rm -i --network host ` + pgClientImages[18] + ` sh -c IFS= read -r CYFR_UPDATE_PG_URL && exec psql "$CYFR_UPDATE_PG_URL" -tAc "SHOW server_version_num"`
-	load := "run --rm -i --network host " + pgClientImages[17] + " sh -c " + restoreScript
+	probe := `run --ulimit core=1:1 --rm -i --network host ` + pgClientImages[18] + ` sh -c IFS= read -r CYFR_UPDATE_PG_URL && exec psql "$CYFR_UPDATE_PG_URL" -tAc "SHOW server_version_num"`
+	load := "run --ulimit core=1:1 --rm -i --network host " + pgClientImages[17] + " sh -c " + restoreScript
 	log := r.log()
 	at := func(line string) int { return slices.Index(log, line) }
 	config, live, mark := at(r.stagedConfig()), at(profiles+testOffline+testLive), at(profiles+testOffline+testMark)

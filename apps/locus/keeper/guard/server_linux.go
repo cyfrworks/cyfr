@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/cyfr/locus/keeper/internal/logx"
+	"github.com/cyfr/locus/keeper/internal/stage"
 )
 
 // Exit statuses of `cyfr-locus guard-control` and `cyfr-locus guard-check`.
@@ -69,6 +70,12 @@ const (
 //	                             at MachineNames:53
 func Main(args []string) int {
 	log := logx.New("cyfr-guard")
+	// First, as the keeper's own start: the guard's memory holds every
+	// routed space's names and routes, and its iptables children inherit
+	// the limit.
+	if !stage.StartWithoutCoreDumps(log) {
+		return ExitConfig
+	}
 	if len(args) != 0 {
 		log.Error("usage: cyfr-locus guard-control, configured by its environment")
 		return ExitUsage

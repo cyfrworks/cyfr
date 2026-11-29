@@ -42,7 +42,8 @@ import (
 // TestMain gives the test binary the commands spawns run as `<helper> …`:
 // `hold` and `mapped` are the memory tests', `fill` the relay's end's,
 // `mounts` and `queue` the space tests', `dial`, `ask` and `own` the network tests',
-// `role` a role's process (roleHelper).
+// `role` a role's process (roleHelper), `crash` and `limits` the core
+// tests' (core_linux_test.go).
 // The keeper under test starts its own helpers, `stage`, `relay`, `retire`
 // and `home`, from a plain build of cyfr-locus (keeperBinary).
 func TestMain(m *testing.M) {
@@ -66,6 +67,11 @@ func TestMain(m *testing.M) {
 			os.Exit(queue(os.Args[2:]))
 		case "role":
 			os.Exit(roleHelper(os.Args[2:]))
+		case "crash":
+			os.Exit(crash())
+		case "limits":
+			fmt.Println(coreLimit())
+			os.Exit(0)
 		}
 	}
 	os.Exit(m.Run())
@@ -291,6 +297,11 @@ func newKeeperOf(t *testing.T, reach string) *keeper {
 	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
 		t.Fatal(err)
 	}
+	// serve.Main's first step, which every process the keeper starts
+	// inherits.
+	if err := stage.ForbidCoreDumps(); err != nil {
+		t.Fatal(err)
+	}
 
 	base, err := os.MkdirTemp("", "cyfr-locus-")
 	if err != nil {
@@ -384,6 +395,7 @@ func newKeeperOf(t *testing.T, reach string) *keeper {
 		keptOps:   map[int]*sync.Mutex{},
 		ended:     make(chan struct{}),
 		ledger:    admission.New(testWork, true),
+		runner:    admission.Processors[admission.Runner],
 	}
 	c := testClient(os.NewFile(uintptr(fds[0]), "channel"), spec, Account{UID: 65534, GID: 65534, Name: "nobody"})
 	c.role.homeRoot = homes
@@ -491,7 +503,7 @@ func (k *keeper) spawn(t *testing.T, id, script string, env map[string]string, c
 func boundAt(t *testing.T, memoryBytes uint64) {
 	t.Helper()
 	before := limitsOf
-	limitsOf = func(string, uint64) admission.Limits {
+	limitsOf = func(string, uint64, uint64) admission.Limits {
 		return admission.Limits{MemoryBytes: memoryBytes, Processors: 1}
 	}
 	t.Cleanup(func() { limitsOf = before })
@@ -521,7 +533,13 @@ func spawnRequest(t *testing.T, attach, id, script string, env map[string]string
 // spawnBounded is spawn with the given memory bound.
 func (k *keeper) spawnBounded(t *testing.T, id, script string, env map[string]string, control bool, memoryBytes uint64) (string, int, *relayConn) {
 	t.Helper()
-	req := spawnRequest(t, k.attach, id, script, env, control, memoryBytes)
+	return k.spawnOf(t, id, spawnRequest(t, k.attach, id, script, env, control, memoryBytes))
+}
+
+// spawnOf places and starts the spawn req asks for, of the place id, and
+// answers its spawn id, its uid and its relay's connection, attached.
+func (k *keeper) spawnOf(t *testing.T, id string, req *protocol.Request) (string, int, *relayConn) {
+	t.Helper()
 	k.handleSpawn(t, req)
 
 	spawned := k.reply(t)
@@ -860,6 +878,35 @@ func TestServeRefusesNoKeyAndAnUnreadableBoundByName(t *testing.T) {
 	code, logged = mainLogs(t, args)
 	if code != ExitConfig || !strings.Contains(logged, "LOCUS_CORE_RESERVE_BYTES is not a count of bytes") || strings.Contains(logged, "2G") || strings.Contains(logged, "secret-key") {
 		t.Fatalf("an unreadable reserve: exit %d, logged %q", code, logged)
+	}
+}
+
+// A keeper given runners' processors its floor's role cannot give them
+// refuses its boot by the setting's name and its ceiling, never its value,
+// before it looks at its privileges; the processors of a role that keeps no
+// floor are not its to read.
+func TestServeRefusesRunnersProcessorsPastTheCeiling(t *testing.T) {
+	const args = "--role runtime:10011:4200:runner:private:floor --role builds:10012:4100:build --pool runner:30101-30108:relay --pool build:30001-30016:routed --home-root /var/lib/locus/homes --guard /run/g -- /app/bin/locus start"
+	t.Setenv("LOCUS_RUNTIME_KEY", "secret-key")
+	t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "4")
+	t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "4")
+	code, logged := mainLogs(t, args)
+	ceiling := fmt.Sprintf("role runtime: LOCUS_RUNTIME_RUNNER_PROCESSORS is not a whole number from 1 to %d, the processors a runner may have here: ", min(runtime.NumCPU(), 3))
+	if code != ExitConfig || !strings.Contains(logged, "refusing to start: "+ceiling) || strings.Contains(logged, "secret-key") {
+		t.Fatalf("runners past the ceiling: exit %d, logged %q", code, logged)
+	}
+	t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "four")
+	code, logged = mainLogs(t, args)
+	if code != ExitConfig || !strings.Contains(logged, ceiling) || strings.Contains(logged, "four") {
+		t.Fatalf("unreadable runners' processors: exit %d, logged %q", code, logged)
+	}
+	// Read past every role, the boot stops at the missing key, the next
+	// check, and not at the builds role's variable.
+	t.Setenv("LOCUS_RUNTIME_KEY", "")
+	t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "")
+	t.Setenv("LOCUS_BUILDS_RUNNER_PROCESSORS", "four")
+	if code, logged = mainLogs(t, args); code != ExitConfig || !strings.Contains(logged, "no role's key is set") || strings.Contains(logged, "RUNNER_PROCESSORS") {
+		t.Fatalf("the builds role's own variable: exit %d, logged %q", code, logged)
 	}
 }
 

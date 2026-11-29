@@ -3,22 +3,29 @@
 
 defmodule Aqua.ConsentStatus do
   @moduledoc """
-  Whether the consent this athanor signed still covers what the shipped
-  source grants — for the Aqua soul and its crew, which are agent
-  sources, and for the athanor's own formulas, which a person may bring.
+  Whether the consent this athanor signed still covers what the source
+  asks for — for the Aqua soul and its crew, which are agent sources, and
+  for the athanor's own formulas, which a person may bring.
 
   The chain authority checks every in-chain call against the consent blob
-  the athanor froze, not against the manifest on disk. A seed upgrade that
-  adds an action to `caps.tools` therefore leaves an athanor consented
-  against the older manifest with a policy that names the action and a
-  click that is "Denied by chain authority" — silently, until someone
-  re-consents. This names the gap so a page can say so.
+  the athanor froze, not against the manifest on disk. A source whose ask
+  moved since the consent (a seed upgrade, an edit of the source, a change
+  of the tool catalog an ask expands against, an installed dependency)
+  moved the shape the consent was minted against, and the consent no
+  longer answers for it at all (`:stale`). A consent that still answers
+  may grant less than the source asks for: a re-grant opens with what the
+  grant before it held ticked and what it did not hold unticked
+  (`Sanctum.Consent.Plan.head_narrowing/4`), so a box left unticked leaves
+  that out, and a call that needs it is "Denied by chain authority". This
+  names that gap so a page can say what is left out (`stale_refs/1`).
 
   The sources are the component domain's facts
   (`Compendium.agent_source_refs/1`, `Compendium.local_formula_refs/1`),
-  what a source declares is read through consent's own derivation
-  (`Sanctum.Consent.ShapeDerivation`), and what was consented is the
-  authority a turn would pin (`Opus.authority_for/3`). A source
+  what was consented is the authority a turn would pin
+  (`Opus.authority_for/3`), and what a grant leaves out is consent's own
+  comparison of the head with the ask as it stands
+  (`Sanctum.Consent.ShapeDiff`): what the ask names that the head does not
+  grant, the same values a re-grant's sheet opens unticked. A source
   that cannot be read is a typed refusal, never a silent absence: a page
   that cannot tell says so rather than showing a clean bill. The status
   grants nothing; it only reports.
@@ -30,20 +37,55 @@ defmodule Aqua.ConsentStatus do
   @typedoc """
   What stands between a source and the authority a turn pins.
 
-    * `:current` — the consented set covers what the shipped source
-      declares.
-    * `{:drifted, actions}` — the consent predates the source and lacks
-      these actions.
-    * `:stale` — the consent no longer answers for the athanor's closure
-      at all, which is what installing a dependency does to it: a turn is
-      refused `consent_required` until its person consents again.
+    * `:current` — the consent covers what the source asks for.
+    * `{:narrowed, gaps}` — the consent answers for the source as it
+      stands but leaves out part of what it asks for (`t:gaps/0`).
+    * `:stale` — the consent no longer answers for the source or its
+      closure at all, which is what a source asking for something else
+      and installing a dependency do to it: a turn is refused
+      `consent_required` until its person consents again.
     * `:absent` — there is no one consent to judge: no source row, no
       default profile, a profile that needs consent or is revoked, more
       than one candidate, or a closure whose dependencies are not all
       installed. An absent consent is the bootstrap's or the setup's to
-      make, not a drift.
+      make, neither stale nor narrowed.
   """
-  @type state :: :current | :absent | :stale | {:drifted, [String.t()]}
+  @type state :: :current | :absent | :stale | {:narrowed, gaps()}
+
+  @typedoc """
+  What a grant leaves out of what its source asks for: `actions`, the
+  source's own actions it asks for and the grant does not hold (its tool
+  actions, and `native_search`, the provider's own search); `parts`, each
+  node of its closure other than the source, a component it runs on
+  (Aqua's `files` and `http` catalysts), whose grant leaves out something
+  it asks for, by ref, sorted; and `hands`, each entry of the source's
+  list whose actions run on one of those `parts` (`Aqua.Hands`: Files and
+  Storage on `files`, the web on `http`), with that part's ref.
+  """
+  @type gaps :: %{
+          actions: [String.t()],
+          parts: [String.t()],
+          hands: %{String.t() => String.t()}
+        }
+
+  @typedoc """
+  A source `stale_refs/1` names: its `ref`, its `state`, what its grant
+  leaves out (`gaps`: for a stale grant, what the ask moved past it), and
+  the grant compared (`profile_id`, nil when a refusal names none), so a
+  page opens that grant again and no other.
+  """
+  @type row :: %{
+          ref: String.t(),
+          state: :stale | :narrowed,
+          gaps: gaps(),
+          profile_id: String.t() | nil
+        }
+
+  @none %{actions: [], parts: [], hands: %{}}
+
+  # The source's own capabilities that are actions: its tools and the
+  # provider's search (`Sanctum.Consent.ShapeDiff`'s capabilities).
+  @actions ["tools", "native_search"]
 
   @typedoc """
   Why a state could not be read: a store that did not answer
@@ -84,60 +126,135 @@ defmodule Aqua.ConsentStatus do
       do: {:error, :forbidden}
 
   def state(%Context{} = ctx, ref) when is_binary(ref) do
-    with {:ok, _needs, caps} <- ShapeDerivation.manifest_blocks(ctx, ref),
-         {:ok, authority} <- Opus.authority_for(ctx, :default, ref) do
-      declared = ShapeDerivation.expand_tools((caps && caps.tools) || [])
+    case read(ctx, ref) do
+      {:ok, {:granted, @none, _profile_id}} -> {:ok, :current}
+      {:ok, {:granted, gaps, _profile_id}} -> {:ok, {:narrowed, gaps}}
+      {:ok, {:stale, _gaps, _profile_id}} -> {:ok, :stale}
+      {:ok, :absent} -> {:ok, :absent}
+      {:error, _} = refused -> refused
+    end
+  end
 
-      case missing(declared, consented(authority)) do
-        [] -> {:ok, :current}
-        actions -> {:ok, {:drifted, actions}}
+  # The authority a turn would pin and what its grant leaves out: a
+  # standing grant's head held against the ask as it stands; a stale
+  # one's as its refusal carries it. The source's declared blocks are read
+  # first, so a stored manifest that does not decode is damage, never a
+  # source that asks for nothing, and its list is what `hands` names.
+  defp read(ctx, ref) do
+    with {:ok, _needs, caps} <- ShapeDerivation.manifest_blocks(ctx, ref) do
+      tools = (caps && caps.tools) || []
+
+      case Opus.authority_for(ctx, :default, ref) do
+        {:ok, %{profile_id: profile_id}} ->
+          with {:ok, diff} <- held_diff(ctx, ref, profile_id),
+               do: {:ok, {:granted, gaps(ref, diff, tools), profile_id}}
+
+        {:error, {:consent_required, %{shape_diff: diff} = required}} when is_list(diff) ->
+          {:ok, {:stale, gaps(ref, diff, tools), Map.get(required, :profile_id)}}
+
+        {:error, reason} ->
+          refused(reason)
       end
     else
-      {:error, reason} -> classify_refusal(reason)
+      {:error, reason} -> refused(reason)
+    end
+  end
+
+  defp refused(reason) do
+    case classify_refusal(reason) do
+      {:ok, :stale} -> {:ok, {:stale, @none, refused_profile(reason)}}
+      {:ok, :absent} -> {:ok, :absent}
+      {:error, _} = refused -> refused
+    end
+  end
+
+  defp refused_profile({:consent_required, %{profile_id: id}}) when is_binary(id), do: id
+  defp refused_profile(_reason), do: nil
+
+  defp held_diff(ctx, ref, profile_id) do
+    case Opus.held_diff(ctx, profile_id, ref) do
+      {:ok, diff} -> {:ok, diff}
+      {:error, {:head, reason}} -> held_refusal(reason)
+      {:error, reason} -> held_refusal(reason)
+    end
+  end
+
+  # The grant a turn would pin stood a moment ago: a head or a row gone
+  # between the two reads is a store that moved under them.
+  defp held_refusal(reason) do
+    case classify_refusal(reason) do
+      {:error, _} = refused -> refused
+      {:ok, _absent_or_stale} -> {:error, :unavailable}
+    end
+  end
+
+  defp gaps(ref, diff, tools) do
+    actions =
+      for %{node: ^ref, capability: capability, added: added} <- diff,
+          capability in @actions,
+          action <- added,
+          do: action
+
+    parts =
+      for %{node: node, capability: capability, added: [_ | _]} <- diff,
+          node != ref,
+          not String.starts_with?(capability, "provided."),
+          uniq: true,
+          do: node
+
+    hands = for key <- tools, hand = hand_of(key), hand in parts, into: %{}, do: {key, hand}
+
+    %{actions: actions, parts: Enum.sort(parts), hands: hands}
+  end
+
+  # The catalyst an entry of a source's list runs on, or nil.
+  defp hand_of(key) do
+    case String.split(key, ".", parts: 2) do
+      [family, _action] -> Aqua.Hands.catalyst_for(family)
+      _undotted -> nil
     end
   end
 
   @doc """
-  Every local formula and agent whose consent no longer answers, with
-  what is wrong: `{:ok, [{ref, :stale | {:drifted, actions}}]}`, formulas
-  first.
+  Every local formula and agent whose consent no longer answers, or
+  leaves out part of what it asks for (`t:row/0`), formulas first: the
+  one read a page makes of them, which its banner and Aqua's switches
+  both show.
 
   Installing a component widens the closure a consent was minted against,
   and it widens it for every source that names it. Recovery is per
-  source, so the caller is told which, not just that something drifted.
-  The whole answer fails on the first source that cannot be read, so an
-  outage is never read as "nothing is stale".
+  source, so the caller is told which, not just that something changed.
+  A source that cannot be read fails alone: the answer is then
+  `{:error, refusal, rows}`, the first refusal met beside the rows of
+  every source that could be read, so an outage is never read as
+  "nothing is stale" and what is known of the others, Aqua's own grant
+  among them, is kept. A list of the sources that cannot be read is
+  `{:error, refusal}`.
   """
   @spec stale_refs(Context.t()) ::
-          {:ok, [{String.t(), :stale | {:drifted, [String.t()]}}]} | {:error, refusal()}
+          {:ok, [row()]} | {:error, refusal(), [row()]} | {:error, refusal()}
   def stale_refs(%Context{} = ctx) do
     with {:ok, formulas} <- Compendium.local_formula_refs(ctx),
          {:ok, agents} <- Compendium.agent_source_refs(ctx) do
       (formulas ++ Enum.map(agents, & &1.ref))
-      |> Enum.reduce_while([], fn ref, stale ->
-        case state(ctx, ref) do
-          {:ok, :stale} -> {:cont, [{ref, :stale} | stale]}
-          {:ok, {:drifted, _} = drifted} -> {:cont, [{ref, drifted} | stale]}
-          {:ok, _no_drift} -> {:cont, stale}
-          {:error, _} = refused -> {:halt, refused}
+      |> Enum.reduce({[], nil}, fn ref, {rows, refused} ->
+        case read(ctx, ref) do
+          {:ok, {:stale, gaps, id}} -> {[row(ref, :stale, gaps, id) | rows], refused}
+          {:ok, {:granted, @none, _id}} -> {rows, refused}
+          {:ok, {:granted, gaps, id}} -> {[row(ref, :narrowed, gaps, id) | rows], refused}
+          {:ok, :absent} -> {rows, refused}
+          {:error, reason} -> {rows, refused || reason}
         end
       end)
       |> case do
-        {:error, _} = refused -> refused
-        stale -> {:ok, Enum.reverse(stale)}
+        {rows, nil} -> {:ok, Enum.reverse(rows)}
+        {rows, reason} -> {:error, reason, Enum.reverse(rows)}
       end
     end
   end
 
-  @doc "The declared actions the consented set lacks, in the manifest's order."
-  @spec missing([String.t()], [String.t()]) :: [String.t()]
-  def missing(declared, consented) when is_list(declared) and is_list(consented) do
-    granted = MapSet.new(consented)
-    Enum.reject(declared, &MapSet.member?(granted, &1))
-  end
-
-  defp consented(%{resources: %{tools: tools}}) when is_list(tools), do: tools
-  defp consented(_authority), do: []
+  defp row(ref, state, gaps, profile_id),
+    do: %{ref: ref, state: state, gaps: gaps, profile_id: profile_id}
 
   @doc """
   How a refusal of a source's row, or of the authority a turn would pin

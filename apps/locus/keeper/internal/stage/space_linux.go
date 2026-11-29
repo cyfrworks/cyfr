@@ -283,10 +283,11 @@ type kernelSigaction struct {
 
 // raise ends this process by sig, as the command was ended: the signal's
 // disposition is set to the kernel's default, which the Go runtime's own
-// handler would not give a crash signal, it is unblocked, and no core is
-// written.
+// handler would not give a crash signal, it is unblocked, and the core
+// limit is NoCoreDump, so neither a core file nor a piped core_pattern's
+// collector is given the stage's memory.
 func raise(sig unix.Signal) {
-	_ = unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{})
+	_ = ForbidCoreDumps()
 	var act kernelSigaction
 	_, _, _ = unix.RawSyscall6(unix.SYS_RT_SIGACTION, uintptr(sig), uintptr(unsafe.Pointer(&act)), 0, 8, 0, 0)
 	var set unix.Sigset_t
@@ -778,7 +779,7 @@ func Init() int {
 
 	syscall.Umask(0o077)
 	// A role keeps the keeper's own limits, as its process had them before
-	// it had a space.
+	// it had a space: its core limit is the keeper's NoCoreDump.
 	if spec.Role == "" {
 		if err := setLimits(spec.Limits); err != nil {
 			return fail("rlimits: %v", err)

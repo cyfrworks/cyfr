@@ -216,12 +216,12 @@ defmodule Sanctum.ClientIp do
 
   @spec resolve(Plug.Conn.t()) :: String.t()
   def resolve(%Plug.Conn{} = conn) do
-    resolve_peer(ingress(conn), peer(conn)) ||
-      resolve_from(
-        ingress(conn),
-        remote_ip_string(conn.remote_ip),
-        get_req_header(conn, "x-forwarded-for")
-      )
+    resolve_from(
+      ingress(conn),
+      peer(conn),
+      remote_ip_string(conn.remote_ip),
+      get_req_header(conn, "x-forwarded-for")
+    )
   end
 
   @doc """
@@ -236,7 +236,7 @@ defmodule Sanctum.ClientIp do
   """
   @spec from_connect_info(map()) :: String.t()
   def from_connect_info(connect_info) when is_map(connect_info) do
-    peer =
+    socket_peer =
       case connect_info do
         %{peer_data: %{address: address}} -> remote_ip_string(address)
         _ -> "0.0.0.0"
@@ -252,26 +252,32 @@ defmodule Sanctum.ClientIp do
       |> Enum.filter(fn {name, _value} -> String.downcase(name) == "x-forwarded-for" end)
       |> Enum.map(fn {_name, value} -> value end)
 
-    resolve_peer(ingress_from_connect_info(connect_info), peer_from_connect_info(connect_info)) ||
-      resolve_from(ingress_from_connect_info(connect_info), peer, forwarded)
+    resolve_from(
+      ingress_from_connect_info(connect_info),
+      peer_from_connect_info(connect_info),
+      socket_peer,
+      forwarded
+    )
   end
 
   def from_connect_info(_absent), do: "0.0.0.0"
 
-  # A tunnel caller is its installation: `link:<key>`. A tunnel request
-  # with no peer reaches no caller (the listener refused it), and reads
-  # the fail-closed socket peer like any other.
-  defp resolve_peer(:tunnel, peer) when is_binary(peer), do: "link:" <> peer
-  defp resolve_peer(_entry, _peer), do: nil
+  # One decision whose every clause answers a binary, so neither entry
+  # point answers nil. A tunnel caller is its installation: `link:<key>`.
+  # A tunnel request with no peer reaches no caller (the listener refused
+  # it), and reads the fail-closed socket peer like any other.
+  defp resolve_from(:tunnel, peer, _socket_peer, _forwarded_values) when is_binary(peer),
+    do: "link:" <> peer
 
-  defp resolve_from(:proxy, peer, forwarded_values) do
-    case extract_forwarded_ip(peer, forwarded_values, proxy_trust()) do
+  defp resolve_from(:proxy, _peer, socket_peer, forwarded_values) do
+    case extract_forwarded_ip(socket_peer, forwarded_values, proxy_trust()) do
       {:ok, ip} -> ip
-      :error -> peer
+      :error -> socket_peer
     end
   end
 
-  defp resolve_from(_loopback_or_none, peer, _forwarded_values), do: peer
+  defp resolve_from(_loopback_tunnel_or_none, _peer, socket_peer, _forwarded_values),
+    do: socket_peer
 
   defp proxy_trust, do: Application.get_env(:sanctum, :proxy_trust, :none)
 

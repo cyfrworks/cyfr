@@ -178,6 +178,7 @@ func (s *Spawn) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.String(
 
 // SpawnID is the id the keeper gave the spawn, "" until it did.
 func (s *Spawn) SpawnID() string {
+	defer fatal("Spawn.SpawnID")
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.spawnID
@@ -186,6 +187,7 @@ func (s *Spawn) SpawnID() string {
 // Next answers the spawn's next event, waiting for one until ctx ends; once
 // its last event was read, ErrSpawnDone.
 func (s *Spawn) Next(ctx context.Context) (Event, error) {
+	defer fatal("Spawn.Next")
 	for {
 		s.mu.Lock()
 		if len(s.events) > 0 {
@@ -237,6 +239,7 @@ func (s *Spawn) pushLocked(e Event) {
 // restarts the drain's clock on what the owner still owes, and one that
 // leaves nothing owed stops it: the next read handed starts it anew.
 func (s *Spawn) Taken() {
+	defer fatal("Spawn.Taken")
 	s.mu.Lock()
 	if s.owed > 0 {
 		s.owed--
@@ -262,6 +265,7 @@ func (s *Spawn) kickReader() {
 // writer wrote it or the write failed, or when ctx ends. Empty data writes
 // nothing: a zero-length frame would end the stream.
 func (s *Spawn) Write(ctx context.Context, stream byte, data []byte) error {
+	defer fatal("Spawn.Write")
 	if len(data) == 0 {
 		return nil
 	}
@@ -291,6 +295,7 @@ func (s *Spawn) Write(ctx context.Context, stream byte, data []byte) error {
 // write is taken after it, and the relay's own end of the stream is not
 // heard.
 func (s *Spawn) CloseRelay() {
+	defer fatal("Spawn.CloseRelay")
 	f, _ := frame.Append(nil, frame.StreamRelay, nil)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -363,6 +368,7 @@ func closedError(stream byte) error {
 // `spawned`, with the shortest grace asked, and one of a spawn the keeper
 // is retiring already asks nothing.
 func (s *Spawn) Release(graceMs int64) {
+	defer fatal("Spawn.Release")
 	s.mu.Lock()
 	if s.done || s.released || s.releaseSent {
 		s.mu.Unlock()
@@ -405,6 +411,7 @@ func (s *Spawn) sendRelease(line []byte) {
 // Signal asks the keeper to signal the spawn's leader with sig, one of
 // protocol.Signals.
 func (s *Spawn) Signal(sig string) error {
+	defer fatal("Spawn.Signal")
 	s.mu.Lock()
 	spawnID, gone := s.spawnID, s.done || s.released
 	s.mu.Unlock()

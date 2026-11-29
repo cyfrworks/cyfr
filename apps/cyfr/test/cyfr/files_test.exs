@@ -667,6 +667,7 @@ defmodule Arca.FilesTest do
     # Outside any unit: nothing lands, whatever the name.
     assert {:error, {:invalid_argument, msg}} = Files.write(actor, "components/notes.txt", "x")
     assert msg =~ "outside any component"
+    assert msg =~ "the Components page (in the dev view: Settings, Preferences, Mode)"
 
     assert {:error, {:invalid_argument, _}} =
              Files.write(actor, "components/reagents/local/shelf/README.md", "x")

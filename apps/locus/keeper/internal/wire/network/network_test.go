@@ -27,6 +27,14 @@ type hostSections struct {
 	HeaderRules       json.RawMessage `json:"header_rules"`
 	HostHeaders       json.RawMessage `json:"host_headers"`
 	AttachedRequests  json.RawMessage `json:"attached_requests"`
+	ConnectTimeoutMs  int             `json:"connect_timeout_ms"`
+}
+
+// A connection to a pinned address opens within Prima's connect limit.
+func TestTheConnectLimitIsPrimas(t *testing.T) {
+	if got := hostVectors(t).ConnectTimeoutMs; got != ConnectTimeoutMs || got <= 0 {
+		t.Fatalf("the connect limit is %d ms; the vector's %d", ConnectTimeoutMs, got)
+	}
 }
 
 func hostVectors(t *testing.T) hostSections {
