@@ -463,6 +463,30 @@ func TestAChildCancelledOnlyByTheOfferToEveryBusyRunnerIsReported(t *testing.T) 
 	equal(t, "the report's attempts", sorted(attemptsOf(r.report())), sorted([]string{a.Assignment.Attempt, "att_child"}))
 }
 
+// A thousand kills of what no runner holds are each not_found and leave a
+// runner's cancelled children its own: a child it holds, killed three
+// times, is its one cancelled child, and its unclean completion is
+// reported naming it.
+func TestAThousandKillsOfWhatNoRunnerHoldsLeaveARunnersCancelledChildrenItsOwn(t *testing.T) {
+	r := startService(t)
+	a := r.attempt(component(t, "echo.wasm"))
+	h := r.running(a)
+	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"})
+	r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), "att_child") })
+	for i := 0; i < 1000; i++ {
+		if status, answer := r.kill("exec_nobody_ran_" + itoa(i)); status != 200 || answer != notFoundAnswer {
+			t.Fatalf("kill %d was answered %d %s", i, status, answer)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		if status, answer := r.kill("exec_child"); status != 200 || answer != okAnswer {
+			t.Fatalf("the child's kill was answered %d %s", status, answer)
+		}
+	}
+	r.frame(h, runnerwire.Complete{ExecutionID: a.Assignment.ExecutionID, Clean: false})
+	equal(t, "the report's attempts", sorted(attemptsOf(r.report())), sorted([]string{a.Assignment.Attempt, "att_child"}))
+}
+
 // A kill offered before a runner was assigned is never that runner's
 // cancelled child: its unclean completion is not reported.
 func TestAKillOfferedBeforeARunnerWasAssignedIsNeverItsCancelledChild(t *testing.T) {

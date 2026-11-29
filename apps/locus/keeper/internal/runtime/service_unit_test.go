@@ -36,6 +36,40 @@ func TestAStartsDeadlineIsItsClaimByWithinTheClaimWindow(t *testing.T) {
 			t.Errorf("%s: %v; want %v", why, got, c.want)
 		}
 	}
+	// It lasts past the longest a runner's place waits for the keeper's
+	// room, so a start whose runner waits is answered by its place.
+	if claimWindow <= placeWait {
+		t.Fatalf("the claim window %v is no longer than a place's wait %v", claimWindow, placeWait)
+	}
+}
+
+// The service remembers the last ten thousand ids, the oldest dropped
+// first; one remembered again keeps its place and takes its new stamp, and
+// one forgotten leaves it.
+func TestTheServiceRemembersTheLastTenThousandIdsTheOldestDroppedFirst(t *testing.T) {
+	m := newMemory(remembered)
+	if remembered != 10_000 {
+		t.Fatalf("the service remembers %d", remembered)
+	}
+	for i := 0; i <= remembered; i++ {
+		m.remember(fmt.Sprintf("exec_%d", i), i)
+	}
+	if m.has("exec_0") || !m.has("exec_1") || !m.has(fmt.Sprintf("exec_%d", remembered)) || len(m.ids) != remembered {
+		t.Fatalf("held %d; exec_0 %v", len(m.ids), m.has("exec_0"))
+	}
+	m.remember("exec_1", 99_999)
+	if stamp, _ := m.stamp("exec_1"); stamp != 99_999 {
+		t.Fatalf("a stamp remembered again is %d", stamp)
+	}
+	m.remember("exec_new", 0)
+	if m.has("exec_1") || !m.has("exec_2") {
+		t.Fatal("an id remembered again lost its place")
+	}
+	m.forget("exec_2")
+	m.remember("exec_newer", 0)
+	if m.has("exec_2") || !m.has("exec_3") || len(m.ids) != remembered {
+		t.Fatalf("after a forget: held %d, exec_3 %v", len(m.ids), m.has("exec_3"))
+	}
 }
 
 // A pool request declaring a body past the bound is refused 413 before a
