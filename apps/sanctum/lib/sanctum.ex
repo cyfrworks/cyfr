@@ -62,6 +62,7 @@ defmodule Sanctum do
       Gate.Supervisor,
       IdentityFreshness,
       Invitations,
+      Link,
       Mount,
       Namespace,
       Network,
@@ -108,11 +109,12 @@ defmodule Sanctum do
 
   @typedoc """
   The listener that accepted a request (`Sanctum.ClientIp.ingress/1`):
-  the machine's own loopback listener, or the proxy listener a browser
-  address forwards to. The entry decides the request's address; nothing
-  the caller sends does.
+  the machine's own loopback listener, the proxy listener a browser
+  address forwards to, or the tunnel listener the link service carries an
+  admitted installation's requests to. The entry decides the request's
+  address; nothing the caller sends does.
   """
-  @type entry :: :loopback | :proxy
+  @type entry :: :loopback | :proxy | :tunnel
 
   @doc """
   The server's private address, `http://<private name>.localhost:<port>`
@@ -163,14 +165,16 @@ defmodule Sanctum do
   end
 
   @doc """
-  The address of an entry: the private address for the loopback entry,
-  the browser address for the proxy entry, and `nil` for no entry or a
-  proxy entry on a server with no browser address, which every caller
-  refuses. A sign-in request, a session and a device certificate are
-  bound to the address they were made at, and good at no other.
+  The address of an entry: the private address for the loopback and the
+  tunnel entries, two entries of one address, the browser address for
+  the proxy entry, and `nil` for no entry or a proxy entry on a server
+  with no browser address, which every caller refuses. A sign-in request,
+  a session and a device certificate are bound to the address they were
+  made at, and good at no other.
   """
   @spec address(entry() | nil) :: String.t() | nil
   def address(:loopback), do: private_address()
+  def address(:tunnel), do: private_address()
   def address(:proxy), do: browser_address()
   def address(_none), do: nil
 

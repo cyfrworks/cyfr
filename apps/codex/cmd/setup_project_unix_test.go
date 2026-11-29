@@ -190,7 +190,8 @@ func recordWorksStdout(t *testing.T) *bytes.Buffer {
 
 // One action sets CYFR up in a folder and starts it once: init's steps
 // then the start. Asked again it mints nothing again and starts. Neither
-// the setup token nor a setup link is on its stdout.
+// the setup token nor a setup link is on its stdout. The link init turns
+// on is neither waited for nor read: the app's setup prints no link.
 func TestSetupsWorkSetsUpAFolderAndStartsIt(t *testing.T) {
 	p := newWorkProject(t)
 	said := recordWorksStdout(t)
@@ -219,6 +220,14 @@ func TestSetupsWorkSetsUpAFolderAndStartsIt(t *testing.T) {
 	}
 	if out := said.String(); strings.Contains(out, token) || strings.Contains(out, "/setup#") {
 		t.Fatal("the work's stdout carries the setup token")
+	}
+	if on, _ := parseEnvFile(env).value("CYFR_LINK"); on != "on" {
+		t.Fatalf("init left CYFR_LINK=%q, not on", on)
+	}
+	if slices.ContainsFunc(p.log(), func(line string) bool {
+		return strings.HasSuffix(line, " link") || strings.Contains(line, " rpc ")
+	}) {
+		t.Errorf("the app's setup read the link:\n%s", strings.Join(p.log(), "\n"))
 	}
 }
 

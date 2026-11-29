@@ -33,18 +33,22 @@ vectors, want, env_path, container_env, running, state_id = sys.argv[1:7]
 state_name = sys.argv[7] if len(sys.argv) > 7 else ""
 FIELDS = {"browser": "CYFR_BROWSER", "host": "CYFR_HOST", "port": "CYFR_PORT", "public_url": "CYFR_PUBLIC_URL",
           "acme_email": "CADDY_ACME_EMAIL", "node_id": "CYFR_TAILNET_NODE_ID", "publish": "CYFR_PROXY_PUBLISH"}
-PROXIES = {"domain": "caddy", "tailnet": "tailscale"}
+# The services each profile starts; the link's profile is CYFR_LINK=on,
+# which the head holds as that profile alone.
+PROXIES = {"domain": "caddy", "tailnet": "tailscale", "link": "link"}
 problems = []
 derived = set()
 for v in json.load(open(vectors))["derive"]:
     derived |= set(v.get("assignments", {})) | set(v.get("removals", []))
-if derived != set(FIELDS.values()):
-    sys.exit(print(f"the access vectors derive {sorted(derived)}, which the proof's head fields do not map: {sorted(FIELDS.values())}") or 1)
+if derived != set(FIELDS.values()) | {"CYFR_LINK"}:
+    sys.exit(print(f"the access vectors derive {sorted(derived)}, which the proof's head fields do not map: {sorted(FIELDS.values())} and CYFR_LINK") or 1)
 head = json.loads(want)
 unknown = set(head) - set(FIELDS) - {"profiles"}
 if unknown:
     sys.exit(print(f"the expected head has fields no access setting holds: {sorted(unknown)}") or 1)
 expected = {key: str(head[field]) for field, key in FIELDS.items() if head.get(field) not in (None, "")}
+if "link" in (head.get("profiles") or []):
+    expected["CYFR_LINK"] = "on"
 def dotenv(path):
     values = {}
     for line in open(path).read().splitlines():
@@ -57,7 +61,7 @@ def dotenv(path):
             value = value[1:-1]
         values[name.strip()] = value
     return values
-held = {k: v for k, v in dotenv(env_path).items() if k in FIELDS.values() and v != ""}
+held = {k: v for k, v in dotenv(env_path).items() if k in set(FIELDS.values()) | {"CYFR_LINK"} and v not in ("", "off" if k == "CYFR_LINK" else "")}
 if held != expected:
     problems.append(f".env holds the access settings {json.dumps(held, sort_keys=True)}, not the head's {json.dumps(expected, sort_keys=True)}")
 try:
@@ -67,7 +71,7 @@ except ValueError:
 if runs is None:
     problems.append(f"cyfr's environment could not be read: {container_env[:200]!r}")
 else:
-    running_env = {k: v for k, v in runs.items() if k in FIELDS.values() and v != ""}
+    running_env = {k: v for k, v in runs.items() if k in set(FIELDS.values()) | {"CYFR_LINK"} and v not in ("", "off" if k == "CYFR_LINK" else "")}
     if running_env != expected:
         problems.append(f"the running cyfr holds the access settings {json.dumps(running_env, sort_keys=True)}, not the head's {json.dumps(expected, sort_keys=True)}")
 profiles = head.get("profiles")

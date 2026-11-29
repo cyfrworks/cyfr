@@ -943,6 +943,10 @@ defmodule Sanctum.SharedThreads do
         {:error, _unanswered} -> []
       end
 
+    # A thread's change can end or restore the private invitations its
+    # people issued for it (`Sanctum.Invitations`), whose installations the
+    # link reads again.
+    if kind == :changed, do: :ok = Sanctum.Link.changed_all()
     Sanctum.Telemetry.shared_thread(kind, thread_id, people ++ also)
   end
 

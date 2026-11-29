@@ -24,6 +24,7 @@
       },
       "removals": [
         "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
         "CYFR_PROXY_PUBLISH",
         "CYFR_PUBLIC_URL",
         "CYFR_TAILNET_NODE_ID"
@@ -52,6 +53,7 @@
       },
       "removals": [
         "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
         "CYFR_PROXY_PUBLISH",
         "CYFR_PUBLIC_URL",
         "CYFR_TAILNET_NODE_ID"
@@ -90,6 +92,7 @@
       },
       "removals": [
         "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
         "CYFR_PROXY_PUBLISH"
       ]
     },
@@ -126,6 +129,7 @@
       },
       "removals": [
         "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
         "CYFR_PROXY_PUBLISH"
       ]
     },
@@ -159,6 +163,7 @@
         "CYFR_PUBLIC_URL": "https://cyfr.example.com"
       },
       "removals": [
+        "CYFR_LINK",
         "CYFR_PROXY_PUBLISH",
         "CYFR_TAILNET_NODE_ID"
       ]
@@ -193,6 +198,7 @@
         "CYFR_PUBLIC_URL": "https://cyfr.example.com"
       },
       "removals": [
+        "CYFR_LINK",
         "CYFR_PROXY_PUBLISH",
         "CYFR_TAILNET_NODE_ID"
       ]
@@ -225,6 +231,7 @@
       },
       "removals": [
         "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
         "CYFR_PROXY_PUBLISH",
         "CYFR_TAILNET_NODE_ID"
       ]
@@ -257,6 +264,7 @@
       },
       "removals": [
         "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
         "CYFR_PROXY_PUBLISH",
         "CYFR_TAILNET_NODE_ID"
       ]
@@ -289,6 +297,7 @@
       },
       "removals": [
         "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
         "CYFR_PROXY_PUBLISH",
         "CYFR_TAILNET_NODE_ID"
       ]
@@ -322,6 +331,7 @@
       },
       "removals": [
         "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
         "CYFR_TAILNET_NODE_ID"
       ]
     },
@@ -485,6 +495,7 @@
       },
       "removals": [
         "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
         "CYFR_TAILNET_NODE_ID"
       ]
     },
@@ -517,6 +528,7 @@
       },
       "removals": [
         "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
         "CYFR_TAILNET_NODE_ID"
       ]
     },
@@ -612,6 +624,7 @@
       },
       "removals": [
         "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
         "CYFR_TAILNET_NODE_ID"
       ]
     },
@@ -645,6 +658,7 @@
       },
       "removals": [
         "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
         "CYFR_TAILNET_NODE_ID"
       ]
     },
@@ -1018,6 +1032,94 @@
         },
         "sentence": "`CYFR_PROXY_PUBLISH` is `127.0.0.1:4000`, where the loopback listener is published already (127.0.0.1 on CYFR_PORT `4000`). Nothing started. Publish the proxy listener at another port."
       }
+    },
+    {
+      "name": "none, the link turned on",
+      "target": {
+        "browser": "none",
+        "link": "on"
+      },
+      "current": {
+        "port": 4000
+      },
+      "head": {
+        "browser": "none",
+        "host": "localhost",
+        "port": 4000,
+        "profiles": [
+          "link"
+        ]
+      },
+      "canonical": "{\"browser\":\"none\",\"host\":\"localhost\",\"port\":4000,\"profiles\":[\"link\"]}",
+      "digest": "sha256:cf6b95559eae374c0e3b652e5601362ae406a6284ebd7f996ca6db89633a00cd",
+      "assignments": {
+        "CYFR_HOST": "localhost",
+        "CYFR_PORT": "4000",
+        "CYFR_BROWSER": "none",
+        "CYFR_LINK": "on"
+      },
+      "removals": [
+        "CADDY_ACME_EMAIL",
+        "CYFR_PROXY_PUBLISH",
+        "CYFR_PUBLIC_URL",
+        "CYFR_TAILNET_NODE_ID"
+      ]
+    },
+    {
+      "name": "domain, keeping the link on",
+      "target": {
+        "browser": "domain",
+        "domain": "cyfr.example.com",
+        "acme_email": "ops@example.com"
+      },
+      "current": {
+        "port": 4000,
+        "link": true
+      },
+      "head": {
+        "browser": "domain",
+        "host": "cyfr.example.com",
+        "port": 4000,
+        "public_url": "https://cyfr.example.com",
+        "acme_email": "ops@example.com",
+        "profiles": [
+          "domain",
+          "link"
+        ]
+      },
+      "canonical": "{\"acme_email\":\"ops@example.com\",\"browser\":\"domain\",\"host\":\"cyfr.example.com\",\"port\":4000,\"profiles\":[\"domain\",\"link\"],\"public_url\":\"https://cyfr.example.com\"}",
+      "digest": "sha256:88230a9052c315c560d2e97e040bfcde23df2d747888ee17f52cc7c799cf4e53",
+      "assignments": {
+        "CADDY_ACME_EMAIL": "ops@example.com",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PORT": "4000",
+        "CYFR_BROWSER": "domain",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_LINK": "on"
+      },
+      "removals": [
+        "CYFR_PROXY_PUBLISH",
+        "CYFR_TAILNET_NODE_ID"
+      ]
+    },
+    {
+      "name": "a link neither on nor off",
+      "target": {
+        "browser": "none",
+        "link": "yes"
+      },
+      "current": {
+        "port": 4000
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_LINK",
+          "value": "yes"
+        },
+        "sentence": "`CYFR_LINK` is `yes`, which is not on or off. Nothing started. Correct it, or remove it to take the default."
+      }
     }
   ],
   "boot": [
@@ -1056,7 +1158,8 @@
             4000
           ],
           "proxy": "none",
-          "published": "none"
+          "published": "none",
+          "tunnel": "none"
         },
         "trust": "none"
       }
@@ -1092,7 +1195,8 @@
             4000
           ],
           "proxy": "none",
-          "published": "none"
+          "published": "none",
+          "tunnel": "none"
         },
         "trust": "none"
       }
@@ -1124,7 +1228,8 @@
             4000
           ],
           "proxy": "none",
-          "published": "none"
+          "published": "none",
+          "tunnel": "none"
         },
         "trust": "none"
       }
@@ -1339,7 +1444,8 @@
             "127.0.0.1",
             4001
           ],
-          "published": "none"
+          "published": "none",
+          "tunnel": "none"
         },
         "trust": {
           "hops": 1
@@ -1396,7 +1502,8 @@
             "172.16.234.2",
             4001
           ],
-          "published": "none"
+          "published": "none",
+          "tunnel": "none"
         },
         "trust": {
           "cidrs": [
@@ -1452,7 +1559,8 @@
             "127.0.0.1",
             4001
           ],
-          "published": "none"
+          "published": "none",
+          "tunnel": "none"
         },
         "trust": {
           "hops": 2
@@ -1710,7 +1818,8 @@
             "127.0.0.1",
             4001
           ],
-          "published": "none"
+          "published": "none",
+          "tunnel": "none"
         },
         "trust": {
           "hops": 1
@@ -1973,7 +2082,8 @@
             4000
           ],
           "proxy": "none",
-          "published": "none"
+          "published": "none",
+          "tunnel": "none"
         },
         "trust": "none"
       }
@@ -2009,7 +2119,8 @@
             4000
           ],
           "proxy": "none",
-          "published": "none"
+          "published": "none",
+          "tunnel": "none"
         },
         "trust": "none"
       }
@@ -2087,7 +2198,8 @@
             4000
           ],
           "proxy": "none",
-          "published": "none"
+          "published": "none",
+          "tunnel": "none"
         },
         "trust": "none"
       }
@@ -2191,7 +2303,8 @@
             4000
           ],
           "proxy": "none",
-          "published": "none"
+          "published": "none",
+          "tunnel": "none"
         },
         "trust": "none"
       }
@@ -2229,7 +2342,8 @@
             4000
           ],
           "proxy": "none",
-          "published": "none"
+          "published": "none",
+          "tunnel": "none"
         },
         "trust": "none"
       }
@@ -2736,7 +2850,8 @@
             "127.0.0.2",
             4100
           ],
-          "published": "none"
+          "published": "none",
+          "tunnel": "none"
         },
         "trust": {
           "hops": 1
@@ -2778,7 +2893,8 @@
             4100
           ],
           "proxy": "none",
-          "published": "none"
+          "published": "none",
+          "tunnel": "none"
         },
         "trust": "none"
       }
@@ -2934,7 +3050,8 @@
           "published": [
             "127.0.0.1",
             4001
-          ]
+          ],
+          "tunnel": "none"
         },
         "trust": {
           "hops": 1
@@ -2990,7 +3107,8 @@
           "published": [
             "127.0.0.1",
             4001
-          ]
+          ],
+          "tunnel": "none"
         },
         "trust": {
           "hops": 1
@@ -3105,7 +3223,8 @@
           "published": [
             "127.0.0.1",
             4001
-          ]
+          ],
+          "tunnel": "none"
         },
         "trust": {
           "hops": 1
@@ -3159,7 +3278,8 @@
           "published": [
             "127.0.0.1",
             4001
-          ]
+          ],
+          "tunnel": "none"
         },
         "trust": {
           "cidrs": [
@@ -3242,7 +3362,8 @@
           "published": [
             "127.0.0.1",
             4001
-          ]
+          ],
+          "tunnel": "none"
         },
         "trust": {
           "hops": 1
@@ -3296,7 +3417,8 @@
           "published": [
             "127.0.0.2",
             4000
-          ]
+          ],
+          "tunnel": "none"
         },
         "trust": {
           "hops": 1
@@ -3791,34 +3913,383 @@
             "127.0.0.1",
             4001
           ],
-          "published": "none"
+          "published": "none",
+          "tunnel": "none"
         },
         "trust": {
           "hops": 1
         }
+      }
+    },
+    {
+      "name": "none with the link on, as the compose file starts it",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "none",
+          "CYFR_HOST": "localhost",
+          "CYFR_PORT": "4000",
+          "CYFR_LINK": "on"
+        },
+        "process": {
+          "CYFR_BROWSER": "none",
+          "CYFR_HOST": "localhost",
+          "CYFR_PORT": "4000",
+          "CYFR_LINK": "on",
+          "CYFR_LINK_SOCKET": "/run/cyfr-link/endpoint.sock"
+        },
+        "release?": true
+      },
+      "access": {
+        "assertion": "absent",
+        "browser": "none",
+        "browser_address": "none",
+        "canonical": "{\"browser\":\"none\",\"host\":\"localhost\",\"port\":4000,\"profiles\":[\"link\"]}",
+        "digest": "sha256:cf6b95559eae374c0e3b652e5601362ae406a6284ebd7f996ca6db89633a00cd",
+        "exposure": "private",
+        "head": {
+          "browser": "none",
+          "host": "localhost",
+          "port": 4000,
+          "profiles": [
+            "link"
+          ]
+        },
+        "hsts": "none",
+        "listeners": {
+          "loopback": [
+            "127.0.0.1",
+            4000
+          ],
+          "proxy": "none",
+          "published": "none",
+          "tunnel": "/run/cyfr-link/endpoint.sock"
+        },
+        "trust": "none"
+      }
+    },
+    {
+      "name": "domain with the link on, at the socket's default",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "domain",
+          "CYFR_HOST": "cyfr.example.com",
+          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+          "CADDY_ACME_EMAIL": "ops@example.com",
+          "CYFR_LINK": "on"
+        },
+        "process": {
+          "CYFR_BROWSER": "domain",
+          "CYFR_HOST": "cyfr.example.com",
+          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+          "CADDY_ACME_EMAIL": "ops@example.com",
+          "CYFR_LINK": "on"
+        },
+        "release?": true
+      },
+      "access": {
+        "assertion": "absent",
+        "browser": "domain",
+        "browser_address": "https://cyfr.example.com",
+        "canonical": "{\"acme_email\":\"ops@example.com\",\"browser\":\"domain\",\"host\":\"cyfr.example.com\",\"port\":4000,\"profiles\":[\"domain\",\"link\"],\"public_url\":\"https://cyfr.example.com\"}",
+        "digest": "sha256:88230a9052c315c560d2e97e040bfcde23df2d747888ee17f52cc7c799cf4e53",
+        "exposure": "public",
+        "head": {
+          "acme_email": "ops@example.com",
+          "browser": "domain",
+          "host": "cyfr.example.com",
+          "port": 4000,
+          "profiles": [
+            "domain",
+            "link"
+          ],
+          "public_url": "https://cyfr.example.com"
+        },
+        "hsts": "caddy",
+        "listeners": {
+          "loopback": [
+            "127.0.0.1",
+            4000
+          ],
+          "proxy": [
+            "127.0.0.1",
+            4001
+          ],
+          "published": "none",
+          "tunnel": "/run/cyfr-link/endpoint.sock"
+        },
+        "trust": {
+          "hops": 1
+        }
+      }
+    },
+    {
+      "name": "the link off, with the compose file's socket",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "none",
+          "CYFR_HOST": "localhost",
+          "CYFR_PORT": "4000",
+          "CYFR_LINK": "off"
+        },
+        "process": {
+          "CYFR_BROWSER": "none",
+          "CYFR_HOST": "localhost",
+          "CYFR_PORT": "4000",
+          "CYFR_LINK": "off",
+          "CYFR_LINK_SOCKET": "/run/cyfr-link/endpoint.sock"
+        },
+        "release?": true
+      },
+      "access": {
+        "assertion": "absent",
+        "browser": "none",
+        "browser_address": "none",
+        "canonical": "{\"browser\":\"none\",\"host\":\"localhost\",\"port\":4000,\"profiles\":[]}",
+        "digest": "sha256:fdf0bb2b75b7f70aba7d6c85c1651c847c8b6717f0721f6b05d58c62bbd4b51d",
+        "exposure": "private",
+        "head": {
+          "browser": "none",
+          "host": "localhost",
+          "port": 4000,
+          "profiles": []
+        },
+        "hsts": "none",
+        "listeners": {
+          "loopback": [
+            "127.0.0.1",
+            4000
+          ],
+          "proxy": "none",
+          "published": "none",
+          "tunnel": "none"
+        },
+        "trust": "none"
+      }
+    },
+    {
+      "name": "a link neither on nor off",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "none",
+          "CYFR_HOST": "localhost",
+          "CYFR_PORT": "4000",
+          "CYFR_LINK": "yes"
+        },
+        "process": {
+          "CYFR_BROWSER": "none",
+          "CYFR_HOST": "localhost",
+          "CYFR_PORT": "4000",
+          "CYFR_LINK": "yes"
+        },
+        "release?": true
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_LINK",
+          "value": "yes"
+        },
+        "sentence": "`CYFR_LINK` is `yes`, which is not on or off. Nothing started. Correct it, or remove it to take the default."
+      }
+    },
+    {
+      "name": "the link on, its socket's path over 107 bytes",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "none",
+          "CYFR_HOST": "localhost",
+          "CYFR_PORT": "4000",
+          "CYFR_LINK": "on"
+        },
+        "process": {
+          "CYFR_BROWSER": "none",
+          "CYFR_HOST": "localhost",
+          "CYFR_PORT": "4000",
+          "CYFR_LINK": "on",
+          "CYFR_LINK_SOCKET": "/run/ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss.sock"
+        },
+        "release?": true
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_LINK_SOCKET",
+          "value": "/run/ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss.sock"
+        },
+        "sentence": "`CYFR_LINK_SOCKET` is `/run/ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss.sock`, which is not a clean absolute path of at most 107 bytes. Nothing started. Correct it, or remove it to take the default."
+      }
+    },
+    {
+      "name": "the link on, its socket's path relative",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "none",
+          "CYFR_HOST": "localhost",
+          "CYFR_PORT": "4000",
+          "CYFR_LINK": "on"
+        },
+        "process": {
+          "CYFR_BROWSER": "none",
+          "CYFR_HOST": "localhost",
+          "CYFR_PORT": "4000",
+          "CYFR_LINK": "on",
+          "CYFR_LINK_SOCKET": "run/cyfr-link/endpoint.sock"
+        },
+        "release?": true
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_LINK_SOCKET",
+          "value": "run/cyfr-link/endpoint.sock"
+        },
+        "sentence": "`CYFR_LINK_SOCKET` is `run/cyfr-link/endpoint.sock`, which is not a clean absolute path of at most 107 bytes. Nothing started. Correct it, or remove it to take the default."
+      }
+    },
+    {
+      "name": "the link on, its socket's path not clean",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "none",
+          "CYFR_HOST": "localhost",
+          "CYFR_PORT": "4000",
+          "CYFR_LINK": "on"
+        },
+        "process": {
+          "CYFR_BROWSER": "none",
+          "CYFR_HOST": "localhost",
+          "CYFR_PORT": "4000",
+          "CYFR_LINK": "on",
+          "CYFR_LINK_SOCKET": "/run/cyfr-link/../endpoint.sock"
+        },
+        "release?": true
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_LINK_SOCKET",
+          "value": "/run/cyfr-link/../endpoint.sock"
+        },
+        "sentence": "`CYFR_LINK_SOCKET` is `/run/cyfr-link/../endpoint.sock`, which is not a clean absolute path of at most 107 bytes. Nothing started. Correct it, or remove it to take the default."
+      }
+    },
+    {
+      "name": "the link on in .env and off in the process",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "none",
+          "CYFR_HOST": "localhost",
+          "CYFR_PORT": "4000",
+          "CYFR_LINK": "on"
+        },
+        "process": {
+          "CYFR_BROWSER": "none",
+          "CYFR_HOST": "localhost",
+          "CYFR_PORT": "4000",
+          "CYFR_LINK": "off"
+        },
+        "release?": true
+      },
+      "refusal": {
+        "class": "conflict",
+        "code": "access_source_conflict",
+        "payload": {
+          "key": "CYFR_LINK",
+          "file_value": "on",
+          "process_value": "off"
+        },
+        "sentence": "`CYFR_LINK` is `on` in .env and `off` in this process's environment; CYFR is reached one way. Remove one of them."
+      }
+    },
+    {
+      "name": "the socket in .env, another in the process",
+      "input": {
+        "file": {
+          "CYFR_BROWSER": "none",
+          "CYFR_HOST": "localhost",
+          "CYFR_PORT": "4000",
+          "CYFR_LINK": "on",
+          "CYFR_LINK_SOCKET": "/run/x.sock"
+        },
+        "process": {
+          "CYFR_BROWSER": "none",
+          "CYFR_HOST": "localhost",
+          "CYFR_PORT": "4000",
+          "CYFR_LINK": "on",
+          "CYFR_LINK_SOCKET": "/run/cyfr-link/endpoint.sock"
+        },
+        "release?": true
+      },
+      "refusal": {
+        "class": "conflict",
+        "code": "access_source_conflict",
+        "payload": {
+          "key": "CYFR_LINK_SOCKET",
+          "file_value": "/run/x.sock",
+          "process_value": "/run/cyfr-link/endpoint.sock"
+        },
+        "sentence": "`CYFR_LINK_SOCKET` is `/run/x.sock` in .env and `/run/cyfr-link/endpoint.sock` in this process's environment; CYFR is reached one way. Remove one of them."
       }
     }
   ],
   "profiles": [
     {
       "browser": "none",
+      "link": false,
       "profiles": []
     },
     {
       "browser": "tailnet",
+      "link": false,
       "profiles": [
         "tailnet"
       ]
     },
     {
       "browser": "domain",
+      "link": false,
       "profiles": [
         "domain"
       ]
     },
     {
       "browser": "proxy",
+      "link": false,
       "profiles": []
+    },
+    {
+      "browser": "none",
+      "link": true,
+      "profiles": [
+        "link"
+      ]
+    },
+    {
+      "browser": "tailnet",
+      "link": true,
+      "profiles": [
+        "tailnet",
+        "link"
+      ]
+    },
+    {
+      "browser": "domain",
+      "link": true,
+      "profiles": [
+        "domain",
+        "link"
+      ]
+    },
+    {
+      "browser": "proxy",
+      "link": true,
+      "profiles": [
+        "link"
+      ]
     }
   ],
   "names": {
@@ -4163,6 +4634,7 @@
       "sentences": [
         "Who can reach CYFR: only this computer",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
+        "Link for the CYFR app: off",
         "Certificate email: none",
         "Ports opened on this machine: none"
       ]
@@ -4178,6 +4650,7 @@
       "sentences": [
         "Who can reach CYFR: only this computer",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:8080",
+        "Link for the CYFR app: off",
         "Certificate email: none",
         "Ports opened on this machine: none"
       ]
@@ -4198,6 +4671,7 @@
         "Who can reach CYFR: your devices on Tailscale, and people you share this machine with",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.tail1a2b3c.ts.net",
+        "Link for the CYFR app: off",
         "Certificate email: none",
         "Ports opened on this machine: none"
       ]
@@ -4218,6 +4692,7 @@
         "Who can reach CYFR: anyone on the internet, who still has to sign in",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.example.com",
+        "Link for the CYFR app: off",
         "Certificate email: ops@example.com",
         "Ports opened on this machine: 80 and 443"
       ]
@@ -4237,6 +4712,7 @@
         "Who can reach CYFR: anyone on the internet, who still has to sign in",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.example.com",
+        "Link for the CYFR app: off",
         "Certificate email: none",
         "Ports opened on this machine: 80 and 443"
       ]
@@ -4255,9 +4731,49 @@
         "Who can reach CYFR: whoever your own proxy lets through, who still has to sign in",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.example.com",
+        "Link for the CYFR app: off",
         "Certificate email: none",
         "Ports opened on this machine: none",
         "Your proxy sends CYFR's requests to: http://127.0.0.1:4001"
+      ]
+    },
+    {
+      "head": {
+        "browser": "none",
+        "host": "localhost",
+        "port": 4000,
+        "profiles": [
+          "link"
+        ]
+      },
+      "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "sentences": [
+        "Who can reach CYFR: this computer, and the CYFR app on the devices you approve",
+        "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
+        "Link for the CYFR app: on",
+        "Certificate email: none",
+        "Ports opened on this machine: none"
+      ]
+    },
+    {
+      "head": {
+        "browser": "domain",
+        "host": "cyfr.example.com",
+        "port": 4000,
+        "public_url": "https://cyfr.example.com",
+        "profiles": [
+          "domain",
+          "link"
+        ]
+      },
+      "private": "http://h-xeypbemm44chehc5.localhost:4000",
+      "sentences": [
+        "Who can reach CYFR: anyone on the internet, who still has to sign in",
+        "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
+        "Browser address: https://cyfr.example.com",
+        "Link for the CYFR app: on",
+        "Certificate email: none",
+        "Ports opened on this machine: 80 and 443"
       ]
     }
   ],

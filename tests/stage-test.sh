@@ -1546,7 +1546,7 @@ mkdir -p "$real/scripts"
 cp "$ROOT/scripts/stage.sh" "$ROOT/scripts/stages.tsv" "$real/scripts/"
 git -C "$real" add -A
 git -C "$real" -c user.name=test -c user.email=test@invalid commit -q -m 'the real table'
-new_rows='go-codex go-keeper js desktop-js catalysts test-wasm'
+new_rows='go-codex go-keeper js desktop-js catalysts test-wasm link-proof-build'
 for spec in \
   'apps/codex/cmd/x.go|go-codex' \
   'apps/codex/desktop/src/app.js|go-codex desktop-js' \
@@ -1562,6 +1562,7 @@ for spec in \
   'seed/aqua/aqua.md|go-codex js' \
   'apps/locus/keeper/main.go|go-keeper' \
   'tests/fixtures/residue-canary.go|go-codex go-keeper' \
+  'tests/link-proof/hold.go|link-proof-build' \
   'apps/locus/lib/locus/x.ex|' \
   'stray.wasm|test-wasm' \
   'seed/components/catalysts/local/claude/1.4.3/src/src/chat.rs|js catalysts' \

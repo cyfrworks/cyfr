@@ -75,6 +75,20 @@ The app never gives a page your camera, microphone, screen or other devices.
 
 ---
 
+## The Link
+
+`cyfr init` turns on this CYFR's link (`CYFR_LINK=on` in `.env`): a private way in for installations of the CYFR app from any network, with no browser address and no Tailscale account. The link service (the compose service `link`) holds this CYFR's end, reaches out through Tailscale's free relays and opens no port. `cyfr up` prints the link, `cyfr://link/…`, and its QR code, the setup link's while no one is set up here; `cyfr access link show` prints them again, `cyfr access link off` and `on` turn the link off and on, and `cyfr access link rotate` gives this CYFR a new key, which is a new private address and a new link to give every installation.
+
+- **Only the device list connects.** An installation reaches this CYFR through the link only while it is on the device list, under **Devices** in Prism's shell, shown as **CYFR app** and its code. Every other installation is refused, with the same answer for every page. Before anyone is set up here, any installation is served setup and sign-in alone, and the installation the first person sets up through is put on their list.
+- **Allowing one.** An installation the link refuses asks with a request, `cyfr-join/1/` and 64 characters, and a 16-character code with an 8-character check beside it. Under **Devices**, paste the request, or type the code. A typed code is looked up once among the installations that asked in the last two minutes, and **Devices** shows its check: allow it only if the installation in front of you shows the same check. Allowing needs a fresh confirmation. A code two installations share allows neither, and both must ask again: paste the request instead.
+- **Removing one.** **Remove from this CYFR** on an installation ends every session and certificate that came through it and closes its connections at once. A device of yours that came only through it is removed too. The installation stays out until **Allow again**, after which its request can be allowed again.
+- **Inviting someone who uses the app.** An invitation form shows this CYFR's link to send them first, wherever you may invite. Their app shows its request; paste it into the form, and the invitation link you get is this CYFR's link with the invitation, admitting that installation alone: it works only in that app, and opened in a browser or in another app it is no invitation and stays unused. Using it puts the installation on their device list.
+- **What an admitted installation learns.** The public address and port this CYFR's relay sees, never this CYFR's addresses on your network. Whether an installation on the same network as this CYFR then reaches it directly depends on the CYFR app's end of the link, which answers the addresses the installation offers.
+- **The link lasts.** The link service keeps the relay region it first chose in its own volume, `link-state`, so the link stays the same across restarts and updates, and stops if that region's relays are withdrawn, until the region's file in that volume is removed; a restore onto another machine, or removing that volume, chooses a region anew, which is a new link to give every installation.
+- **After a restore** no installation is on any list. Sign in on this CYFR's own machine and allow them again.
+
+---
+
 ## Staying Connected
 
 A device certificate is one CYFR's own word that a device of your account is admitted there. It names the device's key, its client there, your account and the athanor, and that CYFR signs it with a key of its own that no other CYFR reads.
@@ -129,11 +143,11 @@ A sign-in, however recent, proves nothing by itself. A client with no person beh
 
 ## When CYFR's Address Changes
 
-Every CYFR has a private address, `http://h-<16 letters and digits>.localhost:<port>`, which its own computer reaches it at and which no `cyfr access` change moves, and at most one browser address, its tailnet name or its domain, which `cyfr access browser` adds, changes or removes. The address CYFR gives out, in a copied address, a webhook's, a browser invitation and its setup link, is its browser address when it has one, otherwise its private address. Your account and its passkeys do not change: they live at the account service, not at CYFR's address. When the browser address changes:
+Every CYFR has a private address, `http://h-<16 letters and digits>.localhost:<port>`, which its own computer and the CYFR app through the link reach it at and which only `cyfr access link rotate` moves, with a new tunnel key, and at most one browser address, its tailnet name or its domain, which `cyfr access browser` adds, changes or removes. The address CYFR gives out, in a copied address, a webhook's, a browser invitation and its setup link, is its browser address when it has one, otherwise its private address. Your account and its passkeys do not change: they live at the account service, not at CYFR's address. Both commands list what changes before they make the change:
 
-1. **Sessions.** Every browser signed in at the old browser address signs in again, with the same passkey. Sign-ins at the private address, on CYFR's own computer, stay.
-2. **Devices.** A device connected at the old browser address drops the certificate it held for it at its next unlock and introduces itself at the new one with the same key once you connect it there; nothing is approved. The box's screen and the CYFR app on CYFR's own computer stay at its private address.
-3. **Clients and callbacks.** Update the redirect address in OAuth apps you registered (vault credentials), the URL your webhook senders call, the command line's contexts and MCP clients.
+1. **Sessions.** Every browser and CYFR app signed in at the address that goes signs in again, with the same passkey. Sign-ins at the address CYFR keeps stay: the private address when the browser address changes, the browser address when the private one does.
+2. **Devices.** A device connected at the address that goes drops the certificate it held for it at its next unlock and introduces itself at the new one with the same key once you connect it there; nothing is approved. When the browser address changes, the box's screen and the CYFR app on CYFR's own computer stay at its private address. When the private address changes, they send nothing more to the old one: press **Connect**, then choose this CYFR again, on a box's screen **This box**, to open it at the new address. Installations of the CYFR app stay on the device list and need the new link.
+3. **Clients and callbacks.** Where you gave out the old address, update the redirect address in OAuth apps you registered (vault credentials), the URL your webhook senders call, the command line's contexts and MCP clients.
 4. **Saved addresses.** Every device that saved the old address needs the new one.
 
 With a tailnet address, choose CYFR's machine name once: a new name is a new address.

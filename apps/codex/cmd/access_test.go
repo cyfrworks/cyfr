@@ -149,7 +149,7 @@ func TestAccessShowsTheChangeAndSwitchesOnceConfirmed(t *testing.T) {
 		t.Fatalf("%d switches under %d locks, want one under the lock", len(s.switches), s.locks)
 	}
 	sw := s.switches[0]
-	before := access.Head{Browser: "none", Host: "localhost", Port: 4000, Profiles: []string{}}
+	before := access.Head{Browser: "none", Host: "localhost", Port: 4000, Profiles: []string{access.ProfileLink}}
 	if !requestIDPattern.MatchString(sw.ID) || sw.OldDigest != before.Digest() || sw.NewDigest == "" || sw.Target != (access.Target{Browser: "domain", Domain: "cyfr.example.com", ACMEEmail: "ops@example.com"}) {
 		t.Errorf("the switch was %+v", sw)
 	}

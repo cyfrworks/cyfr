@@ -18,8 +18,14 @@ defmodule PrismWeb.SystemLayer.Pairing do
   account** in Settings links to, ends it everywhere.
 
   A device comes here by its first connection (`Sanctum.DeviceUnlock`),
-  once it is a key of the person's account; nothing is paired from this
-  list.
+  once it is a key of the person's account. An installation of the CYFR
+  app comes here only from this list, shown as **CYFR app** with its code:
+  the person pastes the request the app shows (`pairing.approve`), or
+  types its 16-character code, which is resolved once
+  (`pairing.resolve`), and then allows the request it named after
+  comparing the check shown here with the app's own screen. Removing an
+  installation ends what came through it, and the link cuts it off at
+  once.
 
   Above the list, each passkey a browser offered for the person's account
   (`pairing.waiting`, `Sanctum.SignIn.waiting/2`) asks to be added, with
@@ -46,10 +52,66 @@ defmodule PrismWeb.SystemLayer.Pairing do
   """
   def devices(assigns) do
     assigns =
-      assign(assigns, clients: clients(assigns.pairing), waiting: waiting(assigns.pairing))
+      assign(assigns,
+        clients: clients(assigns.pairing),
+        waiting: waiting(assigns.pairing),
+        install: install(assigns.pairing)
+      )
 
     ~H"""
     <section class="space-y-3" aria-label="Paired devices" data-test="pairing">
+      <form
+        phx-submit="pairing_install"
+        phx-target={@myself}
+        class="space-y-2 rounded-md border border-gray-700 p-3 text-sm"
+        data-test="pairing-install"
+      >
+        <input type="hidden" name="prompt" value={@prompt_id} />
+        <label for={"#{@prompt_id}-install-entry"} class="font-medium">
+          Allow an installation of the CYFR app
+        </label>
+        <p class="text-xs text-gray-300">
+          Paste the request the CYFR app shows on the new device, or type the
+          16-character code beside it. Only installations on this list can connect to
+          this CYFR through its link.
+        </p>
+        <input
+          id={"#{@prompt_id}-install-entry"}
+          type="text"
+          name="entry"
+          autocomplete="off"
+          spellcheck="false"
+          class="w-full rounded-md border border-gray-700 bg-gray-900 px-2 py-1 font-mono text-sm"
+          data-test="pairing-install-entry"
+        />
+        <button type="submit" class={@button_class} data-test="pairing-install-submit">
+          Continue
+        </button>
+      </form>
+      <div
+        :if={@install}
+        class="space-y-2 rounded-md border border-gray-700 p-3 text-sm"
+        data-test="pairing-install-check"
+      >
+        <p>
+          That code names one installation asking now. Its check is <span
+            class="font-mono"
+            data-test="pairing-install-check-value"
+          >{@install.check}</span>.
+          Allow it only if the CYFR app in front of you shows this same check.
+        </p>
+        <button
+          type="button"
+          phx-click="pairing_approve"
+          phx-target={@myself}
+          phx-value-id={@prompt_id}
+          phx-value-request={@install.request}
+          data-test="pairing-install-approve"
+          class={@button_class}
+        >
+          Allow this installation
+        </button>
+      </div>
       <%= case @waiting do %>
         <% {:ok, waiting} -> %>
           <div
@@ -181,10 +243,15 @@ defmodule PrismWeb.SystemLayer.Pairing do
   defp waiting(%{waiting: waiting}), do: waiting
   defp waiting(_pairing), do: {:ok, []}
 
+  defp install(%{install: %{request: _, check: _} = install}), do: install
+  defp install(_pairing), do: nil
+
   defp name(%{source: "passkey"}), do: "Passkey"
+  defp name(%{source: "install", code: code}), do: "CYFR app #{code}"
   defp name(client), do: client[:display_name] || "Paired device"
 
   defp added(%{source: "passkey"}), do: "Signed in"
+  defp added(%{source: "install"}), do: "Allowed"
   defp added(_client), do: "Paired"
 
   defp remove(%{source: "passkey"}), do: "Sign out this passkey"
@@ -196,6 +263,14 @@ defmodule PrismWeb.SystemLayer.Pairing do
     do:
       "Signing it out ends its sessions at this CYFR. It stays a passkey of your account, " <>
         "and signing in with it again brings it back."
+
+  defp scope(%{source: "install", standing: "removed"}),
+    do:
+      "Removed from this CYFR: this installation cannot connect through the link until " <>
+        "you allow it again and then allow its request."
+
+  defp scope(%{source: "install"}),
+    do: "Connects to this CYFR through its link, from any network."
 
   defp scope(%{standing: "removed"}),
     do:

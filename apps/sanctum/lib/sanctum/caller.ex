@@ -209,10 +209,12 @@ defmodule Sanctum.Caller do
           result
       end
 
-    # The memo answers before the pipeline, so the session's address is
-    # compared after both: a context memoized at one address answers no
-    # request at the other.
-    with {:ok, ctx} <- result, do: at_entry(ctx, Keyword.get(opts, :entry))
+    # The memo answers before the pipeline, so the session's address and
+    # installation are compared after both: a context memoized at one
+    # address, or through one installation, answers no request at the
+    # other.
+    with {:ok, ctx} <- result,
+         do: at_entry(ctx, Keyword.get(opts, :entry), Keyword.get(opts, :peer))
   end
 
   def establish({:api_key, raw}, opts) when is_binary(raw) do
@@ -658,7 +660,7 @@ defmodule Sanctum.Caller do
 
   def establish_context(%Context{} = ctx, opts) do
     # Distinguish a retryable read failure from having no athanor.
-    with {:ok, ctx} <- at_entry(ctx, Keyword.get(opts, :entry)),
+    with {:ok, ctx} <- at_entry(ctx, Keyword.get(opts, :entry), Keyword.get(opts, :peer)),
          {:ok, ctx} <- resolve(ctx),
          ctx = ensure_namespace(ctx),
          :ok <- tenant_ok(ctx),
@@ -789,7 +791,10 @@ defmodule Sanctum.Caller do
   def fresh?(%Context{}), do: false
 
   # 2 s in every release; the bound is a test seam only a test build reads.
-  defp memo_ttl_ms,
+  # `Sanctum.Link` memoizes a peer's reach for the same bound.
+  @doc false
+  @spec memo_ttl_ms() :: non_neg_integer()
+  def memo_ttl_ms,
     do:
       Prima.TestSeam.value(2_000, fn ->
         Application.get_env(:sanctum, :caller_memo_ttl_ms, 2_000)
@@ -872,7 +877,7 @@ defmodule Sanctum.Caller do
   defp revalidate_stored(ctx, hash) do
     with :ok <- stored_standing(ctx, hash),
          {:ok, rebuilt} <- reload(hash),
-         {:ok, rebuilt} <- at_entry(rebuilt, ctx.entry),
+         {:ok, rebuilt} <- at_entry(rebuilt, ctx.entry, ctx.peer),
          :ok <- same_person(rebuilt, ctx),
          :ok <- identity_current(rebuilt.user_id, hash),
          {:ok, focused} <- refocus(rebuilt, ctx) do
@@ -1244,14 +1249,19 @@ defmodule Sanctum.Caller do
 
   # A session is good at either entry of the address it was made at and
   # at no other (`Sanctum.address/1`); a request with no entry has no
-  # address and stands on no session.
-  defp at_entry(%Context{session_address: address} = ctx, entry) do
-    if is_binary(address) and address == Sanctum.address(entry),
-      do: {:ok, %{ctx | entry: entry}},
-      else: {:error, :unauthenticated}
+  # address and stands on no session. A session made through an
+  # installation is good only through that installation, on the tunnel
+  # entry, and one made on another entry is good nowhere through the
+  # tunnel (`Sanctum.Link.via/2`).
+  defp at_entry(%Context{session_address: address, session_via: via} = ctx, entry, peer) do
+    if is_binary(address) and address == Sanctum.address(entry) and
+         via == Sanctum.Link.via(entry, peer),
+       do: {:ok, %{ctx | entry: entry, peer: peer}},
+       else: {:error, :unauthenticated}
   end
 
-  defp entered(%Context{} = ctx, opts), do: %{ctx | entry: Keyword.get(opts, :entry)}
+  defp entered(%Context{} = ctx, opts),
+    do: %{ctx | entry: Keyword.get(opts, :entry), peer: Keyword.get(opts, :peer)}
 
   defp tenant_ok(ctx) do
     case Context.tenant_ok(ctx) do

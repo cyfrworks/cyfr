@@ -4,6 +4,7 @@
 package access
 
 import (
+	"cmp"
 	"errors"
 	"maps"
 	"reflect"
@@ -15,7 +16,7 @@ import (
 func TestDeriveVectors(t *testing.T) {
 	var refused int
 	for _, v := range readVectors(t).Derive {
-		target := Target{Browser: v.Target["browser"], Domain: v.Target["domain"], ACMEEmail: v.Target["acme_email"], Publish: v.Target["publish"], Hops: v.Target["hops"], CIDRs: v.Target["cidrs"]}
+		target := Target{Browser: v.Target["browser"], Domain: v.Target["domain"], ACMEEmail: v.Target["acme_email"], Publish: v.Target["publish"], Hops: v.Target["hops"], CIDRs: v.Target["cidrs"], Link: v.Target["link"]}
 		d, err := Derive(target, v.Current, v.Join)
 		if v.Refusal != nil {
 			refused++
@@ -60,6 +61,37 @@ func TestDeriveVectors(t *testing.T) {
 	}
 	if refused == 0 {
 		t.Error("no refused derive vector")
+	}
+}
+
+// Kept derives every vector's head again, browser address and all, with
+// only its link changed: on selects the link's profile and writes
+// CYFR_LINK=on, off selects none and removes the line.
+func TestKeptChangesTheLinkAlone(t *testing.T) {
+	kept := 0
+	for _, v := range readVectors(t).Derive {
+		if v.Head == nil {
+			continue
+		}
+		for _, link := range []string{LinkOn, LinkOff} {
+			d, err := Derive(Kept(*v.Head, link), v.Current, v.Join)
+			if err != nil {
+				t.Errorf("%s: Kept(%s) does not derive: %v", v.Name, link, err)
+				continue
+			}
+			want := *v.Head
+			want.Profiles = Profiles(want.Browser, link == LinkOn)
+			if !reflect.DeepEqual(d.Head, want) || d.Head.Link() != (link == LinkOn) {
+				t.Errorf("%s: Kept(%s) derives\n %+v\nwant %+v", v.Name, link, d.Head, want)
+			}
+			if got := d.Assignments["CYFR_LINK"]; got != map[string]string{LinkOn: LinkOn, LinkOff: ""}[link] || (link == LinkOff) != slices.Contains(d.Removals, "CYFR_LINK") {
+				t.Errorf("%s: Kept(%s) assigns CYFR_LINK=%q and removes %v", v.Name, link, got, d.Removals)
+			}
+			kept++
+		}
+	}
+	if kept == 0 {
+		t.Error("no derive vector has a head")
 	}
 }
 
@@ -154,7 +186,7 @@ func bootJSON(b Boot) map[string]any {
 		"canonical":       string(b.Head.Canonical()),
 		"digest":          b.Head.Digest(),
 		"browser_address": browserAddress,
-		"listeners":       map[string]any{"loopback": listener(&loopback), "proxy": listener(b.Proxy), "published": listener(b.Published)},
+		"listeners":       map[string]any{"loopback": listener(&loopback), "proxy": listener(b.Proxy), "published": listener(b.Published), "tunnel": cmp.Or(b.Tunnel, "none")},
 		"trust":           trust,
 		"hsts":            b.HSTS,
 		"assertion":       b.Assertion,
@@ -288,7 +320,7 @@ func TestDeriveProxyPublication(t *testing.T) {
 			t.Errorf("%s: head\n got %+v\nwant %+v", c.name, d.Head, want)
 		}
 		assigned := map[string]string{"CYFR_BROWSER": "proxy", "CYFR_HOST": "cyfr.example.com", "CYFR_PORT": "4000", "CYFR_PROXY_PUBLISH": c.want, "CYFR_PUBLIC_URL": "https://cyfr.example.com"}
-		if !reflect.DeepEqual(d.Assignments, assigned) || !reflect.DeepEqual(d.Removals, []string{"CADDY_ACME_EMAIL", "CYFR_TAILNET_NODE_ID"}) {
+		if !reflect.DeepEqual(d.Assignments, assigned) || !reflect.DeepEqual(d.Removals, []string{"CADDY_ACME_EMAIL", "CYFR_LINK", "CYFR_TAILNET_NODE_ID"}) {
 			t.Errorf("%s: assigns %v and removes %v", c.name, d.Assignments, d.Removals)
 		}
 	}

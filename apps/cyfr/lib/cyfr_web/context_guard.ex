@@ -131,13 +131,17 @@ defmodule CyfrWeb.ContextGuard do
     token = session[to_string(@session_key)]
 
     # A view acts at its listener's entry (`mounted_entry/2`).
-    socket = assign(socket, :request_entry, mounted_entry(socket, session))
+    socket =
+      socket
+      |> assign(:request_entry, mounted_entry(socket, session))
+      |> assign(:request_peer, mounted_peer(socket, session))
 
     # The mount slides the session when it is due, on Sanctum's own task
     # pool (`Sanctum.Caller.establish/2`), never on this process.
     case Caller.establish(token,
            focus: session["athanor_id"],
-           entry: socket.assigns.request_entry
+           entry: socket.assigns.request_entry,
+           peer: socket.assigns.request_peer
          ) do
       {:ok, ctx} ->
         case admit(socket, ctx) do
@@ -431,7 +435,7 @@ defmodule CyfrWeb.ContextGuard do
   defp mounted_entry(%Socket{parent_pid: nil} = socket, _session), do: entry(socket)
 
   defp mounted_entry(%Socket{} = socket, %{"entry" => signed})
-       when signed in [:loopback, :proxy] do
+       when signed in [:loopback, :proxy, :tunnel] do
     cond do
       not LiveView.connected?(socket) -> signed
       transport_entry(socket, signed) == signed -> signed
@@ -440,6 +444,30 @@ defmodule CyfrWeb.ContextGuard do
   end
 
   defp mounted_entry(%Socket{}, _session), do: nil
+
+  # A view's tunnel peer, as its entry is read: a root view's from its
+  # transport, a nested view's from its parent's session (`"peer"`), and
+  # once connected also its own transport's, which must be the parent's.
+  defp mounted_peer(%Socket{parent_pid: nil} = socket, _session), do: peer(socket)
+
+  defp mounted_peer(%Socket{} = socket, %{"peer" => signed})
+       when is_binary(signed) or is_nil(signed) do
+    cond do
+      not LiveView.connected?(socket) ->
+        signed
+
+      LiveView.get_connect_info(socket, :x_headers) == nil ->
+        Prima.TestSeam.value(nil, fn -> signed end)
+
+      peer(socket) == signed ->
+        signed
+
+      true ->
+        nil
+    end
+  end
+
+  defp mounted_peer(%Socket{}, _session), do: nil
 
   # `Phoenix.LiveViewTest` joins a nested view with no connect info at all,
   # where every transport carries its listener's tag: a test build reads
@@ -470,6 +498,18 @@ defmodule CyfrWeb.ContextGuard do
       })
 
   @doc """
+  The tunnel peer a root LiveView's request came through
+  (`Sanctum.ClientIp.peer_from_connect_info/1`), read from its connect
+  info as its entry is, or `nil` off the tunnel entry.
+  """
+  @spec peer(Socket.t()) :: Sanctum.ClientIp.peer() | nil
+  def peer(%Socket{} = socket),
+    do:
+      Sanctum.ClientIp.peer_from_connect_info(%{
+        x_headers: LiveView.get_connect_info(socket, :x_headers)
+      })
+
+  @doc """
   The freshness rule for a context with no socket around it: `{:ok, ctx}`
   as it is while fresh, else the revalidated context or its refusal.
   """
@@ -491,7 +531,11 @@ defmodule CyfrWeb.ContextGuard do
     token = Plug.Conn.get_session(conn, @session_key)
 
     with {:ok, ctx} <-
-           Caller.establish(token, focus: athanor_id, entry: Sanctum.ClientIp.ingress(conn)),
+           Caller.establish(token,
+             focus: athanor_id,
+             entry: Sanctum.ClientIp.ingress(conn),
+             peer: Sanctum.ClientIp.peer(conn)
+           ),
          {:ok, ctx} <- check(interactive(ctx)) do
       Prima.LoggerContext.set_from_context(ctx)
       {:ok, ctx}

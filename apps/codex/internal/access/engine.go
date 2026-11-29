@@ -283,6 +283,10 @@ type Container struct {
 	State   string
 }
 
+// Running reports whether c runs, as the engine reads a container's state:
+// any but created, exited and dead.
+func (c Container) Running() bool { return running(c.State) }
+
 // Status is what `cyfr access status` shows: .env's head or why it has
 // none, its words, the project's containers, an unfinished operation, the
 // latest receipt, and the health of the mode's proxy.
@@ -332,7 +336,8 @@ type Preview struct {
 // tailnet_not_joined when it has none), and shows it against .env's. It
 // reads without the lock. It refuses as Derive does, with access_unchanged
 // when both heads are the same, and with tailnet_active when t asks for
-// tailnet while the head's node is serving.
+// tailnet while the head's node is serving, unless t changes the link
+// alone (Kept).
 func (e *Engine) Preview(ctx context.Context, t Target, joinID string) (Preview, error) {
 	p, err := e.preview(ctx, t, joinID)
 	return p, e.redactor().err(err)

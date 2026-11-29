@@ -13,7 +13,13 @@ defmodule Arca.PairedClients do
   reads in their devices, never an input to a decision. A passkey of the
   person's account that signed in here is a client too (`source_kind`
   `passkey`), known by its key alone (`record_passkey/2`): it holds no
-  device key and reports nothing.
+  device key and reports nothing. An installation of the CYFR application
+  admitted to the link is a client too (`source_kind` `install`), known by
+  its tunnel public key (`tunnel_key`, 32 bytes, its hex the `source_id`),
+  which it holds from birth and never changes (`record_install/2`): it
+  stands on no credential and is no key of the account. One active or
+  removed install row holds a tunnel key on this server, and the device
+  list's roster is the keys of the active ones (`standing_install/2`).
   Sanctum is the one caller above this layer (`Sanctum.Pairing`,
   `Sanctum.SignIn`); the rows are security rows no
   domain or surface names.
@@ -73,7 +79,7 @@ defmodule Arca.PairedClients do
   alias Arca.Schemas.{DeviceCertificate, PairedClient}
 
   @required ~w(user_id source_kind source_id)a
-  @optional ~w(device_public_key holder_kind display_name kid head)a
+  @optional ~w(device_public_key tunnel_key holder_kind display_name kid head)a
 
   @typedoc "A paired client row, as a plain map."
   @type row :: %{
@@ -83,6 +89,7 @@ defmodule Arca.PairedClients do
           source_kind: String.t(),
           source_id: String.t(),
           device_public_key: binary() | nil,
+          tunnel_key: binary() | nil,
           standing: String.t(),
           holder_kind: String.t() | nil,
           display_name: String.t() | nil,
@@ -276,6 +283,123 @@ defmodule Arca.PairedClients do
   def record_passkey(%Prima.Actor{}, _attrs), do: {:error, :no_athanor}
 
   @doc """
+  The install row of the person `attrs.user_id` in the actor's athanor
+  for the tunnel key `attrs.tunnel_key` (32 bytes): active, standing on no
+  credential, its `source_id` the key's hex. It widens who reaches this
+  server, so it runs under the live ownership fence (`Arca.Repo.owned/2`),
+  the person's lock first; `also:` (optional) runs after, handed the row,
+  and answers `{:ok, _}` or `{:error, reason}`, which writes nothing: the
+  caller consumes the confirmation that approved it there. Refused
+  `:removed` while a removed install row holds the key, until it is
+  allowed again; `:conflict` while an active one does, whoever's;
+  `:no_athanor`, `{:invalid, errors}`, `:not_owner` or `:database_error`
+  otherwise.
+  """
+  @spec record_install(Prima.Actor.t(), map(), keyword()) ::
+          {:ok, row()}
+          | {:error,
+             :no_athanor
+             | :removed
+             | :conflict
+             | :not_owner
+             | :database_error
+             | {:invalid, map()}
+             | term()}
+  # arca:db-raise-ok the read and the insert run inside `owned/2`, which rescues around its transaction.
+  def record_install(actor, attrs, opts \\ [])
+
+  def record_install(
+        %Prima.Actor{athanor_id: athanor_id} = actor,
+        %{user_id: user_id, tunnel_key: <<_::256>> = key},
+        opts
+      )
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) and is_list(opts) do
+    also = Keyword.get(opts, :also, fn _row -> {:ok, :none} end)
+
+    changeset =
+      changeset(
+        nil,
+        QueryHelpers.stamp_tenant!(actor, %{
+          user_id: user_id,
+          source_kind: "install",
+          source_id: Base.encode16(key, case: :lower),
+          tunnel_key: key
+        })
+      )
+
+    if changeset.valid? do
+      Arca.Repo.owned("Arca.PairedClients.record_install", fn ->
+        _locked = Arca.DirectoryHeads.lock_person!(user_id)
+
+        with :ok <- install_free(key),
+             {:ok, row} <- inserted(changeset),
+             {:ok, _also} <- also.(Arca.Data.project(row)) do
+          {:ok, row}
+        end
+      end)
+    else
+      {:error, Arca.Data.invalid(changeset)}
+    end
+  end
+
+  def record_install(%Prima.Actor{athanor_id: athanor_id}, _attrs, _opts)
+      when is_binary(athanor_id) and athanor_id != "",
+      do: {:error, {:invalid, %{tunnel_key: ["is a 32-byte key"]}}}
+
+  def record_install(%Prima.Actor{}, _attrs, _opts), do: {:error, :no_athanor}
+
+  @doc """
+  The active install row that holds the tunnel key `key` on this server,
+  whoever's and in whichever athanor: `{:ok, row}`, `{:ok, nil}` for none,
+  or `{:error, :database_error}`. Only the platform system actor reads it:
+  a tunnel peer's reach is decided before any person is known
+  (`Sanctum.Link`).
+  """
+  @spec standing_install(Prima.Actor.t(), binary()) ::
+          {:ok, row() | nil} | {:error, :not_platform | :database_error}
+  # arca:unscoped-ok the device list's roster is server-wide: a tunnel peer's reach is decided before any person or athanor is known.
+  def standing_install(%Prima.Actor{scope: :platform, system: true}, <<_::256>> = key) do
+    Arca.Repo.Errors.with_db_rescue("Arca.PairedClients.standing_install", fn ->
+      PairedClient
+      |> where(
+        [p],
+        p.source_kind == "install" and p.tunnel_key == ^key and p.standing == "active"
+      )
+      |> limit(1)
+      |> Arca.Repo.one()
+      |> then(&{:ok, &1})
+    end)
+    |> Arca.Data.project()
+  end
+
+  def standing_install(%Prima.Actor{}, _key), do: {:error, :not_platform}
+
+  @doc false
+  @spec install_stands(term()) :: :ok | {:error, :client_not_active}
+  # What comes through an installation stands on its install row `via`,
+  # read and locked in the caller's transaction before the client's row,
+  # in the order an installation's removal takes them (`remove/2`): a
+  # removal that committed first leaves nothing to make, and one that
+  # starts later waits and takes it. What came through no install row
+  # (`via` no id) stands on none.
+  # arca:unscoped-ok the install row the caller's tunnel entry named, by its id alone: reach is decided before any athanor.
+  # arca:db-raise-ok a transaction step: its callers rescue around the transaction.
+  def install_stands(via) when is_binary(via) do
+    from(p in PairedClient,
+      where: p.id == ^via and p.source_kind == "install" and p.standing == "active",
+      select: p.id
+    )
+    |> QueryHelpers.for_update()
+    |> Arca.Repo.one()
+    |> case do
+      nil -> {:error, :client_not_active}
+      _id -> :ok
+    end
+  end
+
+  def install_stands(_no_install), do: :ok
+
+  @doc """
   Revoke the row `id` in the actor's athanor, with its device
   certificates, the confirmations it confirmed and the sessions its unlock
   or its sign-ins created, whose token hashes the row answers as
@@ -299,11 +423,16 @@ defmodule Arca.PairedClients do
   def revoke(%Prima.Actor{}, _id), do: {:error, :no_athanor}
 
   @doc """
-  Remove the active device row `id` from the actor's athanor: the row
-  becomes `removed`, with what `revoke/2` retires, and every certificate,
-  confirmation and session that stands on another row of the same
-  person's device key there goes with it, its hashes answered the same
-  way. Any other row, a device's that is not active among them, is
+  Remove the active device or install row `id` from the actor's athanor:
+  the row becomes `removed`, with what `revoke/2` retires. A device's
+  removal takes every certificate, confirmation and session that stands
+  on another row of the same person's device key there with it. An
+  installation's takes, in the same transaction, every session made
+  through it and every certificate issued or renewed through it, in any
+  athanor, and each device row of the same person that then holds no
+  standing certificate from another installation or entry becomes
+  `removed` too, with what its retirement takes; the hashes are answered
+  the same way. Any other row, one that is not active among them, is
   `:not_found`.
   """
   @spec remove(Prima.Actor.t(), String.t()) ::
@@ -313,6 +442,7 @@ defmodule Arca.PairedClients do
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
     locked(actor, id, "Arca.PairedClients.remove", fn
       %PairedClient{source_kind: "device_cert", standing: "active"} = row -> removed(actor, row)
+      %PairedClient{source_kind: "install", standing: "active"} = row -> removed_install(row)
       _not_an_active_device -> {:error, :not_found}
     end)
   end
@@ -512,12 +642,42 @@ defmodule Arca.PairedClients do
     |> Ecto.Changeset.validate_required([:athanor_id | @required])
     |> Ecto.Changeset.validate_inclusion(:source_kind, PairedClient.source_kinds())
     |> validate_device_key()
+    |> validate_tunnel_key()
     |> validate_holder()
     |> validate_key_binding()
     |> Ecto.Changeset.unique_constraint([:athanor_id, :source_kind, :source_id])
     |> Ecto.Changeset.unique_constraint(:id, name: :paired_clients_pkey)
     |> Ecto.Changeset.unique_constraint(:id, name: :paired_clients_id_index)
     |> Ecto.Changeset.unique_constraint([:athanor_id, :user_id, :device_public_key])
+    |> Ecto.Changeset.unique_constraint(:tunnel_key)
+  end
+
+  # An install row is its tunnel key, from birth, its hex the source id,
+  # and no key of the account; no other client holds a tunnel key.
+  defp validate_tunnel_key(changeset) do
+    key = Ecto.Changeset.get_field(changeset, :tunnel_key)
+
+    case Ecto.Changeset.get_field(changeset, :source_kind) do
+      "install" ->
+        cond do
+          not (is_binary(key) and byte_size(key) == 32) ->
+            Ecto.Changeset.add_error(changeset, :tunnel_key, "is a 32-byte key")
+
+          Ecto.Changeset.get_field(changeset, :source_id) != Base.encode16(key, case: :lower) ->
+            Ecto.Changeset.add_error(changeset, :source_id, "is the tunnel key's hex")
+
+          Enum.any?([:kid, :head], &Ecto.Changeset.get_field(changeset, &1)) ->
+            Ecto.Changeset.add_error(changeset, :kid, "is no install's")
+
+          true ->
+            changeset
+        end
+
+      _other ->
+        if is_nil(key),
+          do: changeset,
+          else: Ecto.Changeset.add_error(changeset, :tunnel_key, "is an install's")
+    end
   end
 
   # A device client carries the key it proved possession of; no other
@@ -685,6 +845,62 @@ defmodule Arca.PairedClients do
 
       %{session_hashes: hashes} = retire_dependents!(others)
       {:ok, Map.update!(retired, :revoked_session_hashes, &Enum.uniq(&1 ++ hashes))}
+    end
+  end
+
+  # An installation's removal (`remove/2`): its row, the sessions made
+  # through it, the certificates issued through it, and each of its
+  # person's devices that no other installation or entry still certifies.
+  # arca:unscoped-ok the sessions and certificates are addressed by the install row the caller locked; a device row by the athanor its certificate names.
+  defp removed_install(%PairedClient{} = row) do
+    with {:ok, retired} <- retire(row, "removed") do
+      sessions = Arca.SessionStorage.delete_via!(row.id)
+      certificates = DeviceCertificates.revoke_via!(row.id)
+
+      devices =
+        certificates
+        |> Enum.filter(&(&1.user_id == row.user_id))
+        |> Enum.map(&{&1.athanor_id, &1.paired_client_id})
+        |> Enum.uniq()
+        |> Enum.filter(fn {athanor_id, client_id} ->
+          DeviceCertificates.standing_count!(Prima.Actor.in_athanor(athanor_id), client_id) == 0
+        end)
+        |> Enum.flat_map(fn {athanor_id, client_id} ->
+          PairedClient
+          |> where(
+            [p],
+            p.id == ^client_id and p.athanor_id == ^athanor_id and
+              p.source_kind == "device_cert" and p.standing == "active"
+          )
+          |> QueryHelpers.for_update()
+          |> Arca.Repo.all()
+        end)
+
+      hashes =
+        Enum.flat_map(devices, fn device ->
+          {:ok, gone} = retire(device, "removed")
+          gone.revoked_session_hashes
+        end)
+
+      {:ok, Map.update!(retired, :revoked_session_hashes, &Enum.uniq(&1 ++ sessions ++ hashes))}
+    end
+  end
+
+  # An install row may hold its key only while no other active or removed
+  # one does, read in the caller's transaction: a removed one keeps the
+  # installation out until it is allowed again.
+  # arca:unscoped-ok the device list's roster is server-wide: one row holds a tunnel key whoever's it is.
+  defp install_free(key) do
+    PairedClient
+    |> where(
+      [p],
+      p.source_kind == "install" and p.tunnel_key == ^key and p.standing in ["active", "removed"]
+    )
+    |> select([p], p.standing)
+    |> Arca.Repo.all()
+    |> case do
+      [] -> :ok
+      standings -> if "removed" in standings, do: {:error, :removed}, else: {:error, :conflict}
     end
   end
 

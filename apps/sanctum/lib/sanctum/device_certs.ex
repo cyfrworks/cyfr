@@ -188,18 +188,27 @@ defmodule Sanctum.DeviceCerts do
   @doc """
   Issue and record a certificate for the paired client `client` (its
   row, a key of its person's account: `kid` set) under the account head
-  `head`, at `entry`, whose address is its audience (the module doc).
-  Refusals: `:stale_head`, `:not_standing` (the client no longer stands),
-  `:unavailable` (no entry among them), and the store's own.
+  `head`, at `entry`, whose address is its audience (the module doc),
+  through the installation `via` (`Sanctum.Link.via/2`): the install row
+  it is recorded as issued through, so that removing the installation
+  revokes it, or `nil` off the tunnel entry. Refusals: `:stale_head`,
+  `:not_standing` (the client no longer stands, or `via` names no
+  standing installation, `:none` among them), `:unavailable` (no entry
+  among them), and the store's own.
   """
-  @spec issue(map(), String.t(), Sanctum.entry() | nil) ::
+  @spec issue(map(), String.t(), Sanctum.entry() | nil, String.t() | nil | :none) ::
           {:ok, DeviceCert.t()} | {:error, term()}
+  def issue(client, head, entry, via)
+
+  def issue(_client, _head, _entry, :none), do: {:error, :not_standing}
+
   def issue(
         %{id: client_id, kid: kid, athanor_id: athanor_id, user_id: user_id} = client,
         head,
-        entry
+        entry,
+        via
       )
-      when is_binary(kid) and is_binary(head) do
+      when is_binary(kid) and is_binary(head) and (is_nil(via) or is_binary(via)) do
     with {:ok, identifier} <- Sanctum.Caller.holder_identity(user_id, :not_standing),
          {:ok, seconds} <- cert_seconds(),
          {:ok, home} <- Sanctum.SignIn.audience(entry),
@@ -218,7 +227,7 @@ defmodule Sanctum.DeviceCerts do
       {_public, private} = Sanctum.Cipher.installation_key()
       certificate = DeviceCert.sign(unsigned, private)
 
-      with {:ok, _row} <- record(client, certificate), do: {:ok, certificate}
+      with {:ok, _row} <- record(client, certificate, via), do: {:ok, certificate}
     else
       {:error, {reason, _field}} when reason in [:invalid_field, :missing_field] ->
         {:error, :unavailable}
@@ -228,12 +237,12 @@ defmodule Sanctum.DeviceCerts do
     end
   end
 
-  def issue(_client, _head, _entry), do: {:error, :not_standing}
+  def issue(_client, _head, _entry, _via), do: {:error, :not_standing}
 
   # The certificate on the client's row, as signed: its JCS bytes and
   # their digest, under the member's live ownership, the person's lock and
   # the fence, and the client's lock.
-  defp record(client, %DeviceCert{} = certificate) do
+  defp record(client, %DeviceCert{} = certificate, via) do
     bytes = Encoding.jcs!(DeviceCert.encode(certificate))
 
     case Arca.DeviceCertificates.record(Prima.Actor.in_athanor(client.athanor_id), %{
@@ -248,7 +257,8 @@ defmodule Sanctum.DeviceCerts do
            not_before: DateTime.from_unix!(certificate.not_before, :millisecond),
            expires_at: DateTime.from_unix!(certificate.expires_at, :millisecond),
            certificate: bytes,
-           digest: Prima.Digest.sha256(bytes)
+           digest: Prima.Digest.sha256(bytes),
+           via: via
          }) do
       {:ok, row} -> {:ok, row}
       {:error, :stale_head} -> {:error, :stale_head}

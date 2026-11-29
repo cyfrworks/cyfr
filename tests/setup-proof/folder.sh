@@ -3,10 +3,11 @@
 # shellcheck shell=bash
 #
 # A CYFR folder as a release's download leaves it, but for the loaded
-# image and no Locus (the candidate is a dev build, which downloads
-# nothing), sourced by the setup proof in the app (app.sh) and the box's
-# proof with two CYFRs (tests/desktop-proof/box/box.sh). The sourcing
-# script sets ROOT (this checkout) and IMAGE (the loaded app image).
+# image, no Locus (the candidate is a dev build, which downloads nothing)
+# and no link service, sourced by the setup proof in the app (app.sh) and
+# the box's proof with two CYFRs (tests/desktop-proof/box/box.sh). The
+# sourcing script sets ROOT (this checkout) and IMAGE (the loaded app
+# image).
 
 # A port of this machine's loopback no listener holds now.
 free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
@@ -48,6 +49,8 @@ seed() {
       for mount in $SEED_MOUNTS; do echo "      - $mount"; done
     fi
     printf '%s\n' "  locus:" '    profiles: ["proof-never"]' "  locus-guard:" '    profiles: ["proof-never"]'
+    # Replaced, not added to: on, the link would reach tailcat.dev and its relays with SEED_LINKS' published keys.
+    printf '%s\n' "  link:" '    profiles: !override ["proof-never"]'
   } >"$D/docker-compose.override.yml"
   sed -e "s|^CYFR_PORT=.*|CYFR_PORT=$PORT|" -e 's|^CYFR_LOCUS_BUILDS_KEY=.*|CYFR_LOCUS_BUILDS_KEY=|' \
     -e "s|^CYFR_LINK_KEY=.*|CYFR_LINK_KEY=$key|" -e "s|^CYFR_LINK_PUBLIC=.*|CYFR_LINK_PUBLIC=$public|" \

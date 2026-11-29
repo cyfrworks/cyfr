@@ -40,7 +40,7 @@ defmodule Sanctum.Invitations do
   An account redeems an invitation, by its identifier: the browser that
   brings the code hands this CYFR its hash (`code_hash/1`),
   which the request it signs holds, never the code.
-  `redeemable_hash/1` is the check: the hash's invitation exists and is
+  `redeemable_hash/2` is the check: the hash's invitation exists and is
   unexpired, unredeemed and unrevoked; its issuer is still an active
   person here (a door deny marks them denied) at the standing they issued
   it under, their `security_generation` still the one the invitation
@@ -49,11 +49,17 @@ defmodule Sanctum.Invitations do
   naming a thread needs the thread still active and the issuer still
   seated there, and one naming none needs the issuer still the platform
   administrator. Any failure is `:invitation_invalid`, one answer for all,
-  so a code reveals nothing of why. `lookup/1` makes exactly that check
+  so a code reveals nothing of why. A private invitation, bound to one
+  installation of the CYFR app, admits through that installation alone:
+  on the tunnel entry, by the peer whose key it holds
+  (`Sanctum.ClientIp.peer/1`, the request's peer each check is handed).
+  At a browser address, on this machine's own entry, or through another
+  peer it is `:invitation_invalid` too and stays unspent, so its code is
+  worth nothing without that device. `lookup/2` makes exactly that check
   for the invitation page from the code, and reads only.
 
   `redeem_hash/2` redeems it for a new person, in the admission's
-  transaction (`Sanctum.Newcomer`), and `redeem_for/2` for a person this
+  transaction (`Sanctum.Newcomer`), and `redeem_for/3` for a person this
   CYFR already knows, in a transaction of its own, which leaves one
   naming no thread unspent when the door admits that person already. Each marks the
   invitation redeemed by one conditional write that lands only while the
@@ -61,7 +67,9 @@ defmodule Sanctum.Invitations do
   the invitation names, under the thread's lock with its issuer's
   standing and seat read there once more (`issuer_seated/1`), the
   thread's people cap counted there too
-  (`Sanctum.SharedThreads.seat_invited/4`), and the identifier's
+  (`Sanctum.SharedThreads.seat_invited/4`), a private invitation's
+  installation as an install row in the redeemer's athanor
+  (`installed/2`), and the identifier's
   allow (`Sanctum.Door.Store.allow_unless_denied/4`), the row `door.allow`
   writes, added by the issuer, noting the invitation, labelled with the
   person's name here when they have one. A deny of the identifier, even
@@ -103,14 +111,20 @@ defmodule Sanctum.Invitations do
   @doc """
   Issue an invitation naming the shared thread `thread_id`, or none
   (`nil`), offering its newcomer `name`, or none (`nil`), a name by
-  `Sanctum.Newcomer.name/1`. Answers the invitation and its code, which is
-  given once and never stored.
+  `Sanctum.Newcomer.name/1`, and, for a private invitation, bound to the
+  one installation of the CYFR app whose `request` it names
+  (`Sanctum.Link.request_key/1`), or none (`nil`): that installation
+  reaches this server through the link until the invitation is redeemed
+  or closes, and its redemption puts it on the redeemer's device list
+  (`Arca.PairedClients.record_install/3`). Answers the invitation and its
+  code, which is given once and never stored.
   """
-  @spec create(Context.t(), String.t() | nil, String.t() | nil) ::
+  @spec create(Context.t(), String.t() | nil, String.t() | nil, String.t() | nil) ::
           {:ok, %{invitation: view(), code: String.t()}} | {:error, term()}
-  def create(%Context{user_id: user_id} = ctx, thread_id, name \\ nil)
+  def create(%Context{user_id: user_id} = ctx, thread_id, name \\ nil, request \\ nil)
       when is_binary(user_id) do
     with :ok <- offered(name),
+         {:ok, tunnel_key} <- bound(request),
          :ok <- issuable(ctx, thread_id) do
       bytes = :crypto.strong_rand_bytes(@code_bytes)
 
@@ -119,13 +133,35 @@ defmodule Sanctum.Invitations do
         issued_by: user_id,
         lifetime_ms: @lifetime_ms,
         thread_id: thread_id,
-        name: name
+        name: name,
+        tunnel_key: tunnel_key
       }
 
       case Arca.Invitations.insert(server(), attrs) do
-        {:ok, row} -> {:ok, %{invitation: view(row, seats(user_id)), code: encode(bytes)}}
-        {:error, reason} -> {:error, unavailable(reason)}
+        {:ok, row} ->
+          :ok = relinked(row)
+          {:ok, %{invitation: view(row, seats(user_id)), code: encode(bytes)}}
+
+        {:error, reason} ->
+          {:error, unavailable(reason)}
       end
+    end
+  end
+
+  # A private invitation puts its key on the link's roster while it is
+  # open: making or revoking one is a standing change of that key, which
+  # the link reads afresh at once, and a revoked one's connections end.
+  defp relinked(%{tunnel_key: <<_::256>> = key}),
+    do: Sanctum.Link.changed([Base.encode16(key, case: :lower)])
+
+  defp relinked(_invitation), do: :ok
+
+  defp bound(nil), do: {:ok, nil}
+
+  defp bound(request) do
+    case Sanctum.Link.request_key(request) do
+      {:ok, peer} -> {:ok, Base.decode16!(peer, case: :lower)}
+      :error -> {:error, :install_request_invalid}
     end
   end
 
@@ -135,6 +171,7 @@ defmodule Sanctum.Invitations do
     with {:ok, _row} <- visible(ctx, id) do
       case Arca.Invitations.revoke(server(), id) do
         {:ok, row} ->
+          :ok = relinked(row)
           {:ok, view(row, seats(user_id))}
 
         {:error, :redeemed} ->
@@ -174,12 +211,14 @@ defmodule Sanctum.Invitations do
   CYFR", never an address), the thread's title when it names one, its
   expiry, and the name it offers when it offers one; or
   `:invitation_invalid` under exactly the check redemption makes
-  (`redeemable_hash/1`). Reads only.
+  (`redeemable_hash/2`), through the tunnel peer `peer` the page came by
+  or none. Reads only.
   """
-  @spec lookup(term()) :: {:ok, shown()} | {:error, :invitation_invalid | :unavailable}
-  def lookup(code) do
+  @spec lookup(term(), Sanctum.ClientIp.peer() | nil) ::
+          {:ok, shown()} | {:error, :invitation_invalid | :unavailable}
+  def lookup(code, peer \\ nil) do
     with {:ok, code_hash} <- code_hash(code),
-         {:ok, %{row: row, issuer: issuer, title: title}} <- standing(code_hash) do
+         {:ok, %{row: row, issuer: issuer, title: title}} <- standing(code_hash, peer) do
       shown = %{inviter: inviter(issuer), expires_at: row.expires_at}
       shown = if is_binary(title), do: Map.put(shown, :thread, title), else: shown
       {:ok, if(is_binary(row.name), do: Map.put(shown, :name, row.name), else: shown)}
@@ -188,14 +227,36 @@ defmodule Sanctum.Invitations do
 
   @doc """
   Whether the invitation the code's hash (`code_hash/1`) names would admit
-  an account now (the module doc): `:ok`, `{:error, :invitation_invalid}`,
+  an account now, through the tunnel peer `peer` the request came by or
+  none (`nil`) (the module doc): `:ok`, `{:error, :invitation_invalid}`,
   or `{:error, :unavailable}` when the store cannot answer. A value that
   is no hash opens nothing. Reads only, so it runs as the invitation
   admission's `verify:`.
   """
-  @spec redeemable_hash(term()) :: :ok | {:error, :invitation_invalid | :unavailable}
-  def redeemable_hash(code_hash) do
-    with :ok <- hash(code_hash), {:ok, _standing} <- standing(code_hash), do: :ok
+  @spec redeemable_hash(term(), Sanctum.ClientIp.peer() | nil) ::
+          :ok | {:error, :invitation_invalid | :unavailable}
+  def redeemable_hash(code_hash, peer \\ nil) do
+    with :ok <- hash(code_hash), {:ok, _standing} <- standing(code_hash, peer), do: :ok
+  end
+
+  @doc """
+  Whether a private invitation bound to the tunnel key `key` (32 bytes)
+  would admit an account through that key's installation now, as
+  `redeemable_hash/2` reads one: `{:ok,
+  true}` puts the key on the device list's roster until it is redeemed
+  (`Sanctum.Link`), `{:ok, false}` does not, and `{:error, :unavailable}`
+  is a store that cannot answer.
+  """
+  @spec redeemable_key(binary()) :: {:ok, boolean()} | {:error, :unavailable}
+  def redeemable_key(<<_::256>> = key) do
+    case Arca.Invitations.by_tunnel_key(server(), key) do
+      {:ok, rows} ->
+        peer = Base.encode16(key, case: :lower)
+        {:ok, Enum.any?(rows, &match?({:ok, _standing}, standing(&1.code_hash, peer)))}
+
+      {:error, reason} ->
+        {:error, unavailable(reason)}
+    end
   end
 
   @doc """
@@ -214,8 +275,9 @@ defmodule Sanctum.Invitations do
 
   @doc """
   Redeem the invitation `code_hash` names for the person `user_id`, whom
-  this CYFR already knows by their identifier (the module doc): after
-  `redeemable_hash/1` agreed, in one transaction, the conditional write
+  this CYFR already knows by their identifier, through the tunnel peer
+  `peer` or none (the module doc): after `redeemable_hash/2` agreed, in
+  one transaction, the conditional write
   `redeem/2` makes, then the seat, the allow and the deny read once more
   (the module doc). Answers the redeemed
   invitation. One closed meanwhile, or by another redemption first, is
@@ -226,17 +288,20 @@ defmodule Sanctum.Invitations do
   person the door already admits gains nothing by it: it is left unspent
   for the one it was meant for, and the answer is `{:ok, :unspent}`.
   """
-  @spec redeem_for(term(), String.t()) ::
+  @spec redeem_for(term(), String.t(), Sanctum.ClientIp.peer() | nil) ::
           {:ok, map() | :unspent}
           | {:error, :invitation_invalid | {:door, :denied} | :unavailable | term()}
-  def redeem_for(code_hash, user_id) when is_binary(user_id) do
-    with :ok <- redeemable_hash(code_hash),
+  def redeem_for(code_hash, user_id, peer \\ nil) when is_binary(user_id) do
+    with :ok <- redeemable_hash(code_hash, peer),
          {:ok, person} <- known(user_id),
          :spend <- spent_by(code_hash, person) do
       case Arca.Invitations.redeem_for(server(), code_hash, user_id,
              also: &seat_and_allow(&1, person)
            ) do
         {:ok, row} ->
+          # A private invitation's installation stands on the redeemer's
+          # install row from this commit, which the link reads afresh.
+          :ok = Sanctum.Link.changed([])
           joined(row, user_id)
           {:ok, row}
 
@@ -255,6 +320,10 @@ defmodule Sanctum.Invitations do
   defp spent_by(code_hash, %{user_id: user_id}) do
     case Arca.Invitations.by_code_hash(server(), code_hash) do
       {:ok, %{thread_id: thread_id}} when is_binary(thread_id) ->
+        :spend
+
+      # A private invitation lists its installation, whoever redeems it.
+      {:ok, %{tunnel_key: <<_::256>>}} ->
         :spend
 
       {:ok, _no_thread} ->
@@ -282,7 +351,7 @@ defmodule Sanctum.Invitations do
   @doc """
   Redeem the invitation `code_hash` names for `person`, a remote person
   the admission is making, in the admission's transaction after
-  `redeemable_hash/1` agreed (the module doc): the conditional write,
+  `redeemable_hash/2` agreed (the module doc): the conditional write,
   then the seat, the allow and the deny read once more. Answers `:ok`;
   one closed meanwhile is `:invitation_invalid` and a deny `{:door,
   :denied}`, each rolling the admission back.
@@ -320,6 +389,7 @@ defmodule Sanctum.Invitations do
   # then the door's deny read once more.
   defp seat_and_allow(invitation, %{user_id: user_id, identifier: identifier} = person) do
     with :ok <- invited_seat(invitation, user_id),
+         :ok <- installed(invitation, user_id),
          :ok <- allowed(invitation, person) do
       case Sanctum.Door.Store.denied(user_id, identifier) do
         {:ok, false} -> :ok
@@ -342,6 +412,29 @@ defmodule Sanctum.Invitations do
       when is_binary(thread_id) do
     with {:ok, _user} <- issuer(invitation), do: seated(issuer, thread_id)
   end
+
+  # A private invitation's installation, on the redeemer's device list in
+  # their athanor, in the redemption's transaction: an installation
+  # already listed or removed here refuses the redemption, which writes
+  # nothing.
+  defp installed(%{tunnel_key: <<_::256>> = key}, user_id) do
+    with {:ok, %{id: athanor_id}} <- Arca.Athanors.get_by_owner(Prima.Actor.system(), user_id),
+         {:ok, _row} <-
+           Arca.PairedClients.record_install(Prima.Actor.in_athanor(athanor_id), %{
+             user_id: user_id,
+             tunnel_key: key
+           }) do
+      :ok
+    else
+      {:error, :removed} -> {:error, :install_removed}
+      {:error, :conflict} -> {:error, :install_listed}
+      {:error, :not_found} -> {:error, :not_standing}
+      {:error, :database_error} -> {:error, :unavailable}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp installed(_invitation, _user_id), do: :ok
 
   @doc """
   The seat the invitation `invitation` names for the person `user_id`,
@@ -368,14 +461,19 @@ defmodule Sanctum.Invitations do
   defp offered(nil), do: :ok
   defp offered(name), do: Sanctum.Newcomer.name(name)
 
-  # One naming no thread is the administrator's; one naming a thread is
-  # issued by a person seated there while it is active, and a pair takes
-  # none. To anyone else the thread answers as a missing one does.
-  defp issuable(ctx, nil) do
+  @doc """
+  Whether the context person may issue an invitation naming the shared
+  thread `thread_id`, or none (`nil`), the check `create/4` makes (the
+  module doc's Issuing): `:ok`, or the refusal `create/4` answers. A page
+  that shows this CYFR's link to send with a private invitation shows it
+  only where this answers `:ok`, since the link carries its pre-shared key.
+  """
+  @spec issuable(Context.t(), String.t() | nil) :: :ok | {:error, term()}
+  def issuable(ctx, nil) do
     if admin?(ctx), do: :ok, else: {:error, :platform_admin_required}
   end
 
-  defp issuable(%Context{user_id: user_id}, thread_id) when is_binary(thread_id) do
+  def issuable(%Context{user_id: user_id}, thread_id) when is_binary(thread_id) do
     case SharedThreads.get(user_id, thread_id) do
       {:ok, %{kind: "pair"}} -> {:error, {:shared_thread, :pair}}
       {:ok, %{status: "active"}} -> :ok
@@ -384,7 +482,7 @@ defmodule Sanctum.Invitations do
     end
   end
 
-  defp issuable(_ctx, _thread_id),
+  def issuable(_ctx, _thread_id),
     do: {:error, {:invalid_argument, "thread_id names a shared thread by its id"}}
 
   # ---- revoking and listing --------------------------------------------------
@@ -452,14 +550,24 @@ defmodule Sanctum.Invitations do
 
   # The invitation, its issuer and the title of the thread it names, when
   # every check of the module doc holds.
-  defp standing(code_hash) do
+  defp standing(code_hash, peer) do
     with {:ok, row} <- invitation(code_hash),
          :ok <- open(row),
+         :ok <- entered(row, peer),
          {:ok, issuer} <- issuer(row),
          {:ok, title} <- named_place(row) do
       {:ok, %{row: row, issuer: issuer, title: title}}
     end
   end
+
+  # A private invitation admits through its installation alone: on the
+  # tunnel entry, by the peer whose key it holds. At a browser address, on
+  # this machine's own entry or through another peer it is no invitation.
+  defp entered(%{tunnel_key: <<_::256>> = key}, peer) do
+    if peer == Base.encode16(key, case: :lower), do: :ok, else: invalid()
+  end
+
+  defp entered(_invitation, _peer), do: :ok
 
   # A hash `code_hash/1` answers: 64 lowercase hex digits.
   defp hash(value) when is_binary(value) and byte_size(value) == 64 do

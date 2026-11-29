@@ -6,6 +6,7 @@ package access
 import (
 	"cmp"
 	"net"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -15,25 +16,28 @@ import (
 	"github.com/cyfr/codex/internal/link"
 )
 
-// Target is the browser address a person asks for, and with proxy the
-// trust in its forwarded headers they state with it: Hops or CIDRs, as
+// Target is the browser address a person asks for, with proxy the trust
+// in its forwarded headers they state with it (Hops or CIDRs, as
 // CYFR_TRUSTED_PROXY_HOPS and CYFR_TRUSTED_PROXY_CIDRS read them, CIDRs
-// over hops as the boot reads both.
+// over hops as the boot reads both), and the link: "on" or "off", or ""
+// to keep the one the current settings hold.
 type Target struct {
 	Browser, Domain, ACMEEmail, Publish string
 	Hops, CIDRs                         string
+	Link                                string
 }
 
 // Current is what the head keeps from .env whatever the kind: the
 // loopback listener's port, where the proxy listener is published when
-// .env has proxy, and whether .env states whose forwarded headers the
-// proxy listener trusts, read by the boot's rule: TrustErr is the boot's
-// refusal of a stated trust no rule reads.
+// .env has proxy, whether .env states whose forwarded headers the proxy
+// listener trusts, read by the boot's rule (TrustErr is the boot's
+// refusal of a stated trust no rule reads), and whether the link is on.
 type Current struct {
 	Port     int
 	Publish  string
 	Trusted  bool
 	TrustErr error
+	Link     bool
 }
 
 // Join is a tailnet join's record: the machine's name and its stable node
@@ -64,6 +68,13 @@ var envKeys = []struct {
 	{"CYFR_HOST", func(h Head) string { return h.Host }},
 	{"CYFR_PORT", func(h Head) string { return strconv.Itoa(h.Port) }},
 	{"CYFR_BROWSER", func(h Head) string { return h.Browser }},
+	// The link is written while it is on; off is its absence.
+	{"CYFR_LINK", func(h Head) string {
+		if h.Link() {
+			return LinkOn
+		}
+		return ""
+	}},
 	{"CYFR_PROXY_PUBLISH", func(h Head) string { return h.Publish }},
 	{"CYFR_PUBLIC_URL", func(h Head) string { return h.PublicURL }},
 	{"CYFR_TAILNET_NODE_ID", func(h Head) string { return h.NodeID }},
@@ -108,6 +119,18 @@ func Options(kind string) []string {
 	return takes
 }
 
+// Kept is the target that derives h's browser address again with the
+// link set to link ("on" or "off"): a change of the link alone. A tailnet
+// head's machine is the join's or the running machine's, as Derive takes
+// it.
+func Kept(h Head, link string) Target {
+	t := Target{Browser: h.Browser, ACMEEmail: h.ACMEEmail, Publish: h.Publish, Link: link}
+	if h.Browser == BrowserDomain || h.Browser == BrowserProxy {
+		t.Domain = h.Host
+	}
+	return t
+}
+
 // Derive is the head a target makes from the current settings and, for
 // tailnet, the join record, with the .env change that writes it. A domain
 // is read without case; every other input is taken as given. An input that
@@ -123,6 +146,14 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 	}
 	if cur.Port < 1 || cur.Port > 65535 {
 		return Derivation{}, refuse("access_setting_invalid", map[string]string{"key": "CYFR_PORT", "value": strconv.Itoa(cur.Port)})
+	}
+	on := cur.Link
+	switch t.Link {
+	case "":
+	case LinkOn, LinkOff:
+		on = t.Link == LinkOn
+	default:
+		return Derivation{}, settingInvalid("CYFR_LINK", t.Link)
 	}
 	// A trust every start would refuse is refused before .env is written,
 	// whether or not the stack runs, unless the target states the one
@@ -184,7 +215,7 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 			return Derivation{}, refuse("access_proxy_trust_missing", nil)
 		}
 	}
-	h.Profiles = Profiles(h.Browser)
+	h.Profiles = Profiles(h.Browser, on)
 
 	d := Derivation{Head: h, Assignments: map[string]string{}, Removals: []string{}}
 	for _, k := range envKeys {
@@ -290,8 +321,18 @@ type Trust struct {
 	Hops  int
 }
 
-// Boot is a coherent deployment's browser address, as the release
-// resolves it.
+// The link's two settings (CYFR_LINK), and the tunnel listener's socket
+// when the compose file names none (CYFR_LINK_SOCKET). A socket's address
+// holds at most socketMax bytes of path before its terminating NUL.
+const (
+	LinkOn        = "on"
+	LinkOff       = "off"
+	DefaultSocket = "/run/cyfr-link/endpoint.sock"
+	socketMax     = 107
+)
+
+// Boot is a coherent deployment's browser address and link, as the
+// release resolves them.
 type Boot struct {
 	Head     Head
 	Exposure string // "public" for domain and proxy, "private" otherwise
@@ -306,13 +347,16 @@ type Boot struct {
 	Trust     Trust
 	HSTS      string // "none", "endpoint_on_proxy" or "caddy"
 	Assertion string // "absent" or "process"
+	// Tunnel is the tunnel listener's socket while the link is on, ""
+	// while it is off.
+	Tunnel string
 }
 
 // accessKeys are every name the boot reads but the compose file's
 // assertion, in byte order: the order a source conflict is looked for.
 var accessKeys = []string{
 	"CADDY_ACME_EMAIL", "CYFR_BIND_ADDRESS", "CYFR_BROWSER", "CYFR_HOST",
-	"CYFR_PORT", "CYFR_PROXY_BIND_ADDRESS", "CYFR_PROXY_PORT", "CYFR_PROXY_PUBLISH", "CYFR_PUBLIC_URL",
+	"CYFR_LINK", "CYFR_LINK_SOCKET", "CYFR_PORT", "CYFR_PROXY_BIND_ADDRESS", "CYFR_PROXY_PORT", "CYFR_PROXY_PUBLISH", "CYFR_PUBLIC_URL",
 	"CYFR_TAILNET_NODE_ID", "CYFR_TRUSTED_PROXY_CIDRS", "CYFR_TRUSTED_PROXY_HOPS",
 }
 
@@ -404,6 +448,13 @@ func ResolveBoot(in BootInput) (Boot, error) {
 			"bind": bind, "port": strconv.Itoa(h.Port),
 		})
 	}
+	tunnel := ""
+	if h.Link() {
+		tunnel = cmp.Or(get("CYFR_LINK_SOCKET"), DefaultSocket)
+		if !strings.HasPrefix(tunnel, "/") || path.Clean(tunnel) != tunnel || len(tunnel) > socketMax {
+			return Boot{}, settingInvalid("CYFR_LINK_SOCKET", tunnel)
+		}
+	}
 	if assertion == "absent" && !loopback(bind) {
 		return Boot{}, refuse("access_bind_not_loopback", map[string]string{"address": bind})
 	}
@@ -417,6 +468,7 @@ func ResolveBoot(in BootInput) (Boot, error) {
 		Trust:          Trust{Kind: "none"},
 		HSTS:           map[string]string{BrowserNone: "none", BrowserTailnet: "endpoint_on_proxy", BrowserDomain: "caddy", BrowserProxy: "endpoint_on_proxy"}[browser],
 		Assertion:      assertion,
+		Tunnel:         tunnel,
 	}
 	if browser != BrowserNone {
 		b.Proxy = &Listener{proxyBind, proxyPort}
@@ -452,7 +504,7 @@ func linkOf(text string) (link.Public, *Refusal) {
 
 // bootHead is the head the kind's settings make, once each is the one
 // the kind allows, checked in order: the host, the node id, the URL, the
-// keys outside the kind, the port.
+// keys outside the kind, the port, the link (unset is off).
 func bootHead(browser string, get func(string) string) (Head, error) {
 	host, nodeID, publicURL := get("CYFR_HOST"), get("CYFR_TAILNET_NODE_ID"), get("CYFR_PUBLIC_URL")
 	email, publish := get("CADDY_ACME_EMAIL"), get("CYFR_PROXY_PUBLISH")
@@ -499,6 +551,14 @@ func bootHead(browser string, get func(string) string) (Head, error) {
 	if err != nil {
 		return Head{}, err
 	}
+	on := false
+	switch v := get("CYFR_LINK"); v {
+	case "", LinkOff:
+	case LinkOn:
+		on = true
+	default:
+		return Head{}, settingInvalid("CYFR_LINK", v)
+	}
 	if host == "" {
 		host = "localhost"
 	}
@@ -507,7 +567,7 @@ func bootHead(browser string, get func(string) string) (Head, error) {
 	}
 	return Head{
 		Browser: browser, Host: host, NodeID: nodeID, PublicURL: publicURL, Port: p,
-		ACMEEmail: email, Publish: publish, Profiles: Profiles(browser),
+		ACMEEmail: email, Publish: publish, Profiles: Profiles(browser, on),
 	}, nil
 }
 

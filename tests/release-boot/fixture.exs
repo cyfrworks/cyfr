@@ -414,10 +414,11 @@ fn args ->
     }
 
     # A device on this machine, as its channel takes it on the loopback
-    # listener.
+    # listener, through no tunnel peer.
     with {:ok, request} <- Sanctum.DeviceUnlock.hello(client_id, said, :loopback),
          answer = Prima.SignIn.DeviceAnswer.sign(request, account.key.kid, seed),
-         {:ok, %{client_id: paired}} <- Sanctum.DeviceUnlock.admit(client_id, answer, :loopback) do
+         {:ok, %{client_id: paired}} <-
+           Sanctum.DeviceUnlock.admit(client_id, answer, :loopback, nil) do
       paired
     else
       {:error, {:door, reason}} ->

@@ -26,6 +26,7 @@ defmodule Arca.Schemas.Invitation do
     field :redeemed_by, :string
     field :redeemed_at, :utc_datetime_usec
     field :revoked_at, :utc_datetime_usec
+    field :tunnel_key, :binary
     timestamps(type: :utc_datetime_usec)
   end
 end

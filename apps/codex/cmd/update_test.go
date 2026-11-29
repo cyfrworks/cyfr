@@ -689,8 +689,8 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 	if !bytes.Equal(got, switched(s.compose)) {
 		t.Errorf("the switched docker-compose.yml is\n%s", got)
 	}
-	if n := strings.Count(string(got), "@sha256:"); n != 5 {
-		t.Errorf("the switched docker-compose.yml pins %d images, want 5 (cyfr, locus and locus-guard on cyfr-locus, caddy, tailscale)", n)
+	if n := strings.Count(string(got), "@sha256:"); n != 6 {
+		t.Errorf("the switched docker-compose.yml pins %d images, want 6 (cyfr and link on cyfr, locus and locus-guard on cyfr-locus, caddy, tailscale)", n)
 	}
 	if info, err := os.Stat("docker-compose.yml"); err != nil || info.Mode().Perm() != 0640 {
 		t.Errorf("the switched docker-compose.yml's mode is %v (error %v), want 0640 kept", info.Mode().Perm(), err)
@@ -1216,6 +1216,7 @@ func TestUpdateRewritesOnlyManagedImageLines(t *testing.T) {
 		return compose[:line] + "    image: " + image + compose[end:]
 	}
 	compose := replaceImage(shipped, "cyfr", "myregistry.example/cyfr:custom")
+	compose = replaceImage(compose, "link", "myregistry.example/cyfr:custom")
 	compose = replaceImage(compose, "locus", `"${LOCUS_IMAGE:-ghcr.io/cyfrworks/cyfr-locus:latest}"`)
 	compose = replaceImage(compose, "locus-guard", "'ghcr.io/cyfrworks/cyfr-locus:latest' # quoted")
 	s := newUpdateScenario(t, []byte(compose), nil)
@@ -1234,6 +1235,7 @@ func TestUpdateRewritesOnlyManagedImageLines(t *testing.T) {
 	}
 	for _, line := range []string{
 		"  cyfr: myregistry.example/cyfr:custom\n",
+		"  link: myregistry.example/cyfr:custom\n",
 		"  locus: ${LOCUS_IMAGE:-ghcr.io/cyfrworks/cyfr-locus:latest}\n",
 	} {
 		if !strings.Contains(out, line) {
@@ -1782,6 +1784,7 @@ func TestStackHealthWindowCoversTheShippedHealthChecks(t *testing.T) {
 				Timeout     string `yaml:"timeout"`
 				StartPeriod string `yaml:"start_period"`
 				Retries     int    `yaml:"retries"`
+				Disable     bool   `yaml:"disable"`
 			} `yaml:"healthcheck"`
 		} `yaml:"services"`
 	}
@@ -1801,7 +1804,7 @@ func TestStackHealthWindowCoversTheShippedHealthChecks(t *testing.T) {
 	checks := 0
 	for name, svc := range compose.Services {
 		check := svc.Healthcheck
-		if check == nil {
+		if check == nil || check.Disable {
 			continue
 		}
 		checks++
@@ -2963,7 +2966,7 @@ func (s *updateScenario) nothingRan() {
 // No, or no answer, changes nothing and says so, as no failure; with no
 // terminal and no --yes the change is shown and not made; yes makes it.
 func TestUpdateShowsTheChangeAndAsks(t *testing.T) {
-	compose := strings.Replace(string(shippedCompose(t)), "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:0.8.0@"+digestOld, 1)
+	compose := strings.ReplaceAll(string(shippedCompose(t)), "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:0.8.0@"+digestOld)
 	for name, c := range map[string]struct {
 		terminal bool
 		answer   string
@@ -3022,7 +3025,7 @@ func TestUpdateShowsTheChangeAndAsks(t *testing.T) {
 // before anything stops. A home on its release already is answered as
 // current.
 func TestTheAppsConfirmedChangeIsMadeOnlyAsItWasRead(t *testing.T) {
-	compose := strings.Replace(string(shippedCompose(t)), "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:0.8.0@"+digestOld, 1)
+	compose := strings.ReplaceAll(string(shippedCompose(t)), "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:0.8.0@"+digestOld)
 	askWith(t, false, strings.NewReader(""))
 	var out bytes.Buffer
 	lastLine := func() []byte {
@@ -3232,7 +3235,7 @@ func TestUpdateRefusesAHomeOnANewerReleaseWhateverItsTags(t *testing.T) {
 	askWith(t, true, strings.NewReader("yes\n"))
 	shipped := string(shippedCompose(t))
 	roster := "CYFR_ROSTER=" + `{"self":"cyfr@abc","release":"1.0.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"1.0.0","lease_until":"2026-10-16T12:00:10Z"}]}` + "\n"
-	plain := strings.Replace(shipped, "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:1.0.0@"+digestOld, 1)
+	plain := strings.ReplaceAll(shipped, "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:1.0.0@"+digestOld)
 	mixed := strings.Replace(plain, "\nservices:\n", "\nservices:\n  extra:\n    image: ghcr.io/cyfrworks/cyfr:0.8.0\n", 1)
 	if plain == shipped || mixed == plain {
 		t.Fatal("the planted composes changed nothing")

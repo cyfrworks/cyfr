@@ -468,6 +468,16 @@ defmodule Arca.PairedClientsTest do
     end
   end
 
+  describe "standing_install/2" do
+    test "is the platform system actor's alone: any other is refused as not the platform's" do
+      key = :crypto.strong_rand_bytes(32)
+      assert PairedClients.standing_install(Prima.Actor.system(), key) == {:ok, nil}
+
+      assert PairedClients.standing_install(Prima.Actor.in_athanor("ath_paired-clients"), key) ==
+               {:error, :not_platform}
+    end
+  end
+
   describe "list/2" do
     test "narrows by person and by standing, active by default", %{actor: actor} do
       mine = record!(actor)

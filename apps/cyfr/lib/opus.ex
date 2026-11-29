@@ -250,6 +250,15 @@ defmodule Opus do
   defdelegate authority_for(ctx, profile_selector, reference, opts \\ []), to: Admission
 
   @doc """
+  What the grant `profile_id` of `source_ref` leaves against what the
+  source asks for now, the diff a refusal for re-consent carries. See
+  `Opus.Admission.held_diff/3`.
+  """
+  @spec held_diff(Context.t(), String.t(), String.t()) ::
+          {:ok, [Sanctum.Consent.ShapeDiff.entry()]} | {:error, term()}
+  defdelegate held_diff(ctx, profile_id, source_ref), to: Admission
+
+  @doc """
   Why the name-level `source_ref` has no grant a run could stand on, once
   `authority_for/4` finds none: `:revoked` when its person revoked it,
   `:no_grant` when nobody granted it or a removal took it, as the record

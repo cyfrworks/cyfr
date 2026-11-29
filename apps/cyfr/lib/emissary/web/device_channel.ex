@@ -352,6 +352,7 @@ defmodule Emissary.Web.DeviceChannel do
         request_id: Prima.UUID7.request_id(),
         client_ip: Sanctum.ClientIp.from_connect_info(connect_info),
         entry: Sanctum.ClientIp.ingress_from_connect_info(connect_info),
+        peer: Sanctum.ClientIp.peer_from_connect_info(connect_info),
         origin: :interactive
       )
 
@@ -583,7 +584,7 @@ defmodule Emissary.Web.DeviceChannel do
   # the device paired, and the connection fresh again, bounded by the
   # challenge's lifetime, for the `connect` under its new certificate.
   defp admit_device(client_id, answer, state) do
-    case Sanctum.DeviceUnlock.admit(client_id, answer, state.ctx.entry) do
+    case Sanctum.DeviceUnlock.admit(client_id, answer, state.ctx.entry, state.ctx.peer) do
       {:ok, admitted} ->
         state = arm(%{state | hello: :admitted}, Challenge.lifetime_ms())
         {:reply, :ok, {:text, wire({:admitted, admitted})}, state}
@@ -708,8 +709,16 @@ defmodule Emissary.Web.DeviceChannel do
 
   # What this connection brings to the client's context: its request
   # correlation and its address.
+  # The channel's peer goes with the client, so what it is issued or
+  # unlocks through the tunnel records that installation
+  # (`Sanctum.Link.via/2`).
   defp carried(%Context{} = client, state),
-    do: %{client | request_id: state.ctx.request_id, client_ip: state.ctx.client_ip}
+    do: %{
+      client
+      | request_id: state.ctx.request_id,
+        client_ip: state.ctx.client_ip,
+        peer: state.ctx.peer
+    }
 
   # An intent is dispatched only under a certificate and a standing read
   # now; a client whose certificate or standing no longer holds is

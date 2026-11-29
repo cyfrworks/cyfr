@@ -12,7 +12,12 @@ defmodule Sanctum.Providers.Invitation do
   answers its
   code once with the link that opens it, `invitation_url`:
   `<this CYFR's shared address>/invite#<code>` (`Sanctum.shared_address/0`):
-  its browser address when it has one. The code travels in the fragment,
+  its browser address when it has one. With a `request`, the request the
+  newcomer's CYFR app shows, it is a private invitation instead: bound to
+  that installation alone, which reaches this CYFR through its link while
+  the invitation is open, its `invitation_url` this CYFR's link with
+  `/invite#<code>` (`Sanctum.Link.link/0`), never `local_only`, refused
+  `link_unavailable` while the link service has not connected. The code travels in the fragment,
   so no server log records it; both keys are ones the request log redacts
   (`Prima.Sanitizer`), and the code is never stored or shown again. A
   CYFR with no browser address shares its private address, which names
@@ -48,6 +53,10 @@ defmodule Sanctum.Providers.Invitation do
             Arg.new("name", :string,
               description:
                 "The name offered to the newcomer, filled in on their invitation page; they may choose another (create)"
+            ),
+            Arg.new("request", :string,
+              description:
+                "A private invitation: the request the newcomer's CYFR app shows, cyfr-join/1/<key>. That installation alone reaches this CYFR through its link until the invitation is used, and is on the newcomer's device list after (create)"
             )
           ],
           kind: :write,
@@ -85,6 +94,16 @@ defmodule Sanctum.Providers.Invitation do
       "invitation.#{action} is a person's act — sign in; an API key cannot do it"}}
   end
 
+  def handle(%Context{} = ctx, %{"action" => "create", "request" => request} = args)
+      when is_binary(request) do
+    with {:ok, link} <- linked(),
+         {:ok, %{invitation: invitation, code: code}} <-
+           Invitations.create(ctx, Map.get(args, "thread_id"), Map.get(args, "name"), request) do
+      {:ok,
+       %{invitation: render(invitation), code: code, invitation_url: link <> "/invite#" <> code}}
+    end
+  end
+
   def handle(%Context{} = ctx, %{"action" => "create"} = args) do
     with {:ok, %{invitation: invitation, code: code}} <-
            Invitations.create(ctx, Map.get(args, "thread_id"), Map.get(args, "name")) do
@@ -117,6 +136,15 @@ defmodule Sanctum.Providers.Invitation do
     do: {:error, {:unknown_action, "invitation.#{action}"}}
 
   def handle(_ctx, _args), do: {:error, :action_missing}
+
+  # A private invitation travels as the link: one the link service has not
+  # sent yet makes none.
+  defp linked do
+    case Sanctum.Link.link() do
+      link when is_binary(link) -> {:ok, link}
+      nil -> {:error, :link_unavailable}
+    end
+  end
 
   defp local_only?(origin) do
     case URI.parse(origin) do

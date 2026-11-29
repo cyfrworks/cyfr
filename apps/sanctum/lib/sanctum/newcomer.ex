@@ -110,15 +110,24 @@ defmodule Sanctum.Newcomer do
   person's row, runs last in the admission's transaction and answers `:ok`
   or `{:error, reason}`, which rolls the whole admission back: a device's
   hello admits its person, pairs the device and issues its first
-  certificate together (`Sanctum.DeviceUnlock`).
+  certificate together (`Sanctum.DeviceUnlock`). `opts[:peer]` is the
+  tunnel peer the admission came through (`Sanctum.ClientIp.peer/1`): a
+  private invitation admits through its installation alone
+  (`Sanctum.Invitations.redeemable_hash/2`), and the first
+  person's admission writes that installation's install row in their
+  athanor before `also`, so the link serves it from the commit on
+  (`Arca.PairedClients.record_install/3`). Every setup, through the
+  tunnel or not, ends at its commit what was provisional on the link
+  (`Sanctum.Link.changed_all/0`): from then on only the roster reaches.
   """
   @spec admit(admission(), account(), keyword()) ::
           {:ok, admitted()} | {:error, term()}
   def admit(admission, account, opts \\ []) when is_list(opts) do
     with :ok <- taken(admission, account),
          name = account_name(account),
-         :ok <- admissible(admission, account, name),
-         {:ok, person} <- mint(admission, account, name, Keyword.get(opts, :also)) do
+         :ok <- admissible(admission, account, name, Keyword.get(opts, :peer)),
+         {:ok, person} <-
+           mint(admission, account, name, Keyword.get(opts, :also), Keyword.get(opts, :peer)) do
       committed(admission, person)
     end
   end
@@ -148,7 +157,7 @@ defmodule Sanctum.Newcomer do
   """
   @spec setup_open(term()) :: :ok | {:error, :setup_closed | :unavailable}
   def setup_open(token) when is_binary(token) do
-    with :ok <- admissible({:setup, token}, :none, nil) do
+    with :ok <- admissible({:setup, token}, :none, nil, nil) do
       case Arca.InstallationClaims.setup(Prima.Actor.system()) do
         {:ok, :first} -> :ok
         {:ok, :closed} -> {:error, :setup_closed}
@@ -166,7 +175,7 @@ defmodule Sanctum.Newcomer do
   """
   @spec setup_token?(term()) :: boolean()
   def setup_token?(token),
-    do: Prima.Device.setup_token?(token) and admissible({:setup, token}, :none, nil) == :ok
+    do: Prima.Device.setup_token?(token) and admissible({:setup, token}, :none, nil, nil) == :ok
 
   # ---- before the transaction ----------------------------------------------
 
@@ -203,7 +212,7 @@ defmodule Sanctum.Newcomer do
     end
   end
 
-  defp admissible({:setup, token}, _account, _name) do
+  defp admissible({:setup, token}, _account, _name, _peer) do
     case Application.get_env(:sanctum, :setup_token) do
       configured when is_binary(configured) and byte_size(configured) == byte_size(token) ->
         if Plug.Crypto.secure_compare(configured, token), do: :ok, else: {:error, :setup_closed}
@@ -215,21 +224,21 @@ defmodule Sanctum.Newcomer do
 
   # A deny outranks the invitation, as it outranks every allow; the
   # invitation that admits no one starts nothing.
-  defp admissible({:invitation, hash}, %{identifier: identifier}, _name) do
+  defp admissible({:invitation, hash}, %{identifier: identifier}, _name, peer) do
     case Sanctum.Door.Store.denied(nil, identifier) do
-      {:ok, false} -> Sanctum.Invitations.redeemable_hash(hash)
+      {:ok, false} -> Sanctum.Invitations.redeemable_hash(hash, peer)
       {:ok, true} -> {:error, {:door, :denied}}
       {:error, :unavailable} -> {:error, :unavailable}
     end
   end
 
-  defp admissible(:open, %{identifier: identifier}, name) do
+  defp admissible(:open, %{identifier: identifier}, name, _peer) do
     with {:ok, :allowed} <- Sanctum.Door.sign_in_identifier(identifier, name), do: :ok
   end
 
   # ---- the transaction ------------------------------------------------------
 
-  defp mint(admission, account, name, also) do
+  defp mint(admission, account, name, also, peer) do
     now = DateTime.utc_now()
 
     user_attrs = %{
@@ -247,9 +256,9 @@ defmodule Sanctum.Newcomer do
       [
         admission: kind(admission),
         namespace: name,
-        also: &also(admission, account, name, also, &1)
+        also: &also(admission, account, name, {also, peer}, &1)
       ] ++
-        verify(admission)
+        verify(admission, peer)
     )
     |> case do
       {:ok, person} -> {:ok, person}
@@ -265,22 +274,22 @@ defmodule Sanctum.Newcomer do
   # Inside the mint's transaction, before the person's row: the caps, and
   # an invitation's own check before them. The installation's first
   # person is minted past them.
-  defp verify(:open), do: [verify: &Sanctum.Provisioning.personal_admissible/0]
+  defp verify(:open, _peer), do: [verify: &Sanctum.Provisioning.personal_admissible/0]
 
-  defp verify({:invitation, hash}),
+  defp verify({:invitation, hash}, peer),
     do: [
       verify: fn ->
-        with :ok <- Sanctum.Invitations.redeemable_hash(hash),
+        with :ok <- Sanctum.Invitations.redeemable_hash(hash, peer),
              do: Sanctum.Provisioning.personal_admissible()
       end
     ]
 
-  defp verify(_admission), do: []
+  defp verify(_admission, _peer), do: []
 
   # Inside the mint's transaction, after the person's row and the first
   # person's grant: the account's identity row and the athanor, then what
   # the admission writes.
-  defp also(admission, account, name, also, %{id: user_id} = person) do
+  defp also(admission, account, name, {also, peer}, %{id: user_id} = person) do
     case Arca.PersonIdentities.create(Prima.Actor.system(), %{
            user_id: user_id,
            identifier: account.identifier,
@@ -288,8 +297,9 @@ defmodule Sanctum.Newcomer do
            head_hash: account.head_hash
          }) do
       {:ok, _row} ->
-        with :ok <- athanor(person),
+        with {:ok, athanor_id} <- athanor(person),
              :ok <- admitted(admission, account, name, user_id),
+             :ok <- installed(admission, peer, athanor_id, user_id),
              do: last(also, person)
 
       {:error, reason} ->
@@ -326,14 +336,32 @@ defmodule Sanctum.Newcomer do
 
   defp athanor(person) do
     case Sanctum.Provisioning.mint_personal(person) do
-      {:ok, _athanor} -> :ok
+      {:ok, %{id: athanor_id}} -> {:ok, athanor_id}
       {:error, reason} -> {:error, reason}
     end
   end
 
+  # The installation the first person was set up through, on the device
+  # list from the admission's commit. Only setup writes one: every other
+  # admission comes in by an installation already listed, or an
+  # invitation that names its own.
+  defp installed({:setup, _token}, peer, athanor_id, user_id) when is_binary(peer) do
+    case Arca.PairedClients.record_install(Prima.Actor.in_athanor(athanor_id), %{
+           user_id: user_id,
+           tunnel_key: Base.decode16!(peer, case: :lower)
+         }) do
+      {:ok, _row} -> :ok
+      {:error, :database_error} -> {:error, :unavailable}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp installed(_admission, _peer, _athanor_id, _user_id), do: :ok
+
   # ---- after the commit -----------------------------------------------------
 
   defp committed(admission, person) do
+    unlinked(admission)
     granted(admission, person)
     announced(admission, person)
     filled(person)
@@ -343,6 +371,16 @@ defmodule Sanctum.Newcomer do
       {:error, _unanswered} -> {:error, :unavailable}
     end
   end
+
+  # Setup ends the link's provisional reach: every peer not on the roster
+  # is refused from this commit, and what it holds open is closed.
+  defp unlinked({:setup, _token}), do: Sanctum.Link.changed_all()
+
+  # A private invitation's installation stands on the newcomer's install
+  # row from this commit, which the link reads afresh before the
+  # admission's session is made through it.
+  defp unlinked({:invitation, _hash}), do: Sanctum.Link.changed([])
+  defp unlinked(:open), do: :ok
 
   # The widest grant in the system, written once: audited when it is.
   defp granted({:setup, _token}, %{id: user_id}) do

@@ -128,7 +128,7 @@ func TestPreviewShowsBothHeadsAndTheAddressChange(t *testing.T) {
 	if p.OldWords.Who != "only this computer" || p.NewWords.Ports != "80 and 443" || p.NewWords.Browser != "https://home.example.com" || p.OldWords.Private != testPrivate {
 		t.Errorf("words %+v → %+v", p.OldWords, p.NewWords)
 	}
-	if len(p.AddressChanges) != 3 || p.AddressChanges[0] != "Every browser signed in at the browser address signs in again, with the same passkey. Sign-ins at this computer's own address stay." {
+	if len(p.AddressChanges) != 3 || p.AddressChanges[0] != "Every browser and CYFR app signed in at the address that goes signs in again, with the same passkey, and a device connected there introduces itself at the new one with the same key. Sign-ins at an address CYFR keeps stay." {
 		t.Errorf("address changes %v", p.AddressChanges)
 	}
 	for _, change := range p.AddressChanges {

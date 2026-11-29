@@ -507,7 +507,7 @@ func TestCodexsActivityIsItsCallsAndOwnWords(t *testing.T) {
 		!utf8.ValidString(change) || !strings.HasPrefix(whole, change) {
 		t.Fatalf("a start says what it runs, and a patch's end its diff, cut between characters to the bound: %v", details)
 	}
-	for _, canary := range []string{"THINK", "CHILD-THOUGHT", "CHILD-RAN", "CHILD-WORDS", "c41d", "OUTPUT-CANARY"} {
+	for _, canary := range []string{"THINK", "CHILD-THOUGHT", "CHILD-RAN", "CHILD-WORDS", fakeChildThread, "OUTPUT-CANARY"} {
 		if strings.Contains(s.output(), canary) {
 			t.Fatalf("nothing of the reasoning, of the sub-agent's thread, nor a command's output, reaches the wire: %s", canary)
 		}
@@ -1478,7 +1478,7 @@ func TestUsageIsPartialOnceASubAgentWorks(t *testing.T) {
 			if got := turn("stp_third", "hello"); fmt.Sprint(got) != "[partial]" {
 				t.Fatalf("and it stays partial while the session runs: %v", got)
 			}
-			if strings.Contains(s.output(), "c41d") {
+			if strings.Contains(s.output(), fakeChildThread) {
 				t.Fatal("nothing of the sub-agent's thread reaches the wire")
 			}
 		})
