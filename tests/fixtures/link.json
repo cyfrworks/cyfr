@@ -433,6 +433,14 @@
     {
       "why": "32 bytes in base64",
       "text": "ASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4mrze8="
+    },
+    {
+      "why": "a space before it",
+      "text": " 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    {
+      "why": "a space after it",
+      "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef "
     }
   ]
 }

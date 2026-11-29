@@ -919,15 +919,14 @@ defmodule Cyfr.RuntimeConfig do
 
   @doc """
   The link service's key to the control channel, `CYFR_LINK_SECRET` as
-  the boot read it (`nil` when unset or blank), which a boot with the link
-  on requires: `{:ok, secret}` for 64 lowercase hexadecimal digits, as
-  `cyfr init` mints it, or `{:error, sentence}`, which never quotes the
-  value.
+  the boot read it (`nil` when unset), which a boot with the link on
+  requires: `{:ok, secret}` for 64 lowercase hexadecimal digits and
+  nothing else, as `cyfr init` mints it and the link service takes it, or
+  `{:error, sentence}`, which never quotes the value. A space beside the
+  digits is refused, not trimmed, since the link service would refuse it.
   """
   @spec resolve_link_secret(String.t() | nil) :: {:ok, String.t()} | {:error, String.t()}
-  def resolve_link_secret(text) do
-    secret = blank_to_nil(text)
-
+  def resolve_link_secret(secret) do
     if is_binary(secret) and Regex.match?(~r/\A[0-9a-f]{64}\z/, secret),
       do: {:ok, secret},
       else:
