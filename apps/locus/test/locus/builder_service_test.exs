@@ -167,16 +167,22 @@ defmodule Locus.BuilderServiceTest do
     test "refuses another version, a field it does not have and a body past its bound", %{
       port: port
     } do
-      assert {409, [{:refusal, {:protocol_mismatch, 3, 1}}]} =
+      assert {409, [{:refusal, {:protocol_mismatch, version, 1}}]} =
                Wire.post(port, @health, ~s({"version":1}))
 
+      assert version == BuilderProtocol.version()
+
       assert {400, [{:refusal, {:malformed, sentence}}]} =
-               Wire.post(port, @health, ~s({"version":3,"verbose":true}))
+               Wire.post(port, @health, ~s({"version":#{version},"verbose":true}))
 
       assert sentence =~ "verbose"
 
       assert {400, [{:refusal, {:malformed, sentence}}]} =
-               Wire.post(port, @health, String.duplicate(" ", 5_000) <> ~s({"version":3}))
+               Wire.post(
+                 port,
+                 @health,
+                 String.duplicate(" ", 5_000) <> ~s({"version":#{version}})
+               )
 
       assert sentence =~ "at most 4096"
     end
@@ -380,10 +386,10 @@ defmodule Locus.BuilderServiceTest do
     test "a body at another version, or at none, naming both ends", ctx do
       wire = "true" |> Wire.request() |> Wire.body() |> Jason.decode!()
 
-      assert {:protocol_mismatch, 3, 1} =
+      assert {:protocol_mismatch, 4, 1} =
                refused(ctx.port, Jason.encode!(%{wire | "version" => 1}))
 
-      assert {:protocol_mismatch, 3, nil} =
+      assert {:protocol_mismatch, 4, nil} =
                refused(ctx.port, Jason.encode!(Map.delete(wire, "version")))
 
       assert spawns(ctx.fake) == []
