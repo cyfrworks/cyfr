@@ -1153,7 +1153,8 @@ defmodule Cyfr.StackShapeTest do
   # Every service holds a person's data or a key: cyfr the decrypted
   # credentials and the sessions, Locus every run's keys and a person's
   # work, its guard every routed space's names, Caddy the TLS keys and the
-  # requests it forwards, tailscale its node key and its traffic.
+  # requests it forwards, tailscale its node key and its traffic, the link
+  # service the tunnel key and the control channel's key.
   test "every service runs under the core limit of 1, soft and hard" do
     assert without_core_limit(read!("docker-compose.yml")) == []
   end
@@ -1172,7 +1173,7 @@ defmodule Cyfr.StackShapeTest do
         without_core_limit(Enum.join(before, block) <> Enum.join(rest, block))
       end
 
-    assert removed == [["cyfr"], [release.service], [release.guard], ["caddy"], ["tailscale"]]
+    assert removed == [["cyfr"], [release.service], [release.guard], ["link"], ["caddy"], ["tailscale"]]
 
     zero = String.replace(block, "soft: 1", "soft: 0")
     assert without_core_limit(String.replace(compose, block, zero, global: false)) == ["cyfr"]
