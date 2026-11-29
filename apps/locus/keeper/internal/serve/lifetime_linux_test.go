@@ -406,3 +406,38 @@ func TestANeverKeptDiskStaysWhileItsEndingVMRuns(t *testing.T) {
 	vmEventually(t, "the VM's release", func() bool { return released(vmOf) })
 	vmEventually(t, "the never-kept disk's retirement at its VM's release", func() bool { return diskOf(k, "ath_a") == nil })
 }
+
+// A person's next VM that goes unbooted after the ending VM it followed was
+// released leaves the person no entry: only a VM still ending becomes their
+// entry again (forgetUnbooted), never one already released.
+func TestAFollowerGoneAfterItsEndingVMsReleaseLeavesNoEntry(t *testing.T) {
+	idleFor(t, time.Hour)
+	k := newVMKeeper(t)
+	k.disk(t, "ath_a", "vlt_a1")
+	id, _ := k.session(t, "s1", "ath_a", "vlt_a1", nil)
+	releaseNow(t, k, id)
+	m := k.machineOfAthanor("ath_a")
+	f := m.vm.(*fakeVM)
+	t.Cleanup(f.Kill)
+	f.mu.Lock()
+	f.stuck = true
+	f.mu.Unlock()
+	k.s.endMachine(m, "it held no session for a while")
+	vmEventually(t, "the VM's end to begin", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.asked != 0
+	})
+	k.place(t, "p-next", "ath_a")
+	next := k.machineOfAthanor("ath_a")
+	if next == m || next.prev != m {
+		t.Fatalf("the person's place names %p, following %p, want a VM that follows the ending one %p", next, next.prev, m)
+	}
+	f.Kill()
+	vmEventually(t, "the ending VM's release", func() bool { return released(m) })
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeDrop, Place: "p-next"})
+	vmEventually(t, "the next VM to go unbooted", func() bool { return released(next) })
+	if e := k.machineOfAthanor("ath_a"); e != nil {
+		t.Fatalf("the person's entry is %p once their next VM went after the VM it followed (%p) was released: want none", e, m)
+	}
+}
