@@ -24,7 +24,9 @@
 # URL are the state's name without the dot and https:// that name, so a
 # head expected from what .env holds is no head the machine has. The
 # access settings are the ones the access vectors' derivations assign or
-# remove, and the proof's mapping of them to head fields is held to that
+# remove, those of a change that states a trust in a proxy's forwarded
+# headers aside (its keys are written beside the head, none of its
+# fields), and the proof's mapping of them to head fields is held to that
 # set.
 head_holds() {
   python3 -I - "$ROOT/tests/fixtures/access.json" "$@" <<'PY'
@@ -39,6 +41,8 @@ PROXIES = {"domain": "caddy", "tailnet": "tailscale", "link": "link"}
 problems = []
 derived = set()
 for v in json.load(open(vectors))["derive"]:
+    if v.get("target", {}).get("hops") or v.get("target", {}).get("cidrs"):
+        continue
     derived |= set(v.get("assignments", {})) | set(v.get("removals", []))
 if derived != set(FIELDS.values()) | {"CYFR_LINK"}:
     sys.exit(print(f"the access vectors derive {sorted(derived)}, which the proof's head fields do not map: {sorted(FIELDS.values())} and CYFR_LINK") or 1)
