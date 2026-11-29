@@ -53,7 +53,9 @@ defmodule Locus.Config do
 
   `tests/fixtures/locus_settings.json` holds the runtime's rows and the
   log's, their defaults, ranges, reads and refusals, for every language
-  that reads them (`Locus.Runtime.SettingsTest` holds this module to it).
+  that reads them (`Locus.Runtime.SettingsTest` holds this module to it),
+  and in its `builds` section the builds role's rows and the log's
+  (`Locus.ConfigTest`).
 
   A runner is no node of the release: it is the runner program
   (`apps/locus/runner`), which reads only the environment its service
