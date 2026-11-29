@@ -4,9 +4,9 @@
 defmodule Locus.Listener do
   @moduledoc """
   The checks the island's signed listeners share, each written once:
-  `Locus.Runtime.WorkerListener`, `Locus.BuilderService` and
-  `Locus.Backends.Service` call them from their own sequences, in their
-  own order, and turn each answer into their own refusal. Nothing here
+  `Locus.BuilderService` and `Locus.Backends.Service` call them from their
+  own sequences, in their own order, and turn each answer into their own
+  refusal. Nothing here
   answers a request, chooses a status or decides whether a connection
   closes, and nothing here logs: what a listener refuses, and how, is the
   listener's.
@@ -14,7 +14,7 @@ defmodule Locus.Listener do
   - `auth_header/1`: the one `x-cyfr-auth` header a request carries.
   - `init_nonces/1` and `fresh/4`: a table of the nonces seen within a
     header window, for a listener that stores a verified header's nonce
-    before it reads the body (the runtime's and the builds').
+    before it reads the body (the builds').
   - `read_bounded/3`: the body, read to a bound and no further.
   - `drain/2`: what the client still sends of a body refused past its
     bound, read and dropped after the refusal under one deadline.

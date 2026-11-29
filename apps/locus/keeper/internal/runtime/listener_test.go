@@ -37,7 +37,6 @@ type listenerCase struct {
 	HeaderText string          `json:"header_text"`
 	TsOffsetMs int64           `json:"ts_offset_ms"`
 	Service    string          `json:"service"`
-	Creds      *bool           `json:"credentials"`
 	Body       listenerBody    `json:"body"`
 	BeforeBody bool            `json:"before_body"`
 	Closes     bool            `json:"closes"`
@@ -230,9 +229,7 @@ func (r *serviceRig) play(t *testing.T, k *conn, c listenerCase) {
 
 // Every listener case of worker_api.json is answered as it says: its
 // status and bytes, and whether its connection closes; a refusal made
-// before the body is answered before a byte of it is sent. The one case of
-// a service holding no credentials has no Go counterpart: the Go role
-// cannot run without its key, its boot refused (role.Runtime).
+// before the body is answered before a byte of it is sent.
 func TestEveryListenerCaseOfTheVectorsIsAnsweredAsItSays(t *testing.T) {
 	var cases []listenerCase
 	vector(t, "worker_api.json", &struct {
@@ -242,15 +239,10 @@ func TestEveryListenerCaseOfTheVectorsIsAnsweredAsItSays(t *testing.T) {
 		t.Fatalf("%d listener cases", len(cases))
 	}
 	r := startService(t)
-	played := 0
 	for _, c := range cases {
 		if !c.HTTP {
 			t.Fatalf("%s is no HTTP case", c.Name)
 		}
-		if c.Creds != nil && !*c.Creds {
-			continue
-		}
-		played++
 		t.Run(c.Name, func(t *testing.T) {
 			k := r.dial()
 			if c.Requests == nil {
@@ -263,9 +255,6 @@ func TestEveryListenerCaseOfTheVectorsIsAnsweredAsItSays(t *testing.T) {
 				r.play(t, k, req)
 			}
 		})
-	}
-	if played != len(cases)-1 {
-		t.Fatalf("played %d of %d", played, len(cases))
 	}
 }
 

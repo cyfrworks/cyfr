@@ -3,18 +3,16 @@
 
 defmodule Locus.ConfigTest do
   @moduledoc """
-  A Locus node's settings come from the roster's `LOCUS_RUNTIME_*`,
-  `LOCUS_BUILDS_*`, `LOCUS_BACKENDS_*` and `LOCUS_LOG_*` rows and nothing
-  else: a node asks its environment for those names and the control
-  plane's and no other, a full valid environment produces the documented
-  settings, any one role's key alone is enough and none refuses, every
-  malformed value refuses with a message naming its variable, and any of
-  the control plane's variables in the environment refuses before
-  anything else is read, whichever role the node serves, naming no value.
-  The runtime's rows read into its `:runtime` keyword, or into nothing
-  without its key. Every memory bound takes the keeper's range, read from
-  `Prima.KeeperProtocol`. Where the environment was never read, every
-  accessor answers its default and no key is held.
+  A Locus node's settings come from the roster's `LOCUS_BUILDS_*`,
+  `LOCUS_BACKENDS_*` and `LOCUS_LOG_*` rows and nothing else: a node asks
+  its environment for those names and the control plane's and no other,
+  a full valid environment produces the documented settings, either
+  role's key alone is enough and neither refuses, every malformed value
+  refuses with a message naming its variable, and any of the control
+  plane's variables in the environment refuses before anything else is
+  read, whichever role the node serves, naming no value. Where the
+  environment was never read, every accessor answers its default and no
+  key is held.
   """
   use ExUnit.Case, async: true
 
@@ -24,7 +22,6 @@ defmodule Locus.ConfigTest do
   @key Base.decode16!(@key_hex, case: :lower)
   @backends_key_hex "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f"
   @backends_key Base.decode16!(@backends_key_hex, case: :lower)
-  @runtime_key_hex String.duplicate("ab", 32)
 
   # The control plane's own variables, in the list's order: a copy, so the
   # list cannot shrink without this suite noticing.
@@ -36,7 +33,6 @@ defmodule Locus.ConfigTest do
 
   # The one prefix each role's names carry.
   @prefixes %{
-    runtime: "LOCUS_RUNTIME_",
     builds: "LOCUS_BUILDS_",
     backends: "LOCUS_BACKENDS_",
     release: "LOCUS_LOG_"
@@ -88,36 +84,20 @@ defmodule Locus.ConfigTest do
   end
 
   describe "the roster" do
-    test "a node asks its environment for the roster's names, the control plane's and the run folder's, and no other" do
-      environment =
-        Map.merge(full(), %{
-          "LOCUS_RUNTIME_KEY" => @runtime_key_hex,
-          "LOCUS_RUNTIME_HOST_API_URL" => "http://cyfr:4300"
-        })
-
+    test "a node asks its environment for the roster's names and the control plane's, and no other" do
+      environment = full()
       _ = asked()
       assert {:ok, settings} = Config.from_env(recording(environment), Map.keys(environment))
 
       # Each role was read whole: its key is held.
       assert settings[:request_key] != nil and settings[:backends_key] == @backends_key
-      assert settings[:runtime][:service_key] == @runtime_key_hex
-
-      # The run folder, which the runtime's attach directory defaults to.
-      run_dir = Locus.Keeper.run_dir_env()
 
       assert asked() ==
                Enum.sort(
                  @control_plane ++
-                   [run_dir] ++
-                   Config.variables(:runtime) ++
                    Config.variables(:builds) ++
                    Config.variables(:release) ++ Config.variables(:backends)
                )
-
-      # The runtime's reader asks for the runtime's rows and the run
-      # folder, and nothing else.
-      assert {:ok, [_ | _]} = Config.runtime_from_env(recording(environment))
-      assert asked() == Enum.sort([run_dir | Config.variables(:runtime)])
     end
 
     test "every name is one role's, under the role's one prefix, and none is unknown" do
@@ -138,9 +118,9 @@ defmodule Locus.ConfigTest do
 
       # One role's undeclared names, under its prefix alone.
       assert Config.unknown_names(
-               ["LOCUS_RUNTIME_POOL_SIZ", "LOCUS_BUILDS_X", "RUNTIME_X", "LOCUS_RUNTIME_KEY"],
-               :runtime
-             ) == ["LOCUS_RUNTIME_POOL_SIZ"]
+               ["LOCUS_BUILDS_MAX_CONCURENT", "LOCUS_BACKENDS_X", "BUILDS_X", "LOCUS_BUILDS_KEY"],
+               :builds
+             ) == ["LOCUS_BUILDS_MAX_CONCURENT"]
     end
 
     # A reader fetches its name by role and key, so two rows of one role
@@ -244,54 +224,15 @@ defmodule Locus.ConfigTest do
              })
   end
 
-  test "the runtime's key alone is enough: the node serves the runtime and nothing else" do
-    runtime_env = %{
-      "LOCUS_RUNTIME_KEY" => @key_hex,
-      "LOCUS_RUNTIME_HOST_API_URL" => "http://cyfr:4300",
-      "LOCUS_RUNTIME_BIND" => "0.0.0.0",
-      "LOCUS_RUNTIME_PORT" => "4200"
-    }
-
-    assert {:ok, settings} = Config.from_env(env(runtime_env), Map.keys(runtime_env))
-    assert settings[:request_key] == nil
-    assert settings[:backends_key] == nil
-
-    assert settings[:runtime] == [
-             service_id: "wrk_local",
-             service_key: @key_hex,
-             host_url: "http://cyfr:4300",
-             bind: "0.0.0.0",
-             port: 4200
-           ]
-
-    # Without the runtime's key no runtime setting is written at all.
-    assert {:ok, settings} = Config.from_env(env(%{"LOCUS_BUILDS_KEY" => @key_hex}))
-    refute Keyword.has_key?(settings, :runtime)
-
-    # A runtime value that does not parse refuses, naming its variable.
-    assert {:error, message} =
-             Config.from_env(env(Map.put(runtime_env, "LOCUS_RUNTIME_PORT", "http")))
-
-    assert message =~ "LOCUS_RUNTIME_PORT"
-  end
-
-  test "none of the three keys refuses, naming each variable and their counterparts on the server" do
+  test "neither key refuses, naming each variable and its counterpart on the server" do
     assert {:error, message} = Config.from_env(env(%{}))
-    assert message =~ "LOCUS_RUNTIME_KEY"
     assert message =~ "LOCUS_BUILDS_KEY"
     assert message =~ "LOCUS_BACKENDS_KEY"
-    assert message =~ "CYFR_LOCUS_RUNTIME_ROOT"
     assert message =~ "CYFR_LOCUS_BUILDS_KEY"
     assert message =~ "CYFR_LOCUS_BACKENDS_KEY"
 
     assert {:error, ^message} =
-             Config.from_env(
-               env(%{
-                 "LOCUS_RUNTIME_KEY" => " ",
-                 "LOCUS_BUILDS_KEY" => "  ",
-                 "LOCUS_BACKENDS_KEY" => ""
-               })
-             )
+             Config.from_env(env(%{"LOCUS_BUILDS_KEY" => "  ", "LOCUS_BACKENDS_KEY" => ""}))
   end
 
   test "a malformed value refuses, naming its variable and the accepted form" do
@@ -350,40 +291,9 @@ defmodule Locus.ConfigTest do
 
     assert Config.unknown_names(Config.variables()) == []
     assert {:ok, _settings} = Config.from_env(env(full()), Map.keys(full()))
-
-    # The runtime role's names are the node's too.
-    assert Config.unknown_names(Config.variables(:runtime)) == []
-
-    assert {:error, message} =
-             Config.from_env(env(full()), Map.keys(full()) ++ ["LOCUS_RUNTIME_POOL_SIZ"])
-
-    assert message =~ "LOCUS_RUNTIME_POOL_SIZ is not a variable the locus release reads"
   end
 
   # The one list every role's boot reads: no `RELEASE_NAME` is consulted.
-  test "the control plane's five variables refuse a runtime node, each by name" do
-    runtime = %{
-      "LOCUS_RUNTIME_KEY" => @key_hex,
-      "LOCUS_RUNTIME_HOST_API_URL" => "http://cyfr:4300"
-    }
-
-    assert {:ok, _settings} = Config.from_env(env(runtime), Map.keys(runtime))
-    refused_on(runtime)
-
-    # The runtime's own variables and the rest of a process environment
-    # are not the control plane's; every one of its five is, in order.
-    assert Config.refused_environment(
-             env(Map.merge(runtime, %{"PATH" => "/bin", "LOCUS_RUNTIME_PORT" => "4200"}))
-           ) == []
-
-    all =
-      runtime
-      |> Map.put("LOCUS_RUNTIME_PORT", "4200")
-      |> Map.merge(Map.new(@control_plane, &{&1, @planted}))
-
-    assert Config.refused_environment(env(all)) == @control_plane
-  end
-
   test "the control plane's five variables refuse a builds node, each by name" do
     builds = %{"LOCUS_BUILDS_KEY" => @key_hex}
     assert {:ok, _settings} = Config.from_env(env(builds), Map.keys(builds))
@@ -452,109 +362,6 @@ defmodule Locus.ConfigTest do
     # The facade's listener reads the same settings.
     assert Locus.Backends.bind() == Config.backends_bind()
     assert Locus.Backends.port() == Config.backends_port()
-  end
-
-  describe "runtime_from_env/1" do
-    test "without the runtime's key, nothing: the node serves no runtime" do
-      assert {:ok, nil} = Config.runtime_from_env(env(%{}))
-
-      assert {:ok, nil} = Config.runtime_from_env(env(%{"LOCUS_RUNTIME_PORT" => "4200"}))
-
-      assert {:ok, nil} = Config.runtime_from_env(env(%{"LOCUS_RUNTIME_KEY" => "  "}))
-    end
-
-    test "the service's settings from LOCUS_RUNTIME_*, in the shape the credentials and the pool read" do
-      environment = %{
-        "LOCUS_RUNTIME_SERVICE_ID" => "wrk_locus",
-        "LOCUS_RUNTIME_KEY" => @runtime_key_hex,
-        "LOCUS_RUNTIME_HOST_API_URL" => "http://cyfr:4300/",
-        "LOCUS_RUNTIME_BIND" => "0.0.0.0",
-        "LOCUS_RUNTIME_PORT" => "4200",
-        "LOCUS_RUNTIME_IDLE_TTL_MS" => "1000",
-        "LOCUS_RUNTIME_WATCHDOG_GRACE_MS" => "2000",
-        "LOCUS_RUNTIME_RELEASE_GRACE_MS" => "3000",
-        "LOCUS_RUNTIME_ATTACH_DIR" => "/run/locus"
-      }
-
-      assert {:ok, runtime} = Config.runtime_from_env(env(environment))
-
-      assert runtime == [
-               service_id: "wrk_locus",
-               service_key: @runtime_key_hex,
-               host_url: "http://cyfr:4300/",
-               bind: "0.0.0.0",
-               port: 4200,
-               idle_ttl_ms: 1000,
-               watchdog_grace_ms: 2000,
-               release_grace_ms: 3000,
-               attach_dir: "/run/locus"
-             ]
-
-      assert {:ok, %Locus.Runtime.Credentials{port: 4200}} =
-               Locus.Runtime.Credentials.load(runtime)
-
-      assert {:ok, %{idle_ttl_ms: 1000, keeper: :channel}} =
-               Locus.Runtime.Settings.pool(runtime, %{})
-    end
-
-    test "unset, a setting is the service's default; the pool's stay unset" do
-      assert {:ok, runtime} =
-               Config.runtime_from_env(
-                 env(%{
-                   "LOCUS_RUNTIME_KEY" => @runtime_key_hex,
-                   "LOCUS_RUNTIME_HOST_API_URL" => "http://h:1"
-                 })
-               )
-
-      assert runtime == [
-               service_id: "wrk_local",
-               service_key: @runtime_key_hex,
-               host_url: "http://h:1",
-               bind: "127.0.0.1",
-               port: 4200
-             ]
-    end
-
-    test "a missing or malformed value refuses, naming its variable and never echoing the key" do
-      base = %{
-        "LOCUS_RUNTIME_KEY" => @runtime_key_hex,
-        "LOCUS_RUNTIME_HOST_API_URL" => "http://cyfr:4300"
-      }
-
-      for {overrides, message} <- [
-            {%{"LOCUS_RUNTIME_HOST_API_URL" => nil}, "LOCUS_RUNTIME_HOST_API_URL is not set"},
-            {%{"LOCUS_RUNTIME_KEY" => "abc"}, "LOCUS_RUNTIME_KEY must be"},
-            {%{"LOCUS_RUNTIME_SERVICE_ID" => "runtime"}, "LOCUS_RUNTIME_SERVICE_ID must be"},
-            {%{"LOCUS_RUNTIME_HOST_API_URL" => "cyfr:4300"},
-             "LOCUS_RUNTIME_HOST_API_URL must be"},
-            {%{"LOCUS_RUNTIME_BIND" => "cyfr"}, "LOCUS_RUNTIME_BIND must be"},
-            {%{"LOCUS_RUNTIME_PORT" => "http"}, "LOCUS_RUNTIME_PORT must be"},
-            {%{"LOCUS_RUNTIME_PORT" => "65536"}, "LOCUS_RUNTIME_PORT must be"},
-            {%{"LOCUS_RUNTIME_IDLE_TTL_MS" => "1s"}, "LOCUS_RUNTIME_IDLE_TTL_MS"},
-            {%{"LOCUS_RUNTIME_WATCHDOG_GRACE_MS" => "600001"}, "LOCUS_RUNTIME_WATCHDOG_GRACE_MS"},
-            {%{"LOCUS_RUNTIME_RELEASE_GRACE_MS" => "-1"}, "LOCUS_RUNTIME_RELEASE_GRACE_MS"},
-            {%{"LOCUS_RUNTIME_ATTACH_DIR" => "run/locus"}, "LOCUS_RUNTIME_ATTACH_DIR must be"}
-          ] do
-        environment = base |> Map.merge(overrides) |> Map.reject(fn {_k, v} -> is_nil(v) end)
-
-        assert {:error, refusal} = Config.runtime_from_env(env(environment)),
-               inspect(overrides)
-
-        assert refusal =~ message, refusal
-        refute refusal =~ @runtime_key_hex
-      end
-    end
-
-    test "no keeper is read from the environment: the channel keeper is the one launcher" do
-      environment = %{
-        "LOCUS_RUNTIME_KEY" => @runtime_key_hex,
-        "LOCUS_RUNTIME_HOST_API_URL" => "http://cyfr:4300"
-      }
-
-      assert {:ok, runtime} = Config.runtime_from_env(env(environment))
-      refute Keyword.has_key?(runtime, :keeper)
-      assert {:ok, %{keeper: :channel}} = Locus.Runtime.Settings.pool(runtime, %{})
-    end
   end
 end
 
@@ -631,37 +438,14 @@ defmodule Locus.RuntimeConfigFileTest do
     end)
   end
 
-  test "writes the runtime role's settings under :runtime" do
-    set = %{
-      "LOCUS_RUNTIME_KEY" => @key_hex,
-      "LOCUS_RUNTIME_HOST_API_URL" => "http://cyfr:4300",
-      "LOCUS_RUNTIME_IDLE_TTL_MS" => "2000"
-    }
-
-    with_env(set, fn ->
-      config = Config.Reader.read!(@config_file, env: :prod, imports: :disabled)
-      {:ok, expected} = Locus.Config.from_env(&Map.get(set, &1))
-
-      assert Keyword.keys(config) == [:locus]
-      assert Enum.sort(config[:locus]) == Enum.sort(expected)
-      assert config[:locus][:runtime][:service_key] == @key_hex
-      assert config[:locus][:runtime][:idle_ttl_ms] == 2000
-      assert config[:locus][:request_key] == nil
-    end)
-  end
-
   test "refuses the boot with the message naming the variable" do
     with_env(%{}, fn ->
-      assert_raise RuntimeError, ~r/\[Locus\] FATAL: LOCUS_RUNTIME_KEY, LOCUS_BUILDS_KEY/, fn ->
-        Config.Reader.read!(@config_file, env: :prod, imports: :disabled)
-      end
+      assert_raise RuntimeError,
+                   ~r/\[Locus\] FATAL: LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY/,
+                   fn ->
+                     Config.Reader.read!(@config_file, env: :prod, imports: :disabled)
+                   end
     end)
-
-    # The runtime's key beside the builds key boots no node: the
-    # application refuses it before any child starts (`Locus.Application`).
-    assert_raise ArgumentError, ~r/LOCUS_RUNTIME_KEY.*LOCUS_BUILDS_KEY/s, fn ->
-      Locus.Application.roles!(%{runtime: true, builds: true, backends: false})
-    end
 
     with_env(%{"LOCUS_BUILDS_KEY" => @key_hex, "CYFR_DATABASE_URL" => "postgres://x"}, fn ->
       assert_raise RuntimeError,
@@ -688,21 +472,17 @@ defmodule Locus.RuntimeConfigFileTest do
 
     # A misspelt name under a node's prefix is not ignored: the file hands
     # the whole environment to the guard, which refuses it by name.
-    set = %{
-      "LOCUS_RUNTIME_KEY" => @key_hex,
-      "LOCUS_RUNTIME_HOST_API_URL" => "http://cyfr:4300",
-      "LOCUS_RUNTIME_POOL_SIZ" => "4"
-    }
+    set = %{"LOCUS_BUILDS_KEY" => @key_hex, "LOCUS_BUILDS_MAX_CONCURENT" => "4"}
 
     with_env(set, fn ->
       assert_raise RuntimeError,
-                   ~r/\[Locus\] FATAL: .*LOCUS_RUNTIME_POOL_SIZ is not a variable the locus release reads/s,
+                   ~r/\[Locus\] FATAL: .*LOCUS_BUILDS_MAX_CONCURENT is not a variable the locus release reads/s,
                    fn ->
                      Config.Reader.read!(@config_file, env: :prod, imports: :disabled)
                    end
     end)
 
-    assert System.get_env("LOCUS_RUNTIME_POOL_SIZ") == nil
+    assert System.get_env("LOCUS_BUILDS_MAX_CONCURENT") == nil
   end
 
   test "log_formatter names Prima.JsonFormatter once the format is json" do
@@ -737,12 +517,11 @@ defmodule Locus.RuntimeConfigFileTest do
       %{handler: handler}
     end
 
-    test "a release node applies LOCUS_LOG_LEVEL and LOCUS_LOG_FORMAT, serving the runtime or builds",
+    test "a release node applies LOCUS_LOG_LEVEL and LOCUS_LOG_FORMAT, serving builds or backends",
          %{handler: handler} do
       nodes = [
-        {%{"LOCUS_RUNTIME_KEY" => @key_hex, "LOCUS_RUNTIME_HOST_API_URL" => "http://cyfr:4300"},
-         %{runtime: true, builds: false, backends: false}},
-        {%{"LOCUS_BUILDS_KEY" => @key_hex}, %{runtime: false, builds: true, backends: false}}
+        {%{"LOCUS_BUILDS_KEY" => @key_hex}, %{builds: true, backends: false}},
+        {%{"LOCUS_BACKENDS_KEY" => @key_hex}, %{builds: false, backends: true}}
       ]
 
       for {role_env, roles} <- nodes do
@@ -760,9 +539,9 @@ defmodule Locus.RuntimeConfigFileTest do
         # read from it as the node's start reads them.
         Application.put_env(:locus, :log_level, Keyword.fetch!(locus, :log_level))
         Application.put_env(:locus, :log_format, Keyword.fetch!(locus, :log_format))
-        assert App.node_roles!(locus) == roles
+        assert App.node_roles(locus) == roles
 
-        assert :ok = App.release_logging(App.node_roles!(locus))
+        assert :ok = App.release_logging(App.node_roles(locus))
         assert Logger.level() == :error, "#{inspect(roles)} left #{Logger.level()}"
 
         assert {:ok, %{formatter: {Logger.Formatter, config}}} =
@@ -772,16 +551,18 @@ defmodule Locus.RuntimeConfigFileTest do
       end
     end
 
-    test "a mix or test boot serving the runtime keeps the logger its config files set" do
-      # This boot never read config/locus_runtime.exs, and config/test.exs
-      # gives it the runtime's key.
+    test "a mix or test boot serving builds keeps the logger its config files set" do
+      # This boot never read config/locus_runtime.exs: a builds key its
+      # configuration gives it serves builds, and no log setting is written.
       Logger.configure(level: :critical)
       {:ok, handler} = :logger.get_handler_config(:default)
       Application.delete_env(:locus, :log_level)
       Application.delete_env(:locus, :log_format)
 
-      roles = App.node_roles!(Application.get_all_env(:locus))
-      assert roles.runtime
+      roles =
+        App.node_roles(Keyword.put(Application.get_all_env(:locus), :request_key, @key_hex))
+
+      assert roles.builds
 
       assert :ok = App.release_logging(roles)
       assert Logger.level() == :critical

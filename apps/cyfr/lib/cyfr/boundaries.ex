@@ -151,10 +151,8 @@ defmodule Cyfr.Boundaries do
       layer: :locus,
       lib: "apps/locus/lib",
       umbrella_deps: [:prima],
-      note:
-        "the island: the runtime, which reaches CYFR over its host API alone, and builds " <>
-          "and backends, which CYFR reaches over their wires alone",
-      dependency_roots: ~w(Jason Req Plug Bandit ThousandIsland)
+      note: "the island's Elixir: builds and backends, which CYFR reaches over their wires alone",
+      dependency_roots: ~w(Jason Plug Bandit ThousandIsland)
     }
   ]
 

@@ -3,21 +3,20 @@
 
 defmodule Locus.DirectLauncher do
   @moduledoc """
-  The launcher of the test environment, and of nothing else, for all three
-  roles: the executor builds run through, the launcher backends run
-  through, and, through its runtime face (`Locus.DirectLauncher.Runner`),
-  the keeper the runtime's runners start through. Everything it starts
-  runs as this node's own user, in a temporary home removed after it. It
-  isolates nothing — what it starts can read and signal this node and
-  everything else it started, and reach this node's environment and
-  network — and it applies no memory bound: a process here may take
-  whatever memory the machine gives it. It is compiled from the test
-  support alone and named by the test build's configuration alone
-  (`Locus.Executor.direct_launcher/0`, `Locus.Runtime.Keeper.direct_keeper/0`),
-  so the suites can run a real toolchain and real runners on a machine
-  without cyfr-locus; no release and no development node compiles it or
-  starts anything through it, and every role refuses to serve without
-  cyfr-locus anywhere else (`Locus.Application`, `Locus.Runtime`).
+  The launcher of the test environment, and of nothing else, for both
+  roles of this release: the executor builds run through, and the
+  launcher backends run through. Everything it starts runs as this node's
+  own user, in a temporary home removed after it. It isolates nothing —
+  what it starts can read and signal this node and everything else it
+  started, and reach this node's environment and network — and it
+  applies no memory bound: a process here may take whatever memory the
+  machine gives it. It is compiled from the test support alone and named
+  by the test build's configuration alone
+  (`Locus.Executor.direct_launcher/0`), so the suites can run a real
+  toolchain on a machine without cyfr-locus; no release and no
+  development node compiles it or starts anything through it, and every
+  role refuses to serve without cyfr-locus anywhere else
+  (`Locus.Application`).
 
   ## arca:bypass-ok=D — entire module
 
@@ -33,8 +32,8 @@ defmodule Locus.DirectLauncher do
   The launcher's own tools (`sh`, `env`, `cat`, `kill`, `mkfifo`) are
   named by absolute path, never looked up through this node's PATH: a
   test may make a toolchain absent by moving the node's PATH, and a kill
-  looked up through it would be lost, the process left running and the
-  runtime's pool waiting for a retirement that never comes.
+  looked up through it would be lost, the process left running and its
+  owner waiting for a release that never comes.
 
   A run past its deadline, or cancelled (`Locus.Executor.cancel/1`), has
   its process group killed before `run/2` answers. A run whose caller dies
@@ -84,14 +83,6 @@ defmodule Locus.DirectLauncher do
   It holds pack generations with no file (`packs_hold/4`, `packs_put/7`):
   a generation is held once a put's last part has arrived, and a spawn
   naming one runs as any other, since it makes no space to bind it in.
-
-  A spec with `control: true` is a runner's: its standard input and
-  output are its control channel (`RUNTIME_CONTROL_FD=0`), since a port
-  hands a child no other descriptor, and its relay (`Prima.RunnerRelay`)
-  is a unix socket in its home (`RUNTIME_RELAY_SOCKET`) it connects to,
-  carried by a process of its own as cyfr-locus carries stream 5. Its
-  owner hears what `Locus.Keeper`'s owner of such a spawn hears
-  (`t:Locus.Launcher.control_event/0`), its spawn id and uid nil.
   """
 
   @behaviour Locus.Executor
@@ -313,9 +304,7 @@ defmodule Locus.DirectLauncher do
   # ————— a long-lived process —————
 
   @doc """
-  Start `spec` for the calling process, its owner. `opts` may name a
-  `:janitor`, a `Locus.DirectLauncher.Runner` that ends the process when
-  it goes down; the process refuses to start without it when named.
+  Start `spec` for the calling process, its owner.
 
   `strand_reader: true` exists for the launcher's own tests alone: the
   process never opens its stderr fifo, and nothing that removes its home
@@ -326,16 +315,11 @@ defmodule Locus.DirectLauncher do
   @impl Locus.Launcher
   def spawn(opts, %{argv: argv, env: env} = spec) do
     ref = make_ref()
-    mode = if Map.get(spec, :control) == true, do: :control, else: :stdio
-    janitor = if Keyword.keyword?(opts), do: Keyword.get(opts, :janitor)
     strand? = Keyword.keyword?(opts) and Keyword.get(opts, :strand_reader, false) == true
     argv = if pty = Map.get(spec, :pty), do: pty(argv, pty), else: argv
 
     with {:ok, home} <- kept_home(opts, spec) do
-      start_child(
-        ref,
-        {self(), ref, argv, env, mode, janitor, strand?, home, Map.get(spec, :heir)}
-      )
+      start_child(ref, {self(), ref, argv, env, strand?, home, Map.get(spec, :heir)})
     end
   end
 
@@ -363,22 +347,6 @@ defmodule Locus.DirectLauncher do
   def taken(_handle), do: :ok
 
   @impl Locus.Launcher
-  def send_control(%{server: child}, data),
-    do: call(child, {:control, IO.iodata_to_binary(data)})
-
-  @impl Locus.Launcher
-  def send_relay(_handle, ""), do: :ok
-
-  def send_relay(%{server: child}, data) do
-    GenServer.call(child, {:relay, IO.iodata_to_binary(data)})
-  catch
-    :exit, _reason -> {:error, :relay_closed}
-  end
-
-  @impl Locus.Launcher
-  def close_relay(%{server: child}), do: GenServer.cast(child, :close_relay)
-
-  @impl Locus.Launcher
   def signal(%{server: child}, sig) when is_binary(sig) do
     if signal?(sig), do: call(child, {:signal, sig}), else: {:error, :unencodable}
   end
@@ -395,19 +363,15 @@ defmodule Locus.DirectLauncher do
   def pool_stats(_opts, pool) when is_binary(pool), do: {:ok, %{size: 1, free: 1, quarantined: 0}}
 
   # A place here is an id and nothing else: no keeper holds it, so it is
-  # placed at once and bounded by nothing, a drop and an assign have
-  # nothing to change, and a process here has no group of its own, so what
-  # it uses is not known.
+  # placed at once and bounded by nothing, a drop has nothing to change,
+  # and a process here has no group of its own, so what it uses is not
+  # known.
   @impl Locus.Launcher
   def place(_opts, id, %{kind: _kind}, owner) when is_binary(id) and is_pid(owner),
     do: {:ok, nil}
 
   @impl Locus.Launcher
   def drop(_opts, place) when is_binary(place), do: :ok
-
-  @impl Locus.Launcher
-  def assign(_opts, place, %{kind: _kind}, until) when is_binary(place) and is_integer(until),
-    do: :ok
 
   @impl Locus.Launcher
   def measure(_opts, place) when is_binary(place), do: {:error, {:refused, "unmeasured"}}
@@ -794,9 +758,7 @@ defmodule Locus.DirectLauncher.Child do
   # One long-lived process of `Locus.DirectLauncher` and its owner's
   # events. The process runs under `env -i` with its standard error on a
   # fifo in its home, which `cat` relays: a port carries one stream each
-  # way, and stdout and stderr stay apart. A runner's (`:control`) also
-  # has its relay, a unix socket in its home accepted by a process of this
-  # one's.
+  # way, and stdout and stderr stay apart.
   #
   # arca:bypass-ok=D — entire module: every path is the process's own
   # temporary home, created here and removed when the process ends or its
@@ -811,8 +773,6 @@ defmodule Locus.DirectLauncher.Child do
   # How long the stderr reader has, after the process's exit, to deliver
   # what the process wrote before the exit and the release are reported.
   @drain_timeout_ms 1_000
-
-  @relay_socket "relay.sock"
 
   @mkfifo "/usr/bin/mkfifo"
 
@@ -832,9 +792,9 @@ defmodule Locus.DirectLauncher.Child do
   }
 
   @impl true
-  def init({owner, ref, argv, env, mode, janitor, strand?, kept, heir}) do
+  def init({owner, ref, argv, env, strand?, kept, heir}) do
     case claim(heir) do
-      :ok -> start(owner, ref, argv, env, mode, janitor, strand?, kept, heir)
+      :ok -> start(owner, ref, argv, env, strand?, kept, heir)
       :fenced -> {:stop, :fenced}
     end
   end
@@ -847,21 +807,19 @@ defmodule Locus.DirectLauncher.Child do
     if :ets.insert_new(DirectLauncher.heirs(), {tag, self(), pid}), do: :ok, else: :fenced
   end
 
-  defp start(owner, ref, argv, env, mode, janitor, strand?, kept, heir) do
+  defp start(owner, ref, argv, env, strand?, kept, heir) do
     Process.flag(:trap_exit, true)
     home = Path.join(System.tmp_dir!(), "locus_spawn_#{Prima.Hex.short()}")
     log = Path.join(home, "stderr")
-    # A kept home is the process's HOME; its own home holds its fifo and
-    # relay, and is removed with it, the kept one left as it is.
+    # A kept home is the process's HOME; its own home holds its fifo, and
+    # is removed with it, the kept one left as it is.
     process_home = kept || home
 
     with :ok <- File.mkdir_p(Path.join(home, "tmp")),
          :ok <- File.mkdir_p(Path.join(process_home, "tmp")),
          :ok <- File.chmod(home, 0o700),
-         :ok <- mkfifo(log),
-         {:ok, relay, relay_env} <- relay(mode, home) do
-      environment =
-        env |> Map.merge(DirectLauncher.base_env(process_home)) |> Map.merge(relay_env)
+         :ok <- mkfifo(log) do
+      environment = Map.merge(env, DirectLauncher.base_env(process_home))
 
       # The shell opens the fifo for the process's standard error, then
       # becomes the process; a stranded reader's process never opens it.
@@ -895,10 +853,8 @@ defmodule Locus.DirectLauncher.Child do
         heir: heir,
         monitor: Process.monitor(owner),
         ref: ref,
-        mode: mode,
         port: port,
         reader: reader,
-        relay: relay,
         os_pid: os_pid(port),
         reader_os_pid: os_pid(reader),
         home: home,
@@ -906,38 +862,25 @@ defmodule Locus.DirectLauncher.Child do
         ended: nil,
         stderr_open: true,
         reader_exited: false,
-        control_open: mode == :control,
-        relay_open: mode == :control,
-        janitor: janitor,
         wake_reader: not strand?,
         cleaned: false
       }
 
-      case watch(janitor, state) do
-        :ok ->
-          # The handle goes to the owner's mailbox, not to a call of its
-          # own: a process that ends at once stops its child before such a
-          # call arrives. It precedes every event.
-          handle = %{
-            ref: ref,
-            spawn_id: nil,
-            uid: nil,
-            pid: state.os_pid,
-            server: self(),
-            home: home
-          }
+      # The handle goes to the owner's mailbox, not to a call of its own: a
+      # process that ends at once stops its child before such a call
+      # arrives. It precedes every event.
+      handle = %{
+        ref: ref,
+        spawn_id: nil,
+        uid: nil,
+        pid: state.os_pid,
+        server: self(),
+        home: home
+      }
 
-          Kernel.send(owner, {__MODULE__, ref, handle})
-          if mode == :control, do: notify(state, {:spawned, nil, nil, state.os_pid})
-          notify(state, :attached)
-          {:ok, state}
-
-        {:error, reason} ->
-          DirectLauncher.signal_group(state.os_pid, "KILL")
-          cleanup(state)
-          tell_heir(state)
-          {:stop, reason}
-      end
+      Kernel.send(owner, {__MODULE__, ref, handle})
+      notify(state, :attached)
+      {:ok, state}
     else
       {:error, reason} ->
         File.rm_rf(home)
@@ -965,108 +908,16 @@ defmodule Locus.DirectLauncher.Child do
     ErlangError -> {:error, :mkfifo}
   end
 
-  # A runner's relay: a unix socket in its home that the runner connects
-  # to, listened on before the runner starts, and a process of this one's
-  # that accepts the one connection and carries its bytes both ways, as
-  # cyfr-locus carries stream 5.
-  defp relay(:stdio, _home), do: {:ok, nil, %{}}
-
-  defp relay(:control, home) do
-    path = Path.join(home, @relay_socket)
-    owner = self()
-
-    with {:ok, listener} <-
-           :gen_tcp.listen(0, [:binary, packet: :raw, active: false, ifaddr: {:local, path}]) do
-      relay = spawn_link(fn -> relay_accept(listener, owner) end)
-
-      case :gen_tcp.controlling_process(listener, relay) do
-        :ok ->
-          Kernel.send(relay, :go)
-          {:ok, relay, %{"RUNTIME_CONTROL_FD" => "0", "RUNTIME_RELAY_SOCKET" => path}}
-
-        {:error, reason} ->
-          :gen_tcp.close(listener)
-          Process.exit(relay, :kill)
-          {:error, {:relay, reason}}
-      end
-    end
-  end
-
-  # A runner connects at its start, before its system-call filter, and the
-  # listener's backlog holds the connection until this process accepts it;
-  # this process is linked to the child, and ends with it.
-  defp relay_accept(listener, owner) do
-    receive do
-      :go -> :ok
-    end
-
-    case :gen_tcp.accept(listener) do
-      {:ok, conn} ->
-        :gen_tcp.close(listener)
-        :ok = :inet.setopts(conn, active: true)
-        relay_loop(conn, owner)
-
-      {:error, _reason} ->
-        :gen_tcp.close(listener)
-        Kernel.send(owner, {self(), :relay_closed})
-    end
-  end
-
-  defp relay_loop(conn, owner) do
-    receive do
-      {:tcp, ^conn, data} ->
-        Kernel.send(owner, {self(), {:relay, data}})
-        relay_loop(conn, owner)
-
-      {:tcp_closed, ^conn} ->
-        Kernel.send(owner, {self(), :relay_closed})
-
-      {:tcp_error, ^conn, _reason} ->
-        Kernel.send(owner, {self(), :relay_closed})
-
-      {:write, data} ->
-        _ = :gen_tcp.send(conn, data)
-        relay_loop(conn, owner)
-
-      :close ->
-        :gen_tcp.close(conn)
-    end
-  end
-
-  defp watch(nil, _state), do: :ok
-
-  defp watch(janitor, state) do
-    GenServer.call(
-      janitor,
-      {:watch, self(), state.os_pid, state.reader_os_pid, state.home, state.wake_reader}
-    )
-  catch
-    :exit, _reason -> {:error, :janitor_down}
-  end
-
   @impl true
-  def handle_call({stream, _data}, _from, %{exited: true} = state)
-      when stream in [:stdin, :control],
-      do: {:reply, {:error, closed(stream)}, state}
+  def handle_call({:stdin, _data}, _from, %{exited: true} = state),
+    do: {:reply, {:error, :stdin_closed}, state}
 
-  def handle_call({stream, data}, _from, %{mode: mode} = state)
-      when (stream == :stdin and mode == :stdio) or (stream == :control and mode == :control) do
+  def handle_call({:stdin, data}, _from, state) do
     Port.command(state.port, data)
     {:reply, :ok, state}
   rescue
-    ArgumentError -> {:reply, {:error, closed(stream)}, state}
+    ArgumentError -> {:reply, {:error, :stdin_closed}, state}
   end
-
-  def handle_call({stream, _data}, _from, state) when stream in [:stdin, :control],
-    do: {:reply, {:error, :unknown_spawn}, state}
-
-  def handle_call({:relay, data}, _from, %{relay_open: true, relay: relay} = state)
-      when relay != nil do
-    Kernel.send(relay, {:write, data})
-    {:reply, :ok, state}
-  end
-
-  def handle_call({:relay, _data}, _from, state), do: {:reply, {:error, :relay_closed}, state}
 
   def handle_call({:signal, sig}, _from, state) do
     unless state.exited, do: DirectLauncher.signal_group(state.os_pid, trim_sig(sig))
@@ -1093,25 +944,13 @@ defmodule Locus.DirectLauncher.Child do
     {:noreply, state}
   end
 
-  def handle_cast(:close_relay, %{relay_open: true, relay: relay} = state) when relay != nil do
-    Kernel.send(relay, :close)
-    {:noreply, %{state | relay_open: false}}
-  end
-
-  def handle_cast(:close_relay, state), do: {:noreply, state}
-
   @impl true
-  def handle_info({port, {:data, data}}, %{port: port, mode: :control} = state) do
-    notify(state, {:control, data})
-    {:noreply, state}
-  end
-
   def handle_info({port, {:data, data}}, %{port: port} = state) do
     notify(state, {:stdout, data})
     {:noreply, state}
   end
 
-  def handle_info({port, :eof}, %{port: port} = state), do: {:noreply, control_closed(state)}
+  def handle_info({port, :eof}, %{port: port} = state), do: {:noreply, state}
 
   # The leader is gone: what is left of its group goes with it, as
   # cyfr-locus retires a spawn whose leader exited.
@@ -1120,7 +959,7 @@ defmodule Locus.DirectLauncher.Child do
   def handle_info({port, {:exit_status, status}}, %{port: port} = state) do
     DirectLauncher.signal_group(state.os_pid, "KILL")
     Process.send_after(self(), :drained, @drain_timeout_ms)
-    finish_if_drained(%{state | exited: true, ended: ended(state.mode, status)})
+    finish_if_drained(%{state | exited: true, ended: ended(status)})
   end
 
   def handle_info({reader, {:data, data}}, %{reader: reader} = state) do
@@ -1132,22 +971,8 @@ defmodule Locus.DirectLauncher.Child do
     do: finish_if_drained(%{state | stderr_open: false})
 
   # The reader ended: its pid is no longer its, and nothing signals it.
-  def handle_info({reader, {:exit_status, _status}}, %{reader: reader} = state) do
-    reader_gone(state)
-    finish_if_drained(%{state | reader_exited: true, stderr_open: false})
-  end
-
-  # What the runner wrote on its relay, as it wrote it, and the relay's end.
-  def handle_info({relay, {:relay, data}}, %{relay: relay} = state) when relay != nil do
-    notify(state, {:relay, data})
-    {:noreply, state}
-  end
-
-  def handle_info({relay, :relay_closed}, %{relay: relay} = state) when relay != nil,
-    do: {:noreply, relay_closed(state)}
-
-  def handle_info({:EXIT, relay, _reason}, %{relay: relay} = state) when relay != nil,
-    do: {:noreply, relay_closed(%{state | relay: nil})}
+  def handle_info({reader, {:exit_status, _status}}, %{reader: reader} = state),
+    do: finish_if_drained(%{state | reader_exited: true, stderr_open: false})
 
   def handle_info({:EXIT, _pid_or_port, _reason}, state), do: {:noreply, state}
 
@@ -1177,20 +1002,16 @@ defmodule Locus.DirectLauncher.Child do
     :ok
   end
 
-  # What the owner writes to the process, and what the process writes on
-  # its relay, may carry a credential: no crash report shows more of it
-  # than its size.
+  # What the owner writes to the process, and what the process writes, may
+  # carry a credential: no crash report shows more of it than its size.
   @impl true
   def format_status(status) do
     Map.new(status, fn
-      {:message, {stream, data}} when stream in [:stdin, :control, :relay] and is_binary(data) ->
-        {:message, {stream, {:redacted, byte_size(data)}}}
+      {:message, {:stdin, data}} when is_binary(data) ->
+        {:message, {:stdin, {:redacted, byte_size(data)}}}
 
       {:message, {port, {:data, data}}} when is_binary(data) ->
         {:message, {port, {:data, byte_size(data)}}}
-
-      {:message, {relay, {:relay, data}}} when is_binary(data) ->
-        {:message, {relay, {:relay, byte_size(data)}}}
 
       {:log, _log} ->
         {:log, []}
@@ -1200,31 +1021,10 @@ defmodule Locus.DirectLauncher.Child do
     end)
   end
 
-  defp closed(:stdin), do: :stdin_closed
-  defp closed(:control), do: :control_closed
-
-  defp control_closed(%{control_open: true} = state) do
-    notify(state, :control_closed)
-    %{state | control_open: false}
-  end
-
-  defp control_closed(state), do: state
-
-  defp relay_closed(%{relay_open: true} = state) do
-    notify(state, :relay_closed)
-    %{state | relay_open: false}
-  end
-
-  defp relay_closed(state), do: state
-
   defp finish_if_drained(%{exited: true, stderr_open: false} = state), do: finish(state)
   defp finish_if_drained(state), do: {:noreply, state}
 
-  # A runner's control channel and relay are closed with it, if they were
-  # not reported so already, as cyfr-locus closes them with the runner's
-  # relay connection.
   defp finish(state) do
-    state = state |> control_closed() |> relay_closed()
     state = cleanup(state)
     if state.ended, do: notify(state, state.ended)
     notify(state, :released)
@@ -1232,21 +1032,16 @@ defmodule Locus.DirectLauncher.Child do
     {:stop, :normal, %{state | exited: true}}
   end
 
-  # The reader, the relay and the home, once: the reader is stopped
-  # whether or not it reached its end, so none outlives the process.
+  # The reader and the home, once: the reader is stopped whether or not
+  # it reached its end, so none outlives the process.
   defp cleanup(%{cleaned: true} = state), do: state
 
   defp cleanup(state) do
     reader_os_pid = if state.reader_exited, do: nil, else: state.reader_os_pid
     :ok = DirectLauncher.stop_reader(state.reader, reader_os_pid)
-    reader_gone(state)
-    if state.relay, do: Process.exit(state.relay, :kill)
     :ok = DirectLauncher.remove_home(state.home, state.wake_reader)
     %{state | cleaned: true}
   end
-
-  defp reader_gone(%{janitor: nil}), do: :ok
-  defp reader_gone(%{janitor: janitor}), do: GenServer.cast(janitor, {:reader_gone, self()})
 
   defp notify(%{owner: owner, ref: ref}, event) when is_pid(owner),
     do: Kernel.send(owner, {DirectLauncher, ref, event})
@@ -1271,228 +1066,12 @@ defmodule Locus.DirectLauncher.Child do
 
   defp tell_heir(_state), do: :ok
 
-  defp ended(mode, status) when status > 128,
-    do: exit_event(mode, {:signal, Map.get(@signals, status - 128, "SIG#{status - 128}")})
+  # The exit as `Locus.Launcher` spells it, with no memory bound to have
+  # reached.
+  defp ended(status) when status > 128,
+    do: {:exited, nil, Map.get(@signals, status - 128, "SIG#{status - 128}"), nil}
 
-  defp ended(mode, status), do: exit_event(mode, {:status, status})
-
-  # A runner's owner hears the exit as cyfr-locus reports it, with no
-  # memory bound to have reached; a long-lived process's as
-  # `Locus.Launcher` spells it.
-  defp exit_event(:control, exit), do: {:exited, exit, nil}
-  defp exit_event(:stdio, {:status, code}), do: {:exited, code, nil, nil}
-  defp exit_event(:stdio, {:signal, signal}), do: {:exited, nil, signal, nil}
+  defp ended(status), do: {:exited, status, nil, nil}
 
   defp trim_sig("SIG" <> name), do: name
-end
-
-defmodule Locus.DirectLauncher.Runner do
-  @moduledoc """
-  `Locus.DirectLauncher`'s face to the runtime: the test build's keeper
-  of runners for a machine without `cyfr-locus`, named by the test
-  build's configuration alone (`Locus.Runtime.Keeper.direct_keeper/0`).
-  A runner is a long-lived process of the launcher started with
-  `control: true`, with the argv and the explicit environment the pool
-  gives it and nothing inherited, as this VM's own user, in a temporary
-  home of its own: its control channel is its standard input and output,
-  its relay a unix socket in its home, and its standard error reaches the
-  runner's process as its log. It isolates nothing: a runner can read and
-  signal this VM, and has this VM's network. A deployment runs the image,
-  whose keeper isolates.
-
-  The runner program the pool names (`Locus.Runtime.Settings.runner_command/0`,
-  the image's path) runs here as the program this checkout built, the
-  binary of `scripts/runner.sh build` beside its stamp: the pair, found by
-  `scripts/runner.sh pair`. A pair missing, or whose stamp is not the
-  checkout's sources', refuses the runner's spawn naming why
-  (`refusal/1`), so a suite never runs runners built from other sources
-  than its own, and a suite that starts none runs without one;
-  `scripts/lib/stage-deps.sh` builds it before a stage's tests, and CI
-  hands every job that runs runners the pair its `runner-build` job
-  built. Any other argv runs as it is.
-
-  This process is the janitor: every runner registers with it as it
-  starts, and when the pool goes down with it, it kills every runner's
-  process group, stops its stderr reader and removes its home. It signals
-  only a reader it still holds live: a runner's process tells it when its
-  reader ended or was stopped, so a pid the system gave another process
-  since is never signalled. A runner whose owner ends without releasing it
-  is ended by its own process.
-  """
-
-  @behaviour Locus.Runtime.Keeper
-
-  use GenServer
-
-  import Kernel, except: [send: 2]
-
-  alias Locus.DirectLauncher
-
-  @impl Locus.Runtime.Keeper
-  def child_spec(opts), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}}
-
-  @doc "Start the janitor. Options: `:name` (default `#{inspect(__MODULE__)}`)."
-  def start_link(opts \\ []),
-    do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
-
-  # The checkout's root, whose scripts/runner.sh names the pair.
-  @root Path.expand("../../../..", __DIR__)
-
-  @impl Locus.Runtime.Keeper
-  def available(false = _inherited?, _opts), do: :ok
-
-  def available(true = _inherited?, _opts) do
-    {:error,
-     "a keeper channel was inherited (#{Locus.Keeper.channel_env()}); only cyfr-locus may " <>
-       "start runners here"}
-  end
-
-  # No keeper holds a place here: a runner's is an id, and nothing changes it.
-  @impl Locus.Runtime.Keeper
-  def place(id, %{kind: _kind} = whose, _opts), do: DirectLauncher.place([], id, whose, self())
-
-  @impl Locus.Runtime.Keeper
-  def assign(place, %{kind: _kind}, until, _opts) when is_binary(place) and is_integer(until),
-    do: :ok
-
-  @impl Locus.Runtime.Keeper
-  def fence(tag, _opts), do: DirectLauncher.fence([], tag)
-
-  @impl Locus.Runtime.Keeper
-  def spawn(%{argv: argv, env: env} = runner) do
-    with {:ok, argv} <- program(argv) do
-      spec = %{argv: argv, env: env, pool: "runner", control: true, heir: Map.get(runner, :heir)}
-
-      case DirectLauncher.spawn([janitor: __MODULE__], spec) do
-        {:ok, handle} -> {:ok, handle, []}
-        {:error, reason} -> {:error, reason}
-      end
-    end
-  end
-
-  # The runner program the pool names runs as the checkout's build of it.
-  defp program(argv) do
-    if argv == Locus.Runtime.Settings.runner_command().argv do
-      with {:ok, program} <- pair(), do: {:ok, [program]}
-    else
-      {:ok, argv}
-    end
-  end
-
-  # The checkout's built runner when its stamp is the checkout's, read at
-  # each spawn. One missing or stale is the spawn's refusal, its sentence
-  # the script's.
-  defp pair do
-    case System.cmd("/bin/bash", [Path.join(@root, "scripts/runner.sh"), "pair"],
-           env: Locus.Test.ProcessFamily.without_cyfr(),
-           stderr_to_stdout: true
-         ) do
-      {path, 0} -> {:ok, String.trim(path)}
-      {why, _status} -> {:error, {:runner_pair, String.trim(why)}}
-    end
-  end
-
-  @impl Locus.Runtime.Keeper
-  def handle_message(%{ref: ref} = channel, {DirectLauncher, ref, event}),
-    do: {:events, [Locus.Runtime.Keeper.event(event)], channel}
-
-  def handle_message(_channel, _message), do: :unknown
-
-  @impl Locus.Runtime.Keeper
-  def send(channel, data) do
-    case DirectLauncher.send_control(channel, data) do
-      {:error, :unknown_spawn} -> {:error, :unknown_runner}
-      answer -> answer
-    end
-  end
-
-  @impl Locus.Runtime.Keeper
-  def send_relay(channel, data), do: DirectLauncher.send_relay(channel, data)
-
-  @impl Locus.Runtime.Keeper
-  def taken(channel), do: DirectLauncher.taken(channel)
-
-  @impl Locus.Runtime.Keeper
-  def close_relay(channel), do: DirectLauncher.close_relay(channel)
-
-  @impl Locus.Runtime.Keeper
-  def release(channel, grace_ms) when is_integer(grace_ms) and grace_ms >= 0,
-    do: DirectLauncher.release([], channel, grace_ms)
-
-  # A spawn fails here only when the runner program is not the checkout's
-  # build, or its home or its janitor cannot be had.
-  @impl Locus.Runtime.Keeper
-  def refusal({:runner_pair, why}),
-    do: %{reason: "spawn_failed", message: "the runner program cannot run here: " <> why}
-
-  def refusal(_reason),
-    do: %{reason: "spawn_failed", message: "a runner could not be started on this machine"}
-
-  # ---------------------------------------------------------------------------
-  # The janitor
-  # ---------------------------------------------------------------------------
-
-  @impl GenServer
-  def init(_opts) do
-    Process.flag(:trap_exit, true)
-    {:ok, %{runners: %{}}}
-  end
-
-  @impl GenServer
-  def handle_call({:watch, child, os_pid, reader_os_pid, home, wake}, _from, state) do
-    entry = %{
-      monitor: Process.monitor(child),
-      os_pid: os_pid,
-      reader_os_pid: reader_os_pid,
-      home: home,
-      wake: wake
-    }
-
-    {:reply, :ok, %{state | runners: Map.put(state.runners, child, entry)}}
-  end
-
-  @impl GenServer
-  def handle_cast({:reader_gone, child}, state) do
-    case state.runners do
-      %{^child => entry} ->
-        runners = Map.put(state.runners, child, %{entry | reader_os_pid: nil})
-        {:noreply, %{state | runners: runners}}
-
-      _ ->
-        {:noreply, state}
-    end
-  end
-
-  # A runner's process is gone, and with it the runner: it ended it.
-  @impl GenServer
-  def handle_info({:DOWN, monitor, :process, child, _reason}, state) do
-    case state.runners do
-      %{^child => %{monitor: ^monitor}} ->
-        {:noreply, %{state | runners: Map.delete(state.runners, child)}}
-
-      _ ->
-        {:noreply, state}
-    end
-  end
-
-  def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
-
-  def handle_info(message, state) do
-    Prima.LoggerContext.unexpected(__MODULE__, message)
-    {:noreply, state}
-  end
-
-  # The pool goes down: every runner still held is ended here, whatever
-  # its own process is doing, and that process with it.
-  @impl GenServer
-  def terminate(_reason, state) do
-    for {child, entry} <- state.runners do
-      DirectLauncher.signal_group(entry.os_pid, "KILL")
-      DirectLauncher.stop_reader(nil, entry.reader_os_pid)
-      DirectLauncher.remove_home(entry.home, entry.wake)
-      Process.exit(child, :kill)
-    end
-
-    :ok
-  end
 end

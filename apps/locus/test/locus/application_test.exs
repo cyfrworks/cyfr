@@ -3,13 +3,12 @@
 
 defmodule Locus.ApplicationTest do
   @moduledoc """
-  What a Locus node starts, and when it refuses to: a node serves the
-  runtime, builds, backends, builds and backends, or nothing by the keys
-  it holds, and refuses to hold the runtime's key beside either other
-  key; one started by cyfr-locus starts its one client before every role
-  it serves, the runtime's included; one that serves builds or backends
-  does so under cyfr-locus, or, in a build that does not know the direct
-  launcher (every build but the test environment's), not at all.
+  What a Locus node starts, and when it refuses to: a node serves builds,
+  backends, builds and backends, or nothing by the keys it holds; one
+  started by cyfr-locus starts its one client before every role it
+  serves; one that serves builds or backends does so under cyfr-locus,
+  or, in a build that does not know the direct launcher (every build but
+  the test environment's), not at all.
   """
 
   # Replaces the logger's level and default formatter for one test.
@@ -18,14 +17,12 @@ defmodule Locus.ApplicationTest do
   alias Locus.Application, as: App
 
   @release_launcher nil
-  @none %{runtime: false, builds: false, backends: false}
-  @runtime %{runtime: true, builds: false, backends: false}
-  @builds %{runtime: false, builds: true, backends: false}
-  @backends %{runtime: false, builds: false, backends: true}
-  @both %{runtime: false, builds: true, backends: true}
+  @none %{builds: false, backends: false}
+  @builds %{builds: true, backends: false}
+  @backends %{builds: false, backends: true}
+  @both %{builds: true, backends: true}
   # The count of the output each role it serves holds (`Locus.Output`), and
   # no other role's, before any role's children.
-  @runtime_output [{Locus.Output, :runtime}]
   @builds_output [{Locus.Output, :builds}]
   @backends_output [{Locus.Output, :backends}]
   @both_outputs @builds_output ++ @backends_output
@@ -44,70 +41,6 @@ defmodule Locus.ApplicationTest do
       %{id: id} -> id
       module when is_atom(module) -> module
     end)
-  end
-
-  test "a node holding the runtime key and the builds key refuses to boot, naming both" do
-    error =
-      assert_raise ArgumentError, fn ->
-        App.roles!(%{runtime: true, builds: true, backends: false})
-      end
-
-    assert Exception.message(error) =~ "LOCUS_RUNTIME_KEY"
-    assert Exception.message(error) =~ "LOCUS_BUILDS_KEY"
-    refute Exception.message(error) =~ "LOCUS_BACKENDS_KEY"
-  end
-
-  test "a node holding the runtime key and the backends key refuses to boot, naming both" do
-    error =
-      assert_raise ArgumentError, fn ->
-        App.roles!(%{runtime: true, builds: false, backends: true})
-      end
-
-    assert Exception.message(error) =~ "LOCUS_RUNTIME_KEY"
-    assert Exception.message(error) =~ "LOCUS_BACKENDS_KEY"
-    refute Exception.message(error) =~ "LOCUS_BUILDS_KEY"
-
-    # All three keys: the refusal names every key held beside the runtime's.
-    error =
-      assert_raise ArgumentError, fn ->
-        App.roles!(%{runtime: true, builds: true, backends: true})
-      end
-
-    assert Exception.message(error) =~ "LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY"
-  end
-
-  test "a builds-and-backends node still boots, and the runtime alone is served" do
-    assert App.roles!(@both) == @both
-    assert ids(App.children(@both, true, @release_launcher)) |> hd() == Prima.Slots
-
-    for roles <- [@none, @runtime, @builds, @backends] do
-      assert App.roles!(roles) == roles
-    end
-  end
-
-  test "a runtime node started by cyfr-locus starts the one client of it before the runtime's supervisor" do
-    for launcher <- [Locus.Executor.direct_launcher(), @release_launcher] do
-      assert ids(App.children(@runtime, true, launcher)) ==
-               [Prima.Slots, Locus.Keeper | @runtime_output] ++ [Locus.Runtime.Supervisor]
-
-      # Its runners' relays attach where the runtime's settings say.
-      assert {Locus.Keeper, opts} = Enum.at(App.children(@runtime, true, launcher), 1)
-      assert opts[:attach_dir] == Locus.Runtime.Settings.pool!().attach_dir
-
-      # A test boot holds no channel: its runtime runs on the direct keeper,
-      # and no client starts.
-      assert ids(App.children(@runtime, false, launcher)) ==
-               [Prima.Slots | @runtime_output] ++ [Locus.Runtime.Supervisor]
-    end
-
-    assert [
-             %{
-               id: Locus.Runtime.Supervisor,
-               type: :supervisor,
-               start: {Locus.Runtime, :start_service, []}
-             }
-           ] =
-             Locus.Runtime.children(:service)
   end
 
   test "a node that holds neither key serves nothing, whoever started it" do
@@ -192,17 +125,15 @@ defmodule Locus.ApplicationTest do
     assert {elem(state, 2), elem(state, 5)} == {:one_for_one, 0}
   end
 
-  test "the build slots, the keeper's client or the runner pool ending ends the node's tree, " <>
+  test "the build slots or the keeper's client ending ends the node's tree, " <>
          "once, and nothing of it starts again" do
-    settings = Locus.Runtime.Settings.pool!()
-
-    for holder <- [Locus.BuildSlots, Locus.Keeper, Locus.Runtime.RunnerPool] do
+    for holder <- [Locus.BuildSlots, Locus.Keeper] do
       test = self()
 
-      # A runtime node's tree as it ships, under cyfr-locus: its children's
-      # specs and order and its supervisors' options, each child's start
-      # alone replaced by a stand-in that says it started.
-      tree = for spec <- App.children(@runtime, true), do: stand_in(spec, test, settings)
+      # A backends node's tree as it ships, under cyfr-locus: its
+      # children's specs and order and its supervisor's options, each
+      # child's start alone replaced by a stand-in that says it started.
+      tree = for spec <- App.children(@backends, true), do: stand_in(spec, test)
       {:ok, root} = Supervisor.start_link(tree, App.tree_options())
       Process.unlink(root)
       down = Process.monitor(root)
@@ -220,36 +151,10 @@ defmodule Locus.ApplicationTest do
     end
   end
 
-  # A child of the shipped tree with its start replaced; a supervisor of
-  # the runtime's with its own options over its children's stand-ins.
-  defp stand_in(spec, test, settings) do
+  # A child of the shipped tree with its start replaced.
+  defp stand_in(spec, test) do
     spec = Supervisor.child_spec(spec, [])
-
-    case spec.id do
-      Locus.Runtime.Supervisor ->
-        children =
-          for child <- Locus.Runtime.children(:service, settings),
-              do: stand_in(child, test, settings)
-
-        %{
-          spec
-          | start:
-              {Supervisor, :start_link, [children, Locus.Runtime.supervisor_options(:service)]}
-        }
-
-      Locus.Runtime.WorkerService.Tree ->
-        children =
-          for child <- Locus.Runtime.service_tree(settings), do: stand_in(child, test, settings)
-
-        %{
-          spec
-          | start:
-              {Supervisor, :start_link, [children, Locus.Runtime.supervisor_options(:worker)]}
-        }
-
-      id ->
-        %{spec | start: {__MODULE__, :start_stand_in, [test, id]}}
-    end
+    %{spec | start: {__MODULE__, :start_stand_in, [test, spec.id]}}
   end
 
   @doc false
