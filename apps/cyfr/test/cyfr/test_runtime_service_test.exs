@@ -9,7 +9,9 @@ defmodule Cyfr.Test.RuntimeServiceTest do
   to as well (`TestTheTestControlIsTheVectors`): every answer of the vector
   reads back to its value, and an answer the vector does not define is
   refused. The helper takes its routes and states from the vector as it
-  compiles. A line the role logs reaches this VM's log at its level, as
+  compiles. A runner the control lists with pid 0 reads with none, and
+  `signal_runner!/2` signals a runner only once it is listed with its pid.
+  A line the role logs reaches this VM's log at its level, as
   the in-VM service's did, so a test's captured log holds it.
   """
 
@@ -73,6 +75,37 @@ defmodule Cyfr.Test.RuntimeServiceTest do
     end
   end
 
+  test "the control's 0 for a runner's pid reads as none" do
+    assert [%{id: "runner_8", pid: 4000}, %{id: "runner_9", pid: nil}] =
+             RuntimeService.decoded("runners", 200, listed(0))
+  end
+
+  # The kill is a recorded stand-in in these two: no pid here is a process.
+  test "signal_runner! waits for a runner listed with no pid and signals its pid alone" do
+    reads = :counters.new(1, [])
+
+    read = fn ->
+      :counters.add(reads, 1, 1)
+      pid = if :counters.get(reads, 1) < 3, do: 0, else: 4242
+      RuntimeService.decoded("runners", 200, listed(pid))
+    end
+
+    assert 4242 = RuntimeService.signal_runner!("runner_9", "STOP", read, recording_kill(), 5_000)
+    assert_received {:kill, ["-STOP", "4242"]}
+    refute_received {:kill, _}
+    assert :counters.get(reads, 1) == 3
+  end
+
+  test "signal_runner! raises naming a runner whose pid never comes, and signals nothing" do
+    read = fn -> RuntimeService.decoded("runners", 200, listed(0)) end
+
+    assert_raise RuntimeError, ~r/^runner runner_9 had no pid within 50 ms/, fn ->
+      RuntimeService.signal_runner!("runner_9", "STOP", read, recording_kill(), 50)
+    end
+
+    refute_received {:kill, _}
+  end
+
   test "a line the role logs reaches this VM's log at its level" do
     route = "/worker/v1/nothing_#{System.unique_integer([:positive])}"
 
@@ -88,11 +121,11 @@ defmodule Cyfr.Test.RuntimeServiceTest do
   end
 
   test "a restart leaves no runner's home outside this VM's temp folder" do
-    wait_until(fn -> Enum.any?(RuntimeService.runners(), &(&1.pid > 0)) end)
+    wait_until(fn -> Enum.any?(RuntimeService.runners(), &is_integer(&1.pid)) end)
 
     homes =
       for %{pid: pid} <- RuntimeService.runners(),
-          pid > 0,
+          is_integer(pid),
           {:ok, home} <- [File.read_link("/proc/#{pid}/cwd")],
           do: home
 
@@ -151,12 +184,44 @@ defmodule Cyfr.Test.RuntimeServiceTest do
         ]
       })
 
+  # runner_8, fresh with its pid, and runner_9, busy with pid.
+  defp listed(pid),
+    do:
+      Jason.encode!(%{
+        "v" => 3,
+        "ok" => [
+          %{
+            "id" => "runner_8",
+            "state" => "fresh",
+            "pid" => 4000,
+            "athanor" => nil,
+            "execution_id" => nil
+          },
+          %{
+            "id" => "runner_9",
+            "state" => "busy",
+            "pid" => pid,
+            "athanor" => "ath_a",
+            "execution_id" => "exec_1"
+          }
+        ]
+      })
+
+  defp recording_kill do
+    test = self()
+
+    fn args ->
+      send(test, {:kill, args})
+      {"", 0}
+    end
+  end
+
   defp value(%{"route" => "runners", "value" => runners}) do
     for r <- runners do
       %{
         id: r["id"],
         state: String.to_existing_atom(r["state"]),
-        pid: r["pid"],
+        pid: if(r["pid"] > 0, do: r["pid"]),
         athanor: r["athanor"],
         execution_id: r["execution_id"]
       }

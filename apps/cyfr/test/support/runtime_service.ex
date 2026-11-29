@@ -44,6 +44,8 @@ defmodule Cyfr.Test.RuntimeService do
   operator's restart does. `runners/0`, `retire_busy/0` and
   `await_reports/0` are its test control (`tests/fixtures/locus_test_control.json`,
   the control's one definition), on its listener in the test build alone.
+  `signal_runner!/2` is the one way a test signals a runner's process, and
+  `continue_runner/1` lets one it stopped go on.
   """
 
   use GenServer
@@ -72,14 +74,20 @@ defmodule Cyfr.Test.RuntimeService do
   @reports_ms 70_000
   @end_ms 10_000
   @boot_ms 30_000
+  # A listed runner's pid read: the role learns it from the keeper's
+  # spawned event, which may come after the runner was made busy.
+  @pid_ms 10_000
   # The role's lines kept to say why it ended.
   @kept_lines 40
 
-  @typedoc "One runner as the role's test control lists it: `pid` is its OS process."
+  @typedoc """
+  One runner as the role's test control lists it: `pid` is its OS process,
+  `nil` while the role has none for it (the control's 0).
+  """
   @type runner :: %{
           id: String.t(),
           state: atom(),
-          pid: non_neg_integer(),
+          pid: pos_integer() | nil,
           athanor: String.t() | nil,
           execution_id: String.t() | nil
         }
@@ -206,6 +214,68 @@ defmodule Cyfr.Test.RuntimeService do
   end
 
   @doc """
+  Send runner `id`'s process the signal `name` (as `kill` names it: "STOP",
+  "KILL") once the test control lists the runner with its pid, and answer
+  that pid, for `continue_runner/1`. Raises naming the runner when no pid
+  is listed within a bound, or when `kill` refuses. `kill` is given no pid
+  but a positive one: 0 or a negative one would signal a process group,
+  this VM's among them.
+  """
+  @spec signal_runner!(String.t(), String.t()) :: pos_integer()
+  def signal_runner!(id, name), do: signal_runner!(id, name, &runners/0, &kill/1, @pid_ms)
+
+  @doc false
+  # signal_runner!/2 reading the control's runners with `read` and running
+  # `kill` with its arguments, within `bound_ms`.
+  @spec signal_runner!(
+          String.t(),
+          String.t(),
+          (-> [runner()]),
+          ([String.t()] -> {Collectable.t(), non_neg_integer()}),
+          non_neg_integer()
+        ) :: pos_integer()
+  def signal_runner!(id, name, read, kill, bound_ms) when is_binary(id) do
+    os_pid = pid_of!(id, read, System.monotonic_time(:millisecond) + bound_ms, bound_ms)
+
+    case signal(kill, name, os_pid) do
+      {_, 0} -> os_pid
+      {out, status} -> raise "kill -#{name} #{os_pid} of runner #{id} exited #{status}: #{out}"
+    end
+  end
+
+  @doc """
+  Let the runner `signal_runner!/2` stopped as `os_pid` go on. Its end
+  since then is not an error: nothing of `kill`'s answer is asserted.
+  """
+  @spec continue_runner(pos_integer()) :: :ok
+  def continue_runner(os_pid) do
+    _ = signal(&kill/1, "CONT", os_pid)
+    :ok
+  end
+
+  defp pid_of!(id, read, deadline, bound_ms) do
+    case Enum.find(read.(), &(&1.id == id)) do
+      %{pid: os_pid} when is_integer(os_pid) and os_pid > 0 ->
+        os_pid
+
+      listed ->
+        if System.monotonic_time(:millisecond) >= deadline do
+          raise "runner #{id} had no pid within #{bound_ms} ms: the test control listed #{inspect(listed)}"
+        end
+
+        # sleep-ok: a bounded poll of the test control for the runner's pid
+        Process.sleep(10)
+        pid_of!(id, read, deadline, bound_ms)
+    end
+  end
+
+  defp signal(kill, name, os_pid) when is_integer(os_pid) and os_pid > 0,
+    do: kill.(["-" <> name, Integer.to_string(os_pid)])
+
+  # `kill` reads nothing from the environment, so it inherits none of it.
+  defp kill(args), do: System.cmd("kill", args, env: bare_env(), stderr_to_stdout: true)
+
+  @doc """
   Restart the role and its runners: the role ended and another started on
   its port, a new boot that holds no attempt and fills its pool from
   nothing. Answers the new boot id. For a sync test only: the role is one.
@@ -330,7 +400,9 @@ defmodule Cyfr.Test.RuntimeService do
     %{
       id: id,
       state: Map.fetch!(@states, state),
-      pid: pid,
+      # The control's 0 is no pid: handed to `kill`, it would signal a
+      # process group.
+      pid: if(pid > 0, do: pid),
       athanor: athanor,
       execution_id: execution
     }
