@@ -95,8 +95,10 @@ func (l *Local) take() *Local {
 //
 // The road the app offers is main's alone to know (it says it in the
 // chooser's address, and decides every navigation): cyfr answers every
-// chooser alike. Main opens a CYFR committed at its root, and lets go of
-// one by leave.
+// chooser alike, and hands a link's invitation code to the shell only
+// where the chooser's Connect does not say it is on the passkey road
+// (request.Passkey). Main opens a CYFR committed at its root, and lets go
+// of one by leave.
 type Service struct {
 	// Token is the run token: main alone holds it, and adds it to the
 	// chooser's own requests as their RunHeader.
@@ -528,7 +530,11 @@ type request struct {
 	// Again is the chooser asking again while it shows this computer's
 	// request to a CYFR reached by its link: through the tunnel kept for
 	// that request alone, opening none (link.go).
-	Again     bool   `json:"again,omitempty"`
+	Again bool `json:"again,omitempty"`
+	// Passkey is the chooser on the passkey road, as main named it in the
+	// chooser's address: a link's invitation code given in this Connect
+	// goes to main alone, whose page redeems it, never to the shell.
+	Passkey   bool   `json:"passkey,omitempty"`
 	Home      string `json:"cyfr,omitempty"`
 	Directory string `json:"directory,omitempty"`
 	Picks     uint64 `json:"picks,omitempty"`
@@ -723,10 +729,10 @@ func (s *Service) connect(ctx context.Context, epoch uint64, req request) (a ans
 		if err != nil {
 			return answer{Error: "This computer cannot read the link it keeps for " + home + "."}
 		}
-		return s.connectLink(run, epoch, home, l, from, req.Again)
+		return s.connectLink(run, epoch, home, l, from, req)
 	}
 	if isLink {
-		return s.connectLink(run, epoch, home, l, from, req.Again)
+		return s.connectLink(run, epoch, home, l, from, req)
 	}
 	if !ok {
 		return answer{Error: "Type the CYFR's address, such as https://cyfr.example.com, or paste its link."}

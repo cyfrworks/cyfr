@@ -346,14 +346,16 @@ func TestALinkTheAppCannotReadSaysWhyAndKeepsNothing(t *testing.T) {
 }
 
 // A setup link's token and an invitation link's code each go to main with
-// the proposal and to the device's first hello, at its first
+// the proposal and to the device's first hello (the code, on the passkey
+// road, to main alone, whose page redeems it), at its first
 // Connect, which asks first: a CYFR with no person lets every
 // installation in, and an invitation lets in the one it was made for. The
 // list keeps the link that only reaches, never a token or a code, and once
 // handed on neither is held with the tunnel or the CYFR committed.
 func TestALinksRoleGoesWithItsProposalAndIsNeverKept(t *testing.T) {
-	for _, role := range []string{"setup", "invite"} {
-		t.Run(role, func(t *testing.T) {
+	for _, way := range []string{"setup", "invite", "invite on the passkey road"} {
+		role, passkey := strings.Fields(way)[0], strings.Contains(way, "passkey")
+		t.Run(way, func(t *testing.T) {
 			dir := t.TempDir()
 			la := newLinkedApp(t, dir)
 			la.in.Store(true)
@@ -366,7 +368,11 @@ func TestALinksRoleGoesWithItsProposalAndIsNeverKept(t *testing.T) {
 				}
 				invitation = c.Invitation
 			}
-			done := la.connect(t, "/bootstrap/connect", map[string]string{"address": text})
+			body := map[string]string{"address": text}
+			if passkey {
+				body["passkey"] = "true"
+			}
+			done := la.connect(t, "/bootstrap/connect", body)
 			m := la.next(t)
 			want := Message{Type: TypeHome, Home: l.Public().Address(l.Port), Account: account.DefaultDirectory, Attempt: m.Attempt, Proxy: m.Proxy}
 			if role == "setup" {
@@ -375,7 +381,7 @@ func TestALinksRoleGoesWithItsProposalAndIsNeverKept(t *testing.T) {
 				want.Invite = l.Secret
 			}
 			if m != want || (role == "setup") != (hello == l.Secret) || role == "invite" && hello != "" ||
-				(role == "invite") != (invitation == l.Secret) || role == "setup" && invitation != "" {
+				(role == "invite" && !passkey) != (invitation == l.Secret) || (role == "setup" || passkey) && invitation != "" {
 				t.Fatalf("main heard %+v, the first hello brings the token %q and the code %q", m, hello, invitation)
 			}
 			la.ready(want.Home)

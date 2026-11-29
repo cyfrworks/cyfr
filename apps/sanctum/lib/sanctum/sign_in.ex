@@ -90,7 +90,7 @@ defmodule Sanctum.SignIn do
        * `:sign_in` asks about the identifier's person here. A person this
          CYFR holds is asked about by the door (`Sanctum.Door.sign_in/1`);
          one an invitation came with redeems it first
-         (`Sanctum.Invitations.redeem_for/3`), and an invitation that can
+         (`Sanctum.Invitations.redeem_for/4`), and an invitation that can
          no longer be used grants nothing: a person the door admits anyway
          is signed in, anyone else is refused `:invitation_invalid`. A new
          person is admitted under the request's admission or the door
@@ -108,8 +108,9 @@ defmodule Sanctum.SignIn do
          stands. A device's answer
          to its hello, by the key the hello named, pairs the device
          instead (`Sanctum.DeviceUnlock.pair/4`): in the new person's
-         admission, or right after the door admitted a person this CYFR
-         holds, and answers the key that signed.
+         admission, in the redemption of the invitation a person this
+         CYFR holds came with, or right after the door admitted them, and
+         answers the key that signed.
        * `:confirm` requires the answer's identifier to be the
          confirmation's person's (`Sanctum.Tenancy.Users.identifier/1`, a
          `usr_` id never compared with a `per_` one), then confirms the
@@ -1097,7 +1098,7 @@ defmodule Sanctum.SignIn do
   # setup, which lists that installation (`Sanctum.Newcomer.admit/3`).
   defp signed_in(identifier, admission, head, also, opts) do
     case Users.get_by_identifier(identifier) do
-      {:ok, user} -> with {:ok, user} <- redeemed(user, admission, opts), do: also(also, user)
+      {:ok, user} -> redeemed(user, admission, also, opts)
       {:error, :not_found} -> newcomer(identifier, admission, head, also, tunnel_peer(opts))
       {:error, _unanswered} -> {:error, :unavailable}
     end
@@ -1110,17 +1111,25 @@ defmodule Sanctum.SignIn do
   end
 
   # A person this CYFR holds, with the invitation they came with redeemed
-  # first, through the tunnel peer the answer came by. An invitation that
-  # can no longer be used grants nothing: the door decides, and a person
-  # it refuses is told the invitation failed.
-  defp redeemed(user, {:invitation, hash}, opts) do
-    case Sanctum.Invitations.redeem_for(hash, user.id, tunnel_peer(opts)) do
+  # first, through the tunnel peer the answer came by, and what `also`
+  # writes for them (a device's pairing) in the redemption's transaction:
+  # a pairing refused, or a person this CYFR no longer admits, rolls the
+  # redemption back whole, the invitation unspent. An invitation that can
+  # no longer be used grants nothing: the door decides, and a person it
+  # refuses is told the invitation failed.
+  defp redeemed(user, {:invitation, hash}, also, opts) do
+    case Sanctum.Invitations.redeem_for(hash, user.id, tunnel_peer(opts),
+           also: also && fn -> within(also, user) end
+         ) do
+      {:ok, :unspent} ->
+        with {:ok, user} <- admitted(user, nil), do: also(also, user)
+
       {:ok, _redeemed} ->
         admitted(user, nil)
 
       {:error, :invitation_invalid} ->
         case admitted(user, nil) do
-          {:ok, user} -> {:ok, user}
+          {:ok, user} -> also(also, user)
           {:error, {:door, _reason}} -> {:error, :invitation_invalid}
           {:error, reason} -> {:error, reason}
         end
@@ -1128,12 +1137,25 @@ defmodule Sanctum.SignIn do
       {:error, {:door, _reason} = refused} ->
         {:error, refused}
 
+      {:error, {:also, reason}} ->
+        {:error, reason}
+
       {:error, _reason} ->
         {:error, :unavailable}
     end
   end
 
-  defp redeemed(user, admission, _opts), do: admitted(user, admission)
+  defp redeemed(user, admission, also, _opts) do
+    with {:ok, user} <- admitted(user, admission), do: also(also, user)
+  end
+
+  # `also` inside a redemption, its refusal told apart from the
+  # redemption's own; a person no longer admitted is the door's refusal.
+  defp within(also, %{status: "active"} = user) do
+    with {:error, reason} <- also.(user), do: {:error, {:also, reason}}
+  end
+
+  defp within(_also, _user), do: {:error, {:also, {:door, :denied}}}
 
   defp admitted(%{status: "active"} = user, _admission) do
     with {:ok, :allowed} <- Sanctum.Door.sign_in(user), do: unlocked(user.id)

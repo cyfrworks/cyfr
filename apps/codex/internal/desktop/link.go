@@ -40,8 +40,8 @@ import (
 // the engine's to its pages through a proxy on loopback that carries that
 // one address alone (link.ServeSOCKS), named in home's proxy. A setup
 // link's token is handed to the first hello and to main as a folder's
-// is; an invitation's code the same way, main opening its page on the
-// passkey road and the first hello bringing it off that road. Either is
+// is; an invitation's code to main, which opens its page on the passkey
+// road, and off that road to the first hello too, which brings it. Either is
 // held from its Connect until it is handed on with the proposal (routed)
 // or the tunnel closes, whichever is first; the CYFR committed keeps
 // neither (selectHome), and the shell drops either once the hello it
@@ -67,22 +67,24 @@ type through struct {
 
 	// mu holds what follows. role and secret are what the link given
 	// last for it adds (a setup token or an invitation's code), in memory
-	// alone, until they are handed on (routed) or t closes; route is the
-	// engine's, served from that CYFR's proposal to main until t closes.
-	// Once closed, t serves no route again.
-	mu     sync.Mutex
-	role   link.Role
-	secret string
-	route  *link.SOCKS
-	closed bool
+	// alone, until they are handed on (routed) or t closes, and passkey
+	// whether the chooser it was given in is on the passkey road; route is
+	// the engine's, served from that CYFR's proposal to main until t
+	// closes. Once closed, t serves no route again.
+	mu      sync.Mutex
+	role    link.Role
+	secret  string
+	passkey bool
+	route   *link.SOCKS
+	closed  bool
 }
 
-// give is what the link l, given now for t's CYFR, adds: its role and
-// secret, for this Connect.
-func (t *through) give(l link.Link) {
+// give is what the link l, given now for t's CYFR in a chooser on the
+// passkey road or not, adds: its role and secret, for this Connect.
+func (t *through) give(l link.Link, passkey bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.role, t.secret = l.Role, l.Secret
+	t.role, t.secret, t.passkey = l.Role, l.Secret, passkey
 }
 
 // close ends what t holds: its route, its tunnel, and a role's secret not
@@ -160,12 +162,12 @@ func joinOf(key string) (*joinAnswer, error) {
 // made for, so either asks first. The chooser's next ask (again) asks
 // through the tunnel kept for it and opens none, so once that tunnel has
 // closed nothing is asked.
-func (s *Service) connectLink(run context.Context, epoch uint64, home string, l link.Link, from shell.Row, again bool) answer {
+func (s *Service) connectLink(run context.Context, epoch uint64, home string, l link.Link, from shell.Row, req request) answer {
 	if s.Tunnel == nil {
 		return answer{Error: "This app reaches no CYFR by its link."}
 	}
-	if again {
-		t := s.joiningFor(home, l)
+	if req.Again {
+		t := s.joiningFor(home, l, req.Passkey)
 		if t == nil {
 			return answer{Error: stoppedAsking(home)}
 		}
@@ -175,7 +177,7 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 	if err != nil {
 		return answer{Error: "This computer cannot keep the CYFR at " + home + ": " + err.Error() + "."}
 	}
-	t, err := s.joinedTo(home, l, key)
+	t, err := s.joinedTo(home, l, key, req.Passkey)
 	if err != nil {
 		return answer{Error: "This app could not open the link to " + home + " (" + err.Error() + ")."}
 	}
@@ -249,8 +251,9 @@ func (s *Service) joiningAt(home string) *through {
 }
 
 // joiningFor is the tunnel joining when it is the one for the CYFR at
-// home that l reaches, l's role and secret given to it, or nil.
-func (s *Service) joiningFor(home string, l link.Link) *through {
+// home that l reaches, l's role and secret given to it in a chooser on
+// the passkey road or not, or nil.
+func (s *Service) joiningFor(home string, l link.Link, passkey bool) *through {
 	reach := l
 	reach.Role, reach.Secret = link.Reach, ""
 	s.mu.Lock()
@@ -259,7 +262,7 @@ func (s *Service) joiningFor(home string, l link.Link) *through {
 	if t == nil || t.home != home || t.text != reach.String() {
 		return nil
 	}
-	t.give(l)
+	t.give(l, passkey)
 	return t
 }
 
@@ -294,13 +297,13 @@ func (s *Service) drop(t *through) {
 // the one joining kept, when it is that same one, or a new one in its
 // place, the one before closed. The link's role and secret are this
 // Connect's.
-func (s *Service) joinedTo(home string, l link.Link, key string) (*through, error) {
+func (s *Service) joinedTo(home string, l link.Link, key string, passkey bool) (*through, error) {
 	reach := l
 	reach.Role, reach.Secret = link.Reach, ""
 	s.mu.Lock()
 	t := s.joining
 	if t != nil && t.home == home && t.key == key && t.text == reach.String() {
-		t.give(l)
+		t.give(l, passkey)
 		s.mu.Unlock()
 		return t, nil
 	}
@@ -314,7 +317,7 @@ func (s *Service) joinedTo(home string, l link.Link, key string) (*through, erro
 	if err != nil {
 		return nil, err
 	}
-	t = &through{home: home, text: reach.String(), key: key, host: link.Host(l), tunnel: tun, role: l.Role, secret: l.Secret}
+	t = &through{home: home, text: reach.String(), key: key, host: link.Host(l), tunnel: tun, role: l.Role, secret: l.Secret, passkey: passkey}
 	t.client = &http.Client{Transport: s.split(t.host, tun.DialContext)}
 	s.mu.Lock()
 	if s.ended {
@@ -362,7 +365,8 @@ func hostPort(u *url.URL) string {
 // routed is what proposal and cfg carry of a CYFR reached by its link t:
 // the engine's route to it, served now and named in proposal, and a setup
 // link's token or an invitation's code, handed to the first hello and to
-// main. Handed on, neither is held in t any more. With no t it
+// main; on the passkey road the code to main alone, whose page redeems it.
+// Handed on, neither is held in t any more. With no t it
 // changes nothing; a t closed serves no route.
 func (t *through) routed(cfg *shell.Config, proposal *Message) error {
 	if t == nil {
@@ -386,7 +390,9 @@ func (t *through) routed(cfg *shell.Config, proposal *Message) error {
 		cfg.SetupToken = func(context.Context) (string, http.RoundTripper) { return token, nil }
 	case link.Invite:
 		proposal.Invite = t.secret
-		cfg.Invitation = t.secret
+		if !t.passkey {
+			cfg.Invitation = t.secret
+		}
 	}
 	t.role, t.secret = link.Reach, ""
 	return nil

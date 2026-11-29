@@ -262,6 +262,10 @@ type RefusedError struct{ Class, Message string }
 
 func (e *RefusedError) Error() string { return e.Message }
 
+// Pause is whether the refusal may pass on its own: the CYFR could not
+// answer now, or is refusing attempts for a moment.
+func (e *RefusedError) Pause() bool { return e.Class == "unavailable" || e.Class == "rate_limited" }
+
 // readRefused reads a refused message: exactly its protocol, type and
 // error, the error exactly a non-empty class and message.
 func readRefused(raw []byte) (*RefusedError, bool) {

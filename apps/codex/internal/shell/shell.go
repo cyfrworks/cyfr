@@ -85,7 +85,8 @@ type Config struct {
 	// given to reach the CYFR by, or "": a first hello that brings no
 	// setup token brings it, and the CYFR lets the person in by the
 	// invitation made for this installation's request. It is held only
-	// here, and dropped with the setup token (admitted).
+	// here, in memory, and dropped with the setup token once a hello is
+	// admitted, or once the hello it came in is refused for good.
 	Invitation string
 	// Restart hides what is on the screen and shows a fresh lock page, as
 	// every lock begins: it returns at once, waiting on nothing.
@@ -1724,6 +1725,14 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 		h := Hello{Key: s.rec.PublicKey, Identifier: s.rec.Identifier, HolderKind: string(s.rec.Kind),
 			DisplayName: s.cfg.DisplayName, Admission: admission}
 		ch, err = d.Hello(ctx, h, key, s.admitted, s.report, renewed)
+		var refused *RefusedError
+		if admission["invitation"] != nil && errors.As(err, &refused) && !refused.Pause() {
+			// The CYFR answered the hello its invitation came in with a
+			// refusal that does not pass (the invitation no longer good,
+			// among them): the code is dropped now, never sent again. After
+			// a pause it is kept, as the setup token is.
+			s.cfg.Invitation = ""
+		}
 	}
 	// The handshake's last write can be out as a lock ends the generation.
 	// What began before that lock opens nothing.
@@ -1773,9 +1782,10 @@ func (s *Shell) admitted(a Admitted) error {
 	s.here.ClientID, s.here.Certificate = a.ClientID, a.Certificate
 	// Admitted, this device brings no capability again (admission): a
 	// setup token or an invitation's code handed to it is dropped now,
-	// nothing holding a copy. A hello refused keeps it, since this CYFR
-	// then still has not let the person in, and the next unlock's hello
-	// brings it, until one is admitted or the shell ends.
+	// nothing holding a copy. A hello refused keeps the token, since this
+	// CYFR then still has no first person, and the next unlock's hello
+	// brings it, until one is admitted or the shell ends; the code only
+	// after a pause (connect).
 	s.cfg.SetupToken = func(context.Context) (string, http.RoundTripper) { return "", nil }
 	s.cfg.Invitation = ""
 	return s.cfg.Clients.Update(func(c *ClientRecord) bool {

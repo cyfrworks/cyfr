@@ -20,7 +20,7 @@ defmodule Emissary.Web.DeviceChannel do
   what holds the key, the name it shows and, when it brings one, the
   setup token: only a connection that has sent
   nothing may. The channel reserves a paired-client id for it and asks
-  `Sanctum.DeviceUnlock.hello/3`, which answers a `sign_in` request bound
+  `Sanctum.DeviceUnlock.hello/4`, which answers a `sign_in` request bound
   to this channel by that id, held for the key the hello named; the
   channel answers `sign_in_request`. While the request is out the channel
   takes `sign_in_answer` and nothing else, and waits until the request
@@ -180,7 +180,7 @@ defmodule Emissary.Web.DeviceChannel do
   with what was refused: the message's type and its field names, and an
   intent's argument names, never a value, so a hello's setup token and an
   answer's signature reach no row. A refusal of a
-  hello or of its answer, by `Sanctum.DeviceUnlock.hello/3` or `admit/3`,
+  hello or of its answer, by `Sanctum.DeviceUnlock.hello/4` or `admit/3`,
   is told first: `refused`, carrying the refusal's class and its sentence
   (`Prima.Refusal`'s), as an answer's `error` carries them; nothing else
   sends it. Then the socket closes with a WebSocket close code whose
@@ -565,12 +565,12 @@ defmodule Emissary.Web.DeviceChannel do
   defp receive_message({_type, _body}, state), do: refuse(state, :not_accepted)
 
   # A hello: a paired-client id reserved for the device, made as every
-  # client id is, and the request `Sanctum.DeviceUnlock.hello/3` holds for
+  # client id is, and the request `Sanctum.DeviceUnlock.hello/4` holds for
   # it, which the channel waits on until it expires.
   defp hello(hello, state) do
     client_id = Prima.UUID7.generate_id("pcl")
 
-    case Sanctum.DeviceUnlock.hello(client_id, hello, state.ctx.entry) do
+    case Sanctum.DeviceUnlock.hello(client_id, hello, state.ctx.entry, state.ctx.peer) do
       {:ok, request} ->
         state = arm(%{state | hello: {:asked, client_id, request}}, request.expires_at - now())
         {:reply, :ok, {:text, wire({:sign_in_request, %{request: request}})}, state}

@@ -245,7 +245,9 @@ test("a CYFR selected last that does not open says why, and Try again presses it
     $("connect").fire("submit")
     await settled()
     assert.equal($("reopen").hidden, true, `${hash}: the person's Connect hides Try again`)
-    assert.deepEqual(went.asked.at(-1), ["/bootstrap/connect", {address: HOME}], hash)
+    // On the passkey road a typed Connect says so: a link's invitation code
+    // then goes to main alone.
+    assert.deepEqual(went.asked.at(-1), ["/bootstrap/connect", {address: HOME, ...(hash === ROAD ? {passkey: true} : {})}], hash)
   }
 })
 
@@ -254,7 +256,8 @@ test("a Connect the person makes on the passkey road leaves the opening to main"
   assert.deepEqual(went.asked, [], "nothing by itself")
   $("connect").fire("submit")
   await settled()
-  assert.deepEqual(went.asked, [["/bootstrap/connect", {address: HOME}]], "the person's Connect, the one way to add a CYFR, is no press of one kept")
+  assert.deepEqual(went.asked, [["/bootstrap/connect", {address: HOME, passkey: true}]],
+    "the person's Connect, the one way to add a CYFR, is no press of one kept, and says its road")
   assert.deepEqual([went.byItself, went.pressed], [[], []])
 })
 

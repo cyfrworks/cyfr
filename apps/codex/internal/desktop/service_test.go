@@ -117,7 +117,7 @@ func (a *app) request(ctx context.Context, path string, body map[string]string, 
 		if n, err := strconv.ParseUint(v, 10, 64); err == nil && (k == "epoch" || k == "picks" || k == "run") {
 			sent[k] = n
 		}
-		if k == "kept" || k == "again" {
+		if k == "kept" || k == "again" || k == "passkey" {
 			sent[k] = v == "true"
 		}
 	}

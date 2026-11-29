@@ -1905,11 +1905,10 @@ defmodule Emissary.Web.DeviceChannelTest do
     end
 
     for {name, way} <- [
-          {"with no peer on the tunnel", :no_peer},
-          {"on loopback", :loopback},
           {"through another installation", :another_peer},
           {"once used", :used},
           {"once expired", :expired},
+          {"once revoked", :revoked},
           {"unknown here", :unknown}
         ] do
       test "#{name} is told as an unknown code is, closes 4401 and leaves every invitation as it was",
@@ -1917,6 +1916,7 @@ defmodule Emissary.Web.DeviceChannelTest do
         {code, info} = refused_way(unquote(way), context, code, hex(tunnel_key))
         before = invitations()
         devices = device_clients()
+        listed = installs()
 
         {state, request} = asked(hello_message(account, key, {:invitation, code}), info)
 
@@ -1929,8 +1929,94 @@ defmodule Emissary.Web.DeviceChannelTest do
 
         assert invitations() == before
         assert device_clients() == devices
+        assert installs() == listed
         assert {:error, :not_found} = Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
       end
+    end
+
+    # The device road takes an invitation through an installation alone:
+    # off the tunnel, or on it with no peer, the hello is refused before
+    # anything is held, whatever kind of invitation the code is.
+    test "off the tunnel or with no peer, a private or a browser invitation's code is told as " <>
+           "an unknown code is, closes 4401 and is held and redeemed nowhere",
+         %{account: account, key: key, code: private_code, ctx: ctx} do
+      {:ok, %{code: browser_code}} = Sanctum.Invitations.create(ctx, nil)
+      before = invitations()
+
+      for info <- [transport_info(), transport_info(%{}, :proxy), tunneled(nil)],
+          code <- [private_code, browser_code] do
+        state =
+          assert_told(
+            send_frame(channel(info), hello_message(account, key, {:invitation, code})),
+            4401,
+            "unauthenticated",
+            Prima.Refusal.message(:invitation_invalid)
+          )
+
+        assert is_nil(state.hello)
+      end
+
+      assert invitations() == before
+      assert device_clients() == [] and installs() == []
+      assert {:error, :not_found} = Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
+    end
+
+    test "a person this CYFR holds is admitted on a new device by it through its installation, " <>
+           "which is listed in their athanor, and it is spent",
+         %{account: account, dir: dir, invitation: invitation, code: code, tunnel_key: tunnel_key} =
+           context do
+      user = held!(context)
+      account = DirectoryServer.add_device!(dir.dir, account)
+      key = List.last(account.devices)
+      peer = hex(tunnel_key)
+
+      {state, request} = asked(hello_message(account, key, {:invitation, code}), tunneled(peer))
+      {state, device} = admitted(state, request, key)
+      assert state.hello == :admitted
+      athanor_id = device.cert.athanor
+      user_id = user.id
+
+      assert [
+               %Arca.Schemas.PairedClient{
+                 athanor_id: ^athanor_id,
+                 user_id: ^user_id,
+                 tunnel_key: ^tunnel_key,
+                 standing: "active"
+               }
+             ] = installs()
+
+      assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Arca.Schemas.Invitation, invitation.id)
+    end
+
+    # The pairing is written in the redemption's transaction, so a device
+    # its person removed here stays out, and its invitation unspent.
+    test "a device its person removed here is told so, closes 4403, and the invitation stays " <>
+           "unspent with its installation listed nowhere",
+         %{account: account, key: key, code: code, tunnel_key: tunnel_key} = context do
+      user = held!(context)
+
+      [%{id: client_id, athanor_id: athanor_id}] =
+        Enum.filter(device_clients(), &(&1.user_id == user.id))
+
+      {:ok, %{standing: "removed"}} =
+        Arca.PairedClients.remove(Prima.Actor.in_athanor(athanor_id), client_id)
+
+      before = invitations()
+      devices = device_clients()
+
+      {state, request} =
+        asked(hello_message(account, key, {:invitation, code}), tunneled(hex(tunnel_key)))
+
+      assert_told(
+        send_frame(state, answer_message(request, key)),
+        4403,
+        "forbidden",
+        Prima.Refusal.message(:removed_here)
+      )
+
+      assert invitations() == before
+      assert device_clients() == devices
+      assert installs() == []
     end
   end
 
@@ -2577,12 +2663,9 @@ defmodule Emissary.Web.DeviceChannelTest do
       )
 
   # The code and the upgrade a refused way of redeeming the invitation
-  # comes by: the invitation's own code but no peer, loopback or another
-  # installation; or through its own installation, a code spent by another
-  # newcomer, one past its expiry, or one never issued here.
-  defp refused_way(:no_peer, _context, code, _peer), do: {code, tunneled(nil)}
-  defp refused_way(:loopback, _context, code, _peer), do: {code, transport_info()}
-
+  # comes by: the invitation's own code through another installation; or
+  # through its own installation, a code spent by another newcomer, one
+  # past its expiry, one revoked, or one never issued here.
   defp refused_way(:another_peer, _context, code, _peer),
     do: {code, tunneled(hex(:crypto.strong_rand_bytes(32)))}
 
@@ -2613,8 +2696,25 @@ defmodule Emissary.Web.DeviceChannelTest do
     {code, tunneled(peer)}
   end
 
+  defp refused_way(:revoked, %{invitation: invitation}, code, peer) do
+    {1, _rows} =
+      Arca.Repo.update_all(
+        from(i in Arca.Schemas.Invitation, where: i.id == ^invitation.id),
+        set: [revoked_at: DateTime.utc_now()]
+      )
+
+    {code, tunneled(peer)}
+  end
+
   defp refused_way(:unknown, _context, _code, peer),
     do: {Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false), tunneled(peer)}
+
+  # The account's person, held here before its hello: let in by an open
+  # door with the account's device, which is paired.
+  defp held!(%{account: account, key: key, first: first}) do
+    {:ok, _allow} = Sanctum.Door.Store.allow("wildcard", "*", first.id)
+    Sanctum.Test.Devices.admitted!(account, key).user
+  end
 
   defp invitations, do: Arca.Repo.all(from(i in Arca.Schemas.Invitation, order_by: i.id))
 

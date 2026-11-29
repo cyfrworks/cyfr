@@ -46,6 +46,8 @@ type fakeHome struct {
 	// person by, once.
 	invitation     string
 	invitationUsed bool
+	// invitationPause answers an invitation's hello with a pause.
+	invitationPause bool
 	// openDoor admits anyone.
 	openDoor  bool
 	members   map[string]bool
@@ -455,6 +457,11 @@ func (h *fakeHome) hello(m map[string]any, read func() map[string]any, send func
 		}
 		h.setupUsed = true
 	case admission["invitation"] != nil:
+		if h.invitationPause {
+			send(map[string]any{"type": "refused", "error": map[string]any{"class": "unavailable",
+				"message": "CYFR could not answer just now. Try again."}})
+			return 1013
+		}
 		if admission["invitation"] != h.invitation || h.invitationUsed {
 			send(map[string]any{"type": "refused", "error": map[string]any{"class": "unauthenticated",
 				"message": "This invitation can no longer be used. Ask whoever invited you for a new one."}})
