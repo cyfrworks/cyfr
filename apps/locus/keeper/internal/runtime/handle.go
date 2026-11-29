@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	goruntime "runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/admission"
@@ -142,6 +143,8 @@ const (
 	// deadline and the grace, and was released with no grace.
 	RunnerWatched
 	// RunnerReleased: nothing of it is left at the keeper; nothing follows.
+	// Spawned says a spawn of it was made, so its uid was held: a runner
+	// whose place was given up or dropped before its spawn held none.
 	RunnerReleased
 )
 
@@ -156,6 +159,7 @@ type HandleEvent struct {
 	Message        runnerwire.Message
 	Exit           protocol.Exited
 	ExecutionID    string
+	Spawned        bool
 }
 
 var handleEventNames = map[HandleEventKind]string{
@@ -358,6 +362,15 @@ type handleState struct {
 	released  bool
 	// failedTold is whether its failure was told.
 	failedTold bool
+	// owed is whether the spawn is owed the word for a data event the
+	// handle is reading: a failure in the middle of it gives the word, or
+	// the spawn's stream is never read again and its end never comes.
+	owed bool
+	// handed counts the relay's data events handed to the relay, and
+	// relayGiven the words the relay gave for them: those it never took
+	// before it ended are given at its end.
+	handed     int64
+	relayGiven atomic.Int64
 
 	// holds and heldLast are the executions of the subtree the runner holds
 	// and of the one it held last, whose events are its own.
@@ -485,7 +498,7 @@ func (s *handleState) onPlaced(r placeResult) bool {
 	if r.err != nil {
 		if s.releasing {
 			// A release while its place waited gave the place up.
-			s.notify(HandleEvent{Kind: RunnerReleased})
+			s.notify(HandleEvent{Kind: RunnerReleased, Spawned: false})
 			return false
 		}
 		s.unplaced = r.err
@@ -497,7 +510,7 @@ func (s *handleState) onPlaced(r placeResult) bool {
 	s.notify(HandleEvent{Kind: RunnerPlaced, MemoryBytes: r.placed.MemoryBytes})
 	if s.releasing {
 		s.drop()
-		s.notify(HandleEvent{Kind: RunnerReleased})
+		s.notify(HandleEvent{Kind: RunnerReleased, Spawned: false})
 		return false
 	}
 	command := s.o.Command
@@ -820,7 +833,7 @@ func (s *handleState) onSpawnEvent(ev spawnEvent) bool {
 	case keeperclient.EventReleased:
 		s.flushExited()
 		s.released = true
-		s.notify(HandleEvent{Kind: RunnerReleased})
+		s.notify(HandleEvent{Kind: RunnerReleased, Spawned: true})
 		return false
 	}
 	return true
@@ -830,7 +843,7 @@ func (s *handleState) onSpawnEvent(ev spawnEvent) bool {
 // attach, and writes what was held for the channel.
 func (s *handleState) onAttached() {
 	s.attached = true
-	s.relay = startRelay(RelayParams{Options: s.o.Relay, Runner: s.o.ID, Spawn: s.spawn, Log: s.o.Log})
+	s.relay = startRelay(RelayParams{Options: s.o.Relay, Runner: s.o.ID, Spawn: relayWords{s.spawn, &s.relayGiven}, Log: s.o.Log})
 	if s.binding != nil {
 		if err := s.relay.bind(s.binding); err != nil {
 			s.notify(HandleEvent{Kind: RunnerFailed, Err: fmt.Errorf("the relay refused the held assignment: %w", err)})
@@ -854,11 +867,14 @@ func (s *handleState) onAttached() {
 func (s *handleState) onData(e keeperclient.Event) {
 	switch e.Stream {
 	case frame.StreamControl:
+		s.owed = true
 		s.buffer = append(s.buffer, e.Data...)
 		s.lines()
+		s.owed = false
 		s.spawn.Taken()
 	case frame.StreamRelay:
 		if s.relay != nil {
+			s.handed++
 			s.relay.deliver(e.Data)
 		} else {
 			s.spawn.Taken()
@@ -866,9 +882,11 @@ func (s *handleState) onData(e keeperclient.Event) {
 	default:
 		// The runner is no party the service trusts: each of its lines is
 		// quoted, so none ends the log's line or makes another.
+		s.owed = true
 		for _, line := range splitLog(e.Data) {
 			s.o.Log.Info("runner %s: %q", s.o.ID, line)
 		}
+		s.owed = false
 		s.spawn.Taken()
 	}
 }
@@ -1029,6 +1047,7 @@ func (s *handleState) flushExited() {
 func (s *handleState) onRelayEnd() {
 	cause := s.relay.cause
 	s.relay = nil
+	s.relayEnded()
 	if cause != nil && !s.closed && !s.releasing && !s.released {
 		s.notify(HandleEvent{Kind: RunnerFailed, Err: fmt.Errorf("relay: %w", cause)})
 	}
@@ -1047,6 +1066,9 @@ func (s *handleState) failed(r any) {
 	s.notify(HandleEvent{Kind: RunnerFailed, Err: errors.New("the runner's handle failed")})
 	if s.relay != nil {
 		s.relay.stop()
+		<-s.relay.done
+		s.relay = nil
+		s.relayEnded()
 	}
 	switch {
 	case s.placing != nil:
@@ -1056,11 +1078,15 @@ func (s *handleState) failed(r any) {
 			s.held = true
 		}
 		s.drop()
-		s.notify(HandleEvent{Kind: RunnerReleased})
+		s.notify(HandleEvent{Kind: RunnerReleased, Spawned: false})
 	case s.spawn == nil:
 		s.drop()
-		s.notify(HandleEvent{Kind: RunnerReleased})
+		s.notify(HandleEvent{Kind: RunnerReleased, Spawned: false})
 	default:
+		if s.owed {
+			s.owed = false
+			s.spawn.Taken()
+		}
 		if !s.releasing {
 			s.spawn.Release(0)
 		}
@@ -1082,12 +1108,36 @@ func (s *handleState) heir() {
 		case keeperclient.EventData:
 			s.spawn.Taken()
 		case keeperclient.EventReleased:
-			s.notify(HandleEvent{Kind: RunnerReleased})
+			s.notify(HandleEvent{Kind: RunnerReleased, Spawned: true})
 			return
 		case keeperclient.EventChannelLost:
 			return
 		}
 	}
+}
+
+// relayWords is the spawn as the relay sees it: each word it gives for a
+// data event it took is counted, so the handle knows which it never took.
+type relayWords struct {
+	Spawn
+	given *atomic.Int64
+}
+
+func (w relayWords) Taken() {
+	w.given.Add(1)
+	w.Spawn.Taken()
+}
+
+// relayEnded gives, once the relay has ended, the word for every data event
+// handed to it that it never took: those still in its mailbox as it ended,
+// and those handed it after it ended, before the handle heard of its end.
+// Each data event of the relay's stream is so given its word exactly once,
+// by the relay or here; one not given would stop the spawn's reads.
+func (s *handleState) relayEnded() {
+	for owed := s.handed - s.relayGiven.Load(); owed > 0; owed-- {
+		s.spawn.Taken()
+	}
+	s.handed = s.relayGiven.Load()
 }
 
 // end is the handle's ordinary end: what it holds is released and its
