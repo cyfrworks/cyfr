@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -74,12 +75,19 @@ func (m *memoryClients) eventually(ok func(ClientRecord) bool) ClientRecord {
 // client at this CYFR in clients.
 func device(t *testing.T, home *fakeHome, dir string, clients *memoryClients, setup string) *Shell {
 	t.Helper()
+	return invitedDevice(t, home, dir, clients, setup, "")
+}
+
+// invitedDevice is device given an invitation's code as well.
+func invitedDevice(t *testing.T, home *fakeHome, dir string, clients *memoryClients, setup, invitation string) *Shell {
+	t.Helper()
 	sh, err := New(Config{
 		Address: home.address(), Client: home.srv.Client(), Record: filepath.Join(dir, "key.json"), DataDir: dir,
 		Clients: clients, Directory: home.accounts.URL(),
 		Detect:     func(string) disk.Report { return disk.Report{Root: disk.Unknown, Data: disk.Unknown} },
 		Chip:       func() bool { return false },
 		SetupToken: func(context.Context) (string, http.RoundTripper) { return setup, nil },
+		Invitation: invitation,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +110,18 @@ func newSecret(t *testing.T, sh *Shell) []byte {
 // member's. It answers the passphrase.
 func enrolled(t *testing.T, home *fakeHome, sh *Shell) []byte {
 	t.Helper()
+	p := keyed(t, home, sh)
+	sh.Unlock(t.Context(), []byte(string(p)))
+	if !sh.Unlocked() {
+		t.Fatalf("the enrolled command line did not unlock: %s", sh.View().Notice)
+	}
+	return p
+}
+
+// keyed is enrolled up to its unlock: the key made and approved, the
+// device locked. It answers the passphrase.
+func keyed(t *testing.T, home *fakeHome, sh *Shell) []byte {
+	t.Helper()
 	identifier, dev, _ := home.account(t, "mira")
 	home.mu.Lock()
 	home.members[identifier] = true
@@ -117,10 +137,6 @@ func enrolled(t *testing.T, home *fakeHome, sh *Shell) []byte {
 	enrollNow(sh, t.Context(), "mira", time.Second)
 	if v := sh.View(); v.Page != PageLocked {
 		t.Fatalf("an approved key shows page %s: %s", v.Page, v.Notice)
-	}
-	sh.Unlock(t.Context(), []byte(string(p)))
-	if !sh.Unlocked() {
-		t.Fatalf("the enrolled command line did not unlock: %s", sh.View().Notice)
 	}
 	return p
 }
@@ -261,5 +277,70 @@ func TestTheSetupTokenIsDroppedOnceItsHelloIsAdmitted(t *testing.T) {
 	}
 	if token, _ := sh.cfg.SetupToken(t.Context()); token != "" {
 		t.Fatal("the shell still holds the setup token after its hello was admitted")
+	}
+}
+
+// An invitation's code goes in the first hello as its one capability, is
+// redeemed by it, and is held by nothing once that hello is admitted; a
+// setup token, where there is one, goes in its place.
+func TestAnInvitationsCodeGoesInTheFirstHelloAndIsDroppedOnceAdmitted(t *testing.T) {
+	home := newFakeHome(t)
+	home.invitation = randomB64(32)
+	sh := invitedDevice(t, home, t.TempDir(), &memoryClients{}, "", home.invitation)
+	enrolled(t, home, sh)
+	hellos := home.hellosSeen()
+	if len(hellos) != 1 || !reflect.DeepEqual(hellos[0]["admission"], map[string]any{"invitation": home.invitation}) ||
+		!home.invitationUsed {
+		t.Fatalf("hellos %v", hellos)
+	}
+	if sh.cfg.Invitation != "" {
+		t.Fatal("the shell still holds the invitation's code after its hello was admitted")
+	}
+
+	home = newFakeHome(t)
+	home.invitation = randomB64(32)
+	sh = invitedDevice(t, home, t.TempDir(), &memoryClients{}, home.setupToken, home.invitation)
+	enrolled(t, home, sh)
+	if hellos := home.hellosSeen(); len(hellos) != 1 ||
+		!reflect.DeepEqual(hellos[0]["admission"], map[string]any{"setup": home.setupToken}) || home.invitationUsed {
+		t.Fatalf("hellos %v", hellos)
+	}
+	if sh.cfg.Invitation != "" {
+		t.Fatal("the shell still holds the invitation's code after its hello was admitted")
+	}
+}
+
+// A hello under an invitation's code refused for good (the invitation
+// used) drops the code: the next unlock's hello brings none, and the door
+// decides (this account's person is a member here). One refused for a
+// pause keeps it, and the next unlock's hello brings it again.
+func TestAnInvitationsCodeRefusedForGoodIsDroppedAndAfterAPauseKept(t *testing.T) {
+	for _, pause := range []bool{false, true} {
+		home := newFakeHome(t)
+		home.invitation = randomB64(32)
+		home.invitationUsed, home.invitationPause = !pause, pause
+		sh := invitedDevice(t, home, t.TempDir(), &memoryClients{}, "", home.invitation)
+		p := keyed(t, home, sh)
+		sh.Unlock(t.Context(), []byte(string(p)))
+		if sh.Unlocked() {
+			t.Fatalf("pause %v: a refused hello unlocked", pause)
+		}
+		sh.Unlock(t.Context(), []byte(string(p)))
+		if sh.Unlocked() == pause {
+			t.Fatalf("pause %v: the second hello unlocked %v", pause, sh.Unlocked())
+		}
+		hellos := home.hellosSeen()
+		code := map[string]any{"invitation": home.invitation}
+		var again any
+		if pause {
+			again = code
+		}
+		if len(hellos) != 2 || !reflect.DeepEqual(hellos[0]["admission"], code) ||
+			!reflect.DeepEqual(hellos[1]["admission"], again) {
+			t.Fatalf("pause %v: hellos %v", pause, hellos)
+		}
+		if (sh.cfg.Invitation != "") != pause {
+			t.Fatalf("pause %v: the shell holds %q", pause, sh.cfg.Invitation)
+		}
 	}
 }

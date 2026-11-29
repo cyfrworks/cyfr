@@ -444,7 +444,8 @@ defmodule Sanctum.LinkRosterChangesTest do
       assert {:error, :invitation_invalid} =
                answered(dir, {:invitation, hash}, :loopback, peer: peer)
 
-      assert {:error, :invitation_invalid} =
+      # Another peer, on no install row, is told it is not on the list.
+      assert {:error, :link_refused} =
                answered(dir, {:invitation, hash}, :tunnel, peer: hex(key()))
 
       assert %{redeemed_by: nil} = Arca.Repo.get!(Invitation, invitation.id)
@@ -453,6 +454,36 @@ defmodule Sanctum.LinkRosterChangesTest do
                answered(dir, {:invitation, hash}, :tunnel, peer: peer)
 
       assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Invitation, invitation.id)
+    end
+
+    # A session through the tunnel stands only on its peer's install row: a
+    # sign-in through a peer on none, under an invitation whose redemption
+    # lists no installation, is refused before anything is redeemed or
+    # made, and the invitation made for that installation still admits.
+    test "by a sign-in through a peer on no install row: a browser invitation spends " <>
+           "nothing and makes no one; the peer's own signs the newcomer in",
+         %{dir: dir, ctx: ctx} do
+      key = key()
+      peer = hex(key)
+      %{invitation: private, hash: private_hash} = private!(ctx, key)
+      {:ok, %{invitation: browser, code: code}} = Sanctum.Invitations.create(ctx, nil)
+      {:ok, browser_hash} = Sanctum.Invitations.code_hash(code)
+      assert Link.reach(peer) == {:standing, nil}
+      people = Arca.Repo.aggregate(User, :count)
+
+      assert {:error, :link_refused} =
+               answered(dir, {:invitation, browser_hash}, :tunnel, peer: peer)
+
+      assert %{redeemed_by: nil} = Arca.Repo.get!(Invitation, browser.id)
+      assert %{redeemed_by: nil} = Arca.Repo.get!(Invitation, private.id)
+      assert Arca.Repo.aggregate(User, :count) == people
+      assert installs() == []
+
+      assert {:ok, %{user: %{id: user_id}, session_token: _token}} =
+               answered(dir, {:invitation, private_hash}, :tunnel, peer: peer)
+
+      assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Invitation, private.id)
+      assert [%PairedClient{user_id: ^user_id, tunnel_key: ^key}] = installs()
     end
 
     test "by a person already here: with no peer or another's it is no invitation and " <>

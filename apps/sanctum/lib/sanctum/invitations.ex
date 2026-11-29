@@ -59,7 +59,7 @@ defmodule Sanctum.Invitations do
   for the invitation page from the code, and reads only.
 
   `redeem_hash/2` redeems it for a new person, in the admission's
-  transaction (`Sanctum.Newcomer`), and `redeem_for/3` for a person this
+  transaction (`Sanctum.Newcomer`), and `redeem_for/4` for a person this
   CYFR already knows, in a transaction of its own, which leaves one
   naming no thread unspent when the door admits that person already. Each marks the
   invitation redeemed by one conditional write that lands only while the
@@ -274,6 +274,32 @@ defmodule Sanctum.Invitations do
   end
 
   @doc """
+  Whether the invitation `code_hash` names is the private one made for the
+  installation whose tunnel peer is `peer`: `:ok`, or `:link_refused` for
+  any other code, an unknown one among them, in one answer, so it tells
+  nothing of whether a code exists; `:unavailable` when the store does not
+  answer. A sign-in through a peer on no install row asks it before
+  anything is redeemed (`Sanctum.SignIn`).
+  """
+  @spec made_for(String.t(), Sanctum.ClientIp.peer()) ::
+          :ok | {:error, :link_refused | :unavailable}
+  def made_for(code_hash, peer) when is_binary(code_hash) and is_binary(peer) do
+    case Arca.Invitations.by_code_hash(server(), code_hash) do
+      {:ok, %{tunnel_key: <<_::256>> = key}} ->
+        if Base.encode16(key, case: :lower) == peer, do: :ok, else: {:error, :link_refused}
+
+      {:ok, _browser} ->
+        {:error, :link_refused}
+
+      {:error, :not_found} ->
+        {:error, :link_refused}
+
+      {:error, _unanswered} ->
+        {:error, :unavailable}
+    end
+  end
+
+  @doc """
   Redeem the invitation `code_hash` names for the person `user_id`, whom
   this CYFR already knows by their identifier, through the tunnel peer
   `peer` or none (the module doc): after `redeemable_hash/2` agreed, in
@@ -287,16 +313,24 @@ defmodule Sanctum.Invitations do
   An invitation naming no thread admits a person and seats no one, so a
   person the door already admits gains nothing by it: it is left unspent
   for the one it was meant for, and the answer is `{:ok, :unspent}`.
+
+  `opts[:also]`, a function of no arguments, runs last in the
+  redemption's transaction and answers `:ok` or `{:error, reason}`, which
+  rolls the whole redemption back: a device's hello pairs the device
+  there (`Sanctum.SignIn`), so a pairing refused leaves the invitation
+  unspent and its installation unlisted.
   """
-  @spec redeem_for(term(), String.t(), Sanctum.ClientIp.peer() | nil) ::
+  @spec redeem_for(term(), String.t(), Sanctum.ClientIp.peer() | nil, keyword()) ::
           {:ok, map() | :unspent}
           | {:error, :invitation_invalid | {:door, :denied} | :unavailable | term()}
-  def redeem_for(code_hash, user_id, peer \\ nil) when is_binary(user_id) do
+  def redeem_for(code_hash, user_id, peer \\ nil, opts \\ []) when is_binary(user_id) do
+    also = Keyword.get(opts, :also) || fn -> :ok end
+
     with :ok <- redeemable_hash(code_hash, peer),
          {:ok, person} <- known(user_id),
          :spend <- spent_by(code_hash, person) do
       case Arca.Invitations.redeem_for(server(), code_hash, user_id,
-             also: &seat_and_allow(&1, person)
+             also: fn row -> with :ok <- seat_and_allow(row, person), do: also.() end
            ) do
         {:ok, row} ->
           # A private invitation's installation stands on the redeemer's

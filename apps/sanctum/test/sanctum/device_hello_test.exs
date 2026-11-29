@@ -169,10 +169,11 @@ defmodule Sanctum.DeviceHelloTest do
                  :loopback
                )
 
-      # An invitation's code is no capability a hello brings.
+      # An invitation's code is taken only on the tunnel through a peer:
+      # on loopback it is told as an unknown code is.
       code = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
 
-      assert {:error, {:invalid_argument, _sentence}} =
+      assert {:error, :invitation_invalid} =
                DeviceUnlock.hello(
                  client_id,
                  Map.put(hello, :admission, {:invitation, code}),

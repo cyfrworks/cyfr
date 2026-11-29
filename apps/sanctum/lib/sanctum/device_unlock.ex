@@ -20,8 +20,15 @@ defmodule Sanctum.DeviceUnlock do
   it holds (`kid`), the account it is a key of (`identifier`), what holds
   the key (`holder_kind`) and the name it shows (`display_name`), each in
   `Prima.Device`'s grammar, and, when it comes with one, the capability
-  that admits a new person: the setup token.
-  `hello/3` answers a `sign_in` request (`Prima.SignIn`) bound to the
+  that admits a new person: the setup token, or an invitation's code,
+  taken only on the tunnel entry through a peer, held as its hash
+  (`Sanctum.Invitations.code_hash/1`) and redeemed at the answer through
+  that peer, as a browser's redemption is: a private invitation through
+  the installation it names alone, every refusal `:invitation_invalid`
+  and the invitation left unspent. Off the tunnel, or with no peer, a
+  hello under an invitation's code is refused `:invitation_invalid`
+  before anything is held, whatever the code is.
+  `hello/4` answers a `sign_in` request (`Prima.SignIn`) bound to the
   channel that asked, by the client id it reserved for the device, and
   held for the key, holder and name the hello named, at the channel's
   entry (`Sanctum.SignIn.request/3`); a setup token that is not this
@@ -102,7 +109,7 @@ defmodule Sanctum.DeviceUnlock do
           required(:identifier) => String.t(),
           required(:holder_kind) => String.t(),
           required(:display_name) => String.t(),
-          optional(:admission) => {:setup, String.t()} | nil
+          optional(:admission) => {:setup, String.t()} | {:invitation, String.t()} | nil
         }
 
   @typedoc """
@@ -137,20 +144,24 @@ defmodule Sanctum.DeviceUnlock do
 
   @doc """
   Answer a device's hello on the channel that reserved `client_id` for it,
-  at the channel's `entry`, with a `sign_in` request held for that channel
-  and the hello's key (the module doc). Refusals: `:setup_closed` (a
-  setup token that is not this CYFR's), `{:invalid_argument, sentence}`,
-  `:unavailable`.
+  at the channel's `entry`, through its tunnel `peer` there or none, with
+  a `sign_in` request held for that channel and the hello's key (the
+  module doc). Refusals: `:setup_closed` (a setup token that is not this
+  CYFR's), `:invitation_invalid` (an invitation's code off the tunnel or
+  with no peer), `{:invalid_argument, sentence}`, `:unavailable`.
   """
-  @spec hello(String.t(), hello(), Sanctum.entry() | nil) ::
+  @spec hello(String.t(), hello(), Sanctum.entry() | nil, Sanctum.ClientIp.peer() | nil) ::
           {:ok, Prima.SignIn.t()} | {:error, term()}
+  def hello(client_id, hello, entry, peer \\ nil)
+
   def hello(
         "pcl_" <> _ = client_id,
         %{kid: kid, identifier: identifier, holder_kind: holder_kind, display_name: name} = hello,
-        entry
+        entry,
+        peer
       ) do
     with :ok <- named(kid, identifier, holder_kind, name),
-         {:ok, admission} <- admission(Map.get(hello, :admission)),
+         {:ok, admission} <- admission(Map.get(hello, :admission), entry, peer),
          {:ok, %{request: request}} <-
            Sanctum.SignIn.request(:sign_in, {:channel, client_id},
              identifier: identifier,
@@ -164,7 +175,7 @@ defmodule Sanctum.DeviceUnlock do
     end
   end
 
-  def hello(_client_id, _hello, _entry), do: unnamed()
+  def hello(_client_id, _hello, _entry, _peer), do: unnamed()
 
   defp named(kid, identifier, holder_kind, name) do
     if Encoding.digest?(kid) and Encoding.identifier?(identifier) and
@@ -178,14 +189,26 @@ defmodule Sanctum.DeviceUnlock do
       {:error, {:invalid_argument, "A hello names its key, its account, its holder and its name"}}
 
   # A capability that admits nobody refuses here, before anything is held.
-  defp admission(nil), do: {:ok, nil}
+  defp admission(nil, _entry, _peer), do: {:ok, nil}
 
-  defp admission({:setup, token} = admission) do
+  defp admission({:setup, token} = admission, _entry, _peer) do
     if Sanctum.Newcomer.setup_token?(token), do: {:ok, admission}, else: {:error, :setup_closed}
   end
 
-  defp admission(_other),
-    do: {:error, {:invalid_argument, "A hello comes with the setup token or none"}}
+  # An invitation comes to a device only through its installation, so its
+  # code is taken on the tunnel through a peer alone. The code is held as
+  # its hash alone, as a browser's sign-in request holds it; whether it
+  # admits anyone is the answer's to decide.
+  defp admission({:invitation, code}, :tunnel, peer) when is_binary(peer) do
+    with {:ok, hash} <- Sanctum.Invitations.code_hash(code), do: {:ok, {:invitation, hash}}
+  end
+
+  defp admission({:invitation, _code}, _entry, _peer), do: {:error, :invitation_invalid}
+
+  defp admission(_other, _entry, _peer),
+    do:
+      {:error,
+       {:invalid_argument, "A hello comes with the setup token, an invitation's code or none"}}
 
   @doc """
   Take the device's answer to the request its hello was answered, on the
@@ -225,8 +248,9 @@ defmodule Sanctum.DeviceUnlock do
   end
 
   @doc false
-  # Inside a new person's admission (`Sanctum.Newcomer.admit/3`), or right
-  # after the door admitted a person this CYFR holds (`Sanctum.SignIn`):
+  # Inside a new person's admission (`Sanctum.Newcomer.admit/3`), inside
+  # the redemption of the invitation a person this CYFR holds came with,
+  # or right after the door admitted them (`Sanctum.SignIn`):
   # the device `key` of `person`'s account, verified at `head`, paired in
   # the person's athanor under the client id the channel reserved, with
   # the holder and name its hello reported (`t:device/0`), and its first

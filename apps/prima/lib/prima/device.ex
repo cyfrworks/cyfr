@@ -23,8 +23,10 @@ defmodule Prima.Device do
       `holder_kind`, what holds the key under its local unlock, `chip` or
       `software`; `display_name`, the name it shows, text of at most 64
       bytes; and, when it brings one, `admission`, what admits a person
-      new here: `{"setup": token}`, the installation's setup token (64
-      lowercase hexadecimal characters).
+      new here, one of: `{"setup": token}`, the installation's setup token
+      (64 lowercase hexadecimal characters), or `{"invitation": code}`, an
+      invitation's code (32 bytes of unpadded base64url in its one
+      spelling), which a device given an invitation's link brings.
     * `sign_in_answer` — `answer`, the device's answer to the request
       (`Prima.SignIn.DeviceAnswer`).
     * `connect` — `client_id` and the `certificate` (`Prima.DeviceCert`)
@@ -181,6 +183,14 @@ defmodule Prima.Device do
   @spec setup_token?(term()) :: boolean()
   def setup_token?(value), do: is_binary(value) and Regex.match?(@setup_token, value)
 
+  @doc """
+  Whether `value` is spelled as an invitation's code is: 32 bytes of
+  unpadded base64url in its one spelling (`Sanctum.Invitations`). Like
+  the setup token it admits a person new here, and is never a log value.
+  """
+  @spec invitation_code?(term()) :: boolean()
+  def invitation_code?(value), do: match?({:ok, _bytes}, Encoding.unb64(value, 32))
+
   @doc "The fields that mark an intent as carrying continuous data."
   @spec continuous_fields() :: [String.t()]
   def continuous_fields, do: @continuous
@@ -188,7 +198,8 @@ defmodule Prima.Device do
   @doc """
   Read a message `sender` sent: `{type, body}`, the body's fields as atoms
   and its values decoded (a certificate, challenge, proof, request or
-  device answer as its struct, an admission as `{:setup, token}`, and a
+  device answer as its struct, an admission as `{:setup, token}` or
+  `{:invitation, code}`, and a
   standing as its fields).
   """
   @spec decode(term(), sender()) :: {:ok, message()} | {:error, reason()}
@@ -284,9 +295,12 @@ defmodule Prima.Device do
   defp get(:holder_kind, value), do: ok_if(value in @holder_kinds, value)
   defp get(:display_name, value), do: ok_if(display_name?(value), value)
 
-  # Exactly one capability: the setup token.
+  # Exactly one capability: the setup token or an invitation's code.
   defp get(:admission, %{"setup" => token} = admission) when map_size(admission) == 1,
     do: ok_if(setup_token?(token), {:setup, token})
+
+  defp get(:admission, %{"invitation" => code} = admission) when map_size(admission) == 1,
+    do: ok_if(invitation_code?(code), {:invitation, code})
 
   defp get(:admission, _value), do: :error
 
@@ -341,6 +355,7 @@ defmodule Prima.Device do
   defp ok_if(false, _value), do: :error
 
   defp put(:admission, {:setup, token}), do: %{"setup" => token}
+  defp put(:admission, {:invitation, code}), do: %{"invitation" => code}
   defp put(:request, request), do: SignIn.encode(request)
   defp put(:device_answer, answer), do: DeviceAnswer.encode(answer)
 
