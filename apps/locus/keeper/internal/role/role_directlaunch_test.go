@@ -174,7 +174,16 @@ func TestTheTestBuildsRoleRefusesABindThatIsNotLoopback(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		env := []string{"LOCUS_RUNTIME_KEY=" + strings.Repeat("ab", 32), "LOCUS_RUNTIME_HOST_API_URL=http://127.0.0.1:9",
 			"LOCUS_RUNTIME_PORT=0", "LOCUS_RUNTIME_BIND=" + bind, "LOCUS_RUNTIME_ATTACH_DIR=" + t.TempDir()}
-		code := run("runtime", []string{"--runner", "/nowhere/cyfr-runner"}, env, &stdout, &stderr, services["runtime"])
+		ended := make(chan int, 1)
+		go func() {
+			ended <- run("runtime", []string{"--runner", "/nowhere/cyfr-runner"}, env, &stdout, &stderr, services["runtime"])
+		}()
+		var code int
+		select {
+		case code = <-ended:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("a bind of %s booted the role", bind)
+		}
 		if code != ExitConfig || stdout.Len() != 0 ||
 			stderr.String() != FatalPrefix+"LOCUS_RUNTIME_BIND="+bind+" is not a loopback address: the test build's runtime role, whose test control is unsigned, binds loopback alone\n" {
 			t.Errorf("a bind of %s ended %d, printing %q", bind, code, stderr.String())
