@@ -154,7 +154,10 @@ defmodule Aqua do
   defdelegate offerings(ctx, tools, servers), to: Aqua.Loop.Turn
 
   @doc "What of Aqua's list its grant leaves out. See `Aqua.ConsentStatus.soul_left_out/2`."
-  @spec left_out_of_grant(Context.t(), [String.t()]) :: [String.t()]
+  @spec left_out_of_grant(Context.t(), [String.t()]) :: %{
+          actions: [String.t()],
+          hands: %{String.t() => String.t()}
+        }
   defdelegate left_out_of_grant(ctx, tools), to: ConsentStatus, as: :soul_left_out
 
   @doc "Every local source whose consent no longer answers. See `Aqua.ConsentStatus.stale_refs/1`."

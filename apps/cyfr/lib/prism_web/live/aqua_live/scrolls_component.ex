@@ -484,7 +484,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponent do
       <PrismWeb.AquaLive.AgentsComponent.group
         group={@group}
         tools={@tools}
-        left_out={assigns[:left_out] || []}
+        left_out={assigns[:left_out] || %{actions: [], hands: %{}}}
         target={@target}
         details_id="aqua-scrolls"
         open={@editor != nil or @bring != nil}

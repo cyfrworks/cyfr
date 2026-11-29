@@ -4760,7 +4760,7 @@ defmodule PrismWeb.AquaLiveTest do
         "the banner naming what the grant left out"
       )
 
-      refute render(view) =~ "older"
+      refute render(view) =~ "consented to an older"
       says_not_granted!(view, group, 7)
 
       open_grant!(view, banner)
@@ -4776,68 +4776,76 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # The Files and Storage switches both off take the files catalyst, the
-    # component their actions run on, out of what Aqua uses. Both on again,
-    # the grant opens their actions and that component's folders and
-    # actions unticked and marked; granted as it stands, the page names
-    # both; given again with every mark ticked, Aqua has its actions and
-    # the component what it held before.
+    # Files and Storage are hands: their actions run on the files
+    # catalyst, whose grant is their folders and actions. Both switches off
+    # (Storage, partly on as Aqua ships, is pressed until it reads off)
+    # take that component out of what Aqua uses. Both on again, they say
+    # they are on and not all granted; the grant opens the component's
+    # folders and actions unticked and marked; granted as it stands, the
+    # page names the component; given again with every mark ticked, the
+    # component holds what it held before.
     test "the Files switches off and granted, then on, name the component they run on until " <>
            "it is ticked and granted",
          %{conn: conn, ctx: ctx} do
       soul_on_open!(ctx)
       before = soul_authority!(ctx)
       part = files_part!(ctx)
-      files = Enum.filter(before.resources.tools, &String.starts_with?(&1, ~w(files. storage.)))
-      assert Prima.Authority.Transition.tool_granted?(before, "files", "list")
-      assert part.resources["storage"]["paths"] != []
+      storage = part.resources["storage"]
+      assert storage["paths"] != [] and storage["actions"] != []
 
       {view, _html} = mount_athanor(conn, "/aqua")
       groups = ~w(#aqua-group-family-files #aqua-group-family-storage)
 
-      for group <- groups, do: view |> element(group <> "-switch") |> render_click()
+      for group <- groups, do: switch_to!(view, group, "Off")
       grant_as_it_opens!(view, ctx, "#aqua-may-use")
-      refute Prima.Authority.Transition.tool_granted?(soul_authority!(ctx), "files", "list")
       assert files_part_held(ctx) == :none
 
-      for group <- groups, do: view |> element(group <> "-switch") |> render_click()
-      for group <- groups, do: says_not_granted!(view, group, nil)
+      for group <- groups, do: switch_to!(view, group, "On")
+      for group <- groups, do: says_part_not_granted!(view, group)
 
       open_grant!(view, "#aqua-may-use")
-      storage = part.resources["storage"]
-
       part_values = storage["paths"] ++ storage["actions"]
+      assert Enum.sort(marked(view)) == unticked_on(part_values, part.node)
 
-      assert Enum.sort(marked(view)) ==
-               Enum.sort(
-                 unticked_on(files, "agent:local.aqua") ++ unticked_on(part_values, part.node)
-               )
+      assert texts(view, ~s(#system-layer-dialog [data-test="grant-leaves-out"])) == [
+               "Grant as it stands leaves out the #{length(part_values)} things marked not in " <>
+                 "your grant. Tick them to allow them."
+             ]
 
       confirm_grant!(view, ctx)
+      assert files_part!(ctx).resources["storage"] == %{"paths" => [], "actions" => []}
       banner = ~s([id="aqua-consent-drift-agent:local.aqua"])
-
-      opening = "Your grant for Aqua leaves out #{length(files)} actions it asks for ("
-
-      closing =
-        " and part of what its component files asks for, so a call to one is refused. " <>
-          "To allow them, press Grant again and tick them."
 
       settled(
         fn ->
-          match?([sentence] when is_binary(sentence), texts(view, banner <> " p")) and
-            String.starts_with?(hd(texts(view, banner <> " p")), opening) and
-            String.ends_with?(hd(texts(view, banner <> " p")), closing)
+          texts(view, banner <> " p") == [
+            "Your grant for Aqua leaves out part of what its component files asks for, so a " <>
+              "call that needs it is refused. To allow it, press Grant again and tick it."
+          ]
         end,
-        "the banner naming the actions and the component"
+        "the banner naming the component"
       )
+
+      for group <- groups, do: says_part_not_granted!(view, group)
 
       open_grant!(view, banner)
       tick_marked!(view)
       confirm_grant!(view, ctx)
 
+      # What the component reaches, whole: its folders and actions, and its
+      # limits. Its egress asks no domain and reaches nothing, and the
+      # sheet shows it no egress to tick.
+      again = files_part!(ctx)
+      assert again.resources["storage"] == part.resources["storage"]
+      assert again.limits == part.limits
+      assert again.resources["egress"]["domains"] == []
       assert soul_authority!(ctx).resources == before.resources
-      assert files_part!(ctx) == part
       settled(fn -> not has_element?(view, banner) end, "nothing left out")
+
+      for group <- groups do
+        settled(fn -> texts(view, group <> "-switch") == ["On"] end, "#{group} on and granted")
+      end
+
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -5783,6 +5791,39 @@ defmodule PrismWeb.AquaLiveTest do
               "and tick them."
         ),
       else: assert(line =~ "switched on are not in your grant: to allow them, press Grant again")
+  end
+
+  # A group's switch pressed until it reads `words` ("Off" or "On"), as a
+  # person presses it, at most twice: "Some" goes on first.
+  defp switch_to!(view, group, words, presses \\ 2) do
+    switch = group <> "-switch"
+
+    cond do
+      texts(view, switch) |> List.first("") |> String.starts_with?(words) ->
+        :ok
+
+      presses > 0 ->
+        view |> element(switch) |> render_click()
+        switch_to!(view, group, words, presses - 1)
+
+      true ->
+        flunk("#{switch} never read #{words}: #{inspect(texts(view, switch))}")
+    end
+  end
+
+  # A group's switch and its line once the judgement read the grant: on,
+  # and the component its entries run on not all granted, with the way to
+  # grant it.
+  defp says_part_not_granted!(view, group) do
+    settled(
+      fn -> texts(view, group <> "-switch") == ["On, not all granted"] end,
+      "#{group} on and not all granted"
+    )
+
+    assert texts(view, group <> ~s( [data-test="aqua-not-granted"])) == [
+             "Your grant leaves out part of what these run on, the component files: to allow " <>
+               "it, press Grant again and tick it."
+           ]
   end
 
   # The grant, opened by the Grant again inside `where` (the block's grant

@@ -31,6 +31,7 @@ defmodule Aqua.ConsentStatus do
   grants nothing; it only reports.
   """
 
+  alias Sanctum.Consent.ShapeDerivation
   alias Sanctum.Context
 
   @typedoc """
@@ -137,17 +138,38 @@ defmodule Aqua.ConsentStatus do
   end
 
   @doc """
-  The entries of Aqua's list `tools` that are actions its grant leaves out
-  (`left_out/2`'s `actions`), in the list's order, whether the grant still
-  answers for the list or the list moved past it: what an entry switched
-  on and not granted is. None when there is no grant or it cannot be read,
-  which the page's grant line says.
+  What Aqua's grant leaves out of its list `tools` (`left_out/2`), whether
+  the grant still answers for the list or the list moved past it, each in
+  the list's order: `actions`, the entries that are actions the grant does
+  not hold; `hands`, each entry whose actions run on a catalyst
+  (`Aqua.Hands.catalyst_for/1`, Files and Storage on `files`, the web on
+  `http`) whose grant leaves out part of what it asks for, with that
+  catalyst's ref, so a call of theirs may be refused there. None when
+  there is no grant or it cannot be read, which the page's grant line
+  says.
   """
-  @spec soul_left_out(Context.t(), [String.t()]) :: [String.t()]
+  @spec soul_left_out(Context.t(), [String.t()]) :: %{
+          actions: [String.t()],
+          hands: %{String.t() => String.t()}
+        }
   def soul_left_out(%Context{} = ctx, tools) when is_list(tools) do
     case left_out(ctx, Prima.AgentRef.soul_ref()) do
-      {:ok, %{actions: actions}} -> Enum.filter(tools, &(&1 in actions))
-      {:error, _unread} -> []
+      {:ok, %{actions: actions, parts: parts}} ->
+        %{
+          actions: Enum.filter(tools, &(&1 in actions)),
+          hands: for(key <- tools, hand = hand_of(key), hand in parts, into: %{}, do: {key, hand})
+        }
+
+      {:error, _unread} ->
+        %{actions: [], hands: %{}}
+    end
+  end
+
+  # The catalyst an entry of Aqua's list runs on, or nil.
+  defp hand_of(key) do
+    case String.split(key, ".", parts: 2) do
+      [family, _action] -> Aqua.Hands.catalyst_for(family)
+      _undotted -> nil
     end
   end
 
@@ -158,10 +180,10 @@ defmodule Aqua.ConsentStatus do
     case Opus.authority_for(ctx, :default, ref) do
       {:ok, %{profile_id: profile_id}} ->
         with {:ok, diff} <- held_diff(ctx, ref, profile_id),
-             do: {:ok, {:granted, gaps(ref, diff)}}
+             do: {:ok, {:granted, gaps(ctx, ref, diff)}}
 
       {:error, {:consent_required, %{shape_diff: diff}}} when is_list(diff) ->
-        {:ok, {:stale, gaps(ref, diff)}}
+        {:ok, {:stale, gaps(ctx, ref, diff)}}
 
       {:error, reason} ->
         case classify_refusal(reason) do
@@ -187,7 +209,7 @@ defmodule Aqua.ConsentStatus do
     end
   end
 
-  defp gaps(ref, diff) do
+  defp gaps(ctx, ref, diff) do
     actions =
       for %{node: ^ref, capability: capability, added: added} <- diff,
           capability in @actions,
@@ -198,11 +220,26 @@ defmodule Aqua.ConsentStatus do
       for %{node: node, capability: capability, added: [_ | _]} <- diff,
           node != ref,
           not String.starts_with?(capability, "provided."),
+          reaches?(ctx, node, capability),
           uniq: true,
           do: node
 
     %{actions: actions, parts: Enum.sort(parts)}
   end
+
+  # Egress reaches nothing but a domain: a method, scheme or private range
+  # left out of a component whose ask names no domain leaves out nothing it
+  # could reach, and the grant's sheet shows that component no egress to
+  # tick. A component whose ask cannot be read is counted.
+  defp reaches?(ctx, node, "egress." <> field) when field != "domains" do
+    case ShapeDerivation.manifest_blocks(ctx, node) do
+      {:ok, _needs, %{egress: %{domains: []}}} -> false
+      {:ok, _needs, nil} -> false
+      _asks_or_unread -> true
+    end
+  end
+
+  defp reaches?(_ctx, _node, _capability), do: true
 
   @doc """
   Every local formula and agent whose consent no longer answers, or

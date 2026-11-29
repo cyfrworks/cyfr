@@ -1810,7 +1810,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         browser={@browser}
         groups={shown_groups(assigns)}
         grant_moved={match?(%{grant: :to_give_again}, @judgement)}
-        left_out={(@judgement && @judgement[:left_out]) || []}
+        left_out={(@judgement && @judgement[:left_out]) || %{actions: [], hands: %{}}}
         servers_read={@servers != nil}
         context={@context}
         provenance={@provenance}
@@ -2004,7 +2004,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :browser, :map, default: nil
   attr :groups, :any, default: {[], []}
   attr :grant_moved, :boolean, default: false
-  attr :left_out, :list, default: []
+  attr :left_out, :map, default: %{actions: [], hands: %{}}
   attr :servers_read, :boolean, default: true
   attr :context, :any, default: nil
   attr :provenance, :map, default: %{}
@@ -2551,7 +2551,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   attr :browser, :map, default: nil
   attr :athanor, :any, default: nil
   attr :grant, :atom, default: nil
-  attr :left_out, :list, default: []
+  attr :left_out, :map, default: %{actions: [], hands: %{}}
   attr :context, :any, required: true
   attr :provenance, :map, default: %{}
   attr :servers_read, :boolean, default: true
@@ -2716,7 +2716,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   """
   attr :group, :map, required: true
   attr :tools, :list, required: true
-  attr :left_out, :list, default: []
+  attr :left_out, :map, default: %{actions: [], hands: %{}}
   attr :target, :any, required: true
   attr :agent, :string, default: "aqua"
   attr :details_id, :string, default: nil
@@ -2738,10 +2738,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         )
       )
       |> assign(:server, server_of(assigns.group))
-      |> assign(
-        :not_granted,
-        Enum.filter(assigns.group.keys, &(&1 in assigns.tools and &1 in assigns.left_out))
-      )
+      |> assign(:not_granted, on_and(assigns, :actions))
+      |> assign(:hand_short, on_and(assigns, :hands))
 
     ~H"""
     <div
@@ -2758,10 +2756,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
       >
         <summary class={[
           "flex min-h-11 cursor-pointer list-none items-center gap-2 py-2 pl-3 hover:bg-gray-800/40 [&::-webkit-details-marker]:hidden",
-          if(@group.state == :silent or @switch[:link] or @not_granted != [],
-            do: "pr-44",
-            else: "pr-24"
-          )
+          if(wide_header?(@group, @switch, @not_granted, @hand_short), do: "pr-44", else: "pr-24")
         ]}>
           <span
             aria-hidden="true"
@@ -2784,11 +2779,11 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
               {@not_handed} not handed
             </span>
             <span
-              :if={@not_granted != []}
+              :if={short?(@not_granted, @hand_short)}
               data-test="aqua-not-granted"
               class="block text-[11px] text-amber-300"
             >
-              {not_granted_words(@not_granted)}
+              {not_granted_words(@not_granted, @hand_short)}
             </span>
           </span>
         </summary>
@@ -2905,14 +2900,14 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
           class={[
             "min-w-12 shrink-0 rounded px-3 py-1 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 [&.phx-click-loading]:animate-pulse",
             cond do
-              @not_granted != [] -> "bg-amber-800 text-white hover:bg-amber-700"
+              short?(@not_granted, @hand_short) -> "bg-amber-800 text-white hover:bg-amber-700"
               @on == :on -> "bg-emerald-700 text-white hover:bg-emerald-600"
               @on == :some -> "bg-emerald-900/60 text-emerald-100 hover:bg-emerald-800"
               true -> "bg-gray-800 text-gray-300 hover:bg-gray-700"
             end
           ]}
         >
-          {switch_words(@on)}{if @not_granted != [], do: ", not granted"}
+          {switch_words(@on)}{short_words(@not_granted, @hand_short)}
         </button>
       </div>
     </div>
@@ -2959,15 +2954,46 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   defp switch_words(:off), do: "Off"
   defp switch_words(:some), do: "Some"
 
-  # A group's entries switched on that the grant leaves out, and the way to
-  # grant them: the grant, opened again, opens them unticked.
-  defp not_granted_words([_one]),
+  # A group's entries switched on that the grant leaves out (`actions`), or
+  # whose catalyst's grant leaves part out (`hands`).
+  defp on_and(%{group: group, tools: tools, left_out: left_out}, :actions),
+    do: Enum.filter(group.keys, &(&1 in tools and &1 in left_out.actions))
+
+  defp on_and(%{group: group, tools: tools, left_out: left_out}, :hands),
+    do: for(key <- group.keys, key in tools, hand = left_out.hands[key], do: hand)
+
+  defp short?(not_granted, hand_short), do: not_granted != [] or hand_short != []
+
+  # Whether the header leaves room for a wider control beside the switch:
+  # Ask again, a link, or a switch that says what is not granted.
+  defp wide_header?(group, switch, not_granted, hand_short),
+    do:
+      group.state == :silent or (switch || %{})[:link] != nil or
+        short?(not_granted, hand_short)
+
+  defp short_words([], []), do: nil
+  defp short_words([], _hand_short), do: ", not all granted"
+  defp short_words(_not_granted, _hand_short), do: ", not granted"
+
+  # What of a group's entries switched on the grant leaves out, and the way
+  # to grant it: the grant, opened again, opens it unticked.
+  defp not_granted_words([_one], _hand_short),
     do: "Switched on, not in your grant: to allow it, press Grant again and tick it."
 
-  defp not_granted_words(keys),
+  defp not_granted_words([], hand_short) do
+    names = hand_short |> Enum.uniq() |> Enum.map_join(" and ", &hand_name/1)
+
+    "Your grant leaves out part of what these run on, the component #{names}: to allow it, " <>
+      "press Grant again and tick it."
+  end
+
+  defp not_granted_words(keys, _hand_short),
     do:
       "#{length(keys)} switched on are not in your grant: to allow them, press Grant again " <>
         "and tick them."
+
+  # A catalyst by its own name, the last segment of its ref.
+  defp hand_name(ref), do: ref |> String.split(".") |> List.last()
 
   defp server_of(%{id: "server-" <> name}), do: name
   defp server_of(_own), do: nil
