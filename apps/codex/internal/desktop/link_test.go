@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tailscale/tailcat"
 	"golang.org/x/net/proxy"
 
 	"github.com/cyfr/codex/internal/account"
@@ -679,4 +680,65 @@ func readOnly(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+}
+
+// closedWithin waits, within five seconds, for f to be closed.
+func closedWithin(t *testing.T, f *tunnelTo) {
+	t.Helper()
+	for bound := time.Now().Add(5 * time.Second); !f.isClosed(); {
+		if time.Now().After(bound) {
+			t.Fatal("the tunnel is still open")
+		}
+		time.Sleep(10 * time.Millisecond) // sleep-ok: some ends close the tunnel apart from their answer; bounded above
+	}
+}
+
+// The app's end, another link given for the same CYFR and another CYFR
+// opened each close the tunnel a link's request was shown for.
+func TestTheEndAnotherLinkAndAnotherCYFREachCloseALinksTunnel(t *testing.T) {
+	text, l := linkVector(t, "")
+	shown := func(t *testing.T) *linkedApp {
+		la := newLinkedApp(t, t.TempDir())
+		if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); got.Join == nil {
+			t.Fatalf("a link given first answered %+v", got)
+		}
+		return la
+	}
+	t.Run("the app's end", func(t *testing.T) {
+		la := shown(t)
+		la.End()
+		closedWithin(t, la.tunnels[0])
+	})
+	t.Run("another link", func(t *testing.T) {
+		la := shown(t)
+		ci, err := tailcat.ParseAddr(l.Tailcat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ci.Region[0].Nodes[0].HostName = "moved.example.com"
+		moved := l
+		moved.Tailcat = ci.Addr()
+		if got := la.post(t, "/bootstrap/connect", map[string]string{"address": moved.String()}); got.Join == nil || len(la.tunnels) != 2 {
+			t.Fatalf("the link given anew answered %+v, %d tunnels", got, len(la.tunnels))
+		}
+		closedWithin(t, la.tunnels[0])
+		if la.tunnels[1].isClosed() {
+			t.Fatal("the new link's tunnel is closed")
+		}
+	})
+	t.Run("another CYFR", func(t *testing.T) {
+		la := shown(t)
+		la.Discover = func(context.Context, *http.Client, string) (account.Discovered, error) {
+			return account.Discovered{Directory: account.DefaultDirectory, Origin: "https://cyfr.run"}, nil
+		}
+		done := la.connect(t, "/bootstrap/connect", map[string]string{"address": "https://cyfr.example.com"})
+		if m := la.next(t); m.Type != TypeHome || m.Home != "https://cyfr.example.com" {
+			t.Fatalf("main heard %+v", m)
+		}
+		la.ready("https://cyfr.example.com")
+		if got := answered(t, done); got.Next != "/" {
+			t.Fatalf("Connect answered %+v", got)
+		}
+		closedWithin(t, la.tunnels[0])
+	})
 }
