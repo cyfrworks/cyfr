@@ -340,3 +340,17 @@ func TestABatchTheListenerRefusesIsNotSentAgain(t *testing.T) {
 	}
 	waitFor(t, func() bool { return log.has("a batch of 2 runner events was not reported") })
 }
+
+// A batch CYFR answers 200 with a refusal naming anything but unavailable
+// is done: never sent again, and logged once.
+func TestABatchCYFRRefusesOtherwiseThanUnavailableIsNotSentAgain(t *testing.T) {
+	host, f, log := eventsHost(t)
+	host.Answer("report_events", runtimetest.Refuse("malformed", nil))
+	f.Forward(event(1))
+	waitFor(t, func() bool { return len(host.Requests("report_events")) == 1 })
+	waitFor(t, func() bool { return log.has("a batch of 1 runner events was not reported (malformed)") })
+	time.Sleep(300 * time.Millisecond) // sleep-ok: nothing more is to be posted
+	if n := len(host.Requests("report_events")); n != 1 {
+		t.Fatalf("posted %d times", n)
+	}
+}

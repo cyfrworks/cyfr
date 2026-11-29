@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -85,12 +87,25 @@ func TestTheRuntimeRoleServesOnceTheKeeperAnswersItsPool(t *testing.T) {
 // pool and no ready line printed.
 func TestARuntimeRoleWhoseKeeperNeverAnswersItsPoolEndsItsBoot(t *testing.T) {
 	_, theirs, name := channelPair(t)
-	start := time.Now()
-	stdout, stderr, code := boot(t, roleEnv(t, name, nil), "runtime", theirs)
-	if code != ExitStart || stdout != "" || !strings.Contains(stderr, FatalPrefix+"the runtime role's service: runtime: the keeper's runner pool: ") {
-		t.Fatalf("the boot ended %d, printing %q and %q", code, stdout, stderr)
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(environ(roleEnv(t, name, nil)), helperEnv+"=runtime", coverDir(t))
+	cmd.ExtraFiles = []*os.File{theirs}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
 	}
-	if took := time.Since(start); took > 30*time.Second {
-		t.Fatalf("the boot took %v to end", took)
+	ended := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(ended) }()
+	select {
+	case <-ended:
+	case <-time.After(20 * time.Second):
+		_ = cmd.Process.Kill()
+		<-ended
+		t.Fatalf("the boot did not end within 20 s; its standard error: %s", stderr.String())
+	}
+	if code := cmd.ProcessState.ExitCode(); code != ExitStart || stdout.String() != "" ||
+		!strings.Contains(stderr.String(), FatalPrefix+"the runtime role's service: runtime: the keeper's runner pool: ") {
+		t.Fatalf("the boot ended %d, printing %q and %q", code, stdout.String(), stderr.String())
 	}
 }

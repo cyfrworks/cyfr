@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -23,10 +24,14 @@ import (
 // The listener's own figures, which no CYFR file names: each is the
 // Elixir listener's dependencies' default until the swap removes it.
 const (
-	// ReadTimeout is how long the listener waits for each read of a
-	// request, and for a connection's next request (ThousandIsland's
-	// read_timeout, 60,000 ms).
+	// ReadTimeout is how long the listener waits for a request's head, and
+	// for a connection's next request (ThousandIsland's read_timeout,
+	// 60,000 ms), and how long the drain of a body past its bound reads.
 	ReadTimeout = 60 * time.Second
+	// BodyTimeout is how long a request's whole body may take to arrive
+	// once its head is read (Bandit's read_body, 15,000 ms, which reads a
+	// declared body in one receive); past it the request is answered 408.
+	BodyTimeout = 15 * time.Second
 	// MaxHeaderBytes bounds a request's line and headers together: Bandit's
 	// request line of 10,000 bytes and its 50 headers of 10,000 each.
 	MaxHeaderBytes = 10_000 + 50*10_000
@@ -44,7 +49,8 @@ const (
 // seen for the first time within two windows of it, each refused 401. A
 // refusal made before the body is read closes the connection, so the
 // unread body is never taken for the next request. The body is then read
-// up to workerwire.MaxBodyBytes, each read within ReadTimeout; one past the
+// up to workerwire.MaxBodyBytes, the whole of it within BodyTimeout (408
+// past it, the connection closed); one past the
 // bound is refused 413 malformed, and the connection closes once what the
 // client still sends of it, up to the bound again, is read and dropped
 // within ReadTimeout. A body within the bound is checked against the hash
@@ -65,13 +71,14 @@ func (s *Service) Handler() http.Handler { return listener{s} }
 
 // NewServer is the http.Server a role's listener is served by: HTTP/1.1
 // alone, a request's head and a connection's wait for its next request
-// each within ReadTimeout, its line and headers within MaxHeaderBytes, and
-// net/http's own lines, a handler's recovered panic among them, written to
-// errorLog.
+// each within ReadTimeout, its line and headers within MaxHeaderBytes,
+// every request its handler's (an OPTIONS * among them, which net/http
+// would otherwise answer itself), and net/http's own lines, a handler's
+// recovered panic among them, written to errorLog.
 func NewServer(h http.Handler, errorLog *log.Logger) *http.Server {
 	return &http.Server{
 		Handler: h, ReadHeaderTimeout: ReadTimeout, IdleTimeout: ReadTimeout, MaxHeaderBytes: MaxHeaderBytes,
-		ErrorLog: errorLog,
+		DisableGeneralOptionsHandler: true, ErrorLog: errorLog,
 	}
 }
 
@@ -138,7 +145,7 @@ func (l listener) worker(w http.ResponseWriter, r *http.Request, path string, no
 		drain(w, r, workerwire.MaxBodyBytes)
 		return
 	case err != nil:
-		l.refuse(w, r, path, http.StatusBadRequest, "malformed", true)
+		l.unread(w, r, path, err)
 		return
 	}
 	if workerauth.VerifyBody(v.BodyHash, body) != nil {
@@ -275,11 +282,12 @@ func answer(w http.ResponseWriter, status int, v wirejson.Ordered) {
 	_, _ = w.Write(body)
 }
 
-// readBounded is r's body read to max bytes, each read within ReadTimeout;
-// over is a body that runs past max, whatever its declared length.
+// readBounded is r's body read to max bytes, the whole of it within
+// BodyTimeout; over is a body that runs past max, whatever its declared
+// length.
 func readBounded(w http.ResponseWriter, r *http.Request, max int) (body []byte, over bool, err error) {
-	rc := http.NewResponseController(w)
-	body, err = io.ReadAll(io.LimitReader(perRead{r.Body, rc}, int64(max)+1))
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(BodyTimeout))
+	body, err = io.ReadAll(io.LimitReader(r.Body, int64(max)+1))
 	if err != nil {
 		return nil, false, err
 	}
@@ -289,16 +297,20 @@ func readBounded(w http.ResponseWriter, r *http.Request, max int) (body []byte, 
 	return body, false, nil
 }
 
-// perRead reads within ReadTimeout each, as ThousandIsland bounds each
-// receive, never the whole body at once.
-type perRead struct {
-	r  io.Reader
-	rc *http.ResponseController
-}
-
-func (p perRead) Read(b []byte) (int, error) {
-	_ = p.rc.SetReadDeadline(time.Now().Add(ReadTimeout))
-	return p.r.Read(b)
+// unread answers a body that could not be read: 408, empty, where its
+// time ran out, as Bandit answers it; 400 malformed otherwise. Either
+// closes the connection.
+func (l listener) unread(w http.ResponseWriter, r *http.Request, path string, err error) {
+	var timeout net.Error
+	if !errors.As(err, &timeout) || !timeout.Timeout() {
+		l.refuse(w, r, path, http.StatusBadRequest, "malformed", true)
+		return
+	}
+	l.s.o.Log.Warn("%s %q refused: the body did not arrive within %d ms", r.Method, path, BodyTimeout.Milliseconds())
+	w.Header().Set("Connection", "close")
+	w.Header().Set("Content-Length", "0")
+	w.WriteHeader(http.StatusRequestTimeout)
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now())
 }
 
 // drain sends a refusal made past the body's bound, then reads and drops

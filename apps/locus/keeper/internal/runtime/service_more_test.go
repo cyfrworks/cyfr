@@ -8,9 +8,11 @@ package runtime
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
+	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 )
 
 // A kill of a start whose take waits inside the pool on its own runner's
@@ -43,7 +45,8 @@ func TestAKillOfATakeWaitingOnARefusedPoolWithdrawsIt(t *testing.T) {
 	if status, answer := r.kill(a.Assignment.ExecutionID); status != 200 || answer != okAnswer {
 		t.Fatalf("the kill was answered %d %s", status, answer)
 	}
-	r.waitUntil("the place given up", func() bool { return !slices.Contains(r.keeper.heldPlaces(), place) })
+	// At the kill, well inside the place's own wait for room (placeWait).
+	r.waitWithin(5*time.Second, "the place given up at the kill", func() bool { return !slices.Contains(r.keeper.heldPlaces(), place) })
 	if got := <-answered; got != [2]string{"503", unavailableAnswer} {
 		t.Fatalf("the killed start was answered %v", got)
 	}
@@ -87,4 +90,120 @@ func TestWhatThePoolTellsOfARunnerWhoseAssignIsInFlightIsReadAfterItsOutcome(t *
 		t.Fatalf("the start was answered %v", got)
 	}
 	equal(t, "the report's attempts", sorted(attemptsOf(r.report())), sorted([]string{a.Assignment.Attempt, "att_child"}))
+}
+
+// waitWithin waits for cond within d, a bound the test's own.
+func (r *serviceRig) waitWithin(d time.Duration, what string, cond func() bool) {
+	r.t.Helper()
+	deadline := time.Now().Add(d)
+	for !cond() {
+		if time.Now().After(deadline) {
+			r.t.Fatalf("no %s within %v", what, d)
+		}
+		time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded poll of a condition only the keeper's state shows
+	}
+}
+
+// heldStart posts a's start with every run assign held at a gate the test
+// opens, and answers the start's answer when it comes, the gate, and the
+// runner the start was given, once its run assign is held.
+func (r *serviceRig) heldStart(a runtimetest.Attempt) (answered chan [2]string, gate chan struct{}, h *Handle) {
+	r.t.Helper()
+	gate = make(chan struct{})
+	r.keeper.set(func(k *poolKeeper) { k.runGate = gate })
+	answered = make(chan [2]string, 1)
+	go func() {
+		status, answer := r.start(a)
+		answered <- [2]string{itoa(status), answer}
+	}()
+	h = r.runnerOf(a.Assignment.ExecutionID)
+	r.waitUntil("the run assign held", func() bool { return slices.Contains(r.runAsks(), h.ID()) })
+	return answered, gate, h
+}
+
+// A kill read while a start's assign is in flight, the assign then reaching
+// its runner: the runner is held all the same, the start answers 503, and
+// its end is reported naming its root and the child it said it started
+// (worker_service_pool_test :510).
+func TestAKillWhileAStartsAssignIsInFlightHoldsItsRunnerAndItsEndIsReported(t *testing.T) {
+	r := startService(t)
+	a := r.attempt(component(t, "echo.wasm"))
+	answered, gate, h := r.heldStart(a)
+	if status, answer := r.kill(a.Assignment.ExecutionID); status != 200 || answer != okAnswer {
+		t.Fatalf("the kill was answered %d %s", status, answer)
+	}
+	// What the pool tells of the runner meanwhile: it started a child, and
+	// it exits.
+	r.svc.box.Put(serviceMsg{pool: &PoolEvent{Kind: PoolChild, Runner: h, Message: runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"}}})
+	r.svc.box.Put(serviceMsg{pool: &PoolEvent{Kind: PoolExit, Runner: h, Message: runnerwire.Exit{Runner: h.ID(), Open: []string{}}}})
+	_ = r.attempts()
+	close(gate)
+	if got := <-answered; got != [2]string{"503", unavailableAnswer} {
+		t.Fatalf("the killed start was answered %v", got)
+	}
+	equal(t, "the report's attempts", sorted(attemptsOf(r.report())), sorted([]string{a.Assignment.Attempt, "att_child"}))
+}
+
+// A second start of an execution whose start is still under way is
+// malformed: the execution runs once, on one runner.
+func TestASecondStartOfAnExecutionUnderWayIsMalformedAndItRunsOnce(t *testing.T) {
+	r := startService(t)
+	a := r.attempt(component(t, "echo.wasm"))
+	answered, gate, h := r.heldStart(a)
+	if status, answer := r.start(a); status != 200 || answer != malformedAnswer {
+		t.Fatalf("the second start was answered %d %s", status, answer)
+	}
+	close(gate)
+	if got := <-answered; got != [2]string{"200", okAnswer} {
+		t.Fatalf("the first start was answered %v", got)
+	}
+	r.waitUntil("the work written", func() bool { return len(r.given(a)) >= 1 })
+	equal(t, "the runners given it", r.given(a), []string{h.ID()})
+	equal(t, "the runners asked to run it", r.runAsks(), []string{h.ID()})
+}
+
+// A complete naming another execution than the runner's root ends the
+// subtree, which is reported at once, root and children, unclean or clean:
+// the pool took the runner back at it, and tells nothing more of it.
+func TestACompleteNamingAnotherExecutionIsReportedCleanOrNot(t *testing.T) {
+	for _, clean := range []bool{false, true} {
+		r := startService(t)
+		a := r.attempt(component(t, "echo.wasm"))
+		h := r.running(a)
+		r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"})
+		r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), "att_child") })
+		r.frame(h, runnerwire.Complete{ExecutionID: "exec_someone_else", Clean: clean})
+		equal(t, "the report's attempts", sorted(attemptsOf(r.report())), sorted([]string{a.Assignment.Attempt, "att_child"}))
+		r.waitUntil("nothing held", func() bool { return len(r.attempts()) == 0 })
+	}
+}
+
+// A clean completion of the runner's own root is not reported, a child
+// cancelled before it or not: CYFR closed the subtree.
+func TestACleanCompletionOfItsRootIsNotReportedThoughAChildWasCancelled(t *testing.T) {
+	r := startService(t)
+	a := r.attempt(component(t, "echo.wasm"))
+	h := r.running(a)
+	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"})
+	r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), "att_child") })
+	if status, answer := r.kill("exec_child"); status != 200 || answer != okAnswer {
+		t.Fatalf("the kill was answered %d %s", status, answer)
+	}
+	r.frame(h, runnerwire.Complete{ExecutionID: a.Assignment.ExecutionID, Clean: true})
+	r.waitUntil("nothing held", func() bool { return len(r.attempts()) == 0 })
+	r.awaitReports()
+	if got := r.reports(); len(got) != 0 {
+		t.Fatalf("a clean completion was reported: %v", got)
+	}
+}
+
+// A report names each attempt once: a child the runner says holds its
+// root's own attempt adds nothing to it.
+func TestAReportNamesEachAttemptOnce(t *testing.T) {
+	r := startService(t)
+	a := r.attempt(component(t, "echo.wasm"))
+	h := r.running(a)
+	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: a.Assignment.Attempt},
+		runnerwire.Exit{Runner: h.ID(), Open: []string{a.Assignment.Attempt}})
+	equal(t, "the report's attempts", attemptsOf(r.report()), []string{a.Assignment.Attempt})
 }

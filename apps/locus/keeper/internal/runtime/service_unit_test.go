@@ -15,6 +15,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/assignment"
 	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
+	"github.com/cyfr/locus/keeper/internal/wire/workerapi"
 )
 
 // A start's deadline is its assignment's claim_by, on the monotonic clock,
@@ -132,5 +133,39 @@ func TestAKilledStartWhoseTakeIsAnsweredWithARunnerTaintsItAndIsUnavailable(t *t
 	equal(t, "the taints", taints, []taintCmd{{runner: "runner_k", graceMs: 0, executionID: "exec_k"}})
 	if len(st.assigning) != 0 || len(st.starting) != 0 {
 		t.Fatal("the killed start was assigned or kept")
+	}
+}
+
+// A kill read between a refused place's assign answer and the pool's word
+// of the refusal answers ok, and the start answers 503 unavailable with no
+// held: the kill came first (a stated difference; Elixir answers that start
+// no_memory with its held at the assign's answer, and the kill then finds
+// no start).
+func TestAKillBetweenARefusedPlacesAnswerAndThePoolsWordLeavesTheStartUnavailable(t *testing.T) {
+	pool := &Pool{box: newMailbox[poolMsg](), done: make(chan struct{})}
+	st := &serviceState{
+		s:    &Service{o: ServiceOptions{ReleaseGraceMs: 2000, Log: &testLog{}}, pool: pool, box: newMailbox[serviceMsg]()},
+		held: map[*Handle]*holding{}, roots: map[string]*Handle{}, starting: map[string]*start{},
+		takes: map[int]*start{}, assigning: map[*Handle]*assigning{}, refusing: map[*Handle]*start{}, killed: map[string]bool{},
+		ended: newMemory(remembered), offered: newMemory(remembered),
+	}
+	s := &start{work: Work{Assignment: assignment.Assignment{ExecutionID: "exec_r", AthanorID: "ath_r"}, Deadline: time.Now().Add(time.Minute)},
+		reply: make(chan startAnswer, 1), resend: true}
+	st.onStart(s)
+	runner := &Handle{id: "runner_r", cmds: newMailbox[handleCmd](), done: make(chan struct{})}
+	st.onPool(PoolEvent{Kind: PoolTaken, Label: s.label, Runner: runner})
+	st.onAssigned(assignDone{runner: runner, err: &Unsent{Reason: refusedPlace + "no_memory"}})
+	if !st.onKill("exec_r") {
+		t.Fatal("the kill of a start awaiting the pool's word was not ok")
+	}
+	refusal := workerapi.KeeperRefusal("no_memory", map[string]any{"need": uint64(1), "free": uint64(0), "mine": []any{}, "others_bytes": uint64(0)})
+	st.onPool(PoolEvent{Kind: PoolGone, Runner: runner, Gone: Gone{Kind: GoneRefused, Refusal: &refusal}})
+	select {
+	case a := <-s.reply:
+		if a.outcome != startUnavailable || a.refusal != nil {
+			t.Fatalf("the start was answered %+v", a)
+		}
+	default:
+		t.Fatal("the start was not answered")
 	}
 }

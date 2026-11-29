@@ -57,7 +57,7 @@ func (l listener) pool(w http.ResponseWriter, r *http.Request, now time.Time) {
 		drain(w, r, locuspool.MaxRequestBytes)
 		return
 	case err != nil:
-		l.refuse(w, r, path, http.StatusBadRequest, "malformed", true)
+		l.unread(w, r, path, err)
 		return
 	}
 	if locuspool.VerifyBody(bodyHash, body) != nil {

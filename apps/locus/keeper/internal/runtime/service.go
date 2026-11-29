@@ -587,12 +587,14 @@ func (st *serviceState) onPool(e PoolEvent) {
 	}
 	switch e.Kind {
 	case PoolComplete:
-		// The pool tells one end of a subtree, its first: a complete is that
-		// end whatever execution the runner names in it. An unclean one
-		// after a cancel of one of the runner's children ends it with that
-		// child's attempt still open at CYFR: it is reported, as an exit is.
+		// The pool tells one end of a subtree, its first, and takes the
+		// runner back at it: a complete is that end whatever execution the
+		// runner names in it. An unclean one after a cancel of one of the
+		// runner's children ends it with that child's attempt still open at
+		// CYFR, and one naming another execution than its root leaves CYFR
+		// no word of the subtree's: each is reported, as an exit is.
 		c := e.Message.(runnerwire.Complete)
-		if !c.Clean && len(h.cancelled) > 0 {
+		if c.ExecutionID != h.execution || !c.Clean && len(h.cancelled) > 0 {
 			st.report(h, nil, "", nil)
 		}
 		st.forget(h)

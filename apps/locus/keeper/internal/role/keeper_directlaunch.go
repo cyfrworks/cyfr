@@ -6,6 +6,7 @@
 package role
 
 import (
+	"net/netip"
 	"path/filepath"
 
 	"github.com/cyfr/locus/keeper/internal/runtime"
@@ -22,8 +23,13 @@ func keeperArgs(args []string) bool {
 
 // openKeeper opens the test build's keeper: the direct launcher, which
 // runs the runner program the flag names as plain children of the role,
-// with no keeper's channel; its runners end with the role.
-func openKeeper(_ string, args []string, _ Settings, _ *Log) (keeperOf, int, string) {
+// with no keeper's channel; its runners end with the role. The test build
+// binds loopback alone: its test control is unsigned, and lists and retires
+// runners for whoever reaches it.
+func openKeeper(_ string, args []string, s Settings, _ *Log) (keeperOf, int, string) {
+	if ip, err := netip.ParseAddr(s.Bind); err != nil || !ip.IsLoopback() {
+		return keeperOf{}, ExitConfig, "LOCUS_RUNTIME_BIND=" + s.Bind + " is not a loopback address: the test build's runtime role, whose test control is unsigned, binds loopback alone"
+	}
 	launcher := runtime.NewDirectLauncher(args[1])
 	return keeperOf{keeper: launcher, lost: nil, cause: func() error { return nil }, close: launcher.Close}, 0, ""
 }
