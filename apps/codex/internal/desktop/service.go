@@ -1276,14 +1276,17 @@ func (s *Service) start(_ context.Context, _ uint64, req request) answer {
 	return answer{Setup: s.settingNow()}
 }
 
-// Way is a browser address Ways in, the chooser's page of how the CYFR
-// set up in the folder it shows is reached, asks for: its kind and the
-// options that kind takes.
+// Way is a change Ways in, the chooser's page of how the CYFR set up in
+// the folder it shows is reached, asks for: a browser address, its kind
+// and the options that kind takes; or, naming Link (access.LinkOn or
+// access.LinkOff) and nothing else, the link for the CYFR app turned on or
+// off, as cyfr access link on|off turns it.
 type Way struct {
 	Kind      string `json:"kind"`
 	Domain    string `json:"domain,omitempty"`
 	ACMEEmail string `json:"acme_email,omitempty"`
 	Publish   string `json:"publish,omitempty"`
+	Link      string `json:"link,omitempty"`
 }
 
 // WaysAsk is a step of Ways in asked of setup's work: look reads how CYFR
@@ -1312,12 +1315,13 @@ const (
 // cyfr access browser prints it, line by line, and its two digests, which
 // the service keeps and never gives the page; a change, the lines it ended
 // on. Error is the engine's sentence for a refusal or a failure, as cyfr
-// access prints it.
+// access prints it. A look, and a change made, carry the link too.
 type WaysAnswer struct {
 	Kind    string    `json:"kind,omitempty"`
 	Private string    `json:"private,omitempty"`
 	Browser string    `json:"browser,omitempty"`
 	Kinds   []WayKind `json:"kinds,omitempty"`
+	Link    *WaysLink `json:"link,omitempty"`
 	Preview []string  `json:"preview,omitempty"`
 	Old     string    `json:"old,omitempty"`
 	New     string    `json:"new,omitempty"`
@@ -1331,6 +1335,23 @@ type WayKind struct {
 	Kind    string   `json:"kind"`
 	Who     string   `json:"who"`
 	Options []string `json:"options,omitempty"`
+}
+
+// WaysLink is the link for the CYFR app as Ways in shows it: State is the
+// engine's word for it, on or off, "" where it could not be read. While it
+// is on, it is the link the server holds as cyfr access link show prints
+// it, the setup link while no one is set up there: Line says what to do
+// with it, Text is the link and its QR code is drawn by the page from Path's
+// modules on a square of side Size; or, while the server holds none, Why
+// says so. The link carries the server's pre-shared key, so only this
+// computer's own CYFR is ever shown it.
+type WaysLink struct {
+	State string `json:"state,omitempty"`
+	Line  string `json:"line,omitempty"`
+	Text  string `json:"text,omitempty"`
+	Size  int    `json:"size,omitempty"`
+	Path  string `json:"path,omitempty"`
+	Why   string `json:"why,omitempty"`
 }
 
 // waysShown is the one change shown (preview) that Make this change may

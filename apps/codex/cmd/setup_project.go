@@ -44,9 +44,10 @@ import (
 //	token DIR HOLDER  that, and the setup token while no one is set up
 //	                  (lookForToken), HOLDER named in the stack's lock
 //	access DIR STEP [WAY]
-//	                  how the CYFR in DIR is reached (look), the change
-//	                  to WAY shown (preview) or made (change), as cyfr
-//	                  access browser shows and makes it (accessInFolder)
+//	                  how the CYFR in DIR is reached and its link
+//	                  (look), the change to WAY shown (preview) or made
+//	                  (change), as cyfr access browser or cyfr access
+//	                  link on|off shows and makes it (waysInFolder)
 //
 // It answers on stdout a JSON object a line (workMessage): a step begun,
 // then one end, done or failed. What else a shell prints there as it
@@ -144,7 +145,7 @@ func runSetupWork(ctx context.Context, in io.Reader, out io.Writer, args []strin
 	case workRun:
 		err = setupProject(ctx, args[1], func(step string) { say(workMessage{Type: workStep, Step: step}) })
 	case workAccess:
-		end.Ways, err = accessInFolder(ctx, args[1], args[2], args[3:])
+		end.Ways, err = waysInFolder(ctx, args[1], args[2], args[3:])
 	}
 	if err != nil {
 		say(workMessage{Type: workFailed, Sentence: err.Error()})

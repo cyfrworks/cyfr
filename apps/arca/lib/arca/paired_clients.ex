@@ -374,6 +374,27 @@ defmodule Arca.PairedClients do
 
   def standing_install(%Prima.Actor{}, _key), do: {:error, :not_platform}
 
+  @doc """
+  Every active install row on this server, whoever's and in whichever
+  athanor, oldest first: the device list's installations as the platform
+  administrator reads them (`Sanctum.Pairing.installs/1`). Only the
+  platform system actor reads them; any other is `:not_platform`.
+  """
+  @spec installs(Prima.Actor.t()) :: {:ok, [row()]} | {:error, :not_platform | :database_error}
+  # arca:unscoped-ok the device list's roster is server-wide: the platform administrator reads every installation on it.
+  def installs(%Prima.Actor{scope: :platform, system: true}) do
+    Arca.Repo.Errors.with_db_rescue("Arca.PairedClients.installs", fn ->
+      PairedClient
+      |> where([p], p.source_kind == "install" and p.standing == "active")
+      |> order_by([p], asc: p.inserted_at, asc: p.id)
+      |> Arca.Repo.all()
+      |> then(&{:ok, &1})
+    end)
+    |> Arca.Data.project()
+  end
+
+  def installs(%Prima.Actor{}), do: {:error, :not_platform}
+
   @doc false
   @spec install_stands(term()) :: :ok | {:error, :client_not_active}
   # What comes through an installation stands on its install row `via`,

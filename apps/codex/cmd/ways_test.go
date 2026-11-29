@@ -19,6 +19,7 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/desktop"
+	"github.com/cyfr/codex/internal/setup"
 	"github.com/cyfr/codex/internal/shell"
 )
 
@@ -95,8 +96,11 @@ func TestTheAppsWaysInAreCyfrAccessOwnSteps(t *testing.T) {
 	for _, kind := range access.Browsers {
 		kinds = append(kinds, desktop.WayKind{Kind: kind, Who: access.Describe(access.Head{Browser: kind}, "").Who, Options: access.Options(kind)})
 	}
-	want := desktop.WaysAnswer{Kind: access.BrowserNone, Private: projectPrivate(t), Kinds: kinds}
-	if !reflect.DeepEqual(*now, want) {
+	// The link init turned on is read under the lock, from a server that
+	// does not answer here.
+	unanswered := &desktop.WaysLink{State: access.LinkOn, Why: "The link is on, but not connected yet (the server did not answer: this test set up no fake docker). Open Ways in again in a minute; Open CYFR starts CYFR if it is stopped."}
+	want := desktop.WaysAnswer{Kind: access.BrowserNone, Private: projectPrivate(t), Kinds: kinds, Link: unanswered}
+	if !reflect.DeepEqual(*now, want) || s.locks != 1 {
 		t.Fatalf("look answered %+v, want %+v", *now, want)
 	}
 	if got := access.Options(access.BrowserDomain); !reflect.DeepEqual(got, []string{"domain", "acme-email"}) {
@@ -116,8 +120,8 @@ func TestTheAppsWaysInAreCyfrAccessOwnSteps(t *testing.T) {
 		shown.Old == "" || shown.New == "" || shown.Error != "" || shown.Kind != access.BrowserNone {
 		t.Fatalf("preview answered %+v", *shown)
 	}
-	if s.locks != 0 || len(s.switches) != 0 {
-		t.Fatalf("a preview took %d locks and made %d switches", s.locks, len(s.switches))
+	if s.locks != 1 || len(s.switches) != 0 {
+		t.Fatalf("a preview took %d locks and made %d switches", s.locks-1, len(s.switches))
 	}
 
 	way.Old, way.New, way.Lines = shown.Old, shown.New, shown.Preview
@@ -126,10 +130,11 @@ func TestTheAppsWaysInAreCyfrAccessOwnSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	if made.Error != "" || !reflect.DeepEqual(made.Said, []string{"Done. CYFR is reached " + reached + "."}) ||
-		made.Kind != access.BrowserDomain || made.Browser != "https://cyfr.example.com" || made.Private != projectPrivate(t) {
+		made.Kind != access.BrowserDomain || made.Browser != "https://cyfr.example.com" || made.Private != projectPrivate(t) || !reflect.DeepEqual(made.Link, unanswered) {
 		t.Fatalf("the change answered %+v", *made)
 	}
-	if s.locks != 1 || len(s.switches) != 1 || s.switches[0].Target != (access.Target{Browser: access.BrowserDomain, Domain: "cyfr.example.com", ACMEEmail: "ops@example.com"}) ||
+	// The change's lock, then its read of the link's.
+	if s.locks != 3 || len(s.switches) != 1 || s.switches[0].Target != (access.Target{Browser: access.BrowserDomain, Domain: "cyfr.example.com", ACMEEmail: "ops@example.com"}) ||
 		s.switches[0].OldDigest != shown.Old || s.switches[0].NewDigest != shown.New {
 		t.Fatalf("%d locks, switches %+v", s.locks, s.switches)
 	}
@@ -223,7 +228,7 @@ func TestAChangeNeedsDockerHere(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "Docker here runs containers on another computer, so CYFR cannot be set up on this one with it. Nothing was written"
-	if made.Error != want || s.locks != 0 || len(s.switches) != 0 {
+	if made.Error != want || s.locks != 0 || len(s.switches) != 0 || !reflect.DeepEqual(made.Link, &desktop.WaysLink{State: access.LinkOn}) {
 		t.Fatalf("with Docker elsewhere the change answered %+v after %d locks and %d switches", *made, s.locks, len(s.switches))
 	}
 }
@@ -346,5 +351,134 @@ func TestAChangeWhoseWorkDiedIsTheEnginesUncertainOutcome(t *testing.T) {
 	startWork = func(context.Context, []string) (workBegin, error) { return nil, errors.New("no program") }
 	if got := waysOf(t.Context(), shell.NewWork(t.Context()), t.TempDir(), ask); got.Error == want || got.Error == "" {
 		t.Fatalf("a change whose work never began answered %q", got.Error)
+	}
+}
+
+// The app's Ways in shows the link and turns it off or on as cyfr access
+// link shows and turns it: a look reads the link the server holds under
+// the lock, with the line that says what to do with it and its QR code's
+// modules, the setup link while no one is set up there, and why there is
+// none while the server holds none; a link that is off is read without
+// the lock. The switch is shown as the command shows it, taking no lock,
+// and made under the lock bound to the digests and lines shown, through
+// the engine's one switch of the link alone, ending on the command's
+// sentences; a change bound to another preview is the engine's stale
+// refusal, nothing switched.
+func TestWaysInTurnsTheLinkOffAndOnThroughTheEngine(t *testing.T) {
+	s := linkScenario(t, "")
+	l := serverLink(t)
+	s.answer("rpc.out", linkText(l))
+	s.answer("logs.out", "booting\n")
+	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
+	reached := "by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine"
+	shownLink := func(line, text string) *desktop.WaysLink {
+		t.Helper()
+		size, path, err := setup.QRPath(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &desktop.WaysLink{State: access.LinkOn, Line: line, Text: text, Size: size, Path: path}
+	}
+
+	logged := len(s.log())
+	now, err := waysWork(t, desktop.WaysLook, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := shownLink(reachLine, l.String()); !reflect.DeepEqual(now.Link, want) {
+		t.Fatalf("look showed the link %+v, want %+v", now.Link, want)
+	}
+	// The look reads the link under the lock and recovers nothing: a change
+	// a command lost is left to a command, which says what it recovered.
+	if looked := s.log()[logged:]; !slices.Contains(looked, "ENGINE lock access link show") || slices.Contains(looked, "ENGINE resume") {
+		t.Fatalf("the look did\n%s", strings.Join(looked, "\n"))
+	}
+
+	off := desktop.WaysAsk{Way: desktop.Way{Link: access.LinkOff}}
+	shown, err := waysWork(t, desktop.WaysPreview, &off)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locks := s.engine.locks
+	if !reflect.DeepEqual(shown.Preview, []string{"CYFR will be reached " + reached + ".", "  Link for the CYFR app: on → off"}) ||
+		shown.Old == "" || shown.New == "" || shown.Error != "" || shown.Link != nil || len(s.engine.switches) != 0 {
+		t.Fatalf("the switch's preview answered %+v after switches %+v", *shown, s.engine.switches)
+	}
+
+	// A change bound to another preview's lines is stale: nothing switched.
+	stale := off
+	stale.Old, stale.New, stale.Lines = shown.Old, shown.New, []string{"CYFR will be reached from this computer."}
+	refused, err := waysWork(t, desktop.WaysChange, &stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := staleNow(t, access.Target{Browser: access.BrowserDomain, Domain: "cyfr.example.com", Link: access.LinkOff}); refused.Error != want || len(s.engine.switches) != 0 {
+		t.Fatalf("a change bound to other lines answered %+v after switches %+v, want %q", *refused, s.engine.switches, want)
+	}
+
+	off.Old, off.New, off.Lines = shown.Old, shown.New, shown.Preview
+	made, err := waysWork(t, desktop.WaysChange, &off)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if made.Error != "" || !reflect.DeepEqual(made.Said, []string{"Done. CYFR is reached " + reached + ".", "The CYFR app no longer reaches this server through its link."}) ||
+		!reflect.DeepEqual(made.Link, &desktop.WaysLink{State: access.LinkOff}) || made.Kind != access.BrowserDomain {
+		t.Fatalf("turning the link off answered %+v, the link %+v", *made, made.Link)
+	}
+	if _, on := envAssignments(".env")["CYFR_LINK"]; on {
+		t.Errorf("off left CYFR_LINK in .env:\n%s", read(t, ".env"))
+	}
+	if len(s.engine.switches) != 1 || s.engine.switches[0].Target != (access.Target{Browser: access.BrowserDomain, Domain: "cyfr.example.com", Link: access.LinkOff}) ||
+		s.engine.switches[0].OldDigest != shown.Old || s.engine.switches[0].NewDigest != shown.New || s.engine.locks <= locks {
+		t.Fatalf("off switched %+v under %d locks, want one switch of the link alone, bound to the preview", s.engine.switches, s.engine.locks-locks)
+	}
+	locks = s.engine.locks
+	if again, err := waysWork(t, desktop.WaysLook, nil); err != nil || !reflect.DeepEqual(again.Link, &desktop.WaysLink{State: access.LinkOff}) || s.engine.locks != locks {
+		t.Fatalf("a look at a link that is off answered %+v, %v, after %d locks", again, err, s.engine.locks-locks)
+	}
+
+	// The change waits for the link the server holds once it is made, as
+	// the command does, and the look after it reads it once more: two
+	// reads of the endpoint's link.
+	on := shownWay(t, desktop.Way{Link: access.LinkOn})
+	rpcs := func() int { return strings.Count(strings.Join(s.log(), "\n"), " rpc ") }
+	before := rpcs()
+	made, err = waysWork(t, desktop.WaysChange, &on)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := rpcs() - before; n != 2 {
+		t.Errorf("turning the link on read the endpoint's link %d times, want once as the change ends and once in the look", n)
+	}
+	if want := shownLink(reachLine, l.String()); made.Error != "" || !reflect.DeepEqual(made.Said, []string{"Done. CYFR is reached " + reached + "."}) || !reflect.DeepEqual(made.Link, want) {
+		t.Fatalf("turning the link on answered %+v, the link %+v", *made, made.Link)
+	}
+	if got := envAssignments(".env")["CYFR_LINK"]; got != access.LinkOn || len(s.engine.switches) != 2 || s.engine.switches[1].Target.Link != access.LinkOn {
+		t.Fatalf("on left CYFR_LINK=%q after switches %+v", got, s.engine.switches)
+	}
+
+	s.answer("logs.out", notSetUp)
+	if setUp, err := waysWork(t, desktop.WaysLook, nil); err != nil || !reflect.DeepEqual(setUp.Link, shownLink(setupLine, l.String()+"/setup#"+linkSetupToken)) {
+		t.Fatalf("a look at a CYFR no one is set up on answered %+v, %v", setUp.Link, err)
+	}
+	s.answer("rpc.out", linkMarker+"\n")
+	notYet, err := waysWork(t, desktop.WaysLook, nil)
+	want := &desktop.WaysLink{State: access.LinkOn, Why: "The link is on, but not connected yet (the link service has not given the server its link). Open Ways in again in a minute; Open CYFR starts CYFR if it is stopped."}
+	if err != nil || !reflect.DeepEqual(notYet.Link, want) {
+		t.Fatalf("a look while the server holds no link answered %+v, %v", notYet.Link, err)
+	}
+
+	// The link turned off at a terminal while its preview stood: the change
+	// is refused, and says the link as .env has it now.
+	off = shownWay(t, desktop.Way{Link: access.LinkOff})
+	if err := runLink(t.Context(), access.LinkOff, true, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := waysWork(t, desktop.WaysChange, &off)
+	if err != nil || moved.Error != "The link for the CYFR app is off already. Nothing was changed." || !reflect.DeepEqual(moved.Link, &desktop.WaysLink{State: access.LinkOff}) {
+		t.Fatalf("a change of a link that moved answered %+v, %v, the link %+v", moved, err, moved.Link)
+	}
+	if holder := s.engine.held(); holder != "" {
+		t.Errorf("the lock is still held, by %s", holder)
 	}
 }

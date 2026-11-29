@@ -19,7 +19,8 @@ defmodule CyfrWeb.Ingress.LinkControl do
       whoever shows the link (`Sanctum.Link.channel_open/1`); `admit
       {key}`, answered `answer {key, admit}` (`Sanctum.Link.admit/1`);
       `peers {keys, paths}`, each reported peer that does not stand
-      dropped (`Sanctum.Link.reconcile/1`);
+      dropped and each one's path kept for the device list
+      (`Sanctum.Link.reconcile/1`);
     * from here, `answer` and `drop {key}`, sent once a standing change
       commits (`Sanctum.Link`).
 
@@ -74,8 +75,8 @@ defmodule CyfrWeb.Ingress.LinkControl do
       {{:ok, %{"type" => "admit", "key" => key}}, true} ->
         reply(%{"type" => "answer", "key" => key, "admit" => Sanctum.Link.admit(key)}, state)
 
-      {{:ok, %{"type" => "peers", "keys" => keys}}, true} ->
-        :ok = Sanctum.Link.reconcile(keys)
+      {{:ok, %{"type" => "peers", "keys" => keys, "paths" => paths}}, true} ->
+        :ok = Sanctum.Link.reconcile(Map.new(Enum.zip(keys, paths)))
         {:ok, state}
 
       _no_message ->
