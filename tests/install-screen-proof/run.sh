@@ -85,7 +85,10 @@
 # account_trust and account_service). Nor does the box reach tailcat.dev
 # or Tailscale's relays, which its link would every night: once init has
 # written .env the link is off, as the update and compose proofs turn it
-# off (lib.sh, link_off); tests/link-proof proves the link.
+# off (lib.sh, link_off); tests/link-proof proves the link. The box's
+# second CYFR, ~/setup-here, set up through the app, has its link on, so
+# each guest also drops every DNS question for tailcat.dev, and each
+# guard read counts the ones dropped (lib.sh, cyfr_run_guard).
 #
 # Evidence goes under DIR (default a fresh
 # ${TMPDIR:-/tmp}/<run prefix>cyfr-evidence.install-screen.XXXXXX, printed, which

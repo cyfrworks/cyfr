@@ -15,7 +15,7 @@
 # proof_guest_stop (cleanup.sh). check records each verdict. Around the
 # stack: candidate_build and candidate_server_use once per run, this
 # tree's cyfr with its scaffold, and its server and Locus images; per
-# guest cyfr_run_guard, which keeps it from cyfr.run,
+# guest cyfr_run_guard, which keeps it from cyfr.run and tailcat.dev,
 # candidate_scaffold_load, candidate_server_load, and account_standin,
 # account_settings, account_trust and account_service, the box's account
 # service in its guest. On the screen:
@@ -804,9 +804,18 @@ account_seen() {
 # host resolves them, whether a program on the guest or a container sends
 # it, and a unit of the harness's (cyfr-proof-guard) sets the rules again
 # at every boot. Their counters say whether anything tried.
+#
+# Nor does anything learn an address of tailcat.dev, where a link service
+# fetches its relays at every start: the box's own link is off (link_off),
+# but its second CYFR, ~/setup-here, set up through the app, has its link
+# on. The same unit drops every DNS question for that name sent to port
+# 53, UDP or TCP, over IPv4 or IPv6, so neither family's address, nor one
+# the name answers with later, is ever learnt. Those rules count questions
+# for the name: ~/setup-here's link service is expected to ask, so the
+# count is read at each guard read, not held at zero.
 CYFR_RUN_ADDRESSES=""
 cyfr_run_guard() {
-  local exec="" a
+  local exec="" a family chain proto
   [ -n "$CYFR_RUN_ADDRESSES" ] ||
     CYFR_RUN_ADDRESSES=$(getent ahostsv4 cyfr.run registry.cyfr.run | awk '{print $1}' | sort -u | tr '\n' ' ')
   [ -n "$CYFR_RUN_ADDRESSES" ] || fail "cyfr.run's addresses did not resolve on this host, so the guest cannot be kept from them"
@@ -815,7 +824,15 @@ cyfr_run_guard() {
 ExecStart=/usr/sbin/iptables -w -t raw -A PREROUTING -d $a -m comment --comment cyfr-proof-guard -j DROP
 "
   done
-  printf '[Unit]\nDescription=The install-screen proof keeps this guest from cyfr.run\nDefaultDependencies=no\nAfter=local-fs.target systemd-modules-load.service\nBefore=network-pre.target docker.service\nWants=network-pre.target\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\n%s\n[Install]\nWantedBy=multi-user.target\n' "$exec" |
+  for family in iptables ip6tables; do
+    for chain in OUTPUT PREROUTING; do
+      for proto in udp tcp; do
+        exec+="ExecStart=/usr/sbin/$family -w -t raw -A $chain -p $proto --dport 53 -m string --algo bm --icase --hex-string '|07|tailcat|03|dev|00|' -m comment --comment cyfr-proof-link-guard -j DROP
+"
+      done
+    done
+  done
+  printf '[Unit]\nDescription=The install-screen proof keeps this guest from cyfr.run and tailcat.dev\nDefaultDependencies=no\nAfter=local-fs.target systemd-modules-load.service\nBefore=network-pre.target docker.service\nWants=network-pre.target\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\n%s\n[Install]\nWantedBy=multi-user.target\n' "$exec" |
     guest_ssh_in 'cat >cyfr-proof-guard.service' || fail "the guard's unit was not copied into the guest"
   guest_root 'install -m 0644 /home/proof/cyfr-proof-guard.service /etc/systemd/system/ && rm -f /home/proof/cyfr-proof-guard.service &&
     systemctl daemon-reload && systemctl enable --now cyfr-proof-guard.service' || fail "the guard was not set ($GUEST_DIR/root.txt)"
@@ -823,13 +840,20 @@ ExecStart=/usr/sbin/iptables -w -t raw -A PREROUTING -d $a -m comment --comment 
 }
 
 # cyfr_run_guarded WHEN [final]: the guard's rules stand, each address's
-# two, in GUEST_DIR/cyfr-run-guard-WHEN.txt with their counters; with
-# final, their counters since the last boot say nothing tried.
+# two, in GUEST_DIR/cyfr-run-guard-WHEN.txt with their counters, and the
+# eight for tailcat.dev, in GUEST_DIR/link-guard-WHEN.txt with theirs,
+# whose sum, the questions for the name dropped since the last boot, the
+# check names; with final, the cyfr.run counters since the last boot say
+# nothing tried.
 cyfr_run_guarded() {
-  local file="$GUEST_DIR/cyfr-run-guard-$1.txt" tried
+  local file="$GUEST_DIR/cyfr-run-guard-$1.txt" link="$GUEST_DIR/link-guard-$1.txt" tried asked
   guest_root_out 'iptables -w -t raw -L -v -n -x' >"$file"
   check "the guest drops every packet to cyfr.run, $CYFR_RUN_ADDRESSES($1)" \
     sh -c 'for a in $2; do [ "$(grep cyfr-proof-guard "$1" | grep -c " $a ")" = 2 ] || exit 1; done' sh "$file" "$CYFR_RUN_ADDRESSES"
+  guest_root_out 'iptables -w -t raw -L -v -n -x && ip6tables -w -t raw -L -v -n -x' >"$link"
+  asked=$(awk '/cyfr-proof-link-guard/ { n += $1 } END { print n + 0 }' "$link")
+  check "the guest drops every DNS question for tailcat.dev, over IPv4 and IPv6 ($asked dropped since its last boot)($1)" \
+    sh -c '[ "$(grep -c cyfr-proof-link-guard "$1")" = 8 ]' sh "$link"
   [ "${2:-}" = final ] || return 0
   tried=$(awk '/cyfr-proof-guard/ { n += $1 } END { print n + 0 }' "$file")
   check "nothing on the guest sent a packet to cyfr.run since its last boot ($tried dropped)" test "$tried" = 0
