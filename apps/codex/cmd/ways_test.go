@@ -431,29 +431,18 @@ func TestWaysInTurnsTheLinkOffAndOnThroughTheEngine(t *testing.T) {
 		t.Fatalf("a look at a link that is off answered %+v, %v, after %d locks", again, err, s.engine.locks-locks)
 	}
 
-	// The link service gives the server its link only after the change's
-	// first read of it: the change waits for it, so its answer shows it.
+	// The change waits for the link the server holds once it is made, as
+	// the command does, and the look after it reads it once more: two
+	// reads of the endpoint's link.
 	on := shownWay(t, desktop.Way{Link: access.LinkOn})
-	s.answer("rpc.out", linkMarker+"\n")
-	linkWait = 30 * time.Second
-	rpcs := func() int {
-		data, _ := os.ReadFile(filepath.Join(s.fake, "log"))
-		return strings.Count(string(data), " rpc ")
-	}
+	rpcs := func() int { return strings.Count(strings.Join(s.log(), "\n"), " rpc ") }
 	before := rpcs()
-	given := make(chan error, 1)
-	go func() {
-		for until := time.Now().Add(20 * time.Second); rpcs() == before && time.Now().Before(until); {
-			time.Sleep(time.Millisecond)
-		}
-		given <- os.WriteFile(filepath.Join(s.fake, "rpc.out"), []byte(linkText(l)), 0o644)
-	}()
 	made, err = waysWork(t, desktop.WaysChange, &on)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := <-given; err != nil {
-		t.Fatal(err)
+	if n := rpcs() - before; n != 2 {
+		t.Errorf("turning the link on read the endpoint's link %d times, want once as the change ends and once in the look", n)
 	}
 	if want := shownLink(reachLine, l.String()); made.Error != "" || !reflect.DeepEqual(made.Said, []string{"Done. CYFR is reached " + reached + "."}) || !reflect.DeepEqual(made.Link, want) {
 		t.Fatalf("turning the link on answered %+v, the link %+v", *made, made.Link)
