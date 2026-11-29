@@ -181,6 +181,7 @@ const (
 	OauthSetClient          = "set_client"
 	PairingAllowAgain       = "allow_again"
 	PairingApprove          = "approve"
+	PairingInstalls         = "installs"
 	PairingList             = "list"
 	PairingRemove           = "remove"
 	PairingRenew            = "renew"
@@ -328,7 +329,7 @@ var Actions = map[string][]string{
 	"mcp_servers":         {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "reset_home", "restart", "test", "update"},
 	"notes":               {"forget", "keep", "list", "pin", "read", "search"},
 	"oauth":               {"delete_client", "list", "set_client"},
-	"pairing":             {"allow_again", "approve", "list", "remove", "renew", "resolve", "waiting"},
+	"pairing":             {"allow_again", "approve", "installs", "list", "remove", "renew", "resolve", "waiting"},
 	"policy_log":          {"correlate", "get", "list"},
 	"profile":             {"commit", "grant", "grants", "list", "plan", "preview", "publish", "revoke"},
 	"question":            {"answer", "answers", "forget", "pending", "set"},
@@ -2585,6 +2586,19 @@ func (args PairingApproveArgs) MarshalJSON() ([]byte, error) {
 		Action string `json:"action"`
 		fields
 	}{Action: PairingApprove, fields: fields(args)})
+}
+
+// PairingInstallsArgs carries arguments for pairing.installs.
+type PairingInstallsArgs struct {
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args PairingInstallsArgs) MarshalJSON() ([]byte, error) {
+	type fields PairingInstallsArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: PairingInstalls, fields: fields(args)})
 }
 
 // PairingListArgs carries arguments for pairing.list.

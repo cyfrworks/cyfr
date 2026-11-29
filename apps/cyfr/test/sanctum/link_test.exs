@@ -282,8 +282,8 @@ defmodule Sanctum.LinkTest do
       {:ok, row} =
         Arca.PairedClients.record_install(actor(athanor_id), %{user_id: user_id, tunnel_key: key})
 
-      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, :control, nil)
-      :ok = Link.reconcile([hex(key)])
+      :ok = Link.channel_open("cyfr://link/1/4000/test")
+      :ok = Link.reconcile(%{hex(key) => "relay"})
       refute_received {:link_drop, _peer}
 
       {:ok, _removed} = Arca.PairedClients.remove(actor(athanor_id), row.id)
@@ -297,13 +297,187 @@ defmodule Sanctum.LinkTest do
       peer = hex(key())
       {:ok, _owner} = Registry.register(Sanctum.Link.Channels, :control, nil)
 
-      :ok = Link.reconcile([peer])
+      :ok = Link.reconcile(%{peer => "relay"})
       refute_received {:link_drop, ^peer}
 
       _person = person()
       Link.changed_all()
-      :ok = Link.reconcile([peer])
+      :ok = Link.reconcile(%{peer => "relay"})
       assert_received {:link_drop, ^peer}
+    end
+  end
+
+  describe "the path each installation's connection takes" do
+    # A person's context in their own athanor, as a session gives it.
+    defp ctx(user_id, athanor_id, admin? \\ false) do
+      built =
+        Sanctum.Context.build(
+          user_id: user_id,
+          athanor_id: athanor_id,
+          permissions: [:*],
+          auth_method: :session,
+          authenticated: true
+        )
+
+      %{built | platform_admin: admin?}
+    end
+
+    defp install!(user_id, athanor_id) do
+      key = key()
+
+      {:ok, row} =
+        Arca.PairedClients.record_install(actor(athanor_id), %{user_id: user_id, tunnel_key: key})
+
+      {row.id, hex(key)}
+    end
+
+    defp name_of(user_id) do
+      {:ok, user} = Sanctum.Tenancy.Users.get(user_id)
+      user.namespace
+    end
+
+    # A control channel that received `text` and reconciles each report it
+    # is handed, from its own process, as the tunnel listener's does.
+    defp reporting!(text) do
+      test = self()
+
+      pid =
+        spawn(fn ->
+          :ok = Link.channel_open(text)
+          send(test, {:opened, self()})
+          reporting()
+        end)
+
+      on_exit(fn -> Process.exit(pid, :kill) end)
+      assert_receive {:opened, ^pid}
+      pid
+    end
+
+    defp reporting do
+      receive do
+        {:report, paths, from} ->
+          :ok = Link.reconcile(paths)
+          send(from, {:reported, self()})
+          reporting()
+      end
+    end
+
+    defp report!(channel, paths) do
+      send(channel, {:report, paths, self()})
+      assert_receive {:reported, ^channel}
+    end
+
+    test "a report is its channel's own: a channel that opens reads every installation not " <>
+           "connected until its first report, and none is connected once every channel ended" do
+      {ada, ada_athanor} = person()
+      {_id, peer} = install!(ada, ada_athanor)
+
+      first = reporting!("cyfr://link/1/4000/first")
+      assert Link.path(peer) == nil
+      report!(first, %{peer => "direct"})
+      assert Link.path(peer) == "direct"
+
+      second = reporting!("cyfr://link/1/4000/second")
+      assert Link.path(peer) == nil
+      report!(second, %{peer => "relay"})
+      assert Link.path(peer) == "relay"
+
+      ended!(first, fn -> Process.exit(first, :kill) end)
+      assert Link.path(peer) == "relay"
+      ended!(second, fn -> Process.exit(second, :kill) end)
+      assert Link.path(peer) == nil
+
+      third = reporting!("cyfr://link/1/4000/third")
+      assert Link.path(peer) == nil
+      report!(third, %{})
+      assert Link.path(peer) == nil
+    end
+
+    test "a person's list gives each of their installations the path the link service last " <>
+           "reported, the administrator's every one's, and anyone else is refused theirs" do
+      {ada, ada_athanor} = person()
+      {bo, bo_athanor} = person()
+      {direct, direct_peer} = install!(ada, ada_athanor)
+      {relayed, relayed_peer} = install!(ada, ada_athanor)
+      {unreported, unreported_peer} = install!(bo, bo_athanor)
+      {:ok, _removed} = Arca.PairedClients.remove(actor(ada_athanor), relayed)
+      {again, again_peer} = install!(ada, ada_athanor)
+
+      # The link service's channel, as the tunnel listener serves it: its
+      # link, then a report of its peers, each with its path.
+      control = fn message, state ->
+        {:ok, state} =
+          CyfrWeb.Ingress.LinkControl.handle_in({Jason.encode!(message), opcode: :text}, state)
+
+        state
+      end
+
+      reported = [
+        {direct_peer, "direct"},
+        {relayed_peer, "relay"},
+        {again_peer, "relay"},
+        {hex(key()), "relay"}
+      ]
+
+      {keys, paths} = Enum.unzip(reported)
+      state = control.(%{"type" => "link", "text" => "cyfr://link/1/4000/test"}, %{open: false})
+      _state = control.(%{"type" => "peers", "keys" => keys, "paths" => paths}, state)
+
+      paths = fn ctx ->
+        {:ok, listed} = Sanctum.Pairing.list(ctx)
+        for %{source: "install"} = c <- listed, do: {c.client_id, c.standing, c.path}
+      end
+
+      # A removed installation is connected nowhere, whatever was reported.
+      assert paths.(ctx(ada, ada_athanor)) == [
+               {direct, "active", "direct"},
+               {relayed, "removed", nil},
+               {again, "active", "relay"}
+             ]
+
+      assert paths.(ctx(bo, bo_athanor)) == [{unreported, "active", nil}]
+
+      assert Sanctum.Pairing.installs(ctx(bo, bo_athanor)) == {:error, :platform_admin_required}
+      assert Sanctum.Pairing.installs(ctx(ada, ada_athanor)) == {:error, :platform_admin_required}
+
+      assert {:ok, installs} = Sanctum.Pairing.installs(ctx(bo, bo_athanor, true))
+
+      listed = fn {id, user_id, peer, path} ->
+        %{
+          client_id: id,
+          user_id: user_id,
+          name: name_of(user_id),
+          code: Link.code(peer).code,
+          path: path
+        }
+      end
+
+      # Every standing installation, whoever's; the removed one is not.
+      assert installs |> Enum.map(&Map.delete(&1, :paired_at)) |> Enum.sort_by(& &1.client_id) ==
+               Enum.sort_by(
+                 Enum.map(
+                   [
+                     {direct, ada, direct_peer, "direct"},
+                     {unreported, bo, unreported_peer, nil},
+                     {again, ada, again_peer, "relay"}
+                   ],
+                   listed
+                 ),
+                 & &1.client_id
+               )
+
+      assert Enum.all?(installs, &match?(%DateTime{}, &1.paired_at))
+
+      # A report outlives the channel that sent it: with none open, nothing
+      # is connected.
+      :ok = Registry.unregister(Sanctum.Link.Channels, :control)
+      assert Link.link() == nil
+
+      assert paths.(ctx(ada, ada_athanor)) == [
+               {direct, "active", nil},
+               {relayed, "removed", nil},
+               {again, "active", nil}
+             ]
     end
   end
 
