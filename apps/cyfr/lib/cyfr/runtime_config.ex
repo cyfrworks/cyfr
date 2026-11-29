@@ -1026,9 +1026,18 @@ defmodule Cyfr.RuntimeConfig do
   defp access_host(browser, host) when browser in ["domain", "proxy"] do
     valid? = if browser == "proxy", do: &proxy_host?/1, else: &public_domain?/1
 
-    if is_binary(host) and valid?.(host),
-      do: :ok,
-      else: {:error, {:access_domain_host_invalid, reject_nil(%{browser: browser, host: host})}}
+    cond do
+      is_binary(host) and valid?.(host) ->
+        :ok
+
+      # The one fault is the default port written out.
+      browser == "proxy" and is_binary(host) and String.ends_with?(host, ":443") and
+          public_domain?(String.replace_suffix(host, ":443", "")) ->
+        {:error, {:access_domain_host_invalid, %{browser: browser, host: host, port: "443"}}}
+
+      true ->
+        {:error, {:access_domain_host_invalid, reject_nil(%{browser: browser, host: host})}}
+    end
   end
 
   defp access_node_id("tailnet", id) do

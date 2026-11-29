@@ -389,6 +389,37 @@ defmodule CyfrWeb.IngressTest do
       assert length(Regex.scan(~r/refused a live connection/, flood)) == 4
     end
 
+    # A client writes the origin: the line takes its first 200 bytes,
+    # whatever characters they are, and stays well formed UTF-8 whatever
+    # bytes were sent.
+    test "a refused upgrade's line holds at most 200 bytes of the origin sent, well formed",
+         %{ports: ports} do
+      key = {CyfrWeb.Ingress, :origin_refused, :proxy}
+      table = Prima.RateLimiter.table_name()
+      on_exit(fn -> :ets.delete(table, key) end)
+
+      for origin <- [
+            "https://a.example/" <> String.duplicate("\u0301", 3_000),
+            "https://a.example/" <> String.duplicate(<<0xFF, 0xFE>>, 300)
+          ] do
+        :ets.delete(table, key)
+
+        log =
+          capture_log(fn ->
+            assert upgrade(ports.proxy, [{"origin", origin}]) == "HTTP/1.1 403 Forbidden"
+          end)
+
+        assert [_, logged] =
+                 Regex.run(~r/its page is at (".*"), and this listener answers/su, log)
+
+        assert String.valid?(log)
+        {quoted, _} = Code.eval_string(logged)
+        assert byte_size(quoted) <= 200 * 3
+        assert String.starts_with?(quoted, "https://a.example/")
+        assert byte_size(String.replace(quoted, "\uFFFD", "")) <= 200
+      end
+    end
+
     test "a request to any other path is not held to its origin", %{ports: ports} do
       assert {"HTTP/1.1 200 OK", _body} = answer(ports.loopback, "/", [{"origin", @browser}])
     end

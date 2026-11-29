@@ -411,6 +411,27 @@
       }
     },
     {
+      "name": "proxy, two ports, the last 443",
+      "target": {
+        "browser": "proxy",
+        "domain": "cyfr.example.com:8443:443"
+      },
+      "current": {
+        "port": 4000,
+        "trusted": true
+      },
+      "refusal": {
+        "code": "access_invalid",
+        "class": "invalid_argument",
+        "payload": {
+          "input": "cyfr.example.com:8443:443",
+          "kind": "domain",
+          "rule": "a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name, with :<port> after it when your proxy serves another port than 443, as the browser's address shows it"
+        },
+        "sentence": "`cyfr.example.com:8443:443` is not a valid domain: a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name, with :<port> after it when your proxy serves another port than 443, as the browser's address shows it. Nothing was changed. Correct it and run the command again."
+      }
+    },
+    {
       "name": "domain, a port, which only a proxy takes",
       "target": {
         "browser": "domain",
@@ -2869,9 +2890,10 @@
         "code": "access_domain_host_invalid",
         "payload": {
           "browser": "proxy",
-          "host": "cyfr.example.com:443"
+          "host": "cyfr.example.com:443",
+          "port": "443"
         },
-        "sentence": "CYFR_BROWSER is `proxy`, but CYFR_HOST `cyfr.example.com:443` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser proxy --domain <your domain>`."
+        "sentence": "CYFR_BROWSER is `proxy`, but CYFR_HOST `cyfr.example.com:443` writes out port 443, which a browser leaves out of the address, so no page's origin would match it. Run `cyfr access browser proxy --domain cyfr.example.com`, which writes CYFR_HOST without the port."
       }
     },
     {

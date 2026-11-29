@@ -211,7 +211,8 @@ defmodule CyfrWeb.Ingress do
 
   # The page's live connection fails with nothing in the browser to say
   # why, so the server's log says it: the origin the upgrade was sent
-  # from, quoted and cut short since a client wrote it, and the address
+  # from, quoted and cut to @origin_bytes bytes since a client wrote it
+  # (`cut/1`), and the address
   # its listener answers. At most @refusals_logged lines a minute per
   # listener (`Prima.RateLimiter`), so a flood of upgrades cannot fill the
   # log.
@@ -221,13 +222,20 @@ defmodule CyfrWeb.Ingress do
          :ok do
       Logger.warning(
         "[CyfrWeb.Ingress] refused a live connection on the #{ingress} listener: its page is at " <>
-          "#{inspect(String.slice(origin, 0, 200))}, and this listener answers " <>
+          "#{inspect(cut(origin))}, and this listener answers " <>
           "#{Sanctum.address(ingress) || "no address"}. A page opens a live connection only at " <>
           "the address it was served from; behind a proxy, give cyfr access the address the " <>
           "browser shows, port included."
       )
     end
   end
+
+  # A client's text as a log line takes it: its first @origin_bytes bytes,
+  # each byte that is not UTF-8 there (a character the cut split among
+  # them) replaced, so the line stays well formed whatever was sent.
+  @origin_bytes 200
+  defp cut(text),
+    do: text |> binary_part(0, min(byte_size(text), @origin_bytes)) |> String.replace_invalid()
 
   defp listener(conn, :loopback), do: conn
 

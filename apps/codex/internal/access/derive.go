@@ -142,8 +142,11 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 		}
 		valid, rule := PublicDomain, domainRule
 		if t.Browser == BrowserProxy {
-			// A browser's address leaves out port 443, and so does this one.
-			domain = strings.TrimSuffix(domain, ":443")
+			// A browser's address leaves out port 443, and so does this
+			// one: a bare domain with :443 typed after it is that domain.
+			if name, ported := strings.CutSuffix(domain, ":443"); ported && PublicDomain(name) {
+				domain = name
+			}
 			valid, rule = ProxyHost, proxyDomainRule
 		}
 		if !valid(domain) {
@@ -419,7 +422,12 @@ func bootHead(browser string, get func(string) string) (Head, error) {
 			valid = ProxyHost
 		}
 		if !valid(host) {
-			return Head{}, refuse("access_domain_host_invalid", omitEmpty(map[string]string{"browser": browser, "host": host}))
+			payload := omitEmpty(map[string]string{"browser": browser, "host": host})
+			if name, ported := strings.CutSuffix(host, ":443"); browser == BrowserProxy && ported && PublicDomain(name) {
+				// The one fault is the default port written out.
+				payload["port"] = "443"
+			}
+			return Head{}, refuse("access_domain_host_invalid", payload)
 		}
 	}
 	switch {

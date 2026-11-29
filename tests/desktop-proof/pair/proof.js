@@ -7,9 +7,10 @@
 // passkey road on, as on macOS and Windows; its account window is given
 // that account's passkey, as the person's platform keeps it.
 //
-// A CYFR's public address carries no port (CYFR_PUBLIC_URL is exactly
-// https://<CYFR_HOST>), so two real CYFRs on one hostname cannot be run:
-// the two here differ by name. Their sign-in ceremonies share the account
+// The CYFRs here have domain addresses, which carry no port
+// (CYFR_PUBLIC_URL is exactly https://<CYFR_HOST>; only a proxy's names
+// one), so two of them on one hostname cannot be run: the two differ by
+// name. Their sign-in ceremonies share the account
 // service's origin, each in a store of its own (src/policy.js
 // accountPartition). Stores that differ by port alone are main's own
 // tests' (apps/codex/desktop/test/main.test.mjs).
