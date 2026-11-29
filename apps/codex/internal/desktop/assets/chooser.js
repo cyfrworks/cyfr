@@ -78,16 +78,18 @@ $("unjoin").addEventListener("click",()=>{const at=joinAt&&joinHome;unjoin();sho
 // a change whose outcome the app does not know, the page takes no input
 // and offers only Back; Ways in reads the state afresh. The link for the
 // CYFR app is shown as cyfr access link show prints it, with its QR code,
-// or why there is none, as the last look or change made read it (a change
-// refused reads none); its switch shows and makes the change of the link
-// alone, on or off, as a change of the browser address is.
+// or why there is none, as each look or change answers it: a change
+// refused answers the link's on or off alone, so the page drops the link's
+// text and code it showed and turns its switch by what is so now. The
+// switch shows and makes the change of the link alone, on or off, as a
+// change of the browser address is.
 let ways={kinds:[]},radios=[],asking=0,shownNo=0,lost=false
 function reach(){lost=$("taking").disabled=false;$("setup").hidden=true;$("reach").hidden=false;$("where").textContent=$("folder").textContent;unshown();say("Reading how CYFR is reached\u2026");post("/bootstrap/ways",{}).then(a=>{reached(a);say(a.error||(a.ways||{}).error)})}
 function now(w){$("private").textContent=w.private;$("browser").textContent=w.browser||"None";$("kind").textContent=w.kind}
 function linked(l){l=l||{};const shows=!!l.text;$("linkis").textContent=l.state||"Unknown";$("linkline").textContent=shows?l.line:"";$("linktext").textContent=shows?l.text:"";
 $("linkline").hidden=$("linktext").hidden=$("linkqr").hidden=!shows;if(shows)$("linkqr").replaceChildren(qr(l.size,l.path,"The link as a QR code"));
 $("linkwhy").textContent=l.why||"";$("linkwhy").hidden=!l.why;$("linkswitch").hidden=lost||!l.state;$("linkswitch").textContent=l.state==="on"?"Turn the link off":"Turn the link on"}
-function reached(a){const w=a.ways||{};if(!w.kinds)return;w.link=w.link||ways.link;ways=w;now(w);linked(w.link);radios=[];
+function reached(a){const w=a.ways||{};if(!w.kinds)return;ways=w;now(w);linked(w.link);radios=[];
 $("kinds").replaceChildren(...w.kinds.map(k=>{const l=document.createElement("label"),r=document.createElement("input"),b=document.createElement("b"),who=document.createElement("span");
 r.type="radio";r.name="kind";r.value=k.kind;r.checked=k.kind===w.kind;b.textContent=k.kind;who.textContent=k.who;l.append(r,b,who);radios.push(r);return l}));fields()}
 function chosen(){const r=radios.find(r=>r.checked);return ways.kinds.find(k=>r&&k.kind===r.value)}

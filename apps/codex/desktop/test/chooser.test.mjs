@@ -745,11 +745,11 @@ test("Ways in shows the link with its QR code, and its switch turns it off as a 
   const on = {state: "on", line, text: "cyfr://link/1/4000/abc", size: 25, path: "M4 4h1v1h-1z"}
   const now = {kind: "none", private: "http://h-xeypbemm44chehc5.localhost:4000", kinds, link: on}
   const preview = ["CYFR will be reached from this computer.", "  Link for the CYFR app: on → off"]
-  const refused = "Nothing was changed."
+  const refused = "Docker here runs containers on another computer, so CYFR cannot be set up on this one with it. Nothing was written"
   const {$, went} = await chooser("", {folder: "/home/ada/cyfr", found: true}, {}, "#road=words", {docker: [{docker: {ready: true}}],
     setup: {"/bootstrap/ways": [{ways: now}],
       "/bootstrap/preview": [{ways: {...now, link: undefined, preview}, shown: 4}, {ways: {...now, link: undefined, preview: ["  Link for the CYFR app: off → on"]}, shown: 5}],
-      "/bootstrap/change": [{ways: {...now, said: ["The CYFR app no longer reaches this server through its link."], link: {state: "off"}}}, {ways: {...now, link: undefined, error: refused}}]}})
+      "/bootstrap/change": [{ways: {...now, said: ["The CYFR app no longer reaches this server through its link."], link: {state: "off"}}}, {ways: {...now, link: {state: "off"}, error: refused}}]}})
   $("here").fire("click")
   await settled()
   $("wayin").fire("click")
@@ -772,7 +772,8 @@ test("Ways in shows the link with its QR code, and its switch turns it off as a 
   assert.deepEqual([$("linkis").textContent, $("linkline").hidden, $("linktext").hidden, $("linkqr").hidden], ["off", true, true, true])
   assert.equal($("linkswitch").textContent, "Turn the link on")
 
-  // Turning it on again is refused: the link the change read last stays.
+  // Turning it on again is refused with nothing moved: the link is as the
+  // refusal says, off.
   $("linkswitch").fire("click")
   await settled()
   assert.deepEqual(went.asked.at(-1), ["/bootstrap/preview", {picks: 0, way: {link: "on"}}])
@@ -780,6 +781,31 @@ test("Ways in shows the link with its QR code, and its switch turns it off as a 
   await settled()
   assert.equal($("notice").textContent, refused)
   assert.deepEqual([$("linkis").textContent, $("linkswitch").textContent], ["off", "Turn the link on"])
+})
+
+// A change of the link refused because the link moved since the preview
+// (turned off at a terminal) says the link as it is now: off, its text and
+// QR code gone, and the switch turns it on.
+test("Ways in says the link as a refused change finds it, when the link moved since the preview", async () => {
+  const kinds = [{kind: "none", who: "only this computer"}]
+  const on = {state: "on", line: "To reach this server from the CYFR app, scan this code there or paste this link: ", text: "cyfr://link/1/4000/abc", size: 25, path: "M4 4h1v1h-1z"}
+  const now = {kind: "none", private: "http://h-xeypbemm44chehc5.localhost:4000", kinds, link: on}
+  const refused = "The link for the CYFR app is off already. Nothing was changed."
+  const {$} = await chooser("", {folder: "/home/ada/cyfr", found: true}, {}, "#road=words", {docker: [{docker: {ready: true}}],
+    setup: {"/bootstrap/ways": [{ways: now}],
+      "/bootstrap/preview": [{ways: {...now, link: undefined, preview: ["  Link for the CYFR app: on → off"]}, shown: 2}],
+      "/bootstrap/change": [{ways: {...now, link: {state: "off"}, error: refused}}]}})
+  $("here").fire("click")
+  await settled()
+  $("wayin").fire("click")
+  await settled()
+  $("linkswitch").fire("click")
+  await settled()
+  $("make").fire("click")
+  await settled()
+  assert.equal($("notice").textContent, refused)
+  assert.deepEqual([$("linkis").textContent, $("linkline").hidden, $("linktext").hidden, $("linkqr").hidden, $("linkswitch").textContent],
+    ["off", true, true, true, "Turn the link on"])
 })
 
 test("Ways in says why there is no link while it is on and the server holds none", async () => {

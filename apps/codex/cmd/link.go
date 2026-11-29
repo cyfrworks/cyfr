@@ -459,8 +459,10 @@ func linkShown(l link.Link, token string) (line, text string) {
 // made as cyfr access link on|off makes it (linkInFolder), any other as
 // cyfr access browser does (accessInFolder); a look, and a change that
 // was made, then carry the link as Ways in shows it (waysLink). A change
-// refused or stopped reads nothing more: a quit before the lock leaves
-// nothing recovered.
+// refused or stopped carries the link's on or off alone, as .env says it
+// then (linkSetting), and takes no lock: a quit before the lock leaves
+// nothing recovered, and a link that moved since the preview is said as
+// it is.
 func waysInFolder(ctx context.Context, dir, step string, asked []string) (*desktop.WaysAnswer, error) {
 	var way desktop.WaysAsk
 	if len(asked) == 1 {
@@ -477,8 +479,12 @@ func waysInFolder(ctx context.Context, dir, step string, asked []string) (*deskt
 	} else {
 		a, err = accessInFolder(ctx, dir, step, asked)
 	}
-	if err == nil && (step == desktop.WaysLook || step == desktop.WaysChange && a.Error == "") {
+	switch {
+	case err != nil:
+	case step == desktop.WaysLook || step == desktop.WaysChange && a.Error == "":
 		a.Link = waysLink(ctx)
+	case step == desktop.WaysChange:
+		a.Link = linkSetting()
 	}
 	return a, err
 }
@@ -543,33 +549,51 @@ func linkChangeInFolder(ctx context.Context, way desktop.WaysAsk, out io.Writer)
 	}, linkSwitched(ctx, out, true))
 }
 
-// waysLink is the link for the CYFR app as Ways in shows it: on or off
-// as .env says, read without the lock, and while it is on the link the
-// server holds now, read once under the lock as cyfr access link show
-// reads it, or why it holds none. What cannot be read at all is said in
-// Why, with no state.
+// linkSetting is the link's on or off as .env says it, read without the
+// lock; what cannot be read is said in Why, with no state.
+func linkSetting() *desktop.WaysLink {
+	e, err := openEngine(".")
+	if err != nil {
+		return linkUnread(engineFailure(err))
+	}
+	head, err := e.Head()
+	switch {
+	case err != nil:
+		return linkUnread(engineFailure(err))
+	case head.Link():
+		return &desktop.WaysLink{State: access.LinkOn}
+	}
+	return &desktop.WaysLink{State: access.LinkOff}
+}
+
+// linkUnread is a link whose setting could not be read, and why.
+func linkUnread(err error) *desktop.WaysLink {
+	return &desktop.WaysLink{Why: "How the link is set could not be read (" + err.Error() + ")."}
+}
+
+// waysLink is the link for the CYFR app as Ways in shows it: its setting
+// (linkSetting), and while it is on the link the server holds now, read
+// once under the lock as cyfr access link show reads it, or why it holds
+// none. The lock is taken without recovery, as a look for the setup token
+// takes it (lookForToken): opening Ways in finishes no change a command
+// lost, which only a command does, saying what it recovered.
 func waysLink(ctx context.Context) *desktop.WaysLink {
-	unread := func(err error) *desktop.WaysLink {
-		return &desktop.WaysLink{Why: "How the link is set could not be read (" + err.Error() + ")."}
+	if w := linkSetting(); w.State != access.LinkOn {
+		return w
 	}
 	e, err := openEngine(".")
 	if err != nil {
-		return unread(engineFailure(err))
+		return linkUnread(engineFailure(err))
 	}
-	if head, err := e.Head(); err != nil {
-		return unread(engineFailure(err))
-	} else if !head.Link() {
-		return &desktop.WaysLink{State: access.LinkOff}
-	}
-	e, unlock, _, err := lockedEngine(ctx, e, "access link show", io.Discard)
+	unlock, err := e.Lock("access link show")
 	if err != nil {
-		return unread(err)
+		return linkUnread(engineFailure(err))
 	}
 	defer unlock()
 	head, err := e.Head()
 	switch {
 	case err != nil:
-		return unread(engineFailure(err))
+		return linkUnread(engineFailure(err))
 	case !head.Link():
 		return &desktop.WaysLink{State: access.LinkOff}
 	}

@@ -228,7 +228,7 @@ func TestAChangeNeedsDockerHere(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "Docker here runs containers on another computer, so CYFR cannot be set up on this one with it. Nothing was written"
-	if made.Error != want || s.locks != 0 || len(s.switches) != 0 {
+	if made.Error != want || s.locks != 0 || len(s.switches) != 0 || !reflect.DeepEqual(made.Link, &desktop.WaysLink{State: access.LinkOn}) {
 		t.Fatalf("with Docker elsewhere the change answered %+v after %d locks and %d switches", *made, s.locks, len(s.switches))
 	}
 }
@@ -380,12 +380,18 @@ func TestWaysInTurnsTheLinkOffAndOnThroughTheEngine(t *testing.T) {
 		return &desktop.WaysLink{State: access.LinkOn, Line: line, Text: text, Size: size, Path: path}
 	}
 
+	logged := len(s.log())
 	now, err := waysWork(t, desktop.WaysLook, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := shownLink(reachLine, l.String()); !reflect.DeepEqual(now.Link, want) {
 		t.Fatalf("look showed the link %+v, want %+v", now.Link, want)
+	}
+	// The look reads the link under the lock and recovers nothing: a change
+	// a command lost is left to a command, which says what it recovered.
+	if looked := s.log()[logged:]; !slices.Contains(looked, "ENGINE lock access link show") || slices.Contains(looked, "ENGINE resume") {
+		t.Fatalf("the look did\n%s", strings.Join(looked, "\n"))
 	}
 
 	off := desktop.WaysAsk{Way: desktop.Way{Link: access.LinkOff}}
@@ -460,6 +466,17 @@ func TestWaysInTurnsTheLinkOffAndOnThroughTheEngine(t *testing.T) {
 	want := &desktop.WaysLink{State: access.LinkOn, Why: "The link is on, but not connected yet (the link service has not given the server its link). Open Ways in again in a minute; Open CYFR starts CYFR if it is stopped."}
 	if err != nil || !reflect.DeepEqual(notYet.Link, want) {
 		t.Fatalf("a look while the server holds no link answered %+v, %v", notYet.Link, err)
+	}
+
+	// The link turned off at a terminal while its preview stood: the change
+	// is refused, and says the link as .env has it now.
+	off = shownWay(t, desktop.Way{Link: access.LinkOff})
+	if err := runLink(t.Context(), access.LinkOff, true, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := waysWork(t, desktop.WaysChange, &off)
+	if err != nil || moved.Error != "The link for the CYFR app is off already. Nothing was changed." || !reflect.DeepEqual(moved.Link, &desktop.WaysLink{State: access.LinkOff}) {
+		t.Fatalf("a change of a link that moved answered %+v, %v, the link %+v", moved, err, moved.Link)
 	}
 	if holder := s.engine.held(); holder != "" {
 		t.Errorf("the lock is still held, by %s", holder)
