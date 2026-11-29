@@ -676,7 +676,7 @@ defmodule Cyfr.Boundaries do
           "the session records in words), which decides for itself and " <>
           "admits or signs in only under the door, the setup token or the invitation. " <>
           "`Sanctum.Invitations` is the invitation page's read of who invited and to which " <>
-          "athanor, or that the code admits no one (`lookup/1`), which grants nothing, " <>
+          "athanor, or that the code admits no one (`lookup/2`), which grants nothing, " <>
           "and the hash it keeps (`code_hash/1`). " <>
           "In the console, `Sanctum.ClientIp` is `PrismWeb.AuthHelpers.socket_client_ip/1`: " <>
           "the `/live` socket is handled by the endpoint BEFORE the router, so " <>
@@ -2058,7 +2058,10 @@ defmodule Cyfr.Boundaries do
       open_stream: 3
     ],
     "Sanctum.IdentityFreshness" => [sweep: 1],
-    "Sanctum.Invitations" => [code_hash: 1, lookup: 1],
+    # The invitation page reads an invitation through the peer it came by;
+    # a shared thread's pane shows the link only where its person may
+    # invite.
+    "Sanctum.Invitations" => [code_hash: 1, issuable: 2, lookup: 2],
     # The device list's roster: the tunnel listener decides each peer's
     # reach and tracks its sockets, its control channel answers the link
     # service, the console shows the link and reads a pasted request, and

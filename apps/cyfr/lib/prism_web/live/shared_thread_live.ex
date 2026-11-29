@@ -72,6 +72,7 @@ defmodule PrismWeb.SharedThreadLive do
       |> assign(:invite_link, nil)
       |> assign(:invite_local, false)
       |> assign(:inviting?, false)
+      |> assign(:may_invite?, false)
       |> assign(:server_link, nil)
       |> stream_configure(:messages, dom_id: &("shared-m-" <> &1.id))
       |> stream(:messages, [])
@@ -145,9 +146,18 @@ defmodule PrismWeb.SharedThreadLive do
     end)
   end
 
+  # This CYFR's link carries its pre-shared key: it is shown only to a
+  # person who may invite to this thread, by the rule the invitation's
+  # issue would refuse them with.
   def handle_event("toggle_invite", _params, socket) do
+    may_invite? =
+      Sanctum.Invitations.issuable(socket.assigns.context, socket.assigns.thread_id) == :ok
+
     {:noreply,
-     socket |> update(:inviting?, &(not &1)) |> assign(:server_link, Sanctum.Link.link())}
+     socket
+     |> update(:inviting?, &(not &1))
+     |> assign(:may_invite?, may_invite?)
+     |> assign(:server_link, if(may_invite?, do: Sanctum.Link.link()))}
   end
 
   # With the request the newcomer's CYFR app shows, the invitation is a
@@ -503,7 +513,7 @@ defmodule PrismWeb.SharedThreadLive do
           </button>
         </form>
         <p
-          :if={@inviting? and @thread != nil and is_nil(@gone)}
+          :if={@inviting? and @may_invite? and @thread != nil and is_nil(@gone)}
           id="shared-invite-private"
           class="text-xs text-gray-400"
         >

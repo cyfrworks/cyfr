@@ -33,7 +33,8 @@ defmodule PrismWeb.LinkScreensTest do
   The screens of the link's device list. Settings' invitation form and a
   shared thread's invite form show this server's link, and with an
   installation's request make a private invitation, showing the link it
-  was answered as. The Devices panel allows an installation: a pasted
+  was answered as, and a thread where no invitation is made shows no
+  link. The Devices panel allows an installation: a pasted
   request goes through its confirmation and is listed as **CYFR app**
   with its code; a typed code shows the check of the request it names and
   **Allow this installation**, which allows that request.
@@ -130,6 +131,27 @@ defmodule PrismWeb.LinkScreensTest do
                Arca.Repo.all(from(i in Invitation, where: i.thread_id == ^thread.id))
 
       assert Link.reach(hex(key)) == {:standing, nil}
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The link carries its pre-shared key: a thread where no invitation is
+    # made shows none, even to an event the page never offered.
+    test "an archived thread, where no invitation is made, shows no link", %{conn: conn} do
+      link!(@link)
+      alice = test_user()
+      {:ok, thread} = Sanctum.SharedThreads.create(alice.user_id, "Link #{alice.namespace}")
+      {:ok, _archived} = Sanctum.SharedThreads.archive(alice.user_id, thread.id)
+
+      {:ok, pane, _html} =
+        conn
+        |> log_in_user(alice)
+        |> live_isolated(PrismWeb.SharedThreadLive, session: %{"thread_id" => thread.id})
+
+      render_click(pane, "toggle_invite", %{})
+
+      refute has_element?(pane, "#shared-invite-server-link")
+      refute has_element?(pane, "#shared-invite-private")
+      refute render(pane) =~ @link
       Cyfr.Test.Sandbox.end_views()
     end
   end

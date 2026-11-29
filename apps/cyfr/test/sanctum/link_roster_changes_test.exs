@@ -15,7 +15,9 @@ defmodule Sanctum.LinkRosterChangesTest do
   key alone and at once, though it was refused a moment before, is
   answered as the link with `/invite#<code>`, is refused while no link
   was received, and its redemption, by a newcomer or by a person already
-  here, lists the installation in the redeemer's athanor. Every transition that ends an installation's standing or
+  here, lists the installation in the redeemer's athanor; it is redeemed
+  through that installation alone, and anywhere else is no invitation and
+  stays unspent. Every transition that ends an installation's standing or
   a private invitation's (a denial, an allow, the administrator's mark
   taken, a thread archived) ends what the key holds open, tells the link
   service to drop it and refuses it at once.
@@ -191,6 +193,20 @@ defmodule Sanctum.LinkRosterChangesTest do
     assert Link.reach(peer) == :refused
   end
 
+  # A sign-in answered at `entry`, through `peer` when it is the
+  # tunnel's, under `admission`, by a new account: what SignIn.answer/3
+  # answers.
+  defp answered(dir, admission, entry, opts) do
+    account = DirectoryServer.add_passkey!(dir.dir, DirectoryServer.account!(dir.dir, dir.url))
+    binding = {:browser, "link-roster-#{System.unique_integer([:positive])}"}
+
+    {:ok, %{request: request}} =
+      SignIn.request(:sign_in, binding, admission: admission, entry: entry)
+
+    answer = DirectoryServer.passkey_answer(request, account, hd(account.passkeys))
+    SignIn.answer(answer, binding, Keyword.put(opts, :entry, entry))
+  end
+
   describe "setup" do
     test "through the tunnel lists the peer's installation in the first person's athanor, " <>
            "and the peer then stands on that row",
@@ -348,7 +364,7 @@ defmodule Sanctum.LinkRosterChangesTest do
       assert Link.reach(peer) == {:standing, nil}
 
       assert {:ok, %{person: %{id: user_id, admission: "invitation"}}} =
-               Sanctum.Newcomer.admit({:invitation, hash}, account!(dir))
+               Sanctum.Newcomer.admit({:invitation, hash}, account!(dir), peer: peer)
 
       athanor_id = athanor_of(user_id)
 
@@ -383,7 +399,7 @@ defmodule Sanctum.LinkRosterChangesTest do
       assert Link.reach(peer) == {:standing, nil}
 
       assert {:ok, %{redeemed_by: redeemed_by}} =
-               Sanctum.Invitations.redeem_for(hash, person.id)
+               Sanctum.Invitations.redeem_for(hash, person.id, peer)
 
       assert redeemed_by == person.id
       athanor_id = athanor_of(person.id)
@@ -394,6 +410,84 @@ defmodule Sanctum.LinkRosterChangesTest do
       assert row.user_id == person.id
       assert Link.reach(peer) == {:standing, row.id}
       assert %{redeemed_at: %DateTime{}} = Arca.Repo.get!(Invitation, invitation.id)
+    end
+  end
+
+  describe "a private invitation is redeemed through its installation alone" do
+    setup do
+      first = People.first!()
+      %{first: first, ctx: admin(first.id)}
+    end
+
+    test "by a newcomer: with no peer or another's it is no invitation and stays unspent, " <>
+           "and through its own installation it admits",
+         %{dir: dir, ctx: ctx} do
+      key = key()
+      peer = hex(key)
+      other = hex(key())
+      %{invitation: invitation, hash: hash, code: code} = private!(ctx, key)
+
+      # The invitation page, as it reads the code.
+      assert {:error, :invitation_invalid} = Sanctum.Invitations.lookup(code, nil)
+      assert {:error, :invitation_invalid} = Sanctum.Invitations.lookup(code, other)
+      assert {:ok, _shown} = Sanctum.Invitations.lookup(code, peer)
+
+      for wrong <- [nil, other] do
+        assert {:error, :invitation_invalid} =
+                 Sanctum.Newcomer.admit({:invitation, hash}, account!(dir), peer: wrong)
+      end
+
+      assert %{redeemed_by: nil} = Arca.Repo.get!(Invitation, invitation.id)
+      assert installs() == []
+
+      assert {:ok, %{person: %{id: user_id}}} =
+               Sanctum.Newcomer.admit({:invitation, hash}, account!(dir), peer: peer)
+
+      assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Invitation, invitation.id)
+    end
+
+    test "by a sign-in: on this machine's own entry, though it names the peer, and through " <>
+           "another peer it is refused, and through its own installation it signs the " <>
+           "newcomer in",
+         %{dir: dir, ctx: ctx} do
+      key = key()
+      peer = hex(key)
+      %{invitation: invitation, hash: hash} = private!(ctx, key)
+
+      assert {:error, :invitation_invalid} =
+               answered(dir, {:invitation, hash}, :loopback, peer: peer)
+
+      assert {:error, :invitation_invalid} =
+               answered(dir, {:invitation, hash}, :tunnel, peer: hex(key()))
+
+      assert %{redeemed_by: nil} = Arca.Repo.get!(Invitation, invitation.id)
+
+      assert {:ok, %{user: %{id: user_id}}} =
+               answered(dir, {:invitation, hash}, :tunnel, peer: peer)
+
+      assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Invitation, invitation.id)
+    end
+
+    test "by a person already here: with no peer or another's it is no invitation and " <>
+           "stays unspent, and through its own installation it is spent",
+         %{first: first, ctx: ctx} do
+      {:ok, _allow} = Sanctum.Door.Store.allow("wildcard", "*", first.id)
+      person = person!()
+      key = key()
+      %{invitation: invitation, hash: hash} = private!(ctx, key)
+
+      for wrong <- [nil, hex(key())] do
+        assert {:error, :invitation_invalid} =
+                 Sanctum.Invitations.redeem_for(hash, person.id, wrong)
+      end
+
+      assert %{redeemed_by: nil} = Arca.Repo.get!(Invitation, invitation.id)
+      assert installs() == []
+
+      assert {:ok, %{redeemed_by: redeemed_by}} =
+               Sanctum.Invitations.redeem_for(hash, person.id, hex(key))
+
+      assert redeemed_by == person.id
     end
   end
 

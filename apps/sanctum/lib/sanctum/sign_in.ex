@@ -90,7 +90,7 @@ defmodule Sanctum.SignIn do
        * `:sign_in` asks about the identifier's person here. A person this
          CYFR holds is asked about by the door (`Sanctum.Door.sign_in/1`);
          one an invitation came with redeems it first
-         (`Sanctum.Invitations.redeem_for/2`), and an invitation that can
+         (`Sanctum.Invitations.redeem_for/3`), and an invitation that can
          no longer be used grants nothing: a person the door admits anyway
          is signed in, anyone else is refused `:invitation_invalid`. A new
          person is admitted under the request's admission or the door
@@ -1097,7 +1097,7 @@ defmodule Sanctum.SignIn do
   # setup, which lists that installation (`Sanctum.Newcomer.admit/3`).
   defp signed_in(identifier, admission, head, also, opts) do
     case Users.get_by_identifier(identifier) do
-      {:ok, user} -> with {:ok, user} <- admitted(user, admission), do: also(also, user)
+      {:ok, user} -> with {:ok, user} <- redeemed(user, admission, opts), do: also(also, user)
       {:error, :not_found} -> newcomer(identifier, admission, head, also, tunnel_peer(opts))
       {:error, _unanswered} -> {:error, :unavailable}
     end
@@ -1110,10 +1110,11 @@ defmodule Sanctum.SignIn do
   end
 
   # A person this CYFR holds, with the invitation they came with redeemed
-  # first. An invitation that can no longer be used grants nothing: the
-  # door decides, and a person it refuses is told the invitation failed.
-  defp admitted(user, {:invitation, hash}) do
-    case Sanctum.Invitations.redeem_for(hash, user.id) do
+  # first, through the tunnel peer the answer came by. An invitation that
+  # can no longer be used grants nothing: the door decides, and a person
+  # it refuses is told the invitation failed.
+  defp redeemed(user, {:invitation, hash}, opts) do
+    case Sanctum.Invitations.redeem_for(hash, user.id, tunnel_peer(opts)) do
       {:ok, _redeemed} ->
         admitted(user, nil)
 
@@ -1131,6 +1132,8 @@ defmodule Sanctum.SignIn do
         {:error, :unavailable}
     end
   end
+
+  defp redeemed(user, admission, _opts), do: admitted(user, admission)
 
   defp admitted(%{status: "active"} = user, _admission) do
     with {:ok, :allowed} <- Sanctum.Door.sign_in(user), do: unlocked(user.id)
