@@ -455,6 +455,9 @@ type AttemptOptions struct {
 	// Parent, when given, makes the attempt that parent's child, of its
 	// athanor and root.
 	Parent *Attempt
+	// Intercepted are the actions the assignment names as intercepted:
+	// a formula's children the runner runs itself (execution.run).
+	Intercepted []string
 }
 
 // Attempt is an attempt as CYFR mints one: its assignment, signed (the
@@ -517,6 +520,10 @@ func (h *Host) Attempt(o AttemptOptions) Attempt {
 	attempt := "att_" + id()
 	root := execution
 	inputSum := sha256.Sum256(o.Input)
+	intercepted := []any{}
+	for _, action := range o.Intercepted {
+		intercepted = append(intercepted, action)
+	}
 	payload := map[string]any{
 		"v": 1, "generation": generation, "service": o.Service, "boot": o.Boot, "member": h.Member,
 		"issued_at": now, "claim_by": now + 30_000, "execution_id": execution, "attempt": attempt, "fence": 1,
@@ -526,7 +533,7 @@ func (h *Host) Attempt(o AttemptOptions) Attempt {
 		"component":    map[string]any{"ref": o.Type + ":local.fixture-" + strconv.Itoa(seq) + ":0.1.0", "type": o.Type, "digest": digest, "declared_needs": []any{}},
 		"input_digest": "sha256:" + hex.EncodeToString(inputSum[:]),
 		"timeout_ms":   uint64(o.Timeout.Milliseconds()), "deadline": now + uint64(o.Timeout.Milliseconds()),
-		"lease_until": now + 60_000, "intercepted": []any{},
+		"lease_until": now + 60_000, "intercepted": intercepted,
 	}
 	if !o.NoHostURL {
 		payload["host_url"] = h.URL
@@ -583,8 +590,8 @@ func authorityOf(o AttemptOptions) map[string]any {
 }
 
 // Admitted is the answer to the parent's admit_child that admits child: its
-// assignment and its keys sealed under its parent's seal key, as CYFR
-// seals them.
+// assignment, its keys sealed under its parent's seal key, as CYFR seals
+// them, its input and no vault fields.
 func Admitted(t testing.TB, parent, child Attempt) Answer {
 	t.Helper()
 	named, err := wirejson.Write(map[string]any(child.Keys.Attempt))
@@ -601,7 +608,8 @@ func Admitted(t testing.TB, parent, child Attempt) Answer {
 	if keys, err := workerauth.OpenAttemptKeys(parent.Keys.Seal, sealed); err != nil || !keys.Call.Equal(child.Keys.Call) {
 		t.Fatalf("the child's keys do not open under its parent's: %v", err)
 	}
-	return Ok(map[string]any{"assignment": child.Assignment.Token, "attempt_keys": sealed})
+	return Ok(map[string]any{"assignment": child.Assignment.Token, "attempt_keys": sealed,
+		"input": string(child.Input), "secrets": map[string]any{}})
 }
 
 // Token is payload's assignment token: its JSON and a MAC of 32 bytes,
