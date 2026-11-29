@@ -282,7 +282,7 @@ defmodule Sanctum.LinkTest do
       {:ok, row} =
         Arca.PairedClients.record_install(actor(athanor_id), %{user_id: user_id, tunnel_key: key})
 
-      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, :control, nil)
+      :ok = Link.channel_open("cyfr://link/1/4000/test")
       :ok = Link.reconcile(%{hex(key) => "relay"})
       refute_received {:link_drop, _peer}
 
@@ -334,6 +334,63 @@ defmodule Sanctum.LinkTest do
     defp name_of(user_id) do
       {:ok, user} = Sanctum.Tenancy.Users.get(user_id)
       user.namespace
+    end
+
+    # A control channel that received `text` and reconciles each report it
+    # is handed, from its own process, as the tunnel listener's does.
+    defp reporting!(text) do
+      test = self()
+
+      pid =
+        spawn(fn ->
+          :ok = Link.channel_open(text)
+          send(test, {:opened, self()})
+          reporting()
+        end)
+
+      on_exit(fn -> Process.exit(pid, :kill) end)
+      assert_receive {:opened, ^pid}
+      pid
+    end
+
+    defp reporting do
+      receive do
+        {:report, paths, from} ->
+          :ok = Link.reconcile(paths)
+          send(from, {:reported, self()})
+          reporting()
+      end
+    end
+
+    defp report!(channel, paths) do
+      send(channel, {:report, paths, self()})
+      assert_receive {:reported, ^channel}
+    end
+
+    test "a report is its channel's own: a channel that opens reads every installation not " <>
+           "connected until its first report, and none is connected once every channel ended" do
+      {ada, ada_athanor} = person()
+      {_id, peer} = install!(ada, ada_athanor)
+
+      first = reporting!("cyfr://link/1/4000/first")
+      assert Link.path(peer) == nil
+      report!(first, %{peer => "direct"})
+      assert Link.path(peer) == "direct"
+
+      second = reporting!("cyfr://link/1/4000/second")
+      assert Link.path(peer) == nil
+      report!(second, %{peer => "relay"})
+      assert Link.path(peer) == "relay"
+
+      ended!(first, fn -> Process.exit(first, :kill) end)
+      assert Link.path(peer) == "relay"
+      ended!(second, fn -> Process.exit(second, :kill) end)
+      assert Link.path(peer) == nil
+
+      third = reporting!("cyfr://link/1/4000/third")
+      assert Link.path(peer) == nil
+      report!(third, %{})
+      assert Link.path(peer) == nil
     end
 
     test "a person's list gives each of their installations the path the link service last " <>

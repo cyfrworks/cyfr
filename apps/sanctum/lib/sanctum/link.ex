@@ -79,7 +79,7 @@ defmodule Sanctum.Link do
   report is kept, so a change of every peer's standing reads the peers
   the service holds as well as the sockets (`changed_all/0`), and so the
   device list says the path each installation's connection takes
-  (`path/1`). The link
+  (`path/1`); a report is its channel's own and ends with it. The link
   the service sends when its channel opens is the value of that
   channel's registration, so it ends with the channel's process, a kill
   included: `link/0` answers the newest open channel's link, and `nil`
@@ -344,41 +344,61 @@ defmodule Sanctum.Link do
     tracked = Registry.select(@peers, [{{:"$1", :_, :_}, [], [:"$1"]}])
 
     reported =
-      case lookup(:reported) do
-        paths when is_map(paths) -> Map.keys(paths)
-        nil -> []
-      end
+      for {_opened, _text, {_number, paths}} <- open_channels(), peer <- Map.keys(paths), do: peer
 
     changed(tracked ++ reported)
   end
 
   @doc """
-  The control channel's `peers`, each reported peer with its path: every
-  one that is refused is dropped. A provisional peer, served the setup
-  surface while no person is set up, is kept. The report replaces the one
-  before it, kept for `changed_all/0` and `path/1`.
+  The control channel's `peers`, each reported peer with its path, from
+  the channel's own process: every one that is refused is dropped. A
+  provisional peer, served the setup surface while no person is set up,
+  is kept. The report replaces the channel's one before it, kept with its
+  link in its registration (`channel_open/1`) for `changed_all/0` and
+  `path/1`, so it ends with the channel.
   """
   @spec reconcile(%{ClientIp.peer() => path()}) :: :ok
   def reconcile(paths) when is_map(paths) do
     paths = Map.filter(paths, fn {peer, path} -> ClientIp.peer?(peer) and path in @paths end)
-    :ets.insert(@memo, {:reported, paths})
+
+    keep_report(paths)
     for {peer, _path} <- paths, refused?(peer), do: drop(peer)
     :ok
   end
 
+  # The calling channel's report replaces its last one. Its registration
+  # is a duplicate key's, which takes no update in place: the new one is
+  # registered before the old one, named by its own number, is removed,
+  # so the channel is never absent. A process that is no open channel
+  # keeps no report.
+  defp keep_report(paths) do
+    case for(
+           {pid, {_o, _t, {_n, _p}} = held} <- Registry.lookup(@channels, :control),
+           pid == self(),
+           do: held
+         ) do
+      [{opened, text, {number, _paths}} | _rest] ->
+        {:ok, _owner} =
+          Registry.register(@channels, :control, {opened, text, {System.unique_integer(), paths}})
+
+        Registry.unregister_match(@channels, :control, {opened, text, {number, :_}})
+
+      [] ->
+        :ok
+    end
+  end
+
   @doc """
-  The path the connection of the peer `peer` takes, as the link service's
-  last report gave it (`t:path/0`), or `nil`: not connected, for a peer
-  that report did not carry, and for every peer while no control channel
-  is open (`link/0`), since a report outlives the channel that sent it.
+  The path the connection of the peer `peer` takes, as the newest open
+  control channel's last report gave it (`t:path/0`), or `nil`: not
+  connected, for a peer that report did not carry, for every peer before
+  that channel's first report, and while no channel is open.
   """
   @spec path(ClientIp.peer()) :: path() | nil
   def path(peer) do
-    with text when is_binary(text) <- link(),
-         paths when is_map(paths) <- lookup(:reported) do
-      Map.get(paths, peer)
-    else
-      _not_connected -> nil
+    case newest_channel() do
+      {_opened, _text, {_number, paths}} -> Map.get(paths, peer)
+      nil -> nil
     end
   end
 
@@ -397,14 +417,19 @@ defmodule Sanctum.Link do
 
   @doc """
   Register the calling process as an open control channel, holding the
-  link it received for as long as the process lives. A channel receives
+  link it received, and its peers' report once it sends one
+  (`reconcile/1`), for as long as the process lives. A channel receives
   one link (`CyfrWeb.Ingress.LinkControl`); a new link comes with a new
-  channel.
+  channel, which has reported nothing yet.
   """
   @spec channel_open(String.t()) :: :ok
   def channel_open(link) when is_binary(link) do
     {:ok, _owner} =
-      Registry.register(@channels, :control, {System.unique_integer([:monotonic]), link})
+      Registry.register(
+        @channels,
+        :control,
+        {System.unique_integer([:monotonic]), link, {System.unique_integer(), %{}}}
+      )
 
     :ok
   end
@@ -412,16 +437,26 @@ defmodule Sanctum.Link do
   @doc "The link of the newest open control channel, or `nil` while none is open."
   @spec link() :: String.t() | nil
   def link do
-    # The registry removes an ended process's entry after it ends, not as
-    # it does, so a channel's link is answered only while it lives.
-    held =
-      for {pid, {opened, text}} <- Registry.lookup(@channels, :control),
-          Process.alive?(pid),
-          do: {opened, text}
+    case newest_channel() do
+      {_opened, text, _paths} -> text
+      nil -> nil
+    end
+  end
 
-    case held do
+  # The open control channels, each when it opened, its link and its last
+  # report. The registry removes an ended process's entry after it ends,
+  # not as it does, so a channel counts only while it lives.
+  defp open_channels do
+    for {pid, {_opened, _text, {_number, _paths}} = channel} <-
+          Registry.lookup(@channels, :control),
+        Process.alive?(pid),
+        do: channel
+  end
+
+  defp newest_channel do
+    case open_channels() do
       [] -> nil
-      _open -> held |> Enum.max_by(fn {opened, _text} -> opened end) |> elem(1)
+      open -> Enum.max_by(open, fn {opened, _text, _paths} -> opened end)
     end
   end
 
