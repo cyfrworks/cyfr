@@ -312,17 +312,17 @@ func TestARoomThatCannotBeMeasuredIsSaidAndTheBackupGoesOn(t *testing.T) {
 	keptFile(t, s.addLocus(), signIn, "token-of-the-program")
 	s.answer("du.out", "")
 	s.answer("du.exit", "1")
-	s.answer("du.err", "du: cannot read directory '/var/lib/locus/kept/0a1b/work/private': Input/output error")
+	s.answer("du.err", "du: cannot read directory '/var/lib/locus/kept/0a1b/work/a-person-s-folder': Input/output error")
 	out, err := s.backup()
 	if err != nil {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "cyfr backup could not measure the room the snapshot needs (") || !strings.Contains(out, "so it goes on without that check.") || strings.Contains(out, "private") || strings.Contains(out, "never ran") {
+	if !strings.Contains(out, "cyfr backup could not measure the room the snapshot needs (") || !strings.Contains(out, "so it goes on without that check.") || strings.Contains(out, "a-person-s-folder") || strings.Contains(out, "never ran") {
 		t.Errorf("the backup said\n%s", out)
 	}
 	logs, _ := filepath.Glob(filepath.Join(s.project, "backups", "cyfr-backup-*.log"))
 	// By its name: macOS's temporary folder is reached through a link.
-	if len(logs) != 1 || !strings.Contains(out, filepath.Base(logs[0])+")") || !strings.Contains(read(t, logs[0]), "work/private") {
+	if len(logs) != 1 || !strings.Contains(out, filepath.Base(logs[0])+")") || !strings.Contains(read(t, logs[0]), "work/a-person-s-folder") {
 		t.Errorf("the measure's own lines are not kept in the one file the backup names: %v\n%s", logs, out)
 	}
 	if info, err := os.Stat(logs[0]); err != nil || info.Mode().Perm() != 0o600 {
