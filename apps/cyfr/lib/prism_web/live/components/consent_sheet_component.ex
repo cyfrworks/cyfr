@@ -2684,8 +2684,7 @@ defmodule PrismWeb.ConsentSheetComponent do
   end
 
   defp left_out_line([_one]),
-    do:
-      "One box marked not in your grant is still unticked: Grant as it stands leaves it out."
+    do: "One box marked not in your grant is still unticked: Grant as it stands leaves it out."
 
   defp left_out_line(values),
     do:
