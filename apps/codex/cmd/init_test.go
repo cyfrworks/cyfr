@@ -253,6 +253,7 @@ func TestInitOnADevBuildSaysWhereTheScaffoldComesFrom(t *testing.T) {
 func TestANewCYFRSwitchesThroughTheRealEngineAndHostDocker(t *testing.T) {
 	requireCompose(t)
 	newInitProject(t)
+	holdShippedCompose(t)
 	useRealEngine(t, nil)
 	var out bytes.Buffer
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

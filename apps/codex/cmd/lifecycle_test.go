@@ -323,6 +323,7 @@ func writeTemp(t *testing.T, name, text string) string {
 // itself, then the access engine's switch of the stopped stack.
 func TestANewCYFRWritesThePublicURLItsAddressImplies(t *testing.T) {
 	newInitProject(t)
+	holdShippedCompose(t)
 	useRealEngine(t, &stoppedDocker{})
 	var out bytes.Buffer
 	if err := initThenPublic(context.Background(), "", &out); err != nil {

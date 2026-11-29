@@ -733,6 +733,16 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	if err := checkTailnetOptions(browser, o); err != nil {
 		return err
 	}
+	// Before .env is read: a folder whose .env has no stack beside it
+	// would take a change no start can make.
+	if !access.HasComposeFile(".") {
+		return fmt.Errorf("There is no CYFR in this directory, so nothing was changed: it holds no compose file (%s). Run 'cyfr access browser' in CYFR's directory, the one that holds its docker-compose.yml, or 'cyfr init' here to make one", strings.Join(access.ComposeMainFiles, ", "))
+	}
+	// As setup's run and the app's change: this computer's own Docker,
+	// before anything is joined, recovered or written.
+	if err := dockerAnswersHere(ctx); err != nil {
+		return err
+	}
 	target := access.Target{Browser: browser, Domain: o.domain, ACMEEmail: o.acmeEmail, Publish: o.publish}
 	key, err := readAuthKey(o.keyFile)
 	if err != nil {
