@@ -91,14 +91,14 @@ class Keeper(unittest.TestCase):
 class ReleaseIdentity(unittest.TestCase):
     def test_no_service_vm_fails_the_identity(self):
         with self.assertRaises(SystemExit):
-            memory.release_identity(FakeStack(answer(0, ""), role=None))
+            memory.role_identity(FakeStack(answer(0, ""), role=None))
 
     def test_a_failed_start_time_read_fails_the_identity(self):
         with self.assertRaises(SystemExit):
-            memory.release_identity(FakeStack(answer(1, "")))
+            memory.role_identity(FakeStack(answer(1, "")))
 
     def test_the_identity_that_was_read_is_the_control(self):
-        self.assertEqual(memory.release_identity(FakeStack(answer(0, "812345\n"))), (4242, "812345"))
+        self.assertEqual(memory.role_identity(FakeStack(answer(0, "812345\n"))), (4242, "812345"))
 
 
 class ProcessProbe(unittest.TestCase):

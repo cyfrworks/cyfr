@@ -47,7 +47,7 @@ scrubbed, the container's CPU flat).
   of the pool's work (the service recreated with a work sized for the
   case), and a formula whose children, each within the memory the engine
   lets it have, hold more than the bound together in its runner ends with
-  that runner there, the sibling, the release and the container
+  that runner there, the sibling, the runtime role and the container
   untouched; without the `writable-cgroups=true` security option no runner
   starts at all (memory.py, whose cases these are). The runtime's report
   on the pool wire holds its runners alone, under its own pool key alone
@@ -116,7 +116,7 @@ scrubbed, the container's CPU flat).
   and printed beside what it held whether it holds
   or not;
   no out-of-memory event is counted in the group or the container, and
-  the release and container are untouched; each refusal reaches its
+  the runtime role and container are untouched; each refusal reaches its
   runner, which asks once more and is answered; every child, the formula
   and the page's reader complete, the page read to its very end.
 
@@ -886,7 +886,7 @@ def test_service_bound(stack, plane):
     sampler = memory.GroupSampler(stack.container, memory.KEEPER_GROUP)
     try:
         container_before = memory.container_memory(stack)
-        release_before = memory.release_identity(stack)
+        role_before = memory.role_identity(stack)
         restarts_before = stack.container_state()["restarts"]
         sampler.start()
         expect(stack.start(formula)[1] == {"v": 3, "ok": True},
@@ -940,8 +940,8 @@ def test_service_bound(stack, plane):
     expect(events and events[0] == events[-1] and container_after["events_local"] == container_before["events_local"],
            "nothing was killed: neither the service's group nor the container counted an out-of-memory event",
            {"group": [events[0], events[-1]] if events else [], "container": [container_before, container_after]})
-    expect(memory.release_identity(stack) == release_before and stack.container_state()["restarts"] == restarts_before,
-           "the service's release and its container were not touched")
+    expect(memory.role_identity(stack) == role_before and stack.container_state()["restarts"] == restarts_before,
+           "the runtime role and its container were not touched")
 
 
 def test_spinning_guest_killed_at_bound(stack, plane):

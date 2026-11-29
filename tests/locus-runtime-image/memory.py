@@ -31,7 +31,7 @@ runner starts.
   every child's; the runner is tainted and never assigned again; its uid
   holds no process, its home is scrubbed and its group is gone; the
   container's memory returns; a sibling runner busy meanwhile keeps its
-  process and completes; the release is not touched; and when the uid is
+  process and completes; the runtime role is not touched; and when the uid is
   next given to a runner, that runner has a home and a group of its own,
   which the ended one left nothing in.
 - `pool`: the service serves the runtime role's report on the pool wire
@@ -207,7 +207,7 @@ def oom_killed_flag(stack):
     return json.loads(run("docker", "inspect", "--format", "{{json .State.OOMKilled}}", stack.container).stdout)
 
 
-def release_identity(stack):
+def role_identity(stack):
     """The runtime role's process as its pid and the kernel's start time for it: a restarted role changes it."""
     pid = stack.service_pid()
     if pid is None:
@@ -483,7 +483,7 @@ def bound_case(stack, plane, bound, count, sibling, release_sibling, sibling_run
            f"call of theirs came from runner {runner['runner']}, and the service holds the formula's attempt and all of theirs",
            {"attempts": stack.attempts(), "children": [plane.seen(None, k["execution_id"]) for k in kids]})
     before = container_memory(stack)
-    release_before = release_identity(stack)
+    role_before = role_identity(stack)
     state_before = stack.container_state()
     flag_before = oom_killed_flag(stack)
     ready = read_group(stack, runner["uid"])
@@ -585,8 +585,8 @@ def bound_case(stack, plane, bound, count, sibling, release_sibling, sibling_run
     expect(after["current"] <= before["current"] + 32 * MIB,
            f"cleanup: the container's memory returned: {mib(before['current'])} before, {mib(sampler.container_peak())} at its peak, "
            f"{mib(after['current'])} after", [before, after])
-    expect(release_identity(stack) == release_before and stack.container_state()["restarts"] == state_before["restarts"],
-           "cleanup: the release and the container were not touched", [release_before, release_identity(stack)])
+    expect(role_identity(stack) == role_before and stack.container_state()["restarts"] == state_before["restarts"],
+           "cleanup: the runtime role and the container were not touched", [role_before, role_identity(stack)])
     # Docker reads the flag from the container's memory.events, which counts
     # a kill in any group below it: a runner ended at its own bound sets it
     # though the container's limit and its release were never touched.

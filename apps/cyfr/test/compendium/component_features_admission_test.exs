@@ -11,7 +11,7 @@ defmodule Compendium.ComponentFeaturesAdmissionTest do
   the same check, except the hostile guests that use a refused feature on
   purpose: refused for its feature, or, for a feature the validator's own
   defaults leave off, as invalid WebAssembly. That the runtime refuses one
-  again before compiling it is `Locus.Runtime.ComponentFeaturesTest`'s.
+  again before compiling it is the runner's (`apps/locus/runner/tests/engine.rs`).
   """
 
   use ExUnit.Case, async: false

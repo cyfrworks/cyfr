@@ -84,7 +84,7 @@ runner's own uid, outside that namespace, may not):
   service's; its namespace has one interface, the loopback, and no route.
 - `descriptors`: a runner's standard descriptors are pipes, its fd 3 is
   its control socket and its fd 4 its relay, another socket, and none of
-  its descriptors reaches the release's run directory or the service's
+  its descriptors reaches the runtime role's run directory or its
   keeper channel.
 - `kill`: a runner killed from outside is gone with every process of its
   uid, its home scrubbed and its group removed, and the pool refills.

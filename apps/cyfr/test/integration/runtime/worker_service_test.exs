@@ -6,7 +6,7 @@ Code.require_file("support/nested_execution_helper.exs", __DIR__)
 defmodule Cyfr.WorkerServiceWireTest do
   @moduledoc """
   The worker service as CYFR drives it, over the wire and with real
-  runners; `Locus.Runtime.WorkerServiceTest` in `apps/locus` is the service's own
+  runners; the Go runtime's tests (`apps/locus/keeper/internal/runtime`) are the service's own
   suite, against a scripted host, and the umbrella runs both in one VM,
   so the two carry different module names.
 
