@@ -8,9 +8,11 @@
 // cookie, a referrer or a secret: every write is self-authenticating.
 //
 // A request with no answer (the network failed, or the server answered
-// 5xx) is `Unreachable`: it may have landed. The page that sent a write
-// then sends the same bytes again, and the directory's `exists` is
-// success; a registry claim is reconciled by reading its handle.
+// 5xx) is `Unreachable`: it may have landed. So is a directory write's
+// answer that is neither its success nor its refusal (an unreadable 200,
+// a page a proxy drew). The page that sent a write then sends the same
+// bytes again, and the directory's `exists` is success; a registry claim
+// is reconciled by reading its handle.
 
 import {Refusal, isDirectoryUrl, isHome, isObject, jcs, refuse} from "./encoding.js"
 import {walk} from "./identity.js"
@@ -95,8 +97,12 @@ export function directory(url, fetchFn) {
   async function write(path, entry) {
     const {status, json} = await call(fetchFn, `${base}${path}`, {method: "POST", body: jcs(entry)})
     if (status === 200 && isObject(json) && ["created", "exists", "accepted"].includes(json.result)) return json
-    const {error, ...detail} = isObject(json) ? json : {}
-    return refuse(typeof error === "string" ? error : "unexpected", detail)
+    // The directory refuses with a 4xx whose body names the refusal
+    // (directory_wire.json); any other answer says nothing of whether the
+    // write landed.
+    if (status < 400 || !isObject(json) || typeof json.error !== "string") throw new Unreachable()
+    const {error, ...detail} = json
+    return refuse(error, detail)
   }
 
   return {

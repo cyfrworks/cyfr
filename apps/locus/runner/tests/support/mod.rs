@@ -400,9 +400,28 @@ pub fn standard(call: &Call, job: &Job) -> Reply {
     }
 }
 
-/// A runner under test and the service end it talks to.
+/// SIGSYS: what the kernel ends a process with on a system call its filter
+/// does not allow (`cyfr_runner::filter`, `SECCOMP_RET_KILL_PROCESS`).
+pub const SIGSYS: i32 = 31;
+
+/// What a runner's death by `signal` means, said so a test's failure names
+/// it: SIGSYS is a system call outside the runner's filter.
+pub fn died_of(signal: i32) -> String {
+    match signal {
+        SIGSYS => "the runner died of SIGSYS: it made a system call outside its filter \
+                   (cyfr_runner::filter), a call its list lacks"
+            .to_owned(),
+        6 => "the runner died of SIGABRT: it aborted".to_owned(),
+        9 => "the runner died of SIGKILL".to_owned(),
+        other => format!("the runner died of signal {other}"),
+    }
+}
+
+/// A runner under test and the service end it talks to. A test that fails
+/// while its runner has died of a signal says which as the service is
+/// dropped, wherever it failed (`died_of`).
 pub struct Service {
-    child: Child,
+    child: Mutex<Child>,
     stdin: Option<Box<dyn std::io::Write + Send>>,
     lines: mpsc::Receiver<String>,
     stderr: Arc<Mutex<Vec<u8>>>,
@@ -560,7 +579,7 @@ impl Service {
         });
         Service {
             stdin: Some(stdin),
-            child,
+            child: Mutex::new(child),
             lines,
             stderr,
             stderr_reader,
@@ -575,7 +594,7 @@ impl Service {
 
     /// The runner's process id.
     pub fn pid(&self) -> u32 {
-        self.child.id()
+        self.child.lock().expect("the runner").id()
     }
 
     /// Send one control line, as given, answering whether it was written
@@ -658,13 +677,25 @@ impl Service {
         }
     }
 
+    /// How the runner ended, when it has died of a signal: said in a test's
+    /// failure (`died_of`).
+    pub fn death(&self) -> Option<String> {
+        let status = self.child.lock().ok()?.try_wait().ok()??;
+        std::os::unix::process::ExitStatusExt::signal(&status).map(died_of)
+    }
+
     /// The next control line the runner writes, read as JSON, within
     /// `within`.
     pub fn line(&self, within: Duration) -> Value {
-        let line = self
-            .lines
-            .recv_timeout(within)
-            .unwrap_or_else(|_| panic!("no line within {within:?}; stderr: {}", self.errors()));
+        let line = self.lines.recv_timeout(within).unwrap_or_else(|_| {
+            panic!(
+                "no line within {within:?}{}; stderr: {}",
+                self.death()
+                    .map(|death| format!(": {death}"))
+                    .unwrap_or_default(),
+                self.errors()
+            )
+        });
         serde_json::from_str(&line).expect("a JSON line")
     }
 
@@ -696,8 +727,17 @@ impl Service {
     pub fn exit(&mut self, within: Duration) -> ExitStatus {
         let until = Instant::now() + within;
         loop {
-            if let Some(status) = self.child.try_wait().expect("the runner's status") {
+            let ended = self.child.lock().expect("the runner").try_wait();
+            if let Some(status) = ended.expect("the runner's status") {
                 self.finish_stderr().expect("collect runner stderr");
+                // No test expects a runner's own filter to end it.
+                assert_ne!(
+                    std::os::unix::process::ExitStatusExt::signal(&status),
+                    Some(SIGSYS),
+                    "{}; stderr: {}",
+                    died_of(SIGSYS),
+                    self.errors()
+                );
                 return status;
             }
             assert!(
@@ -742,8 +782,17 @@ impl Service {
 
 impl Drop for Service {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        // A test failing (an `eventually` that never held, a line or a log
+        // line missing) as its runner lay dead names the death first.
+        if std::thread::panicking()
+            && let Some(death) = self.death()
+        {
+            let _ =
+                std::io::Write::write_all(&mut std::io::stderr(), format!("{death}\n").as_bytes());
+        }
+        let child = self.child.get_mut().expect("the runner");
+        let _ = child.kill();
+        let _ = child.wait();
         let _ = self.finish_stderr();
         let _ = std::fs::remove_dir_all(&self.dir);
     }

@@ -186,11 +186,13 @@ type Sent struct {
 type Try func() (call macenvelope.Message, sent Sent)
 
 // Result is a call's outcome, its answer's reading, and how many times it
-// was posted.
+// was posted. OtherVersion is a call Lost because the host speaks another
+// version of the wire, which its caller logs.
 type Result struct {
-	Outcome Outcome
-	Reading Reading
-	Posted  int
+	Outcome      Outcome
+	Reading      Reading
+	Posted       int
+	OtherVersion bool
 }
 
 // Call makes a call of callback under the attempt's seal key: each try is
@@ -209,9 +211,9 @@ func Call(callback string, seal macenvelope.Key, try Try) (Result, error) {
 	for {
 		call, sent := try()
 		posted++
-		r, outcome, lost := meet(callback, seal, call, sent)
+		r, outcome, lost, other := meet(callback, seal, call, sent)
 		if !lost {
-			return Result{Outcome: outcome, Reading: r, Posted: posted}, nil
+			return Result{Outcome: outcome, Reading: r, Posted: posted, OtherVersion: other}, nil
 		}
 		if class == "never" {
 			return Result{Outcome: Uncertain, Posted: posted}, nil
@@ -222,31 +224,32 @@ func Call(callback string, seal macenvelope.Key, try Try) (Result, error) {
 	}
 }
 
-// meet is what one try's answer comes to, or lost.
-func meet(callback string, seal macenvelope.Key, call macenvelope.Message, sent Sent) (Reading, Outcome, bool) {
+// meet is what one try's answer comes to, or lost, and whether it says the
+// host speaks another version.
+func meet(callback string, seal macenvelope.Key, call macenvelope.Message, sent Sent) (r Reading, outcome Outcome, lost, other bool) {
 	switch {
 	case !sent.Arrived:
-		return Reading{}, 0, true
+		return Reading{}, 0, true, false
 	case sent.Status == 413:
-		return Reading{}, TooLarge, false
+		return Reading{}, TooLarge, false, false
 	case sent.Status != 200:
 		if o, err := wirejson.Object(sent.Body); err == nil && o["error"] == "unknown_version" {
-			return Reading{}, Lost, false
+			return Reading{}, Lost, false, true
 		}
-		return Reading{}, 0, true
+		return Reading{}, 0, true, false
 	}
 	plain, err := workerauth.OpenCall(seal, workerauth.Answer, call, string(sent.Body))
 	if err != nil {
-		return Reading{}, 0, true
+		return Reading{}, 0, true, false
 	}
 	r, ok, final := read(callback, plain)
 	switch {
 	case final:
-		return Reading{}, Lost, false
+		return Reading{}, Lost, false, true
 	case !ok:
-		return Reading{}, 0, true
+		return Reading{}, 0, true, false
 	}
-	return r, Answered, false
+	return r, Answered, false, false
 }
 
 // Bounded is an answer's body as a caller keeps it, read to max bytes:

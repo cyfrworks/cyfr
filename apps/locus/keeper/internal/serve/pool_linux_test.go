@@ -105,7 +105,7 @@ func TestThePoolIsMadeByTheSizingRuleAndBoundLast(t *testing.T) {
 			ordered := &orderedTree{tree: tree}
 			var logged bytes.Buffer
 			rs := roles(c.floor)
-			sizes, err := makePool(logx.NewWriter(&logged, "cyfr-locus", false), ordered, rs, cpus, memory, meminfo, 2304*poolMiB, 800*poolMiB)
+			sizes, err := makePool(logx.NewWriter(&logged, "cyfr-locus", false), ordered, rs, cpus, 2, memory, meminfo, 2304*poolMiB, 800*poolMiB)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -147,6 +147,16 @@ func TestThePoolIsMadeByTheSizingRuleAndBoundLast(t *testing.T) {
 			if warned := strings.Contains(logged.String(), "no memory for work"); warned != (c.warning != "") ||
 				!strings.Contains(logged.String(), c.warning) {
 				t.Errorf("the log %q, want a warning naming %q", logged.String(), c.warning)
+			}
+			// The floor's role's line says its runners' processors, and no
+			// other role's line says any.
+			said := 0
+			if c.floor {
+				said = 1
+			}
+			runners := "role runtime: processors 0.5 for its service and 3.5 for its work, 2 for each of its runners, its spawns' groups in "
+			if strings.Count(logged.String(), runners) != said || strings.Count(logged.String(), "for each of its runners") != said {
+				t.Errorf("the log %q, want the runners' processors said %d times", logged.String(), said)
 			}
 		})
 	}

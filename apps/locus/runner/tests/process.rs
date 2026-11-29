@@ -437,6 +437,58 @@ fn the_relays_end_while_a_guest_runs_ends_the_runner_at_once() {
 }
 
 #[test]
+fn a_relay_socket_the_runner_cannot_connect_to_ends_it_at_its_start_with_78() {
+    // The runner connects before its filter, which allows no `connect`:
+    // a socket nobody listens on ends it at once, before any assign.
+    let dir = std::env::temp_dir().join(format!("cyfr-runner-unheard-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a test folder");
+    let socket = dir.join("nobody.sock");
+    let mut service =
+        Service::start_with(&[("RUNTIME_RELAY_SOCKET", socket.to_str().expect("a path"))]);
+    assert_eq!(service.exit(SOON).code(), Some(78));
+    assert!(
+        service.errors().contains(&format!(
+            "cyfr-runner: the relay socket {} cannot be connected",
+            socket.display()
+        )),
+        "{}",
+        service.errors()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_runner_runs_under_its_own_two_filters() {
+    // clone3's ENOSYS and the list (`cyfr_runner::filter`), on every thread,
+    // above whatever filters this test itself runs under.
+    let own = std::fs::read_to_string("/proc/self/status").expect("this test's status");
+    let beneath: u32 = own
+        .lines()
+        .find_map(|line| line.strip_prefix("Seccomp_filters:"))
+        .map_or(0, |count| count.trim().parse().expect("a count"));
+    let service = Service::start();
+    let pid = service.pid();
+    support::eventually(|| {
+        std::fs::read_dir(format!("/proc/{pid}/task")).map_or(0, Iterator::count) >= 4
+    });
+    for task in std::fs::read_dir(format!("/proc/{pid}/task")).expect("its threads") {
+        let status = std::fs::read_to_string(task.expect("a thread").path().join("status"))
+            .expect("its status");
+        let field = |name: &str| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix(name).map(str::trim).map(str::to_owned))
+        };
+        assert_eq!(field("Seccomp:").as_deref(), Some("2"), "{status}");
+        assert_eq!(
+            field("Seccomp_filters:"),
+            Some((beneath + 2).to_string()),
+            "{status}"
+        );
+    }
+}
+
+#[test]
 fn an_assignment_for_another_service_ends_the_runner_unread() {
     let mut service = Service::start_with(&[("RUNTIME_SERVICE_ID", "wrk_another")]);
     let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
@@ -1840,7 +1892,7 @@ impl tokio::io::AsyncWrite for BrokenPipe {
 #[tokio::test]
 async fn a_complete_the_control_channel_does_not_take_ends_the_runner_unsent() {
     use cyfr_runner::control::{Environment, Lines, Writer};
-    use cyfr_runner::subtree::{RelayAt, serve};
+    use cyfr_runner::subtree::serve;
     let dir = std::env::temp_dir().join(format!("cyfr-runner-broken-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a test folder");
     let socket = dir.join("relay.sock");
@@ -1874,7 +1926,11 @@ async fn a_complete_the_control_channel_does_not_take_ends_the_runner_unsent() {
         engine,
         Lines::new(runner_end),
         Writer::start(BrokenPipe),
-        Some(RelayAt::Socket(socket.display().to_string())),
+        Some(
+            tokio::net::UnixStream::connect(&socket)
+                .await
+                .expect("the relay socket"),
+        ),
     )
     .await;
     // The attempt closed with CYFR; its complete reached no service, so

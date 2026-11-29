@@ -31,6 +31,12 @@ defmodule Cyfr.StackShapeTest do
 
   @root Path.expand("../../../..", __DIR__)
 
+  # The core limit every service runs under, soft and hard: at 1 the
+  # kernel writes no core file and pipes nothing to a piped core_pattern's
+  # collector on the host, which at 0 is given a crashing process's whole
+  # memory.
+  @no_core_dump %{"core" => %{"soft" => 1, "hard" => 1}}
+
   # The hardening the Locus service runs under, beside its tmpfs mounts
   # and volumes, which are the table's (`tmpfs/1`, `locus_volumes/1`).
   @hardening %{
@@ -40,6 +46,7 @@ defmodule Cyfr.StackShapeTest do
     "read_only" => true,
     "ipc" => "none",
     "restart" => "unless-stopped",
+    "ulimits" => @no_core_dump,
     "logging" => %{
       "driver" => "json-file",
       "options" => %{"max-size" => "10m", "max-file" => "3"}
@@ -83,6 +90,10 @@ defmodule Cyfr.StackShapeTest do
     {"LOCUS_RUNTIME_CPU_LIMIT", "4"},
     {"LOCUS_BUILDS_CPU_LIMIT", "2"}
   ]
+
+  # Each runner's processors, which compose forwards with no default of its
+  # own: the keeper's default is the one, `Prima.LocusPool`'s.
+  @runner_processors "LOCUS_RUNTIME_RUNNER_PROCESSORS"
 
   # The files that spell a role's facts, beside docker-compose.yml and the
   # Locus image.
@@ -153,8 +164,8 @@ defmodule Cyfr.StackShapeTest do
       )
   end
 
-  # The keys compose hands Locus, the pool's numbers and each role's
-  # processors: every role's key,
+  # The keys compose hands Locus, the pool's numbers, each role's
+  # processors and each runner's: every role's key,
   # the builds' and the backends' from the names cyfr reads them under.
   defp locus_environment do
     [
@@ -165,7 +176,9 @@ defmodule Cyfr.StackShapeTest do
       "LOCUS_RUNTIME_HOST_API_URL=${LOCUS_RUNTIME_HOST_API_URL:-http://cyfr:${CYFR_HOST_API_PORT:-4300}}",
       "LOCUS_RUNTIME_BIND=0.0.0.0",
       "LOCUS_RUNTIME_PORT=#{LocusRoles.role!(:runtime).port}"
-    ] ++ for({variable, default} <- @bounds, do: "#{variable}=${#{variable}:-#{default}}")
+    ] ++
+      for({variable, default} <- @bounds, do: "#{variable}=${#{variable}:-#{default}}") ++
+      ["#{@runner_processors}=${#{@runner_processors}:-}"]
   end
 
   # The Locus service as compose runs it, by the keys it must hold: the
@@ -247,6 +260,7 @@ defmodule Cyfr.StackShapeTest do
         "retries" => 3
       },
       "restart" => "unless-stopped",
+      "ulimits" => @no_core_dump,
       "logging" => @hardening["logging"],
       "deploy" => %{"resources" => %{"limits" => %{"memory" => "32M"}}}
     }
@@ -1114,17 +1128,19 @@ defmodule Cyfr.StackShapeTest do
     end
   end
 
-  # .env.example documents the pool's numbers and each role's processors,
-  # and .env.locus.example says where they are without setting one, since
-  # compose's environment wins over that file.
-  test "the locus service holds the three keys, the pool's numbers and each role's processors, their one default" do
+  # .env.example documents the pool's numbers, each role's processors and
+  # each runner's, at the keeper's default, and .env.locus.example says
+  # where they are without setting one, since compose's environment wins
+  # over that file.
+  test "the locus service holds the three keys, the pool's numbers and each role's and runner's processors, their one default" do
     environment = compose!()["services"][LocusRoles.release().service]["environment"]
     assert environment == locus_environment()
 
     example = read!(".env.example")
     locus_example = read!(".env.locus.example")
 
-    for {variable, default} <- @bounds do
+    for {variable, default} <-
+          @bounds ++ [{@runner_processors, to_string(Prima.LocusPool.processors(:runner))}] do
       assert example =~ ~r/^# #{variable}=#{default}$/m, "#{variable} in .env.example"
       assert locus_example =~ variable, "#{variable} in .env.locus.example"
       refute locus_example =~ ~r/^#? ?#{variable}=/m
@@ -1134,10 +1150,45 @@ defmodule Cyfr.StackShapeTest do
     refute Enum.any?(environment, &String.starts_with?(&1, "LOCUS_BACKENDS_CPU_LIMIT="))
   end
 
+  # Every service holds a person's data or a key: cyfr the decrypted
+  # credentials and the sessions, Locus every run's keys and a person's
+  # work, its guard every routed space's names, Caddy the TLS keys and the
+  # requests it forwards, tailscale its node key and its traffic.
+  test "every service runs under the core limit of 1, soft and hard" do
+    assert without_core_limit(read!("docker-compose.yml")) == []
+  end
+
+  test "a service left without the core limit of 1 fails" do
+    compose = read!("docker-compose.yml")
+    release = LocusRoles.release()
+    block = "    ulimits:\n      core:\n        soft: 1\n        hard: 1\n"
+    pieces = String.split(compose, block)
+
+    # Each service's limit removed alone, in the file's order, and one
+    # set to 0: each names its service and no other.
+    removed =
+      for i <- 1..(length(pieces) - 1) do
+        {before, rest} = Enum.split(pieces, i)
+        without_core_limit(Enum.join(before, block) <> Enum.join(rest, block))
+      end
+
+    assert removed == [["cyfr"], [release.service], [release.guard], ["caddy"], ["tailscale"]]
+
+    zero = String.replace(block, "soft: 1", "soft: 0")
+    assert without_core_limit(String.replace(compose, block, zero, global: false)) == ["cyfr"]
+  end
+
+  # The services of a compose text, sorted, that run under any core limit
+  # but 1, soft and hard.
+  defp without_core_limit(compose) do
+    for({name, service} <- services(compose), service["ulimits"] != @no_core_dump, do: name)
+    |> Enum.sort()
+  end
+
   # cyfr-locus bounds each role and each spawn only where the container's
   # cgroup is mounted writable, and clones each into a space of its own,
   # which takes the keeper's seccomp profile too. The container carries no
-  # compose limit: the keeper writes the pool's bounds into its groups.
+  # compose memory limit: the keeper writes the pool's bounds into its groups.
   test "the locus service keeps its hardening, its mounts and its guard's namespace" do
     assert locus_violations(read!("docker-compose.yml")) == []
   end
@@ -2034,10 +2085,12 @@ defmodule Cyfr.StackShapeTest do
     # .env are documented in .env.example above, and the two it fixes in
     # integration-guide.md's section on running a worker outside Compose.
     # .env.locus.example documents none of them, and says where they are.
+    # The role's processors and its runners' are the keeper's, held above.
     environment =
       for entry <- compose!()["services"][LocusRoles.release().service]["environment"],
           String.starts_with?(entry, "LOCUS_RUNTIME_"),
           not String.contains?(entry, "_LIMIT="),
+          not String.starts_with?(entry, @runner_processors <> "="),
           do: entry
 
     assert environment == [

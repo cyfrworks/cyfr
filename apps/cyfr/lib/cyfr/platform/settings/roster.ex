@@ -260,8 +260,8 @@ defmodule Cyfr.Platform.Settings.Roster do
 
   # The names a deployment's `.env` carries that no release reads: the
   # `${…}` names docker-compose.yml interpolates (cyfr's CPU limit, the
-  # Locus pool's numbers and each role's processors, which cyfr-locus
-  # writes into its groups, Locus's AppArmor profile, and the two devices a
+  # Locus pool's numbers and each role's and each runner's processors,
+  # which cyfr-locus writes into its groups, Locus's AppArmor profile, and the two devices a
   # person's VM needs, where the machine has them), and the tunnel key's
   # private half, each with the sentence `configuration-guide.md` gives it.
   @compose_only [
@@ -281,6 +281,8 @@ defmodule Cyfr.Platform.Settings.Roster do
      "The memory kept beside Locus for CYFR itself (the cyfr container and the screen), in bytes (default 2415919104, 2304 MiB): all of Locus's work shares one memory bound, the machine's memory less this reserve, or the Locus container's own limit where that is less, less `LOCUS_SERVICE_BYTES`, never below 0, and at 0 no work starts. The default holds CYFR itself at about 1.7 GiB at its peak, the screen's app included; a machine where CYFR itself holds more needs a higher reserve, about 3072 MiB for 700 MiB more."},
     {"LOCUS_RUNTIME_CPU_LIMIT",
      "The processor bound of Locus's runtime role (default 4), split between its service, which takes the lesser of half a processor and half the bound, and its runners, which take the rest; neither lends to the other. With the builds' it may exceed the machine's processors: CYFR itself has no share set apart."},
+    {"LOCUS_RUNTIME_RUNNER_PROCESSORS",
+     "Each runner's processors (default 1), so one run's children use as many at once: a whole number from 1 to the lesser of the machine's processors and those `LOCUS_RUNTIME_CPU_LIMIT` leaves the runtime's runners, rounded down (3 at its default of 4). Every runner takes them from that one share, and its children share its one memory bound. Anything else stops Locus at its start with a sentence saying what it may be, so an `.env` carried to a smaller machine needs it lowered there."},
     {"LOCUS_SERVICE_BYTES",
      "What Locus's three services hold beside their work, in bytes (default 838860800, 800 MiB): the services sit outside the work's shared memory bound, which leaves them this much of the budget."}
   ]

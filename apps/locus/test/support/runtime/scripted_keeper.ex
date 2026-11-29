@@ -419,10 +419,12 @@ defmodule Locus.Runtime.Test.ScriptedKeeper do
   def close(%{runner: runner}), do: GenServer.call(runner, :close)
 
   @doc """
-  End runner `spawn`'s process with `status`, at the memory limit `memory`
-  names (`t:Locus.Runtime.Keeper.ended_for_memory/0`, none by default).
+  End runner `spawn`'s process with `status`, or by the signal
+  `{:signal, name}` names, at the memory limit `memory` names
+  (`t:Locus.Runtime.Keeper.ended_for_memory/0`, none by default).
   """
-  @spec exit(map(), integer(), Locus.Runtime.Keeper.ended_for_memory()) :: :ok
+  @spec exit(map(), integer() | {:signal, String.t()}, Locus.Runtime.Keeper.ended_for_memory()) ::
+          :ok
   def exit(%{runner: runner}, status, memory \\ nil),
     do: GenServer.call(runner, {:exit, status, memory})
 
@@ -833,7 +835,8 @@ defmodule Locus.Runtime.Test.ScriptedKeeper do
 
     defp ended(state, status, memory) do
       notify(state, :control_closed)
-      notify(state, {:exited, {:status, status}, memory})
+      exit = if is_integer(status), do: {:status, status}, else: status
+      notify(state, {:exited, exit, memory})
       freed(state)
       notify(state, :released)
       Locus.Runtime.Test.ScriptedKeeper.tell_heir(state)

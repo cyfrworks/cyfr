@@ -368,11 +368,15 @@ func (f *fakeDocker) run(args []string) fakeAnswer {
 	ct := &fakeContainer{State: "running", Join: true, Env: map[string]string{}}
 	labels := map[string]string{}
 	var detach bool
+	var core string
 	i := 0
 	for ; i < len(args) && strings.HasPrefix(args[i], "-"); i++ {
 		switch args[i] {
 		case "-d":
 			detach = true
+		case "--ulimit":
+			i++
+			core = args[i]
 		case "-i":
 			ct.WantsKey = true
 		case "--rm":
@@ -410,6 +414,11 @@ func (f *fakeDocker) run(args []string) fakeAnswer {
 	}
 	if !detach || i >= len(args) {
 		return fail(125, "fake docker run: wants -d and an image")
+	}
+	// Every container cyfr starts outside compose runs under the core
+	// limit of 1 (ContainerRun): the join's is refused without it.
+	if core != "core=1:1" {
+		return fail(125, "fake docker run: the join container runs without the core limit of 1 (--ulimit %q)", core)
 	}
 	ct.Image = args[i]
 	ct.Hostname = ct.Env["TS_HOSTNAME"]

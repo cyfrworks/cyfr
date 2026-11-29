@@ -90,7 +90,7 @@ handoff	link-proof-build	1	600	-	tests/link-proof/**	cd tests/link-proof && test
 # Codex CI and Keeper CI add it) when a path its workflow's pull_request
 # paths name changes; tests/stage-test.sh holds the two lists equal.
 handoff	go-codex	1	900	-	apps/codex/**,.env.example,docker-compose.yml,docker-entrypoint.sh,tests/fixtures/**,tests/desktop-proof/**,scripts/ci/homebrew-cask.sh,tests/ci-release-rehearsal.sh,apps/cyfr/assets/account/**,seed/aqua/**,scripts/scaffold-tarball.sh,README.md,.github/workflows/test.yml,.github/workflows/codex-ci.yml	cd apps/codex && go test -count=1 ./...
-handoff	go-keeper	1	600	-	apps/locus/keeper/**,tests/fixtures/keeper_protocol.json,tests/fixtures/locus_pool.json,tests/fixtures/browser_frames.json,tests/fixtures/brain_wire.json,tests/fixtures/wire_json.json,tests/fixtures/worker_api.json,tests/fixtures/worker_auth.json,tests/fixtures/host_api.json,tests/fixtures/authority_wire.json,tests/fixtures/locus_roles.json,tests/fixtures/locus_settings.json,tests/fixtures/runner_relay.json,tests/fixtures/residue-canary.go,.github/workflows/keeper-ci.yml	cd apps/locus/keeper && test -z "$(gofmt -l . ../../../tests/fixtures)" && go vet ./... && go test -count=1 ./...
+handoff	go-keeper	1	600	-	apps/locus/keeper/**,tests/fixtures/keeper_protocol.json,tests/fixtures/locus_pool.json,tests/fixtures/browser_frames.json,tests/fixtures/brain_wire.json,tests/fixtures/wire_json.json,tests/fixtures/worker_api.json,tests/fixtures/worker_auth.json,tests/fixtures/host_api.json,tests/fixtures/authority_wire.json,tests/fixtures/locus_roles.json,tests/fixtures/locus_settings.json,tests/fixtures/runner_control.json,tests/fixtures/runner_relay.json,tests/fixtures/residue-canary.go,.github/workflows/keeper-ci.yml	cd apps/locus/keeper && test -z "$(gofmt -l . ../../../tests/fixtures)" && go vet ./... && go test -count=1 ./...
 # The Rust rows take rustup's bin directory on PATH, where rustup and
 # `cargo install` put their tools, and read not run 69 on a host without the
 # toolchain CONTRIBUTING.md names. The test WASM fixtures' Rust recipes compile the umbrella under
@@ -105,7 +105,7 @@ handoff	test-wasm	1	900	test	apps/locus/test/support/runtime/test_wasm/**,apps/c
 # A change to the runner's program alone reaches the service's launch of
 # it: the boundary and the worker service suites run the checkout's build
 # of the program (stage-deps.sh builds a stale pair first).
-handoff	runner-launch	1	1800	test	apps/locus/runner/**,rust-toolchain.toml,wit/**	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/locus/test/locus/runtime/runner_boundary_test.exs apps/locus/test/locus/runtime/worker_service_test.exs
+handoff	runner-launch	1	1800	test	apps/locus/runner/**,rust-toolchain.toml,wit/**,apps/locus/keeper/internal/runtime/**,apps/locus/keeper/internal/runnerwire/**	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/locus/test/locus/runtime/runner_boundary_test.exs apps/locus/test/locus/runtime/worker_service_test.exs && cd apps/locus/keeper && go test -tags directlaunch -count=1 ./internal/runtime/...
 # Locus compiled and tested from its declared apps alone, as the pull
 # request's island job does.
 handoff	locus-alone	1	900	-	named	env TMPDIR="$STAGE_LOGDIR" scripts/locus-island.sh

@@ -1978,8 +1978,8 @@ var errServerVersion = errors.New("the server's version does not read")
 // on its standard input.
 func (u *updater) serverMajor(ctx context.Context) (int, error) {
 	answer, err := u.dockerOutput(ctx, pgURLInput(u.config.pgURL),
-		"run", "--rm", "-i", "--network", "host", pgClientImages[pgProbeMajor],
-		"sh", "-c", pgReadURL+`exec psql "$`+pgURLVariable+`" -tAc "SHOW server_version_num"`)
+		access.ContainerRun("--rm", "-i", "--network", "host", pgClientImages[pgProbeMajor],
+			"sh", "-c", pgReadURL+`exec psql "$`+pgURLVariable+`" -tAc "SHOW server_version_num"`)...)
 	if err != nil {
 		return 0, err
 	}
@@ -2630,9 +2630,9 @@ func readRunningSchema(ctx context.Context, image string) (string, error) {
 		name := schemaContainerName()
 		defer removeSchemaContainer(name)
 		output, err = schemaDocker(ctx, []string{"CYFR_SECRET_KEY_BASE=" + hex.EncodeToString(key[:48]), "CYFR_LINK_PUBLIC=" + hex.EncodeToString(key[48:])},
-			"run", "--rm", "--name", name, "--pull", "never", "--network", "none", "--read-only", "--user", "app",
-			"--entrypoint", "/usr/bin/timeout", "-e", "CYFR_BROWSER=none", "-e", "CYFR_SECRET_KEY_BASE", "-e", "CYFR_LINK_PUBLIC",
-			image, schemaReadLife, "/app/bin/cyfr", "eval", schemaExpr)
+			access.ContainerRun("--rm", "--name", name, "--pull", "never", "--network", "none", "--read-only", "--user", "app",
+				"--entrypoint", "/usr/bin/timeout", "-e", "CYFR_BROWSER=none", "-e", "CYFR_SECRET_KEY_BASE", "-e", "CYFR_LINK_PUBLIC",
+				image, schemaReadLife, "/app/bin/cyfr", "eval", schemaExpr)...)
 	}
 	return output, err
 }
@@ -3024,8 +3024,8 @@ func (u *updater) dumpPostgres(file string) error {
 	defer cancel()
 	var stderr bytes.Buffer
 	res, err := u.engine.Docker().Run(ctx, access.Call{
-		Args: []string{"run", "--rm", "-i", "--network", "host", u.pgImage(),
-			"sh", "-c", pgReadURL + `exec pg_dump --format=custom --no-owner "$` + pgURLVariable + `"`},
+		Args: access.ContainerRun("--rm", "-i", "--network", "host", u.pgImage(),
+			"sh", "-c", pgReadURL+`exec pg_dump --format=custom --no-owner "$`+pgURLVariable+`"`),
 		Deadline: callDeadline(ctx),
 		Stdin:    pgURLInput(u.config.pgURL),
 		Stdout:   f,
