@@ -332,11 +332,14 @@ func (s *Service) checkStart(token, input, sealed string, now time.Time) (Work, 
 // deadline is a start's one deadline: its assignment's claim_by, never
 // further off than claimWindow, on the monotonic clock.
 func deadline(a assignment.Assignment, now time.Time) time.Time {
-	left := int64(a.ClaimBy) - now.UnixMilli()
-	if a.ClaimBy > uint64(1<<62) {
-		left = claimWindow.Milliseconds()
+	nowMs := uint64(max(now.UnixMilli(), 0))
+	switch {
+	case a.ClaimBy <= nowMs:
+		return now
+	case a.ClaimBy-nowMs >= uint64(claimWindow.Milliseconds()):
+		return now.Add(claimWindow)
 	}
-	return now.Add(min(max(time.Duration(left)*time.Millisecond, 0), claimWindow))
+	return now.Add(time.Duration(a.ClaimBy-nowMs) * time.Millisecond)
 }
 
 // Start serves a checked start, and answers how; its caller waits past
