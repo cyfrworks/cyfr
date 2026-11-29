@@ -427,9 +427,13 @@ func makeGroup(dir string, parent bool) error {
 // A role's processors, in microseconds of every CPUPeriod, zero for no
 // bound: the role's whole bound, split between its service and its work.
 // ServiceCPU is what its service is given of a bound of cpu: the lesser of
-// half a processor and half the bound; its work has the rest. Neither lends
-// to the other.
+// half a processor and half the bound; its work has the rest, WorkCPU, the
+// one figure of it every reader takes. Neither lends to the other.
 func ServiceCPU(cpu uint64) uint64 { return min(CPUPeriod/2, cpu/2) }
+
+// WorkCPU is what a role's work is given of a bound of cpu: what its
+// service is not (ServiceCPU), zero for no bound.
+func WorkCPU(cpu uint64) uint64 { return cpu - ServiceCPU(cpu) }
 
 // Role makes the role name's two groups: its leaf in service, which holds
 // its process and its relays, and its group in work, in which its spawns'
@@ -457,15 +461,11 @@ func (t *Tree) Role(name string, cpu uint64, floor bool) (*Manager, *Group, erro
 			return nil, nil, fmt.Errorf("removing the group an earlier keeper left: %w", err)
 		}
 	}
-	service := cpu
-	if cpu > 0 {
-		service = ServiceCPU(cpu)
-	}
 	for _, g := range []struct {
 		dir    string
 		parent bool
 		cpu    uint64
-	}{{leaf.path, false, service}, {work, true, cpu - service}} {
+	}{{leaf.path, false, ServiceCPU(cpu)}, {work, true, WorkCPU(cpu)}} {
 		if err := makeGroup(g.dir, g.parent); err != nil {
 			return nil, nil, fmt.Errorf("role %s: %w", name, err)
 		}
