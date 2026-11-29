@@ -41,7 +41,7 @@ func TestRegionChosenIsKeptBeforeTheLink(t *testing.T) {
 	if seen != `"1\n" <nil>` {
 		t.Errorf("as the link reached the endpoint the region file read %s", seen)
 	}
-	if region, err := readRegion(path); region != 1 || err != nil {
+	if region, err := ReadRegion(path); region != 1 || err != nil {
 		t.Errorf("the file keeps %d, %v", region, err)
 	}
 }

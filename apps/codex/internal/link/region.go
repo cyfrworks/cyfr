@@ -29,11 +29,13 @@ type RegionRefusal struct{ error }
 
 func (r RegionRefusal) Unwrap() error { return r.error }
 
-// readRegion is the relay region kept at path: 0 when no file is there,
+// ReadRegion is the relay region kept at path: 0 when no file is there,
 // and the number it holds, as writeRegion writes it, otherwise. Any
 // other content, or a file that cannot be read, is a RegionRefusal naming
-// the file and that removing it chooses a region anew.
-func readRegion(path string) (tailcfg.DERPRegionID, error) {
+// the file and that removing it chooses a region anew. A snapshot's copy
+// of the file is read by it too, when it is taken and before it is put
+// back (cyfr backup, cyfr restore).
+func ReadRegion(path string) (tailcfg.DERPRegionID, error) {
 	b, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
