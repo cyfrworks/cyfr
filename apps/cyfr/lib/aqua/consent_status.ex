@@ -224,26 +224,31 @@ defmodule Aqua.ConsentStatus do
   Installing a component widens the closure a consent was minted against,
   and it widens it for every source that names it. Recovery is per
   source, so the caller is told which, not just that something changed.
-  The whole answer fails on the first source that cannot be read, so an
-  outage is never read as "nothing is stale".
+  A source that cannot be read fails alone: the answer is then
+  `{:error, refusal, rows}`, the first refusal met beside the rows of
+  every source that could be read, so an outage is never read as
+  "nothing is stale" and what is known of the others, Aqua's own grant
+  among them, is kept. A list of the sources that cannot be read is
+  `{:error, refusal}`.
   """
-  @spec stale_refs(Context.t()) :: {:ok, [row()]} | {:error, refusal()}
+  @spec stale_refs(Context.t()) ::
+          {:ok, [row()]} | {:error, refusal(), [row()]} | {:error, refusal()}
   def stale_refs(%Context{} = ctx) do
     with {:ok, formulas} <- Compendium.local_formula_refs(ctx),
          {:ok, agents} <- Compendium.agent_source_refs(ctx) do
       (formulas ++ Enum.map(agents, & &1.ref))
-      |> Enum.reduce_while([], fn ref, rows ->
+      |> Enum.reduce({[], nil}, fn ref, {rows, refused} ->
         case read(ctx, ref) do
-          {:ok, {:stale, gaps, id}} -> {:cont, [row(ref, :stale, gaps, id) | rows]}
-          {:ok, {:granted, @none, _id}} -> {:cont, rows}
-          {:ok, {:granted, gaps, id}} -> {:cont, [row(ref, :narrowed, gaps, id) | rows]}
-          {:ok, :absent} -> {:cont, rows}
-          {:error, _} = refused -> {:halt, refused}
+          {:ok, {:stale, gaps, id}} -> {[row(ref, :stale, gaps, id) | rows], refused}
+          {:ok, {:granted, @none, _id}} -> {rows, refused}
+          {:ok, {:granted, gaps, id}} -> {[row(ref, :narrowed, gaps, id) | rows], refused}
+          {:ok, :absent} -> {rows, refused}
+          {:error, reason} -> {rows, refused || reason}
         end
       end)
       |> case do
-        {:error, _} = refused -> refused
-        rows -> {:ok, Enum.reverse(rows)}
+        {rows, nil} -> {:ok, Enum.reverse(rows)}
+        {rows, reason} -> {:error, reason, Enum.reverse(rows)}
       end
     end
   end

@@ -956,14 +956,17 @@ defmodule PrismWeb.AquaLive do
 
   # What Aqua's grant leaves out of its list, from the page's one read of
   # its consent (`Aqua.stale_consent_refs/1`), for its switches to say.
-  defp soul_left_out({:ok, rows}) do
+  # Another source that could not be read leaves Aqua's own row as read.
+  defp soul_left_out({:ok, rows}), do: soul_gaps(rows)
+  defp soul_left_out({:error, _refused, rows}), do: soul_gaps(rows)
+  defp soul_left_out(_unread), do: %{actions: [], hands: %{}}
+
+  defp soul_gaps(rows) do
     case Enum.find(rows, &(&1.ref == Prima.AgentRef.soul_ref())) do
       %{gaps: %{actions: actions, hands: hands}} -> %{actions: actions, hands: hands}
       nil -> %{actions: [], hands: %{}}
     end
   end
-
-  defp soul_left_out(_unread), do: %{actions: [], hands: %{}}
 
   # Aqua by the name the page gives it; any other source by its own.
   defp source_name(ref) do
@@ -985,6 +988,11 @@ defmodule PrismWeb.AquaLive do
   nothing to press, so an outage never reads as "all consents current".
   """
   attr :stale_consents, :any, required: true
+
+  # A source that could not be read reads as the whole status unread, as
+  # one always has; the rows read beside it reach Aqua's switches alone.
+  def consent_status(%{stale_consents: {:error, refused, _read}} = assigns),
+    do: consent_status(assign(assigns, :stale_consents, {:error, refused}))
 
   def consent_status(%{stale_consents: {:error, _refused}} = assigns) do
     ~H"""

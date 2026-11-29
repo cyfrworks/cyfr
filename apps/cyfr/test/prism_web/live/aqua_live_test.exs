@@ -4902,6 +4902,57 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # Aqua granted all it asks but Create schedule, beside a local formula
+    # whose stored manifest is damaged: the status cannot be read whole,
+    # and the banner says so, but what is known of Aqua's own grant still
+    # reaches its switch, which says on and not granted.
+    test "a source that cannot be read leaves Aqua's switch saying what its grant leaves out",
+         %{conn: conn, ctx: ctx} do
+      soul_on_open!(ctx)
+      soul = Prima.AgentRef.soul_ref()
+      tools = soul_authority!(ctx).resources.tools
+      assert "schedule.create" in tools
+
+      grant!(ctx, soul, %{subset: %{soul => %{"tools" => tools -- ["schedule.create"]}}})
+      refute Prima.Authority.Transition.tool_granted?(soul_authority!(ctx), "schedule", "create")
+
+      name = "unreadable-#{System.unique_integer([:positive])}"
+
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:formula), %{
+          name: name,
+          version: "1.0.0",
+          type: "formula"
+        })
+
+      require Ecto.Query
+
+      {1, _} =
+        Ecto.Query.from(c in Arca.Schemas.Component,
+          where: c.name == ^name and c.athanor_id == ^ctx.athanor_id
+        )
+        |> Arca.Repo.update_all(set: [manifest: "{"])
+
+      # The read reports the damage, whatever else it carries.
+      read = Aqua.stale_consent_refs(ctx)
+      assert {elem(read, 0), elem(read, 1)} == {:error, :corrupt}
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      group = "#aqua-group-family-schedule"
+
+      settled(
+        fn -> has_element?(view, "#aqua-consent-status-unavailable") end,
+        "the status said unread"
+      )
+
+      settled(
+        fn -> texts(view, group <> "-switch") == ["On, not granted"] end,
+        "the switch saying what Aqua's grant leaves out"
+      )
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # Search switched off and granted, then on and granted as the sheet
     # opens: the provider's own search is left out, and a turn does not ask
     # the model for it, so the page says it is not used, never that a call
