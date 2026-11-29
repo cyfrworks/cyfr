@@ -946,15 +946,12 @@ defmodule Opus.Admission do
         limits: run.limits,
         close: run.close,
         grant: Keyword.fetch!(run.close.admission, :grant),
-        # A formula's events go on its root's stream, which the caller
-        # watching the whole run subscribes to; any other component's go on
-        # its own.
-        stream_id: if(run.component_type == :formula, do: root_execution_id, else: record.id),
+        stream_id: if(root_stream?(run), do: root_execution_id, else: record.id),
         budget_id: root_execution_id,
         root_execution_id: root_execution_id,
         declared_needs: declared_needs(run),
         activation_digest: activation_digest(run),
-        roster: if(run.component_type == :formula, do: Delegation.roster(input), else: []),
+        roster: Delegation.roster(input),
         step_spans: run.opts[:step_spans],
         worker: run.opts[:worker],
         service_id: run.opts[:service_id],
@@ -1026,7 +1023,19 @@ defmodule Opus.Admission do
     |> Enum.sort()
   end
 
-  # A manifest that does not decode declares no needs. The line names the
+  # A run whose manifest declares `dependencies` or `caps.tools` can run
+  # children or call tools, so its events go on its root's stream, which
+  # the caller watching the whole run subscribes to; any other run's go on
+  # its own.
+  defp root_stream?(run) do
+    case manifest(run) do
+      %{"dependencies" => _} -> true
+      %{"caps" => %{"tools" => _}} -> true
+      _ -> false
+    end
+  end
+
+  # A manifest that does not decode declares nothing. The line names the
   # component, never the manifest's bytes.
   defp manifest(run) do
     case Prima.Manifest.decode_strict(run.component["manifest"]) do
