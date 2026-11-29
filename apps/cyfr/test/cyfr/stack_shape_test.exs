@@ -1173,7 +1173,14 @@ defmodule Cyfr.StackShapeTest do
         without_core_limit(Enum.join(before, block) <> Enum.join(rest, block))
       end
 
-    assert removed == [["cyfr"], [release.service], [release.guard], ["link"], ["caddy"], ["tailscale"]]
+    assert removed == [
+             ["cyfr"],
+             [release.service],
+             [release.guard],
+             ["link"],
+             ["caddy"],
+             ["tailscale"]
+           ]
 
     zero = String.replace(block, "soft: 1", "soft: 0")
     assert without_core_limit(String.replace(compose, block, zero, global: false)) == ["cyfr"]
