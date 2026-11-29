@@ -107,7 +107,7 @@ defmodule Sanctum.DeviceUnlock do
           required(:identifier) => String.t(),
           required(:holder_kind) => String.t(),
           required(:display_name) => String.t(),
-          optional(:admission) => {:setup, String.t()} | nil
+          optional(:admission) => {:setup, String.t()} | {:invitation, String.t()} | nil
         }
 
   @typedoc """

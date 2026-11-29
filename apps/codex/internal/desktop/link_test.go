@@ -345,8 +345,8 @@ func TestALinkTheAppCannotReadSaysWhyAndKeepsNothing(t *testing.T) {
 	}
 }
 
-// A setup link's token goes to main with the proposal and to the device's
-// first hello, and an invitation link's code to main alone, at its first
+// A setup link's token and an invitation link's code each go to main with
+// the proposal and to the device's first hello, at its first
 // Connect, which asks first: a CYFR with no person lets every
 // installation in, and an invitation lets in the one it was made for. The
 // list keeps the link that only reaches, never a token or a code, and once
@@ -358,12 +358,13 @@ func TestALinksRoleGoesWithItsProposalAndIsNeverKept(t *testing.T) {
 			la := newLinkedApp(t, dir)
 			la.in.Store(true)
 			text, l := linkVector(t, role)
-			var hello string
+			var hello, invitation string
 			la.Shell = func(c *shell.Config) {
 				c.Chip = func() bool { return false }
 				if c.SetupToken != nil {
 					hello, _ = c.SetupToken(context.Background())
 				}
+				invitation = c.Invitation
 			}
 			done := la.connect(t, "/bootstrap/connect", map[string]string{"address": text})
 			m := la.next(t)
@@ -373,8 +374,9 @@ func TestALinksRoleGoesWithItsProposalAndIsNeverKept(t *testing.T) {
 			} else {
 				want.Invite = l.Secret
 			}
-			if m != want || (role == "setup") != (hello == l.Secret) || role == "invite" && hello != "" {
-				t.Fatalf("main heard %+v, the first hello brings %q", m, hello)
+			if m != want || (role == "setup") != (hello == l.Secret) || role == "invite" && hello != "" ||
+				(role == "invite") != (invitation == l.Secret) || role == "setup" && invitation != "" {
+				t.Fatalf("main heard %+v, the first hello brings the token %q and the code %q", m, hello, invitation)
 			}
 			la.ready(want.Home)
 			if got := answered(t, done); got.Next != "/" {

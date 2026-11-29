@@ -40,11 +40,12 @@ import (
 // the engine's to its pages through a proxy on loopback that carries that
 // one address alone (link.ServeSOCKS), named in home's proxy. A setup
 // link's token is handed to the first hello and to main as a folder's
-// is; an invitation's code to main alone, which opens its page on the
-// passkey road. Either is held from its Connect until it is handed on
-// with the proposal (routed) or the tunnel closes, whichever is first;
-// the CYFR committed keeps neither (selectHome), and the shell drops the
-// token once the hello it brought is admitted (shell.Shell.admitted).
+// is; an invitation's code the same way, main opening its page on the
+// passkey road and the first hello bringing it off that road. Either is
+// held from its Connect until it is handed on with the proposal (routed)
+// or the tunnel closes, whichever is first; the CYFR committed keeps
+// neither (selectHome), and the shell drops either once the hello it
+// brought is admitted (shell.Shell.admitted).
 
 // Tunnel is a tunnel to one CYFR through its link (link.Tunnel): Ask is
 // nil once that CYFR lets this computer in, and DialContext reaches its
@@ -359,9 +360,9 @@ func hostPort(u *url.URL) string {
 }
 
 // routed is what proposal and cfg carry of a CYFR reached by its link t:
-// the engine's route to it, served now and named in proposal, a setup
-// link's token, handed to the first hello and to main, and an invitation's
-// code, to main. Handed on, neither is held in t any more. With no t it
+// the engine's route to it, served now and named in proposal, and a setup
+// link's token or an invitation's code, handed to the first hello and to
+// main. Handed on, neither is held in t any more. With no t it
 // changes nothing; a t closed serves no route.
 func (t *through) routed(cfg *shell.Config, proposal *Message) error {
 	if t == nil {
@@ -385,6 +386,7 @@ func (t *through) routed(cfg *shell.Config, proposal *Message) error {
 		cfg.SetupToken = func(context.Context) (string, http.RoundTripper) { return token, nil }
 	case link.Invite:
 		proposal.Invite = t.secret
+		cfg.Invitation = t.secret
 	}
 	t.role, t.secret = link.Reach, ""
 	return nil

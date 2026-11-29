@@ -42,6 +42,10 @@ type fakeHome struct {
 	received   bytes.Buffer
 	setupToken string
 	setupUsed  bool
+	// invitation is the code of an invitation this CYFR admits one new
+	// person by, once.
+	invitation     string
+	invitationUsed bool
 	// openDoor admits anyone.
 	openDoor  bool
 	members   map[string]bool
@@ -450,6 +454,13 @@ func (h *fakeHome) hello(m map[string]any, read func() map[string]any, send func
 			return 4403
 		}
 		h.setupUsed = true
+	case admission["invitation"] != nil:
+		if admission["invitation"] != h.invitation || h.invitationUsed {
+			send(map[string]any{"type": "refused", "error": map[string]any{"class": "unauthenticated",
+				"message": "This invitation can no longer be used. Ask whoever invited you for a new one."}})
+			return 4401
+		}
+		h.invitationUsed = true
 	case !h.members[identifier] && !h.openDoor:
 		return 4403
 	}

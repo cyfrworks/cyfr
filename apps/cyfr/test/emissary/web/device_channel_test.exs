@@ -1855,6 +1855,86 @@ defmodule Emissary.Web.DeviceChannelTest do
   end
 
   # ==========================================================================
+  # A hello under an invitation's code
+  # ==========================================================================
+
+  # A device given a private invitation's link, the Linux application or a
+  # box's screen, brings its code in its hello through the link's tunnel.
+  # It is redeemed through the installation the invitation names alone;
+  # any other way is no invitation, told as an unknown code is, and leaves
+  # every invitation as it was.
+  describe "a hello under an invitation's code" do
+    @describetag :account
+    setup [:account, :invited]
+
+    test "through the installation its invitation names admits the device, lists the " <>
+           "installation in the new person's athanor and spends the invitation",
+         %{account: account, key: key, invitation: invitation, code: code, tunnel_key: tunnel_key} do
+      peer = hex(tunnel_key)
+
+      # Read at debug: the code, like the setup token, is never a log value.
+      {admitted, log} =
+        Prima.Test.Env.with_logger([level: :debug], fn ->
+          with_log([level: :debug], fn ->
+            {state, request} =
+              asked(hello_message(account, key, {:invitation, code}), tunneled(peer))
+
+            admitted(state, request, key)
+          end)
+        end)
+
+      {state, device} = admitted
+      assert state.hello == :admitted
+      {:ok, user} = Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
+      assert device.cert.identifier == account.identifier
+
+      assert [
+               %Arca.Schemas.PairedClient{
+                 athanor_id: athanor_id,
+                 user_id: user_id,
+                 source_id: ^peer,
+                 tunnel_key: ^tunnel_key,
+                 standing: "active"
+               }
+             ] = installs()
+
+      assert user_id == user.id and athanor_id == device.cert.athanor
+      assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Arca.Schemas.Invitation, invitation.id)
+      assert log =~ "[debug]"
+      refute log =~ code
+    end
+
+    for {name, way} <- [
+          {"with no peer on the tunnel", :no_peer},
+          {"on loopback", :loopback},
+          {"through another installation", :another_peer},
+          {"once used", :used},
+          {"once expired", :expired},
+          {"unknown here", :unknown}
+        ] do
+      test "#{name} is told as an unknown code is, closes 4401 and leaves every invitation as it was",
+           %{account: account, key: key, code: code, tunnel_key: tunnel_key} = context do
+        {code, info} = refused_way(unquote(way), context, code, hex(tunnel_key))
+        before = invitations()
+        devices = device_clients()
+
+        {state, request} = asked(hello_message(account, key, {:invitation, code}), info)
+
+        assert_told(
+          send_frame(state, answer_message(request, key)),
+          4401,
+          "unauthenticated",
+          Prima.Refusal.message(:invitation_invalid)
+        )
+
+        assert invitations() == before
+        assert device_clients() == devices
+        assert {:error, :not_found} = Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
+      end
+    end
+  end
+
+  # ==========================================================================
   # A device of an account confirming
   # ==========================================================================
 
@@ -2388,8 +2468,8 @@ defmodule Emissary.Web.DeviceChannelTest do
     do: Device.encode({:sign_in_answer, %{answer: Sanctum.Test.Devices.answer(request, key)}})
 
   # A new connection's hello, answered: the channel and the request.
-  defp asked(hello) do
-    {:reply, :ok, {:text, json}, state} = send_frame(channel(), hello)
+  defp asked(hello, info \\ transport_info()) do
+    {:reply, :ok, {:text, json}, state} = send_frame(channel(info), hello)
     {:sign_in_request, %{request: request}} = decoded(json)
     {state, request}
   end
@@ -2452,12 +2532,99 @@ defmodule Emissary.Web.DeviceChannelTest do
     }
   end
 
+  # The upgrade as the tunnel listener hands it over: its tag, and the
+  # tunnel peer it came through when there is one.
+  defp tunneled(peer) do
+    info = transport_info(%{}, :tunnel)
+    peer_header = if peer, do: [{"x-cyfr-link-peer", peer}], else: []
+    update_in(info.connect_info.x_headers, &(&1 ++ peer_header))
+  end
+
   # An upgraded connection, as the transport leaves it after `init/1`.
-  defp channel do
-    {:ok, state} = DeviceChannel.connect(transport_info())
+  defp channel(info \\ transport_info()) do
+    {:ok, state} = DeviceChannel.connect(info)
     {:ok, state} = DeviceChannel.init(state)
     state
   end
+
+  # The first person here, a link received from the link service, held
+  # by the test's process as the open channel, and a private invitation
+  # the first person made from an installation's request.
+  defp invited(_context) do
+    first = Sanctum.Test.People.first!()
+    on_exit(fn -> Sanctum.Link.changed_all() end)
+    :ok = Sanctum.Link.channel_open("cyfr://link/1/4000/device-channel-test")
+    tunnel_key = :crypto.strong_rand_bytes(32)
+    ctx = admin_of(first.id)
+
+    {:ok, %{invitation: invitation, code: code}} =
+      Sanctum.Invitations.create(ctx, nil, nil, Sanctum.Link.request(hex(tunnel_key)))
+
+    %{first: first, ctx: ctx, invitation: invitation, code: code, tunnel_key: tunnel_key}
+  end
+
+  defp admin_of(user_id),
+    do:
+      Context.build(
+        user_id: user_id,
+        athanor_id: Sanctum.Test.People.athanor!(user_id).id,
+        provider: "github",
+        permissions: [:*],
+        scope: :athanor,
+        auth_method: :session,
+        authenticated: true,
+        platform_admin: true
+      )
+
+  # The code and the upgrade a refused way of redeeming the invitation
+  # comes by: the invitation's own code but no peer, loopback or another
+  # installation; or through its own installation, a code spent by another
+  # newcomer, one past its expiry, or one never issued here.
+  defp refused_way(:no_peer, _context, code, _peer), do: {code, tunneled(nil)}
+  defp refused_way(:loopback, _context, code, _peer), do: {code, transport_info()}
+
+  defp refused_way(:another_peer, _context, code, _peer),
+    do: {code, tunneled(hex(:crypto.strong_rand_bytes(32)))}
+
+  defp refused_way(:used, %{dir: dir}, code, peer) do
+    other = DirectoryServer.account!(dir.dir, dir.url)
+    head = DirectoryServer.cached!(other)
+    {:ok, hash} = Sanctum.Invitations.code_hash(code)
+
+    {:ok, _admitted} =
+      Sanctum.Newcomer.admit(
+        {:invitation, hash},
+        %{identifier: other.identifier, directory_url: dir.url, head_hash: head.head_hash},
+        peer: peer
+      )
+
+    {code, tunneled(peer)}
+  end
+
+  defp refused_way(:expired, %{invitation: invitation}, code, peer) do
+    past = DateTime.add(DateTime.utc_now(), -1, :second)
+
+    {1, _rows} =
+      Arca.Repo.update_all(
+        from(i in Arca.Schemas.Invitation, where: i.id == ^invitation.id),
+        set: [expires_at: past]
+      )
+
+    {code, tunneled(peer)}
+  end
+
+  defp refused_way(:unknown, _context, _code, peer),
+    do: {Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false), tunneled(peer)}
+
+  defp invitations, do: Arca.Repo.all(from(i in Arca.Schemas.Invitation, order_by: i.id))
+
+  defp installs,
+    do: Arca.Repo.all(from(c in Arca.Schemas.PairedClient, where: c.source_kind == "install"))
+
+  defp device_clients,
+    do: Arca.Repo.all(from(c in Arca.Schemas.PairedClient, where: c.source_kind == "device_cert"))
+
+  defp hex(bytes), do: Base.encode16(bytes, case: :lower)
 
   # A device of a person here, paired and not yet connected on any
   # channel of the test's.

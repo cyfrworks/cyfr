@@ -81,6 +81,12 @@ type Config struct {
 	// binds it whoever they are; otherwise it brings none, and the CYFR's
 	// door decides. Unset, a first hello brings none.
 	SetupToken func(context.Context) (token string, through http.RoundTripper)
+	// Invitation is the code of the invitation's link this device was
+	// given to reach the CYFR by, or "": a first hello that brings no
+	// setup token brings it, and the CYFR lets the person in by the
+	// invitation made for this installation's request. It is held only
+	// here, and dropped with the setup token (admitted).
+	Invitation string
 	// Restart hides what is on the screen and shows a fresh lock page, as
 	// every lock begins: it returns at once, waiting on nothing.
 	Restart func()
@@ -1743,13 +1749,17 @@ func (s *Shell) connect(ctx context.Context, key *holder.Key) error {
 
 // admission is the capability a first hello brings and the transport it
 // goes by: none once this CYFR admitted this device (the door decides),
-// else the setup token, where SetupToken answers one.
+// else the setup token, where SetupToken answers one, else the
+// invitation's code, where Invitation holds one; never both.
 func (s *Shell) admission(ctx context.Context) (map[string]any, http.RoundTripper) {
 	if s.here.ClientID != "" {
 		return nil, nil
 	}
 	if t, through := s.cfg.SetupToken(ctx); t != "" {
 		return map[string]any{"setup": t}, through
+	}
+	if s.cfg.Invitation != "" {
+		return map[string]any{"invitation": s.cfg.Invitation}, nil
 	}
 	return nil, nil
 }
@@ -1762,11 +1772,12 @@ func (s *Shell) admitted(a Admitted) error {
 	}
 	s.here.ClientID, s.here.Certificate = a.ClientID, a.Certificate
 	// Admitted, this device brings no capability again (admission): a
-	// setup token handed to it is dropped now, nothing holding a copy. A
-	// hello refused keeps it, since this CYFR then still has no first
-	// person, and the next unlock's hello brings it, until one is admitted
-	// or the shell ends.
+	// setup token or an invitation's code handed to it is dropped now,
+	// nothing holding a copy. A hello refused keeps it, since this CYFR
+	// then still has not let the person in, and the next unlock's hello
+	// brings it, until one is admitted or the shell ends.
 	s.cfg.SetupToken = func(context.Context) (string, http.RoundTripper) { return "", nil }
+	s.cfg.Invitation = ""
 	return s.cfg.Clients.Update(func(c *ClientRecord) bool {
 		c.ClientID, c.Certificate = a.ClientID, a.Certificate
 		return true

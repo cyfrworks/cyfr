@@ -480,7 +480,7 @@ function advance(s, e) {
       // home's setup token is dropped as it arrives, so none is ever held.
       // An invitation is taken at the CYFR's invitation page, with the
       // account's passkey: off the passkey road its code is dropped the
-      // same way.
+      // same way, the device's first hello bringing it instead.
       const {setup: _dropped, ...rest} = e.message
       const taken = s.screen ? rest : e.message
       const {invite: _unused, ...uninvited} = taken
