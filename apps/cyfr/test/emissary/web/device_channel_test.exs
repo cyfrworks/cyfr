@@ -1961,6 +1961,29 @@ defmodule Emissary.Web.DeviceChannelTest do
       assert {:error, :not_found} = Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
     end
 
+    # Decided (#4406): the device road admits no one the page's road at the
+    # same entry refuses. A browser invitation's code through the tunnel
+    # with a standing installation's peer is taken, as the page reached
+    # through that tunnel takes it, and lists no installation, as the
+    # page's redemption lists none.
+    test "a browser invitation's code through the tunnel with a standing installation's peer " <>
+           "admits the device, spends it and lists no installation",
+         %{account: account, key: key, ctx: ctx, tunnel_key: tunnel_key} do
+      {:ok, %{invitation: browser, code: code}} = Sanctum.Invitations.create(ctx, nil)
+      peer = hex(tunnel_key)
+      assert Sanctum.Link.reach(peer) == {:standing, nil}
+
+      {state, request} = asked(hello_message(account, key, {:invitation, code}), tunneled(peer))
+      {state, device} = admitted(state, request, key)
+      assert state.hello == :admitted
+      {:ok, %{id: user_id}} = Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
+
+      assert [%{user_id: ^user_id, id: client_id}] = device_clients()
+      assert client_id == device.client_id
+      assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Arca.Schemas.Invitation, browser.id)
+      assert installs() == []
+    end
+
     test "a person this CYFR holds is admitted on a new device by it through its installation, " <>
            "which is listed in their athanor, and it is spent",
          %{account: account, dir: dir, invitation: invitation, code: code, tunnel_key: tunnel_key} =
