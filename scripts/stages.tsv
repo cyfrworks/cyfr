@@ -111,7 +111,7 @@ handoff	test-wasm	1	900	test	apps/locus/test/support/runtime/test_wasm/**,apps/c
 # of the program, and the core's against the test build of the runtime role
 # (stage-deps.sh builds what is stale first); -v keeps the count cases'
 # gaps in the log, as the locus-bins job's step does.
-handoff	runner-launch	1	1800	test	apps/locus/runner/**,rust-toolchain.toml,wit/**,apps/locus/keeper/internal/runtime/**,apps/locus/keeper/internal/runnerwire/**,apps/locus/keeper/internal/role/**	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/locus/test/locus/runtime/runner_boundary_test.exs apps/locus/test/locus/runtime/worker_service_test.exs apps/cyfr/test/integration/runtime/worker_service_test.exs && cd apps/locus/keeper && go test -tags directlaunch -count=1 -v -timeout 25m ./internal/runtime/... ./internal/role/
+handoff	runner-launch	1	1800	test	apps/locus/runner/**,rust-toolchain.toml,wit/**,apps/locus/keeper/internal/runtime/**,apps/locus/keeper/internal/runnerwire/**,apps/locus/keeper/internal/role/**,tests/fixtures/locus_test_control.json	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/locus/test/locus/runtime/runner_boundary_test.exs apps/locus/test/locus/runtime/worker_service_test.exs apps/cyfr/test/integration/runtime/worker_service_test.exs && cd apps/locus/keeper && go test -tags directlaunch -count=1 -v -timeout 25m ./internal/runtime/... ./internal/role/
 # Locus compiled and tested from its declared apps alone, as the pull
 # request's island job does.
 handoff	locus-alone	1	900	-	named	env TMPDIR="$STAGE_LOGDIR" scripts/locus-island.sh

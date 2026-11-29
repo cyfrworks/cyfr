@@ -296,33 +296,13 @@ config :sanctum,
   secret_key_base: "test_dev_key_base_min_64_chars_for_aes256_key_derivation_padding!"
 
 # The runtime root every key CYFR issues derives from (`Prima.WorkerAuth`),
-# fixed for the suite so the runtime's worker service of a test boot holds the
-# key CYFR derives for its id: `worker_key(root, "wrk_local")`, spelled
-# here as the HMAC it is (`Prima.MacEnvelope.derive/4`: the label, then the
-# service id, one per line) because the contracts are not compiled when
-# this file is read. `OpusTest` pins the two spellings to each
-# other.
+# fixed for the suite. The test boot's runtime role (`wrk_local`, the test
+# build of `cyfr-locus role runtime`) is started by
+# `Cyfr.Test.RuntimeService` with the key CYFR derives from it for its id,
+# on a port of the system's choosing, as CYFR's host API listener is, and
+# each is pointed at the other's once both are up.
 test_worker_root = :crypto.hash(:sha256, "cyfr-test-worker-root")
 config :cyfr, :locus_runtime_root, test_worker_root
-
-# The runtime's service of a test boot listens on a port of the system's
-# choosing, and so does CYFR's host API listener; `Cyfr.Test.RuntimeService`
-# points each at the other's once both are up. Its runners are OS processes
-# of their own, started by the test build's direct launcher (`:direct`),
-# which its test support compiles and this configuration alone names
-# (`Locus.Runtime.Keeper.direct_keeper/0`), and pooled across tests: each
-# the runner program this checkout built (`scripts/runner.sh build`).
-config :locus, :runtime,
-  service_id: "wrk_local",
-  service_key:
-    :hmac
-    |> :crypto.mac(:sha256, test_worker_root, "cyfr-locus/v1/runtime\nwrk_local")
-    |> Base.encode16(case: :lower),
-  host_url: "http://127.0.0.1:4300",
-  bind: "127.0.0.1",
-  port: 0,
-  keeper: :direct,
-  direct_keeper: Locus.DirectLauncher.Runner
 
 config :cyfr, :host_api_port, 0
 

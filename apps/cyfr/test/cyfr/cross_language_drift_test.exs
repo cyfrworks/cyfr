@@ -679,6 +679,12 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/test/locus/runtime/settings_test.exs",
        ~w(variables environment reads refusals)}
     ],
+    "locus_test_control.json" => [
+      {"apps/cyfr/test/cyfr/test_runtime_service_test.exs", ~w(answers states)},
+      {"apps/cyfr/test/support/runtime_service.ex", ~w(prefix routes states)},
+      {"apps/locus/keeper/internal/runtime/control_directlaunch_test.go",
+       ~w(prefix routes states answers)}
+    ],
     "login_directory.json" => [
       {"apps/codex/internal/account/discover_test.go", ~w(path attribute pages)},
       {"apps/cyfr/test/prism_web/live/login_directory_test.exs", ~w(path attribute rendered)}
@@ -1104,10 +1110,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
     assert Base.encode16(worker_key, case: :lower) == vectors["keys"]["worker_hex"]
     assert Prima.WorkerAuth.worker_key(root, vectors["service"]) == {:ok, worker_key}
 
-    for side <- ["apps/codex/cmd/lifecycle.go", "config/test.exs"] do
-      assert read!(side) =~ ~s("#{MacEnvelope.label(:runtime)}\\n),
-             "#{side} derives the runtime's worker key over another label"
-    end
+    assert read!("apps/codex/cmd/lifecycle.go") =~ ~s("#{MacEnvelope.label(:runtime)}\\n),
+           "apps/codex/cmd/lifecycle.go derives the runtime's worker key over another label"
 
     # The protocol modules hold no spelling of their own.
     for module <- ~w(builder_protocol locus_backends worker_wire) do

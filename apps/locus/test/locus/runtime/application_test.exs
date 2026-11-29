@@ -102,11 +102,13 @@ defmodule Locus.Runtime.ApplicationTest do
     [_before, test_block] = String.split(standalone, "if config_env() == :test do", parts: 2)
     assert test_block =~ "direct_keeper: Locus.DirectLauncher.Runner"
 
-    if File.exists?(Path.join(@umbrella_root, "config/test.exs")) do
-      assert File.read!(Path.join(@umbrella_root, "config/test.exs")) =~
-               "direct_keeper: Locus.DirectLauncher.Runner"
+    # In an umbrella run this suite's helper names it, since the umbrella's
+    # test boot configures no runtime (the core's suite runs the Go role).
+    assert File.read!(Path.join(@locus_root, "test/test_helper.exs")) =~
+             "direct_keeper: Locus.DirectLauncher.Runner"
 
-      for file <- ~w(config.exs dev.exs prod.exs runtime.exs locus_runtime.exs),
+    if File.exists?(Path.join(@umbrella_root, "config/test.exs")) do
+      for file <- ~w(config.exs dev.exs prod.exs runtime.exs locus_runtime.exs test.exs),
           path = Path.join(@umbrella_root, "config/" <> file),
           File.exists?(path) do
         refute File.read!(path) =~ "DirectLauncher", "config/#{file} names the direct launcher"
