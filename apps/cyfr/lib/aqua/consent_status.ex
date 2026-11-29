@@ -57,8 +57,9 @@ defmodule Aqua.ConsentStatus do
   source's own actions it asks for and the grant does not hold (its tool
   actions and `native_search`), and `parts`, each node of its closure
   other than the source, a component it runs on (Aqua's `files` and
-  `http` catalysts), whose grant leaves out something it asks for, by
-  ref, sorted.
+  `http` catalysts), whose grant leaves out something it asks for and
+  could reach, by ref, sorted: an egress method, scheme or private range
+  counts only on a component whose ask names a domain.
   """
   @type gaps :: %{actions: [String.t()], parts: [String.t()]}
 
