@@ -198,7 +198,9 @@ same worktree refuses, naming the run that holds it.
 - The tests tagged `:requires_rust` build real components with plain
   Cargo, and the test helpers exclude them where `cargo` is not on `PATH`
   or rustup's default toolchain lacks the `wasm32-wasip2` target
-  (`Prima.Test.Toolchain`). CI runs them on both adapters, so install the
+  (`Locus.Builder.toolchain_available?/1`, which the builder's health
+  answer reports too), and in Locus's suite where no validator is
+  configured. CI runs them on both adapters, so install the
   target on rustup's default toolchain: a build runs outside the
   checkout, where `rust-toolchain.toml` does not choose the toolchain. Checking the test
   WASM fixtures (`scripts/check-test-wasm.sh`, a handoff check too) also

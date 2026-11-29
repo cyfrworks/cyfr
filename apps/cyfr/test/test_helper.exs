@@ -3,10 +3,11 @@
 
 # :s3_integration requires MinIO, and :public_dns the public resolver;
 # each runs only when explicitly selected. A real build needs its
-# toolchain: :requires_rust runs where this machine builds Rust components
-# (`Prima.Test.Toolchain.rust?/0`), as CI's test job does, and is
-# excluded, and said so, where it does not.
-toolchain_excludes = if Prima.Test.Toolchain.rust?(), do: [], else: [:requires_rust]
+# toolchain: :requires_rust runs where the builder answers that a Rust
+# build can run (`Locus.Builder.toolchain_available?/1`), as in CI's test
+# job, and is excluded, and said so, where it cannot. CYFR starts only with
+# its validator, so that is never missing here.
+toolchain_excludes = if Locus.Builder.toolchain_available?(:rust), do: [], else: [:requires_rust]
 
 if toolchain_excludes != [] do
   IO.puts("cyfr: skipping #{inspect(toolchain_excludes)} — toolchain not found")

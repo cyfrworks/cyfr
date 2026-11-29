@@ -116,6 +116,23 @@ defmodule Locus.BuilderTest do
     end
   end
 
+  # A stand-in toolchain on a PATH of its own: `cargo`, and a `rustc`
+  # that names `libdir` as the target's library directory.
+  defp stub_rust!(libdir, tools \\ ~w(cargo rustc)) do
+    dir = Path.join(System.tmp_dir!(), "stub-rust-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+
+    for tool <- tools do
+      body = if tool == "rustc", do: "echo #{libdir}", else: "exit 0"
+      File.write!(Path.join(dir, tool), "#!/bin/sh\n#{body}\n")
+      File.chmod!(Path.join(dir, tool), 0o755)
+    end
+
+    Prima.Test.Env.put_system_env("PATH", dir)
+    dir
+  end
+
   describe "toolchains" do
     test "each of the wire's languages reports whether its toolchain is here" do
       toolchains = Builder.available_toolchains()
@@ -131,6 +148,25 @@ defmodule Locus.BuilderTest do
                BuilderProtocol.encode_health(%{release: "0.0.0", toolchains: toolchains})
 
       assert {:ok, {:health, %{toolchains: ^toolchains}}} = BuilderProtocol.read_line(line)
+    end
+
+    test "rust is available only where a build can run: cargo, rustc and the wasm target" do
+      # The target's library directory is missing: every build would fail.
+      stub_rust!("/nonexistent/wasm32-wasip2/lib")
+      refute Builder.available_toolchains().rust.available
+
+      libdir = Path.join(System.tmp_dir!(), "stub-libdir-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(libdir)
+      on_exit(fn -> File.rm_rf!(libdir) end)
+
+      stub_rust!(libdir)
+      assert Builder.available_toolchains().rust.available
+
+      stub_rust!(libdir, ~w(rustc))
+      refute Builder.available_toolchains().rust.available
+
+      stub_rust!(libdir, ~w(cargo))
+      refute Builder.available_toolchains().rust.available
     end
 
     test "a language the builder does not speak has no toolchain" do
@@ -483,9 +519,12 @@ defmodule Locus.BuilderTest do
     @describetag timeout: 900_000
 
     # The client validates what a build answers (`Compendium.Builds.Client`),
-    # and this suite starts no application that installs its validator.
+    # and this suite starts no application that installs its validator: it
+    # is installed for these tests, and the VM's validator, held or not,
+    # restored after each.
     setup do
-      Prima.ComponentFeatures.install!()
+      Prima.Test.Env.erase_persistent_term({Prima.ComponentFeatures, :validator})
+      :ok = Prima.ComponentFeatures.install!()
     end
 
     @lib_rs """

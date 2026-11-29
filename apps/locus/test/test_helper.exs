@@ -12,19 +12,26 @@ Logger.configure(level: :warning)
 
 # The build tests shell out to a real toolchain: Cargo for Rust
 # components, `npm`/`node` for tinctures and for every test that needs a
-# build to run at all. Tagged tests are excluded where the toolchain is
-# missing (`Prima.Test.Toolchain.rust?/0`, `node` on PATH), so a machine
-# without the Rust or Node toolchain runs the rest of the suite instead of
-# failing tests that were never about the code under test. CI's test job
-# installs both, so nothing is skipped there.
+# build to run at all. Tagged tests are excluded where a prerequisite is
+# missing, so a machine without the Rust or Node toolchain runs the rest of
+# the suite instead of failing tests that were never about the code under
+# test: :requires_rust where the builder answers that no Rust build can run
+# (`Locus.Builder.toolchain_available?/1`) or no validator is configured
+# for what the builds answer (`Prima.ComponentFeatures.validator/0`), as in
+# Locus alone; :requires_node where `node` is not on PATH. CI's test job
+# has all three, so nothing is skipped there.
+rust? =
+  Locus.Builder.toolchain_available?(:rust) and
+    match?({:ok, _}, Prima.ComponentFeatures.validator())
+
 excludes =
   Enum.concat(
-    if(Prima.Test.Toolchain.rust?(), do: [], else: [:requires_rust]),
+    if(rust?, do: [], else: [:requires_rust]),
     if(System.find_executable("node"), do: [], else: [:requires_node])
   )
 
 if excludes != [] do
-  IO.puts("locus: skipping #{inspect(excludes)} — toolchain not found on PATH")
+  IO.puts("locus: skipping #{inspect(excludes)} — a prerequisite is missing")
   ExUnit.configure(exclude: excludes)
 end
 

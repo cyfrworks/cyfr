@@ -2,8 +2,8 @@
 # Copyright 2026 CYFR Works Inc.
 
 # arca:bypass-ok=D — entire module: sources arrive as a map and reach the
-# build only inside its input archive; the one filesystem read is the check
-# that the configured Cargo seed exists.
+# build only inside its input archive; the filesystem reads are the checks
+# that the configured Cargo seed and the Rust build's target exist.
 defmodule Locus.Builder do
   @moduledoc """
   Builds a component from its sources: Rust to a WASM component with
@@ -350,10 +350,26 @@ defmodule Locus.Builder do
   def held_bytes, do: @held_bytes
 
   @doc """
-  Check if a compilation toolchain is available on the system.
+  Whether a build of the language can run here. For Rust: `cargo` and
+  `rustc` on PATH, and the `wasm32-wasip2` target in the toolchain a build
+  takes, rustup's default, which a build runs outside any checkout's
+  `rust-toolchain.toml` to and with no `RUSTUP_TOOLCHAIN` of this node's.
+  The suites' `:requires_rust` tests run where this answers true.
   """
   @spec toolchain_available?(atom()) :: boolean()
-  def toolchain_available?(:rust), do: System.find_executable("cargo") != nil
+  def toolchain_available?(:rust) do
+    with cargo when is_binary(cargo) <- System.find_executable("cargo"),
+         rustc when is_binary(rustc) <- System.find_executable("rustc"),
+         {libdir, 0} <-
+           System.cmd(rustc, ["--print", "target-libdir", "--target", "wasm32-wasip2"],
+             cd: System.tmp_dir!(),
+             env: [{"RUSTUP_TOOLCHAIN", nil} | Map.to_list(toolchain_env())]
+           ) do
+      File.dir?(String.trim(libdir))
+    else
+      _ -> false
+    end
+  end
 
   def toolchain_available?(:javascript) do
     System.find_executable("node") != nil and

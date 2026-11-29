@@ -634,7 +634,7 @@ jobs:
       # over the wire to the real builds service (test/integration/locus),
       # build real components with plain Cargo: they are tagged
       # :requires_rust and excluded where rustup's default toolchain lacks
-      # the wasm target (Prima.Test.Toolchain), so it is installed here and
+      # the wasm target (Locus.Builder), so it is installed here and
       # they actually run. The runner ships rustup. A
       # build runs in a home of its own outside this checkout, so it takes
       # rustup's default toolchain, never the one rust-toolchain.toml makes
