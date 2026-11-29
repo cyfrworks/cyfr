@@ -4,7 +4,7 @@
 // Command link-proof is the link proof's own program (run.sh), run in
 // containers of the app image on the compose project's link network:
 //
-//	link-proof relay --out DIR --names MAP,RELAY --region N
+//	link-proof relay --out DIR --names MAP,RELAY --region N --next M
 //	    tailcat.dev as the link service meets it, and the relay its map
 //	    names (relay.go)
 //	link-proof hold --link FILE --host HOST

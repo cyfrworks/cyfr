@@ -155,6 +155,12 @@ RUN mkdir -p /app/data \
 RUN mkdir -p /run/cyfr-link \
     && chown app:app /run/cyfr-link \
     && chmod 0700 /run/cyfr-link
+# The link service's own folder, which docker-compose.yml mounts its
+# link-state volume over: the file of the relay region it runs on, the
+# volume taking this directory's owner and mode, app's alone.
+RUN mkdir -p /var/lib/cyfr-link \
+    && chown app:app /var/lib/cyfr-link \
+    && chmod 0700 /var/lib/cyfr-link
 ENV RELEASE_TMP=/tmp
 # cosign's Sigstore trust root cache (TUF metadata, refreshed from
 # Sigstore's repository), which every verification reads and writes. The

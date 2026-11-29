@@ -2101,7 +2101,6 @@ defmodule Cyfr.StackShapeTest do
              Enum.sort([
                "CYFR_LINK_KEY=${CYFR_LINK_KEY:-}",
                "CYFR_LINK_SECRET=${CYFR_LINK_SECRET:-}",
-               "CYFR_LINK_REGION=${CYFR_LINK_REGION:-}",
                "CYFR_PORT=${CYFR_PORT:-4000}",
                socket,
                "TS_DEBUG_OMIT_LOCAL_ADDRS=true"
@@ -2120,6 +2119,17 @@ defmodule Cyfr.StackShapeTest do
              {"link", "link-socket:/run/cyfr-link"}
            ]
 
+    # The relay region the link service chose, in a volume it alone
+    # mounts, so no later start of it chooses another.
+    keeping =
+      for {name, service} <- parsed["services"],
+          volume <- List.wrap(service["volumes"]),
+          is_binary(volume) and String.starts_with?(volume, "link-state:"),
+          do: {name, volume}
+
+    assert keeping == [{"link", "link-state:/var/lib/cyfr-link"}]
+    assert Map.has_key?(parsed["volumes"], "link-state")
+
     joining =
       for {name, service} <- parsed["services"],
           "link" in network_names(service["networks"] || []),
@@ -2131,6 +2141,10 @@ defmodule Cyfr.StackShapeTest do
     dockerfile = read!("Dockerfile")
     assert dockerfile =~ ~r{^COPY --from=link /out/cyfr-link /usr/local/bin/cyfr-link$}m
     assert dockerfile =~ ~r{chown app:app /run/cyfr-link \\\n    && chmod 0700 /run/cyfr-link$}m
+
+    assert dockerfile =~
+             ~r{chown app:app /var/lib/cyfr-link \\\n    && chmod 0700 /var/lib/cyfr-link$}m
+
     assert dockerfile =~ "build-tags.txt"
   end
 end

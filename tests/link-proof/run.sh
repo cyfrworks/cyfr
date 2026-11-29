@@ -7,8 +7,8 @@
 # the link promises held from outside its two containers. tailcat.dev is
 # stood in for from outside the product (compose.yml beside this file): on
 # the link's own network the proof's server answers as tailcat.dev, serving
-# https://tailcat.dev/derpmap.json, a relay map of one region, and as that
-# region's relay, tailscale.com's DERP server and STUN (`link-proof relay`,
+# https://tailcat.dev/derpmap.json, a relay map of one region (and, at
+# the last step, of a second beside it), and as that region's relay, tailscale.com's DERP server and STUN (`link-proof relay`,
 # main.go), under an authority it makes at its start, which the link trusts
 # alone (SSL_CERT_FILE and SSL_CERT_DIR); the link is given no setting of
 # its own, and its network is internal, so nothing of the run reaches the
@@ -19,9 +19,11 @@
 # device confirms the person's changes. The steps, each asserting on what
 # it made:
 #
+#   region       the relay region the link chose, the stand-in's, is kept
+#                in the link service's own volume
 #   relay        the link fetched its map from the stand-in as a server
-#                (Tailcat-Mode: server) and serves on the stand-in's region,
-#                and the link it sent the endpoint names that relay
+#                (Tailcat-Mode: server), and the link it sent the endpoint
+#                names the stand-in's relay
 #   socket       the tunnel listener's socket opens to the image's user in
 #                cyfr, where a request naming no peer answers 400, and a
 #                process of another user, in a container that mounts the
@@ -54,6 +56,11 @@
 #                connection stalls or closes, a new one is refused, a new
 #                client under its key gets no connection, and the endpoint
 #                answers it 403
+#   kept         once the stand-in's map offers a second region, which a
+#                start that chooses its region takes and whose node the
+#                link would then name, the link service started again, and
+#                then made again with its volume kept, serves on its kept
+#                region, and the endpoint holds the link it held before
 #
 # The project is the run's own: its name, its directory under TMPDIR and
 # each container the run starts beside it are named for the run, under
@@ -82,9 +89,10 @@ WORK="${TMPDIR:-/tmp}/$RUN"
 CYFR="$WORK/bin/cyfr"
 CLIENT="$RUN-client"
 OTHER="$RUN-other"
-# The stand-in's relay region and its relay's name, as compose.yml gives
-# them to `link-proof relay`.
+# The stand-in's relay region, the region its map adds at the last step,
+# and its relay's name, as compose.yml gives them to `link-proof relay`.
 REGION=974
+NEXT=975
 RELAY_HOST=relay.link-proof.test
 SOCKET=/run/cyfr-link/endpoint.sock
 READY=/api/health/ready
@@ -331,21 +339,19 @@ cyfr_cli up </dev/null >"$WORK/up.log" 2>&1 ||
   fail "cyfr up failed: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/up.log" | tail -n 20)"
 grep -q "paste this setup link: cyfr://link/1/$PORT/tc" "$WORK/up.log" ||
   fail "cyfr up printed no setup link: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/up.log" | tail -n 20)"
-link_serves() { LOGGED='^CYFR_LINK_REGION=' logged compose logs --no-log-prefix link; }
-await "the link to serve" 90 link_serves
 link_held() { [ -n "$(field LINK "$(rpc 'IO.puts("LINK=" <> (Sanctum.Link.link() || ""))' 2>/dev/null)")" ]; }
 await "the endpoint to hold the link the link service sent" 90 link_held
 ok "cyfr up started the project and printed the setup link, the link serves, and its control channel is open"
 
-step "region: the relay region the link chose is kept in .env and held by the link's container"
-kept="$(env_value CYFR_LINK_REGION)"
-[ "$kept" = "$REGION" ] || fail ".env keeps the relay region ${kept:-none}, not the stand-in's $REGION"
-# Docker restarts a container with the environment it was made with, so
-# the container itself must hold the region for no restart to probe again.
-held="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$(compose ps -q link)" | sed -n 's/^CYFR_LINK_REGION=//p')" ||
-  fail "the link's container does not read"
-[ "$held" = "$REGION" ] || fail "the link's container was made with CYFR_LINK_REGION=${held:-}, not the region .env keeps, $REGION"
-ok ".env keeps CYFR_LINK_REGION=$REGION, and the link's container was made with it"
+step "region: the relay region the link chose is kept in the link service's own volume"
+# The link service's starts, by the line each logs once it serves, and the
+# region the last serves on.
+starts() { compose logs --no-log-prefix link 2>/dev/null | grep -c 'serving tunnel port [0-9]* on relay region ' || true; }
+last_region() { compose logs --no-log-prefix link 2>/dev/null | sed -n 's/.*serving tunnel port [0-9]* on relay region \([0-9]*\)$/\1/p' | tail -1; }
+[ "$(last_region)" = "$REGION" ] || fail "the link serves on relay region $(last_region), not the stand-in's $REGION"
+kept="$(compose exec -T link cat /var/lib/cyfr-link/region </dev/null)" || fail "the link service's region file does not read: $kept"
+[ "$kept" = "$REGION" ] || fail "the link service keeps the relay region ${kept:-none}, not the one it serves on, $REGION"
+ok "the link serves on the stand-in's relay region $REGION and keeps it in /var/lib/cyfr-link/region, its own volume"
 
 step "relay: the link's map and relay are the stand-in's"
 maps="$(compose logs --no-log-prefix standin | grep '^map ' || true)"
@@ -353,9 +359,6 @@ asked="$(printf '%s\n' "$maps" | grep -cx 'map GET tailcat.dev Tailcat-Mode="ser
 [ "$asked" -ge 1 ] || fail "the stand-in served no map to a GET of https://tailcat.dev/derpmap.json with Tailcat-Mode: server: ${maps:-none}"
 [ "$(printf '%s\n' "$maps" | grep -c . || true)" = "$asked" ] || fail "the stand-in served a map asked otherwise: $maps"
 ok "the stand-in served https://tailcat.dev/derpmap.json $asked time(s), each a GET with Tailcat-Mode: server"
-region="$(compose logs --no-log-prefix link | sed -n 's/^CYFR_LINK_REGION=//p' | tail -1)"
-[ "$region" = "$REGION" ] || fail "the link serves on relay region ${region:-none}, not the stand-in's $REGION"
-ok "the link serves on the stand-in's relay region, CYFR_LINK_REGION=$region"
 out="$(rpc 'IO.puts("LINK=" <> (Sanctum.Link.link() || "")); IO.puts("ADDRESS=" <> Sanctum.private_address())')" ||
   fail "the endpoint named no link or private address: $out"
 link="$(field LINK "$out")"
@@ -452,5 +455,37 @@ ask removed name=listed
 status="$(through_socket "$READY" "$L")" || fail "the tunnel listener's socket did not answer: $status"
 [ "$status" = 403 ] || fail "the endpoint answered the removed key $status, not 403"
 ok "the endpoint answers the removed key 403 on its socket"
+
+step "kept: with a second region on offer, the link service started again, then made again, keeps its region and its link"
+# From here the stand-in's map also holds region $NEXT, whose node is
+# another name, and no longer measures $REGION: a start that chooses its
+# region takes $NEXT, and the link it sends names that node; one that
+# keeps $REGION serves on it still.
+: >"$WORK/relay/next"
+maps="$(compose logs --no-log-prefix standin | grep -c ' next$' || true)"
+held_link() { field LINK "$(rpc 'IO.puts("LINK=" <> (Sanctum.Link.link() || ""))')"; }
+# The endpoint holds a link again, the one it held before, and the link
+# serves on the kept region, after `$1`.
+same_link() {
+  await "the endpoint to hold a link again after $1" 90 link_held
+  [ "$(held_link)" = "$link" ] || fail "after $1 the endpoint holds another link than the one it held before"
+  [ "$(last_region)" = "$REGION" ] || fail "after $1 the link serves on relay region $(last_region), not its kept $REGION"
+}
+before="$(starts)"
+compose restart link >"$WORK/restart.log" 2>&1 || fail "the link service did not start again: $(tail -n 20 "$WORK/restart.log")"
+started_again() { [ "$(starts)" -gt "$before" ]; }
+await "the link service to serve again" 90 started_again
+same_link "a restart of the link service"
+ok "started again, the link service serves on relay region $REGION, and the endpoint holds the link it held before"
+id="$(compose ps -q link)"
+compose up -d --no-deps --force-recreate link >"$WORK/remade.log" 2>&1 || fail "the link service was not made again: $(tail -n 20 "$WORK/remade.log")"
+[ "$(compose ps -q link)" != "$id" ] || fail "the link service's container was not made again"
+served() { [ "$(starts)" -ge 1 ]; }
+await "the new link container to serve" 90 served
+same_link "a new container of the link service"
+ok "made again with its volume kept, the link service serves on relay region $REGION, and the endpoint holds the link it held before"
+offered="$(compose logs --no-log-prefix standin | grep -c ' next$' || true)"
+[ "$offered" -ge $((maps + 2)) ] || fail "the stand-in served its second map to $((offered - maps)) start(s) of the link, not both"
+ok "both starts were served the map a start that chooses its region would have taken region $NEXT from"
 
 step "every step held"

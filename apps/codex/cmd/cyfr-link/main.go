@@ -6,18 +6,19 @@
 // and proxies their requests to the endpoint's tunnel listener, a Unix
 // socket, naming each request's peer (internal/link).
 //
-// It reads CYFR_LINK_KEY, CYFR_LINK_SECRET, CYFR_LINK_SOCKET, CYFR_PORT
-// and CYFR_LINK_REGION from its environment. Once serving it prints one
-// line to standard output, CYFR_LINK_REGION=<number>, the relay region it
-// runs on, which is the one to keep; everything else it says goes to
-// standard error, and neither ever carries the tunnel key, the control
-// secret or the link. It exits 2 when the environment is refused, 1 when
-// it cannot start or stops serving by itself, and 0 on SIGINT or SIGTERM.
+// It reads CYFR_LINK_KEY, CYFR_LINK_SECRET, CYFR_LINK_SOCKET and CYFR_PORT
+// from its environment, and keeps the relay region it runs on in its own
+// file, link.RegionFile: the first start chooses the region and writes it
+// there, and every later one runs on it. It prints nothing to standard
+// output; what it says goes to standard error and never carries the
+// tunnel key, the control secret or the link. It exits 2 when the
+// environment or the region file is refused, 1 when it cannot start or
+// stops serving by itself, and 0 on SIGINT or SIGTERM.
 package main
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"io"
 	"log"
 	"os"
@@ -31,29 +32,34 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	os.Exit(run(ctx, os.Getenv, os.Stdout, os.Stderr))
+	os.Exit(run(ctx, os.Getenv, link.RegionFile, os.Stderr))
 }
 
 // startWithin bounds choosing the relay region and joining it.
 const startWithin = time.Minute
 
-func run(ctx context.Context, getenv func(string) string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, getenv func(string) string, regionFile string, stderr io.Writer) int {
 	logs := log.New(stderr, "cyfr-link: ", log.LstdFlags)
 	cfg, err := link.ConfigFromEnv(getenv)
 	if err != nil {
 		logs.Print(err)
 		return 2
 	}
+	cfg.RegionFile = regionFile
 	cfg.Logf = logs.Printf
 	startCtx, cancel := context.WithTimeout(ctx, startWithin)
 	svc, err := link.Start(startCtx, cfg)
 	cancel()
-	if err != nil {
+	var refused link.RegionRefusal
+	switch {
+	case errors.As(err, &refused):
+		logs.Print(err)
+		return 2
+	case err != nil:
 		logs.Printf("cannot start: %v", err)
 		return 1
 	}
 	defer svc.Close()
-	fmt.Fprintf(stdout, "%s=%d\n", link.RegionVar, svc.Region())
 	select {
 	case <-ctx.Done():
 		return 0

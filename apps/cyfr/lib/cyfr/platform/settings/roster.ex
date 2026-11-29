@@ -269,8 +269,6 @@ defmodule Cyfr.Platform.Settings.Roster do
      "The cyfr container's CPU limit (default 4): the control plane's own share of the host, since components run in Locus's runtime role under `LOCUS_RUNTIME_CPU_LIMIT`."},
     {"CYFR_LINK_KEY",
      "The private half of this CYFR's tunnel key and its pre-shared key, `privkey:<64 hex>,psk:<64 hex>`, which `cyfr init` mints beside `CYFR_LINK_PUBLIC` and compose hands the link service: a secret, which no release reads."},
-    {"CYFR_LINK_REGION",
-     "The relay region CYFR's link runs on, by its number, which `cyfr up` writes the first time the link serves, so the link it prints stays the same across restarts while that region's relays stand; unset, the link service picks the nearest. Only the link service reads it."},
     {"CYFR_LOCUS_APPARMOR",
      "The AppArmor profile the Locus container runs under on a host with AppArmor, by its name, `cyfr-locus-` and 12 hex digits of its content's hash: `cyfr init` and `cyfr update` write the profile built into `cyfr` here and load it, and a host without AppArmor ignores it."},
     {"CYFR_LOCUS_KVM",

@@ -14,9 +14,9 @@
 //   - at every start, a GET of https://tailcat.dev/derpmap.json, Tailscale's
 //     relay regions, with the header Tailcat-Mode: server (a DNS lookup;
 //     HTTPS_PROXY is honoured);
-//   - at a first start with no CYFR_LINK_REGION, STUN over IPv4 and IPv6
-//     to every region, falling back to an HTTPS /derp/latency-check and an
-//     ICMP echo per region;
+//   - at a start with no region kept (RegionFile), STUN over IPv4 and
+//     IPv6 to every region, falling back to an HTTPS /derp/latency-check
+//     and an ICMP echo per region;
 //   - while it runs, the chosen region alone: its relay on 443, STUN every
 //     20 to 26 seconds while a peer is connected, and a network check every
 //     5 minutes and on a network change;
@@ -33,7 +33,8 @@
 // the endpoints a peer advertises, so whether a peer on the server's
 // network forms a direct path depends on the peer's end. The library
 // registers /debug/pprof and /debug/vars on Go's default mux, which the
-// service never serves; it keeps no state on disk and makes no TUN
+// service never serves. On disk it keeps one file, the relay region it
+// runs on (RegionFile), in a volume of its own, and it makes no TUN
 // device, route or firewall rule.
 package link
 

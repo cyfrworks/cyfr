@@ -47,8 +47,9 @@
 #                 the server's tunnel on a relay, admits the installations
 #                 of the CYFR application cyfr answers yes for, and carries
 #                 their requests to cyfr's tunnel listener, the Unix socket
-#                 in the link-socket volume the two alone mount. It shares
-#                 no network with cyfr: its own reaches the relay.
+#                 in the link-socket volume the two alone mount. It keeps
+#                 the relay region it chose in link-state, its own volume.
+#                 It shares no network with cyfr: its own reaches the relay.
 #                                                         [profile: link]
 #   caddy      — TLS and the reverse proxy in front of a server whose
 #                 browser address is a domain, on :80 and :443, forwarding
@@ -464,11 +465,11 @@ services:
 
   # The link service: cyfr-link, from the cyfr image, as its app user. It
   # reads its own settings alone, never the whole .env: the tunnel key
-  # CYFR_LINK_KEY, the key to cyfr's control channel CYFR_LINK_SECRET, the
-  # relay region CYFR_LINK_REGION, which `cyfr up` writes once the link
-  # first serves and starts this service again with, since a restart of a
-  # container keeps the environment it was made with, and the port the
-  # private address carries.
+  # CYFR_LINK_KEY, the key to cyfr's control channel CYFR_LINK_SECRET and
+  # the port the private address carries. The relay region it first chose
+  # is its own, kept in link-state, so every later start, a restart by
+  # Docker, a new container or a new image, runs on it and the link stays
+  # the same.
   link:
     profiles: ["link"]
     container_name: cyfr-link
@@ -478,7 +479,6 @@ services:
     environment:
       - CYFR_LINK_KEY=${CYFR_LINK_KEY:-}
       - CYFR_LINK_SECRET=${CYFR_LINK_SECRET:-}
-      - CYFR_LINK_REGION=${CYFR_LINK_REGION:-}
       - CYFR_PORT=${CYFR_PORT:-4000}
       - CYFR_LINK_SOCKET=/run/cyfr-link/endpoint.sock
       # An admitted installation is told the public address and port the
@@ -488,6 +488,7 @@ services:
       - TS_DEBUG_OMIT_LOCAL_ADDRS=true
     volumes:
       - link-socket:/run/cyfr-link
+      - link-state:/var/lib/cyfr-link
     networks:
       - link
     # The image's health check asks cyfr's loopback listener, which this
@@ -689,6 +690,11 @@ volumes:
   # The tunnel listener's directory, mounted by cyfr and the link service
   # alone (the Dockerfile gives it to app, mode 0700).
   link-socket:
+  # The link service's own: the relay region it runs on, which it chose at
+  # its first start. Mounted by it alone (the Dockerfile gives the folder
+  # to app, mode 0700). No backup holds it: a restore onto another
+  # machine, or its removal, chooses a region anew, and a new link.
+  link-state:
   homes:
   # The machines' device: the image's programs as one read-only squashfs,
   # which the keeper makes from its own root the first time it starts a

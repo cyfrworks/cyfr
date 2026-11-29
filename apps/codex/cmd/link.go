@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -31,7 +30,7 @@ var accessLinkCmd = &cobra.Command{
   show    prints the link and its QR code, or while no one is set up on CYFR its setup link, the link with /setup#<token>, which sets up its first person from the CYFR app
   rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY and CYFR_LINK_PUBLIC): its private address and its link change, so every installation of the CYFR app must be given the new link, and everyone signed in at the old address signs in again, as the change lists first; a running CYFR starts again with it
 
-on, off and rotate show the change first and make it once confirmed, or with --yes; with no terminal to confirm on and no --yes they show it and change nothing. on and off change .env and restart what was running as 'cyfr access browser' does, and 'cyfr access --resume' finishes a change an interruption left. The first time the link serves, the relay region it chose is written to .env (CYFR_LINK_REGION) and the link service started again with it, so the link stays the same across restarts. show exits 1 when the link is off or not ready yet.`,
+on, off and rotate show the change first and make it once confirmed, or with --yes; with no terminal to confirm on and no --yes they show it and change nothing. on and off change .env and restart what was running as 'cyfr access browser' does, and 'cyfr access --resume' finishes a change an interruption left. The link service keeps the relay region it first chose in a volume of its own, so the link stays the same across its restarts. show exits 1 when the link is off or not ready yet.`,
 	Example: `  cyfr access link show
   cyfr access link off
   cyfr access link rotate --yes`,
@@ -308,32 +307,24 @@ var (
 )
 
 // lasting is a reason the link is not ready that no wait mends: an answer
-// that does not read, or a .env that does not take the region.
+// that does not read.
 type lasting struct{ error }
 
 func (l lasting) Unwrap() error { return l.error }
 
-// readyLink is the link the endpoint of the CYFR at head holds, read under
-// e's lock: first the relay region the link service chose is kept
-// (keepRegion), once, then the link is read (endpointLink). It looks again
-// every linkPoll until wait has passed or ctx ends, once with no wait, and
-// its error says why there is no link yet. Before it first waits it says
-// so on out, what for and how long; an end of ctx, as Ctrl-C ends it, ends
-// the wait at once.
+// readyLink is the link the endpoint of the CYFR at head holds
+// (endpointLink), read under e's lock, so from the stack the command
+// started. It looks again every linkPoll until wait has passed or ctx
+// ends, once with no wait, and its error says why there is no link yet.
+// Before it first waits it says so on out, what for and how long; an end
+// of ctx, as Ctrl-C ends it, ends the wait at once.
 func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.Duration, out io.Writer) (link.Link, error) {
 	until := time.Now().Add(wait)
-	kept, said := false, false
+	said := false
 	for {
-		var err error
-		if !kept {
-			err = keepRegion(ctx, e, head)
-			kept = err == nil
-		}
+		l, err := endpointLink(ctx, e, head)
 		if err == nil {
-			var l link.Link
-			if l, err = endpointLink(ctx, e, head); err == nil {
-				return l, nil
-			}
+			return l, nil
 		}
 		if ctx.Err() != nil {
 			return link.Link{}, errWaitStopped
@@ -355,90 +346,6 @@ func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.D
 
 // errWaitStopped is a wait for the link ended before the link was ready.
 var errWaitStopped = errors.New("the wait for it was stopped")
-
-// regionMarker begins the one line the link service prints once it serves
-// (cmd/cyfr-link): the relay region it runs on.
-const regionMarker = link.RegionVar + "="
-
-// keepRegion keeps the relay region the link service runs on, under the
-// lock. The first time the service's log names one, the last it names (its
-// current start's), it is written to .env through the engine's editor. A link container that runs without it is then made
-// again with it: Docker restarts a container with the environment it was
-// made with, and a start with no region probes every region again and may
-// choose another, which would change the link. Once .env names the region
-// the container is read and made again uncancelled, so a command that sees
-// the region leaves the container holding it however the command ends, and
-// no make is cut short to leave no container.
-func keepRegion(ctx context.Context, e stackEngine, head access.Head) error {
-	values, err := access.ReadEnvValues(".env")
-	if err != nil {
-		return lasting{fmt.Errorf(".env does not read: %v", engineFailure(err))}
-	}
-	region := values[link.RegionVar]
-	if region == "" {
-		log, err := composeRead(ctx, e, head, "logs", "--no-color", "--no-log-prefix", "link")
-		if err != nil {
-			return fmt.Errorf("the link service's log does not read: %v", err)
-		}
-		for _, line := range strings.Split(log, "\n") {
-			if rest, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), regionMarker); ok {
-				region = rest
-			}
-		}
-		if region == "" {
-			return errors.New("the link service has not reached its relay")
-		}
-	}
-	if n, err := strconv.Atoi(region); err != nil || n < 1 || strconv.Itoa(n) != region {
-		return lasting{fmt.Errorf("the link service names no relay region it can keep (%q)", region)}
-	}
-	if values[link.RegionVar] == "" {
-		if err := access.EditEnvFile(".env", map[string]string{link.RegionVar: region}, nil); err != nil {
-			return lasting{fmt.Errorf("the relay region could not be written to .env: %v", err)}
-		}
-	}
-	hold := context.WithoutCancel(ctx)
-	held, running, err := linkContainer(hold, e, head)
-	if err != nil {
-		return err
-	}
-	if running && held != region {
-		if _, err := composeRead(hold, e, head, "up", "-d", "--no-deps", "link"); err != nil {
-			return lasting{fmt.Errorf("the link service could not be started again on its relay region %s: %v", region, err)}
-		}
-	}
-	return nil
-}
-
-// heldRegionFormat is what Docker answers of a container: its state, then
-// the one CYFR_LINK_REGION= entry of the environment it was made with, and
-// nothing else of that environment, which holds the tunnel key.
-const heldRegionFormat = `{{.State.Status}} {{range .Config.Env}}{{if eq (index (split . "=") 0) "` + link.RegionVar + `"}}{{.}}{{end}}{{end}}`
-
-// linkContainer is the relay region the link container was made with, ""
-// for none, and whether it runs, in any state but created, exited and dead,
-// as the engine reads a container's state; no container is none running.
-func linkContainer(ctx context.Context, e stackEngine, head access.Head) (string, bool, error) {
-	ids, err := composeRead(ctx, e, head, "ps", "-a", "-q", "link")
-	if err != nil {
-		return "", false, fmt.Errorf("the link service's container does not read: %v", err)
-	}
-	id, _, _ := strings.Cut(strings.TrimSpace(ids), "\n")
-	if id == "" {
-		return "", false, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, composeRunTimeout)
-	defer cancel()
-	res, err := e.Docker().Run(ctx, access.Call{Args: []string{"inspect", "--format", heldRegionFormat, id}, Deadline: composeRunTimeout})
-	if err := callFailure(e.Redactor(), res, err); err != nil {
-		return "", false, fmt.Errorf("the link service's container does not read: %v", err)
-	}
-	state, env, _ := strings.Cut(strings.TrimSpace(string(res.Stdout)), " ")
-	if state == "" {
-		return "", false, nil
-	}
-	return strings.TrimPrefix(env, regionMarker), access.Container{State: state}.Running(), nil
-}
 
 // linkMarker begins the line linkExpr prints: the link the endpoint holds
 // (Sanctum.Link.link/0), empty before the link service has sent it.

@@ -5,7 +5,7 @@
 # into its project directory as docker-compose.override.yml beside the
 # shipped docker-compose.yml. cyfr and link keep every setting the shipped
 # file gives them, the link's network, user, seccomp profile, read-only
-# root and socket volume among them. This adds only:
+# root, socket volume and state volume among them. This adds only:
 #
 #   - the app image built from the tree for both, named by a variable of
 #     the run's environment, and the project's names in place of the
@@ -54,6 +54,8 @@ services:
       - tailcat.dev,relay.link-proof.test
       - --region
       - "974"
+      - --next
+      - "975"
     volumes:
       - ./bin/link-proof:/link-proof:ro
       - ./relay:/relay

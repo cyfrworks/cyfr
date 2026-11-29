@@ -443,17 +443,14 @@ func TestConfigFromEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	secret := strings.Repeat("ab", 32)
-	good := map[string]string{KeyVar: keyText, SecretVar: secret, SocketVar: "/run/cyfr-link/endpoint.sock", PortVar: "4000", RegionVar: "304"}
+	good := map[string]string{KeyVar: keyText, SecretVar: secret, SocketVar: "/run/cyfr-link/endpoint.sock", PortVar: "4000"}
 	c, err := ConfigFromEnv(env(good, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 	private, psk, _ := ParseKey(keyText)
-	if c.Key.Raw32() != private || [32]byte(c.PSK) != psk || c.Secret != secret || c.Socket != good[SocketVar] || c.Port != 4000 || c.Region != 304 {
+	if c.Key.Raw32() != private || [32]byte(c.PSK) != psk || c.Secret != secret || c.Socket != good[SocketVar] || c.Port != 4000 || c.Region != 0 || c.RegionFile != "" {
 		t.Errorf("read as %+v", c)
-	}
-	if c, err := ConfigFromEnv(env(good, map[string]string{RegionVar: ""})); err != nil || c.Region != 0 {
-		t.Errorf("an empty region read as %d, %v", c.Region, err)
 	}
 	zeroKey := "privkey:" + strings.Repeat("0", 64) + ",psk:" + strings.Repeat("1", 64)
 	zeroPSK := "privkey:" + strings.Repeat("1", 64) + ",psk:" + strings.Repeat("0", 64)
@@ -465,7 +462,6 @@ func TestConfigFromEnv(t *testing.T) {
 		{KeyVar: ""}, {KeyVar: strings.ToUpper(keyText)}, {KeyVar: keyText + ","}, {KeyVar: zeroKey}, {KeyVar: zeroPSK},
 		{SocketVar: ""}, {SocketVar: "run/endpoint.sock"}, {SocketVar: "/run//endpoint.sock"}, {SocketVar: "/" + strings.Repeat("s", socketMax)},
 		{PortVar: ""}, {PortVar: "0"}, {PortVar: "65536"}, {PortVar: "04000"}, {PortVar: "x"},
-		{RegionVar: "0"}, {RegionVar: "-1"}, {RegionVar: "0304"}, {RegionVar: "tok"},
 	}...) {
 		_, err := ConfigFromEnv(env(good, bad))
 		if err == nil {
@@ -508,6 +504,18 @@ type rig struct {
 
 func start(t *testing.T, clk clock) *rig {
 	t.Helper()
+	r := startWith(t, clk, nil)
+	if r.svc.Region() != 1 {
+		t.Errorf("the service runs on region %d", r.svc.Region())
+	}
+	return r
+}
+
+// startWith is start with prepare run on the rig before the service
+// starts: its Config set from the environment, on relay region 1 with no
+// region file, and its endpoint made.
+func startWith(t *testing.T, clk clock, prepare func(*rig)) *rig {
+	t.Helper()
 	dm := relay(t)
 	dir, err := os.MkdirTemp("", "link")
 	if err != nil {
@@ -529,13 +537,17 @@ func start(t *testing.T, clk clock) *rig {
 	go hs.Serve(ln)
 	t.Cleanup(func() { hs.Close(); r.ep.closeControl() })
 
-	r.cfg, err = ConfigFromEnv(env(map[string]string{KeyVar: keyText, SecretVar: r.secret, SocketVar: socket, PortVar: fmt.Sprint(testPort), RegionVar: "1"}, nil))
+	r.cfg, err = ConfigFromEnv(env(map[string]string{KeyVar: keyText, SecretVar: r.secret, SocketVar: socket, PortVar: fmt.Sprint(testPort)}, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.cfg.Region = 1
 	r.cfg.DERPMap = dm
 	r.cfg.Logf = func(format string, args ...any) { fmt.Fprintf(r.logs, format+"\n", args...) }
 	r.cfg.clock = clk
+	if prepare != nil {
+		prepare(r)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	r.svc, err = Start(ctx, r.cfg)
@@ -543,9 +555,6 @@ func start(t *testing.T, clk clock) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { r.svc.Close() })
-	if r.svc.Region() != 1 {
-		t.Errorf("the service runs on region %d", r.svc.Region())
-	}
 	r.ep.await(t, "the control channel to open", func() bool { return len(r.ep.got) > 0 })
 	waitUntil(t, "the service to hold the channel open", func() bool { return r.svc.channel() != nil })
 	return r
@@ -693,6 +702,9 @@ type endpoint struct {
 	raw      [][]byte
 	asked    []string
 	requests []forwarded
+	// onMessage, a test's, sees each message from the service as it
+	// arrives, before it is recorded.
+	onMessage func(endpointSeen)
 }
 
 type endpointSeen struct {
@@ -839,6 +851,9 @@ func (e *endpoint) control(w http.ResponseWriter, r *http.Request) {
 		var m endpointSeen
 		json.Unmarshal(b, &m)
 		e.mu.Lock()
+		if e.onMessage != nil {
+			e.onMessage(m)
+		}
 		e.got = append(e.got, m)
 		e.raw = append(e.raw, b)
 		yes := e.listed[m.Key]
