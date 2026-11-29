@@ -1455,7 +1455,7 @@ async function main() {
     };
     const expectedOffer = {
       kind: "grant",
-      sheet_title: "Review this app's grant",
+      sheet_title: "Review this catalyst's grant",
       need: {
         picks: [{ name: XAI.name, pressed: true }],
         held: `You already have an entry for ${XAI.host}: ${XAI.name}`,
