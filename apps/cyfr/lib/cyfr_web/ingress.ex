@@ -192,7 +192,14 @@ defmodule CyfrWeb.Ingress do
         module.call(conn, opts)
 
       {:refused, origin} ->
-        log_refusal(ingress, origin)
+        log_refused_origin(ingress, origin, fn quoted ->
+          "[CyfrWeb.Ingress] refused a live connection on the #{ingress} listener: its page is " <>
+            "at #{quoted}, and this listener answers " <>
+            "#{Sanctum.address(ingress) || "no address"}. A page opens a live connection only " <>
+            "at the address it was served from; behind a proxy, give cyfr access the address " <>
+            "the browser shows, port included."
+        end)
+
         CyfrWeb.ApiError.halt(conn, 403, :origin_rejected, nil)
     end
   end
@@ -209,33 +216,37 @@ defmodule CyfrWeb.Ingress do
     end
   end
 
-  # The page's live connection fails with nothing in the browser to say
-  # why, so the server's log says it: the origin the upgrade was sent
-  # from, quoted and cut to @origin_bytes bytes since a client wrote it
-  # (`cut/1`), and the address
-  # its listener answers. At most @refusals_logged lines a minute per
-  # listener (`Prima.RateLimiter`), so a flood of upgrades cannot fill the
-  # log.
   @refusals_logged 5
-  defp log_refusal(ingress, origin) do
-    if Prima.RateLimiter.check({__MODULE__, :origin_refused, ingress}, @refusals_logged, 60_000) ==
-         :ok do
-      Logger.warning(
-        "[CyfrWeb.Ingress] refused a live connection on the #{ingress} listener: its page is at " <>
-          "#{inspect(cut(origin))}, and this listener answers " <>
-          "#{Sanctum.address(ingress) || "no address"}. A page opens a live connection only at " <>
-          "the address it was served from; behind a proxy, give cyfr access the address the " <>
-          "browser shows, port included."
-      )
-    end
-  end
-
-  # A client's text as a log line takes it: its first @origin_bytes bytes,
-  # each byte that is not UTF-8 there (a character the cut split among
-  # them) replaced, so the line stays well formed whatever was sent.
   @origin_bytes 200
-  defp cut(text),
-    do: text |> binary_part(0, min(byte_size(text), @origin_bytes)) |> String.replace_invalid()
+
+  @doc """
+  Logs a refused Origin as a warning, the line `line` makes of it: the
+  origin is a client's text, so the line takes it quoted and cut to its
+  first #{@origin_bytes} bytes, each byte that is not UTF-8 there (a
+  character the cut split) replaced, so the line stays well formed
+  whatever was sent; and at most #{@refusals_logged} lines a minute are
+  written per `key` (`Prima.RateLimiter`), so a flood of refusals cannot
+  fill the log. A socket's upgrade refused here logs by its listener; the
+  MCP Origin check (`CyfrWeb.Plugs.MCPOrigin`) logs through it too.
+
+  A refused socket upgrade is why a page's live connection fails with
+  nothing in the browser to say so: its line names the origin the upgrade
+  was sent from and the address its listener answers.
+  """
+  @spec log_refused_origin(term(), String.t(), (String.t() -> String.t())) :: :ok
+  def log_refused_origin(key, origin, line) when is_binary(origin) and is_function(line, 1) do
+    if Prima.RateLimiter.check({__MODULE__, :origin_refused, key}, @refusals_logged, 60_000) ==
+         :ok do
+      quoted =
+        origin
+        |> binary_part(0, min(byte_size(origin), @origin_bytes))
+        |> String.replace_invalid()
+
+      Logger.warning(line.(inspect(quoted)))
+    end
+
+    :ok
+  end
 
   defp listener(conn, :loopback), do: conn
 
