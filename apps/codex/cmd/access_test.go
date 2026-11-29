@@ -670,6 +670,13 @@ func TestAccessPreviewShowsEveryChangedField(t *testing.T) {
 	if want := "CYFR will be reached by your devices on Tailscale at https://cyfr.tail1234.ts.net.\n"; out.String() != want {
 		t.Errorf("the preview of a first join on a CYFR no one is set up on is\n%s\nwant\n%s", out.String(), want)
 	}
+	// A .env whose head could not be read has no old address to compare:
+	// the list is what follows if the address changes, and says so.
+	out.Reset()
+	printPreview(&out, access.Preview{New: local, NewWords: access.Describe(local, testPrivate), AddressChanges: []string{"Every browser signs in again."}}, true)
+	if want := "CYFR will be reached from this computer at " + testPrivate + ".\ncyfr could not read the address .env had, so it cannot say whether the address changes. If it does:\n  1. Every browser signs in again.\n" + access.AccountsUnchanged + "\n"; out.String() != want {
+		t.Errorf("the preview from an unreadable .env is\n%s\nwant\n%s", out.String(), want)
+	}
 	// Leaving a domain closes its ports.
 	public := access.Head{Browser: access.BrowserDomain, Host: "cyfr.example.com", PublicURL: "https://cyfr.example.com", Port: 4000, ACMEEmail: "ops@example.com", Profiles: []string{access.BrowserDomain}}
 	out.Reset()

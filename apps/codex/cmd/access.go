@@ -579,7 +579,13 @@ func printPreview(out io.Writer, p access.Preview, consequences bool) {
 		fmt.Fprintln(out, "  "+line)
 	}
 	if len(p.AddressChanges) > 0 && consequences {
-		fmt.Fprintln(out, "The address changes, so:")
+		if p.Old.Browser == "" {
+			// .env's head could not be read: whether the address changes
+			// is not known, and the list is what follows if it does.
+			fmt.Fprintln(out, "cyfr could not read the address .env had, so it cannot say whether the address changes. If it does:")
+		} else {
+			fmt.Fprintln(out, "The address changes, so:")
+		}
 		for i, change := range p.AddressChanges {
 			fmt.Fprintf(out, "  %d. %s\n", i+1, change)
 		}
