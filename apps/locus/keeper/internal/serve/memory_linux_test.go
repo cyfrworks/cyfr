@@ -8,7 +8,6 @@ package serve
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -573,11 +572,17 @@ func (k *keeper) failAtItsBound(t *testing.T, group *cgroup.Group, bound uint64)
 	// the OOM it needs. The kernel's reclaim also stops at a signal pending
 	// on the writer, as one sent to this test's process can be (a child's
 	// SIGCHLD, the runtime's own), and then counts nothing; nothing signals
-	// the shell.
+	// the shell. The keeper reaps every child of this process, so the shell
+	// is its start's, outside the group.
 	set := func(bytes uint64) {
-		write := exec.Command("/bin/sh", "-c", `printf %s "$1" > "$2"`, "sh", fmt.Sprint(bytes), filepath.Join(dir, "memory.max"))
-		if out, err := write.CombinedOutput(); err != nil {
-			t.Fatalf("memory.max at %d: %v: %s", bytes, err, out)
+		argv := []string{"/bin/sh", "-c", `printf %s "$1" > "$2"`, "sh", fmt.Sprint(bytes), filepath.Join(dir, "memory.max")}
+		writer, err := k.s.start(argv[0], argv, nil, []uintptr{2, 2, 2}, 0, 0, "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		k.awaitExit(t, writer)
+		if !writer.status.Exited() || writer.status.ExitStatus() != 0 {
+			t.Fatalf("memory.max at %d: the writer ended %v", bytes, writer.status)
 		}
 	}
 	set(2 << 20)
