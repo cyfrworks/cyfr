@@ -4,10 +4,13 @@
 package serve
 
 import (
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/admission"
+	"github.com/cyfr/locus/keeper/internal/logx"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/vm"
 )
@@ -105,6 +108,126 @@ func TestAnIdleVMGivesWayToAStartAtAFullPool(t *testing.T) {
 		}
 		if f.HowEnded() == vm.EndKilled != unacked {
 			t.Fatalf("unacked %t: the VM ended %s", unacked, f.HowEnded())
+		}
+	}
+}
+
+// closeWithin shortens the close's bound for one test.
+func closeWithin(t *testing.T, d time.Duration) {
+	saved := machineCloseWait
+	machineCloseWait = d
+	t.Cleanup(func() { machineCloseWait = saved })
+}
+
+// At the keeper's end every person's VM is asked to end, all at once, each
+// within the close's bound: one whose guest never answers is killed at the
+// bound, one whose end began before and never ends is killed at the same
+// bound, and the end of them all takes that bound once, not once for each.
+// Each VM is said, the person named by nothing.
+func TestTheKeepersEndAsksEveryVMToEndAtOnce(t *testing.T) {
+	idleFor(t, time.Hour)
+	const bound = 2 * time.Second
+	closeWithin(t, bound)
+	k := newVMKeeper(t)
+	log := &lockedLog{}
+	k.s.log = logx.NewWriter(log, "cyfr-locus", false)
+	people := []string{"ath_a", "ath_b", "ath_c", "ath_d"}
+	for i, athanor := range people {
+		folder := "vlt_" + athanor[4:] + "1"
+		k.disk(t, athanor, folder)
+		id, _ := k.session(t, "s"+strconv.Itoa(i), athanor, folder, nil)
+		ms := int64(0)
+		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: id, GraceMs: &ms})
+		k.expect(t, "released")
+	}
+	vms := k.guest.booted()
+	if len(vms) != len(people) {
+		t.Fatalf("%d VMs booted, want %d", len(vms), len(people))
+	}
+	a, b, c, d := vms[0], vms[1], vms[2], vms[3]
+	// d's end began before the keeper's, and never ends by itself.
+	d.mu.Lock()
+	d.stuck = true
+	d.mu.Unlock()
+	k.s.endMachine(k.machineOfAthanor("ath_d"), "it held no session for a while")
+	vmEventually(t, "d's end to begin", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.asked != 0
+	})
+	// Each of the others waits, as its end begins, for all three to have
+	// begun: one asked after another would wait for the one before it.
+	var mu sync.Mutex
+	begun := 0
+	together := make(chan struct{})
+	atOnce := true
+	for _, f := range []*fakeVM{a, b, c} {
+		f.mu.Lock()
+		f.onEnd = func() {
+			mu.Lock()
+			begun++
+			if begun == 3 {
+				close(together)
+			}
+			mu.Unlock()
+			select {
+			case <-together:
+			case <-time.After(bound):
+				mu.Lock()
+				atOnce = false
+				mu.Unlock()
+			}
+		}
+		f.mu.Unlock()
+	}
+	c.mu.Lock()
+	c.silent = true
+	c.mu.Unlock()
+	began := time.Now()
+	k.s.endMachines()
+	took := time.Since(began)
+	mu.Lock()
+	if !atOnce || begun != 3 {
+		t.Errorf("%d of three VMs were asked, not all at once (%t)", begun, atOnce)
+	}
+	mu.Unlock()
+	for i, f := range vms {
+		if !f.ended() {
+			t.Errorf("%s's VM did not end at the keeper's end", people[i])
+		}
+	}
+	for i, f := range []*fakeVM{a, b, c} {
+		f.mu.Lock()
+		asked := f.asked
+		f.mu.Unlock()
+		if asked != bound {
+			t.Errorf("%s's VM was asked within %s, want the close's bound %s", people[i], asked, bound)
+		}
+	}
+	if a.HowEnded() != vm.EndAcknowledged || b.HowEnded() != vm.EndAcknowledged {
+		t.Errorf("the VMs that answered ended %s and %s, want acknowledged", a.HowEnded(), b.HowEnded())
+	}
+	if c.HowEnded() != vm.EndKilled || d.HowEnded() != vm.EndKilled {
+		t.Errorf("the VM that never answered ended %s, the one whose end never ended %s: want both killed",
+			c.HowEnded(), d.HowEnded())
+	}
+	if took < bound || took > bound+time.Second {
+		t.Errorf("the VMs' end took %s, want the close's bound %s once", took, bound)
+	}
+	if n := len(log.lines("a person's VM ends: the keeper ends")); n != 3 {
+		t.Errorf("%d VMs were said to end at the keeper's end, want 3", n)
+	}
+	// The one that never answered says so at its end, and the one whose
+	// end began before says so at that end's too, besides the keeper's word.
+	if n := len(log.lines("a person's VM whose end began before the keeper's had not ended within 2s: killed")); n != 1 {
+		t.Errorf("the VM whose end began before is said killed by the keeper's end %d times, want once", n)
+	}
+	vmEventually(t, "both killed VMs said unacknowledged", func() bool {
+		return len(log.lines("a person's VM's end was not acknowledged within 2s: killed")) == 2
+	})
+	for _, athanor := range people {
+		if lines := log.lines(athanor); len(lines) != 0 {
+			t.Errorf("the log names a person: %q", lines)
 		}
 	}
 }

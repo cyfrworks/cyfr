@@ -67,8 +67,12 @@ import (
 //     VM stays, and its next session connects again.
 //   - A guest that does not answer within its bound, or answers from
 //     another boot: the VM is in no known state, and ends.
-//   - The keeper ends: its VMMs end with it, and its successor ends any it
-//     left in their groups before it admits anything (cgroup.Tree.Role).
+//   - The keeper stops or ends: once its sessions are retired each VM is
+//     asked to end, its guest writing the person's disk first
+//     (endMachines). A keeper killed, its container with it, asks nothing:
+//     its VMMs end with it, losing what their guests had not written, and
+//     its successor ends any it left in their groups before it admits
+//     anything (cgroup.Tree.Role).
 
 // guestWait bounds one answer of the guest's keeper: a place's past its
 // own wait for room (admission.RoomWait), every other's alone. A variable

@@ -6,6 +6,7 @@
 package serve
 
 import (
+	"sync"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/admission"
@@ -18,11 +19,14 @@ import (
 // It ends once it has held no session for machineIdleFor, or sooner where a
 // start needs its room: a VM that holds no session is idle work, which gives
 // way before any start is refused, as idle runners do (admission's
-// giveWay); a VM that holds a session is never ended for room. Its end is
-// asked of the guest's first process, which acknowledges it, stops the
-// guest's keeper and resets the guest; one not acknowledged, or whose VMM
-// has not exited, within the close's own bound is killed. Its release
-// follows as at any end of a VM (machineEnded).
+// giveWay); a VM that holds a session is never ended for room. Every VM
+// ends at the keeper's end too, once its sessions are retired
+// (endMachines). Its end is asked of the guest's first process, which
+// acknowledges it, stops the guest's keeper, writes what the guest has not
+// yet written to the person's disk (sync) and resets the guest; one not
+// acknowledged, or whose VMM has not exited, within the close's own bound
+// is killed, and loses what its guest had not written. Its release follows
+// as at any end of a VM (machineEnded).
 
 // machineIdleFor is how long a person's VM may hold no session before it
 // ends: one constant, no setting. A variable its tests shorten.
@@ -30,8 +34,8 @@ var machineIdleFor = 10 * time.Minute
 
 // machineCloseWait bounds a VM's asked end, the close's own wait
 // (Prima.LocusBackends.close_wait_ms, admission.RoomWait): past it the VMM
-// is killed.
-const machineCloseWait = admission.RoomWait
+// is killed. A variable its tests shorten.
+var machineCloseWait = admission.RoomWait
 
 // endMachine ends m, at rest, for why: only one at rest in the ledger
 // (admission's Rests: no session's place in it or waiting for it, and no
@@ -50,11 +54,68 @@ func (s *server) endMachine(m *machine, why string) {
 		return
 	}
 	s.log.Info("a person's VM ends: %s", why)
+	within := machineCloseWait
 	go func() {
-		if how := g.End(machineCloseWait); how != vm.EndAcknowledged {
-			s.log.Warn("a person's VM's end was not acknowledged within %s: %s", machineCloseWait, how)
+		if how := g.End(within); how != vm.EndAcknowledged {
+			s.log.Warn("a person's VM's end was not acknowledged within %s: %s", within, how)
 		}
 	}()
+}
+
+// endMachines ends every person's VM at the keeper's end, once every
+// session is retired and before the roles' groups are killed (serve): a
+// VMM the group kill ends loses what its guest had not yet written to the
+// person's disk. Each VM standing is asked to end as an idle one is, and one
+// whose end began already is waited for, each within the close's own bound
+// and all at once, so the keeper's end waits that bound once, not once for
+// each; past it the VMM is killed, and said. A VM still booting is left to
+// the group kill: no session has run in it.
+func (s *server) endMachines() {
+	type ending struct {
+		g     guestVM
+		asked bool
+	}
+	var all []ending
+	s.mu.Lock()
+	for _, last := range s.vms {
+		// A person's VM that ends is followed by the one that waits for
+		// its release (machineFor), so it is that one's prev.
+		for _, m := range []*machine{last, last.prev} {
+			if m == nil || m.vm == nil {
+				continue
+			}
+			select {
+			case <-m.vm.Done():
+				continue
+			default:
+			}
+			all = append(all, ending{g: m.vm, asked: !m.ending})
+			m.ending = true
+		}
+	}
+	s.mu.Unlock()
+	within := machineCloseWait
+	var wg sync.WaitGroup
+	for _, e := range all {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if e.asked {
+				s.log.Info("a person's VM ends: the keeper ends")
+				if how := e.g.End(within); how != vm.EndAcknowledged {
+					s.log.Warn("a person's VM's end was not acknowledged within %s: %s", within, how)
+				}
+				return
+			}
+			select {
+			case <-e.g.Done():
+			case <-time.After(within):
+				e.g.Kill()
+				s.log.Warn("a person's VM whose end began before the keeper's had not ended within %s: killed", within)
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 // giveWay ends an idle VM the admission asked room of.

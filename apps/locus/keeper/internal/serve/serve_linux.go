@@ -957,10 +957,12 @@ func (s *server) run() int {
 }
 
 // serve boots the roles (bootRoles) and keeps each until a stop signal on
-// stop or the keeper's end, then retires every spawn. Its last act on
-// every exit is the kernel's kill of every role's group (killRoleGroups),
-// so no process of a role, a spawn or a start still in flight, registered
-// or not, outlives the keeper.
+// stop or the keeper's end, then retires every spawn and ends every
+// person's VM (endMachines). Its last act on every exit is the kernel's
+// kill of every role's group (killRoleGroups), so no process of a role, a
+// spawn or a start still in flight, registered or not, outlives the
+// keeper. A boot that fails ends before any role's channel is served, so
+// no session ran and no VM stands.
 func (s *server) serve(stop <-chan os.Signal) int {
 	defer s.killRoleGroups()
 	// The wall is decided, and a disk of the directory form retired as its
@@ -1016,8 +1018,13 @@ loop:
 	for _, sp := range live {
 		s.retire(sp, lostGrace, false)
 	}
-	if !s.awaitRetired(live) {
+	retired := s.awaitRetired(live)
+	if !retired {
 		s.log.Error("retirement did not finish within %v", retireTimeout)
+	}
+	// Every person's VM writes its disk and ends before the group kill.
+	s.endMachines()
+	if !retired {
 		return ExitLost
 	}
 	select {

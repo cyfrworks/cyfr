@@ -118,7 +118,11 @@ which hold nothing of the container's /probe mount.
   killed while a VM holds the disk ends its container's life, and every
   VMM with it: the next life finds no VMM and no group of the VM, and the
   person's next session boots a VM on the same image, finding what the
-  last one synced.
+  last one synced. The keeper stopped instead, as `docker stop` stops it
+  at `cyfr down` and `cyfr update` (SIGTERM, within its grace), asks the
+  VM to end, and its guest writes the person's disk first: a file a
+  session wrote without syncing it, just before the stop, is whole on the
+  person's next VM.
 - Folders: with the person's VM ended, a reset of one of their homes boots
   their VM for it, which the keeper's log says is for a folder's reset,
   and answers the home empty; a retirement of another home then needs no
@@ -398,6 +402,13 @@ NO_VM_SAID = "is on a disk image, which runs only in its person's VM, and this m
 BOOTED_SAID = ", its VMM pid"
 RESET_BOOT_SAID = "booted for a folder's reset, its VMM pid"
 GIVE_WAY_SAID = "a person's VM ends: it held no session, and a start needs its room"
+STOP_ENDS_SAID = "a person's VM ends: the keeper ends"
+STOPPED_SAID = "[cyfr-locus] info: stopped"
+UNACKNOWLEDGED_SAID = "a person's VM's end was not acknowledged within"
+# The guest writes back what a program wrote without syncing it once it has been dirty this long
+# (vm.dirty_expire_centisecs, the guest kernel's default 30 s): a write the stop comes sooner after is in the guest's
+# memory alone, which only the VM's asked end writes to the disk.
+GUEST_WRITEBACK_S = 30
 RELEASED_SAID = "a person's VM is released: its group is empty, its route withdrawn and its device let go"
 SESSION_RELEASED_SAID = "released in its person's VM"
 UNKEPT_RETIRED_SAID = "which held no kept home, is retired with its VM"
@@ -1350,6 +1361,44 @@ def keeper_lost(image):
         stack.down()
 
 
+def keeper_stopped(image):
+    """The keeper stopped by SIGTERM, as `docker stop` stops it, asks the person's VM to end, and its guest writes the
+    disk first: a file a session wrote without syncing it, just before the stop, is whole on the person's next VM."""
+    stack = wall_stack("keeper-stopped", image)
+    owner = owner_of("vm-keeper-stopped")
+    try:
+        up_wall(stack)
+        c = synced(stack, [(owner, [vm_probe()])])
+        first = boot_id(c, owner, "a")
+        text = secrets.token_hex(2048)
+        wrote = sh(c, owner, f'printf %s {text} > "$HOME/unsynced.txt" && echo written', "a")
+        written = time.monotonic()
+        expect(wrote["stdout"] == "written\n", "a session writes a file in its home, syncing nothing", wrote)
+        expect(vmms(stack), "the person's VM runs", stack.processes())
+        before = stack.logs()
+        said, stopped = before.count(STOP_ENDS_SAID), before.count(STOPPED_SAID)
+        run("docker", "stop", stack.container)
+        # Past the guest's writeback the file is on the disk whatever the stop does: a stop that late proves nothing.
+        late = time.monotonic() - written
+        expect(late < GUEST_WRITEBACK_S - 10, f"the stop ended within {GUEST_WRITEBACK_S - 10} s of the write, well "
+               "before the guest writes it back by itself", f"{late:.1f} s")
+        logs = stack.logs()
+        expect(logs.count(STOP_ENDS_SAID) == said + 1 and UNACKNOWLEDGED_SAID not in logs
+               and logs.count(STOPPED_SAID) == stopped + 1,
+               "the keeper's stop asks the person's VM to end, which it acknowledges, and the keeper stops",
+               logs[-3000:])
+        run("docker", "start", stack.container)
+        stack.published()
+        c = synced(stack, [(owner, [vm_probe()])])
+        later = boot_id(c, owner, "b")
+        kept = sh(c, owner, 'cat "$HOME/unsynced.txt"', "b")
+        expect(later != first and kept["stdout"] == text,
+               "the person's next VM finds the file the session wrote before the stop whole",
+               [first, later, len(kept["stdout"]), kept["stdout"][:64]])
+    finally:
+        stack.down()
+
+
 MEASURED_ROW = "mcp_vm-measured"
 
 
@@ -1664,7 +1713,8 @@ def main():
     print("ok: a person's machine boots from the image's programs, as the keeper makes them", flush=True)
 
     for case in (disk_and_boot, boot_identity, routes_and_names, packs_in_vm, scratch_in_vm, ledger_one_vm,
-                 ledger_pressure, vmm_killed, folders_in_vm, guard_lost_at_start, keeper_lost, measurements):
+                 ledger_pressure, vmm_killed, folders_in_vm, guard_lost_at_start, keeper_lost, keeper_stopped,
+                 measurements):
         print(f"== {case.__name__}: {case.__doc__.split(chr(10))[0]}", flush=True)
         case(image)
     print("PASS: a person's machine boots from the image's programs, and a person's sessions run in their own VM")
