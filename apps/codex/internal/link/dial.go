@@ -52,7 +52,9 @@ const (
 const pingWithin = 10 * time.Second
 
 // ErrNotLetIn is a server's silence to an installation not on its device
-// list: the tunnel did not open within the ask's time.
+// list: the tunnel did not open within the ask's time. tailcat's ask does
+// not say whether its relay was reached, so a relay out of reach, with no
+// network for one, reads the same.
 var ErrNotLetIn = errors.New("the CYFR has not let this installation in")
 
 // NewInstallKey is a new installation key for one server: a tailcat client
