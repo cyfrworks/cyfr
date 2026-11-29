@@ -101,6 +101,9 @@ type poolKeeper struct {
 	refuseWrites int // how many more writes refuseWrite refuses
 	holdRuns     bool
 	panicRun     bool
+	// runGate, while set, holds every run assign until it closes, then
+	// answers it as the keeper does.
+	runGate chan struct{}
 }
 
 type spawnRefusal struct {
@@ -220,6 +223,15 @@ func (k *poolKeeper) Ask(ctx context.Context, req protocol.Request) (any, error)
 			k.mu.Unlock()
 			<-ctx.Done()
 			return nil, ctx.Err()
+		}
+		if gate := k.runGate; req.Kind == protocol.KindRun && gate != nil {
+			k.mu.Unlock()
+			select {
+			case <-gate:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			k.mu.Lock()
 		}
 		k.places[req.Place] = strings.TrimSpace(req.Kind + " " + req.Athanor)
 	}
