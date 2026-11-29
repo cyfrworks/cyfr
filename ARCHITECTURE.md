@@ -75,7 +75,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 - Supervision, boot, the cell claim and the composition root.
 - The bus (`Cyfr.Bus`), the telemetry bridge, configuration, the addresses and platform settings (§6.8).
-- The endpoint: the listener that accepted a request is its ingress and address, never a header (`CyfrWeb.Ingress`). The tunnel listener serves a peer on the device list or, before a first person, setup alone (`Sanctum.Link`).
+- The endpoint: the listener that accepted a request is its ingress and address, never a header (`CyfrWeb.Ingress`). `Sanctum.Link` admits tunnel peers.
 - The admission roster of every path an intent enters by (`Cyfr.Admission`) and the boundary catalog (`Cyfr.Boundaries`). *Not built yet:* the local socket and the compositor, which the roster declares and defers.
 
 ### Compendium: components
@@ -144,7 +144,7 @@ Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `locus` (`prima`, 
 | After a commit | An event on the bus, which never grants authority |
 | A surface acting | A declared operation through the gate, or a call that decides for itself, as sign-in does (§5.3) |
 | A surface reading | Domain facades under the caller's context, never a security row |
-| The link service and the endpoint | A WebSocket, `cyfr-link-control/v1` |
+| Link service and endpoint | `cyfr-link-control/v1` |
 | The trust island and the control plane | A signed, versioned protocol whose shapes live in Prima; to a program's driver, Opus's own brain wire or browser framing |
 
 Telemetry becomes a bus message only through Host's bridge.
@@ -208,7 +208,7 @@ A credential a component uses lives in one vault entry bound to its destination.
 
 ### 5.6 Egress
 
-Guest egress is a HostAPI operation: Opus decides it under the attempt's authority, never resolving a host that authority refuses, and pins the address and every redirect. The control plane's and link service's outbound calls are inventories (`Sanctum.Egress`, `apps/codex/internal/link`), and an owner's call to an outside service goes through Sanctum's pinned transport.
+Guest egress is a HostAPI operation: Opus decides it under the attempt's authority, never resolving a host that authority refuses, and pins the address and every redirect. The control plane's and link service's (`apps/codex/internal/link`) outbound calls are inventories, and an owner's call to an outside service goes through Sanctum's pinned transport.
 
 ### 5.7 Isolation of untrusted processes
 
