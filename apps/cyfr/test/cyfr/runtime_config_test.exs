@@ -516,15 +516,22 @@ defmodule Cyfr.RuntimeConfigTest do
     end
   end
 
-  describe "resolve_link_secret/1" do
-    test "takes 64 lowercase hexadecimal digits and refuses any other form without quoting it" do
-      secret = String.duplicate("0123456789abcdef", 4)
-      assert RuntimeConfig.resolve_link_secret(secret) == {:ok, secret}
+  describe "resolve_link_secret/1, as tests/fixtures/link.json holds it" do
+    # The link service and `cyfr access link on` (apps/codex/internal/link's
+    # ValidSecret) take and refuse every row alike.
+    test "takes each of the vectors' secrets and refuses each other form, or none set, " <>
+           "without quoting it" do
+      vectors = link_vectors()
+      assert [_ | _] = vectors["secrets"]
+      assert [_ | _] = vectors["secret_refusals"]
 
-      for bad <- [nil, "", "  ", String.upcase(secret), binary_part(secret, 0, 63), secret <> "0"] do
-        assert {:error, sentence} = RuntimeConfig.resolve_link_secret(bad)
+      for %{"text" => secret} <- vectors["secrets"],
+          do: assert(RuntimeConfig.resolve_link_secret(secret) == {:ok, secret}, secret)
+
+      for bad <- [nil | for(%{"text" => text} <- vectors["secret_refusals"], do: text)] do
+        assert {:error, sentence} = RuntimeConfig.resolve_link_secret(bad), inspect(bad)
         assert sentence =~ "CYFR_LINK_SECRET"
-        refute is_binary(bad) and bad != "" and String.trim(bad) != "" and sentence =~ bad
+        refute is_binary(bad) and String.trim(bad) != "" and sentence =~ bad
       end
     end
   end

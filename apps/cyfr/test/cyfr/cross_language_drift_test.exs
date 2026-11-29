@@ -606,10 +606,11 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "link.json" => [
       {"apps/codex/internal/link/name_test.go",
-       ~w(names refused links link_refusals control messages message_refusals requests request_refusals)},
+       ~w(names refused links link_refusals control messages message_refusals requests request_refusals) ++
+         ~w(secrets secret_refusals)},
       {"apps/cyfr/test/cyfr/locus_dev_stack_task_test.exs", ~w(names)},
       {"apps/cyfr/test/cyfr/platform_settings_roster_test.exs", ~w(names)},
-      {"apps/cyfr/test/cyfr/runtime_config_test.exs", ~w(names refused)},
+      {"apps/cyfr/test/cyfr/runtime_config_test.exs", ~w(names refused secrets secret_refusals)},
       {"apps/cyfr/test/cyfr/runtime_config_wiring_test.exs", ~w(names)},
       {"apps/cyfr/test/sanctum/link_test.exs",
        ~w(names control messages requests request_refusals)},

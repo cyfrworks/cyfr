@@ -70,6 +70,33 @@ type vectors struct {
 		Why  string `json:"why"`
 		Text string `json:"text"`
 	} `json:"request_refusals"`
+	Secrets []struct {
+		Why  string `json:"why"`
+		Text string `json:"text"`
+	} `json:"secrets"`
+	SecretRefusals []struct {
+		Why  string `json:"why"`
+		Text string `json:"text"`
+	} `json:"secret_refusals"`
+}
+
+// A control channel key is one of the vectors' secrets, and no refused
+// form is, as Cyfr.RuntimeConfig.resolve_link_secret/1 reads them too.
+func TestSecretVectors(t *testing.T) {
+	v := readVectors(t)
+	if len(v.Secrets) == 0 || len(v.SecretRefusals) == 0 {
+		t.Fatal("link.json has no secrets or secret refusals")
+	}
+	for _, s := range v.Secrets {
+		if !ValidSecret(s.Text) {
+			t.Errorf("%s: ValidSecret(%q) = false", s.Why, s.Text)
+		}
+	}
+	for _, s := range v.SecretRefusals {
+		if ValidSecret(s.Text) {
+			t.Errorf("%s: ValidSecret(%q) = true", s.Why, s.Text)
+		}
+	}
 }
 
 // An installation's request names its key, and its code and check are

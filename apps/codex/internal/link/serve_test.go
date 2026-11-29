@@ -457,13 +457,16 @@ func TestConfigFromEnv(t *testing.T) {
 	}
 	zeroKey := "privkey:" + strings.Repeat("0", 64) + ",psk:" + strings.Repeat("1", 64)
 	zeroPSK := "privkey:" + strings.Repeat("1", 64) + ",psk:" + strings.Repeat("0", 64)
-	for _, bad := range []map[string]string{
+	bads := []map[string]string{}
+	for _, s := range readVectors(t).SecretRefusals {
+		bads = append(bads, map[string]string{SecretVar: s.Text})
+	}
+	for _, bad := range append(bads, []map[string]string{
 		{KeyVar: ""}, {KeyVar: strings.ToUpper(keyText)}, {KeyVar: keyText + ","}, {KeyVar: zeroKey}, {KeyVar: zeroPSK},
-		{SecretVar: ""}, {SecretVar: secret[:63]}, {SecretVar: strings.ToUpper(secret)},
 		{SocketVar: ""}, {SocketVar: "run/endpoint.sock"}, {SocketVar: "/run//endpoint.sock"}, {SocketVar: "/" + strings.Repeat("s", socketMax)},
 		{PortVar: ""}, {PortVar: "0"}, {PortVar: "65536"}, {PortVar: "04000"}, {PortVar: "x"},
 		{RegionVar: "0"}, {RegionVar: "-1"}, {RegionVar: "0304"}, {RegionVar: "tok"},
-	} {
+	}...) {
 		_, err := ConfigFromEnv(env(good, bad))
 		if err == nil {
 			t.Errorf("%v is read", bad)
