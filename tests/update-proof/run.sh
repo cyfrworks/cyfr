@@ -41,12 +41,12 @@
 # tests/update-proof/lib-test.sh. Then:
 #
 #   - every service the new file declares (under every profile but the
-#     access proxies', public and tailnet, which a local install never
-#     starts) has a container, running, healthy where it has a health
-#     check, none restarted; the project holds no container of a service
-#     the file does not declare and no network it does not use; and cyfr
-#     runs the new release's image, which the compose file names by its
-#     digest;
+#     browser addresses', domain and tailnet, which an install with no
+#     browser address never starts) has a container, running, healthy
+#     where it has a health check, none restarted; the project holds no
+#     container of a service the file does not declare and no network it
+#     does not use; and cyfr runs the new release's image, which the
+#     compose file names by its digest;
 #   - the report's advice: every line it names comes with an edit a person
 #     can follow, and the egress line, when it names a service the update
 #     retires, gets advice naming the host the new release ships for it,
@@ -335,16 +335,17 @@ states() {
     --format '{{.Label "com.docker.compose.service"}}={{.State}}/{{.Status}}' | sort
 }
 
-# Every service the compose file `$1` declares under the profiles a local
-# install runs has a container, running, healthy where it has a health
-# check, within 180 s, and the project holds none of a service it does not
-# declare: cyfr's container in cyfr_id. A local install runs every profile
-# of the file but the access proxies' (public, tailnet), which builds on
-# (the old releases' locus-builds) makes true of this one.
+# Every service the compose file `$1` declares under the profiles an
+# install with no browser address runs has a container, running, healthy
+# where it has a health check, within 180 s, and the project holds none of
+# a service it does not declare: cyfr's container in cyfr_id. Such an
+# install runs every profile of the file but the browser addresses'
+# (domain, tailnet), which builds on (the old releases' locus-builds) makes
+# true of this one.
 stack_healthy() {
   local closes=$((SECONDS + 180)) declared now why profiles=() profile
   for profile in $(docker compose -f "$1" --project-directory "$WORK" config --profiles); do
-    case "$profile" in public | tailnet) ;; *) profiles+=(--profile "$profile") ;; esac
+    case "$profile" in domain | tailnet) ;; *) profiles+=(--profile "$profile") ;; esac
   done
   declared="$(compose ${profiles[@]+"${profiles[@]}"} config --services | sort)"
   now="$(states)" || fail "the project's containers could not be listed"
@@ -447,7 +448,7 @@ program_make() {
   said="$(program_call write "$OLD_TREE" "{\"mark\":\"$MARK\"}")" || exit 1
   PROGRAM_UID="$(jget "$said" uid)" PROGRAM_HOME="$(jget "$said" home)"
   [[ $PROGRAM_UID =~ ^[0-9]+$ ]] && [ "$PROGRAM_UID" -ne 0 ] || fail "the program runs under no uid of its own: $said"
-  why="$(kept_home "$said" "$PROGRAM_HOME" "$MARK" "$PROGRAM_UID")" || fail "before the update, $why"
+  why="$(kept_home "$said" "$PROGRAM_HOME" "$MARK" "$PROGRAM_UID")" || kept_home_red "before the update, $why" "$PROGRAM_HOME" "$PROJECT" "$cyfr_id"
   ok "the program update-proof-kept wrote $MARK into its kept home $PROGRAM_HOME, home and file owned by uid $PROGRAM_UID, its own"
 }
 
@@ -456,7 +457,7 @@ program_make() {
 program_reopened() {
   local said why
   said="$(program_call read "$ROOT" '{}')" || exit 1
-  why="$(kept_home "$said" "$PROGRAM_HOME" "$MARK" "$PROGRAM_UID")" || fail "after the update, $why"
+  why="$(kept_home "$said" "$PROGRAM_HOME" "$MARK" "$PROGRAM_UID")" || kept_home_red "after the update, $why" "$PROGRAM_HOME" "$PROJECT" "$cyfr_id"
   ok "the program, started again by release $NEW_VERSION, reads $MARK in $PROGRAM_HOME, home and file owned by uid $PROGRAM_UID as before"
 }
 
