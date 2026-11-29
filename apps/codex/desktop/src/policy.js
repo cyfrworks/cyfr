@@ -385,7 +385,9 @@ export function homeMessage(m) {
 /**
  * Whether `home` is a CYFR's private address, http://h-<16 base32
  * letters and digits>.localhost and a port, the one kind of CYFR a route
- * through the link is given for (linkRoute).
+ * through the link is given for (linkRoute). The link's one definition of
+ * the form is internal/link's name.go, whose vectors pin this one too
+ * (tests/fixtures/link.json names; test/link.test.mjs).
  */
 export const privateAddress = (home) => /^http:\/\/h-[a-z2-7]{16}\.localhost(:[1-9][0-9]{0,4})?$/.test(home) && isHome(home)
 

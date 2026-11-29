@@ -605,6 +605,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/prima/test/prima/layout_test.exs", ~w(valid canonical digest invalid unsupported)}
     ],
     "link.json" => [
+      {"apps/codex/desktop/test/link.test.mjs", ~w(names)},
       {"apps/codex/internal/desktop/link_test.go", ~w(links)},
       {"apps/codex/internal/link/name_test.go",
        ~w(names refused links link_refusals control messages message_refusals requests request_refusals) ++

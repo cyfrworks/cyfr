@@ -8,9 +8,10 @@
 // on the passkey road alone.
 
 import assert from "node:assert/strict"
+import {readFileSync} from "node:fs"
 import {test} from "node:test"
 
-import {homeMessage, linkRoute} from "../src/policy.js"
+import {homeMessage, linkRoute, privateAddress} from "../src/policy.js"
 import {initial, routeOf, step} from "../src/states.js"
 
 const READY = "http://127.0.0.1:7340/bootstrap/#token=dG9rZW4"
@@ -83,6 +84,23 @@ test("a route that cannot be given locks, its chooser saying why; a stale one ch
   }
   const none = run([ready, home({home: "https://cyfr.example.com", proxy: undefined}), {type: "unrouted"}])
   assert.equal(none.s.name, "proposed", "no route, nothing to refuse")
+})
+
+// The private addresses the link's one definition gives (internal/link
+// name.go, tests/fixtures/link.json names): the form privateAddress reads.
+const names = JSON.parse(readFileSync(new URL("../../../../tests/fixtures/link.json", import.meta.url))).names
+
+test("every private address the link's vectors give is one, and the same with a letter or the name changed is none", () => {
+  assert.ok(names.length > 0)
+  for (const {name, address} of names) {
+    assert.equal(privateAddress(address), true, address)
+    assert.equal(homeMessage({home: address, account: ACCOUNT, proxy: PROXY}), true, address)
+    for (const other of [address.replace(name, name.toUpperCase()), address.replace(name, name.slice(0, -1)), address.replace(name, name + "a"),
+      address.replace(name, name.slice(0, -1) + "1"), address.replace(".localhost", ".example.com"), address.replace("http://", "https://"),
+      address + "/", address.replace(name, "x" + name.slice(1))]) {
+      assert.equal(privateAddress(other), false, other)
+    }
+  }
 })
 
 test("a route comes with a CYFR's private address alone", () => {
