@@ -40,16 +40,10 @@ defmodule Cyfr.BudgetChargeTest do
     test_path =
       Path.join(System.tmp_dir!(), "budget_charge_#{System.unique_integer([:positive])}")
 
-    previous = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
-
-    on_exit(fn ->
-      File.rm_rf!(test_path)
-
-      if previous,
-        do: Application.put_env(:arca, :base_path, previous),
-        else: Application.delete_env(:arca, :base_path)
-    end)
+    # The restore is registered before the change, so a test killed at its
+    # timeout leaves the setting as it found it.
+    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    on_exit(fn -> File.rm_rf!(test_path) end)
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
