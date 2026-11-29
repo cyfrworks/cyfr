@@ -61,6 +61,17 @@ type Docker interface {
 	Run(ctx context.Context, c Call) (Result, error)
 }
 
+// ContainerRun is the arguments of a `docker run` of args, under the core
+// limit of 1, soft and hard, every container cyfr starts outside compose
+// holds, as docker-compose.yml gives every service it ships: a limit of 0
+// stops a core file but not a piped core_pattern, which would hand a
+// crashing process's memory (an auth key, the database URL, a dump, the
+// storage it reads) to the host's collector; at exactly 1 the kernel
+// pipes nothing.
+func ContainerRun(args ...string) []string {
+	return append([]string{"run", "--ulimit", "core=1:1"}, args...)
+}
+
 // Engine owns how one project's home is reached: the access settings of its
 // .env, the stack's access services, and the state under .cyfr/. What an
 // exported method answers, and every receipt and journal it writes,
