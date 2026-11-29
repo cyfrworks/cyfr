@@ -23,7 +23,7 @@ export const RUN_HEADER = "Cyfr-Run"
 
 const FIELDS = {
   ready: {required: ["url"], optional: ["rail", "update"]},
-  home: {required: ["home", "account", "attempt"], optional: ["setup"]},
+  home: {required: ["home", "account", "attempt"], optional: ["setup", "invite", "proxy"]},
   opened: {required: ["home", "attempt"]},
   locked: {required: [], optional: ["home", "account"], together: ["home", "account"]},
   ending: {required: []},
@@ -71,6 +71,15 @@ export function isOrigin(v) {
 // The fields that are a number, a whole one from 1.
 const whole = (key) => key === "attempt" || key === "id" || key === "offer"
 
+/**
+ * Whether `v` is a SOCKS5 proxy on 127.0.0.1 at a port, in its one
+ * spelling: socks5://127.0.0.1:<1 to 65535, no leading zero>.
+ */
+export function loopbackProxy(v) {
+  const m = /^socks5:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(v)
+  return !!m && Number(m[1]) <= 65535
+}
+
 /** Read one line cyfr sent, or throw `Refused` with its reason. */
 export function readFromCyfr(line) {
   if (typeof line !== "string" || line.length > MAX_LINE) throw new Refused("size")
@@ -95,8 +104,13 @@ export function readFromCyfr(line) {
   const {together = []} = FIELDS[m.type]
   const named = together.filter((k) => Object.hasOwn(m, k)).length
   if (named !== 0 && named !== together.length) throw new Refused("fields")
-  // A setup token in its one form, which the CYFR's setup page reads.
+  // A setup token in its one form, which the CYFR's setup page reads; an
+  // invitation's code in its one form, 32 bytes of unpadded base64url,
+  // which the CYFR's invitation page reads; and the engine's route to a
+  // CYFR reached by its link, a SOCKS5 proxy on 127.0.0.1 alone.
   if (Object.hasOwn(m, "setup") && !/^[0-9a-f]{64}$/.test(m.setup)) throw new Refused("fields")
+  if (Object.hasOwn(m, "invite") && !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(m.invite)) throw new Refused("fields")
+  if (Object.hasOwn(m, "proxy") && !loopbackProxy(m.proxy)) throw new Refused("fields")
   // What an erase names is erased by its origin: nothing else is one.
   if (m.type === "erase" && ![m.home, m.account ?? m.home].every(isOrigin)) throw new Refused("fields")
   return m

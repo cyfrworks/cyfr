@@ -247,3 +247,19 @@ func TestUnlock_RenewsAnExpiredCertificate(t *testing.T) {
 		t.Fatalf("a certificate of another key: unlocked %v, %d hellos", again.Unlocked(), len(home.hellosSeen()))
 	}
 }
+
+// A setup token handed to the shell is held until the first hello that
+// brings it is admitted, and dropped then: a device admitted brings no
+// capability again, so nothing keeps a copy.
+func TestTheSetupTokenIsDroppedOnceItsHelloIsAdmitted(t *testing.T) {
+	home := newFakeHome(t)
+	sh := device(t, home, t.TempDir(), &memoryClients{}, home.setupToken)
+	enrolled(t, home, sh)
+	hellos := home.hellosSeen()
+	if len(hellos) != 1 || hellos[0]["admission"].(map[string]any)["setup"] != home.setupToken {
+		t.Fatalf("hellos %v", hellos)
+	}
+	if token, _ := sh.cfg.SetupToken(t.Context()); token != "" {
+		t.Fatal("the shell still holds the setup token after its hello was admitted")
+	}
+}

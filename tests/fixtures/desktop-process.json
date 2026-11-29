@@ -24,6 +24,18 @@
       "message": {"version": 2, "type": "home", "home": "http://h-xeypbemm44chehc5.localhost:4000", "account": "http://h-xeypbemm44chehc5.localhost:4000", "attempt": 2, "setup": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}
     },
     {
+      "name": "a CYFR reached by its link, with the engine's route to its private address",
+      "message": {"version": 2, "type": "home", "home": "http://h-xeypbemm44chehc5.localhost:4000", "account": "https://cyfr.run", "attempt": 3, "proxy": "socks5://127.0.0.1:41234"}
+    },
+    {
+      "name": "a setup link's CYFR carries its setup token and its route",
+      "message": {"version": 2, "type": "home", "home": "http://h-xeypbemm44chehc5.localhost:4000", "account": "https://cyfr.run", "attempt": 4, "setup": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd", "proxy": "socks5://127.0.0.1:65535"}
+    },
+    {
+      "name": "an invitation link's CYFR carries its invitation's code and its route",
+      "message": {"version": 2, "type": "home", "home": "http://h-xeypbemm44chehc5.localhost:4000", "account": "https://cyfr.run", "attempt": 5, "invite": "ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A0", "proxy": "socks5://127.0.0.1:1"}
+    },
+    {
       "name": "the CYFR proposed is committed",
       "message": {"version": 2, "type": "opened", "home": "https://cyfr.example.com", "attempt": 1}
     },
@@ -223,6 +235,16 @@
     {"name": "left without its id", "to": "main", "line": "{\"version\":2,\"type\":\"left\"}", "reason": "fields"},
     {"name": "left as departure none", "to": "main", "line": "{\"version\":2,\"type\":\"left\",\"id\":0}", "reason": "fields"},
     {"name": "left naming a CYFR", "to": "main", "line": "{\"version\":2,\"type\":\"left\",\"id\":1,\"home\":\"https://cyfr.example.com\"}", "reason": "fields"},
+    {"name": "a route that is no SOCKS5 proxy", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"proxy\":\"http://127.0.0.1:41234\"}", "reason": "fields"},
+    {"name": "a route off loopback", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"proxy\":\"socks5://192.168.1.2:41234\"}", "reason": "fields"},
+    {"name": "a route by the name localhost", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"proxy\":\"socks5://localhost:41234\"}", "reason": "fields"},
+    {"name": "a route with a path", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"proxy\":\"socks5://127.0.0.1:41234/\"}", "reason": "fields"},
+    {"name": "a route at port none", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"proxy\":\"socks5://127.0.0.1:0\"}", "reason": "fields"},
+    {"name": "a route past the last port", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"proxy\":\"socks5://127.0.0.1:65536\"}", "reason": "fields"},
+    {"name": "a route with a leading zero in its port", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"proxy\":\"socks5://127.0.0.1:041234\"}", "reason": "fields"},
+    {"name": "an invitation code a byte short", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"invite\":\"ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A\"}", "reason": "fields"},
+    {"name": "an invitation code in another spelling of its last byte", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"invite\":\"ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A1\"}", "reason": "fields"},
+    {"name": "an invitation code with padding", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"https://cyfr.run\",\"attempt\":1,\"invite\":\"ERLG3SlV6B15nuMvUVF4AoIyZsTSq6JI9Kbdae8H9A0=\"}", "reason": "fields"},
     {"name": "a setup that is not a setup token", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"attempt\":1,\"setup\":\"CDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCDCD\"}", "reason": "fields"},
     {"name": "a road, which a home no longer names", "to": "main", "line": "{\"version\":2,\"type\":\"home\",\"home\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"account\":\"http://h-xeypbemm44chehc5.localhost:4000\",\"attempt\":1,\"road\":\"device\"}", "reason": "fields"},
     {"name": "a folder asked for by cyfr", "to": "main", "line": "{\"version\":2,\"type\":\"pick-folder\",\"id\":\"f1\",\"suggested\":\"/home/ada/cyfr\"}", "reason": "type"},

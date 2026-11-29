@@ -99,7 +99,7 @@ const (
 // be absent marked optional.
 var fields = map[string]struct{ required, optional []string }{
 	TypeReady:        {required: []string{"url"}, optional: []string{"rail", "update"}},
-	TypeHome:         {required: []string{"home", "account", "attempt"}, optional: []string{"setup"}},
+	TypeHome:         {required: []string{"home", "account", "attempt"}, optional: []string{"setup", "invite", "proxy"}},
 	TypeOpened:       {required: []string{"home", "attempt"}},
 	TypeLocked:       {optional: []string{"home", "account"}},
 	TypeEnding:       {},
@@ -139,6 +139,14 @@ type Message struct {
 	// set up at yet: on the passkey road main opens its setup page with
 	// it, in the address's fragment alone, where the first person is made.
 	Setup string
+	// Invite is the invitation code of a link that carries one
+	// (link.Invite): on the passkey road main opens the CYFR's invitation
+	// page with it, in the address's fragment alone.
+	Invite string
+	// Proxy is the engine's route to a CYFR reached by its link,
+	// socks5://127.0.0.1:<port> (link.ServeSOCKS): main gives that CYFR's
+	// sessions this proxy alone, its own loopback bypass taken away.
+	Proxy string
 	Path  *string
 	// Epoch and Pick are what the chooser showed as it asked for the pick
 	// a folder-picked answers: the time since a lock, and the picks
@@ -261,7 +269,7 @@ func (m Message) object() (map[string]any, error) {
 		return nil, fmt.Errorf("cyfr does not send %q", m.Type)
 	}
 	values := map[string]string{"url": m.URL, "rail": m.Rail, "update": m.Update, "home": m.Home, "account": m.Account,
-		"setup": m.Setup}
+		"setup": m.Setup, "invite": m.Invite, "proxy": m.Proxy}
 	o := map[string]any{"version": Version, "type": m.Type}
 	for _, f := range want.required {
 		if f == "attempt" || f == "id" {

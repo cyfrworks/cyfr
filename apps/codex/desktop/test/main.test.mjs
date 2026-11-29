@@ -89,6 +89,8 @@ function reset({relaunch = false} = {}) {
   world.spawnedIn = []
   world.lockAsked = []
   world.lockHeld = false
+  world.proxies = []
+  world.unproxied = false
 }
 
 // A page: a window's or a view's (`owner`), in session `ses`.
@@ -292,6 +294,12 @@ function fromPartition(partition) {
         }
       }),
       async clearCache() { world.step("cache cleared") },
+      // The engine's proxy setting, recorded with how many of the CYFR's
+      // loads came before it; refused while world.unproxied.
+      async setProxy(config) {
+        world.proxies.push({partition, config, loadsBefore: world.loads.length})
+        if (world.unproxied) throw new Error("the proxy setting was refused")
+      },
       // Its connections closed, once the test lets them (closingConnections).
       closeAllConnections() {
         world.connections.push(partition)
@@ -2763,5 +2771,57 @@ test("a teardown begun under a cyfr that has ended closes no connection of a sto
     assert.ok(!world.connections.includes(contentStore(HOME)), "the old teardown closed the freshly opened partition's connections")
   } finally {
     mock.timers.reset()
+  }
+})
+
+// ---- a CYFR reached by its link ----
+
+const LINKED = "http://h-xeypbemm44chehc5.localhost:4000"
+const PROXY = "socks5://127.0.0.1:41234"
+const ROUTE = {mode: "fixed_servers", proxyRules: PROXY, proxyBypassRules: "<-loopback>,127.0.0.1:7340"}
+const proxiesOf = (partition) => world.proxies.filter((p) => p.partition === partition).map((p) => p.config)
+
+test("off the passkey road the chooser's session takes a linked CYFR's route at its proposal, and its own setting back once that proposal opens nothing", async () => {
+  await started(false)
+  const chooser = content().webContents.session.partition
+  child.proposes(LINKED, {proxy: PROXY})
+  await turns()
+  assert.deepEqual(proxiesOf(chooser), [ROUTE], "routed at the proposal")
+  child.proposes(HOME)
+  await turns()
+  assert.deepEqual(proxiesOf(chooser), [ROUTE, {mode: "system"}], "a newer proposal with none gives the setting back")
+})
+
+test("on the passkey road only the linked CYFR's kept session takes its route, before anything of it loads; memory's takes none", async () => {
+  await started(true)
+  const chooser = content().webContents.session.partition
+  child.proposes(LINKED, {proxy: PROXY})
+  await turns()
+  child.say({type: "opened", home: LINKED, attempt: child.attempts})
+  await turns()
+  assert.deepEqual(proxiesOf(chooser), [], "the chooser's session")
+  assert.deepEqual(world.proxies.filter((p) => p.partition === contentStore(LINKED)), [{partition: contentStore(LINKED), config: ROUTE, loadsBefore: 0}])
+  assert.deepEqual(world.loads.map((l) => l.url), [LINKED + "/"])
+  // Its page not loading, the chooser shows in a session of memory, which
+  // takes no route either.
+  fails(content(), LINKED + "/threads")
+  await turns()
+  const shown = content().webContents.session.partition
+  assert.ok(shown !== contentStore(LINKED) && !shown.startsWith("persist:"), "the chooser in memory's session")
+  assert.deepEqual(proxiesOf(shown), [], "the chooser's session after a failed load")
+})
+
+test("a linked CYFR whose route cannot be given loads nothing of it and locks, its chooser saying why", async () => {
+  for (const road of [true, false]) {
+    await started(road)
+    world.unproxied = true
+    child.proposes(LINKED, {proxy: PROXY})
+    await turns()
+    child.say({type: "opened", home: LINKED, attempt: child.attempts})
+    await turns()
+    assert.deepEqual(world.loads, [], `road ${road}: nothing of it loaded`)
+    assert.ok(child.heard.some((m) => m.type === "lock"), `road ${road}: cyfr is told to lock`)
+    await saysLocked({})
+    assert.match(content().webContents.url, /[#&]notice=unrouted(&|$)/, `road ${road}`)
   }
 })

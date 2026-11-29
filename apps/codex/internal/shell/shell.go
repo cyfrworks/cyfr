@@ -1761,6 +1761,12 @@ func (s *Shell) admitted(a Admitted) error {
 		return errLocked
 	}
 	s.here.ClientID, s.here.Certificate = a.ClientID, a.Certificate
+	// Admitted, this device brings no capability again (admission): a
+	// setup token handed to it is dropped now, nothing holding a copy. A
+	// hello refused keeps it, since this CYFR then still has no first
+	// person, and the next unlock's hello brings it, until one is admitted
+	// or the shell ends.
+	s.cfg.SetupToken = func(context.Context) (string, http.RoundTripper) { return "", nil }
 	return s.cfg.Clients.Update(func(c *ClientRecord) bool {
 		c.ClientID, c.Certificate = a.ClientID, a.Certificate
 		return true

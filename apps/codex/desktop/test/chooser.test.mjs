@@ -48,8 +48,8 @@ async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (
   }
   // What the page makes of an answer (Ways in's kinds): an element with its
   // children, made by no list of the page's own.
-  const made = (tag) => ({tag, hidden: false, textContent: "", children: [], append(...c) { this.children.push(...c) },
-    addEventListener() {}})
+  const made = (tag) => ({tag, hidden: false, textContent: "", children: [], attributes: {}, append(...c) { this.children.push(...c) },
+    setAttribute(k, v) { this.attributes[k] = String(v) }, addEventListener() {}})
   const went = {byItself: [], pressed: [], asked: []}
   const stored = new Map()
   went.stored = stored
@@ -60,7 +60,7 @@ async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (
   vm.runInNewContext(script, {
     setTimeout: (f, ms) => { went.timers.push({f, ms}) },
     URLSearchParams,
-    document: {getElementById: (id) => elements.get(id), createElement: made},
+    document: {getElementById: (id) => elements.get(id), createElement: made, createElementNS: (_ns, tag) => made(tag)},
     sessionStorage: {getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v)},
     history: {state: saved, replaceState: (entry, _title, to) => { went.entry = entry; went.address = to }},
     performance: {getEntriesByType: () => [{type}]},
@@ -337,13 +337,21 @@ const open = [ready, {type: "home", message: {type: "home", home: HOME, account:
   {type: "opened", home: HOME, message: {type: "opened", home: HOME, attempt: 1}}]
 const locked = {type: "locked", message: {type: "locked", home: HOME, account: ACCOUNT}}
 
+// A CYFR reached by its link, open: its proxy is the engine's route to it.
+const LINKED = "http://h-xeypbemm44chehc5.localhost:4000"
+const linkedOpen = [ready, {type: "home", message: {type: "home", home: LINKED, account: ACCOUNT, attempt: 1, proxy: "socks5://127.0.0.1:41234"}},
+  {type: "opened", home: LINKED, message: {type: "opened", home: LINKED, attempt: 1}}]
+
 // Every notice, by name: its words, and what main observed that makes it
-// load the chooser with it.
+// load the chooser with it, after a CYFR opened (preface, open unless it
+// names another).
 const NOTICES = {
   unleft: {words: UNLEFT, observed: [{type: "navigate", window: "rail", url: LOOPBACK + "/rail/select?cyfr=https%3A%2F%2Fbob.example",
     target: "top", asker: "top", showing: LOOPBACK + "/rail/", by: LOOPBACK + "/rail/"}, {type: "late", id: 1}, ready]},
   unforgotten: {words: UNFORGOTTEN, observed: [locked, {type: "forgot", cleared: false}]},
-  unanswered: {words: UNANSWERED, observed: [{type: "load-failed", code: -106, url: HOME + "/threads"}]}
+  unanswered: {words: UNANSWERED, observed: [{type: "load-failed", code: -106, url: HOME + "/threads"}]},
+  unrouted: {words: `The app could not open its way to the CYFR at ${HOME}, so it loaded nothing from it. Connect again.`, preface: linkedOpen,
+    observed: [{type: "unrouted"}, {type: "locked", message: {type: "locked", home: LINKED, account: ACCOUNT}}]}
 }
 
 // Every way a load of the chooser can begin that is not main's, as main is
@@ -378,10 +386,10 @@ test("every notice the chooser has is in this table", () => {
 })
 
 test("every notice against every way a load of the chooser can begin: main's alone shows it", async () => {
-  for (const [notice, {words, observed}] of Object.entries(NOTICES)) {
+  for (const [notice, {words, observed, preface = open}] of Object.entries(NOTICES)) {
     let s = initial(true)
     const effects = []
-    for (const e of [...open, ...observed]) {
+    for (const e of [...preface, ...observed]) {
       const r = step(s, e)
       s = r.state
       effects.push(...r.do)
@@ -835,4 +843,64 @@ test("a change shown is made only as shown: an edit after it hides Make this cha
   assert.ok(!went.asked.some(([path]) => path === "/bootstrap/change"))
   $("leave").fire("click")
   assert.deepEqual([$("reach").hidden, $("setup").hidden], [true, false])
+})
+
+// A link's CYFR that has not let this computer in: the chooser shows the
+// request cyfr answers with, its QR code drawn from the modules alone, the
+// code in groups of four and the check, and asks the same Connect again,
+// as an ask (again), three seconds after each answer, until cyfr answers
+// with the CYFR open; Cancel stops asking and tells cyfr, which closes
+// the link's tunnel.
+test("a link's CYFR not letting this computer in shows its request and asks again until it does", async () => {
+  const LINK = "cyfr://link/1/4000/tcabc"
+  const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
+  const join = {cyfr: PRIVATE, join: {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z"}}
+  const {$, went} = await chooser("", {}, join)
+  $("address").value = LINK
+  $("connect").fire("submit")
+  await settled()
+  assert.deepEqual(went.asked, [["/bootstrap/connect", {address: LINK}]])
+  assert.deepEqual([$("join").hidden, $("choose").hidden, $("confirm").hidden], [false, true, true])
+  assert.equal($("joining").textContent, PRIVATE)
+  assert.equal($("request").textContent, join.join.request)
+  assert.equal($("code").textContent, "0123 4567 89ab cdef")
+  assert.equal($("check").textContent, "fedcba98")
+  assert.equal($("relay").hidden, true, "the relay reached")
+  const [svg] = $("qr").children
+  assert.equal(svg.attributes.viewBox, "0 0 29 29")
+  assert.deepEqual(svg.children.map((c) => [c.tag, c.attributes.d ?? c.attributes.width]), [["rect", "29"], ["path", "M4 4h1v1h-1z"]])
+  assert.equal(await wait(went), 3000, "asked again after three seconds")
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/connect", {again: true, address: LINK}])
+  assert.equal(went.timers.length, 1, "and again after that")
+  $("unjoin").fire("click")
+  await settled()
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/cancel", {cyfr: PRIVATE}], "cyfr is told")
+  await wait(went)
+  assert.equal(went.asked.length, 3, "Cancel stops asking")
+  assert.deepEqual([$("join").hidden, $("choose").hidden], [true, false])
+})
+
+test("Cancel of the account service a CYFR names tells cyfr, which closes a link's tunnel for it", async () => {
+  const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
+  const {$, went} = await chooser("", {}, {cyfr: PRIVATE, confirm: "https://accounts.example.com/directory"})
+  $("address").value = "cyfr://link/1/4000/tcabc"
+  $("connect").fire("submit")
+  await settled()
+  assert.equal($("confirm").hidden, false)
+  $("decline").fire("click")
+  await settled()
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/cancel", {cyfr: PRIVATE}])
+  assert.equal($("notice").textContent, "Nothing was sent to that account service.")
+  assert.equal($("confirm").hidden, true)
+})
+
+test("a link's request whose relay this computer cannot reach says so beside it", async () => {
+  const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
+  const join = {cyfr: PRIVATE, join: {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29,
+    path: "M4 4h1v1h-1z", offline: true}}
+  const {$} = await chooser("", {}, join)
+  $("address").value = "cyfr://link/1/4000/tcabc"
+  $("connect").fire("submit")
+  await settled()
+  assert.deepEqual([$("join").hidden, $("relay").hidden], [false, false])
 })
