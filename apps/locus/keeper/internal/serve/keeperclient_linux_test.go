@@ -227,25 +227,30 @@ func (h heard) before(a, b keeperclient.EventKind) bool {
 // madeAnd is the spawn's first event of kind, answered once both it and
 // the keeper's spawned event have been heard, in either order: the
 // keeper's events and the relay's come each in its own order, joined as
-// they arrive (keeperclient.EventKind). Nothing is taken, so an owner
+// they arrive (keeperclient.EventKind). It answers too every other event
+// heard up to and with that one, in order. Nothing is taken, so an owner
 // that hears a data event still owes its word for it; any other event
 // heard past the first of kind fails the test.
-func madeAnd(t *testing.T, sp *keeperclient.Spawn, kind keeperclient.EventKind) keeperclient.Event {
+func madeAnd(t *testing.T, sp *keeperclient.Spawn, kind keeperclient.EventKind) (keeperclient.Event, []keeperclient.EventKind) {
 	t.Helper()
 	var got keeperclient.Event
+	var others []keeperclient.EventKind
 	made := false
 	for !made || got.Kind != kind {
 		e := hear(t, sp)
 		switch {
 		case e.Kind == evSpawned && !made:
 			made = true
-		case got.Kind != kind && e.Kind == kind:
-			got = e
 		case got.Kind == kind:
 			t.Fatalf("heard %v after the first %v, before the spawn was made", e.Kind, kind)
+		case e.Kind == kind:
+			got = e
+			others = append(others, e.Kind)
+		default:
+			others = append(others, e.Kind)
 		}
 	}
-	return got
+	return got, others
 }
 
 // closedThenGone is whether kinds are the control channel's and the relay
@@ -411,7 +416,7 @@ func TestARelaysConnectionIsReadOnlyOnItsOwnersWord(t *testing.T) {
 	ck := newClientKeeper(t, false)
 	const total = 4 << 20
 	sp := ck.spawn(t, "s1", fmt.Sprintf("head -c %d /dev/zero >&3", total), nil, true)
-	first := madeAnd(t, sp, evData)
+	first, _ := madeAnd(t, sp, evData)
 	if len(first.Data) > frame.HeaderSize+frame.MaxPayload {
 		t.Fatalf("one read carried %d bytes", len(first.Data))
 	}
@@ -606,15 +611,11 @@ func TestARunnersLastLineReadBeforeAFailedWriteReachesItsOwnerFirst(t *testing.T
 	ck := newClientKeeper(t, false)
 	sp := ck.spawn(t, "s1", `printf 'complete\n' >&3; exec sleep 600`, nil, true)
 	failed(t, sp)
-	var kinds []keeperclient.EventKind
-	var line []byte
-	for len(kinds) < 3 {
-		e := hear(t, sp)
-		kinds = append(kinds, e.Kind)
-		line = append(line, e.Data...)
-	}
-	if !slices.Contains(kinds[:2], evSpawned) || !slices.Contains(kinds[:2], evAttached) || kinds[2] != evData || string(line) != "complete\n" {
-		t.Fatalf("before the close, heard %v and %q", kinds, line)
+	// The relay's attach and then the runner's line, the spawn made
+	// anywhere beside them.
+	line, relay := madeAnd(t, sp, evData)
+	if !slices.Equal(relay, []keeperclient.EventKind{evAttached, evData}) || string(line.Data) != "complete\n" {
+		t.Fatalf("before the close, heard %v and %q", relay, line.Data)
 	}
 	sp.Taken()
 	sp.Release(0)
@@ -632,7 +633,7 @@ func TestARunnersLastLineReadBeforeAFailedWriteReachesItsOwnerFirst(t *testing.T
 func TestARunnersLineUnreadWhenAWriteFailsIsLostWithTheConnection(t *testing.T) {
 	ck := newClientKeeper(t, false)
 	sp := ck.spawn(t, "s1", `printf first >&3; IFS= read -r go <&3; printf 'complete\n' >&3; exec sleep 600`, nil, true)
-	first := madeAnd(t, sp, evData)
+	first, _ := madeAnd(t, sp, evData)
 	if string(first.Data) != "first" {
 		t.Fatalf("the runner's first bytes %q", first.Data)
 	}
@@ -671,7 +672,7 @@ func failed(t *testing.T, sp *keeperclient.Spawn) {
 func TestARunnersLastFramesReachItsOwnerBeforeItsRelease(t *testing.T) {
 	ck := newClientKeeper(t, false)
 	sp := ck.spawn(t, "s1", `printf first >&3; IFS= read -r go <&3; printf last >&3; exit 0`, nil, true)
-	first := madeAnd(t, sp, evData)
+	first, _ := madeAnd(t, sp, evData)
 	if err := sp.Write(context.Background(), frame.StreamControl, []byte("go\n")); err != nil {
 		t.Fatal(err)
 	}
