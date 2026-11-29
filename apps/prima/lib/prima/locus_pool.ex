@@ -26,7 +26,8 @@ defmodule Prima.LocusPool do
   keeper sets every spawn's bounds by its class, and no client names one: a
   build's memory is `build_cap_bytes/0`, a runner's and a session's half of
   W, never under `least_cap_bytes/1`, and each class's processors are
-  `processors/1`.
+  `processors/1`, a runner's the default of the keeper's
+  `LOCUS_RUNTIME_RUNNER_PROCESSORS`, which it reads alone.
 
   Where a machine runs each person's sessions in a VM of their own, the
   keeper charges that VM once, by its reading: its sessions are charged
@@ -325,7 +326,11 @@ defmodule Prima.LocusPool do
   def cap_bytes(:build, _work), do: @build_cap_bytes
   def cap_bytes(class, work), do: max(div(work, 2), least_cap_bytes(class))
 
-  @doc "The processors of each spawn of the class."
+  @doc """
+  The processors of each spawn of the class: a runner's the default of the
+  keeper's `LOCUS_RUNTIME_RUNNER_PROCESSORS`, which it reads alone and
+  holds to the lesser of the machine's processors and its runtime's work's.
+  """
   @spec processors(class()) :: pos_integer()
   def processors(class), do: Map.fetch!(@processors, class)
 

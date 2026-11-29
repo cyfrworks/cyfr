@@ -17,6 +17,14 @@ scrubbed, the container's CPU flat).
   stays flat afterwards.
 - A sibling subtree in another runner completes while the first is
   killed, and its runner survives.
+- A runner has the processors the keeper gives each
+  (`LOCUS_RUNTIME_RUNNER_PROCESSORS`): at the default of one and with the
+  service recreated at two, a formula's two spinning children run in one
+  runner whose group's cpu.max and runtime workers are that many, and its
+  group's processor time over a window of their run, as a share of one
+  processor over the window's own wall time, is at most one processor's at
+  one and more than 1.5 at two, which children that never run at once
+  cannot reach; a red prints this machine's load and processors.
 - Killing the service's VM ends every runner with it (cyfr-locus retires
   every spawn when its role's process dies), the keeper starts the runtime
   role again alone in the same container, and the new boot inherits
@@ -136,7 +144,7 @@ from stack import (  # noqa: E402
     KEEPER_CAPS, POOL_FIRST, POOL_LAST, RELEASE, ROLE, ROOT, SERVICE, SERVICE_UID, SERVICE_USER, Stack, StatusSampler, expect, run,
     wait_until,
 )
-from imagesuite import FLOOR_RUNNERS, run_name  # noqa: E402
+from imagesuite import FLOOR_RUNNERS, read_output, run_name  # noqa: E402
 
 FIXTURES = {
     "spin": os.path.join(ROOT, "apps", "locus", "test", "support", "runtime", "test_wasm", "spin.wasm"),
@@ -1001,6 +1009,104 @@ def test_sibling_survives(stack, plane):
     os_cleanup(stack, spin_runner, "cleanup")
 
 
+# The processors case: how long its two computing children's processor time
+# is read over, the most a runner of one processor may show for it (its
+# quota, and the kernel's accounting of a period at either end), and the
+# least a runner of two must.
+PROCESSORS_WINDOW_S = 3.0
+ONE_PROCESSOR_MOST = 1.05
+TWO_PROCESSORS_LEAST = 1.5
+
+
+def runner_cpu(stack, uid, window_s):
+    """The processor time of the runner group of `uid` over `window_s`, read by one command inside the container: its
+    usage between two reads as a share of one processor over the wall time the container's clock measured between
+    them, and the group's cpu.max."""
+    group = memory.group(uid)
+    out = read_output(stack.exec(
+        f"g={group}; at() {{ u=$(awk '/^usage_usec/ {{print $2}}' $g/cpu.stat) && [ -n \"$u\" ] && "
+        f"printf '%s %s\\n' \"$(date +%s%N)\" \"$u\"; }}; at && sleep {window_s} && at && cat $g/cpu.max"),
+        f"the processor time of uid {uid}'s group").split("\n")
+    (t0, u0), (t1, u1) = (map(int, line.split()) for line in out[:2])
+    return {"share": (u1 - u0) / ((t1 - t0) / 1000), "wall_s": (t1 - t0) / 1e9, "usage_s": (u1 - u0) / 1e6,
+            "cpu_max": out[2].strip()}
+
+
+def runner_workers(stack, pid):
+    """How many of the runner's threads are its runtime's workers (the runner names each `runner-worker`)."""
+    out = read_output(stack.observe(f"ls /proc/{pid}/task >/dev/null && for t in /proc/{pid}/task/*; do "
+                                    f"cat $t/comm 2>/dev/null || :; done"), f"the threads of runner pid {pid}")
+    return sum(1 for line in out.splitlines() if line.strip() == "runner-worker")
+
+
+def host_load():
+    """This machine's load averages and processors, for a red read beside it."""
+    with open("/proc/loadavg") as f:
+        return {"loadavg": " ".join(f.read().split()[:3]), "processors": os.cpu_count()}
+
+
+def test_runner_processors(stack, plane, processors):
+    """A formula's two compute-bound children in one runner of `processors` (LOCUS_RUNTIME_RUNNER_PROCESSORS): its
+    group's cpu.max and its runtime's workers are the processors, and its group's processor time over a window while
+    both children spin, as a share of one processor over the window's own wall time, is at most one processor's at 1
+    and more than TWO_PROCESSORS_LEAST at 2, which children that never run at once cannot reach."""
+    label = f"{processors} processor{'s' if processors > 1 else ''}"
+    athanor = f"ath_processors_{processors}_{secrets.token_hex(4)}"
+    requests = [{"tool": "execution", "action": "run",
+                 "args": {"reference": REFS["spin"].rsplit(":", 1)[0], "input": {"spin": True, "child": n}}} for n in (1, 2)]
+    formula = plane.mint(stack.boot, "formula", REFS["probe"], WASM["probe"], {"op": "spawn_await_all", "requests": requests},
+                         athanor, 120_000, intercepted=("execution.run", "execution.run_stream"),
+                         authority=memory.bound_authority(REFS["probe"], len(requests)))
+    children = []
+
+    # Each child of a digest of its own, which its runner fetches for it.
+    def admit(args, caller, entry):
+        input_ = args.get("input") or {}
+        child = plane.mint(stack.boot, "reagent", REFS["spin"], variant(WASM["spin"], input_.get("child")), input_,
+                           formula["athanor_id"], 120_000, parent=formula)
+        children.append(child)
+        return plane.child_answer(child)(args, caller, entry)
+
+    plane.script("admit_child", admit, formula["execution_id"])
+    settled = {}
+    wait_until(lambda: memory.fresh_runners_booted(stack, settled), BOOT_S, "the pool to settle", interval=0.25)
+    fresh = {r["uid"]: memory.read_group(stack, r["uid"]) for r in stack.runner_processes()}
+    expect(stack.start(formula)[1] == {"v": 3, "ok": True}, f"{label}: a formula spawning two spinning children starts")
+    runner = attached_runner(stack, plane, formula)
+    before = fresh.get(runner["uid"])
+    expect(before is not None, f"{label}: the formula's runner was a fresh one of the pool", {"runner": runner, "fresh": list(fresh)})
+    wait_until(lambda: len(children) == 2 and all(
+        any("answered" in r for r in plane.seen("fetch_artifact", c["execution_id"])) for c in children),
+        BOOT_S, f"{label}: both children's artifacts to be fetched", interval=0.1)
+    # Each child computes once its module, of a few bytes, is compiled,
+    # which takes milliseconds: a second covers both on a loaded machine.
+    time.sleep(1.0)
+    workers = runner_workers(stack, runner["pid"])
+    cpu = runner_cpu(stack, runner["uid"], PROCESSORS_WINDOW_S)
+    during = memory.read_group(stack, runner["uid"])
+    print(f"processors: at {label}, the two children's runner used {cpu['share']:.3f} of a processor over "
+          f"{cpu['wall_s']:.3f} s ({cpu['usage_s']:.3f} s of processor time), cpu.max {cpu['cpu_max']!r}, {workers} workers; "
+          f"its group's memory.peak {before['peak']} bytes fresh ({memory.mib(before['peak'])}) and {during['peak']} "
+          f"({memory.mib(during['peak'])}) with both children; {host_load()}", flush=True)
+    if processors == 1:
+        expect(cpu["share"] <= ONE_PROCESSOR_MOST,
+               f"{label}: the two children shared one processor ({cpu['share']:.3f} of one over {cpu['wall_s']:.2f} s)",
+               {**cpu, **host_load()})
+    else:
+        expect(cpu["share"] > TWO_PROCESSORS_LEAST,
+               f"{label}: the two children ran at once, on more than {TWO_PROCESSORS_LEAST} processors' time "
+               f"({cpu['share']:.3f} over {cpu['wall_s']:.2f} s)", {**cpu, **host_load()})
+    expect(cpu["cpu_max"] == f"{processors * 100_000} 100000", f"{label}: the runner's group's cpu.max holds its processors", cpu)
+    expect(workers == processors, f"{label}: the runner's runtime has a worker for each processor ({workers})", workers)
+
+    code, answer = stack.kill(formula["execution_id"])
+    expect(answer == {"v": 3, "ok": True}, f"{label}: the formula is killed while its children spin", answer)
+    wait_gone(stack, runner, stack.release_grace_ms / 1000 + 10, f"{label}: the formula's runner process to be gone")
+    wait_until(lambda: stack.runners()["busy"] == 0 and stack.runners()["tainted"] == 0, 10,
+               f"{label}: the pool to hold no busy or tainted runner")
+    os_cleanup(stack, runner, f"{label}: cleanup")
+
+
 def test_service_death(stack, plane):
     attempt = plane.mint(stack.boot, "reagent", REFS["spin"], WASM["spin"], {"spin": True}, "ath_death", 30_000)
     expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, "a guest with a long deadline starts")
@@ -1289,14 +1395,22 @@ def main(image):
         test_service_bound(stack, plane)
         test_spinning_guest_killed_at_bound(stack, plane)
         test_sibling_survives(stack, plane)
+        test_runner_processors(stack, plane, 1)
         test_tainted_never_reassigned(stack, plane)
         test_abandoned_stream(stack, plane)
         test_late_child_refused(stack, plane)
         test_control_plane_cut(stack, plane)
         test_service_death(stack, plane)
         measure_acquisition(stack, plane)
+        # The processors case again, the service recreated with two for
+        # each runner.
+        stack.runner_processors = 2
+        stack.up()
+        test_runner_processors(stack, plane, 2)
         # The bound case's runner is bounded at half of a pool's work sized
-        # for it: the service is recreated with that work.
+        # for it: the service is recreated with that work, at the default
+        # processors.
+        stack.runner_processors = None
         stack.work_bytes = memory.WORK
         stack.up()
         memory.test_runner_bound(stack, plane)

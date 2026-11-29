@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/pool"
 )
@@ -203,6 +204,79 @@ func TestRoleEnvironHoldsTheRolesOwnAndNothingOfAnothers(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("environ %q", got)
+	}
+}
+
+// The floor's role's runners' processors are the keeper's alone too; any
+// other role's variable of that name is its own, which its release refuses.
+func TestRoleEnvironHoldsNoRunnersProcessorsOfTheFloorsRole(t *testing.T) {
+	environ := []string{"LOCUS_RUNTIME_KEY=rk", "LOCUS_RUNTIME_RUNNER_PROCESSORS=2", "LOCUS_RUNTIME_CPU_LIMIT=4", "LOCUS_BUILDS_RUNNER_PROCESSORS=2"}
+	for _, c := range []struct {
+		role RoleSpec
+		want map[string]string
+	}{
+		{RoleSpec{Name: "runtime", Floor: true}, map[string]string{"LOCUS_RUNTIME_KEY": "rk"}},
+		{RoleSpec{Name: "runtime"}, map[string]string{"LOCUS_RUNTIME_KEY": "rk", "LOCUS_RUNTIME_RUNNER_PROCESSORS": "2"}},
+		{RoleSpec{Name: "builds"}, map[string]string{"LOCUS_BUILDS_RUNNER_PROCESSORS": "2"}},
+	} {
+		got := RoleEnviron(environ, c.role, "/run/locus/r", "socket:[1]")
+		for _, name := range []string{"RELEASE_TMP", "HOME", "KEEPER_CHANNEL", "KEEPER_RUN_DIR"} {
+			delete(got, name)
+		}
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%+v: environ %q, want %q", c.role, got, c.want)
+		}
+	}
+}
+
+// A runner's processors are a whole number from 1 to the lesser of the
+// machine's processors and its role's work's, rounded down, never under 1:
+// absent or empty the class's 1, anything else refused by the name, the
+// ceiling and its two terms, never the value.
+func TestRunnerProcessorsAreAWholeNumberUpToTheCeiling(t *testing.T) {
+	r := RoleSpec{Name: "runtime", Floor: true}
+	read := func(value string, work uint64, machine int) (uint64, error) {
+		return RunnerProcessors([]string{"LOCUS_RUNTIME_RUNNER_PROCESSORS=" + value, "LOCUS_BUILDS_RUNNER_PROCESSORS=nonsense"}, r, work, machine)
+	}
+	for _, c := range []struct {
+		value   string
+		work    uint64
+		machine int
+		want    uint64
+	}{
+		{"", 350_000, 16, 1}, {"1", 350_000, 16, 1}, {"2", 350_000, 16, 2}, {"3", 350_000, 16, 3},
+		{"4", 400_000, 16, 4}, {"2", 350_000, 2, 2}, {"16", 0, 16, 16}, {"1", 50_000, 16, 1}, {"1", 0, 1, 1},
+	} {
+		if got, err := read(c.value, c.work, c.machine); err != nil || got != c.want {
+			t.Errorf("%q at work %d on %d processors: %d, %v", c.value, c.work, c.machine, got, err)
+		}
+	}
+	if got, err := RunnerProcessors(nil, r, 350_000, 16); err != nil || got != admission.Processors[admission.Runner] {
+		t.Errorf("absent: %d, %v", got, err)
+	}
+	for _, c := range []struct {
+		value, sentence string
+		work            uint64
+		machine         int
+	}{
+		{"4", "LOCUS_RUNTIME_RUNNER_PROCESSORS is not a whole number from 1 to 3, the processors a runner may have here: " +
+			"the lesser of this machine's 16 processors and the 3.5 LOCUS_RUNTIME_CPU_LIMIT holds for runtime's work, rounded down, at least 1", 350_000, 16},
+		{"3", "LOCUS_RUNTIME_RUNNER_PROCESSORS is not a whole number from 1 to 2, the processors a runner may have here: " +
+			"the lesser of this machine's 2 processors and the 3.5 LOCUS_RUNTIME_CPU_LIMIT holds for runtime's work, rounded down, at least 1", 350_000, 2},
+		{"2", "LOCUS_RUNTIME_RUNNER_PROCESSORS is not a whole number from 1 to 1, the processors a runner may have here: " +
+			"the lesser of this machine's 16 processors and the 0.5 LOCUS_RUNTIME_CPU_LIMIT holds for runtime's work, rounded down, at least 1", 50_000, 16},
+		{"17", "LOCUS_RUNTIME_RUNNER_PROCESSORS is not a whole number from 1 to 16, the processors a runner may have here: " +
+			"this machine's 16 processors, since LOCUS_RUNTIME_CPU_LIMIT sets runtime's work no bound", 0, 16},
+	} {
+		if _, err := read(c.value, c.work, c.machine); err == nil || err.Error() != c.sentence {
+			t.Errorf("%q at work %d on %d processors: %v", c.value, c.work, c.machine, err)
+		}
+	}
+	for _, bad := range []string{"0", "-1", "1.5", "2.0", "02", "+2", " 2", "2 ", "two", "0x2", "1e1", "99999999999999999999"} {
+		if _, err := read(bad, 350_000, 16); err == nil || !strings.HasPrefix(err.Error(), "LOCUS_RUNTIME_RUNNER_PROCESSORS is not a whole number from 1 to 3,") ||
+			strings.Contains(err.Error(), strconv.Quote(bad)) {
+			t.Errorf("%q: %v", bad, err)
+		}
 	}
 }
 

@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/cgroup"
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/pool"
@@ -487,16 +488,20 @@ func CheckEnviron(environ []string) error {
 // its run folder, which holds none.
 var releaseEnv = []string{"LANG", "LANGUAGE", "LC_ALL", "ELIXIR_ERL_OPTIONS", "RELEASE_DISTRIBUTION", "PATH", "RUSTUP_HOME", "CARGO_HOME"}
 
-// cpuLimitEnv is the keeper's alone: a role's processors, which its groups
-// hold and the role never reads.
-const cpuLimitEnv = "CPU_LIMIT"
+// cpuLimitEnv and runnerProcessorsEnv are the keeper's alone: a role's
+// processors, and the floor's role's runners' each, which their groups hold
+// and the role never reads.
+const (
+	cpuLimitEnv         = "CPU_LIMIT"
+	runnerProcessorsEnv = "RUNNER_PROCESSORS"
+)
 
 // RoleEnviron is a role process's whole environment, built from nothing:
 // releaseEnv's variables as environ has them, every variable of the role's
-// own (LOCUS_<NAME>_…, its key among them) but its processors, every LOCUS_LOG_
-// variable, RELEASE_TMP and HOME naming its run folder, ChannelEnv naming
-// its channel socket and RunDirEnv its run folder. No other role's variable
-// reaches it.
+// own (LOCUS_<NAME>_…, its key among them) but its processors and, for the
+// floor's role, its runners', every LOCUS_LOG_ variable, RELEASE_TMP and
+// HOME naming its run folder, ChannelEnv naming its channel socket and
+// RunDirEnv its run folder. No other role's variable reaches it.
 func RoleEnviron(environ []string, r RoleSpec, runDir, channel string) map[string]string {
 	env := map[string]string{}
 	for _, kv := range environ {
@@ -504,7 +509,7 @@ func RoleEnviron(environ []string, r RoleSpec, runDir, channel string) map[strin
 		own, isOwn := strings.CutPrefix(name, r.envPrefix())
 		switch {
 		case slices.Contains(releaseEnv, name), strings.HasPrefix(name, "LOCUS_LOG_"):
-		case isOwn && own != cpuLimitEnv:
+		case isOwn && own != cpuLimitEnv && (own != runnerProcessorsEnv || !r.Floor):
 		default:
 			continue
 		}
@@ -559,6 +564,40 @@ func RoleCPU(environ []string, r RoleSpec) (uint64, error) {
 		quota = q.Num().Uint64()
 	}
 	return quota, nil
+}
+
+// RunnerProcessors reads the processors of each runner of the floor's role
+// r from environ: LOCUS_<NAME>_RUNNER_PROCESSORS, a whole number from 1 to
+// the ceiling, the lesser of the machine's processors and those the role's
+// work holds (workCPU, in microseconds of every cgroup.CPUPeriod, 0 for no
+// bound) rounded down, never under 1. The runner's threads follow its
+// quota, so a whole number is all it can use. Absent or empty is the
+// class's own (admission.Processors). Anything else is refused by its name,
+// the ceiling and its two terms, never its value.
+func RunnerProcessors(environ []string, r RoleSpec, workCPU uint64, machine int) (uint64, error) {
+	ceiling := uint64(max(machine, 1))
+	if workCPU > 0 {
+		ceiling = max(min(ceiling, workCPU/cgroup.CPUPeriod), 1)
+	}
+	name := r.envPrefix() + runnerProcessorsEnv
+	processors := admission.Processors[admission.Runner]
+	for _, kv := range environ {
+		key, value, _ := strings.Cut(kv, "=")
+		if value == "" || key != name {
+			continue
+		}
+		n, err := strconv.ParseUint(value, 10, 64)
+		if err != nil || value != strconv.FormatUint(n, 10) || n < 1 || n > ceiling {
+			terms := fmt.Sprintf("the lesser of this machine's %d processors and the %s %s holds for %s's work, rounded down, at least 1",
+				machine, strconv.FormatFloat(float64(workCPU)/cgroup.CPUPeriod, 'f', -1, 64), r.envPrefix()+cpuLimitEnv, r.Name)
+			if workCPU == 0 {
+				terms = fmt.Sprintf("this machine's %d processors, since %s sets %s's work no bound", machine, r.envPrefix()+cpuLimitEnv, r.Name)
+			}
+			return 0, fmt.Errorf("%s is not a whole number from 1 to %d, the processors a runner may have here: %s", name, ceiling, terms)
+		}
+		processors = n
+	}
+	return processors, nil
 }
 
 // The pool's two numbers, the keeper's alone (no role reads them): the

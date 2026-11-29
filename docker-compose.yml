@@ -322,11 +322,14 @@ services:
       # (800 MiB); the services sit outside it (Prima.LocusPool,
       # configuration-guide.md). Each role's processors are split between
       # its service and its work, neither lending to the other; the
-      # backends' have no bound.
+      # backends' have no bound. Each runner's processors, of the runtime's
+      # work, are the keeper's, whose default is one (Prima.LocusPool): it
+      # refuses more than the machine or that work holds.
       - LOCUS_CORE_RESERVE_BYTES=${LOCUS_CORE_RESERVE_BYTES:-2415919104}
       - LOCUS_SERVICE_BYTES=${LOCUS_SERVICE_BYTES:-838860800}
       - LOCUS_RUNTIME_CPU_LIMIT=${LOCUS_RUNTIME_CPU_LIMIT:-4}
       - LOCUS_BUILDS_CPU_LIMIT=${LOCUS_BUILDS_CPU_LIMIT:-2}
+      - LOCUS_RUNTIME_RUNNER_PROCESSORS=${LOCUS_RUNTIME_RUNNER_PROCESSORS:-}
     # Only cyfr reaches Locus: it shares the network namespace of its
     # guard, which sits on the locus network, which cyfr also joins; caddy
     # and tailscale never see a role's port. Each role process listens in

@@ -56,7 +56,7 @@ func (r *poolRole) report(t *testing.T, after uint64) protocol.Reported {
 
 // programPlaced is the `placed` of a program's place on a pool of work W.
 func programPlaced(id string, work uint64) protocol.Placed {
-	return protocol.NewPlaced(id, admission.LimitsOf(protocol.KindProgram, work).MemoryBytes)
+	return protocol.NewPlaced(id, admission.LimitsOf(protocol.KindProgram, work, admission.Processors[admission.Runner]).MemoryBytes)
 }
 
 // reported is the `reported` of s's counters, its boot and its machine's
