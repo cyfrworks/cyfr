@@ -22,6 +22,7 @@ import (
 
 	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/disk"
+	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/shell"
 )
 
@@ -116,6 +117,10 @@ type Service struct {
 	// the one way to talk to main. Giving one under mu, where its order
 	// against the state matters, writes nothing there.
 	Tell func(Message)
+	// Tunnel opens the tunnel to a CYFR reached by its link under this
+	// computer's installation key there (link.OpenTunnel); nil reaches no
+	// CYFR by its link (link.go).
+	Tunnel func(l link.Link, key string) (Tunnel, error)
 	// Discover reads a CYFR's directory; account.Discover unless a test
 	// replaces it.
 	Discover func(ctx context.Context, client *http.Client, home string) (account.Discovered, error)
@@ -190,6 +195,11 @@ type Service struct {
 	// here is the CYFR the device's pages serve when it is one on this
 	// computer.
 	here *Local
+	// joining is the tunnel to the CYFR a link was given for last and that
+	// has not opened, kept for the chooser's next ask; linked is the
+	// tunnel of the CYFR open, when it is reached by its link, which ends
+	// as the app lets go of it (link.go).
+	joining, linked *through
 	// committed is the CYFR the device's pages serve, as home named it:
 	// every locked names it again.
 	committed Message
@@ -238,6 +248,7 @@ type selection struct {
 	found account.Discovered
 	epoch uint64
 	from  shell.Row
+	via   *through
 }
 
 // NewToken is a run token: 32 random bytes, unpadded base64url.
@@ -556,6 +567,9 @@ type answer struct {
 	// this change names.
 	Ways  *WaysAnswer `json:"ways,omitempty"`
 	Shown uint64      `json:"shown,omitempty"`
+	// Join is the request of this computer to the CYFR a link reaches,
+	// shown until that CYFR lets it in (link.go).
+	Join  *joinAnswer `json:"join,omitempty"`
 	Error string      `json:"error,omitempty"`
 	// ended is the service's end, met by a wait: answered 503.
 	ended bool
@@ -637,7 +651,14 @@ func homeOf(address string) (string, bool) {
 }
 
 func (s *Service) connect(ctx context.Context, epoch uint64, req request) answer {
+	l, isLink, refusal := linkOf(req.Address)
+	if refusal != "" {
+		return answer{Error: refusal}
+	}
 	home, ok := homeOf(req.Address)
+	if isLink {
+		home, ok = l.Public().Address(l.Port), false
+	}
 	run, refused := s.begin(ctx, req, home)
 	if refused != nil {
 		return *refused
@@ -677,14 +698,38 @@ func (s *Service) connect(ctx context.Context, epoch uint64, req request) answer
 	if rec.Project != "" {
 		return s.folderRow(run, epoch, home, rec.Project, from)
 	}
+	if !isLink && rec.Link != "" {
+		// A CYFR this computer reaches by its link, pressed or typed by its
+		// private address: the link its entry keeps.
+		l, err := link.ParseLink(rec.Link)
+		if err != nil {
+			return answer{Error: "This computer cannot read the link it keeps for " + home + "."}
+		}
+		return s.connectLink(run, epoch, home, l, from)
+	}
+	if isLink {
+		return s.connectLink(run, epoch, home, l, from)
+	}
 	if !ok {
-		return answer{Error: "Type the CYFR's address, such as https://cyfr.example.com."}
+		return answer{Error: "Type the CYFR's address, such as https://cyfr.example.com, or paste its link."}
+	}
+	return s.elsewhere(run, epoch, home, from, nil)
+}
+
+// elsewhere is a Connect at the CYFR elsewhere at home, reached through
+// via when it is reached by its link: its account service read from its
+// sign-in page, and the CYFR selected with it, or that service shown for
+// the person to approve first.
+func (s *Service) elsewhere(run context.Context, epoch uint64, home string, from shell.Row, via *through) answer {
+	client := s.Client
+	if via != nil {
+		client = via.client
 	}
 	discover := s.Discover
 	if discover == nil {
 		discover = account.Discover
 	}
-	found, err := discover(run, s.Client, home)
+	found, err := discover(run, client, home)
 	if err != nil {
 		if !s.live(epoch) {
 			return answer{Error: lockedSentence}
@@ -704,16 +749,16 @@ func (s *Service) connect(ctx context.Context, epoch uint64, req request) answer
 	c, held := list.Homes[home]
 	switch {
 	case found.Directory == account.DefaultDirectory:
-		return s.selectRemote(run, epoch, home, found, true, from)
+		return s.selectRemote(run, epoch, home, found, true, from, via)
 	case held && c.Project == "" && c.Directory == found.Directory:
-		return s.selectRemote(run, epoch, home, found, false, from)
+		return s.selectRemote(run, epoch, home, found, false, from, via)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.epoch != epoch {
 		return answer{Error: lockedSentence}
 	}
-	s.pending = &selection{home: home, found: found, epoch: epoch, from: from}
+	s.pending = &selection{home: home, found: found, epoch: epoch, from: from, via: via}
 	return answer{Home: home, Confirm: found.Directory}
 }
 
@@ -730,7 +775,10 @@ func (s *Service) approve(ctx context.Context, epoch uint64, req request) answer
 	if p == nil || p.epoch != epoch || p.home != req.Home || p.found.Directory != req.Directory {
 		return answer{Error: "That is not the account service this app asked about. Connect again."}
 	}
-	return s.selectRemote(run, epoch, p.home, p.found, true, p.from)
+	if p.via != nil && !s.stillJoining(p.via) {
+		return answer{Error: "That is not the account service this app asked about. Connect again."}
+	}
+	return s.selectRemote(run, epoch, p.home, p.found, true, p.from, p.via)
 }
 
 // again answers a Connect at the CYFR open, which the chooser's passkey
@@ -771,6 +819,14 @@ func (s *Service) row(home string) (shell.Row, shell.ClientRecord, answer, bool)
 		return row, rec, answer{Error: "This computer cannot open " + home + ": " + err.Error() + "."}, true
 	}
 	return row, rec, answer{}, false
+}
+
+// stillJoining is whether t is the tunnel a link was given for last, and
+// not yet opened.
+func (s *Service) stillJoining(t *through) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.joining == t
 }
 
 // live is whether no lock came since epoch.
@@ -840,19 +896,24 @@ func (s *Service) openLocal(run context.Context, epoch uint64, project string, l
 	}
 	cfg := l.Shell
 	cfg.KeyElsewhere = s.keyElsewhere(project)
-	return s.selectHome(run, epoch, sel, cfg, l,
+	return s.selectHome(run, epoch, sel, cfg, l, nil,
 		Message{Type: TypeHome, Home: home, Account: found.Origin, Setup: setup})
 }
 
 // selectRemote selects the CYFR elsewhere at home, with the account
-// service found for it, approved in this selection or not.
-func (s *Service) selectRemote(run context.Context, epoch uint64, home string, found account.Discovered, approved bool, from shell.Row) answer {
+// service found for it, approved in this selection or not, reached through
+// via when it is reached by its link.
+func (s *Service) selectRemote(run context.Context, epoch uint64, home string, found account.Discovered, approved bool, from shell.Row, via *through) answer {
 	sel, err := s.Homes.Select(home, found.Directory, approved, from)
 	if err != nil {
 		return answer{Error: "This computer cannot open " + home + ": " + err.Error() + "."}
 	}
-	return s.selectHome(run, epoch, sel, shell.Config{Address: home, Client: s.Client, Directory: found.Directory, Detect: remoteDisks,
-		KeyElsewhere: s.keyElsewhere("")}, nil,
+	client := s.Client
+	if via != nil {
+		client = via.client
+	}
+	return s.selectHome(run, epoch, sel, shell.Config{Address: home, Client: client, Directory: found.Directory, Detect: remoteDisks,
+		KeyElsewhere: s.keyElsewhere("")}, nil, via,
 		Message{Type: TypeHome, Home: home, Account: found.Origin})
 }
 
@@ -867,8 +928,22 @@ func (s *Service) selectRemote(run context.Context, epoch uint64, home string, f
 // main its message there, to the queue (Tell): a lock's locked, given
 // after it moved the epoch on, follows it, and nothing waits on main
 // under s.mu.
-func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selection, cfg shell.Config, l *Local, proposal Message) answer {
+//
+// A CYFR reached by its link (via) is proposed with the engine's route to
+// it, served from the proposal until the service lets go of that CYFR
+// (linked), and ended with any outcome that opens nothing; its tunnel
+// stays joining until another is given.
+func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selection, cfg shell.Config, l *Local, via *through, proposal Message) answer {
 	home := proposal.Home
+	if err := via.routed(&cfg, &proposal); err != nil {
+		return answer{Error: "This app could not open its way to " + home + " (" + err.Error() + ")."}
+	}
+	opened := false
+	defer func() {
+		if !opened {
+			via.unrouted()
+		}
+	}()
 	// Every lock of this shell, the service's own or the shell's (its
 	// Lock page, its channel ending), reaches the one lock step.
 	var mine atomic.Pointer[shell.Shell]
@@ -926,6 +1001,16 @@ func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selec
 	if l != nil {
 		s.here = l.take()
 		work = s.here.Work
+	}
+	// The tunnel given last is this CYFR's own, which the service now
+	// holds open, or another's, which nothing opens now.
+	stale := s.joining
+	if stale == via {
+		stale = nil
+	}
+	s.joining, s.linked, opened = nil, via, true
+	if stale != nil {
+		go stale.close()
 	}
 	s.sh, s.pages = sh, &shell.Server{Shell: sh, Work: work}
 	// Its readings run under the CYFR's Work, which its end ends.
@@ -1444,7 +1529,10 @@ func (s *Service) End() {
 	s.mu.Lock()
 	s.ended = true
 	s.wake()
+	joining := s.joining
+	s.joining = nil
 	s.mu.Unlock()
+	joining.close()
 	s.lock("", false)
 	// A departure in flight is retiring the shell it left (Leave): the end
 	// waits for that retirement, which its own bounds end (the shell's
@@ -1477,10 +1565,10 @@ func (s *Service) Leave(id uint64) {
 // where none is open.
 func (s *Service) lock(why string, leave bool) {
 	s.mu.Lock()
-	sh, here, letGo := s.sh, s.here, leave || s.ended
+	sh, here, linked, letGo := s.sh, s.here, s.linked, leave || s.ended
 	var departed chan struct{}
 	if leave {
-		s.sh, s.pages, s.here, s.committed = nil, nil, nil, Message{}
+		s.sh, s.pages, s.here, s.linked, s.committed = nil, nil, nil, nil, Message{}
 		s.changed()
 		if sh != nil {
 			departed = make(chan struct{})
@@ -1503,6 +1591,7 @@ func (s *Service) lock(why string, leave bool) {
 	// and on a panic in it too: the lock holds it from here.
 	if letGo {
 		defer here.end()
+		defer linked.close()
 	}
 	if sh != nil {
 		// The shell's lock hides the screen (Restart, lockStep) before it

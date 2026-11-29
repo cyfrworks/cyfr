@@ -1,7 +1,7 @@
 <main>
 <section id="choose">
 <h1>Connect to a CYFR</h1>
-<form id="connect"><label>Its address<input id="address" autocomplete="url" placeholder="https://cyfr.example.com" autofocus required></label>
+<form id="connect"><label>Its address or link<input id="address" autocomplete="url" placeholder="https://cyfr.example.com or cyfr://link/…" autofocus required></label>
 <button>Connect</button></form>
 <button id="reopen" hidden>Try again</button>
 <button id="here" class="quiet">Or set up CYFR on this computer</button>
@@ -47,6 +47,16 @@
 <button id="passkey">Sign in with your passkey</button>
 <p id="either">No passkey on this computer, or you would rather not use one? Use this computer's own key, opened with its PIN or six-word passphrase.</p>
 <button id="words" class="quiet">Use this computer's key</button>
+</section>
+<section id="join" hidden>
+<h1>Let this computer into the CYFR at <span class="code" id="joining"></span></h1>
+<p>On a device already in that CYFR, open <b>Devices</b>, then scan this code or paste the request below. A device that can only type takes the code.</p>
+<div id="qr"></div>
+<p class="code" id="request"></p>
+<dl><dt>Code</dt><dd class="code" id="code"></dd><dt>Check</dt><dd class="code" id="check"></dd></dl>
+<p>Allow it there only if that device shows the same check.</p>
+<p id="waiting" role="status">Waiting to be let in…</p>
+<button id="unjoin" class="quiet">Cancel</button>
 </section>
 <section id="confirm" hidden>
 <h1>Check the account service</h1>

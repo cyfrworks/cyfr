@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package desktop
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"golang.org/x/net/proxy"
+
+	"github.com/cyfr/codex/internal/account"
+	"github.com/cyfr/codex/internal/link"
+	"github.com/cyfr/codex/internal/shell"
+)
+
+// linkVector is the link vectors' link of role, from tests/fixtures/link.json.
+func linkVector(t *testing.T, role string) (text string, l link.Link) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "fixtures", "link.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Links []struct {
+			Text string `json:"text"`
+			Role string `json:"role"`
+		} `json:"links"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range v.Links {
+		if row.Role == role {
+			l, err := link.ParseLink(row.Text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return row.Text, l
+		}
+	}
+	t.Fatalf("link.json holds no %q link", role)
+	return "", l
+}
+
+// tunnelTo is a fake tunnel to a stub CYFR: it lets the installation in
+// once in is set, records every address dialled and reaches the stub for
+// the link's host alone.
+type tunnelTo struct {
+	host   string
+	stub   string
+	in     *atomic.Bool
+	mu     sync.Mutex
+	dialed []string
+	asks   int
+	closed bool
+}
+
+func (f *tunnelTo) Ask(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asks++
+	if f.closed {
+		return net.ErrClosed
+	}
+	if !f.in.Load() {
+		return fmt.Errorf("%w (no answer)", link.ErrNotLetIn)
+	}
+	return nil
+}
+
+func (f *tunnelTo) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	f.mu.Lock()
+	f.dialed = append(f.dialed, addr)
+	closed := f.closed
+	f.mu.Unlock()
+	if closed || addr != f.host || !f.in.Load() {
+		return nil, fmt.Errorf("the fake tunnel reaches %s alone", f.host)
+	}
+	var d net.Dialer
+	return d.DialContext(ctx, network, f.stub)
+}
+
+func (f *tunnelTo) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = true
+	return nil
+}
+
+func (f *tunnelTo) isClosed() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.closed
+}
+
+// linkedApp is an app whose links open fake tunnels to one stub CYFR,
+// whose sign-in page names cyfr.run, with the service's ordinary client
+// failing the test at any use, and account.Discover reading through the
+// client it is given.
+type linkedApp struct {
+	*app
+	in      atomic.Bool
+	stub    *httptest.Server
+	mu      sync.Mutex
+	hosts   []string
+	tunnels []*tunnelTo
+	keys    []string
+	// own is every request the app's own client was given; shell is the
+	// client the device's shell at the CYFR was made with.
+	own   []string
+	shell *http.Client
+}
+
+func newLinkedApp(t *testing.T, dir string) *linkedApp {
+	t.Helper()
+	la := &linkedApp{}
+	la.stub = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		la.mu.Lock()
+		la.hosts = append(la.hosts, r.Host)
+		la.mu.Unlock()
+		if r.URL.Path == "/login" {
+			fmt.Fprintf(w, `<main data-account-directory="%s"></main>`, account.DefaultDirectory)
+			return
+		}
+		io.WriteString(w, "prism")
+	}))
+	t.Cleanup(la.stub.Close)
+	la.app = newApp(t, dir, &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		la.mu.Lock()
+		la.own = append(la.own, r.URL.String())
+		la.mu.Unlock()
+		return nil, fmt.Errorf("offline")
+	})})
+	shellOf := la.Shell
+	la.Shell = func(c *shell.Config) {
+		shellOf(c)
+		la.mu.Lock()
+		la.shell = c.Client
+		la.mu.Unlock()
+	}
+	la.Discover = account.Discover
+	la.Tunnel = func(l link.Link, key string) (Tunnel, error) {
+		if l.Role != link.Reach || l.Secret != "" {
+			t.Errorf("a tunnel was opened for the link %+v, its role and secret beside it", l)
+		}
+		f := &tunnelTo{host: link.Host(l), stub: la.stub.Listener.Addr().String(), in: &la.in}
+		la.mu.Lock()
+		la.tunnels = append(la.tunnels, f)
+		la.keys = append(la.keys, key)
+		la.mu.Unlock()
+		return f, nil
+	}
+	return la
+}
+
+// A link pasted into the chooser makes this computer's installation key
+// for that CYFR, kept with the link alone in its entry at the private
+// address, and shows the request that key names, its code and check and
+// its QR code, while the CYFR does not let this computer in; asked again,
+// it shows the same request through the same tunnel. Once let in, the
+// CYFR's sign-in page is read through the tunnel at its private address,
+// the CYFR is proposed at that address with the engine's route, a proxy
+// that reaches it through the tunnel, and opened. Nothing for the CYFR
+// reaches any other address, and the app's own client is not used for it;
+// the device's shell there reaches its account service as the app's own
+// client does, and never through the tunnel. Leaving it ends the tunnel
+// and the route.
+func TestALinkJoinsOnceLetInAndReachesItsPrivateAddressAlone(t *testing.T) {
+	dir := t.TempDir()
+	la := newLinkedApp(t, dir)
+	text, l := linkVector(t, "")
+	home := l.Public().Address(l.Port)
+
+	first := la.post(t, "/bootstrap/connect", map[string]string{"address": " " + text + " "})
+	if first.Join == nil || first.Home != home || first.Next != "" || first.Error != "" {
+		t.Fatalf("an installation not let in answered %+v", first)
+	}
+	list, err := la.Homes.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := list.Homes[home]
+	if rec.Link != text || rec.InstallKey != la.keys[0] || rec.ClientID != "" || len(list.Homes) != 1 {
+		t.Fatalf("the list holds %+v", list)
+	}
+	k, err := link.ParseInstallKey(rec.InstallKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, check := link.Code(link.InstallPublic(k))
+	if first.Join.Request != link.Request(link.InstallPublic(k)) || first.Join.Code != code || first.Join.Check != check ||
+		first.Join.Size < 21 || !strings.HasPrefix(first.Join.Path, "M") {
+		t.Fatalf("the request shown is %+v", first.Join)
+	}
+	again := la.post(t, "/bootstrap/connect", map[string]string{"address": text})
+	if again.Join == nil || again.Join.Request != first.Join.Request || len(la.tunnels) != 1 || la.tunnels[0].asks != 2 {
+		t.Fatalf("asked again: %+v, %d tunnels", again, len(la.tunnels))
+	}
+	la.quiet(t)
+	if len(la.hosts) != 0 {
+		t.Fatalf("the CYFR was reached before it let this computer in: %v", la.hosts)
+	}
+
+	la.in.Store(true)
+	done := la.connect(t, "/bootstrap/connect", map[string]string{"address": text})
+	m := la.next(t)
+	if m.Type != TypeHome || m.Home != home || m.Account != account.DefaultDirectory || m.Setup != "" || m.Invite != "" ||
+		!strings.HasPrefix(m.Proxy, "socks5://127.0.0.1:") {
+		t.Fatalf("main heard %+v", m)
+	}
+	la.ready(home)
+	if got := answered(t, done); got.Next != "/" || got.Error != "" {
+		t.Fatalf("Connect answered %+v", got)
+	}
+	la.opened(t, home)
+
+	// The engine's route: the proxy main is told carries the private
+	// address to the CYFR, and refuses any other.
+	socks, err := proxy.SOCKS5("tcp", strings.TrimPrefix(m.Proxy, "socks5://"), nil, proxy.Direct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := &http.Client{Transport: &http.Transport{Dial: socks.Dial}}
+	resp, err := engine.Get(home + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(body) != "prism" {
+		t.Fatalf("the route answered %q", body)
+	}
+	if _, err := engine.Get("http://h-aaaaaaaaaaaaaaaa.localhost:" + fmt.Sprint(l.Port) + "/"); err == nil {
+		t.Fatal("the route carried another private name")
+	}
+	la.mu.Lock()
+	own, sh := len(la.own), la.shell
+	la.mu.Unlock()
+	if own != 0 {
+		t.Fatalf("the app's own client was given %v", la.own)
+	}
+	if resp, err := sh.Get(home + "/login"); err != nil {
+		t.Fatalf("the shell's client did not reach the CYFR: %v", err)
+	} else {
+		resp.Body.Close()
+	}
+	if _, err := sh.Get(account.DefaultDirectory + "/directory"); err == nil {
+		t.Fatal("the offline account service answered")
+	}
+	la.mu.Lock()
+	if len(la.own) != 1 || !strings.HasPrefix(la.own[0], account.DefaultDirectory) {
+		t.Errorf("the account service was asked as %v", la.own)
+	}
+	la.mu.Unlock()
+	tun := la.tunnels[0]
+	tun.mu.Lock()
+	for _, at := range tun.dialed {
+		if at != link.Host(l) {
+			t.Errorf("the tunnel was asked for %s", at)
+		}
+	}
+	tun.mu.Unlock()
+	la.mu.Lock()
+	for _, h := range la.hosts {
+		if h != strings.TrimPrefix(home, "http://") {
+			t.Errorf("the CYFR was asked for host %s", h)
+		}
+	}
+	la.mu.Unlock()
+
+	in, main := io.Pipe()
+	ran := make(chan error, 1)
+	go func() { ran <- la.Run(in) }()
+	t.Cleanup(func() {
+		main.Close()
+		<-ran
+	})
+	io.WriteString(main, `{"version":2,"type":"leave","id":1}`+"\n")
+	if m := la.next(t); m.Type != TypeLocked {
+		t.Fatalf("main heard %+v", m)
+	}
+	if m := la.next(t); m.Type != TypeLeft {
+		t.Fatalf("main heard %+v", m)
+	}
+	if !tun.isClosed() {
+		t.Error("the tunnel of the CYFR left is open")
+	}
+	if _, err := engine.Get(home + "/"); err == nil {
+		t.Error("the route of the CYFR left still carries it")
+	}
+}
+
+// A link of a higher version says to update the app, and one that is not
+// a whole link says what is wrong without quoting it: neither keeps
+// anything or opens a tunnel.
+func TestALinkTheAppCannotReadSaysWhyAndKeepsNothing(t *testing.T) {
+	dir := t.TempDir()
+	la := newLinkedApp(t, dir)
+	text, _ := linkVector(t, "setup")
+	newer := strings.Replace(text, "cyfr://link/1/", "cyfr://link/2/", 1)
+	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": newer}); !strings.Contains(got.Error, "newer CYFR app") ||
+		!strings.Contains(got.Error, "Update this app") {
+		t.Fatalf("a newer link answered %+v", got)
+	}
+	cut := text[:len(text)-3]
+	got := la.post(t, "/bootstrap/connect", map[string]string{"address": cut})
+	if got.Error == "" || strings.Contains(got.Error, cut[len("cyfr://link/1/4000/"):len("cyfr://link/1/4000/")+20]) {
+		t.Fatalf("a cut link answered %+v", got)
+	}
+	if list, _ := la.Homes.Load(); len(list.Homes) != 0 || len(la.tunnels) != 0 {
+		t.Fatalf("a refused link kept %+v and opened %d tunnels", list, len(la.tunnels))
+	}
+}
+
+// A setup link's token goes to main with the proposal and to the device's
+// first hello, and an invitation link's code to main alone; the list keeps
+// the link that only reaches, never a token or a code.
+func TestALinksRoleGoesWithItsProposalAndIsNeverKept(t *testing.T) {
+	for _, role := range []string{"setup", "invite"} {
+		t.Run(role, func(t *testing.T) {
+			dir := t.TempDir()
+			la := newLinkedApp(t, dir)
+			la.in.Store(true)
+			text, l := linkVector(t, role)
+			var hello string
+			la.Shell = func(c *shell.Config) {
+				c.Chip = func() bool { return false }
+				if c.SetupToken != nil {
+					hello, _ = c.SetupToken(context.Background())
+				}
+			}
+			done := la.connect(t, "/bootstrap/connect", map[string]string{"address": text})
+			m := la.next(t)
+			want := Message{Type: TypeHome, Home: l.Public().Address(l.Port), Account: account.DefaultDirectory, Attempt: m.Attempt, Proxy: m.Proxy}
+			if role == "setup" {
+				want.Setup = l.Secret
+			} else {
+				want.Invite = l.Secret
+			}
+			if m != want || (role == "setup") != (hello == l.Secret) || role == "invite" && hello != "" {
+				t.Fatalf("main heard %+v, the first hello brings %q", m, hello)
+			}
+			la.ready(want.Home)
+			if got := answered(t, done); got.Next != "/" {
+				t.Fatalf("Connect answered %+v", got)
+			}
+			raw, _ := os.ReadFile(filepath.Join(dir, "homes.json"))
+			if strings.Contains(string(raw), l.Secret) {
+				t.Fatalf("the list keeps the link's secret: %s", raw)
+			}
+			list, _ := la.Homes.Load()
+			reach := l
+			reach.Role, reach.Secret = link.Reach, ""
+			if list.Homes[want.Home].Link != reach.String() {
+				t.Fatalf("the list keeps %+v", list.Homes[want.Home])
+			}
+		})
+	}
+}
+
+// A CYFR this computer reaches by its link, pressed on the rail by its
+// private address, connects through the link and the installation key
+// its entry keeps: the same request, asked again, until it lets this
+// computer in.
+func TestARowReachedByItsLinkAsksWithTheKeyItKeeps(t *testing.T) {
+	dir := t.TempDir()
+	la := newLinkedApp(t, dir)
+	text, l := linkVector(t, "")
+	home := l.Public().Address(l.Port)
+	first := la.post(t, "/bootstrap/connect", map[string]string{"address": text})
+	if first.Join == nil {
+		t.Fatalf("answered %+v", first)
+	}
+	// A new run of the app: a service of its own over the same list.
+	again := newLinkedApp(t, dir)
+	got := again.post(t, "/bootstrap/connect", map[string]string{"address": home, "kept": "true"})
+	if got.Join == nil || got.Join.Request != first.Join.Request || len(again.keys) != 1 || again.keys[0] != la.keys[0] {
+		t.Fatalf("the row answered %+v, keys %v then %v", got, la.keys, again.keys)
+	}
+}

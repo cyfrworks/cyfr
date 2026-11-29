@@ -28,9 +28,9 @@ import path from "node:path"
 import {BaseWindow, BrowserWindow, Menu, WebContentsView, app, dialog, session, shell} from "electron"
 
 import {RUN_HEADER, lines, readFromCyfr, toCyfr} from "./process.js"
-import {LOCALHOST_IS_IPV4, LOOPBACK, accountLoad, accountPartition, documentHeaders, grants, homePartition, printed, readHop, relyingParty,
-  screenProject, setupProject, unlistedSwitch} from "./policy.js"
-import {ABORTED, DEPARTURE_MS, atChooser, initial, kept, step} from "./states.js"
+import {LOCALHOST_IS_IPV4, LOOPBACK, accountLoad, accountPartition, documentHeaders, grants, homePartition, linkRoute, printed, readHop,
+  relyingParty, screenProject, setupProject, unlistedSwitch} from "./policy.js"
+import {ABORTED, DEPARTURE_MS, atChooser, initial, kept, routeOf, step} from "./states.js"
 
 const READY_WITHIN_MS = 20_000
 /** How long a killed cyfr has to exit before a fresh one starts all the same. */
@@ -216,7 +216,8 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     if (effect.update) openUpdate(effect.update.url)
     if (effect.unupdate) closeUpdate()
     if (effect.menu) rowMenu(effect.menu.home)
-    if (effect.root) openHome(effect.root.home, effect.root.path, effect.root.setup)
+    if (effect.route && contentSession && !contentKept) contentSession.setProxy(linkRoute(effect.route.proxy)).catch(() => {})
+    if (effect.root) openHome(effect.root.home, effect.root.path, effect.root.setup, effect.root.invite)
     if (effect.chooser) openContent(chooserAddress(effect.chooser, effect), freshSession())
     if (effect.back) back(chooserAddress(effect.back, effect))
     if (effect.end) {
@@ -737,14 +738,22 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     })
     frame.contentView.addChildView(v)
     layout()
-    contents.loadURL(address).catch(() => {})
+    // A session that reaches the CYFR main keeps to by its link is given
+    // its route before anything loads in it (states.js routeOf).
+    const proxy = routeOf(state)
+    if (!proxy) return void contents.loadURL(address).catch(() => {})
+    ses.setProxy(linkRoute(proxy)).catch(() => {}).then(() => {
+      if (content === v) contents.loadURL(address).catch(() => {})
+    })
   }
 
   // The CYFR at `home`, opened at `path` in its own kept storage, which
   // is made only now that cyfr committed it, or with `setup` at its setup
-  // page, the token in the fragment alone.
-  function openHome(home, path, setup = "") {
-    openContent(setup ? `${home}/setup#${setup}` : home + path, kept_(homePartition(home)), true)
+  // page, or with `invite` at its invitation page, the token or the code
+  // in the fragment alone.
+  function openHome(home, path, setup = "", invite = "") {
+    const address = setup ? `${home}/setup#${setup}` : invite ? `${home}/invite#${invite}` : home + path
+    openContent(address, kept_(homePartition(home)), true)
   }
 
   // The chooser shown in place of a CYFR's page that did not load, as a

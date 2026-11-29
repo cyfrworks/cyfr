@@ -137,10 +137,16 @@
 //   menu {home}              the row's menu of the CYFR at home, which
 //                            answers forget-confirmed once the person
 //                            chose Forget and confirmed it
-//   root {home, path, setup}  open the content at that CYFR's path, its
-//                            root or its sign-in page, in its own kept
-//                            storage, or with setup its setup page, the
-//                            token in the fragment alone
+//   root {home, path, setup, invite}  open the content at that CYFR's
+//                            path, its root or its sign-in page, in its
+//                            own kept storage, or with setup its setup
+//                            page, with invite its invitation page, the
+//                            token or the code in the fragment alone
+//   route {proxy}            give the content's session, where its store
+//                            is memory's, the route to the CYFR proposed
+//                            (policy.js linkRoute); every content session
+//                            made while main keeps to that CYFR, its kept
+//                            one among them, is given it too (routeOf)
 //   send {type, fields}      a message to cyfr
 //   chooser {notices}        open the content at the chooser; with
 //                            connect, connecting to that CYFR; with way
@@ -181,9 +187,16 @@ export const DEPARTURE_MS = 20_000
  * opened the app (--updated), which opens Update CYFR on its record once.
  */
 export function initial(accountRoad, screen = "", updated = false) {
-  return {name: "starting", accountRoad: accountRoad && !screen, screen, readyURL: "", home: "", account: "", returning: null,
+  return {name: "starting", accountRoad: accountRoad && !screen, screen, readyURL: "", home: "", account: "", proxy: "", returning: null,
     notices: [], picks: 0, picking: 0, pickFor: null, leaves: 0, seen: 0, updated: updated && !screen}
 }
+
+/**
+ * The proxy a content session made in state `s` routes the CYFR main
+ * proposed or keeps to through, where cyfr reaches it by its link (home's
+ * proxy), or "": the CYFR's own and no other.
+ */
+export const routeOf = (s) => s.home ? s.proxy ?? "" : ""
 
 /** What main keeps to in state `s`, as the policies read it. */
 export const kept = (s) => s.name === "open"
@@ -386,7 +399,7 @@ function away(s, then) {
 
 // What follows a way away from the content, in chooser state `s`.
 function beyond(s, then, effects = []) {
-  const next = {...s, name: "chooser", home: "", account: "", notices: []}
+  const next = {...s, name: "chooser", home: "", account: "", proxy: "", notices: []}
   if (then.forget) return {state: next, do: [...effects, {send: {type: "forget", fields: {home: then.forget}}}, {chooser: []}]}
   return {state: next, do: [...effects, {chooser: [], ...then}]}
 }
@@ -402,7 +415,7 @@ function settle(s) {
   const again = !!m.home && m.home === s.before.home && m.account === s.before.account
   const next = {name: again ? "open" : "chooser", accountRoad: s.accountRoad, screen: s.screen, readyURL: s.readyURL,
     railURL: s.railURL, updateURL: s.updateURL, home: again ? m.home : "", account: again ? m.account : "",
-    returning: null, notices: s.notices, picks: s.picks, picking: 0, pickFor: null, leaves: s.leaves, seen: s.seen}
+    proxy: again ? s.proxy : "", returning: null, notices: s.notices, picks: s.picks, picking: 0, pickFor: null, leaves: s.leaves, seen: s.seen}
   const shown = {chooser: s.notices}
   if (!s.wanted) return {state: next, do: [shown]}
   const taken = step(next, {type: "home", message: s.wanted})
@@ -411,19 +424,20 @@ function settle(s) {
 
 // The chooser's state after a departure: main keeps to none.
 const chooserOf = (s) => ({name: "chooser", accountRoad: s.accountRoad, screen: s.screen, readyURL: s.readyURL, railURL: s.railURL,
-  updateURL: s.updateURL, home: "", account: "", returning: null, notices: s.notices, picks: s.picks, picking: 0, pickFor: null,
-  leaves: s.leaves, seen: s.seen})
+  updateURL: s.updateURL, home: "", account: "", proxy: "", returning: null, notices: s.notices, picks: s.picks, picking: 0,
+  pickFor: null, leaves: s.leaves, seen: s.seen})
 
 /**
  * The state after event `e` in state `s`, and the effects that carry it
- * out: {state, do: [effect]}. A home's setup token lives for its attempt
- * alone: from that home message while it is proposed, and no longer,
- * however the attempt ends (opened, a lock, an end or a quit); it travels
- * on only in the root effect of its opening.
+ * out: {state, do: [effect]}. A home's setup token and invitation code
+ * live for its attempt alone: from that home message while it is
+ * proposed, and no longer, however the attempt ends (opened, a lock, an
+ * end or a quit); each travels on only in the root effect of its opening.
  */
 export function step(s, e) {
   const next = advance(s, e)
-  return next.state.setup && next.state.name !== "proposed" ? {...next, state: {...next.state, setup: ""}} : next
+  return (next.state.setup || next.state.invite) && next.state.name !== "proposed"
+    ? {...next, state: {...next.state, setup: "", invite: ""}} : next
 }
 
 function advance(s, e) {
@@ -448,8 +462,13 @@ function advance(s, e) {
     case "home": {
       // The box's screen makes its first person by the device's pages: a
       // home's setup token is dropped as it arrives, so none is ever held.
+      // An invitation is taken at the CYFR's invitation page, with the
+      // account's passkey: off the passkey road its code is dropped the
+      // same way.
       const {setup: _dropped, ...rest} = e.message
-      const m = s.screen ? rest : e.message
+      const taken = s.screen ? rest : e.message
+      const {invite: _unused, ...uninvited} = taken
+      const m = s.accountRoad ? taken : uninvited
       // An attempt's number only goes up: a home not above the highest
       // proposed, and the one queued, changes nothing, in any state.
       if (Number.isSafeInteger(m.attempt) && m.attempt <= s.seen) return same(s)
@@ -460,8 +479,9 @@ function advance(s, e) {
         return stopped(s, "it named a CYFR this app does not open")
       }
       return {state: {...s, name: "proposed", home: m.home, account: m.account, attempt: m.attempt, seen, setup: m.setup ?? "",
-        returning: null},
-        do: [{say: `home: ${m.home}`}, {send: {type: "home-ready", fields: {home: m.home, attempt: m.attempt}}}]}
+        invite: m.invite ?? "", proxy: m.proxy ?? "", returning: null},
+        do: [{say: `home: ${m.home}`}, ...(m.proxy ? [{route: {proxy: m.proxy}}] : []),
+          {send: {type: "home-ready", fields: {home: m.home, attempt: m.attempt}}}]}
     }
     case "opened":
       if (s.name === "locking") return same(s) // from before the lock
@@ -470,10 +490,12 @@ function advance(s, e) {
       }
       // On the passkey road main loads the CYFR's own page: its setup page
       // while no one is set up there (home's setup token, held until here
-      // and no longer), else its root. On the six-word road the chooser
-      // goes to the device's pages.
+      // and no longer), its invitation page for an invitation's link
+      // (home's invitation code, the same way), else its root. On the
+      // six-word road the chooser goes to the device's pages.
       return s.accountRoad
-        ? same({...s, name: "open", setup: "", notices: []}, [{root: {home: s.home, path: "/", ...(s.setup ? {setup: s.setup} : {})}}])
+        ? same({...s, name: "open", setup: "", invite: "", notices: []}, [{root: {home: s.home, path: "/",
+          ...(s.setup ? {setup: s.setup} : s.invite ? {invite: s.invite} : {})}}])
         : same({...s, name: "open", setup: ""})
     case "locked": {
       const m = e.message

@@ -2665,7 +2665,7 @@ func TestACancelledSelectionCommitsNothing(t *testing.T) {
 				cancel()
 			}
 		}
-		got := s.selectHome(ctx, 0, sel, shell.Config{Address: next, Client: offline()}, nil,
+		got := s.selectHome(ctx, 0, sel, shell.Config{Address: next, Client: offline()}, nil, nil,
 			Message{Type: TypeHome, Home: next, Account: account.DefaultDirectory})
 		cancel()
 		if got.Next != "" || got.Error == "" {

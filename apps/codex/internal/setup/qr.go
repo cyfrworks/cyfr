@@ -19,14 +19,25 @@ import (
 const quietZone = 4
 
 // QRSVG is text as a QR code (error correction M), drawn as an SVG image
-// of one dark path on a light square, one unit per module. The image
-// carries no text of its own.
+// of one dark path on a light square, one unit per module (QRPath). The
+// image carries no text of its own.
 func QRSVG(text string) (string, error) {
-	m, err := qrModules(text)
+	size, path, err := QRPath(text)
 	if err != nil {
 		return "", err
 	}
-	size := len(m) + 2*quietZone
+	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" shape-rendering="crispEdges"><rect width="%d" height="%d" fill="#fff"/><path fill="#000" d="%s"/></svg>`, size, size, size, size, path), nil
+}
+
+// QRPath is text as a QR code (error correction M): the side of its
+// square in modules, quiet zone included, and its dark modules as one SVG
+// path, one unit a module, which a page with no markup of the server's
+// draws itself.
+func QRPath(text string) (int, string, error) {
+	m, err := qrModules(text)
+	if err != nil {
+		return 0, "", err
+	}
 	var path strings.Builder
 	for y, row := range m {
 		for x, dark := range row {
@@ -35,7 +46,7 @@ func QRSVG(text string) (string, error) {
 			}
 		}
 	}
-	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" shape-rendering="crispEdges"><rect width="%d" height="%d" fill="#fff"/><path fill="#000" d="%s"/></svg>`, size, size, size, size, path.String()), nil
+	return len(m) + 2*quietZone, path.String(), nil
 }
 
 // terminalColumns is the narrowest terminal a code QRText draws is meant

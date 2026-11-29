@@ -48,8 +48,8 @@ async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (
   }
   // What the page makes of an answer (Ways in's kinds): an element with its
   // children, made by no list of the page's own.
-  const made = (tag) => ({tag, hidden: false, textContent: "", children: [], append(...c) { this.children.push(...c) },
-    addEventListener() {}})
+  const made = (tag) => ({tag, hidden: false, textContent: "", children: [], attributes: {}, append(...c) { this.children.push(...c) },
+    setAttribute(k, v) { this.attributes[k] = String(v) }, addEventListener() {}})
   const went = {byItself: [], pressed: [], asked: []}
   const stored = new Map()
   went.stored = stored
@@ -60,7 +60,7 @@ async function chooser(notice, state, connected = OPEN, hash = "#road=words" + (
   vm.runInNewContext(script, {
     setTimeout: (f, ms) => { went.timers.push({f, ms}) },
     URLSearchParams,
-    document: {getElementById: (id) => elements.get(id), createElement: made},
+    document: {getElementById: (id) => elements.get(id), createElement: made, createElementNS: (_ns, tag) => made(tag)},
     sessionStorage: {getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v)},
     history: {state: saved, replaceState: (entry, _title, to) => { went.entry = entry; went.address = to }},
     performance: {getEntriesByType: () => [{type}]},
@@ -835,4 +835,35 @@ test("a change shown is made only as shown: an edit after it hides Make this cha
   assert.ok(!went.asked.some(([path]) => path === "/bootstrap/change"))
   $("leave").fire("click")
   assert.deepEqual([$("reach").hidden, $("setup").hidden], [true, false])
+})
+
+// A link's CYFR that has not let this computer in: the chooser shows the
+// request cyfr answers with, its QR code drawn from the modules alone, the
+// code in groups of four and the check, and asks the same Connect again
+// three seconds later, until cyfr answers with the CYFR open; Cancel stops
+// asking.
+test("a link's CYFR not letting this computer in shows its request and asks again until it does", async () => {
+  const LINK = "cyfr://link/1/4000/tcabc"
+  const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
+  const join = {cyfr: PRIVATE, join: {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z"}}
+  const {$, went} = await chooser("", {}, join)
+  $("address").value = LINK
+  $("connect").fire("submit")
+  await settled()
+  assert.deepEqual(went.asked, [["/bootstrap/connect", {address: LINK}]])
+  assert.deepEqual([$("join").hidden, $("choose").hidden, $("confirm").hidden], [false, true, true])
+  assert.equal($("joining").textContent, PRIVATE)
+  assert.equal($("request").textContent, join.join.request)
+  assert.equal($("code").textContent, "0123 4567 89ab cdef")
+  assert.equal($("check").textContent, "fedcba98")
+  const [svg] = $("qr").children
+  assert.equal(svg.attributes.viewBox, "0 0 29 29")
+  assert.deepEqual(svg.children.map((c) => [c.tag, c.attributes.d ?? c.attributes.width]), [["rect", "29"], ["path", "M4 4h1v1h-1z"]])
+  assert.equal(await wait(went), 3000, "asked again after three seconds")
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/connect", {address: LINK}])
+  assert.equal(went.timers.length, 1, "and again after that")
+  $("unjoin").fire("click")
+  await wait(went)
+  assert.equal(went.asked.length, 2, "Cancel stops asking")
+  assert.deepEqual([$("join").hidden, $("choose").hidden], [true, false])
 })

@@ -18,6 +18,7 @@ import (
 
 	"github.com/cyfr/codex/internal/desktop"
 	"github.com/cyfr/codex/internal/holder"
+	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/shell"
 )
 
@@ -154,6 +155,11 @@ func newDesktopService(ctx context.Context, device, folder string, tell func(des
 			}
 			returned = true
 			return l, nil
+		},
+		// A CYFR reached by its link: every connection of its shell and of
+		// the engine to its pages goes through the tunnel this opens.
+		Tunnel: func(l link.Link, key string) (desktop.Tunnel, error) {
+			return link.OpenTunnel(l, key)
 		},
 	}
 }

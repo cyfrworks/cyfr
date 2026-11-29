@@ -340,6 +340,20 @@ export function setupProject(present, value, platform) {
 export const LOCALHOST_IS_IPV4 = "MAP localhost 127.0.0.1, MAP *.localhost 127.0.0.1"
 
 /**
+ * The proxy setting of a CYFR's sessions where cyfr reaches that CYFR by
+ * its link: every request to `proxy`, the SOCKS5 proxy on loopback cyfr
+ * serves for that CYFR's private address alone (internal/link SOCKS),
+ * which the engine asks by name. The engine's own bypass of loopback
+ * names, under which it would resolve the private name itself to this
+ * computer's 127.0.0.1 (LOCALHOST_IS_IPV4) and never ask the proxy, is
+ * taken away, and cyfr's own pages, the chooser's and the device's at
+ * LOOPBACK, are bypassed again: a later rule overrides an earlier one
+ * (measured in Electron 45.4.1). Every other request is the proxy's to
+ * refuse.
+ */
+export const linkRoute = (proxy) => ({mode: "fixed_servers", proxyRules: proxy, proxyBypassRules: `<-loopback>,${new URL(LOOPBACK).host}`})
+
+/**
  * The first switch of `args` (the command line after the executable) the
  * app does not take, as the engine reads switches on `platform`: "-" or
  * "--" before a name, "/" too on Windows, up to an "=" and its value,
@@ -360,12 +374,20 @@ export function unlistedSwitch(args, platform) {
  * Whether `home` and `account` name a CYFR and an account service's origin
  * main takes for it: an https one, and no other. No CYFR serves accounts,
  * so no plain http origin is one, a CYFR's own private address included.
+ * A route through the link comes only with a CYFR's private address.
  * cyfr holds the same rule (internal/account ServiceOf;
  * tests/fixtures/desktop-process.json, account_services).
  */
 export function homeMessage(m) {
-  return isHome(m.home) && isHome(m.account) && parse(m.account)?.protocol === "https:"
+  return isHome(m.home) && isHome(m.account) && parse(m.account)?.protocol === "https:" && (!m.proxy || privateAddress(m.home))
 }
+
+/**
+ * Whether `home` is a CYFR's private address, http://h-<16 base32
+ * letters and digits>.localhost and a port, the one kind of CYFR a route
+ * through the link is given for (linkRoute).
+ */
+export const privateAddress = (home) => /^http:\/\/h-[a-z2-7]{16}\.localhost(:[1-9][0-9]{0,4})?$/.test(home) && isHome(home)
 
 /** The relying party of the account service at `account`: its host. */
 export function relyingParty(account) {
