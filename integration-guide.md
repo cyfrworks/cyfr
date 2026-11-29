@@ -189,7 +189,7 @@ Two different credential types serve two different purposes: API keys authentica
 | **Example** | `cyfr_sk_...` in your backend's env | `STRIPE_API_KEY=sk-live-...` | Google/Slack grants |
 | **Who uses it** | Your app (in the `Authorization` header) | WASM components (the host attaches the entry, or the component reads it when its need discloses it) | WASM components (via `cyfr:oauth/token`) |
 | **Stored where** | Your app's environment | CYFR's vault (sealed, encrypted at rest) | CYFR's vault (sealed, encrypted at rest) |
-| **Managed by** | `cyfr key create/revoke/rotate` | `vault` verbs + console Vault page; bound on the Components page's **Grant access** | `vault.authorize` (browser grant) + `oauth.set_client` (provider app creds); bound on the Components page's **Grant access** |
+| **Managed by** | `cyfr key create/revoke/rotate` | `vault` verbs + console Vault page; bound on the Components page's **Grant access** (a page of the dev view: Settings, Preferences, Mode) | `vault.authorize` (browser grant) + `oauth.set_client` (provider app creds); bound on the Components page's **Grant access** |
 | **Lifecycle** | Static — set once | Static — rotate without re-consent | Dynamic — host auto-refreshes |
 
 **Example flow:**
@@ -1088,7 +1088,7 @@ commit   {decisions, plan_token, proof,
 | `grants` | one of `domain`, `path`, `entry_id` | the athanor's active grants whose resources reach that egress domain, storage path or vault entry, read as the enforcement point admits them: wildcard domains included, a path by prefix, an entry by the revision's vault references, and a narrowed grant only as far as it was narrowed |
 | `revoke` | `profile_id` | revoked — effective on the next run. Once you have said no to a component's default grant, only your own consent grants it again; CYFR never does it for you, however many updates, removals and installs follow |
 
-Interactive sessions and consent-capable API keys may commit; a key's consent capability comes from its own key row, never from the request.
+An API key may run `publish` and `preview`; its `commit` is refused (`This key carries no consent capability`): finishing needs a signed-in session or a paired device.
 
 **Which runs used a grant.** `execution.usage` with a `profile_id` lists the root runs that profile admitted, newest first (`limit`, 20 by default, at most 1,000), each with its origin, its root and its time. A revoked profile's runs still answer, as history; another athanor's profile, or an unknown one, is refused as not found.
 

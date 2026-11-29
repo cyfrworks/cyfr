@@ -1356,6 +1356,54 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    test "setup's row for a brain whose consent is damaged links this athanor's Components page",
+         %{conn: conn, ctx: ctx} do
+      ref = "catalyst:local.damagedbrain"
+      profile = "prof_damagedbrain"
+
+      publish_brain!(ctx, "damagedbrain", %{
+        "api_key" => %{
+          "type" => "api_key:damagedbrain.test",
+          "reason" => "to call the model with your key",
+          "fields" => ["DAMAGEDBRAIN_API_KEY"],
+          "required" => true,
+          "hosts" => ["api.damagedbrain.example"]
+        }
+      })
+
+      :ok =
+        Sanctum.Test.ConsentFixtures.seed_head!(
+          ctx,
+          %{id: profile, source_ref: ref, kind: :owner, label: "default", status: :active},
+          %{
+            id: "cons_damagedbrain",
+            revision: 1,
+            scope: :versionless,
+            shape_digest: "sha256:shape",
+            commit_digest: "sha256:commit",
+            resolved_policy: "{}",
+            activation: %{ref => "sha256:act"},
+            vault_refs: []
+          }
+        )
+
+      :ok = Sanctum.Test.ConsentFixtures.hand_edit_head!(ctx, profile, scope: "sideways")
+
+      {view, _html} = mount_athanor(conn, "/aqua?setup=1")
+      settled_render(view)
+
+      row = ~s(#aqua-setup-brain-damagedbrain [data-test="setup-consent-damaged"])
+
+      assert has_element?(view, row, "its consent is damaged")
+
+      # The lite view's menu and Search leave Components out: the word is
+      # the way there.
+      route = Sanctum.Tenancy.Athanors.route_slug(seated_athanor())
+      assert has_element?(view, row <> ~s( a[href="/a/#{route}/components"]), "Components")
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     test "connecting a brain in the setup binds the key in the system layer, shows what the " <>
            "provider answered, and a refused key takes that brain's models off the picker",
          %{conn: conn, ctx: ctx} do
