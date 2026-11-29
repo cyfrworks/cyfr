@@ -523,8 +523,11 @@ describe("/account/add and /account/devices", () => {
 
 // The passkey held (passkey_1, the account's) answering every assertion,
 // and a second (passkey_2, made by APPLE) every creation, as a browser
-// that makes a new passkey and is then asked to sign with the old.
-async function holdingAndMaking(identifier) {
+// that makes a new passkey and is then asked to sign with the old. With
+// `holding`, the creation is asked of the authenticator that holds
+// passkey_1: it refuses with InvalidStateError when the creation excludes
+// passkey_1, as WebAuthn's authenticatorMakeCredential does.
+async function holdingAndMaking(identifier, {holding = false} = {}) {
   const held = await authenticator(identity.keys.passkey_1, identifier)
   const made = await authenticator(identity.keys.passkey_2, identifier, APPLE)
   const calls = []
@@ -532,6 +535,9 @@ async function holdingAndMaking(identifier) {
     calls,
     async create(options) {
       calls.push({create: options})
+      if (holding && (options.exclude ?? []).some((id) => b64(id) === identity.keys.passkey_1.credential_id)) {
+        throw Object.assign(new Error("excluded"), {name: "InvalidStateError"})
+      }
       return made.create(options)
     },
     async assert(options) {
@@ -541,34 +547,63 @@ async function holdingAndMaking(identifier) {
   }
 }
 
+// `env` whose appends are recorded in `posts`, by their bodies; `lose()`
+// makes the next append fail on the network before it reaches the
+// account service, and `wire.before`, when set, runs before the next one.
+function recordingPosts(env) {
+  const original = env.fetch
+  const wire = {posts: [], losing: false, before: null}
+  env.fetch = async (url, init) => {
+    if (init?.method === "POST") {
+      wire.posts.push(init.body)
+      const before = wire.before
+      wire.before = null
+      if (before) await before()
+      if (wire.losing) {
+        wire.losing = false
+        throw new TypeError("network")
+      }
+    }
+    return original(url, init)
+  }
+  return Object.assign(env, {wire, lose: () => (wire.losing = true)})
+}
+
 describe("/account/devices adds a passkey", () => {
-  const opened = async (net, wrap = (env) => env) => {
+  const opened = async (net, {wrap = (env) => env, holding = false} = {}) => {
     const account = await accountWithPasskey(net)
-    const browser = await holdingAndMaking(account.identifier)
-    const env = wrap({...account.env, passkeys: browser})
+    const browser = await holdingAndMaking(account.identifier, {holding})
+    const env = recordingPosts(wrap({...account.env, passkeys: browser}))
     const doc = documentFor("devices")
     await devicesRun(doc, env)
     await doc.getElementById("open").click()
     browser.calls.length = 0
-    return {...account, browser, doc}
+    const press = async (name) => {
+      doc.getElementById("passkey-name").value = name
+      await doc.getElementById("add-passkey").click()
+    }
+    return {...account, passkeyEnv: account.env, env, browser, doc, press, error: () => doc.getElementById("list-error").textContent}
   }
+  const ceremonies = (browser) => browser.calls.map((call) => Object.keys(call)[0])
+  const NOT_ADDED =
+    "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device."
 
   test("the passkey in use signs the add_key of a new passkey labelled with the account's name, and the list shows it", async () => {
     const net = world()
-    const {browser, doc, identifier} = await opened(net)
+    const {browser, doc, identifier, env, press, error} = await opened(net)
     assert.equal(doc.getElementById("list").hidden, false)
-    doc.getElementById("passkey-name").value = " Alice "
-    await doc.getElementById("add-passkey").click()
-    assert.equal(doc.getElementById("list-error").textContent, "")
+    await press(" Alice ")
+    assert.equal(error(), "")
 
     const [create, sign] = browser.calls
     assert.deepEqual(create.create.userId, userId(identifier))
     assert.equal(create.create.name, "@alice")
     assert.deepEqual(sign.assert.allow.map(b64), [identity.keys.passkey_1.credential_id])
-    assert.equal(browser.calls.length, 2)
+    assert.deepEqual(ceremonies(browser), ["create", "assert"])
 
     const log = net.logs.get(identifier)
     const added = log.at(-1)
+    assert.deepEqual(env.wire.posts, [jcs(added)])
     assert.equal(added.kind, "add_key")
     assert.equal(added.signer, identity.keys.passkey_1.kid)
     assert.equal(added.key.kid, identity.keys.passkey_2.kid)
@@ -581,58 +616,153 @@ describe("/account/devices adds a passkey", () => {
     assert.match(rows[0], new RegExp(`^Passkey ${identity.keys.passkey_1.kid.slice(7, 23)} \\(the passkey in use\\)`))
     assert.match(rows[1], new RegExp(`^Passkey ${identity.keys.passkey_2.kid.slice(7, 23)},`))
     assert.equal(doc.getElementById("passkey-name").value, "")
+    assert.equal(doc.getElementById("add-note").hidden, true)
   })
 
-  test("another account's name, or none, is refused before any ceremony, and the log is as it was", async () => {
+  test("another account's name, or none, is refused before any ceremony, and nothing is sent", async () => {
     const net = world()
-    const {browser, doc, identifier} = await opened(net)
+    const {browser, env, press, error} = await opened(net)
     net.handles.set("bob", "per_" + "1".repeat(64))
-    const before = net.logs.get(identifier).length
-    for (const [name, said] of [["bob", "That name is not this account's. Type your account's own name."], ["", /^A name is 1 to 39/]]) {
-      doc.getElementById("passkey-name").value = name
-      await doc.getElementById("add-passkey").click()
-      if (typeof said === "string") assert.equal(doc.getElementById("list-error").textContent, said)
-      else assert.match(doc.getElementById("list-error").textContent, said)
-    }
-    assert.equal(browser.calls.length, 0)
-    assert.equal(net.logs.get(identifier).length, before)
+    await press("bob")
+    assert.equal(error(), "That name is not this account's. Type your account's own name.")
+    await press("")
+    assert.match(error(), /^A name is 1 to 39/)
+    assert.deepEqual(browser.calls, [])
+    assert.deepEqual(env.wire.posts, [])
   })
 
-  test("a cancelled creation or signature sends nothing, and the next press asks both again", async () => {
+  test("a cancelled creation says the passkey was not used, a cancelled confirmation says a passkey was made and not added, and neither sends anything", async () => {
     const net = world()
     const refused = () => Object.assign(new Error("not allowed"), {name: "NotAllowedError"})
-    const {browser, doc, identifier} = await opened(net)
-    const before = net.logs.get(identifier).length
+    const {browser, env, press, error, doc} = await opened(net)
     const {create, assert: sign} = browser
-    for (const cancel of ["create", "assert"]) {
-      browser[cancel] = async (options) => {
-        browser.calls.push({[cancel]: options})
-        throw refused()
-      }
-      doc.getElementById("passkey-name").value = "alice"
-      await doc.getElementById("add-passkey").click()
-      assert.equal(doc.getElementById("list-error").textContent, "The passkey was not used. Try again when you are ready.")
-      assert.equal(net.logs.get(identifier).length, before, cancel)
-      Object.assign(browser, {create, assert: sign})
+    browser.create = async (options) => {
+      browser.calls.push({create: options})
+      throw refused()
+    }
+    await press("alice")
+    assert.equal(error(), "The passkey was not used. Try again when you are ready.")
+    assert.deepEqual(ceremonies(browser), ["create"])
+
+    browser.create = create
+    browser.assert = async (options) => {
+      browser.calls.push({assert: options})
+      throw refused()
     }
     browser.calls.length = 0
-    await doc.getElementById("add-passkey").click()
-    assert.deepEqual(browser.calls.map((call) => Object.keys(call)[0]), ["create", "assert"])
-    assert.equal(net.logs.get(identifier).length, before + 1)
+    await press("alice")
+    assert.equal(error(), NOT_ADDED)
+    assert.deepEqual(ceremonies(browser), ["create", "assert"])
+    assert.deepEqual(env.wire.posts, [])
+    assert.equal(doc.getElementById("add-note").hidden, true, "nothing is kept from it")
+
+    browser.assert = sign
+    browser.calls.length = 0
+    await press("alice")
+    assert.deepEqual(ceremonies(browser), ["create", "assert"])
+    assert.equal(env.wire.posts.length, 1)
+    assert.equal(error(), "")
   })
 
-  test("an addition whose log read failed is sent again unchanged, without another ceremony", async () => {
+  test("after a lost append, another name or none sends nothing, and the name it was made for sends the same bytes once more with no ceremony", async () => {
     const net = world()
-    const {browser, doc, identifier} = await opened(net, failingReadAfterWrite)
-    doc.getElementById("passkey-name").value = "alice"
-    await doc.getElementById("add-passkey").click()
-    assert.match(doc.getElementById("list-error").textContent, /could not be reached/)
-    const prompts = browser.calls.length
-    await doc.getElementById("add-passkey").click()
-    assert.equal(doc.getElementById("list-error").textContent, "")
-    assert.equal(browser.calls.length, prompts)
+    const {browser, env, press, error, doc, identifier} = await opened(net)
+    net.handles.set("bob", "per_" + "1".repeat(64))
+    env.lose()
+    await press("alice")
+    assert.match(error(), /could not be reached/)
+    assert.equal(env.wire.posts.length, 1)
+    const kept = "Add a passkey with @alice sends the same addition again. It makes no new passkey."
+    assert.equal(doc.getElementById("add-note").textContent, kept)
+    assert.equal(doc.getElementById("add-note").hidden, false)
+    browser.calls.length = 0
+
+    await press("bob")
+    assert.equal(error(), "That name is not this account's. Type your account's own name.")
+    await press("")
+    assert.match(error(), /^A name is 1 to 39/)
+    assert.equal(env.wire.posts.length, 1, "nothing sent for another name or none")
+    assert.equal(doc.getElementById("add-note").textContent, kept)
+
+    await press("Alice")
+    assert.equal(error(), "")
+    assert.deepEqual(browser.calls, [], "no new ceremony")
+    assert.equal(env.wire.posts.length, 2)
+    assert.equal(env.wire.posts[1], env.wire.posts[0], "the same bytes")
+    assert.equal(net.logs.get(identifier).at(-1).key.kid, identity.keys.passkey_2.kid)
+    assert.equal(doc.getElementById("add-note").hidden, true)
     assert.equal(doc.getElementById("keys").children.length, 2)
-    assert.equal(net.logs.get(identifier).length, 3)
+  })
+
+  test("an addition the account service refuses is dropped: the next press makes a new one on the log as it now is", async () => {
+    const net = world()
+    const account = await opened(net)
+    const {browser, env, press, error, doc, identifier} = account
+    // Between the page's read and its append, a device is added elsewhere.
+    const device = identity.keys.device_1
+    env.wire.before = async () => {
+      const flow = adding(account.passkeyEnv, await here(account.passkeyEnv), await readDevice(new URLSearchParams({key: device.public, alg: "ed25519", kind: "device", code: device.kid.slice(7, 23)})))
+      await flow.sign()
+      await flow.send()
+    }
+    await press("alice")
+    assert.equal(error(), "Your account changed while this page was open. Start again.")
+    assert.equal(env.wire.posts.length, 1)
+    const refusedBody = env.wire.posts[0]
+    assert.equal(net.logs.get(identifier).length, 3, "only the device landed")
+    assert.equal(doc.getElementById("add-note").hidden, true, "nothing is kept")
+
+    browser.calls.length = 0
+    await press("alice")
+    assert.equal(error(), "")
+    assert.equal(env.wire.posts.filter((body) => body === refusedBody).length, 1, "the refused bytes are not sent again")
+    assert.deepEqual(ceremonies(browser), ["create", "assert"], "a new addition")
+    assert.equal(env.wire.posts.length, 2)
+    const log = net.logs.get(identifier)
+    assert.equal(log.length, 4)
+    assert.equal(log.at(-1).prev, (await walk(log.slice(0, -1))).state.head, "made on the head as it now is")
+    assert.equal(doc.getElementById("keys").children.length, 3)
+  })
+
+  test("an addition whose log read failed is found landed on the next press: nothing is sent again and no ceremony asked", async () => {
+    const net = world()
+    const {browser, env, press, error, doc, identifier} = await opened(net, {wrap: failingReadAfterWrite})
+    await press("alice")
+    assert.match(error(), /could not be reached/)
+    assert.equal(env.wire.posts.length, 1)
+    const prompts = browser.calls.length
+    await press("alice")
+    assert.equal(error(), "")
+    assert.equal(browser.calls.length, prompts)
+    assert.equal(env.wire.posts.length, 1)
+    assert.equal(doc.getElementById("keys").children.length, 2)
+    assert.equal(net.logs.get(identifier).at(-1).key.kid, identity.keys.passkey_2.kid)
+  })
+
+  test("the creation excludes every passkey the account lists, and the authenticator that holds the one in use refuses it in words", async () => {
+    const net = world()
+    const {browser, env, press, error} = await opened(net, {holding: true})
+    await press("alice")
+    assert.equal(error(), "This device or password manager already holds a passkey for this account. Make the new passkey on another one.")
+    assert.deepEqual(ceremonies(browser), ["create"])
+    assert.deepEqual(browser.calls[0].create.exclude.map(b64), [identity.keys.passkey_1.credential_id])
+    assert.deepEqual(env.wire.posts, [])
+  })
+
+  test("a creation's excluded passkeys reach the browser as excludeCredentials", async () => {
+    const asked = []
+    const credentials = {
+      async create({publicKey}) {
+        asked.push(publicKey)
+        throw Object.assign(new Error("excluded"), {name: "InvalidStateError"})
+      }
+    }
+    const id = new Uint8Array(16).fill(3)
+    const create = (exclude) => passkeys(credentials, RP_ID).create({userId: new Uint8Array(32), name: "@alice", challenge: new Uint8Array(32), exclude})
+    await assert.rejects(create([id]), {name: "InvalidStateError"})
+    await assert.rejects(create(undefined), {name: "InvalidStateError"})
+    assert.deepEqual(asked[0].excludeCredentials, [{type: "public-key", id}])
+    assert.deepEqual(asked[1].excludeCredentials, [])
   })
 
   test("both pages that add a passkey name the field for the account's name", () => {
@@ -641,6 +771,7 @@ describe("/account/devices adds a passkey", () => {
       assert.match(html, /<label for="passkey-name">Your account's name<\/label>/, page)
       assert.match(html, /The new passkey shows this name when you pick it\./, page)
     }
+    assert.doesNotMatch(readFileSync(new URL("../../account/devices.html", import.meta.url), "utf8"), /on this device or another/)
   })
 })
 
@@ -679,6 +810,27 @@ describe("/account/recover", () => {
     await recovery.addPasskey("alice")
     const {state} = await walk(net.logs.get(identifier))
     assert.equal(state.keys[0].credential_id, identity.keys.passkey_1.credential_id)
+  })
+
+  test("an entry the account service refuses is dropped, and Try again is not offered for it", async () => {
+    const net = world()
+    const account = await accountWithPasskey(net)
+    const env = recordingPosts({...account.env})
+    const device = identity.keys.device_1
+    env.wire.before = async () => {
+      const flow = adding(account.env, await here(account.env), await readDevice(new URLSearchParams({key: device.public, alg: "ed25519", kind: "device", code: device.kid.slice(7, 23)})))
+      await flow.sign()
+      await flow.send()
+    }
+    const doc = documentFor("recover")
+    await recoveryRun(doc, env)
+    doc.getElementById("code-input").value = account.code
+    await doc.getElementById("enter-code").click()
+    doc.getElementById("keys").children[0].children[1].click()
+    await doc.getElementById("keys").children[0].children[2].click()
+    assert.equal(doc.getElementById("account-error").textContent, "Your account changed while this page was open. Start again.")
+    assert.equal(doc.getElementById("retry").hidden, true)
+    assert.equal(env.wire.posts.length, 1)
   })
 
   test("names a passkey's maker on the add_key the code signs, when its creation reported one", async () => {

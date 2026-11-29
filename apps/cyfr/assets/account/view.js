@@ -32,6 +32,9 @@ const WORDS = {
   stale_head: "Your account changed while this page was open. Start again.",
   duplicate_key: "That is already on your account.",
   cancelled: "The passkey was not used. Try again when you are ready.",
+  made_not_added:
+    "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
+  already_held: "This device or password manager already holds a passkey for this account. Make the new passkey on another one.",
   timed_out: "Your browser did not answer within two minutes, so this page stopped waiting. Try again.",
   no_public_key: "This browser made a passkey but did not hand over its key. Use Safari, Chrome or Firefox.",
   rate_limited: "Too many requests from your network just now. Wait a minute and try again."
@@ -42,6 +45,7 @@ export function words(error) {
   if (error instanceof Unreachable) return WORDS.unreachable
   if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again."
   if (error?.name === "NotAllowedError" || error?.name === "AbortError") return WORDS.cancelled
+  if (error?.name === "InvalidStateError") return WORDS.already_held
   return "Something went wrong. Try again."
 }
 

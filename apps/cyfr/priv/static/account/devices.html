@@ -31,11 +31,12 @@
 <ul class="keys" id="keys"></ul>
 <p class="hint">To remove the passkey you are using, use another passkey, a device or <a href="recover">your recovery code</a>.</p>
 <h2>Add a passkey</h2>
-<p class="hint">Another passkey works beside the one you used, on this device or another. You confirm the change with the passkey you used.</p>
+<p class="hint">A passkey on another device or password manager works beside the one you used. You confirm the change with the passkey you used.</p>
 <label for="passkey-name">Your account's name</label>
 <div class="name"><span>@</span><input id="passkey-name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="39"></div>
 <p class="hint">The new passkey shows this name when you pick it.</p>
 <div class="actions"><button type="button" class="primary" id="add-passkey">Add a passkey</button></div>
+<p class="hint" id="add-note" hidden></p>
 <p class="error" id="list-error" role="alert" hidden></p>
 </section>
 </main>

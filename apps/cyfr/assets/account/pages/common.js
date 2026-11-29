@@ -5,7 +5,7 @@
 // is served by, an account named by a passkey, an entry signed by it, and
 // a new passkey made for an account.
 
-import {b64, jcs, refuse} from "../encoding.js"
+import {Refusal, b64, jcs, refuse} from "../encoding.js"
 import {attach, challenge, passkeyAdded, userId} from "../identity.js"
 import {directory, readConfig, registry} from "../network.js"
 import {isHandle} from "../registry.js"
@@ -41,32 +41,45 @@ export async function signedByPasskey(env, session, entry) {
   return attach(entry, {authenticator_data: made.authenticatorData, client_data: made.clientData, signature: made.signature})
 }
 
-/**
- * A new passkey for the account `identifier`, shown as its name `name`,
- * which the registry must answer with this account: the `add_key` fields
- * it is listed by, for the page's own signer to sign. Throws
- * `name_invalid` or `name_elsewhere` before the ceremony.
- */
-export async function newPasskey(env, place, identifier, name) {
+/** Check that `name` is the account `identifier`'s own, as the registry answers it: throws `name_invalid` or `name_elsewhere`. */
+export async function ownName(place, identifier, name) {
   if (!isHandle(name)) refuse("name_invalid")
   const found = await place.registry.handle(name)
   if (found.answer?.identifier !== identifier) refuse("name_elsewhere")
-  return passkeyAdded(await env.passkeys.create({userId: userId(identifier), name: `@${name}`, challenge: env.random(32)}))
+}
+
+/**
+ * A new passkey for the account `identifier`, shown as its name `name`,
+ * which the caller has checked is the account's own (`ownName`): the
+ * `add_key` fields it is listed by, for the page's own signer to sign.
+ * `exclude`, raw credential ids, are the passkeys it may not replace
+ * (`passkeys().create`).
+ */
+export async function newPasskey(env, identifier, name, exclude = []) {
+  return passkeyAdded(await env.passkeys.create({userId: userId(identifier), name: `@${name}`, challenge: env.random(32), exclude}))
 }
 
 /**
  * Append `entry` and answer the log read after it. A `retry` of an entry
  * whose response or read was lost reads first: when the log already holds
  * it, it is not sent again; otherwise the same bytes are, and the
- * directory's `exists` is success.
+ * directory's `exists` is success. An entry is worth sending again only
+ * while its outcome is unknown: when the directory answers the append
+ * with a refusal, `refused()` is called, so the caller drops it, and the
+ * refusal is thrown.
  */
-export async function appendOnce(dir, identifier, entry, retry) {
+export async function appendOnce(dir, identifier, entry, retry, refused = () => {}) {
   if (retry) {
     const read = await dir.read(identifier)
     const held = read.entries[entry.seq]
     if (held && jcs(held) === jcs(entry)) return read
   }
-  await dir.append(identifier, entry)
+  try {
+    await dir.append(identifier, entry)
+  } catch (error) {
+    if (error instanceof Refusal) refused()
+    throw error
+  }
   return dir.read(identifier)
 }
 
