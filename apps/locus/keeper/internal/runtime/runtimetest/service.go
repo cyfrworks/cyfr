@@ -34,6 +34,17 @@ func NewServiceKey(t testing.TB, id string) ServiceKey {
 	return ServiceKey{ID: id, Hex: hex.EncodeToString(b), worker: key(t, b), bytes: b}
 }
 
+// ServiceKeyOf is the service id's worker key written as keyHex, as its
+// settings write it.
+func ServiceKeyOf(t testing.TB, id, keyHex string) ServiceKey {
+	t.Helper()
+	b, err := hex.DecodeString(keyHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ServiceKey{ID: id, Hex: keyHex, worker: key(t, b), bytes: b}
+}
+
 // Dispatch is the key CYFR signs its requests of the service with and
 // verifies its reports under.
 func (s ServiceKey) Dispatch() macenvelope.Key { return workerauth.DispatchKey(s.worker) }
