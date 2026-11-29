@@ -1814,7 +1814,7 @@ fn a_cancelled_tool_call_whose_answer_comes_late_leaves_the_runner_not_clean() {
 #[tokio::test]
 async fn a_child_whose_frame_is_not_written_runs_nothing_and_is_given_back() {
     use cyfr_runner::control::{Environment, Lines, Writer};
-    use cyfr_runner::subtree::{RelayAt, serve};
+    use cyfr_runner::subtree::serve;
     use tokio::io::AsyncWriteExt as _;
 
     // A control channel that takes every line but a child's.
@@ -1851,7 +1851,7 @@ async fn a_child_whose_frame_is_not_written_runs_nothing_and_is_given_back() {
     let script = admitting(vec![child.clone()]);
     let (up, down) = std::os::unix::net::UnixStream::pair().expect("a pair");
     down.set_nonblocking(true).expect("nonblocking");
-    let relay = RelayAt::Stream(tokio::net::UnixStream::from_std(down).expect("a stream"));
+    let relay = tokio::net::UnixStream::from_std(down).expect("a stream");
     let calls = Arc::new(Mutex::new(Vec::new()));
     let recorded = calls.clone();
     let job = parent.clone();
@@ -1963,7 +1963,7 @@ fn a_request_with_an_integer_past_cyfrs_bound_is_refused_and_nothing_is_sent() {
 #[tokio::test]
 async fn a_formula_stopped_while_its_childs_frame_is_written_gives_the_child_back() {
     use cyfr_runner::control::{Environment, Lines, Writer};
-    use cyfr_runner::subtree::{RelayAt, serve};
+    use cyfr_runner::subtree::serve;
     use std::future::Future as _;
     use tokio::io::AsyncWriteExt as _;
 
@@ -2019,7 +2019,7 @@ async fn a_formula_stopped_while_its_childs_frame_is_written_gives_the_child_bac
     let script = admitting(vec![child.clone()]);
     let (up, down) = std::os::unix::net::UnixStream::pair().expect("a pair");
     down.set_nonblocking(true).expect("nonblocking");
-    let relay = RelayAt::Stream(tokio::net::UnixStream::from_std(down).expect("a stream"));
+    let relay = tokio::net::UnixStream::from_std(down).expect("a stream");
     let calls = Arc::new(Mutex::new(Vec::new()));
     let recorded = calls.clone();
     let job = parent.clone();
