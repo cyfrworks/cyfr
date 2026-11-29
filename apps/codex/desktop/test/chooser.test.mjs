@@ -904,3 +904,28 @@ test("a link's request whose relay this computer cannot reach says so beside it"
   await settled()
   assert.deepEqual([$("join").hidden, $("relay").hidden], [false, false])
 })
+
+test("an answer that ends a link's request or its account service's question with an error tells cyfr, which closes the link's tunnel", async () => {
+  const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
+  const join = {cyfr: PRIVATE, join: {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29, path: "M4 4h1v1h-1z"}}
+  const failed = {error: "The link to " + PRIVATE + " did not answer (gone)."}
+  const asking = await chooser("", {}, OPEN, undefined, {setup: {"/bootstrap/connect": [join, failed]}})
+  asking.$("address").value = "cyfr://link/1/4000/tcabc"
+  asking.$("connect").fire("submit")
+  await settled()
+  assert.equal(asking.$("join").hidden, false)
+  await wait(asking.went)
+  await settled()
+  assert.deepEqual(asking.went.asked.at(-1), ["/bootstrap/cancel", {cyfr: PRIVATE}], "after an ask")
+  assert.equal(asking.$("join").hidden, true)
+
+  const confirm = {cyfr: PRIVATE, confirm: "https://accounts.example.com/directory"}
+  const approving = await chooser("", {}, confirm, undefined, {setup: {"/bootstrap/approve": [failed]}})
+  approving.$("address").value = "cyfr://link/1/4000/tcabc"
+  approving.$("connect").fire("submit")
+  await settled()
+  approving.$("approve").fire("click")
+  await settled()
+  await settled()
+  assert.deepEqual(approving.went.asked.at(-1), ["/bootstrap/cancel", {cyfr: PRIVATE}], "after Go on")
+})
