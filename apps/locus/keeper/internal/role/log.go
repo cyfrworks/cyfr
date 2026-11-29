@@ -46,3 +46,10 @@ func (l *Log) Warn(format string, args ...any) {
 		l.out.Warn(format, args...)
 	}
 }
+
+// Info logs an info line.
+func (l *Log) Info(format string, args ...any) {
+	if l.keeps("info") {
+		l.out.Info(format, args...)
+	}
+}

@@ -414,10 +414,11 @@ defmodule Cyfr.CrossLanguageDriftTest do
     "authority_wire.json" => [
       {"apps/locus/keeper/internal/wire/authority/authority_test.go",
        ~w(version read refused egress)},
-      {"apps/locus/keeper/internal/wire/limits/limits_test.go", ~w(version durations)},
+      {"apps/locus/keeper/internal/wire/limits/limits_test.go", ~w(version durations ceiling)},
       {"apps/locus/runner/tests/engine.rs", ~w(read refused)},
       {"apps/locus/runner/tests/process.rs", ~w(read)},
-      {"apps/prima/test/prima/authority_test.exs", ~w(version read refused durations egress)}
+      {"apps/prima/test/prima/authority_test.exs",
+       ~w(version read refused durations egress ceiling)}
     ],
     "brain_wire.json" => [
       {"apps/cyfr/test/opus/brain/wire_test.exs",
@@ -722,6 +723,9 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/pairing-proof/run.sh", ~w()}
     ],
     "runner_control.json" => [
+      {"apps/locus/keeper/internal/runnerwire/control_test.go",
+       ~w(version max_line_bytes max_input_bytes max_input_depth max_open valid invalid decode_only events)},
+      {"apps/locus/keeper/internal/runtime/environment_test.go", ~w(environment)},
       {"apps/locus/runner/tests/formula.rs", ~w(events)},
       {"apps/locus/runner/tests/process.rs", ~w(max_line_bytes invalid environment)},
       {"apps/locus/runner/tests/vectors.rs",
@@ -734,17 +738,20 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/locus-runtime-image/namespace_test.py", ~w(valid)}
     ],
     "runner_relay.json" => [
+      {"apps/locus/keeper/internal/runnerwire/relay_test.go",
+       ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches max_call_depth codes counted exchange refusals encode_refusals)},
+      {"apps/locus/keeper/internal/runtime/relay_test.go", ~w(call_checks)},
       {"apps/locus/keeper/internal/wire/network/network_test.go", ~w(methods)},
       {"apps/locus/keeper/internal/wire/workerauth/workerauth_test.go",
        ~w(max_signed_header_bytes)},
       {"apps/locus/runner/tests/process.rs", ~w(refusals)},
       {"apps/locus/runner/tests/vectors.rs",
-       ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches codes exchange refusals encode_refusals)},
+       ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches max_call_depth codes exchange refusals encode_refusals)},
       {"apps/locus/test/locus/runtime/relay_test.exs", ~w(call_checks)},
       {"apps/locus/test/locus/runtime/relay_vectors_test.exs",
        ~w(attempt max_calls max_fetches codes refusals)},
       {"apps/prima/test/prima/runner_relay_test.exs",
-       ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches codes counted exchange refusals encode_refusals)},
+       ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches max_call_depth codes counted exchange refusals encode_refusals)},
       {"tests/locus-runtime-image/namespace_test.py", ~w(exchange)}
     ],
     "setup-folders.json" => [
@@ -814,6 +821,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/cyfr/locus_dev_stack_task_test.exs", ~w(keys root_hex service)},
       {"apps/cyfr/test/cyfr/locus_runtime_key_task_test.exs",
        ~w(keys root_hex root_text service)},
+      {"apps/locus/keeper/internal/runnerwire/control_test.go",
+       ~w(assignment attempt call keys sealed_attempt_keys service)},
       {"apps/locus/keeper/internal/wire/assignment/assignment_test.go",
        ~w(assignment assignment_reads assignment_service_reads)},
       {"apps/locus/keeper/internal/wire/macenvelope/macenvelope_test.go",

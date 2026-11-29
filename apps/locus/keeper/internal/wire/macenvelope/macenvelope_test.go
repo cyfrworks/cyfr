@@ -250,3 +250,17 @@ func TestPrimasSealsReproduce(t *testing.T) {
 		t.Errorf("the attempt keys: %q, %v (named %s)", got, err, named)
 	}
 }
+
+// A key's bytes leave only as its hexadecimal digits, appended where its
+// caller writes them; the zero Key appends nothing.
+func TestAKeysBytesLeaveOnlyAsItsHexadecimalDigits(t *testing.T) {
+	const text = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+	key, _ := DecodeRoot(strings.ToUpper(text))
+	if got := string(key.AppendHex([]byte("keys="))); got != "keys="+text {
+		t.Fatalf("the key's digits %q", got)
+	}
+	var zero Key
+	if got := zero.AppendHex([]byte("none")); string(got) != "none" {
+		t.Fatalf("the zero key appended %q", got)
+	}
+}

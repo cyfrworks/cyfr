@@ -40,6 +40,11 @@ type RateLimit struct {
 	Window   string
 }
 
+// CeilingTimeout is the platform's hard ceiling on a run's timeout
+// (Prima.Limits.Ceiling's timeout): no run's timeout passes it, so no
+// subtree runs longer.
+const CeilingTimeout = "30m"
+
 // Zero is the limits of an unbound authority (Prima.Authority's zero
 // limits).
 func Zero() Limits { return zero }
