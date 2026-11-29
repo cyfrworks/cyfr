@@ -1208,6 +1208,7 @@ defmodule Sanctum.SignIn do
          {:ok, session} <-
            Sanctum.Session.create(ctx,
              address: Sanctum.address(opts[:entry]),
+             via: Sanctum.Link.via(opts[:entry], opts[:peer]),
              kid: key.kid,
              head: head.head_hash,
              client_id: client.id,

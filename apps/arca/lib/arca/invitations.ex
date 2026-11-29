@@ -128,6 +128,25 @@ defmodule Arca.Invitations do
   def by_code_hash(%Prima.Actor{}, _code_hash), do: {:error, :cross_tenant}
 
   @doc """
+  The invitations bound to the tunnel key `key` (32 bytes), whatever
+  their state: what the device list's roster reads for a private
+  invitation's installation.
+  """
+  @spec by_tunnel_key(Prima.Actor.t(), binary()) ::
+          {:ok, [row()]} | {:error, :cross_tenant | :database_error}
+  # arca:unscoped-ok the pre-authentication read of a private invitation by
+  # the tunnel key it is bound to: a peer's reach is decided before any
+  # person or athanor is known, and the key is the only one.
+  def by_tunnel_key(%Prima.Actor{scope: :platform}, <<_::256>> = key) do
+    Arca.Repo.Errors.with_db_rescue("Arca.Invitations.by_tunnel_key", fn ->
+      {:ok, Arca.Repo.all(from(i in Invitation, where: i.tunnel_key == ^key))}
+    end)
+    |> Arca.Data.project()
+  end
+
+  def by_tunnel_key(%Prima.Actor{}, _key), do: {:error, :cross_tenant}
+
+  @doc """
   Every invitation, newest first, or with `issued_by:` the ones that
   person issued.
   """

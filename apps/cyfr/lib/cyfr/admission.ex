@@ -6,7 +6,7 @@ defmodule Cyfr.Admission do
   The admission roster: every path an intent enters CYFR by, as compiled
   data. A path not on the roster admits nothing.
 
-  Five paths are built:
+  Six paths are built:
 
     * `:loopback` — the endpoint's loopback listener, in every mode, the
       one this machine's loopback reaches: the MCP transport, the HTTP
@@ -20,6 +20,10 @@ defmodule Cyfr.Admission do
     * `:http` — the endpoint's proxy listener, in a tailnet or public
       home, the one its proxy forwards to: the same entries, reached from
       other devices.
+    * `:tunnel` — the endpoint's tunnel listener, while the link is on,
+      the one the link service carries the installations on the device
+      list to: the same entries, reached by the CYFR application from any
+      network.
     * `:host_api` — the HostAPI listener: a running chain's host calls,
       each admitted as a child through Opus.
     * `:scheduler` — the scheduler's fire, which listens on nothing: its
@@ -51,6 +55,7 @@ defmodule Cyfr.Admission do
   @type path ::
           :loopback
           | :http
+          | :tunnel
           | :host_api
           | :scheduler
           | :device_channel
@@ -145,6 +150,18 @@ defmodule Cyfr.Admission do
         "the endpoint's proxy listener, which CYFR's proxy forwards to " <>
           "from other devices with a browser address, the one listener whose forwarded headers are trusted from " <>
           "that proxy alone: " <> @endpoint_reason
+    },
+    %{
+      path: :tunnel,
+      built: true,
+      listener: "CyfrWeb.Ingress.Tunnel",
+      sockets: @endpoint_sockets,
+      entries: @endpoint_entries,
+      reason:
+        "the endpoint's tunnel listener, the Unix socket the link service carries the " <>
+          "installations on the device list to, while the link is on: it decides every " <>
+          "request and socket upgrade by the peer the service names before it routes " <>
+          "(`Sanctum.Link`), and its control channel admits nothing: " <> @endpoint_reason
     },
     %{
       path: :host_api,

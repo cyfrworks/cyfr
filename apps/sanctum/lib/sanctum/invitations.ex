@@ -199,6 +199,24 @@ defmodule Sanctum.Invitations do
   end
 
   @doc """
+  Whether a private invitation bound to the tunnel key `key` (32 bytes)
+  would admit an account now, as `redeemable_hash/1` reads one: `{:ok,
+  true}` puts the key on the device list's roster until it is redeemed
+  (`Sanctum.Link`), `{:ok, false}` does not, and `{:error, :unavailable}`
+  is a store that cannot answer.
+  """
+  @spec redeemable_key(binary()) :: {:ok, boolean()} | {:error, :unavailable}
+  def redeemable_key(<<_::256>> = key) do
+    case Arca.Invitations.by_tunnel_key(server(), key) do
+      {:ok, rows} ->
+        {:ok, Enum.any?(rows, &match?({:ok, _standing}, standing(&1.code_hash)))}
+
+      {:error, reason} ->
+        {:error, unavailable(reason)}
+    end
+  end
+
+  @doc """
   The hash an invitation is stored under, of the code `code` as it was
   given (unpadded base64url of its 32 bytes): the lowercase hex SHA-256 of
   those bytes. Anything else is `:invitation_invalid`, as an unknown code

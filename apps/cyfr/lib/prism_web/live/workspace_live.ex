@@ -432,7 +432,8 @@ defmodule PrismWeb.WorkspaceLive do
             session: %{
               "athanor_id" => @context.athanor_id,
               "thread_id" => @work.id,
-              "entry" => @request_entry
+              "entry" => @request_entry,
+              "peer" => @request_peer
             }
           )}
           <div>
@@ -511,7 +512,8 @@ defmodule PrismWeb.WorkspaceLive do
               "thread_id" => @work.id,
               "ui_mode" => @ui_mode,
               "menu_toggle" => "workspace-menu-toggle",
-              "entry" => @request_entry
+              "entry" => @request_entry,
+              "peer" => @request_peer
             }
           )}
         </aside>

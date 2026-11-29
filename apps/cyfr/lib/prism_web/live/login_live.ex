@@ -121,6 +121,7 @@ defmodule PrismWeb.LoginLive do
      # The listener this page came in by: a request is minted, and its
      # answer taken, at that entry's address alone.
      |> assign(:entry, CyfrWeb.ContextGuard.entry(socket))
+     |> assign(:peer, CyfrWeb.ContextGuard.peer(socket))
      # `connect_info` is readable only here, so the address a request is
      # charged to is captured at mount and carried.
      |> assign(:client_ip, PrismWeb.AuthHelpers.socket_client_ip(socket))
@@ -162,7 +163,7 @@ defmodule PrismWeb.LoginLive do
 
   # Only what the page holds is used; the event's parameters are not read.
   def handle_event("terms_seen", _params, %{assigns: %{terms_changed: %{} = notice}} = socket) do
-    case session_caller(socket.assigns.bindings, socket.assigns.entry) do
+    case session_caller(socket.assigns.bindings, socket.assigns.entry, socket.assigns.peer) do
       {:ok, %{user_id: user_id}} when user_id == notice.user_id ->
         record_seen(user_id, notice.version)
         {:noreply, redirect(socket, to: notice.back)}
@@ -272,25 +273,26 @@ defmodule PrismWeb.LoginLive do
     bindings = socket.assigns.bindings
     user_agent = socket.assigns.user_agent
     entry = socket.assigns.entry
+    peer = socket.assigns.peer
 
     start_async(
       socket,
       :answer,
-      fn -> run_to_end(fn -> checked(answer, bindings, user_agent, entry) end) end,
+      fn -> run_to_end(fn -> checked(answer, bindings, user_agent, entry, peer) end) end,
       supervisor: Prism.TaskSupervisor
     )
   end
 
-  defp checked(answer, bindings, user_agent, entry) do
-    case Sanctum.SignIn.answer(answer, bindings, user_agent: user_agent, entry: entry) do
+  defp checked(answer, bindings, user_agent, entry, peer) do
+    case Sanctum.SignIn.answer(answer, bindings, user_agent: user_agent, entry: entry, peer: peer) do
       {:ok, %{purpose: :registry} = outcome} ->
-        {result, notice} = registered(bindings, entry, outcome)
+        {result, notice} = registered(bindings, entry, peer, outcome)
         {:registered, outcome.back || ~p"/", result, notice}
 
       # A sign-in begun in a tab whose binding another tab's sign-in
       # replaced: this browser holds a session now, which is said.
       {:error, :answer_refused} = refused ->
-        if match?({:ok, _}, session_caller(bindings, entry)),
+        if match?({:ok, _}, session_caller(bindings, entry, peer)),
           do: {:error, :signed_in_already},
           else: refused
 
@@ -299,8 +301,8 @@ defmodule PrismWeb.LoginLive do
     end
   end
 
-  defp registered(bindings, entry, outcome) do
-    with {:ok, ctx} <- session_caller(bindings, entry),
+  defp registered(bindings, entry, peer, outcome) do
+    with {:ok, ctx} <- session_caller(bindings, entry, peer),
          {:ok, result} <- Compendium.complete_registry(ctx, outcome) do
       {{:info, done(outcome.registry_request, result)}, terms_notice(ctx)}
     else
@@ -402,10 +404,10 @@ defmodule PrismWeb.LoginLive do
   # a holder of a session's row key reads it (`Sanctum.Session.load_by_hash/1`),
   # then established at this page's entry and held to the person's
   # standing as a session is.
-  defp session_caller(bindings, entry) do
+  defp session_caller(bindings, entry, peer) do
     with {:session, hash} <- List.keyfind(bindings, :session, 0, {:error, :unauthenticated}),
          {:ok, stored} <- stored_session(hash),
-         {:ok, ctx} <- Sanctum.Caller.establish_context(stored, entry: entry) do
+         {:ok, ctx} <- Sanctum.Caller.establish_context(stored, entry: entry, peer: peer) do
       Sanctum.Caller.revalidate_session(ctx)
     end
   end

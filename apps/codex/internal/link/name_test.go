@@ -59,6 +59,46 @@ type vectors struct {
 		Why  string `json:"why"`
 		Text string `json:"text"`
 	} `json:"message_refusals"`
+	Requests []struct {
+		Why     string `json:"why"`
+		Key     string `json:"key"`
+		Request string `json:"request"`
+		Code    string `json:"code"`
+		Check   string `json:"check"`
+	} `json:"requests"`
+	RequestRefusals []struct {
+		Why  string `json:"why"`
+		Text string `json:"text"`
+	} `json:"request_refusals"`
+}
+
+// An installation's request names its key, and its code and check are
+// the vectors' digits; a text that is no request names none.
+func TestRequestVectors(t *testing.T) {
+	v := readVectors(t)
+	if len(v.Requests) == 0 || len(v.RequestRefusals) == 0 {
+		t.Fatal("link.json has no requests or request refusals")
+	}
+	for _, r := range v.Requests {
+		p, ok := ParsePublic(r.Key)
+		if !ok {
+			t.Fatalf("%s: the key does not read", r.Why)
+		}
+		if got := Request(p); got != r.Request {
+			t.Errorf("%s: Request = %q, want %q", r.Why, got, r.Request)
+		}
+		if back, ok := ParseRequest(r.Request); !ok || back != p {
+			t.Errorf("%s: ParseRequest(%q) = %v, %v", r.Why, r.Request, back, ok)
+		}
+		if code, check := Code(p); code != r.Code || check != r.Check {
+			t.Errorf("%s: Code = %s %s, want %s %s", r.Why, code, check, r.Code, r.Check)
+		}
+	}
+	for _, r := range v.RequestRefusals {
+		if _, ok := ParseRequest(r.Text); ok {
+			t.Errorf("%s: ParseRequest(%q) read a key", r.Why, r.Text)
+		}
+	}
 }
 
 func readVectors(t *testing.T) vectors {

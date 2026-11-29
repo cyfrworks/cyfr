@@ -40,6 +40,10 @@ defmodule Sanctum.Supervisor do
         # Provisioning retries that must not ride a sign-in (registry
         # pulls), and the keepers that renew their claims' leases.
         {Task.Supervisor, name: Sanctum.ProvisioningSupervisor},
+        # The link's roster memo, its pending requests and the registries
+        # of the tunnel peers' sockets and the control channels
+        # (`Sanctum.Link`).
+        Sanctum.Link,
         # This domain's own fire-and-forget writes off a caller's hot path:
         # the session slide an establish triggers (`Sanctum.Caller`), and a
         # dead waiting holder's charge (`Sanctum.Authority.BudgetGuard`). On

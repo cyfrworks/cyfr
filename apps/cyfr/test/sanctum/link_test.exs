@@ -1,0 +1,220 @@
+# SPDX-License-Identifier: FSL-1.1-Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Sanctum.LinkTest do
+  @moduledoc """
+  The link's device list (`Sanctum.Link`): who a tunnel peer reaches as,
+  the requests it keeps, the control channel's messages as
+  `tests/fixtures/link.json` pins them, and an installation's removal.
+  """
+
+  use ExUnit.Case, async: false
+
+  alias Sanctum.Link
+
+  @vectors Path.expand("../../../../tests/fixtures/link.json", __DIR__)
+           |> File.read!()
+           |> Jason.decode!()
+
+  setup tags do
+    Cyfr.Test.Sandbox.setup!(tags)
+    Link.changed_all()
+    on_exit(fn -> Link.changed_all() end)
+    :ok
+  end
+
+  defp key, do: :crypto.strong_rand_bytes(32)
+  defp hex(key), do: Base.encode16(key, case: :lower)
+
+  defp person do
+    {:ok, %{id: user_id}} =
+      Sanctum.Test.People.linked(%{
+        id: "github|https://github.com|link-#{System.unique_integer([:positive])}",
+        provider: "github"
+      })
+
+    {user_id, Sanctum.Test.People.athanor!(user_id).id}
+  end
+
+  defp actor(athanor_id), do: Prima.Actor.in_athanor(athanor_id)
+
+  describe "the request and its code" do
+    test "each request names its key, and its code and check are the vectors'" do
+      assert @vectors["requests"] != [] and @vectors["names"] != []
+
+      for %{"key" => key, "request" => request, "code" => code, "check" => check} <-
+            @vectors["requests"] do
+        assert Link.request(key) == request
+        assert Link.request_key(request) == {:ok, key}
+        assert Link.code(key) == %{code: code, check: check}
+      end
+
+      for %{"text" => text, "why" => why} <- @vectors["request_refusals"],
+          do: assert(Link.request_key(text) == :error, why)
+    end
+  end
+
+  describe "reach" do
+    test "a key is provisional while no person is set up, and refused once one is" do
+      peer = hex(key())
+      assert Link.reach(peer) == :provisional
+      assert Link.admit(peer)
+
+      _person = person()
+      Link.changed_all()
+
+      assert Link.reach(peer) == :refused
+      refute Link.admit(peer)
+      assert Link.reach(nil) == :refused
+      assert Link.reach("not a key") == :refused
+    end
+
+    test "an install row's key stands, through that row, and no other key does" do
+      {user_id, athanor_id} = person()
+      key = key()
+
+      assert {:ok, row} =
+               Arca.PairedClients.record_install(actor(athanor_id), %{
+                 user_id: user_id,
+                 tunnel_key: key
+               })
+
+      assert row.source_kind == "install" and row.source_id == hex(key) and
+               row.standing == "active"
+
+      assert Link.reach(hex(key)) == {:standing, row.id}
+      assert Link.via(:tunnel, hex(key)) == row.id
+      assert Link.via(:tunnel, hex(key())) == :none
+      assert Link.via(:loopback, hex(key)) == nil
+
+      # One active row holds a key on this server, whoever's.
+      {other, other_athanor} = person()
+
+      assert Arca.PairedClients.record_install(actor(other_athanor), %{
+               user_id: other,
+               tunnel_key: key
+             }) == {:error, :conflict}
+    end
+  end
+
+  describe "pending requests" do
+    test "a refused key is kept, and its code resolves to it once" do
+      _person = person()
+      peer = hex(key())
+      refute Link.admit(peer)
+      :sys.get_state(Link)
+
+      assert Link.resolve(Link.code(peer).code) == {:ok, peer}
+      assert Link.resolve(String.upcase(Link.code(peer).code)) == {:ok, peer}
+      assert Link.resolve("0000000000000000") == {:error, :no_match}
+      assert Link.resolve("not a code") == {:error, :no_match}
+    end
+
+    test "a code two pending keys share resolves to neither, and drops both" do
+      _person = person()
+      [a, b] = [hex(key()), hex(key())]
+      refute Link.admit(a)
+      refute Link.admit(b)
+      :sys.get_state(Link)
+
+      shared = fn peer ->
+        if peer in [a, b], do: %{code: "00000000000000aa"}, else: Link.code(peer)
+      end
+
+      assert Link.resolve("00000000000000aa", shared) == {:error, :ambiguous}
+      assert Link.resolve(Link.code(a).code) == {:error, :no_match}
+      assert Link.resolve(Link.code(b).code) == {:error, :no_match}
+    end
+
+    test "at most 32 are kept, the least recently asked replaced first" do
+      _person = person()
+      [first | rest] = for _ <- 1..33, do: hex(key())
+      refute Link.admit(first)
+      for peer <- rest, do: refute(Link.admit(peer))
+      :sys.get_state(Link)
+
+      assert Link.resolve(Link.code(first).code) == {:error, :no_match}
+      assert Link.resolve(Link.code(List.last(rest)).code) == {:ok, List.last(rest)}
+    end
+  end
+
+  describe "the control channel's messages" do
+    test "every service message decodes, and every refusal is no message" do
+      for %{"from" => "service", "message" => message, "why" => why} <- @vectors["messages"],
+          do:
+            assert(Emissary.Web.LinkControl.decode(Jason.encode!(message)) == {:ok, message}, why)
+
+      # No service message but these three, each with exactly its fields.
+      key = hd(@vectors["names"])["public"]
+
+      for text <- [
+            ~s({"type": "answer", "key": "#{key}", "admit": true}),
+            ~s({"type": "drop", "key": "#{key}"}),
+            ~s({"type": "admit", "key": "#{String.upcase(key)}"}),
+            ~s({"type": "admit", "key": "#{key}", "why": "x"}),
+            ~s({"type": "peers", "keys": ["#{key}"], "paths": []}),
+            ~s({"type": "peers", "keys": ["#{key}"], "paths": ["lan"]}),
+            ~s({"type": "link"}),
+            ~s([{"type": "admit", "key": "#{key}"}]),
+            ""
+          ],
+          do: assert(Emissary.Web.LinkControl.decode(text) == :error, text)
+
+      assert @vectors["control"] == %{
+               "path" => "/link/control",
+               "protocol" => "cyfr-link-control/v1",
+               "secret_header" => "x-cyfr-link-secret",
+               "peer_header" => "x-cyfr-link-peer"
+             }
+    end
+
+    test "the endpoint's answers and drops are the vectors' messages" do
+      for %{"from" => "endpoint", "message" => message} <- @vectors["messages"] do
+        encoded =
+          case message do
+            %{"type" => "answer", "key" => key, "admit" => admit} ->
+              %{"type" => "answer", "key" => key, "admit" => admit}
+
+            %{"type" => "drop", "key" => key} ->
+              %{"type" => "drop", "key" => key}
+          end
+
+        assert Jason.decode!(Jason.encode!(encoded)) == message
+      end
+    end
+  end
+
+  describe "removing an installation" do
+    test "ends its sessions and its sockets, and its key no longer stands" do
+      {user_id, athanor_id} = person()
+      key = key()
+      peer = hex(key)
+
+      {:ok, row} =
+        Arca.PairedClients.record_install(actor(athanor_id), %{user_id: user_id, tunnel_key: key})
+
+      socket =
+        spawn(fn ->
+          Link.track(peer, self())
+          receive do: (:never -> :ok)
+        end)
+
+      ref = Process.monitor(socket)
+      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, :control, nil)
+
+      assert {:ok, removed} = Arca.PairedClients.remove(actor(athanor_id), row.id)
+      assert removed.standing == "removed"
+      :ok = Link.changed([peer])
+
+      assert_receive {:DOWN, ^ref, :process, ^socket, :killed}
+      assert_receive {:link_drop, ^peer}
+      assert Link.reach(peer) == :refused
+
+      # A removed key stays off until it is allowed again.
+      assert Arca.PairedClients.record_install(actor(athanor_id), %{
+               user_id: user_id,
+               tunnel_key: key
+             }) == {:error, :removed}
+    end
+  end
+end

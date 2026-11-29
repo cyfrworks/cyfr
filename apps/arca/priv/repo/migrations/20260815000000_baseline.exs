@@ -256,6 +256,11 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :redeemed_by, :string, check: if(sqlite?, do: Enum.at(invitation_ends, 0))
       add :redeemed_at, :utc_datetime_usec
       add :revoked_at, :utc_datetime_usec, check: if(sqlite?, do: Enum.at(invitation_ends, 1))
+      # A private invitation's bound installation: the tunnel public key of
+      # the invited person's application, 32 bytes, from birth. While the
+      # invitation is redeemable the key is on the device list, and
+      # redeeming it writes the install row; a browser invitation has none.
+      add :tunnel_key, :binary
 
       timestamps(type: :utc_datetime_usec)
     end
@@ -264,6 +269,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     create unique_index(:invitations, [:code_hash])
     create index(:invitations, [:issued_by])
     create index(:invitations, [:thread_id])
+    create index(:invitations, [:tunnel_key], where: "tunnel_key IS NOT NULL")
   end
 
   # ==========================================================================
@@ -337,6 +343,12 @@ defmodule Arca.Repo.Migrations.Baseline do
       # session does (`Arca.PairedClients.record_passkey/2`). Null for every
       # other session.
       add :client_id, :string
+      # The install row whose tunnel key carried the sign-in that made the
+      # session, or null for one made on another entry: a session that
+      # names one is good only through that installation, and one that
+      # names none only off the tunnel (`Sanctum.Caller`). Removing the
+      # installation deletes it.
+      add :via, :string
       # The browser and system a browser's sign-in named in its user agent,
       # in words (`Sanctum.UserAgent`), never the user agent itself; null
       # when it named none. `last_seen_at` moves at most once a minute
@@ -354,6 +366,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     create index(:sessions, [:user_id])
     create index(:sessions, [:expires_at])
     create index(:sessions, [:kid], where: "kid IS NOT NULL")
+    create index(:sessions, [:via], where: "via IS NOT NULL")
 
     create table(:api_keys, primary_key: false) do
       add :id, :string, primary_key: true, null: false
@@ -495,6 +508,16 @@ defmodule Arca.Repo.Migrations.Baseline do
       expr: "source_kind <> 'passkey' OR (kid IS NOT NULL AND device_public_key IS NULL)"
     }
 
+    # An installation of the CYFR application admitted to the link is
+    # its tunnel key alone: it holds no credential, device key or account
+    # key, and no other client holds a tunnel key.
+    install_is_key = %{
+      name: "paired_clients_install_is_key",
+      expr:
+        "(source_kind = 'install') = (tunnel_key IS NOT NULL) AND " <>
+          "(source_kind <> 'install' OR (kid IS NULL AND head IS NULL AND device_public_key IS NULL))"
+    }
+
     # One row per client a person holds in an athanor: the credential it
     # stands on (`source_kind`/`source_id`, a lookup identifier and never a
     # bearer credential), a paired device's public key
@@ -520,6 +543,9 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :source_kind, :string, null: false, check: if(sqlite?, do: passkey_is_key)
       add :source_id, :string, null: false
       add :device_public_key, :binary
+      # An install row's tunnel public key, 32 bytes, set when the row is
+      # written and never changed; its hex is the row's `source_id`.
+      add :tunnel_key, :binary, check: if(sqlite?, do: install_is_key)
 
       add :standing, :string,
         null: false,
@@ -541,6 +567,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       create constraint(:paired_clients, holder_kind_known.name, check: holder_kind_known.expr)
 
       create constraint(:paired_clients, passkey_is_key.name, check: passkey_is_key.expr)
+      create constraint(:paired_clients, install_is_key.name, check: install_is_key.expr)
     end
 
     # A credential is one client in its athanor.
@@ -550,6 +577,12 @@ defmodule Arca.Repo.Migrations.Baseline do
     # a removed one keeps the key out until it is allowed again.
     create unique_index(:paired_clients, [:athanor_id, :user_id, :device_public_key],
              where: "source_kind = 'device_cert' AND standing IN ('active', 'removed')"
+           )
+
+    # An installation's key is on the device list once: one active or
+    # removed install row holds it on this server, whoever's it is.
+    create unique_index(:paired_clients, [:tunnel_key],
+             where: "source_kind = 'install' AND standing IN ('active', 'removed')"
            )
 
     create index(:paired_clients, [:user_id, :standing])
@@ -664,6 +697,10 @@ defmodule Arca.Repo.Migrations.Baseline do
         check: if(sqlite?, do: Enum.at(certificate_checks, 0))
 
       add :revoked_at, :utc_datetime_usec
+      # The install row the certificate was issued or renewed through, or
+      # null for one issued on another entry: removing the installation
+      # revokes it.
+      add :via, :string
 
       timestamps(type: :utc_datetime_usec)
     end
@@ -673,6 +710,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     create index(:device_certificates, [:athanor_id, :paired_client_id])
     create index(:device_certificates, [:user_id, :state])
     create index(:device_certificates, [:identifier, :kid])
+    create index(:device_certificates, [:via], where: "via IS NOT NULL")
 
     confirmation_checks = [
       known(

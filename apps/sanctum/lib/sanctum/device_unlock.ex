@@ -403,7 +403,7 @@ defmodule Sanctum.DeviceUnlock do
   # A proof is taken at the entry its challenge was issued at, whose
   # address the reservation holds, so the ticket's entry and the session
   # it activates name one address.
-  defp answered_at(%{entry: entry}, entry) when entry in [:loopback, :proxy], do: :ok
+  defp answered_at(%{entry: entry}, entry) when entry in [:loopback, :proxy, :tunnel], do: :ok
   defp answered_at(_held, _entry), do: {:error, :proof_refused}
 
   # The session the challenge names, reserved as a row no token loads and
@@ -476,8 +476,9 @@ defmodule Sanctum.DeviceUnlock do
   # A ticket is spent at the exact entry its channel came in by: one
   # minted on another listener, even one of the same address, redeems
   # nothing.
-  defp same_entry(%{entry: held}, entry) when held in [:loopback, :proxy] and held == entry,
-    do: :ok
+  defp same_entry(%{entry: held}, entry)
+       when held in [:loopback, :proxy, :tunnel] and held == entry,
+       do: :ok
 
   defp same_entry(_held, _entry), do: {:error, :invalid_ticket}
 

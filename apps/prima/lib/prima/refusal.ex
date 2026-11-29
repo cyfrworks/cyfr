@@ -1335,6 +1335,18 @@ defmodule Prima.Refusal do
 
   defp row(:ip_not_allowed), do: {:forbidden, "Request IP not in API key allowlist"}
   defp row(:origin_rejected), do: {:forbidden, "Origin not allowed"}
+
+  defp row(:link_peer_invalid),
+    do:
+      {:invalid_argument,
+       "A request through the link names exactly one installation of the CYFR app."}
+
+  defp row(:link_refused),
+    do:
+      {:forbidden,
+       "This installation of the CYFR app is not on this CYFR's device list. A device " <>
+         "already in can allow it under Devices, or a person on this CYFR's own machine."}
+
   defp row(:frame_request), do: {:forbidden, "A request made by a frame is refused"}
 
   # A context that was admitted, whose later action its standing no

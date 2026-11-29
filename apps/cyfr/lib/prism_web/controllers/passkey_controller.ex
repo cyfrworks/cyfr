@@ -76,7 +76,7 @@ defmodule PrismWeb.PasskeyController do
 
   defp same_browser?(_conn, _payload), do: false
 
-  defp same_entry?(conn, %{entry: entry}) when entry in [:loopback, :proxy],
+  defp same_entry?(conn, %{entry: entry}) when entry in [:loopback, :proxy, :tunnel],
     do: Sanctum.ClientIp.ingress(conn) == entry
 
   defp same_entry?(_conn, _payload), do: false

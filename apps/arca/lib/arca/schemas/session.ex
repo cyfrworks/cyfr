@@ -36,6 +36,9 @@ defmodule Arca.Schemas.Session do
     # The protected device whose unlock created the session; nil for
     # every other session.
     field :client_id, :string
+    # The install row the session's sign-in came through on the tunnel
+    # entry; nil for one made on another entry.
+    field :via, :string
     field :browser, :string
     field :system, :string
     field :last_seen_at, :utc_datetime_usec
