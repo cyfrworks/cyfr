@@ -678,7 +678,8 @@ defmodule Cyfr.RuntimeConfigTest do
       for {section, check} <- [
             {"tailnet_names", &RuntimeConfig.tailnet_name?/1},
             {"node_ids", &RuntimeConfig.tailnet_node_id?/1},
-            {"domains", &RuntimeConfig.public_domain?/1}
+            {"domains", &RuntimeConfig.public_domain?/1},
+            {"proxy_hosts", &RuntimeConfig.proxy_host?/1}
           ] do
         cases = names[section]
         assert Enum.any?(cases, & &1["valid"]) and Enum.any?(cases, &(not &1["valid"])), section

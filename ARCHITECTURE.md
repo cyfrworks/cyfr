@@ -75,7 +75,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 - Supervision, boot, the cell claim and the composition root.
 - The bus (`Cyfr.Bus`), the telemetry bridge, configuration, the addresses and platform settings (§6.8).
-- The endpoint: the listener that accepted a request is its ingress and address, never a header (`CyfrWeb.Ingress`). The tunnel listener serves a peer on the device list or, before a first person, setup alone (`Sanctum.Link`).
+- The endpoint: the listener that accepted a request is its ingress and address, never a header (`CyfrWeb.Ingress`). `Sanctum.Link` admits tunnel peers.
 - The admission roster of every path an intent enters by (`Cyfr.Admission`) and the boundary catalog (`Cyfr.Boundaries`). *Not built yet:* the local socket and the compositor, which the roster declares and defers.
 
 ### Compendium: components
@@ -144,7 +144,7 @@ Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `locus` (`prima`, 
 | After a commit | An event on the bus, which never grants authority |
 | A surface acting | A declared operation through the gate, or a call that decides for itself, as sign-in does (§5.3) |
 | A surface reading | Domain facades under the caller's context, never a security row |
-| The link service and the endpoint | A WebSocket, `cyfr-link-control/v1` |
+| Link service and endpoint | `cyfr-link-control/v1` |
 | The trust island and the control plane | A signed, versioned protocol whose shapes live in Prima; to a program's driver, Opus's own brain wire or browser framing |
 
 Telemetry becomes a bus message only through Host's bridge.
@@ -204,15 +204,15 @@ A consent binds to the exact action and resources its preview showed. Who may co
 
 ### 5.5 Credentials
 
-A credential a component uses lives in one vault entry bound to its destination. CYFR attaches it to the request it is bound to, which goes once to its pinned address, and the component never holds it unless its consent names that disclosure. A registry push token is a credential held outside the vault's entries (`Sanctum.RegistryCredentials`). A program's own sign-in is no vault entry either: it lives in the program's kept folder, which no CYFR process reads and no backup carries.
+A credential a component uses lives in one vault entry bound to its destination. CYFR attaches it to the request it is bound to, which goes once to its pinned address, and the component never holds it unless its consent names that disclosure. A registry push token is a credential held outside the vault's entries (`Sanctum.RegistryCredentials`). A program's own sign-in is no vault entry either: it lives in the program's kept folder, which no CYFR process reads but a snapshot's read and a restore's write.
 
 ### 5.6 Egress
 
-Guest egress is a HostAPI operation: Opus decides it under the attempt's authority, never resolving a host that authority refuses, and pins the address and every redirect. The control plane's and the link service's outbound calls are inventories (`Sanctum.Egress`, `apps/codex/internal/link`), and an owner's call to an outside service goes through Sanctum's pinned transport.
+Guest egress is a HostAPI operation: Opus decides it under the attempt's authority, never resolving a host that authority refuses, and pins the address and every redirect. The control plane's and link service's (`apps/codex/internal/link`) outbound calls are inventories, and an owner's call to an outside service goes through Sanctum's pinned transport.
 
 ### 5.7 Isolation of untrusted processes
 
-Untrusted processes run apart from the control plane, with restricted privileges and bounded resources. A pooled uid is cleaned whole before reuse. Every role process, runner, build and program session runs in its own space: user, network, IPC, pid, mount and cgroup namespaces, ids mapped to themselves, no capability and a filter refusing every namespace and mount. It sees its own processes alone, ending with its command, its own home and system files, and the image read-only. A runner's space has no route or resolver: its relay is its one way out. Any other has its own loopback and one route, made by the egress guard before the start, held to the island's rules and, for a start naming hosts, to addresses resolved then; the guard answers its names. No space reaches another; each session keeps its start's route. A space has no IPv6 egress. A route and its connections are withdrawn only on the guard's word; one it cannot withdraw in its bound ends the guard. The guard withdraws a lost keeper connection's routes; if the guard dies the keeper kills every routed space and ends. A role's death retires its spawns and restarts it alone. A host unable to give a space refuses the keeper's boot. The container's system paths are unmasked; AppArmor denies them again, and without it only the keeper may write `/proc/sys`. A person's kept programs share one uid, no other person's, and `/work`, trusting one another; each session sees its kept folder alone, uncleaned between sessions. The assistant's browser runs without its engine's sandbox: a page breaking its renderer gets that process: its profile's sign-ins, route and the driver's protocol. A machine's Locus work shares one memory bound, the services outside it; there the kernel may end any work, even one under its own. Work's processor bounds may together exceed the machine's, so full work slows the control plane. Where KVM and memory allow, each person's sessions and disk run in their own VM, on its own kernel; the guard allows it their live sessions' reach alone, and the host charges it once. Only the keeper's own finding at its start says whether a machine gives that VM; CYFR shows it, and a machine that has not said is taken to give spaces.
+Untrusted processes run apart from the control plane, with restricted privileges and bounded resources. A pooled uid is cleaned whole before reuse. Every role process, runner, build and program session runs in its own space: user, network, IPC, pid, mount and cgroup namespaces, ids mapped to themselves, no capability and a filter refusing every namespace and mount; a runner adds one allowing only its own calls. It sees its own processes alone, ending with its command, its own home and system files, and the image read-only. A runner's space has no route or resolver: its relay is its one way out. Any other has its own loopback and one route, made by the egress guard before the start, held to the island's rules and, for a start naming hosts, to addresses resolved then; the guard answers its names. No space reaches another; each session keeps its start's route. A space has no IPv6 egress. Only the guard's word withdraws a route and its connections; one it cannot withdraw in its bound ends the guard. The guard withdraws a lost keeper connection's routes; if it dies the keeper kills every routed space and ends. A role's death retires its spawns and restarts it alone. A host unable to give a space refuses the keeper's boot. The container's system paths are unmasked; AppArmor denies them again; without it only the keeper may write `/proc/sys`. A person's kept programs share one uid, no other person's, and `/work`, trusting one another; each session sees its kept folder alone, uncleaned between sessions. The assistant's browser runs without its engine's sandbox: a page breaking its renderer gets that process: its profile's sign-ins, route and the driver's protocol. A machine's Locus work shares one memory bound, the services outside it; there the kernel may end any work, even one under its own. Work's processor bounds may together exceed the machine's, so full work slows the control plane. Where KVM and memory allow, each person's sessions and disk run in their own VM, on its own kernel; the guard allows it their live sessions' reach alone; the host charges it once. Only the keeper's finding at its start says whether a machine gives that VM; CYFR shows it; a machine silent on it is taken to give spaces.
 
 ### 5.8 Separate meanings
 
@@ -252,12 +252,12 @@ One baseline migration is the schema, on both adapters alike, and a database run
 
 ### 6.8 Configuration and settings
 
-Configuration is parsed explicitly, and an invalid security-relevant value is refused. An unreadable settings store refuses the boot. Beside the private address, the browser address and the link are deployment settings the listeners, exposure and proxy trust follow (`Cyfr.RuntimeConfig`): only the machine's own `cyfr` writes it, and the boot refuses a setting that contradicts it.
+Configuration is parsed explicitly, and an invalid security-relevant value is refused. An unreadable settings store refuses the boot. Beside the private address, the browser address and the link are deployment settings the listeners, exposure and proxy trust follow (`Cyfr.RuntimeConfig`): only the machine's own `cyfr` writes them, and the boot refuses a setting that contradicts it.
 
 ### 6.9 Backup, runtime and budgets
 
 - Update, backup and restore are the machine's `cyfr` commands, and each stops this host's stack. An update is refused before anything stops when its schema fingerprint is not the running cell's, and goes on beside a peer already on its release. A backup, like a restore, refuses while another server holds a live slot.
-- A restore is declared: the boot consumes its marker under the live lease before any admission path opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself. *Not built yet:* an outside rollback floor against an undeclared restore.
+- A restore is declared: the boot consumes its marker under the live lease before any admission path opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself, but for a program's own sign-in, which comes back live with its kept folder. *Not built yet:* an outside rollback floor against an undeclared restore.
 - A storage reserve keeps headroom to take authority away (`Cyfr.StorageReserve`): below it the gate admits only reads, the operations declared `reduces_authority` and the confirmations they need, and the cell's renewal and shutdown never refuse.
 - Startup and shutdown run in dependency order, and a latency budget is stated by the proof that measures it.
 

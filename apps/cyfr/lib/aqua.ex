@@ -155,7 +155,8 @@ defmodule Aqua do
 
   @doc "Every local source whose consent no longer answers. See `Aqua.ConsentStatus.stale_refs/1`."
   @spec stale_consent_refs(Context.t()) ::
-          {:ok, [{String.t(), :stale | {:drifted, [String.t()]}}]}
+          {:ok, [ConsentStatus.row()]}
+          | {:error, ConsentStatus.refusal(), [ConsentStatus.row()]}
           | {:error, ConsentStatus.refusal()}
   defdelegate stale_consent_refs(ctx), to: ConsentStatus, as: :stale_refs
 

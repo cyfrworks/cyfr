@@ -44,7 +44,7 @@ func (s *updateScenario) stackReads() []string {
 // stackRun is the start of the scenario's read through the stack that
 // runs program, its name NAME: every mount of the cyfr service, read only.
 func (s *updateScenario) stackRun(stdin bool, program string) string {
-	line := "run --rm --name NAME --pull never --network none --log-driver none --user 0:0 --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges --read-only"
+	line := "run --ulimit core=1:1 --rm --name NAME --pull never --network none --log-driver none --user 0:0 --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges --read-only"
 	if stdin {
 		line += " -i"
 	}
@@ -60,6 +60,12 @@ func (s *updateScenario) placeReads() []string {
 		s.stackRun(false, "realpath") + " -e -- /app/data/cyfr.db",
 		s.stackRun(false, "find") + ` /app/data -maxdepth 1 -printf %D %i %y %s %p\0`,
 	}
+}
+
+// roomRead is the scenario's read through the stack, before the stop,
+// that measures what the snapshot will take of the storage root.
+func (s *updateScenario) roomRead() string {
+	return s.stackRun(false, "du") + " -s -c -B1 -- /app/data"
 }
 
 // snapshotReads are the scenario's reads through the stack for the
@@ -86,7 +92,7 @@ func TestTheSnapshotReadsTheStorageThroughTheStack(t *testing.T) {
 	if out, err := s.backup(); err != nil {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
-	want := append(s.placeReads(), s.snapshotReads()...)
+	want := append(append(s.placeReads(), s.roomRead()), s.snapshotReads()...)
 	if got := s.stackReads(); !slices.Equal(got, want) {
 		t.Errorf("the snapshot read the storage with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
@@ -189,6 +195,7 @@ func TestAFailedStackReadNamesWhatToRun(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.backupScaffold()
 	s.answer("tar.exit", "125")
+	s.answer("tar.err", "docker: Error response from daemon: No such image: "+stackImage+".\n")
 	out, err := s.backup()
 	if err == nil || !strings.Contains(err.Error(), "a stack that never ran may lack the image: run 'cyfr up' or 'docker compose pull cyfr' first") || !strings.Contains(err.Error(), "The stack was started again") {
 		t.Fatalf("cyfr backup answered %v:\n%s", err, out)
@@ -243,8 +250,9 @@ func TestAnInterruptLetsTheStackReadFinish(t *testing.T) {
 	t.Cleanup(func() { standInAsRoot = saved })
 	reads := 0
 	standInAsRoot = func() func() {
-		// The interrupt arrives during the snapshot's first read.
-		if reads++; reads == 3 {
+		// The interrupt arrives during the snapshot's first read, after
+		// the two that place the database and the room's measure.
+		if reads++; reads == 4 {
 			interrupt()
 		}
 		return func() {}

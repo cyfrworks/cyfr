@@ -538,16 +538,20 @@ func TestAKeptCloseAsksEveryProcessLeftToEnd(t *testing.T) {
 		t.Fatalf("home_make: %v", made)
 	}
 	// The child starts the grandchild once it is asked, then lets the asks
-	// that repeat pass while it ends, so one grandchild is ever asked.
+	// that repeat pass while it ends, so one grandchild is ever asked. Each
+	// says when its trap is set: the child prints ready, which the release
+	// waits for, and ends only once the grandchild has made grand.trapped,
+	// so neither is asked before it can answer.
 	script := `cat > child.sh <<'X'
-trap 'sh grand.sh & trap "" TERM; sleep 0.5; exit 0' TERM
+trap 'sh grand.sh & trap "" TERM; until [ -e grand.trapped ]; do sleep 0.05; done; exit 0' TERM
+echo ready
 while :; do sleep 0.05; done
 X
 cat > grand.sh <<'X'
 trap 'echo grand:asked; exit 0' TERM
+: > grand.trapped
 while :; do sleep 0.05; done
 X
-echo ready
 sh child.sh
 echo after`
 	id, rc := k.spawnKept(t, "e", script, path, uid)

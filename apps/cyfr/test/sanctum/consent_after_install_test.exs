@@ -191,7 +191,12 @@ defmodule Sanctum.ConsentAfterInstallTest do
              Opus.authority_for(in_athanor, :default, @formula)
 
     assert Aqua.ConsentStatus.state(in_athanor, @formula) == {:ok, :stale}
-    assert Aqua.stale_consent_refs(in_athanor) == {:ok, [{@formula, :stale}]}
+    # One row, naming the grant it compared, which its Grant again opens.
+    assert {:ok, [%{ref: @formula, state: :stale, profile_id: profile_id}]} =
+             Aqua.stale_consent_refs(in_athanor)
+
+    {:ok, profiles} = Sanctum.Consent.profiles(in_athanor, @formula)
+    assert profile_id in Enum.map(profiles, & &1.id)
 
     # The bundled assistant names nothing the install touched: its closure
     # ships in the seed, so its consent stands and a turn still pins it.

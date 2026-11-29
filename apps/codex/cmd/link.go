@@ -217,7 +217,7 @@ func runLinkRotate(ctx context.Context, yes bool, out io.Writer) error {
 			c.read = readSetUp(ctx, e, head)
 		}
 		if c.consequences() {
-			printAddressChanges(out, access.AddressChanges())
+			printAddressChanges(out, access.AddressChanges(), true)
 			fmt.Fprintln(out, "On this computer, the CYFR app and the box's screen send nothing more to the old address: press Connect, then choose this CYFR again, on a box's screen This box, to open it at the new one.")
 		}
 		return head, next, nil

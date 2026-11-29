@@ -399,7 +399,9 @@ same worktree refuses, naming the run that holds it.
   not a lock: nothing refuses a push without one.
 
   The self-tests a workflow runs and no handoff row does, and `go test
-  ./... -race`, are the pull request's run's alone: a defect in one shows
+  -race` of the Codex module and of the keeper's cmd/cyfr-acp, are the
+  pull request's run's alone (the keeper's other packages run under the
+  race detector in handoff): a defect in one shows
   there. A pull request's run starts
   the host and partitions harness self-test jobs only when it changes a
   path their scripts read (`scripts/ci/self-test-scope.sh` holds each
@@ -449,8 +451,8 @@ same worktree refuses, naming the run that holds it.
   release boot. Four run side by side, each on its own quarter's
   processors, which it is told as `HEAVY_CHECK_CPUS` for the containers it
   starts. Nothing here takes the whole machine: a full or multi-partition
-  suite, `go test -race` and the harness self-tests that would are the
-  pull request's run's. A freed quarter goes to the first check to
+  suite, the Codex module's `go test -race` and the harness self-tests
+  that would are the pull request's run's. A freed quarter goes to the first check to
   arrive. `scripts/heavy-check.sh --status`
   shows who holds which quarters and who waits, and every check that
   queued leaves a line in `/var/tmp/cyfr/heavy-check.log` (its header

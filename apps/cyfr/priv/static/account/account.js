@@ -531,11 +531,15 @@
       },
       /**
        * A new discoverable passkey for the account whose identifier's digest
-       * bytes are `userId`, shown as `name`. Resolves to its raw credential
-       * id, its 65-byte P-256 point and, when the browser reports one, its
-       * maker's `aaguid`; rejects for any other algorithm.
+       * bytes are `userId`, shown as `name`. An authenticator keeps one such
+       * passkey per host and `userId` and overwrites it with a new one (CTAP
+       * 2.1 §6.1.2 step 17), so `exclude`, raw credential ids, names the
+       * passkeys an authenticator must refuse to replace: one that holds any
+       * of them refuses with an `InvalidStateError`. Resolves to its raw
+       * credential id, its 65-byte P-256 point and, when the browser reports
+       * one, its maker's `aaguid`; rejects for any other algorithm.
        */
-      async create({ userId: userId2, name, challenge: challenge2 }) {
+      async create({ userId: userId2, name, challenge: challenge2, exclude = [] }) {
         const credential = await within(limit, timers, (signal) => credentials.create({
           signal,
           publicKey: {
@@ -543,6 +547,7 @@
             rp: { id: rpId, name: "CYFR" },
             user: { id: userId2, name, displayName: name },
             pubKeyCredParams: [{ type: "public-key", alg: ES256 }],
+            excludeCredentials: exclude.map((id) => ({ type: "public-key", id })),
             authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "required" },
             attestation: "none"
           }
@@ -762,8 +767,9 @@
     async function write2(path, entry) {
       const { status, json } = await call(fetchFn, `${base}${path}`, { method: "POST", body: jcs(entry) });
       if (status === 200 && isObject(json) && ["created", "exists", "accepted"].includes(json.result)) return json;
-      const { error, ...detail } = isObject(json) ? json : {};
-      return refuse(typeof error === "string" ? error : "unexpected", detail);
+      if (status < 400 || !isObject(json) || typeof json.error !== "string") throw new Unreachable();
+      const { error, ...detail } = json;
+      return refuse(error, detail);
     }
     return {
       url,
@@ -836,13 +842,27 @@
     const made = await env2.passkeys.assert({ challenge: await challenge(entry), allow: [session.credentialId] });
     return attach(entry, { authenticator_data: made.authenticatorData, client_data: made.clientData, signature: made.signature });
   }
-  async function appendOnce(dir, identifier2, entry, retry) {
+  async function ownName(place, identifier2, name) {
+    if (!isHandle(name)) refuse("name_invalid");
+    const found = await place.registry.handle(name);
+    if (found.answer?.identifier !== identifier2) refuse("name_elsewhere");
+  }
+  async function newPasskey(env2, identifier2, name, exclude = []) {
+    return passkeyAdded(await env2.passkeys.create({ userId: userId(identifier2), name: `@${name}`, challenge: env2.random(32), exclude }));
+  }
+  async function appendOnce(dir, identifier2, entry, retry, refused = () => {
+  }) {
     if (retry) {
       const read2 = await dir.read(identifier2);
       const held = read2.entries[entry.seq];
       if (held && jcs(held) === jcs(entry)) return read2;
     }
-    await dir.append(identifier2, entry);
+    try {
+      await dir.append(identifier2, entry);
+    } catch (error) {
+      if (error instanceof Refusal) refused();
+      throw error;
+    }
     return dir.read(identifier2);
   }
   var shortCode = (kid2) => kid2.slice("sha256:".length, "sha256:".length + 16);
@@ -876,7 +896,7 @@
     name_taken: "That name is taken. Choose another.",
     name_invalid: "A name is 1 to 39 lowercase letters, digits and single hyphens, starting and ending with a letter or digit.",
     policy_changed: "The terms changed. Accept the new terms to finish.",
-    name_elsewhere: "That name is not this account's. Type the name of the account this code recovers.",
+    name_elsewhere: "That name is not this account's. Type your account's own name.",
     name_unknown: "No account has that name. Check what you typed.",
     not_a_code: "That is not a recovery code. Check what you typed.",
     typo: "That recovery code has a typo. Check each group and try again.",
@@ -885,6 +905,8 @@
     stale_head: "Your account changed while this page was open. Start again.",
     duplicate_key: "That is already on your account.",
     cancelled: "The passkey was not used. Try again when you are ready.",
+    made_not_added: "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
+    already_held: "This device or password manager already holds a passkey for this account. Make the new passkey on another one.",
     timed_out: "Your browser did not answer within two minutes, so this page stopped waiting. Try again.",
     no_public_key: "This browser made a passkey but did not hand over its key. Use Safari, Chrome or Firefox.",
     rate_limited: "Too many requests from your network just now. Wait a minute and try again."
@@ -893,6 +915,7 @@
     if (error instanceof Unreachable) return WORDS.unreachable;
     if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again.";
     if (error?.name === "NotAllowedError" || error?.name === "AbortError") return WORDS.cancelled;
+    if (error?.name === "InvalidStateError") return WORDS.already_held;
     return "Something went wrong. Try again.";
   }
   var $ = (doc, id) => doc.getElementById(id);
@@ -1015,6 +1038,7 @@
   // account/pages/devices.js
   var devices_exports = {};
   __export(devices_exports, {
+    addition: () => addition,
     listing: () => listing,
     removal: () => removal,
     run: () => run2
@@ -1032,6 +1056,16 @@
   function removal(env2, session, kid2) {
     return signedByPasskey(env2, session, next(session.state, "remove_key", { kid: kid2 }, { at: env2.now(), signer: session.passkey.kid }));
   }
+  async function addition(env2, session, name) {
+    const listed2 = session.state.keys.filter((key) => key.kind === "passkey").map((key) => unb64(key.credential_id, 1, 1023));
+    const own = await newPasskey(env2, session.identifier, name, listed2);
+    const entry = next(session.state, "add_key", own, { at: env2.now(), signer: session.passkey.kid });
+    try {
+      return await signedByPasskey(env2, session, entry);
+    } catch (_error) {
+      return refuse("made_not_added");
+    }
+  }
   async function run2(doc, env2) {
     let place;
     try {
@@ -1043,23 +1077,53 @@
     }
     only(doc, "ask");
     let session = null;
-    let pending = null;
+    const kept = /* @__PURE__ */ new Map();
+    const reread = async () => {
+      const read2 = await place.directory.read(session.identifier);
+      if (!read2.state.keys.some((key) => key.kid === session.passkey.kid)) refuse("unknown_passkey");
+      session = { ...session, ...read2 };
+    };
+    const send = async (what, retry) => {
+      const read2 = await appendOnce(place.directory, session.identifier, kept.get(what).entry, retry, () => kept.delete(what));
+      kept.delete(what);
+      session = { ...session, ...read2 };
+    };
+    const note = () => {
+      const name = kept.get("add")?.name;
+      say(doc, "add-note", name ? `Add a passkey with @${name} tries the same addition again. It makes no new passkey.` : "");
+    };
+    const remove = (button, kid2) => attempt(doc, button, "list-error", async () => {
+      const retry = kept.has(kid2);
+      if (!retry) {
+        await reread();
+        if (!session.state.keys.some((key) => key.kid === kid2)) return draw();
+        kept.set(kid2, { entry: await removal(env2, session, kid2) });
+      }
+      await send(kid2, retry);
+      draw();
+    }).then(note);
     const draw = () => {
-      const rows = listing(session).map(
-        (key) => keyRow(doc, keyLabel(key), {
-          current: key.current,
-          remove: (button) => attempt(doc, button, "list-error", async () => {
-            const retry = pending?.kid === key.kid;
-            if (!retry) pending = { kid: key.kid, entry: await removal(env2, session, key.kid) };
-            session = { ...session, ...await appendOnce(place.directory, session.identifier, pending.entry, retry) };
-            pending = null;
-            draw();
-          })
-        })
-      );
+      const rows = listing(session).map((key) => keyRow(doc, keyLabel(key), { current: key.current, remove: (button) => remove(button, key.kid) }));
       $(doc, "keys").replaceChildren(...rows);
       only(doc, "list");
     };
+    const add = $(doc, "add-passkey");
+    add.addEventListener(
+      "click",
+      () => attempt(doc, add, "list-error", async () => {
+        const name = $(doc, "passkey-name").value.trim().toLowerCase();
+        await ownName(place, session.identifier, name);
+        const retry = kept.get("add")?.name === name;
+        if (!retry) {
+          kept.delete("add");
+          await reread();
+          kept.set("add", { name, entry: await addition(env2, session, name) });
+        }
+        await send("add", retry);
+        $(doc, "passkey-name").value = "";
+        draw();
+      }).then(note)
+    );
     const open = $(doc, "open");
     open.addEventListener(
       "click",
@@ -1269,7 +1333,7 @@
       ...request.purpose === "registry" ? { signer } : {}
     };
   }
-  function newPasskey(request, identifier2, key) {
+  function newPasskey2(request, identifier2, key) {
     return { challenge: request.challenge, identifier: identifier2, key };
   }
   function fragment(object) {
@@ -1336,7 +1400,7 @@
     const identifier2 = (await place.registry.handle(name)).answer?.identifier;
     if (!identifier2) refuse("name_unknown");
     const { credentialId, pub } = await env2.passkeys.create({ userId: userId(identifier2), name: `@${name}`, challenge: env2.random(32) });
-    return `${request.return}#${fragment(newPasskey(request, identifier2, await keyOf({ pub, credentialId })))}`;
+    return `${request.return}#${fragment(newPasskey2(request, identifier2, await keyOf({ pub, credentialId })))}`;
   }
   function run3(doc, env2) {
     let request;
@@ -1765,13 +1829,14 @@
     constructor(env2, place, identifier2, key, { state, entries }) {
       Object.assign(this, { env: env2, place, identifier: identifier2, key, state, entries, fresh: null, pending: null, passkeyAdded: false });
     }
-    /** A new passkey for the account, labelled with its name, which must be this account's. */
+    /**
+     * A new passkey for the account, labelled with its name, which must be
+     * this account's. A person here holds no passkey to keep, so none is
+     * excluded from being replaced.
+     */
     async addPasskey(name) {
-      if (!isHandle(name)) refuse("name_invalid");
-      const found = await this.place.registry.handle(name);
-      if (found.answer?.identifier !== this.identifier) refuse("name_elsewhere");
-      const { credentialId, pub, aaguid } = await this.env.passkeys.create({ userId: userId(this.identifier), name: `@${name}`, challenge: this.env.random(32) });
-      return this.submit(await this.sign("add_key", await passkeyAdded({ pub, credentialId, aaguid })));
+      await ownName(this.place, this.identifier, name);
+      return this.submit(await this.sign("add_key", await newPasskey(this.env, this.identifier, name)));
     }
     removeKey(kid2) {
       return this.sign("remove_key", { kid: kid2 }).then((entry) => this.submit(entry));
@@ -1803,7 +1868,7 @@
       if (!retry) this.pending = entry;
       const landed = this.pending;
       const { kind } = landed;
-      const read2 = await appendOnce(this.place.directory, this.identifier, landed, retry);
+      const read2 = await appendOnce(this.place.directory, this.identifier, landed, retry, () => this.pending = null);
       this.pending = null;
       if (kind === "add_key" && landed.key.kind === "passkey") this.passkeyAdded = true;
       if (kind === "recover") this.key = this.fresh.key;

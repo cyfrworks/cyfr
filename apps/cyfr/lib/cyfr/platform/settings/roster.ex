@@ -166,7 +166,7 @@ defmodule Cyfr.Platform.Settings.Roster do
     {"CYFR_DIRECTORY_URL",
      "The account service this deployment's people sign in through, whose account pages a browser is sent to and whose accounts this CYFR reads: an `https` URL, or an `http` one on this machine's loopback (`127.0.0.0/8` or `::1`), since loopback has no network path for TLS to protect and an account service is trusted only to order signed entries; the address is still reached only when `CYFR_PRIVATE_EGRESS_TARGETS` lists it, and accounts made there sign in at no CYFR on another machine. Default `https://cyfr.run` in every build, the account service cyfr.run hosts, whose registry takes requests only from the accounts it keeps; another is a registry its operator runs, since no CYFR keeps accounts itself. Choosing another is a choice about how long an account lasts. A malformed value, `http` on any other host, or one longer than 1,024 bytes refuses the boot."},
     {"CYFR_HOST",
-     "CYFR's hostname, which `cyfr access browser` writes with the kind: `localhost` with none, the tailnet machine's name (`<machine>.<tailnet>.ts.net`) with `tailnet`, and the domain with `domain` (the name Caddy's certificate names) and `proxy` (the name your own proxy serves). The boot refuses a host the kind does not allow."},
+     "CYFR's hostname, which `cyfr access browser` writes with the kind: `localhost` with none, the tailnet machine's name (`<machine>.<tailnet>.ts.net`) with `tailnet`, and the domain with `domain` (the name Caddy's certificate names) and `proxy` (the name your own proxy serves, with `:<port>` after it when that proxy serves another port than 443, as the browser's address shows it). The boot refuses a host the kind does not allow."},
     {"CYFR_HOST_API_BIND",
      "The address the host API binds for the workers' host calls and exit reports (default `127.0.0.1` for a bare server; compose binds the server's own address on the locus network, so the host API is reachable from that network alone)."},
     {"CYFR_HOST_API_PORT", "The host API's port (default 4300)."},
@@ -260,8 +260,8 @@ defmodule Cyfr.Platform.Settings.Roster do
 
   # The names a deployment's `.env` carries that no release reads: the
   # `${…}` names docker-compose.yml interpolates (cyfr's CPU limit, the
-  # Locus pool's numbers and each role's processors, which cyfr-locus
-  # writes into its groups, Locus's AppArmor profile, and the two devices a
+  # Locus pool's numbers and each role's and each runner's processors,
+  # which cyfr-locus writes into its groups, Locus's AppArmor profile, and the two devices a
   # person's VM needs, where the machine has them), and the tunnel key's
   # private half, each with the sentence `configuration-guide.md` gives it.
   @compose_only [
@@ -281,6 +281,8 @@ defmodule Cyfr.Platform.Settings.Roster do
      "The memory kept beside Locus for CYFR itself (the cyfr container and the screen), in bytes (default 2415919104, 2304 MiB): all of Locus's work shares one memory bound, the machine's memory less this reserve, or the Locus container's own limit where that is less, less `LOCUS_SERVICE_BYTES`, never below 0, and at 0 no work starts. The default holds CYFR itself at about 1.7 GiB at its peak, the screen's app included; a machine where CYFR itself holds more needs a higher reserve, about 3072 MiB for 700 MiB more."},
     {"LOCUS_RUNTIME_CPU_LIMIT",
      "The processor bound of Locus's runtime role (default 4), split between its service, which takes the lesser of half a processor and half the bound, and its runners, which take the rest; neither lends to the other. With the builds' it may exceed the machine's processors: CYFR itself has no share set apart."},
+    {"LOCUS_RUNTIME_RUNNER_PROCESSORS",
+     "Each runner's processors (default 1), so one run's children use as many at once: a whole number from 1 to the lesser of the machine's processors and those `LOCUS_RUNTIME_CPU_LIMIT` leaves the runtime's runners, rounded down (3 at its default of 4). Every runner takes them from that one share, and its children share its one memory bound. Anything else stops Locus at its start with a sentence saying what it may be, so an `.env` carried to a smaller machine needs it lowered there."},
     {"LOCUS_SERVICE_BYTES",
      "What Locus's three services hold beside their work, in bytes (default 838860800, 800 MiB): the services sit outside the work's shared memory bound, which leaves them this much of the budget."}
   ]

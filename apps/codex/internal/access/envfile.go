@@ -83,12 +83,33 @@ func keysOf(h Head) map[string]string {
 	return m
 }
 
-// heldKeys are the values .env holds now for every head key, "" for one
-// it does not assign.
-func (d *dotenv) heldKeys() map[string]string {
+// keys are the settings a switch to d writes, each its value or "" for
+// one it removes: its head's keys, and the trust in a proxy's forwarded
+// headers only when d states one, so a switch that states none leaves
+// .env's trust as it is written, before, during and after.
+func (d Derivation) keys() map[string]string {
+	m := keysOf(d.Head)
+	maps.Copy(m, d.Trust)
+	return m
+}
+
+// changesTrust reports whether d states a trust other than the one .env
+// holds (held).
+func (d Derivation) changesTrust(held map[string]string) bool {
+	for key, value := range d.Trust {
+		if held[key] != value {
+			return true
+		}
+	}
+	return false
+}
+
+// heldKeys are the values .env holds now for each of keys, "" for one it
+// does not assign.
+func (d *dotenv) heldKeys(keys []string) map[string]string {
 	values := d.values()
 	m := map[string]string{}
-	for _, key := range headKeys() {
+	for _, key := range keys {
 		m[key] = values[key]
 	}
 	return m
@@ -99,13 +120,15 @@ func (d *dotenv) statementsOf(key string) []statement {
 	return slices.DeleteFunc(slices.Clone(d.statements), func(st statement) bool { return st.key != key })
 }
 
-// headEdit is the edit that gives .env the head keys want names: a key
-// whose value is already that is left as it is written, so its spelling
-// stays; a changed key is set; a key the head omits is unset.
+// headEdit is the edit that gives .env the keys want names, each its
+// value or "" for none: a key whose value is already that is left as it
+// is written, so its spelling stays; a changed key is set; a key want
+// gives "" is unset. A key want does not name is left alone.
 func (d *dotenv) headEdit(want map[string]string) (set map[string]string, unset []string) {
-	held := d.heldKeys()
+	keys := slices.Sorted(maps.Keys(want))
+	held := d.heldKeys(keys)
 	set = map[string]string{}
-	for _, key := range headKeys() {
+	for _, key := range keys {
 		value := want[key]
 		mine := d.statementsOf(key)
 		inherits := slices.ContainsFunc(mine, func(st statement) bool { return st.inherit })

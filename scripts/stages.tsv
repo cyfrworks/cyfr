@@ -8,8 +8,8 @@
 # and handoff the rows of one folder run in order on one ticket and the rest
 # side by side; every other stage runs its rows in order.
 # No row takes more than one quarter, since no check here takes the whole
-# machine: the harness self-tests that would, go test -race and the full
-# suites run on the pull request's run on GitHub. A row takes no quarter (-) when it names no folder, runs none of
+# machine: the harness self-tests that would, the Codex module's go test
+# -race and the full suites run on the pull request's run on GitHub. A row takes no quarter (-) when it names no folder, runs none of
 # docker, mix, elixir, cargo, go, node or npm, and took under 15 s when it was
 # classed. A handoff row is named when no path rule selects it: it runs on
 # every pull request whose paths select its job, and here only to
@@ -86,11 +86,15 @@ handoff	go-checks	1	1200	-	apps/codex/**	cd apps/codex && test -z "$(gofmt -l .)
 # The link proof's own program, a Go module of its own: its format, vet and
 # build, since the proof itself runs on the pull request alone.
 handoff	link-proof-build	1	600	-	tests/link-proof/**	cd tests/link-proof && test -z "$(gofmt -l .)" && go vet ./... && go build -o /dev/null .
-# The Go rows run each module's tests without -race (the pull request's
-# Codex CI and Keeper CI add it) when a path its workflow's pull_request
-# paths name changes; tests/stage-test.sh holds the two lists equal.
+# The Go rows run each module's tests when a path its workflow's
+# pull_request paths name changes; tests/stage-test.sh holds the two lists
+# equal. The keeper's run under the race detector, as Keeper CI's do, but
+# for cmd/cyfr-acp's, whose tests take about four minutes under it and
+# run without it beside the rest: a race in cmd/cyfr-acp shows on the pull
+# request's run alone. The Codex
+# module's run without it (the pull request's Codex CI adds it).
 handoff	go-codex	1	900	-	apps/codex/**,.env.example,docker-compose.yml,docker-entrypoint.sh,tests/fixtures/**,tests/desktop-proof/**,scripts/ci/homebrew-cask.sh,tests/ci-release-rehearsal.sh,apps/cyfr/assets/account/**,seed/aqua/**,scripts/scaffold-tarball.sh,README.md,.github/workflows/test.yml,.github/workflows/codex-ci.yml	cd apps/codex && go test -count=1 ./...
-handoff	go-keeper	1	600	-	apps/locus/keeper/**,tests/fixtures/keeper_protocol.json,tests/fixtures/locus_pool.json,tests/fixtures/browser_frames.json,tests/fixtures/brain_wire.json,tests/fixtures/wire_json.json,tests/fixtures/worker_api.json,tests/fixtures/worker_auth.json,tests/fixtures/host_api.json,tests/fixtures/authority_wire.json,tests/fixtures/locus_roles.json,tests/fixtures/locus_settings.json,tests/fixtures/runner_relay.json,tests/fixtures/residue-canary.go,.github/workflows/keeper-ci.yml	cd apps/locus/keeper && test -z "$(gofmt -l . ../../../tests/fixtures)" && go vet ./... && go test -count=1 ./...
+handoff	go-keeper	1	1200	-	apps/locus/keeper/**,tests/fixtures/keeper_protocol.json,tests/fixtures/locus_pool.json,tests/fixtures/browser_frames.json,tests/fixtures/brain_wire.json,tests/fixtures/wire_json.json,tests/fixtures/worker_api.json,tests/fixtures/worker_auth.json,tests/fixtures/host_api.json,tests/fixtures/authority_wire.json,tests/fixtures/locus_roles.json,tests/fixtures/locus_settings.json,tests/fixtures/runner_control.json,tests/fixtures/runner_relay.json,tests/fixtures/residue-canary.go,.github/workflows/keeper-ci.yml	cd apps/locus/keeper && test -z "$(gofmt -l . ../../../tests/fixtures)" && go vet ./... && { go test -count=1 ./cmd/cyfr-acp/ & acp=$!; go test -race -count=1 $(go list ./... | grep -v "/cmd/cyfr-acp$"); race=$?; wait $acp && [ $race = 0 ]; }
 # The Rust rows take rustup's bin directory on PATH, where rustup and
 # `cargo install` put their tools, and read not run 69 on a host without the
 # toolchain CONTRIBUTING.md names. The test WASM fixtures' Rust recipes compile the umbrella under
@@ -105,7 +109,7 @@ handoff	test-wasm	1	900	test	apps/locus/test/support/runtime/test_wasm/**,apps/c
 # A change to the runner's program alone reaches the service's launch of
 # it: the boundary and the worker service suites run the checkout's build
 # of the program (stage-deps.sh builds a stale pair first).
-handoff	runner-launch	1	1800	test	apps/locus/runner/**,rust-toolchain.toml,wit/**	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/locus/test/locus/runtime/runner_boundary_test.exs apps/locus/test/locus/runtime/worker_service_test.exs
+handoff	runner-launch	1	1800	test	apps/locus/runner/**,rust-toolchain.toml,wit/**,apps/locus/keeper/internal/runtime/**,apps/locus/keeper/internal/runnerwire/**,apps/locus/keeper/internal/role/**	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/locus/test/locus/runtime/runner_boundary_test.exs apps/locus/test/locus/runtime/worker_service_test.exs && cd apps/locus/keeper && go test -tags directlaunch -count=1 ./internal/runtime/... ./internal/role/
 # Locus compiled and tested from its declared apps alone, as the pull
 # request's island job does.
 handoff	locus-alone	1	900	-	named	env TMPDIR="$STAGE_LOGDIR" scripts/locus-island.sh

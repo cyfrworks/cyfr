@@ -54,9 +54,17 @@ type fakeVM struct {
 	// reader running.
 	controls []net.Conn
 	// unacked leaves an asked end unacknowledged; asked is the bound it
-	// was asked within.
+	// was asked within. silent is a guest that never answers an asked end,
+	// whose VMM is killed at that bound as vm.Machine.End kills one; stuck
+	// is an end that does not end until its VMM is killed from outside.
+	// onEnd, where set, runs as an asked end begins.
 	unacked bool
 	asked   time.Duration
+	silent  bool
+	stuck   bool
+	onEnd   func()
+	// killGate, where set, holds a kill until it closes.
+	killGate chan struct{}
 	// keepControls leaves its control connections standing at its end, as
 	// a connection whose end is not yet seen; group is its VMM's group.
 	keepControls bool
@@ -106,16 +114,39 @@ func (f *fakeVM) end(how vm.Ended, cause cgroup.Cause) {
 	})
 }
 
-func (f *fakeVM) Kill() { f.end(vm.EndKilled, cgroup.NotKilled) }
+func (f *fakeVM) Kill() {
+	f.mu.Lock()
+	gate := f.killGate
+	f.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	f.end(vm.EndKilled, cgroup.NotKilled)
+}
 
 // End is acknowledged at once, unless the guest is told to leave its end
 // unacknowledged: then the VMM is killed, as vm.Machine.End kills one past
 // its bound (package vm's own tests), and the bound asked is kept.
 func (f *fakeVM) End(within time.Duration) vm.Ended {
 	f.mu.Lock()
-	unacked := f.unacked
+	unacked, silent, stuck, onEnd := f.unacked, f.silent, f.stuck, f.onEnd
 	f.asked = within
 	f.mu.Unlock()
+	if onEnd != nil {
+		onEnd()
+	}
+	switch {
+	case stuck:
+		<-f.done
+		return f.HowEnded()
+	case silent:
+		select {
+		case <-f.done:
+		case <-time.After(within):
+			f.Kill()
+		}
+		return f.HowEnded()
+	}
 	if unacked {
 		f.end(vm.EndKilled, cgroup.NotKilled)
 	} else {

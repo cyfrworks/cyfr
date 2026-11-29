@@ -992,8 +992,9 @@ defmodule Locus.DirectLauncher.Child do
     end
   end
 
-  # A runner connects with its first assignment, however long it waits
-  # for one; this process is linked to the child, and ends with it.
+  # A runner connects at its start, before its system-call filter, and the
+  # listener's backlog holds the connection until this process accepts it;
+  # this process is linked to the child, and ends with it.
   defp relay_accept(listener, owner) do
     receive do
       :go -> :ok

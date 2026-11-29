@@ -188,8 +188,10 @@ func (h *holder) named(q url.Values) (string, *peer, error) {
 	return name, p, nil
 }
 
-// relayStep: the relay the link's address names, as region=, host= and
-// port= words.
+// relayStep: the one relay the link's address names, as host= and port=
+// words. The address keeps a region's nodes and drops its number, which a
+// decoded address reads as its place in the list, so no region's number
+// is said.
 func (h *holder) relayStep(_ url.Values, say sayer) error {
 	ci, err := tailcat.ParseAddr(h.addr)
 	if err != nil {
@@ -199,7 +201,7 @@ func (h *holder) relayStep(_ url.Values, say sayer) error {
 		return fmt.Errorf("the link's address names %d relay regions, not one region of one relay", len(ci.Region))
 	}
 	n := ci.Region[0].Nodes[0]
-	say("region=%d host=%s port=%d", ci.Region[0].RegionID, n.HostName, n.DERPPort)
+	say("host=%s port=%d", n.HostName, n.DERPPort)
 	return nil
 }
 

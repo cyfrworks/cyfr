@@ -96,12 +96,22 @@ func TestAccessPublicSaysADomainThatDoesNotResolve(t *testing.T) {
 func newAccessProject(t *testing.T) *fakeStack {
 	t.Helper()
 	newInitProject(t)
+	holdShippedCompose(t)
 	s := useFakeEngine(t)
 	if err := runInit(context.Background(), initOptions{noPull: true}, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	s.locks, s.switches = 0, nil
 	return s
+}
+
+// holdShippedCompose lays the shipped docker-compose.yml down in the
+// working directory, as a CYFR's folder holds it beside its .env.
+func holdShippedCompose(t *testing.T) {
+	t.Helper()
+	if err := os.WriteFile("docker-compose.yml", shippedCompose(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // `cyfr access browser <kind>` shows the change before it makes it: who will reach
@@ -670,6 +680,26 @@ func TestAccessPreviewShowsEveryChangedField(t *testing.T) {
 	if want := "CYFR will be reached by your devices on Tailscale at https://cyfr.tail1234.ts.net.\n"; out.String() != want {
 		t.Errorf("the preview of a first join on a CYFR no one is set up on is\n%s\nwant\n%s", out.String(), want)
 	}
+	// A .env whose head could not be read has no old address to compare:
+	// the list is what follows if the address changes, and says so.
+	out.Reset()
+	printPreview(&out, access.Preview{New: local, NewWords: access.Describe(local, testPrivate), AddressChanges: []string{"Every browser signs in again."}}, true)
+	if want := "CYFR will be reached from this computer at " + testPrivate + ".\ncyfr could not read the address .env had, so it cannot say whether the address changes. If it does:\n  1. Every browser signs in again.\n" + access.AccountsUnchanged + "\n"; out.String() != want {
+		t.Errorf("the preview from an unreadable .env is\n%s\nwant\n%s", out.String(), want)
+	}
+	// A proxy shows the trust it takes from .env when none is stated, even
+	// from a .env whose head could not be read.
+	proxy := access.Head{Browser: access.BrowserProxy, Host: "cyfr.example.com", PublicURL: "https://cyfr.example.com", Port: 4000, Publish: access.DefaultPublish}
+	for _, p := range []access.Preview{
+		{Old: local, OldWords: access.Describe(local, testPrivate), New: proxy, NewWords: access.Describe(proxy, testPrivate), TrustHeld: "3 proxies"},
+		{New: proxy, NewWords: access.Describe(proxy, testPrivate), TrustHeld: "3 proxies"},
+	} {
+		out.Reset()
+		printPreview(&out, p, false)
+		if want := "  Proxies whose forwarded headers CYFR trusts: 3 proxies, as .env states\n"; !strings.Contains(out.String(), want) {
+			t.Errorf("the preview of a proxy that states no trust is\n%s\nwant it to hold\n%s", out.String(), want)
+		}
+	}
 	// Leaving a domain closes its ports.
 	public := access.Head{Browser: access.BrowserDomain, Host: "cyfr.example.com", PublicURL: "https://cyfr.example.com", Port: 4000, ACMEEmail: "ops@example.com", Profiles: []string{access.BrowserDomain}}
 	out.Reset()
@@ -1098,5 +1128,46 @@ func TestAccessBrowserProxy(t *testing.T) {
 	}
 	if got, ok := projectEnv(t).value("CYFR_PROXY_PUBLISH"); ok {
 		t.Errorf("none keeps CYFR_PROXY_PUBLISH=%q", got)
+	}
+}
+
+// cyfr access browser changes how CYFR is reached only with this
+// computer's own Docker answering, as setup's run and the app's change
+// require, in setup's sentence, before anything is locked or written.
+func TestAccessBrowserNeedsDockerHere(t *testing.T) {
+	s := newAccessProject(t)
+	saved := machine
+	t.Cleanup(func() { machine = saved })
+	machine.dockerHere = func(context.Context) (bool, error) { return false, nil }
+	before, err := os.ReadFile(".env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, true, &bytes.Buffer{})
+	want := "Docker here runs containers on another computer, so CYFR cannot be set up on this one with it. Nothing was written"
+	after, _ := os.ReadFile(".env")
+	if err == nil || err.Error() != want || s.locks != 0 || len(s.switches) != 0 || !bytes.Equal(before, after) {
+		t.Fatalf("with Docker elsewhere cyfr access browser answered %v after %d locks and %d switches", err, s.locks, len(s.switches))
+	}
+}
+
+// A folder whose .env has no compose file beside it is refused before
+// anything is read or changed, naming what is missing and what to run.
+func TestAccessBrowserNeedsAComposeFile(t *testing.T) {
+	s := newAccessProject(t)
+	for _, name := range access.ComposeMainFiles {
+		if err := os.Remove(name); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+	before, err := os.ReadFile(".env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, true, &bytes.Buffer{})
+	want := "There is no CYFR in this directory, so nothing was changed: it holds no compose file (compose.yaml, compose.yml, docker-compose.yml, docker-compose.yaml). Run 'cyfr access browser' in CYFR's directory, the one that holds its docker-compose.yml, or 'cyfr init' here to make one"
+	after, _ := os.ReadFile(".env")
+	if err == nil || err.Error() != want || s.locks != 0 || len(s.switches) != 0 || !bytes.Equal(before, after) {
+		t.Fatalf("with no compose file cyfr access browser answered %v after %d locks and %d switches", err, s.locks, len(s.switches))
 	}
 }

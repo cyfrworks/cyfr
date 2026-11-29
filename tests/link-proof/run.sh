@@ -61,6 +61,14 @@
 #                link would then name, the link service started again, and
 #                then made again with its volume kept, serves on its kept
 #                region, and the endpoint holds the link it held before
+#   restored     cyfr backup's snapshot holds the kept region; with cyfr
+#                and the link stopped, the link's container gone and its
+#                volume removed, as on another machine, cyfr restore puts
+#                the region back through a one-off run of the link service
+#                (its user, its seccomp profile, its read-only root, a
+#                volume compose makes anew), and the link service, which
+#                would now choose the second region, serves on the kept
+#                one: the endpoint holds the link it held before
 #
 # The project is the run's own: its name, its directory under TMPDIR and
 # each container the run starts beside it are named for the run, under
@@ -376,8 +384,10 @@ docker run -d --name "$CLIENT" --network "${RUN}_link" \
 client_holds() { LOGGED='^holding$' logged docker logs "$CLIENT"; }
 await "the client to hold" 30 client_holds
 relay="$(docker exec "$CLIENT" /link-proof ask relay)" || fail "the client read no relay from the link: $relay"
-[ "$relay" = "region=$REGION host=$RELAY_HOST port=443" ] || fail "the link's address names the relay $relay, not the stand-in's"
-ok "the link names the stand-in's relay, $RELAY_HOST:443 in region $REGION, in its own address"
+# The address carries the region's one node, not its number: the region
+# the link serves on is the service's line's and its volume's, above.
+[ "$relay" = "host=$RELAY_HOST port=443" ] || fail "the link's address names the relay $relay, not the stand-in's"
+ok "the link names the stand-in's relay, $RELAY_HOST:443, as its address's one relay"
 
 step "socket: the tunnel listener's socket opens to the two containers' user alone"
 status="$(through_socket "$READY")" || fail "the image's user in cyfr could not ask the tunnel listener's socket: $status"
@@ -480,12 +490,35 @@ ok "started again, the link service serves on relay region $REGION, and the endp
 id="$(compose ps -q link)"
 compose up -d --no-deps --force-recreate link >"$WORK/remade.log" 2>&1 || fail "the link service was not made again: $(tail -n 20 "$WORK/remade.log")"
 [ "$(compose ps -q link)" != "$id" ] || fail "the link service's container was not made again"
-served() { [ "$(starts)" -ge 1 ]; }
-await "the new link container to serve" 90 served
+serves_anew() { [ "$(starts)" -ge 1 ]; }
+await "the new link container to serve" 90 serves_anew
 same_link "a new container of the link service"
 ok "made again with its volume kept, the link service serves on relay region $REGION, and the endpoint holds the link it held before"
 offered="$(compose logs --no-log-prefix standin | grep -c ' next$' || true)"
 [ "$offered" -ge $((maps + 2)) ] || fail "the stand-in served its second map to $((offered - maps)) start(s) of the link, not both"
 ok "both starts were served the map a start that chooses its region would have taken region $NEXT from"
+
+step "restored: a snapshot carries the region, and a restore where the link's volume is gone keeps the link"
+cyfr_cli backup </dev/null >"$WORK/backup.log" 2>&1 || fail "cyfr backup failed: $(tail -n 30 "$WORK/backup.log")"
+snapshot="$(find "$WORK/backups" -mindepth 1 -maxdepth 1 -type d | sort | tail -1)"
+[ -f "$snapshot/snapshot.json" ] || fail "cyfr backup left no complete snapshot: $(tail -n 30 "$WORK/backup.log")"
+[ "$(cat "$snapshot/link-region" 2>/dev/null)" = "$REGION" ] ||
+  fail "the snapshot's link-region holds $(cat "$snapshot/link-region" 2>/dev/null || echo nothing), not the kept region $REGION"
+same_link "cyfr backup"
+ok "cyfr backup's snapshot holds the kept relay region $REGION, and the stack it started again holds the link it held before"
+# As on another machine: no link container and no link-state volume. The
+# stand-in still offers region $NEXT to a start that chooses.
+compose stop cyfr link >"$WORK/stop.log" 2>&1 || fail "cyfr and the link did not stop: $(tail -n 20 "$WORK/stop.log")"
+compose rm --force link >>"$WORK/stop.log" 2>&1 || fail "the link's container was not removed: $(tail -n 20 "$WORK/stop.log")"
+docker volume rm "${RUN}_link-state" >/dev/null || fail "the volume ${RUN}_link-state was not removed"
+cyfr_cli restore "$snapshot" </dev/null >"$WORK/restore.log" 2>&1 || fail "cyfr restore failed: $(tail -n 40 "$WORK/restore.log")"
+grep -q "Putting the link's relay region back" "$WORK/restore.log" || fail "cyfr restore put no region back: $(tail -n 40 "$WORK/restore.log")"
+same_link "cyfr restore with the link's volume gone"
+kept="$(compose exec -T link stat -c '%U %a %s' /var/lib/cyfr-link/region </dev/null)" || fail "the restored region file does not read: $kept"
+[ "$kept" = "app 600 $((${#REGION} + 1))" ] || fail "the restored region file is '$kept' (owner, mode, size), not the link service's user's own"
+[ "$(compose exec -T link cat /var/lib/cyfr-link/region </dev/null)" = "$REGION" ] || fail "the restored region file does not hold $REGION"
+left="$(docker ps -a --filter "label=com.docker.compose.project=$RUN" --filter "label=com.docker.compose.oneoff=True" --format '{{.Names}}')"
+[ -z "$left" ] || fail "the restore left a one-off container: $left"
+ok "restored into a volume compose made anew, the region file is the link service's user's, the link serves on relay region $REGION, and the endpoint holds the link it held before"
 
 step "every step held"

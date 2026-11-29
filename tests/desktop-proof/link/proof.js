@@ -128,9 +128,13 @@ async function linkPhase() {
     "the device's confirmation window")
   await waitFor(() => js(confirm.webContents, `!!document.querySelector('form[action="/confirm/decide"]')`), "the confirmation page")
   await submit(confirm.webContents, "/confirm/decide", {secret: passphrase}, 'button[value="confirm"]')
+  // The installation's row is named by its code, the one the chooser
+  // showed in groups of four.
+  const named = "CYFR app " + first.code.replaceAll(" ", "")
   const installs = await waitFor(() => js(w.webContents, `(() => { const n = [...document.querySelectorAll('[data-test="pairing-client-name"]')]
-    .map((x) => x.textContent.trim()).filter((t) => t === "CYFR app"); return n.length ? n : null })()`), "the installation on Devices")
-  row("approved", installs.length === 1, "Devices takes the pasted request, confirmed on this device, and lists the installation", {installs})
+    .map((x) => x.textContent.trim()).filter((t) => t.startsWith("CYFR app")); return n.length ? n : null })()`), "the installation on Devices")
+  row("approved", installs.length === 1 && installs[0] === named,
+    "Devices takes the pasted request, confirmed on this device, and lists the installation by the code it showed", {installs, named})
 
   // prism: the private address pressed on the rail is let in through the
   // link: its account service asked about as any CYFR's, the device's

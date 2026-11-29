@@ -24,6 +24,7 @@ type vectors struct {
 		TailnetNames []nameVector `json:"tailnet_names"`
 		NodeIDs      []nameVector `json:"node_ids"`
 		Domains      []nameVector `json:"domains"`
+		ProxyHosts   []nameVector `json:"proxy_hosts"`
 	} `json:"names"`
 	Words []wordsVector `json:"words"`
 }
@@ -111,7 +112,8 @@ func readVectors(t *testing.T) vectors {
 		t.Fatalf("decode access.json: %v", err)
 	}
 	if len(v.Derive) == 0 || len(v.Boot) == 0 || len(v.Profiles) == 0 || len(v.Words) == 0 ||
-		len(v.Names.TailnetNames) == 0 || len(v.Names.NodeIDs) == 0 || len(v.Names.Domains) == 0 {
+		len(v.Names.TailnetNames) == 0 || len(v.Names.NodeIDs) == 0 || len(v.Names.Domains) == 0 ||
+		len(v.Names.ProxyHosts) == 0 {
 		t.Fatal("access.json has an empty or missing section")
 	}
 	return v
@@ -158,6 +160,7 @@ func TestNamesVectors(t *testing.T) {
 		{"TailnetName", TailnetName, v.Names.TailnetNames},
 		{"NodeID", NodeID, v.Names.NodeIDs},
 		{"PublicDomain", PublicDomain, v.Names.Domains},
+		{"ProxyHost", ProxyHost, v.Names.ProxyHosts},
 	} {
 		var valid, invalid int
 		for _, c := range set.cases {

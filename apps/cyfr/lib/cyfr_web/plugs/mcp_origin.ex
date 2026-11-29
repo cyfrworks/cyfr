@@ -26,10 +26,12 @@ defmodule CyfrWeb.Plugs.MCPOrigin do
   Beside it, `CYFR_MCP_ALLOWED_ORIGINS` names extras
   (`Cyfr.RuntimeConfig.mcp_extra_origins/0`), where a localhost origin
   without a port admits that origin on any port.
+
+  A rejected origin is logged by `CyfrWeb.Ingress.log_refused_origin/3`,
+  quoted, cut and a few lines a minute at most, as a client wrote it.
   """
 
   import Plug.Conn
-  require Logger
 
   @default_errors CyfrWeb.ApiError
 
@@ -40,10 +42,16 @@ defmodule CyfrWeb.Plugs.MCPOrigin do
 
     case get_req_header(conn, "origin") do
       [origin | _] ->
-        if valid_origin?(origin, Sanctum.address(Sanctum.ClientIp.ingress(conn))) do
+        ingress = Sanctum.ClientIp.ingress(conn)
+
+        if valid_origin?(origin, Sanctum.address(ingress)) do
           conn
         else
-          Logger.warning("[MCP Origin] Rejected origin: #{origin}")
+          CyfrWeb.Ingress.log_refused_origin(
+            {:mcp, ingress},
+            origin,
+            &"[MCP Origin] Rejected origin: #{&1}"
+          )
 
           errors.halt(conn, 403, :origin_rejected, "Origin not allowed: #{origin}")
         end

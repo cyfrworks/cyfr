@@ -76,7 +76,9 @@ runner's own uid, outside that namespace, may not):
 - `spawn`: the shipped service fills its warm floor; every runner runs under a
   pooled uid whose user namespace maps only that uid and gid to themselves
   with setgroups denied, and holds no capability in any of the five sets,
-  with no_new_privs.
+  with no_new_privs; and runs in seccomp's filter mode under two filters of
+  its own (apps/locus/runner, `cyfr_runner::filter`: clone3 answered ENOSYS,
+  and its list) above the ones every spawn has.
 - `cgroup`: every runner is in its own group, /keeper-<uid>, at its bound.
 - `network`: every runner's network and user namespaces are not the
   service's; its namespace has one interface, the loopback, and no route.
@@ -1063,7 +1065,7 @@ def runner_facts(stack, runner):
     pid = runner["pid"]
     script = (f"echo uid_map=$(cat /proc/{pid}/uid_map); echo gid_map=$(cat /proc/{pid}/gid_map); "
               f"echo setgroups=$(cat /proc/{pid}/setgroups); echo cgroup=$(cat /proc/{pid}/cgroup); "
-              f"grep -E \"^(Cap(Inh|Prm|Eff|Bnd|Amb)|NoNewPrivs|Groups):\" /proc/{pid}/status | tr -d \"\\t\" | sed \"s/:/=/\"; "
+              f"grep -E \"^(Cap(Inh|Prm|Eff|Bnd|Amb)|NoNewPrivs|Groups|Seccomp|Seccomp_filters):\" /proc/{pid}/status | tr -d \"\\t\" | sed \"s/:/=/\"; "
               f"echo net=$(readlink /proc/{pid}/ns/net); echo user=$(readlink /proc/{pid}/ns/user); "
               f"echo ipc=$(readlink /proc/{pid}/ns/ipc); "
               f"echo interfaces=$(tail -n +3 /proc/{pid}/net/dev | cut -d: -f1 | tr -d \" \" | tr \"\\n\" \" \"); "
@@ -1078,6 +1080,15 @@ def runner_facts(stack, runner):
         else:
             facts[key] = " ".join(value.split())
     return facts
+
+
+def service_filters(stack):
+    """How many seccomp filters the service's process runs under: the container's profile and the keeper's space
+    filter, which every role process and spawn has (`/proc/PID/status`' Seccomp_filters)."""
+    beam = stack.service_beam_pid()
+    out = read_output(stack.observe(f"sed -n 's/^Seccomp_filters:[[:space:]]*//p' /proc/{beam}/status"),
+                      "the service's filters").strip()
+    return int(out) if out.isdigit() else None
 
 
 def service_namespaces(stack):
@@ -1098,6 +1109,12 @@ def assert_isolated(stack, runner, label):
     expect(all(facts.get(s) == NO_CAPS for s in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"))
            and facts.get("NoNewPrivs") == "1" and facts.get("Groups") == "",
            f"{label}: runner uid {uid} holds no capability in any of the five sets, no group, with no_new_privs", facts)
+    # The runner's own filter (apps/locus/runner, `cyfr_runner::filter`) is two programs above what every spawn
+    # runs under: clone3 answered ENOSYS, and its list.
+    beneath = service_filters(stack)
+    expect(facts.get("Seccomp") == "2" and beneath is not None and facts.get("Seccomp_filters") == str(beneath + 2),
+           f"{label}: runner uid {uid} runs in seccomp's filter mode under {facts.get('Seccomp_filters')} filters: "
+           f"the {beneath} every spawn has and its own two", {"runner": facts, "beneath": beneath})
     return facts
 
 

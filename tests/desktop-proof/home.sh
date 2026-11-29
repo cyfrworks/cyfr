@@ -204,6 +204,29 @@ link_cell() {
   identity_env "$cell" CYFR_LINK on
   identity_env "$cell" CYFR_LINK_SOCKET "$cell/link/endpoint.sock"
 }
+# The relay network's interfaces on this host, its bridge and the stand-in's
+# port, each holding its IPv6 link-local address, none of them still
+# tentative, or with IPv6 off. The kernel gives each its address a second or
+# two after the stand-in joins (duplicate address detection), and the
+# client runs on this host's network, where Chromium fails a load in flight
+# as an address comes (ERR_NETWORK_CHANGED): so nothing of the client
+# starts before these have settled.
+relay_settled() {
+  local bridge dev ports i settled
+  bridge="br-$(docker network inspect -f '{{.Id}}' "$CELLS-relay" | cut -c1-12)"
+  ip link show dev "$bridge" >/dev/null 2>&1 || fail "the relay network has no bridge $bridge on this host"
+  for i in $(seq 300); do
+    ports="$(ip -o link show master "$bridge" | awk -F': ' '{sub(/@.*/, "", $2); print $2}')"
+    settled="$([ -n "$ports" ] && echo 1)"
+    for dev in "$bridge" $ports; do
+      [ "$(cat "/proc/sys/net/ipv6/conf/$dev/disable_ipv6" 2>/dev/null)" != 1 ] || continue
+      if [ -z "$(ip -6 -o addr show dev "$dev" scope link)" ] || [ -n "$(ip -6 -o addr show dev "$dev" tentative)" ]; then settled=""; fi
+    done
+    [ -z "$settled" ] || return 0
+    [ "$i" -lt 300 ] || fail "the relay network's interfaces held no settled link-local address within 30 s"
+    sleep 0.1 # sleep-ok: polls the kernel's address detection, which no event here announces
+  done
+}
 link_start() {
   local cell="$1" i
   mkdir -p "$WORK/relay" "$WORK/bin"
@@ -220,6 +243,7 @@ link_start() {
   done
   RELAY_IP="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$CELLS-relay\").IPAddress}}" "$CELLS-relay-standin")"
   [[ "$RELAY_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "the relay stand-in has no address"
+  relay_settled
   cp "$WORK/relay/ca.pem" "$FIXTURE/relay.pem"
   docker run -d --name "$CELLS-link" --network host --user "$(id -u):$(id -g)" \
     --add-host "tailcat.dev:$RELAY_IP" --add-host "relay.link-proof.test:$RELAY_IP" \
@@ -229,15 +253,19 @@ link_start() {
     -e "CYFR_LINK_SOCKET=$cell/link/endpoint.sock" -e "CYFR_PORT=$(cell_port "$cell")" \
     --entrypoint /usr/local/bin/cyfr-link "$IMAGE" >/dev/null
   # The link the cell holds once the service's control channel is open
-  # (Sanctum.Link.link/0), the release's own answer.
+  # (Sanctum.Link.link/0), the release's own answer: its one line in the
+  # form of a link, as the release's remote shell prints lines of its own
+  # before it (a socket library's warning).
   LINK_FILE="$WORK/link.txt"
+  local held
   for i in $(seq 60); do
-    cell_cyfr "$cell" rpc 'IO.puts(Sanctum.Link.link() || "")' >"$LINK_FILE" 2>/dev/null || true
-    grep -q '^cyfr://link/1/' "$LINK_FILE" && break
+    held="$(cell_cyfr "$cell" rpc 'IO.puts("LINK=" <> (Sanctum.Link.link() || ""))' 2>/dev/null | sed -n 's|^LINK=\(cyfr://link/1/\)|\1|p')" || true
+    [ "$(printf '%s' "$held" | grep -c .)" -eq 1 ] && break
     [ "$i" -lt 60 ] || { docker logs "$CELLS-link" 2>&1 | tail -n 20 >&2; fail "the cell held no link within 60 s"; }
     sleep 1 # sleep-ok: polls the release's own answer, which no event announces
   done
-  LOG_SECRETS+=("$(head -n 1 "$LINK_FILE")")
+  printf '%s\n' "$held" >"$LINK_FILE"
+  LOG_SECRETS+=("$held")
   printf '%s %s\n' "$(cell_value "$cell" CYFR_LINK_PUBLIC)" "$(cell_port "$cell")" >"$LINK_FILE.public"
 }
 

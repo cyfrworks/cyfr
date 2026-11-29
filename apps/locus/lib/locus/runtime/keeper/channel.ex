@@ -236,6 +236,20 @@ defmodule Locus.Runtime.Keeper.Channel do
     channel
   end
 
+  # The kernel ended the runner for a system call outside its own filter
+  # (apps/locus/runner, `cyfr_runner::filter`): a call the list lacks, or a
+  # guest past the WebAssembly sandbox. Either is worth a report, so it is
+  # told apart from every other end.
+  defp observe(channel, {:exited, {:signal, "SIGSYS"} = exit, _memory}) do
+    Logger.error(
+      "[Locus.Runtime.Keeper.Channel] runner #{channel.runner} was ended by SIGSYS, a system call " <>
+        "outside its filter: a call its list lacks or a guest past its sandbox, either worth a " <>
+        "report (spawn #{channel.spawn_id}, #{format_exit(exit)})"
+    )
+
+    channel
+  end
+
   defp observe(channel, _event), do: channel
 
   defp format_exit({:signal, signal}), do: "signal #{signal}"

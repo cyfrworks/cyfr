@@ -315,9 +315,16 @@ defmodule PrismWeb.FilesLiveTest do
   end
 
   test "a shaped folder says so, and a shipped unit refuses to go in words", %{conn: conn} do
-    {_view, html} = mount_athanor(conn, "/files?p=components")
+    {view, html} = mount_athanor(conn, "/files?p=components")
     assert html =~ ~r/>\s*shaped\s*</
-    assert html =~ "Components page"
+
+    # The page it sends a person to is a link: the lite view's menu and
+    # Search leave Components out.
+    assert has_element?(
+             view,
+             ~s(a[data-test="files-components-page"][href$="/components"]),
+             "the Components page"
+           )
 
     {view, html} = mount_athanor(conn, "/files?p=aqua")
     assert html =~ ~r/>\s*shaped\s*</

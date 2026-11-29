@@ -30,7 +30,7 @@ defmodule Prima.KeeperProtocolTest do
            |> File.read!()
            |> Jason.decode!()
 
-  @categories ~w(reserved_env_prefixes reserved_env signals bounds request_bounds rlimits kept_unbounded_rlimits frames control_frames relay_frames relay_streams valid_requests invalid_requests replies home_requests home_replies home_elsewhere packs_requests packs_replies invalid_replies pack_bounds pack_waits pack_archive pack_paths)
+  @categories ~w(reserved_env_prefixes reserved_env signals bounds request_bounds rlimits kept_unbounded_rlimits frames control_frames relay_frames relay_streams valid_requests invalid_requests replies home_requests home_replies home_elsewhere packs_requests packs_replies invalid_replies pack_bounds pack_waits pack_archive pack_paths athanor_ids)
 
   @request_types %{
     "place" => :place,
@@ -274,6 +274,17 @@ defmodule Prima.KeeperProtocolTest do
 
       for category <- @categories do
         assert @vectors[category] not in [nil, []], "#{category} is empty"
+      end
+    end
+
+    test "hold the athanor id's grammar to Prima.RunnerControl's, which the keeper and the cyfr command hold too" do
+      ids = @vectors["athanor_ids"]
+
+      for {list, want} <- [{ids["valid"], true}, {ids["invalid"], false}], id <- list do
+        raw = Base.decode16!(id["hex"], case: :lower)
+
+        assert Regex.match?(RunnerControl.athanor_id_pattern(), raw) == want,
+               "athanor_id_pattern/0 on #{id["why"]} (#{inspect(raw)}): want #{want}"
       end
     end
 
