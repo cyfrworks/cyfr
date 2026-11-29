@@ -1725,6 +1725,30 @@ defmodule PrismWeb.SystemLayer do
     end)
   end
 
+  # An installation of the CYFR app allowed onto the device list: a pasted
+  # request is approved as it is; a typed code is resolved once, and the
+  # person approves the request it named after comparing its check
+  # (`Sanctum.Pairing.resolve/2`).
+  def handle_event("pairing_install", %{"prompt" => id, "entry" => entry}, socket)
+      when is_binary(entry) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      case open(socket, id, [:pairing]) do
+        {:ok, prompt} -> {:noreply, pairing_install(socket, prompt, entry)}
+        :none -> {:noreply, socket}
+      end
+    end)
+  end
+
+  def handle_event("pairing_approve", %{"id" => id, "request" => request}, socket)
+      when is_binary(request) do
+    CyfrWeb.ContextGuard.guard(socket, fn socket ->
+      case open(socket, id, [:pairing]) do
+        {:ok, prompt} -> {:noreply, pairing_change(socket, prompt, {:pairing_approve, request})}
+        :none -> {:noreply, socket}
+      end
+    end)
+  end
+
   # A passkey of the person's account confirms at the account pages, in a
   # new tab, with the record's request this CYFR mints.
   def handle_event("prove_passkey", %{"ref" => ref}, socket) do
@@ -2617,6 +2641,48 @@ defmodule PrismWeb.SystemLayer do
 
       {:done, {:error, reason}, socket} ->
         refuse(socket, prompt, reason, Ops.error_message(reason))
+    end
+  end
+
+  # An installation's request, approved afresh; then the list read again.
+  defp pairing_change(socket, prompt, {:pairing_approve, request} = repeat) do
+    case layer_call(socket, prompt, repeat, "pairing/approve", %{"request" => request}) do
+      {:asked, socket} ->
+        socket
+
+      {:done, {:ok, _approved}, socket} ->
+        socket
+        |> assign(
+          :pairing,
+          Map.merge(pairing_of(socket, prompt), %{clients: clients(socket), install: nil})
+        )
+        |> assign(:error, nil)
+
+      {:done, {:error, reason}, socket} ->
+        refuse(socket, prompt, reason, Ops.error_message(reason))
+    end
+  end
+
+  defp pairing_install(socket, prompt, entry) do
+    case Sanctum.Link.request_key(entry) do
+      {:ok, _peer} ->
+        pairing_change(socket, prompt, {:pairing_approve, String.trim(entry)})
+
+      :error ->
+        case Ops.call_tool(socket.assigns.context, "pairing/resolve", %{"code" => entry}) do
+          {:ok, %{request: request, check: check}} ->
+            socket
+            |> assign(
+              :pairing,
+              Map.put(pairing_of(socket, prompt), :install, %{request: request, check: check})
+            )
+            |> assign(:error, nil)
+
+          {:error, reason} ->
+            socket
+            |> assign(:pairing, Map.put(pairing_of(socket, prompt), :install, nil))
+            |> refuse(prompt, reason, Ops.error_message(reason))
+        end
     end
   end
 

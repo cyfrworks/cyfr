@@ -114,6 +114,29 @@ defmodule Sanctum.Link do
 
   def via(_entry, _peer), do: nil
 
+  @doc """
+  `via/2` read from the store, never the memo: for a write that must see
+  an install row its own transaction made, a device paired in the same
+  admission that set up its person through the tunnel
+  (`Sanctum.DeviceUnlock.pair/4`). A store that does not answer is
+  `:none`, which issues nothing.
+  """
+  @spec installed(Sanctum.entry() | nil, ClientIp.peer() | nil) :: String.t() | nil | :none
+  def installed(:tunnel, peer) do
+    with true <- ClientIp.peer?(peer),
+         {:ok, %{id: install}} <-
+           Arca.PairedClients.standing_install(
+             Prima.Actor.system(),
+             Base.decode16!(peer, case: :lower)
+           ) do
+      install
+    else
+      _none -> :none
+    end
+  end
+
+  def installed(_entry, _peer), do: nil
+
   # A reach read from the store, memoized for what the session memo is
   # bound to. A store that does not answer refuses, and is not memoized.
   defp memoized(peer) do

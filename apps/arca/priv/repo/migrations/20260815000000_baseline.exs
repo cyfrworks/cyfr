@@ -570,8 +570,13 @@ defmodule Arca.Repo.Migrations.Baseline do
       create constraint(:paired_clients, install_is_key.name, check: install_is_key.expr)
     end
 
-    # A credential is one client in its athanor.
-    create unique_index(:paired_clients, [:athanor_id, :source_kind, :source_id])
+    # A credential is one client in its athanor. An installation is held
+    # by its key alone (below): a revoked install row, one allowed again,
+    # leaves its key free for the approval that lists it anew.
+    create unique_index(:paired_clients, [:athanor_id, :source_kind, :source_id],
+             where: "source_kind <> 'install'"
+           )
+
     # A person holds at most one row of a device key that is active or
     # removed in an athanor: a second hello of the key finds that row, and
     # a removed one keeps the key out until it is allowed again.

@@ -2021,7 +2021,14 @@ defmodule Sanctum.QuestionsTest do
 
       {:ok, device_key} = Prima.Identity.Key.new(alg: :ed25519, kind: :device, pub: pub)
       client_id = Prima.UUID7.generate_id("pcl")
-      holder = Map.merge(Sanctum.Test.Devices.holder(), %{client_id: client_id, entry: :loopback})
+
+      holder =
+        Map.merge(Sanctum.Test.Devices.holder(), %{
+          client_id: client_id,
+          entry: :loopback,
+          peer: nil
+        })
+
       :ok = Sanctum.DeviceUnlock.pair(%{id: user.id}, holder, device_key, account.head)
 
       {:ok, %{certificate: bytes}} =

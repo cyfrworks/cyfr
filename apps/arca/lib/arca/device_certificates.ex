@@ -61,8 +61,9 @@ defmodule Arca.DeviceCertificates do
   person's account, the device key's `:kid` and the `:head` it was issued
   under, `:device_public_key`, `:issuing_home`, `:audience_home`,
   `:not_before`, `:expires_at`, the signed `:certificate` bytes and their
-  `:digest`. Refusals: `:client_not_active` (no standing client of that
-  person), `:no_device_key` (the client was paired without one),
+  `:digest`, and `:via`, the install row it was issued through, or none.
+  Refusals: `:client_not_active` (no standing client of that person, or
+  the install row `via` no longer stands), `:no_device_key` (the client was paired without one),
   `:device_key_mismatch` (the client's device key is another),
   `:stale_head` (the head is not the cached head of the person's
   account, or the identifier is not their account's),
@@ -333,6 +334,31 @@ defmodule Arca.DeviceCertificates do
   end
 
   defp record_for_client(athanor_id, row) do
+    with :ok <- install_stands(row), do: record_standing(athanor_id, row)
+  end
+
+  # A certificate issued through an installation is recorded only while
+  # its install row stands, locked before the client's row, in the order
+  # an installation's removal takes them (`Arca.PairedClients.remove/2`):
+  # a removal that commits first refuses it, and one that starts later
+  # waits and revokes it.
+  # arca:unscoped-ok the install row the issuing entry named, by its id alone: reach is decided before any athanor.
+  defp install_stands(%{via: via}) when is_binary(via) do
+    from(p in PairedClient,
+      where: p.id == ^via and p.source_kind == "install" and p.standing == "active",
+      select: p.id
+    )
+    |> QueryHelpers.for_update()
+    |> Arca.Repo.one()
+    |> case do
+      nil -> {:error, :client_not_active}
+      _id -> :ok
+    end
+  end
+
+  defp install_stands(_row), do: :ok
+
+  defp record_standing(athanor_id, row) do
     standing =
       from(p in PairedClient,
         where:

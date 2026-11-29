@@ -72,7 +72,11 @@ defmodule PrismWeb.DeviceUnlockController do
   def redeem(conn, %{"ticket" => ticket}) when is_binary(ticket) do
     conn = private_headers(conn)
 
-    case Sanctum.DeviceUnlock.redeem(ticket, Sanctum.ClientIp.ingress(conn)) do
+    case Sanctum.DeviceUnlock.redeem(
+           ticket,
+           Sanctum.ClientIp.ingress(conn),
+           Sanctum.ClientIp.peer(conn)
+         ) do
       {:ok, %{token: token}} ->
         SignInResponse.respond(conn, :proceed, session: {:token, token})
 

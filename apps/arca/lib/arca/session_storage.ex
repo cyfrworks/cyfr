@@ -334,33 +334,42 @@ defmodule Arca.SessionStorage do
   (`delete_client_sessions/2`), before the proof or after, and the
   ticket's redemption activates it (`activate_client_session/3`); whether
   a lock happened is this row's absence, never a cache entry's. Written under
-  the member's slot (`Arca.Repo.owned/2`).
+  the member's slot (`Arca.Repo.owned/2`). With `attrs.via`, the install
+  row the unlock came through, the session is good through that
+  installation alone, and is reserved only while that row stands
+  (`:client_not_active` otherwise), under its lock, as a session made
+  through it is.
   """
   @spec reserve_client_session(String.t(), map()) ::
-          :ok | {:error, :not_owner | :database_error}
+          :ok | {:error, :client_not_active | :not_owner | :database_error}
   def reserve_client_session("ses_" <> _ = id, %{client_id: client_id} = attrs)
       when is_binary(client_id) do
     Arca.Repo.owned("Arca.SessionStorage.reserve_client_session", fn ->
-      row = %{
-        id: id,
-        token_hash: :crypto.strong_rand_bytes(32),
-        user_id: attrs.user_id,
-        email: attrs[:email],
-        provider: @reserved,
-        address: attrs.address,
-        athanor_id: attrs[:athanor_id],
-        client_id: client_id,
-        expires_at: usec(attrs.expires_at),
-        inserted_at: Arca.ServerMetaStorage.now!()
-      }
-
-      {1, _} = Arca.Repo.insert_all(Session, [row])
-      {:ok, :reserved}
+      with :ok <- install_stands(attrs), do: reserved(id, client_id, attrs)
     end)
     |> case do
       {:ok, :reserved} -> :ok
       {:error, reason} -> {:error, reason}
     end
+  end
+
+  defp reserved(id, client_id, attrs) do
+    row = %{
+      id: id,
+      token_hash: :crypto.strong_rand_bytes(32),
+      user_id: attrs.user_id,
+      email: attrs[:email],
+      provider: @reserved,
+      address: attrs.address,
+      via: attrs[:via],
+      athanor_id: attrs[:athanor_id],
+      client_id: client_id,
+      expires_at: usec(attrs.expires_at),
+      inserted_at: Arca.ServerMetaStorage.now!()
+    }
+
+    {1, _} = Arca.Repo.insert_all(Session, [row])
+    {:ok, :reserved}
   end
 
   @doc """

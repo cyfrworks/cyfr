@@ -180,9 +180,11 @@ const (
 	OauthList               = "list"
 	OauthSetClient          = "set_client"
 	PairingAllowAgain       = "allow_again"
+	PairingApprove          = "approve"
 	PairingList             = "list"
 	PairingRemove           = "remove"
 	PairingRenew            = "renew"
+	PairingResolve          = "resolve"
 	PairingWaiting          = "waiting"
 	PolicyLogCorrelate      = "correlate"
 	PolicyLogGet            = "get"
@@ -326,7 +328,7 @@ var Actions = map[string][]string{
 	"mcp_servers":         {"create", "delete", "disable", "enable", "get", "list", "open", "refresh", "reset_home", "restart", "test", "update"},
 	"notes":               {"forget", "keep", "list", "pin", "read", "search"},
 	"oauth":               {"delete_client", "list", "set_client"},
-	"pairing":             {"allow_again", "list", "remove", "renew", "waiting"},
+	"pairing":             {"allow_again", "approve", "list", "remove", "renew", "resolve", "waiting"},
 	"policy_log":          {"correlate", "get", "list"},
 	"profile":             {"commit", "grant", "grants", "list", "plan", "preview", "publish", "revoke"},
 	"question":            {"answer", "answers", "forget", "pending", "set"},
@@ -2568,6 +2570,21 @@ func (args PairingAllowAgainArgs) MarshalJSON() ([]byte, error) {
 	}{Action: PairingAllowAgain, fields: fields(args)})
 }
 
+// PairingApproveArgs carries arguments for pairing.approve.
+type PairingApproveArgs struct {
+	// approve: the installation's whole request, cyfr-join/1/<key>
+	Request string `json:"request"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args PairingApproveArgs) MarshalJSON() ([]byte, error) {
+	type fields PairingApproveArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: PairingApprove, fields: fields(args)})
+}
+
 // PairingListArgs carries arguments for pairing.list.
 type PairingListArgs struct {
 }
@@ -2636,6 +2653,21 @@ func (args *PairingRenewArgsProof) UnmarshalJSON(data []byte) error {
 	}
 	*args = PairingRenewArgsProof(value)
 	return nil
+}
+
+// PairingResolveArgs carries arguments for pairing.resolve.
+type PairingResolveArgs struct {
+	// resolve: the 16-character code the installation shows
+	Code string `json:"code"`
+}
+
+// MarshalJSON supplies the operation's fixed action discriminator.
+func (args PairingResolveArgs) MarshalJSON() ([]byte, error) {
+	type fields PairingResolveArgs
+	return json.Marshal(struct {
+		Action string `json:"action"`
+		fields
+	}{Action: PairingResolve, fields: fields(args)})
 }
 
 // PairingWaitingArgs carries arguments for pairing.waiting.

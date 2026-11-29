@@ -48,12 +48,20 @@ defmodule Sanctum.Test.Devices do
 
   @doc """
   `device` of `account` admitted by its hello under `admission`, on a
-  channel that came in by `entry` (the loopback listener by default):
-  what `Sanctum.DeviceUnlock.admit/3` answers, with the key and the person.
+  channel that came in by `entry` (the loopback listener by default),
+  through the tunnel peer `peer` on the tunnel entry: what
+  `Sanctum.DeviceUnlock.admit/4` answers, with the key and the person.
   """
-  def admitted!(account, device, admission \\ nil, holder \\ @holder, entry \\ :loopback) do
+  def admitted!(
+        account,
+        device,
+        admission \\ nil,
+        holder \\ @holder,
+        entry \\ :loopback,
+        peer \\ nil
+      ) do
     {client_id, request} = hello!(account, device, admission, holder, entry)
-    {:ok, admitted} = Sanctum.DeviceUnlock.admit(client_id, answer(request, device), entry)
+    {:ok, admitted} = Sanctum.DeviceUnlock.admit(client_id, answer(request, device), entry, peer)
     {:ok, user} = Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
     Map.merge(admitted, %{key: device, user: user})
   end
@@ -116,7 +124,7 @@ defmodule Sanctum.Test.Devices do
     {pub, priv} = :crypto.generate_key(:eddsa, :ed25519)
     {:ok, key} = Key.new(alg: :ed25519, kind: :device, pub: pub)
     client_id = Prima.UUID7.generate_id("pcl")
-    device = Map.merge(holder, %{client_id: client_id, entry: :loopback})
+    device = Map.merge(holder, %{client_id: client_id, entry: :loopback, peer: nil})
     :ok = Sanctum.DeviceUnlock.pair(%{id: user_id}, device, key, account.head)
 
     {:ok, %{id: athanor_id}} = Sanctum.Tenancy.Athanors.get_by_owner(user_id)

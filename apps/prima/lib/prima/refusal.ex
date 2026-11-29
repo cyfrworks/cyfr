@@ -1347,6 +1347,33 @@ defmodule Prima.Refusal do
        "This installation of the CYFR app is not on this CYFR's device list. A device " <>
          "already in can allow it under Devices, or a person on this CYFR's own machine."}
 
+  defp row(:install_request_invalid),
+    do:
+      {:invalid_argument,
+       "That is not a request from the CYFR app. Paste the whole request it shows, " <>
+         "which begins cyfr-join/1/, or type the 16-character code beside it."}
+
+  defp row(:install_code_unknown),
+    do:
+      {:not_found,
+       "No installation of the CYFR app is asking with that code now. Check the code, " <>
+         "and that the app is open and trying to connect to this CYFR."}
+
+  defp row(:install_code_ambiguous),
+    do:
+      {:conflict,
+       "Two installations asked with that code, so neither was allowed and both must ask " <>
+         "again. Paste the whole request instead of typing the code."}
+
+  defp row(:install_listed),
+    do: {:conflict, "That installation of the CYFR app is already on this CYFR's device list."}
+
+  defp row(:install_removed),
+    do:
+      {:forbidden,
+       "That installation of the CYFR app was removed from this CYFR. Whoever removed it " <>
+         "can allow it again under Devices; then allow its request."}
+
   defp row(:frame_request), do: {:forbidden, "A request made by a frame is refused"}
 
   # A context that was admitted, whose later action its standing no

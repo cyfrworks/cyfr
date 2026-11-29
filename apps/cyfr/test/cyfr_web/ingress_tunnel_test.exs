@@ -1,0 +1,333 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule CyfrWeb.IngressTunnelTest do
+  @moduledoc """
+  The endpoint's tunnel listener (`CyfrWeb.Ingress`), served on a Unix
+  socket of this test under an endpoint whose plug tells the test it ran
+  and answers what the request carries, and whose socket tells the test
+  what a transport's `connect_info` carried and which process holds it.
+
+  Every request is decided before it is routed: a peer header missing,
+  doubled or malformed answers 400; `/link/control` is the link service's
+  alone; a refused peer is answered alike for a path that exists and one
+  that does not, and reaches no plug; a provisional peer reaches the setup
+  surface alone; a standing peer is served as its installation, and its
+  open socket ends when its install row is removed.
+  """
+
+  # The endpoint's configuration, the link's secret, the shared state of
+  # `Sanctum.Link` and a registered observer are global.
+  use ExUnit.Case, async: false
+
+  alias Sanctum.ClientIp
+  alias Sanctum.Link
+
+  @observer __MODULE__.Observer
+  @secret String.duplicate("5e", 32)
+
+  defmodule Socket do
+    @moduledoc false
+    # Tells the test what a transport's connect carried, and the process
+    # that holds the socket.
+    use Phoenix.Socket
+
+    @impl true
+    def connect(_params, socket, connect_info) do
+      send(CyfrWeb.IngressTunnelTest.Observer, {:connected, connect_info, self()})
+      {:ok, socket}
+    end
+
+    @impl true
+    def id(_socket), do: nil
+  end
+
+  defmodule Endpoint do
+    @moduledoc false
+    use Phoenix.Endpoint, otp_app: :cyfr
+
+    socket "/live", CyfrWeb.IngressTunnelTest.Socket,
+      websocket: [connect_info: [:peer_data, :x_headers]]
+
+    plug :answer
+
+    # Tells the test the plug ran, and answers what the request arrived
+    # as, in JSON.
+    def answer(conn, _opts) do
+      send(CyfrWeb.IngressTunnelTest.Observer, {:served, conn.request_path})
+
+      body =
+        Jason.encode!(%{
+          ingress: ClientIp.ingress(conn),
+          peer: ClientIp.peer(conn),
+          client_ip: ClientIp.resolve(conn)
+        })
+
+      Plug.Conn.send_resp(conn, 200, body)
+    end
+  end
+
+  setup tags do
+    Cyfr.Test.Sandbox.setup!(tags)
+    Link.changed_all()
+    on_exit(fn -> Link.changed_all() end)
+    Process.register(self(), @observer)
+
+    dir = Path.join(System.tmp_dir!(), "cyfr-tun-#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf!(dir) end)
+    File.mkdir_p!(dir)
+    path = Path.join(dir, "t.sock")
+    # A socket's address holds at most 107 bytes and its terminating NUL.
+    assert byte_size(path) <= 107, "the socket path #{path} is too long for a Unix socket"
+
+    Prima.Test.Env.put_app_env(:sanctum, :link_secret, @secret)
+
+    Prima.Test.Env.put_app_env(:cyfr, Endpoint,
+      adapter: CyfrWeb.Ingress,
+      http: [ip: {127, 0, 0, 1}, port: 0, startup_log: false],
+      tunnel: path,
+      secret_key_base: String.duplicate("tunnel-test-", 6),
+      pubsub_server: Cyfr.PubSub,
+      # As the product's endpoint: the ingress compares a socket's origin
+      # with its listener's address, and Phoenix's own check is off.
+      check_origin: false,
+      server: true
+    )
+
+    start_supervised!(Endpoint)
+
+    {:ok, path: path}
+  end
+
+  defp key, do: :crypto.strong_rand_bytes(32)
+  defp hex(key), do: Base.encode16(key, case: :lower)
+
+  defp person do
+    {:ok, %{id: user_id}} =
+      Sanctum.Test.People.linked(%{
+        id: "github|https://github.com|tunnel-#{System.unique_integer([:positive])}",
+        provider: "github"
+      })
+
+    {user_id, Sanctum.Test.People.athanor!(user_id).id}
+  end
+
+  # A peer on the device list: an install row of a new person, its key's
+  # hex, and the actor that removes it.
+  defp standing do
+    {user_id, athanor_id} = person()
+    key = key()
+    actor = Prima.Actor.in_athanor(athanor_id)
+    {:ok, row} = Arca.PairedClients.record_install(actor, %{user_id: user_id, tunnel_key: key})
+    Link.changed_all()
+    %{peer: hex(key), row: row, actor: actor}
+  end
+
+  # The body `CyfrWeb.ApiError` answers a refusal with.
+  defp refusal(reason) do
+    refusal = Sanctum.Refusals.classify(reason)
+    %{"code" => Atom.to_string(refusal.class), "message" => refusal.message}
+  end
+
+  defp request(path, target, headers) do
+    {:ok, socket} = :gen_tcp.connect({:local, path}, 0, [:binary, active: false], 5_000)
+
+    head =
+      Enum.map_join([{"host", "cyfr.link"} | headers], "", fn {name, value} ->
+        "#{name}: #{value}\r\n"
+      end)
+
+    :ok = :gen_tcp.send(socket, "GET #{target} HTTP/1.1\r\n#{head}\r\n")
+    socket
+  end
+
+  # The status line and body of the answer to a request for `target`, on
+  # a connection this closes once it is read.
+  defp answer(path, target, headers) do
+    socket = request(path, target, headers)
+    answer = read_answer(socket, "")
+    :ok = :gen_tcp.close(socket)
+    answer
+  end
+
+  # The status line and body of the answer to a WebSocket upgrade of
+  # `target`, and the connection, left open.
+  defp upgrade(path, target, headers) do
+    socket =
+      request(path, target, [
+        {"connection", "upgrade"},
+        {"upgrade", "websocket"},
+        {"sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="},
+        {"sec-websocket-version", "13"} | headers
+      ])
+
+    {status, body} = read_answer(socket, "")
+    {status, body, socket}
+  end
+
+  # One answer: its head, then as many bytes of body as it says it has.
+  defp read_answer(socket, acc) do
+    case String.split(acc, "\r\n\r\n", parts: 2) do
+      [head, rest] ->
+        [status | lines] = String.split(head, "\r\n")
+        {status, read_body(socket, rest, content_length(lines))}
+
+      [_partial] ->
+        {:ok, bytes} = :gen_tcp.recv(socket, 0, 5_000)
+        read_answer(socket, acc <> bytes)
+    end
+  end
+
+  defp content_length(lines) do
+    Enum.find_value(lines, 0, fn line ->
+      case String.split(line, ":", parts: 2) do
+        [name, value] ->
+          if String.downcase(name) == "content-length",
+            do: value |> String.trim() |> String.to_integer()
+
+        _no_header ->
+          nil
+      end
+    end)
+  end
+
+  defp read_body(_socket, body, length) when byte_size(body) >= length, do: body
+
+  defp read_body(socket, body, length) do
+    {:ok, bytes} = :gen_tcp.recv(socket, 0, 5_000)
+    read_body(socket, body <> bytes, length)
+  end
+
+  defp peer_header(peer), do: {"x-cyfr-link-peer", peer}
+
+  describe "the peer header" do
+    test "missing, doubled or malformed answers 400 link_peer_invalid, before any plug", %{
+      path: path
+    } do
+      [a, b] = [hex(key()), hex(key())]
+
+      for headers <- [
+            [],
+            [peer_header(a), peer_header(b)],
+            [peer_header(a), peer_header(a)],
+            [peer_header(String.upcase(a))],
+            [peer_header(binary_part(a, 0, 63))],
+            [peer_header(a <> "0")],
+            [peer_header("not a key")]
+          ] do
+        assert {"HTTP/1.1 400 Bad Request", body} = answer(path, "/setup", headers),
+               inspect(headers)
+
+        assert Jason.decode!(body) == refusal(:link_peer_invalid), inspect(headers)
+        refute_received {:served, _path}
+      end
+    end
+  end
+
+  describe "the control channel" do
+    @protocol {"sec-websocket-protocol", "cyfr-link-control/v1"}
+
+    test "with a peer header, or without the link's secret, is refused 403", %{path: path} do
+      peer = hex(key())
+
+      for headers <- [
+            [{"x-cyfr-link-secret", @secret}, peer_header(peer)],
+            [],
+            [{"x-cyfr-link-secret", String.duplicate("0", 64)}],
+            [{"x-cyfr-link-secret", @secret}, {"x-cyfr-link-secret", @secret}]
+          ] do
+        assert {"HTTP/1.1 403 Forbidden", body, socket} =
+                 upgrade(path, "/link/control", [@protocol | headers]),
+               inspect(headers)
+
+        :ok = :gen_tcp.close(socket)
+        assert Jason.decode!(body) == refusal(:link_refused), inspect(headers)
+        refute_received {:served, _path}
+      end
+
+      # The secret alone, with no peer, opens it.
+      assert {"HTTP/1.1 101 Switching Protocols", _none, socket} =
+               upgrade(path, "/link/control", [@protocol, {"x-cyfr-link-secret", @secret}])
+
+      :ok = :gen_tcp.close(socket)
+    end
+  end
+
+  describe "a refused peer" do
+    test "is answered 403 link_refused alike for a path that exists and one that does not, " <>
+           "and reaches no plug",
+         %{path: path} do
+      _person = person()
+      Link.changed_all()
+      peer = hex(key())
+      assert Link.reach(peer) == :refused
+
+      assert {"HTTP/1.1 403 Forbidden", setup} = answer(path, "/setup", [peer_header(peer)])
+      assert {"HTTP/1.1 403 Forbidden", none} = answer(path, "/no-such-path", [peer_header(peer)])
+      assert setup == none
+      assert Jason.decode!(setup) == refusal(:link_refused)
+
+      assert {"HTTP/1.1 403 Forbidden", ^setup, socket} =
+               upgrade(path, "/live/websocket?vsn=2.0.0", [peer_header(peer)])
+
+      :ok = :gen_tcp.close(socket)
+
+      refute_received {:served, _path}
+      refute_received {:connected, _info, _pid}
+    end
+  end
+
+  describe "a provisional peer" do
+    test "is served the setup surface alone while no person is set up", %{path: path} do
+      peer = hex(key())
+      assert Link.reach(peer) == :provisional
+
+      for target <- ["/setup", "/login"] do
+        assert {"HTTP/1.1 200 OK", _body} = answer(path, target, [peer_header(peer)])
+        assert_received {:served, ^target}
+      end
+
+      assert {"HTTP/1.1 403 Forbidden", body} = answer(path, "/api/x", [peer_header(peer)])
+      assert Jason.decode!(body) == refusal(:link_refused)
+      refute_received {:served, _path}
+    end
+  end
+
+  describe "a standing peer" do
+    test "is served as its installation", %{path: path} do
+      %{peer: peer} = standing()
+
+      assert {"HTTP/1.1 200 OK", body} = answer(path, "/api/x", [peer_header(peer)])
+      assert_received {:served, "/api/x"}
+
+      assert Jason.decode!(body) == %{
+               "ingress" => "tunnel",
+               "peer" => peer,
+               "client_ip" => "link:" <> peer
+             }
+    end
+
+    test "its open socket closes once its install row is removed, and its next request is 403",
+         %{path: path} do
+      %{peer: peer, row: row, actor: actor} = standing()
+
+      assert {"HTTP/1.1 101 Switching Protocols", _none, socket} =
+               upgrade(path, "/live/websocket?vsn=2.0.0", [peer_header(peer)])
+
+      assert_receive {:connected, info, holder}, 5_000
+      assert ClientIp.peer_from_connect_info(info) == peer
+      assert ClientIp.from_connect_info(info) == "link:" <> peer
+      ref = Process.monitor(holder)
+
+      assert {:ok, %{standing: "removed"}} = Arca.PairedClients.remove(actor, row.id)
+      :ok = Link.changed([peer])
+
+      assert_receive {:DOWN, ^ref, :process, ^holder, :killed}, 5_000
+      assert :gen_tcp.recv(socket, 0, 5_000) == {:error, :closed}
+
+      assert {"HTTP/1.1 403 Forbidden", body} = answer(path, "/api/x", [peer_header(peer)])
+      assert Jason.decode!(body) == refusal(:link_refused)
+      refute_received {:served, _path}
+    end
+  end
+end

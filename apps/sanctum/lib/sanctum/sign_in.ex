@@ -944,7 +944,8 @@ defmodule Sanctum.SignIn do
         client_id: client_id,
         holder_kind: held[:holder_kind],
         display_name: held[:display_name],
-        entry: opts[:entry]
+        entry: opts[:entry],
+        peer: opts[:peer]
       }
 
       pair = &Sanctum.DeviceUnlock.pair(&1, device, key, head.head_hash)
