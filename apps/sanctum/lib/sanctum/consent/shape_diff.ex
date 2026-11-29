@@ -28,7 +28,11 @@ defmodule Sanctum.Consent.ShapeDiff do
   `added` is not only what the component newly asks for: a value the
   person narrowed away is in it too, since the head does not grant it, so
   a renderer words it as "asks for what your grant does not give", never
-  as the component widening. A capability
+  as the component widening. Egress reaches nothing but a domain
+  (a request is admitted by its host first), so on a node
+  whose ask names no domain a method, scheme or private range the head
+  does not grant is no value it leaves out, and is not in `added`: the ask
+  read is the release the closure calls, the one compared. A capability
   with only `added` values is `:widened`, one with only `removed` values
   `:narrowed`, and both is `:changed`, each read against the head as
   narrowed.
@@ -276,9 +280,14 @@ defmodule Sanctum.Consent.ShapeDiff do
     tools = entry("tools", granted_tools, live_tools)
     search = entry(Sanctum.Consent.ShapeDerivation.provider_search(), granted_search, live_search)
 
+    reaches? = normalize(get_in(live, ["egress", "domains"])) != []
+
     egress =
       Enum.map(@egress, fn key ->
-        entry("egress.#{key}", get_in(granted, ["egress", key]), get_in(live, ["egress", key]))
+        held = get_in(granted, ["egress", key])
+        asked = get_in(live, ["egress", key])
+        asked = if key == "domains" or reaches?, do: asked, else: within(asked, held)
+        entry("egress.#{key}", held, asked)
       end)
 
     storage =
@@ -288,6 +297,10 @@ defmodule Sanctum.Consent.ShapeDiff do
 
     ([tools, search] ++ egress ++ storage) |> Enum.reject(&is_nil/1)
   end
+
+  # What the ask names that the head grants too: nothing of the ask is
+  # added, and what the head grants beyond it is still removed.
+  defp within(asked, held), do: Enum.filter(normalize(asked), &(&1 in normalize(held)))
 
   # An agent's provider search is its own row, switched on or off, never
   # one tool among its catalog actions.
