@@ -138,7 +138,6 @@ defmodule Prima.Refusal do
     "destination_mismatch" => :forbidden,
     "scope_not_attenuable" => :forbidden,
     "disclosure_refused" => :forbidden,
-    "credential_holder" => :forbidden,
     "not_offered" => :forbidden,
     "owner_not_standing" => :forbidden,
     "provider_mismatch" => :invalid_argument,
@@ -166,11 +165,6 @@ defmodule Prima.Refusal do
     scope_not_attenuable: {:forbidden, "This entry's scopes are granted whole or not at all."},
     disclosure_refused:
       {:forbidden, "This credential is attached by CYFR and never disclosed to a component."},
-    # A run that can read its credential runs no other component and calls
-    # no tool (`Prima.Authority.credential_holder?/2`).
-    credential_holder:
-      {:forbidden,
-       "A component that can read its credential runs no other component and calls no tool."},
     not_offered: {:forbidden, "This key is not offered to you."},
     # A share whose owner does not stand: the recipient learns nothing of
     # another person's account, only that the key is not there for them.
@@ -407,9 +401,9 @@ defmodule Prima.Refusal do
   @doc """
   The credential refusals' reasons, each a typed reason of this table and
   a guest error `type` a host call may answer: where a credential may go,
-  how it is disclosed, what a run that can read one may not do, which
-  provider and account it is for, how a share is offered and capped, and
-  whether the person who shared a key stands to lend it.
+  how it is disclosed, which provider and account it is for, how a share
+  is offered and capped, and whether the person who shared a key stands
+  to lend it.
   """
   @spec credential_reasons() :: [atom()]
   def credential_reasons, do: @credential |> Map.keys() |> Enum.sort()
@@ -1120,6 +1114,14 @@ defmodule Prima.Refusal do
   # provider the need asked for, the instant a cap resets — which the
   # reason keeps and the sentence never names.
   defp row(reason) when is_map_key(@credential, reason), do: Map.fetch!(@credential, reason)
+
+  # A run that can read its credential runs no other component and calls
+  # no tool (`Prima.Authority.credential_holder?/2`); its guest is told so
+  # as a `tool_denied` invocation.
+  defp row(:credential_holder),
+    do:
+      {:forbidden,
+       "A component that can read its credential runs no other component and calls no tool."}
 
   defp row({:provider_mismatch, _provider}), do: Map.fetch!(@credential, :provider_mismatch)
   defp row({:connection_cap, _reset_at}), do: Map.fetch!(@credential, :connection_cap)

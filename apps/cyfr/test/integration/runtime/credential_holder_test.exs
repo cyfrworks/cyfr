@@ -39,8 +39,8 @@ defmodule Cyfr.CredentialHolderTest do
     test_path =
       Path.join(System.tmp_dir!(), "credential_holder_#{System.unique_integer([:positive])}")
 
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    on_exit(fn -> File.rm_rf!(test_path) end)
+    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
 
     Cyfr.Test.Sandbox.setup!(tags)
     TwoServices.watch!()
@@ -57,14 +57,7 @@ defmodule Cyfr.CredentialHolderTest do
         })
     end
 
-    on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
-      File.rm_rf!(test_path)
-
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
-    end)
+    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
     Sanctum.TestContext.ready!(ctx.athanor_id)
@@ -169,7 +162,7 @@ defmodule Cyfr.CredentialHolderTest do
     assert host.secrets == %{}
 
     refused = %{
-      "type" => "credential_holder",
+      "type" => "tool_denied",
       "message" => Prima.Refusal.message(:credential_holder)
     }
 
@@ -267,25 +260,14 @@ defmodule Cyfr.CredentialHolderAquaTest do
     run_dir =
       Path.join(System.tmp_dir!(), "credential_holder_aqua_#{System.unique_integer([:positive])}")
 
-    keys = [arca: :base_path, arca: :seed_path, cyfr: :registry_url]
-    previous = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
-
+    on_exit(fn -> File.rm_rf!(run_dir) end)
     seed = Fixture.lay_seed!(Path.join(run_dir, "seed"), mode: :disclosed)
-    Application.put_env(:arca, :base_path, Path.join(run_dir, "data"))
-    Application.put_env(:arca, :seed_path, seed)
+    Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(run_dir, "data"))
+    Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
     # The seed names no published component, and nothing may be dialled.
-    Application.put_env(:cyfr, :registry_url, "127.0.0.1:19")
+    Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:19")
 
-    on_exit(fn ->
-      for {{app, key}, value} <- previous do
-        if value,
-          do: Application.put_env(app, key, value),
-          else: Application.delete_env(app, key)
-      end
-
-      File.rm_rf!(run_dir)
-    end)
-
+    # The turn's work stops before the paths it runs under are restored.
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     ctx = Fixture.athanor!()

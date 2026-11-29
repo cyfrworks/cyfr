@@ -23,9 +23,10 @@ defmodule Opus.Host.Children do
 
   A run whose edge binds a disclosed entry, by Sanctum's word at its
   attach (`Prima.Authority.credential_holder?/2`), has every
-  `admit_child` and `tool_call` refused `credential_holder` before its
-  authority is stepped or the catalog is reached: a call of itself, an
-  edge-less child and a tool alike. Nothing is admitted or charged, and a
+  `admit_child` and `tool_call` refused before its authority is stepped or
+  the catalog is reached, as `tool_denied` in `Prima.Refusal`'s
+  `credential_holder` sentence: a call of itself, an edge-less child and a
+  tool alike. Nothing is admitted or charged, and a
   refused tool call is recorded as the gate records its refusals.
 
   ## admit_child
@@ -248,7 +249,7 @@ defmodule Opus.Host.Children do
 
   defp not_holder(chain) do
     if Prima.Authority.credential_holder?(chain.authority, chain.disclosed),
-      do: {:error, guest_error(:credential_holder, Prima.Refusal.message(:credential_holder))},
+      do: {:error, guest_error(:tool_denied, Prima.Refusal.message(:credential_holder))},
       else: :ok
   end
 

@@ -204,7 +204,7 @@ A consent binds to the exact action and resources its preview showed. Who may co
 
 ### 5.5 Credentials
 
-A credential a component uses lives in one vault entry bound to its destination. CYFR attaches it to the request it is bound to, which goes once to its pinned address, and the component never holds it unless its consent names that disclosure. A run that can read its credential, by Sanctum's word on the bound entry, runs no other component and calls no tool (`Prima.Authority.credential_holder?/2`); what CYFR itself starts with that authority, such as the assistant's model step, is not the run's own call. A registry push token is a credential held outside the vault's entries (`Sanctum.RegistryCredentials`). A program's own sign-in is no vault entry either: it lives in the program's kept folder, which no CYFR process reads but a snapshot's read and a restore's write.
+A credential a component uses lives in one vault entry bound to its destination. CYFR attaches it to its bound request, sent once to the pinned address; the component holds it only if its consent discloses it, and then runs no other component and calls no tool (`Prima.Authority.credential_holder?/2`). A registry push token lives outside the vault (`Sanctum.RegistryCredentials`), and so does a program's own sign-in, in its kept folder, which no CYFR process reads but a snapshot's read and a restore's write.
 
 ### 5.6 Egress
 

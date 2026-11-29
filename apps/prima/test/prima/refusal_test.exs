@@ -629,7 +629,6 @@ defmodule Prima.RefusalTest do
     "destination_mismatch" => :forbidden,
     "scope_not_attenuable" => :forbidden,
     "disclosure_refused" => :forbidden,
-    "credential_holder" => :forbidden,
     "not_offered" => :forbidden,
     "owner_not_standing" => :forbidden,
     "provider_mismatch" => :invalid_argument,
@@ -806,7 +805,7 @@ defmodule Prima.RefusalTest do
                Enum.sort(~w(destination_mismatch provider_mismatch connection_not_granted
                             credential_header_refused connection_cap scope_not_attenuable
                             endpoints_immutable grant_expired disclosure_refused not_offered
-                            owner_not_standing credential_holder)a)
+                            owner_not_standing)a)
 
       assert length(Refusal.classes()) == 16
 
