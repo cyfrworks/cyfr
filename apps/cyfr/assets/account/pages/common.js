@@ -2,11 +2,13 @@
 // Copyright 2026 CYFR Works Inc.
 
 // What the pages that change an account share: the directory this page
-// is served by, an account named by a passkey, and an entry signed by it.
+// is served by, an account named by a passkey, an entry signed by it, and
+// a new passkey made for an account.
 
 import {b64, jcs, refuse} from "../encoding.js"
-import {attach, challenge} from "../identity.js"
+import {attach, challenge, passkeyAdded, userId} from "../identity.js"
 import {directory, readConfig, registry} from "../network.js"
+import {isHandle} from "../registry.js"
 
 /**
  * This page's configuration, directory and registry. A configuration
@@ -37,6 +39,19 @@ export async function namedByPasskey(env, dir) {
 export async function signedByPasskey(env, session, entry) {
   const made = await env.passkeys.assert({challenge: await challenge(entry), allow: [session.credentialId]})
   return attach(entry, {authenticator_data: made.authenticatorData, client_data: made.clientData, signature: made.signature})
+}
+
+/**
+ * A new passkey for the account `identifier`, shown as its name `name`,
+ * which the registry must answer with this account: the `add_key` fields
+ * it is listed by, for the page's own signer to sign. Throws
+ * `name_invalid` or `name_elsewhere` before the ceremony.
+ */
+export async function newPasskey(env, place, identifier, name) {
+  if (!isHandle(name)) refuse("name_invalid")
+  const found = await place.registry.handle(name)
+  if (found.answer?.identifier !== identifier) refuse("name_elsewhere")
+  return passkeyAdded(await env.passkeys.create({userId: userId(identifier), name: `@${name}`, challenge: env.random(32)}))
 }
 
 /**

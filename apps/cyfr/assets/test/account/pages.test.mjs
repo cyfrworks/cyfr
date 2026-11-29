@@ -521,6 +521,129 @@ describe("/account/add and /account/devices", () => {
   })
 })
 
+// The passkey held (passkey_1, the account's) answering every assertion,
+// and a second (passkey_2, made by APPLE) every creation, as a browser
+// that makes a new passkey and is then asked to sign with the old.
+async function holdingAndMaking(identifier) {
+  const held = await authenticator(identity.keys.passkey_1, identifier)
+  const made = await authenticator(identity.keys.passkey_2, identifier, APPLE)
+  const calls = []
+  return {
+    calls,
+    async create(options) {
+      calls.push({create: options})
+      return made.create(options)
+    },
+    async assert(options) {
+      calls.push({assert: options})
+      return held.assert(options)
+    }
+  }
+}
+
+describe("/account/devices adds a passkey", () => {
+  const opened = async (net, wrap = (env) => env) => {
+    const account = await accountWithPasskey(net)
+    const browser = await holdingAndMaking(account.identifier)
+    const env = wrap({...account.env, passkeys: browser})
+    const doc = documentFor("devices")
+    await devicesRun(doc, env)
+    await doc.getElementById("open").click()
+    browser.calls.length = 0
+    return {...account, browser, doc}
+  }
+
+  test("the passkey in use signs the add_key of a new passkey labelled with the account's name, and the list shows it", async () => {
+    const net = world()
+    const {browser, doc, identifier} = await opened(net)
+    assert.equal(doc.getElementById("list").hidden, false)
+    doc.getElementById("passkey-name").value = " Alice "
+    await doc.getElementById("add-passkey").click()
+    assert.equal(doc.getElementById("list-error").textContent, "")
+
+    const [create, sign] = browser.calls
+    assert.deepEqual(create.create.userId, userId(identifier))
+    assert.equal(create.create.name, "@alice")
+    assert.deepEqual(sign.assert.allow.map(b64), [identity.keys.passkey_1.credential_id])
+    assert.equal(browser.calls.length, 2)
+
+    const log = net.logs.get(identifier)
+    const added = log.at(-1)
+    assert.equal(added.kind, "add_key")
+    assert.equal(added.signer, identity.keys.passkey_1.kid)
+    assert.equal(added.key.kid, identity.keys.passkey_2.kid)
+    assert.equal(added.aaguid, APPLE)
+    assert.equal(typeof added.sig, "object")
+    assert.ok((await walk(log)).state, "the log walks with the passkey's signature")
+
+    const rows = doc.getElementById("keys").children.map((row) => row.children[0].textContent)
+    assert.equal(rows.length, 2)
+    assert.match(rows[0], new RegExp(`^Passkey ${identity.keys.passkey_1.kid.slice(7, 23)} \\(the passkey in use\\)`))
+    assert.match(rows[1], new RegExp(`^Passkey ${identity.keys.passkey_2.kid.slice(7, 23)},`))
+    assert.equal(doc.getElementById("passkey-name").value, "")
+  })
+
+  test("another account's name, or none, is refused before any ceremony, and the log is as it was", async () => {
+    const net = world()
+    const {browser, doc, identifier} = await opened(net)
+    net.handles.set("bob", "per_" + "1".repeat(64))
+    const before = net.logs.get(identifier).length
+    for (const [name, said] of [["bob", "That name is not this account's. Type your account's own name."], ["", /^A name is 1 to 39/]]) {
+      doc.getElementById("passkey-name").value = name
+      await doc.getElementById("add-passkey").click()
+      if (typeof said === "string") assert.equal(doc.getElementById("list-error").textContent, said)
+      else assert.match(doc.getElementById("list-error").textContent, said)
+    }
+    assert.equal(browser.calls.length, 0)
+    assert.equal(net.logs.get(identifier).length, before)
+  })
+
+  test("a cancelled creation or signature sends nothing, and the next press asks both again", async () => {
+    const net = world()
+    const refused = () => Object.assign(new Error("not allowed"), {name: "NotAllowedError"})
+    const {browser, doc, identifier} = await opened(net)
+    const before = net.logs.get(identifier).length
+    const {create, assert: sign} = browser
+    for (const cancel of ["create", "assert"]) {
+      browser[cancel] = async (options) => {
+        browser.calls.push({[cancel]: options})
+        throw refused()
+      }
+      doc.getElementById("passkey-name").value = "alice"
+      await doc.getElementById("add-passkey").click()
+      assert.equal(doc.getElementById("list-error").textContent, "The passkey was not used. Try again when you are ready.")
+      assert.equal(net.logs.get(identifier).length, before, cancel)
+      Object.assign(browser, {create, assert: sign})
+    }
+    browser.calls.length = 0
+    await doc.getElementById("add-passkey").click()
+    assert.deepEqual(browser.calls.map((call) => Object.keys(call)[0]), ["create", "assert"])
+    assert.equal(net.logs.get(identifier).length, before + 1)
+  })
+
+  test("an addition whose log read failed is sent again unchanged, without another ceremony", async () => {
+    const net = world()
+    const {browser, doc, identifier} = await opened(net, failingReadAfterWrite)
+    doc.getElementById("passkey-name").value = "alice"
+    await doc.getElementById("add-passkey").click()
+    assert.match(doc.getElementById("list-error").textContent, /could not be reached/)
+    const prompts = browser.calls.length
+    await doc.getElementById("add-passkey").click()
+    assert.equal(doc.getElementById("list-error").textContent, "")
+    assert.equal(browser.calls.length, prompts)
+    assert.equal(doc.getElementById("keys").children.length, 2)
+    assert.equal(net.logs.get(identifier).length, 3)
+  })
+
+  test("both pages that add a passkey name the field for the account's name", () => {
+    for (const page of ["devices", "recover"]) {
+      const html = readFileSync(new URL(`../../account/${page}.html`, import.meta.url), "utf8")
+      assert.match(html, /<label for="passkey-name">Your account's name<\/label>/, page)
+      assert.match(html, /The new passkey shows this name when you pick it\./, page)
+    }
+  })
+})
+
 describe("/account/recover", () => {
   test("removes a key, adds a second code, then replaces everything with a new code, each signed by the code", async () => {
     const net = world()

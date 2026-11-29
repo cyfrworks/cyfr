@@ -11,10 +11,9 @@
 // and are dropped when the page closes.
 
 import {refuse} from "../encoding.js"
-import {next, passkeyAdded, signWith, userId} from "../identity.js"
+import {next, signWith} from "../identity.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
-import {isHandle} from "../registry.js"
-import {addedAt, appendOnce, here, keyLabel, shortCode} from "./common.js"
+import {addedAt, appendOnce, here, keyLabel, newPasskey, shortCode} from "./common.js"
 import {readSigned} from "./sign.js"
 import {$, attempt, copyCode, drawCode, keyRow, only, say, words} from "../view.js"
 
@@ -31,13 +30,9 @@ export class Recovery {
     Object.assign(this, {env, place, identifier, key, state, entries, fresh: null, pending: null, passkeyAdded: false})
   }
 
-  /** A new passkey for the account, labelled with its name, which must be this account's. */
+  /** A new passkey for the account, labelled with its name, which must be this account's (`newPasskey`). */
   async addPasskey(name) {
-    if (!isHandle(name)) refuse("name_invalid")
-    const found = await this.place.registry.handle(name)
-    if (found.answer?.identifier !== this.identifier) refuse("name_elsewhere")
-    const {credentialId, pub, aaguid} = await this.env.passkeys.create({userId: userId(this.identifier), name: `@${name}`, challenge: this.env.random(32)})
-    return this.submit(await this.sign("add_key", await passkeyAdded({pub, credentialId, aaguid})))
+    return this.submit(await this.sign("add_key", await newPasskey(this.env, this.place, this.identifier, name)))
   }
 
   removeKey(kid) {

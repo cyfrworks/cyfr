@@ -836,6 +836,12 @@
     const made = await env2.passkeys.assert({ challenge: await challenge(entry), allow: [session.credentialId] });
     return attach(entry, { authenticator_data: made.authenticatorData, client_data: made.clientData, signature: made.signature });
   }
+  async function newPasskey(env2, place, identifier2, name) {
+    if (!isHandle(name)) refuse("name_invalid");
+    const found = await place.registry.handle(name);
+    if (found.answer?.identifier !== identifier2) refuse("name_elsewhere");
+    return passkeyAdded(await env2.passkeys.create({ userId: userId(identifier2), name: `@${name}`, challenge: env2.random(32) }));
+  }
   async function appendOnce(dir, identifier2, entry, retry) {
     if (retry) {
       const read2 = await dir.read(identifier2);
@@ -876,7 +882,7 @@
     name_taken: "That name is taken. Choose another.",
     name_invalid: "A name is 1 to 39 lowercase letters, digits and single hyphens, starting and ending with a letter or digit.",
     policy_changed: "The terms changed. Accept the new terms to finish.",
-    name_elsewhere: "That name is not this account's. Type the name of the account this code recovers.",
+    name_elsewhere: "That name is not this account's. Type your account's own name.",
     name_unknown: "No account has that name. Check what you typed.",
     not_a_code: "That is not a recovery code. Check what you typed.",
     typo: "That recovery code has a typo. Check each group and try again.",
@@ -1015,6 +1021,7 @@
   // account/pages/devices.js
   var devices_exports = {};
   __export(devices_exports, {
+    addition: () => addition,
     listing: () => listing,
     removal: () => removal,
     run: () => run2
@@ -1032,6 +1039,10 @@
   function removal(env2, session, kid2) {
     return signedByPasskey(env2, session, next(session.state, "remove_key", { kid: kid2 }, { at: env2.now(), signer: session.passkey.kid }));
   }
+  async function addition(env2, place, session, name) {
+    const own = await newPasskey(env2, place, session.identifier, name);
+    return signedByPasskey(env2, session, next(session.state, "add_key", own, { at: env2.now(), signer: session.passkey.kid }));
+  }
   async function run2(doc, env2) {
     let place;
     try {
@@ -1044,22 +1055,23 @@
     only(doc, "ask");
     let session = null;
     let pending = null;
+    const change = (button, what, signed3) => attempt(doc, button, "list-error", async () => {
+      const retry = pending?.what === what;
+      if (!retry) pending = { what, entry: await signed3() };
+      session = { ...session, ...await appendOnce(place.directory, session.identifier, pending.entry, retry) };
+      pending = null;
+      if (what === "add") $(doc, "passkey-name").value = "";
+      draw();
+    });
     const draw = () => {
       const rows = listing(session).map(
-        (key) => keyRow(doc, keyLabel(key), {
-          current: key.current,
-          remove: (button) => attempt(doc, button, "list-error", async () => {
-            const retry = pending?.kid === key.kid;
-            if (!retry) pending = { kid: key.kid, entry: await removal(env2, session, key.kid) };
-            session = { ...session, ...await appendOnce(place.directory, session.identifier, pending.entry, retry) };
-            pending = null;
-            draw();
-          })
-        })
+        (key) => keyRow(doc, keyLabel(key), { current: key.current, remove: (button) => change(button, key.kid, () => removal(env2, session, key.kid)) })
       );
       $(doc, "keys").replaceChildren(...rows);
       only(doc, "list");
     };
+    const add = $(doc, "add-passkey");
+    add.addEventListener("click", () => change(add, "add", () => addition(env2, place, session, $(doc, "passkey-name").value.trim().toLowerCase())));
     const open = $(doc, "open");
     open.addEventListener(
       "click",
@@ -1269,7 +1281,7 @@
       ...request.purpose === "registry" ? { signer } : {}
     };
   }
-  function newPasskey(request, identifier2, key) {
+  function newPasskey2(request, identifier2, key) {
     return { challenge: request.challenge, identifier: identifier2, key };
   }
   function fragment(object) {
@@ -1336,7 +1348,7 @@
     const identifier2 = (await place.registry.handle(name)).answer?.identifier;
     if (!identifier2) refuse("name_unknown");
     const { credentialId, pub } = await env2.passkeys.create({ userId: userId(identifier2), name: `@${name}`, challenge: env2.random(32) });
-    return `${request.return}#${fragment(newPasskey(request, identifier2, await keyOf({ pub, credentialId })))}`;
+    return `${request.return}#${fragment(newPasskey2(request, identifier2, await keyOf({ pub, credentialId })))}`;
   }
   function run3(doc, env2) {
     let request;
@@ -1765,13 +1777,9 @@
     constructor(env2, place, identifier2, key, { state, entries }) {
       Object.assign(this, { env: env2, place, identifier: identifier2, key, state, entries, fresh: null, pending: null, passkeyAdded: false });
     }
-    /** A new passkey for the account, labelled with its name, which must be this account's. */
+    /** A new passkey for the account, labelled with its name, which must be this account's (`newPasskey`). */
     async addPasskey(name) {
-      if (!isHandle(name)) refuse("name_invalid");
-      const found = await this.place.registry.handle(name);
-      if (found.answer?.identifier !== this.identifier) refuse("name_elsewhere");
-      const { credentialId, pub, aaguid } = await this.env.passkeys.create({ userId: userId(this.identifier), name: `@${name}`, challenge: this.env.random(32) });
-      return this.submit(await this.sign("add_key", await passkeyAdded({ pub, credentialId, aaguid })));
+      return this.submit(await this.sign("add_key", await newPasskey(this.env, this.place, this.identifier, name)));
     }
     removeKey(kid2) {
       return this.sign("remove_key", { kid: kid2 }).then((entry) => this.submit(entry));
