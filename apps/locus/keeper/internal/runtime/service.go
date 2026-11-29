@@ -451,9 +451,6 @@ func (st *serviceState) take(s *start) {
 // runner it was given tainted under its execution.
 func (st *serviceState) taken(s *start, e PoolEvent) {
 	execution := s.work.Assignment.ExecutionID
-	if e.Runner != nil {
-		st.handedOut(e.Runner, execution)
-	}
 	var refused *KeeperRefused
 	switch {
 	case st.killed[execution]:
@@ -474,18 +471,6 @@ func (st *serviceState) taken(s *start, e PoolEvent) {
 	default:
 		st.s.o.Log.Error("no runner for %s: %v", execution, e.Err)
 		st.answer(s, startAnswer{outcome: startUnavailable})
-	}
-}
-
-// handedOut is a runner the pool handed out again: the pool tells a
-// subtree's end before the take that hands its runner out again, so a
-// subtree it still holds was never told ended, which the pool's order
-// rules out; it is forgotten all the same, so the new subtree never
-// inherits it, and logged.
-func (st *serviceState) handedOut(runner *Handle, execution string) {
-	if h := st.held[runner]; h != nil {
-		st.s.o.Log.Warn("runner %s was handed out for %s with no end of %s told; that subtree is forgotten", runner.ID(), execution, h.execution)
-		st.forget(h)
 	}
 }
 
@@ -513,12 +498,9 @@ func (st *serviceState) onAssigned(d assignDone) {
 		// The keeper refused the runner's place, for room or another
 		// reason: no runner of it ran, and another would wait as it did. The
 		// start answers the keeper's refusal, which the pool tells, with what
-		// holds the memory, as that runner's end: heard already, or awaited.
-		if g, told := refusedEnd(a.buffered, d.runner); told {
-			st.answerRefused(s, g)
-		} else {
-			st.refusing[d.runner] = s
-		}
+		// holds the memory, as that runner's end: among what the pool told
+		// meanwhile, read below, or still to come.
+		st.refusing[d.runner] = s
 	case errors.As(d.err, &unsent) && s.resend:
 		st.s.o.Log.Warn("the assign of %s reached nothing of runner %s (%s) and is sent to another", execution, d.runner.ID(), unsent.Reason)
 		st.s.pool.Taint(d.runner.ID(), 0, execution)
@@ -537,17 +519,6 @@ func (st *serviceState) onAssigned(d assignDone) {
 // refusedPlace begins the reason of an assign whose runner's place the
 // keeper refused (Handle.Assign).
 const refusedPlace = "refused: "
-
-// refusedEnd is the end the pool told of runner among events, if it told
-// one.
-func refusedEnd(events []PoolEvent, runner *Handle) (Gone, bool) {
-	for _, e := range events {
-		if e.Kind == PoolGone && e.Runner == runner {
-			return e.Gone, true
-		}
-	}
-	return Gone{}, false
-}
 
 // answerRefused answers a start whose runner's place the keeper refused
 // with that refusal, and unavailable for any other end.

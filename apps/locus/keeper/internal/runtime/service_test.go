@@ -229,6 +229,12 @@ func TestAStartIsSentOnceMoreAndNoFurther(t *testing.T) {
 	if got := r.attempts(); len(got) != 0 || len(r.given(a)) != 0 {
 		t.Fatalf("the service holds %v; given %v", got, r.given(a))
 	}
+	r.keeper.mu.Lock()
+	refused := 1000 - r.keeper.refuseWrites
+	r.keeper.mu.Unlock()
+	if refused != 2 {
+		t.Fatalf("%d writes were refused; it was sent to %d runners", refused, refused)
+	}
 }
 
 // waitingForRoom has a first start take the fresh runner and a second
