@@ -22,13 +22,15 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// The count under load (the plan's N3e): the service at its listener, its
+// The count under load: the service at its listener, its
 // starts signed and posted over HTTP, real runners under the direct
 // launcher, and as many runs at once as the service is ever asked for, each
 // holding fetches an upstream answers after a second. Each case runs for
 // loadWindow and holds that no run is lost (every start is answered ok,
 // and every run closes clean with the answer it was given, no runner
-// reported) and that every loop completes a run at least every loadGap.
+// reported) and that every loop completes a run at least every loadGap
+// (a question loop, whose run waits questionHeld by design, every
+// questionHeld and loadGap).
 
 const (
 	// loadWindow is how long each case keeps its loops starting runs.
@@ -137,7 +139,8 @@ func (lr *loadRig) fetching(athanor string) runtimetest.Attempt {
 
 // formula is an attempt of athanor's: a formula that spawns children
 // children, each a run holding one fetch of the upstream, and awaits them
-// all, #584's failing shape.
+// all: the shape that lost runs while a held fetch could take the room
+// host-call answers wait for.
 func (lr *loadRig) formula(athanor string, children int) runtimetest.Attempt {
 	var steps, tasks []string
 	for i := 1; i <= children; i++ {
@@ -239,7 +242,7 @@ func (lr *loadRig) run(l *loop, stop time.Time, mint func() runtimetest.Attempt,
 		l.runs++
 		l.largest = max(l.largest, now.Sub(last))
 		last = now
-		time.Sleep(250 * time.Millisecond) // sleep-ok: a loop's pause between a close and its next start, as #584's rig paces it
+		time.Sleep(250 * time.Millisecond) // sleep-ok: a loop's pause between a close and its next start, as a person's next run comes
 	}
 }
 
@@ -248,7 +251,11 @@ func closedClean(want func(output any) bool) func(map[string]any) string {
 	return func(args map[string]any) string {
 		outcome, _ := args["outcome"].(map[string]any)
 		if outcome == nil || !want(outcome["output"]) {
-			return fmt.Sprintf("closed %v", args)
+			closed := fmt.Sprint(outcome)
+			if len(closed) > 400 {
+				closed = closed[:400] + "…"
+			}
+			return "closed " + closed
 		}
 		return ""
 	}
@@ -382,9 +389,8 @@ func TestTheCountUnderLoadKeepsFortyEightRunnersEachHoldingAFetch(t *testing.T) 
 }
 
 // Four loops of a formula spawning eight children, each child holding one
-// fetch the upstream answers after a second, 32 fetches held at once
-// (#584's failing shape): none is lost, and each loop completes a formula
-// at least every 5 s.
+// fetch the upstream answers after a second, 32 fetches held at once: none
+// is lost, and each loop completes a formula at least every 5 s.
 func TestTheCountUnderLoadKeepsFourFormulasOfEightFetchingChildren(t *testing.T) {
 	lr := startLoad(t, 4)
 	lr.load(group{name: "formula", loops: 4, mint: func(athanor string) runtimetest.Attempt { return lr.formula(athanor, 8) },
@@ -394,7 +400,7 @@ func TestTheCountUnderLoadKeepsFourFormulasOfEightFetchingChildren(t *testing.T)
 // The 48 fetching loops beside 16 question runs whose question_wait the
 // host holds 20 s each: no run of either is lost, each fetching loop still
 // completes a run at least every 5 s, and each question loop one at least
-// every 20 s and 5.
+// every 25 s, its wait's 20 s and the same 5 s.
 func TestTheCountUnderLoadKeepsFetchesBesideSixteenHeldQuestions(t *testing.T) {
 	lr := startLoad(t, 48+16)
 	lr.holdQuestions()
