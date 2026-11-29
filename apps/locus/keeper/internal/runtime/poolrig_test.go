@@ -92,6 +92,9 @@ type poolKeeper struct {
 	drops    []string
 	unheld   map[string]bool // places whose releases are held
 	holdAll  bool            // every release is held
+	// holdSpawns, while set, holds every spawn's events from its owner
+	// until the test closes it.
+	holdSpawns chan struct{}
 }
 
 type spawnRefusal struct {
@@ -228,7 +231,10 @@ func (k *poolKeeper) Spawn(req protocol.Request) (Spawn, error) {
 	if err != nil {
 		return nil, err
 	}
-	ps := &poolSpawn{scriptedSpawn: &scriptedSpawn{Spawn: s}, k: k, place: req.Place}
+	k.mu.Lock()
+	gate := k.holdSpawns
+	k.mu.Unlock()
+	ps := &poolSpawn{scriptedSpawn: &scriptedSpawn{Spawn: s}, k: k, place: req.Place, gate: gate}
 	k.mu.Lock()
 	k.spawns[req.Place] = ps
 	k.mu.Unlock()
@@ -360,7 +366,8 @@ type poolSpawn struct {
 
 	mu      sync.Mutex
 	pending *int64
-	words   int // the owner's words for data events taken
+	words   int           // the owner's words for data events taken
+	gate    chan struct{} // its events are held until it closes, when set
 }
 
 func (ps *poolSpawn) Taken() {
@@ -391,6 +398,13 @@ func (ps *poolSpawn) Release(graceMs int64) {
 }
 
 func (ps *poolSpawn) Next(ctx context.Context) (keeperclient.Event, error) {
+	if ps.gate != nil {
+		select {
+		case <-ps.gate:
+		case <-ctx.Done():
+			return keeperclient.Event{}, ctx.Err()
+		}
+	}
 	e, err := ps.scriptedSpawn.Next(ctx)
 	if err == nil && e.Kind == keeperclient.EventReleased {
 		ps.k.mu.Lock()

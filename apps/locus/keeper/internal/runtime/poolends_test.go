@@ -7,10 +7,12 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
+	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 )
 
 // Every way a runner ends, as the pool hears it from its handle and tells
@@ -501,4 +504,227 @@ func TestTheKeepersLossEndsEveryRunnerTheBusyOnesReportedGone(t *testing.T) {
 	}
 	p.waitUntil("no runner busy", func() bool { return strings.Contains(p.counts(), "busy 0") })
 	p.toldNothingMore(fresh, 100*time.Millisecond)
+}
+
+// watchedWork is work of athanor whose deadline is a second off, so the
+// handle's watch fires the grace past it, on the pool's runner h.
+func (p *poolRig) watchedWork(athanor string) (Work, runtimetest.Attempt) {
+	if p.host == nil {
+		p.host = runtimetest.Start(p.t)
+	}
+	a := p.host.Attempt(runtimetest.AttemptOptions{Service: testService, Boot: testBoot,
+		Component: component(p.t, "echo.wasm"), AthanorID: athanor, Timeout: time.Second})
+	return Work{Assignment: a.Assignment, Input: a.Input, Keys: a.Keys, HostURL: p.host.URL, Deadline: time.Now().Add(30 * time.Second)}, a
+}
+
+// A runner that holds its subtree past its deadline and the grace is
+// released by its handle's watch; the pool taints it at once: counted
+// tainted, its retirement bound started, said unretired at the bound when
+// its keeper does not retire it, as Elixir's service taints it at its watch
+// (worker_service.ex:394-406). (Round one of the review, its P2.)
+func TestAWatchedRunnerIsTaintedAndSaidUnretiredAtTheBound(t *testing.T) {
+	k := newPoolKeeper(t)
+	p := startPool(t, k, func(o *PoolOptions) { o.WatchdogGrace = 100 * time.Millisecond; o.retireBound = 300 * time.Millisecond })
+	w, a := p.watchedWork("ath_a")
+	h := p.take("ath_a", a.Assignment.ExecutionID)
+	k.neverRetired(h.ID(), func() {
+		if err := h.Assign(w); err != nil {
+			t.Fatalf("the assign answered %v", err)
+		}
+		p.waitUntil("the runner tainted at its watch", func() bool { return p.state(h) == "tainted" })
+		if g := p.gone(h); g.Kind != GoneUnretired {
+			t.Fatalf("the watched runner ended %+v", g)
+		}
+		equal(t, "the counts", p.counts(), "fresh 1 idle 0 busy 0 tainted 1")
+	})
+	p.left(h)
+}
+
+// A watched runner's clean complete that reaches its handle after the watch
+// released it does not keep it: it is told, and the runner stays tainted,
+// never given to its athanor's next take (runner_pool.ex:638). (Round one of
+// the review, its P3.)
+func TestAWatchedRunnersLateCleanCompleteDoesNotKeepIt(t *testing.T) {
+	k := newPoolKeeper(t)
+	p := startPool(t, k, func(o *PoolOptions) { o.WatchdogGrace = 100 * time.Millisecond })
+	w, a := p.watchedWork("ath_a")
+	h := p.take("ath_a", a.Assignment.ExecutionID)
+	k.neverRetired(h.ID(), func() {
+		if err := h.Assign(w); err != nil {
+			t.Fatalf("the assign answered %v", err)
+		}
+		p.waitUntil("the watch", func() bool { return p.log.has("past its deadline, and is released") })
+		p.frame(h, runnerwire.Complete{ExecutionID: a.Assignment.ExecutionID, Clean: true})
+		p.until(of(h, PoolComplete), "the late complete")
+		equal(t, "the watched runner's state", p.state(h), "tainted")
+		if next := p.take("ath_a", "exec_next"); next == h {
+			t.Fatal("the watched runner was given again")
+		}
+	})
+	p.left(h)
+}
+
+// relayAfterUnbound is a runner that writes on its relay before any
+// assignment, which ends the relay abnormally, and goes on writing on it:
+// the direct launcher hands each read of the relay as a data event owed the
+// owner's word.
+const relayAfterUnbound = `printf x >&4; while :; do printf yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy >&4 || exit 0; done`
+
+// slowRelayEndLog is a log whose warning of a relay written before its
+// assignment takes a while: the relay has given its word for that chunk and
+// not yet ended while it logs, so the chunks behind it reach an ending relay.
+// It widens a window that is there without it.
+type slowRelayEndLog struct {
+	testLog
+	delay time.Duration
+}
+
+func (l *slowRelayEndLog) Warn(format string, args ...any) {
+	if strings.Contains(format, "wrote on its relay before its assignment") {
+		time.Sleep(l.delay) // sleep-ok: widens the window between the relay's word for a chunk and its end
+	}
+	l.testLog.Warn(format, args...)
+}
+
+// A runner whose relay ends while it goes on writing on it leaves the pool
+// once released: every chunk handed to the relay is given its word, whether
+// the relay took it or ended first, so the direct launcher reads the runner
+// to its end. (Round one of the review, its P1.)
+func TestARunnerWhoseRelayEndsWhileItWritesOnItLeavesThePool(t *testing.T) {
+	k := newPoolKeeper(t)
+	k.uids = 1
+	log := &slowRelayEndLog{delay: 300 * time.Millisecond}
+	p := startPool(t, k, func(o *PoolOptions) {
+		o.Command = []string{"/bin/sh", "-c", relayAfterUnbound}
+		o.Log = log
+		o.retireBound = 2 * time.Second
+	})
+	var h *Handle
+	p.waitUntil("the first runner", func() bool {
+		for _, r := range p.pool.Runners() {
+			h = r.Handle
+			return true
+		}
+		return false
+	})
+	p.waitUntil("its relay's failure", func() bool { return log.has("runner " + h.ID() + ": relay:") })
+	p.left(h)
+	if log.has("runner " + h.ID() + " was not retired") {
+		t.Fatal("the runner was said unretired")
+	}
+}
+
+// The same with no hook, on 60 handles: each whose relay ends while its
+// runner writes on it is released once asked. (Round one, its P1b.)
+func TestEveryHandleWhoseRelayEndsWhileItsRunnerWritesIsReleased(t *testing.T) {
+	r := newRig(t)
+	const n = 60
+	var stuck atomic.Int64
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 6)
+	for i := range n {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			heard := newMailbox[HandleEvent]()
+			h := StartHandle(HandleOptions{
+				ID: fmt.Sprintf("runner_relay_end_%d", i), ServiceID: testService, Boot: testBoot, Keeper: r.keeper,
+				Command: []string{"/bin/sh", "-c", relayAfterUnbound}, Owner: heard.Put,
+				Relay: RelayOptions{Host: NewHostClient(), Count: r.count}, Log: &testLog{}, WatchdogGrace: 5 * time.Second,
+			})
+			wait := func(kind HandleEventKind, d time.Duration) bool {
+				until := time.After(d)
+				for {
+					for _, e := range heard.Take() {
+						if e.Kind == kind {
+							return true
+						}
+					}
+					select {
+					case <-heard.C():
+					case <-until:
+						return false
+					}
+				}
+			}
+			if !wait(RunnerFailed, bounded) {
+				t.Errorf("runner %d: no failure", i)
+				return
+			}
+			h.Release(0)
+			if !wait(RunnerReleased, 10*time.Second) {
+				stuck.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if s := stuck.Load(); s > 0 {
+		t.Fatalf("%d of %d handles whose relay ended while their runner wrote on it were never released", s, n)
+	}
+}
+
+// panicOnStderrLog panics once as the handle logs a line of its runner's
+// standard error.
+type panicOnStderrLog struct {
+	testLog
+	once sync.Once
+}
+
+func (l *panicOnStderrLog) Info(format string, args ...any) {
+	if format == "runner %s: %q" {
+		l.once.Do(func() { panic("the test's log") })
+	}
+	l.testLog.Info(format, args...)
+}
+
+// handleReleased says h, its events in heard, is told released within the
+// bound.
+func handleReleased(t *testing.T, h *Handle, heard *mailbox[HandleEvent]) {
+	t.Helper()
+	var kinds []string
+	until := time.After(20 * time.Second)
+	for {
+		for _, e := range heard.Take() {
+			kinds = append(kinds, handleEventNames[e.Kind])
+			if e.Kind == RunnerReleased {
+				<-h.Done()
+				return
+			}
+		}
+		select {
+		case <-heard.C():
+		case <-until:
+			t.Fatalf("no release within 20 s; told %v", kinds)
+		}
+	}
+}
+
+// A handle that fails while it logs its runner's standard error gives that
+// chunk its word, so the runner it releases is released: the standard
+// error's half of the owed word. (Round one, its P2.)
+func TestAHandleThatFailsLoggingItsRunnersStandardErrorIsReleased(t *testing.T) {
+	r := newRig(t)
+	heard := newMailbox[HandleEvent]()
+	h := StartHandle(HandleOptions{
+		ID: "runner_stderr_failure", ServiceID: testService, Boot: testBoot, Keeper: r.keeper,
+		Command: []string{"/bin/sh", "-c", `printf 'a line\n' >&2; exec sleep 600`}, Owner: heard.Put,
+		Relay: RelayOptions{Host: NewHostClient(), Count: r.count}, Log: &panicOnStderrLog{}, WatchdogGrace: 5 * time.Second,
+	})
+	handleReleased(t, h, heard)
+}
+
+// A handle that fails while its runner goes on writing its standard error
+// takes every chunk that follows, so the runner it releases is released: the
+// word its reader after the failure gives. (Round one, its P5.)
+func TestAHandleThatFailsWhileItsRunnerWritesOnIsReleased(t *testing.T) {
+	r := newRig(t)
+	heard := newMailbox[HandleEvent]()
+	h := StartHandle(HandleOptions{
+		ID: "runner_writes_on", ServiceID: testService, Boot: testBoot, Keeper: r.keeper,
+		Command: []string{"/bin/sh", "-c", `while :; do printf 'a line of the runner\n' >&2 || exit 0; done`}, Owner: heard.Put,
+		Relay: RelayOptions{Host: NewHostClient(), Count: r.count}, Log: &panicOnStderrLog{}, WatchdogGrace: 5 * time.Second,
+	})
+	handleReleased(t, h, heard)
 }

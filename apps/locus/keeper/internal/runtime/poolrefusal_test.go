@@ -8,10 +8,13 @@ package runtime
 import (
 	"errors"
 	"reflect"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/wire/workerapi"
 )
 
@@ -258,4 +261,107 @@ func TestARunnerRefusedOnceMadeKeepsItsPlaceAmongTheRunnersAheadUntilTheKeepersR
 	if p.refusing() {
 		t.Fatal("the refusal outlived the release")
 	}
+}
+
+// A start that waits on its own spawn while the keeper refuses runners, and
+// is withdrawn while that runner's place still waits for room, gives the
+// place up; nothing of the runner was spawned, so no uid was freed, and the
+// pool's refusal stands, as Elixir's does when the fence answers none
+// (runner_pool.ex:529-534). (Round one of the review, its P1.)
+func TestAWithdrawnStartsPlaceGivenUpLeavesTheRefusalStanding(t *testing.T) {
+	k := newPoolKeeper(t)
+	k.refuseSpawn = &spawnRefusal{code: protocol.CodeCapacity}
+	p := startPool(t, k)
+	p.waitUntil("the pool's refusal", p.refusing)
+	k.set(func(k *poolKeeper) { k.holdPlaces = true })
+	label := p.ask("ath_a", "exec_1", time.Now().Add(20*time.Second))
+	var id string
+	p.waitUntil("the start waiting on its spawn", func() bool {
+		for _, r := range p.pool.Runners() {
+			if r.Waited == "exec_1" {
+				id = r.ID
+				return true
+			}
+		}
+		return false
+	})
+	p.waitUntil("its place held", func() bool { return slices.Contains(k.heldPlaces(), id) })
+	p.pool.Withdraw("exec_1")
+	if _, err := p.answer(label); !errors.Is(err, ErrWithdrawn) {
+		t.Fatalf("the withdrawn start answered %v", err)
+	}
+	p.waitUntil("its place out of the keeper's queue", func() bool { return !slices.Contains(k.heldPlaces(), id) })
+	p.waitUntil("its runner forgotten", func() bool {
+		for _, r := range p.pool.Runners() {
+			if r.ID == id {
+				return false
+			}
+		}
+		return true
+	})
+	if st := p.pool.Status(); st.Refusal == nil || st.Refusal.Reason != protocol.CodeCapacity {
+		t.Fatalf("the pool's refusal after a release that freed no uid: %+v", st.Refusal)
+	}
+}
+
+// A start withdrawn while it waits on its own spawn, the runner already
+// placed, leaves the runner the pool's, spawned ahead, as Elixir's withdraw
+// does (runner_pool.ex:331-352): only a place still waiting is given up.
+func TestAWithdrawnStartsRunnerAlreadyPlacedStaysThePoolsSpawnedAhead(t *testing.T) {
+	k := newPoolKeeper(t)
+	k.refuseSpawn = &spawnRefusal{code: protocol.CodeCapacity}
+	p := startPool(t, k)
+	p.waitUntil("the pool's refusal", p.refusing)
+	gate := make(chan struct{})
+	k.set(func(k *poolKeeper) { k.refuseSpawn, k.holdSpawns = nil, gate })
+	label := p.ask("ath_a", "exec_1", time.Now().Add(20*time.Second))
+	var id string
+	p.waitUntil("the start waiting on its placed runner", func() bool {
+		for _, r := range p.pool.Runners() {
+			if r.Waited == "exec_1" && r.Placed {
+				id = r.ID
+				return true
+			}
+		}
+		return false
+	})
+	p.pool.Withdraw("exec_1")
+	if _, err := p.answer(label); !errors.Is(err, ErrWithdrawn) {
+		t.Fatalf("the withdrawn start answered %v", err)
+	}
+	close(gate)
+	p.waitUntil("its runner fresh", func() bool {
+		for _, r := range p.pool.Runners() {
+			if r.ID == id {
+				return r.State == "fresh"
+			}
+		}
+		return false
+	})
+	for _, release := range k.released() {
+		if strings.HasPrefix(release, id+" ") {
+			t.Fatalf("the placed runner was released: %v", k.released())
+		}
+	}
+}
+
+// The backoff while the keeper refuses runners doubles to its ceiling and
+// no further.
+func TestTheBackoffStopsDoublingAtItsCeiling(t *testing.T) {
+	k := newPoolKeeper(t)
+	p := startPool(t, k)
+	p.fresh()
+	backoff := func(set time.Duration) time.Duration {
+		reply := make(chan time.Duration, 1)
+		p.pool.box.Put(poolMsg{control: func(s *poolState) {
+			if set != 0 {
+				s.backoff, s.refillAt = set, 0
+				s.refused(workerapi.KeeperRefusal(protocol.CodeCapacity, nil))
+			}
+			reply <- s.backoff
+		}})
+		return <-reply
+	}
+	equal(t, "the backoffs past 16 s and from the ceiling", []time.Duration{backoff(16 * time.Second), backoff(maxBackoff)},
+		[]time.Duration{maxBackoff, maxBackoff})
 }

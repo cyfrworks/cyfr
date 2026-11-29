@@ -83,7 +83,7 @@ type PoolEventKind int
 
 const (
 	// PoolTaken answers a take: Runner, or Err (ErrPastDeadline,
-	// ErrWithdrawn, *KeeperRefused, *SpawnFailed).
+	// ErrWithdrawn, ErrNoAthanor, *KeeperRefused, *SpawnFailed).
 	PoolTaken PoolEventKind = iota + 1
 	// PoolChild: the runner started a child (Message, a runnerwire.Child).
 	PoolChild
@@ -164,6 +164,9 @@ var ErrPastDeadline = errors.New("runtime: no runner by the start's deadline")
 
 // ErrWithdrawn answers a take withdrawn while it waited (Pool.Withdraw).
 var ErrWithdrawn = errors.New("runtime: the start was withdrawn")
+
+// ErrNoAthanor answers a take that names no athanor: reuse is keyed on it.
+var ErrNoAthanor = errors.New("runtime: the take names no athanor")
 
 // KeeperRefused answers a take whose own runner the keeper refused, with
 // the keeper's account of why.
@@ -370,7 +373,6 @@ type pooled struct {
 	// subtree's end was told.
 	execution string
 	keptAt    time.Time // when it was last kept idle, on the pool's clock
-	retireSeq int       // its retirement bound's timer, 0 for none
 	closed    bool      // its control channel closed
 	placed    bool      // the keeper placed it: it no longer waits for room
 	waiter    *waiter   // the take that waits on it: on its spawn, or for its uid
@@ -622,24 +624,25 @@ func (s *poolState) on(r *pooled, e HandleEvent, taken bool) {
 		// ending with it; its owner hears its end when that comes: its exit,
 		// or its release.
 		r.closed = true
-		if !ending(r) {
-			s.taint(r, 0)
-		}
+		s.taint(r, 0)
 	case RunnerExited:
 		exit := e.Exit
 		s.gone(r, Gone{Kind: GoneExited, Exit: &exit})
 	case RunnerFailed:
 		s.o.Log.Warn("runner %s: %v", r.id, e.Err)
 		s.gone(r, Gone{Kind: GoneFailed, Err: e.Err})
+	case RunnerWatched:
+		// It held its subtree past the deadline and the grace, and its handle
+		// released it: tainted at once, its retirement bound started, never
+		// kept again, whatever it says next. Its end is told when it comes.
+		s.taint(r, 0)
 	case RunnerReleased:
-		// A runner its handle's watch released is heard as its close and its
-		// exit, as any runner released is.
 		g := Gone{Kind: GoneReleased}
 		if r.closed {
 			g.Kind = GoneClosed
 		}
 		s.told(r, PoolEvent{Kind: PoolGone, Gone: g})
-		s.released(r)
+		s.released(r, e.Spawned)
 	}
 }
 
@@ -650,7 +653,7 @@ func (s *poolState) on(r *pooled, e HandleEvent, taken bool) {
 // remembers.
 func (s *poolState) onRefused(r *pooled, e HandleEvent, taken bool) {
 	refusal := keeperRefusal(e.Err)
-	taken = taken || r.execution != "" || r.waiter != nil
+	taken = taken || r.execution != ""
 	s.told(r, PoolEvent{Kind: PoolGone, Gone: Gone{Kind: GoneRefused, Refusal: &refusal}})
 	if e.ReleaseFollows {
 		r.state = refused
@@ -703,9 +706,7 @@ func (s *poolState) onMessage(r *pooled, e HandleEvent) {
 		}
 	case runnerwire.Exit:
 		s.told(r, PoolEvent{Kind: PoolExit, Message: m})
-		if !ending(r) {
-			s.taint(r, 0)
-		}
+		s.taint(r, 0)
 	}
 }
 
@@ -713,21 +714,20 @@ func (s *poolState) onMessage(r *pooled, e HandleEvent) {
 // is left of it.
 func (s *poolState) gone(r *pooled, g Gone) {
 	s.told(r, PoolEvent{Kind: PoolGone, Gone: g})
-	if !ending(r) {
-		s.taint(r, 0)
-	}
+	s.taint(r, 0)
 }
 
 func ending(r *pooled) bool { return r.state == tainted || r.state == retiring || r.state == refused }
 
-// released is the keeper's release of r, which frees its uid: a take that
-// waited for that uid is taken again before the pool fills. A refusal the
-// pool remembers may have lacked it, so the refusal ends and the pool fills
-// at once; the release of a runner refused once made frees only what its own
-// refusal held, and the refusal stands.
-func (s *poolState) released(r *pooled) {
+// released is the keeper's release of r: a take that waited for its uid is
+// taken again before the pool fills. A spawn's release frees a uid a refusal
+// the pool remembers may have lacked, so the refusal ends and the pool fills
+// at once; a runner that never spawned (its place given up) freed no uid,
+// and the release of one refused once made frees only what its own refusal
+// held: either way the refusal stands.
+func (s *poolState) released(r *pooled, spawned bool) {
 	s.forget(r)
-	if s.refusal != nil && r.state != refused {
+	if s.refusal != nil && spawned && r.state != refused {
 		s.o.Log.Info("a runner's release ends the keeper's refusal")
 		s.refusal, s.backoff, s.refillAt = nil, refillBackoff, 0
 	}
@@ -806,7 +806,7 @@ func (s *poolState) taint(r *pooled, graceMs int64) {
 		r.h.Release(0)
 	} else {
 		r.h.Release(graceMs)
-		r.retireSeq = s.armRetire(r, graceMs)
+		s.armRetire(r, graceMs)
 	}
 	r.state, r.keptAt = tainted, time.Time{}
 	s.refillLater(refillBackoff)
@@ -817,15 +817,14 @@ func (s *poolState) taint(r *pooled, graceMs int64) {
 func (s *poolState) retireResting(r *pooled) {
 	r.h.Release(0)
 	r.state, r.keptAt = retiring, time.Time{}
-	r.retireSeq = s.armRetire(r, 0)
+	s.armRetire(r, 0)
 }
 
 // armRetire arms the deadline of r's release: its grace, then the
-// retirement bound.
-func (s *poolState) armRetire(r *pooled, graceMs int64) int {
-	seq := s.next()
-	s.after(time.Duration(graceMs)*time.Millisecond+s.o.retireBound, poolTimer{kind: retireDue, runner: r.id, seq: seq})
-	return seq
+// retirement bound. A runner's one release arms it once: only a runner not
+// yet being ended is tainted or released at rest.
+func (s *poolState) armRetire(r *pooled, graceMs int64) {
+	s.after(time.Duration(graceMs)*time.Millisecond+s.o.retireBound, poolTimer{kind: retireDue, runner: r.id})
 }
 
 func (s *poolState) onTimer(t poolTimer) {
@@ -852,7 +851,7 @@ func (s *poolState) onTimer(t poolTimer) {
 	case retireDue:
 		// Said so once and held: only the keeper's release gives back what
 		// it holds.
-		if (r.state == tainted || r.state == retiring) && r.retireSeq == t.seq {
+		if r.state == tainted || r.state == retiring {
 			s.o.Log.Error("runner %s was not retired by its keeper within the retirement bound; held until it is", r.id)
 			s.told(r, PoolEvent{Kind: PoolGone, Gone: Gone{Kind: GoneUnretired}})
 		}
@@ -885,6 +884,12 @@ func (s *poolState) refillLater(d time.Duration) {
 // runners at work it spawns all the same, and the keeper's refusal for want of
 // a uid answers it.
 func (s *poolState) takeFor(t Take) {
+	if t.Athanor == "" {
+		// Reuse is keyed on the athanor: an empty one would be one key for
+		// every caller that names none.
+		s.tell(PoolEvent{Kind: PoolTaken, Label: t.Label, Err: ErrNoAthanor})
+		return
+	}
 	if r := s.pick(t.Athanor); r != nil {
 		r.state, r.athanor, r.execution, r.keptAt = busy, t.Athanor, t.ExecutionID, time.Time{}
 		s.tell(PoolEvent{Kind: PoolTaken, Label: t.Label, Runner: r.h})

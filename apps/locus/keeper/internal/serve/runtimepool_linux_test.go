@@ -510,3 +510,41 @@ func TestEveryEndOfAHandleOnTheKeepersOwnServer(t *testing.T) {
 		}
 	})
 }
+
+// slowRelayEnd is a runtime log whose warning of a relay written before its
+// assignment takes a while, so the chunks behind the one that ends the relay
+// reach an ending relay; it widens a window that is there without it.
+type slowRelayEnd struct{ runtimeLog }
+
+func (l *slowRelayEnd) Warn(format string, args ...any) {
+	if strings.Contains(format, "wrote on its relay before its assignment") {
+		time.Sleep(300 * time.Millisecond) // sleep-ok: widens the window between the relay's word for a chunk and its end
+	}
+	l.runtimeLog.Warn(format, args...)
+}
+
+// A runner whose relay ends while it goes on writing on it is released once
+// asked, on the keeper's own server, its place gone: every chunk handed to
+// the relay was given its word, so the client never closes the connection
+// at its drain bound, losing what it had not read. (Round one of the
+// review, its P4.)
+func TestARunnerWhoseRelayEndsWhileItWritesOnItIsReleasedOnTheKeeper(t *testing.T) {
+	ck := runtimeKeeper(t, 64<<30)
+	heard := newTold[runtime.HandleEvent]()
+	id := "runner_" + randomHex(8)
+	script := onWord + `printf x >&4; while :; do printf yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy >&4 || exit 0; done`
+	h := runtime.StartHandle(runtime.HandleOptions{ID: id, ServiceID: runtimeService, Boot: runtimeBoot,
+		Keeper: runtime.Keepers(ck.client), Command: []string{"/bin/sh", "-c", script}, Owner: heard.put,
+		Relay: runtime.RelayOptions{Host: runtime.NewHostClient(), Count: runtime.NewCount(16 << 20)},
+		Log:   &slowRelayEnd{}, WatchdogGrace: 5 * time.Second})
+	heard.until(t, "the attach", func(e runtime.HandleEvent) bool { return e.Kind == runtime.RunnerReady })
+	word(h)
+	heard.until(t, "the failure", func(e runtime.HandleEvent) bool { return e.Kind == runtime.RunnerFailed })
+	h.Release(0)
+	heard.until(t, "the release", func(e runtime.HandleEvent) bool { return e.Kind == runtime.RunnerReleased })
+	<-h.Done()
+	ck.waitPlace(t, id, false, false)
+	if lost := ck.log.String(); strings.Contains(lost, "took nothing of what it was told") {
+		t.Fatalf("the client closed the runner's connection at its drain bound: %s", lost)
+	}
+}

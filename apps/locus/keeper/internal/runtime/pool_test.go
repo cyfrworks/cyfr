@@ -58,6 +58,8 @@ func TestThePoolsUidsAreTheKeepersRunnerPoolAskedOnce(t *testing.T) {
 	p.take("ath_a", "exec_a")
 	p.take("ath_b", "exec_b")
 	p.waitCounts("fresh 0 idle 0 busy 2 tainted 0")
+	// A runner still spawning counts busy: its spawn is waited for.
+	p.waitUntil("the keeper's second spawn", func() bool { return len(k.spawned()) >= 2 })
 	_ = p.pool.Status()
 	equal(t, "the spawns and asks", []int{len(k.spawned()), k.poolAsks}, []int{2, 1})
 
@@ -614,4 +616,41 @@ func TestAnUncleanCompletionAnExitAndAKillTaintTheRunnerWhichIsReleasedAndGone(t
 			t.Fatalf("%v was not released: %v", h, k.released())
 		}
 	}
+}
+
+// A take that names no athanor is refused at once: the pool keys reuse on a
+// take's athanor, and an empty one would be one key for every caller that
+// names none. Nothing is spawned or given for it.
+func TestATakeNamingNoAthanorIsRefused(t *testing.T) {
+	k := newPoolKeeper(t)
+	p := startPool(t, k)
+	p.fresh()
+	if h, err := p.answer(p.ask("", "exec_1", soon())); h != nil || !errors.Is(err, ErrNoAthanor) {
+		t.Fatalf("a take naming no athanor answered %v (%v)", h, err)
+	}
+	equal(t, "the counts and spawns", []any{p.counts(), len(k.spawned())}, []any{"fresh 1 idle 0 busy 0 tainted 0", 1})
+}
+
+// Two takes that find every uid held, the one runner being ended waited on
+// by the first: the second never takes the first's wait, and each is
+// answered. (Round one of the review, its M4: without the guard the first
+// is never answered.)
+func TestASecondTakeWaitingForAUidLeavesTheFirstsWaitAndBothAreAnswered(t *testing.T) {
+	k := newPoolKeeper(t)
+	k.uids = 2
+	var clock atomic.Int64
+	p := startPool(t, k, scriptedClock(&clock))
+	a := p.idle("ath_a", "exec_a")
+	p.fresh()
+	k.neverRetired(a.ID(), func() {
+		// The floor's runner taken, every uid held: ath_a's kept runner goes
+		// for the refill, and is held being ended.
+		p.take("ath_b", "exec_b")
+		p.waitUntil("ath_a's release", func() bool { return slicesEqual(k.released(), []string{a.ID() + " 0"}) })
+		first := p.ask("ath_c", "exec_c", time.Now().Add(time.Second))
+		p.waitUntil("the first take's wait", func() bool { return p.waiting("exec_c") })
+		second := p.ask("ath_d", "exec_d", time.Now().Add(time.Second))
+		_, _ = p.answer(second)
+		_, _ = p.answer(first)
+	})
 }
