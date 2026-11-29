@@ -23,9 +23,9 @@ import (
 // HostClient posts host calls to CYFR's host API (Prima.HostAPI): a
 // runner's, which its relay hands over signed and sealed (Post), the
 // relay's own for a fetch (Post, through hostapi.Call, and Open for an
-// attached fetch's streamed answer), and, from the slices that follow, the
-// service's reports. Every call reaches CYFR from the service, never from a
-// runner.
+// attached fetch's streamed answer), and the service's own reports
+// (runner_exited, report_events, through hostapi.Report). Every call
+// reaches CYFR from the service, never from a runner.
 //
 // A call dials a connection of its own, over IPv4 alone, and closes it
 // when its HTTP transaction ends: no connection is kept for a run or shared
