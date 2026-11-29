@@ -20,7 +20,12 @@ defmodule Sanctum.DeviceUnlock do
   it holds (`kid`), the account it is a key of (`identifier`), what holds
   the key (`holder_kind`) and the name it shows (`display_name`), each in
   `Prima.Device`'s grammar, and, when it comes with one, the capability
-  that admits a new person: the setup token.
+  that admits a new person: the setup token, or an invitation's code,
+  held as its hash (`Sanctum.Invitations.code_hash/1`) and redeemed at the
+  answer through the tunnel peer the channel came by, as a browser's
+  redemption is: a private invitation through the installation it names
+  alone, every refusal `:invitation_invalid` and the invitation left
+  unspent.
   `hello/3` answers a `sign_in` request (`Prima.SignIn`) bound to the
   channel that asked, by the client id it reserved for the device, and
   held for the key, holder and name the hello named, at the channel's
@@ -184,8 +189,16 @@ defmodule Sanctum.DeviceUnlock do
     if Sanctum.Newcomer.setup_token?(token), do: {:ok, admission}, else: {:error, :setup_closed}
   end
 
+  # The code is held as its hash alone, as a browser's sign-in request
+  # holds it; whether it admits anyone is the answer's to decide.
+  defp admission({:invitation, code}) do
+    with {:ok, hash} <- Sanctum.Invitations.code_hash(code), do: {:ok, {:invitation, hash}}
+  end
+
   defp admission(_other),
-    do: {:error, {:invalid_argument, "A hello comes with the setup token or none"}}
+    do:
+      {:error,
+       {:invalid_argument, "A hello comes with the setup token, an invitation's code or none"}}
 
   @doc """
   Take the device's answer to the request its hello was answered, on the

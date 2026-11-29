@@ -85,6 +85,7 @@ defmodule Prima.DeviceTest do
       admission =
         case message["admission"] do
           %{"setup" => token} -> %{admission: {:setup, token}}
+          %{"invitation" => code} -> %{admission: {:invitation, code}}
           nil -> %{}
         end
 
@@ -102,7 +103,7 @@ defmodule Prima.DeviceTest do
                  )}}
     end
 
-    assert Enum.map(hellos, &Map.keys(&1["admission"] || %{})) == [["setup"], []]
+    assert Enum.map(hellos, &Map.keys(&1["admission"] || %{})) == [["setup"], ["invitation"], []]
   end
 
   test "the public checks of a hello's fields agree with its vectors" do
@@ -115,6 +116,7 @@ defmodule Prima.DeviceTest do
 
       case message["admission"] do
         %{"setup" => token} -> assert Device.setup_token?(token)
+        %{"invitation" => code} -> assert Device.invitation_code?(code)
         nil -> :ok
       end
     end
@@ -131,6 +133,9 @@ defmodule Prima.DeviceTest do
           case m["admission"] do
             %{"setup" => token} = admission when map_size(admission) == 1 ->
               refute Device.setup_token?(token)
+
+            %{"invitation" => code} = admission when map_size(admission) == 1 ->
+              refute Device.invitation_code?(code)
 
             _not_one_capability ->
               :ok
