@@ -39,7 +39,8 @@ type Config struct {
 	// HomeRoot holds a folder of each role's spawns' homes, named for the
 	// role.
 	HomeRoot string
-	// Command is what every role process runs, in its own environment.
+	// Command is what every role process but a self role's runs, in its own
+	// environment; nil when every role is a self role.
 	Command []string
 	// Kept is the kept-homes root and uid range, nil for a keeper that
 	// keeps no homes.
@@ -60,7 +61,9 @@ type Config struct {
 // whose spawns draw from its one pool. Private gives its route the guard's
 // private reach; Kept makes it the one role whose sessions keep homes;
 // Floor the one role whose runners the warm floor keeps, whose spawns'
-// groups are in work beside rest (package cgroup).
+// groups are in work beside rest (package cgroup). Self, from
+// --self-role, makes its process the keeper's own executable as `role
+// NAME` (RoleArgv).
 type RoleSpec struct {
 	Name    string
 	UID     int
@@ -69,6 +72,7 @@ type RoleSpec struct {
 	Private bool
 	Kept    bool
 	Floor   bool
+	Self    bool
 }
 
 // KeyEnv is the role's key variable: the keeper starts the role only when
@@ -156,22 +160,34 @@ func (r *roleFlags) Set(value string) error {
 	return nil
 }
 
+type nameFlags []string
+
+func (n *nameFlags) String() string { return fmt.Sprint(*n) }
+
+func (n *nameFlags) Set(value string) error {
+	*n = append(*n, value)
+	return nil
+}
+
 // Usage is the command line `serve` accepts.
-const Usage = "cyfr-locus serve --role <name>:<uid>:<port>:<pool>[:private][:kept] [--role …] --pool <name>:<first>-<last>:<relay|routed> [--pool …] --home-root <dir> [--kept-homes <dir>:<first>-<last>] --guard <socket> [--resolver <ipv4>:<port>] -- <command> [args…]"
+const Usage = "cyfr-locus serve --role <name>:<uid>:<port>:<pool>[:private][:kept] [--role …] [--self-role <name> …] --pool <name>:<first>-<last>:<relay|routed> [--pool …] --home-root <dir> [--kept-homes <dir>:<first>-<last>] --guard <socket> [--resolver <ipv4>:<port>] [-- <command> [args…]]"
 
 // ParseArgs parses the arguments after `serve`. Pools and roles may repeat:
 // pools with distinct names and disjoint ranges, roles with distinct names,
 // uids and ports, each role's uid outside every pool and the kept range,
 // and each pool named by exactly one role. At most one role is kept, and it
 // names a routed pool; --kept-homes is given exactly when one is. At most
-// one role keeps the floor.
+// one role keeps the floor. Each --self-role names a role once, and the
+// command after -- is required exactly while a role is no self role.
 func ParseArgs(args []string) (Config, error) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var cfg Config
 	var pools poolFlags
 	var roles roleFlags
+	var selfRoles nameFlags
 	fs.Var(&roles, "role", "a role process, <name>:<uid>:<port>:<pool>[:private][:kept]")
+	fs.Var(&selfRoles, "self-role", "a role whose process is cyfr-locus's own `role <name>`")
 	fs.Var(&pools, "pool", "a uid pool and its spaces' reach, <name>:<first>-<last>:<relay|routed>")
 	fs.StringVar(&cfg.HomeRoot, "home-root", "", "directory holding a folder of each role's spawns' homes")
 	var kept string
@@ -196,8 +212,24 @@ func ParseArgs(args []string) (Config, error) {
 	cfg.Pools = pools
 	cfg.Roles = roles
 	cfg.Command = fs.Args()
-	if len(args) < len(cfg.Command)+1 || args[len(args)-len(cfg.Command)-1] != "--" {
+	dashed := len(args) > len(cfg.Command) && args[len(args)-len(cfg.Command)-1] == "--"
+	switch {
+	case !dashed && len(cfg.Command) > 0:
 		return Config{}, errors.New("the roles' command must follow --")
+	case !dashed:
+		cfg.Command = nil
+	case len(cfg.Command) == 0 || cfg.Command[0] == "":
+		return Config{}, errors.New("the roles' command is required after --")
+	}
+	for i, name := range selfRoles {
+		at := slices.IndexFunc(cfg.Roles, func(r RoleSpec) bool { return r.Name == name })
+		switch {
+		case slices.Contains(selfRoles[:i], name):
+			return Config{}, fmt.Errorf("--self-role %s is named twice", name)
+		case at < 0:
+			return Config{}, fmt.Errorf("--self-role %s names no --role", name)
+		}
+		cfg.Roles[at].Self = true
 	}
 
 	if len(cfg.Pools) == 0 {
@@ -240,10 +272,24 @@ func ParseArgs(args []string) (Config, error) {
 	if !filepath.IsAbs(cfg.Guard) || filepath.Clean(cfg.Guard) != cfg.Guard {
 		return Config{}, errors.New("--guard must be a clean absolute path")
 	}
-	if len(cfg.Command) == 0 || cfg.Command[0] == "" {
-		return Config{}, errors.New("the roles' command is required after --")
+	if cfg.Command == nil {
+		for _, r := range cfg.Roles {
+			if !r.Self {
+				return Config{}, fmt.Errorf("role %s is no --self-role, so it runs the roles' command, which must follow --", r.Name)
+			}
+		}
 	}
 	return cfg, nil
+}
+
+// RoleArgv is the command r's process runs: self, the keeper's own
+// executable, as `role NAME` for a self role, and the roles' command for
+// any other.
+func (c Config) RoleArgv(r RoleSpec, self string) []string {
+	if r.Self {
+		return []string{self, "role", r.Name}
+	}
+	return c.Command
 }
 
 // checkRoles refuses roles that are not each their own: see ParseArgs.
@@ -482,11 +528,15 @@ func CheckEnviron(environ []string) error {
 		strings.Join(slices.Compact(unknown), ", "), strings.Join(DeclaredEnv, ", "))
 }
 
-// releaseEnv are the image's locale, release and toolchain variables every
-// role process is given as the keeper has them: rustup and cargo find the
+// imageEnv are the image's locale and toolchain variables every role
+// process is given as the keeper has them: rustup and cargo find the
 // image's toolchains by RUSTUP_HOME and CARGO_HOME, and a role's HOME is
-// its run folder, which holds none.
-var releaseEnv = []string{"LANG", "LANGUAGE", "LC_ALL", "ELIXIR_ERL_OPTIONS", "RELEASE_DISTRIBUTION", "PATH", "RUSTUP_HOME", "CARGO_HOME"}
+// its run folder, which holds none. releaseEnv are the BEAM's, which only a
+// role running the roles' command is given, beside RELEASE_TMP.
+var (
+	imageEnv   = []string{"LANG", "LANGUAGE", "LC_ALL", "PATH", "RUSTUP_HOME", "CARGO_HOME"}
+	releaseEnv = []string{"ELIXIR_ERL_OPTIONS", "RELEASE_DISTRIBUTION"}
+)
 
 // cpuLimitEnv and runnerProcessorsEnv are the keeper's alone: a role's
 // processors, and the floor's role's runners' each, which their groups hold
@@ -497,25 +547,30 @@ const (
 )
 
 // RoleEnviron is a role process's whole environment, built from nothing:
-// releaseEnv's variables as environ has them, every variable of the role's
+// imageEnv's variables as environ has them, every variable of the role's
 // own (LOCUS_<NAME>_…, its key among them) but its processors and, for the
-// floor's role, its runners', every LOCUS_LOG_ variable, RELEASE_TMP and
-// HOME naming its run folder, ChannelEnv naming its channel socket and
-// RunDirEnv its run folder. No other role's variable reaches it.
+// floor's role, its runners', every LOCUS_LOG_ variable, HOME naming its
+// run folder, ChannelEnv naming its channel socket and RunDirEnv its run
+// folder; and for a role that is no self role, releaseEnv's variables as
+// environ has them and RELEASE_TMP naming its run folder. No other role's
+// variable reaches it.
 func RoleEnviron(environ []string, r RoleSpec, runDir, channel string) map[string]string {
 	env := map[string]string{}
 	for _, kv := range environ {
 		name, value, _ := strings.Cut(kv, "=")
 		own, isOwn := strings.CutPrefix(name, r.envPrefix())
 		switch {
-		case slices.Contains(releaseEnv, name), strings.HasPrefix(name, "LOCUS_LOG_"):
+		case slices.Contains(imageEnv, name), strings.HasPrefix(name, "LOCUS_LOG_"):
+		case slices.Contains(releaseEnv, name) && !r.Self:
 		case isOwn && own != cpuLimitEnv && (own != runnerProcessorsEnv || !r.Floor):
 		default:
 			continue
 		}
 		env[name] = value
 	}
-	env["RELEASE_TMP"] = runDir
+	if !r.Self {
+		env["RELEASE_TMP"] = runDir
+	}
 	env["HOME"] = runDir
 	env[protocol.ChannelEnv] = channel
 	env[protocol.RunDirEnv] = runDir
