@@ -7,6 +7,7 @@ package runtime
 
 import (
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -206,4 +207,51 @@ func TestAReportNamesEachAttemptOnce(t *testing.T) {
 	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: a.Assignment.Attempt},
 		runnerwire.Exit{Runner: h.ID(), Open: []string{a.Assignment.Attempt}})
 	equal(t, "the report's attempts", attemptsOf(r.report()), []string{a.Assignment.Attempt})
+}
+
+// A runner whose handle fails on its own, here its panic as it is told the
+// runner started a child, is still reported to CYFR, once, under the runner
+// the service assigned and naming the root it held: the handle releases
+// the runner with no grace, the runner leaves the pool, and the service
+// holds nothing of it. (runner_boundary_test "the service's handle dying
+// reaps the runner and reports it".)
+func TestARunnerWhoseHandleFailsOnItsOwnIsReportedOnce(t *testing.T) {
+	r := startService(t, handlePanicsAtChild("exec_panic"))
+	a := r.attempt(component(t, "echo.wasm"))
+	h := r.running(a)
+	r.frame(h, runnerwire.Child{ExecutionID: "exec_panic", Attempt: "att_panic"})
+	report := r.report()
+	equal(t, "the report's runner and attempts", []any{report["runner"], attemptsOf(report)},
+		[]any{h.ID(), []string{a.Assignment.Attempt}})
+	if !r.log.has("runner " + h.ID() + "'s handle failed") {
+		t.Fatalf("the handle's failure was not logged: %v", r.log.all())
+	}
+	r.waitUntil("its release with no grace", func() bool { return slices.Contains(r.keeper.released(), h.ID()+" 0") })
+	r.waitUntil("the runner gone from the pool", func() bool { return r.stateOf(h) == "" })
+	r.waitUntil("nothing held", func() bool { return len(r.attempts()) == 0 })
+	r.awaitReports()
+	if got := r.reports(); len(got) != 1 {
+		t.Fatalf("the host saw %d reports: %v", len(got), got)
+	}
+}
+
+// handlePanicsAtChild has the handle of the service's runner that is told
+// it started the child execution panic as it tells its owner, once.
+func handlePanicsAtChild(execution string) func(*ServiceOptions) {
+	var panicked atomic.Bool
+	return func(o *ServiceOptions) {
+		inner := o.pool
+		o.pool = func(po *PoolOptions) {
+			inner(po)
+			po.handle = func(ho *HandleOptions) {
+				owner := ho.Owner
+				ho.Owner = func(e HandleEvent) {
+					if c, isChild := e.Message.(runnerwire.Child); isChild && c.ExecutionID == execution && panicked.CompareAndSwap(false, true) {
+						panic("the handle's own failure")
+					}
+					owner(e)
+				}
+			}
+		}
+	}
 }

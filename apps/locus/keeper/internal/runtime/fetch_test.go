@@ -12,12 +12,15 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
+	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
+	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/network"
 	"github.com/cyfr/locus/keeper/internal/wire/pinned"
 )
@@ -80,6 +83,26 @@ func TestTheUpstreamSeesOneHostThePinsAndAFramingHeaderEndsTheFetch(t *testing.T
 	if seen.host != want || seen.header.Get("x-trace") != "t" || string(seen.body) != "the body" ||
 		seen.path != "/hello?x=1" || seen.method != "POST" || seen.header.Get("User-Agent") != "" {
 		t.Fatalf("the upstream saw %+v", seen)
+	}
+}
+
+// A stream's fetch naming a header that frames, routes or overrides the
+// request, in either case, ends invalid_request as a fetch's does: before
+// the rate is taken, and with nothing connected.
+func TestAStreamNamingAFramingOrOverrideHeaderEndsInvalidRequestBeforeTheRate(t *testing.T) {
+	r := newFetchRig(t)
+	up := serveUpstream(t, reached)
+	for _, name := range append(network.FramingHeaders(), network.OverrideHeaders()...) {
+		for _, spelled := range []string{name, strings.ToUpper(name)} {
+			pin := r.pin(up.url("/x"), "stream", "")
+			headers := [][2]string{{"accept", "*/*"}, {spelled, "admin.internal"}}
+			if got := r.read(r.fetch(pin, "GET", "/x", headers, nil), true); got.end != "invalid_request" {
+				t.Fatalf("a stream naming %q ended %q", spelled, got.end)
+			}
+		}
+	}
+	if len(up.requests()) != 0 || len(r.host.Requests("take_rate")) != 0 {
+		t.Fatalf("the upstream saw %d requests, CYFR %d takes", len(up.requests()), len(r.host.Requests("take_rate")))
 	}
 }
 
@@ -473,6 +496,39 @@ func TestAnAttachedFetchIsPostedAndItsAnswerRelayedUnopened(t *testing.T) {
 	}
 }
 
+// An attached fetch is checked again outside the runner as a pinned one
+// is: a method, a scheme or a request size outside the attempt's edge and
+// limits ends it method_blocked, scheme_blocked or request_too_large before
+// any call, and nothing reaches CYFR's attached_fetch or the upstream.
+func TestAnAttachedFetchOutsideTheEdgeOrLimitsIsRefusedBeforeAnyCall(t *testing.T) {
+	up := serveUpstream(t, reached)
+	for _, c := range []struct {
+		name   string
+		egress map[string]any
+		limits map[string]any
+		method string
+		body   []byte
+		want   string
+	}{
+		{"method", map[string]any{"domains": []any{"api.test"}, "methods": []any{"GET"}, "schemes": []any{"http"}}, nil, "POST", nil, "method_blocked"},
+		{"scheme", map[string]any{"domains": []any{"api.test"}, "methods": []any{"GET"}, "schemes": []any{"https"}}, nil, "GET", nil, "scheme_blocked"},
+		{"size", openEgress, map[string]any{"max_request_size": 64}, "GET", bytes.Repeat([]byte("a"), 100), "request_too_large"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newFetchRig(t, func(o *runtimetest.AttemptOptions) { o.Egress, o.Limits = c.egress, c.limits })
+			if got := r.read(r.attached("call_"+c.name, c.method, up.url("/x"), nil, c.body), true); got.end != c.want {
+				t.Fatalf("ended %q", got.end)
+			}
+			if got := r.host.Requests(""); len(got) != 0 {
+				t.Fatalf("CYFR saw %v", got)
+			}
+		})
+	}
+	if len(up.requests()) != 0 {
+		t.Fatal("an attached fetch outside the edge reached the upstream")
+	}
+}
+
 // An attached fetch's call that reached no CYFR ends uncertain, as one
 // whose answer never came does: no code tells a runner it was not sent.
 func TestAnAttachedFetchThatReachedNoCYFREndsUncertain(t *testing.T) {
@@ -480,6 +536,22 @@ func TestAnAttachedFetchThatReachedNoCYFREndsUncertain(t *testing.T) {
 	r.host.Close()
 	if got := r.read(r.attached("call_1", "GET", "https://api.test/x", nil, nil), true); got.end != "uncertain" {
 		t.Fatalf("ended %q", got.end)
+	}
+}
+
+// A transport failure after an attached fetch's status, the connection to
+// CYFR cut inside its frames, ends the fetch http_error: the frame read
+// before the cut is relayed, and nothing reads the cut as the answer's end.
+func TestAnAttachedFetchWhoseConnectionToCYFRIsCutAfterItsStatusEndsHTTPError(t *testing.T) {
+	frame := []byte("cabcde")
+	chunk := append([]byte{0, 0, 0, byte(len(frame))}, frame...)
+	cyfr := rawCYFR(t, "HTTP/1.1 200 OK\r\ncontent-type: "+hostapi.FramesContentType+"\r\ntransfer-encoding: chunked\r\n\r\n"+
+		strconv.FormatInt(int64(len(chunk)), 16)+"\r\n"+string(chunk)+"\r\n", nil)
+	r := relayAt(t, runtimetest.Start(t), NewCount(int64(locusroles.Runtime.Memory.Answering)), cyfr,
+		func(o *runtimetest.AttemptOptions) { o.Egress, o.NoHostURL = openEgress, true })
+	got := r.read(r.attached("call_cut", "GET", "https://api.test/x", nil, nil), true)
+	if got.end != "http_error" || len(got.frames) != 1 || !bytes.Equal(got.frames[0], frame) {
+		t.Fatalf("ended %q with %q", got.end, got.frames)
 	}
 }
 
@@ -603,6 +675,42 @@ func TestTheServicesOwnCallsAreAskedAgainAsTheirClassSays(t *testing.T) {
 	}
 	if !r.log.has("take_rate's answer was lost; its effect is uncertain") {
 		t.Fatalf("the log: %v", r.log.all())
+	}
+}
+
+// An own call whose answer was lost is asked again under a fresh header
+// and the same body: CYFR verifies each ask as a call of its own, under a
+// nonce it has not seen, and reads the same request from both.
+func TestAnOwnCallAskedAgainAfterALostAnswerGoesUnderAFreshHeaderWithTheSameBody(t *testing.T) {
+	up := serveUpstream(t, reached)
+	r := newFetchRig(t)
+	pin := r.pin(up.url("/again"), "fetch", "")
+	var asks atomic.Int32
+	r.host.Script("egress_pin", func(map[string]any, runtimetest.Call) runtimetest.Answer {
+		if asks.Add(1) == 1 {
+			return runtimetest.Drop()
+		}
+		return runtimetest.Ok(map[string]any{"id": "pin_again", "ip": "127.0.0.1", "family": 4, "scheme": "http",
+			"port": up.port, "host": "api.test", "expires_at": uint64(time.Now().Add(time.Minute).UnixMilli())})
+	})
+	if got := r.read(r.fetch(pin, "GET", "/again", nil, nil), true); got.end != "" || string(got.body) != "reached /again" {
+		t.Fatalf("ended %q with %q", got.end, got.body)
+	}
+	asked := r.host.Requests("egress_pin")
+	if len(asked) != 3 {
+		t.Fatalf("CYFR was asked %v", asked)
+	}
+	first, again := asked[1], asked[2]
+	if !sameArgs(again.Args, first.Args) || !sameArgs(first.Args, map[string]any{"url": up.url("/again"), "purpose": "fetch"}) {
+		t.Fatalf("asked %v, then %v", first.Args, again.Args)
+	}
+	if first.Fields["nonce"] == again.Fields["nonce"] {
+		t.Fatalf("asked again under the nonce %v", first.Fields["nonce"])
+	}
+	for name, v := range first.Fields {
+		if name != "nonce" && name != "ts" && !sameField(v, again.Fields[name]) {
+			t.Fatalf("asked again naming %s %v, not %v", name, again.Fields[name], v)
+		}
 	}
 }
 

@@ -133,6 +133,14 @@ func newRelayRig(t *testing.T, options ...func(*runtimetest.AttemptOptions)) *re
 // runner's relay of one service counts under the service's one count.
 func relayOn(t *testing.T, host *runtimetest.Host, count *Count, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
+	return relayAt(t, host, count, host.URL, options...)
+}
+
+// relayAt is relayOn's rig, its attempt minted on host and its relay bound
+// with configured as the address the service was given, where its calls go
+// when the assignment names none.
+func relayAt(t *testing.T, host *runtimetest.Host, count *Count, configured string, options ...func(*runtimetest.AttemptOptions)) *relayRig {
+	t.Helper()
 	o := runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Component: []byte("component")}
 	for _, option := range options {
 		option(&o)
@@ -147,7 +155,7 @@ func relayOn(t *testing.T, host *runtimetest.Host, count *Count, options ...func
 	r.relay = startRelay(RelayParams{Options: RelayOptions{Host: NewHostClient(), Count: r.count},
 		Runner: relayRunner, Spawn: end, Log: r.log})
 	t.Cleanup(func() { r.relay.stop(); <-r.relay.done })
-	if err := r.relay.bind(&binding{assignment: a.Assignment, keys: a.Keys, hostURL: host.URL}); err != nil {
+	if err := r.relay.bind(&binding{assignment: a.Assignment, keys: a.Keys, hostURL: configured}); err != nil {
 		t.Fatalf("the relay's bind: %v", err)
 	}
 	return r
@@ -479,6 +487,49 @@ func TestACallWhoseAnswerIsLostIsAnsweredWithNoStatus(t *testing.T) {
 	r.send(call{op: "renew"})
 	if f := r.until("the answer", answerTo(1)); f.Status != 0 || len(f.Body) != 0 {
 		t.Fatalf("a call that reached no CYFR was answered %d with %d bytes", f.Status, len(f.Body))
+	}
+}
+
+// A runner's call goes to the member its assignment names, not to the
+// address the service was configured with: the assignment is the only one
+// of the two that knows which member issued the work. That member verifies
+// and answers the call, and the configured address sees nothing of it.
+func TestARunnersCallGoesToTheMemberItsAssignmentNamesNotTheConfiguredAddress(t *testing.T) {
+	configured := runtimetest.Start(t)
+	issuer := runtimetest.Start(t)
+	r := relayAt(t, issuer, NewCount(int64(locusroles.Runtime.Memory.Answering)), configured.URL)
+	if r.attempt.Assignment.HostURL != issuer.URL {
+		t.Fatalf("the assignment names %q", r.attempt.Assignment.HostURL)
+	}
+	r.send(call{op: "renew"})
+	if f := r.until("the answer", answerTo(0)); f.Status != 200 {
+		t.Fatalf("the call was answered %d", f.Status)
+	}
+	if got := issuer.Requests("renew"); len(got) != 1 || got[0].Refused != "" || got[0].Fields["member"] != issuer.Member {
+		t.Fatalf("the issuer saw %v", got)
+	}
+	if got := configured.Requests(""); len(got) != 0 {
+		t.Fatalf("the configured address saw %v", got)
+	}
+}
+
+// A runner's call goes to the address the service was configured with when
+// its assignment names none: a deployment of one member never told its own
+// address posts where the service's credentials say, and the member it
+// names, which issued the work, verifies and answers the call there.
+func TestARunnersCallGoesToTheConfiguredAddressWhenTheAssignmentNamesNone(t *testing.T) {
+	host := runtimetest.Start(t)
+	r := relayAt(t, host, NewCount(int64(locusroles.Runtime.Memory.Answering)), host.URL,
+		func(o *runtimetest.AttemptOptions) { o.NoHostURL = true })
+	if r.attempt.Assignment.HostURL != "" {
+		t.Fatalf("the assignment names %q", r.attempt.Assignment.HostURL)
+	}
+	r.send(call{op: "renew"})
+	if f := r.until("the answer", answerTo(0)); f.Status != 200 {
+		t.Fatalf("the call was answered %d", f.Status)
+	}
+	if got := host.Requests("renew"); len(got) != 1 || got[0].Refused != "" || got[0].Fields["member"] != host.Member {
+		t.Fatalf("the configured address saw %v", got)
 	}
 }
 
