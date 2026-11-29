@@ -9,18 +9,25 @@ import "strings"
 // when a change is previewed. None names a compose term. Private is the
 // address the server's own machine reaches it at, which every server has;
 // Browser is its browser address, "" with none, and said only when it has
-// one, as Forward is said with proxy alone.
+// one, as Forward is said with proxy alone; Link is "on" or "off", the
+// link the CYFR app reaches the server through.
 type Words struct {
-	Who, Private, Browser, CertificateEmail, Ports, Forward string
+	Who, Private, Browser, Link, CertificateEmail, Ports, Forward string
 }
 
 // Describe is the words a head reads as, on a server whose private
 // address is private.
 func Describe(h Head, private string) Words {
-	w := Words{Private: private, Browser: h.PublicURL, CertificateEmail: "none", Ports: "none"}
+	w := Words{Private: private, Browser: h.PublicURL, Link: LinkOff, CertificateEmail: "none", Ports: "none"}
+	if h.Link() {
+		w.Link = LinkOn
+	}
 	switch h.Browser {
 	case BrowserNone:
 		w.Who = "only this computer"
+		if h.Link() {
+			w.Who = "this computer, and the CYFR app on the devices you approve"
+		}
 	case BrowserTailnet:
 		w.Who = "your devices on Tailscale, and people you share this machine with"
 	case BrowserDomain:
@@ -47,14 +54,14 @@ func (w Words) Shared() string {
 
 // Sentences are the lines the words are printed as, in the order shown:
 // who reaches CYFR, its address on this computer, its browser address when
-// it has one, the certificate email, the ports, and with proxy where the
-// person's proxy sends CYFR's requests.
+// it has one, whether its link is on, the certificate email, the ports,
+// and with proxy where the person's proxy sends CYFR's requests.
 func (w Words) Sentences() []string {
 	lines := []string{"Who can reach CYFR: " + w.Who, "Address on this computer: " + w.Private}
 	if w.Browser != "" {
 		lines = append(lines, "Browser address: "+w.Browser)
 	}
-	lines = append(lines, "Certificate email: "+w.CertificateEmail, "Ports opened on this machine: "+w.Ports)
+	lines = append(lines, "Link for the CYFR app: "+w.Link, "Certificate email: "+w.CertificateEmail, "Ports opened on this machine: "+w.Ports)
 	if w.Forward != "" {
 		lines = append(lines, "Your proxy sends CYFR's requests to: "+w.Forward)
 	}
@@ -71,6 +78,8 @@ var settingForms = map[string]string{
 	"CYFR_TRUSTED_PROXY_HOPS":     "a whole number of proxy hops from 0 to 16",
 	"CYFR_TRUSTED_PROXY_CIDRS":    "a comma-separated list of IP addresses and CIDRs",
 	"CYFR_PROXY_PUBLISH":          "an IPv4 loopback address and a port, as 127.0.0.1:4001",
+	"CYFR_LINK":                   "on or off",
+	"CYFR_LINK_SOCKET":            "a clean absolute path of at most 107 bytes",
 }
 
 // Sentence is a boot refusal's sentence, word for word the release's

@@ -163,7 +163,18 @@ defmodule Sanctum.Tenancy.Users do
   """
   @spec clear_platform_admin(user(), String.t()) :: {:ok, user()} | {:error, term()}
   def clear_platform_admin(%{id: user_id}, by) when is_binary(by),
-    do: Arca.Users.set_platform_admin(server(), user_id, false, by: by)
+    do: relinked(Arca.Users.set_platform_admin(server(), user_id, false, by: by))
+
+  # A person's standing changed once it committed: the link reads every
+  # connected peer again (`Sanctum.Link.changed_all/0`), since their
+  # installations stand on it and the private invitations they issued on
+  # their standing and mark. A mark given ends no one's standing.
+  defp relinked({:ok, _changed} = committed) do
+    :ok = Sanctum.Link.changed_all()
+    committed
+  end
+
+  defp relinked(refused), do: refused
 
   defp account_identifier(user_id) do
     case identifier(user_id) do
@@ -276,7 +287,9 @@ defmodule Sanctum.Tenancy.Users do
   established contexts are dropped and their revocation announced, the
   archived athanor's cached contexts are dropped and its
   archival is announced, every share the denial revoked announces it, and
-  every roster the denial changed is told. Denying a person already
+  every roster the denial changed is told, the link's among them
+  (`Sanctum.Link`), which ends what their installations hold open.
+  Denying a person already
   denied re-runs the retirement and checks it.
   """
   @spec deny(user()) :: {:ok, user()} | {:error, term()}
@@ -288,6 +301,7 @@ defmodule Sanctum.Tenancy.Users do
              verify: fn _rows -> :ok end
            ) do
       Sanctum.Session.announce_revoked(user_id, change.revoked_session_hashes, :denied)
+      {:ok, _change} = relinked({:ok, change})
       Athanors.announce_archived(change.archived_athanor_ids, change)
       Sanctum.Shares.announce_each(nil, :revoked, change.revoked_share_ids)
       Sanctum.SharedThreads.announce_denied(user_id, change)
@@ -322,6 +336,7 @@ defmodule Sanctum.Tenancy.Users do
              slot: slot,
              verify: &restorable/1
            ) do
+      {:ok, _change} = relinked({:ok, change})
       {:ok, standing(user, change.user)}
     end
   end

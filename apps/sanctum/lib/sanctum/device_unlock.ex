@@ -36,7 +36,7 @@ defmodule Sanctum.DeviceUnlock do
   (`pair/4`): the paired client, a key of the account at the head the
   answer was verified under, with the holder and name its hello reported,
   and its first certificate
-  (`Sanctum.DeviceCerts.issue/3`), at the channel's entry, under the
+  (`Sanctum.DeviceCerts.issue/4`), at the channel's entry, under the
   issuance fence. A device
   whose key already stands here as an active client of the person is
   answered a new certificate for that client instead, so a hello asked
@@ -107,14 +107,17 @@ defmodule Sanctum.DeviceUnlock do
 
   @typedoc """
   The device a hello pairs (`pair/4`): the client id the channel reserved
-  for it, what holds its key, the name it shows and the entry its channel
-  came in by, whose address its certificate is issued for.
+  for it, what holds its key, the name it shows, the entry its channel
+  came in by, whose address its certificate is issued for, and its tunnel
+  peer there, whose install row its certificate records
+  (`Sanctum.Link.installed/2`).
   """
   @type device :: %{
           client_id: String.t(),
           holder_kind: String.t(),
           display_name: String.t(),
-          entry: Sanctum.entry() | nil
+          entry: Sanctum.entry() | nil,
+          peer: Sanctum.ClientIp.peer() | nil
         }
 
   @typedoc "What `admit/2` answers: the paired client, its certificate and its standing."
@@ -186,7 +189,8 @@ defmodule Sanctum.DeviceUnlock do
 
   @doc """
   Take the device's answer to the request its hello was answered, on the
-  channel that reserved `client_id`, at its `entry` (the module doc):
+  channel that reserved `client_id`, at its `entry`, through the tunnel
+  peer `peer` on the tunnel entry (the module doc):
   admit the person,
   pair the device and issue its first certificate. Answers
   `t:admitted/0`. Refusals: `Sanctum.SignIn.answer/3`'s, among them
@@ -195,17 +199,21 @@ defmodule Sanctum.DeviceUnlock do
   `:unavailable`; and `:removed_here` for a device its person removed
   from this CYFR.
   """
-  @spec admit(String.t(), Prima.SignIn.DeviceAnswer.t() | map(), Sanctum.entry() | nil) ::
-          {:ok, admitted()} | {:error, term()}
-  def admit("pcl_" <> _ = client_id, answer, entry) do
+  @spec admit(
+          String.t(),
+          Prima.SignIn.DeviceAnswer.t() | map(),
+          Sanctum.entry() | nil,
+          Sanctum.ClientIp.peer() | nil
+        ) :: {:ok, admitted()} | {:error, term()}
+  def admit("pcl_" <> _ = client_id, answer, entry, peer) do
     with {:ok, answer} <- device_answer(answer),
          {:ok, %{purpose: :sign_in, user: user, kid: kid}} <-
-           Sanctum.SignIn.answer(answer, {:channel, client_id}, entry: entry) do
+           Sanctum.SignIn.answer(answer, {:channel, client_id}, entry: entry, peer: peer) do
       paired(user.id, kid)
     end
   end
 
-  def admit(_client_id, _answer, _entry), do: {:error, :answer_refused}
+  def admit(_client_id, _answer, _entry, _peer), do: {:error, :answer_refused}
 
   defp device_answer(%Prima.SignIn.DeviceAnswer{} = answer), do: {:ok, answer}
 
@@ -234,7 +242,8 @@ defmodule Sanctum.DeviceUnlock do
           client_id: client_id,
           holder_kind: holder_kind,
           display_name: display_name,
-          entry: entry
+          entry: entry,
+          peer: peer
         },
         %Key{kind: :device, kid: kid, pub: pub},
         head
@@ -258,14 +267,14 @@ defmodule Sanctum.DeviceUnlock do
           kid: kid,
           head: head
         },
-        also: &Sanctum.DeviceCerts.issue(&1, head, entry)
+        also: &Sanctum.DeviceCerts.issue(&1, head, entry, Sanctum.Link.installed(entry, peer))
       )
       |> issued()
     end
   end
 
   # The enrollment's own refusals in the hello's vocabulary. A member that
-  # lost its slot is a pause, as `Sanctum.DeviceCerts.issue/3` says it, for
+  # lost its slot is a pause, as `Sanctum.DeviceCerts.issue/4` says it, for
   # a first hello and a returning one alike: the device retries, its key
   # never refused.
   defp issued({:ok, _issued}), do: :ok
@@ -352,14 +361,15 @@ defmodule Sanctum.DeviceUnlock do
   # stands from that moment: a lock the device signs over the id before
   # its unlock proof arrives deletes the row, and the proof then finds none.
   defp unlock_challenge(ctx, client) do
-    with {:ok, now} <- db_now_ms(),
+    with {:ok, via} <- via(ctx),
+         {:ok, now} <- db_now_ms(),
          {:ok, challenge} <-
            fresh(:unlock, ctx, client, now, session_id: Prima.UUID7.generate_id("ses")),
-         :ok <- reserve(ctx, challenge.session_id, challenge.expires_at) do
+         :ok <- reserve(ctx, via, challenge.session_id, challenge.expires_at) do
       hold(
         {:device_unlock, ctx.client_id},
         challenge,
-        %{challenge: challenge, entry: ctx.entry},
+        %{challenge: challenge, entry: ctx.entry, via: via},
         now
       )
 
@@ -370,6 +380,8 @@ defmodule Sanctum.DeviceUnlock do
   defp ticket(ctx, proof) do
     with {:ok, held} <- take_proven({:device_unlock, ctx.client_id}, proof),
          :ok <- answered_at(held, ctx.entry),
+         {:ok, via} <- via(ctx),
+         :ok <- same_via(held, via),
          {:ok, expectation} <- Sanctum.Issuance.expectation(ctx, []),
          {:ok, now} <- db_now_ms(),
          session_id = held.challenge.session_id,
@@ -385,6 +397,7 @@ defmodule Sanctum.DeviceUnlock do
           athanor_id: ctx.athanor_id,
           email: ctx.email,
           entry: ctx.entry,
+          via: via,
           expectation: expectation,
           deadline: ctx.credential_deadline
         },
@@ -403,21 +416,38 @@ defmodule Sanctum.DeviceUnlock do
   # A proof is taken at the entry its challenge was issued at, whose
   # address the reservation holds, so the ticket's entry and the session
   # it activates name one address.
-  defp answered_at(%{entry: entry}, entry) when entry in [:loopback, :proxy], do: :ok
+  defp answered_at(%{entry: entry}, entry) when entry in [:loopback, :proxy, :tunnel], do: :ok
   defp answered_at(_held, _entry), do: {:error, :proof_refused}
+
+  # The installation the unlock comes through (`Sanctum.Link.via/2`): the
+  # session it reserves is good through that one alone, and a tunnel peer
+  # on no install row unlocks nothing.
+  defp via(%Context{} = ctx) do
+    case Sanctum.Link.via(ctx.entry, ctx.peer) do
+      :none -> {:error, :not_standing}
+      via -> {:ok, via}
+    end
+  end
+
+  # A proof, and a ticket, are taken through the installation the
+  # challenge was asked through, as at its entry.
+  defp same_via(%{via: via}, via), do: :ok
+  defp same_via(_held, _via), do: {:error, :proof_refused}
 
   # The session the challenge names, reserved as a row no token loads and
   # expiring with the challenge: what a lock retires.
-  defp reserve(ctx, session_id, expires_at_ms) do
+  defp reserve(ctx, via, session_id, expires_at_ms) do
     case Arca.SessionStorage.reserve_client_session(session_id, %{
            client_id: ctx.client_id,
            user_id: ctx.user_id,
            email: ctx.email,
            athanor_id: ctx.athanor_id,
            address: Sanctum.address(ctx.entry),
+           via: via,
            expires_at: DateTime.from_unix!(expires_at_ms, :millisecond)
          }) do
       :ok -> :ok
+      {:error, :client_not_active} -> {:error, :not_standing}
       {:error, _unanswered} -> {:error, :unavailable}
     end
   end
@@ -438,20 +468,22 @@ defmodule Sanctum.DeviceUnlock do
   end
 
   @doc """
-  Spend a ticket once, at the `entry` that redeems it, and activate its
-  session (the module doc): `%{token, expires_at}`. Refusals:
-  `:invalid_ticket` (malformed, spent, expired, held by another member,
-  minted on another entry, which spends it too, or its reservation
+  Spend a ticket once, at the `entry` that redeems it, through the tunnel
+  peer `peer` on the tunnel entry, and activate its session (the module
+  doc): `%{token, expires_at}`. Refusals: `:invalid_ticket` (malformed,
+  spent, expired, held by another member, minted on another entry or
+  through another installation, which spends it too, or its reservation
   retired by a lock or the channel's end), `:not_standing`,
   `:stale_generation`, `:unauthenticated`, `:not_owner` and `:unavailable`.
   """
-  @spec redeem(term(), Sanctum.entry() | nil) ::
+  @spec redeem(term(), Sanctum.entry() | nil, Sanctum.ClientIp.peer() | nil) ::
           {:ok, %{token: String.t(), expires_at: DateTime.t()}} | {:error, atom()}
-  def redeem(ticket, entry) do
+  def redeem(ticket, entry, peer) do
     with {:ok, raw} <- ticket_bytes(ticket),
          digest = ticket_digest(raw),
          {:ok, held} <- take_ticket(digest),
-         :ok <- same_entry(held, entry) do
+         :ok <- same_entry(held, entry),
+         :ok <- redeemed_via(held, Sanctum.Link.via(entry, peer)) do
       case Sanctum.Session.create_unlocked(held) do
         {:error, :reservation_retired} -> {:error, :invalid_ticket}
         result -> result
@@ -476,10 +508,14 @@ defmodule Sanctum.DeviceUnlock do
   # A ticket is spent at the exact entry its channel came in by: one
   # minted on another listener, even one of the same address, redeems
   # nothing.
-  defp same_entry(%{entry: held}, entry) when held in [:loopback, :proxy] and held == entry,
-    do: :ok
+  defp same_entry(%{entry: held}, entry)
+       when held in [:loopback, :proxy, :tunnel] and held == entry,
+       do: :ok
 
   defp same_entry(_held, _entry), do: {:error, :invalid_ticket}
+
+  defp redeemed_via(%{via: via}, via) when via != :none, do: :ok
+  defp redeemed_via(_held, _via), do: {:error, :invalid_ticket}
 
   @doc """
   Retire the session a `lock` proof names (the module doc): `%{locked:

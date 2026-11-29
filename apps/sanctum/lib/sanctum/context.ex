@@ -152,6 +152,8 @@ defmodule Sanctum.Context do
           api_key_id: String.t() | nil,
           session_token_hash: binary() | nil,
           session_address: String.t() | nil,
+          session_via: String.t() | nil,
+          peer: String.t() | nil,
           credential_binding: credential_binding() | nil,
           credential_deadline: DateTime.t() | nil,
           validated_at: DateTime.t() | nil,
@@ -192,6 +194,13 @@ defmodule Sanctum.Context do
     # `Sanctum.Session`'s assembly sets it, from the row: `Sanctum.Caller`
     # refuses the context at an entry of any other address.
     :session_address,
+    # The install row whose tunnel key carried the sign-in that made the
+    # session behind this context (`sessions.via`), or nil for a session
+    # made on another entry or no session. Only `Sanctum.Session`'s
+    # assembly sets it, from the row: `Sanctum.Caller` refuses the context
+    # through any other installation, and a session that names one off the
+    # tunnel.
+    :session_via,
     # What this context's credential was issued against and the
     # generations it read (`t:credential_binding/0`). Stamped together
     # with `:session_token_hash` or `:api_key_id` by the one assembly path
@@ -217,12 +226,18 @@ defmodule Sanctum.Context do
     # is what an anonymous, per-action budget can be charged to.
     :client_ip,
     # The listener that accepted the request this context acts for
-    # (`Sanctum.ClientIp.ingress/1`), `:loopback` or `:proxy`, or nil for a
+    # (`Sanctum.ClientIp.ingress/1`), `:loopback`, `:proxy` or `:tunnel`, or nil for a
     # context no request carried. Only the establishing caller sets it,
     # from the listener's own tag (`Sanctum.Caller`): it decides the
     # address a sign-in request, a confirmation's record and a device
     # certificate made on the context's behalf name (`Sanctum.address/1`).
     :entry,
+    # The tunnel peer, an installation's tunnel public key in hex, the
+    # request this context acts for came through on the tunnel entry
+    # (`Sanctum.ClientIp.peer/1`), or nil on every other entry. Only the
+    # establishing caller sets it, with `:entry`: a session made through
+    # an installation stands only through it (`Sanctum.Caller`).
+    :peer,
     # The paired client the device channel authenticated this request
     # through (`auth_method: :device`), or nil for every other ingress.
     # Only that channel sets it; nothing a caller sends can name one.
@@ -395,6 +410,7 @@ defmodule Sanctum.Context do
           :call_id,
           :api_key_id,
           :session_address,
+          :session_via,
           :client_ip,
           :client_id,
           :confirmation_id
@@ -458,12 +474,14 @@ defmodule Sanctum.Context do
       api_key_id: Map.get(attrs, :api_key_id),
       session_token_hash: Map.get(attrs, :session_token_hash),
       session_address: Map.get(attrs, :session_address),
+      session_via: Map.get(attrs, :session_via),
       credential_binding: binding!(Map.get(attrs, :credential_binding), attrs),
       credential_deadline: deadline!(Map.get(attrs, :credential_deadline)),
       validated_at: validated_at!(Map.get(attrs, :validated_at)),
       frame: frame!(Map.get(attrs, :frame)),
       client_ip: Map.get(attrs, :client_ip),
       entry: entry!(Map.get(attrs, :entry)),
+      peer: Map.get(attrs, :peer),
       client_id: Map.get(attrs, :client_id),
       confirmation_id: Map.get(attrs, :confirmation_id),
       origin: origin!(Map.get(attrs, :origin)),
@@ -560,13 +578,13 @@ defmodule Sanctum.Context do
   defp frame!(other),
     do: raise(ArgumentError, "frame is malformed: #{Prima.LoggerContext.shape(other)}")
 
-  defp entry!(entry) when entry in [nil, :loopback, :proxy], do: entry
+  defp entry!(entry) when entry in [nil, :loopback, :proxy, :tunnel], do: entry
 
   defp entry!(entry),
     do:
       raise(
         ArgumentError,
-        "entry must be :loopback, :proxy or nil, got: #{Prima.LoggerContext.shape(entry)}"
+        "entry must be :loopback, :proxy, :tunnel or nil, got: #{Prima.LoggerContext.shape(entry)}"
       )
 
   defp origin!(nil), do: nil

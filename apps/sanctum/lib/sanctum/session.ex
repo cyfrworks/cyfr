@@ -147,6 +147,7 @@ defmodule Sanctum.Session do
   def create(%Context{} = ctx, opts \\ []) when is_list(opts) do
     with {:ok, binding} <- key_binding(opts),
          {:ok, address} <- address(opts),
+         {:ok, via} <- via(opts),
          {:ok, expectation} <- Sanctum.Issuance.expectation(ctx, opts) do
       token = generate_token()
 
@@ -155,6 +156,7 @@ defmodule Sanctum.Session do
           token_hash: hash_token(token),
           token_prefix: String.slice(token, 0, 8),
           address: address,
+          via: via,
           client_id: Keyword.get(opts, :client_id)
         })
         |> Map.merge(where_from(Keyword.get(opts, :user_agent)))
@@ -176,6 +178,16 @@ defmodule Sanctum.Session do
     if is_binary(address) and address in Sanctum.addresses(),
       do: {:ok, address},
       else: {:error, :invalid_request}
+  end
+
+  # The install row the sign-in came through on the tunnel entry, or nil
+  # off it (`Sanctum.Link.via/2`): a tunnel peer that stands on no install
+  # row makes no session.
+  defp via(opts) do
+    case Keyword.get(opts, :via) do
+      via when is_binary(via) or is_nil(via) -> {:ok, via}
+      _none -> {:error, :not_standing}
+    end
   end
 
   # The key that signed for the session and the head it was verified
@@ -300,6 +312,7 @@ defmodule Sanctum.Session do
       kid: minting.kid,
       head: minting.head,
       client_id: minting.client_id,
+      via: minting.via,
       browser: minting.browser,
       system: minting.system,
       expires_at: expires_at,
@@ -755,6 +768,7 @@ defmodule Sanctum.Session do
             auth_method: :session,
             session_token_hash: token_hash,
             session_address: row.address,
+            session_via: row.via,
             # A protected device's session ends at its row's expiry unless
             # the device's channel slides it: a holder of this context, a
             # mounted page or an open stream, is bounded by it.

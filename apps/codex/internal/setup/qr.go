@@ -38,10 +38,17 @@ func QRSVG(text string) (string, error) {
 	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" shape-rendering="crispEdges"><rect width="%d" height="%d" fill="#fff"/><path fill="#000" d="%s"/></svg>`, size, size, size, size, path.String()), nil
 }
 
-// qrModules is text's QR code as its modules, rows top to bottom, true
-// for a dark module.
-func qrModules(text string) ([][]bool, error) {
-	code, err := qr.Encode(text, qr.M, qr.Auto)
+// terminalColumns is the narrowest terminal a code QRText draws is meant
+// to fit.
+const terminalColumns = 80
+
+// qrModules is text's QR code at error correction M as its modules, rows
+// top to bottom, true for a dark module.
+func qrModules(text string) ([][]bool, error) { return qrModulesAt(text, qr.M) }
+
+// qrModulesAt is qrModules at the error correction level.
+func qrModulesAt(text string, level qr.ErrorCorrectionLevel) ([][]bool, error) {
+	code, err := qr.Encode(text, level, qr.Auto)
 	if err != nil {
 		return nil, fmt.Errorf("the text does not fit a QR code: %w", err)
 	}
@@ -61,10 +68,18 @@ func qrModules(text string) ([][]bool, error) {
 // character cell high with half blocks, quiet zone included. The light
 // modules are drawn, since a terminal's text is light on a dark ground
 // more often than not; a phone's camera reads the code either way round.
+// Its error correction is M, or L where M's code with its quiet zone is
+// wider than terminalColumns and L's is not: the setup link, about 340
+// bytes, is a version 14 code at M, 81 columns, and a version 12 at L, 73.
 func QRText(text string) (string, error) {
 	m, err := qrModules(text)
 	if err != nil {
 		return "", err
+	}
+	if len(m)+2*quietZone > terminalColumns {
+		if l, err := qrModulesAt(text, qr.L); err == nil && len(l)+2*quietZone <= terminalColumns {
+			m = l
+		}
 	}
 	size := len(m) + 2*quietZone
 	light := func(x, y int) bool {

@@ -37,6 +37,7 @@ defmodule Arca.Schemas.DeviceCertificate do
     field :digest, :string
     field :state, :string, default: "active"
     field :revoked_at, :utc_datetime_usec
+    field :via, :string
     timestamps(type: :utc_datetime_usec)
   end
 end

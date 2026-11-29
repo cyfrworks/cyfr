@@ -140,7 +140,7 @@ func readUninstallPlan() (*uninstallPlan, error) {
 	}
 	for _, name := range access.ComposeMainFiles {
 		if fileExists(name) {
-			p.images = imagesFromCompose(name, access.BrowserProfiles())
+			p.images = imagesFromCompose(name, access.HeadProfiles())
 			break
 		}
 	}

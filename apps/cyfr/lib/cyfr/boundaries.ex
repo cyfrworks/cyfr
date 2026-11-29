@@ -466,7 +466,7 @@ defmodule Cyfr.Boundaries do
         Sanctum Sanctum.ApiKey Sanctum.Attach Sanctum.Authority Sanctum.Caller
         Sanctum.Catalog Sanctum.Cipher Sanctum.Consent Sanctum.Context Sanctum.Decisions
         Sanctum.Egress Sanctum.ExecutionStanding Sanctum.Gate Sanctum.IdentityFreshness
-        Sanctum.Network Sanctum.Policy Sanctum.Provisioning Sanctum.Proxy
+        Sanctum.Link Sanctum.Network Sanctum.Policy Sanctum.Provisioning Sanctum.Proxy
         Sanctum.Questions Sanctum.Refusals Sanctum.RunningTasks
         Sanctum.Session Sanctum.Shares Sanctum.SharedThreads Sanctum.Tenancy
         Sanctum.TinctureAccess Sanctum.Vault Sanctum.VaultReader
@@ -474,7 +474,8 @@ defmodule Cyfr.Boundaries do
       reason:
         "the glue and application namespace: boot wiring, the operation table, " <>
           "admission, the invoke budget, the vault edge a run is attached with, and " <>
-          "the policy record of every admission. The programs controller " <>
+          "the policy record of every admission. A declared restore's commit ends what " <>
+          "the link held open (`Sanctum.Link.changed_all/0`). The programs controller " <>
           "(`Opus.Programs`) posts to the backends service through `Sanctum.Egress` and " <>
           "checks a program's env templates from the vault's metadata " <>
           "(`Sanctum.Vault.disclosed?/2`) before it unseals any. " <>
@@ -630,7 +631,7 @@ defmodule Cyfr.Boundaries do
         Sanctum Sanctum.Annotations Sanctum.ApiKey Sanctum.BearerToken Sanctum.Caller
         Sanctum.Catalog Sanctum.ClientIp Sanctum.Consent
         Sanctum.Context Sanctum.Decisions
-        Sanctum.DeviceUnlock Sanctum.Door Sanctum.Gate Sanctum.Invitations
+        Sanctum.DeviceUnlock Sanctum.Door Sanctum.Gate Sanctum.Invitations Sanctum.Link
         Sanctum.Newcomer Sanctum.Pairing Sanctum.PolicyLog
         Sanctum.Refusals Sanctum.RequestLog Sanctum.Session
         Sanctum.SharedThreads Sanctum.SignIn
@@ -643,6 +644,9 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.Caller` and `Sanctum.Context` alone) and the web tier's shared " <>
           "ingress plugs (`CyfrWeb.Plugs.*`), which are the auth fabric's own " <>
           "ingress — a wide roster is the entry point doing its job. " <>
+          "`Sanctum.Link` is the tunnel listener's decision of each peer's reach, its " <>
+          "control channel (`CyfrWeb.Ingress.LinkControl`), and the link and a pasted " <>
+          "request the console shows and reads. " <>
           "`Sanctum` bare is the address of the listener a request came in by " <>
           "(`address/1`): the one origin the ingress lets a socket's request carry " <>
           "(`CyfrWeb.Ingress`) and the MCP origin check allows beside its extras " <>
@@ -672,7 +676,7 @@ defmodule Cyfr.Boundaries do
           "the session records in words), which decides for itself and " <>
           "admits or signs in only under the door, the setup token or the invitation. " <>
           "`Sanctum.Invitations` is the invitation page's read of who invited and to which " <>
-          "athanor, or that the code admits no one (`lookup/1`), which grants nothing, " <>
+          "athanor, or that the code admits no one (`lookup/2`), which grants nothing, " <>
           "and the hash it keeps (`code_hash/1`). " <>
           "In the console, `Sanctum.ClientIp` is `PrismWeb.AuthHelpers.socket_client_ip/1`: " <>
           "the `/live` socket is handled by the endpoint BEFORE the router, so " <>
@@ -1952,7 +1956,11 @@ defmodule Cyfr.Boundaries do
       from_connect_info: 1,
       ingress: 1,
       ingress_from_connect_info: 1,
+      peer: 1,
+      peer?: 1,
+      peer_from_connect_info: 1,
       put_ingress: 2,
+      put_peer: 1,
       resolve: 1
     ],
     # A tincture version's frame opens, and its data routes answer, under
@@ -2032,10 +2040,10 @@ defmodule Cyfr.Boundaries do
     ],
     "Sanctum.DeviceCerts" => [challenge_key: 2, verify_connect: 3, verify_request: 2],
     "Sanctum.DeviceUnlock" => [
-      admit: 3,
+      admit: 4,
       closed: 3,
       hello: 3,
-      redeem: 2,
+      redeem: 3,
       report_storage: 2,
       slide: 2
     ],
@@ -2051,7 +2059,25 @@ defmodule Cyfr.Boundaries do
       open_stream: 3
     ],
     "Sanctum.IdentityFreshness" => [sweep: 1],
-    "Sanctum.Invitations" => [code_hash: 1, lookup: 1],
+    # The invitation page reads an invitation through the peer it came by;
+    # a shared thread's pane shows the link only where its person may
+    # invite.
+    "Sanctum.Invitations" => [code_hash: 1, issuable: 2, lookup: 2],
+    # The device list's roster: the tunnel listener decides each peer's
+    # reach and tracks its sockets, its control channel answers the link
+    # service, the console shows the link and reads a pasted request, and
+    # a declared restore's commit ends what the link held open.
+    "Sanctum.Link" => [
+      admit: 1,
+      changed_all: 0,
+      channel_open: 1,
+      link: 0,
+      reach: 1,
+      reconcile: 1,
+      request_key: 1,
+      secret?: 1,
+      track: 2
+    ],
     "Sanctum.Namespace" => [lookup_status: 1],
     "Sanctum.Mount" => [granted_to: 2, orphaned_homes: 1],
     "Sanctum.Network" => [pin: 2, validate_redirect_url: 2],

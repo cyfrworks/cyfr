@@ -184,7 +184,12 @@ defmodule Sanctum.DeviceHelloTest do
       {client_id, request} = Devices.hello!(account, device(account))
 
       assert {:error, {:door, :not_allowed}} =
-               DeviceUnlock.admit(client_id, Devices.answer(request, device(account)), :loopback)
+               DeviceUnlock.admit(
+                 client_id,
+                 Devices.answer(request, device(account)),
+                 :loopback,
+                 nil
+               )
 
       assert Arca.Repo.all(User) == []
       assert Arca.Repo.all(PairedClient) == []
@@ -208,10 +213,10 @@ defmodule Sanctum.DeviceHelloTest do
 
       # Another key of the account signs it: refused, and the request spent.
       assert {:error, :answer_refused} =
-               DeviceUnlock.admit(client_id, Devices.answer(request, other), :loopback)
+               DeviceUnlock.admit(client_id, Devices.answer(request, other), :loopback, nil)
 
       assert {:error, :answer_refused} =
-               DeviceUnlock.admit(client_id, Devices.answer(request, named), :loopback)
+               DeviceUnlock.admit(client_id, Devices.answer(request, named), :loopback, nil)
 
       assert Arca.Repo.all(PairedClient) == []
 
@@ -222,7 +227,8 @@ defmodule Sanctum.DeviceHelloTest do
                DeviceUnlock.admit(
                  Prima.UUID7.generate_id("pcl"),
                  Devices.answer(request, named),
-                 :loopback
+                 :loopback,
+                 nil
                )
     end
   end
@@ -456,7 +462,7 @@ defmodule Sanctum.DeviceHelloTest do
       {client_id, request} = Devices.hello!(account, first.key)
 
       assert {:error, :answer_refused} =
-               DeviceUnlock.admit(client_id, Devices.answer(request, first.key), :loopback)
+               DeviceUnlock.admit(client_id, Devices.answer(request, first.key), :loopback, nil)
 
       assert standings(first.user.id) == [{first.client_id, "revoked", paired_at}]
     end

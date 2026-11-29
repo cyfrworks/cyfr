@@ -11,7 +11,10 @@ defmodule Sanctum.Providers.Pairing do
   again (`pairing_readmission`) and leaves its key on the account, since
   only removing a key from the account ends it everywhere; list them; and list
   the passkeys browsers offered for the person's account here, which wait
-  for a device of it to add them (`Sanctum.SignIn.waiting/2`). Every
+  for a device of it to add them (`Sanctum.SignIn.waiting/2`); and allow
+  an installation of the CYFR app onto this server's device list by its
+  request (`pairing_approval`), or find the request its typed code names.
+  Every
   action is a person's, through an interactive surface (`consent:
   :interactive`); a proof is the field `proof`, which the redaction
   vocabulary (`Prima.Sanitizer`) keeps out of every log.
@@ -27,7 +30,14 @@ defmodule Sanctum.Providers.Pairing do
     * `remove` answers the client's id and its standing: `removed` for a
       device, `revoked` for a passkey, which is signed out.
     * `allow_again` answers a removed device's id and its standing,
-      `revoked`: its next hello pairs it anew.
+      `revoked`: its next hello pairs it anew. A removed installation's
+      becomes `revoked` the same way, and its request can be approved
+      again.
+    * `approve` answers the install row's id and its standing, `active`:
+      the link serves that installation from then on.
+    * `resolve` answers the request a typed code names now and its
+      `check`, which the person compares with the installation's screen
+      before approving that request.
     * `list` answers the person's paired clients that are active or that
       they removed here, each with its `standing` (`active` or
       `removed`), the credential it stands on (`source`: `device_cert`, or `passkey` for a
@@ -35,8 +45,8 @@ defmodule Sanctum.Providers.Pairing do
       (`holder_kind`) and the name it shows (`display_name`) where it
       reported them, and what it last reported of its disks within the
       last minute (`storage`: `root` and `data`, each `encrypted`,
-      `unencrypted` or `unknown`), information a person reads and never
-      an input to a decision.
+      `unencrypted` or `unknown`), and an installation's `code`,
+      information a person reads and never an input to a decision.
     * `waiting` answers the passkeys waiting for the person's account,
       oldest first, or with `ref` that one alone: each its `ref`, its
       short `code`, its `key` as the account's log would list it, and
@@ -86,6 +96,34 @@ defmodule Sanctum.Providers.Pairing do
           planes: [:external],
           consent: :interactive
         ),
+        Operation.new(
+          "pairing",
+          "approve",
+          "Allow an installation of the CYFR app onto this CYFR's device list",
+          [
+            Arg.new("request", :string,
+              required: true,
+              description: "approve: the installation's whole request, cyfr-join/1/<key>"
+            )
+          ],
+          kind: :write,
+          planes: [:external],
+          consent: :interactive
+        ),
+        Operation.new(
+          "pairing",
+          "resolve",
+          "Find the request of an installation of the CYFR app by its code",
+          [
+            Arg.new("code", :string,
+              required: true,
+              description: "resolve: the 16-character code the installation shows"
+            )
+          ],
+          kind: :write,
+          planes: [:external],
+          consent: :interactive
+        ),
         Operation.new("pairing", "list", "List paired devices", [],
           kind: :read,
           planes: [:external],
@@ -106,7 +144,7 @@ defmodule Sanctum.Providers.Pairing do
         )
       ],
       description:
-        "Your paired devices in the athanor in focus: renew a device's certificate, remove one from this CYFR or allow a removed one again, and list them; and the passkeys browsers offered for your account, waiting for a device of yours to add them.",
+        "Your paired devices in the athanor in focus: renew a device's certificate, remove one from this CYFR or allow a removed one again, and list them; allow an installation of the CYFR app onto this CYFR's device list; and the passkeys browsers offered for your account, waiting for a device of yours to add them.",
       title: "Paired Devices"
     )
   end
@@ -170,6 +208,21 @@ defmodule Sanctum.Providers.Pairing do
     end
   end
 
+  def handle(%Context{} = ctx, %{"action" => "approve", "request" => request})
+      when is_binary(request) do
+    case Pairing.approve(ctx, request) do
+      {:ok, row} -> {:ok, %{client_id: row.id, standing: row.standing}}
+      {:error, reason} -> {:error, refusal(reason)}
+    end
+  end
+
+  def handle(%Context{} = ctx, %{"action" => "resolve", "code" => code}) when is_binary(code) do
+    case Pairing.resolve(ctx, code) do
+      {:ok, found} -> {:ok, found}
+      {:error, reason} -> {:error, refusal(reason)}
+    end
+  end
+
   def handle(%Context{} = ctx, %{"action" => "list"}) do
     case Pairing.list(ctx) do
       {:ok, clients} -> {:ok, %{clients: Enum.map(clients, &listed/1)}}
@@ -186,6 +239,12 @@ defmodule Sanctum.Providers.Pairing do
 
   def handle(_ctx, %{"action" => action}) when action in ["remove", "allow_again"],
     do: {:error, {:invalid_argument, "Missing required argument: client_id"}}
+
+  def handle(_ctx, %{"action" => "approve"}),
+    do: {:error, {:invalid_argument, "Missing required argument: request"}}
+
+  def handle(_ctx, %{"action" => "resolve"}),
+    do: {:error, {:invalid_argument, "Missing required argument: code"}}
 
   def handle(_ctx, %{"action" => action}), do: {:error, {:unknown_action, "pairing.#{action}"}}
   def handle(_ctx, _args), do: {:error, :action_missing}
@@ -227,7 +286,8 @@ defmodule Sanctum.Providers.Pairing do
       current: client.current,
       holder_kind: client.holder_kind,
       display_name: client.display_name,
-      storage: storage(client.storage)
+      storage: storage(client.storage),
+      code: client.code
     }
   end
 

@@ -75,7 +75,7 @@ defmodule Sanctum.ProviderDispatchContractTest do
       "delete"
     ],
     "profile" => ["plan", "preview", "commit", "grant", "publish", "list", "grants", "revoke"],
-    "pairing" => ["renew", "remove", "allow_again", "list", "waiting"],
+    "pairing" => ["renew", "remove", "allow_again", "approve", "resolve", "list", "waiting"],
     "confirmation" => ["request", "confirm", "pending", "cancel"],
     "share" => ["create", "list", "set_audience", "set_caps", "revoke", "usage", "offered"],
     "question" => ["pending", "answer", "answers", "set", "forget"]

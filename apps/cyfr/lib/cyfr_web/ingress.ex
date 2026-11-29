@@ -24,8 +24,16 @@ defmodule CyfrWeb.Ingress do
       listener (`Cyfr.Application.listeners/1`). It takes every Bandit
       option of the loopback listener but its address and port, so the
       drain, the read timeout and HTTP/1.1 alone hold on both.
+    * the tunnel listener, the endpoint's `tunnel:` option (a socket's
+      path), while the link is on: the Unix socket the link service
+      carries its admitted installations' requests to
+      (`CYFR_LINK_SOCKET`), in a directory only the one user cyfr and the
+      link service run as enters. It runs under its own supervisor, the
+      child `CyfrWeb.Ingress.Tunnel`, takes the loopback listener's Bandit
+      options but its address, and removes a socket a stopped boot left
+      before it listens.
 
-  `config/runtime.exs` writes both from the home's access settings
+  `config/runtime.exs` writes all three from the home's access settings
   (`Cyfr.RuntimeConfig.resolve_access/1`). The endpoint serves no TLS
   listener of its own: TLS is the proxy's.
 
@@ -39,8 +47,8 @@ defmodule CyfrWeb.Ingress do
 
   Every socket transport is a WebSocket upgrade (`socket_transports/1`),
   and one whose `Origin` is not its listener's address (`Sanctum.address/1`:
-  the private address on the loopback listener, the browser address on the
-  proxy listener) is refused 403 through `CyfrWeb.ApiError`
+  the private address on the loopback and tunnel listeners, the browser
+  address on the proxy listener) is refused 403 through `CyfrWeb.ApiError`
   (`:origin_rejected`, the MCP origin check's refusal), so a page at one
   address opens no socket at the other. An upgrade with no `Origin`, a program's and not a browser's,
   passes, as Phoenix's own check passes it; the endpoint's `check_origin`
@@ -58,6 +66,32 @@ defmodule CyfrWeb.Ingress do
   (`CyfrWeb.Plugs.ApiSecurityHeaders.maybe_hsts/1`) on every response the
   listener sends, success, error and a refusal made before any pipeline
   alike, its own socket refusal among them.
+
+  ## The tunnel listener
+
+  The tunnel listener decides every request before it routes it, a
+  socket's upgrade among them (`tests/fixtures/link.json`'s `control`):
+
+    * `/link/control` is the link service's control channel
+      (`CyfrWeb.Ingress.LinkControl`), the one request that carries no peer:
+      one that names a peer, or does not carry the link's secret, is
+      refused 403.
+    * Every other request names its peer in exactly one well-formed
+      `x-cyfr-link-peer` header (`Sanctum.ClientIp.put_peer/1`), read on
+      each request and never from the connection, or is refused 400.
+    * Then the peer's standing decides (`Sanctum.Link.reach/1`): a peer on
+      the device list is served; while no person is set up here any peer
+      is provisional and is served the setup surface alone (`/setup`,
+      `/login`, the live socket, the device channel and the static
+      assets, each of which admits nothing without the setup token);
+      every other request is refused 403, the one answer for a path that
+      exists and for one that does not, so it shows no route.
+
+  A served peer's socket upgrade then meets the origin check above, as on
+  every listener: its `Origin` is the private address or none, and a
+  refused one is logged alike. A socket a served peer upgrades is tracked
+  by its peer (`Sanctum.Link.track/2`), so a change that ends the peer's
+  standing closes it at once.
   """
 
   @behaviour Plug
@@ -68,9 +102,17 @@ defmodule CyfrWeb.Ingress do
 
   alias CyfrWeb.Plugs.ApiSecurityHeaders
 
-  # The proxy listener's child id under the endpoint's supervisor, the
-  # name the admission roster and the listener census know it by.
+  # The proxy and tunnel listeners' child ids under the endpoint's
+  # supervisor, the names the admission roster and the listener census
+  # know them by.
   @proxy __MODULE__.Proxy
+  @tunnel __MODULE__.Tunnel
+
+  # The tunnel listener's setup surface: what a provisional peer is
+  # served while no person is set up here.
+  @setup_pages [["setup"], ["login"]]
+  @setup_sockets [["live", "websocket"], ["device", "websocket"]]
+  @static_paths CyfrWeb.static_paths()
 
   @doc false
   # Phoenix's adapter callback: the endpoint's listeners as children of
@@ -117,7 +159,83 @@ defmodule CyfrWeb.Ingress do
           ]
       end
 
-    [loopback | proxy]
+    tunnel =
+      case config[:tunnel] do
+        nil ->
+          []
+
+        path ->
+          server =
+            [plug: {__MODULE__, {:tunnel, plug, endpoint}}]
+            |> Kernel.++(base)
+            |> Kernel.++(Keyword.drop(http, [:ip, :port]))
+            |> Kernel.++(ip: {:local, path}, port: 0)
+            |> Bandit.child_spec()
+
+          [
+            %{
+              id: @tunnel,
+              start: {__MODULE__, :start_tunnel, [path, server]},
+              type: :supervisor
+            }
+          ]
+      end
+
+    [loopback | proxy] ++ tunnel
+  end
+
+  @doc false
+  # The tunnel listener's supervisor, started once the socket a stopped
+  # boot left at `path` is gone: a Unix socket's listen fails on a path
+  # that exists. The path is the compose file's, in a directory only the
+  # one user cyfr and the link service run as enters.
+  @spec start_tunnel(Path.t(), Supervisor.child_spec()) :: Supervisor.on_start()
+  def start_tunnel(path, server) do
+    # arca:bypass-ok=D — the tunnel listener's own Unix socket, an OS endpoint and no athanor's file.
+    _ = File.rm(path)
+    Supervisor.start_link([server], strategy: :one_for_one)
+  end
+
+  @doc """
+  Whether the folder of the tunnel listener's socket `path` is there for
+  this server to make the socket in: `:ok`, or `{:error, sentence}`,
+  naming the folder, why it does not serve and who makes it, with which
+  the boot is refused before anything starts (`Cyfr.Application`). The
+  image makes `/run/cyfr-link`, which the compose file shares with the
+  link service; another folder, or a release run outside the image, is
+  its operator's to make.
+  """
+  @spec tunnel_folder(Path.t()) :: :ok | {:error, String.t()}
+  def tunnel_folder(path) when is_binary(path) do
+    folder = Path.dirname(path)
+
+    # arca:bypass-ok=D — the folder of the tunnel listener's own Unix socket, an OS endpoint and no athanor's file.
+    case File.stat(folder) do
+      {:ok, %File.Stat{type: :directory, access: access}} when access in [:write, :read_write] ->
+        :ok
+
+      {:ok, %File.Stat{type: :directory}} ->
+        {:error, unfit_folder(path, folder, "is not this server's to write")}
+
+      {:ok, %File.Stat{}} ->
+        {:error, unfit_folder(path, folder, "is not a folder")}
+
+      {:error, :enoent} ->
+        {:error, unfit_folder(path, folder, "does not exist")}
+
+      {:error, reason} ->
+        # arca:bypass-ok=D — the words of the stat's own error above; it touches no file.
+        {:error, unfit_folder(path, folder, "could not be read (#{:file.format_error(reason)})")}
+    end
+  end
+
+  defp unfit_folder(path, folder, why) do
+    "CYFR_LINK is on, and the folder of the link's socket (CYFR_LINK_SOCKET, #{path}), " <>
+      "#{folder}, #{why}, so the endpoint could not listen for the link service. " <>
+      "Nothing started. The image makes /run/cyfr-link, which the compose file shares with " <>
+      "the link service; for another folder, or a release run outside the image, its " <>
+      "operator makes the folder one the user the server runs as can reach and write, or " <>
+      "runs `cyfr access link off`."
   end
 
   @doc false
@@ -171,7 +289,7 @@ defmodule CyfrWeb.Ingress do
   end
 
   @impl Plug
-  def init({ingress, plug, endpoint}) when ingress in [:loopback, :proxy] do
+  def init({ingress, plug, endpoint}) when ingress in [:loopback, :proxy, :tunnel] do
     {module, opts} =
       case plug do
         {module, opts} -> {module, opts}
@@ -184,6 +302,21 @@ defmodule CyfrWeb.Ingress do
   end
 
   @impl Plug
+  def call(conn, {:tunnel, module, opts, sockets}) do
+    conn = Sanctum.ClientIp.put_ingress(conn, :tunnel)
+
+    case conn.path_info do
+      ["link", "control"] ->
+        CyfrWeb.Ingress.LinkControl.call(conn)
+
+      path ->
+        case Sanctum.ClientIp.put_peer(conn) do
+          {:ok, conn} -> tunnel(conn, path, module, opts, sockets)
+          _none_or_invalid -> CyfrWeb.ApiError.halt(conn, 400, :link_peer_invalid, nil)
+        end
+    end
+  end
+
   def call(conn, {ingress, module, opts, sockets}) do
     conn = conn |> Sanctum.ClientIp.put_ingress(ingress) |> listener(ingress)
 
@@ -192,9 +325,42 @@ defmodule CyfrWeb.Ingress do
         module.call(conn, opts)
 
       {:refused, origin} ->
-        log_refusal(ingress, origin)
-        CyfrWeb.ApiError.halt(conn, 403, :origin_rejected, nil)
+        refuse_origin(conn, ingress, origin)
     end
+  end
+
+  # A tunnel peer's request, decided before it is routed: a peer on the
+  # device list is served, a provisional one the setup surface alone, and
+  # every other request is refused alike. A served upgrade is tracked by
+  # its peer, so a standing change closes it.
+  defp tunnel(conn, path, module, opts, sockets) do
+    peer = Sanctum.ClientIp.peer(conn)
+
+    served? =
+      case Sanctum.Link.reach(peer) do
+        {:standing, _install} -> true
+        :provisional -> setup_surface?(path)
+        :refused -> false
+      end
+
+    if served? do
+      case socket_origin(conn, :tunnel, sockets) do
+        :ok ->
+          conn = module.call(conn, opts)
+          if conn.state == :upgraded, do: Sanctum.Link.track(peer, self())
+          conn
+
+        {:refused, origin} ->
+          refuse_origin(conn, :tunnel, origin)
+      end
+    else
+      CyfrWeb.ApiError.halt(conn, 403, :link_refused, nil)
+    end
+  end
+
+  defp setup_surface?(path) do
+    path in @setup_pages or path in @setup_sockets or
+      match?([static | _] when static in @static_paths, path)
   end
 
   # A socket's upgrade from a page at another address than its listener's:
@@ -207,6 +373,13 @@ defmodule CyfrWeb.Ingress do
     else
       _not_a_socket_no_origin_or_its_own -> :ok
     end
+  end
+
+  # A refused upgrade, on any listener the tunnel's among them: its line in
+  # the log, then the MCP origin check's 403.
+  defp refuse_origin(conn, ingress, origin) do
+    log_refusal(ingress, origin)
+    CyfrWeb.ApiError.halt(conn, 403, :origin_rejected, nil)
   end
 
   # The page's live connection fails with nothing in the browser to say

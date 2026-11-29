@@ -131,6 +131,7 @@ defmodule PrismWeb.SettingsLive do
       |> assign(:invitations, [])
       |> assign(:new_link, nil)
       |> assign(:new_link_local, false)
+      |> assign(:server_link, Sanctum.Link.link())
       |> assign(:platform_settings, [])
       |> assign(:host_decisions, [])
       |> assign(:host_decision, nil)
@@ -282,13 +283,15 @@ defmodule PrismWeb.SettingsLive do
     end
   end
 
-  # An invitation to this CYFR, naming no thread: the administrator's.
+  # An invitation to this CYFR, naming no thread: the administrator's. With
+  # the request the newcomer's CYFR app shows, it is a private invitation,
+  # bound to that installation and sent as this CYFR's link.
   def handle_event("invitation_create", params, socket) do
     args =
-      case String.trim(Map.get(params, "name", "")) do
-        "" -> %{}
-        name -> %{"name" => name}
-      end
+      params
+      |> Map.take(["name", "request"])
+      |> Map.new(fn {key, value} -> {key, String.trim(to_string(value))} end)
+      |> Map.reject(fn {_key, value} -> value == "" end)
 
     case call_tool(socket, "invitation/create", args) do
       {:ok, %{invitation_url: link} = answer} ->
@@ -296,6 +299,7 @@ defmodule PrismWeb.SettingsLive do
          socket
          |> assign(:new_link, link)
          |> assign(:new_link_local, Map.get(answer, :local_only, false))
+         |> assign(:server_link, Sanctum.Link.link())
          |> load_invitations()}
 
       {:error, reason} ->
@@ -1230,10 +1234,40 @@ defmodule PrismWeb.SettingsLive do
                   placeholder="filled in on their new account page"
                 />
               </label>
+              <label class="flex-1 text-xs text-gray-500">
+                Their CYFR app's request (optional)
+                <.input
+                  name="request"
+                  value=""
+                  id="invitation-request"
+                  placeholder="cyfr-join/1/…"
+                />
+              </label>
               <.button type="submit" data-test="invitation-create">
                 Create an invitation link
               </.button>
             </form>
+            <div
+              :if={@context.platform_admin}
+              class="mt-2 space-y-1 text-xs text-gray-500"
+              data-test="invitation-private"
+            >
+              <p>
+                For someone who will use the CYFR app rather than a browser: send them this
+                CYFR's link first. Their app shows a request; paste it above, and the invitation
+                link you get admits that app alone.
+              </p>
+              <code
+                :if={@server_link}
+                data-test="invitation-server-link"
+                class="block text-gray-200 bg-gray-800 rounded px-2 py-2 break-all"
+              >
+                {@server_link}
+              </code>
+              <p :if={!@server_link} data-test="invitation-server-link-none">
+                This CYFR's link is not connected yet.
+              </p>
+            </div>
           </section>
         </.card>
 

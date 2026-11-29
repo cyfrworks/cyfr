@@ -1045,7 +1045,8 @@ defmodule PrismWeb.AquaPanelLive do
             "ui_mode" => @ui_mode,
             "room_feed" => @room_feed,
             "room" => @room,
-            "entry" => @request_entry
+            "entry" => @request_entry,
+            "peer" => @request_peer
           }
         )}
       </aside>

@@ -4,6 +4,7 @@
 package setup
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -140,4 +141,317 @@ func TestQRTextDrawsTheCodeWithAQuietZone(t *testing.T) {
 	if _, err := QRText(strings.Repeat("x", 4000)); err == nil {
 		t.Error("text no QR code holds is drawn")
 	}
+}
+
+// The QR code drawn in a terminal for a link decodes to the link's text,
+// read from the drawing alone as a phone's reader reads it (readQR), and
+// fits an 80-column terminal: the setup link, the longest text CYFR draws
+// (about 340 bytes), whose code at M would be 81 columns, a link that only
+// reaches, and a browser address.
+func TestQRTextDecodesToTheSameText(t *testing.T) {
+	reach := "cyfr://link/1/4000/tc" + strings.Repeat("Ab3_-x9Qk", 27) + "w"
+	for _, text := range []string{
+		reach + "/setup#" + strings.Repeat("0123456789abcdef", 4),
+		reach,
+		"https://cyfr.example.com",
+	} {
+		drawn, err := QRText(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if width := len([]rune(strings.SplitN(drawn, "\n", 2)[0])); width > terminalColumns {
+			t.Errorf("the code drawn for %d bytes is %d columns, wider than %d", len(text), width, terminalColumns)
+		}
+		got, err := readQR(drawnModules(t, drawn))
+		if err != nil {
+			t.Fatalf("the code drawn for %d bytes does not decode: %v", len(text), err)
+		}
+		if got != text {
+			t.Errorf("the code drawn for\n %q\ndecodes to\n %q", text, got)
+		}
+	}
+}
+
+// drawnModules are the modules a terminal's QR code draws, dark true,
+// inside its quiet zone: each character cell is two modules, its top and
+// bottom halves, a light half drawn and a dark one left blank.
+func drawnModules(t *testing.T, drawn string) [][]bool {
+	t.Helper()
+	lines := strings.Split(strings.TrimSuffix(drawn, "\n"), "\n")
+	size := len([]rune(lines[0]))
+	light := make([][]bool, 2*len(lines))
+	for y, line := range lines {
+		light[2*y], light[2*y+1] = make([]bool, size), make([]bool, size)
+		for x, c := range []rune(line) {
+			light[2*y][x] = c == '█' || c == '▀'
+			light[2*y+1][x] = c == '█' || c == '▄'
+		}
+	}
+	n := size - 2*quietZone
+	m := make([][]bool, n)
+	for y := range m {
+		m[y] = make([]bool, n)
+		for x := range m[y] {
+			m[y][x] = !light[y+quietZone][x+quietZone]
+		}
+	}
+	return m
+}
+
+// readQR decodes the QR code whose modules m are, dark true, as ISO/IEC
+// 18004 reads one: the version from its size; the error correction level
+// and mask from the format information, matched against all 32 of its
+// BCH codewords; the data modules read in their two-column zigzag with the
+// mask undone; the codewords dealt back into their blocks, each held to
+// its Reed-Solomon check; then the byte-mode segment they carry. It knows
+// the block structure of levels M and L, the levels QRText draws.
+func readQR(m [][]bool) (string, error) {
+	size := len(m)
+	version := (size - 17) / 4
+	if version < 1 || version > 40 || size != 4*version+17 {
+		return "", fmt.Errorf("%d modules a side is no QR code's", size)
+	}
+	// The format information's first copy, bit i of 15 at its place
+	// around the top-left finder.
+	read := 0
+	for i := 0; i < 15; i++ {
+		var x, y int
+		switch {
+		case i < 6:
+			x, y = 8, i
+		case i == 6:
+			x, y = 8, 7
+		case i == 7:
+			x, y = 8, 8
+		case i == 8:
+			x, y = 7, 8
+		default:
+			x, y = 14-i, 8
+		}
+		if m[y][x] {
+			read |= 1 << i
+		}
+	}
+	level, mask := -1, -1
+	for data := 0; data < 32; data++ {
+		rem := data
+		for i := 0; i < 10; i++ {
+			rem = rem<<1 ^ (rem>>9)*0x537
+		}
+		if (data<<10|rem)^0x5412 == read {
+			level, mask = data>>3, data&7
+		}
+	}
+	// The format information's level bits: M is 0, L is 1.
+	if level != 0 && level != 1 {
+		return "", fmt.Errorf("the format information %015b names no level M or L code", read)
+	}
+
+	function := make([][]bool, size)
+	for y := range function {
+		function[y] = make([]bool, size)
+	}
+	mark := func(x, y int) {
+		if x >= 0 && y >= 0 && x < size && y < size {
+			function[y][x] = true
+		}
+	}
+	for i := 0; i < size; i++ {
+		mark(6, i)
+		mark(i, 6)
+	}
+	for _, c := range [][2]int{{3, 3}, {size - 4, 3}, {3, size - 4}} {
+		for dy := -4; dy <= 4; dy++ {
+			for dx := -4; dx <= 4; dx++ {
+				mark(c[0]+dx, c[1]+dy)
+			}
+		}
+	}
+	align := alignmentCentres(version)
+	for i, ay := range align {
+		for j, ax := range align {
+			if i == 0 && j == 0 || i == 0 && j == len(align)-1 || i == len(align)-1 && j == 0 {
+				continue
+			}
+			for dy := -2; dy <= 2; dy++ {
+				for dx := -2; dx <= 2; dx++ {
+					mark(ax+dx, ay+dy)
+				}
+			}
+		}
+	}
+	for i := 0; i < 9; i++ {
+		mark(8, i)
+		mark(i, 8)
+	}
+	for i := 0; i < 8; i++ {
+		mark(size-1-i, 8)
+		mark(8, size-1-i)
+	}
+	if version >= 7 {
+		for i := 0; i < 18; i++ {
+			a, b := size-11+i%3, i/3
+			mark(a, b)
+			mark(b, a)
+		}
+	}
+
+	masks := []func(x, y int) bool{
+		func(x, y int) bool { return (x+y)%2 == 0 },
+		func(x, y int) bool { return y%2 == 0 },
+		func(x, y int) bool { return x%3 == 0 },
+		func(x, y int) bool { return (x+y)%3 == 0 },
+		func(x, y int) bool { return (x/3+y/2)%2 == 0 },
+		func(x, y int) bool { return x*y%2+x*y%3 == 0 },
+		func(x, y int) bool { return (x*y%2+x*y%3)%2 == 0 },
+		func(x, y int) bool { return ((x+y)%2+x*y%3)%2 == 0 },
+	}
+	raw := rawDataModules(version) / 8
+	codewords := make([]byte, raw)
+	bit := 0
+	for right := size - 1; right >= 1; right -= 2 {
+		if right == 6 {
+			right = 5
+		}
+		upward := (right+1)&2 == 0
+		for vert := 0; vert < size; vert++ {
+			for j := 0; j < 2; j++ {
+				x, y := right-j, vert
+				if upward {
+					y = size - 1 - vert
+				}
+				if function[y][x] || bit >= raw*8 {
+					continue
+				}
+				if m[y][x] != masks[mask](x, y) {
+					codewords[bit/8] |= 0x80 >> (bit % 8)
+				}
+				bit++
+			}
+		}
+	}
+
+	// Levels M's and L's blocks and error correction codewords per block,
+	// by version (ISO/IEC 18004 table 9).
+	blockCounts := [2][41]int{
+		{0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49},
+		{0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25},
+	}
+	eccCounts := [2][41]int{
+		{0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28},
+		{0, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30},
+	}
+	count, ecc := blockCounts[level][version], eccCounts[level][version]
+	short, shortLen := count-raw%count, raw/count
+	blocks := make([][]byte, count)
+	for j := range blocks {
+		blocks[j] = make([]byte, shortLen+1)
+	}
+	k := 0
+	for i := 0; i <= shortLen; i++ {
+		for j := range blocks {
+			if i != shortLen-ecc || j >= short {
+				blocks[j][i] = codewords[k]
+				k++
+			}
+		}
+	}
+	var data []byte
+	for j, b := range blocks {
+		n := shortLen - ecc
+		if j >= short {
+			n++
+		}
+		word := append(slices.Clone(b[:n]), b[len(b)-ecc:]...)
+		for i := 0; i < ecc; i++ {
+			if s := syndrome(word, i); s != 0 {
+				return "", fmt.Errorf("block %d fails its Reed-Solomon check (syndrome %d is %d)", j, i, s)
+			}
+		}
+		data = append(data, b[:n]...)
+	}
+
+	pos := 0
+	take := func(n int) int {
+		v := 0
+		for ; n > 0; n-- {
+			v = v<<1 | int(data[pos/8]>>(7-pos%8)&1)
+			pos++
+		}
+		return v
+	}
+	if mode := take(4); mode != 0b0100 {
+		return "", fmt.Errorf("the data begins in mode %04b, not byte mode", mode)
+	}
+	length := take(8)
+	if version > 9 {
+		length = length<<8 | take(8)
+	}
+	if pos+8*length > 8*len(data) {
+		return "", fmt.Errorf("the segment of %d bytes runs past the code's %d data codewords", length, len(data))
+	}
+	text := make([]byte, length)
+	for i := range text {
+		text[i] = byte(take(8))
+	}
+	if left := 8*len(data) - pos; left >= 4 && take(4) != 0 {
+		return "", errors.New("a second segment follows the bytes")
+	}
+	return string(text), nil
+}
+
+// alignmentCentres are a version's alignment pattern centres along either
+// axis.
+func alignmentCentres(version int) []int {
+	if version == 1 {
+		return nil
+	}
+	n := version/7 + 2
+	step := 26
+	if version != 32 {
+		step = (4*version + 2*n + 1) / (2*n - 2) * 2
+	}
+	out := make([]int, n)
+	out[0] = 6
+	for i, pos := n-1, 4*version+17-7; i >= 1; i, pos = i-1, pos-step {
+		out[i] = pos
+	}
+	return out
+}
+
+// rawDataModules are the modules of a version that carry codewords and
+// remainder bits: every module but the function patterns'.
+func rawDataModules(version int) int {
+	n := (16*version+128)*version + 64
+	if version >= 2 {
+		align := version/7 + 2
+		n -= (25*align-10)*align - 55
+		if version >= 7 {
+			n -= 36
+		}
+	}
+	return n
+}
+
+// syndrome is a Reed-Solomon codeword's value at α^i in GF(256) under the
+// QR code's polynomial 0x11D, zero for each i below its error correction
+// length when the codeword holds.
+func syndrome(word []byte, i int) int {
+	mul := func(a, b int) int {
+		z := 0
+		for bit := 7; bit >= 0; bit-- {
+			z = z<<1 ^ (z>>7)*0x11d
+			z ^= (b >> bit & 1) * a
+		}
+		return z
+	}
+	root := 1
+	for ; i > 0; i-- {
+		root = mul(root, 2)
+	}
+	s := 0
+	for _, c := range word {
+		s = mul(s, root) ^ int(c)
+	}
+	return s
 }

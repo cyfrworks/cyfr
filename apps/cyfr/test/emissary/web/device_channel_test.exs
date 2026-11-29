@@ -829,7 +829,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       {state, ticket, session_id} = unlock!(state, device)
       assert state.sessions == [session_id]
 
-      {:ok, %{token: token}} = Sanctum.DeviceUnlock.redeem(ticket, :loopback)
+      {:ok, %{token: token}} = Sanctum.DeviceUnlock.redeem(ticket, :loopback, nil)
       before = Arca.Repo.get!(Arca.Schemas.Session, session_id).expires_at
       # sleep-ok: the clock ticks so the slide's expiry comes after the one read before it
       Process.sleep(5)
@@ -849,7 +849,7 @@ defmodule Emissary.Web.DeviceChannelTest do
          %{session_ctx: session_ctx} do
       device = protected!(session_ctx)
       {state, ticket, session_id} = unlock!(proven(device), device)
-      {:ok, %{token: token}} = Sanctum.DeviceUnlock.redeem(ticket, :loopback)
+      {:ok, %{token: token}} = Sanctum.DeviceUnlock.redeem(ticket, :loopback, nil)
 
       # The device was last heard now; its session ends a second later
       # unless it reports again.
@@ -878,7 +878,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       device = protected!(session_ctx)
       {state, ticket, _session_id} = unlock!(proven(device), device)
       DeviceChannel.terminate({:shutdown, :closed}, state)
-      assert {:error, :invalid_ticket} = Sanctum.DeviceUnlock.redeem(ticket, :loopback)
+      assert {:error, :invalid_ticket} = Sanctum.DeviceUnlock.redeem(ticket, :loopback, nil)
     end
 
     test "the storage report is held for the person's devices, and two states of one volume are refused",

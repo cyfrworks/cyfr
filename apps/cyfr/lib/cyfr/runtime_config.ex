@@ -683,7 +683,8 @@ defmodule Cyfr.RuntimeConfig do
           listeners: %{
             loopback: {String.t(), pos_integer()},
             proxy: {String.t(), pos_integer()} | :none,
-            published: {String.t(), pos_integer()} | :none
+            published: {String.t(), pos_integer()} | :none,
+            tunnel: String.t() | :none
           },
           trust: :none | {:cidrs, [String.t()]} | {:hops, 0..16},
           hsts: :none | :endpoint_on_proxy | :caddy,
@@ -695,8 +696,8 @@ defmodule Cyfr.RuntimeConfig do
   # Every name the resolver reads. A name `.env` and the merged environment
   # assign differently is a source conflict; the compose file's assertion
   # has its own rule.
-  @access_keys ~w(CADDY_ACME_EMAIL CYFR_BIND_ADDRESS CYFR_BROWSER CYFR_HOST CYFR_PORT
-                 CYFR_PROXY_BIND_ADDRESS CYFR_PROXY_PORT CYFR_PROXY_PUBLISH CYFR_PUBLIC_URL
+  @access_keys ~w(CADDY_ACME_EMAIL CYFR_BIND_ADDRESS CYFR_BROWSER CYFR_HOST CYFR_LINK
+                 CYFR_LINK_SOCKET CYFR_PORT CYFR_PROXY_BIND_ADDRESS CYFR_PROXY_PORT CYFR_PROXY_PUBLISH CYFR_PUBLIC_URL
                  CYFR_TAILNET_NODE_ID CYFR_TRUSTED_PROXY_CIDRS CYFR_TRUSTED_PROXY_HOPS)
   @assertion "CYFR_LOCAL_INGRESS_ASSERTED"
 
@@ -705,6 +706,10 @@ defmodule Cyfr.RuntimeConfig do
   @default_proxy_port 4001
   @default_proxy_hops 1
   @default_publish "127.0.0.1:4001"
+  @default_socket "/run/cyfr-link/endpoint.sock"
+  # The longest path a Unix socket's address holds before its terminating
+  # NUL: a longer one fails to listen with a bare `einval`.
+  @socket_max 107
   @browsers ~w(none tailnet domain proxy)
 
   @dns_label ~r/\A[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\z/
@@ -726,10 +731,13 @@ defmodule Cyfr.RuntimeConfig do
   kind, `CYFR_BROWSER` (unset in a release, then unknown), the host, the
   node id, the public URL, a key outside its kind (the email, the node
   id, then where the proxy listener is published), a malformed port,
+  the link (`CYFR_LINK`, `on` or `off`, unset is `off`), a malformed
   address, assertion or proxy trust, with `proxy` where the proxy
   listener is published and then a trust left unstated, a proxy listener
-  on the loopback listener's port at an address it overlaps, and the
-  loopback listener's bind. `tests/fixtures/access.json` holds the
+  on the loopback listener's port at an address it overlaps, with the
+  link on a tunnel listener's socket that is not a clean absolute path of
+  at most 107 bytes (`CYFR_LINK_SOCKET`, default
+  `/run/cyfr-link/endpoint.sock`), and the loopback listener's bind. `tests/fixtures/access.json` holds the
   answers; the access engine reads the same file.
 
   Exposure is `:public` for `domain` and `proxy`, `:private` for `none`
@@ -765,7 +773,8 @@ defmodule Cyfr.RuntimeConfig do
            listeners: %{
              loopback: settings.bind,
              proxy: settings.proxy,
-             published: settings.published
+             published: settings.published,
+             tunnel: settings.tunnel
            },
            trust: settings.trust,
            hsts:
@@ -794,12 +803,15 @@ defmodule Cyfr.RuntimeConfig do
 
   @doc """
   A head's complete compose selection: the profile of the proxy the stack
-  runs for the kind, `tailnet` or `domain`; none for `none` and for
-  `proxy`, whose proxy is the person's own.
+  runs for the kind, `tailnet` or `domain`, none for `none` and for
+  `proxy`, whose proxy is the person's own; then `link`, the link
+  service's, while the link is on.
   """
-  @spec access_profiles(String.t()) :: [String.t()]
-  def access_profiles(browser) when browser in @browsers,
-    do: if(browser in ["tailnet", "domain"], do: [browser], else: [])
+  @spec access_profiles(String.t(), boolean()) :: [String.t()]
+  def access_profiles(browser, link?) when browser in @browsers and is_boolean(link?) do
+    proxy = if browser in ["tailnet", "domain"], do: [browser], else: []
+    if link?, do: proxy ++ ["link"], else: proxy
+  end
 
   @doc """
   An access head's canonical JSON (`Prima.JCS`) and its digest,
@@ -928,6 +940,26 @@ defmodule Cyfr.RuntimeConfig do
     end
   end
 
+  @doc """
+  The link service's key to the control channel, `CYFR_LINK_SECRET` as
+  the boot read it (`nil` when unset), which a boot with the link on
+  requires: `{:ok, secret}` for 64 lowercase hexadecimal digits and
+  nothing else, as `cyfr init` mints it and the link service takes it, or
+  `{:error, sentence}`, which never quotes the value. A space beside the
+  digits is refused, not trimmed, since the link service would refuse it.
+  """
+  @spec resolve_link_secret(String.t() | nil) :: {:ok, String.t()} | {:error, String.t()}
+  def resolve_link_secret(secret) do
+    if is_binary(secret) and Regex.match?(~r/\A[0-9a-f]{64}\z/, secret),
+      do: {:ok, secret},
+      else:
+        {:error,
+         "CYFR_LINK is on, and CYFR_LINK_SECRET in .env is not 64 lowercase hexadecimal " <>
+           "digits, so the link service could not open its control channel. Nothing started. " <>
+           "`cyfr init` mints it for a new CYFR; set it with `openssl rand -hex 32`, or run " <>
+           "`cyfr access link off`."}
+  end
+
   # The origin as a browser serialises it: http's default port is left out.
   defp private_address(public, port) do
     name = private_name(Base.decode16!(public, case: :lower))
@@ -994,7 +1026,8 @@ defmodule Cyfr.RuntimeConfig do
          :ok <- access_outside(browser, "CADDY_ACME_EMAIL", email, "domain"),
          :ok <- access_outside(browser, "CYFR_TAILNET_NODE_ID", node_id, "tailnet"),
          :ok <- access_outside(browser, "CYFR_PROXY_PUBLISH", publish, "proxy"),
-         {:ok, port} <- access_port(get, "CYFR_PORT", @default_port) do
+         {:ok, port} <- access_port(get, "CYFR_PORT", @default_port),
+         {:ok, link?} <- access_link(get.("CYFR_LINK")) do
       head =
         %{
           "browser" => browser,
@@ -1004,13 +1037,20 @@ defmodule Cyfr.RuntimeConfig do
           "public_url" => url,
           "acme_email" => email,
           "publish" => if(browser == "proxy", do: publish || @default_publish),
-          "profiles" => access_profiles(browser)
+          "profiles" => access_profiles(browser, link?)
         }
         |> reject_nil()
 
       {:ok, head}
     end
   end
+
+  defp access_link(nil), do: {:ok, false}
+  defp access_link("off"), do: {:ok, false}
+  defp access_link("on"), do: {:ok, true}
+
+  defp access_link(other),
+    do: {:error, {:access_setting_invalid, %{key: "CYFR_LINK", value: other}}}
 
   defp access_host("none", host) when host in [nil, "localhost"], do: :ok
 
@@ -1083,16 +1123,31 @@ defmodule Cyfr.RuntimeConfig do
          {:ok, trust} <- access_trust(get),
          {:ok, published} <- access_published(browser, head["publish"], port),
          {:ok, trust} <- access_stated_trust(browser, trust),
-         :ok <- access_listeners_apart(proxied?, {bind, port}, {proxy_bind, proxy_port}) do
+         :ok <- access_listeners_apart(proxied?, {bind, port}, {proxy_bind, proxy_port}),
+         {:ok, tunnel} <- access_tunnel("link" in head["profiles"], get.("CYFR_LINK_SOCKET")) do
       {:ok,
        %{
          bind: {bind, port},
          assertion: assertion,
          proxy: if(proxied?, do: {proxy_bind, proxy_port}, else: :none),
          published: published,
-         trust: if(proxied?, do: trust, else: :none)
+         trust: if(proxied?, do: trust, else: :none),
+         tunnel: tunnel
        }}
     end
+  end
+
+  # The tunnel listener's socket while the link is on: a clean absolute
+  # path a socket's address holds.
+  defp access_tunnel(false, _path), do: {:ok, :none}
+
+  defp access_tunnel(true, path) do
+    path = path || @default_socket
+
+    if String.starts_with?(path, "/") and Path.expand(path) == path and
+         byte_size(path) <= @socket_max,
+       do: {:ok, path},
+       else: {:error, {:access_setting_invalid, %{key: "CYFR_LINK_SOCKET", value: path}}}
   end
 
   defp access_published("proxy", publish, port), do: access_publish(publish, port)
