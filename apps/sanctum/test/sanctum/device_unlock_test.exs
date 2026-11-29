@@ -136,10 +136,10 @@ defmodule Sanctum.DeviceUnlockTest do
       ctx = connected!(device, :proxy)
       answer = unlocked!(ctx, device.key)
 
-      assert {:error, :invalid_ticket} = DeviceUnlock.redeem(answer.ticket, :loopback)
+      assert {:error, :invalid_ticket} = DeviceUnlock.redeem(answer.ticket, :loopback, nil)
 
       answer = unlocked!(ctx, device.key)
-      assert {:ok, %{token: _token}} = DeviceUnlock.redeem(answer.ticket, :proxy)
+      assert {:ok, %{token: _token}} = DeviceUnlock.redeem(answer.ticket, :proxy, nil)
       assert session_row(answer.session_id).address == "https://cyfr.example"
     end
   end
@@ -163,9 +163,9 @@ defmodule Sanctum.DeviceUnlockTest do
                session_row(answer.session_id)
 
       assert {:ok, %{token: token, expires_at: expires_at}} =
-               DeviceUnlock.redeem(answer.ticket, :loopback)
+               DeviceUnlock.redeem(answer.ticket, :loopback, nil)
 
-      assert {:error, :invalid_ticket} = DeviceUnlock.redeem(answer.ticket, :loopback)
+      assert {:error, :invalid_ticket} = DeviceUnlock.redeem(answer.ticket, :loopback, nil)
 
       row = session_row(answer.session_id)
       assert row.client_id == device.certificate.client_id
@@ -186,14 +186,14 @@ defmodule Sanctum.DeviceUnlockTest do
       Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
       answer = unlocked!(ctx, device.key)
 
-      assert {:error, :invalid_ticket} = DeviceUnlock.redeem(answer.ticket, :proxy)
+      assert {:error, :invalid_ticket} = DeviceUnlock.redeem(answer.ticket, :proxy, nil)
       # The attempt spent it: the entry it was minted on redeems it no more.
-      assert {:error, :invalid_ticket} = DeviceUnlock.redeem(answer.ticket, :loopback)
+      assert {:error, :invalid_ticket} = DeviceUnlock.redeem(answer.ticket, :loopback, nil)
 
       # One redeemed on its own entry stands, its session at that entry's
       # address.
       answer = unlocked!(ctx, device.key)
-      assert {:ok, %{token: _token}} = DeviceUnlock.redeem(answer.ticket, :loopback)
+      assert {:ok, %{token: _token}} = DeviceUnlock.redeem(answer.ticket, :loopback, nil)
       assert session_row(answer.session_id).address == Sanctum.private_address()
     end
 
@@ -223,7 +223,8 @@ defmodule Sanctum.DeviceUnlockTest do
       _answer = unlocked!(ctx, device.key)
 
       for ticket <- [nil, "", "short", b64(:crypto.strong_rand_bytes(32))] do
-        assert {:error, :invalid_ticket} = DeviceUnlock.redeem(ticket, :loopback), inspect(ticket)
+        assert {:error, :invalid_ticket} = DeviceUnlock.redeem(ticket, :loopback, nil),
+               inspect(ticket)
       end
     end
 
@@ -252,7 +253,7 @@ defmodule Sanctum.DeviceUnlockTest do
     } do
       :ok = Sanctum.Test.Settings.put("session_ttl_hours", 0)
       answer = unlocked!(ctx, device.key)
-      {:ok, %{expires_at: expires_at}} = DeviceUnlock.redeem(answer.ticket, :loopback)
+      {:ok, %{expires_at: expires_at}} = DeviceUnlock.redeem(answer.ticket, :loopback, nil)
       assert DateTime.compare(expires_at, DateTime.add(DateTime.utc_now(), 61, :second)) == :lt
 
       assert DateTime.compare(session_row(answer.session_id).expires_at, ~U[9999-01-01 00:00:00Z]) ==
@@ -262,7 +263,7 @@ defmodule Sanctum.DeviceUnlockTest do
     test "a browser's refresh never moves a device's session; its channel slides it, never past the certificate and never reviving",
          %{device: device, ctx: ctx} do
       answer = unlocked!(ctx, device.key)
-      {:ok, %{token: token}} = DeviceUnlock.redeem(answer.ticket, :loopback)
+      {:ok, %{token: token}} = DeviceUnlock.redeem(answer.ticket, :loopback, nil)
       before = session_row(answer.session_id).expires_at
 
       assert {:error, :invalid_session} = Sanctum.Session.refresh(token)
@@ -291,7 +292,7 @@ defmodule Sanctum.DeviceUnlockTest do
     test "a browser's session and a context of no device unlock nothing",
          %{device: device, ctx: ctx} do
       answer = unlocked!(ctx, device.key)
-      {:ok, %{token: token}} = DeviceUnlock.redeem(answer.ticket, :loopback)
+      {:ok, %{token: token}} = DeviceUnlock.redeem(answer.ticket, :loopback, nil)
       {:ok, browser} = Sanctum.Session.load(token)
 
       assert {:error, :not_a_device} = DeviceUnlock.unlock(browser, %{})
@@ -309,7 +310,7 @@ defmodule Sanctum.DeviceUnlockTest do
       device = enrolled!(context)
       ctx = connected!(device)
       answer = unlocked!(ctx, device.key)
-      {:ok, %{token: token}} = DeviceUnlock.redeem(answer.ticket, :loopback)
+      {:ok, %{token: token}} = DeviceUnlock.redeem(answer.ticket, :loopback, nil)
       %{device: device, ctx: ctx, session_id: answer.session_id, token: token}
     end
 
@@ -317,7 +318,7 @@ defmodule Sanctum.DeviceUnlockTest do
          %{device: device, ctx: ctx, session_id: session_id, token: token} do
       proof = lock_proof(device, session_id)
       successor = unlocked!(ctx, device.key)
-      {:ok, %{token: successor_token}} = DeviceUnlock.redeem(successor.ticket, :loopback)
+      {:ok, %{token: successor_token}} = DeviceUnlock.redeem(successor.ticket, :loopback, nil)
 
       assert {:ok, %{locked: true}} = DeviceUnlock.lock(ctx, %{"proof" => proof})
       assert session_row(session_id) == nil
@@ -351,7 +352,7 @@ defmodule Sanctum.DeviceUnlockTest do
       assert {:ok, %{locked: true}} =
                DeviceUnlock.lock(ctx, %{"proof" => lock_proof(device, answer.session_id)})
 
-      assert {:error, :invalid_ticket} = DeviceUnlock.redeem(answer.ticket, :loopback)
+      assert {:error, :invalid_ticket} = DeviceUnlock.redeem(answer.ticket, :loopback, nil)
       assert session_row(answer.session_id) == nil
     end
 
@@ -364,7 +365,7 @@ defmodule Sanctum.DeviceUnlockTest do
       pending = unlocked!(ctx, device.key)
       :ok = DeviceUnlock.closed(ctx.user_id, ctx.client_id, [session_id, pending.session_id])
       assert {:error, :invalid_session} = Sanctum.Session.load(token)
-      assert {:error, :invalid_ticket} = DeviceUnlock.redeem(pending.ticket, :loopback)
+      assert {:error, :invalid_ticket} = DeviceUnlock.redeem(pending.ticket, :loopback, nil)
     end
   end
 
@@ -380,13 +381,13 @@ defmodule Sanctum.DeviceUnlockTest do
     } do
       first = unlocked!(ctx, device.key)
       second = unlocked!(ctx, device.key)
-      {:ok, %{token: token}} = DeviceUnlock.redeem(first.ticket, :loopback)
+      {:ok, %{token: token}} = DeviceUnlock.redeem(first.ticket, :loopback, nil)
 
       revoke_client!(device)
 
       assert session_row(first.session_id) == nil
       assert {:error, :invalid_session} = Sanctum.Session.load(token)
-      assert {:error, :not_standing} = DeviceUnlock.redeem(second.ticket, :loopback)
+      assert {:error, :not_standing} = DeviceUnlock.redeem(second.ticket, :loopback, nil)
       assert session_row(second.session_id) == nil
     end
 
@@ -394,12 +395,12 @@ defmodule Sanctum.DeviceUnlockTest do
          %{device: device, ctx: ctx} do
       first = unlocked!(ctx, device.key)
       second = unlocked!(ctx, device.key)
-      {:ok, %{token: token}} = DeviceUnlock.redeem(first.ticket, :loopback)
+      {:ok, %{token: token}} = DeviceUnlock.redeem(first.ticket, :loopback, nil)
 
       revoke_certificate!(device.certificate.athanor, device.certificate.client_id)
 
       assert {:error, :invalid_session} = Sanctum.Session.load(token)
-      assert {:error, :not_standing} = DeviceUnlock.redeem(second.ticket, :loopback)
+      assert {:error, :not_standing} = DeviceUnlock.redeem(second.ticket, :loopback, nil)
     end
   end
 

@@ -516,6 +516,26 @@ defmodule Cyfr.RuntimeConfigTest do
     end
   end
 
+  describe "resolve_link_secret/1, as tests/fixtures/link.json holds it" do
+    # The link service and `cyfr access link on` (apps/codex/internal/link's
+    # ValidSecret) take and refuse every row alike.
+    test "takes each of the vectors' secrets and refuses each other form, or none set, " <>
+           "without quoting it" do
+      vectors = link_vectors()
+      assert [_ | _] = vectors["secrets"]
+      assert [_ | _] = vectors["secret_refusals"]
+
+      for %{"text" => secret} <- vectors["secrets"],
+          do: assert(RuntimeConfig.resolve_link_secret(secret) == {:ok, secret}, secret)
+
+      for bad <- [nil | for(%{"text" => text} <- vectors["secret_refusals"], do: text)] do
+        assert {:error, sentence} = RuntimeConfig.resolve_link_secret(bad), inspect(bad)
+        assert sentence =~ "CYFR_LINK_SECRET"
+        refute is_binary(bad) and String.trim(bad) != "" and sentence =~ bad
+      end
+    end
+  end
+
   describe "resolve_access/1, as tests/fixtures/access.json holds it" do
     # The access engine (apps/codex/internal/access) reads the same file and
     # agrees with every answer here.
@@ -543,7 +563,7 @@ defmodule Cyfr.RuntimeConfigTest do
       assert Map.keys(access) |> Enum.sort() ==
                ~w(assertion browser browser_address canonical digest exposure head hsts listeners trust)a
 
-      assert Map.keys(access.listeners) |> Enum.sort() == ~w(loopback proxy published)a
+      assert Map.keys(access.listeners) |> Enum.sort() == ~w(loopback proxy published tunnel)a
 
       %{
         "access" => %{
@@ -556,7 +576,9 @@ defmodule Cyfr.RuntimeConfigTest do
           "listeners" => %{
             "loopback" => listener.(access.listeners.loopback),
             "proxy" => listener.(access.listeners.proxy),
-            "published" => listener.(access.listeners.published)
+            "published" => listener.(access.listeners.published),
+            "tunnel" =>
+              if(access.listeners.tunnel == :none, do: "none", else: access.listeners.tunnel)
           },
           "trust" => trust,
           "hsts" => Atom.to_string(access.hsts),
@@ -645,8 +667,8 @@ defmodule Cyfr.RuntimeConfigTest do
       profiles = access_vectors()["profiles"]
       assert profiles != []
 
-      for %{"browser" => browser, "profiles" => expected} = vector <- profiles do
-        assert RuntimeConfig.access_profiles(browser) == expected, inspect(vector)
+      for %{"browser" => browser, "link" => link?, "profiles" => expected} = vector <- profiles do
+        assert RuntimeConfig.access_profiles(browser, link?) == expected, inspect(vector)
       end
     end
 
@@ -656,7 +678,8 @@ defmodule Cyfr.RuntimeConfigTest do
       for {section, check} <- [
             {"tailnet_names", &RuntimeConfig.tailnet_name?/1},
             {"node_ids", &RuntimeConfig.tailnet_node_id?/1},
-            {"domains", &RuntimeConfig.public_domain?/1}
+            {"domains", &RuntimeConfig.public_domain?/1},
+            {"proxy_hosts", &RuntimeConfig.proxy_host?/1}
           ] do
         cases = names[section]
         assert Enum.any?(cases, & &1["valid"]) and Enum.any?(cases, &(not &1["valid"])), section

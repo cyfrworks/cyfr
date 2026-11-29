@@ -33,6 +33,7 @@ defmodule Sanctum.PairingTest do
     :home_transfer,
     :pairing_revocation,
     :pairing_readmission,
+    :pairing_approval,
     :restore_reenable,
     :program_definition,
     :question_always_any,
@@ -509,7 +510,8 @@ defmodule Sanctum.PairingTest do
                Sanctum.DeviceUnlock.admit(
                  client_id,
                  Devices.answer(request, device.key),
-                 :loopback
+                 :loopback,
+                 nil
                )
 
       assert standings(device.user.id) == [

@@ -147,6 +147,9 @@ defmodule Cyfr.BoundaryDeclarationsTest do
           UnauthorizedError Vault Vault.OAuthGrant VaultReader),
        "the identity, authority, consent and vault entries the layers above call " <>
          "downward, each rostered for its callers in `Cyfr.Boundaries`' surface rows"},
+      {~w(Link),
+       "the device list's roster, which the tunnel listener, its control channel, the " <>
+         "console and the declared restore's commit read, rostered in `Cyfr.Boundaries`"},
       {~w(DeviceUnlock),
        "a protected device's enrollment, unlock ticket, lock and storage report, which the " <>
          "enrollment ingress, the device channel and the unlock page call, each rostered " <>

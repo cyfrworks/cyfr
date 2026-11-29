@@ -144,7 +144,11 @@ defmodule CyfrWeb.Plugs.Authenticate do
       token ->
         if Sanctum.ApiKey.looks_like_key?(token),
           do: validate_api_key(conn, token),
-          else: validate_session_token(token, Sanctum.ClientIp.ingress(conn))
+          else:
+            validate_session_token(
+              token,
+              {Sanctum.ClientIp.ingress(conn), Sanctum.ClientIp.peer(conn)}
+            )
     end
   end
 
@@ -156,7 +160,7 @@ defmodule CyfrWeb.Plugs.Authenticate do
   # admits anything — a revocation this member never heard of refuses here.
   # A session is good only at the address it was made at: the entry the
   # request came in by decides (`Sanctum.Caller.establish/2`).
-  defp validate_session_token(token, entry) do
+  defp validate_session_token(token, {_entry, _peer} = entry) do
     # This surface never slides the session — the console hooks do.
     # The context arrives carrying its session row key and the binding that
     # names it (`Sanctum.Session`, the one place both are stamped).
@@ -196,8 +200,8 @@ defmodule CyfrWeb.Plugs.Authenticate do
     end
   end
 
-  defp establish_session(token, entry, retried? \\ false) do
-    with {:ok, ctx} <- Sanctum.Caller.establish(token, refresh: false, entry: entry) do
+  defp establish_session(token, {entry, peer}, retried? \\ false) do
+    with {:ok, ctx} <- Sanctum.Caller.establish(token, refresh: false, entry: entry, peer: peer) do
       case Sanctum.Caller.revalidate_session(ctx) do
         {:ok, fresh} ->
           {:ok, fresh}
@@ -211,7 +215,7 @@ defmodule CyfrWeb.Plugs.Authenticate do
         # the session's standing athanor again.
         {:error, :not_member} when not retried? ->
           Sanctum.Caller.drop_memo(ctx.session_token_hash)
-          establish_session(token, entry, true)
+          establish_session(token, {entry, peer}, true)
 
         # Gone, expired or retired since the memo was filled: no longer a
         # session this server stands behind.

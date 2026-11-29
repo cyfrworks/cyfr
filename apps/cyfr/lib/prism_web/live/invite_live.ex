@@ -11,7 +11,7 @@ defmodule PrismWeb.InviteLive do
   server log records; the page's script hands it over
   (`system_layer/index.js`, the `SystemLayer` hook with
   `data-account="invite"`), and the page reads the invitation
-  (`Sanctum.Invitations.lookup/1`) before it offers anything. A code that
+  (`Sanctum.Invitations.lookup/2`) before it offers anything. A code that
   admits no one, expired, used, revoked or issued by someone who has since
   lost the standing to invite, is one answer, `Prima.Refusal`'s
   `invitation_invalid` sentence.
@@ -51,6 +51,9 @@ defmodule PrismWeb.InviteLive do
      # The listener this page came in by: its sign-in request is minted
      # at that entry's address alone.
      |> assign(:entry, CyfrWeb.ContextGuard.entry(socket))
+     # The tunnel peer it came through, which a private invitation admits
+     # alone (`Sanctum.Invitations`).
+     |> assign(:peer, CyfrWeb.ContextGuard.peer(socket))
      |> assign(:step, :reading)
      |> assign(:hash, nil)
      |> assign(:invitation, nil)
@@ -63,7 +66,7 @@ defmodule PrismWeb.InviteLive do
   @impl true
   def handle_event("account_token", %{"token" => code}, %{assigns: %{step: :reading}} = socket)
       when is_binary(code) do
-    with {:ok, invitation} <- Sanctum.Invitations.lookup(code),
+    with {:ok, invitation} <- Sanctum.Invitations.lookup(code, socket.assigns.peer),
          {:ok, hash} <- Sanctum.Invitations.code_hash(code) do
       {:noreply, assign(socket, step: :invited, hash: hash, invitation: invitation)}
     else

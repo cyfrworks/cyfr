@@ -104,6 +104,8 @@ defmodule Cyfr.Application do
     # host reads the roster; no listener asks it.
     check_endpoint_sockets!()
 
+    link_socket_check!()
+
     # One redaction vocabulary: Phoenix's inbound request-param filter is
     # fed from its owner (config/config.exs deliberately does not spell a
     # list — config files run before this module exists).
@@ -712,6 +714,11 @@ defmodule Cyfr.Application do
         "#{length(change.uncertain_turn_ids)} turns ended uncertain"
     )
 
+    # The restore suspended every install row and ended every open
+    # invitation, so the link's roster is empty: what the link memoized or
+    # holds open is ended, and only the machine's own entry reaches.
+    :ok = Sanctum.Link.changed_all()
+
     # From the committed answer: the recipients of every share it revoked,
     # in other athanors, read what they are offered again.
     Sanctum.Shares.announce_each(nil, :revoked, change.revoked_share_ids)
@@ -993,6 +1000,23 @@ defmodule Cyfr.Application do
     end
 
     :ok
+  end
+
+  # With the link on, the endpoint makes the tunnel listener's socket in a
+  # folder the image makes: a boot whose folder is missing, or not this
+  # server's to write, is refused before anything starts, in a sentence
+  # naming it (`CyfrWeb.Ingress.tunnel_folder/1`).
+  defp link_socket_check! do
+    case Keyword.get(Application.get_env(:cyfr, CyfrWeb.Endpoint, []), :tunnel) do
+      nil ->
+        :ok
+
+      path ->
+        case CyfrWeb.Ingress.tunnel_folder(path) do
+          :ok -> :ok
+          {:error, sentence} -> raise "[Cyfr] FATAL: " <> sentence
+        end
+    end
   end
 
   defp database_checks?,

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -375,6 +376,41 @@ func TestJoinRefusedWhileTailnetIsActive(t *testing.T) {
 		t.Error("the tailscale service was not removed before its state")
 	}
 	h.assertConverged(tailnetStack...)
+}
+
+// A change of the link alone on a home served on its tailnet is no
+// tailnet_active refusal: it keeps the machine, writes CYFR_LINK, and
+// starts the link service beside the tailnet's, which turning it off
+// stops again.
+func TestTheLinkTurnsOnAndOffOnAServedTailnet(t *testing.T) {
+	h := newHome(t)
+	h.fake.startStack(t, h.head())
+	h.toTailnet(1, testKey, false)
+	served := h.head()
+	if served.Link() {
+		t.Fatal("the home's link is on before the change")
+	}
+	for i, c := range []struct {
+		link    string
+		running []string
+	}{
+		{LinkOn, append(slices.Clone(tailnetStack), "link")},
+		{LinkOff, tailnetStack},
+	} {
+		sw, err := h.e.Switch(bg, h.request(id(10+i), Kept(h.head(), c.link), ""))
+		if err != nil || sw.Outcome != "ok" {
+			t.Fatalf("the link %s answered %+v, %v", c.link, sw, err)
+		}
+		want := served
+		want.Profiles = Profiles(BrowserTailnet, c.link == LinkOn)
+		if got := h.head(); !reflect.DeepEqual(got, want) {
+			t.Errorf("the link %s left the head\n %+v\nwant %+v", c.link, got, want)
+		}
+		if on := strings.Contains(h.env(), "\nCYFR_LINK=on\n"); on != (c.link == LinkOn) {
+			t.Errorf("the link %s left .env with CYFR_LINK=on %v", c.link, on)
+		}
+		h.assertConverged(c.running...)
+	}
 }
 
 // An approval left waiting by a killed owner: its container keeps

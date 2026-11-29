@@ -80,6 +80,7 @@ defmodule Arca.SessionStorage do
     Arca.Repo.Errors.with_db_rescue("Arca.SessionStorage.create_session", fn ->
       Arca.SecurityTransitions.Issuance.run(lock, verify, fn _locked ->
         with :ok <- passkey_client_stands(attrs),
+             :ok <- install_stands(attrs),
              :ok <- insert_session(token_hash, attrs) do
           {:ok, :inserted}
         end
@@ -109,6 +110,7 @@ defmodule Arca.SessionStorage do
       kid: attrs[:kid],
       head: attrs[:head],
       client_id: attrs[:client_id],
+      via: attrs[:via],
       browser: attrs[:browser],
       system: attrs[:system],
       expires_at: attrs.expires_at,
@@ -159,6 +161,10 @@ defmodule Arca.SessionStorage do
 
   defp passkey_client_stands(_attrs), do: :ok
 
+  # A session made through an installation stands on its install row
+  # (`Arca.PairedClients.install_stands/1`).
+  defp install_stands(attrs), do: Arca.PairedClients.install_stands(Map.get(attrs, :via))
+
   @doc """
   Get a session by token_hash. Returns `{:ok, row}` or `{:error, :not_found}`.
 
@@ -185,6 +191,7 @@ defmodule Arca.SessionStorage do
             :kid,
             :head,
             :client_id,
+            :via,
             :expires_at,
             :inserted_at,
             :last_seen_at
@@ -311,33 +318,42 @@ defmodule Arca.SessionStorage do
   (`delete_client_sessions/2`), before the proof or after, and the
   ticket's redemption activates it (`activate_client_session/3`); whether
   a lock happened is this row's absence, never a cache entry's. Written under
-  the member's slot (`Arca.Repo.owned/2`).
+  the member's slot (`Arca.Repo.owned/2`). With `attrs.via`, the install
+  row the unlock came through, the session is good through that
+  installation alone, and is reserved only while that row stands
+  (`:client_not_active` otherwise), under its lock, as a session made
+  through it is.
   """
   @spec reserve_client_session(String.t(), map()) ::
-          :ok | {:error, :not_owner | :database_error}
+          :ok | {:error, :client_not_active | :not_owner | :database_error}
   def reserve_client_session("ses_" <> _ = id, %{client_id: client_id} = attrs)
       when is_binary(client_id) do
     Arca.Repo.owned("Arca.SessionStorage.reserve_client_session", fn ->
-      row = %{
-        id: id,
-        token_hash: :crypto.strong_rand_bytes(32),
-        user_id: attrs.user_id,
-        email: attrs[:email],
-        provider: @reserved,
-        address: attrs.address,
-        athanor_id: attrs[:athanor_id],
-        client_id: client_id,
-        expires_at: usec(attrs.expires_at),
-        inserted_at: Arca.ServerMetaStorage.now!()
-      }
-
-      {1, _} = Arca.Repo.insert_all(Session, [row])
-      {:ok, :reserved}
+      with :ok <- install_stands(attrs), do: reserved(id, client_id, attrs)
     end)
     |> case do
       {:ok, :reserved} -> :ok
       {:error, reason} -> {:error, reason}
     end
+  end
+
+  defp reserved(id, client_id, attrs) do
+    row = %{
+      id: id,
+      token_hash: :crypto.strong_rand_bytes(32),
+      user_id: attrs.user_id,
+      email: attrs[:email],
+      provider: @reserved,
+      address: attrs.address,
+      via: attrs[:via],
+      athanor_id: attrs[:athanor_id],
+      client_id: client_id,
+      expires_at: usec(attrs.expires_at),
+      inserted_at: Arca.ServerMetaStorage.now!()
+    }
+
+    {1, _} = Arca.Repo.insert_all(Session, [row])
+    {:ok, :reserved}
   end
 
   @doc """
@@ -516,6 +532,20 @@ defmodule Arca.SessionStorage do
       Arca.Repo.delete_all(
         from(s in Session, where: s.client_id in ^client_ids, select: s.token_hash)
       )
+
+    hashes || []
+  end
+
+  @doc false
+  @spec delete_via!(String.t()) :: [binary()]
+  # Delete every session made through the install row `via`, in the
+  # caller's transaction, answering their token hashes for the caller to
+  # drop from every memo once it commits.
+  # arca:unscoped-ok sessions addressed by the install row the caller removes.
+  # arca:db-raise-ok a transaction step: its callers rescue around it.
+  def delete_via!(via) when is_binary(via) do
+    {_count, hashes} =
+      Arca.Repo.delete_all(from(s in Session, where: s.via == ^via, select: s.token_hash))
 
     hashes || []
   end

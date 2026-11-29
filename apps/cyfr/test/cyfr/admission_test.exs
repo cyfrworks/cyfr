@@ -23,10 +23,11 @@ defmodule Cyfr.AdmissionTest do
   # ==========================================================================
 
   describe "the roster" do
-    test "names five built paths and two declared ones, each once" do
+    test "names six built paths and two declared ones, each once" do
       assert Enum.map(Admission.roster(), & &1.path) == [
                :loopback,
                :http,
+               :tunnel,
                :host_api,
                :scheduler,
                :device_channel,
@@ -35,20 +36,24 @@ defmodule Cyfr.AdmissionTest do
              ]
 
       assert for(%{built: true, path: path} <- Admission.roster(), do: path) ==
-               [:loopback, :http, :host_api, :scheduler, :device_channel]
+               [:loopback, :http, :tunnel, :host_api, :scheduler, :device_channel]
     end
 
     # Whichever of the endpoint's listeners accepted a request, it meets
     # every one of the endpoint's entries and sockets; each listener is
     # named by the child the listener census finds it as.
-    test "the endpoint's two listeners are two paths, carrying the endpoint's entries and sockets" do
+    test "the endpoint's three listeners are three paths, carrying the endpoint's entries and sockets" do
       loopback = row(:loopback)
       proxy = row(:http)
+      tunnel = row(:tunnel)
 
       assert loopback.listener == inspect(CyfrWeb.Endpoint)
       assert proxy.listener == inspect(CyfrWeb.Ingress.Proxy)
+      assert tunnel.listener == inspect(CyfrWeb.Ingress.Tunnel)
       assert loopback.entries == proxy.entries
+      assert loopback.entries == tunnel.entries
       assert loopback.sockets == proxy.sockets
+      assert loopback.sockets == tunnel.sockets
       assert {"/live", "CyfrWeb.LiveSocket"} in loopback.sockets
     end
 

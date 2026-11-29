@@ -1,5 +1,5 @@
 {
-  "about": "A server's tunnel key and the private name and address it gives. `cyfr init` mints the key: `key` is CYFR_LINK_KEY, the private half and the pre-shared key in the text forms the link service reads (`privkey:` and `psk:`, each 64 lowercase hexadecimal digits, joined by a comma), and `public` is CYFR_LINK_PUBLIC, the X25519 public half. The name is `h-` and the first 16 characters of the lowercase, unpadded base32 (RFC 4648) of the SHA-256 of the public half's 32 bytes; the address is `http://<name>.localhost:<port>`, the origin as a browser serialises it, with no port on port 80, http's default. Cyfr.RuntimeConfig (Elixir) and apps/codex/internal/link (Go) each derive every row; `refused` holds CYFR_LINK_PUBLIC values the boot refuses as not a public key. `links` holds links, `cyfr://link/<version>/<port>/<tailcat address>[/setup|/invite][#<secret>]`, with what each reads as: the version is 1; the port is 1 to 65535 with no leading zero; the tailcat address is `tc` and unpadded base64url, in the self-contained form tailcat's Server.TailcatAddr answers, naming the server's key and pre-shared key and holding its relay region (here a made-up region at relay.example, 192.0.2.1); `public` is the server key the address names, which the private name is derived from; a setup link's secret is the setup token, 64 lowercase hexadecimal digits, and an invitation's its code, 32 bytes of unpadded base64url in their one spelling. `link_refusals` holds texts that are not links; `newer` marks the ones refused as made by a newer CYFR application. `control` names the control channel, cyfr-link-control/v1: the link service opens one WebSocket to `path` on the endpoint's tunnel listener offering `protocol`, carrying CYFR_LINK_SECRET (64 lowercase hexadecimal digits) in `secret_header` and no `peer_header`; every other request the service forwards there carries exactly one `peer_header`, the peer's tunnel public key in 64 lowercase hexadecimal digits. `messages` holds the channel's messages, one JSON object per text frame, each with who sends it: the service's `link` when the channel opens, `admit` for a key that is not connected, and `peers` every 30 seconds and on change, each key with its path, `direct` or `relay`, at the same index; the endpoint's `answer` to an admit and `drop`. `message_refusals` holds texts the service takes as no message from the endpoint, closing the channel.",
+  "about": "A server's tunnel key and the private name and address it gives. `cyfr init` mints the key: `key` is CYFR_LINK_KEY, the private half and the pre-shared key in the text forms the link service reads (`privkey:` and `psk:`, each 64 lowercase hexadecimal digits, joined by a comma), and `public` is CYFR_LINK_PUBLIC, the X25519 public half. The name is `h-` and the first 16 characters of the lowercase, unpadded base32 (RFC 4648) of the SHA-256 of the public half's 32 bytes; the address is `http://<name>.localhost:<port>`, the origin as a browser serialises it, with no port on port 80, http's default. Cyfr.RuntimeConfig (Elixir) and apps/codex/internal/link (Go) each derive every row; `refused` holds CYFR_LINK_PUBLIC values the boot refuses as not a public key. `links` holds links, `cyfr://link/<version>/<port>/<tailcat address>[/setup|/invite][#<secret>]`, with what each reads as: the version is 1; the port is 1 to 65535 with no leading zero; the tailcat address is `tc` and unpadded base64url, in the self-contained form tailcat's Server.TailcatAddr answers, naming the server's key and pre-shared key and holding its relay region (here a made-up region at relay.example, 192.0.2.1); `public` is the server key the address names, which the private name is derived from; a setup link's secret is the setup token, 64 lowercase hexadecimal digits, and an invitation's its code, 32 bytes of unpadded base64url in their one spelling. `link_refusals` holds texts that are not links; `newer` marks the ones refused as made by a newer CYFR application. `control` names the control channel, cyfr-link-control/v1: the link service opens one WebSocket to `path` on the endpoint's tunnel listener offering `protocol`, carrying CYFR_LINK_SECRET (64 lowercase hexadecimal digits) in `secret_header` and no `peer_header`; every other request the service forwards there carries exactly one `peer_header`, the peer's tunnel public key in 64 lowercase hexadecimal digits. `messages` holds the channel's messages, one JSON object per text frame, each with who sends it: the service's `link` when the channel opens, `admit` for a key that is not connected, and `peers` every 30 seconds and on change, each key with its path, `direct` or `relay`, at the same index; the endpoint's `answer` to an admit and `drop`. `message_refusals` holds texts the service takes as no message from the endpoint, closing the channel. `requests` holds an installation's request, `cyfr-join/1/<64 hexadecimal digits of its tunnel public key>`, with the code and check it shows beside it: the first 16 and the next 8 lowercase hexadecimal digits of SHA-256 of the ASCII bytes `cyfr join v1` followed by the key's 32 bytes; `request_refusals` holds texts that are no request. `secrets` holds CYFR_LINK_SECRET values, the control channel's key, as `cyfr init` mints it: 64 lowercase hexadecimal digits; `secret_refusals` holds values that are not, which the boot with the link on, `cyfr access link on` and the link service refuse. Sanctum.Link (Elixir) reads `control`, `messages`, `message_refusals`, `requests` and `request_refusals`, and Cyfr.RuntimeConfig `names`, `refused`, `secrets` and `secret_refusals`; the links' tailcat addresses are read by apps/codex/internal/link alone.",
   "names": [
     {
       "why": "the private key is the clamped sha256 of \"cyfr link vector 1\", the pre-shared key sha256 of \"cyfr psk vector 1\"",
@@ -348,6 +348,99 @@
     {
       "why": "an empty frame",
       "text": ""
+    }
+  ],
+  "requests": [
+    {
+      "why": "the first names row's public key",
+      "key": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a",
+      "request": "cyfr-join/1/6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a",
+      "code": "c654e7180920bd4f",
+      "check": "e86739ec"
+    },
+    {
+      "why": "the second names row's public key",
+      "key": "527be3055d91803acc9a4c8cd16521654fc43affa3c89322edbaa20f9e5ced0a",
+      "request": "cyfr-join/1/527be3055d91803acc9a4c8cd16521654fc43affa3c89322edbaa20f9e5ced0a",
+      "code": "415587bb65d11204",
+      "check": "1c751e5b"
+    },
+    {
+      "why": "the third names row's public key",
+      "key": "285feb8081eb6a3100c78dadd7925e33e956499e1ebe80b85111368ddf63174e",
+      "request": "cyfr-join/1/285feb8081eb6a3100c78dadd7925e33e956499e1ebe80b85111368ddf63174e",
+      "code": "178d659aa902a619",
+      "check": "64ef3621"
+    }
+  ],
+  "request_refusals": [
+    {
+      "why": "another version",
+      "text": "cyfr-join/2/6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+    },
+    {
+      "why": "the key in capitals",
+      "text": "cyfr-join/1/6B6B937ACA103230D149EB148EFBCFB59E6D1F05BB04DC648AC3E92339EAE74A"
+    },
+    {
+      "why": "63 digits",
+      "text": "cyfr-join/1/6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74"
+    },
+    {
+      "why": "a code, not a request",
+      "text": "c654e7180920bd4f"
+    },
+    {
+      "why": "no prefix",
+      "text": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+    }
+  ],
+  "secrets": [
+    {
+      "why": "every hexadecimal digit",
+      "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    {
+      "why": "one digit repeated",
+      "text": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ],
+  "secret_refusals": [
+    {
+      "why": "empty",
+      "text": ""
+    },
+    {
+      "why": "spaces alone",
+      "text": "   "
+    },
+    {
+      "why": "in capitals",
+      "text": "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
+    },
+    {
+      "why": "63 digits",
+      "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde"
+    },
+    {
+      "why": "65 digits",
+      "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0"
+    },
+    {
+      "why": "a letter past f",
+      "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg"
+    },
+    {
+      "why": "32 bytes in base64",
+      "text": "ASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4mrze8="
+    },
+    {
+      "why": "a space before it",
+      "text": " 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    {
+      "why": "a space after it",
+      "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef "
     }
   ]
 }

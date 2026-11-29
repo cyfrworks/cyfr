@@ -16,7 +16,10 @@ defmodule PrismWeb.SharedThreadLive do
   removes someone, withdraws an invitation, makes an invitation link to
   this CYFR naming the thread (`invitation.create`), offering an optional
   name and saying when the link opens only on this computer
-  (`local_only`), archives it or leaves it. A pair is a thread of two that gains and loses no one, so
+  (`local_only`), or a private one for someone using the CYFR app: the
+  pane shows this CYFR's link to send them first (`Sanctum.Link.link/0`)
+  and takes back the request their app shows, and the invitation link
+  admits that app alone. It archives it or leaves it. A pair is a thread of two that gains and loses no one, so
   its only control is leave.
 
   The pane listens on the person's own `Cyfr.Bus.shared_threads/1`: a
@@ -69,6 +72,8 @@ defmodule PrismWeb.SharedThreadLive do
       |> assign(:invite_link, nil)
       |> assign(:invite_local, false)
       |> assign(:inviting?, false)
+      |> assign(:may_invite?, false)
+      |> assign(:server_link, nil)
       |> stream_configure(:messages, dom_id: &("shared-m-" <> &1.id))
       |> stream(:messages, [])
       |> allow_upload(:files,
@@ -141,15 +146,29 @@ defmodule PrismWeb.SharedThreadLive do
     end)
   end
 
-  def handle_event("toggle_invite", _params, socket),
-    do: {:noreply, update(socket, :inviting?, &(not &1))}
+  # This CYFR's link carries its pre-shared key: it is shown only to a
+  # person who may invite to this thread, by the rule the invitation's
+  # issue would refuse them with.
+  def handle_event("toggle_invite", _params, socket) do
+    may_invite? =
+      Sanctum.Invitations.issuable(socket.assigns.context, socket.assigns.thread_id) == :ok
 
+    {:noreply,
+     socket
+     |> update(:inviting?, &(not &1))
+     |> assign(:may_invite?, may_invite?)
+     |> assign(:server_link, if(may_invite?, do: Sanctum.Link.link()))}
+  end
+
+  # With the request the newcomer's CYFR app shows, the invitation is a
+  # private one, bound to that installation and sent as this CYFR's link.
   def handle_event("invite_link", params, socket) do
     args =
-      case String.trim(Map.get(params, "name", "")) do
-        "" -> %{"thread_id" => socket.assigns.thread_id}
-        name -> %{"thread_id" => socket.assigns.thread_id, "name" => name}
-      end
+      params
+      |> Map.take(["name", "request"])
+      |> Map.new(fn {key, value} -> {key, String.trim(to_string(value))} end)
+      |> Map.reject(fn {_key, value} -> value == "" end)
+      |> Map.put("thread_id", socket.assigns.thread_id)
 
     case call_tool(socket, "invitation/create", args) do
       {:ok, %{invitation_url: link} = answer} ->
@@ -481,10 +500,30 @@ defmodule PrismWeb.SharedThreadLive do
             aria-label="Their name (optional)"
             class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
           />
+          <input
+            type="text"
+            name="request"
+            value=""
+            placeholder="Their CYFR app's request (optional)"
+            aria-label="Their CYFR app's request (optional)"
+            class="flex-1 rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white"
+          />
           <button type="submit" class="rounded bg-blue-600 px-2 py-1 text-xs text-white">
             Make the link
           </button>
         </form>
+        <p
+          :if={@inviting? and @may_invite? and @thread != nil and is_nil(@gone)}
+          id="shared-invite-private"
+          class="text-xs text-gray-400"
+        >
+          For someone who will use the CYFR app rather than a browser: send them this CYFR's
+          link first<span :if={@server_link}>, <span
+              id="shared-invite-server-link"
+              class="select-all break-all text-gray-200"
+            >{@server_link}</span></span>. Their app shows a request; paste it above, and the
+          link you make admits that app alone.<span :if={!@server_link}> This CYFR's link is not connected yet.</span>
+        </p>
 
         <p :if={@invite_link} id="shared-invite-link" class="text-xs text-gray-400">
           Give this link to the person you invite; it admits one person, once, for seven days,

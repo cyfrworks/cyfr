@@ -31,14 +31,13 @@ import (
 )
 
 // The rest of the link service's environment, beside KeyVar: the key to
-// its control channel, the endpoint's tunnel listener, the server's port,
-// which is the one tunnel port served and the port the private address
-// carries, and the relay region, empty until the link first starts.
+// its control channel, the endpoint's tunnel listener, and the server's
+// port, which is the one tunnel port served and the port the private
+// address carries. The relay region is the service's own (RegionFile).
 const (
 	SecretVar = "CYFR_LINK_SECRET"
 	SocketVar = "CYFR_LINK_SOCKET"
 	PortVar   = "CYFR_PORT"
-	RegionVar = "CYFR_LINK_REGION"
 )
 
 // The service's admission bounds. A key the endpoint refused, or told the
@@ -72,14 +71,20 @@ const (
 )
 
 // Config is what the service runs with. ConfigFromEnv fills it from the
-// environment; DERPMap and Logf are a caller's.
+// environment; RegionFile, Region, DERPMap and Logf are a caller's.
 type Config struct {
 	Key    key.NodePrivate
 	PSK    tailcat.PresharedKey
 	Secret string
 	Socket string
 	Port   uint16
-	// Region is the relay region's number; zero picks the nearest.
+	// RegionFile is where the relay region is kept (cyfr-link's is
+	// RegionFile): Start runs on the region it holds, and when it holds
+	// none, chooses one and keeps it there before the endpoint is sent
+	// the link. Empty keeps none.
+	RegionFile string
+	// Region is the relay region's number while RegionFile keeps none;
+	// zero picks the nearest.
 	Region tailcfg.DERPRegionID
 	// DERPMap is the relay regions to pick from; nil is tailcat's,
 	// fetched from tailcat.DefaultDERPMapURL (https://tailcat.dev/derpmap.json)
@@ -93,6 +98,11 @@ type Config struct {
 
 var secretText = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// ValidSecret reports whether text is a control channel key as cyfr init
+// mints one, 64 lowercase hexadecimal digits, the one form the service and
+// the endpoint take.
+func ValidSecret(text string) bool { return secretText.MatchString(text) }
+
 // debugAddrVar is tailcat's debug knob that prints the server's address,
 // its pre-shared key inside, to the standard log whenever the address is
 // made (tailcat.go:1096-1098, :1145-1148 at v0.8.0), whatever Logf is.
@@ -104,8 +114,8 @@ var secretText = regexp.MustCompile(`^[0-9a-f]{64}$`)
 const debugAddrVar = "TS_DEBUG_ADDR"
 
 // ConfigFromEnv reads the service's configuration from getenv. Every
-// value is required but the region; a refusal names the variable and
-// what it must be, never its value.
+// value is required; a refusal names the variable and what it must be,
+// never its value.
 func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	var c Config
 	if getenv(debugAddrVar) != "" {
@@ -119,7 +129,7 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		return c, errKeyText
 	}
 	c.PSK = tailcat.PresharedKey(psk)
-	if c.Secret = getenv(SecretVar); !secretText.MatchString(c.Secret) {
+	if c.Secret = getenv(SecretVar); !ValidSecret(c.Secret) {
 		return Config{}, errors.New(SecretVar + " is not 64 lowercase hexadecimal digits")
 	}
 	c.Socket = getenv(SocketVar)
@@ -131,13 +141,6 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		return Config{}, errors.New(PortVar + " is not a port from 1 to 65535")
 	}
 	c.Port = uint16(port)
-	if region := getenv(RegionVar); region != "" {
-		n, err := strconv.Atoi(region)
-		if err != nil || n < 1 || strconv.Itoa(n) != region {
-			return Config{}, errors.New(RegionVar + " is not a relay region's number")
-		}
-		c.Region = tailcfg.DERPRegionID(n)
-	}
 	return c, nil
 }
 
@@ -183,7 +186,32 @@ type Service struct {
 // Start starts the tailcat server on cfg's relay region, serves the
 // tunnel port and opens the control channel, which it keeps reopening
 // while the service runs. ctx bounds the start alone.
+//
+// The region is the one cfg.RegionFile keeps; with none kept, cfg.Region
+// or the nearest, which is then kept before anything listens, so the
+// endpoint is never sent a link whose region a later start could choose
+// differently. A region file that does not read is a RegionRefusal, before
+// anything else. A kept region the relay map no longer holds fails every
+// start, as any region set beforehand does: the service never chooses
+// another by itself, since that would change the link; it serves again
+// once the map holds the region, or once the file is removed, with a new
+// link to give out.
 func Start(ctx context.Context, cfg Config) (*Service, error) {
+	kept := tailcfg.DERPRegionID(0)
+	if cfg.RegionFile != "" {
+		var err error
+		if kept, err = ReadRegion(cfg.RegionFile); err != nil {
+			return nil, err
+		}
+	}
+	// A start that fails on a kept region says so, whatever failed: the
+	// region may be the reason, and its file is the one way to another.
+	failed := func(err error) error {
+		if kept == 0 {
+			return err
+		}
+		return fmt.Errorf("%w (on relay region %d, kept in %s; removing that file chooses a region anew, which is a new link to give every installation)", err, kept, cfg.RegionFile)
+	}
 	s := &Service{
 		cfg:    cfg,
 		logf:   cfg.Logf,
@@ -199,17 +227,23 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 	}
 	s.gate.now = s.clock.Now
 	s.ctx, s.cancel = context.WithCancel(context.Background())
-	ci := tailcat.ConnInfo{RegionID: cmp.Or(cfg.Region, -1)}
+	ci := tailcat.ConnInfo{RegionID: cmp.Or(kept, cfg.Region, -1)}
 	opts := []any{tailcat.ExpandForServer}
 	if cfg.DERPMap != nil {
 		opts = append(opts, cfg.DERPMap)
 	}
 	if err := ci.Expand(ctx, opts...); err != nil {
 		s.cancel()
-		return nil, fmt.Errorf("choose the relay region: %w", err)
+		return nil, failed(fmt.Errorf("choose the relay region: %w", err))
 	}
 	reg := ci.Region[0]
 	s.region = reg.RegionID
+	if cfg.RegionFile != "" && kept == 0 {
+		if err := writeRegion(cfg.RegionFile, s.region); err != nil {
+			s.cancel()
+			return nil, fmt.Errorf("keep the relay region in %s: %w", cfg.RegionFile, err)
+		}
+	}
 	s.srv = &tailcat.Server{
 		Key:          cfg.Key,
 		PresharedKey: cfg.PSK,
@@ -221,7 +255,7 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 	if err != nil {
 		s.cancel()
 		s.srv.Close()
-		return nil, fmt.Errorf("serve the tunnel port: %w", err)
+		return nil, failed(fmt.Errorf("serve the tunnel port: %w", err))
 	}
 	s.ln = &peerListener{Listener: ln, s: s}
 	s.link = Link{Port: int(cfg.Port), Tailcat: s.srv.TailcatAddr()}.String()
@@ -250,8 +284,8 @@ func Start(ctx context.Context, cfg Config) (*Service, error) {
 	return s, nil
 }
 
-// Region is the relay region the service runs on: CYFR_LINK_REGION's, or
-// the nearest when that was empty.
+// Region is the relay region the service runs on: the one kept, or the
+// one this start chose and kept.
 func (s *Service) Region() tailcfg.DERPRegionID { return s.region }
 
 // Link is the server's link, with no role. It carries the pre-shared key,

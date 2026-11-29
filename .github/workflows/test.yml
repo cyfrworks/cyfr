@@ -2216,6 +2216,48 @@ jobs:
           bash tests/update-proof/choose-test.sh
           bash tests/update-proof/lib-test.sh
 
+  # The link proof (tests/link-proof/run.sh) on the app image built above:
+  # the shipped docker-compose.yml with the link on, started by cyfr up,
+  # tailcat.dev and its relay stood in for from outside the product on the
+  # link's network, and from outside both containers the link's admission
+  # of a listed, an unlisted and a provisional installation, setup's end of
+  # what was provisional, a removal's cut, the tunnel listener's socket
+  # closed to another user, and the relay region kept in the link service's
+  # own volume and held, with its link, across a restart and a remake.
+  link-proof:
+    name: The link proof
+    runs-on: ubuntu-latest
+    # The run takes a few minutes. A hang is cut here.
+    timeout-minutes: 30
+    needs: app-image
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # cyfr init offers the Locus containers' AppArmor profile before it
+      # writes anything, on a host whose kernel enforces AppArmor.
+      - name: Load the Locus containers' AppArmor profile
+        run: scripts/ci/apparmor-profile.sh
+      # The proof builds the `cyfr` command line from apps/codex and its own
+      # program, a Go module of its own on the same tailcat.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache-dependency-path: |
+            apps/codex/go.sum
+            tests/link-proof/go.sum
+      # The app image this run built once (the app-image job).
+      - name: Fetch the app image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-image
+          path: ${{ runner.temp }}/app-image
+      - name: Load the app image
+        run: |
+          set -euo pipefail
+          zstd -dc "$RUNNER_TEMP/app-image/cyfr.tar.zst" | docker load
+          docker tag cyfr:push cyfr:link-proof
+      - name: The link proof
+        run: tests/link-proof/run.sh
+
   # A release boots on each database. The `cyfr` release, built as
   # Dockerfile builds it (MIX_ENV=prod, the adapter chosen at compile time),
   # started against a fresh database with auto-migration on, from the

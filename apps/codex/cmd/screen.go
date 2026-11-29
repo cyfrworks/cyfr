@@ -614,7 +614,7 @@ func folderRelease(dir string) string {
 			continue
 		}
 		return sharedRelease(func(yield func(string, string) bool) {
-			for _, image := range imagesFromCompose(path, access.BrowserProfiles()) {
+			for _, image := range imagesFromCompose(path, access.HeadProfiles()) {
 				repository, tag, _ := splitImageReference(image)
 				if !yield(repository, tag) {
 					return

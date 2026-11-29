@@ -82,7 +82,13 @@
 # addresses, and the box reads its accounts at the cyfr.run stand-in the
 # run stands in its guest at https://dir.test, the directory and registry
 # it names (lib.sh, cyfr_run_guard, account_standin, account_settings,
-# account_trust and account_service).
+# account_trust and account_service). Nor does the box reach tailcat.dev
+# or Tailscale's relays, which its link would every night: once init has
+# written .env the link is off, as the update and compose proofs turn it
+# off (lib.sh, link_off); tests/link-proof proves the link. The box's
+# second CYFR, ~/setup-here, set up through the app, has its link on, so
+# each guest also drops every DNS question for tailcat.dev, and each
+# guard read counts the ones dropped (lib.sh, cyfr_run_guard).
 #
 # Evidence goes under DIR (default a fresh
 # ${TMPDIR:-/tmp}/<run prefix>cyfr-evidence.install-screen.XXXXXX, printed, which
@@ -509,9 +515,10 @@ box_install() {
   check "no package is left behind, in the account's home or anywhere under /tmp, where root stages ($GUEST_DIR/left-packages.txt)" packages_left_none
   pane_step_end init
 
-  step "this tree's server and Locus images in the scaffold's place, and the guest's account service in .env"
+  step "this tree's server and Locus images in the scaffold's place, the guest's account service in .env, and the link off"
   candidate_server_load
   account_settings
+  link_off
 
   setup_in_the_app_before_the_group
 

@@ -26,7 +26,8 @@ defmodule Sanctum.Egress do
   configured endpoint (`Arca.Adapters.S3`); and the signed wires to the worker and
   builds services the deployment names (`Opus.WorkerClient`,
   `Compendium.Builds.Client`). `Cyfr.EgressInventoryTest` fails on any
-  outbound HTTP site it does not classify.
+  outbound HTTP site it does not classify. The link service, a process of
+  its own, keeps its own inventory (`apps/codex/internal/link`).
   """
 
   import Prima.MapUtil, only: [put_unless_nil: 3]

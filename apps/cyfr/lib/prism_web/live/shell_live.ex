@@ -3767,7 +3767,7 @@ defmodule PrismWeb.ShellLive do
         {live_render(@socket, PrismWeb.ChatOverlayLive,
           id: "chat-overlay",
           container: {:div, class: "contents"},
-          session: %{"room_feed" => @room_feed, "entry" => @request_entry}
+          session: %{"room_feed" => @room_feed, "entry" => @request_entry, "peer" => @request_peer}
         )}
         {live_render(@socket, PrismWeb.AquaPanelLive,
           id: "aqua-panel",
@@ -3776,7 +3776,8 @@ defmodule PrismWeb.ShellLive do
             "ui_mode" => Prism.Labels.mode(assigns[:ui_mode]),
             "room_feed" => @room_feed,
             "aqua_ask" => @aqua_ask,
-            "entry" => @request_entry
+            "entry" => @request_entry,
+            "peer" => @request_peer
           }
         )}
       </div>

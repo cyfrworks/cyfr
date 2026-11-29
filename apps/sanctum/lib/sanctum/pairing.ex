@@ -41,9 +41,20 @@ defmodule Sanctum.Pairing do
       (`Arca.PairedClients.allow_again/4`). A sensitive change
       (`pairing_readmission`), its confirmation consumed in that write's
       owned transaction.
+    * `approve/2` — a person allows one installation of the CYFR app onto
+      this server's device list by its whole request, as an install row
+      of theirs (`Arca.PairedClients.record_install/3`), so the link
+      serves it (`Sanctum.Link`). A sensitive change
+      (`pairing_approval`), its confirmation consumed in that write's
+      owned transaction. A typed code names its request once, through
+      `resolve/2`, and what is approved is the request it named.
+    * `remove/2` covers an installation too: its row becomes `removed`
+      with what came through it (`Arca.PairedClients.remove/2`), and the
+      link ends its connections at once.
     * `list/1` — the person's paired clients in the athanor in focus that
       stand or were removed here, a protected device's with what it
-      reports of its disks (`Sanctum.DeviceUnlock.storage/2`).
+      reports of its disks (`Sanctum.DeviceUnlock.storage/2`), and an
+      installation's with its code.
 
   ## After a declared restore
 
@@ -70,6 +81,7 @@ defmodule Sanctum.Pairing do
   | `:home_transfer` | a fresh confirmation |
   | `:pairing_revocation` | a fresh confirmation |
   | `:pairing_readmission` | a fresh confirmation |
+  | `:pairing_approval` | a fresh confirmation |
   | `:restore_reenable` | a fresh confirmation |
   | `:program_definition` | a fresh confirmation |
   | `:question_always_any` | a fresh confirmation |
@@ -123,6 +135,7 @@ defmodule Sanctum.Pairing do
     home_transfer: :fresh,
     pairing_revocation: :fresh,
     pairing_readmission: :fresh,
+    pairing_approval: :fresh,
     restore_reenable: :fresh,
     program_definition: :fresh,
     question_always_any: :fresh,
@@ -140,6 +153,7 @@ defmodule Sanctum.Pairing do
           | :home_transfer
           | :pairing_revocation
           | :pairing_readmission
+          | :pairing_approval
           | :restore_reenable
           | :program_definition
           | :question_always_any
@@ -214,7 +228,7 @@ defmodule Sanctum.Pairing do
   proof consumed by an issuance that then fails is spent: the glass asks
   for another challenge. The certificate is issued under the account head
   this CYFR holds for the person now and recorded under the issuance
-  fence (`Sanctum.DeviceCerts.issue/3`): a head that moves meanwhile is
+  fence (`Sanctum.DeviceCerts.issue/4`): a head that moves meanwhile is
   `:stale_head`. Answers `t:paired/0`.
   """
   @spec renew(Context.t(), renewal()) :: {:ok, paired()} | {:error, refusal()}
@@ -240,7 +254,8 @@ defmodule Sanctum.Pairing do
          {:ok, _standing} <- DeviceCerts.standing(user_id, a),
          {:ok, head} <- account_head(user_id),
          :ok <- consumed(proof),
-         {:ok, certificate} <- DeviceCerts.issue(client, head, ctx.entry) do
+         {:ok, certificate} <-
+           DeviceCerts.issue(client, head, ctx.entry, Sanctum.Link.via(ctx.entry, ctx.peer)) do
       {:ok, %{client_id: client_id, certificate: certificate}}
     end
   end
@@ -339,9 +354,13 @@ defmodule Sanctum.Pairing do
            }) do
       case retired(Context.actor(ctx), client) do
         {:ok, row} ->
-          # The announcement makes each listener revalidate, never drop
-          # unread: a holder of the person's context whose own credential
-          # still stands keeps it, and only the revoked client's goes.
+          # An installation's connections end first, so nothing it opened
+          # outlives the commit by a message. The announcement then makes
+          # each listener revalidate, never drop unread: a holder of the
+          # person's context whose own credential still stands keeps it,
+          # and only the revoked client's goes.
+          :ok = unlinked(row)
+
           :ok =
             Sanctum.Telemetry.sessions_revoked(
               row.user_id,
@@ -363,12 +382,101 @@ defmodule Sanctum.Pairing do
     end
   end
 
-  # A device stays out until its person allows it again; a passkey,
-  # shared by every browser that syncs it, is signed out.
-  defp retired(actor, %{source_kind: "device_cert", id: id}),
+  # A device and an installation stay out until their person allows them
+  # again; a passkey, shared by every browser that syncs it, is signed out.
+  defp retired(actor, %{source_kind: kind, id: id}) when kind in ["device_cert", "install"],
     do: Arca.PairedClients.remove(actor, id)
 
   defp retired(actor, %{id: id}), do: Arca.PairedClients.revoke(actor, id)
+
+  defp unlinked(%{source_kind: "install", source_id: peer}), do: Sanctum.Link.changed([peer])
+  defp unlinked(_client), do: :ok
+
+  @doc """
+  Allow the installation of the CYFR app whose request is `request`
+  (`cyfr-join/1/<key>`, `Sanctum.Link.request_key/1`) onto this server's
+  device list, as the context person's in the athanor in focus: an install
+  row with exactly that key (`Arca.PairedClients.record_install/3`). A
+  sensitive change (`pairing_approval`) whose record names the whole
+  request, confirmed by a key of the person's account: checked first
+  (`Sanctum.Consent.Authz.check/3`) and consumed inside the write's owned
+  transaction, as `allow_again/2`'s is. A request reached by a typed code
+  is the one `resolve/2` answered, so confirming writes the key the record
+  names whatever the pending requests hold by then. Once the row commits
+  the link reads the installation's standing again (`Sanctum.Link.changed/1`)
+  and serves its next request.
+
+  Refused `:install_request_invalid` for text that is no request,
+  `:install_removed` while the person's or anyone's removed install row
+  holds the key, until it is allowed again, and `:install_listed` while an
+  active one does. Answers the install row.
+  """
+  @spec approve(Context.t(), String.t()) :: {:ok, map()} | {:error, refusal()}
+  def approve(%Context{} = ctx, request) when is_binary(request) do
+    with :ok <- person_focused(ctx),
+         {:ok, peer} <- requested(request),
+         change = approval(peer),
+         :ok <- Authz.check(ctx, :pairing_approval, change),
+         {:ok, row} <-
+           Arca.PairedClients.record_install(
+             Context.actor(ctx),
+             %{user_id: ctx.user_id, tunnel_key: Base.decode16!(peer, case: :lower)},
+             also: fn _row ->
+               with :ok <- Authz.consume(ctx, {:pairing_approval, change}), do: {:ok, :consumed}
+             end
+           ) do
+      Authz.consumed(ctx)
+      :ok = Sanctum.Link.changed([peer])
+      {:ok, row}
+    else
+      {:error, :removed} -> {:error, :install_removed}
+      {:error, :conflict} -> {:error, :install_listed}
+      {:error, :database_error} -> {:error, :unavailable}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  The pending request a person's typed code names (`Sanctum.Link.resolve/1`),
+  with the check the person compares with the installation's own screen:
+  `{:ok, %{request: request, check: check}}`; `:install_code_unknown` for
+  none, and `:install_code_ambiguous` for a code two pending requests
+  share, which are both dropped. The code is resolved here once: what a
+  person then approves is the request it answered (`approve/2`).
+  """
+  @spec resolve(Context.t(), String.t()) ::
+          {:ok, %{request: String.t(), check: String.t()}} | {:error, refusal()}
+  def resolve(%Context{} = ctx, code) when is_binary(code) do
+    with :ok <- person_focused(ctx) do
+      case Sanctum.Link.resolve(code) do
+        {:ok, peer} ->
+          {:ok, %{request: Sanctum.Link.request(peer), check: Sanctum.Link.code(peer).check}}
+
+        {:error, :no_match} ->
+          {:error, :install_code_unknown}
+
+        {:error, :ambiguous} ->
+          {:error, :install_code_ambiguous}
+      end
+    end
+  end
+
+  defp requested(request) do
+    case Sanctum.Link.request_key(request) do
+      {:ok, peer} -> {:ok, peer}
+      :error -> {:error, :install_request_invalid}
+    end
+  end
+
+  # The record names the whole request and the installation's code, which
+  # is what the approving person compares with its screen.
+  defp approval(peer) do
+    %{
+      operation: "pairing.approve",
+      arguments: %{"request" => Sanctum.Link.request(peer)},
+      resource: "CYFR app " <> Sanctum.Link.code(peer).code
+    }
+  end
 
   @doc """
   Allow the device `client_id`, one the context person removed from this
@@ -380,8 +488,10 @@ defmodule Sanctum.Pairing do
   transaction (`Sanctum.Consent.Authz.consume/2`), so a member that lost
   its slot changes nothing (`:not_owner`) and a write that rolls back
   leaves the confirmation unspent. A client that is not one of theirs
-  removed here is `{:not_found, _, _}`. Answers the client's row as
-  revoked.
+  removed here is `{:not_found, _, _}`. An installation's row moves from
+  removed to revoked, both of which the link refuses, so its key reaches
+  nothing until its request is approved anew (`approve/2`), which tells
+  the link. Answers the client's row as revoked.
   """
   @spec allow_again(Context.t(), String.t()) :: {:ok, map()} | {:error, refusal()}
   def allow_again(%Context{} = ctx, client_id) when is_binary(client_id) do
@@ -466,12 +576,18 @@ defmodule Sanctum.Pairing do
       source: row.source_kind,
       paired_at: row.inserted_at,
       certificate_expires_at: expires_at,
-      current: row.id == ctx.client_id,
+      current: row.id == ctx.client_id or row.id == ctx.session_via,
       holder_kind: row.holder_kind,
       display_name: row.display_name,
-      storage: holder_storage(row)
+      storage: holder_storage(row),
+      code: install_code(row)
     }
   end
+
+  # An installation is shown by its code, as it shows it beside its
+  # request (`Sanctum.Link.code/1`); no other client has one.
+  defp install_code(%{source_kind: "install", source_id: peer}), do: Sanctum.Link.code(peer).code
+  defp install_code(_client), do: nil
 
   # What a protected device last reported of its disks within the last
   # minute (`Sanctum.DeviceUnlock.storage/2`), unknown when it reported

@@ -243,6 +243,13 @@ func stackKeys(values map[string]string, fresh bool) (map[string]string, []envCh
 		set(link.KeyVar, key)
 		set(link.PublicVar, public.String())
 	}
+	// The link service's key to cyfr's control channel, which the two
+	// alone read.
+	if fresh && values[link.SecretVar] == "" {
+		if err := mint(link.SecretVar, generateHexKey); err != nil {
+			return nil, nil, err
+		}
+	}
 
 	return add, changes, nil
 }
@@ -549,23 +556,33 @@ func initEnding(out io.Writer, screen bool) {
 	}
 	fmt.Fprintf(out, "Next: cyfr up. Then open %s to set up its first person.\n", hyperlink(out, setupLink(address, values)))
 	if !hasDisplay() {
-		fmt.Fprintln(out, sshTunnel(port))
+		fmt.Fprintln(out, sshTunnel(port, true))
 	}
 }
 
-// sshTunnel is the line that brings this machine's loopback port, where a
-// CYFR with no browser address answers, to another computer, whose
-// browser then opens the link at the same private address, a name under
-// localhost that a browser takes to its own loopback, where the tunnel
-// listens.
-func sshTunnel(port int) string {
+// sshTunnel is what a machine with no display adds to the setup link: the
+// first person is made in a browser, the line that brings this machine's
+// loopback port, where a CYFR with no browser address answers, to another
+// computer, whose browser then opens the link at the same private
+// address, a name under localhost that a browser takes to its own
+// loopback, where the tunnel listens, and, for someone with no other
+// computer, the tailnet address a phone opens: invited says the lines
+// above already offered it (init's ending), so it is named, not offered
+// again.
+func sshTunnel(port int, invited bool) string {
 	account := ""
 	if u, err := user.Current(); err == nil {
 		account = u.Username
 	}
 	host, _ := os.Hostname()
 	p := strconv.Itoa(port)
-	return "From another computer: ssh -L " + p + ":127.0.0.1:" + p + " " + account + "@" + host + ", then open the link there."
+	tailnet := "run cyfr access browser tailnet"
+	if invited {
+		tailnet = "that tailnet address"
+	}
+	return "The first person is set up in a browser, not from this terminal alone.\n" +
+		"From another computer: ssh -L " + p + ":127.0.0.1:" + p + " " + account + "@" + host + ", then open the link there.\n" +
+		"With no other computer: " + tailnet + " (needs a Tailscale account); your phone opens its link."
 }
 
 // initProject is cyfr init in the working directory; step, when set, is
@@ -800,7 +817,7 @@ func existingAccess(path string) (string, error) {
 }
 
 // localHead is the head a new server's .env starts from, with no browser
-// address, its port the one values hold.
+// address and the link on, its port the one values hold.
 func localHead(values map[string]string) (access.Derivation, error) {
 	cur := access.Current{Port: 4000}
 	if text := values["CYFR_PORT"]; text != "" {
@@ -810,7 +827,7 @@ func localHead(values map[string]string) (access.Derivation, error) {
 		}
 		cur.Port = port
 	}
-	d, err := access.Derive(access.Target{Browser: access.BrowserNone}, cur, nil)
+	d, err := access.Derive(access.Target{Browser: access.BrowserNone, Link: access.LinkOn}, cur, nil)
 	return d, engineFailure(err)
 }
 
@@ -830,7 +847,7 @@ func existingSelection(path string) selection {
 		return sel
 	}
 	if browser := values["CYFR_BROWSER"]; browser != "" {
-		sel.profiles = access.Profiles(browser)
+		sel.profiles = access.Profiles(browser, values["CYFR_LINK"] == access.LinkOn)
 	}
 	if text := values["CYFR_PORT"]; text != "" {
 		if port, err := strconv.Atoi(text); err == nil && port >= 1 && port <= 65535 {
@@ -974,9 +991,9 @@ var upCmd = &cobra.Command{
 	GroupID:     "server",
 	Long: `Start the CYFR stack with Docker Compose in detached mode, as .env says CYFR is reached. Requires a docker-compose.yml in the current directory (run 'cyfr init' first).
 
-The stack is cyfr (the one endpoint: Prism, API, MCP, tinctures), locus (the one Locus: its runtime role runs components, its builds role compiles components and tinctures, and its backends role runs the stdio/npx MCP servers an athanor adds on Prism's "MCP Servers" page, each backend under a uid and a memory bound of its own; cyfr tells it what to run), locus-guard (Locus's egress guard), and the proxy of its browser address: tailscale for a tailnet address (Tailscale Serve, HTTPS at the machine's tailnet name) and caddy for a domain (TLS on :80/:443).
+The stack is cyfr (the one endpoint: Prism, API, MCP, tinctures), locus (the one Locus: its runtime role runs components, its builds role compiles components and tinctures, and its backends role runs the stdio/npx MCP servers an athanor adds on Prism's "MCP Servers" page, each backend under a uid and a memory bound of its own; cyfr tells it what to run), locus-guard (Locus's egress guard), and the proxy of its browser address: tailscale for a tailnet address (Tailscale Serve, HTTPS at the machine's tailnet name) and caddy for a domain (TLS on :80/:443); and, while the link is on, the link service (link), which the CYFR app reaches this server through from any network.
 
-cyfr, locus and locus-guard always start; Locus starts its builds role when .env sets CYFR_LOCUS_BUILDS_KEY, which 'cyfr init' writes. CYFR_BROWSER in .env chooses the proxy: tailscale for tailnet and caddy for domain; none starts with none, where Prism is at the private address alone, nor with proxy, where cyfr's proxy listener is published on this machine's loopback at CYFR_PROXY_PUBLISH for your own proxy. On Linux with AppArmor on, before anything starts, cyfr up on Ubuntu 26.04 with AppArmor on, where the kernel has not loaded the profile built into this cyfr by its name, at a terminal it shows the two commands that install and load it, asks, and runs them through one sudo, giving root the profile from cyfr itself, and without one it refuses, naming the one command to run; elsewhere it leaves that to the keeper, which proves at its boot that it runs under its release's profile. cyfr up then takes the stack's lock and finishes a change an interrupted command left, then refuses a .env whose settings contradict how CYFR is reached, with the sentence the server would refuse it with, before anything starts. With a tailnet address, CYFR is served on the tailnet only once the machine's tailnet identity is the one .env names. A start that fails says why, with the server's own refusal from its log when it gave one, and exits 1. A start prints Prism's address on this computer, the private address, and its browser address when it has one; when cyfr's log says no one is set up on it yet, cyfr up then says how its first person is set up: with this machine's screen showing CYFR (the cyfr-screen service), by a reboot when the screen has not started yet, or on that screen (Ctrl+Alt+F1); otherwise by opening the setup link, from a phone or laptop with Tailscale on for a tailnet address, and with no browser address on a machine with no display through the ssh command it prints.
+cyfr, locus and locus-guard always start; Locus starts its builds role when .env sets CYFR_LOCUS_BUILDS_KEY, which 'cyfr init' writes. CYFR_BROWSER in .env chooses the proxy: tailscale for tailnet and caddy for domain; none starts with none, where Prism is at the private address alone, nor with proxy, where cyfr's proxy listener is published on this machine's loopback at CYFR_PROXY_PUBLISH for your own proxy. On Linux with AppArmor on, before anything starts, cyfr up on Ubuntu 26.04 with AppArmor on, where the kernel has not loaded the profile built into this cyfr by its name, at a terminal it shows the two commands that install and load it, asks, and runs them through one sudo, giving root the profile from cyfr itself, and without one it refuses, naming the one command to run; elsewhere it leaves that to the keeper, which proves at its boot that it runs under its release's profile. cyfr up then takes the stack's lock and finishes a change an interrupted command left, then refuses a .env whose settings contradict how CYFR is reached, with the sentence the server would refuse it with, before anything starts. With a tailnet address, CYFR is served on the tailnet only once the machine's tailnet identity is the one .env names. A start that fails says why, with the server's own refusal from its log when it gave one, and exits 1. A start prints Prism's address on this computer, the private address, and its browser address when it has one; when cyfr's log says no one is set up on it yet, cyfr up then says how its first person is set up: with this machine's screen showing CYFR (the cyfr-screen service), by a reboot when the screen has not started yet, or on that screen (Ctrl+Alt+F1); otherwise by opening the setup link, from a phone or laptop with Tailscale on for a tailnet address, and with no browser address on a machine with no display through the ssh command it prints. With the link on (CYFR_LINK=on, as cyfr init writes it), it then waits up to a minute for the link service to serve, saying so when it is not ready at once (Ctrl-C ends the wait, the stack left running), and prints the link the CYFR app reaches this server at, with its QR code: while no one is set up on it, the setup link, the link with /setup#<token>. A link that is not ready by then is said, with 'cyfr access link show' to print it later, and the start still succeeds.
 
 A .env that names, at CYFR_LOCUS_KVM or CYFR_LOCUS_TUN, a device this machine does not have for a person's computer of their own is refused before anything starts, naming 'cyfr update', which writes what this machine has: Docker would refuse to start Locus with it.
 
@@ -1002,11 +1019,13 @@ func runUp(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return engineFailure(err)
 	}
-	return upWith(ctx, e, out)
+	return upWith(ctx, e, out, true)
 }
 
-// upWith is cyfr up's start of the project e opened.
-func upWith(ctx context.Context, opened stackEngine, out io.Writer) error {
+// upWith is cyfr up's start of the project e opened; with withLink, as
+// cyfr up has it, a start with the link on then waits for the link and
+// prints it. The CYFR app's setup prints no link and waits for none.
+func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink bool) error {
 	// Registry auth is per-user: the person mints and stores their push
 	// tokens on CYFR's Registry page. There are no static registry
 	// credentials to configure.
@@ -1058,9 +1077,9 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer) error {
 		startErr = withBootFatal(ctx, e, head, startErr)
 	}
 	firstStart := startErr == nil && readSetUp(ctx, e, head) == setUpNone
-	release()
 	select {
 	case <-interrupts:
+		release()
 		return errors.New("cyfr up was interrupted; the start ran to its end and the lock is released. Run `cyfr access status` to see what runs")
 	default:
 	}
@@ -1076,6 +1095,20 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer) error {
 		fmt.Fprintln(out, "")
 		setupNext(out, head, words)
 	}
+	if !withLink || !head.Link() {
+		return nil
+	}
+	// The link, read under the lock from the stack this started: a link
+	// that does not get ready within linkWait is said, never a failed
+	// start, and an interrupt ends the wait at once, the stack left as
+	// started.
+	token := ""
+	if firstStart {
+		token = setupToken()
+	}
+	l, err := readyLink(ctx, e, head, linkWait, out)
+	release()
+	sayLink(out, l, err, token)
 	return nil
 }
 
@@ -1099,7 +1132,7 @@ func setupNext(out io.Writer, head access.Head, words access.Words) {
 	default:
 		fmt.Fprintf(out, "Open %s to set up its first person.\n", opens)
 		if head.Browser == access.BrowserNone && !hasDisplay() {
-			fmt.Fprintln(out, sshTunnel(head.Port))
+			fmt.Fprintln(out, sshTunnel(head.Port, false))
 		}
 	}
 }

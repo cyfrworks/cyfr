@@ -17,7 +17,9 @@ defmodule Opus.FacadeTest do
   loads the athanor's packs as its program's own skills
   (`Opus.Programs.Definition`): Aqua's program harness gives it as the
   turn's `loader?` and reaches the execution domain only through this
-  door.
+  door. `held_diff/3` is a grant's head held against what its source asks
+  for now, under the caller's actor, which Aqua's consent status reads to
+  say what a grant leaves out, reaching Sanctum only through this door.
   """
 
   use ExUnit.Case, async: true
@@ -37,6 +39,10 @@ defmodule Opus.FacadeTest do
     events_since: 3,
     feeds: 1,
     get: 2,
+    # What a standing grant leaves out of what its source asks for now,
+    # the comparison a refusal for re-consent already carries, read under
+    # the caller's own actor: Aqua's consent status reaches it only here.
+    held_diff: 3,
     list_by_request: 3,
     loads_packs?: 1,
     # Who used what memory, which the Programs and Settings pages read

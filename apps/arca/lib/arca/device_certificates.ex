@@ -61,8 +61,9 @@ defmodule Arca.DeviceCertificates do
   person's account, the device key's `:kid` and the `:head` it was issued
   under, `:device_public_key`, `:issuing_home`, `:audience_home`,
   `:not_before`, `:expires_at`, the signed `:certificate` bytes and their
-  `:digest`. Refusals: `:client_not_active` (no standing client of that
-  person), `:no_device_key` (the client was paired without one),
+  `:digest`, and `:via`, the install row it was issued through, or none.
+  Refusals: `:client_not_active` (no standing client of that person, or
+  the install row `via` no longer stands), `:no_device_key` (the client was paired without one),
   `:device_key_mismatch` (the client's device key is another),
   `:stale_head` (the head is not the cached head of the person's
   account, or the identifier is not their account's),
@@ -224,6 +225,63 @@ defmodule Arca.DeviceCertificates do
   end
 
   @doc false
+  # The certificates issued or renewed through the install row `via`,
+  # revoked when the installation is removed, in the caller's
+  # transaction, answering each one's id, paired client, person and
+  # athanor. Unlike `revoke_all/1` it deletes no session of the clients:
+  # a device that came in through another installation too keeps the
+  # sessions made there, and the caller deletes those made through this
+  # one (`Arca.SessionStorage.delete_via!/1`).
+  @spec revoke_via!(String.t()) :: [
+          %{
+            id: String.t(),
+            paired_client_id: String.t(),
+            user_id: String.t(),
+            athanor_id: String.t()
+          }
+        ]
+  # arca:unscoped-ok the certificates addressed by the install row the caller removes, in whichever athanor they were issued.
+  # arca:db-raise-ok a transaction step: its callers rescue around it.
+  def revoke_via!(via) when is_binary(via) do
+    now = Arca.ServerMetaStorage.now!()
+
+    {_count, revoked} =
+      Arca.Repo.update_all(
+        from(c in DeviceCertificate,
+          where: c.via == ^via and c.state != "revoked",
+          select: %{
+            id: c.id,
+            paired_client_id: c.paired_client_id,
+            user_id: c.user_id,
+            athanor_id: c.athanor_id
+          }
+        ),
+        set: [state: "revoked", revoked_at: now, updated_at: now]
+      )
+
+    Enum.sort_by(revoked || [], & &1.id)
+  end
+
+  @doc false
+  @spec standing_count!(Prima.Actor.t(), String.t()) :: non_neg_integer()
+  # How many certificates of the paired client `client_id` in the actor's
+  # athanor still stand (not revoked, not expired), read in the caller's
+  # transaction.
+  # arca:db-raise-ok a transaction step: its callers rescue around it.
+  def standing_count!(%Prima.Actor{athanor_id: athanor_id} = actor, client_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(client_id) do
+    now = Arca.ServerMetaStorage.now!()
+
+    Arca.Repo.aggregate(
+      from(c in DeviceCertificate,
+        where: c.paired_client_id == ^client_id and c.state != "revoked" and c.expires_at > ^now
+      )
+      |> QueryHelpers.where_tenant(actor),
+      :count
+    )
+  end
+
+  @doc false
   # The certificates of `identifier`'s account bound to the key `kid`, or
   # with `:all` every one of them, revoked when the cached head's walk
   # removes the key or reads a recovery (`Arca.DirectoryHeads.advance/5`).
@@ -276,6 +334,13 @@ defmodule Arca.DeviceCertificates do
   end
 
   defp record_for_client(athanor_id, row) do
+    # A certificate issued through an installation is recorded only while
+    # its install row stands.
+    with :ok <- Arca.PairedClients.install_stands(Map.get(row, :via)),
+         do: record_standing(athanor_id, row)
+  end
+
+  defp record_standing(athanor_id, row) do
     standing =
       from(p in PairedClient,
         where:
@@ -348,7 +413,8 @@ defmodule Arca.DeviceCertificates do
       {:not_before, match?(%DateTime{}, attrs[:not_before])},
       {:expires_at, match?(%DateTime{}, attrs[:expires_at])},
       {:certificate, is_binary(attrs[:certificate]) and attrs[:certificate] != ""},
-      {:digest, Prima.Identity.Encoding.digest?(attrs[:digest])}
+      {:digest, Prima.Identity.Encoding.digest?(attrs[:digest])},
+      {:via, is_nil(attrs[:via]) or (is_binary(attrs[:via]) and attrs[:via] != "")}
     ]
 
     errors =
@@ -379,7 +445,8 @@ defmodule Arca.DeviceCertificates do
          :not_before,
          :expires_at,
          :certificate,
-         :digest
+         :digest,
+         :via
        ])
        |> Map.merge(%{
          not_before: usec(attrs.not_before),

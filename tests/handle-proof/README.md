@@ -275,6 +275,7 @@ row per field of each row of each step's objects:
 | setup:a.paired_clients[row] | user_id | derived | its person |
 | setup:a.paired_clients[row] | source_kind | exact | `"passkey"` |
 | setup:a.paired_clients[row] | source_id | derived | the client's own id |
+| setup:a.paired_clients[row] | tunnel_key | exact | `null` |
 | setup:a.paired_clients[row] | device_public_key | exact | `null` |
 | setup:a.paired_clients[row] | standing | exact | `"active"` |
 | setup:a.paired_clients[row] | holder_kind | exact | `null` |
@@ -454,6 +455,7 @@ row per field of each row of each step's objects:
 | sign_in:b.paired_clients[the administrator's] | user_id | derived | its person |
 | sign_in:b.paired_clients[the administrator's] | source_kind | exact | `"passkey"` |
 | sign_in:b.paired_clients[the administrator's] | source_id | derived | the client's own id |
+| sign_in:b.paired_clients[the administrator's] | tunnel_key | exact | `null` |
 | sign_in:b.paired_clients[the administrator's] | device_public_key | exact | `null` |
 | sign_in:b.paired_clients[the administrator's] | standing | exact | `"active"` |
 | sign_in:b.paired_clients[the administrator's] | holder_kind | exact | `null` |
@@ -467,6 +469,7 @@ row per field of each row of each step's objects:
 | sign_in:b.paired_clients[the person's] | user_id | derived | its person |
 | sign_in:b.paired_clients[the person's] | source_kind | exact | `"passkey"` |
 | sign_in:b.paired_clients[the person's] | source_id | derived | the client's own id |
+| sign_in:b.paired_clients[the person's] | tunnel_key | exact | `null` |
 | sign_in:b.paired_clients[the person's] | device_public_key | exact | `null` |
 | sign_in:b.paired_clients[the person's] | standing | exact | `"active"` |
 | sign_in:b.paired_clients[the person's] | holder_kind | exact | `null` |
@@ -483,6 +486,7 @@ row per field of each row of each step's objects:
 | sign_in:b.sessions[the administrator's] | provider | exact | `"passkey"` |
 | sign_in:b.sessions[the administrator's] | expires_at | derived | inserted_at plus session_ttl_hours (Sanctum.Session) |
 | sign_in:b.sessions[the administrator's] | address | derived | B's browser address, the address of the proxy entry the sign-in came in at (Sanctum.address/1) |
+| sign_in:b.sessions[the administrator's] | via | exact | `null` |
 | sign_in:b.sessions[the administrator's] | athanor_id | derived | the person's own athanor here |
 | sign_in:b.sessions[the administrator's] | kid | derived | the kid of the key the browser's authenticator holds |
 | sign_in:b.sessions[the administrator's] | head | derived | the head it signed in under |
@@ -499,6 +503,7 @@ row per field of each row of each step's objects:
 | sign_in:b.sessions[the person's] | provider | exact | `"passkey"` |
 | sign_in:b.sessions[the person's] | expires_at | derived | inserted_at plus session_ttl_hours (Sanctum.Session) |
 | sign_in:b.sessions[the person's] | address | derived | B's browser address, the address of the proxy entry the sign-in came in at (Sanctum.address/1) |
+| sign_in:b.sessions[the person's] | via | exact | `null` |
 | sign_in:b.sessions[the person's] | athanor_id | derived | the person's own athanor here |
 | sign_in:b.sessions[the person's] | kid | derived | the kid of the key the browser's authenticator holds |
 | sign_in:b.sessions[the person's] | head | derived | the head it signed in under |
@@ -662,6 +667,7 @@ row per field of each row of each step's objects:
 | collision:b.paired_clients[the administrator's] | source_id | exact | as read at sign_in |
 | collision:b.paired_clients[the administrator's] | source_kind | exact | as read at sign_in |
 | collision:b.paired_clients[the administrator's] | standing | exact | as read at sign_in |
+| collision:b.paired_clients[the administrator's] | tunnel_key | exact | as read at sign_in |
 | collision:b.paired_clients[the administrator's] | updated_at | exact | as read at sign_in |
 | collision:b.paired_clients[the administrator's] | user_id | exact | as read at sign_in |
 | collision:b.paired_clients[the nameless person's] | id | captured | a new pcl_ id |
@@ -669,6 +675,7 @@ row per field of each row of each step's objects:
 | collision:b.paired_clients[the nameless person's] | user_id | derived | its person |
 | collision:b.paired_clients[the nameless person's] | source_kind | exact | `"passkey"` |
 | collision:b.paired_clients[the nameless person's] | source_id | derived | the client's own id |
+| collision:b.paired_clients[the nameless person's] | tunnel_key | exact | `null` |
 | collision:b.paired_clients[the nameless person's] | device_public_key | exact | `null` |
 | collision:b.paired_clients[the nameless person's] | standing | exact | `"active"` |
 | collision:b.paired_clients[the nameless person's] | holder_kind | exact | `null` |
@@ -688,6 +695,7 @@ row per field of each row of each step's objects:
 | collision:b.paired_clients[the person's] | source_id | exact | as read at sign_in |
 | collision:b.paired_clients[the person's] | source_kind | exact | as read at sign_in |
 | collision:b.paired_clients[the person's] | standing | exact | as read at sign_in |
+| collision:b.paired_clients[the person's] | tunnel_key | exact | as read at sign_in |
 | collision:b.paired_clients[the person's] | updated_at | exact | as read at sign_in |
 | collision:b.paired_clients[the person's] | user_id | exact | as read at sign_in |
 | collision:b.sessions[the administrator's] | address | exact | as read at sign_in |
@@ -706,6 +714,7 @@ row per field of each row of each step's objects:
 | collision:b.sessions[the administrator's] | token_hash | exact | as read at sign_in |
 | collision:b.sessions[the administrator's] | token_prefix | exact | as read at sign_in |
 | collision:b.sessions[the administrator's] | user_id | exact | as read at sign_in |
+| collision:b.sessions[the administrator's] | via | exact | as read at sign_in |
 | collision:b.sessions[the nameless person's] | id | captured | a new ses_ id |
 | collision:b.sessions[the nameless person's] | token_hash | derived | the SHA-256 of the session token the browser's cookie carries |
 | collision:b.sessions[the nameless person's] | token_prefix | derived | the first 8 characters of that token |
@@ -714,6 +723,7 @@ row per field of each row of each step's objects:
 | collision:b.sessions[the nameless person's] | provider | exact | `"passkey"` |
 | collision:b.sessions[the nameless person's] | expires_at | derived | inserted_at plus session_ttl_hours (Sanctum.Session) |
 | collision:b.sessions[the nameless person's] | address | derived | B's browser address, the address of the proxy entry the sign-in came in at (Sanctum.address/1) |
+| collision:b.sessions[the nameless person's] | via | exact | `null` |
 | collision:b.sessions[the nameless person's] | athanor_id | derived | the person's own athanor here |
 | collision:b.sessions[the nameless person's] | kid | derived | the kid of the key the browser's authenticator holds |
 | collision:b.sessions[the nameless person's] | head | derived | the head it signed in under |
@@ -738,6 +748,7 @@ row per field of each row of each step's objects:
 | collision:b.sessions[the person's] | token_hash | exact | as read at sign_in |
 | collision:b.sessions[the person's] | token_prefix | exact | as read at sign_in |
 | collision:b.sessions[the person's] | user_id | exact | as read at sign_in |
+| collision:b.sessions[the person's] | via | exact | as read at sign_in |
 | sync:a.users[row] | admission | exact | as read at setup |
 | sync:a.users[row] | created_at | exact | as read at setup |
 | sync:a.users[row] | denied_at | exact | as read at setup |
@@ -880,6 +891,7 @@ row per field of each row of each step's objects:
 | held:a.paired_clients[row] | source_id | exact | as read at setup |
 | held:a.paired_clients[row] | source_kind | exact | as read at setup |
 | held:a.paired_clients[row] | standing | exact | as read at setup |
+| held:a.paired_clients[row] | tunnel_key | exact | as read at setup |
 | held:a.paired_clients[row] | updated_at | exact | as read at setup |
 | held:a.paired_clients[row] | user_id | exact | as read at setup |
 | held:a.registry_tokens[row] | credential_ciphertext | exact | as read at sync |
@@ -1036,6 +1048,7 @@ row per field of each row of each step's objects:
 | held:b.paired_clients[the administrator's] | source_id | exact | as read at collision |
 | held:b.paired_clients[the administrator's] | source_kind | exact | as read at collision |
 | held:b.paired_clients[the administrator's] | standing | exact | as read at collision |
+| held:b.paired_clients[the administrator's] | tunnel_key | exact | as read at collision |
 | held:b.paired_clients[the administrator's] | updated_at | exact | as read at collision |
 | held:b.paired_clients[the administrator's] | user_id | exact | as read at collision |
 | held:b.paired_clients[the nameless person's] | athanor_id | exact | as read at collision |
@@ -1049,6 +1062,7 @@ row per field of each row of each step's objects:
 | held:b.paired_clients[the nameless person's] | source_id | exact | as read at collision |
 | held:b.paired_clients[the nameless person's] | source_kind | exact | as read at collision |
 | held:b.paired_clients[the nameless person's] | standing | exact | as read at collision |
+| held:b.paired_clients[the nameless person's] | tunnel_key | exact | as read at collision |
 | held:b.paired_clients[the nameless person's] | updated_at | exact | as read at collision |
 | held:b.paired_clients[the nameless person's] | user_id | exact | as read at collision |
 | held:b.paired_clients[the person's] | athanor_id | exact | as read at collision |
@@ -1062,6 +1076,7 @@ row per field of each row of each step's objects:
 | held:b.paired_clients[the person's] | source_id | exact | as read at collision |
 | held:b.paired_clients[the person's] | source_kind | exact | as read at collision |
 | held:b.paired_clients[the person's] | standing | exact | as read at collision |
+| held:b.paired_clients[the person's] | tunnel_key | exact | as read at collision |
 | held:b.paired_clients[the person's] | updated_at | exact | as read at collision |
 | held:b.paired_clients[the person's] | user_id | exact | as read at collision |
 | held:b.sessions[the administrator's] | address | exact | as read at collision |
@@ -1080,6 +1095,7 @@ row per field of each row of each step's objects:
 | held:b.sessions[the administrator's] | token_hash | exact | as read at collision |
 | held:b.sessions[the administrator's] | token_prefix | exact | as read at collision |
 | held:b.sessions[the administrator's] | user_id | exact | as read at collision |
+| held:b.sessions[the administrator's] | via | exact | as read at collision |
 | held:b.sessions[the nameless person's] | address | exact | as read at collision |
 | held:b.sessions[the nameless person's] | athanor_id | exact | as read at collision |
 | held:b.sessions[the nameless person's] | browser | exact | as read at collision |
@@ -1096,6 +1112,7 @@ row per field of each row of each step's objects:
 | held:b.sessions[the nameless person's] | token_hash | exact | as read at collision |
 | held:b.sessions[the nameless person's] | token_prefix | exact | as read at collision |
 | held:b.sessions[the nameless person's] | user_id | exact | as read at collision |
+| held:b.sessions[the nameless person's] | via | exact | as read at collision |
 | held:b.sessions[the person's] | address | exact | as read at collision |
 | held:b.sessions[the person's] | athanor_id | exact | as read at collision |
 | held:b.sessions[the person's] | browser | exact | as read at collision |
@@ -1112,6 +1129,7 @@ row per field of each row of each step's objects:
 | held:b.sessions[the person's] | token_hash | exact | as read at collision |
 | held:b.sessions[the person's] | token_prefix | exact | as read at collision |
 | held:b.sessions[the person's] | user_id | exact | as read at collision |
+| held:b.sessions[the person's] | via | exact | as read at collision |
 | held:b.athanors[the administrator's] | archived_at | exact | as read at collision |
 | held:b.athanors[the administrator's] | created_at | exact | as read at collision |
 | held:b.athanors[the administrator's] | created_by | exact | as read at collision |

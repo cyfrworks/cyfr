@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"archive/tar"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,10 +13,14 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/scaffold"
 	"github.com/spf13/cobra"
 )
@@ -31,7 +36,7 @@ var backupCmd = &cobra.Command{
 	GroupID:     "server",
 	Long: `Take a snapshot of the CYFR in this directory into backups/<UTC timestamp>/, the one cyfr update takes before it changes anything, which 'cyfr restore backups/<timestamp>' puts back.
 
-The snapshot holds the database, the local storage root, the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), the managed scaffold files this directory holds (the guides, the WIT definitions, the seccomp profiles and the shipped Aqua files), the keyring, .env and docker-compose.yml, then snapshot.json, written last. A snapshot holds the keyring, the database and every program's sign-in: keep it as you keep the data. Storage on S3 is not in it.
+The snapshot holds the database, the local storage root, the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), the relay region the link runs on when the link has ever started, the managed scaffold files this directory holds (the guides, the WIT definitions, the seccomp profiles and the shipped Aqua files), the keyring, .env and docker-compose.yml, then snapshot.json, written last. A snapshot holds the keyring, the database and every program's sign-in: keep it as you keep the data. Storage on S3 is not in it.
 
 It takes the stack's lock first, and refuses before anything stops a snapshot the disk that holds backups/ has not the room for, saying what it needs and what is free. A running CYFR is stopped for the snapshot, as cyfr update stops it, and started again afterwards, also when the snapshot fails; a stopped one stays stopped. A backup killed while it holds CYFR stopped leaves the start to the next cyfr command that takes the lock, which says so.`,
 	Example: "  cyfr backup",
@@ -241,6 +246,7 @@ type snapshotManifest struct {
 
 // takeSnapshot copies the stopped cell of release into
 // backups/<UTC timestamp>/: the database, the local storage root, the
+// link service's relay region when it keeps one (readLinkRegion), the
 // scaffold files managed names (scaffold.IsManaged) as they stand, the
 // keyring, .env and the compose file as the command read it, then
 // snapshot.json, which `cyfr restore` reads. Directories are 0700 and files
@@ -293,6 +299,13 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	}
 	if c.storage != "local" {
 		fmt.Fprintln(u.out, s3OutsideSnapshot)
+	}
+	held, err := u.readLinkRegion(dir)
+	if err != nil {
+		return err
+	}
+	if held {
+		parts = append(parts, linkRegionPart)
 	}
 
 	if err := copyScaffold(managed, filepath.Join(dir, "scaffold")); err != nil {
@@ -383,4 +396,80 @@ func copyScaffold(names []string, dst string) error {
 		}
 	}
 	return nil
+}
+
+const (
+	// linkRegionPart is the snapshot's copy of the link service's region
+	// file (link.RegionFile): the relay region every link an installation
+	// saved names, which a restore puts back.
+	linkRegionPart = "link-region"
+
+	// linkStateVolume is the compose volume the link service keeps that
+	// file in, docker-compose.yml's link-state, which it alone mounts, at
+	// the file's folder.
+	linkStateVolume = "link-state"
+)
+
+// readLinkRegion copies the link service's region file into the new
+// snapshot directory dir as linkRegionPart, and answers whether there was
+// one: none where the project has no link-state volume (the link never
+// started) or the volume holds no region. The file is read as the
+// snapshot reads the storage, through the stack, the volume alone mounted,
+// read only, where the link service mounts it. A region the link service
+// itself would not start on (link.ReadRegion), or one that is no regular
+// file, is left out and said: a backup is never refused over that one
+// file, and a restore would refuse a snapshot that held it.
+func (u *updater) readLinkRegion(dir string) (bool, error) {
+	ctx, cancel := u.detached(composeRunTimeout)
+	defer cancel()
+	listed, err := u.dockerOutput(ctx, nil, "volume", "ls", "-q",
+		"--filter", "label=com.docker.compose.project="+access.ProjectName("."),
+		"--filter", "label=com.docker.compose.volume="+linkStateVolume)
+	if err != nil {
+		return false, fmt.Errorf("docker could not list the volume the link keeps its relay region in (%v)", err)
+	}
+	volumes := strings.Fields(listed)
+	if len(volumes) == 0 {
+		return false, nil
+	}
+	folder := path.Dir(link.RegionFile)
+	mounts := []composeMount{{Type: "volume", Source: volumes[0], Target: folder}}
+	held, regular := false, true
+	err = u.runStack(context.WithoutCancel(u.ctx), stackCall{mounts: mounts, consume: func(r io.Reader) error {
+		tr := tar.NewReader(r)
+		for {
+			h, p, err := nextEntry(tr)
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if p != link.RegionFile {
+				continue
+			}
+			held = true
+			if regular = h.Typeflag == tar.TypeReg; !regular {
+				continue
+			}
+			// A region is a few digits: what a larger file holds past
+			// them does not read as one either.
+			if err := copyTo(io.LimitReader(tr, 64), filepath.Join(dir, linkRegionPart)); err != nil {
+				return err
+			}
+		}
+	}}, "tar", "-C", "/", "-cf", "-", "--", rootRel(folder))
+	if err != nil || !held {
+		return false, err
+	}
+	if regular {
+		if _, err = link.ReadRegion(filepath.Join(dir, linkRegionPart)); err == nil {
+			return true, nil
+		}
+		if err := os.Remove(filepath.Join(dir, linkRegionPart)); err != nil {
+			return false, err
+		}
+	}
+	fmt.Fprintf(u.out, "%s, where the link keeps its relay region, does not read as a region's number: the link service will not start until it is removed, and this snapshot restores no region.\n", link.RegionFile)
+	return false, nil
 }

@@ -67,6 +67,20 @@ RUN mix compile && mix assets.deploy && mix release cyfr
 # ---- The runtime ----
 # Runtime libraries, locales and service user. Build toolchains are provided
 # by Dockerfile.locus.
+# ---- The link service, cyfr-link (apps/codex/cmd/cyfr-link): a static Go
+# binary pinned to the Go release apps/codex/go.mod names, built with the
+# build tags the pinned tailcat ships in its build-tags.txt, which leave out
+# captive-portal detection, log upload, client metrics and the port mapper.
+# Only the binary leaves this stage ----
+FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS link
+WORKDIR /src
+COPY apps/codex/go.mod apps/codex/go.sum ./
+RUN go mod download
+COPY apps/codex/cmd/cyfr-link/ cmd/cyfr-link/
+COPY apps/codex/internal/link/ internal/link/
+RUN tags="$(cat "$(go list -m -f '{{.Dir}}' github.com/tailscale/tailcat)/build-tags.txt")" \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -tags "$tags" -o /out/cyfr-link ./cmd/cyfr-link
+
 FROM debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad AS runner
 
 # APT_REFRESH is the archive's key (scripts/apt-key.sh), which CI reads
@@ -105,6 +119,9 @@ WORKDIR /app
 COPY --from=builder /app/_build/prod/rel/cyfr ./
 COPY --from=builder /opt/wasm-tools/wasm-tools /usr/local/bin/wasm-tools
 COPY --from=builder /opt/cosign/cosign /usr/local/bin/cosign
+# The link service, which docker-compose.yml's link service runs from this
+# image as app, the user cyfr runs as.
+COPY --from=link /out/cyfr-link /usr/local/bin/cyfr-link
 
 # License notices (Fair Source: Apache-2.0 default + FSL-1.1-Apache-2.0 on Sanctum)
 COPY LICENSE FAIR_SOURCE.md /app/
@@ -131,6 +148,19 @@ ENV CYFR_SEED_PATH=/app/seed
 # sys.config at /tmp); the entrypoint re-chowns bind-mounted data at start.
 RUN mkdir -p /app/data \
     && chown app:app /app/data
+# The tunnel listener's directory, which docker-compose.yml mounts a volume
+# over in both the cyfr and the link service: a new volume takes this
+# directory's owner and mode, so only app, the one user both run as,
+# enters it and reaches the socket inside.
+RUN mkdir -p /run/cyfr-link \
+    && chown app:app /run/cyfr-link \
+    && chmod 0700 /run/cyfr-link
+# The link service's own folder, which docker-compose.yml mounts its
+# link-state volume over: the file of the relay region it runs on, the
+# volume taking this directory's owner and mode, app's alone.
+RUN mkdir -p /var/lib/cyfr-link \
+    && chown app:app /var/lib/cyfr-link \
+    && chmod 0700 /var/lib/cyfr-link
 ENV RELEASE_TMP=/tmp
 # cosign's Sigstore trust root cache (TUF metadata, refreshed from
 # Sigstore's repository), which every verification reads and writes. The

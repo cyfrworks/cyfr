@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -23,6 +24,7 @@ type vectors struct {
 		TailnetNames []nameVector `json:"tailnet_names"`
 		NodeIDs      []nameVector `json:"node_ids"`
 		Domains      []nameVector `json:"domains"`
+		ProxyHosts   []nameVector `json:"proxy_hosts"`
 	} `json:"names"`
 	Words []wordsVector `json:"words"`
 }
@@ -60,6 +62,7 @@ type bootVector struct {
 
 type profileVector struct {
 	Browser  string   `json:"browser"`
+	Link     bool     `json:"link"`
 	Profiles []string `json:"profiles"`
 }
 
@@ -80,9 +83,10 @@ func (c *Current) UnmarshalJSON(b []byte) error {
 		Port    int    `json:"port"`
 		Publish string `json:"publish"`
 		Trusted bool   `json:"trusted"`
+		Link    bool   `json:"link"`
 	}
 	err := json.Unmarshal(b, &raw)
-	c.Port, c.Publish, c.Trusted = raw.Port, raw.Publish, raw.Trusted
+	c.Port, c.Publish, c.Trusted, c.Link = raw.Port, raw.Publish, raw.Trusted, raw.Link
 	return err
 }
 
@@ -108,7 +112,8 @@ func readVectors(t *testing.T) vectors {
 		t.Fatalf("decode access.json: %v", err)
 	}
 	if len(v.Derive) == 0 || len(v.Boot) == 0 || len(v.Profiles) == 0 || len(v.Words) == 0 ||
-		len(v.Names.TailnetNames) == 0 || len(v.Names.NodeIDs) == 0 || len(v.Names.Domains) == 0 {
+		len(v.Names.TailnetNames) == 0 || len(v.Names.NodeIDs) == 0 || len(v.Names.Domains) == 0 ||
+		len(v.Names.ProxyHosts) == 0 {
 		t.Fatal("access.json has an empty or missing section")
 	}
 	return v
@@ -116,15 +121,15 @@ func readVectors(t *testing.T) vectors {
 
 func TestProfilesVectors(t *testing.T) {
 	for _, v := range readVectors(t).Profiles {
-		if got := Profiles(v.Browser); !reflect.DeepEqual(got, v.Profiles) {
-			t.Errorf("Profiles(%q) = %v, want %v", v.Browser, got, v.Profiles)
+		if got := Profiles(v.Browser, v.Link); !reflect.DeepEqual(got, v.Profiles) {
+			t.Errorf("Profiles(%q, %v) = %v, want %v", v.Browser, v.Link, got, v.Profiles)
 		}
 	}
 }
 
 // Each kind selects its own proxy's profile, and none and proxy, whose
-// proxy is not the stack's, select none; BrowserProfiles is their union,
-// in byte order.
+// proxy is not the stack's, select none; the link's follows while it is
+// on; HeadProfiles is their union, in byte order.
 func TestProfilesOfEveryKind(t *testing.T) {
 	want := map[string][]string{
 		BrowserNone: {}, BrowserTailnet: {"tailnet"}, BrowserDomain: {"domain"}, BrowserProxy: {},
@@ -133,12 +138,15 @@ func TestProfilesOfEveryKind(t *testing.T) {
 		t.Fatalf("Browsers is %v", Browsers)
 	}
 	for _, browser := range Browsers {
-		if got := Profiles(browser); !reflect.DeepEqual(got, want[browser]) {
-			t.Errorf("Profiles(%q) = %#v, want %#v", browser, got, want[browser])
+		if got := Profiles(browser, false); !reflect.DeepEqual(got, want[browser]) {
+			t.Errorf("Profiles(%q, false) = %#v, want %#v", browser, got, want[browser])
+		}
+		if got := Profiles(browser, true); !reflect.DeepEqual(got, append(slices.Clone(want[browser]), "link")) {
+			t.Errorf("Profiles(%q, true) = %#v", browser, got)
 		}
 	}
-	if got := BrowserProfiles(); !reflect.DeepEqual(got, []string{"domain", "tailnet"}) {
-		t.Errorf("BrowserProfiles() = %v", got)
+	if got := HeadProfiles(); !reflect.DeepEqual(got, []string{"domain", "link", "tailnet"}) {
+		t.Errorf("HeadProfiles() = %v", got)
 	}
 }
 
@@ -152,6 +160,7 @@ func TestNamesVectors(t *testing.T) {
 		{"TailnetName", TailnetName, v.Names.TailnetNames},
 		{"NodeID", NodeID, v.Names.NodeIDs},
 		{"PublicDomain", PublicDomain, v.Names.Domains},
+		{"ProxyHost", ProxyHost, v.Names.ProxyHosts},
 	} {
 		var valid, invalid int
 		for _, c := range set.cases {

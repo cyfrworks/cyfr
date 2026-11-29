@@ -16,7 +16,7 @@ defmodule Arca.Schemas.PairedClient do
   @type t :: %__MODULE__{}
 
   @standings ~w(active suspended revoked removed)
-  @source_kinds ~w(session api_key device_cert passkey)
+  @source_kinds ~w(session api_key device_cert passkey install)
 
   @doc """
   The standings a paired client may hold: `suspended` while a declared
@@ -31,7 +31,10 @@ defmodule Arca.Schemas.PairedClient do
   The credentials a paired client may stand on: a session, an API key, a
   device certificate, whose client carries the device's public key, or a
   passkey of the person's account that signed in here, whose client is
-  known by its key and carries none (`Arca.PairedClients.record_passkey/2`).
+  known by its key and carries none (`Arca.PairedClients.record_passkey/2`),
+  or an installation of the CYFR application admitted to the link, whose
+  client is its tunnel key and stands on no credential
+  (`Arca.PairedClients.record_install/2`).
   """
   @spec source_kinds() :: [String.t()]
   def source_kinds, do: @source_kinds
@@ -51,6 +54,7 @@ defmodule Arca.Schemas.PairedClient do
     field :source_kind, :string
     field :source_id, :string
     field :device_public_key, :binary
+    field :tunnel_key, :binary
     field :standing, :string, default: "active"
     field :holder_kind, :string
     field :display_name, :string

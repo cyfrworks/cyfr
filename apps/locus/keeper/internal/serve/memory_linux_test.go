@@ -566,16 +566,23 @@ func (k *keeper) failAtItsBound(t *testing.T, group *cgroup.Group, bound uint64)
 	t.Cleanup(func() { _ = os.Remove(file.Name()) })
 	writer, dir := k.runIn(t, group, "head -c 8388608 /dev/zero > "+file.Name())
 	k.awaitExit(t, writer)
-	// os.WriteFile opens a cgroup's file non-blocking, and the kernel then
-	// takes a lower memory.max without the reclaim and the OOM it needs.
+	// The bound is lowered by a process of its own, whose shell opens
+	// memory.max blocking: os.WriteFile opens a cgroup's file non-blocking,
+	// and the kernel then takes a lower memory.max without the reclaim and
+	// the OOM it needs. The kernel's reclaim also stops at a signal pending
+	// on the writer, as one sent to this test's process can be (a child's
+	// SIGCHLD, the runtime's own), and then counts nothing; nothing signals
+	// the shell. The keeper reaps every child of this process, so the shell
+	// is its start's, outside the group.
 	set := func(bytes uint64) {
-		fd, err := unix.Open(filepath.Join(dir, "memory.max"), unix.O_WRONLY|unix.O_CLOEXEC, 0)
+		argv := []string{"/bin/sh", "-c", `printf %s "$1" > "$2"`, "sh", fmt.Sprint(bytes), filepath.Join(dir, "memory.max")}
+		writer, err := k.s.start(argv[0], argv, nil, []uintptr{2, 2, 2}, 0, 0, "/")
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer unix.Close(fd)
-		if _, err := unix.Write(fd, []byte(fmt.Sprint(bytes))); err != nil {
-			t.Fatal(err)
+		k.awaitExit(t, writer)
+		if !writer.status.Exited() || writer.status.ExitStatus() != 0 {
+			t.Fatalf("memory.max at %d: the writer ended %v", bytes, writer.status)
 		}
 	}
 	set(2 << 20)

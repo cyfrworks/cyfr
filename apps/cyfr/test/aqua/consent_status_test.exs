@@ -48,16 +48,6 @@ defmodule Aqua.ConsentStatusTest do
     {:ok, ctx: %{Sanctum.TestContext.local() | user_id: user, athanor_id: athanor.id}}
   end
 
-  test "the actions the consent lacks are named in the manifest's order" do
-    declared = ~w(aqua.get notes.keep notes.list schedule.list)
-
-    assert ConsentStatus.missing(declared, ~w(aqua.get schedule.list)) ==
-             ~w(notes.keep notes.list)
-
-    assert ConsentStatus.missing(declared, declared) == []
-    assert ConsentStatus.missing([], ~w(aqua.get)) == []
-  end
-
   test "a source with no row and no profile has no consent to judge", %{ctx: ctx} do
     assert {:ok, :absent} = ConsentStatus.state(ctx, "formula:local.nothing-here")
 

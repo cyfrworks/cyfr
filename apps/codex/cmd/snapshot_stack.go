@@ -77,7 +77,8 @@ type stackEntry struct {
 // (restoreWriteLabel), so a later restore of the project removes one an
 // earlier one left (removeLeftWrites); call.capabilities, when set, are
 // what it holds instead. A run of the folders programs keep (call.kept)
-// mounts the Locus service's kept-homes mount alone, at keptRoot. Each of
+// mounts the Locus service's kept-homes mount alone, at keptRoot, and one
+// given mounts of its own (call.mounts) those alone. Each of
 // call.env is set in the run's environment.
 func stackRunArgs(name string, c *stackConfig, call stackCall, program string, args ...string) []string {
 	writable := call.writable
@@ -106,7 +107,10 @@ func stackRunArgs(name string, c *stackConfig, call stackCall, program string, a
 	}
 	run = append(run, "--entrypoint", program)
 	mounts := c.mounts
-	if call.kept {
+	switch {
+	case call.mounts != nil:
+		mounts = call.mounts
+	case call.kept:
 		mounts = []composeMount{c.kept.mount}
 	}
 	for _, m := range mounts {
@@ -158,7 +162,8 @@ func stackRunName(write bool) string {
 // none), the container paths of the mounts it writes (nil for a read,
 // which writes none), what consumes its standard output as it arrives
 // (nil discards it), and whether it runs on the folders programs keep
-// (kept) rather than the cyfr service's storage; the capabilities it holds
+// (kept) rather than the cyfr service's storage, or on mounts of its own
+// alone (mounts: the link service's volume); the capabilities it holds
 // where they are not a read's or a write's own, the settings of its
 // environment, and stderr, where its programs' own lines go: they may name
 // what a person keeps, so they never reach the terminal. A failed run
@@ -169,6 +174,7 @@ type stackCall struct {
 	writable     []string
 	consume      func(io.Reader) error
 	kept         bool
+	mounts       []composeMount
 	capabilities []string
 	env          []string
 	stderr       *bytes.Buffer

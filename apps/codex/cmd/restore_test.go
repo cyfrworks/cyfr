@@ -37,6 +37,11 @@ import (
 // call naming the staged compose file sees that file, every other
 // docker-compose.yml. With compose.profiles, a compose run refuses, as
 // compose does, a seccomp profile its file names that the project lacks.
+// A one-off run of the link service with sh runs its script for real, on
+// the project's link-state volume as the scenario keeps it
+// (volumes/<project>_link-state, made as compose makes a volume that is
+// not there) in the place of the container path it names, unless
+// link-write.exit fails it first, and answers from link-write.*.
 const restoreFakeDocker = `#!/bin/bash
 d="$FAKE_DOCKER_DIR"
 file=docker-compose.yml
@@ -70,6 +75,7 @@ if [ "$1" = compose ]; then
   shift
   while [ "$1" = -p ] || [ "$1" = -f ] || [ "$1" = --project-directory ] || [ "$1" = --profile ]; do
     if [ "$1" = -f ] && [ "$2" = .docker-compose.yml.restore ]; then file="$2"; fi
+    if [ "$1" = -p ]; then project="$2"; fi
     shift 2
   done
   sub="$1"
@@ -96,6 +102,16 @@ if [ "$1" = compose ]; then
           [ -f "$p" ] || { echo "opening seccomp profile (./$p) failed: open $PWD/$p: no such file or directory"; exit 1; }
         done
       fi
+      case "$*" in
+        *"--entrypoint sh link -c "*)
+          if [ ! -f "$d/link-write.exit" ]; then
+            volume="$d/volumes/${project}_link-state"
+            mkdir -p "$volume"
+            path="${@: -2:1}"
+            sh -c "${@: -4:1}" sh "$volume/${path##*/}" "${@: -1}" || exit 1
+          fi
+          answer link-write ;;
+      esac
       case "$*" in *mark_restore*) answer mark ;; esac
       # The live read opens the database, as the release does: a file that
       # is not one, an empty one among them, does not answer.

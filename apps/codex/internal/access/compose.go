@@ -413,7 +413,7 @@ func (e *Engine) servicesOf(ctx context.Context, h Head, content []byte) ([]stri
 // services must cover when a head cannot say, and what a start removes
 // when its head does not select it.
 func (e *Engine) everyAccessService(ctx context.Context) ([]string, error) {
-	return e.servicesOf(ctx, Head{Profiles: BrowserProfiles()}, nil)
+	return e.servicesOf(ctx, Head{Profiles: HeadProfiles()}, nil)
 }
 
 // otherServices are c's services that are not access services of h.
@@ -467,7 +467,7 @@ func (e *Engine) checkEffective(h Head, content []byte) error {
 		return err
 	}
 	reach := h
-	reach.Profiles = slices.DeleteFunc(slices.Clone(h.Profiles), func(p string) bool { return !slices.Contains(BrowserProfiles(), p) })
+	reach.Profiles = slices.DeleteFunc(slices.Clone(h.Profiles), func(p string) bool { return !slices.Contains(HeadProfiles(), p) })
 	if b.Head.Digest() != reach.Digest() {
 		return fmt.Errorf("access: the stack's configuration starts cyfr reached as %s, not as %s", wordsText(e.describe(b.Head)), wordsText(e.describe(h)))
 	}

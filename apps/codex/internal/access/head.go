@@ -111,23 +111,36 @@ func refuse(code string, payload map[string]string) *Refusal {
 	return &Refusal{Code: code, Class: class, Payload: payload}
 }
 
+// ProfileLink is the link service's profile, which a head selects while
+// its link is on (CYFR_LINK).
+const ProfileLink = "link"
+
 // Profiles is a head's complete compose selection: the profile of the
 // proxy the stack runs for the kind, tailscale's for tailnet and caddy's
-// for domain; none for none and for proxy, whose proxy is the person's
-// own.
-func Profiles(browser string) []string {
+// for domain, none for none and for proxy, whose proxy is the person's
+// own; then the link service's while the link is on.
+func Profiles(browser string, link bool) []string {
+	out := []string{}
 	if browser == BrowserTailnet || browser == BrowserDomain {
-		return []string{browser}
+		out = append(out, browser)
 	}
-	return []string{}
+	if link {
+		out = append(out, ProfileLink)
+	}
+	return out
 }
 
-// BrowserProfiles are the profiles every kind's head selects to reach
-// the server, as Profiles derives them.
-func BrowserProfiles() []string {
+// Link reports whether h's link is on: whether it selects the link
+// service's profile.
+func (h Head) Link() bool { return slices.Contains(h.Profiles, ProfileLink) }
+
+// HeadProfiles are the profiles any head selects, as Profiles derives
+// them for every kind with the link on and off: the stack's access
+// services are the services they select.
+func HeadProfiles() []string {
 	var out []string
 	for _, browser := range Browsers {
-		out = union(out, Profiles(browser))
+		out = union(out, Profiles(browser, true))
 	}
 	return out
 }
@@ -224,6 +237,8 @@ var (
 	nodeID   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 	digits   = regexp.MustCompile(`^[0-9]{1,5}$`)
 	allDigit = regexp.MustCompile(`^[0-9]+$`)
+	// A port as a browser writes it: no leading zero.
+	portDigits = regexp.MustCompile(`^[1-9][0-9]{0,4}$`)
 )
 
 // TailnetName reports whether name is a tailnet machine name,
@@ -254,6 +269,20 @@ func PublicDomain(host string) bool {
 	}
 	last := labels[len(labels)-1]
 	return !allDigit.MatchString(last) && last != "localhost" && !strings.HasSuffix("."+host, ".ts.net")
+}
+
+// ProxyHost reports whether host is a proxy's host as the browser's
+// address shows it: a public domain name, and the port after it when the
+// proxy serves another port than 443, with no leading zero and none past
+// 65535. A browser leaves out 443, so that port is never written: the
+// browser address, https://<host>, is then the Origin a page there sends.
+func ProxyHost(host string) bool {
+	name, port, ported := strings.Cut(host, ":")
+	if !ported {
+		return PublicDomain(name)
+	}
+	n, err := strconv.Atoi(port)
+	return PublicDomain(name) && err == nil && portDigits.MatchString(port) && n <= 65535 && n != 443
 }
 
 // shared is the address a server with head h and the tunnel key public

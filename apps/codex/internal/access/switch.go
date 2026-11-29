@@ -18,13 +18,18 @@ import (
 // AccountsUnchanged closes the list of what changes with the address.
 const AccountsUnchanged = "Accounts and their passkeys do not change: they live at the account service, not at CYFR's address."
 
-// addressChanges is what changes when the address the server gives out
-// changes with its browser address, shown before the change is made.
+// addressChanges is what changes when an address CYFR is reached at
+// changes, its browser address (a preview's AddressChanges) or its private
+// address (AddressChanges), shown before the change is made.
 var addressChanges = []string{
-	"Every browser signed in at the browser address signs in again, with the same passkey. Sign-ins at this computer's own address stay.",
-	"Update the redirect address in OAuth apps you registered (vault credentials), the URL your webhook senders call, CLI contexts and MCP clients.",
+	"Every browser and CYFR app signed in at the address that goes signs in again, with the same passkey, and a device connected there introduces itself at the new one with the same key. Sign-ins at an address CYFR keeps stay.",
+	"Where you gave out the old address, update it: the redirect address in OAuth apps you registered (vault credentials), the URL your webhook senders call, CLI contexts and MCP clients.",
 	"Every device that saved the old address needs the new one.",
 }
+
+// AddressChanges is what changes when an address CYFR is reached at
+// changes, as a preview of a change of its browser address lists it.
+func AddressChanges() []string { return slices.Clone(addressChanges) }
 
 // envState is .env as an operation reads it: the head it holds, or the
 // boot refusal that says why it holds none, the tunnel key that names its
@@ -57,6 +62,8 @@ func (e *Engine) readState() (envState, error) {
 	}
 	trust, err := proxyTrust(func(key string) string { return strings.TrimSpace(values[key]) })
 	st.cur.Trusted, st.cur.TrustErr = trust.Kind != "", err
+	// A switch of the browser address keeps the link as .env holds it.
+	st.cur.Link = strings.TrimSpace(values["CYFR_LINK"]) == LinkOn
 	switch port := strings.TrimSpace(values["CYFR_PORT"]); {
 	case st.headErr == nil:
 		st.cur.Port = st.head.Port
@@ -173,7 +180,8 @@ func (e *Engine) preview(ctx context.Context, t Target, joinID string) (Preview,
 	if err != nil {
 		return Preview{}, err
 	}
-	if t.Browser == BrowserTailnet && joinID == "" && e.tailnetActive(ctx, st) {
+	// A change of the link alone keeps the machine that serves the head.
+	if t.Browser == BrowserTailnet && joinID == "" && t.Link == "" && e.tailnetActive(ctx, st) {
 		return Preview{}, Refuse("tailnet_active", map[string]string{"name": st.head.Host})
 	}
 	d, err := e.derive(ctx, st, t, joinID)

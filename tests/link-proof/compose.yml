@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+#
+# The link proof's overlay (tests/link-proof/run.sh), which the run copies
+# into its project directory as docker-compose.override.yml beside the
+# shipped docker-compose.yml. cyfr and link keep every setting the shipped
+# file gives them, the link's network, user, seccomp profile, read-only
+# root, socket volume and state volume among them. This adds only:
+#
+#   - the app image built from the tree for both, named by a variable of
+#     the run's environment, and the project's names in place of the
+#     shipped container names;
+#   - a loopback port Docker picks for cyfr's loopback listener, so a run
+#     meets no deployed stack;
+#   - tailcat.dev, stood in for from outside the product: the service
+#     standin (`link-proof relay`, the proof's own program) on the link's
+#     own network, which answers there as tailcat.dev and as the relay its
+#     map names, under an authority it makes at its start; the link trusts
+#     that authority alone, through SSL_CERT_FILE and SSL_CERT_DIR, which
+#     Go reads for its roots in place of the system's, and is given no
+#     setting of its own;
+#   - the link's network made internal, so it has no route out: were the
+#     stand-in's name not answered on it, nothing would reach the real
+#     tailcat.dev or Tailscale's relays, and the stand-in's relay and STUN
+#     are on that network;
+#   - Locus and its guard under a profile nothing selects: the proof is of
+#     cyfr and its link, and starts no Locus.
+services:
+  cyfr:
+    image: ${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}
+    pull_policy: never
+    container_name: !reset null
+    ports: !override
+      - "127.0.0.1::${CYFR_PORT:-4000}"
+  link:
+    image: ${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}
+    pull_policy: never
+    container_name: !reset null
+    environment:
+      - SSL_CERT_FILE=/run/link-proof/ca.pem
+      - SSL_CERT_DIR=/run/link-proof
+    volumes:
+      - ./relay/ca.pem:/run/link-proof/ca.pem:ro
+  standin:
+    profiles: ["link"]
+    image: ${PROOF_APP_IMAGE:?set PROOF_APP_IMAGE}
+    pull_policy: never
+    entrypoint:
+      - /link-proof
+      - relay
+      - --out
+      - /relay
+      - --names
+      - tailcat.dev,relay.link-proof.test
+      - --region
+      - "974"
+      - --next
+      - "975"
+    volumes:
+      - ./bin/link-proof:/link-proof:ro
+      - ./relay:/relay
+    networks:
+      link:
+        aliases:
+          - tailcat.dev
+          - relay.link-proof.test
+  locus:
+    profiles: ["proof-never"]
+  locus-guard:
+    profiles: ["proof-never"]
+networks:
+  link:
+    internal: true

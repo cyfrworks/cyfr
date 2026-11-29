@@ -1,0 +1,457 @@
+# SPDX-License-Identifier: FSL-1.1-Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Sanctum.Link do
+  @moduledoc """
+  Who may open a connection through the link: the device list's roster,
+  the requests it refused, and the link service's control channel
+  (`ARCHITECTURE.md` §5, `docs` of the link: `tests/fixtures/link.json`).
+
+  ## The roster
+
+  A peer is an installation of the CYFR application, known by its tunnel
+  public key (`Sanctum.ClientIp.peer/1`). Its reach (`reach/1`) is:
+
+    * `{:standing, install}` for a key on the roster: the key of a
+      standing install row (`Arca.PairedClients`, its id `install`) or of
+      a redeemable private invitation (`install` nil until it is
+      redeemed);
+    * `:provisional` for any other key while no person is set up here,
+      which the tunnel listener serves the setup surface alone
+      (`CyfrWeb.Ingress`);
+    * `:refused` for every other key.
+
+  The roster is read server-wide by the platform actor, since reach is
+  decided before any person is known. A standing reach is memoized for
+  the session memo's bound (`Sanctum.Caller`), so the memo holds at most
+  the roster; a refused or provisional key is read afresh each time it is
+  asked, and the link service's own memory of a refusal and its bound on
+  questions limit how often that is. Every standing change drops the
+  memo (`changed/1`, `changed_all/0`) before it closes anything, so a
+  removed peer misses on its very next request. A cold read that began
+  before a removal committed can still write the standing it read after
+  the drop, for the memo's bound; meanwhile the store's own checks of the
+  install row keep sessions and certificates from it
+  (`Arca.PairedClients.install_stands/1`).
+
+  ## Standing changes
+
+  Each transition that changes whether an install row or a private
+  invitation stands tells the link once it commits: an approval and a
+  removal (`Sanctum.Pairing`) and a private invitation's issue and
+  revocation (`Sanctum.Invitations`) name their peer (`changed/1`); a
+  denial or an allow of a person, the platform administrator's mark
+  taken away (`Sanctum.Tenancy.Users`), a thread's change
+  (`Sanctum.SharedThreads`), the first person's setup
+  (`Sanctum.Newcomer`) and a declared restore read every connected peer
+  again (`changed_all/0`). A private invitation's redemption drops the
+  memo alone (`changed([])`): it moves its key from the invitation to an
+  install row and refuses no one. A change that can only
+  let a key stand, a mark given or a thread reopened, needs nothing of
+  the link, which memoizes no refusal, and an allow-again leaves an
+  installation refused until its request is approved anew. This server
+  deletes no person and no athanor. Nothing acts on an invitation's
+  expiry: its key is read afresh past the memo's bound and dropped at the
+  link service's next report.
+
+  ## Pending requests
+
+  A key the control channel asks about (`admit/1`) that is refused is kept
+  as a pending request: at most 32, each for two minutes after it last
+  asked, the least recently asked replaced first. Nothing pending is
+  admitted. A person's typed code finds its request here (`resolve/1`):
+  the code and check are the first 16 and the next 8 hexadecimal digits of
+  SHA-256 of `cyfr join v1` and the key's 32 bytes (`code/1`), and a code
+  two pending requests share resolves to neither and drops both.
+
+  ## Sockets and the control channel
+
+  A socket a tunnel peer opens is tracked by its peer (`track/2`, the
+  tunnel listener's): when the peer is refused, its standing ended or the
+  first person set up while it was provisional, every one is ended at
+  once, and the link service is told to drop the peer (`drop` on every
+  open control channel, `CyfrWeb.Ingress.LinkControl`), which neither
+  waits on. A socket is tracked once its upgrade is served, and the
+  standing is read once more from the store then, so a drop that landed
+  between the request's reach and its tracking still ends it. A control
+  channel's `peers` is reconciled the same way: each reported peer that
+  is refused is dropped, and a provisional one kept (`reconcile/1`); the
+  report is kept, so a change of every peer's standing reads the peers
+  the service holds as well as the sockets (`changed_all/0`). The link
+  the service sends when its channel opens is the value of that
+  channel's registration, so it ends with the channel's process, a kill
+  included: `link/0` answers the newest open channel's link, and `nil`
+  once none is open, which each caller says as the link not connected
+  until the service connects again and sends its current one. A new
+  channel that opens before the old one ends keeps its own link through
+  the old one's close.
+
+  Everything here is this server's own memory: a restart forgets the
+  pending requests and the link until the service reconnects, and tracks
+  no socket the restart did not close. A cluster is not covered.
+  """
+
+  use GenServer
+
+  alias Sanctum.ClientIp
+
+  @memo __MODULE__.Memo
+  @peers __MODULE__.Peers
+  @channels __MODULE__.Channels
+
+  @pending_max 32
+  @pending_ms 120_000
+  @join "cyfr join v1"
+
+  @typedoc "A peer's reach (the module doc)."
+  @type reach :: {:standing, String.t() | nil} | :provisional | :refused
+
+  @doc false
+  @spec child_spec(term()) :: Supervisor.child_spec()
+  def child_spec(_arg) do
+    %{
+      id: __MODULE__.Tree,
+      type: :supervisor,
+      start:
+        {Supervisor, :start_link,
+         [
+           [
+             {Registry, keys: :duplicate, name: @peers},
+             {Registry, keys: :duplicate, name: @channels},
+             %{
+               id: __MODULE__,
+               start: {GenServer, :start_link, [__MODULE__, [], [name: __MODULE__]]}
+             }
+           ],
+           [strategy: :rest_for_one, name: __MODULE__.Tree]
+         ]}
+    }
+  end
+
+  # ---- reach ------------------------------------------------------------------
+
+  @doc "The reach of the peer `peer` (the module doc); `nil` reaches nothing."
+  @spec reach(ClientIp.peer() | nil) :: reach()
+  def reach(peer) do
+    if ClientIp.peer?(peer), do: memoized(peer), else: :refused
+  end
+
+  @doc """
+  The install row the tunnel entry admitted `peer` through, for a context
+  on `entry` (`Sanctum.Caller`): `nil` on every other entry, the row's id
+  on the tunnel entry, and `:none` there for a peer that stands on no
+  install row, which no session names.
+  """
+  @spec via(Sanctum.entry() | nil, ClientIp.peer() | nil) :: String.t() | nil | :none
+  def via(:tunnel, peer) do
+    case reach(peer) do
+      {:standing, install} when is_binary(install) -> install
+      _no_install -> :none
+    end
+  end
+
+  def via(_entry, _peer), do: nil
+
+  @doc """
+  `via/2` read from the store, never the memo: for a write that must see
+  an install row its own transaction made, a device paired in the same
+  admission that set up its person through the tunnel
+  (`Sanctum.DeviceUnlock.pair/4`). A store that does not answer is
+  `:none`, which issues nothing.
+  """
+  @spec installed(Sanctum.entry() | nil, ClientIp.peer() | nil) :: String.t() | nil | :none
+  def installed(:tunnel, peer) do
+    with true <- ClientIp.peer?(peer),
+         {:ok, %{id: install}} <-
+           Arca.PairedClients.standing_install(
+             Prima.Actor.system(),
+             Base.decode16!(peer, case: :lower)
+           ) do
+      install
+    else
+      _none -> :none
+    end
+  end
+
+  def installed(_entry, _peer), do: nil
+
+  # A reach read from the store, a standing one memoized for what the
+  # session memo is bound to (the module doc). A store that does not
+  # answer refuses.
+  defp memoized(peer) do
+    now = System.monotonic_time(:millisecond)
+
+    case lookup({:reach, peer}) do
+      {reach, until} when until > now ->
+        reach
+
+      _miss ->
+        case read(peer) do
+          {:ok, {:standing, _install} = reach} ->
+            ttl = Sanctum.Caller.memo_ttl_ms()
+            if ttl > 0, do: :ets.insert(@memo, {{:reach, peer}, {reach, now + ttl}})
+            reach
+
+          {:ok, reach} ->
+            reach
+
+          :error ->
+            :refused
+        end
+    end
+  end
+
+  defp read(peer) do
+    key = Base.decode16!(peer, case: :lower)
+
+    with {:ok, install} <- Arca.PairedClients.standing_install(Prima.Actor.system(), key),
+         {:ok, invited?} <- invited(install, key),
+         {:ok, setup} <- setup(install, invited?) do
+      cond do
+        install -> {:ok, {:standing, install.id}}
+        invited? -> {:ok, {:standing, nil}}
+        setup == :first -> {:ok, :provisional}
+        true -> {:ok, :refused}
+      end
+    else
+      _unanswered -> :error
+    end
+  end
+
+  defp invited(nil, key), do: Sanctum.Invitations.redeemable_key(key)
+  defp invited(_install, _key), do: {:ok, false}
+
+  defp setup(nil, false), do: Arca.InstallationClaims.setup(Prima.Actor.system())
+  defp setup(_install, _invited?), do: {:ok, :closed}
+
+  # ---- the control channel's questions ------------------------------------------
+
+  @doc """
+  The control channel's `admit`: yes for a peer that stands or is
+  provisional, no for any other, which is kept as a pending request.
+  """
+  @spec admit(ClientIp.peer()) :: boolean()
+  def admit(peer) do
+    case reach(peer) do
+      :refused ->
+        if ClientIp.peer?(peer), do: GenServer.cast(__MODULE__, {:pending, peer})
+        false
+
+      _standing_or_provisional ->
+        true
+    end
+  end
+
+  @doc """
+  The pending request a person's typed code names: `{:ok, peer}` for one,
+  `{:error, :no_match}` for none, and `{:error, :ambiguous}` for two or
+  more, which are dropped. The code is 16 hexadecimal digits, read without
+  case, spaces or dashes.
+  """
+  @spec resolve(String.t()) :: {:ok, ClientIp.peer()} | {:error, :no_match | :ambiguous}
+  def resolve(code) when is_binary(code) do
+    typed = code |> String.downcase() |> String.replace([" ", "-"], "")
+
+    if Regex.match?(~r/\A[0-9a-f]{16}\z/, typed),
+      do: GenServer.call(__MODULE__, {:resolve, typed}),
+      else: {:error, :no_match}
+  end
+
+  @doc """
+  A key's code and check, as its installation shows them beside its
+  request: the first 16 and the next 8 hexadecimal digits of SHA-256 of
+  `cyfr join v1` and the key's 32 bytes.
+  """
+  @spec code(ClientIp.peer()) :: %{code: String.t(), check: String.t()}
+  def code(peer) do
+    digest = Prima.Digest.sha256_hex(@join <> Base.decode16!(peer, case: :lower))
+
+    %{code: binary_part(digest, 0, 16), check: binary_part(digest, 16, 8)}
+  end
+
+  @doc """
+  The key a request names: `cyfr-join/1/<64 hexadecimal digits>`, as an
+  installation shows it, read without surrounding space.
+  """
+  @spec request_key(term()) :: {:ok, ClientIp.peer()} | :error
+  def request_key(text) when is_binary(text) do
+    case String.trim(text) do
+      "cyfr-join/1/" <> key -> if ClientIp.peer?(key), do: {:ok, key}, else: :error
+      _other -> :error
+    end
+  end
+
+  def request_key(_text), do: :error
+
+  @doc "The request text of `peer`."
+  @spec request(ClientIp.peer()) :: String.t()
+  def request(peer), do: "cyfr-join/1/" <> peer
+
+  # ---- sockets, drops and the link --------------------------------------------
+
+  @doc """
+  Track the calling process, a socket the tunnel peer `peer` opened, so a
+  change that ends the peer's standing ends it. Once it is tracked, the
+  standing is read again from the store: a peer refused by then is
+  ended, the calling process with it (`drop/1`).
+  """
+  @spec track(ClientIp.peer(), pid()) :: :ok
+  def track(peer, pid) when pid == self() do
+    {:ok, _owner} = Registry.register(@peers, peer, nil)
+
+    case read(peer) do
+      {:ok, :refused} -> drop(peer)
+      :error -> drop(peer)
+      {:ok, _standing_or_provisional} -> :ok
+    end
+
+    :ok
+  end
+
+  @doc """
+  A standing change of the peers `peers` committed: the memo is dropped,
+  and each that is refused now is ended (`drop/1`).
+  """
+  @spec changed([ClientIp.peer()]) :: :ok
+  def changed(peers) when is_list(peers) do
+    :ets.match_delete(@memo, {{:reach, :_}, :_})
+    for peer <- Enum.uniq(peers), ClientIp.peer?(peer), refused?(peer), do: drop(peer)
+    :ok
+  end
+
+  @doc """
+  A change of standing committed whose peers the caller does not name
+  (the module doc): the memo is dropped, and every peer with a tracked
+  socket or in the link service's last report that is refused now is
+  ended.
+  """
+  @spec changed_all() :: :ok
+  def changed_all do
+    tracked = Registry.select(@peers, [{{:"$1", :_, :_}, [], [:"$1"]}])
+
+    reported =
+      case lookup(:reported) do
+        peers when is_list(peers) -> peers
+        nil -> []
+      end
+
+    changed(tracked ++ reported)
+  end
+
+  @doc """
+  The control channel's `peers`: every reported peer that is refused is
+  dropped. A provisional peer, served the setup surface while no person
+  is set up, is kept. The report is kept for `changed_all/0`.
+  """
+  @spec reconcile([ClientIp.peer()]) :: :ok
+  def reconcile(peers) when is_list(peers) do
+    peers = peers |> Enum.filter(&ClientIp.peer?/1) |> Enum.uniq()
+    :ets.insert(@memo, {:reported, peers})
+    for peer <- peers, refused?(peer), do: drop(peer)
+    :ok
+  end
+
+  # A peer is ended: the link service told to drop it on every open
+  # control channel, then each socket it opened. The service is told
+  # first, since a socket that ends itself (`track/2`) is among them.
+  defp drop(peer) do
+    Registry.dispatch(@channels, :control, fn channels ->
+      for {pid, _value} <- channels, do: send(pid, {:link_drop, peer})
+    end)
+
+    for {pid, _value} <- Registry.lookup(@peers, peer), do: Process.exit(pid, :kill)
+  end
+
+  defp refused?(peer), do: reach(peer) == :refused
+
+  @doc """
+  Register the calling process as an open control channel, holding the
+  link it received for as long as the process lives. A channel receives
+  one link (`CyfrWeb.Ingress.LinkControl`); a new link comes with a new
+  channel.
+  """
+  @spec channel_open(String.t()) :: :ok
+  def channel_open(link) when is_binary(link) do
+    {:ok, _owner} =
+      Registry.register(@channels, :control, {System.unique_integer([:monotonic]), link})
+
+    :ok
+  end
+
+  @doc "The link of the newest open control channel, or `nil` while none is open."
+  @spec link() :: String.t() | nil
+  def link do
+    # The registry removes an ended process's entry after it ends, not as
+    # it does, so a channel's link is answered only while it lives.
+    held =
+      for {pid, {opened, text}} <- Registry.lookup(@channels, :control),
+          Process.alive?(pid),
+          do: {opened, text}
+
+    case held do
+      [] -> nil
+      _open -> held |> Enum.max_by(fn {opened, _text} -> opened end) |> elem(1)
+    end
+  end
+
+  @doc """
+  Whether `secret` is the control channel's key (`:sanctum, :link_secret`),
+  compared in constant time; with none configured, nothing is.
+  """
+  @spec secret?(term()) :: boolean()
+  def secret?(secret) do
+    case Application.get_env(:sanctum, :link_secret) do
+      held when is_binary(held) and is_binary(secret) -> Plug.Crypto.secure_compare(held, secret)
+      _none -> false
+    end
+  end
+
+  defp lookup(key) do
+    case :ets.lookup(@memo, key) do
+      [{^key, value}] -> value
+      [] -> nil
+    end
+  end
+
+  # ---- the server: the memo's owner and the pending requests ---------------------
+
+  # The pending requests: each key with when it last asked, in an order
+  # that breaks a tie, and its code, found once as the request is kept.
+
+  @impl GenServer
+  def init([]) do
+    _memo = :ets.new(@memo, [:named_table, :public, :set, read_concurrency: true])
+    {:ok, %{pending: %{}}}
+  end
+
+  @impl GenServer
+  def handle_cast({:pending, peer}, state) do
+    now = System.monotonic_time(:millisecond)
+    asked = {now, System.unique_integer([:monotonic]), code(peer).code}
+    pending = state.pending |> live(now) |> Map.put(peer, asked)
+
+    pending =
+      if map_size(pending) > @pending_max do
+        {oldest, _asked} = Enum.min_by(pending, fn {_peer, {_at, order, _code}} -> order end)
+        Map.delete(pending, oldest)
+      else
+        pending
+      end
+
+    {:noreply, %{state | pending: pending}}
+  end
+
+  @impl GenServer
+  def handle_call({:resolve, typed}, _from, state) do
+    pending = live(state.pending, System.monotonic_time(:millisecond))
+
+    case for({peer, {_at, _order, ^typed}} <- pending, do: peer) do
+      [peer] -> {:reply, {:ok, peer}, %{state | pending: pending}}
+      [] -> {:reply, {:error, :no_match}, %{state | pending: pending}}
+      many -> {:reply, {:error, :ambiguous}, %{state | pending: Map.drop(pending, many)}}
+    end
+  end
+
+  defp live(pending, now),
+    do: Map.reject(pending, fn {_peer, {at, _order, _code}} -> now - at > @pending_ms end)
+end

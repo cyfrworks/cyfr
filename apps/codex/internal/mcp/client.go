@@ -219,7 +219,11 @@ func (c *Client) CallToolWithProgress(ctx context.Context, name string, args any
 	}
 
 	result, err := c.callTool(ctx, name, encoded, onProgress, "")
-	return c.repeatConfirmed(ctx, name, encoded, onProgress, result, err)
+	result, err = c.repeatConfirmed(ctx, name, encoded, onProgress, result, err)
+	if ce := (*ConsentError)(nil); errors.As(err, &ce) {
+		ce.asked, ce.ctx = c, ctx
+	}
+	return result, err
 }
 
 // repeatConfirmed waits for the person and repeats a call answered
@@ -367,6 +371,39 @@ type ConsentError struct {
 	Tag     string
 	Message string
 	Payload map[string]any
+	// Profile is the profile selector the refused call named, set by the
+	// command that named one.
+	Profile string
+
+	// The client that was refused and the context of its call, for Read.
+	asked *Client
+	ctx   context.Context
+}
+
+// Address is the address of the CYFR that answered e, "" when no call did.
+func (e *ConsentError) Address() string {
+	if e.asked == nil {
+		return ""
+	}
+	return e.asked.BaseURL
+}
+
+// Read is one more tool call to the CYFR that answered e: by the client
+// that was refused, so to the same address under the same credential
+// whatever the stored context says by now, and under the refused call's
+// context bounded by within, so what ends the command ends it. It waits
+// for no confirmation.
+func (e *ConsentError) Read(within time.Duration, name string, args any) (map[string]any, error) {
+	if e.asked == nil {
+		return nil, errors.New("no call was refused")
+	}
+	encoded, err := encodeArguments(args)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(e.ctx, within)
+	defer cancel()
+	return e.asked.callTool(ctx, name, encoded, nil, "")
 }
 
 func (e *ConsentError) Error() string { return e.Message }
