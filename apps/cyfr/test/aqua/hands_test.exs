@@ -72,6 +72,29 @@ defmodule Aqua.HandsTest do
     assert {:error, :not_virtual} = Hands.canonical("formula:local.other", %{})
   end
 
+  test "a hand is decided by its reference, whatever spelling names it" do
+    assert Hands.name_level("c:local.files:0.5.2") == "catalyst:local.files"
+    assert Hands.hand_catalyst?("c:local.files:0.5.2")
+    assert Hands.hand_catalyst?("c:local.http")
+
+    assert {:ok, [%{tool: "files", action: "read", args: %{"path" => "notes/a.md"}}]} =
+             Hands.canonical("c:local.files:0.5.2", %{
+               "action" => "read_lines",
+               "path" => "notes/a.md"
+             })
+
+    assert {:ok, [%{tool: "http", action: "get"}]} =
+             Hands.canonical("c:local.http", %{
+               "operation" => "fetch",
+               "params" => %{"url" => "https://example.com", "method" => "GET"}
+             })
+
+    # A string that is no reference names no hand.
+    assert Hands.name_level("local.files") == nil
+    refute Hands.hand_catalyst?("local.files")
+    assert {:error, :not_virtual} = Hands.canonical("local.files", %{"action" => "read_lines"})
+  end
+
   test "a files call inside the storage boundary is the storage operation" do
     assert {:ok, %{tool: "storage", action: "delete", args: %{"key" => "k"}}} =
              Hands.canonical_files("delete", %{"path" => "data/storage/k.json"})

@@ -5063,7 +5063,7 @@ func (args TinctureVisibilityGetArgs) MarshalJSON() ([]byte, error) {
 
 // ToolsListArgs carries arguments for tools.list.
 type ToolsListArgs struct {
-	// For list: preview available tools as seen by this component (e.g. 'formula:local.my-agent:0.1.0'). A formula sees its in-chain plane; other types see the full list.
+	// For list: preview available tools as seen by this component (e.g. 'formula:local.my-agent:0.1.0'). A component whose manifest declares caps.tools sees its in-chain plane; any other sees the full list.
 	ComponentRef Field[string] `json:"component_ref,omitzero"`
 }
 
