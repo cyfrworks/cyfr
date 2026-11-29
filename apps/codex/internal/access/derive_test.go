@@ -66,15 +66,21 @@ func TestDeriveVectors(t *testing.T) {
 
 // Kept derives every vector's head again, browser address and all, with
 // only its link changed: on selects the link's profile and writes
-// CYFR_LINK=on, off selects none and removes the line.
+// CYFR_LINK=on, off selects none and removes the line. It reads the head
+// as .env holds it after the vector's change, whose stated trust .env then
+// states.
 func TestKeptChangesTheLinkAlone(t *testing.T) {
 	kept := 0
 	for _, v := range readVectors(t).Derive {
 		if v.Head == nil {
 			continue
 		}
+		cur := v.Current
+		if v.Target["hops"] != "" || v.Target["cidrs"] != "" {
+			cur.Trusted = true
+		}
 		for _, link := range []string{LinkOn, LinkOff} {
-			d, err := Derive(Kept(*v.Head, link), v.Current, v.Join)
+			d, err := Derive(Kept(*v.Head, link), cur, v.Join)
 			if err != nil {
 				t.Errorf("%s: Kept(%s) does not derive: %v", v.Name, link, err)
 				continue

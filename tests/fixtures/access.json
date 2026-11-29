@@ -365,6 +365,7 @@
       },
       "removals": [
         "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
         "CYFR_TAILNET_NODE_ID",
         "CYFR_TRUSTED_PROXY_CIDRS"
       ]
@@ -400,6 +401,7 @@
       },
       "removals": [
         "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
         "CYFR_TAILNET_NODE_ID",
         "CYFR_TRUSTED_PROXY_HOPS"
       ]
