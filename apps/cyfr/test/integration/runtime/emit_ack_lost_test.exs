@@ -35,25 +35,14 @@ defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     run_dir = Path.join(System.tmp_dir!(), "emit_ack_lost_#{System.unique_integer([:positive])}")
-    keys = [arca: :base_path, arca: :seed_path]
-    previous = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
+    on_exit(fn -> File.rm_rf!(run_dir) end)
 
-    on_exit(fn ->
-      for {{app, key}, value} <- previous do
-        if value,
-          do: Application.put_env(app, key, value),
-          else: Application.delete_env(app, key)
-      end
-
-      File.rm_rf!(run_dir)
-    end)
-
-    Application.put_env(:arca, :base_path, Path.join(run_dir, "data"))
+    Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(run_dir, "data"))
     ctx = Sanctum.TestContext.local(:prism)
     Cyfr.Test.Sandbox.stop_work_on_exit()
     Sanctum.TestContext.ready!(ctx.athanor_id)
 
-    Application.put_env(:arca, :seed_path, lay_seed!(Path.join(run_dir, "seed")))
+    Prima.Test.Env.put_app_env(:arca, :seed_path, lay_seed!(Path.join(run_dir, "seed")))
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
