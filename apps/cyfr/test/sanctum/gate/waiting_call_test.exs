@@ -392,6 +392,30 @@ defmodule Sanctum.Gate.WaitingCallTest do
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
   end
 
+  test "a called tool call holds its slot and its row while its handler runs, and gives both " <>
+         "back when it answers",
+       %{auth: auth, ctx: ctx, lineage: lineage} do
+    task =
+      Task.async(fn ->
+        Catalog.with_providers([Probe], fn ->
+          Sanctum.Gate.call_in_chain(@tool, ctx, %{"action" => "work"}, auth, lineage: lineage)
+        end)
+      end)
+
+    assert_receive {:holding, "work", handler}, 10_000
+    assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
+
+    assert {:ok, [%{attempt: attempt, holder_deadline: %DateTime{}}]} =
+             Arca.BudgetReservations.charges(actor(), auth.budget.id)
+
+    assert attempt == lineage.attempt
+
+    send(handler, :answer)
+    assert {:ok, %{"answered" => "work"}} = Task.await(task, 10_000)
+    assert {:ok, []} = Arca.BudgetReservations.charges(actor(), auth.budget.id)
+    assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
+  end
+
   test "a call that does work keeps its deadline and answers uncertain past its window",
        %{auth: auth} = setup do
     task = call(setup, "work")

@@ -562,11 +562,9 @@ defmodule Opus do
 
   defp take_charge(_decision, _opts, false), do: :ok
 
-  defp take_charge(decision, opts, true) do
-    with :ok <- Charge.take(decision.authority, opts) do
-      Sanctum.Authority.guard_invoke(decision.authority)
-    end
-  end
+  # The step took the slot guarded, so this process holds it from that
+  # instant (`Sanctum.Authority.step/4`).
+  defp take_charge(decision, opts, true), do: Charge.take(decision.authority, opts)
 
   defp dispatch_opts(decision, opts, charged?) do
     [authority: decision.authority]

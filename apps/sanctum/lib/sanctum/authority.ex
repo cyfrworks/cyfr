@@ -11,11 +11,13 @@ defmodule Sanctum.Authority do
       takes one slot of the root-keyed invoke budget at this single
       chokepoint; exhaustion turns the outcome into
       `{:deny, :invoke_budget_exhausted}`. A denied or malformed step
-      consumes nothing. The caller releases the slot via
-      `release_invoke/1` when the work settles.
+      consumes nothing. The slot is taken guarded, its holder the calling
+      process, which releases it via `release_invoke/1` when the work
+      settles or gives it back by dying.
     * The invoke-budget counter (`Sanctum.Authority.BudgetCounter`) behind
-      the budget id: `try_acquire_invoke/1`, `guard_invoke/1`,
-      `take_over_invoke/2` and `release_invoke/1`. The id names the root's
+      the budget id, reached only through the guard:
+      `guarded_acquire_invoke/2`, `take_over_invoke/2` and
+      `release_invoke/1`. The id names the root's
       reservation row (`Arca.BudgetReservations`), which is the authority
       on what is in flight; the counter on this node is a pre-check.
   """
@@ -23,7 +25,6 @@ defmodule Sanctum.Authority do
   alias Prima.Authority
   alias Prima.Authority.Budget
   alias Prima.Authority.Transition
-  alias Sanctum.Authority.BudgetCounter
   alias Sanctum.Authority.BudgetGuard
 
   # ============================================================================
@@ -38,21 +39,20 @@ defmodule Sanctum.Authority do
   dispatches the outcome as work steps through here so no handler can
   forget the charge and no deny path needs a rollback.
 
-  With `:guarded`, the slot is taken and its holder guarded, the
-  calling process, in one call of the guard (`guarded_acquire_invoke/1`),
-  so a holder stopped at any point after leaves no slot behind; the
-  holder releases it with `release_invoke/1`. With `{:guarded, charge}`,
-  a call that waits, its charge's row is given back at the holder's death
-  too (`Sanctum.Authority.BudgetGuard`). Without, the caller guards the
-  slot itself once it holds it (`guard_invoke/1`).
+  The slot is taken and its holder guarded, the calling process, in one
+  call of the guard (`guarded_acquire_invoke/2`), so a holder stopped at
+  any point after leaves no slot behind; the holder releases it with
+  `release_invoke/1`. With `{:guarded, charge}`, a call that waits, its
+  charge's row is given back at the holder's death too
+  (`Sanctum.Authority.BudgetGuard`).
   """
   @spec step(
           Authority.t(),
           Transition.guest_fn(),
           Transition.target(),
-          :guarded | {:guarded, BudgetGuard.charge()} | :unguarded
+          :guarded | {:guarded, BudgetGuard.charge()}
         ) :: Transition.outcome()
-  def step(%Authority{} = auth, guest_fn, target, hold \\ :unguarded) do
+  def step(%Authority{} = auth, guest_fn, target, hold \\ :guarded) do
     auth
     |> Transition.step(guest_fn, target)
     |> charge_budget(auth, hold)
@@ -64,7 +64,6 @@ defmodule Sanctum.Authority do
       case hold do
         :guarded -> guarded_acquire_invoke(auth)
         {:guarded, charge} -> guarded_acquire_invoke(auth, charge)
-        :unguarded -> try_acquire_invoke(auth)
       end
 
     case acquired do
@@ -80,17 +79,6 @@ defmodule Sanctum.Authority do
   # ============================================================================
 
   @doc """
-  Take one root-keyed invoke-budget slot. Every acquire must be paired with
-  `release_invoke/1` when the work settles — and the process
-  doing the work registers itself with `guard_invoke/1` so a slot whose
-  holder is brutally killed (the cancel and await-timeout paths) is
-  released by the guard's `:DOWN` compensation instead of leaking.
-  """
-  @spec try_acquire_invoke(Authority.t()) :: :ok | {:error, :invoke_budget_exhausted}
-  def try_acquire_invoke(%Authority{budget: %Budget{} = budget}),
-    do: BudgetCounter.try_acquire(budget)
-
-  @doc """
   Take one root-keyed invoke-budget slot held by the calling process,
   guarded in the same call (`Sanctum.Authority.BudgetGuard.acquire/2`):
   no instant exists at which the slot is taken and its holder's death
@@ -100,14 +88,6 @@ defmodule Sanctum.Authority do
           :ok | {:error, :invoke_budget_exhausted}
   def guarded_acquire_invoke(%Authority{budget: %Budget{} = budget}, charge \\ nil),
     do: BudgetGuard.acquire(budget, self(), charge)
-
-  @doc """
-  Register the calling process as the holder of one charged slot — see
-  `Sanctum.Authority.BudgetGuard`.
-  """
-  @spec guard_invoke(Authority.t()) :: :ok
-  def guard_invoke(%Authority{budget: %Budget{} = budget}),
-    do: BudgetGuard.guard(budget, self())
 
   @doc """
   Take over the guard on one charged slot from `from`, the process that

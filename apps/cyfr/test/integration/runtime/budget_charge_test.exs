@@ -16,18 +16,22 @@ defmodule Cyfr.BudgetChargeTest do
   first child failing gives its slot back, so the third is admitted after
   all, and once every child closes the budget holds nothing.
 
+  The slot is guarded from the instant it is taken: a holder killed
+  before anything else ran gives it back.
+
   A root is not a child. A tincture's dependency runs as the root
-  execution (`Opus.Admission.root_edge/4`), so its run holds no slot of
-  its own budget: under a budget of 2 it holds two children at once, and
-  under a budget of 0 it is admitted and its first child is refused. Its
-  run is the attempt a runner holds under the root edge's authority.
+  execution (`Opus.run_root_edge/5`), so its run holds no slot of its own
+  budget: under a budget of 2 it holds two children at once and settles
+  leaving them theirs, and under a budget of 0 it starts and its first
+  child is refused. The dependency is run by a scripted worker, and the
+  test admits its children as that runner does.
   """
 
   use ExUnit.Case, async: false
 
   import Prima.Test.Wait
 
-  alias Cyfr.Test.{AttemptFixtures, FormulaHost, HostCaller}
+  alias Cyfr.Test.{AttemptFixtures, FormulaHost, HostCaller, ScriptedWorker}
   alias Locus.Runtime.Test.NestedExecution, as: Probe
   alias Prima.Authority.Budget
   alias Prima.Authority.Transition
@@ -116,44 +120,86 @@ defmodule Cyfr.BudgetChargeTest do
              Arca.BudgetReservations.charges(Sanctum.Context.actor(ctx), authority.budget.id)
   end
 
-  describe "a root edge" do
-    test "under a budget of 2, its run holds two children at once", %{ctx: ctx} do
-      {run, authority} = root_edge_run!(ctx, 2)
+  test "a holder that dies once its child's slot is taken gives the slot back",
+       %{ctx: ctx, authority: authority} do
+    test = self()
+
+    # The step takes the slot; nothing after it has run when its holder
+    # dies, so only the slot's guard can give it back.
+    {holder, ref} =
+      spawn_monitor(fn ->
+        send(
+          test,
+          {:stepped,
+           Opus.Admission.step_invoke(authority, Probe.probe_ref(), nil,
+             ctx: Sanctum.Context.enter_guest(ctx),
+             guest_fn: :call
+           )}
+        )
+
+        receive do
+          :never -> :ok
+        end
+      end)
+
+    assert_receive {:stepped, {:ok, _decision}}, 10_000
+    assert in_flight(authority) == 1
+
+    Process.exit(holder, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^holder, :killed}
+    wait_until(fn -> in_flight(authority) == 0 end)
+  end
+
+  describe "a root edge's run" do
+    test "under a budget of 2, its dependency holds two children, and its end leaves them their " <>
+           "slots",
+         %{ctx: ctx} do
+      {run, budget, task} = run_root_edge!(ctx, 2)
 
       children = for n <- 1..2, do: admit!(run, n)
-      assert in_flight(authority) == 2
-      assert charged(ctx, authority) == 2
+      assert in_flight(budget) == 2
+      assert charged(ctx, budget) == 2
 
       assert {:error, "guest_error", %{"type" => "resource_limit", "message" => message}} =
                FormulaHost.admit_child(run, Probe.probe_ref(), "call", input(3))
 
       assert message == "Invocation denied: " <> deny()
 
+      # The root settles while its children are outstanding: their slots
+      # and rows stand.
+      assert {:ok, _result} = finish!(run, task)
+      assert in_flight(budget) == 2
+      assert charged(ctx, budget) == 2
+
       for child <- children do
         outcome = AttemptFixtures.outcome(child, "completed", %{"output" => %{"echoed" => true}})
         assert {:ok, _recorded} = FormulaHost.call(child, :complete, %{"outcome" => outcome})
       end
 
-      wait_until(fn -> in_flight(authority) == 0 and charged(ctx, authority) == 0 end)
+      wait_until(fn -> in_flight(budget) == 0 and charged(ctx, budget) == 0 end)
     end
 
-    test "under a budget of 0, it is admitted and its first child is refused", %{ctx: ctx} do
-      {run, authority} = root_edge_run!(ctx, 0)
-      assert in_flight(authority) == 0
+    test "under a budget of 0, its dependency starts and its first child is refused",
+         %{ctx: ctx} do
+      {run, budget, task} = run_root_edge!(ctx, 0)
+      assert in_flight(budget) == 0
 
       assert {:error, "guest_error", %{"type" => "resource_limit", "message" => message}} =
                FormulaHost.admit_child(run, Probe.probe_ref(), "call", input(1))
 
       assert message == "Invocation denied: " <> deny()
-      assert charged(ctx, authority) == 0
+      assert charged(ctx, budget) == 0
+      assert {:ok, _result} = finish!(run, task)
+      assert in_flight(budget) == 0
     end
   end
 
-  # A page whose consent gives its root a budget of `cap`, and the run of
-  # its dependency, the nested probe, as the runner that runs it holds it:
-  # the attempt of the root execution, under the root edge's authority and
-  # holding its reservation.
-  defp root_edge_run!(ctx, cap) do
+  # A page whose consent gives its root a budget of `cap`, and its
+  # dependency, the nested probe, run through the page's route
+  # (`Opus.run_root_edge/5`) by a scripted worker that holds it once it
+  # attached. Answers the dependency's attempt as its runner holds it, the
+  # root's budget as its reservation names it, and the run's task.
+  defp run_root_edge!(ctx, cap) do
     name = "budget-page-#{System.unique_integer([:positive])}"
     node = "reagent:local.#{name}"
 
@@ -198,15 +244,31 @@ defmodule Cyfr.BudgetChargeTest do
         }
       )
 
-    assert {:ok, %{decision: %{authority: authority}}} =
-             Opus.Admission.root_edge(ctx, node, Probe.probe_ref(), route: :protected)
+    start_supervised!(
+      {ScriptedWorker,
+       ref: [Probe.probe_ref()], script: [{:hold, self()}, {:output, %{"done" => true}}]}
+    )
 
-    assert authority.budget.cap == cap
+    task =
+      Task.async(fn ->
+        Opus.run_root_edge(ctx, node, Probe.probe_ref(), %{}, route: :protected)
+      end)
 
-    run =
-      FormulaHost.attached!(ctx: ctx, authority: authority, component_ref: Probe.probe_ref())
+    assert_receive {:scripted_probe, player, root_id}, 30_000
+    Process.put({:player, root_id}, player)
 
-    {run, authority}
+    reservation =
+      Arca.Repo.get_by!(Arca.Schemas.BudgetReservation, root_execution_id: root_id)
+
+    assert reservation.cap == cap
+
+    {FormulaHost.current!(ctx.athanor_id, root_id), Budget.new(cap, reservation.id), task}
+  end
+
+  # The held dependency let go: it answers, and the root settles.
+  defp finish!(run, task) do
+    send(Process.get({:player, run.execution_id}), :continue)
+    Task.await(task, 30_000)
   end
 
   defp deny, do: Transition.deny_message(:invoke_budget_exhausted)
@@ -225,8 +287,11 @@ defmodule Cyfr.BudgetChargeTest do
   defp search(formula),
     do: FormulaHost.tool_call(formula, "component", "search", %{"query" => "probe"}, "call")
 
-  defp in_flight(authority), do: Sanctum.TestContext.invoke_budget(authority).in_flight
+  defp in_flight(held), do: Sanctum.TestContext.invoke_budget(held).in_flight
 
-  defp charged(ctx, authority),
-    do: Arca.BudgetReservations.lookup(Sanctum.Context.actor(ctx), authority.budget.id).charged
+  defp charged(ctx, held),
+    do: Arca.BudgetReservations.lookup(Sanctum.Context.actor(ctx), budget(held).id).charged
+
+  defp budget(%Prima.Authority{budget: budget}), do: budget
+  defp budget(%Budget{} = budget), do: budget
 end

@@ -100,4 +100,57 @@ defmodule Opus.ChargeTest do
     assert {:ok, [%{id: "other"}]} =
              Arca.BudgetReservations.charges(Sanctum.Context.actor(ctx), auth.budget.id)
   end
+
+  test "a refused charge gives its slot back through its guard, so its holder's end frees no other",
+       %{ctx: ctx, auth: auth, root_id: root_id, attempt: attempt} do
+    test = self()
+
+    # Another holder keeps one slot of the same budget.
+    sibling =
+      spawn(fn ->
+        :ok = Sanctum.Authority.guarded_acquire_invoke(auth)
+        send(test, :held)
+
+        receive do
+          :never -> :ok
+        end
+      end)
+
+    assert_receive :held
+
+    :ok =
+      Arca.BudgetReservations.charge(
+        Sanctum.Context.actor(ctx),
+        auth.budget.id,
+        %{id: "other", attempt: attempt, generation: 0, holder_execution_id: nil},
+        1
+      )
+
+    {holder, ref} =
+      spawn_monitor(fn ->
+        send(
+          test,
+          {:refused,
+           Opus.run_child(auth, "reagent:local.ta:1.0.0", nil, %{},
+             ctx: ctx,
+             attempt: attempt,
+             parent_execution_id: root_id,
+             root_execution_id: root_id,
+             declared_needs: [],
+             guest_fn: :call
+           )}
+        )
+      end)
+
+    assert_receive {:refused, {:error, {:invoke_denied, :invoke_budget_exhausted}}}, 10_000
+    assert_receive {:DOWN, ^ref, :process, ^holder, :normal}
+
+    # The guard has taken the holder's end: a guard left behind would give
+    # back a second slot, the sibling's.
+    _ = :sys.get_state(Sanctum.Authority.BudgetGuard)
+    assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
+
+    Process.exit(sibling, :kill)
+    Prima.Test.Wait.wait_until(fn -> Sanctum.TestContext.invoke_budget(auth).in_flight == 0 end)
+  end
 end
