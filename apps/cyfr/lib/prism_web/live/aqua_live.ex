@@ -861,26 +861,65 @@ defmodule PrismWeb.AquaLive do
     end
   end
 
-  # The sentence for a consent that no longer answers, named by its source;
-  # each action it lacks by the words the action is declared with.
-  defp consent_warning(ref, {:drifted, missing}) do
-    shown = missing |> Enum.take(4) |> Enum.map_join(", ", &action_words/1)
-    rest = if length(missing) > 4, do: " and #{length(missing) - 4} more", else: ""
-
-    count =
-      case missing do
-        [_one] -> "one action the shipped manifest grants is"
-        _many -> "#{length(missing)} actions the shipped manifest grants are"
+  # The sentence for a consent that leaves out part of what its source
+  # asks for, named by its source: each of its own actions by the words it
+  # is declared with, each component it runs on by its name, and how to
+  # add them: the grant's sheet, opened again, opens them unticked and
+  # marked not in the grant.
+  defp consent_warning(ref, {:narrowed, %{actions: actions, parts: parts}}) do
+    {them, refused} =
+      case {actions, parts} do
+        {[_one], []} -> {"it", "a call to it is"}
+        {[], [_one]} -> {"it", "a call that needs it is"}
+        {[], _parts} -> {"them", "a call that needs them is"}
+        _several -> {"them", "a call to one is"}
       end
 
-    "This athanor consented to an older #{short_ref(ref)}: #{count} not in its consent " <>
-      "(#{shown}#{rest}), so a call to one is refused until you consent again."
+    "Your grant for #{source_name(ref)} leaves out " <>
+      Enum.join(left_out_words(actions) ++ part_words(parts), " and ") <>
+      ", so #{refused} refused. To allow #{them}, press Grant again and tick #{them}."
   end
 
   defp consent_warning(ref, :stale) do
     "What #{short_ref(ref)} uses changed since this athanor consented — a capability, the " <>
       "model it runs on or a component it calls — so it cannot run until you consent again."
   end
+
+  defp left_out_words([]), do: []
+
+  defp left_out_words(actions) do
+    shown = actions |> Enum.take(4) |> Enum.map_join(", ", &action_words/1)
+    rest = if length(actions) > 4, do: " and #{length(actions) - 4} more", else: ""
+
+    count =
+      case actions do
+        [_one] -> "one action"
+        _many -> "#{length(actions)} actions"
+      end
+
+    ["#{count} it asks for (#{shown}#{rest})"]
+  end
+
+  defp part_words([]), do: []
+  defp part_words([part]), do: ["part of what its component #{part_name(part)} asks for"]
+
+  defp part_words(parts),
+    do: ["part of what its components #{Enum.map_join(parts, " and ", &part_name/1)} ask for"]
+
+  # A component by its own name, the last of its ref's segments.
+  defp part_name(ref) do
+    case String.split(ref, ":") do
+      [_type, name | _version] -> name |> String.split(".", parts: 2) |> List.last()
+      _unread -> ref
+    end
+  end
+
+  # Aqua by the name the page gives it; any other source by its own.
+  defp source_name(ref) do
+    if ref == Prima.AgentRef.soul_ref(), do: "Aqua", else: short_ref(ref)
+  end
+
+  defp action_words("native_search"), do: "Search"
 
   defp action_words(name) do
     case String.split(name, ".", parts: 2) do
@@ -891,7 +930,8 @@ defmodule PrismWeb.AquaLive do
 
   @doc """
   What the athanor's consent status says: one row per formula or agent
-  whose consent no longer answers, each with its re-consent button, or —
+  whose consent no longer answers or leaves out actions it asks for, each
+  with its Grant again, which opens its grant, or —
   when the status could not be read — one line that says so and offers
   nothing to press, so an outage never reads as "all consents current".
   """
@@ -928,7 +968,7 @@ defmodule PrismWeb.AquaLive do
         phx-value-ref={ref}
         class="shrink-0 rounded bg-amber-700 hover:bg-amber-600 px-2 py-1 text-[11px] font-medium text-white"
       >
-        Re-consent
+        Grant again
       </button>
     </div>
     """

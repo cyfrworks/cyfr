@@ -153,9 +153,13 @@ defmodule Aqua do
   @spec offerings(Context.t(), [String.t()], [String.t()]) :: Aqua.Loop.Turn.offerings()
   defdelegate offerings(ctx, tools, servers), to: Aqua.Loop.Turn
 
+  @doc "What of Aqua's list its grant leaves out. See `Aqua.ConsentStatus.soul_left_out/2`."
+  @spec left_out_of_grant(Context.t(), [String.t()]) :: [String.t()]
+  defdelegate left_out_of_grant(ctx, tools), to: ConsentStatus, as: :soul_left_out
+
   @doc "Every local source whose consent no longer answers. See `Aqua.ConsentStatus.stale_refs/1`."
   @spec stale_consent_refs(Context.t()) ::
-          {:ok, [{String.t(), :stale | {:drifted, [String.t()]}}]}
+          {:ok, [{String.t(), :stale | {:narrowed, ConsentStatus.gaps()}}]}
           | {:error, ConsentStatus.refusal()}
   defdelegate stale_consent_refs(ctx), to: ConsentStatus, as: :stale_refs
 

@@ -4706,6 +4706,141 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # The walk's path. A permission switched off and granted is refused, as
+    # it should be. Switched on again, its switch says it is on and not in
+    # the grant; the grant, opened again, opens its boxes unticked, as the
+    # grant it replaces left them, and marks them not in the grant, with a
+    # line saying that granting as it stands leaves them out. Granted as it
+    # stands, the page names at once what the grant left out and how to add
+    # it; given again with them ticked, the grant gives them back.
+    test "a permission switched off and granted, then on, says it is not granted until it is " <>
+           "ticked and granted",
+         %{conn: conn, ctx: ctx} do
+      soul_on_open!(ctx)
+      before = soul_authority!(ctx)
+      schedule = schedule_actions(before)
+      assert length(schedule) == 7
+      assert Prima.Authority.Transition.tool_granted?(before, "schedule", "create")
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      group = "#aqua-group-family-schedule"
+
+      view |> element(group <> "-switch") |> render_click()
+      grant_as_it_opens!(view, ctx, "#aqua-may-use")
+      refute Prima.Authority.Transition.tool_granted?(soul_authority!(ctx), "schedule", "create")
+
+      view |> element(group <> "-switch") |> render_click()
+      says_not_granted!(view, group, 7)
+
+      open_grant!(view, "#aqua-may-use")
+      assert Enum.sort(marked(view)) == unticked_on(schedule, "agent:local.aqua")
+
+      assert texts(view, ~s(#system-layer-dialog [data-test="grant-leaves-out"])) == [
+               "Grant as it stands leaves out the 7 things marked not in your grant. " <>
+                 "Tick them to allow them."
+             ]
+
+      confirm_grant!(view, ctx)
+      refute Prima.Authority.Transition.tool_granted?(soul_authority!(ctx), "schedule", "create")
+
+      shown =
+        schedule
+        |> Enum.take(4)
+        |> Enum.map_join(", ", &apply(Aqua, :action_title, String.split(&1, ".", parts: 2)))
+
+      banner = ~s([id="aqua-consent-drift-agent:local.aqua"])
+
+      settled(
+        fn ->
+          texts(view, banner <> " p") == [
+            "Your grant for Aqua leaves out 7 actions it asks for (#{shown} and 3 more), " <>
+              "so a call to one is refused. To allow them, press Grant again and tick them."
+          ]
+        end,
+        "the banner naming what the grant left out"
+      )
+
+      refute render(view) =~ "older"
+      says_not_granted!(view, group, 7)
+
+      open_grant!(view, banner)
+      assert Enum.sort(marked(view)) == unticked_on(schedule, "agent:local.aqua")
+      tick_marked!(view)
+      refute has_element?(view, ~s(#system-layer-dialog [data-test="grant-leaves-out"]))
+      confirm_grant!(view, ctx)
+
+      assert soul_authority!(ctx).resources == before.resources
+      settled(fn -> not has_element?(view, banner) end, "nothing left out")
+      settled(fn -> texts(view, group <> "-switch") == ["On"] end, "the switch on and granted")
+      refute has_element?(view, group <> ~s( [data-test="aqua-not-granted"]))
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # The Files and Storage switches both off take the files catalyst, the
+    # component their actions run on, out of what Aqua uses. Both on again,
+    # the grant opens their actions and that component's folders and
+    # actions unticked and marked; granted as it stands, the page names
+    # both; given again with every mark ticked, Aqua has its actions and
+    # the component what it held before.
+    test "the Files switches off and granted, then on, name the component they run on until " <>
+           "it is ticked and granted",
+         %{conn: conn, ctx: ctx} do
+      soul_on_open!(ctx)
+      before = soul_authority!(ctx)
+      part = files_part!(ctx)
+      files = Enum.filter(before.resources.tools, &String.starts_with?(&1, ~w(files. storage.)))
+      assert Prima.Authority.Transition.tool_granted?(before, "files", "list")
+      assert part.resources["storage"]["paths"] != []
+
+      {view, _html} = mount_athanor(conn, "/aqua")
+      groups = ~w(#aqua-group-family-files #aqua-group-family-storage)
+
+      for group <- groups, do: view |> element(group <> "-switch") |> render_click()
+      grant_as_it_opens!(view, ctx, "#aqua-may-use")
+      refute Prima.Authority.Transition.tool_granted?(soul_authority!(ctx), "files", "list")
+      assert files_part_held(ctx) == :none
+
+      for group <- groups, do: view |> element(group <> "-switch") |> render_click()
+      for group <- groups, do: says_not_granted!(view, group, nil)
+
+      open_grant!(view, "#aqua-may-use")
+      storage = part.resources["storage"]
+
+      part_values = storage["paths"] ++ storage["actions"]
+
+      assert Enum.sort(marked(view)) ==
+               Enum.sort(
+                 unticked_on(files, "agent:local.aqua") ++ unticked_on(part_values, part.node)
+               )
+
+      confirm_grant!(view, ctx)
+      banner = ~s([id="aqua-consent-drift-agent:local.aqua"])
+
+      opening = "Your grant for Aqua leaves out #{length(files)} actions it asks for ("
+
+      closing =
+        " and part of what its component files asks for, so a call to one is refused. " <>
+          "To allow them, press Grant again and tick them."
+
+      settled(
+        fn ->
+          match?([sentence] when is_binary(sentence), texts(view, banner <> " p")) and
+            String.starts_with?(hd(texts(view, banner <> " p")), opening) and
+            String.ends_with?(hd(texts(view, banner <> " p")), closing)
+        end,
+        "the banner naming the actions and the component"
+      )
+
+      open_grant!(view, banner)
+      tick_marked!(view)
+      confirm_grant!(view, ctx)
+
+      assert soul_authority!(ctx).resources == before.resources
+      assert files_part!(ctx) == part
+      settled(fn -> not has_element?(view, banner) end, "nothing left out")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # A switch writes only a key this page lists for the athanor, and
     # means what the person chose: a press in a tab that still shows the
     # old state is the same choice, not its undoing.
@@ -5618,6 +5753,156 @@ defmodule PrismWeb.AquaLiveTest do
           )
 
     :ok
+  end
+
+  # The authority a turn of Aqua's would pin now.
+  defp soul_authority!(ctx) do
+    {:ok, authority} = Opus.authority_for(ctx, :default, Prima.AgentRef.soul_ref())
+    authority
+  end
+
+  defp schedule_actions(authority),
+    do: Enum.filter(authority.resources.tools, &String.starts_with?(&1, "schedule."))
+
+  # A group's switch and its line once the judgement read the grant: on,
+  # and not in the grant, with the way to grant it; `count` of its entries
+  # so, nil for any.
+  defp says_not_granted!(view, group, count) do
+    settled(
+      fn -> texts(view, group <> "-switch") in [["On, not granted"], ["Some, not granted"]] end,
+      "the switch on and not granted"
+    )
+
+    [line] = texts(view, group <> ~s( [data-test="aqua-not-granted"]))
+
+    if count,
+      do:
+        assert(
+          line ==
+            "#{count} switched on are not in your grant: to allow them, press Grant again " <>
+              "and tick them."
+        ),
+      else: assert(line =~ "switched on are not in your grant: to allow them, press Grant again")
+  end
+
+  # The grant, opened by the Grant again inside `where` (the block's grant
+  # line or the page's banner).
+  defp open_grant!(view, where) do
+    again = where <> " button[phx-click=open_consent]"
+    settled(fn -> has_element?(view, again, "Grant again") end, "Grant again offered")
+    view |> element(again, "Grant again") |> render_click()
+    assert has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
+  end
+
+  # Grant pressed on the open sheet, as it stands: the grant lands as a new
+  # revision of Aqua's one profile.
+  defp confirm_grant!(view, ctx) do
+    [{_profile, %{revision: was}, _refs}] = aqua_grant!(Sanctum.Context.actor(ctx))
+    view |> element(~s(#system-layer-dialog button[phx-click="confirm"])) |> render_click()
+
+    settled(
+      fn ->
+        match?(
+          [{_profile, %{revision: now}, _refs}] when now == was + 1,
+          aqua_grant!(Sanctum.Context.actor(ctx))
+        )
+      end,
+      "the grant given"
+    )
+
+    settled(
+      fn -> not has_element?(view, ~s(#system-layer-dialog [data-kind="grant"])) end,
+      "the sheet closed"
+    )
+  end
+
+  defp grant_as_it_opens!(view, ctx, where) do
+    open_grant!(view, where)
+    confirm_grant!(view, ctx)
+  end
+
+  # Each of `values` on `node` as `marked/1` reads it unticked, sorted.
+  defp unticked_on(values, node), do: values |> Enum.map(&{node, &1, false}) |> Enum.sort()
+
+  # Each value the open sheet marks not in the grant, by its node, with
+  # whether its box is ticked, in the sheet's order.
+  defp marked(view) do
+    for label <- sheet_values(view), label.marked?, do: {label.node, label.value, label.on?}
+  end
+
+  # Tick, one at a time, each box the sheet marks not in the grant and
+  # holds unticked, each tick previewed before the next.
+  defp tick_marked!(view) do
+    case Enum.find(sheet_values(view), &(&1.marked? and not &1.on?)) do
+      nil ->
+        :ok
+
+      box ->
+        view |> element(box.selector) |> render_click()
+        settled(fn -> has_element?(view, box.selector <> "[checked]") end, "#{box.value} ticked")
+        tick_marked!(view)
+    end
+  end
+
+  defp sheet_values(view) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#system-layer-dialog label.consent-sheet__value")
+    |> Enum.flat_map(fn label ->
+      case LazyHTML.query(label, "input[type=checkbox]") |> Enum.to_list() do
+        [input] ->
+          attr = fn name -> input |> LazyHTML.attribute(name) |> List.first() end
+
+          selector =
+            ~s(#system-layer-dialog input[phx-click="#{attr.("phx-click")}"]) <>
+              ~s([phx-value-node="#{attr.("phx-value-node")}"]) <>
+              ~s([phx-value-choice="#{attr.("phx-value-choice")}"]) <>
+              if(attr.("phx-value-field"),
+                do: ~s([phx-value-field="#{attr.("phx-value-field")}"]),
+                else: ""
+              )
+
+          [
+            %{
+              node: attr.("phx-value-node"),
+              value: attr.("phx-value-choice"),
+              on?: attr.("checked") != nil,
+              marked?: Enum.count(LazyHTML.query(label, ~s([data-test="grant-not-held"]))) == 1,
+              selector: selector
+            }
+          ]
+
+        [] ->
+          []
+      end
+    end)
+  end
+
+  # What Aqua's grant holds for the files catalyst, the part the Files and
+  # Storage actions run on: its resources and limits, or :none once the
+  # grant no longer reaches it.
+  defp files_part_held(ctx) do
+    [{_profile, head, _refs}] = aqua_grant!(Sanctum.Context.actor(ctx))
+    %{"nodes" => nodes} = Jason.decode!(head.resolved_policy)
+    soul = Prima.AgentRef.soul_ref()
+
+    case Enum.filter(Map.keys(nodes), &String.starts_with?(&1, "catalyst:local.files")) do
+      [] ->
+        :none
+
+      [node] ->
+        %{
+          node: node,
+          resources: Sanctum.Consent.BlobBuilder.node_resources(nodes, soul, node),
+          limits: nodes[node]["limits"]
+        }
+    end
+  end
+
+  defp files_part!(ctx) do
+    %{} = held = files_part_held(ctx)
+    held
   end
 
   # Aqua's grant as it is stored: each of its profiles with the head

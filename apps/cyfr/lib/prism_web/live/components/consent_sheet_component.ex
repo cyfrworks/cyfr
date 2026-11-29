@@ -1431,6 +1431,7 @@ defmodule PrismWeb.ConsentSheetComponent do
               :for={row <- rows}
               row={row}
               ask={ask_row(@plan, kind, row["node"])}
+              not_held={not_held(@plan, kind, row["node"])}
               myself={@myself}
               approving?={@approving?}
               refusal={@refusal}
@@ -1441,6 +1442,15 @@ defmodule PrismWeb.ConsentSheetComponent do
               now={@now}
             />
           </div>
+
+          <p
+            :if={left_out(@plan, @shown) != []}
+            role="note"
+            class="text-xs text-amber-300"
+            data-test="grant-leaves-out"
+          >
+            {left_out_line(left_out(@plan, @shown))}
+          </p>
 
           <div
             :if={@approving? and removed(@preview) != []}
@@ -2037,6 +2047,7 @@ defmodule PrismWeb.ConsentSheetComponent do
 
   attr :row, :map, required: true
   attr :ask, :map, default: nil
+  attr :not_held, :map, default: %{}
   attr :myself, :any, required: true
   attr :approving?, :boolean, required: true
   attr :refusal, :map, default: nil
@@ -2139,6 +2150,7 @@ defmodule PrismWeb.ConsentSheetComponent do
             checked={on?}
           />
           <span class="font-mono">{value}</span>
+          <.not_held :if={value in Map.get(@not_held, field, [])} />
         </label>
         <form
           :if={@controls? and field == "domains" and wildcard_host?(@ask)}
@@ -2225,6 +2237,7 @@ defmodule PrismWeb.ConsentSheetComponent do
             checked={on?}
           />
           <span class="font-mono">{tool}</span>
+          <.not_held :if={tool in Map.get(@not_held, "tools", [])} />
         </label>
       </div>
       <.refusal refusal={@refusal} at={{"tools", @row["node"]}} />
@@ -2355,6 +2368,14 @@ defmodule PrismWeb.ConsentSheetComponent do
     >
       {@refusal.message}
     </p>
+    """
+  end
+
+  # The mark on a value the ask names and the grant this one replaces does
+  # not hold: opened unticked, so granting without ticking it leaves it out.
+  defp not_held(assigns) do
+    ~H"""
+    <span class="text-[11px] text-amber-300" data-test="grant-not-held">not in your grant</span>
     """
   end
 
@@ -2602,6 +2623,64 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp removed_entry(%{"entry_id" => id}), do: id
   defp removed_entry(%{"share_id" => id}), do: id
   defp removed_entry(%{"via" => label}), do: "the key its '#{label}' profile lent"
+
+  # Per field of a node's row, what the ask names and the grant a re-grant
+  # opens over does not hold: the plan's `head_narrowing` names, field by
+  # field, what that grant holds within the ask, so the rest of the ask is
+  # what it does not hold, the boxes the sheet opens unticked. A field it
+  # does not name the grant holds whole, and a first grant names none. A
+  # wildcard tools ask is one box, every tool or none, and is not marked.
+  defp not_held(plan, "tools", node) do
+    if asked_tools(plan, node) == wildcard(), do: %{}, else: held_out(plan, "tools", node)
+  end
+
+  defp not_held(plan, kind, node) when kind in ["egress", "storage"],
+    do: held_out(plan, kind, node)
+
+  defp not_held(_plan, _kind, _node), do: %{}
+
+  defp held_out(plan, kind, node) do
+    narrowing = field(plan, :head_narrowing)
+
+    for name <- row_fields(kind),
+        held = held_within_ask(narrowing, node, kind, name),
+        is_list(held),
+        into: %{},
+        do: {name, asked_values(plan, node, kind, name) -- held}
+  end
+
+  defp row_fields("tools"), do: ["tools"]
+  defp row_fields(kind), do: Map.fetch!(@set_fields, kind)
+
+  defp held_within_ask(%{} = narrowing, node, "tools", "tools"),
+    do: narrowing |> Map.get(node, %{}) |> Map.get("tools")
+
+  defp held_within_ask(%{} = narrowing, node, kind, field),
+    do: narrowing |> Map.get(node, %{}) |> Map.get(kind, %{}) |> Map.get(field)
+
+  defp held_within_ask(_none, _node, _kind, _field), do: nil
+
+  # What the sheet would grant as it stands leaves out of the ask and the
+  # grant it replaces does not hold: each value marked not in the grant
+  # whose box is unticked.
+  defp left_out(plan, shown) do
+    for {kind, rows} <- shown,
+        row <- rows,
+        {field, values} <- not_held(plan, kind, row["node"]),
+        value <- values,
+        value not in (row["values"][field] || []),
+        do: value
+  end
+
+  defp left_out_line([_one]),
+    do:
+      "Grant as it stands leaves out the one thing marked not in your grant. " <>
+        "Tick it to allow it."
+
+  defp left_out_line(values),
+    do:
+      "Grant as it stands leaves out the #{length(values)} things marked not in your grant. " <>
+        "Tick them to allow them."
 
   # Each value the ask names, and each the grant holds, with whether the
   # grant holds it.

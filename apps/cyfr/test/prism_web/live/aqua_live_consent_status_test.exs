@@ -3,10 +3,11 @@
 
 defmodule PrismWeb.AquaLiveConsentStatusTest do
   @moduledoc """
-  What the Aqua page says about consent: a row and a re-consent button per
-  source whose consent no longer answers, nothing when none drifted, and
-  — when the status could not be read — one line that says so and offers
-  nothing to press. An outage never reads as "all consents current".
+  What the Aqua page says about consent: a row and a Grant again per
+  source whose consent no longer answers or leaves out actions it asks
+  for, nothing when none does, and — when the status could not be read —
+  one line that says so and offers nothing to press. An outage never
+  reads as "all consents current".
   """
 
   use ExUnit.Case, async: true
@@ -15,48 +16,67 @@ defmodule PrismWeb.AquaLiveConsentStatusTest do
 
   alias PrismWeb.AquaLive
 
-  test "an unreadable status is one line, with no re-consent button" do
+  test "an unreadable status is one line, with no Grant again" do
     for refused <- [:unavailable, :corrupt, :forbidden] do
       html = render_component(&AquaLive.consent_status/1, stale_consents: {:error, refused})
 
       assert html =~ "Consent status unavailable"
       assert [_one] = Regex.scan(~r/role="status"/, html)
-      refute html =~ "Re-consent"
+      refute html =~ "Grant again"
       refute html =~ "open_consent"
     end
   end
 
-  test "each stale or drifted source is a row with its own re-consent button" do
+  # A source whose ask moved since its consent, a seed upgrade among the
+  # ways, reads as changed and cannot run.
+  test "a stale source is a row saying what it uses changed, with its own Grant again" do
     html =
       render_component(&AquaLive.consent_status/1,
-        stale_consents:
-          {:ok,
-           [
-             {"formula:local.uses-remote", :stale},
-             {"agent:local.aqua", {:drifted, ["notes.keep"]}}
-           ]}
+        stale_consents: {:ok, [{"formula:local.uses-remote", :stale}]}
       )
 
-    assert html =~ ~s(id="aqua-consent-drift-formula:local.uses-remote")
-    assert html =~ ~s(id="aqua-consent-drift-agent:local.aqua")
-
-    assert html =~
+    assert texts(html, ~s([id="aqua-consent-drift-formula:local.uses-remote"] p)) == [
              "What uses-remote uses changed since this athanor consented — a capability, the " <>
                "model it runs on or a component it calls — so it cannot run until you consent again."
+           ]
 
-    refute html =~ "install"
-    assert html =~ "(#{Aqua.action_title("notes", "keep")})"
-    refute html =~ "notes.keep"
-    assert [_, _] = Regex.scan(~r/Re-consent/, html)
+    button = ~s(button[phx-click="open_consent"][phx-value-ref="formula:local.uses-remote"])
+    assert texts(html, button) == ["Grant again"]
+
     refute html =~ "Consent status unavailable"
   end
 
-  test "a drift past four actions names four and counts the rest" do
+  # A grant that answers for its source but left actions out says which,
+  # in the words each is declared with, and how to add them; never that
+  # the athanor consented to an older source.
+  test "a narrowed grant is a row naming what it leaves out and how to add it" do
+    html =
+      render_component(&AquaLive.consent_status/1,
+        stale_consents:
+          {:ok, [{"agent:local.aqua", {:narrowed, %{actions: ["notes.keep"], parts: []}}}]}
+      )
+
+    assert texts(html, ~s([id="aqua-consent-drift-agent:local.aqua"] p)) == [
+             "Your grant for Aqua leaves out one action it asks for " <>
+               "(#{Aqua.action_title("notes", "keep")}), so a call to it is refused. " <>
+               "To allow it, press Grant again and tick it."
+           ]
+
+    button = ~s(button[phx-click="open_consent"][phx-value-ref="agent:local.aqua"])
+    assert texts(html, button) == ["Grant again"]
+
+    refute html =~ "older"
+    refute html =~ "notes.keep"
+  end
+
+  test "a narrowed grant past four actions names four, counts the rest, and names a formula " <>
+         "by its name" do
     missing = ~w(notes.keep notes.pin notes.list notes.read notes.forget notes.search)
 
     html =
       render_component(&AquaLive.consent_status/1,
-        stale_consents: {:ok, [{"agent:local.aqua", {:drifted, missing}}]}
+        stale_consents:
+          {:ok, [{"formula:local.keeper", {:narrowed, %{actions: missing, parts: []}}}]}
       )
 
     shown =
@@ -64,21 +84,60 @@ defmodule PrismWeb.AquaLiveConsentStatusTest do
       |> Enum.take(4)
       |> Enum.map_join(", ", &apply(Aqua, :action_title, String.split(&1, ".")))
 
-    assert html =~ "(#{shown} and 2 more)"
+    assert texts(html, ~s([id="aqua-consent-drift-formula:local.keeper"] p)) == [
+             "Your grant for keeper leaves out 6 actions it asks for (#{shown} and 2 more), " <>
+               "so a call to one is refused. To allow them, press Grant again and tick them."
+           ]
+  end
+
+  # A component the source runs on whose grant leaves out what it asks
+  # for is named beside the actions, or alone.
+  test "a narrowed grant names each component it runs on that its grant leaves part of out" do
+    html =
+      render_component(&AquaLive.consent_status/1,
+        stale_consents:
+          {:ok,
+           [
+             {"agent:local.aqua",
+              {:narrowed, %{actions: ["files.list"], parts: ["catalyst:local.files"]}}},
+             {"formula:local.fetcher",
+              {:narrowed, %{actions: [], parts: ["catalyst:local.files", "catalyst:local.http"]}}}
+           ]}
+      )
+
+    assert texts(html, ~s([id="aqua-consent-drift-agent:local.aqua"] p)) == [
+             "Your grant for Aqua leaves out one action it asks for " <>
+               "(#{Aqua.action_title("files", "list")}) and part of what its component files " <>
+               "asks for, so a call to one is refused. To allow them, press Grant again and " <>
+               "tick them."
+           ]
+
+    assert texts(html, ~s([id="aqua-consent-drift-formula:local.fetcher"] p)) == [
+             "Your grant for fetcher leaves out part of what its components files and http " <>
+               "ask for, so a call that needs them is refused. To allow them, press Grant " <>
+               "again and tick them."
+           ]
   end
 
   test "nothing stale renders nothing" do
     html = render_component(&AquaLive.consent_status/1, stale_consents: {:ok, []})
 
-    refute html =~ "Re-consent"
+    refute html =~ "Grant again"
     refute html =~ "Consent status unavailable"
+  end
+
+  defp texts(html, selector) do
+    html
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(selector)
+    |> Enum.map(&(&1 |> LazyHTML.text() |> String.split() |> Enum.join(" ")))
   end
 end
 
 defmodule PrismWeb.AquaLiveConsentStatusTest.GrantTest do
   @moduledoc """
   The consent the Aqua page asks for (`open_consent`, which its
-  re-consent rows and its setup's steps both send) opens on the plan's
+  consent status rows and its setup's steps both send) opens on the plan's
   suggestion: the model's one key is bound before the person does
   anything, and that is what the grant commits.
   """
