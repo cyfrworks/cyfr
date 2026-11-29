@@ -52,7 +52,7 @@ func (r *restoreScenario) shortLog() []string {
 func (r *restoreScenario) stackWrites() []string {
 	var writes []string
 	for _, line := range r.namedLog() {
-		if strings.HasPrefix(line, "run ") && strings.Contains(line, " --name NAME ") && strings.Contains(line, "DAC_OVERRIDE") {
+		if strings.HasPrefix(line, "run ") && strings.Contains(line, " --name NAME ") && strings.Contains(line, " --label "+restoreWriteLabel+"=") {
 			writes = append(writes, line)
 		}
 	}

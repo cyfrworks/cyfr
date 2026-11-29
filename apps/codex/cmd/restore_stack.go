@@ -76,7 +76,7 @@ type restoreWrite struct {
 // server resolves them (dbReal), and whether it is there.
 func (r *restorer) placeRestoredDatabase() error {
 	c := r.config
-	if c.adapter != "sqlite" && c.storage != "local" {
+	if c.adapter != "sqlite" && c.storage != "local" && c.kept == nil {
 		return nil
 	}
 	if err := r.haveImage(); err != nil {
@@ -84,6 +84,15 @@ func (r *restorer) placeRestoredDatabase() error {
 	}
 	if err := r.makeSources(); err != nil {
 		return err
+	}
+	// Whether the folders programs keep are there is read before anything
+	// is replaced: one that cannot be told refuses the restore here.
+	if c.kept != nil {
+		there, err := r.keptThere(context.WithoutCancel(r.ctx))
+		if err != nil {
+			return err
+		}
+		r.keptPresent = there
 	}
 	if c.adapter != "sqlite" {
 		return nil
@@ -193,6 +202,13 @@ func targets(mounts []composeMount) []string {
 // left as it is, a stack that ran having made it.
 func (r *restorer) makeSources() error {
 	c := r.config
+	if k := c.kept; k != nil && k.mount.Type == "bind" {
+		made, err := makeAbsent(k.mount.Source, false)
+		r.made = append(r.made, made...)
+		if err != nil {
+			return fmt.Errorf("cyfr restore could not make %s, the folder the folders programs keep are mounted from, which is not there (%v)", k.mount.Source, err)
+		}
+	}
 	storage, database := c.writableMounts()
 	writable := append(storage, database...)
 	for _, m := range writable {
