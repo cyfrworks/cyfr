@@ -19,7 +19,7 @@
 #                            programs CYFR registers (`mcp_servers` rows
 #                            with transport `stdio` or `pipe`), one owner
 #                            a row; its one state is the kept homes on its
-#                            `homes` volume, which no backup holds.
+#                            `homes` volume, which every snapshot holds whole.
 #                 No role holds tenant state, and none sees another's key,
 #                 processes, files, port or spawns.
 #   locus-guard — Locus's egress guard: the same image running
@@ -168,6 +168,12 @@ services:
       locus:
         ipv4_address: 172.16.231.2
     restart: unless-stopped
+    # A core limit of 1, for the reason the locus service's says: cyfr's
+    # memory holds the decrypted credentials and every signed-in session.
+    ulimits:
+      core:
+        soft: 1
+        hard: 1
     # The endpoints drain connections for up to 30s on shutdown; compose's
     # default 10s grace would SIGKILL mid-drain.
     stop_grace_period: 40s
@@ -278,6 +284,22 @@ services:
     read_only: true
     ipc: none
     restart: unless-stopped
+    # A core limit of 1, soft and hard, for every process in the container,
+    # the health probe and anything `docker exec` starts among them: at 1 the
+    # kernel writes no core file, and pipes nothing to the host's core
+    # collector where the host's kernel.core_pattern is a pipe (Ubuntu's
+    # apport, systemd-coredump), which at 0 is given a crashing process's
+    # whole memory. cyfr-locus and the guard set the same limit first at
+    # their start, and refuse to start where the container's hard core
+    # limit is 0, which cannot be raised to 1: set by these ulimits, the
+    # engine's default-ulimits (daemon.json) or LimitCORE in its own unit.
+    # No core limit keeps the memory from a host whose kernel.core_pattern
+    # names a socket (@): cyfr-locus warns of one at its start, and a pipe
+    # or file form of the host's pattern keeps it from the collector.
+    ulimits:
+      core:
+        soft: 1
+        hard: 1
     logging:
       driver: json-file
       options:
@@ -316,11 +338,14 @@ services:
       # (800 MiB); the services sit outside it (Prima.LocusPool,
       # configuration-guide.md). Each role's processors are split between
       # its service and its work, neither lending to the other; the
-      # backends' have no bound.
+      # backends' have no bound. Each runner's processors, of the runtime's
+      # work, are the keeper's, whose default is one (Prima.LocusPool): it
+      # refuses more than the machine or that work holds.
       - LOCUS_CORE_RESERVE_BYTES=${LOCUS_CORE_RESERVE_BYTES:-2415919104}
       - LOCUS_SERVICE_BYTES=${LOCUS_SERVICE_BYTES:-838860800}
       - LOCUS_RUNTIME_CPU_LIMIT=${LOCUS_RUNTIME_CPU_LIMIT:-4}
       - LOCUS_BUILDS_CPU_LIMIT=${LOCUS_BUILDS_CPU_LIMIT:-2}
+      - LOCUS_RUNTIME_RUNNER_PROCESSORS=${LOCUS_RUNTIME_RUNNER_PROCESSORS:-}
     # Only cyfr reaches Locus: it shares the network namespace of its
     # guard, which sits on the locus network, which cyfr also joins; caddy
     # and tailscale never see a role's port. Each role process listens in
@@ -366,8 +391,8 @@ services:
     # Kept homes: a program's home that outlives its process, one 0700
     # folder per login entry on its person's disk, under the disk's one uid,
     # which the keeper alone finds, lists and draws. The volume is the homes' whole disk and their
-    # only bound beside a row's own home_max_bytes; it is never under data/
-    # and no backup carries it. The image makes its root root's and the
+    # only bound beside a row's own home_max_bytes; it is never under data/,
+    # and every snapshot `cyfr backup` and `cyfr update` take holds it whole. The image makes its root root's and the
     # locus group's, 1773, which a new volume takes; no role mounts it or
     # is of that group. The guard's control, read-only here: its folder is
     # root's own, 0700, so in this container the keeper alone reaches it.
@@ -453,6 +478,12 @@ services:
       start_period: 5s
       retries: 3
     restart: unless-stopped
+    # A core limit of 1, for the reason the locus service's says: the
+    # guard's memory holds every routed space's names and routes.
+    ulimits:
+      core:
+        soft: 1
+        hard: 1
     logging:
       driver: json-file
       options:
@@ -505,6 +536,12 @@ services:
       - no-new-privileges:true
       - seccomp=./container.seccomp.json
     restart: unless-stopped
+    # A core limit of 1, for the reason the locus service's says: the link
+    # service's memory holds the tunnel key and the control channel's key.
+    ulimits:
+      core:
+        soft: 1
+        hard: 1
     stop_grace_period: 10s
     logging:
       driver: json-file
@@ -556,6 +593,13 @@ services:
       cyfr:
         condition: service_healthy
     restart: unless-stopped
+    # A core limit of 1, for the reason the locus service's says: Caddy's
+    # memory holds the TLS keys and every request it forwards, sign-ins
+    # among them.
+    ulimits:
+      core:
+        soft: 1
+        hard: 1
     healthcheck:
       # The running server's answer: caddy has no health endpoint, so this
       # asks its admin API, on the container's own loopback, for the config
@@ -623,6 +667,12 @@ services:
       - no-new-privileges:true
       - seccomp=./container.seccomp.json
     restart: unless-stopped
+    # A core limit of 1, for the reason the locus service's says:
+    # tailscale's memory holds its node key and the traffic it carries.
+    ulimits:
+      core:
+        soft: 1
+        hard: 1
     healthcheck:
       test: ["CMD", "tailscale", "status"]
       interval: 30s

@@ -16,6 +16,24 @@ import (
 type wireSections struct {
 	Version   json.RawMessage `json:"version"`
 	Durations json.RawMessage `json:"durations"`
+	Ceiling   json.RawMessage `json:"ceiling"`
+}
+
+// The ceiling's timeout is the platform's, Prima.Limits.Ceiling's, and
+// reads as a duration.
+func TestTheCeilingsTimeoutIsThePlatformsHardCeiling(t *testing.T) {
+	var ceiling struct {
+		Timeout string `json:"timeout"`
+	}
+	if err := json.Unmarshal(wireVectors(t).Ceiling, &ceiling); err != nil {
+		t.Fatal(err)
+	}
+	if ceiling.Timeout != CeilingTimeout {
+		t.Fatalf("the ceiling's timeout is %q; the vector's %q", CeilingTimeout, ceiling.Timeout)
+	}
+	if ms, ok := Duration(CeilingTimeout); !ok || ms != 1_800_000 {
+		t.Fatalf("the ceiling's timeout reads as %d, %v", ms, ok)
+	}
 }
 
 func wireVectors(t *testing.T) wireSections {

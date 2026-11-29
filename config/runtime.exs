@@ -342,8 +342,9 @@ if config_env() != :test do
   # with a browser address on the proxy listener too, the one its proxy
   # forwards to (`CyfrWeb.Ingress`): each at the address and port the
   # access settings name. Its URL is the server's shared address: the
-  # private address with no browser address, `https://<CYFR_HOST>` on 443
-  # otherwise. A socket's Origin is compared with its listener's own
+  # private address with no browser address, otherwise the browser
+  # address, `https://<CYFR_HOST>`, on its port: 443 unless a proxy's host
+  # names another. A socket's Origin is compared with its listener's own
   # address by the ingress, not by the endpoint (`config/config.exs`).
   listener = fn {address, port} ->
     {:ok, ip} = :inet.parse_strict_address(String.to_charlist(address))
@@ -354,7 +355,11 @@ if config_env() != :test do
     url:
       if(access.browser == :none,
         do: [scheme: "http", host: URI.parse(private_address).host, port: loopback_port],
-        else: [scheme: "https", host: access.head["host"], port: 443]
+        else:
+          (
+            %URI{host: host, port: port} = URI.parse(access.browser_address)
+            [scheme: "https", host: host, port: port]
+          )
       ),
     # HTTP/1.1 alone comes from config/config.exs's `http:`, which this
     # deep-merges over (endpoint_http2_test.exs holds the release to it).

@@ -784,7 +784,8 @@ defmodule Cyfr.Boundaries do
       reason:
         "the assistant runs what it runs through the execution domain's root facade " <>
           "alone: a turn claims, pauses, resumes and releases its root there, and a " <>
-          "model listing or a consent status derives an authority there; nothing of " <>
+          "model listing or a consent status derives an authority there, and a consent " <>
+          "status reads what a grant leaves out there (`Opus.held_diff/3`); nothing of " <>
           "admission, dispatch or the attempt's rows is the assistant's to name. " <>
           "Its browser tool acts through Aqua's browser's holder (`Opus.Browser`), which " <>
           "proves the caller and holds the person's browser session, and stops it when " <>
@@ -2011,7 +2012,7 @@ defmodule Cyfr.Boundaries do
       pinned_intact?: 2
     ],
     "Sanctum.Consent.RegistrationBinding" => [authorize: 3, refusal: 1],
-    "Sanctum.Consent.ShapeDerivation" => [expand_tools: 1, live_digest: 2, manifest_blocks: 2],
+    "Sanctum.Consent.ShapeDerivation" => [live_digest: 2, manifest_blocks: 2],
     "Sanctum.Consent.ShapeDiff" => [compute: 3],
     "Sanctum.Context" => [
       actor: 1,

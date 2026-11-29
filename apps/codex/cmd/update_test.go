@@ -320,6 +320,16 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 	write(filepath.Join(s.fake, "docker"), fakeDocker, 0755)
 	t.Setenv("PATH", s.fake+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_DOCKER_DIR", s.fake)
+	// Every container cyfr starts outside compose runs under the core
+	// limit of 1 (access.ContainerRun): a scenario fails on a run that
+	// lacks it, whichever of cyfr's runs it is.
+	t.Cleanup(func() {
+		for _, call := range s.dockerLog() {
+			if strings.HasPrefix(call, "run ") && !strings.Contains(call, " --ulimit core=1:1 ") {
+				t.Errorf("a container ran without the core limit of 1: docker %s", call)
+			}
+		}
+	})
 	s.engine = useFakeEngine(t)
 	saved := profiles
 	t.Cleanup(func() { profiles = saved })
@@ -578,7 +588,7 @@ func (s *updateScenario) schemaRead(running bool) []string {
 	}
 	image := imagesFromCompose(original, nil)[0]
 	return append(reads,
-		"run --rm --name "+testSchemaContainer+" --pull never --network none --read-only --user app --entrypoint /usr/bin/timeout -e CYFR_BROWSER=none -e CYFR_SECRET_KEY_BASE -e CYFR_LINK_PUBLIC "+image+" 90 /app/bin/cyfr eval "+testSchema+" {env CYFR_SECRET_KEY_BASE set} {env CYFR_LINK_PUBLIC set}",
+		"run --ulimit core=1:1 --rm --name "+testSchemaContainer+" --pull never --network none --read-only --user app --entrypoint /usr/bin/timeout -e CYFR_BROWSER=none -e CYFR_SECRET_KEY_BASE -e CYFR_LINK_PUBLIC "+image+" 90 /app/bin/cyfr eval "+testSchema+" {env CYFR_SECRET_KEY_BASE set} {env CYFR_LINK_PUBLIC set}",
 		"rm -f "+testSchemaContainer)
 }
 
@@ -626,6 +636,7 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 		"pull tailscale/tailscale@"+digestTailscale,
 		profiles+"ps --services --status running",
 		profiles+"exec -T cyfr bin/cyfr rpc "+testRoster,
+		s.roomRead(),
 		"ENGINE cancel-waiting-join",
 		"ENGINE hold update",
 		"ENGINE close-serve",
@@ -773,7 +784,7 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 		t.Errorf("backups/.gitignore is %q, want it to ignore everything", got)
 	}
 
-	if !slices.Equal(snapshotParts, []string{"database", "database-wal", "storage", "scaffold", "keyring", ".env", "compose"}) {
+	if !slices.Equal(snapshotParts, []string{"database", "database-wal", "storage", "homes", "scaffold", "keyring", ".env", "compose"}) {
 		t.Errorf("snapshotParts %v is not the roster this snapshot was taken with", snapshotParts)
 	}
 	// The update names the root with its links resolved: macOS's temporary
@@ -809,8 +820,8 @@ func TestUpdateDumpsPostgresWithoutTheURLOnArgv(t *testing.T) {
 		t.Fatalf("update: %v\n%s", err, out)
 	}
 	pg18 := pgClientImages[18]
-	probe := `run --rm -i --network host ` + pg18 + ` sh -c IFS= read -r CYFR_UPDATE_PG_URL && exec psql "$CYFR_UPDATE_PG_URL" -tAc "SHOW server_version_num"`
-	dump := `run --rm -i --network host ` + pg18 + ` sh -c IFS= read -r CYFR_UPDATE_PG_URL && exec pg_dump --format=custom --no-owner "$CYFR_UPDATE_PG_URL"`
+	probe := `run --ulimit core=1:1 --rm -i --network host ` + pg18 + ` sh -c IFS= read -r CYFR_UPDATE_PG_URL && exec psql "$CYFR_UPDATE_PG_URL" -tAc "SHOW server_version_num"`
+	dump := `run --ulimit core=1:1 --rm -i --network host ` + pg18 + ` sh -c IFS= read -r CYFR_UPDATE_PG_URL && exec pg_dump --format=custom --no-owner "$CYFR_UPDATE_PG_URL"`
 	log := s.log()
 	at := func(line string) int { return slices.Index(log, line) }
 	config := at(profiles + "config --format json")
@@ -3512,7 +3523,7 @@ func TestUpdateRemovesTheOfflineReadsContainerWhenCancelled(t *testing.T) {
 		done <- err
 	}()
 	deadline := time.Now().Add(10 * time.Second)
-	for !s.hasCall("run --rm --name " + testSchemaContainer) {
+	for !s.hasCall("run --ulimit core=1:1 --rm --name " + testSchemaContainer) {
 		if time.Now().After(deadline) {
 			t.Fatal("the offline read never started")
 		}

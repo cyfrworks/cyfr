@@ -152,8 +152,15 @@ func TestTheBoundsByKind(t *testing.T) {
 		{"terminal", 608 * mib, 384 * mib, 2},
 		{"terminal", 768*mib + 2, 384*mib + 1, 2},
 	} {
-		if got := LimitsOf(c.kind, c.work); got != (Limits{MemoryBytes: c.memory, Processors: c.cpus}) {
+		if got := LimitsOf(c.kind, c.work, Processors[Runner]); got != (Limits{MemoryBytes: c.memory, Processors: c.cpus}) {
 			t.Errorf("a %s at W %d MiB: %+v", c.kind, c.work/mib, got)
+		}
+	}
+	// A runner's processors are the keeper's setting of them, and no other
+	// class's follow it.
+	for kind, want := range map[string]uint64{"warm": 3, "run": 3, "build": 1, "program": 2, "terminal": 2} {
+		if got := LimitsOf(kind, 4832*mib, 3).Processors; got != want {
+			t.Errorf("a %s of runners at 3 processors: %d processors", kind, got)
 		}
 	}
 }

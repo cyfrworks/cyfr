@@ -376,8 +376,10 @@ docker run -d --name "$CLIENT" --network "${RUN}_link" \
 client_holds() { LOGGED='^holding$' logged docker logs "$CLIENT"; }
 await "the client to hold" 30 client_holds
 relay="$(docker exec "$CLIENT" /link-proof ask relay)" || fail "the client read no relay from the link: $relay"
-[ "$relay" = "region=$REGION host=$RELAY_HOST port=443" ] || fail "the link's address names the relay $relay, not the stand-in's"
-ok "the link names the stand-in's relay, $RELAY_HOST:443 in region $REGION, in its own address"
+# The address carries the region's one node, not its number: the region
+# the link serves on is the service's line's and its volume's, above.
+[ "$relay" = "host=$RELAY_HOST port=443" ] || fail "the link's address names the relay $relay, not the stand-in's"
+ok "the link names the stand-in's relay, $RELAY_HOST:443, as its address's one relay"
 
 step "socket: the tunnel listener's socket opens to the two containers' user alone"
 status="$(through_socket "$READY")" || fail "the image's user in cyfr could not ask the tunnel listener's socket: $status"
@@ -480,8 +482,8 @@ ok "started again, the link service serves on relay region $REGION, and the endp
 id="$(compose ps -q link)"
 compose up -d --no-deps --force-recreate link >"$WORK/remade.log" 2>&1 || fail "the link service was not made again: $(tail -n 20 "$WORK/remade.log")"
 [ "$(compose ps -q link)" != "$id" ] || fail "the link service's container was not made again"
-served() { [ "$(starts)" -ge 1 ]; }
-await "the new link container to serve" 90 served
+serves_anew() { [ "$(starts)" -ge 1 ]; }
+await "the new link container to serve" 90 serves_anew
 same_link "a new container of the link service"
 ok "made again with its volume kept, the link service serves on relay region $REGION, and the endpoint holds the link it held before"
 offered="$(compose logs --no-log-prefix standin | grep -c ' next$' || true)"

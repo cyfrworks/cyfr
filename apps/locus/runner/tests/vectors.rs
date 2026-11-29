@@ -2228,6 +2228,24 @@ fn exact(number: &str) -> (bool, String, i64) {
     (negative, trimmed.to_owned(), scale)
 }
 
+/// The deepest body a runner sends is the deepest a service reads: a
+/// guest's output, read to `MAX_OUTPUT_DEPTH`, sits three levels into
+/// `complete`'s body (`crate::attempt`'s close), and no other part of a
+/// guest's document a call carries sits deeper, so the relay's bound is the
+/// input's and two.
+#[test]
+fn relay_the_deepest_body_a_runner_sends_is_the_services_bound() {
+    let v = fixture("runner_relay.json");
+    let max = n(&v["max_call_depth"]) as usize;
+    assert_eq!(max, wire::MAX_DEPTH + 2);
+    let mut outcome = Map::new();
+    outcome.insert("output".to_owned(), Value::Array(Vec::new()));
+    let mut args = Map::new();
+    args.insert("outcome".to_owned(), Value::Object(outcome));
+    let around = wire::scan(wire::request_body("complete", &args).as_bytes()).depth - 1;
+    assert_eq!(wire::MAX_OUTPUT_DEPTH + around, max);
+}
+
 #[test]
 fn relay_the_caps_and_the_codes_are_the_vectors() {
     let v = fixture("runner_relay.json");

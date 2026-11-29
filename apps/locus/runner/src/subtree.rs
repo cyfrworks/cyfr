@@ -8,8 +8,8 @@
 //! and the attempt's opened keys. The runner reads the assignment, which
 //! must name the service and boot its environment does, and the input,
 //! which must be a JSON object; binds its relay to the attempt, opening
-//! the relay with its first assignment; and runs the root's attempt
-//! (`crate::attempt`). An assignment that does not read, or a relay that
+//! the relay over the stream it was given with its first assignment; and
+//! runs the root's attempt (`crate::attempt`). An assignment that does not read, or a relay that
 //! cannot carry it, is not the service's to have sent: the runner ends
 //! with 1 and the service reports what it assigned.
 //!
@@ -66,13 +66,6 @@ use crate::control::{Environment, Lines, Message, Received, Writer};
 use crate::engine::Engine;
 use crate::relay::Relay;
 use crate::wire::read;
-
-/// Where the runner's relay is: the stream its keeper gave it, or the
-/// unix socket the test build's direct launcher names.
-pub enum RelayAt {
-    Stream(tokio::net::UnixStream),
-    Socket(String),
-}
 
 /// A signal that stops one attempt: once given it stays given, and every
 /// copy of it gives the same one.
@@ -460,7 +453,7 @@ pub async fn serve<R>(
     engine: Arc<Engine>,
     lines: Lines<R>,
     control: Writer,
-    relay_at: Option<RelayAt>,
+    relay_at: Option<tokio::net::UnixStream>,
 ) -> u8
 where
     R: tokio::io::AsyncRead + Unpin,
@@ -475,7 +468,7 @@ async fn serving<R>(
     engine: Arc<Engine>,
     mut lines: Lines<R>,
     control: Writer,
-    mut relay_at: Option<RelayAt>,
+    mut relay_at: Option<tokio::net::UnixStream>,
 ) -> u8
 where
     R: tokio::io::AsyncRead + Unpin,
@@ -531,7 +524,7 @@ where
                         }
                     };
                     if relay.is_none() {
-                        match open(relay_at.take()).await {
+                        match open(relay_at.take()) {
                             Some(opened) => relay = Some(opened),
                             None => {
                                 crate::log_line!("cyfr-runner: the relay cannot be opened; ending");
@@ -674,12 +667,8 @@ where
     }
 }
 
-async fn open(at: Option<RelayAt>) -> Option<Relay> {
-    let stream = match at? {
-        RelayAt::Stream(stream) => stream,
-        RelayAt::Socket(path) => tokio::net::UnixStream::connect(path).await.ok()?,
-    };
-    let (reader, writer) = stream.into_split();
+fn open(at: Option<tokio::net::UnixStream>) -> Option<Relay> {
+    let (reader, writer) = at?.into_split();
     Some(Relay::start(reader, writer))
 }
 

@@ -210,6 +210,14 @@ func TestADocumentPastTheDepthIsRefusedBeforeItIsRead(t *testing.T) {
 	if _, err := Read([]byte(past)); !errors.Is(err, ErrTooDeep) {
 		t.Fatalf("past the depth: %v", err)
 	}
+	deeper := MaxDepth + 2
+	at = strings.Repeat("[", deeper) + strings.Repeat("]", deeper)
+	if _, err := ReadTo([]byte(at), deeper); err != nil {
+		t.Fatalf("at a reader's own depth: %v", err)
+	}
+	if _, err := ReadTo([]byte("["+at+"]"), deeper); !errors.Is(err, ErrTooDeep) {
+		t.Fatalf("past a reader's own depth: %v", err)
+	}
 	if _, err := Read([]byte(`"` + strings.Repeat("[", MaxDepth+1) + `"`)); err != nil {
 		t.Fatalf("brackets in a string: %v", err)
 	}

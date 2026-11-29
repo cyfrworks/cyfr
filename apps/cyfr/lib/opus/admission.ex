@@ -1214,13 +1214,34 @@ defmodule Opus.Admission do
 
   # Only called when the loader has already decided re-consent is needed,
   # so the delta sheet can show what changed rather than the whole grant.
+  # A head that cannot be read shows nothing; the loader's refusal stands.
   defp shape_diff_fn(ctx, profile) do
     fn ->
-      with {:ok, consent} <- Sanctum.Consent.head_consent(ctx, profile.id) do
-        Sanctum.Consent.ShapeDiff.compute(ctx, profile.source_ref, consent.resolved_policy)
-      else
-        _ -> {:ok, []}
+      case held_diff(ctx, profile.id, profile.source_ref) do
+        {:error, {:head, _unread}} -> {:ok, []}
+        diff_or_damage -> diff_or_damage
       end
+    end
+  end
+
+  @doc """
+  The head of the grant `profile_id` held against what `source_ref` asks
+  for as its closure resolves now (`Sanctum.Consent.ShapeDiff.compute/3`):
+  the diff a refusal for re-consent carries, read for a grant that still
+  loads too. A head the store cannot give is `{:error, {:head, reason}}`
+  (`Sanctum.Consent.head_consent/2`'s reason); a side that cannot be read
+  is the diff's own refusal.
+  """
+  @spec held_diff(Context.t(), String.t(), String.t()) ::
+          {:ok, [Sanctum.Consent.ShapeDiff.entry()]} | {:error, term()}
+  def held_diff(%Context{} = ctx, profile_id, source_ref)
+      when is_binary(profile_id) and is_binary(source_ref) do
+    case Sanctum.Consent.head_consent(ctx, profile_id) do
+      {:ok, consent} ->
+        Sanctum.Consent.ShapeDiff.compute(ctx, source_ref, consent.resolved_policy)
+
+      {:error, reason} ->
+        {:error, {:head, reason}}
     end
   end
 

@@ -92,6 +92,13 @@
 // end of the channel: the keeper retires every spawn the role held and
 // starts it again alone.
 //
+// # A panic
+//
+// A panic inside a method of a Client, a Place or a Spawn ends the process,
+// whoever called it and whatever it recovers: a client a panic left part
+// way, its lock held or a write never answered, would hang its role, so
+// none is recovered (fatal), and the keeper starts the role again.
+//
 // # What leaves the client
 //
 // No log line, error or formatted value of the client shows a spawn's
@@ -297,10 +304,14 @@ func (c *Client) String() string { return "keeper client at " + c.attach }
 func (c *Client) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, c.String()) }
 
 // Lost closes once the keeper's channel is lost.
-func (c *Client) Lost() <-chan struct{} { return c.lost }
+func (c *Client) Lost() <-chan struct{} {
+	defer fatal("Client.Lost")
+	return c.lost
+}
 
 // Cause is why the channel was lost, once Lost has closed.
 func (c *Client) Cause() error {
+	defer fatal("Client.Cause")
 	select {
 	case <-c.lost:
 		return c.cause
@@ -311,6 +322,7 @@ func (c *Client) Cause() error {
 
 // Close ends the client as a lost channel does, and closes the channel.
 func (c *Client) Close() {
+	defer fatal("Client.Close")
 	c.lose(errors.New("the client was closed"))
 	_ = c.channel.Close()
 }
@@ -588,7 +600,10 @@ type Place struct {
 
 // GiveWay has a value each time the keeper asks the place's idle runner to
 // give way, while no spawn has named the place; asks not yet read are one.
-func (p *Place) GiveWay() <-chan struct{} { return p.giveWay }
+func (p *Place) GiveWay() <-chan struct{} {
+	defer fatal("Place.GiveWay")
+	return p.giveWay
+}
 
 // Place asks for req's place under req.ID, the caller's own id, and
 // answers it once the keeper has placed it, or the keeper's refusal. A
@@ -596,6 +611,7 @@ func (p *Place) GiveWay() <-chan struct{} { return p.giveWay }
 // the client follows already, as a place or a request, is refused unasked
 // (ErrInFlight).
 func (c *Client) Place(ctx context.Context, req protocol.Request) (*Place, error) {
+	defer fatal("Client.Place")
 	req.Type = protocol.TypePlace
 	line, err := encode(req)
 	if err != nil {
@@ -659,6 +675,7 @@ func (c *Client) unask(id string, a *ask) bool {
 // keeper's late answer to it reaches no one. A place a spawn named is the
 // spawn's, freed at its release, and is not dropped.
 func (c *Client) Drop(id string) {
+	defer fatal("Client.Drop")
 	c.mu.Lock()
 	if c.named[id] != nil {
 		c.mu.Unlock()
@@ -694,6 +711,7 @@ var askable = map[string]bool{
 // request whose caller has stopped waiting before it is written is not
 // written, and its late answer reaches no one.
 func (c *Client) Ask(ctx context.Context, req protocol.Request) (any, error) {
+	defer fatal("Client.Ask")
 	if !askable[req.Type] {
 		return nil, ErrNotAsked
 	}
@@ -735,6 +753,7 @@ func (c *Client) Ask(ctx context.Context, req protocol.Request) (any, error) {
 // takes the place from whoever followed it: a give_way of it reaches the
 // spawn from then, and the keeper frees it at the spawn's release.
 func (c *Client) Spawn(req protocol.Request) (*Spawn, error) {
+	defer fatal("Client.Spawn")
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return nil, err

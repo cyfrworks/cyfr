@@ -414,10 +414,11 @@ defmodule Cyfr.CrossLanguageDriftTest do
     "authority_wire.json" => [
       {"apps/locus/keeper/internal/wire/authority/authority_test.go",
        ~w(version read refused egress)},
-      {"apps/locus/keeper/internal/wire/limits/limits_test.go", ~w(version durations)},
+      {"apps/locus/keeper/internal/wire/limits/limits_test.go", ~w(version durations ceiling)},
       {"apps/locus/runner/tests/engine.rs", ~w(read refused)},
       {"apps/locus/runner/tests/process.rs", ~w(read)},
-      {"apps/prima/test/prima/authority_test.exs", ~w(version read refused durations egress)}
+      {"apps/prima/test/prima/authority_test.exs",
+       ~w(version read refused durations egress ceiling)}
     ],
     "brain_wire.json" => [
       {"apps/cyfr/test/opus/brain/wire_test.exs",
@@ -530,7 +531,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/keeper/internal/wire/hostapi/hostapi_test.go",
        ~w(version routes retries timeouts_ms max_body_bytes max_answer_bytes keys calls answer_outcomes frames_content_types answer_bounds)},
       {"apps/locus/keeper/internal/wire/network/network_test.go",
-       ~w(domain_cases domain_bytes urls header_rules framing_headers override_headers override_prefixes credential_headers host_headers attached_requests)},
+       ~w(domain_cases domain_bytes urls header_rules framing_headers override_headers override_prefixes credential_headers host_headers attached_requests connect_timeout_ms)},
       {"apps/locus/keeper/internal/wire/pinned/pinned_test.go",
        ~w(pin_answer_refusals pin_expiry pin_requests pin_purposes pin_refusal_names)},
       {"apps/locus/keeper/internal/wire/workerauth/frames_test.go",
@@ -547,7 +548,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/prima/test/prima/host_api_test.exs",
        ~w(routes retries timeouts_ms max_body_bytes max_answer_bytes window_ms standing keys calls pre_body_refusals report events_report retry_identity connection_cases question_cases egress_pin_cases egress_policy_cases egress_pin_internal_purposes frame_cases frame_splits frame_body_bytes frames_content_types domain_cases domain_bytes urls upcase_special header_rules host_headers attached_requests pin_expiry pin_requests pin_purposes pin_refusal_names)},
       {"apps/prima/test/prima/network_test.exs",
-       ~w(framing_headers override_headers override_prefixes credential_headers)},
+       ~w(framing_headers override_headers override_prefixes credential_headers connect_timeout_ms)},
       {"apps/prima/test/prima/pinned_target_test.exs", ~w(pin_answer_refusals)},
       {"apps/prima/test/prima/runner_relay_test.exs", ~w(version max_body_bytes keys calls)},
       {"apps/prima/test/prima/worker_auth_test.exs", ~w(keys report)},
@@ -581,12 +582,13 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/registry-stand-in/standin_test.py", ~w(chains directory entries)}
     ],
     "keeper_protocol.json" => [
+      {"apps/codex/cmd/snapshot_homes_test.go", ~w(athanor_ids)},
       {"apps/cyfr/test/compendium/packs_test.exs", ~w(pack_bounds pack_archive pack_paths)},
       {"apps/cyfr/test/opus/programs/definition_test.exs",
        ~w(reserved_env_prefixes request_bounds)},
       {"apps/cyfr/test/opus/programs/session_test.exs", ~w(pack_waits)},
       {"apps/locus/keeper/internal/protocol/protocol_test.go",
-       ~w(reserved_env_prefixes reserved_env signals bounds request_bounds rlimits kept_unbounded_rlimits frames control_frames relay_frames valid_requests invalid_requests home_requests replies home_replies home_elsewhere packs_requests packs_replies invalid_replies)},
+       ~w(reserved_env_prefixes reserved_env signals bounds request_bounds rlimits kept_unbounded_rlimits frames control_frames relay_frames valid_requests invalid_requests home_requests replies home_replies home_elsewhere packs_requests packs_replies invalid_replies athanor_ids)},
       {"apps/locus/keeper/internal/packview/packview_test.go",
        ~w(pack_bounds pack_waits pack_archive pack_paths)},
       {"apps/locus/keeper/internal/relay/relay_test.go", ~w(relay_streams)},
@@ -598,7 +600,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/test/locus/runtime/keeper_channel_test.exs", ~w(control_frames replies)},
       {"apps/locus/test/locus/runtime/keeper_memory_test.exs", ~w(valid_requests replies)},
       {"apps/prima/test/prima/keeper_protocol_test.exs",
-       ~w(reserved_env_prefixes reserved_env signals bounds request_bounds rlimits kept_unbounded_rlimits frames control_frames relay_frames relay_streams valid_requests invalid_requests home_requests replies home_replies home_elsewhere packs_requests packs_replies invalid_replies)},
+       ~w(reserved_env_prefixes reserved_env signals bounds request_bounds rlimits kept_unbounded_rlimits frames control_frames relay_frames relay_streams valid_requests invalid_requests home_requests replies home_replies home_elsewhere packs_requests packs_replies invalid_replies athanor_ids)},
       {"apps/prima/test/prima/locus_pool_test.exs", ~w(replies)}
     ],
     "layout.json" => [
@@ -728,6 +730,9 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/pairing-proof/run.sh", ~w()}
     ],
     "runner_control.json" => [
+      {"apps/locus/keeper/internal/runnerwire/control_test.go",
+       ~w(version max_line_bytes max_input_bytes max_input_depth max_open valid invalid decode_only events)},
+      {"apps/locus/keeper/internal/runtime/environment_test.go", ~w(environment)},
       {"apps/locus/runner/tests/formula.rs", ~w(events)},
       {"apps/locus/runner/tests/process.rs", ~w(max_line_bytes invalid environment)},
       {"apps/locus/runner/tests/vectors.rs",
@@ -740,17 +745,20 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/locus-runtime-image/namespace_test.py", ~w(valid)}
     ],
     "runner_relay.json" => [
+      {"apps/locus/keeper/internal/runnerwire/relay_test.go",
+       ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches max_call_depth codes counted exchange refusals encode_refusals)},
+      {"apps/locus/keeper/internal/runtime/relay_test.go", ~w(call_checks)},
       {"apps/locus/keeper/internal/wire/network/network_test.go", ~w(methods)},
       {"apps/locus/keeper/internal/wire/workerauth/workerauth_test.go",
        ~w(max_signed_header_bytes)},
       {"apps/locus/runner/tests/process.rs", ~w(refusals)},
       {"apps/locus/runner/tests/vectors.rs",
-       ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches codes exchange refusals encode_refusals)},
+       ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches max_call_depth codes exchange refusals encode_refusals)},
       {"apps/locus/test/locus/runtime/relay_test.exs", ~w(call_checks)},
       {"apps/locus/test/locus/runtime/relay_vectors_test.exs",
        ~w(attempt max_calls max_fetches codes refusals)},
       {"apps/prima/test/prima/runner_relay_test.exs",
-       ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches codes counted exchange refusals encode_refusals)},
+       ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches max_call_depth codes counted exchange refusals encode_refusals)},
       {"tests/locus-runtime-image/namespace_test.py", ~w(exchange)}
     ],
     "setup-folders.json" => [
@@ -820,6 +828,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/cyfr/locus_dev_stack_task_test.exs", ~w(keys root_hex service)},
       {"apps/cyfr/test/cyfr/locus_runtime_key_task_test.exs",
        ~w(keys root_hex root_text service)},
+      {"apps/locus/keeper/internal/runnerwire/control_test.go",
+       ~w(assignment attempt call keys sealed_attempt_keys service)},
       {"apps/locus/keeper/internal/wire/assignment/assignment_test.go",
        ~w(assignment assignment_reads assignment_service_reads)},
       {"apps/locus/keeper/internal/wire/macenvelope/macenvelope_test.go",

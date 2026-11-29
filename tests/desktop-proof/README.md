@@ -43,7 +43,7 @@ For each script `home.sh` starts afresh, in the pairing proof's topology
 | Shape | The CYFR |
 |---|---|
 | `separate` | `x.test`, reading accounts and names at the account service `dir.test` |
-| `pair` | `separate`'s `x.test` and a second CYFR, `b.test`, reading accounts at `dir.test` as `x.test` does, with a setup token of its own: two CYFRs of one account. A CYFR's public address carries no port, so the two differ by name |
+| `pair` | `separate`'s `x.test` and a second CYFR, `b.test`, reading accounts at `dir.test` as `x.test` does, with a setup token of its own: two CYFRs of one account. A domain address carries no port (only a proxy's names one), so the two differ by name |
 | `link` | `separate`'s `x.test` with its link on: the image's `cyfr-link` beside it on this host's network, with the tunnel key and control secret `cyfr init` minted for it, its tunnel listener a socket in a folder of the cell's of mode 0700, and tailcat.dev and its relay stood in for by `tests/link-proof`'s own program (`link-proof relay`) on a network of the run's own, whose authority the link service and the client's system alone trust. The proof's inputs gain the link the CYFR holds and its private address |
 
 Each CYFR has a setup token of the run's own. The account service is the

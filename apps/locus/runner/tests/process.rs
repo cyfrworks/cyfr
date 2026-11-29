@@ -179,6 +179,39 @@ fn a_trap_closes_the_attempt_in_the_traps_own_words() {
 }
 
 #[test]
+fn a_trap_after_the_store_refused_memory_at_the_nodes_limit_says_so() {
+    // F4: a component that runs out of memory and one that crashes end in
+    // the same trap; the store knows which was refused memory at the node's
+    // consent, and the sentence says so with the limit, in MiB when whole.
+    const MIB: u64 = 1024 * 1024;
+    const TRAP: &str = "Component call failed for cyfr:reagent/compute@0.1.0: wasm trap: wasm \
+                        `unreachable` instruction executed";
+    for (consent, limit) in [
+        (64 * MIB, "64 MiB"),
+        (8 * MIB, "8 MiB"),
+        (70_000_000, "70000000 byte"),
+    ] {
+        let job = Job::new("reagent", &format!("{HOSTILE}/exhaust.wasm"), "{}")
+            .bound(json!({"max_memory_bytes": consent}));
+        let (_service, frame, fail) = failed(&job);
+        assert_eq!(frame["clean"], true, "{consent}");
+        assert_eq!(
+            fail.expect("a fail")["error"],
+            format!(
+                "{TRAP}. Before the trap, the component asked for more memory than its {limit} \
+                 limit and was refused, so it most likely ran out of memory."
+            ),
+            "{consent}"
+        );
+    }
+    // Refused by its memory's own declared maximum, below the node's
+    // consent: the trap's words alone, as a crash's.
+    let job = Job::new("reagent", &format!("{HOSTILE}/exhaust_declared.wasm"), "{}");
+    let (_service, _frame, fail) = failed(&job);
+    assert_eq!(fail.expect("a fail")["error"], TRAP);
+}
+
+#[test]
 fn a_run_past_its_budget_is_stopped_and_its_runner_is_not_clean() {
     let mut job = Job::new("reagent", &format!("{TEST_WASM}/spin.wasm"), "{}");
     job.timeout_ms = 1_000;
@@ -434,6 +467,58 @@ fn the_relays_end_while_a_guest_runs_ends_the_runner_at_once() {
         json!({"v": 1, "type": "exit", "runner": support::RUNNER, "open": [job.attempt]})
     );
     assert_eq!(service.exit(SOON).code(), Some(1));
+}
+
+#[test]
+fn a_relay_socket_the_runner_cannot_connect_to_ends_it_at_its_start_with_78() {
+    // The runner connects before its filter, which allows no `connect`:
+    // a socket nobody listens on ends it at once, before any assign.
+    let dir = std::env::temp_dir().join(format!("cyfr-runner-unheard-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a test folder");
+    let socket = dir.join("nobody.sock");
+    let mut service =
+        Service::start_with(&[("RUNTIME_RELAY_SOCKET", socket.to_str().expect("a path"))]);
+    assert_eq!(service.exit(SOON).code(), Some(78));
+    assert!(
+        service.errors().contains(&format!(
+            "cyfr-runner: the relay socket {} cannot be connected",
+            socket.display()
+        )),
+        "{}",
+        service.errors()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_runner_runs_under_its_own_two_filters() {
+    // clone3's ENOSYS and the list (`cyfr_runner::filter`), on every thread,
+    // above whatever filters this test itself runs under.
+    let own = std::fs::read_to_string("/proc/self/status").expect("this test's status");
+    let beneath: u32 = own
+        .lines()
+        .find_map(|line| line.strip_prefix("Seccomp_filters:"))
+        .map_or(0, |count| count.trim().parse().expect("a count"));
+    let service = Service::start();
+    let pid = service.pid();
+    support::eventually(|| {
+        std::fs::read_dir(format!("/proc/{pid}/task")).map_or(0, Iterator::count) >= 4
+    });
+    for task in std::fs::read_dir(format!("/proc/{pid}/task")).expect("its threads") {
+        let status = std::fs::read_to_string(task.expect("a thread").path().join("status"))
+            .expect("its status");
+        let field = |name: &str| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix(name).map(str::trim).map(str::to_owned))
+        };
+        assert_eq!(field("Seccomp:").as_deref(), Some("2"), "{status}");
+        assert_eq!(
+            field("Seccomp_filters:"),
+            Some((beneath + 2).to_string()),
+            "{status}"
+        );
+    }
 }
 
 #[test]
@@ -1840,7 +1925,7 @@ impl tokio::io::AsyncWrite for BrokenPipe {
 #[tokio::test]
 async fn a_complete_the_control_channel_does_not_take_ends_the_runner_unsent() {
     use cyfr_runner::control::{Environment, Lines, Writer};
-    use cyfr_runner::subtree::{RelayAt, serve};
+    use cyfr_runner::subtree::serve;
     let dir = std::env::temp_dir().join(format!("cyfr-runner-broken-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a test folder");
     let socket = dir.join("relay.sock");
@@ -1874,7 +1959,11 @@ async fn a_complete_the_control_channel_does_not_take_ends_the_runner_unsent() {
         engine,
         Lines::new(runner_end),
         Writer::start(BrokenPipe),
-        Some(RelayAt::Socket(socket.display().to_string())),
+        Some(
+            tokio::net::UnixStream::connect(&socket)
+                .await
+                .expect("the relay socket"),
+        ),
     )
     .await;
     // The attempt closed with CYFR; its complete reached no service, so
