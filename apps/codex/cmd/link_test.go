@@ -66,6 +66,7 @@ const (
 	reachLine      = "To reach this server from the CYFR app, scan this code there or paste this link: "
 	setupLine      = "To set up its first person from the CYFR app, scan this code there or paste this setup link: "
 	linkSetupToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	linkSecret     = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
 	notSetUp       = "[Cyfr] Not set up: no one is set up on this CYFR yet. Its first person, who administers it, opens the setup link.\n"
 	waitLine       = "Waiting up to a minute for the link for the CYFR app; Ctrl-C stops the wait, and `cyfr access link show` prints the link later.\n"
 	linkStartedAt  = "2026-10-28T00:01:02.123456789Z"
@@ -76,7 +77,7 @@ const (
 func linkScenario(t *testing.T, extra string) *updateScenario {
 	t.Helper()
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.edit(".env", scenarioEnv+"CYFR_LINK=on\nCYFR_SETUP_TOKEN="+linkSetupToken+"\n"+extra)
+	s.edit(".env", scenarioEnv+"CYFR_LINK=on\nCYFR_LINK_SECRET="+linkSecret+"\nCYFR_SETUP_TOKEN="+linkSetupToken+"\n"+extra)
 	savedWait, savedPoll := linkWait, linkPoll
 	t.Cleanup(func() { linkWait, linkPoll = savedWait, savedPoll })
 	linkWait, linkPoll = 300*time.Millisecond, 10*time.Millisecond
@@ -418,6 +419,33 @@ func TestAccessLinkTurnsOffAndOn(t *testing.T) {
 	}
 	if holder := s.engine.held(); holder != "" {
 		t.Errorf("the lock is still held, by %s", holder)
+	}
+}
+
+// `cyfr access link on` over a .env with no control channel key, or one
+// not as cyfr init mints it, is refused before anything stops, with or
+// without a terminal, naming the setting and how to set it: nothing is
+// switched and .env is left as it was.
+func TestAccessLinkOnRefusesAMissingControlKey(t *testing.T) {
+	s := linkScenario(t, "")
+	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
+	const refused = "The link for the CYFR app cannot be turned on: CYFR_LINK_SECRET in .env, the link service's key to cyfr's control channel, is not 64 lowercase hexadecimal digits. Nothing was changed. `cyfr init` mints it for a new CYFR; set it with `openssl rand -hex 32`, then run `cyfr access link on` again."
+	for _, env := range []string{scenarioEnv, scenarioEnv + "CYFR_LINK_SECRET=" + strings.ToUpper(linkSecret) + "\n"} {
+		s.edit(".env", env)
+		for _, yes := range []bool{true, false} {
+			var out bytes.Buffer
+			if err := runLink(context.Background(), "on", yes, &out); err == nil || err.Error() != refused || out.Len() != 0 {
+				t.Errorf("on with --yes %v answered %v after\n%s", yes, err, out.String())
+			}
+		}
+		if len(s.engine.switches) != 0 || read(t, ".env") != env {
+			t.Errorf("a refused link on switched %+v or changed .env", s.engine.switches)
+		}
+	}
+	if slices.ContainsFunc(s.log(), func(line string) bool {
+		return strings.HasPrefix(line, "ENGINE stop") || strings.HasPrefix(line, "ENGINE switch")
+	}) {
+		t.Errorf("a refused link on stopped or switched:\n%s", strings.Join(s.log(), "\n"))
 	}
 }
 

@@ -130,7 +130,9 @@ func runLinkSwitch(ctx context.Context, value string, yes bool, out io.Writer) e
 
 // linkChange is the change of e's link to value ("on" or "off") alone, its
 // browser address kept (access.Kept), worked out as a preview from the head
-// .env holds; a link that is value already is refused.
+// .env holds; a link that is value already is refused, and so is a link
+// turned on with no control channel key in .env, which the boot would
+// refuse once the stack had stopped.
 func linkChange(ctx context.Context, e stackEngine, value string) (accessChange, error) {
 	head, err := e.Head()
 	if err != nil {
@@ -138,6 +140,9 @@ func linkChange(ctx context.Context, e stackEngine, value string) (accessChange,
 	}
 	if head.Link() == (value == access.LinkOn) {
 		return accessChange{}, fmt.Errorf("The link for the CYFR app is %s already. Nothing was changed.", value)
+	}
+	if values, _ := access.ReadEnvValues(".env"); value == access.LinkOn && !link.ValidSecret(values[link.SecretVar]) {
+		return accessChange{}, fmt.Errorf("The link for the CYFR app cannot be turned on: %s in .env, the link service's key to cyfr's control channel, is not 64 lowercase hexadecimal digits. Nothing was changed. `cyfr init` mints it for a new CYFR; set it with `openssl rand -hex 32`, then run `cyfr access link on` again.", link.SecretVar)
 	}
 	target := access.Kept(head, value)
 	p, err := e.Preview(ctx, target, "")

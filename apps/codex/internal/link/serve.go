@@ -93,6 +93,11 @@ type Config struct {
 
 var secretText = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// ValidSecret reports whether text is a control channel key as cyfr init
+// mints one, 64 lowercase hexadecimal digits, the one form the service and
+// the endpoint take.
+func ValidSecret(text string) bool { return secretText.MatchString(text) }
+
 // debugAddrVar is tailcat's debug knob that prints the server's address,
 // its pre-shared key inside, to the standard log whenever the address is
 // made (tailcat.go:1096-1098, :1145-1148 at v0.8.0), whatever Logf is.
@@ -119,7 +124,7 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		return c, errKeyText
 	}
 	c.PSK = tailcat.PresharedKey(psk)
-	if c.Secret = getenv(SecretVar); !secretText.MatchString(c.Secret) {
+	if c.Secret = getenv(SecretVar); !ValidSecret(c.Secret) {
 		return Config{}, errors.New(SecretVar + " is not 64 lowercase hexadecimal digits")
 	}
 	c.Socket = getenv(SocketVar)
