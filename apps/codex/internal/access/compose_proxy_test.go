@@ -129,6 +129,48 @@ func TestSwitchToProxy(t *testing.T) {
 	}
 }
 
+// A switch to proxy takes the trust the command states: the preview shows
+// it before → after, the switch writes it to .env beside the head, and a
+// trust stated afresh for the same head is a change of its own, with the
+// other trust setting removed; the same trust again is no change.
+func TestSwitchToProxyWritesTheStatedTrust(t *testing.T) {
+	h := newHome(t)
+	h.fake.startStack(t, h.head())
+	hops := Target{Browser: BrowserProxy, Domain: "cyfr.example.com", Hops: "1"}
+	if p := h.preview(hops, ""); p.Trust != [2]string{"none stated", "1 proxy"} {
+		t.Fatalf("the preview shows the trust %q", p.Trust)
+	}
+	if rc, err := h.e.Switch(bg, h.request(id(1), hops, "")); err != nil || rc.Outcome != "ok" {
+		t.Fatalf("switch answered %+v, %v", rc, err)
+	}
+	h.assertConverged(baseStack...)
+	if env := h.env(); !strings.Contains(env, "\nCYFR_TRUSTED_PROXY_HOPS=1\n") || strings.Contains(env, "\nCYFR_TRUSTED_PROXY_CIDRS=") {
+		t.Fatalf(".env is\n%s", env)
+	}
+
+	cidrs := Target{Browser: BrowserProxy, Domain: "cyfr.example.com", CIDRs: "172.16.230.1, 10.0.0.0/8"}
+	if p := h.preview(cidrs, ""); p.Trust != [2]string{"1 proxy", "172.16.230.1,10.0.0.0/8"} || p.OldDigest != p.NewDigest {
+		t.Fatalf("the preview of a new trust for the same head shows %q, %s → %s", p.Trust, p.OldDigest, p.NewDigest)
+	}
+	if rc, err := h.e.Switch(bg, h.request(id(2), cidrs, "")); err != nil || rc.Outcome != "ok" {
+		t.Fatalf("switch answered %+v, %v", rc, err)
+	}
+	h.assertConverged(baseStack...)
+	if env := h.env(); !strings.Contains(env, "\nCYFR_TRUSTED_PROXY_CIDRS=172.16.230.1,10.0.0.0/8\n") || strings.Contains(env, "\nCYFR_TRUSTED_PROXY_HOPS=") {
+		t.Fatalf(".env is\n%s", env)
+	}
+	if _, err := h.e.Preview(bg, cidrs, ""); refusalCode(err) != "access_unchanged" {
+		t.Fatalf("the same trust again answered %v", err)
+	}
+	// Given no trust, the one .env states stands.
+	if rc, err := h.e.Switch(bg, h.request(id(3), Target{Browser: BrowserProxy, Domain: "cyfr.example.com", Publish: "127.0.0.1:4002"}, "")); err != nil || rc.Outcome != "ok" {
+		t.Fatalf("switch answered %+v, %v", rc, err)
+	}
+	if env := h.env(); !strings.Contains(env, "\nCYFR_TRUSTED_PROXY_CIDRS=172.16.230.1,10.0.0.0/8\n") {
+		t.Fatalf(".env is\n%s", env)
+	}
+}
+
 // cyfr's final published ports are held to the kind's, from the flattened
 // configuration alone, whatever file put a binding there, judged by the
 // listener each binding reaches: the proxy listener is published with

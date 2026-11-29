@@ -314,6 +314,9 @@ type Preview struct {
 	OldDigest, NewDigest string
 	OldWords, NewWords   Words
 	AddressChanges       []string
+	// Trust is the trust in a proxy's forwarded headers before and after,
+	// when the change states another than .env holds.
+	Trust [2]string
 	// Reopen is a tailnet head that is .env's already, its Serve closed
 	// (the machine was not ready when it started): Old and New are one
 	// head, and the switch validates the machine again and opens Serve.

@@ -42,13 +42,18 @@ defmodule Mix.Tasks.Cyfr.Gen.AccessRefusals do
     {:access_link_missing, [{%{}, []}]},
     {:access_link_invalid, [{%{}, []}]},
     {:access_invalid,
-     for(kind <- ~w(domain tailnet_name email), do: {%{kind: kind}, ~w(input rule)})},
+     for(
+       kind <- ~w(domain tailnet_name email proxy_hops proxy_cidrs),
+       do: {%{kind: kind}, ~w(input rule)}
+     )},
     {:access_option_outside_browser,
      for(
        {option, browsers} <- [
          {"--domain", ~w(none tailnet)},
          {"--acme-email", ~w(none tailnet proxy)},
-         {"--publish", ~w(none tailnet domain)}
+         {"--publish", ~w(none tailnet domain)},
+         {"--proxy-hops", ~w(none tailnet domain)},
+         {"--proxy-cidrs", ~w(none tailnet domain)}
        ],
        browser <- browsers,
        do: {%{option: option, browser: browser}, []}

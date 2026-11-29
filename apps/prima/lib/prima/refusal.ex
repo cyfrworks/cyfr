@@ -247,11 +247,11 @@ defmodule Prima.Refusal do
          "digits, as `cyfr init` writes it. Nothing started."},
     access_proxy_trust_missing:
       {:setup_required,
-       "CYFR_BROWSER is `proxy`, and .env states no trust in your proxy's forwarded " <>
-         "headers: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. " <>
-         "Nothing was started or changed. Set CYFR_TRUSTED_PROXY_HOPS in .env to the number " <>
-         "of proxies in front of CYFR (1 for your proxy alone), or list them in " <>
-         "CYFR_TRUSTED_PROXY_CIDRS, then run the command again."},
+       "Your own proxy's forwarded headers are trusted only as you state, and .env states " <>
+         "no trust: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. " <>
+         "Nothing was started or changed. Run `cyfr access browser proxy --domain <your " <>
+         "domain> --proxy-hops 1`, with the number of proxies in front of CYFR (1 for your " <>
+         "proxy alone), or give `--proxy-cidrs` the addresses your proxy connects from."},
     access_assertion_from_file:
       {:forbidden,
        "CYFR_LOCAL_INGRESS_ASSERTED is the compose file's assertion and cannot come from " <>
@@ -300,14 +300,18 @@ defmodule Prima.Refusal do
   @access_options %{
     "--domain" => {"a domain, through Caddy or your own proxy", "domain"},
     "--acme-email" => {"a domain through Caddy", "domain"},
-    "--publish" => {"your own proxy", "proxy"}
+    "--publish" => {"your own proxy", "proxy"},
+    "--proxy-hops" => {"your own proxy", "proxy"},
+    "--proxy-cidrs" => {"your own proxy", "proxy"}
   }
 
   # The kinds each option is refused with: every kind but those it is for.
   @access_option_refused for {option, browsers} <- [
                                {"--domain", ~w(none tailnet)},
                                {"--acme-email", ~w(none tailnet proxy)},
-                               {"--publish", ~w(none tailnet domain)}
+                               {"--publish", ~w(none tailnet domain)},
+                               {"--proxy-hops", ~w(none tailnet domain)},
+                               {"--proxy-cidrs", ~w(none tailnet domain)}
                              ],
                              browser <- browsers,
                              into: %{},
@@ -317,7 +321,9 @@ defmodule Prima.Refusal do
   @access_input_kinds %{
     "domain" => "domain",
     "tailnet_name" => "tailnet machine name",
-    "email" => "email address"
+    "email" => "email address",
+    "proxy_hops" => "number of proxies",
+    "proxy_cidrs" => "list of proxy addresses"
   }
 
   # Why a server put back after a failed change answers on this machine only,

@@ -27,7 +27,7 @@ defmodule Prima.RefusalTest do
     {{:access_unknown_browser, %{value: "lan"}}, :invalid_argument,
      "CYFR_BROWSER is `lan`; it must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>` to set it with the address it implies."},
     {{:access_proxy_trust_missing, %{}}, :setup_required,
-     "CYFR_BROWSER is `proxy`, and .env states no trust in your proxy's forwarded headers: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Set CYFR_TRUSTED_PROXY_HOPS in .env to the number of proxies in front of CYFR (1 for your proxy alone), or list them in CYFR_TRUSTED_PROXY_CIDRS, then run the command again."},
+     "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, with the number of proxies in front of CYFR (1 for your proxy alone), or give `--proxy-cidrs` the addresses your proxy connects from."},
     {{:access_source_conflict, %{key: "CYFR_PORT", file_value: "4000", process_value: "4100"}},
      :conflict,
      "`CYFR_PORT` is `4000` in .env and `4100` in this process's environment; CYFR is reached one way. Remove one of them."},
