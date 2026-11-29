@@ -310,6 +310,7 @@ var (
 // browser` applies.
 type accessOptions struct {
 	domain, acmeEmail, publish, keyFile, hostname string
+	proxyHops, proxyCIDRs                         string
 	newNode, noOpen                               bool
 }
 
@@ -318,6 +319,9 @@ func addAccessFlags(c *cobra.Command) {
 	c.Flags().String("domain", "", "The domain CYFR is reached at with domain or proxy: its DNS names this machine, or the machine your proxy runs on")
 	c.Flags().String("acme-email", "", "With domain, the email CYFR's certificate authority writes to (optional)")
 	c.Flags().String("publish", "", "With proxy, the IPv4 loopback address and port your proxy forwards to (default "+access.DefaultPublish+", or the one .env has)")
+	c.Flags().String("proxy-hops", "", "With proxy, how many proxies stand in front of CYFR, whose forwarded headers it trusts (1 for your proxy alone); written to .env as CYFR_TRUSTED_PROXY_HOPS")
+	c.Flags().String("proxy-cidrs", "", "With proxy, the IP addresses and CIDRs your proxy connects to CYFR from, comma-separated, whose forwarded headers it trusts; written to .env as CYFR_TRUSTED_PROXY_CIDRS")
+	c.MarkFlagsMutuallyExclusive("proxy-hops", "proxy-cidrs")
 	c.Flags().String("tailscale-auth-key-file", "", "A file holding a Tailscale auth key, which joins this machine to the tailnet without the approval link")
 	c.Flags().String("hostname", "", "This machine's name on the tailnet (cyfr when not given); certificate names are public")
 	c.Flags().Bool("no-open", false, "Do not open a tailnet join's approval link in the default browser")
@@ -328,6 +332,8 @@ func accessFlags(c *cobra.Command) accessOptions {
 	o.domain, _ = c.Flags().GetString("domain")
 	o.acmeEmail, _ = c.Flags().GetString("acme-email")
 	o.publish, _ = c.Flags().GetString("publish")
+	o.proxyHops, _ = c.Flags().GetString("proxy-hops")
+	o.proxyCIDRs, _ = c.Flags().GetString("proxy-cidrs")
 	o.keyFile, _ = c.Flags().GetString("tailscale-auth-key-file")
 	o.hostname, _ = c.Flags().GetString("hostname")
 	o.noOpen, _ = c.Flags().GetBool("no-open")
@@ -579,14 +585,20 @@ func printPreview(out io.Writer, p access.Preview, consequences bool) {
 		fmt.Fprintln(out, "  "+line)
 	}
 	if len(p.AddressChanges) > 0 && consequences {
-		printAddressChanges(out, p.AddressChanges)
+		printAddressChanges(out, p.AddressChanges, p.Old.Browser != "")
 	}
 }
 
 // printAddressChanges prints what changes with an address, changes, the
-// engine's list, and that accounts do not.
-func printAddressChanges(out io.Writer, changes []string) {
-	fmt.Fprintln(out, "The address changes, so:")
+// engine's list, and that accounts do not. known is false when the address
+// .env had could not be read: whether it changes is not known, and the
+// list is what follows if it does.
+func printAddressChanges(out io.Writer, changes []string, known bool) {
+	if known {
+		fmt.Fprintln(out, "The address changes, so:")
+	} else {
+		fmt.Fprintln(out, "cyfr could not read the address .env had, so it cannot say whether the address changes. If it does:")
+	}
 	for i, change := range changes {
 		fmt.Fprintf(out, "  %d. %s\n", i+1, change)
 	}
@@ -615,12 +627,13 @@ func reachedBy(h access.Head, w access.Words) string {
 // when it changes: the link, the certificate email, the ports opened on
 // this machine unless reachedBy names them, the port of cyfr's listener on
 // this computer, and a tailnet machine replaced by a new one, which the
-// address shows only when its name changes too.
+// address shows only when its name changes too. A proxy's trust in
+// forwarded headers is always shown (trustRow), whatever .env held.
 func changedRows(p access.Preview) []string {
 	old, next := p.Old, p.New
 	if p.OldWords == (access.Words{}) {
 		// .env held no head to compare with.
-		return nil
+		return trustRow(p)
 	}
 	var lines []string
 	if old.NodeID != "" && next.NodeID != "" && old.NodeID != next.NodeID {
@@ -638,7 +651,19 @@ func changedRows(p access.Preview) []string {
 	if old.Port != next.Port {
 		lines = append(lines, fmt.Sprintf("Port on this computer: %d → %d", old.Port, next.Port))
 	}
-	return lines
+	return append(lines, trustRow(p)...)
+}
+
+// trustRow is a proxy target's trust in forwarded headers: before → after
+// when the change states another, else the one .env states, which it keeps.
+func trustRow(p access.Preview) []string {
+	switch {
+	case p.Trust != [2]string{}:
+		return []string{"Proxies whose forwarded headers CYFR trusts: " + p.Trust[0] + " → " + p.Trust[1]}
+	case p.TrustHeld != "":
+		return []string{"Proxies whose forwarded headers CYFR trusts: " + p.TrustHeld + ", as .env states"}
+	}
+	return nil
 }
 
 // printWords prints the words a head reads as, indented.
@@ -692,16 +717,16 @@ var accessBrowserCmd = &cobra.Command{
   none     no browser address: this computer only, at its private address, http://h-<16 letters and digits>.localhost:<CYFR_PORT>, which every CYFR keeps whatever its browser address
   tailnet  your devices on Tailscale, at https://<machine>.<tailnet>.ts.net; the machine joins your tailnet first (the link it prints approves it, and on a machine with a display it opens in the default browser unless --no-open is given; --tailscale-auth-key-file joins it without one)
   domain   anyone on the internet, who still has to sign in, at https://<--domain>, through Caddy on ports 80 and 443
-  proxy    a domain your own proxy serves (nginx, a tunnel, a NAS's proxy), at https://<--domain>, which names the port too when your proxy serves another than 443, as the browser's address shows it (--domain cyfr.example.com:8443): CYFR starts no Caddy and publishes its proxy listener on this machine's loopback at --publish (default ` + access.DefaultPublish + `), for your proxy to forward to. Your proxy's forwarded headers are trusted only as .env states: set CYFR_TRUSTED_PROXY_HOPS (1 for your proxy alone) or CYFR_TRUSTED_PROXY_CIDRS there first, or the change is refused
+  proxy    a domain your own proxy serves (nginx, a tunnel, a NAS's proxy), at https://<--domain>, which names the port too when your proxy serves another than 443, as the browser's address shows it (--domain cyfr.example.com:8443): CYFR starts no Caddy and publishes its proxy listener on this machine's loopback at --publish (default ` + access.DefaultPublish + `), for your proxy to forward to. Your proxy's forwarded headers are trusted only as you state: --proxy-hops (1 for your proxy alone) or --proxy-cidrs, which the change writes to .env, or the trust .env states already; with neither the change is refused
 
-It shows the change first: who will reach CYFR and at what address, with the ports a domain opens, then each other setting that changes, as before → after (the certificate email, the ports opened on this machine, the port on this computer, the builds service). When the address changes it also lists what changes with it for browsers, command lines, OAuth apps, webhook senders and saved addresses, unless no one is set up on CYFR yet; accounts and their passkeys do not change. Confirm it (or pass --yes), and the access containers are stopped, removed and checked stopped, keeping the networks, .env is rewritten, and what was running is started again with the new address; a start that fails puts CYFR back as it was. Once made, it prints CYFR's address on this computer and, with a browser address, that address and its QR code. A domain change then resolves the domain from this machine: it ends on Done only when the domain resolves, and otherwise says that no one reaches CYFR there, and no certificate is issued, until the domain's DNS names this machine. With no terminal to confirm on and no --yes, it shows the change and makes none, and a tailnet change that needs this machine joined first is refused before the join.
+It shows the change first: who will reach CYFR and at what address, with the ports a domain opens, then each other setting that changes, as before → after (the certificate email, the ports opened on this machine, the port on this computer, the builds service), and with proxy the trust in its forwarded headers, the one .env states when none is given. When the address changes it also lists what changes with it for browsers, command lines, OAuth apps, webhook senders and saved addresses, unless no one is set up on CYFR yet; accounts and their passkeys do not change. Confirm it (or pass --yes), and the access containers are stopped, removed and checked stopped, keeping the networks, .env is rewritten, and what was running is started again with the new address; a start that fails puts CYFR back as it was. Once made, it prints CYFR's address on this computer and, with a browser address, that address and its QR code. A domain change then resolves the domain from this machine: it ends on Done only when the domain resolves, and otherwise says that no one reaches CYFR there, and no certificate is issued, until the domain's DNS names this machine. With no terminal to confirm on and no --yes, it shows the change and makes none, and a tailnet change that needs this machine joined first is refused before the join.
 
 When CYFR has a tailnet address and its Tailscale Serve is closed, because the machine was not ready when it started (HTTPS certificates off, say), 'cyfr access browser tailnet' serves it on the tailnet again: it shows that, and once confirmed checks the machine again and opens Serve without stopping anything or rewriting .env.
 
 Exit status 3: the change was made and CYFR started, but on this machine only, because the tailnet machine is not ready to serve it (not the one .env now names, not joined, or HTTPS off); Serve stays closed, and the message says what to do. A refused or failed change exits 1. Answering no to "Join it?" or "Make this change?" says what stands and exits 0.`,
 	Example: `  cyfr access browser tailnet
   cyfr access browser domain --domain cyfr.example.com --acme-email ops@example.com
-  cyfr access browser proxy --domain cyfr.example.com --publish 127.0.0.1:4001
+  cyfr access browser proxy --domain cyfr.example.com --proxy-hops 1 --publish 127.0.0.1:4001
   cyfr access browser none --yes`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -738,7 +763,17 @@ func runAccess(ctx context.Context, browser string, o accessOptions, yes bool, o
 	if err := checkTailnetOptions(browser, o); err != nil {
 		return err
 	}
-	target := access.Target{Browser: browser, Domain: o.domain, ACMEEmail: o.acmeEmail, Publish: o.publish}
+	// Before .env is read: a folder whose .env has no stack beside it
+	// would take a change no start can make.
+	if !access.HasComposeFile(".") {
+		return fmt.Errorf("There is no CYFR in this directory, so nothing was changed: it holds no compose file (%s). Run 'cyfr access browser' in CYFR's directory, the one that holds its docker-compose.yml, or 'cyfr init' here to make one", strings.Join(access.ComposeMainFiles, ", "))
+	}
+	// As setup's run and the app's change: this computer's own Docker,
+	// before anything is joined, recovered or written.
+	if err := dockerAnswersHere(ctx); err != nil {
+		return err
+	}
+	target := access.Target{Browser: browser, Domain: o.domain, ACMEEmail: o.acmeEmail, Publish: o.publish, Hops: o.proxyHops, CIDRs: o.proxyCIDRs}
 	key, err := readAuthKey(o.keyFile)
 	if err != nil {
 		return err
@@ -930,7 +965,8 @@ func proxyTrustLimit(publish string) string {
 // printAddress prints CYFR's addresses after a change: its private
 // address, which this computer opens, and its browser address when it has
 // one, with its QR code for a phone to open it from; an address no QR code
-// holds is printed alone.
+// holds, or one on a terminal that cannot draw it (setup.QRText), is
+// printed alone.
 func printAddress(out io.Writer, w access.Words) {
 	fmt.Fprintln(out, "CYFR's address on this computer: "+hyperlink(out, w.Private))
 	if w.Browser == "" {

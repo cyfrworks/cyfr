@@ -16,10 +16,14 @@ import (
 	"github.com/cyfr/codex/internal/link"
 )
 
-// Target is the browser address a person asks for, and the link: "on"
-// or "off", or "" to keep the one the current settings hold.
+// Target is the browser address a person asks for, with proxy the trust
+// in its forwarded headers they state with it (Hops or CIDRs, as
+// CYFR_TRUSTED_PROXY_HOPS and CYFR_TRUSTED_PROXY_CIDRS read them, CIDRs
+// over hops as the boot reads both), and the link: "on" or "off", or ""
+// to keep the one the current settings hold.
 type Target struct {
 	Browser, Domain, ACMEEmail, Publish string
+	Hops, CIDRs                         string
 	Link                                string
 }
 
@@ -44,11 +48,14 @@ type Join struct {
 
 // Derivation is a target's head and the .env change that writes it: the
 // access settings assigned, and the access settings removed because the
-// head holds no value for them.
+// head holds no value for them, a stated trust's among them. Trust is
+// that trust's keys, each its value or "" for removed, nil when the
+// target states none and .env's stays.
 type Derivation struct {
 	Head        Head
 	Assignments map[string]string
 	Removals    []string
+	Trust       map[string]string
 }
 
 // envKeys are the .env names of the head's keys, the access settings a switch
@@ -91,7 +98,13 @@ var optionKinds = []struct {
 	{"--domain", []string{BrowserDomain, BrowserProxy}, func(t Target) string { return strings.TrimSpace(t.Domain) }},
 	{"--acme-email", []string{BrowserDomain}, func(t Target) string { return strings.TrimSpace(t.ACMEEmail) }},
 	{"--publish", []string{BrowserProxy}, func(t Target) string { return strings.TrimSpace(t.Publish) }},
+	{"--proxy-hops", []string{BrowserProxy}, func(t Target) string { return strings.TrimSpace(t.Hops) }},
+	{"--proxy-cidrs", []string{BrowserProxy}, func(t Target) string { return strings.TrimSpace(t.CIDRs) }},
 }
+
+// commandOnly are the options the command takes and a page does not ask
+// for: the app's Ways in states no trust.
+var commandOnly = []string{"--proxy-hops", "--proxy-cidrs"}
 
 // Options are the options of a target kind takes, by their names without
 // the dashes ("domain", "acme-email", "publish"), in optionKinds' order:
@@ -99,7 +112,7 @@ var optionKinds = []struct {
 func Options(kind string) []string {
 	var takes []string
 	for _, o := range optionKinds {
-		if slices.Contains(o.kinds, kind) {
+		if slices.Contains(o.kinds, kind) && !slices.Contains(commandOnly, o.option) {
 			takes = append(takes, strings.TrimPrefix(o.option, "--"))
 		}
 	}
@@ -143,8 +156,10 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 		return Derivation{}, settingInvalid("CYFR_LINK", t.Link)
 	}
 	// A trust every start would refuse is refused before .env is written,
-	// whether or not the stack runs.
-	if cur.TrustErr != nil {
+	// whether or not the stack runs, unless the target states the one
+	// that replaces it.
+	stated := strings.TrimSpace(t.Hops) != "" || strings.TrimSpace(t.CIDRs) != ""
+	if cur.TrustErr != nil && !stated {
 		return Derivation{}, cur.TrustErr
 	}
 	for _, o := range optionKinds {
@@ -196,7 +211,7 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 		if _, err := publishOf(h.Publish, h.Port); err != nil {
 			return Derivation{}, err
 		}
-		if !cur.Trusted {
+		if !cur.Trusted && !stated {
 			return Derivation{}, refuse("access_proxy_trust_missing", nil)
 		}
 	}
@@ -210,7 +225,45 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 			d.Removals = append(d.Removals, k.name)
 		}
 	}
+	if stated {
+		trust, err := statedTrust(t)
+		if err != nil {
+			return Derivation{}, err
+		}
+		d.Trust = trust
+		for _, key := range trustKeys {
+			if v := trust[key]; v != "" {
+				d.Assignments[key] = v
+			} else {
+				d.Removals = append(d.Removals, key)
+			}
+		}
+	}
 	return d, nil
+}
+
+const (
+	hopsRule  = "the number of proxies in front of CYFR, a whole number from 0 to 16 (1 for your proxy alone)"
+	cidrsRule = "a comma-separated list of the IP addresses and CIDRs your proxy connects to CYFR from"
+)
+
+// statedTrust is the trust a target states, as .env would hold it: its
+// CIDRs when it gives them, else its hops, read by the boot's rules
+// (proxyTrust); the other key removed.
+func statedTrust(t Target) (map[string]string, error) {
+	get := func(key string) string {
+		return map[string]string{"CYFR_TRUSTED_PROXY_CIDRS": strings.TrimSpace(t.CIDRs), "CYFR_TRUSTED_PROXY_HOPS": strings.TrimSpace(t.Hops)}[key]
+	}
+	trust, err := proxyTrust(get)
+	switch {
+	case err != nil && get("CYFR_TRUSTED_PROXY_CIDRS") != "":
+		return nil, invalid(t.CIDRs, "proxy_cidrs", cidrsRule)
+	case err != nil:
+		return nil, invalid(t.Hops, "proxy_hops", hopsRule)
+	case trust.Kind == "cidrs":
+		return map[string]string{"CYFR_TRUSTED_PROXY_CIDRS": strings.Join(trust.CIDRs, ","), "CYFR_TRUSTED_PROXY_HOPS": ""}, nil
+	}
+	return map[string]string{"CYFR_TRUSTED_PROXY_CIDRS": "", "CYFR_TRUSTED_PROXY_HOPS": strconv.Itoa(trust.Hops)}, nil
 }
 
 func invalid(input, kind, rule string) *Refusal {

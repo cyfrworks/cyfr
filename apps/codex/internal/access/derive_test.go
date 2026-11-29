@@ -16,7 +16,7 @@ import (
 func TestDeriveVectors(t *testing.T) {
 	var refused int
 	for _, v := range readVectors(t).Derive {
-		target := Target{Browser: v.Target["browser"], Domain: v.Target["domain"], ACMEEmail: v.Target["acme_email"], Publish: v.Target["publish"], Link: v.Target["link"]}
+		target := Target{Browser: v.Target["browser"], Domain: v.Target["domain"], ACMEEmail: v.Target["acme_email"], Publish: v.Target["publish"], Hops: v.Target["hops"], CIDRs: v.Target["cidrs"], Link: v.Target["link"]}
 		d, err := Derive(target, v.Current, v.Join)
 		if v.Refusal != nil {
 			refused++
@@ -66,15 +66,21 @@ func TestDeriveVectors(t *testing.T) {
 
 // Kept derives every vector's head again, browser address and all, with
 // only its link changed: on selects the link's profile and writes
-// CYFR_LINK=on, off selects none and removes the line.
+// CYFR_LINK=on, off selects none and removes the line. It reads the head
+// as .env holds it after the vector's change, whose stated trust .env then
+// states.
 func TestKeptChangesTheLinkAlone(t *testing.T) {
 	kept := 0
 	for _, v := range readVectors(t).Derive {
 		if v.Head == nil {
 			continue
 		}
+		cur := v.Current
+		if v.Target["hops"] != "" || v.Target["cidrs"] != "" {
+			cur.Trusted = true
+		}
 		for _, link := range []string{LinkOn, LinkOff} {
-			d, err := Derive(Kept(*v.Head, link), v.Current, v.Join)
+			d, err := Derive(Kept(*v.Head, link), cur, v.Join)
 			if err != nil {
 				t.Errorf("%s: Kept(%s) does not derive: %v", v.Name, link, err)
 				continue
@@ -360,7 +366,7 @@ func TestDeriveProxyRefusals(t *testing.T) {
 	if !errors.As(err, &r) || r.Class != "setup_required" {
 		t.Fatalf("no stated trust: %v", err)
 	}
-	want := "CYFR_BROWSER is `proxy`, and .env states no trust in your proxy's forwarded headers: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Set CYFR_TRUSTED_PROXY_HOPS in .env to the number of proxies in front of CYFR (1 for your proxy alone), or list them in CYFR_TRUSTED_PROXY_CIDRS, then run the command again."
+	want := "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, with the number of proxies in front of CYFR (1 for your proxy alone), or give `--proxy-cidrs` the addresses your proxy connects from."
 	if got := r.Sentence(); got != want {
 		t.Errorf("sentence\n got %s\nwant %s", got, want)
 	}

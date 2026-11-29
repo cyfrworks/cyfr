@@ -48,12 +48,27 @@ defmodule PrismWeb.CoreComponents do
   @doc """
   Renders a fixed toast container for flash messages, centered at the top of the viewport.
   Use this in layouts to get consistent toast positioning.
+
+  It holds the page's connection notice too: hidden until the page's live
+  connection drops or never opens, which LiveView's client signals on the
+  element itself (`phx-disconnected`), and hidden again once it connects
+  (`phx-connected`), since a page without it draws and does nothing else.
   """
   attr :flash, :map, required: true
 
   def flash_group(assigns) do
     ~H"""
     <div class="fixed top-4 left-1/2 -translate-x-1/2 z-[99999] w-auto max-w-md space-y-2 pointer-events-auto">
+      <div
+        hidden
+        phx-disconnected={JS.remove_attribute("hidden")}
+        phx-connected={JS.set_attribute({"hidden", ""})}
+        class="rounded-lg px-4 py-3 text-sm shadow-lg bg-red-900/80 text-red-300 border border-red-800"
+        role="alert"
+        data-test="connection-lost"
+      >
+        This page could not connect to CYFR, so nothing on it works until it does; it keeps trying.
+      </div>
       <.flash
         :if={Phoenix.Flash.get(@flash, :info)}
         kind={:info}

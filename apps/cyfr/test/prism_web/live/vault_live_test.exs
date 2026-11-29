@@ -806,6 +806,34 @@ defmodule PrismWeb.VaultLiveTest do
     assert msg =~ "No client credentials"
   end
 
+  # With no browser address the return address is on the machine that
+  # runs CYFR, and the page says where connecting can finish.
+  @local_return "CYFR has no browser address, so the provider returns to this address on " <>
+                  "the machine that runs CYFR, and connecting finishes only in a browser on " <>
+                  "that machine."
+
+  test "the return address says where connecting finishes, with no browser address alone",
+       %{conn: conn} do
+    conn = log_in_user(conn, test_user())
+    {view, _html} = mount_athanor(conn, "/vault")
+    local = Sanctum.Vault.OAuthGrant.redirect_uri()
+    assert local =~ ~r{\Ahttp://localhost:\d+/}
+
+    assert texts(view, ~s([data-test="client-redirect-uri"])) ==
+             [
+               "Register this return address with the provider's OAuth app: #{local} " <>
+                 @local_return
+             ]
+
+    Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example.com")
+    {view, _html} = mount_athanor(conn, "/vault")
+    browser = Sanctum.Vault.OAuthGrant.redirect_uri()
+    assert browser =~ ~r{\Ahttps://cyfr\.example\.com/}
+
+    assert texts(view, ~s([data-test="client-redirect-uri"])) ==
+             ["Register this return address with the provider's OAuth app: #{browser}"]
+  end
+
   describe "an OAuth grant for a provider with no client" do
     @client_needed "No OAuth client is set for google. Create one in google's developer " <>
                      "console, register this return address with it, then set its client id " <>
@@ -846,7 +874,10 @@ defmodule PrismWeb.VaultLiveTest do
       assert has_element?(view, ~s(#vault-client-form input[name="provider"][value="google"]))
 
       assert texts(view, ~s([data-test="client-redirect-uri"])) ==
-               ["Register this return address with the provider's OAuth app: #{return_address}"]
+               [
+                 "Register this return address with the provider's OAuth app: #{return_address} " <>
+                   @local_return
+               ]
 
       # Stored under its confirmation, the grant that waited on it is
       # offered again.

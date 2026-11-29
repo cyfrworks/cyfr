@@ -558,7 +558,8 @@ defmodule PrismWeb.SystemLayerTest do
 
       assert {:refused, reason} = outcome("g-refused")
       html = render(view)
-      assert html =~ ~s(role="alert")
+      # The layout holds the connection notice, hidden, as an alert too.
+      assert has_element?(view, ~s{[role="alert"]:not([data-test="connection-lost"])})
       sentence = reason |> PrismWeb.Ops.error_message() |> Phoenix.HTML.html_escape()
       assert html =~ Phoenix.HTML.safe_to_string(sentence)
       assert open_prompt(view) == "g-refused"
@@ -847,8 +848,8 @@ defmodule PrismWeb.SystemLayerTest do
 
       view |> element(~s(button[phx-click="confirm"])) |> render_click()
       assert {:refused, _reason} = outcome("g-again")
-      html = render(view)
-      assert html =~ ~s(role="alert")
+      # The layout holds the connection notice, hidden, as an alert too.
+      assert has_element?(view, ~s{[role="alert"]:not([data-test="connection-lost"])})
       assert open_prompt(view) == "g-again"
 
       # The sheet planned again, the same entry still bound, and the layer

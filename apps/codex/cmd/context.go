@@ -8,6 +8,7 @@ import (
 	"net"
 	neturl "net/url"
 	"os"
+	"strings"
 
 	"github.com/cyfr/codex/internal/config"
 	"github.com/cyfr/codex/internal/output"
@@ -137,7 +138,10 @@ func validateContextURL(raw string) error {
 }
 
 func isLoopbackHost(host string) bool {
-	if host == "localhost" {
+	// localhost and every name under .localhost are this machine's (RFC
+	// 6761), a CYFR's private address among them.
+	host = strings.ToLower(host)
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
 	}
 	// Treat as loopback only if it's a real loopback IP literal (127.0.0.0/8 or

@@ -48,6 +48,8 @@ var refusalRows = map[string]refusalRow{
 			{Fixed: map[string]string{"kind": "domain"}, Slots: []string{"input", "rule"}, Template: "`{input}` is not a valid domain: {rule}. Nothing was changed. Correct it and run the command again."},
 			{Fixed: map[string]string{"kind": "tailnet_name"}, Slots: []string{"input", "rule"}, Template: "`{input}` is not a valid tailnet machine name: {rule}. Nothing was changed. Correct it and run the command again."},
 			{Fixed: map[string]string{"kind": "email"}, Slots: []string{"input", "rule"}, Template: "`{input}` is not a valid email address: {rule}. Nothing was changed. Correct it and run the command again."},
+			{Fixed: map[string]string{"kind": "proxy_hops"}, Slots: []string{"input", "rule"}, Template: "`{input}` is not a valid number of proxies: {rule}. Nothing was changed. Correct it and run the command again."},
+			{Fixed: map[string]string{"kind": "proxy_cidrs"}, Slots: []string{"input", "rule"}, Template: "`{input}` is not a valid list of proxy addresses: {rule}. Nothing was changed. Correct it and run the command again."},
 		},
 	},
 	"access_option_outside_browser": {
@@ -61,6 +63,12 @@ var refusalRows = map[string]refusalRow{
 			{Fixed: map[string]string{"browser": "none", "option": "--publish"}, Slots: []string{}, Template: "`--publish` is for your own proxy, and this command chooses `none`. Nothing was changed. Run it again without `--publish`, or run `cyfr access browser proxy` with it."},
 			{Fixed: map[string]string{"browser": "tailnet", "option": "--publish"}, Slots: []string{}, Template: "`--publish` is for your own proxy, and this command chooses `tailnet`. Nothing was changed. Run it again without `--publish`, or run `cyfr access browser proxy` with it."},
 			{Fixed: map[string]string{"browser": "domain", "option": "--publish"}, Slots: []string{}, Template: "`--publish` is for your own proxy, and this command chooses `domain`. Nothing was changed. Run it again without `--publish`, or run `cyfr access browser proxy` with it."},
+			{Fixed: map[string]string{"browser": "none", "option": "--proxy-hops"}, Slots: []string{}, Template: "`--proxy-hops` is for your own proxy, and this command chooses `none`. Nothing was changed. Run it again without `--proxy-hops`, or run `cyfr access browser proxy` with it."},
+			{Fixed: map[string]string{"browser": "tailnet", "option": "--proxy-hops"}, Slots: []string{}, Template: "`--proxy-hops` is for your own proxy, and this command chooses `tailnet`. Nothing was changed. Run it again without `--proxy-hops`, or run `cyfr access browser proxy` with it."},
+			{Fixed: map[string]string{"browser": "domain", "option": "--proxy-hops"}, Slots: []string{}, Template: "`--proxy-hops` is for your own proxy, and this command chooses `domain`. Nothing was changed. Run it again without `--proxy-hops`, or run `cyfr access browser proxy` with it."},
+			{Fixed: map[string]string{"browser": "none", "option": "--proxy-cidrs"}, Slots: []string{}, Template: "`--proxy-cidrs` is for your own proxy, and this command chooses `none`. Nothing was changed. Run it again without `--proxy-cidrs`, or run `cyfr access browser proxy` with it."},
+			{Fixed: map[string]string{"browser": "tailnet", "option": "--proxy-cidrs"}, Slots: []string{}, Template: "`--proxy-cidrs` is for your own proxy, and this command chooses `tailnet`. Nothing was changed. Run it again without `--proxy-cidrs`, or run `cyfr access browser proxy` with it."},
+			{Fixed: map[string]string{"browser": "domain", "option": "--proxy-cidrs"}, Slots: []string{}, Template: "`--proxy-cidrs` is for your own proxy, and this command chooses `domain`. Nothing was changed. Run it again without `--proxy-cidrs`, or run `cyfr access browser proxy` with it."},
 		},
 	},
 	"tailnet_not_joined": {

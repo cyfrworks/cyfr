@@ -6,6 +6,7 @@ package access
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -142,12 +143,13 @@ func (e *Engine) describe(h Head) Words {
 	return st.describe(h)
 }
 
-// heldKeys are .env's head keys now, "" for each it does not assign.
-func (st envState) heldKeys() map[string]string {
+// heldKeys are .env's values now for each of keys, "" for each it does
+// not assign.
+func (st envState) heldKeys(keys []string) map[string]string {
 	if st.env == nil {
-		return keysOf(Head{})
+		return (&dotenv{}).heldKeys(keys)
 	}
-	return st.env.heldKeys()
+	return st.env.heldKeys(keys)
 }
 
 // wordsText is a head's words in one line, as a refusal names it: who
@@ -189,9 +191,17 @@ func (e *Engine) preview(ctx context.Context, t Target, joinID string) (Preview,
 		return Preview{}, err
 	}
 	p := Preview{New: d.Head, NewDigest: d.Head.Digest(), NewWords: st.describe(d.Head), OldDigest: st.digest()}
+	switch held := st.heldKeys(trustKeys); {
+	case d.changesTrust(held):
+		p.Trust = [2]string{trustWords(held), trustWords(d.Trust)}
+	case d.Head.Browser == BrowserProxy:
+		// Nothing kept from an earlier kind without being shown: a proxy
+		// takes the trust .env states, whoever wrote it.
+		p.TrustHeld = trustWords(held)
+	}
 	if st.headErr == nil {
 		p.Old, p.OldWords = st.head, st.describe(st.head)
-		if p.OldDigest == p.NewDigest {
+		if p.OldDigest == p.NewDigest && p.Trust == [2]string{} {
 			if !e.reopens(ctx, st) {
 				return Preview{}, Refuse("access_unchanged", map[string]string{"address": st.head.shared(st.link)})
 			}
@@ -203,6 +213,20 @@ func (e *Engine) preview(ctx context.Context, t Target, joinID string) (Preview,
 		p.AddressChanges = slices.Clone(addressChanges)
 	}
 	return p, nil
+}
+
+// trustWords is the trust in a proxy's forwarded headers keys state, as a
+// preview shows it before → after.
+func trustWords(keys map[string]string) string {
+	switch hops := keys["CYFR_TRUSTED_PROXY_HOPS"]; {
+	case keys["CYFR_TRUSTED_PROXY_CIDRS"] != "":
+		return keys["CYFR_TRUSTED_PROXY_CIDRS"]
+	case hops == "1":
+		return "1 proxy"
+	case hops != "":
+		return hops + " proxies"
+	}
+	return "none stated"
 }
 
 // closedTailnet reports whether .env's head is tailnet with Serve closed:
@@ -304,6 +328,7 @@ func (e *Engine) machine(ctx context.Context) (*Join, error) {
 func switchDigest(r SwitchRequest) string {
 	return requestDigest(map[string]any{
 		"op": "switch", "browser": r.Target.Browser, "domain": r.Target.Domain, "acme_email": r.Target.ACMEEmail, "publish": r.Target.Publish,
+		"proxy_hops": r.Target.Hops, "proxy_cidrs": r.Target.CIDRs,
 		"join_id": r.JoinID, "old_digest": r.OldDigest, "new_digest": r.NewDigest,
 	})
 }
@@ -348,7 +373,9 @@ func (e *Engine) doSwitch(ctx context.Context, r SwitchRequest) (Receipt, error)
 	if st.digest() != r.OldDigest || d.Head.Digest() != r.NewDigest {
 		return refuse(Refuse("access_stale", map[string]string{"words": st.words()}))
 	}
-	reopen := st.headErr == nil && st.head.Digest() == d.Head.Digest()
+	newKeys := d.keys()
+	held := st.heldKeys(slices.Sorted(maps.Keys(newKeys)))
+	reopen := st.headErr == nil && st.head.Digest() == d.Head.Digest() && !d.changesTrust(held)
 	switch {
 	case reopen && !e.closedTailnet(st):
 		return refuse(Refuse("access_unchanged", map[string]string{"address": st.head.shared(st.link)}))
@@ -373,7 +400,7 @@ func (e *Engine) doSwitch(ctx context.Context, r SwitchRequest) (Receipt, error)
 
 	j := &journal{
 		Op: "switch", RequestID: r.ID, RequestDigest: digest,
-		NewHead: &d.Head, OldKeys: st.heldKeys(), NewKeys: keysOf(d.Head),
+		NewHead: &d.Head, OldKeys: held, NewKeys: newKeys,
 		Running: cyfrRunning(cs), Services: []string{cyfrService}, Reopen: reopen,
 	}
 	if st.headErr == nil {

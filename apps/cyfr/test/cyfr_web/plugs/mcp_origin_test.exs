@@ -10,6 +10,8 @@ defmodule CyfrWeb.Plugs.MCPOriginTest do
   """
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureLog
+
   alias CyfrWeb.Plugs.MCPOrigin
 
   @browser "https://cyfr.tail1a2b3c.ts.net"
@@ -88,5 +90,38 @@ defmodule CyfrWeb.Plugs.MCPOriginTest do
       refute call("http://localhost:5173", entry).halted
       assert call("https://evil.example.com", entry).halted
     end
+  end
+
+  # A client writes the Origin: the warning takes it quoted, at most 200
+  # bytes of it and well formed, and a flood of them writes a few lines a
+  # minute, as a refused socket upgrade's line does (CyfrWeb.Ingress).
+  test "a rejected origin is logged quoted, cut to 200 bytes, a few lines a minute at most" do
+    key = {CyfrWeb.Ingress, :origin_refused, {:mcp, :proxy}}
+    table = Prima.RateLimiter.table_name()
+    on_exit(fn -> :ets.delete(table, key) end)
+
+    for origin <- [
+          "https://a.example/" <> String.duplicate("\u0301", 3_000),
+          "https://a.example/\n" <> String.duplicate(<<0xFF, 0xFE>>, 300)
+        ] do
+      :ets.delete(table, key)
+      log = capture_log(fn -> assert call(origin, :proxy).status == 403 end)
+
+      assert [_, logged] = Regex.run(~r/\[MCP Origin\] Rejected origin: (".*")$/sum, log)
+      assert String.valid?(log)
+      {quoted, _} = Code.eval_string(logged)
+      assert String.starts_with?(quoted, "https://a.example/")
+      assert byte_size(String.replace(quoted, "\uFFFD", "")) <= 200
+    end
+
+    :ets.delete(table, key)
+
+    flood =
+      capture_log(fn ->
+        for _ <- 1..20, do: assert(call("https://evil.example", :proxy).status == 403)
+      end)
+
+    assert length(Regex.scan(~r/\[MCP Origin\] Rejected origin: "https:\/\/evil.example"/, flood)) ==
+             5
   end
 end
