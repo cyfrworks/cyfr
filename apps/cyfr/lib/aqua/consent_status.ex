@@ -177,36 +177,53 @@ defmodule Aqua.ConsentStatus do
   # The authority a turn would pin and what its grant leaves out: a
   # standing grant's head held against the ask as it stands; a stale
   # one's as its refusal carries it.
+  # The source's declared blocks are read first, so a stored manifest
+  # that does not decode is damage, never a source that asks for nothing.
   defp read(ctx, ref) do
-    case Opus.authority_for(ctx, :default, ref) do
-      {:ok, %{profile_id: profile_id}} ->
-        with {:ok, diff} <- held_diff(ctx, ref, profile_id),
-             do: {:ok, {:granted, gaps(ctx, ref, diff)}}
+    with {:ok, _needs, _caps} <- ShapeDerivation.manifest_blocks(ctx, ref) do
+      case Opus.authority_for(ctx, :default, ref) do
+        {:ok, %{profile_id: profile_id}} ->
+          with {:ok, diff} <- held_diff(ctx, ref, profile_id),
+               do: {:ok, {:granted, gaps(ctx, ref, diff)}}
 
-      {:error, {:consent_required, %{shape_diff: diff}}} when is_list(diff) ->
-        {:ok, {:stale, gaps(ctx, ref, diff)}}
+        {:error, {:consent_required, %{shape_diff: diff}}} when is_list(diff) ->
+          {:ok, {:stale, gaps(ctx, ref, diff)}}
 
-      {:error, reason} ->
-        case classify_refusal(reason) do
-          {:ok, :stale} -> {:ok, {:stale, @none}}
-          {:ok, :absent} -> {:ok, :absent}
-          {:error, _} = refused -> refused
-        end
+        {:error, reason} ->
+          refused(reason)
+      end
+    else
+      {:error, reason} -> refused(reason)
+    end
+  end
+
+  defp refused(reason) do
+    case classify_refusal(reason) do
+      {:ok, :stale} -> {:ok, {:stale, @none}}
+      {:ok, :absent} -> {:ok, :absent}
+      {:error, _} = refused -> refused
     end
   end
 
   defp held_diff(ctx, ref, profile_id) do
-    with {:ok, head} <- Sanctum.Consent.head_consent(ctx, profile_id),
-         {:ok, diff} <- Sanctum.Consent.ShapeDiff.compute(ctx, ref, head.resolved_policy) do
-      {:ok, diff}
-    else
+    case Opus.held_diff(ctx, profile_id, ref) do
+      {:ok, diff} ->
+        {:ok, diff}
+
+      {:error, {:head, reason}} ->
+        held_refusal(reason)
+
       {:error, reason} ->
-        case classify_refusal(reason) do
-          {:error, _} = refused -> refused
-          # The grant a turn would pin stood a moment ago: a head or a row
-          # gone between the two reads is a store that moved under them.
-          {:ok, _absent_or_stale} -> {:error, :unavailable}
-        end
+        held_refusal(reason)
+    end
+  end
+
+  # The grant a turn would pin stood a moment ago: a head or a row gone
+  # between the two reads is a store that moved under them.
+  defp held_refusal(reason) do
+    case classify_refusal(reason) do
+      {:error, _} = refused -> refused
+      {:ok, _absent_or_stale} -> {:error, :unavailable}
     end
   end
 

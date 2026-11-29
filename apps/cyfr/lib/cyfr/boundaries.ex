@@ -2003,7 +2003,7 @@ defmodule Cyfr.Boundaries do
       pinned_intact?: 2
     ],
     "Sanctum.Consent.RegistrationBinding" => [authorize: 3, refusal: 1],
-    "Sanctum.Consent.ShapeDerivation" => [expand_tools: 1, live_digest: 2, manifest_blocks: 2],
+    "Sanctum.Consent.ShapeDerivation" => [live_digest: 2, manifest_blocks: 2],
     "Sanctum.Consent.ShapeDiff" => [compute: 3],
     "Sanctum.Context" => [
       actor: 1,
