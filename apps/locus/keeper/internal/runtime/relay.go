@@ -81,12 +81,11 @@ var (
 	errMalformed   = errors.New("malformed")
 )
 
-// relay is the service's end of one runner's relay (Locus.Runtime.Relay):
-// the only path a runner, which has no network of its own, has to CYFR's
-// host API. One goroutine holds its state; its handle hands it what the
-// keeper carries on the relay stream (deliver), the stream's end (ended),
-// each assignment (bind) and its own end (stop). It writes back through the
-// keeper itself.
+// relay is the service's end of one runner's relay: the only path a runner,
+// which has no network of its own, has to CYFR's host API. One goroutine
+// holds its state; its handle hands it what the keeper carries on the relay
+// stream (deliver), the stream's end (ended), each assignment (bind) and its
+// own end (stop). It writes back through the keeper itself.
 //
 // Every host call the runner sends is verified before anything of it is
 // posted, in the order runner_relay.json's call_checks decides them: a

@@ -5,10 +5,10 @@ package runtime
 
 import "syscall"
 
-// errnoName is each errno's name as the Elixir service names a socket's
-// error, its POSIX name lowercased (the Erlang runtime's posix atoms), for
-// every errno Linux has on amd64 and arm64 alike. Of two names for one
-// value it is the one Erlang gives: eagain, edeadlk, eopnotsupp.
+// errnoName is each errno's name as the service names a socket's error, its
+// POSIX name lowercased (the Erlang runtime's posix atoms), for every errno
+// Linux has on amd64 and arm64 alike. Of two names for one value it is the
+// one Erlang gives: eagain, edeadlk, eopnotsupp.
 var errnoName = map[syscall.Errno]string{
 	syscall.EPERM:           "eperm",
 	syscall.ENOENT:          "enoent",

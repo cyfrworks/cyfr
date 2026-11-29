@@ -154,8 +154,7 @@ func TestEveryEgressReadsAsWritten(t *testing.T) {
 }
 
 // The relay's own checks of a runner's request against its edge and
-// limits, as the Elixir service's Locus.Runtime.EdgeGuard makes them: an
-// edge with no lists, or empty ones, allows nothing.
+// limits: an edge with no lists, or empty ones, allows nothing.
 func TestTheRelaysChecksAreTheElixirServices(t *testing.T) {
 	top := hostVectors(t)
 	for _, raw := range wiretest.Cases(t, top.EdgeChecks, 13) {

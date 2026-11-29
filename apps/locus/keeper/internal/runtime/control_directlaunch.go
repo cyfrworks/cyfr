@@ -12,9 +12,9 @@ import (
 )
 
 // The test build's control of the service, on its listener alone (D13):
-// what the core's tests observed of the Elixir service in its own VM, they
-// ask the Go role's child process over these routes. Their one definition
-// is tests/fixtures/locus_test_control.json, which the core's test helper
+// what the core's tests observe of the service, they ask the Go role's
+// child process over these routes. Their one definition is
+// tests/fixtures/locus_test_control.json, which the core's test helper
 // reads too: each route a POST, its body ignored, answered 200 with a
 // WorkerWire answer once done, unsigned: the direct launcher isolates
 // nothing (a runner can read and signal this process), so no key would

@@ -16,9 +16,9 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
-// The forwarder of the runners' operator events (events_test, D7): its
-// batches, its queue and what it says, over a post the test answers, then
-// through the host client to CYFR's stand-in.
+// The forwarder of the runners' operator events (D7): its batches, its
+// queue and what it says, over a post the test answers, then through the
+// host client to CYFR's stand-in.
 
 // posted is one batch the forwarder posted, and its answer.
 type posted struct {

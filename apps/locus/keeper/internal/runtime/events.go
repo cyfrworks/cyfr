@@ -12,8 +12,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 )
 
-// The forwarder's own figures, which no wire carries; each is
-// Locus.Runtime.Events' until the swap removes it.
+// The forwarder's own figures, which no wire carries.
 const (
 	// maxHeldEvents is the most events the forwarder holds while CYFR
 	// cannot be reached, the oldest dropped first.
@@ -23,11 +22,11 @@ const (
 	flushWait = time.Second
 )
 
-// Forwarder is the forwarder of every runner's operator events
-// (Locus.Runtime.Events): each handle hands it each event its runner sent
-// (Forward, which never waits), and it posts them to CYFR in batches of at
-// most hostapi.MaxReportEvents, signed with the service's dispatch key
-// (report_events), where the control plane emits them.
+// Forwarder is the forwarder of every runner's operator events: each handle
+// hands it each event its runner sent (Forward, which never waits), and it
+// posts them to CYFR in batches of at most hostapi.MaxReportEvents, signed
+// with the service's dispatch key (report_events), where the control plane
+// emits them.
 //
 // One queue holds every runner's events in the order they arrived, on the
 // forwarder's own goroutine. A batch goes once that many are queued, or

@@ -46,12 +46,11 @@ const (
 	SIGSYSLine      = "runner %s was ended by SIGSYS, a system call outside its filter: a call its list lacks or a guest past its sandbox, either worth a report (spawn %s, %s)"
 )
 
-// RunnerEnvironment is the environment the service gives a runner
-// (Locus.Runtime.Settings.runner_environment/1): the id it presents in its
-// host calls, and the worker service and boot it presents from, which an
-// assignment must name. Nothing else: the keeper adds the control and relay
-// descriptors, and no address of CYFR's is among them, since the runner
-// reaches CYFR only through its relay.
+// RunnerEnvironment is the environment the service gives a runner: the id
+// it presents in its host calls, and the worker service and boot it
+// presents from, which an assignment must name. Nothing else: the keeper
+// adds the control and relay descriptors, and no address of CYFR's is among
+// them, since the runner reaches CYFR only through its relay.
 func RunnerEnvironment(runnerID, serviceID, boot string) map[string]string {
 	return map[string]string{
 		"RUNTIME_RUNNER_ID":  runnerID,
@@ -60,9 +59,7 @@ func RunnerEnvironment(runnerID, serviceID, boot string) map[string]string {
 	}
 }
 
-// Service timings no wire carries; each is the Elixir service's, which
-// Locus.Runtime.RunnerProcess and Locus.Runtime.WorkerService define until
-// the swap removes them.
+// Service timings no wire carries.
 const (
 	// assignWait is the longest an assign of a runner's place waits for
 	// the keeper, so a start whose first runner's keeper does not answer
@@ -219,9 +216,9 @@ func (w Work) String() string {
 // Format is String under every verb.
 func (w Work) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, w.String()) }
 
-// Handle is the service's handle on one runner (Locus.Runtime.RunnerProcess):
-// the owner of its place, its spawn, its control channel and its relay. One
-// goroutine holds its state; Assign, CancelChild, Release and Info ask it.
+// Handle is the service's handle on one runner: the owner of its place, its
+// spawn, its control channel and its relay. One goroutine holds its state;
+// Assign, CancelChild, Release and Info ask it.
 //
 // It places the runner warm and no athanor's, spawns it once placed, and
 // tells its owner what happens (HandleEvent). An assign makes the place the
@@ -325,8 +322,7 @@ func (h *Handle) Release(graceMs int64) {
 }
 
 // infoWait is the longest Info waits for its handle, which may be in a
-// write or an assign's wait for the keeper: Locus.Runtime.RunnerProcess'
-// info call's timeout.
+// write or an assign's wait for the keeper.
 const infoWait = 5 * time.Second
 
 // Info is the runner's id and OS pid; a handle that has ended, or that does
@@ -399,7 +395,7 @@ type handleState struct {
 	// budget is the events its runner has left, counted at budgetAt: whole
 	// milliseconds of its clock since clockZero. Each reading is cut to its
 	// millisecond, never each gap, so no fraction of one is lost between
-	// readings (Locus.Runtime.RunnerProcess.taken_from/2).
+	// readings.
 	budget    float64
 	budgetAt  int64
 	clockZero time.Time

@@ -20,8 +20,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerapi"
 )
 
-// A keeper that refuses runners (runner_pool_test's "a keeper that refuses
-// runners", carried whole).
+// A keeper that refuses runners.
 
 // refusedWith says err is the keeper's refusal of a take's own runner, code.
 func refusedWith(t *testing.T, err error, code string) {
@@ -268,8 +267,7 @@ func TestARunnerRefusedOnceMadeKeepsItsPlaceAmongTheRunnersAheadUntilTheKeepersR
 // A start that waits on its own spawn while the keeper refuses runners, and
 // is withdrawn while that runner's place still waits for room, gives the
 // place up; nothing of the runner was spawned, so no uid was freed, and the
-// pool's refusal stands, as Elixir's does when the fence answers none
-// (runner_pool.ex:529-534). (Round one of the review, its P1.)
+// pool's refusal stands. (Round one of the review, its P1.)
 func TestAWithdrawnStartsPlaceGivenUpLeavesTheRefusalStanding(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.refuseSpawn = &spawnRefusal{code: protocol.CodeCapacity}
@@ -307,8 +305,8 @@ func TestAWithdrawnStartsPlaceGivenUpLeavesTheRefusalStanding(t *testing.T) {
 }
 
 // A start withdrawn while it waits on its own spawn, the runner already
-// placed, leaves the runner the pool's, spawned ahead, as Elixir's withdraw
-// does (runner_pool.ex:331-352): only a place still waiting is given up.
+// placed, leaves the runner the pool's, spawned ahead: only a place still
+// waiting is given up.
 func TestAWithdrawnStartsRunnerAlreadyPlacedStaysThePoolsSpawnedAhead(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.refuseSpawn = &spawnRefusal{code: protocol.CodeCapacity}
@@ -373,8 +371,7 @@ func TestTheBackoffStopsDoublingAtItsCeiling(t *testing.T) {
 // start then waits for that runner's uid, and the keeper's refusal of the
 // place for room crosses the withdraw: the handle reads it before the pool's
 // release reaches it. The refusal is the waiting take's, so the pool's
-// remembered refusal stands, as Elixir's does (runner_pool.ex:612). (Round
-// two of the review, its P6.)
+// remembered refusal stands. (Round two of the review, its P6.)
 func TestARefusalForRoomCrossingAWithdrawWhileATakeWaitsForItsUidLeavesTheRefusal(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.uids = 1
@@ -424,8 +421,7 @@ func TestARefusalForRoomCrossingAWithdrawWhileATakeWaitsForItsUidLeavesTheRefusa
 // A handle that fails after its spawn was made, while the keeper refuses
 // runners (as its runner attaches, so the pool never hears the attach): the
 // release its reader after the failure tells says a spawn was made, so it
-// ends the refusal, as Elixir's heir's release does (runner_pool.ex:489-495,
-// 741-753). (Round two of the review, its P8.)
+// ends the refusal. (Round two of the review, its P8.)
 func TestAFailedHandlesReleaseAfterItsSpawnEndsTheRefusal(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.refuseSpawn = &spawnRefusal{code: protocol.CodeCapacity}

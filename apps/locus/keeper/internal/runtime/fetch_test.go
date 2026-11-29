@@ -383,11 +383,10 @@ func TestAPeerThatNeverSpeaksEndsAtTheNodesTimeout(t *testing.T) {
 	}
 }
 
-// A transport's failure is named as the Elixir service names the same
-// failure, the name a guest's words carry: a connection refused
-// econnrefused; any close or reset, at once, after the request or within
-// the answer, closed; a malformed answer, a head past its bound or a TLS
-// failure http_error.
+// A transport's failure is given the name a guest's words carry: a
+// connection refused econnrefused; any close or reset, at once, after the
+// request or within the answer, closed; a malformed answer, a head past its
+// bound or a TLS failure http_error.
 func TestATransportFailureIsNamedAsTheElixirServiceNamesIt(t *testing.T) {
 	// A port bound and never listened on refuses every connection, and no
 	// other socket of the host can take it while the test holds it: a

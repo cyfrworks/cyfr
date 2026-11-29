@@ -22,14 +22,11 @@ import (
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 )
 
-// The pool's accounting (Locus.Runtime.RunnerPoolTest, carried whole): each
-// test names the Elixir case it carries where its name differs.
+// The pool's accounting.
 
 // The warm floor's runners are spawned at the pool's start, each presenting
 // the pool's service and boot alone, in the keeper's runner pool, and the
-// keeper's pool is asked its size once. (runner_pool_test "nothing is spawned
-// before the pool serves, then the warm floor's one runner is spawned
-// ahead": the pool serves from its start.)
+// keeper's pool is asked its size once.
 func TestThePoolSpawnsTheWarmFloorAtItsStartPresentingItsServiceAndBoot(t *testing.T) {
 	k := newPoolKeeper(t)
 	p := startPool(t, k)
@@ -48,9 +45,7 @@ func TestThePoolSpawnsTheWarmFloorAtItsStartPresentingItsServiceAndBoot(t *testi
 
 // The pool's uids are the keeper's runner pool's size, asked once: with two,
 // two busy runners leave none to spawn ahead; and a keeper that refuses the
-// ask starts no pool. (runner_pool_test "the pool counts the uids of its
-// role's pool as the keeper's --pool names them": in Elixir the count was
-// Prima.LocusRoles'; in Go it is the keeper's own answer.)
+// ask starts no pool.
 func TestThePoolsUidsAreTheKeepersRunnerPoolAskedOnce(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.uids = 2
@@ -174,8 +169,6 @@ func TestARunnersControlBytesAreTakenOnceHandledAndItsRelayBytesOnceItsRelayRead
 
 // A runner the keeper refuses to spawn leaves no place and leaves the pool,
 // and a runner whose handle dies before it spawns leaves no place.
-// (runner_pool_test "a runner whose process dies before it spawns, or that
-// is refused, leaves no place".)
 func TestARunnerRefusedOrWhoseHandleDiesBeforeItSpawnsLeavesNoPlace(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.refuseSpawn = &spawnRefusal{code: "capacity"}
@@ -277,9 +270,9 @@ func TestAKeptRunnersOneTimerEndsItAtItsLimitThoughThePoolReadsItsClockLate(t *t
 	equal(t, "the releases", k.released(), []string{h.ID() + " 0"})
 }
 
-// keeper_memory_test "the bound of a runner is the keeper's answer to its
-// place, which its handle tells, and no spawn names one": the status's bound
-// is the one the keeper last placed a runner with.
+// The bound of a runner is the keeper's answer to its place, which its
+// handle tells, and no spawn names one: the status's bound is the one the
+// keeper last placed a runner with.
 func TestTheStatusBoundIsTheKeepersAnswerToARunnersPlace(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.memory = 402_653_184

@@ -16,8 +16,7 @@ import (
 // reviews' K6 and K11).
 
 // CYFR's refusal of an attached fetch is counted until the relay has
-// written it to the runner, as Elixir's poster holds it until written
-// (K6): counted while the relay is in its write.
+// written it to the runner (K6): counted while the relay is in its write.
 func TestAnAttachedFetchsRefusalIsCountedUntilTheRelayHasWrittenIt(t *testing.T) {
 	r := newFetchRig(t)
 	refusal := []byte(`{"v":3,"error":"destination_mismatch"}`)

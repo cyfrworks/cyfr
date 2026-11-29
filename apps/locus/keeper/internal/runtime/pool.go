@@ -20,8 +20,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerapi"
 )
 
-// The pool's own timings, which no wire carries; each is
-// Locus.Runtime.RunnerPool's until the swap removes it.
+// The pool's own timings, which no wire carries.
 const (
 	// retireBound is how long past a release's grace the pool waits for the
 	// keeper to retire a runner before it says the runner is unretired.
@@ -198,8 +197,8 @@ type PoolStatus struct {
 	Refusal     *workerapi.Refusal
 }
 
-// Pool is the service's runners (Locus.Runtime.RunnerPool), each a handle on
-// one runner of the keeper's, in the four states a status counts:
+// Pool is the service's runners, each a handle on one runner of the
+// keeper's, in the four states a status counts:
 //
 //   - fresh: spawned ahead, or spawning, and never assigned: it is no
 //     athanor's. The pool keeps the warm floor's (admission.FloorRunners).
@@ -671,7 +670,7 @@ func (s *poolState) onRefused(r *pooled, e HandleEvent, taken bool) {
 	}
 	// A take that waits for the runner's uid makes it taken too: its place
 	// refused for room as it was being ended, before its release reached
-	// it, is that take's (runner_pool.ex:612).
+	// it, is that take's.
 	taken = taken || r.execution != "" || r.waiter != nil
 	s.told(r, PoolEvent{Kind: PoolGone, Gone: Gone{Kind: GoneRefused, Refusal: &refusal}})
 	if e.ReleaseFollows {

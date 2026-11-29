@@ -24,8 +24,7 @@ import (
 )
 
 // The listener's order, statuses and connections, over HTTP, as
-// worker_api.json's listener and starts cases say (worker_listener_test,
-// listener_test's runtime parts, runtime_http2_test).
+// worker_api.json's listener and starts cases say.
 
 // listenerCase is one request of worker_api.json's listener section.
 type listenerCase struct {

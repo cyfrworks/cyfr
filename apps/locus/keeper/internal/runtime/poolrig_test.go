@@ -32,8 +32,7 @@ import (
 // A runner is a shell (poolRunner) that reads its control channel and obeys
 // two words the test writes there: close, which closes its end of the
 // channel, and exit N. What a runner says on its control channel the test
-// hands its handle through the spawn (scriptedSpawn.inject), as the Elixir
-// pool's tests have the scripted keeper write it.
+// hands its handle through the spawn (scriptedSpawn.inject).
 
 // poolRunner is a runner that holds its channel open, closes its end of it
 // at "close" and exits with N at "exit N", and writes each other line it

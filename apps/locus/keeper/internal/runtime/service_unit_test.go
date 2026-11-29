@@ -98,8 +98,8 @@ func TestAPoolBodyDeclaredPastItsBoundIsRefusedBeforeAByteIsSent(t *testing.T) {
 
 // A start a kill reached while its take was answered, the answer naming a
 // runner, never runs: that runner is tainted under the start's execution
-// with no grace, and the start answers unavailable (Elixir's taken/3). Run
-// on the service's state alone, its pool a mailbox the test reads.
+// with no grace, and the start answers unavailable. Run on the service's
+// state alone, its pool a mailbox the test reads.
 func TestAKilledStartWhoseTakeIsAnsweredWithARunnerTaintsItAndIsUnavailable(t *testing.T) {
 	pool := &Pool{box: newMailbox[poolMsg](), done: make(chan struct{})}
 	st := &serviceState{
@@ -138,9 +138,7 @@ func TestAKilledStartWhoseTakeIsAnsweredWithARunnerTaintsItAndIsUnavailable(t *t
 
 // A kill read between a refused place's assign answer and the pool's word
 // of the refusal answers ok, and the start answers 503 unavailable with no
-// held: the kill came first (a stated difference; Elixir answers that start
-// no_memory with its held at the assign's answer, and the kill then finds
-// no start).
+// held: the kill came first.
 func TestAKillBetweenARefusedPlacesAnswerAndThePoolsWordLeavesTheStartUnavailable(t *testing.T) {
 	pool := &Pool{box: newMailbox[poolMsg](), done: make(chan struct{})}
 	st := &serviceState{

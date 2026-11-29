@@ -8,10 +8,9 @@ import (
 	"sync"
 )
 
-// Count is the runtime's one answering count (Locus.Output's answering half,
-// for the runtime role): every byte the service holds to answer or send a
-// runner is asked for here before it is made, and given back once it is
-// gone. Its bound is the runtime role's answering figure
+// Count is the runtime's one answering count: every byte the service holds
+// to answer or send a runner is asked for here before it is made, and given
+// back once it is gone. Its bound is the runtime role's answering figure
 // (locusroles.Runtime.Memory.Answering).
 //
 // An ask is granted in arrival order while the count has room: an ask waits
