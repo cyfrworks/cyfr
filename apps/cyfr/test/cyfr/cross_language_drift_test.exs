@@ -526,6 +526,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/opus/host_listener_test.exs",
        ~w(calls pre_body_refusals body_refusals events_report)},
       {"apps/cyfr/test/opus/host_test.exs", ~w(version calls report connection_cases)},
+      {"apps/locus/keeper/internal/runtime/reports_test.go", ~w(keys report events_report)},
       {"apps/locus/keeper/internal/wire/authority/authority_test.go",
        ~w(edge_checks request_sizes method_bytes upcase_special)},
       {"apps/locus/keeper/internal/wire/hostapi/hostapi_test.go",
@@ -646,6 +647,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/keeper/internal/wire/locuspool/locuspool_test.go", ~w(kinds wire)},
       {"apps/locus/keeper/internal/admission/size_test.go",
        ~w(allowance_bytes allowance_ms cap_bytes counters floor_bytes floor_runners kinds least_cap_bytes machine_bytes processors room_wait_ms stale_ms)},
+      {"apps/locus/keeper/internal/runtime/poolroute_test.go", ~w(wire)},
       {"apps/locus/test/locus/pool_route_test.exs", ~w(wire)},
       {"apps/prima/test/prima/locus_pool_test.exs",
        ~w(allowance_bytes allowance_ms cap_bytes counters floor_bytes floor_runners kinds least_cap_bytes machine_bytes processors room_wait_ms stale_ms wire)},
@@ -799,6 +801,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     "worker_api.json" => [
       {"apps/cyfr/test/opus/worker_client_test.exs", ~w(requests status)},
       {"apps/locus/keeper/internal/role/role_test.go", ~w(window_ms nonces)},
+      {"apps/locus/keeper/internal/runtime/listener_test.go", ~w(listener starts)},
       {"apps/locus/keeper/internal/wire/workerapi/workerapi_test.go",
        ~w(version routes retries timeouts_ms status keeper_refusals report_refusals)},
       {"apps/locus/keeper/internal/wire/workerwire/workerwire_test.go",
