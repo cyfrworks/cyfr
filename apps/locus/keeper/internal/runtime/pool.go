@@ -659,7 +659,10 @@ func (s *poolState) on(r *pooled, e HandleEvent, taken bool) {
 // remembers.
 func (s *poolState) onRefused(r *pooled, e HandleEvent, taken bool) {
 	refusal := keeperRefusal(e.Err)
-	taken = taken || r.execution != ""
+	// A take that waits for the runner's uid makes it taken too: its place
+	// refused for room as it was being ended, before its release reached
+	// it, is that take's (runner_pool.ex:612).
+	taken = taken || r.execution != "" || r.waiter != nil
 	s.told(r, PoolEvent{Kind: PoolGone, Gone: Gone{Kind: GoneRefused, Refusal: &refusal}})
 	if e.ReleaseFollows {
 		r.state = refused

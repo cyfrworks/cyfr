@@ -11,9 +11,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/wire/workerapi"
 )
@@ -364,4 +366,141 @@ func TestTheBackoffStopsDoublingAtItsCeiling(t *testing.T) {
 	}
 	equal(t, "the backoffs past 16 s and from the ceiling", []time.Duration{backoff(16 * time.Second), backoff(maxBackoff)},
 		[]time.Duration{maxBackoff, maxBackoff})
+}
+
+// While the keeper refuses runners, a start waiting on its own spawn is
+// withdrawn while that runner's place waits for room; another athanor's
+// start then waits for that runner's uid, and the keeper's refusal of the
+// place for room crosses the withdraw: the handle reads it before the pool's
+// release reaches it. The refusal is the waiting take's, so the pool's
+// remembered refusal stands, as Elixir's does (runner_pool.ex:612). (Round
+// two of the review, its P6.)
+func TestARefusalForRoomCrossingAWithdrawWhileATakeWaitsForItsUidLeavesTheRefusal(t *testing.T) {
+	k := newPoolKeeper(t)
+	k.uids = 1
+	k.refuseSpawn = &spawnRefusal{code: protocol.CodeCapacity}
+	p := startPool(t, k)
+	p.waitUntil("the pool's refusal", p.refusing)
+	k.set(func(k *poolKeeper) { k.holdPlaces = true })
+	first := p.ask("ath_a", "exec_1", time.Now().Add(20*time.Second))
+	var id string
+	p.waitUntil("the start waiting on its spawn", func() bool {
+		for _, r := range p.pool.Runners() {
+			if r.Waited == "exec_1" {
+				id = r.ID
+				return true
+			}
+		}
+		return false
+	})
+	p.waitUntil("its place held", func() bool { return slices.Contains(k.heldPlaces(), id) })
+	p.waitUntil("its one uid held by it alone", func() bool { return len(p.pool.Runners()) == 1 })
+	before := p.pool.Status().Refusal.Reason
+
+	// The pool is held while the withdraw, the second take and the handle's
+	// refusal queue behind one another, in that order.
+	gate, blocked := make(chan struct{}), make(chan struct{})
+	p.pool.box.Put(poolMsg{control: func(*poolState) { close(blocked); <-gate }})
+	<-blocked
+	p.pool.Withdraw("exec_1")
+	second := p.ask("ath_b", "exec_2", time.Now().Add(3*time.Second))
+	k.answerPlace(id, &keeperclient.Refusal{Code: protocol.CodeNoMemory, Held: &protocol.Held{Need: 1}})
+	queued := func() int {
+		p.pool.box.mu.Lock()
+		defer p.pool.box.mu.Unlock()
+		return len(p.pool.box.queue)
+	}
+	p.waitUntil("the handle's refusal behind the withdraw and the take", func() bool { return queued() >= 3 })
+	close(gate)
+	if _, err := p.answer(first); !errors.Is(err, ErrWithdrawn) {
+		t.Fatalf("the withdrawn start answered %v", err)
+	}
+	p.answer(second)
+	if st := p.pool.Status(); st.Refusal == nil || st.Refusal.Reason != before {
+		t.Fatalf("the pool's refusal after a refusal for room a take waited on: %+v; it was %s", st.Refusal, before)
+	}
+}
+
+// A handle that fails after its spawn was made, while the keeper refuses
+// runners (as its runner attaches, so the pool never hears the attach): the
+// release its reader after the failure tells says a spawn was made, so it
+// ends the refusal, as Elixir's heir's release does (runner_pool.ex:489-495,
+// 741-753). (Round two of the review, its P8.)
+func TestAFailedHandlesReleaseAfterItsSpawnEndsTheRefusal(t *testing.T) {
+	k := newPoolKeeper(t)
+	k.refuseSpawn = &spawnRefusal{code: protocol.CodeCapacity}
+	var arm, fired atomic.Bool
+	var failed atomic.Value
+	p := startPool(t, k, func(o *PoolOptions) {
+		o.handle = func(ho *HandleOptions) {
+			owner, id := ho.Owner, ho.ID
+			ho.Owner = func(e HandleEvent) {
+				if e.Kind == RunnerReady && arm.Load() && fired.CompareAndSwap(false, true) {
+					failed.Store(id)
+					panic("the handle's own failure")
+				}
+				owner(e)
+			}
+		}
+	})
+	p.waitUntil("the pool's refusal", p.refusing)
+	arm.Store(true)
+	k.set(func(k *poolKeeper) { k.refuseSpawn = nil })
+	p.waitUntil("a handle failed as its runner attached", func() bool { return fired.Load() })
+	id := failed.Load().(string)
+	p.waitUntil("its runner forgotten", func() bool {
+		for _, r := range p.pool.Runners() {
+			if r.ID == id {
+				return false
+			}
+		}
+		return true
+	})
+	if !p.log.has("a runner's release ends the keeper's refusal") {
+		t.Fatalf("the release of a spawned runner whose handle failed did not end the refusal; log: %v", p.log.all())
+	}
+}
+
+// While the keeper refuses runners, the handle of the runner the pool tries
+// again dies as its place is answered, before any spawn: its release freed
+// no uid, so the refusal stands. (Round two of the review, its R2P8.)
+func TestAHandleThatDiesAtItsPlaceDuringARefusalLeavesTheRefusal(t *testing.T) {
+	k := newPoolKeeper(t)
+	k.refuseSpawn = &spawnRefusal{code: protocol.CodeCapacity}
+	var spawned atomic.Int64
+	var died atomic.Value
+	p := startPool(t, k, func(o *PoolOptions) {
+		o.handle = func(ho *HandleOptions) {
+			if spawned.Add(1) != 2 {
+				return
+			}
+			id, owner := ho.ID, ho.Owner
+			ho.Owner = func(e HandleEvent) {
+				if e.Kind == RunnerPlaced {
+					died.Store(id)
+					panic("the handle dies at its place's answer")
+				}
+				owner(e)
+			}
+		}
+	})
+	p.waitUntil("the keeper's refusal remembered", p.refusing)
+	p.waitUntil("the second runner's handle died and was released", func() bool {
+		id, _ := died.Load().(string)
+		if id == "" {
+			return false
+		}
+		for _, r := range p.pool.Runners() {
+			if r.ID == id {
+				return false
+			}
+		}
+		return true
+	})
+	if st := p.pool.Status(); st.Refusal == nil || st.Refusal.Reason != protocol.CodeCapacity {
+		t.Fatalf("the refusal after a release that freed no uid: %+v", st.Refusal)
+	}
+	if p.log.has("a runner's release ends the keeper's refusal") {
+		t.Fatal("the release of a runner that never spawned ended the refusal")
+	}
 }

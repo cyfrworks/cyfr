@@ -139,7 +139,7 @@ func placeLine(id, kind, athanor, subject string) string {
 }
 
 func runnerPlaced(id string, work uint64) protocol.Placed {
-	return protocol.NewPlaced(id, admission.LimitsOf(protocol.KindWarm, work).MemoryBytes)
+	return protocol.NewPlaced(id, admission.LimitsOf(protocol.KindWarm, work, admission.Processors[admission.Runner]).MemoryBytes)
 }
 
 // waitingWork is a pool whose work beside F holds two sessions' allowances
@@ -147,7 +147,7 @@ func runnerPlaced(id string, work uint64) protocol.Placed {
 const waitingWork = admission.FloorBytes + 1036*mibs
 
 func sessionPlaced(id string) protocol.Placed {
-	return protocol.NewPlaced(id, admission.LimitsOf(protocol.KindProgram, waitingWork).MemoryBytes)
+	return protocol.NewPlaced(id, admission.LimitsOf(protocol.KindProgram, waitingWork, admission.Processors[admission.Runner]).MemoryBytes)
 }
 
 // Only the floor's role places and assigns a runner's kinds, and every
@@ -161,7 +161,7 @@ func TestARolePlacesOnlyItsOwnKinds(t *testing.T) {
 	backends.write(t, placeLine("w", "warm", "", ""), placeLine("r", "run", "ath_a", ""), placeLine("p", "program", "ath_a", ""),
 		`{"v":9,"type":"assign","id":"as","place":"p","kind":"run","athanor":"ath_a"}`)
 	backends.expect(t, protocol.NewError("w", "", protocol.CodeBadRequest), protocol.NewError("r", "", protocol.CodeBadRequest),
-		protocol.NewPlaced("p", admission.LimitsOf(protocol.KindProgram, 4096*mibs).MemoryBytes),
+		protocol.NewPlaced("p", admission.LimitsOf(protocol.KindProgram, 4096*mibs, admission.Processors[admission.Runner]).MemoryBytes),
 		protocol.NewError("as", "", protocol.CodeBadRequest))
 }
 
@@ -205,7 +205,7 @@ func TestAStartAsksIdleRunnersToGiveWayAndIsAdmittedAfter(t *testing.T) {
 	// second's is 4 MiB less than a runner's allowance short, which the
 	// older kept runner covers.
 	backends.write(t, placeLine("p1", "program", "ath_c", ""), placeLine("p2", "program", "ath_c", ""))
-	backends.expect(t, protocol.NewPlaced("p1", admission.LimitsOf(protocol.KindProgram, work).MemoryBytes))
+	backends.expect(t, protocol.NewPlaced("p1", admission.LimitsOf(protocol.KindProgram, work, admission.Processors[admission.Runner]).MemoryBytes))
 	runtime.expect(t, protocol.NewGiveWay("k1"))
 	// The ask lasts its tick: still standing at the next, k1 is asked again,
 	// and no one else.
@@ -217,7 +217,7 @@ func TestAStartAsksIdleRunnersToGiveWayAndIsAdmittedAfter(t *testing.T) {
 	s.mu.Lock()
 	s.freePlace(runtime.c, "k1")
 	s.mu.Unlock()
-	backends.expect(t, protocol.NewPlaced("p2", admission.LimitsOf(protocol.KindProgram, work).MemoryBytes))
+	backends.expect(t, protocol.NewPlaced("p2", admission.LimitsOf(protocol.KindProgram, work, admission.Processors[admission.Runner]).MemoryBytes))
 }
 
 // A start that finds no room within 17 seconds is refused `no_memory`,
@@ -234,7 +234,7 @@ func TestARefusalForRoomSaysWhatHoldsAndNothingOfOthers(t *testing.T) {
 	runtime.expect(t, protocol.NewAssigned("a1"))
 	backends.write(t, placeLine("mine", "program", "ath_mine", "mcp_mine"), placeLine("theirs", "program", "ath_theirs", "mcp_theirs"),
 		placeLine("next", "program", "ath_mine", "mcp_next"))
-	cap := admission.LimitsOf(protocol.KindProgram, work).MemoryBytes
+	cap := admission.LimitsOf(protocol.KindProgram, work, admission.Processors[admission.Runner]).MemoryBytes
 	backends.expect(t, protocol.NewPlaced("mine", cap), protocol.NewPlaced("theirs", cap))
 	backends.sync(t)
 	clock.advance(16 * time.Second)
@@ -272,7 +272,7 @@ func TestAStalledRoleHoldsNoOtherRolesPlace(t *testing.T) {
 			time.Sleep(2 * time.Second)
 			backends.write(t, placeLine("p1", "program", "ath_a", ""))
 			_ = backends.theirs.SetReadDeadline(time.Now().Add(3 * time.Second))
-			backends.expect(t, protocol.NewPlaced("p1", admission.LimitsOf(protocol.KindProgram, 1<<50).MemoryBytes))
+			backends.expect(t, protocol.NewPlaced("p1", admission.LimitsOf(protocol.KindProgram, 1<<50, admission.Processors[admission.Runner]).MemoryBytes))
 			ticked := make(chan struct{})
 			go func() { s.admitTick(); close(ticked) }()
 			select {

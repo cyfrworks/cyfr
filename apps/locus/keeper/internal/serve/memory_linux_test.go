@@ -149,6 +149,32 @@ cat /proc/self/cgroup`
 	}
 }
 
+// A runner's group holds the keeper's runners' processors as its cpu.max,
+// which its space reads at its cgroup root, where the runner's threads read
+// their quota.
+func TestARunnersGroupHoldsTheKeepersRunnerProcessors(t *testing.T) {
+	k := boundedKeeper(t)
+	if k.kind() != protocol.KindRun {
+		t.Fatalf("the keeper under test places a %s, not a runner", k.kind())
+	}
+	k.s.runner = 2
+	req := spawnRequest(t, k.attach, "45", `cat /sys/fs/cgroup/cpu.max`, map[string]string{}, false, 64<<20)
+	// The bound spawnRequest set, but a kind's own processors: its cleanup
+	// gives the keeper its own back.
+	limitsOf = func(kind string, work, runner uint64) admission.Limits {
+		return admission.Limits{MemoryBytes: 64 << 20, Processors: admission.LimitsOf(kind, work, runner).Processors}
+	}
+	spawnID, uid, rc := k.spawnOf(t, "45", req)
+	rc.readUntil(t, func() bool { return false })
+	if got, want := string(rc.got[frame.StreamStdout]), fmt.Sprintf("%d %d\n", 2*cgroup.CPUPeriod, cgroup.CPUPeriod); got != want {
+		t.Fatalf("the runner's space read cpu.max %q, want %q", got, want)
+	}
+	if exited := k.replies(t, spawnID)[spawnID]; exited["code"] != float64(0) {
+		t.Fatalf("exit: %v", exited)
+	}
+	assertRetired(t, k, uid)
+}
+
 func TestASpawnPastItsBoundIsKilledWholeAndReportedSoWhileASiblingCompletes(t *testing.T) {
 	k := boundedKeeper(t)
 	started := time.Now()
