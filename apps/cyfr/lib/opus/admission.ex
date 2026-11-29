@@ -1023,9 +1023,10 @@ defmodule Opus.Admission do
     |> Enum.sort()
   end
 
-  # A run whose manifest names a dependency or a tool can run children or
-  # call tools, so its events go on its root's stream, which the caller
-  # watching the whole run subscribes to; any other run's go on its own. An
+  # A run whose manifest names a dependency or a tool has its events on its
+  # root's stream, which the caller watching the whole run subscribes to;
+  # any other run's go on its own. The manifest decides whatever the kind,
+  # though today only a formula's guest can run children or call tools. An
   # empty `dependencies` block or `caps.tools` list names nothing.
   defp root_stream?(run) do
     manifest = manifest(run)

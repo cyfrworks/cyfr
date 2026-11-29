@@ -1005,6 +1005,7 @@ defmodule Opus.AdmissionTest do
         "dependencies" => %{"static" => ["reagent:local.chain-target"]}
       })
 
+      publish.(:catalyst, "stream-tools", %{"caps" => %{"tools" => ["component.search"]}})
       publish.(:catalyst, "stream-plain", %{"description" => "declares nothing"})
 
       publish.(:catalyst, "stream-empty", %{
@@ -1101,8 +1102,8 @@ defmodule Opus.AdmissionTest do
     end
 
     @tag :capture_log
-    test "a child whose manifest declares dependencies has its events on its root's stream; " <>
-           "one that names neither a dependency nor a tool, an empty block included, has its own",
+    test "a child whose manifest names a dependency or a tool has its events on its root's " <>
+           "stream; one that names neither, an empty block included, has its own",
          %{api: api} do
       root = stream_root!(api)
       Opus.Events.subscribe(root.execution_id, root.ctx)
@@ -1110,6 +1111,7 @@ defmodule Opus.AdmissionTest do
 
       for {name, stream} <- [
             {"catalyst:local.stream-deps", :root},
+            {"catalyst:local.stream-tools", :root},
             {"catalyst:local.stream-plain", :own},
             {"catalyst:local.stream-empty", :own},
             {"formula:local.stream-formula", :own}
