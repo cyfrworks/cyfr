@@ -22,7 +22,7 @@ defmodule Prima.BuilderProtocol do
   | Operation | Route | Body | Answer |
   |---|---|---|---|
   | `:build` | `/locus/v1/builds/build` | a request | lines: progress and output, then one result or refusal |
-  | `:health` | `/locus/v1/builds/health` | `{"version": 3}` | one health line, or a refusal |
+  | `:health` | `/locus/v1/builds/health` | `{"version": 4}` | one health line, or a refusal |
 
   A build's answer is a stream of newline-delimited JSON lines
   (`encode_progress/2`, `encode_output/3`, `read_line/1`): progress lines
@@ -145,7 +145,7 @@ defmodule Prima.BuilderProtocol do
 
   alias Prima.{MacEnvelope, RunnerControl}
 
-  @version 3
+  @version 4
   @domain MacEnvelope.domain()
   @service MacEnvelope.service(:builds)
   @label MacEnvelope.label(:builds)
@@ -214,7 +214,7 @@ defmodule Prima.BuilderProtocol do
   @output_line_fields ~w(version type path seq bytes)
   @result_fields ~w(version type language target_type outputs)
   @refusal_fields ~w(version type class reason)
-  @health_fields ~w(version type release toolchains)
+  @health_fields ~w(version type toolchains)
   @source_fields ~w(path base64)
   @output_fields ~w(path size digest)
   @toolchain_fields ~w(available command description)
@@ -320,8 +320,8 @@ defmodule Prima.BuilderProtocol do
   @typedoc "What one toolchain reports on a health answer."
   @type toolchain :: %{available: boolean(), command: String.t(), description: String.t()}
 
-  @typedoc "A health answer: the builder's release and its toolchains by language."
-  @type health :: %{release: String.t(), toolchains: %{language() => toolchain()}}
+  @typedoc "A health answer: the builder's toolchains by language."
+  @type health :: %{toolchains: %{language() => toolchain()}}
 
   @typedoc "A refusal by class, each with its typed reason."
   @type refusal ::
@@ -388,10 +388,6 @@ defmodule Prima.BuilderProtocol do
   @doc "The protocol this release speaks, carried in every body."
   @spec version() :: pos_integer()
   def version, do: @version
-
-  @doc "This release's version, as a health answer reports it."
-  @spec release() :: String.t()
-  def release, do: Prima.Version.current()
 
   @doc "The MAC domain every Locus service signs under."
   @spec domain() :: String.t()
@@ -756,11 +752,10 @@ defmodule Prima.BuilderProtocol do
 
   @doc "The one line of a health answer."
   @spec encode_health(health()) :: {:ok, binary()} | {:error, read_error()}
-  def encode_health(%{release: release, toolchains: toolchains}) when is_map(toolchains) do
+  def encode_health(%{toolchains: toolchains}) when is_map(toolchains) do
     encode_line(%{
       "version" => @version,
       "type" => "health",
-      "release" => release,
       "toolchains" =>
         Map.new(toolchains, fn {language, toolchain} ->
           {Atom.to_string(language),
@@ -845,9 +840,8 @@ defmodule Prima.BuilderProtocol do
 
   defp read_typed(:health, wire) do
     with :ok <- exact(wire, @health_fields, ""),
-         {:ok, release} <- text_field(wire, "release", @max_text_bytes),
          {:ok, toolchains} <- toolchains_field(wire["toolchains"]) do
-      {:ok, {:health, %{release: release, toolchains: toolchains}}}
+      {:ok, {:health, %{toolchains: toolchains}}}
     end
   end
 
@@ -1225,7 +1219,7 @@ defmodule Prima.BuilderProtocol do
     end
   end
 
-  defp text_field(wire, name, max, at \\ "") do
+  defp text_field(wire, name, max, at) do
     case wire[name] do
       value when is_binary(value) and value != "" and byte_size(value) <= max ->
         if String.valid?(value), do: {:ok, value}, else: {:error, {:invalid_field, at <> name}}

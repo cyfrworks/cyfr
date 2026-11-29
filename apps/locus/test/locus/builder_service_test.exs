@@ -157,12 +157,11 @@ defmodule Locus.BuilderServiceTest do
   end
 
   describe "health" do
-    test "answers without a key: the release and every language's toolchain", %{port: port} do
+    test "answers without a key: every language's toolchain", %{port: port} do
       assert {200, [{:health, health}]} =
                Wire.post(port, @health, BuilderProtocol.encode_health_request())
 
-      assert health.release == BuilderProtocol.release()
-      assert health.toolchains == Locus.Builder.available_toolchains()
+      assert health == %{toolchains: Locus.Builder.available_toolchains()}
     end
 
     test "refuses another version, a field it does not have and a body past its bound", %{

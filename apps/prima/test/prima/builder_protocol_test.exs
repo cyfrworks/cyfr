@@ -285,7 +285,6 @@ defmodule Prima.BuilderProtocolTest do
       h = lines["health"]
 
       health = %{
-        release: h["release"],
         toolchains:
           Map.new(h["toolchains"], fn {language, t} ->
             {String.to_existing_atom(language),
@@ -853,10 +852,6 @@ defmodule Prima.BuilderProtocolTest do
       assert :error = BuilderProtocol.operation("/locus/v1/builds/")
       assert :error = BuilderProtocol.operation("/build")
       assert_raise FunctionClauseError, fn -> BuilderProtocol.route(:backends) end
-    end
-
-    test "the release is this build's version" do
-      assert BuilderProtocol.release() == Prima.Version.current()
     end
   end
 
