@@ -42,7 +42,7 @@ defmodule Opus.Attempt do
     `t:Prima.WorkerAPI.endpoint/0` and boot id) and the digest of the
     component its runner runs;
   - what the run holds while it is open: its execution slot
-    (`take_slot/3`), and, for a spawned child, the invoke-budget slot its
+    (`take_slot/3`), and, for a child, the invoke-budget slot its
     waiter charged (taken over from the waiter) and its charge row.
 
   Its calls are serialized, so a token is either in the masking set before
