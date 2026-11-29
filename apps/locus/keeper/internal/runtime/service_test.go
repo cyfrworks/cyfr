@@ -740,7 +740,15 @@ func TestAReportEndsWithItsService(t *testing.T) {
 	r.frame(h, runnerwire.Exit{Runner: h.ID(), Open: []string{a.Assignment.Attempt}})
 	r.waitUntil("the report posted", func() bool { return len(r.reports()) == 1 })
 	r.cancel()
-	r.waitUntil("the report ended", func() bool { return r.log.has("the exit of runner " + h.ID()) })
+	// Well inside the report's call window: it ends with the service, not
+	// with its window.
+	deadline := time.Now().Add(5 * time.Second)
+	for !r.log.has("the exit of runner " + h.ID()) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the report outlived its service: %v", r.log.all())
+		}
+		time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded poll of the log
+	}
 }
 
 // A runner the pool hands out again after its clean completion takes the

@@ -388,8 +388,10 @@ func TestABodyPastTheBoundIsRefusedAndTheRestDroppedSoItsClientReadsTheRefusal(t
 	if err := <-written; err != nil {
 		t.Fatalf("the rest of the body was not taken: %v", err)
 	}
-	if !k.closed() {
-		t.Fatal("the connection stayed open")
+	// A clean close, the rest read and dropped, never a reset.
+	_ = k.c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if n, err := k.r.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+		t.Fatalf("the connection ended %d bytes, %v; want a clean close", n, err)
 	}
 }
 

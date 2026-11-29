@@ -102,9 +102,13 @@ func (p posted) is(t *testing.T, from, to int) {
 // A full batch goes at once, the next waits for the one in flight; and a
 // short batch goes a wait after its first event.
 func TestAFullBatchGoesAtOnceAndTheNextWaitsForTheOneInFlight(t *testing.T) {
-	r := startForwarderRig(t, 50*time.Millisecond)
+	r := startForwarderRig(t, 5*time.Second)
+	start := time.Now()
 	r.forward(1, 129)
 	first := r.next()
+	if waited := time.Since(start); waited > time.Second {
+		t.Fatalf("a full batch went after %v, not at once", waited)
+	}
 	first.is(t, 1, 64)
 	r.none(200 * time.Millisecond)
 	first.answer <- batchSent{outcome: reportedOK}
@@ -114,6 +118,19 @@ func TestAFullBatchGoesAtOnceAndTheNextWaitsForTheOneInFlight(t *testing.T) {
 	third := r.next()
 	third.is(t, 129, 129)
 	third.answer <- batchSent{outcome: reportedOK}
+}
+
+// A short batch goes a wait after its first event, never before.
+func TestAShortBatchGoesAWaitAfterItsFirstEvent(t *testing.T) {
+	r := startForwarderRig(t, 300*time.Millisecond)
+	start := time.Now()
+	r.forward(1, 3)
+	p := r.next()
+	if waited := time.Since(start); waited < 250*time.Millisecond {
+		t.Fatalf("a short batch went after %v", waited)
+	}
+	p.is(t, 1, 3)
+	p.answer <- batchSent{outcome: reportedOK}
 }
 
 // A batch that reached no connection goes again, whole and first; one whose

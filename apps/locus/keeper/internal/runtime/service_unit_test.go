@@ -94,3 +94,43 @@ func TestAPoolBodyDeclaredPastItsBoundIsRefusedBeforeAByteIsSent(t *testing.T) {
 		t.Fatalf("answered %+v, %v", resp, err)
 	}
 }
+
+// A start a kill reached while its take was answered, the answer naming a
+// runner, never runs: that runner is tainted under the start's execution
+// with no grace, and the start answers unavailable (Elixir's taken/3). Run
+// on the service's state alone, its pool a mailbox the test reads.
+func TestAKilledStartWhoseTakeIsAnsweredWithARunnerTaintsItAndIsUnavailable(t *testing.T) {
+	pool := &Pool{box: newMailbox[poolMsg](), done: make(chan struct{})}
+	st := &serviceState{
+		s:    &Service{o: ServiceOptions{ReleaseGraceMs: 2000, Log: &testLog{}}, pool: pool, box: newMailbox[serviceMsg]()},
+		held: map[*Handle]*holding{}, roots: map[string]*Handle{}, starting: map[string]*start{},
+		takes: map[int]*start{}, assigning: map[*Handle]*assigning{}, refusing: map[*Handle]*start{}, killed: map[string]bool{},
+		ended: newMemory(remembered), offered: newMemory(remembered),
+	}
+	s := &start{work: Work{Assignment: assignment.Assignment{ExecutionID: "exec_k", AthanorID: "ath_k"}, Deadline: time.Now().Add(time.Minute)},
+		reply: make(chan startAnswer, 1), resend: true}
+	st.onStart(s)
+	if !st.onKill("exec_k") {
+		t.Fatal("a kill of a start under way was not ok")
+	}
+	runner := &Handle{id: "runner_k"}
+	st.onPool(PoolEvent{Kind: PoolTaken, Label: s.label, Runner: runner})
+	select {
+	case a := <-s.reply:
+		if a.outcome != startUnavailable || a.refusal != nil {
+			t.Fatalf("the killed start was answered %+v", a)
+		}
+	default:
+		t.Fatal("the killed start was not answered")
+	}
+	var taints []taintCmd
+	for _, m := range pool.box.Take() {
+		if m.taint != nil {
+			taints = append(taints, *m.taint)
+		}
+	}
+	equal(t, "the taints", taints, []taintCmd{{runner: "runner_k", graceMs: 0, executionID: "exec_k"}})
+	if len(st.assigning) != 0 || len(st.starting) != 0 {
+		t.Fatal("the killed start was assigned or kept")
+	}
+}
