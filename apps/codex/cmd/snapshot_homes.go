@@ -106,6 +106,11 @@ func (u *updater) readHomes(dir string) error {
 // again after a failure puts the part back from the start.
 func (r *restorer) writeHomes() error {
 	k := r.config.kept
+	// Opened first, so a part that does not open empties nothing.
+	f, err := os.Open(r.snap.path("homes"))
+	if err != nil {
+		return err
+	}
 	if k.mount.Type == "volume" {
 		ctx, cancel := r.detached(composeRunTimeout)
 		_, err := r.dockerOutput(ctx, nil, "volume", "inspect", "--format", "{{.Name}}", k.mount.Source)
@@ -117,6 +122,7 @@ func (r *restorer) writeHomes() error {
 				"--label", "com.docker.compose.volume="+k.volume, k.mount.Source)
 			cancel()
 			if err != nil {
+				f.Close()
 				return fmt.Errorf("docker could not make the volume %s, which holds the folders programs keep (%v)", k.mount.Source, err)
 			}
 		}
@@ -124,10 +130,7 @@ func (r *restorer) writeHomes() error {
 	free := context.WithoutCancel(r.ctx)
 	writable := []string{keptRoot}
 	if err := r.runStack(free, stackCall{kept: true, writable: writable}, "find", keptRoot, "-mindepth", "1", "-delete"); err != nil {
-		return err
-	}
-	f, err := os.Open(r.snap.path("homes"))
-	if err != nil {
+		f.Close()
 		return err
 	}
 	return r.runStack(free, stackCall{kept: true, writable: writable, stdin: f},
