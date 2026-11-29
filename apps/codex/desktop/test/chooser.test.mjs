@@ -837,7 +837,7 @@ test("a preview answered after the form was edited is not shown, and nothing can
 
 test("a change whose outcome the app does not know says the engine's sentence and offers only Back", async () => {
   const kinds = [{kind: "none", who: "only this computer"}, {kind: "domain", who: "anyone on the internet, who still has to sign in", options: ["domain"]}]
-  const now = {kind: "none", private: "http://h-xeypbemm44chehc5.localhost:4000", kinds}
+  const now = {kind: "none", private: "http://h-xeypbemm44chehc5.localhost:4000", kinds, link: {state: "off"}}
   const unknown = "This command lost track of the change before it finished (setup's work ended before it finished (signal: killed)), so it may have been applied. Do not ask for it again: run `cyfr access --resume`, which finishes it under the lock and reports what happened."
   const {$, went} = await chooser("", {folder: "/home/ada/cyfr", found: true}, {}, "#road=words", {docker: [{docker: {ready: true}}],
     setup: {"/bootstrap/ways": [{ways: now}, {ways: now}], "/bootstrap/preview": [{ways: {...now, preview: ["CYFR will be reached from this computer."]}, shown: 3}],
@@ -851,7 +851,7 @@ test("a change whose outcome the app does not know says the engine's sentence an
   $("make").fire("click")
   await settled()
   assert.equal($("notice").textContent, unknown)
-  assert.deepEqual([$("show").hidden, $("make").hidden, $("keep").hidden, $("leave").hidden], [true, true, true, false])
+  assert.deepEqual([$("show").hidden, $("make").hidden, $("keep").hidden, $("leave").hidden, $("linkswitch").hidden], [true, true, true, false, true])
   // Until Back, the form takes no input: an edit or a kind chosen, and a
   // submit, change nothing on the page and ask nothing.
   assert.equal($("taking").disabled, true)
@@ -863,6 +863,7 @@ test("a change whose outcome the app does not know says the engine's sentence an
   $("domain").value = "cyfr.example.com"
   $("way").fire("input")
   $("way").fire("submit")
+  $("linkswitch").fire("click")
   await settled()
   assert.equal($("notice").textContent, unknown)
   assert.deepEqual([$("show").hidden, $("make").hidden, $("fordomain").hidden], [true, true, true])

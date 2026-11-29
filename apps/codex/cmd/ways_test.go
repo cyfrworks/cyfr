@@ -431,9 +431,28 @@ func TestWaysInTurnsTheLinkOffAndOnThroughTheEngine(t *testing.T) {
 		t.Fatalf("a look at a link that is off answered %+v, %v, after %d locks", again, err, s.engine.locks-locks)
 	}
 
+	// The link service gives the server its link only after the change's
+	// first read of it: the change waits for it, so its answer shows it.
 	on := shownWay(t, desktop.Way{Link: access.LinkOn})
+	s.answer("rpc.out", linkMarker+"\n")
+	linkWait = 30 * time.Second
+	rpcs := func() int {
+		data, _ := os.ReadFile(filepath.Join(s.fake, "log"))
+		return strings.Count(string(data), " rpc ")
+	}
+	before := rpcs()
+	given := make(chan error, 1)
+	go func() {
+		for until := time.Now().Add(20 * time.Second); rpcs() == before && time.Now().Before(until); {
+			time.Sleep(time.Millisecond)
+		}
+		given <- os.WriteFile(filepath.Join(s.fake, "rpc.out"), []byte(linkText(l)), 0o644)
+	}()
 	made, err = waysWork(t, desktop.WaysChange, &on)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-given; err != nil {
 		t.Fatal(err)
 	}
 	if want := shownLink(reachLine, l.String()); made.Error != "" || !reflect.DeepEqual(made.Said, []string{"Done. CYFR is reached " + reached + "."}) || !reflect.DeepEqual(made.Link, want) {
