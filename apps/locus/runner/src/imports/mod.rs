@@ -35,7 +35,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use wasmtime::component::ResourceTable;
-use wasmtime::{StoreLimits, StoreLimitsBuilder};
+use wasmtime::{ResourceLimiter, StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use zeroize::Zeroizing;
 
@@ -118,7 +118,7 @@ pub struct Run {
 pub struct Guest {
     wasi: WasiCtx,
     table: ResourceTable,
-    limits: StoreLimits,
+    limits: Bounds,
     pub(crate) run: Arc<Run>,
     /// The number of the run's last ask (`cyfr:question/ask`).
     pub(crate) asks: u64,
@@ -154,7 +154,11 @@ impl Guest {
         Guest {
             wasi,
             table: ResourceTable::new(),
-            limits,
+            limits: Bounds {
+                limits,
+                memory,
+                memory_refused: false,
+            },
             run,
             asks: 0,
             hops: std::collections::VecDeque::new(),
@@ -164,8 +168,71 @@ impl Guest {
     }
 
     /// The store's limiter.
-    pub fn limiter(&mut self) -> &mut StoreLimits {
+    pub fn limiter(&mut self) -> &mut dyn ResourceLimiter {
         &mut self.limits
+    }
+
+    /// Whether the store refused the run's memory a growth past the node's
+    /// `max_memory_bytes`.
+    pub fn memory_refused(&self) -> bool {
+        self.limits.memory_refused
+    }
+}
+
+/// A run's store limits: Wasmtime's `StoreLimits` decides every growth and
+/// count, unchanged, and a refusal of a memory growth past the node's bound
+/// is noted. A growth refused only by the memory's own declared maximum is
+/// not: that limit is the component's, not the node's. An instantiation
+/// the store refuses also passes here, and fails its run before any call
+/// reads the note.
+struct Bounds {
+    limits: StoreLimits,
+    /// The node's `max_memory_bytes`, the store's memory bound.
+    memory: usize,
+    memory_refused: bool,
+}
+
+impl ResourceLimiter for Bounds {
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        let allowed = self.limits.memory_growing(current, desired, maximum)?;
+        if !allowed && desired > self.memory {
+            self.memory_refused = true;
+        }
+        Ok(allowed)
+    }
+
+    fn memory_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
+        self.limits.memory_grow_failed(error)
+    }
+
+    fn table_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        self.limits.table_growing(current, desired, maximum)
+    }
+
+    fn table_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
+        self.limits.table_grow_failed(error)
+    }
+
+    fn instances(&self) -> usize {
+        self.limits.instances()
+    }
+
+    fn tables(&self) -> usize {
+        self.limits.tables()
+    }
+
+    fn memories(&self) -> usize {
+        self.limits.memories()
     }
 }
 

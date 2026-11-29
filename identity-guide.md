@@ -139,6 +139,7 @@ Putting a backup back is the operator's `cyfr restore`, which declares it, and t
 - **Your devices connect again.** Every device connected there was suspended and its certificate revoked; each comes back by connecting as it did the first time, with the same key, and nothing needs approving.
 - **Re-enable your API keys and webhooks** from the restore checklist on your pages, each under a fresh confirmation.
 - **Consent again, and rotate.** Every component's grant asks for consent again from the checklist, and every stored credential needs rotating where it came from and entering again, since the backup's copy may be known. The restore revokes every key you shared: share it again once you have rotated it. Every invitation link still open was revoked. A run open at the backup ended uncertain and is never resumed; start it again.
+- **Your programs come back signed in.** A program's sign-in lives in its kept folder, which the backup holds and the restore puts back as it was, so it works again, also one you signed out of after the backup. Where the backup's copy may be known, sign the program out at its provider, press **Reset folder** on it, and sign it in again.
 
 ---
 

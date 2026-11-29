@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -365,11 +366,24 @@ func TestAPeerThatNeverSpeaksEndsAtTheNodesTimeout(t *testing.T) {
 // the answer, closed; a malformed answer, a head past its bound or a TLS
 // failure http_error.
 func TestATransportFailureIsNamedAsTheElixirServiceNamesIt(t *testing.T) {
+	// A port bound and never listened on refuses every connection, and no
+	// other socket of the host can take it while the test holds it: a
+	// listener closed to free a port could be bound again by another test
+	// before the dial, which then reaches that test's server.
 	refused := func() int {
-		ln, _ := net.Listen("tcp", "127.0.0.1:0")
-		port := ln.Addr().(*net.TCPAddr).Port
-		ln.Close()
-		return port
+		fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = syscall.Close(fd) })
+		if err := syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+			t.Fatal(err)
+		}
+		sa, err := syscall.Getsockname(fd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sa.(*syscall.SockaddrInet4).Port
 	}
 	readRequest := func(c net.Conn) { _, _ = bufio.NewReader(c).ReadString('\n') }
 	reset := func(c net.Conn) { _ = c.(*net.TCPConn).SetLinger(0) }

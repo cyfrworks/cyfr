@@ -25,13 +25,6 @@ import (
 // (worker_service_test, worker_service_pool_test), its runners shell
 // runners whose control lines the test hands their handles.
 
-const (
-	okAnswer          = `{"v":3,"ok":true}`
-	malformedAnswer   = `{"v":3,"error":"malformed"}`
-	unavailableAnswer = `{"v":3,"error":"unavailable"}`
-	notFoundAnswer    = `{"v":3,"error":"not_found"}`
-)
-
 // fresh is the pool's fresh runner, once one is attached.
 func (r *serviceRig) fresh() *Handle {
 	r.t.Helper()
@@ -348,7 +341,8 @@ func TestAKillOfAStartWaitingForRoomGivesItsPlaceUpAndItIsUnavailable(t *testing
 	if status, answer := r.kill(second.Assignment.ExecutionID); status != 200 || answer != okAnswer {
 		t.Fatalf("the kill was answered %d %s", status, answer)
 	}
-	r.waitUntil("the place given up", func() bool { return !slices.Contains(r.keeper.heldPlaces(), place) })
+	// At the kill, well inside the place's own wait for room (placeWait).
+	r.waitWithin(5*time.Second, "the place given up at the kill", func() bool { return !slices.Contains(r.keeper.heldPlaces(), place) })
 	if a := <-answered; a != [2]string{"503", unavailableAnswer} {
 		t.Fatalf("the killed start was answered %v", a)
 	}

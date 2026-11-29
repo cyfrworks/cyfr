@@ -793,6 +793,26 @@ defmodule Arca.OverlayTest do
                Arca.get(actor, mine ++ ["catalyst.wasm"])
     end
 
+    test "a shipped copy a later release stops shipping stays, the athanor's own", %{
+      actor: actor,
+      seed_dir: seed
+    } do
+      gone = ship_version!(seed, "retired", "1.0.0", "SHIPPED-WASM")
+      :ok = Arca.Overlay.pull_shipped(actor, gone)
+      assert Arca.Overlay.unit_status(actor, gone) == {:ok, :shipped}
+
+      # The next release no longer carries the version.
+      File.rm_rf!(Path.join([seed | gone]))
+
+      assert {:ok, "SHIPPED-WASM"} = Arca.get(actor, gone ++ ["catalyst.wasm"])
+      assert Arca.Overlay.unit_status(actor, gone) == {:ok, :own}
+      assert {:ok, %{^gone => :own}} = Arca.Overlay.unit_statuses(actor, "components")
+
+      # Nothing restores it; its person deletes it as their own.
+      assert {:ok, :deleted} = Arca.Overlay.drop_unit(actor, gone)
+      assert Arca.Overlay.unit_status(actor, gone) == {:ok, :absent}
+    end
+
     test "file-shaped units follow the same rule", %{actor: actor, seed_dir: seed} do
       shipped = ship_member!(seed, "shipped.md", "shipped body")
       :ok = Arca.Overlay.pull_shipped(actor, shipped)

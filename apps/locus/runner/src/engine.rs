@@ -38,7 +38,12 @@
 //! instantiation failure does. The call yields at every epoch tick (10
 //! ms), so whoever awaits it may stop waiting and drop it, its store with
 //! it. A trap reads "Component call failed for <export>: " and the trap's
-//! own text.
+//! own text. When the store refused the run's memory a growth past the
+//! node's `max_memory_bytes` before the trap, a sentence follows saying so,
+//! and that the component most likely ran out of memory (an allocator that
+//! cannot grow usually traps): the store knows of the refusal, never why
+//! the guest trapped, so a component that handled the -1 and later trapped
+//! for another reason reads with that sentence too.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -330,7 +335,13 @@ impl Engine {
                     .await
             }
         };
-        called.map_err(|error| failed(export, &error))
+        called.map_err(|error| {
+            let guest = store.data();
+            let refused = guest
+                .memory_refused()
+                .then_some(guest.run.limits.max_memory_bytes);
+            failed(export, &error, refused)
+        })
     }
 }
 
@@ -357,12 +368,19 @@ fn not_instantiated(error: wasmtime::Error) -> Failure {
     Failure::Refused(words::not_instantiated(&format!("{error:#}")))
 }
 
-fn failed(export: &str, error: &wasmtime::Error) -> Failure {
+/// A call's failure: an import's end, a trap, or the engine's words. A
+/// trap after the store refused the run's memory a growth past the node's
+/// `refused` bytes says so beside the trap.
+fn failed(export: &str, error: &wasmtime::Error, refused: Option<u64>) -> Failure {
     if let Some(ended) = error.downcast_ref::<Ended>() {
         return Failure::Ended(ended.0.clone());
     }
     if let Some(trap) = error.downcast_ref::<Trap>() {
-        return Failure::Refused(words::call_failed(export, &trap.to_string()));
+        let sentence = words::call_failed(export, &trap.to_string());
+        return Failure::Refused(match refused {
+            Some(limit) => words::out_of_memory(&sentence, limit),
+            None => sentence,
+        });
     }
     Failure::Refused(words::call_failed(export, &format!("{error:#}")))
 }
