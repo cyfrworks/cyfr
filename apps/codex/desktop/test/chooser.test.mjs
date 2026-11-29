@@ -337,13 +337,21 @@ const open = [ready, {type: "home", message: {type: "home", home: HOME, account:
   {type: "opened", home: HOME, message: {type: "opened", home: HOME, attempt: 1}}]
 const locked = {type: "locked", message: {type: "locked", home: HOME, account: ACCOUNT}}
 
+// A CYFR reached by its link, open: its proxy is the engine's route to it.
+const LINKED = "http://h-xeypbemm44chehc5.localhost:4000"
+const linkedOpen = [ready, {type: "home", message: {type: "home", home: LINKED, account: ACCOUNT, attempt: 1, proxy: "socks5://127.0.0.1:41234"}},
+  {type: "opened", home: LINKED, message: {type: "opened", home: LINKED, attempt: 1}}]
+
 // Every notice, by name: its words, and what main observed that makes it
-// load the chooser with it.
+// load the chooser with it, after a CYFR opened (preface, open unless it
+// names another).
 const NOTICES = {
   unleft: {words: UNLEFT, observed: [{type: "navigate", window: "rail", url: LOOPBACK + "/rail/select?cyfr=https%3A%2F%2Fbob.example",
     target: "top", asker: "top", showing: LOOPBACK + "/rail/", by: LOOPBACK + "/rail/"}, {type: "late", id: 1}, ready]},
   unforgotten: {words: UNFORGOTTEN, observed: [locked, {type: "forgot", cleared: false}]},
-  unanswered: {words: UNANSWERED, observed: [{type: "load-failed", code: -106, url: HOME + "/threads"}]}
+  unanswered: {words: UNANSWERED, observed: [{type: "load-failed", code: -106, url: HOME + "/threads"}]},
+  unrouted: {words: `The app could not open its way to the CYFR at ${HOME}, so it loaded nothing from it. Connect again.`, preface: linkedOpen,
+    observed: [{type: "unrouted"}, {type: "locked", message: {type: "locked", home: LINKED, account: ACCOUNT}}]}
 }
 
 // Every way a load of the chooser can begin that is not main's, as main is
@@ -378,10 +386,10 @@ test("every notice the chooser has is in this table", () => {
 })
 
 test("every notice against every way a load of the chooser can begin: main's alone shows it", async () => {
-  for (const [notice, {words, observed}] of Object.entries(NOTICES)) {
+  for (const [notice, {words, observed, preface = open}] of Object.entries(NOTICES)) {
     let s = initial(true)
     const effects = []
-    for (const e of [...open, ...observed]) {
+    for (const e of [...preface, ...observed]) {
       const r = step(s, e)
       s = r.state
       effects.push(...r.do)

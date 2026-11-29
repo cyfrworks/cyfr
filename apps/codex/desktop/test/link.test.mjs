@@ -41,25 +41,48 @@ test("the route is the proxy alone, the engine's loopback bypass taken away and 
   assert.deepEqual(linkRoute(PROXY), {mode: "fixed_servers", proxyRules: PROXY, proxyBypassRules: "<-loopback>,127.0.0.1:7340"})
 })
 
-test("a CYFR proposed with a route gives the content's session the route before main answers, and every session made while main keeps to it", () => {
-  for (const road of [false, true]) {
-    const proposed = run([ready, home()], road)
-    const kinds = proposed.effects.map((e) => Object.keys(e)[0])
-    assert.deepEqual(proposed.effects.find((e) => e.route), {route: {proxy: PROXY}}, `road ${road}`)
-    assert.ok(kinds.indexOf("route") < kinds.indexOf("send"), "routed before home-ready")
-    assert.equal(routeOf(proposed.s), PROXY)
-    const open = run([ready, home(), opened()], road)
-    assert.equal(routeOf(open.s), PROXY, "open")
-    const kept = run([ready, home(), opened(), locked(LINKED), forgot], road)
-    assert.deepEqual([kept.s.name, routeOf(kept.s)], ["open", PROXY], "a lock that keeps to it")
-    const none = run([ready, home(), opened(), locked(), forgot], road)
-    assert.deepEqual([none.s.name, routeOf(none.s)], ["chooser", ""], "a lock that keeps to none")
+test("off the passkey road the content's session takes a proposed CYFR's route before main answers, and its own setting back once main keeps to none with one", () => {
+  const proposed = run([ready, home()])
+  const kinds = proposed.effects.map((e) => Object.keys(e)[0])
+  assert.deepEqual(proposed.effects.filter((e) => e.route), [{route: {proxy: PROXY}}])
+  assert.ok(kinds.indexOf("route") < kinds.indexOf("send"), "routed before home-ready")
+  assert.equal(routeOf(proposed.s), PROXY)
+  const open = run([ready, home(), opened()])
+  assert.deepEqual([routeOf(open.s), open.effects.filter((e) => e.route).length], [PROXY, 1], "open: given once")
+  const kept = run([ready, home(), opened(), locked(LINKED), forgot])
+  assert.deepEqual([kept.s.name, routeOf(kept.s), kept.effects.filter((e) => e.route).length], ["open", PROXY, 1], "a lock that keeps to it")
+  for (const [end, events] of Object.entries({
+    "a lock that keeps to none": [ready, home(), opened(), locked(), forgot],
+    "a lock while proposed": [ready, home(), locked(), forgot],
+    "a newer proposal with none": [ready, home(), home({home: "https://cyfr.example.com", proxy: undefined}, 2)]
+  })) {
+    const {s, effects} = run(events)
+    assert.equal(routeOf(s), "", end)
+    assert.deepEqual(effects.filter((e) => e.route), [{route: {proxy: PROXY}}, {route: {proxy: ""}}], `${end}: given back`)
   }
   const plain = run([ready, home({home: "https://cyfr.example.com", proxy: undefined})])
   assert.equal(plain.effects.some((e) => e.route), false, "a CYFR elsewhere has no route")
   assert.equal(routeOf(plain.s), "")
-  assert.equal(routeOf(run([ready, home(), home({home: "https://cyfr.example.com", proxy: undefined}, 2)]).s), "",
-    "a newer proposal with none ends it")
+})
+
+test("on the passkey road memory's session takes no route: the CYFR's kept session alone takes it, as it is made", () => {
+  for (const events of [[ready, home()], [ready, home(), opened()], [ready, home(), locked(), forgot]]) {
+    assert.equal(run(events, true).effects.some((e) => e.route), false, `${events.length} events`)
+  }
+  assert.equal(routeOf(run([ready, home(), opened()], true).s), PROXY, "open: its sessions made now take it")
+})
+
+test("a route that cannot be given locks, its chooser saying why; a stale one changes nothing", () => {
+  for (const road of [false, true]) {
+    for (const events of [[ready, home()], [ready, home(), opened()]]) {
+      const {s, effects} = run([...events, {type: "unrouted"}], road)
+      assert.equal(s.name, "locking", `road ${road}, ${events.length} events`)
+      assert.ok(s.notices.includes("unrouted"))
+      assert.ok(effects.some((e) => e.close) && effects.some((e) => e.send?.type === "lock"))
+    }
+  }
+  const none = run([ready, home({home: "https://cyfr.example.com", proxy: undefined}), {type: "unrouted"}])
+  assert.equal(none.s.name, "proposed", "no route, nothing to refuse")
 })
 
 test("a route comes with a CYFR's private address alone", () => {

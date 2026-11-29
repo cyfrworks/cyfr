@@ -216,7 +216,12 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     if (effect.update) openUpdate(effect.update.url)
     if (effect.unupdate) closeUpdate()
     if (effect.menu) rowMenu(effect.menu.home)
-    if (effect.route && contentSession && !contentKept) contentSession.setProxy(linkRoute(effect.route.proxy)).catch(() => {})
+    if (effect.route && contentSession && !contentKept) {
+      const ses = contentSession, {proxy} = effect.route
+      ses.setProxy(proxy ? linkRoute(proxy) : {mode: "system"}).catch(() => {
+        if (proxy && contentSession === ses) on({type: "unrouted"})
+      })
+    }
     if (effect.root) openHome(effect.root.home, effect.root.path, effect.root.setup, effect.root.invite)
     if (effect.chooser) openContent(chooserAddress(effect.chooser, effect), freshSession())
     if (effect.back) back(chooserAddress(effect.back, effect))
@@ -738,13 +743,15 @@ export function startApp({cyfr, accountRoad = process.platform === "darwin" || p
     })
     frame.contentView.addChildView(v)
     layout()
-    // A session that reaches the CYFR main keeps to by its link is given
-    // its route before anything loads in it (states.js routeOf).
-    const proxy = routeOf(state)
+    // A session the CYFR main keeps to by its link opens in, its kept one
+    // on the passkey road and memory's off it, is given its route before
+    // anything loads in it (states.js routeOf); one that cannot be given
+    // loads nothing.
+    const proxy = kept || !state.accountRoad ? routeOf(state) : ""
     if (!proxy) return void contents.loadURL(address).catch(() => {})
-    ses.setProxy(linkRoute(proxy)).catch(() => {}).then(() => {
+    ses.setProxy(linkRoute(proxy)).then(() => {
       if (content === v) contents.loadURL(address).catch(() => {})
-    })
+    }, () => heard({type: "unrouted"}))
   }
 
   // The CYFR at `home`, opened at `path` in its own kept storage, which

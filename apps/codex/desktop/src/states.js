@@ -142,11 +142,14 @@
 //                            own kept storage, or with setup its setup
 //                            page, with invite its invitation page, the
 //                            token or the code in the fragment alone
-//   route {proxy}            give the content's session, where its store
-//                            is memory's, the route to the CYFR proposed
-//                            (policy.js linkRoute); every content session
-//                            made while main keeps to that CYFR, its kept
-//                            one among them, is given it too (routeOf)
+//   route {proxy}            off the passkey road, give the content's
+//                            session, memory's, the route to the CYFR
+//                            proposed or kept to (policy.js linkRoute),
+//                            or with "" its own setting back (rerouted);
+//                            a content session made while main keeps to
+//                            that CYFR is given it too where that CYFR
+//                            opens in it: its kept one on the passkey
+//                            road, memory's off it (routeOf)
 //   send {type, fields}      a message to cyfr
 //   chooser {notices}        open the content at the chooser; with
 //                            connect, connecting to that CYFR; with way
@@ -436,8 +439,21 @@ const chooserOf = (s) => ({name: "chooser", accountRoad: s.accountRoad, screen: 
  */
 export function step(s, e) {
   const next = advance(s, e)
-  return (next.state.setup || next.state.invite) && next.state.name !== "proposed"
-    ? {...next, state: {...next.state, setup: "", invite: ""}} : next
+  return rerouted(s, (next.state.setup || next.state.invite) && next.state.name !== "proposed"
+    ? {...next, state: {...next.state, setup: "", invite: ""}} : next)
+}
+
+// Off the passkey road a CYFR opens in the content's session, memory's,
+// which shows the chooser first: it is given the route of a CYFR proposed
+// with one, and its own setting back as soon as main keeps to no CYFR with
+// one (a proposal that opened nothing, a newer one with none, a lock or a
+// departure that keeps to none), so no dead route outlives its CYFR there.
+// On the passkey road a CYFR opens in its kept session, which is given the
+// route as it is made (app.js), and memory's takes none.
+function rerouted(s, next) {
+  const [was, now] = [routeOf(s), routeOf(next.state)]
+  if (s.accountRoad || was === now || next.state.name === "ended") return next
+  return {...next, do: [{route: {proxy: now}}, ...next.do]}
 }
 
 function advance(s, e) {
@@ -480,8 +496,7 @@ function advance(s, e) {
       }
       return {state: {...s, name: "proposed", home: m.home, account: m.account, attempt: m.attempt, seen, setup: m.setup ?? "",
         invite: m.invite ?? "", proxy: m.proxy ?? "", returning: null},
-        do: [{say: `home: ${m.home}`}, ...(m.proxy ? [{route: {proxy: m.proxy}}] : []),
-          {send: {type: "home-ready", fields: {home: m.home, attempt: m.attempt}}}]}
+        do: [{say: `home: ${m.home}`}, {send: {type: "home-ready", fields: {home: m.home, attempt: m.attempt}}}]}
     }
     case "opened":
       if (s.name === "locking") return same(s) // from before the lock
@@ -583,6 +598,14 @@ function advance(s, e) {
       return withdrawn(s, [{say: `unanswered: the CYFR's page did not load (${e.code})`}, {back: adding(s.notices, "unanswered")}])
     case "load-ended":
       return e.url === s.returning?.url ? withdrawn(s) : same(s)
+    // A content session could not be given the route of the CYFR main
+    // keeps to by its link (app.js): nothing of that CYFR's loaded there,
+    // and loading it without the route would send its requests to this
+    // computer's own loopback. The lock closes it, and its chooser says
+    // why (unrouted).
+    case "unrouted":
+      if (!routeOf(s) || ["starting", "locking"].includes(s.name)) return same(s)
+      return lock({...s, notices: adding(s.notices, "unrouted")}, "the way to the CYFR could not be set")
 
     // A load in a window of the content's own (the content window or a
     // confirmation window): a hop or being sent to sign in acts, from the
