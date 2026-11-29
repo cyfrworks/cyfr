@@ -17,6 +17,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
+	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -538,5 +539,51 @@ func TestABodyAsDeepAsARunnerSendsIsPostedAndOneDeeperClosesTheChannel(t *testin
 	}
 	if n := len(r.host.Requests("")); n != 0 {
 		t.Fatalf("CYFR saw %d calls of a body past the bound", n)
+	}
+}
+
+// A call whose body is past the host API's bound, which CYFR refuses and
+// the runner never sends, closes the channel before it is opened, nothing of
+// it posted; one at the bound is posted. A sealed body is unpadded
+// base64url, whose length is never one more than a multiple of four, so the
+// bound's 1,048,576 is reached exactly and the smallest body past it is two
+// bytes past.
+func TestABodyPastTheHostAPIsBoundClosesTheChannelUnopened(t *testing.T) {
+	r := newRelayRig(t)
+	fields := r.fieldsOf(0, nil)
+	body := func(pad int) []byte {
+		return []byte(`{"v":3,"op":"renew","args":{"attempts":[],"pad":"` + strings.Repeat("a", pad) + `"}}`)
+	}
+	sealedLen := func(pad int) int {
+		sealed, err := workerauth.SealCall(r.attempt.Keys.Seal, workerauth.Body, fields, body(pad))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(sealed)
+	}
+	at := hostapi.MaxBodyBytes*3/4 - len(body(0))
+	for sealedLen(at) < hostapi.MaxBodyBytes {
+		at++
+	}
+	for sealedLen(at) > hostapi.MaxBodyBytes {
+		at--
+	}
+	if sealedLen(at) != hostapi.MaxBodyBytes {
+		t.Fatalf("no body seals to the bound's %d bytes", hostapi.MaxBodyBytes)
+	}
+	r.send(call{op: "renew", plaintext: body(at)})
+	if f := r.until("the answer at the bound", answerTo(0)); f.Status != 200 {
+		t.Fatalf("a body at the bound was answered %d", f.Status)
+	}
+	past := at + 1
+	if n := sealedLen(past); n != hostapi.MaxBodyBytes+2 {
+		t.Fatalf("the smallest body past the bound seals to %d bytes", n)
+	}
+	r.send(call{op: "renew", plaintext: body(past)})
+	if f := r.until("the channel's close", isClose); f.Reason != "malformed_call" {
+		t.Fatalf("a body past the bound closed the channel for %q", f.Reason)
+	}
+	if n := len(r.host.Requests("renew")); n != 1 {
+		t.Fatalf("CYFR saw %d renews; the body past the bound reached it", n)
 	}
 }
