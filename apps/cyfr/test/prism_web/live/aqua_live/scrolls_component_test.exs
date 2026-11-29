@@ -241,6 +241,16 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     assert {:ok, _} = Compendium.skill(ctx, "cyfr:research")
   end
 
+  test "the panel meets the word with its plain sentence", %{conn: conn} do
+    {view, _html} = mount_athanor(conn, "/aqua")
+
+    assert has_element?(
+             view,
+             ~s(#aqua-scrolls-section [data-glossary="scroll"]),
+             Prima.Glossary.sentence(:scroll)
+           )
+  end
+
   test "at narrow width the cards are one column, each card's actions in one menu, and Download is offered on every card",
        %{conn: conn, athanor: athanor, actor: actor} do
     {:ok, _} =
