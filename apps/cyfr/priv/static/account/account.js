@@ -767,8 +767,9 @@
     async function write2(path, entry) {
       const { status, json } = await call(fetchFn, `${base}${path}`, { method: "POST", body: jcs(entry) });
       if (status === 200 && isObject(json) && ["created", "exists", "accepted"].includes(json.result)) return json;
-      const { error, ...detail } = isObject(json) ? json : {};
-      return refuse(typeof error === "string" ? error : "unexpected", detail);
+      if (status < 400 || !isObject(json) || typeof json.error !== "string") throw new Unreachable();
+      const { error, ...detail } = json;
+      return refuse(error, detail);
     }
     return {
       url,
@@ -1076,26 +1077,29 @@
     }
     only(doc, "ask");
     let session = null;
-    let pending = null;
+    const kept = /* @__PURE__ */ new Map();
     const reread = async () => {
       const read2 = await place.directory.read(session.identifier);
       if (!read2.state.keys.some((key) => key.kid === session.passkey.kid)) refuse("unknown_passkey");
       session = { ...session, ...read2 };
     };
-    const send = async (retry) => {
-      session = { ...session, ...await appendOnce(place.directory, session.identifier, pending.entry, retry, () => pending = null) };
-      pending = null;
+    const send = async (what, retry) => {
+      const read2 = await appendOnce(place.directory, session.identifier, kept.get(what).entry, retry, () => kept.delete(what));
+      kept.delete(what);
+      session = { ...session, ...read2 };
     };
-    const note = () => say(doc, "add-note", pending?.what === "add" ? `Add a passkey with @${pending.name} sends the same addition again. It makes no new passkey.` : "");
+    const note = () => {
+      const name = kept.get("add")?.name;
+      say(doc, "add-note", name ? `Add a passkey with @${name} tries the same addition again. It makes no new passkey.` : "");
+    };
     const remove = (button, kid2) => attempt(doc, button, "list-error", async () => {
-      const retry = pending?.what === kid2;
+      const retry = kept.has(kid2);
       if (!retry) {
-        pending = null;
         await reread();
         if (!session.state.keys.some((key) => key.kid === kid2)) return draw();
-        pending = { what: kid2, entry: await removal(env2, session, kid2) };
+        kept.set(kid2, { entry: await removal(env2, session, kid2) });
       }
-      await send(retry);
+      await send(kid2, retry);
       draw();
     }).then(note);
     const draw = () => {
@@ -1109,13 +1113,13 @@
       () => attempt(doc, add, "list-error", async () => {
         const name = $(doc, "passkey-name").value.trim().toLowerCase();
         await ownName(place, session.identifier, name);
-        const retry = pending?.what === "add" && pending.name === name;
+        const retry = kept.get("add")?.name === name;
         if (!retry) {
-          pending = null;
+          kept.delete("add");
           await reread();
-          pending = { what: "add", name, entry: await addition(env2, session, name) };
+          kept.set("add", { name, entry: await addition(env2, session, name) });
         }
-        await send(retry);
+        await send("add", retry);
         $(doc, "passkey-name").value = "";
         draw();
       }).then(note)

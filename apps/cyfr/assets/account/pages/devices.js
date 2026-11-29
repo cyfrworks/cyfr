@@ -12,9 +12,11 @@
 // A new entry is made on the log as it is when the person presses, read
 // again then. A signed entry is kept, and sent again unchanged when the
 // same change is asked again, only while its outcome is unknown: its
-// append got no answer, or the log could not be read after it. An answer
-// that refuses it drops it, and a refused or cancelled ceremony keeps
-// nothing.
+// append got no answer the page can read, or the log could not be read
+// after it. The account service's refusal drops it, and a refused or
+// cancelled ceremony keeps nothing. A kept entry another change has since
+// overtaken meets that refusal (`stale_head`) on its next try, unless the
+// log read first shows it landed.
 
 import {refuse, unb64} from "../encoding.js"
 import {next} from "../identity.js"
@@ -68,9 +70,11 @@ export async function run(doc, env) {
   }
   only(doc, "ask")
   let session = null
-  // The entry kept while its outcome is unknown: `what` is `add` or the kid
-  // it removes, and an addition's `name` the name it was made for.
-  let pending = null
+  // The entries kept while their outcome is unknown, by the change each
+  // makes: `add`, with the name it was made for, or the kid it removes.
+  // Each is kept apart from the others: one change's ceremony or refusal
+  // leaves another's entry as it was.
+  const kept = new Map()
 
   // The log as it is now, which must still list the passkey in use.
   const reread = async () => {
@@ -79,25 +83,27 @@ export async function run(doc, env) {
     session = {...session, ...read}
   }
 
-  const send = async (retry) => {
-    session = {...session, ...(await appendOnce(place.directory, session.identifier, pending.entry, retry, () => (pending = null)))}
-    pending = null
+  const send = async (what, retry) => {
+    const read = await appendOnce(place.directory, session.identifier, kept.get(what).entry, retry, () => kept.delete(what))
+    kept.delete(what)
+    session = {...session, ...read}
   }
 
   // What the next press of Add a passkey does with a kept addition.
-  const note = () =>
-    say(doc, "add-note", pending?.what === "add" ? `Add a passkey with @${pending.name} sends the same addition again. It makes no new passkey.` : "")
+  const note = () => {
+    const name = kept.get("add")?.name
+    say(doc, "add-note", name ? `Add a passkey with @${name} tries the same addition again. It makes no new passkey.` : "")
+  }
 
   const remove = (button, kid) =>
     attempt(doc, button, "list-error", async () => {
-      const retry = pending?.what === kid
+      const retry = kept.has(kid)
       if (!retry) {
-        pending = null
         await reread()
         if (!session.state.keys.some((key) => key.kid === kid)) return draw()
-        pending = {what: kid, entry: await removal(env, session, kid)}
+        kept.set(kid, {entry: await removal(env, session, kid)})
       }
-      await send(retry)
+      await send(kid, retry)
       draw()
     }).then(note)
 
@@ -112,13 +118,13 @@ export async function run(doc, env) {
     attempt(doc, add, "list-error", async () => {
       const name = $(doc, "passkey-name").value.trim().toLowerCase()
       await ownName(place, session.identifier, name)
-      const retry = pending?.what === "add" && pending.name === name
+      const retry = kept.get("add")?.name === name
       if (!retry) {
-        pending = null
+        kept.delete("add")
         await reread()
-        pending = {what: "add", name, entry: await addition(env, session, name)}
+        kept.set("add", {name, entry: await addition(env, session, name)})
       }
-      await send(retry)
+      await send("add", retry)
       $(doc, "passkey-name").value = ""
       draw()
     }).then(note)
