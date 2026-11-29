@@ -153,7 +153,9 @@ func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 			after: "\nOpen " + testPrivateAt + "4123/setup#" + token + " to set up its first person.\n"},
 		{name: "local with no display", env: local, log: line, exit: "0", container: true,
 			after: "\nOpen " + testPrivateAt + "4123/setup#" + token + " to set up its first person.\n" +
-				"From another computer: ssh -L 4123:127.0.0.1:4123 " + account.Username + "@" + host + ", then open the link there.\n"},
+				"The first person is set up in a browser, not from this terminal alone.\n" +
+				"From another computer: ssh -L 4123:127.0.0.1:4123 " + account.Username + "@" + host + ", then open the link there.\n" +
+				"With no other computer: cyfr access browser tailnet (it needs a Tailscale account), then open the setup link it gives on your phone or tablet.\n"},
 		{name: "a screen to reboot into", env: local, log: line, exit: "0", container: true, enabled: true,
 			after: "\nNow run sudo reboot. This screen opens setup at power-on.\n"},
 		{name: "a screen that runs", env: local, log: line, exit: "0", container: true, enabled: true, active: true,

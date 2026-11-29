@@ -52,6 +52,20 @@ defmodule PrismWeb.CommandPaletteTest do
 
     assert html =~ "catalyst:local.palette-probe:0.1.0"
     assert has_element?(view, ~s(#command-palette [phx-value-to*="palette-probe"]))
+    assert has_element?(view, ~s(#command-palette input[placeholder^="Search pages, components"]))
+  end
+
+  test "Search's own line names what the lite view searches, and no component", %{conn: conn} do
+    conn = log_in_user(conn, test_user())
+    seated_athanor()
+
+    {view, _html} = mount_athanor(conn, "/settings")
+    view |> with_target("#command-palette") |> render_click("toggle", %{})
+
+    assert has_element?(
+             view,
+             ~s(#command-palette input[placeholder="Search pages, apps, threads…  (Esc to close)"])
+           )
   end
 
   test "a tincture is offered in the Canvas mode, focused, and nothing names /tinctures",

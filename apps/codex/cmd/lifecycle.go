@@ -553,11 +553,13 @@ func initEnding(out io.Writer, screen bool) {
 	}
 }
 
-// sshTunnel is the line that brings this machine's loopback port, where a
-// CYFR with no browser address answers, to another computer, whose
-// browser then opens the link at the same private address, a name under
-// localhost that a browser takes to its own loopback, where the tunnel
-// listens.
+// sshTunnel is what a machine with no display adds to the setup link: the
+// first person is made in a browser, the line that brings this machine's
+// loopback port, where a CYFR with no browser address answers, to another
+// computer, whose browser then opens the link at the same private
+// address, a name under localhost that a browser takes to its own
+// loopback, where the tunnel listens, and, for someone with no other
+// computer, the tailnet address a phone opens.
 func sshTunnel(port int) string {
 	account := ""
 	if u, err := user.Current(); err == nil {
@@ -565,7 +567,9 @@ func sshTunnel(port int) string {
 	}
 	host, _ := os.Hostname()
 	p := strconv.Itoa(port)
-	return "From another computer: ssh -L " + p + ":127.0.0.1:" + p + " " + account + "@" + host + ", then open the link there."
+	return "The first person is set up in a browser, not from this terminal alone.\n" +
+		"From another computer: ssh -L " + p + ":127.0.0.1:" + p + " " + account + "@" + host + ", then open the link there.\n" +
+		"With no other computer: cyfr access browser tailnet (it needs a Tailscale account), then open the setup link it gives on your phone or tablet."
 }
 
 // initProject is cyfr init in the working directory; step, when set, is

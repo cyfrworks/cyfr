@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/cyfr/codex/internal/config"
 	"github.com/cyfr/codex/internal/confirmation"
 	"github.com/cyfr/codex/internal/mcp"
+	"github.com/cyfr/codex/internal/ops"
 	"github.com/cyfr/codex/internal/output"
 	"github.com/cyfr/codex/internal/prompt"
 	"github.com/cyfr/codex/internal/version"
@@ -315,18 +317,20 @@ func explainConsentError(err error) (string, bool) {
 	if !errors.As(err, &ce) {
 		return "", false
 	}
-	return formatConsentError(ce.Tag, ce.Payload), true
+	return formatConsentError(ce.Tag, ce.Payload, grantPage), true
 }
 
-func formatConsentError(tag string, payload map[string]any) string {
+// page answers the address of the page that grants a component, "" when
+// it cannot say (grantPage); only a grant's refusal asks it.
+func formatConsentError(tag string, payload map[string]any, page func(ref string) string) string {
 	switch tag {
 	case "setup_required":
 		ref, _ := payload["node_ref"].(string)
 		need, _ := payload["need"].(string)
 		if need != "" {
-			return fmt.Sprintf("Setup required: %s needs a vault entry for %q.\n  %s", ref, need, grantHint(ref))
+			return fmt.Sprintf("Setup required: %s needs a vault entry for %q.\n  %s", ref, need, grantHint(ref, page))
 		}
-		return fmt.Sprintf("Setup required: %s is not ready.\n  %s", ref, grantHint(ref))
+		return fmt.Sprintf("Setup required: %s is not ready.\n  %s", ref, grantHint(ref, page))
 
 	case "consent_required":
 		// The payload names its cause and the component (Sanctum.Consent's
@@ -334,12 +338,12 @@ func formatConsentError(tag string, payload map[string]any) string {
 		ref, _ := payload["ref"].(string)
 		switch cause, _ := payload["cause"].(string); cause {
 		case "no_grant":
-			return fmt.Sprintf("%s has not been granted.\n  %s", ref, grantHint(ref))
+			return fmt.Sprintf("%s has not been granted.\n  %s", ref, grantHint(ref, page))
 		case "revoked":
-			return fmt.Sprintf("Your grant for %s was revoked.\n  %s", ref, grantHint(ref))
+			return fmt.Sprintf("Your grant for %s was revoked.\n  %s", ref, grantHint(ref, page))
 		default:
 			rev, _ := payload["current_revision"].(float64)
-			return fmt.Sprintf("%s asks for more than your grant holds (consent rev %.0f).\n  %s", ref, rev, grantHint(ref))
+			return fmt.Sprintf("%s asks for more than your grant holds (consent rev %.0f).\n  %s", ref, rev, grantHint(ref, page))
 		}
 
 	case "consent_conflict":
@@ -373,8 +377,37 @@ func formatConsentError(tag string, payload map[string]any) string {
 
 // grantHint is the next step for a component the person has not granted:
 // the grant sheet, on the screen, since the command line grants nothing.
-func grantHint(ref string) string {
-	return "Grant it in CYFR: on Components, open " + ref + " and choose Grant access."
+// It gives the sheet's own address, which opens in either view; when page
+// cannot say it, the hint names the page and where its view is chosen,
+// since the everyday view's menu and Search leave Components out.
+func grantHint(ref string, page func(ref string) string) string {
+	if at := page(ref); at != "" {
+		return "Grant it in CYFR: open " + at + " and choose what to grant."
+	}
+	return "Grant it in CYFR: on Components (a page of the dev view: Settings, Preferences, Mode), open " + ref + " and choose Grant access."
+}
+
+// grantPageDeadline bounds the one call a refused grant's hint makes.
+const grantPageDeadline = 5 * time.Second
+
+// grantPage is the address that opens ref's grant sheet at the CYFR this
+// command asked: the Components page of the caller's athanor, whose route
+// athanor.get answers. "" when the route cannot be read.
+func grantPage(ref string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), grantPageDeadline)
+	defer cancel()
+	client := newClient()
+	client.Confirm = nil
+	result, err := client.CallTool(ctx, ops.Athanor, ops.AthanorGetArgs{})
+	if err != nil {
+		return ""
+	}
+	route, _ := result["route"].(string)
+	if route == "" {
+		return ""
+	}
+	query := strings.ReplaceAll(url.Values{"ref": {ref}}.Encode(), "%3A", ":")
+	return strings.TrimRight(client.BaseURL, "/") + "/a/" + url.PathEscape(route) + "/components?" + query + "&setup=true"
 }
 
 // The terminal a wait for a fresh confirmation talks to: whether there is
@@ -411,7 +444,7 @@ func (w *confirmationWait) wait(ctx context.Context, pending *mcp.ConsentError, 
 	if again {
 		fmt.Fprintf(w.out, "Not confirmed yet: %s is still waiting.\n", confirmation.Ref(id))
 	} else {
-		fmt.Fprintln(w.out, formatConsentError(pending.Tag, pending.Payload))
+		fmt.Fprintln(w.out, formatConsentError(pending.Tag, pending.Payload, nil))
 	}
 	var expired <-chan time.Time
 	if expires {

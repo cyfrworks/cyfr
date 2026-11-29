@@ -343,7 +343,7 @@ func TestConfirmationRequired_WithoutDataStillSendsThePersonToPrism(t *testing.T
 // the payload's id and the expiry, as the wire carries them.
 func TestFormatConsentError_ConfirmationRequired(t *testing.T) {
 	tag, payload := loadSignal(t).value(t)
-	text := formatConsentError(tag, payload)
+	text := formatConsentError(tag, payload, nil)
 
 	want := "Confirmation required: vault.create needs a fresh confirmation; nothing was changed.\n" +
 		"  Confirm " + pendingRef + " in Prism or on the box before 2026-09-21T14:18:20.000000Z, where this key or client is named as the one asking."
@@ -618,31 +618,77 @@ func TestNewClient_OffATerminalRepeatsNothing(t *testing.T) {
 
 // Each consent_required names its cause and the component it refuses:
 // never granted, revoked, or a release asking for more than the grant.
+// Its next step is the address that opens the grant, and, when that
+// cannot be read, the page with where its view is chosen.
 func TestFormatConsentError_ConsentRequiredNamesItsCause(t *testing.T) {
+	const at = "http://cyfr.example:4000/a/@saskia/components?ref=r:local.city-greeting&setup=true"
+	hints := []struct {
+		page func(string) string
+		hint string
+	}{
+		{func(string) string { return at },
+			"  Grant it in CYFR: open " + at + " and choose what to grant."},
+		{func(string) string { return "" },
+			"  Grant it in CYFR: on Components (a page of the dev view: Settings, Preferences, Mode), open r:local.city-greeting and choose Grant access."},
+	}
 	cases := []struct {
 		payload map[string]any
 		want    string
 	}{
 		{
 			map[string]any{"cause": "no_grant", "ref": "r:local.city-greeting"},
-			"r:local.city-greeting has not been granted.\n" +
-				"  Grant it in CYFR: on Components, open r:local.city-greeting and choose Grant access.",
+			"r:local.city-greeting has not been granted.\n",
 		},
 		{
 			map[string]any{"cause": "revoked", "ref": "r:local.city-greeting"},
-			"Your grant for r:local.city-greeting was revoked.\n" +
-				"  Grant it in CYFR: on Components, open r:local.city-greeting and choose Grant access.",
+			"Your grant for r:local.city-greeting was revoked.\n",
 		},
 		{
 			map[string]any{"cause": "shape_moved", "ref": "r:local.city-greeting",
 				"profile_id": "prof_1", "current_revision": float64(2), "shape_diff": []any{}},
-			"r:local.city-greeting asks for more than your grant holds (consent rev 2).\n" +
-				"  Grant it in CYFR: on Components, open r:local.city-greeting and choose Grant access.",
+			"r:local.city-greeting asks for more than your grant holds (consent rev 2).\n",
 		},
 	}
-	for _, c := range cases {
-		if got := formatConsentError("consent_required", c.payload); got != c.want {
-			t.Errorf("%v:\ngot:\n%s\nwant:\n%s", c.payload["cause"], got, c.want)
+	for _, h := range hints {
+		for _, c := range cases {
+			if got := formatConsentError("consent_required", c.payload, h.page); got != c.want+h.hint {
+				t.Errorf("%v:\ngot:\n%s\nwant:\n%s", c.payload["cause"], got, c.want+h.hint)
+			}
 		}
+	}
+}
+
+// A refused grant, as a command prints it: the hint's address is the
+// grant's page in the caller's athanor at the CYFR the command asked,
+// read by one athanor.get; an answer with no route, and a CYFR that
+// does not answer, leave the page's name.
+func TestARefusedGrantNamesItsPageAtTheCYFRAsked(t *testing.T) {
+	refused := &mcp.ConsentError{Tag: "consent_required",
+		Payload: map[string]any{"cause": "no_grant", "ref": "reagent:local.city-greeting"}}
+	const named = "reagent:local.city-greeting has not been granted.\n" +
+		"  Grant it in CYFR: on Components (a page of the dev view: Settings, Preferences, Mode), open reagent:local.city-greeting and choose Grant access."
+
+	srv := newCLIServer(t, "", `{"name":"Saskia","route":"@saskia","status":"active"}`, `{"name":"Saskia"}`)
+	flagURL = srv.URL
+	t.Cleanup(func() { flagURL = "" })
+
+	want := "reagent:local.city-greeting has not been granted.\n" +
+		"  Grant it in CYFR: open " + srv.URL + "/a/@saskia/components?ref=reagent:local.city-greeting&setup=true and choose what to grant."
+	if got := handleToolError(refused).Error(); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if name, args := srv.requests[0]["name"], srv.arguments(0); name != "athanor" || args["action"] != "get" || len(args) != 1 {
+		t.Errorf("the route was asked of %v with %v", name, args)
+	}
+
+	if got := handleToolError(refused).Error(); got != named {
+		t.Errorf("with no route answered, got:\n%s\nwant:\n%s", got, named)
+	}
+	srv.Close()
+	if got := handleToolError(refused).Error(); got != named {
+		t.Errorf("with no CYFR answering, got:\n%s\nwant:\n%s", got, named)
+	}
+	if len(srv.requests) != 2 {
+		t.Errorf("%d calls for two answered hints, want one each", len(srv.requests))
 	}
 }
