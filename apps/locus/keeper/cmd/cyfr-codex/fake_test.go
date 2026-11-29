@@ -230,7 +230,7 @@ func fakeCodex() int {
 			notify("item/completed", map[string]any{"threadId": thread.id, "turnId": turn, "item": patch})
 			collab := map[string]any{"type": "collabAgentToolCall", "id": "collab_act", "tool": "spawnAgent", "status": "inProgress"}
 			notify("item/started", map[string]any{"threadId": thread.id, "turnId": turn, "item": collab})
-			child, childTurn := "019a0000-0000-7000-8000-00000000c41d", "turn_child_act"
+			child, childTurn := fakeChildThread, "turn_child_act"
 			notify("item/reasoning/summaryTextDelta", map[string]any{"threadId": child, "turnId": childTurn, "itemId": "rs_child", "delta": "CHILD-THOUGHT"})
 			ran := map[string]any{"type": "commandExecution", "id": "cmd_child", "command": "echo CHILD-RAN", "status": "inProgress"}
 			notify("item/started", map[string]any{"threadId": child, "turnId": childTurn, "item": ran})
@@ -339,7 +339,7 @@ func fakeCodex() int {
 			reply(turn, fmt.Sprintf("the stranger's call ran %v", a.Result.Success))
 		case strings.Contains(words, "child"):
 			// A sub-agent's thread works: its lines name its own thread.
-			child := "019a0000-0000-7000-8000-00000000c41d"
+			child := fakeChildThread
 			notify("turn/started", map[string]any{"threadId": child, "turn": map[string]any{"id": "turn_child", "items": []any{}, "status": "inProgress"}})
 			notify("thread/tokenUsage/updated", map[string]any{"threadId": child, "turnId": "turn_child", "tokenUsage": map[string]any{"total": map[string]any{
 				"inputTokens": 7, "cachedInputTokens": 0, "cacheWriteInputTokens": 0, "outputTokens": 2}}})
@@ -585,6 +585,12 @@ func toolResult(answered json.RawMessage) string {
 	}
 	return fmt.Sprintf("%q, success %v", text, a.Result.Success)
 }
+
+// fakeChildThread is the sub-agent's thread the fake's lines name. The
+// tests look for it whole on the wire: a part of it as short as its last
+// four digits is also, now and then, part of the session's own thread id
+// (newFakeThreadID's pid and clock) or of another id the wire carries.
+const fakeChildThread = "019a0000-0000-7000-8000-00000000c41d"
 
 var fakeThreads = 0
 
