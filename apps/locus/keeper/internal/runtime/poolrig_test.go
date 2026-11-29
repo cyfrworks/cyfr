@@ -309,17 +309,19 @@ func (k *poolKeeper) neverRetired(id string, f func()) {
 
 // retire sends id's release if one is held, and holds none from now.
 func (k *poolKeeper) retire(id string) {
+	// The hold ends and the release held is taken in one step under the
+	// keeper's lock, under which a release is held: one never falls
+	// between them, held and never sent.
 	k.mu.Lock()
 	delete(k.unheld, id)
 	ps := k.spawns[id]
-	k.mu.Unlock()
-	if ps == nil {
-		return
+	var grace *int64
+	if ps != nil {
+		ps.mu.Lock()
+		grace, ps.pending = ps.pending, nil
+		ps.mu.Unlock()
 	}
-	ps.mu.Lock()
-	grace := ps.pending
-	ps.pending = nil
-	ps.mu.Unlock()
+	k.mu.Unlock()
 	if grace != nil {
 		ps.scriptedSpawn.Release(*grace)
 	}
@@ -386,14 +388,15 @@ func (ps *poolSpawn) taken() int {
 func (ps *poolSpawn) Release(graceMs int64) {
 	ps.k.mu.Lock()
 	ps.k.releases = append(ps.k.releases, fmt.Sprintf("%s %d", ps.place, graceMs))
-	held := ps.k.unheld[ps.place] || ps.k.holdAll
-	ps.k.mu.Unlock()
-	if held {
+	if ps.k.unheld[ps.place] || ps.k.holdAll {
+		// Held under the keeper's lock, as retire takes it.
 		ps.mu.Lock()
 		ps.pending = &graceMs
 		ps.mu.Unlock()
+		ps.k.mu.Unlock()
 		return
 	}
+	ps.k.mu.Unlock()
 	ps.scriptedSpawn.Release(graceMs)
 }
 
