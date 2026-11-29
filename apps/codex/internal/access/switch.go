@@ -183,8 +183,13 @@ func (e *Engine) preview(ctx context.Context, t Target, joinID string) (Preview,
 		return Preview{}, err
 	}
 	p := Preview{New: d.Head, NewDigest: d.Head.Digest(), NewWords: st.describe(d.Head), OldDigest: st.digest()}
-	if held := st.heldKeys(trustKeys); d.changesTrust(held) {
+	switch held := st.heldKeys(trustKeys); {
+	case d.changesTrust(held):
 		p.Trust = [2]string{trustWords(held), trustWords(d.Trust)}
+	case d.Head.Browser == BrowserProxy:
+		// Nothing kept from an earlier kind without being shown: a proxy
+		// takes the trust .env states, whoever wrote it.
+		p.TrustHeld = trustWords(held)
 	}
 	if st.headErr == nil {
 		p.Old, p.OldWords = st.head, st.describe(st.head)
@@ -315,6 +320,7 @@ func (e *Engine) machine(ctx context.Context) (*Join, error) {
 func switchDigest(r SwitchRequest) string {
 	return requestDigest(map[string]any{
 		"op": "switch", "browser": r.Target.Browser, "domain": r.Target.Domain, "acme_email": r.Target.ACMEEmail, "publish": r.Target.Publish,
+		"proxy_hops": r.Target.Hops, "proxy_cidrs": r.Target.CIDRs,
 		"join_id": r.JoinID, "old_digest": r.OldDigest, "new_digest": r.NewDigest,
 	})
 }

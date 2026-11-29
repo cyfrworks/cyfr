@@ -687,6 +687,19 @@ func TestAccessPreviewShowsEveryChangedField(t *testing.T) {
 	if want := "CYFR will be reached from this computer at " + testPrivate + ".\ncyfr could not read the address .env had, so it cannot say whether the address changes. If it does:\n  1. Every browser signs in again.\n" + access.AccountsUnchanged + "\n"; out.String() != want {
 		t.Errorf("the preview from an unreadable .env is\n%s\nwant\n%s", out.String(), want)
 	}
+	// A proxy shows the trust it takes from .env when none is stated, even
+	// from a .env whose head could not be read.
+	proxy := access.Head{Browser: access.BrowserProxy, Host: "cyfr.example.com", PublicURL: "https://cyfr.example.com", Port: 4000, Publish: access.DefaultPublish}
+	for _, p := range []access.Preview{
+		{Old: local, OldWords: access.Describe(local, testPrivate), New: proxy, NewWords: access.Describe(proxy, testPrivate), TrustHeld: "3 proxies"},
+		{New: proxy, NewWords: access.Describe(proxy, testPrivate), TrustHeld: "3 proxies"},
+	} {
+		out.Reset()
+		printPreview(&out, p, false)
+		if want := "  Proxies whose forwarded headers CYFR trusts: 3 proxies, as .env states\n"; !strings.Contains(out.String(), want) {
+			t.Errorf("the preview of a proxy that states no trust is\n%s\nwant it to hold\n%s", out.String(), want)
+		}
+	}
 	// Leaving a domain closes its ports.
 	public := access.Head{Browser: access.BrowserDomain, Host: "cyfr.example.com", PublicURL: "https://cyfr.example.com", Port: 4000, ACMEEmail: "ops@example.com", Profiles: []string{access.BrowserDomain}}
 	out.Reset()

@@ -621,12 +621,13 @@ func reachedBy(h access.Head, w access.Words) string {
 // when it changes: the certificate email, the ports opened on this machine
 // unless reachedBy names them, the port of cyfr's listener on this
 // computer, and a tailnet machine replaced by a new one, which the address
-// shows only when its name changes too.
+// shows only when its name changes too. A proxy's trust in forwarded
+// headers is always shown (trustRow), whatever .env held.
 func changedRows(p access.Preview) []string {
 	old, next := p.Old, p.New
 	if p.OldWords == (access.Words{}) {
 		// .env held no head to compare with.
-		return nil
+		return trustRow(p)
 	}
 	var lines []string
 	if old.NodeID != "" && next.NodeID != "" && old.NodeID != next.NodeID {
@@ -641,10 +642,19 @@ func changedRows(p access.Preview) []string {
 	if old.Port != next.Port {
 		lines = append(lines, fmt.Sprintf("Port on this computer: %d → %d", old.Port, next.Port))
 	}
-	if p.Trust != [2]string{} {
-		lines = append(lines, "Proxies whose forwarded headers CYFR trusts: "+p.Trust[0]+" → "+p.Trust[1])
+	return append(lines, trustRow(p)...)
+}
+
+// trustRow is a proxy target's trust in forwarded headers: before → after
+// when the change states another, else the one .env states, which it keeps.
+func trustRow(p access.Preview) []string {
+	switch {
+	case p.Trust != [2]string{}:
+		return []string{"Proxies whose forwarded headers CYFR trusts: " + p.Trust[0] + " → " + p.Trust[1]}
+	case p.TrustHeld != "":
+		return []string{"Proxies whose forwarded headers CYFR trusts: " + p.TrustHeld + ", as .env states"}
 	}
-	return lines
+	return nil
 }
 
 // printWords prints the words a head reads as, indented.
@@ -698,7 +708,7 @@ var accessBrowserCmd = &cobra.Command{
   domain   anyone on the internet, who still has to sign in, at https://<--domain>, through Caddy on ports 80 and 443
   proxy    a domain your own proxy serves (nginx, a tunnel, a NAS's proxy), at https://<--domain>, which names the port too when your proxy serves another than 443, as the browser's address shows it (--domain cyfr.example.com:8443): CYFR starts no Caddy and publishes its proxy listener on this machine's loopback at --publish (default ` + access.DefaultPublish + `), for your proxy to forward to. Your proxy's forwarded headers are trusted only as you state: --proxy-hops (1 for your proxy alone) or --proxy-cidrs, which the change writes to .env, or the trust .env states already; with neither the change is refused
 
-It shows the change first: who will reach CYFR and at what address, with the ports a domain opens, then each other setting that changes, as before → after (the certificate email, the ports opened on this machine, the port on this computer, the builds service). When the address changes it also lists what changes with it for browsers, command lines, OAuth apps, webhook senders and saved addresses, unless no one is set up on CYFR yet; accounts and their passkeys do not change. Confirm it (or pass --yes), and the access containers are stopped, removed and checked stopped, keeping the networks, .env is rewritten, and what was running is started again with the new address; a start that fails puts CYFR back as it was. Once made, it prints CYFR's address on this computer and, with a browser address, that address and its QR code. A domain change then resolves the domain from this machine: it ends on Done only when the domain resolves, and otherwise says that no one reaches CYFR there, and no certificate is issued, until the domain's DNS names this machine. With no terminal to confirm on and no --yes, it shows the change and makes none, and a tailnet change that needs this machine joined first is refused before the join.
+It shows the change first: who will reach CYFR and at what address, with the ports a domain opens, then each other setting that changes, as before → after (the certificate email, the ports opened on this machine, the port on this computer, the builds service), and with proxy the trust in its forwarded headers, the one .env states when none is given. When the address changes it also lists what changes with it for browsers, command lines, OAuth apps, webhook senders and saved addresses, unless no one is set up on CYFR yet; accounts and their passkeys do not change. Confirm it (or pass --yes), and the access containers are stopped, removed and checked stopped, keeping the networks, .env is rewritten, and what was running is started again with the new address; a start that fails puts CYFR back as it was. Once made, it prints CYFR's address on this computer and, with a browser address, that address and its QR code. A domain change then resolves the domain from this machine: it ends on Done only when the domain resolves, and otherwise says that no one reaches CYFR there, and no certificate is issued, until the domain's DNS names this machine. With no terminal to confirm on and no --yes, it shows the change and makes none, and a tailnet change that needs this machine joined first is refused before the join.
 
 When CYFR has a tailnet address and its Tailscale Serve is closed, because the machine was not ready when it started (HTTPS certificates off, say), 'cyfr access browser tailnet' serves it on the tailnet again: it shows that, and once confirmed checks the machine again and opens Serve without stopping anything or rewriting .env.
 

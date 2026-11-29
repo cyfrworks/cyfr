@@ -162,12 +162,48 @@ func TestSwitchToProxyWritesTheStatedTrust(t *testing.T) {
 	if _, err := h.e.Preview(bg, cidrs, ""); refusalCode(err) != "access_unchanged" {
 		t.Fatalf("the same trust again answered %v", err)
 	}
-	// Given no trust, the one .env states stands.
-	if rc, err := h.e.Switch(bg, h.request(id(3), Target{Browser: BrowserProxy, Domain: "cyfr.example.com", Publish: "127.0.0.1:4002"}, "")); err != nil || rc.Outcome != "ok" {
+	// Given no trust, the one .env states stands, and the preview says so.
+	unstated := Target{Browser: BrowserProxy, Domain: "cyfr.example.com", Publish: "127.0.0.1:4002"}
+	if p := h.preview(unstated, ""); p.Trust != [2]string{} || p.TrustHeld != "172.16.230.1,10.0.0.0/8" {
+		t.Fatalf("the preview of a proxy that states no trust shows %q and %q", p.Trust, p.TrustHeld)
+	}
+	if rc, err := h.e.Switch(bg, h.request(id(3), unstated, "")); err != nil || rc.Outcome != "ok" {
 		t.Fatalf("switch answered %+v, %v", rc, err)
 	}
 	if env := h.env(); !strings.Contains(env, "\nCYFR_TRUSTED_PROXY_CIDRS=172.16.230.1,10.0.0.0/8\n") {
 		t.Fatalf(".env is\n%s", env)
+	}
+	// A switch away keeps the trust keys; a later proxy that states none
+	// shows the trust it takes from .env, whoever left it there.
+	if rc, err := h.e.Switch(bg, h.request(id(4), Target{Browser: BrowserNone}, "")); err != nil || rc.Outcome != "ok" {
+		t.Fatalf("switch to none answered %+v, %v", rc, err)
+	}
+	if p := h.preview(unstated, ""); p.TrustHeld != "172.16.230.1,10.0.0.0/8" {
+		t.Fatalf("after none, the preview of a proxy that states no trust shows %q and %q", p.Trust, p.TrustHeld)
+	}
+	// Other kinds show no trust.
+	if p := h.preview(Target{Browser: BrowserDomain, Domain: "cyfr.example.com"}, ""); p.Trust != [2]string{} || p.TrustHeld != "" {
+		t.Fatalf("a domain's preview shows the trust %q, %q", p.Trust, p.TrustHeld)
+	}
+}
+
+// The trust a switch states is in its request's digest, so two requests
+// that differ only in it are two requests; a request stating none has the
+// digest it had before the trust was a request field.
+func TestSwitchDigestHoldsTheStatedTrust(t *testing.T) {
+	r := SwitchRequest{ID: id(1), Target: Target{Browser: BrowserProxy, Domain: "cyfr.example.com", Hops: "1"}, OldDigest: "sha256:a", NewDigest: "sha256:b"}
+	other := r
+	other.Target.Hops = "3"
+	cidrs := r
+	cidrs.Target.Hops, cidrs.Target.CIDRs = "", "10.0.0.0/8"
+	if a, b, c := switchDigest(r), switchDigest(other), switchDigest(cidrs); a == b || a == c || b == c {
+		t.Fatalf("requests differing only in trust share a digest: %s %s %s", a, b, c)
+	}
+	none := r
+	none.Target.Hops = ""
+	want := requestDigest(map[string]any{"op": "switch", "browser": BrowserProxy, "domain": "cyfr.example.com", "old_digest": "sha256:a", "new_digest": "sha256:b"})
+	if got := switchDigest(none); got != want {
+		t.Fatalf("a request stating no trust has the digest %s, want %s", got, want)
 	}
 }
 
