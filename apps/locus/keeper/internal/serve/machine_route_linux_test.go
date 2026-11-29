@@ -239,7 +239,19 @@ func TestTwoReleasesAtOnceLeaveTheRouteAtNone(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond) // sleep-ok: lets the second release reach the route's lock; either order passes
 		close(g.release)
-		vmEventually(t, "both sessions' leaving", func() bool { return sessionsOf(k, m) == 0 })
+		// A release is answered once its narrowing is asked: a session
+		// leaves the VM's sessions before its release's change reaches the
+		// guard, so both answers, not the sessions' count, say both changes
+		// were made.
+		for released := map[string]bool{}; !released[one] || !released[two]; {
+			if l := k.next(t); l["type"] == "released" {
+				id, _ := l["spawn_id"].(string)
+				released[id] = true
+			}
+		}
+		if n := sessionsOf(k, m); n != 0 {
+			t.Fatalf("try %d: %d sessions are left once both releases were answered", i, n)
+		}
 		changes := k.routeChanges()
 		last = changes[len(changes)-1]
 		k.s.mu.Lock()
