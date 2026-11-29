@@ -192,5 +192,41 @@ defmodule Sanctum.LinkSessionsTest do
                peer: a.peer
              ) == {:error, :ip_not_allowed}
     end
+
+    test "is refused by the endpoint's authentication on the tunnel entry, where the caller " <>
+           "is its installation and never the socket's address",
+         %{a: a} do
+      ctx = Sanctum.TestContext.issuer!(Sanctum.TestContext.local())
+
+      {:ok, %{api_key: raw}} =
+        Sanctum.TestContext.create_key(ctx, %{
+          name: "link-allowlist-plug-#{System.unique_integer([:positive])}",
+          ip_allowlist: ["0.0.0.0/0", "::/0"]
+        })
+
+      # A request on the tunnel's socket arrives from no network address,
+      # which reads 0.0.0.0, inside the range the key allows.
+      {:ok, tunnel} =
+        Plug.Test.conn(:get, "/api/v1/health")
+        |> Map.put(:remote_ip, {0, 0, 0, 0})
+        |> Plug.Conn.put_req_header("x-cyfr-link-peer", a.peer)
+        |> Plug.Conn.put_req_header("authorization", "Bearer " <> raw)
+        |> Sanctum.ClientIp.put_ingress(:tunnel)
+        |> Sanctum.ClientIp.put_peer()
+
+      refused = CyfrWeb.Plugs.Authenticate.call(tunnel, CyfrWeb.Plugs.Authenticate.init([]))
+      assert refused.halted and refused.status == 403
+      assert Jason.decode!(refused.resp_body)["message"] == "Request IP not in API key allowlist"
+
+      admitted =
+        Plug.Test.conn(:get, "/api/v1/health")
+        |> Map.put(:remote_ip, {127, 0, 0, 1})
+        |> Plug.Conn.put_req_header("authorization", "Bearer " <> raw)
+        |> Sanctum.ClientIp.put_ingress(:loopback)
+        |> CyfrWeb.Plugs.Authenticate.call(CyfrWeb.Plugs.Authenticate.init([]))
+
+      refute admitted.halted
+      assert admitted.assigns[:context].auth_method == :api_key
+    end
   end
 end
