@@ -3027,7 +3027,7 @@ kept_folder_round_trip() {
   # 4,032 + LEAF_BYTES bytes.
   kept_long() {
     docker run --rm ${PROOF_RUN_PREFIX:+--name "$RUN-kept-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"} --network none --user 0 \
-      -v "$volume:/k" --entrypoint sh "$IMAGE" -c 'set -e; cd /k/0a1b/work; d=$(printf "d%.0s" $(seq 200)); i=0
+      -v "$volume:/k" --entrypoint sh "$IMAGE" -c 'set -e; mkdir -p /k/0a1b/work; cd /k/0a1b/work; d=$(printf "d%.0s" $(seq 200)); i=0
         while [ $i -lt 20 ]; do mkdir -p $d; cd $d; i=$((i+1)); done
         : > "$(printf "l%.0s" $(seq '"$1"'))"; chown -R 40001:40001 /k/0a1b'
   }
