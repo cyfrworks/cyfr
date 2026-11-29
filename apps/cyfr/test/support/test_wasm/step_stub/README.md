@@ -46,7 +46,7 @@ writes their text and never reads them.
 
 The binary is checked in; rebuild whenever `src/lib.rs` or `Cargo.lock`
 changes, or the `catalyst` world it is built against (`wit/catalyst`,
-`Prima.CargoToml`'s catalyst scaffold), and record the digests the build prints below: the step bench's
+the canonical `Cargo.toml`, `Prima.CargoToml`), and record the digests the build prints below: the step bench's
 test holds `src/lib.rs`, `Cargo.lock` and `step_stub.wasm` to them, so a
 source change without a rebuild fails.
 
@@ -55,14 +55,13 @@ apps/cyfr/test/support/test_wasm/step_stub/build.sh          # build and write
 apps/cyfr/test/support/test_wasm/step_stub/build.sh --check  # build and compare
 ```
 
-`build.sh` lays the crate out in a scratch directory with the canonical
-catalyst `Cargo.toml` (`Prima.CargoToml.template(:catalyst)`) and the
+`build.sh` lays the crate out in a scratch directory with the canonical `Cargo.toml` (`Prima.CargoToml.template()`) and the
 catalyst world's WIT (`wit/catalyst`), builds it `--locked` to `Cargo.lock`
-with `cargo component build --release --target wasm32-wasip2`, and remaps
+with `cargo build --release --target wasm32-wasip2`, and remaps
 the scratch directory and the Cargo home out of the paths rustc embeds, so
 the bytes carry nothing of where they were built. `build.sh` runs
 `apps/cyfr/test/support/test_wasm/build-fixture.sh`, the one pin of the
-toolchain (rustc, its `wasm32-wasip2` target and cargo-component), which
+toolchain (rustc and its `wasm32-wasip2` target), which
 refuses a missing or other one by name.
 
 It reads crates.io for the crates `Cargo.lock` names.
@@ -70,7 +69,7 @@ It reads crates.io for the crates `Cargo.lock` names.
 ## Digests
 
 ```
-src/lib.rs     sha256:8de6c09c8f0707a18480d61a273a041b65b81e1765d186cb97d79c775cb9d794
-Cargo.lock     sha256:695ceaa15daafe0e307ee5bb4497e044c8bcae806665f8923f015b8b86c6a1b2
-step_stub.wasm sha256:f13c95ec32b249f554d4166202c57c36f5d09ae649f6215e62cb84f0cc587180
+src/lib.rs     sha256:a751d715230d841d3c3bc48f2ee39b7ee97a994d049f6c94cf305beefcb0f992
+Cargo.lock     sha256:ffbbca29e41fa0f156304471e038055c13740c2e9b3d9dbdcded59be5d168054
+step_stub.wasm sha256:297e882b8eaa0eed73a26283767dcf4f74ab0433cd67d221a7f2e79497bf800b
 ```

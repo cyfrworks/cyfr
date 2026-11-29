@@ -8,11 +8,10 @@
 // test can send a request that is no JSON. The runner crate's tests run it
 // (apps/locus/runner/tests/formula.rs).
 
-#[allow(warnings)]
-mod bindings;
+wit_bindgen::generate!({ path: "wit", world: "formula" });
 
-use bindings::cyfr::formula::invoke;
-use bindings::exports::cyfr::formula::run::Guest;
+use cyfr::formula::invoke;
+use exports::cyfr::formula::run::Guest;
 
 use serde_json::{json, Value};
 
@@ -34,7 +33,7 @@ impl Guest for Component {
     }
 }
 
-bindings::export!(Component with_types_in bindings);
+export!(Component);
 
 fn step(step: &Value) -> Value {
     let arg = match step.get("arg") {

@@ -11,12 +11,11 @@
 // `chat` dials nothing.
 // See ../README.md for the rebuild procedure.
 
-#[allow(warnings)]
-mod bindings;
+wit_bindgen::generate!({ path: "wit", world: "catalyst", generate_all });
 
-use bindings::cyfr::emit::events;
-use bindings::cyfr::http::fetch;
-use bindings::exports::cyfr::catalyst::run::Guest;
+use cyfr::emit::events;
+use cyfr::http::fetch;
+use exports::cyfr::catalyst::run::Guest;
 
 use serde_json::{json, Value};
 
@@ -40,7 +39,7 @@ impl Guest for Component {
     }
 }
 
-bindings::export!(Component with_types_in bindings);
+export!(Component);
 
 fn describe(params: &Value) -> String {
     let mut data = json!({

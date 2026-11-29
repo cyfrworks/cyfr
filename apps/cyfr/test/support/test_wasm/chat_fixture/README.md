@@ -105,7 +105,7 @@ given and what the host replied:
 
 The binary is checked in; rebuild whenever `src/lib.rs` or `Cargo.lock`
 changes, or the `catalyst` world it is built against (`wit/catalyst`,
-`Prima.CargoToml`'s catalyst scaffold), and record the digests the build prints below: the contract test
+the canonical `Cargo.toml`, `Prima.CargoToml`), and record the digests the build prints below: the contract test
 holds `src/lib.rs`, `Cargo.lock` and `chat_fixture.wasm` to them, so a
 source change without a rebuild fails.
 
@@ -114,14 +114,13 @@ apps/cyfr/test/support/test_wasm/chat_fixture/build.sh          # build and writ
 apps/cyfr/test/support/test_wasm/chat_fixture/build.sh --check  # build and compare
 ```
 
-`build.sh` lays the crate out in a scratch directory with the canonical
-catalyst `Cargo.toml` (`Prima.CargoToml.template(:catalyst)`) and the
+`build.sh` lays the crate out in a scratch directory with the canonical `Cargo.toml` (`Prima.CargoToml.template()`) and the
 catalyst world's WIT (`wit/catalyst`), builds it `--locked` to `Cargo.lock`
-with `cargo component build --release --target wasm32-wasip2`, and remaps
+with `cargo build --release --target wasm32-wasip2`, and remaps
 the scratch directory and the Cargo home out of the paths rustc embeds, so
 the bytes carry nothing of where they were built. `build.sh` runs
 `apps/cyfr/test/support/test_wasm/build-fixture.sh`, the one pin of the
-toolchain (rustc, its `wasm32-wasip2` target and cargo-component), which
+toolchain (rustc and its `wasm32-wasip2` target), which
 refuses a missing or other one by name.
 
 It reads crates.io for the crates `Cargo.lock` names.
@@ -129,7 +128,7 @@ It reads crates.io for the crates `Cargo.lock` names.
 ## Digests
 
 ```
-src/lib.rs        sha256:eb53e3107d3c78eb3cc2b19cf616bc571f48499425b7dee8aae0a3af66bc52c6
-Cargo.lock        sha256:695ceaa15daafe0e307ee5bb4497e044c8bcae806665f8923f015b8b86c6a1b2
-chat_fixture.wasm sha256:d7ea6e4427307470a400e711d8d1124fea4fbd096624e03d902553a626178988
+src/lib.rs        sha256:b8b49768267900f2fb1e11654e68d71cfed0592b5a7dc5058be2fb9cf3c03298
+Cargo.lock        sha256:ffbbca29e41fa0f156304471e038055c13740c2e9b3d9dbdcded59be5d168054
+chat_fixture.wasm sha256:b298433dd46913695949d09b3281a75c77551338eb3bf1fdad8040e4b67ed58b
 ```

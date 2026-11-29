@@ -37,13 +37,12 @@ from stack import (  # noqa: E402
     RELEASE_USER, VERSION, Stack, brief, diagnostics, expect, output_bytes, output_file, release_eval, tincture,
 )
 
-LIB_RS = """#[allow(warnings)]
-mod bindings;
+LIB_RS = """wit_bindgen::generate!({ path: "wit", world: "reagent" });
 
-use bindings::exports::cyfr::reagent::compute::Guest;
+use exports::cyfr::reagent::compute::Guest;
 
 struct Smoke;
-bindings::export!(Smoke with_types_in bindings);
+export!(Smoke);
 
 impl Guest for Smoke {
     fn compute(input: String) -> String {
@@ -118,7 +117,7 @@ TINCTURE = {
 def cargo_toml(stack):
     """The release's own reagent manifest, printed between markers: eval can print runtime warnings."""
     result = stack.exec(
-        release_eval('IO.puts("<<<" <> Locus.Builder.cargo_toml_for(:reagent) <> ">>>")'),
+        release_eval('IO.puts("<<<" <> Prima.CargoToml.template() <> ">>>")'),
         user=RELEASE_USER,
     )
     out = result.stdout
@@ -144,7 +143,7 @@ def main(image):
                and stages[:2] == ["preparing", "compiling"] and "output" in stages and "validating" in stages,
                "its answer streams the build's progress before the one terminal line", stages)
         lock = output_file(answer, "Cargo.lock") or ""
-        expect('name = "wit-bindgen-rt"' in lock, "the build resolves and returns its Cargo.lock", brief(answer))
+        expect('name = "wit-bindgen"\nversion = "0.63.0"\n' in lock, "the build resolves and returns its Cargo.lock", brief(answer))
 
         widened = manifest.replace("[dependencies]\n", '[dependencies]\nsmallvec = "1"\n', 1)
         status, answer = stack.build({**sources, "Cargo.toml": widened, "Cargo.lock": lock}, "rust", "reagent")

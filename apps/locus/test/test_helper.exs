@@ -10,15 +10,16 @@
 # one the four restores put back.
 Logger.configure(level: :warning)
 
-# The build tests shell out to a real toolchain: `cargo component` for Rust
+# The build tests shell out to a real toolchain: Cargo for Rust
 # components, `npm`/`node` for tinctures and for every test that needs a
-# build to run at all. Tagged tests are excluded when the tool is not on
-# PATH, so a machine without the Rust or Node toolchain runs the rest of
-# the suite instead of failing tests that were never about the code under
-# test. CI installs both, so nothing is skipped there.
+# build to run at all. Tagged tests are excluded where the toolchain is
+# missing (`Prima.Test.Toolchain.rust?/0`, `node` on PATH), so a machine
+# without the Rust or Node toolchain runs the rest of the suite instead of
+# failing tests that were never about the code under test. CI's test job
+# installs both, so nothing is skipped there.
 excludes =
   Enum.concat(
-    if(System.find_executable("cargo-component"), do: [], else: [:requires_cargo_component]),
+    if(Prima.Test.Toolchain.rust?(), do: [], else: [:requires_rust]),
     if(System.find_executable("node"), do: [], else: [:requires_node])
   )
 

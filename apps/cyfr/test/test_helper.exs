@@ -3,13 +3,13 @@
 
 # :s3_integration requires MinIO, and :public_dns the public resolver;
 # each runs only when explicitly selected. A real build needs its
-# toolchain: :requires_cargo_component runs where `cargo-component` is on
-# PATH, as it is in CI, and is excluded, and said so, where it is not.
-toolchain_excludes =
-  if System.find_executable("cargo-component"), do: [], else: [:requires_cargo_component]
+# toolchain: :requires_rust runs where this machine builds Rust components
+# (`Prima.Test.Toolchain.rust?/0`), as CI's test job does, and is
+# excluded, and said so, where it does not.
+toolchain_excludes = if Prima.Test.Toolchain.rust?(), do: [], else: [:requires_rust]
 
 if toolchain_excludes != [] do
-  IO.puts("cyfr: skipping #{inspect(toolchain_excludes)} — toolchain not found on PATH")
+  IO.puts("cyfr: skipping #{inspect(toolchain_excludes)} — toolchain not found")
 end
 
 # :cluster is the two-node suite (`test/cluster`): two `:peer` nodes, each

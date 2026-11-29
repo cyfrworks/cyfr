@@ -121,7 +121,7 @@ defmodule Locus.BuilderTest do
       toolchains = Builder.available_toolchains()
 
       assert Map.keys(toolchains) |> Enum.sort() == Enum.sort(BuilderProtocol.languages())
-      assert toolchains.rust.command == "cargo-component"
+      assert toolchains.rust.command == "cargo"
       assert toolchains.javascript.command == "npm"
       assert is_boolean(toolchains.rust.available)
       assert is_boolean(toolchains.javascript.available)
@@ -218,7 +218,7 @@ defmodule Locus.BuilderTest do
       on_exit(fn -> Application.delete_env(:locus, :cargo_seed) end)
     end
 
-    @tag :requires_cargo_component
+    @tag :requires_rust
     test "is a broken image: unavailable" do
       assert {:error, {:unavailable, sentence}} =
                Builder.prepare(rust(%{"src/lib.rs" => "pub fn hello() {}"}))
@@ -479,17 +479,22 @@ defmodule Locus.BuilderTest do
   end
 
   describe "a rust component" do
-    @describetag :requires_cargo_component
+    @describetag :requires_rust
     @describetag timeout: 900_000
 
-    @lib_rs """
-    #[allow(warnings)]
-    mod bindings;
+    # The client validates what a build answers (`Compendium.Builds.Client`),
+    # and this suite starts no application that installs its validator.
+    setup do
+      Prima.ComponentFeatures.install!()
+    end
 
-    use bindings::exports::cyfr::reagent::compute::Guest;
+    @lib_rs """
+    wit_bindgen::generate!({ path: "wit", world: "reagent" });
+
+    use exports::cyfr::reagent::compute::Guest;
 
     struct MyReagent;
-    bindings::export!(MyReagent with_types_in bindings);
+    export!(MyReagent);
 
     impl Guest for MyReagent {
         fn compute(input: String) -> String {
@@ -508,7 +513,7 @@ defmodule Locus.BuilderTest do
       lock = BuilderProtocol.component_lockfile()
       assert Map.keys(outputs) |> Enum.sort() == Enum.sort([wasm, lock])
       assert {:ok, _} = Prima.Wasm.validate(outputs[wasm])
-      assert outputs[lock] =~ ~s(name = "wit-bindgen-rt")
+      assert outputs[lock] =~ ~s(name = "wit-bindgen"\nversion = "0.63.0"\n)
 
       assert Enum.dedup(Enum.map(progress.(), &elem(&1, 0))) --
                [:preparing, :compiling, :output, :validating] == []
@@ -518,9 +523,11 @@ defmodule Locus.BuilderTest do
       # A dependency the lock does not cover fails with cargo's own message;
       # `resolve` resolves afresh.
       cargo_toml =
-        :reagent
-        |> Builder.cargo_toml_for()
-        |> String.replace("[dependencies]\n", "[dependencies]\nsmallvec = \"1\"\n")
+        String.replace(
+          Prima.CargoToml.template(),
+          "[dependencies]\n",
+          "[dependencies]\nsmallvec = \"1\"\n"
+        )
 
       sources = %{
         "src/lib.rs" => @lib_rs,

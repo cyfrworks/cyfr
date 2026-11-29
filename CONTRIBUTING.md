@@ -195,17 +195,16 @@ same worktree refuses, naming the run that holds it.
   before the first `mix assets.deploy` or dev server: neither the deps' precompiled
   NIFs (exqlite's and lazy_html's) nor the tailwind CLI download
   through the deps' own downloads, and the script's header says why.
-- The tests tagged `:requires_cargo_component` build real components, and
-  the test helpers exclude them where `cargo-component` is not on `PATH`.
-  CI runs them on both adapters, so install it
-  (`cargo install cargo-component --locked`) with the `wasm32-wasip1` and
-  `wasm32-wasip2` targets on rustup's default toolchain: a build runs
-  outside the checkout, where `rust-toolchain.toml` does not choose the
-  toolchain. Checking the test WASM fixtures (`scripts/check-test-wasm.sh`,
-  a handoff check too) also needs the Rust release their recipes pin
-  (`rustc_version` in `apps/cyfr/test/support/test_wasm/build-fixture.sh`)
-  with the same two targets; a handoff check missing its toolchain reads
-  `not run 69`.
+- The tests tagged `:requires_rust` build real components with plain
+  Cargo, and the test helpers exclude them where `cargo` is not on `PATH`
+  or rustup's default toolchain lacks the `wasm32-wasip2` target
+  (`Prima.Test.Toolchain`). CI runs them on both adapters, so install the
+  target on rustup's default toolchain: a build runs outside the
+  checkout, where `rust-toolchain.toml` does not choose the toolchain. Checking the test
+  WASM fixtures (`scripts/check-test-wasm.sh`, a handoff check too) also
+  needs the Rust release their recipes pin (`rustc_version` in
+  `apps/cyfr/test/support/test_wasm/build-fixture.sh`) with the same
+  target; a handoff check missing its toolchain reads `not run 69`.
 - The WASM runner's crate (`apps/locus/runner`) builds with the Rust
   release `rust-toolchain.toml` names and that release's `rustfmt` and
   `clippy` (`rustup component add rustfmt clippy`). `scripts/runner.sh

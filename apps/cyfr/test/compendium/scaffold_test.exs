@@ -223,9 +223,10 @@ defmodule Compendium.ScaffoldTest do
 
       assert missing == [], "the catalyst's public scaffold lacks attachment guidance"
 
-      # Verify Cargo.toml is for catalyst
+      # Every type's Cargo.toml is the one template; lib.rs names the world.
       cargo = Arca.Test.UnitFixtures.unit_file!(ctx, base, "src/Cargo.toml")
-      assert cargo =~ "cyfr:catalyst"
+      assert cargo == Prima.CargoToml.template()
+      assert lib_rs =~ ~s(world: "catalyst")
     end
   end
 
