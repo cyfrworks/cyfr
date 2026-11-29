@@ -466,7 +466,9 @@ services:
   # reads its own settings alone, never the whole .env: the tunnel key
   # CYFR_LINK_KEY, the key to cyfr's control channel CYFR_LINK_SECRET, the
   # relay region CYFR_LINK_REGION, which `cyfr up` writes once the link
-  # first serves, and the port the private address carries.
+  # first serves and starts this service again with, since a restart of a
+  # container keeps the environment it was made with, and the port the
+  # private address carries.
   link:
     profiles: ["link"]
     container_name: cyfr-link

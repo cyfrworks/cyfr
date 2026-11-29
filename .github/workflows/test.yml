@@ -2194,9 +2194,10 @@ jobs:
           bash tests/update-proof/lib-test.sh
 
   # The link proof (tests/link-proof/run.sh) on the app image built above:
-  # the shipped docker-compose.yml with the link on, tailcat.dev and its
-  # relay stood in for from outside the product on the link's network, and
-  # from outside both containers the link's admission of a listed, an
+  # the shipped docker-compose.yml with the link on, started by cyfr up,
+  # tailcat.dev and its relay stood in for from outside the product on the
+  # link's network, the relay region kept in .env and in the link's
+  # container, and from outside both containers the link's admission of a listed, an
   # unlisted and a provisional installation, setup's end of what was
   # provisional, a removal's cut, and the tunnel listener's socket closed
   # to another user.

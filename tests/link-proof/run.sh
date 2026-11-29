@@ -283,26 +283,41 @@ env_set CYFR_OCI_REGISTRY_URL 127.0.0.1:9
 env_set CYFR_DIRECTORY_URL http://127.0.0.1:9
 env_set CYFR_AUTO_MIGRATE on
 env_set CYFR_LOCUS_BUILDS_KEY ""
+env_set PROOF_APP_IMAGE "$IMAGE"
 PORT="$(env_value CYFR_PORT)"
 PORT="${PORT:-4000}"
 [ -n "$(env_value CYFR_LINK_KEY)" ] && [ -n "$(env_value CYFR_LINK_SECRET)" ] || fail "cyfr init minted no tunnel key or control secret"
 ok "wrote $WORK/.env: CYFR_BROWSER=$(env_value CYFR_BROWSER), CYFR_LINK=on, the tunnel key and control secret minted"
 
-step "the stand-in for tailcat.dev, then cyfr and the link"
+step "the stand-in for tailcat.dev, then cyfr and the link, started by cyfr up"
 compose up -d standin >"$WORK/up.log" 2>&1 || fail "the stand-in did not start: $(tail -n 20 "$WORK/up.log")"
 # Each reads a container's log whole before it matches, so no early exit
 # of the match fails the pipe.
 logged() { local logs; logs="$("$@" 2>/dev/null)" && grep -q "$LOGGED" <<<"$logs"; }
 standin_serves() { LOGGED='^serving$' logged compose logs --no-log-prefix standin && [ -s "$WORK/relay/ca.pem" ]; }
 await "the stand-in to serve" 60 standin_serves
-compose up -d >"$WORK/up.log" 2>&1 || fail "the project did not start: $(tail -n 20 "$WORK/up.log")"
-cyfr_healthy() { [ "$(docker inspect --format '{{.State.Health.Status}}' "$(compose ps -q cyfr)" 2>/dev/null)" = healthy ]; }
-await "cyfr to be healthy" 180 cyfr_healthy
+# cyfr up starts the rest, waits for the link and prints it, the setup
+# link while no one is set up. Its output holds the link and its QR code,
+# which carry the pre-shared key: a failure prints neither.
+cyfr_cli up </dev/null >"$WORK/up.log" 2>&1 ||
+  fail "cyfr up failed: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/up.log" | tail -n 20)"
+grep -q "paste this setup link: cyfr://link/1/$PORT/tc" "$WORK/up.log" ||
+  fail "cyfr up printed no setup link: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/up.log" | tail -n 20)"
 link_serves() { LOGGED='^CYFR_LINK_REGION=' logged compose logs --no-log-prefix link; }
 await "the link to serve" 90 link_serves
 link_held() { [ -n "$(field LINK "$(rpc 'IO.puts("LINK=" <> (Sanctum.Link.link() || ""))' 2>/dev/null)")" ]; }
 await "the endpoint to hold the link the link service sent" 90 link_held
-ok "cyfr is healthy, the link serves, and its control channel is open"
+ok "cyfr up started the project and printed the setup link, the link serves, and its control channel is open"
+
+step "region: the relay region the link chose is kept in .env and held by the link's container"
+kept="$(env_value CYFR_LINK_REGION)"
+[ "$kept" = "$REGION" ] || fail ".env keeps the relay region ${kept:-none}, not the stand-in's $REGION"
+# Docker restarts a container with the environment it was made with, so
+# the container itself must hold the region for no restart to probe again.
+held="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$(compose ps -q link)" | sed -n 's/^CYFR_LINK_REGION=//p')" ||
+  fail "the link's container does not read"
+[ "$held" = "$REGION" ] || fail "the link's container was made with CYFR_LINK_REGION=${held:-}, not the region .env keeps, $REGION"
+ok ".env keeps CYFR_LINK_REGION=$REGION, and the link's container was made with it"
 
 step "relay: the link's map and relay are the stand-in's"
 maps="$(compose logs --no-log-prefix standin | grep '^map ' || true)"

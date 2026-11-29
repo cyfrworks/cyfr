@@ -58,8 +58,10 @@ func unsetenv(t *testing.T, key string) {
 // network name each, the containers attached to network id from
 // network-ours-<id>.* (this project's) and network-all-<id>.*, and its
 // removal from network-rm-<id>.*; an `up -d --no-deps`, the start of the
-// services beside the head's, answers from up-no-deps.*; the link
-// service's log answers from logs-link.*; <key>.signal
+// services beside the head's, answers from up-no-deps.* and leaves the
+// .env it ran over in up-no-deps.env; the link service's log answers from
+// logs-link.*, and the inspect of a container's environment from
+// inspect-env.*; <key>.signal
 // sends SIGTERM to the updating process first and <key>.block waits for
 // <key>.release. eval.live answers that many live reads first.
 const fakeDocker = `#!/bin/bash
@@ -100,7 +102,7 @@ if [ "$1" = compose ]; then
   case "$sub" in
     exec) answer rpc ;;
     stop) answer "stop-${1:-all}" ;;
-    up) case "$*" in *--no-deps*) answer up-no-deps ;; *) answer up ;; esac ;;
+    up) case "$*" in *--no-deps*) cp .env "$d/up-no-deps.env" 2>/dev/null; answer up-no-deps ;; *) answer up ;; esac ;;
     ps) case "$*" in *--format*) answer stack ;; *) answer ps ;; esac ;;
     config) case "$*" in *--services*) answer services ;; *) answer config ;; esac ;;
     logs) case "${@: -1}" in link) answer logs-link ;; *) answer logs ;; esac ;;
@@ -116,7 +118,7 @@ if [ "$1" = compose ]; then
   esac
 fi
 case "$1" in
-  inspect) answer inspect ;;
+  inspect) case "$*" in *Config.Env*) answer inspect-env ;; *) answer inspect ;; esac ;;
   volume) answer volume ;;
   network)
     last="${@: -1}"

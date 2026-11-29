@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -95,8 +96,11 @@ func headSelection(t *testing.T, s *updateScenario) string {
 // With the link on, `cyfr up` waits for the link service under the lock:
 // the relay region it runs on, the last its log names, is written to .env
 // the first time and kept after, so a later start reads no log for it and
-// a region the log names later is never written over it; then the link the
-// endpoint holds is printed with its QR code. On a first start, no one set
+// a region the log names later is never written over it; the link
+// container, made before .env held the region, is made again over the
+// .env that holds it before the link is read, so no restart of it by
+// Docker probes for another region, and one made with it is left alone;
+// then the link the endpoint holds is printed with its QR code. On a first start, no one set
 // up, the browser's setup lines stay as they are and the application's
 // setup link follows them, the link with /setup#<token>, and the QR code
 // drawn is the setup link's, what a person scans to set CYFR up.
@@ -110,6 +114,7 @@ func TestUpPrintsTheLinkAndKeepsItsRegion(t *testing.T) {
 	s.answer("rpc.out", "booting\n"+linkText(l))
 	s.answer("logs.out", notSetUp)
 	s.answer("logs-link.out", "cyfr-link: starting\nCYFR_LINK_REGION=3\ncyfr-link: restarting\nCYFR_LINK_REGION=7\n")
+	s.answer("inspect-env.out", "running CYFR_LINK_REGION=\n")
 	var out bytes.Buffer
 	if err := runUp(context.Background(), &out); err != nil {
 		t.Fatalf("cyfr up: %v", err)
@@ -130,9 +135,13 @@ func TestUpPrintsTheLinkAndKeepsItsRegion(t *testing.T) {
 	sel := headSelection(t, s)
 	want0 := []string{"ENGINE lock up", "ENGINE resume", "ENGINE check-stack", "ENGINE start up", sel + "up -d", sel + "ps -q cyfr",
 		"inspect --format {{.State.StartedAt}} c0ffee", sel + "logs --no-color --no-log-prefix --since " + linkStartedAt + " cyfr",
-		sel + "logs --no-color --no-log-prefix link", sel + "exec -T cyfr bin/cyfr rpc " + linkExpr}
+		sel + "logs --no-color --no-log-prefix link", sel + "ps -a -q link", "inspect --format " + heldRegionFormat + " c0ffee",
+		sel + "up -d --no-deps link", sel + "exec -T cyfr bin/cyfr rpc " + linkExpr}
 	if log := s.log(); !slices.Equal(log, want0) {
 		t.Errorf("cyfr up ran\n%s\nwant\n%s", strings.Join(log, "\n"), strings.Join(want0, "\n"))
+	}
+	if got := envAssignments(filepath.Join(s.fake, "up-no-deps.env"))[link.RegionVar]; got != "7" {
+		t.Errorf("the link container was made again over a .env holding the region %q, want 7", got)
 	}
 	if holder := s.engine.held(); holder != "" {
 		t.Errorf("the lock is still held, by %s", holder)
@@ -142,6 +151,7 @@ func TestUpPrintsTheLinkAndKeepsItsRegion(t *testing.T) {
 	// own QR code is drawn.
 	s.answer("logs.out", "booting\n")
 	s.answer("logs-link.out", "CYFR_LINK_REGION=9\n")
+	s.answer("inspect-env.out", "running CYFR_LINK_REGION=7\n")
 	before := len(s.log())
 	out.Reset()
 	if err := runUp(context.Background(), &out); err != nil {
@@ -155,8 +165,10 @@ func TestUpPrintsTheLinkAndKeepsItsRegion(t *testing.T) {
 	if got := envAssignments(".env")[link.RegionVar]; got != "7" {
 		t.Errorf("a later start left the region %q, want 7 kept", got)
 	}
-	if slices.ContainsFunc(s.log()[before:], func(line string) bool { return strings.HasSuffix(line, " link") }) {
-		t.Errorf("a later start read the link service's log for a region .env keeps:\n%s", strings.Join(s.log()[before:], "\n"))
+	if slices.ContainsFunc(s.log()[before:], func(line string) bool {
+		return strings.HasSuffix(line, " logs --no-color --no-log-prefix link") || strings.HasSuffix(line, " up -d --no-deps link")
+	}) {
+		t.Errorf("a later start read the link service's log for a region .env keeps, or made its container again:\n%s", strings.Join(s.log()[before:], "\n"))
 	}
 }
 
@@ -200,6 +212,111 @@ func TestUpSaysALinkThatIsNotReady(t *testing.T) {
 				t.Errorf("the lock is still held, by %s", holder)
 			}
 		})
+	}
+}
+
+// A link is printed only once the link container holds the region .env
+// keeps: a container that runs without it, as one made before .env held
+// it, which a command interrupted between the two leaves, is made again
+// with it by the next command that reads the link, here `cyfr access link
+// show`, before the link is read; one that holds it, and one that is
+// stopped, whose next start by cyfr makes it from .env, are left alone. A
+// container that is not made again prints no link.
+func TestTheLinkContainerHoldsTheKeptRegion(t *testing.T) {
+	notReady := func(why string) string {
+		return "The link for the CYFR app is not ready yet (" + why + "). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped."
+	}
+	for _, c := range []struct {
+		name, container, upExit string
+		remade, asked           bool
+		err                     string
+	}{
+		{name: "running without the region", container: "running CYFR_LINK_REGION=", remade: true, asked: true},
+		{name: "restarting without the region", container: "restarting CYFR_LINK_REGION=", remade: true, asked: true},
+		{name: "holding the region", container: "running CYFR_LINK_REGION=7", asked: true},
+		{name: "stopped without the region", container: "exited CYFR_LINK_REGION=", asked: true},
+		{name: "not made again", container: "running CYFR_LINK_REGION=", upExit: "1", remade: true,
+			err: notReady("the link service could not be started again on its relay region 7: exit status 1")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := linkScenario(t, "CYFR_LINK_REGION=7\n")
+			l := serverLink(t)
+			s.answer("rpc.out", linkText(l))
+			s.answer("logs.out", "booting\n")
+			s.answer("inspect-env.out", c.container+"\n")
+			s.answer("up-no-deps.exit", cmp.Or(c.upExit, "0"))
+			var out bytes.Buffer
+			err := runLink(context.Background(), "show", false, &out)
+			switch {
+			case c.err == "" && (err != nil || out.String() != linkSaid(t, reachLine, l.String())):
+				t.Errorf("show answered %v:\n%s", err, out.String())
+			case c.err != "" && (err == nil || err.Error() != c.err || out.Len() != 0):
+				t.Errorf("show answered %v, want %q, and printed\n%s", err, c.err, out.String())
+			}
+			log := s.log()
+			up := slices.Index(log, headSelection(t, s)+"up -d --no-deps link")
+			rpc := slices.IndexFunc(log, func(line string) bool { return strings.Contains(line, " rpc ") })
+			if remade := up >= 0; remade != c.remade || remade && rpc >= 0 && rpc < up {
+				t.Errorf("the container was made again %v, want %v, and before the link was read:\n%s", remade, c.remade, strings.Join(log, "\n"))
+			}
+			if asked := rpc >= 0; asked != c.asked {
+				t.Errorf("the endpoint asked %v, want %v", asked, c.asked)
+			}
+			if slices.ContainsFunc(log, func(line string) bool { return strings.HasSuffix(line, " logs --no-color --no-log-prefix link") }) {
+				t.Errorf("show read the link service's log for a region .env keeps:\n%s", strings.Join(log, "\n"))
+			}
+			if got := envAssignments(".env")[link.RegionVar]; got != "7" {
+				t.Errorf(".env holds the region %q, want 7 kept", got)
+			}
+			if holder := s.engine.held(); holder != "" {
+				t.Errorf("the lock is still held, by %s", holder)
+			}
+		})
+	}
+}
+
+// A command that sees the region for the first time leaves the link
+// container holding it however the command ends: an end of its context,
+// as Ctrl-C ends it, once .env holds the region and while the container is
+// being read, neither cuts the read short nor keeps the container from
+// being made again with the region.
+func TestARegionSeenIsHeldThoughTheCommandEnds(t *testing.T) {
+	s := linkScenario(t, "")
+	s.answer("rpc.out", linkText(serverLink(t)))
+	s.answer("logs.out", "booting\n")
+	s.answer("logs-link.out", "CYFR_LINK_REGION=7\n")
+	s.answer("inspect-env.out", "running CYFR_LINK_REGION=\n")
+	s.answer("ps.block", "")
+	sel := headSelection(t, s)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ended := make(chan error, 1)
+	go func() { ended <- runLink(ctx, "show", false, &bytes.Buffer{}) }()
+	deadline := time.Now().Add(20 * time.Second)
+	for !slices.Contains(s.log(), sel+"ps -a -q link") {
+		if time.Now().After(deadline) {
+			t.Fatalf("show never read the link container:\n%s", strings.Join(s.log(), "\n"))
+		}
+		time.Sleep(10 * time.Millisecond) // sleep-ok: the poll of a wait bounded by deadline
+	}
+	if got := envAssignments(".env")[link.RegionVar]; got != "7" {
+		t.Fatalf(".env holds the region %q as the container is read, want 7", got)
+	}
+	cancel()
+	// A read the end cut short would end the command now; one that holds
+	// waits for its answer.
+	select {
+	case err := <-ended:
+		t.Fatalf("the command ended (%v) with its read of the container cut short", err)
+	case <-time.After(2 * time.Second):
+	}
+	s.answer("ps.release", "")
+	<-ended
+	if !slices.Contains(s.log(), sel+"up -d --no-deps link") {
+		t.Errorf("the link container was not made again with the region:\n%s", strings.Join(s.log(), "\n"))
+	}
+	if holder := s.engine.held(); holder != "" {
+		t.Errorf("the lock is still held, by %s", holder)
 	}
 }
 
