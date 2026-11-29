@@ -37,7 +37,9 @@ defmodule PrismWeb.LinkScreensTest do
   link. The Devices panel allows an installation: a pasted
   request goes through its confirmation and is listed as **CYFR app**
   with its code; a typed code shows the check of the request it names and
-  **Allow this installation**, which allows that request.
+  **Allow this installation**, which allows that request. Each of a
+  person's installations on Devices, and every one's in the
+  administrator's Settings, says how it is connected through the link now.
   """
 
   # The link's memo and its pending requests are process-wide.
@@ -145,6 +147,108 @@ defmodule PrismWeb.LinkScreensTest do
       refute has_element?(pane, "#shared-invite-server-link")
       refute has_element?(pane, "#shared-invite-private")
       refute render(pane) =~ @link
+      Cyfr.Test.Sandbox.end_views()
+    end
+  end
+
+  describe "how each installation is connected" do
+    # The person's installation, recorded as an approval writes it.
+    defp install!(user_id, athanor_id) do
+      key = key()
+
+      {:ok, row} =
+        Arca.PairedClients.record_install(Prima.Actor.in_athanor(athanor_id), %{
+          user_id: user_id,
+          tunnel_key: key
+        })
+
+      {row, hex(key)}
+    end
+
+    defp path_of(view, scope, id),
+      do: view |> element(~s([#{scope}="#{id}"] [data-test$="-path"])) |> render() |> text()
+
+    test "Devices says each of the person's installations' path as the link service last " <>
+           "reported it",
+         %{conn: conn} do
+      Sanctum.Test.Newcomers.directory!()
+      user = test_user()
+      conn = log_in_user(conn, user)
+      athanor = seated_athanor()
+      {direct, direct_peer} = install!(user.user_id, athanor.id)
+      {relayed, relayed_peer} = install!(user.user_id, athanor.id)
+      {unreported, _peer} = install!(user.user_id, athanor.id)
+      link!(@link)
+      :ok = Link.reconcile(%{direct_peer => "direct", relayed_peer => "relay"})
+
+      {:ok, view, _html} = live_isolated(conn, Host, session: %{"athanor_id" => athanor.id})
+
+      send(
+        view.pid,
+        {:prompt, %{id: "pairing-1", kind: :pairing, action: :pairing_revocation, subject: %{}}}
+      )
+
+      wait_until(
+        fn ->
+          has_element?(view, ~s([data-client="#{unreported.id}"] [data-test="pairing-path"]))
+        end,
+        2_000,
+        "the installations listed"
+      )
+
+      assert path_of(view, "data-client", direct.id) == "Connected directly through the link."
+      assert path_of(view, "data-client", relayed.id) == "Connected through the link's relay."
+      assert path_of(view, "data-client", unreported.id) == "Not connected through the link now."
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "the administrator's Settings lists every person's installation with its path, " <>
+           "and no one else's Settings lists any",
+         %{conn: conn} do
+      ops = test_user()
+      {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+      ada = test_user()
+      :ok = record_namespace!(ada)
+      ada_athanor = Sanctum.Test.People.athanor!(ada.user_id)
+      {row, peer} = install!(ada.user_id, ada_athanor.id)
+      link!(@link)
+      :ok = Link.reconcile(%{peer => "relay"})
+
+      {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
+
+      wait_until(
+        fn -> has_element?(view, ~s([data-test="install-path"])) end,
+        2_000,
+        "the installations"
+      )
+
+      assert has_element?(view, ~s([data-test="install-person"]), "@" <> ada.namespace)
+
+      assert has_element?(
+               view,
+               ~s([data-test="install-code"]),
+               "CYFR app " <> Link.code(peer).code
+             )
+
+      assert view
+             |> element(~s([data-test="install-path"][data-path="relay"]))
+             |> render()
+             |> text() ==
+               "Connected through the link's relay."
+
+      assert [_one] =
+               view
+               |> render()
+               |> LazyHTML.from_fragment()
+               |> LazyHTML.query(~s([data-test="install-path"]))
+               |> Enum.to_list()
+
+      assert row.user_id == ada.user_id
+      Cyfr.Test.Sandbox.end_views()
+
+      {other, _html} = build_conn() |> log_in_user(ada) |> mount_athanor("/settings")
+      refute has_element?(other, ~s([data-test="installs"]))
+      refute render(other) =~ Link.code(peer).code
       Cyfr.Test.Sandbox.end_views()
     end
   end

@@ -19,7 +19,9 @@ defmodule PrismWeb.SystemLayer.Pairing do
 
   A device comes here by its first connection (`Sanctum.DeviceUnlock`),
   once it is a key of the person's account. An installation of the CYFR
-  app comes here only from this list, shown as **CYFR app** with its code:
+  app comes here only from this list, shown as **CYFR app** with its code
+  and the path its connection takes now (`path_words/1`, the one place
+  those words are kept):
   the person pastes the request the app shows (`pairing.approve`), or
   types its 16-character code, which is resolved once
   (`pairing.resolve`), and then allows the request it named after
@@ -185,6 +187,14 @@ defmodule PrismWeb.SystemLayer.Pairing do
                 <p :if={scope(client)} class="text-xs text-gray-300" data-test="pairing-scope">
                   {scope(client)}
                 </p>
+                <p
+                  :if={client.source == "install" and client.standing != "removed"}
+                  class="text-xs text-gray-300"
+                  data-test="pairing-path"
+                  data-path={client[:path] || "none"}
+                >
+                  {path_words(client[:path])}
+                </p>
                 <p class="text-xs text-gray-400">
                   {added(client)}
                   <.local_time at={client.paired_at} /><span :if={
@@ -245,6 +255,16 @@ defmodule PrismWeb.SystemLayer.Pairing do
 
   defp install(%{install: %{request: _, check: _} = install}), do: install
   defp install(_pairing), do: nil
+
+  @doc """
+  The path an installation's connection takes now, as a person reads it:
+  directly, through the link's relay, or not connected (`nil`), as
+  `Sanctum.Link.path/1` answers it.
+  """
+  @spec path_words(String.t() | nil) :: String.t()
+  def path_words("direct"), do: "Connected directly through the link."
+  def path_words("relay"), do: "Connected through the link's relay."
+  def path_words(_not_connected), do: "Not connected through the link now."
 
   defp name(%{source: "passkey"}), do: "Passkey"
   defp name(%{source: "install", code: code}), do: "CYFR app #{code}"

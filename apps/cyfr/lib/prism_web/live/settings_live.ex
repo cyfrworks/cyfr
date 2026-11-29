@@ -38,6 +38,12 @@ defmodule PrismWeb.SettingsLive do
       offering an optional name: the link is shown once with a copy
       control, and with a sentence when it opens only on this computer
       (`local_only`).
+    * **Installations of the CYFR app** — for the platform administrator,
+      every installation on this CYFR's device list, whoever's
+      (`pairing.installs`), each by its person, its code and the path its
+      connection takes now, in the words the person's own Devices use
+      (`PrismWeb.SystemLayer.Pairing.path_words/1`). A read that fails
+      says so, never that there is none.
     * **Memory use** — for the platform administrator, who used what memory
       (`Opus.memory/2`, `:everyone`): each machine's numbers, with how much
       of its use the holders' rows account for where they account for
@@ -129,6 +135,7 @@ defmodule PrismWeb.SettingsLive do
       |> assign(:door_value, "")
       |> assign(:door_note, "")
       |> assign(:invitations, [])
+      |> assign(:installs, {:ok, []})
       |> assign(:new_link, nil)
       |> assign(:new_link_local, false)
       |> assign(:server_link, Sanctum.Link.link())
@@ -398,6 +405,7 @@ defmodule PrismWeb.SettingsLive do
      |> load_log_stats()
      |> load_door()
      |> load_invitations()
+     |> load_installs()
      |> load_settings()
      |> load_host_decisions()
      |> load_prefs()
@@ -628,6 +636,24 @@ defmodule PrismWeb.SettingsLive do
 
     assign(socket, :invitations, invitations)
   end
+
+  # Every installation on the device list with its path: the platform
+  # administrator's; a read that fails is told, never shown as none.
+  defp load_installs(%{assigns: %{context: %{platform_admin: true}}} = socket) do
+    installs =
+      case call_tool(socket, "pairing/installs", %{}) do
+        {:ok, %{installs: installs}} -> {:ok, installs}
+        _unread -> :unread
+      end
+
+    assign(socket, :installs, installs)
+  end
+
+  defp load_installs(socket), do: assign(socket, :installs, {:ok, []})
+
+  # An installation's person, by the name they hold here or their id.
+  defp install_person(%{name: name}) when is_binary(name), do: "@" <> name
+  defp install_person(%{user_id: user_id}), do: user_id
 
   # Where an invitation seats its newcomer: the thread's title to a viewer
   # seated there, a thread for anyone else, or this CYFR alone.
@@ -1268,6 +1294,41 @@ defmodule PrismWeb.SettingsLive do
                 This CYFR's link is not connected yet.
               </p>
             </div>
+          </section>
+        </.card>
+
+        <%!-- Every installation on the device list (platform admins) --%>
+        <.card :if={@context.platform_admin}>
+          <section id="installs" data-test="installs">
+            <h3 class="text-sm font-medium text-white mb-1">Installations of the CYFR app</h3>
+            <p class="text-xs text-gray-400 mb-2">
+              Every installation on this CYFR's device list, whoever's, and how it is connected
+              through the link now. Each person allows and removes their own in Your devices.
+            </p>
+            <%= case @installs do %>
+              <% {:ok, []} -> %>
+                <p class="text-sm text-gray-300" data-test="installs-none">
+                  No installation is on the device list.
+                </p>
+              <% {:ok, installs} -> %>
+                <.table id="install-rows" rows={installs}>
+                  <:col :let={i} label="Person">
+                    <span data-test="install-person">{install_person(i)}</span>
+                  </:col>
+                  <:col :let={i} label="Installation">
+                    <span class="font-mono" data-test="install-code">CYFR app {i[:code]}</span>
+                  </:col>
+                  <:col :let={i} label="Link">
+                    <span data-test="install-path" data-path={i[:path] || "none"}>
+                      {PrismWeb.SystemLayer.Pairing.path_words(i[:path])}
+                    </span>
+                  </:col>
+                </.table>
+              <% :unread -> %>
+                <p class="text-sm" role="alert" data-test="installs-unread">
+                  The installations could not be read just now. Open Settings again shortly.
+                </p>
+            <% end %>
           </section>
         </.card>
 

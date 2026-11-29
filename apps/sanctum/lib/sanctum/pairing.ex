@@ -54,7 +54,10 @@ defmodule Sanctum.Pairing do
     * `list/1` — the person's paired clients in the athanor in focus that
       stand or were removed here, a protected device's with what it
       reports of its disks (`Sanctum.DeviceUnlock.storage/2`), and an
-      installation's with its code.
+      installation's with its code and its path (`Sanctum.Link.path/1`).
+    * `installs/1` — every installation on this server's device list,
+      whoever's, each with its person, code and path: the platform
+      administrator's alone, refused to anyone else.
 
   ## After a declared restore
 
@@ -549,7 +552,9 @@ defmodule Sanctum.Pairing do
   paired or first signed in here, when its current certificate expires
   (nil for none current, and always for a passkey and a removed device),
   whether it is the client `ctx` itself came through, what holds a
-  device's key, its name and its storage.
+  device's key, its name and its storage, and an installation's code and
+  the path its connection takes now (`Sanctum.Link.path/1`; nil for
+  every other client).
   """
   @spec list(Context.t()) :: {:ok, [map()]} | {:error, refusal()}
   def list(%Context{} = ctx) do
@@ -580,14 +585,62 @@ defmodule Sanctum.Pairing do
       holder_kind: row.holder_kind,
       display_name: row.display_name,
       storage: holder_storage(row),
-      code: install_code(row)
+      code: install_code(row),
+      path: install_path(row)
     }
+  end
+
+  @doc """
+  Every installation of the CYFR app on this server's device list, whoever's
+  and in whichever athanor, oldest first, for the platform administrator
+  alone (`:platform_admin_required` to anyone else, before anything is
+  read): each with its id, its person's id and the name they hold here
+  (nil for none), its code, when it was allowed, and the path its
+  connection takes now (`Sanctum.Link.path/1`).
+  """
+  @spec installs(Context.t()) :: {:ok, [map()]} | {:error, refusal()}
+  def installs(%Context{platform_admin: true}) do
+    case Arca.PairedClients.installs(Prima.Actor.system()) do
+      {:ok, rows} ->
+        names = rows |> Enum.map(& &1.user_id) |> Enum.uniq() |> Map.new(&{&1, held_name(&1)})
+
+        {:ok,
+         Enum.map(rows, fn row ->
+           %{
+             client_id: row.id,
+             user_id: row.user_id,
+             name: names[row.user_id],
+             code: install_code(row),
+             paired_at: row.inserted_at,
+             path: install_path(row)
+           }
+         end)}
+
+      {:error, _unanswered} ->
+        {:error, :unavailable}
+    end
+  end
+
+  def installs(%Context{}), do: {:error, :platform_admin_required}
+
+  defp held_name(user_id) do
+    case Sanctum.Tenancy.Users.get(user_id) do
+      {:ok, %{namespace: name}} when is_binary(name) and name != "" -> name
+      _unnamed -> nil
+    end
   end
 
   # An installation is shown by its code, as it shows it beside its
   # request (`Sanctum.Link.code/1`); no other client has one.
   defp install_code(%{source_kind: "install", source_id: peer}), do: Sanctum.Link.code(peer).code
   defp install_code(_client), do: nil
+
+  # The path an active installation's connection takes now, as the link
+  # service last reported it; a removed one has none.
+  defp install_path(%{source_kind: "install", standing: "active", source_id: peer}),
+    do: Sanctum.Link.path(peer)
+
+  defp install_path(_client), do: nil
 
   # What a protected device last reported of its disks within the last
   # minute (`Sanctum.DeviceUnlock.storage/2`), unknown when it reported

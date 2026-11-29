@@ -77,7 +77,9 @@ defmodule Sanctum.Link do
   channel's `peers` is reconciled the same way: each reported peer that
   is refused is dropped, and a provisional one kept (`reconcile/1`); the
   report is kept, so a change of every peer's standing reads the peers
-  the service holds as well as the sockets (`changed_all/0`). The link
+  the service holds as well as the sockets (`changed_all/0`), and so the
+  device list says the path each installation's connection takes
+  (`path/1`). The link
   the service sends when its channel opens is the value of that
   channel's registration, so it ends with the channel's process, a kill
   included: `link/0` answers the newest open channel's link, and `nil`
@@ -105,6 +107,15 @@ defmodule Sanctum.Link do
 
   @typedoc "A peer's reach (the module doc)."
   @type reach :: {:standing, String.t() | nil} | :provisional | :refused
+
+  @typedoc """
+  The path a peer's connection takes, as the link service reports it:
+  `"direct"` while it has a direct address for the peer, `"relay"`
+  otherwise.
+  """
+  @type path :: String.t()
+
+  @paths ["direct", "relay"]
 
   @doc false
   @spec child_spec(term()) :: Supervisor.child_spec()
@@ -334,7 +345,7 @@ defmodule Sanctum.Link do
 
     reported =
       case lookup(:reported) do
-        peers when is_list(peers) -> peers
+        paths when is_map(paths) -> Map.keys(paths)
         nil -> []
       end
 
@@ -342,16 +353,33 @@ defmodule Sanctum.Link do
   end
 
   @doc """
-  The control channel's `peers`: every reported peer that is refused is
-  dropped. A provisional peer, served the setup surface while no person
-  is set up, is kept. The report is kept for `changed_all/0`.
+  The control channel's `peers`, each reported peer with its path: every
+  one that is refused is dropped. A provisional peer, served the setup
+  surface while no person is set up, is kept. The report replaces the one
+  before it, kept for `changed_all/0` and `path/1`.
   """
-  @spec reconcile([ClientIp.peer()]) :: :ok
-  def reconcile(peers) when is_list(peers) do
-    peers = peers |> Enum.filter(&ClientIp.peer?/1) |> Enum.uniq()
-    :ets.insert(@memo, {:reported, peers})
-    for peer <- peers, refused?(peer), do: drop(peer)
+  @spec reconcile(%{ClientIp.peer() => path()}) :: :ok
+  def reconcile(paths) when is_map(paths) do
+    paths = Map.filter(paths, fn {peer, path} -> ClientIp.peer?(peer) and path in @paths end)
+    :ets.insert(@memo, {:reported, paths})
+    for {peer, _path} <- paths, refused?(peer), do: drop(peer)
     :ok
+  end
+
+  @doc """
+  The path the connection of the peer `peer` takes, as the link service's
+  last report gave it (`t:path/0`), or `nil`: not connected, for a peer
+  that report did not carry, and for every peer while no control channel
+  is open (`link/0`), since a report outlives the channel that sent it.
+  """
+  @spec path(ClientIp.peer()) :: path() | nil
+  def path(peer) do
+    with text when is_binary(text) <- link(),
+         paths when is_map(paths) <- lookup(:reported) do
+      Map.get(paths, peer)
+    else
+      _not_connected -> nil
+    end
   end
 
   # A peer is ended: the link service told to drop it on every open

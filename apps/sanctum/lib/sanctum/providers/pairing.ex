@@ -45,8 +45,16 @@ defmodule Sanctum.Providers.Pairing do
       (`holder_kind`) and the name it shows (`display_name`) where it
       reported them, and what it last reported of its disks within the
       last minute (`storage`: `root` and `data`, each `encrypted`,
-      `unencrypted` or `unknown`), and an installation's `code`,
-      information a person reads and never an input to a decision.
+      `unencrypted` or `unknown`), and an installation's `code` and
+      `path`, the way its connection takes now (`direct`, `relay`, or nil
+      while it is not connected, `Sanctum.Link.path/1`), information a
+      person reads and never an input to a decision.
+    * `installs` answers every installation of the CYFR app on this
+      CYFR's device list, whoever's, to the platform administrator alone
+      (`scope: :platform`, and `Sanctum.Pairing.installs/1` refuses
+      anyone else itself): each its `client_id`, its person's `user_id`
+      and `name` here, its `code`, when it was allowed (`paired_at`) and
+      its `path`, as `list` gives them.
     * `waiting` answers the passkeys waiting for the person's account,
       oldest first, or with `ref` that one alone: each its `ref`, its
       short `code`, its `key` as the account's log would list it, and
@@ -131,6 +139,16 @@ defmodule Sanctum.Providers.Pairing do
         ),
         Operation.new(
           "pairing",
+          "installs",
+          "List every installation of the CYFR app on this CYFR's device list",
+          [],
+          scope: :platform,
+          kind: :read,
+          planes: [:external],
+          consent: :interactive
+        ),
+        Operation.new(
+          "pairing",
           "waiting",
           "List the passkeys browsers offered for your account",
           [
@@ -144,7 +162,7 @@ defmodule Sanctum.Providers.Pairing do
         )
       ],
       description:
-        "Your paired devices in the athanor in focus: renew a device's certificate, remove one from this CYFR or allow a removed one again, and list them; allow an installation of the CYFR app onto this CYFR's device list; and the passkeys browsers offered for your account, waiting for a device of yours to add them.",
+        "Your paired devices in the athanor in focus: renew a device's certificate, remove one from this CYFR or allow a removed one again, and list them; allow an installation of the CYFR app onto this CYFR's device list, and, for the platform administrator, list every installation on it with the path its connection takes; and the passkeys browsers offered for your account, waiting for a device of yours to add them.",
       title: "Paired Devices"
     )
   end
@@ -230,6 +248,13 @@ defmodule Sanctum.Providers.Pairing do
     end
   end
 
+  def handle(%Context{} = ctx, %{"action" => "installs"}) do
+    case Pairing.installs(ctx) do
+      {:ok, installs} -> {:ok, %{installs: Enum.map(installs, &install/1)}}
+      {:error, reason} -> {:error, refusal(reason)}
+    end
+  end
+
   def handle(%Context{} = ctx, %{"action" => "waiting"} = args) do
     with {:ok, ref} <- ref(args["ref"]),
          {:ok, waiting} <- Sanctum.SignIn.waiting(ctx, ref) do
@@ -287,9 +312,13 @@ defmodule Sanctum.Providers.Pairing do
       holder_kind: client.holder_kind,
       display_name: client.display_name,
       storage: storage(client.storage),
-      code: client.code
+      code: client.code,
+      path: client.path
     }
   end
+
+  defp install(install),
+    do: %{install | paired_at: Prima.Time.iso8601(install.paired_at)}
 
   defp storage(nil), do: nil
   defp storage(%{root: root, data: data}), do: %{root: to_string(root), data: to_string(data)}
