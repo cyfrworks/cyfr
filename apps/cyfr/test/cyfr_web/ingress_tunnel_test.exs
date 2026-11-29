@@ -10,10 +10,14 @@ defmodule CyfrWeb.IngressTunnelTest do
 
   Every request is decided before it is routed: a peer header missing,
   doubled or malformed answers 400; `/link/control` is the link service's
-  alone; a refused peer is answered alike for a path that exists and one
-  that does not, and reaches no plug; a provisional peer reaches the setup
-  surface alone; a standing peer is served as its installation, and its
-  open socket ends when its install row is removed.
+  alone, and only with its protocol; a refused peer is answered alike for
+  a path that exists and one that does not, and reaches no plug; a
+  provisional peer reaches the setup surface alone, which on the product's
+  own endpoint is its setup and sign-in pages, its two sockets and its
+  static paths; a standing peer is served as its installation, and its
+  open socket ends when its install row is removed. The header is read
+  on every request: two peers' requests in turn over one kept-alive
+  connection are each answered as their own.
   """
 
   # The endpoint's configuration, the link's secret, the shared state of
@@ -245,6 +249,14 @@ defmodule CyfrWeb.IngressTunnelTest do
         refute_received {:served, _path}
       end
 
+      # Without its protocol, though it carries the secret.
+      assert {"HTTP/1.1 403 Forbidden", body, socket} =
+               upgrade(path, "/link/control", [{"x-cyfr-link-secret", @secret}])
+
+      :ok = :gen_tcp.close(socket)
+      assert Jason.decode!(body) == refusal(:link_refused)
+      refute_received {:served, _path}
+
       # The secret alone, with no peer, opens it.
       assert {"HTTP/1.1 101 Switching Protocols", _none, socket} =
                upgrade(path, "/link/control", [@protocol, {"x-cyfr-link-secret", @secret}])
@@ -290,6 +302,67 @@ defmodule CyfrWeb.IngressTunnelTest do
       assert {"HTTP/1.1 403 Forbidden", body} = answer(path, "/api/x", [peer_header(peer)])
       assert Jason.decode!(body) == refusal(:link_refused)
       refute_received {:served, _path}
+    end
+  end
+
+  describe "a provisional peer, on the product's own endpoint" do
+    # Each target answered through the tunnel as a provisional peer and on
+    # the loopback listener: the setup surface is served alike, whatever
+    # the endpoint answers it with, and anything else is refused.
+    test "reaches its two sockets and its static paths as the machine's own entry does" do
+      peer = hex(key())
+      assert Link.reach(peer) == :provisional
+      tunnel = CyfrWeb.Ingress.init({:tunnel, CyfrWeb.Endpoint, CyfrWeb.Endpoint})
+      loopback = CyfrWeb.Ingress.init({:loopback, CyfrWeb.Endpoint, CyfrWeb.Endpoint})
+
+      call = fn target, ingress, headers ->
+        Enum.reduce(headers, Plug.Test.conn(:get, target), fn {name, value}, conn ->
+          Plug.Conn.put_req_header(conn, name, value)
+        end)
+        |> CyfrWeb.Ingress.call(ingress)
+      end
+
+      statics = Enum.map(CyfrWeb.static_paths(), &("/" <> &1))
+
+      for target <- ["/live/websocket", "/device/websocket" | statics] do
+        through = call.(target, tunnel, [peer_header(peer)])
+        here = call.(target, loopback, [])
+        assert through.status == here.status, target
+        refute through.resp_body == Jason.encode!(refusal(:link_refused)), target
+      end
+
+      refused = call.("/api/health/ready", tunnel, [peer_header(peer)])
+      assert refused.status == 403
+      assert Jason.decode!(refused.resp_body) == refusal(:link_refused)
+    end
+  end
+
+  describe "one kept-alive connection" do
+    test "carries two peers' requests in turn, each answered as its own header says",
+         %{path: path} do
+      %{peer: a} = standing()
+      %{peer: b} = standing()
+      refused = hex(key())
+      {:ok, socket} = :gen_tcp.connect({:local, path}, 0, [:binary, active: false], 5_000)
+
+      ask = fn peer ->
+        :ok =
+          :gen_tcp.send(
+            socket,
+            "GET /api/x HTTP/1.1\r\nhost: cyfr.link\r\nx-cyfr-link-peer: #{peer}\r\n\r\n"
+          )
+
+        read_answer(socket, "")
+      end
+
+      for peer <- [a, b, a] do
+        assert {"HTTP/1.1 200 OK", body} = ask.(peer)
+        assert %{"peer" => ^peer, "client_ip" => "link:" <> ^peer} = Jason.decode!(body)
+      end
+
+      assert {"HTTP/1.1 403 Forbidden", body} = ask.(refused)
+      assert Jason.decode!(body) == refusal(:link_refused)
+      :ok = :gen_tcp.close(socket)
     end
   end
 
