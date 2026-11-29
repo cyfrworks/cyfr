@@ -82,10 +82,11 @@ test("an invitation's code opens the CYFR's invitation page on the passkey road,
   })) {
     assert.ok(!JSON.stringify(run(events, true).s).includes(CODE), end)
   }
-  const words = run([ready, home({invite: CODE}), opened()], false)
-  assert.ok(!JSON.stringify(words).includes(CODE), "off the passkey road the code is dropped as it arrives")
-  const screen = run([ready, home({invite: CODE}), opened()], false, "/home/alice/cyfr")
-  assert.ok(!JSON.stringify(screen).includes(CODE), "on the box's screen too")
+  for (const [where, screen] of [["off the passkey road", ""], ["on the box's screen", "/home/alice/cyfr"]]) {
+    for (const events of [[ready, home({invite: CODE})], [ready, home({invite: CODE}), opened()]]) {
+      assert.ok(!JSON.stringify(run(events, false, screen)).includes(CODE), `${where} the code is dropped as it arrives (${events.length} events)`)
+    }
+  }
   const setup = run([ready, home({setup: "ab".repeat(32)}), opened()], true)
   assert.deepEqual(setup.effects.find((e) => e.root), {root: {home: LINKED, path: "/", setup: "ab".repeat(32)}}, "a setup link's token as a folder's")
 })
