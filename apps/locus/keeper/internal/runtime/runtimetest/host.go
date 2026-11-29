@@ -77,6 +77,8 @@ type Answer struct {
 	hold   <-chan struct{}
 	then   *Answer
 	after  time.Duration
+	// midway, when set, holds a sealed answer after half its body.
+	midway <-chan struct{}
 }
 
 type answerKind int
@@ -131,6 +133,10 @@ func Hold(until <-chan struct{}, then Answer) Answer {
 
 // After answers a after d.
 func After(d time.Duration, a Answer) Answer { a.after = d; return a }
+
+// Midway answers a, sealed, its length declared, writing half its body and
+// the rest once until closes: an answer whose reading has begun.
+func Midway(until <-chan struct{}, a Answer) Answer { a.midway = until; return a }
 
 // Call is a call a script answers: its header's fields.
 type Call struct {
@@ -359,6 +365,17 @@ func (h *Host) write(w http.ResponseWriter, req *http.Request, keys workerauth.A
 	}
 	w.Header().Set("content-length", strconv.Itoa(len(sealed)))
 	w.WriteHeader(http.StatusOK)
+	if a.midway != nil {
+		half := len(sealed) / 2
+		_, _ = w.Write([]byte(sealed[:half]))
+		w.(http.Flusher).Flush()
+		select {
+		case <-a.midway:
+		case <-req.Context().Done():
+			return
+		}
+		sealed = sealed[half:]
+	}
 	_, _ = w.Write([]byte(sealed))
 }
 

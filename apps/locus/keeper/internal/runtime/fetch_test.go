@@ -263,14 +263,16 @@ func TestAStreamOutlivesItsPin(t *testing.T) {
 // private_ip_blocked after the rate and CYFR's decision, and connects
 // nowhere.
 func TestAMetadataAddressIsRefusedWhateverPinNamesIt(t *testing.T) {
-	r := newFetchRig(t)
-	r.host.Pins(map[string]string{"api.test": "169.254.169.254"}, time.Minute)
-	pin := r.pin("http://api.test/latest", "fetch", "")
-	if got := r.read(r.fetch(pin, "GET", "/latest", nil, nil), true); got.end != "private_ip_blocked" {
-		t.Fatalf("ended %q", got.end)
-	}
-	if len(r.host.Requests("take_rate")) != 1 || len(r.host.Requests("egress_pin")) != 2 {
-		t.Fatal("the metadata refusal came before the rate or the decision")
+	for _, ip := range []string{"169.254.169.254", "fe80::1%lo"} {
+		r := newFetchRig(t)
+		r.host.Pins(map[string]string{"api.test": ip}, time.Minute)
+		pin := r.pin("http://api.test/latest", "fetch", "")
+		if got := r.read(r.fetch(pin, "GET", "/latest", nil, nil), true); got.end != "private_ip_blocked" {
+			t.Fatalf("a pin to %s ended %q", ip, got.end)
+		}
+		if len(r.host.Requests("take_rate")) != 1 || len(r.host.Requests("egress_pin")) != 2 {
+			t.Fatalf("the refusal of %s came before the rate or the decision", ip)
+		}
 	}
 }
 

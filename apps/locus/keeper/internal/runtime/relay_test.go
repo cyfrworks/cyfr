@@ -38,6 +38,23 @@ type relayEnd struct {
 	wake    chan struct{}
 	// sent is the seq of the runner's next frame.
 	sent uint64
+	// gateAt, when not 0, holds the write it counts down to until gate
+	// closes, its bytes handed to gated as it is held: a write the relay is
+	// in.
+	gateAt int
+	gate   chan struct{}
+	gated  chan []byte
+}
+
+// holdWrite holds the relay's k-th write from now, 1 its next, answering
+// the bytes it holds once it is held, and the release.
+func (e *relayEnd) holdWrite(k int) (<-chan []byte, func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.gateAt, e.gate, e.gated = k, make(chan struct{}), make(chan []byte, 1)
+	gate := e.gate
+	var once sync.Once
+	return e.gated, func() { once.Do(func() { close(gate) }) }
 }
 
 func (e *relayEnd) Next(context.Context) (keeperclient.Event, error) {
@@ -50,6 +67,16 @@ func (e *relayEnd) Write(_ context.Context, stream byte, data []byte) error {
 		e.t.Errorf("the relay wrote on stream %d", stream)
 	}
 	e.mu.Lock()
+	if e.gateAt > 0 {
+		e.gateAt--
+		if e.gateAt == 0 {
+			gate, gated := e.gate, e.gated
+			e.mu.Unlock()
+			gated <- append([]byte(nil), data...)
+			<-gate
+			e.mu.Lock()
+		}
+	}
 	defer e.mu.Unlock()
 	if e.closed {
 		return keeperclient.ErrRelayClosed

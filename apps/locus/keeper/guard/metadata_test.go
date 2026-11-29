@@ -22,6 +22,8 @@ func TestTheMetadataAddressesAreTheTablesRows(t *testing.T) {
 		{"100.100.100.200", true},
 		{"192.0.0.192", true},
 		{"fe80::1", true},
+		{"fe80::1%lo", true},
+		{"fe80::a9fe:a9fe%1", true},
 		{"fd00:ec2::254", true},
 		{"::ffff:169.254.169.254", true},
 		{"64:ff9b::a9fe:a9fe", true},
@@ -31,6 +33,7 @@ func TestTheMetadataAddressesAreTheTablesRows(t *testing.T) {
 		{"127.0.0.1", false},
 		{"8.8.8.8", false},
 		{"::1", false},
+		{"2001:db8::1%eth0", false},
 		{"2001:db8::1", false},
 		{"64:ff9b::808:808", false},
 	} {

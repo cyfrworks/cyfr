@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package runtime
+
+import (
+	"bufio"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
+)
+
+// A pinned fetch at its boundary with the upstream, each case as the Elixir
+// relay meets it (measured on Locus.Runtime.Relay and Mint 1.11; the
+// probes' records are under /var/tmp/cyfr/native/n3/).
+
+// rawUpstream is an upstream that speaks raw HTTP: it records each
+// request's head as it came and answers it with answer, then closes, or,
+// for an answer past a stall mark, holds the connection open after it.
+type rawUpstream struct {
+	port int
+	mu   sync.Mutex
+	seen []string
+}
+
+// stall, ending an answer, holds the connection open after what came before
+// it until the test ends.
+const stall = "\x00stall"
+
+func serveRaw(t *testing.T, answer string, over *tls.Config) *rawUpstream {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if over != nil {
+		ln = tls.NewListener(ln, over)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done); _ = ln.Close() })
+	u := &rawUpstream{port: ln.Addr().(*net.TCPAddr).Port}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				var head strings.Builder
+				for {
+					line, err := r.ReadString('\n')
+					head.WriteString(line)
+					if err != nil || line == "\r\n" {
+						break
+					}
+				}
+				u.mu.Lock()
+				u.seen = append(u.seen, head.String())
+				u.mu.Unlock()
+				text, stalls := strings.CutSuffix(answer, stall)
+				_, _ = io.WriteString(c, text)
+				if stalls {
+					<-done
+				}
+			}()
+		}
+	}()
+	return u
+}
+
+func (u *rawUpstream) requests() []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]string(nil), u.seen...)
+}
+
+func (u *rawUpstream) url(scheme, path string) string {
+	return scheme + "://api.test:" + strconv.Itoa(u.port) + path
+}
+
+// fetchRaw fetches path from an upstream answering answer, and answers how
+// the fetch went and what the upstream saw.
+func fetchRaw(t *testing.T, answer, path string, options ...func(*runtimetest.AttemptOptions)) (fetched, []string) {
+	t.Helper()
+	u := serveRaw(t, answer, nil)
+	r := newFetchRig(t, options...)
+	got := r.read(r.fetch(r.pin(u.url("http", "/"), "fetch", ""), "GET", path, nil, nil), true)
+	return got, u.requests()
+}
+
+func joined(headers [][2]string) string {
+	var out []string
+	for _, h := range headers {
+		out = append(out, h[0]+": "+h[1])
+	}
+	return strings.Join(out, ", ")
+}
+
+// An answer's headers reach the runner by name, a name's values in the
+// order they came, as the Elixir relay's client keeps them: whatever order
+// the upstream wrote them in, with transfer-encoding, which Go's client
+// takes out, put back. A connection header naming close is not given: Go's
+// client takes it out and keeps nothing of it, where Elixir gives it (a
+// stated difference).
+func TestAnAnswersHeadersComeByNameAsTheElixirRelayGivesThem(t *testing.T) {
+	for _, c := range []struct{ name, answer, want, body string }{
+		{"in any order", "HTTP/1.1 200 OK\r\nzeta: 1\r\nalpha: 2\r\nMid: 3\r\nalpha: 4\r\ncontent-length: 2\r\n\r\nok",
+			"alpha: 2, alpha: 4, content-length: 2, mid: 3, zeta: 1", "ok"},
+		{"chunked", "HTTP/1.1 200 OK\r\nzeta: 1\r\ntransfer-encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n",
+			"transfer-encoding: chunked, zeta: 1", "ok"},
+		{"with connection: close", "HTTP/1.1 200 OK\r\nz-first: 1\r\na-second: 2\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+			"a-second: 2, content-length: 2, z-first: 1", "ok"},
+	} {
+		got, _ := fetchRaw(t, c.answer, "/")
+		if got.end != "" || got.status != 200 || joined(got.headers) != c.want || string(got.body) != c.body {
+			t.Errorf("%s: ended %q, %d, headers %q, body %q; want %q", c.name, got.end, got.status, joined(got.headers), got.body, c.want)
+		}
+	}
+}
+
+// The head goes to the runner with the answer's first body byte, or at its
+// end where it has none: an answer that closes, gives a bad first chunk or
+// stalls past the node's timeout before any body byte ends as the Elixir
+// relay ends it, and no head is told, so the runner's http.request event
+// reads as Elixir's.
+func TestAnAnswersHeadIsToldWithItsFirstBodyByte(t *testing.T) {
+	timeout := func(o *runtimetest.AttemptOptions) {
+		o.Limits = map[string]any{"timeout": "1s"}
+		o.Timeout = time.Minute
+	}
+	for _, c := range []struct {
+		name, answer, end string
+		status            int
+		options           []func(*runtimetest.AttemptOptions)
+	}{
+		{"closed before its body", "HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\n", "closed", 0, nil},
+		{"a bad first chunk", "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\nzz\r\nok\r\n0\r\n\r\n", "http_error", 0, nil},
+		{"stalled before its body", "HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\n" + stall, "timeout", 0,
+			[]func(*runtimetest.AttemptOptions){timeout}},
+		{"no body", "HTTP/1.1 204 No Content\r\n\r\n", "", 204, nil},
+		{"closed within its body", "HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nabc", "closed", 200, nil},
+	} {
+		got, _ := fetchRaw(t, c.answer, "/", c.options...)
+		if got.end != c.end || got.status != c.status {
+			t.Errorf("%s: ended %q with a head of %d; want %q and %d", c.name, got.end, got.status, c.end, c.status)
+		}
+	}
+}
+
+// A request's target is the guest's path and query as written, sent as it
+// is or not at all: one Mint refuses as invalid_request_target ends the
+// fetch http_error with nothing sent, in the path and the query alike
+// (/var/tmp/cyfr/native/n3/probes-b2/mint_targets.out, Mint 1.11). A
+// fragment is no part of it, nor an authority the path names, nor an empty
+// query's mark.
+func TestARequestsTargetIsSentAsWrittenOrNotAtAll(t *testing.T) {
+	ok := "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok"
+	for _, path := range []string{`/a"b`, "/a{b}", "/a}b", "/a|b", `/a\b`, "/a^b", "/a`b", "/a<b>", "/%zz", "/a%2", "/a%", "/%g0",
+		`/q?x="y"`, "/q?x={y}", "/q?x=%", "/q?x=%4", "/q?x=%zz", "/q?x=|"} {
+		got, seen := fetchRaw(t, ok, path)
+		if got.end != "http_error" || len(seen) != 0 {
+			t.Errorf("%s: ended %q, the upstream saw %q", path, got.end, seen)
+		}
+	}
+	for path, target := range map[string]string{
+		"/a%2Fb": "/a%2Fb", "/a%41%7e%7E": "/a%41%7e%7E", "/!$&'()*+,;=:@[]~_-.": "/!$&'()*+,;=:@[]~_-.",
+		"/q?a=1&b=[2]&c=:@/?": "/q?a=1&b=[2]&c=:@/?", "/a#frag": "/a", "//evil.test/x": "/x", "/q?": "/q",
+		"/a?x=1#f": "/a?x=1",
+	} {
+		got, seen := fetchRaw(t, ok, path)
+		if got.end != "" || len(seen) != 1 || !strings.HasPrefix(seen[0], "GET "+target+" HTTP/1.1\r\n") {
+			t.Errorf("%s: ended %q, the upstream saw %q; want the target %s", path, got.end, seen, target)
+		}
+	}
+}
+
+// Answers the Elixir relay reads otherwise: a status line of another major
+// version than 1 ends the fetch http_error, as Mint refuses it
+// (invalid_status_line). Two are stated differences, each held here as Go
+// does it: a length beside chunked transfer encoding is read chunked, as the
+// RFC says, where Elixir ends the fetch http_error; a 101 with no upgrade is
+// answered 101 with no body, where Elixir relays the bytes after it.
+func TestAnswersTheElixirRelayReadsOtherwise(t *testing.T) {
+	for _, c := range []struct {
+		name, answer, end, body string
+		status                  int
+	}{
+		{"HTTP/2.0", "HTTP/2.0 200 OK\r\ncontent-length: 2\r\n\r\nok", "http_error", "", 0},
+		{"HTTP/1.0", "HTTP/1.0 200 OK\r\ncontent-length: 2\r\n\r\nok", "", "ok", 200},
+		{"a length and chunked", "HTTP/1.1 200 OK\r\ncontent-length: 2\r\ntransfer-encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n", "", "ok", 200},
+		{"a 101 with no upgrade", "HTTP/1.1 101 Switching Protocols\r\n\r\nRAWBYTES", "", "", 101},
+	} {
+		got, _ := fetchRaw(t, c.answer, "/")
+		if got.end != c.end || got.status != c.status || string(got.body) != c.body {
+			t.Errorf("%s: ended %q, %d, body %q; want %q, %d, %q", c.name, got.end, got.status, got.body, c.end, c.status, c.body)
+		}
+	}
+}
+
+// A socket's error is named as the Elixir relay names it, any errno by its
+// own name lowercased, a close or a reset closed, and an error that is no
+// errno as before.
+func TestASocketsErrorIsNamedByItsErrno(t *testing.T) {
+	op := func(err error) error {
+		return &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", err)}
+	}
+	for err, want := range map[error]string{
+		op(syscall.ECONNREFUSED): "econnrefused", op(syscall.EACCES): "eacces", op(syscall.ENETUNREACH): "enetunreach",
+		op(syscall.EHOSTDOWN): "ehostdown", op(syscall.ETIMEDOUT): "etimedout", op(syscall.ECONNRESET): "closed",
+		op(syscall.EPIPE): "closed", io.ErrUnexpectedEOF: "closed", errors.New("malformed"): "http_error",
+	} {
+		if got := transportCode(err, false); got != want {
+			t.Errorf("%v is named %q; want %q", err, got, want)
+		}
+	}
+	// A pin to an address no route reaches, on this host and on the pull
+	// request's runners alike: the kernel's own errno.
+	r := newFetchRig(t)
+	r.host.Pins(map[string]string{"api.test": "224.0.0.1"}, time.Minute)
+	if got := r.read(r.fetch(r.pin("http://api.test:80/x", "fetch", ""), "GET", "/x", nil, nil), true); got.end != "enetunreach" {
+		t.Errorf("a pin to a multicast address ended %q", got.end)
+	}
+}
+
+// The service's own call meeting a host that speaks another version of the
+// wire is logged in Locus.Runtime.HostClient's words, the one sign an
+// operator has of the mismatch; the fetch ends as one whose rate was not
+// taken.
+func TestAnOwnCallMeetingAnotherVersionIsLogged(t *testing.T) {
+	up := serveUpstream(t, reached)
+	r := newFetchRig(t)
+	pin := r.pin(up.url("/x"), "fetch", "")
+	r.host.Answer("take_rate", runtimetest.Status(400, []byte(`{"error":"unknown_version","v":4}`)))
+	if got := r.read(r.fetch(pin, "GET", "/x", nil, nil), true); got.end != "rate_limited" {
+		t.Fatalf("ended %q", got.end)
+	}
+	want := fmt.Sprintf("runner %s: take_rate was refused: the host speaks another version of the wire", relayRunner)
+	if !r.log.has(want) {
+		t.Fatalf("the log: %v", r.log.all())
+	}
+}

@@ -559,14 +559,14 @@ defmodule Prima.RunnerRelay do
   each pair's punctuation, and the frame's envelope.
   """
   @spec head_held([{String.t(), String.t()}]) :: pos_integer()
-  def head_held(headers) when is_list(headers) do
-    bytes =
-      Enum.reduce(headers, 0, fn {name, value}, sum ->
-        sum + byte_size(name) + byte_size(value)
-      end)
+  def head_held(headers) when is_list(headers),
+    do: 3 * header_bytes(headers, 0) + 8 * length(headers) + @envelope_bytes
 
-    3 * bytes + 8 * length(headers) + @envelope_bytes
-  end
+  # The bytes of a head's names and values, an integer at every step.
+  defp header_bytes([], sum), do: sum
+
+  defp header_bytes([{name, value} | rest], sum),
+    do: header_bytes(rest, sum + byte_size(name) + byte_size(value))
 
   @doc """
   The room a fetch's ask leaves free in a service's count, for the

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"math"
 	goruntime "runtime"
 	"strconv"
 	"strings"
@@ -124,7 +125,11 @@ func (s *relayState) fetchFrame(f runnerwire.Frame) (error, bool) {
 // as the pin's scheme, host and port and the frame's path, and what the
 // runner's pin was asked with.
 type pinnedRequest struct {
-	url     string
+	url string
+	// path and query are the frame's, as the guest wrote them: the
+	// request's target.
+	path    string
+	query   *string
 	uri     network.URI
 	pin     pinned.Pin
 	method  string
@@ -143,7 +148,7 @@ func pinnedAdmitted(b *bound, held heldPin, f runnerwire.Frame) (pinnedRequest, 
 	path := network.ParseURI(f.Path)
 	host := unbracket(held.pin.Host)
 	url := uriString(held.pin.Scheme, host, held.pin.Port, path.Path, path.Query)
-	r := pinnedRequest{url: url, uri: network.ParseURI(url), pin: held.pin, method: f.Method,
+	r := pinnedRequest{url: url, path: path.Path, query: path.Query, uri: network.ParseURI(url), pin: held.pin, method: f.Method,
 		headers: f.Headers, body: f.Body, purpose: held.purpose, from: held.from}
 	switch {
 	case uint64(now) >= b.deadline:
@@ -242,7 +247,7 @@ func defaultPort(scheme string) int {
 func (s *relayState) startWorker(ft *fetch, b *bound, work func(context.Context) string) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	ft.cancel = cancel
-	left := time.Until(time.UnixMilli(int64(b.deadline)))
+	left := time.Until(deadlineOf(b))
 	re := ft.re
 	ft.timer = time.AfterFunc(max(left, 0), func() {
 		s.r.in.Put(relayIn{fetchDeadline: &re})
@@ -260,20 +265,24 @@ func (s *relayState) startWorker(ft *fetch, b *bound, work func(context.Context)
 			}
 			s.r.in.Put(relayIn{fetch: &fetchWord{re: re, ended: &end}})
 		}()
-		if workerStarts != nil {
-			workerStarts(re)
-		}
 		end = work(ctx)
 	}()
 }
 
-// workerStarts, nil but in this package's tests, is told each fetch's
-// worker as it starts, on the worker's own goroutine.
-var workerStarts func(re uint64)
+// workerTells, nil but in this package's tests, is told each word a
+// worker hands the relay, on the worker's own goroutine, as the worker holds
+// the word's room: the one point a test can fail a worker that holds what
+// the count gave it. Nothing the worker owns can be made to fail from
+// outside: its dialer, its connection and its answer's reader are the
+// standard library's over a real socket.
+var workerTells func(re uint64)
 
 // tell hands the relay a worker's word and waits until the relay has
 // written it, or until the fetch ends.
 func (s *relayState) tell(ctx context.Context, w *fetchWord) bool {
+	if workerTells != nil {
+		workerTells(w.re)
+	}
 	w.written = make(chan struct{})
 	s.r.in.Put(relayIn{fetch: w})
 	select {
@@ -460,7 +469,10 @@ func (b *bound) remember(h heldPin) {
 // answer is asked for under the count, twice what it declares (the answer
 // and its opening), by the call's window, as its reading begins, and given
 // back once it is read and decoded. unsent is a call none of whose tries
-// was sent: nothing of it happened, whatever its class.
+// was sent: nothing of it happened, whatever its class. A host that speaks
+// another version of the wire is logged; an answer lost and asked once
+// more, and a body past the host's bound, are not, where
+// Locus.Runtime.HostClient logs them too.
 func (s *relayState) ownCall(ctx context.Context, b *bound, callback string, args any) (result hostapi.Result, unsent bool) {
 	plain, err := wirejson.Write(workerwire.RequestBody(callback, args))
 	if err != nil {
@@ -503,6 +515,11 @@ func (s *relayState) ownCall(ctx context.Context, b *bound, callback string, arg
 	result, err = hostapi.Call(callback, b.sealKey, try)
 	if err != nil {
 		return hostapi.Result{Outcome: hostapi.Lost}, unsent
+	}
+	if result.OtherVersion {
+		// An operator's one sign of a wire's mismatch, under which every
+		// fetch ends: Locus.Runtime.HostClient's words.
+		s.p.Log.Warn("runner %s: %s was refused: the host speaks another version of the wire", s.p.Runner, callback)
 	}
 	return result, unsent && result.Outcome != hostapi.Answered
 }
@@ -598,8 +615,15 @@ func (s *relayState) readAhead() (int, *Grant) {
 	return fetchReadBytes, nil
 }
 
-// deadlineOf is the attempt's deadline as a context's.
-func deadlineOf(b *bound) time.Time { return time.UnixMilli(int64(b.deadline)) }
+// deadlineOf is the attempt's deadline as a context's. The assignment holds
+// it to 2^53 - 1; the conversion keeps its own bound as well, which code
+// scanning reads.
+func deadlineOf(b *bound) time.Time {
+	if b.deadline > math.MaxInt64 {
+		return time.UnixMilli(math.MaxInt64)
+	}
+	return time.UnixMilli(int64(b.deadline))
+}
 
 // nodeTimeout is the node's consented timeout, which its limits held to a
 // duration when they were read.

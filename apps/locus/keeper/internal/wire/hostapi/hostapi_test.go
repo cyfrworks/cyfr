@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
@@ -201,6 +202,12 @@ func TestEveryAnswerOutcomeIsTheCallersAsTheVectorsSay(t *testing.T) {
 		if err != nil || names[r.Outcome] != c.Outcome || r.Posted != c.Posted {
 			t.Errorf("%s: %s posted %d, %v; want %s posted %d", c.Why, names[r.Outcome], r.Posted, err, c.Outcome, c.Posted)
 			continue
+		}
+		// The try the call ended on says the host speaks another version,
+		// or it does not.
+		last := answers[tries-1]
+		if other := strings.Contains(last.Answer+last.Plain, `"unknown_version"`); r.OtherVersion != other {
+			t.Errorf("%s: another version %v; want %v", c.Why, r.OtherVersion, other)
 		}
 		if r.Outcome != Answered {
 			continue

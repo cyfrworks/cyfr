@@ -17,7 +17,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -61,74 +60,30 @@ func (s *relayState) pinnedFetch(ctx context.Context, re uint64, b *bound, req p
 // upstreamConn is a fetch's connection: each read waits at most idle, the
 // node's timeout, so an upstream that stops answering ends the fetch
 // timeout, while a read the fetch does not make, waiting on the runner's
-// credit, waits on nothing; and it keeps the answer's head as it came, its
-// headers in their order.
+// credit, waits on nothing.
 type upstreamConn struct {
 	net.Conn
 	idle time.Duration
-	head *headCapture
 }
 
 func (c *upstreamConn) Read(p []byte) (int, error) {
 	_ = c.Conn.SetReadDeadline(time.Now().Add(c.idle))
-	n, err := c.Conn.Read(p)
-	c.head.add(p[:n])
-	return n, err
-}
-
-// headCapture keeps the bytes of an answer's last head, its interim heads
-// passed over, up to the head's bound and its status line.
-type headCapture struct {
-	mu   sync.Mutex
-	buf  []byte
-	done bool
-	head []byte
-}
-
-func (h *headCapture) add(p []byte) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for !h.done && len(p) > 0 {
-		h.buf = append(h.buf, p...)
-		p = nil
-		end := bytes.Index(h.buf, []byte("\r\n\r\n"))
-		if end < 0 {
-			if int64(len(h.buf)) > fetchHeadBytes+8192 {
-				h.done = true
-			}
-			return
-		}
-		head, rest := h.buf[:end], h.buf[end+4:]
-		if isInterim(head) {
-			h.buf = nil
-			p = append([]byte(nil), rest...)
-			continue
-		}
-		h.head, h.done, h.buf = head, true, nil
-	}
-}
-
-func (h *headCapture) get() []byte {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.head
-}
-
-func isInterim(head []byte) bool {
-	line, _, _ := bytes.Cut(head, []byte("\r\n"))
-	fields := bytes.Fields(line)
-	return len(fields) >= 2 && len(fields[1]) == 3 && fields[1][0] == '1'
+	return c.Conn.Read(p)
 }
 
 // connect makes the request to exactly the pinned address, with the pin's
 // host for TLS and as the one Host, over HTTP/1, within the node's timeout
-// a read and the connect limit for its connect.
+// a read and the connect limit for its connect. Its target is the guest's
+// path and query as written, or nothing is sent at all.
 func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinnedRequest, pin pinned.Pin, ip netip.Addr, readBytes int) string {
+	target, ok := requestTarget(req.path, req.query)
+	if !ok {
+		return "http_error"
+	}
 	timeout := max(min(nodeTimeout(b), time.Until(deadlineOf(b))), time.Millisecond)
 	connectTimeout := min(time.Duration(network.ConnectTimeoutMs)*time.Millisecond, timeout)
 	host := unbracket(pin.Host)
 	address := netip.AddrPortFrom(ip.WithZone(""), uint16(pin.Port)).String()
-	capture := &headCapture{}
 	var connectFailed atomic.Bool
 	dial := func(ctx context.Context) (net.Conn, error) {
 		d := net.Dialer{Timeout: connectTimeout, Control: socketBuffers(readBytes / 2)}
@@ -137,7 +92,7 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 			connectFailed.Store(true)
 			return nil, err
 		}
-		conn := &upstreamConn{Conn: c, idle: timeout, head: capture}
+		conn := &upstreamConn{Conn: c, idle: timeout}
 		if pin.Scheme != "https" {
 			return conn, nil
 		}
@@ -168,10 +123,14 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 	if len(req.body) > 0 {
 		body = bytes.NewReader(req.body)
 	}
-	request, err := http.NewRequestWithContext(ctx, req.method, req.url, body)
+	request, err := http.NewRequestWithContext(ctx, req.method, pin.Scheme+"://"+address+"/", body)
 	if err != nil {
 		return "http_error"
 	}
+	// The target goes out as written: Opaque is written as it is, where a
+	// path is escaped again.
+	request.URL.Path, request.URL.Opaque, request.URL.RawQuery = "", target.path, target.query
+	request.URL.ForceQuery = false
 	request.Host = network.HostHeader(pin.Scheme, host, strconv.Itoa(pin.Port))
 	for _, h := range req.headers {
 		request.Header.Add(h[0], h[1])
@@ -185,29 +144,99 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 		return transportCode(err, connectFailed.Load())
 	}
 	defer resp.Body.Close()
-	return s.answered(ctx, re, b, resp, capture, readBytes)
+	if resp.ProtoMajor != 1 {
+		// A status line naming another version than 1 is no answer Mint
+		// reads (invalid_status_line).
+		return "http_error"
+	}
+	return s.answered(ctx, re, b, resp, readBytes)
 }
 
-// answered hands the relay an answer's head, then its body a read at a
-// time, each piece within the attempt's max_response_size.
-func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *http.Response, capture *headCapture, readBytes int) string {
+// target is a request's target, its path and its query.
+type target struct{ path, query string }
+
+// requestTarget is the target a pinned fetch sends, as the Elixir
+// service's HTTP client writes it (Finch's request_path/1): the guest's
+// path, or / where it has none, and its query where it is not empty; or
+// false for one Mint refuses as invalid_request_target, which is then never
+// sent. Mint takes a byte that URI.char_unescaped?/1 takes (an unreserved or
+// a reserved character) or a % before two hexadecimal digits, and no other.
+func requestTarget(path string, query *string) (target, bool) {
+	t := target{path: path}
+	if t.path == "" {
+		t.path = "/"
+	}
+	if query != nil {
+		t.query = *query
+	}
+	return t, validTarget(t.path) && validTarget(t.query)
+}
+
+func validTarget(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '%':
+			if i+2 >= len(s) || !hexDigit(s[i+1]) || !hexDigit(s[i+2]) {
+				return false
+			}
+			i += 2
+		case !targetByte[c]:
+			return false
+		}
+	}
+	return true
+}
+
+func hexDigit(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
+
+// targetByte is URI.char_unescaped?/1: the unreserved characters and the
+// reserved ones.
+var targetByte = func() (set [256]bool) {
+	for _, c := range []byte("!#$&'()*+,-./0123456789:;=?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]_abcdefghijklmnopqrstuvwxyz~") {
+		set[c] = true
+	}
+	return set
+}()
+
+// answered hands the relay an answer's head with its first piece, or at the
+// answer's end where it has no body, and then its body a read at a time,
+// each piece within the attempt's max_response_size: an answer that fails
+// before its first body byte hands on no head (Locus.Runtime.Relay's
+// connect/5, whose head goes with its first piece). What the count gave for
+// the head or a piece is held until the relay has written it, and given
+// back on every path, the worker's failure among them.
+func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *http.Response, readBytes int) string {
 	dctx, cancel := context.WithDeadline(ctx, deadlineOf(b))
 	defer cancel()
-	headers := responseHeaders(resp, capture.get())
-	g, ok := s.p.Options.Count.Ask(dctx, int64(runnerwire.HeadHeld(headers)))
-	if !ok {
-		return "timeout"
-	}
-	told := s.tell(ctx, &fetchWord{re: re, head: &fetchHead{status: resp.StatusCode, headers: headers}})
-	g.Return()
-	if !told {
-		return "timeout"
+	var held *Grant
+	defer func() { held.Return() }()
+	headed := false
+	head := func() bool {
+		if headed {
+			return true
+		}
+		headers := responseHeaders(resp)
+		g, ok := s.p.Options.Count.Ask(dctx, int64(runnerwire.HeadHeld(headers)))
+		if !ok {
+			return false
+		}
+		held = g
+		told := s.tell(ctx, &fetchWord{re: re, head: &fetchHead{status: resp.StatusCode, headers: headers}})
+		held.Return()
+		headed = told
+		return told
 	}
 	buf := make([]byte, readBytes)
 	var total uint64
 	for {
 		n, err := resp.Body.Read(buf)
 		if n > 0 {
+			if !head() {
+				return "timeout"
+			}
 			total += uint64(n)
 			if total > b.limits.MaxResponseSize {
 				return "response_too_large"
@@ -216,14 +245,18 @@ func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *ht
 			if !ok {
 				return "timeout"
 			}
+			held = g
 			told := s.tell(ctx, &fetchWord{re: re, piece: append([]byte(nil), buf[:n]...)})
-			g.Return()
+			held.Return()
 			if !told {
 				return "timeout"
 			}
 		}
 		switch {
 		case errors.Is(err, io.EOF):
+			if !head() {
+				return "timeout"
+			}
 			return ""
 		case err != nil:
 			return transportCode(err, false)
@@ -232,13 +265,23 @@ func (s *relayState) answered(ctx context.Context, re uint64, b *bound, resp *ht
 }
 
 // transportCode is a transport failure's name, as the Elixir service names
-// the same failure (Mint's reason through Req): a connect or a TLS
-// handshake past its bound connect_timeout, a read past the node's timeout
-// timeout, a connection refused econnrefused, an address that cannot be
-// reached by its own errno's name, any close or reset of the connection,
-// at once, after the request or within the answer, closed; and a malformed
-// answer, a head past its bound or a TLS failure http_error.
+// the same failure (Mint's reason through Req, any atom its own name): a
+// close or reset of the connection, at once, after the request or within
+// the answer, closed; any other errno its own name, lowercased (errnoName);
+// a connect or a TLS handshake past its bound connect_timeout, a read past
+// the node's timeout timeout; and a malformed answer, a head past its
+// bound or a TLS failure http_error.
 func transportCode(err error, connecting bool) string {
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		switch errno {
+		case syscall.ECONNRESET, syscall.EPIPE:
+			return "closed"
+		}
+		if name, ok := errnoName[errno]; ok {
+			return name
+		}
+	}
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {
 		if connecting {
@@ -246,31 +289,16 @@ func transportCode(err error, connecting bool) string {
 		}
 		return "timeout"
 	}
-	for errno, name := range unreachable {
-		if errors.Is(err, errno) {
-			return name
-		}
-	}
 	var tlsErr tls.AlertError
 	var recordErr tls.RecordHeaderError
 	var certErr *tls.CertificateVerificationError
 	switch {
 	case errors.As(err, &tlsErr), errors.As(err, &recordErr), errors.As(err, &certErr):
 		return "http_error"
-	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.ECONNRESET),
-		errors.Is(err, syscall.EPIPE), errors.Is(err, net.ErrClosed):
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed):
 		return "closed"
 	}
 	return "http_error"
-}
-
-// unreachable are the errnos a connect meets that the Elixir service names
-// by their own names.
-var unreachable = map[syscall.Errno]string{
-	syscall.ECONNREFUSED:  "econnrefused",
-	syscall.EHOSTUNREACH:  "ehostunreach",
-	syscall.ENETUNREACH:   "enetunreach",
-	syscall.EADDRNOTAVAIL: "eaddrnotavail",
 }
 
 // socketBuffers sets a connection's receive and send buffers each to half
@@ -288,38 +316,38 @@ func socketBuffers(bytes int) func(string, string, syscall.RawConn) error {
 
 var headerName = regexp.MustCompile(`\A[!#$%&'*+\-.^_` + "`" + `|~0-9A-Za-z]+\z`)
 
-// responseHeaders are the answer's headers a frame can carry, as the
-// answer gave them, in their order, each name lowercased: a name that is an
-// HTTP token of 1 to 256 bytes and a value of at most 8,192 bytes of UTF-8
-// without control characters but tab, the first 128 of them; one that is
-// not is left out rather than sent. Without the head's bytes (one past the
-// capture's bound) they are the parsed answer's, by name.
-func responseHeaders(resp *http.Response, head []byte) [][2]string {
-	var all [][2]string
-	if head != nil {
-		all = headLines(head)
-	} else {
-		names := make([]string, 0, len(resp.Header))
-		for name := range resp.Header {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			for _, v := range resp.Header[name] {
-				all = append(all, [2]string{name, v})
-			}
-		}
+// responseHeaders are the answer's headers a frame can carry, by name as
+// the Elixir service's client keeps them: the answer's own header set, each
+// name lowercased, sorted by name, a name's values in the order they came,
+// with transfer-encoding, which Go's client takes out of it, put back. A
+// name that is an HTTP token of 1 to 256 bytes and a value of at most 8,192
+// bytes of UTF-8 without control characters but tab, the first 128 of
+// them; one that is not is left out rather than sent.
+func responseHeaders(resp *http.Response) [][2]string {
+	values := map[string][]string{}
+	for name, v := range resp.Header {
+		lower := strings.ToLower(name)
+		values[lower] = append(values[lower], v...)
 	}
+	if len(resp.TransferEncoding) > 0 {
+		values["transfer-encoding"] = append(values["transfer-encoding"], strings.Join(resp.TransferEncoding, ", "))
+	}
+	names := make([]string, 0, len(values))
+	for name := range values {
+		names = append(names, name)
+	}
+	sort.Strings(names)
 	out := [][2]string{}
-	for _, h := range all {
-		name, value := strings.ToLower(h[0]), h[1]
-		if len(name) < 1 || len(name) > runnerwire.MaxHeaderNameBytes || !headerName.MatchString(name) ||
-			len(value) > runnerwire.MaxHeaderValueBytes || !utf8.ValidString(value) || controls(value) {
-			continue
-		}
-		out = append(out, [2]string{name, value})
-		if len(out) == runnerwire.MaxHeaders {
-			break
+	for _, name := range names {
+		for _, value := range values[name] {
+			if len(name) < 1 || len(name) > runnerwire.MaxHeaderNameBytes || !headerName.MatchString(name) ||
+				len(value) > runnerwire.MaxHeaderValueBytes || !utf8.ValidString(value) || controls(value) {
+				continue
+			}
+			out = append(out, [2]string{name, value})
+			if len(out) == runnerwire.MaxHeaders {
+				return out
+			}
 		}
 	}
 	return out
@@ -332,32 +360,6 @@ func controls(v string) bool {
 		}
 	}
 	return false
-}
-
-// headLines are a head's header lines, name and value, the value's
-// surrounding whitespace trimmed and a folded line joined to the one before.
-func headLines(head []byte) [][2]string {
-	var out [][2]string
-	sc := bufio.NewScanner(bytes.NewReader(head))
-	sc.Buffer(make([]byte, 0, 64*1024), len(head)+1)
-	first := true
-	for sc.Scan() {
-		line := strings.TrimSuffix(sc.Text(), "\r")
-		if first {
-			first = false
-			continue
-		}
-		if line != "" && (line[0] == ' ' || line[0] == '\t') && len(out) > 0 {
-			out[len(out)-1][1] += " " + strings.TrimSpace(line)
-			continue
-		}
-		name, value, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		out = append(out, [2]string{name, strings.Trim(value, " \t")})
-	}
-	return out
 }
 
 // attachedFetch is an attached fetch's worker: CYFR's host call
@@ -402,8 +404,12 @@ func (s *relayState) attachedFetch(ctx context.Context, re uint64, b *bound, req
 }
 
 // attachedFrames hands the relay an admitted answer's frames, each whole,
-// their bodies within the attempt's max_response_size.
+// their bodies within the attempt's max_response_size. What the count gave
+// a frame is held until the relay has written it, and given back on every
+// path, the worker's failure among them.
 func (s *relayState) attachedFrames(ctx, dctx context.Context, re uint64, b *bound, resp *http.Response) string {
+	var held *Grant
+	defer func() { held.Return() }()
 	buf := make([]byte, fetchReadBytes)
 	var pending []byte
 	var total uint64
@@ -427,8 +433,9 @@ func (s *relayState) attachedFrames(ctx, dctx context.Context, re uint64, b *bou
 				if !ok {
 					return "timeout"
 				}
+				held = g
 				told := s.tell(ctx, &fetchWord{re: re, frame: append([]byte(nil), frame...)})
-				g.Return()
+				held.Return()
 				if !told {
 					return "timeout"
 				}
