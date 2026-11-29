@@ -460,9 +460,8 @@ defmodule Sanctum.LinkRosterChangesTest do
     # sign-in through a peer on none, under an invitation whose redemption
     # lists no installation, is refused before anything is redeemed or
     # made, and the invitation made for that installation still admits.
-    test "by a sign-in through a peer on no install row: a browser invitation is told the " <>
-           "installation is not on the list, spending nothing and making no one, and the " <>
-           "peer's own invitation signs the newcomer in",
+    test "by a sign-in through a peer on no install row: a browser invitation spends " <>
+           "nothing and makes no one; the peer's own signs the newcomer in",
          %{dir: dir, ctx: ctx} do
       key = key()
       peer = hex(key)

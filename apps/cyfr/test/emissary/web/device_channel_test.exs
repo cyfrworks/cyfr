@@ -2064,9 +2064,8 @@ defmodule Emissary.Web.DeviceChannelTest do
     # A person offered both ways for this CYFR (the app on macOS or
     # Windows) has the code at the page and at the shell alike: whichever
     # redeems it first wins, and the other finds a person this CYFR holds.
-    test "the page's redemption first, then the same person's hello still carrying the spent " <>
-           "code, admits the device as a person this CYFR holds, through the installation " <>
-           "the page listed",
+    test "the page's redemption first, then the same person's hello carrying the spent " <>
+           "code, admits the device as a person held here, through the page's installation",
          %{account: account, dir: dir, key: key, invitation: invitation, code: code} = context do
       peer = hex(context.tunnel_key)
       account = DirectoryServer.add_passkey!(dir.dir, account)
