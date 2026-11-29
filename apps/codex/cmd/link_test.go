@@ -8,9 +8,11 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -487,9 +489,10 @@ func TestAccessLinkShow(t *testing.T) {
 // `cyfr access link rotate` mints a new tunnel key, as init does, and
 // writes both halves to .env under the lock: a new public half, 64
 // lowercase hex, whose private address the change named, beside the key
-// it is the public half of. A running CYFR is held before the write and
-// started again after it, which closes the hold, and the new link is
-// printed; a stopped one is left stopped.
+// it is the public half of, after what an address change breaks, this
+// CYFR having booted with someone set up on it. A running CYFR is held
+// before the write and started again after it, which closes the hold, and
+// the new link is printed; a stopped one is left stopped.
 func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	s := linkScenario(t, "CYFR_LINK_REGION=7\nCYFR_LINK_KEY=privkey:"+strings.Repeat("1", 64)+",psk:"+strings.Repeat("2", 64)+"\n")
 	l := serverLink(t)
@@ -502,7 +505,7 @@ func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	// With no terminal and no --yes the change is shown, the address it
 	// would take unnamed, and not made.
 	if err := runLink(context.Background(), "rotate", false, &out); !errors.Is(err, errNoTerminal) || read(t, ".env") != before ||
-		out.String() != "This gives CYFR a new tunnel key. Its private address changes from "+testPrivate+" to a new one, and its link changes, so every installation of the CYFR app must be given the new link.\n" {
+		out.String() != "This gives CYFR a new tunnel key. Its private address changes from "+testPrivate+" to a new one, and its link changes, so every installation of the CYFR app must be given the new link; each stays on the device list.\n"+addressBreaks() {
 		t.Errorf("rotate with no terminal answered %v and printed\n%s", err, out.String())
 	}
 	out.Reset()
@@ -519,8 +522,8 @@ func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	}
 	p, _ := link.ParsePublic(public)
 	next := p.Address(4000)
-	want := "This gives CYFR a new tunnel key. Its private address changes from " + testPrivate + " to " + next + ", and its link changes, so every installation of the CYFR app must be given the new link.\n" +
-		"Done. CYFR's private address is " + next + " now, and its link is new: give every installation of the CYFR app the new link.\n" +
+	want := "This gives CYFR a new tunnel key. Its private address changes from " + testPrivate + " to " + next + ", and its link changes, so every installation of the CYFR app must be given the new link; each stays on the device list.\n" +
+		addressBreaks() + "Done. CYFR's private address is " + next + " now, and its link is new: give every installation of the CYFR app the new link.\n" +
 		linkSaid(t, reachLine, l.String())
 	if out.String() != want {
 		t.Errorf("rotate printed\n%s\nwant\n%s", out.String(), want)
@@ -550,6 +553,72 @@ func TestAccessLinkRotateMintsANewKey(t *testing.T) {
 	if holder := s.engine.held(); holder != "" {
 		t.Errorf("the lock is still held, by %s", holder)
 	}
+}
+
+// A rotate is a change of the private address, so before it is made it
+// lists what an address change breaks, the engine's own list cyfr access
+// browser prints (access.AddressChanges), and what this computer's own
+// screens do: unless no one can be signed in at the old address, a CYFR
+// that never booted here or, read under the lock, one whose log says no
+// one is set up on it. With no terminal, unlocked, the log is not read and
+// the list is shown.
+func TestAccessLinkRotateSaysWhatAnAddressChangeBreaks(t *testing.T) {
+	s := linkScenario(t, "CYFR_LINK_REGION=7\n")
+	l := serverLink(t)
+	s.answer("rpc.out", linkText(l))
+	s.answer("logs.out", "booting\n")
+	s.engine.status = access.Status{Containers: []access.Container{{Service: "cyfr", Name: "p-cyfr-1", State: "running"}}}
+	if err := os.MkdirAll("data", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join("data", "cyfr.db"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	breaks := addressBreaks()
+	if !strings.Contains(breaks, "Every browser and CYFR app signed in at the address that goes signs in again") {
+		t.Fatalf("the engine's list says nothing of the sign-ins at the address that goes:\n%s", breaks)
+	}
+	from := envAssignments(".env")[link.PublicVar]
+	shown := func(to string) string {
+		return "This gives CYFR a new tunnel key. Its private address changes from " + testPrivate + " to " + to + ", and its link changes, so every installation of the CYFR app must be given the new link; each stays on the device list.\n"
+	}
+
+	var out bytes.Buffer
+	if err := runLink(context.Background(), "rotate", false, &out); !errors.Is(err, errNoTerminal) || out.String() != shown("a new one")+breaks {
+		t.Errorf("rotate with no terminal answered %v and printed\n%s", err, out.String())
+	}
+	out.Reset()
+	if err := runLink(context.Background(), "rotate", true, &out); err != nil {
+		t.Fatalf("cyfr access link rotate: %v\n%s", err, out.String())
+	}
+	p, _ := link.ParsePublic(envAssignments(".env")[link.PublicVar])
+	if want := shown(p.Address(4000)) + breaks; !strings.HasPrefix(out.String(), want) || envAssignments(".env")[link.PublicVar] == from {
+		t.Errorf("rotate printed\n%s\nwant it to begin\n%s", out.String(), want)
+	}
+
+	// No one set up: nothing is signed in at the old address.
+	s.answer("logs.out", notSetUp)
+	out.Reset()
+	if err := runLink(context.Background(), "rotate", true, &out); err != nil {
+		t.Fatalf("cyfr access link rotate: %v", err)
+	}
+	if strings.Contains(out.String(), "The address changes, so:") {
+		t.Errorf("a rotate of a CYFR no one is set up on listed what an address change breaks:\n%s", out.String())
+	}
+	if holder := s.engine.held(); holder != "" {
+		t.Errorf("the lock is still held, by %s", holder)
+	}
+}
+
+// addressBreaks is what a rotate prints of what an address change breaks:
+// the engine's list, the line on accounts, and this computer's screens.
+func addressBreaks() string {
+	breaks := "The address changes, so:\n"
+	for i, change := range access.AddressChanges() {
+		breaks += "  " + strconv.Itoa(i+1) + ". " + change + "\n"
+	}
+	return breaks + access.AccountsUnchanged + "\n" +
+		"On this computer, a page open at the old address is signed out at its next request: the box's screen opens This box at the new one, and the CYFR app's entry for the old one names the new address to connect to.\n"
 }
 
 // `cyfr access status` says whether the link is on, and with it on no

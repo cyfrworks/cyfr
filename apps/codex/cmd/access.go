@@ -579,12 +579,18 @@ func printPreview(out io.Writer, p access.Preview, consequences bool) {
 		fmt.Fprintln(out, "  "+line)
 	}
 	if len(p.AddressChanges) > 0 && consequences {
-		fmt.Fprintln(out, "The address changes, so:")
-		for i, change := range p.AddressChanges {
-			fmt.Fprintf(out, "  %d. %s\n", i+1, change)
-		}
-		fmt.Fprintln(out, access.AccountsUnchanged)
+		printAddressChanges(out, p.AddressChanges)
 	}
+}
+
+// printAddressChanges prints what changes with an address, changes, the
+// engine's list, and that accounts do not.
+func printAddressChanges(out io.Writer, changes []string) {
+	fmt.Fprintln(out, "The address changes, so:")
+	for i, change := range changes {
+		fmt.Fprintf(out, "  %d. %s\n", i+1, change)
+	}
+	fmt.Fprintln(out, access.AccountsUnchanged)
 }
 
 // reachedBy is how CYFR at head h, whose words are w, is reached, as
