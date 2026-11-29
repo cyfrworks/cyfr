@@ -90,8 +90,9 @@ defmodule CyfrWeb.Plugs.RawBodyReader do
   @doc """
   The options of `CyfrWeb.Plugs.ParserErrors` every body is parsed under,
   with `extra` (`:jsonrpc`, say) added: urlencoded and JSON bodies through
-  this reader, up to the cap `cap/1` names, a multipart body refused 415
-  before any of it is read. The endpoint parses every path's body but
+  this reader, up to the cap `cap/1` names, a JSON body decoded strictly
+  (`Prima.Json.decode_strict!/1`, a repeated member refused as
+  unparseable), a multipart body refused 415 before any of it is read. The endpoint parses every path's body but
   `/mcp`'s with these, and `/mcp`'s pipeline its own.
   """
   @spec parser_options(keyword()) :: keyword()
@@ -100,7 +101,7 @@ defmodule CyfrWeb.Plugs.RawBodyReader do
       refuse: {["multipart/*"], :multipart_refused},
       parsers: [:urlencoded, :json],
       pass: ["*/*"],
-      json_decoder: Phoenix.json_library(),
+      json_decoder: {Prima.Json, :decode_strict!, []},
       length: @max_body_bytes,
       body_reader: {__MODULE__, :read_body, []}
     ] ++ extra
