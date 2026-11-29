@@ -168,7 +168,7 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 		if t == nil {
 			return answer{Error: stoppedAsking(home)}
 		}
-		return s.answeredFor(t, s.ask(run, epoch, home, from, t))
+		return s.ask(run, epoch, home, from, t)
 	}
 	key, opened, err := s.Homes.Join(l)
 	if err != nil {
@@ -179,9 +179,9 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 		return answer{Error: "This app could not open the link to " + home + " (" + err.Error() + ")."}
 	}
 	if !opened && l.Role == link.Reach {
-		return s.answeredFor(t, joinAt(home, key))
+		return joinAt(home, key)
 	}
-	return s.answeredFor(t, s.ask(run, epoch, home, from, t))
+	return s.ask(run, epoch, home, from, t)
 }
 
 // ask asks the CYFR at home through t to let this computer in: its
@@ -208,8 +208,8 @@ func (s *Service) ask(run context.Context, epoch uint64, home string, from shell
 }
 
 // answeredFor is a, the answer to a Connect at a CYFR reached by its link
-// through t or to the approval of its account service: the one way the
-// service gives either. Unless a is that CYFR's request still waiting
+// through t (Service.connect, past begin) or to the approval of its
+// account service: the one way the service gives either. Unless a is that CYFR's request still waiting
 // (Join), its account service asked about (Confirm) or that CYFR opened
 // (Next), nothing asks for t any more, whatever ended it, so t closes, its
 // route and its role's secret with it, where it is still the tunnel
@@ -237,6 +237,16 @@ func stoppedAsking(home string) string {
 	return "This app stopped asking the CYFR at " + home + " to let this computer in. Connect again to ask."
 }
 
+// joiningAt is the tunnel joining for the CYFR at home, or nil.
+func (s *Service) joiningAt(home string) *through {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.joining != nil && s.joining.home == home {
+		return s.joining
+	}
+	return nil
+}
+
 // joiningFor is the tunnel joining when it is the one for the CYFR at
 // home that l reaches, l's role and secret given to it, or nil.
 func (s *Service) joiningFor(home string, l link.Link) *through {
@@ -257,10 +267,7 @@ func (s *Service) joiningFor(home string, l link.Link) *through {
 // for: nothing of that link, its installation key or its role's secret is
 // held from here on.
 func (s *Service) unjoin(home string) {
-	s.mu.Lock()
-	t := s.joining
-	s.mu.Unlock()
-	if t != nil && t.home == home {
+	if t := s.joiningAt(home); t != nil {
 		s.drop(t)
 	}
 }

@@ -664,7 +664,7 @@ func homeOf(address string) (string, bool) {
 	return home, strings.HasPrefix(home, "https://")
 }
 
-func (s *Service) connect(ctx context.Context, epoch uint64, req request) answer {
+func (s *Service) connect(ctx context.Context, epoch uint64, req request) (a answer) {
 	l, isLink, refusal := linkOf(req.Address)
 	if refusal != "" {
 		return answer{Error: refusal}
@@ -678,6 +678,10 @@ func (s *Service) connect(ctx context.Context, epoch uint64, req request) answer
 		return *refused
 	}
 	defer s.finish()
+	// Taken, every answer at an address a link's tunnel is joining for goes
+	// the one way, whatever failed, the list's reading included
+	// (answeredFor).
+	defer func() { a = s.answeredFor(s.joiningAt(home), a) }()
 	if a, open := s.again(run, epoch); open {
 		return a
 	}

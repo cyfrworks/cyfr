@@ -742,3 +742,27 @@ func TestTheEndAnotherLinkAndAnotherCYFREachCloseALinksTunnel(t *testing.T) {
 		closedWithin(t, la.tunnels[0])
 	})
 }
+
+// A later ask that fails before its link is read, at the reading of the
+// list, answers its error the one way too: the tunnel closes.
+func TestAnAskWhoseListCannotBeReadClosesItsTunnel(t *testing.T) {
+	dir := t.TempDir()
+	la := newLinkedApp(t, dir)
+	text, _ := linkVector(t, "")
+	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); got.Join == nil {
+		t.Fatalf("a link given first answered %+v", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "homes.json"), []byte("not a list"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := la.post(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
+	if got.Error == "" || got.Join != nil {
+		t.Fatalf("the ask answered %+v", got)
+	}
+	la.mu.Lock()
+	joining := la.joining
+	la.mu.Unlock()
+	if joining != nil || !la.tunnels[0].isClosed() {
+		t.Fatalf("after the error: joining %v, tunnel closed %v", joining, la.tunnels[0].isClosed())
+	}
+}
