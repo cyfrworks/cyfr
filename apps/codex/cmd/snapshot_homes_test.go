@@ -5,10 +5,12 @@ package cmd
 
 import (
 	"archive/tar"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -17,7 +19,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cyfr/codex/internal/access"
 )
@@ -139,7 +140,7 @@ func TestARestoreBringsBackTheFoldersProgramsKeep(t *testing.T) {
 	mount := " --mount type=volume,source=" + access.ProjectName(r.project) + "_homes,target=" + keptRoot + " " + stackImage
 	want := []string{
 		head("--cap-add DAC_OVERRIDE") + " --entrypoint find" + mount + " " + keptRoot + " -mindepth 1 -delete",
-		head("--cap-add CHOWN --cap-add FOWNER --cap-add FSETID") + " -i --entrypoint tar" + mount + " -x -f - -C " + keptRoot + " --numeric-owner --same-owner --same-permissions",
+		head("--cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add FSETID") + " -i --entrypoint tar" + mount + " -x -f - -C " + keptRoot + " --numeric-owner --same-owner --same-permissions",
 	}
 	if got := slices.DeleteFunc(r.stackWrites(), func(l string) bool { return !strings.Contains(l, "target="+keptRoot) }); !slices.Equal(got, want) {
 		t.Errorf("the folders programs keep were written with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -215,9 +216,9 @@ func (s *updateScenario) keptReads() []string {
 }
 
 // The reads of the folders programs keep mount the kept-homes mount alone,
-// read only, and hold DAC_READ_SEARCH alone: the room's measure before the
-// stop, then after it the search for a name no restore can write back, in
-// the C locale, and the archive.
+// read only, and hold DAC_READ_SEARCH alone: before the stop the search for
+// a name no restore can write back, in the C locale, and the room's
+// measure; after it the search again and the archive.
 func TestTheReadsOfTheFoldersProgramsKeepMountThemAloneReadOnly(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.backupScaffold()
@@ -227,9 +228,11 @@ func TestTheReadsOfTheFoldersProgramsKeepMountThemAloneReadOnly(t *testing.T) {
 	}
 	head := "run --ulimit core=1:1 --rm --name NAME --pull never --network none --log-driver none --user 0:0 --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges --read-only"
 	mount := " --mount type=volume,source=" + access.ProjectName(s.project) + "_homes,target=" + keptRoot + ",readonly " + stackImage
+	search := head + " -e LC_ALL=C --entrypoint find" + mount + " " + keptRoot + " -mindepth 1 -regextype posix-extended -regex .{" + strconv.Itoa(keptNameMax+len(keptRoot)) + ",} -printf %p\\0"
 	want := []string{
+		search,
 		head + " --entrypoint du" + mount + " -s -c -B1 -- " + keptRoot,
-		head + " -e LC_ALL=C --entrypoint find" + mount + " " + keptRoot + " -mindepth 1 -regextype posix-extended -regex .{" + strconv.Itoa(keptNameMax+len(keptRoot)) + ",} -printf %p\\0",
+		search,
 		head + " --entrypoint tar" + mount + " --sparse --numeric-owner --format=posix -C " + keptRoot + " -cf - .",
 	}
 	if got := s.keptReads(); !slices.Equal(got, want) {
@@ -247,13 +250,12 @@ func longFolder(t *testing.T, volume, athanor string) string {
 	return folder
 }
 
-// A snapshot refuses folders that hold a name no restore can write back:
-// one longer than keptNameMax, as the archive names it from the kept root.
-// The backup then does what a failed snapshot does: no snapshot is whole,
-// the stack runs again, and the refusal names whose folder it is by the
-// keeper's record and what to do, never the name. A name at the limit is
-// taken.
-func TestASnapshotRefusesANameTooLongToPutBack(t *testing.T) {
+// longScenario is a backup scenario whose person's kept folder, named by
+// the keeper's record, holds a name past keptNameMax, set low here, with
+// late the search before the stop finding nothing, as one run before the
+// name was made.
+func longScenario(t *testing.T, late bool) (*updateScenario, string) {
+	t.Helper()
 	saved := keptNameMax
 	t.Cleanup(func() { keptNameMax = saved })
 	s := newUpdateScenario(t, shippedCompose(t), nil)
@@ -264,24 +266,130 @@ func TestASnapshotRefusesANameTooLongToPutBack(t *testing.T) {
 	keptNameMax = len("./" + atLimit)
 	keptFile(t, volume, atLimit, "kept")
 	keptFile(t, volume, folder+"/work/past-the-limit-name", "kept")
+	if late {
+		s.answer("findlong.late", "")
+	}
+	return s, folder
+}
 
+// tooLong is the refusal of folders holding a name no restore can write
+// back, the person named by the keeper's record.
+const tooLong = `the folders programs keep hold a path too long for a restore to put back, in the kept folder of athanor "athanor-of-the-person"; remove it, or reset that program's folder (Reset folder on its program), then run 'cyfr %s' again`
+
+// noPartialSnapshot fails if any snapshot folder is there.
+func (s *updateScenario) noPartialSnapshot() {
+	s.t.Helper()
+	if dirs, _ := filepath.Glob(filepath.Join(s.project, "backups", "2*")); len(dirs) != 0 {
+		s.t.Errorf("a partial snapshot is left: %v", dirs)
+	}
+}
+
+// A backup refuses, before anything stops, folders that hold a name no
+// restore can write back: one longer than keptNameMax, as the archive names
+// it from the kept root. The refusal names whose folder it is by the
+// keeper's record and what to do, never the name; a name at the limit is
+// taken.
+func TestABackupRefusesANameTooLongBeforeTheStop(t *testing.T) {
+	s, folder := longScenario(t, false)
 	out, err := s.backup()
-	if err == nil || !strings.Contains(err.Error(), `the folders programs keep hold a path too long for a restore to put back, in the kept folder of athanor "athanor-of-the-person"; remove it, or reset that program's folder (Reset folder on its program), then run 'cyfr backup' again`) ||
-		!strings.Contains(err.Error(), "The stack was started again") {
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(tooLong, "backup")+"; nothing was stopped or changed") {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
 	if strings.Contains(out+err.Error(), "past-the-limit") {
 		t.Errorf("the refusal names what the folder holds:\n%v\n%s", err, out)
 	}
-	if matches, _ := filepath.Glob(filepath.Join(s.project, "backups", "*", "snapshot.json")); len(matches) != 0 {
-		t.Errorf("a snapshot was made whole: %v", matches)
-	}
-	if err := os.Remove(filepath.Join(volume, folder, "work", "past-the-limit-name")); err != nil {
+	s.nothingStopped()
+	s.noBackups()
+	if err := os.Remove(filepath.Join(s.fake, "volumes", access.ProjectName(s.project)+"_homes", folder, "work", "past-the-limit-name")); err != nil {
 		t.Fatal(err)
 	}
-	updateNow = func() time.Time { return takenAt.Add(time.Minute) }
 	if out, err := s.backup(); err != nil {
 		t.Fatalf("cyfr backup of a name at the limit answered %v\n%s", err, out)
+	}
+}
+
+// A name made between the search before the stop and the snapshot is
+// refused by the search after the stop, the authority, before any part is
+// read: no partial snapshot, and the stack runs again.
+func TestABackupRefusesANameTooLongAfterTheStopAndStartsTheStackAgain(t *testing.T) {
+	s, _ := longScenario(t, true)
+	out, err := s.backup()
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(tooLong, "backup")) || !strings.Contains(err.Error(), "The stack was started again") {
+		t.Fatalf("cyfr backup answered %v\n%s", err, out)
+	}
+	s.noPartialSnapshot()
+}
+
+// cyfr update refuses the same name before the stop, stopping nothing and
+// writing nothing.
+func TestAnUpdateRefusesANameTooLongBeforeTheStop(t *testing.T) {
+	s, _ := longScenario(t, false)
+	out, err := s.run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(tooLong, "update")+"; nothing was stopped or changed") {
+		t.Fatalf("cyfr update answered %v\n%s", err, out)
+	}
+	s.nothingStopped()
+	s.noBackups()
+	s.composeUnchanged()
+}
+
+// cyfr update refused after the stop starts the old stack it stopped and
+// says nothing was changed, with no partial snapshot.
+func TestAnUpdateRefusedAfterTheStopStartsTheOldStackAgain(t *testing.T) {
+	s, _ := longScenario(t, true)
+	out, err := s.run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(tooLong, "update")+"; no snapshot directory was made, and nothing was changed") ||
+		!strings.Contains(err.Error(), "The old stack was started again; docker-compose.yml is unchanged") {
+		t.Fatalf("cyfr update answered %v\n%s", err, out)
+	}
+	if log := s.log(); !slices.Equal(log[len(log)-2:], started("update")) {
+		t.Errorf("the old stack was not started again:\n%s", strings.Join(log, "\n"))
+	}
+	s.noPartialSnapshot()
+	s.composeUnchanged()
+}
+
+// Only docker's own answer that there is no such volume reads the folders
+// as not there: any other failure of the look refuses the backup before
+// anything stops, the folders untouched, the tool's line kept.
+func TestABackupRefusesAVolumeItCannotLookFor(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.backupScaffold()
+	volume := s.addLocus()
+	keptFile(t, volume, signIn, "token-of-the-program")
+	s.answer("volume.exit", "1")
+	s.answer("volume.err", "Error response from daemon: the daemon could not be reached\n")
+	out, err := s.backup()
+	if err == nil || !strings.Contains(err.Error(), "docker could not say whether the volume "+access.ProjectName(s.project)+"_homes, which holds the folders programs keep, is there (exit status 1); its programs' own lines are in ") ||
+		!strings.HasSuffix(err.Error(), "; nothing was stopped or changed") {
+		t.Fatalf("cyfr backup answered %v\n%s", err, out)
+	}
+	s.nothingStopped()
+	if got := read(t, filepath.Join(volume, filepath.FromSlash(signIn))); got != "token-of-the-program" {
+		t.Errorf("the program's sign-in reads %q", got)
+	}
+}
+
+// A restore that cannot tell whether the kept-homes volume is there
+// refuses before anything is replaced or cleared.
+func TestARestoreRefusesAVolumeItCannotLookFor(t *testing.T) {
+	var volume string
+	r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+		volume = s.addLocus()
+		keptFile(t, volume, signIn, "token-of-the-program")
+	})
+	keptFile(t, volume, signIn, "signed in again since")
+	r.answer("volume.exit", "1")
+	r.answer("volume.err", "Error response from daemon: the daemon could not be reached\n")
+	out, err := r.restore(false)
+	if err == nil || !strings.Contains(err.Error(), "docker could not say whether the volume "+access.ProjectName(r.project)+"_homes, which holds the folders programs keep, is there") {
+		t.Fatalf("restore answered %v\n%s", err, out)
+	}
+	if got := read(t, filepath.Join(volume, filepath.FromSlash(signIn))); got != "signed in again since" {
+		t.Errorf("the program's sign-in reads %q after the refusal", got)
+	}
+	if writes := r.stackWrites(); len(writes) != 0 {
+		t.Errorf("the refused restore wrote through the stack:\n%s", strings.Join(writes, "\n"))
 	}
 }
 
@@ -341,6 +449,7 @@ func TestAKeptVolumeNotThereYetIsNeitherMeasuredNorMade(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.answer("volume.exit", "1")
+	s.answer("volume.err", "Error response from daemon: get "+access.ProjectName(s.project)+"_homes: no such volume\n")
 	if out, err := s.backup(); err != nil {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}

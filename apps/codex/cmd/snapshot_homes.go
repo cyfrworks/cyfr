@@ -45,15 +45,18 @@ const keptRoot = "/var/lib/locus/kept"
 // keptClearCapabilities and keptWriteCapabilities are what a restore's
 // two writes of the folders programs keep hold, each shown needed by run:
 // the clear holds DAC_OVERRIDE alone, to enter and empty a folder only its
-// person's uid may; the extraction holds CHOWN, to give each entry its
-// owner and group, FOWNER, to set the mode of an entry it has given to
-// another uid, without which it fails, and FSETID, to keep a set-group-id
-// bit on an entry whose group the container's root is not in, which the
-// kernel otherwise drops without a word. The extraction makes each folder
-// as root and gives it its owner last, so it needs no DAC_OVERRIDE.
+// person's uid may. The extraction holds CHOWN, to give each entry its
+// owner and group; DAC_OVERRIDE, since tar makes a folder with its own
+// closed mode (a Go module cache's 0555, a 0000 or 0500 folder) and gives
+// a finished folder its owner before a later name of a file lands in it,
+// and root then may not write into or pass it without; FOWNER, to set the
+// mode of an entry it has given to another uid, without which it fails;
+// and FSETID, to keep a set-group-id bit on an entry whose group the
+// container's root is not in, which the kernel otherwise drops without a
+// word.
 var (
 	keptClearCapabilities = []string{"DAC_OVERRIDE"}
-	keptWriteCapabilities = []string{"CHOWN", "FOWNER", "FSETID"}
+	keptWriteCapabilities = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID"}
 )
 
 // keptNameMax is the longest name under keptRoot, as the read's tar and
@@ -115,22 +118,15 @@ func (u *updater) readHomes(dir string) error {
 	fmt.Fprintln(u.out, "Reading the folders programs keep...")
 	target := dir + string(os.PathSeparator) + "homes"
 	free := context.WithoutCancel(u.ctx)
-	there, err := u.keptThere(free)
-	if err != nil {
-		return err
-	}
-	if !there {
+	if !u.keptPresent {
 		f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err != nil {
 			return err
 		}
 		return errors.Join(tar.NewWriter(f).Close(), f.Sync(), f.Close())
 	}
-	if err := u.longNames(free); err != nil {
-		return err
-	}
 	var lines bytes.Buffer
-	err = u.runStack(free, stackCall{kept: true, stderr: &lines, consume: func(r io.Reader) error {
+	err := u.runStack(free, stackCall{kept: true, stderr: &lines, consume: func(r io.Reader) error {
 		return copyTo(r, target)
 	}}, "tar", "--sparse", "--numeric-owner", "--format=posix", "-C", keptRoot, "-cf", "-", ".")
 	if err != nil {
@@ -144,21 +140,71 @@ func (u *updater) readHomes(dir string) error {
 
 // keptThere reports whether the kept-homes mount's volume or folder is
 // there: a run through the stack would make a volume that is not, without
-// compose's labels, and a bind's missing folder fails it.
+// compose's labels, and a bind's missing folder fails it. Only docker's
+// own answer that there is no such volume, or a folder that does not
+// exist, reads as not there; any other failure is an error, since a
+// snapshot taken as if the folders were not there would empty every
+// person's folders when it is put back.
 func (u *updater) keptThere(ctx context.Context) (bool, error) {
 	k := u.config.kept
 	if k.mount.Type == "bind" {
 		_, err := os.Stat(k.mount.Source)
-		return err == nil, nil
+		switch {
+		case err == nil:
+			return true, nil
+		case errors.Is(err, fs.ErrNotExist):
+			return false, nil
+		}
+		return false, fmt.Errorf("cyfr %s cannot tell whether the folder %s, which holds the folders programs keep, is there (%v)", u.command, k.mount.Source, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, composeRunTimeout)
 	defer cancel()
-	res, err := u.engine.Docker().Run(ctx, access.Call{Args: []string{"volume", "inspect", "--format", "{{.Name}}", k.mount.Source}, Deadline: callDeadline(ctx)})
-	if err != nil {
-		return false, fmt.Errorf("docker could not say whether the volume %s, which holds the folders programs keep, is there (%v)", k.mount.Source, u.redactor().Err(err))
+	var lines bytes.Buffer
+	err := u.dockerTo(ctx, "", nil, io.Discard, &cappedWriter{b: &lines, n: toolLinesCap}, "volume", "inspect", "--format", "{{.Name}}", k.mount.Source)
+	switch {
+	case err == nil:
+		return true, nil
+	case bytes.Contains(bytes.ToLower(lines.Bytes()), []byte("no such volume")):
+		return false, nil
 	}
-	return res.ExitCode == 0, nil
+	return false, u.keepToolLines(fmt.Errorf("docker could not say whether the volume %s, which holds the folders programs keep, is there (%v)", k.mount.Source, err), "look for the volume "+k.mount.Source, lines.Bytes())
 }
+
+// keptReady reads, before a snapshot's first part, whether the folders
+// programs keep are there (keptPresent) and, where they are, refuses
+// folders that hold a name no restore can write back (longNames); a
+// refusal is a keptRefused.
+func (u *updater) keptReady(ctx context.Context) error {
+	if u.config.kept == nil {
+		return nil
+	}
+	there, err := u.keptThere(ctx)
+	if err == nil && there {
+		err = u.longNames(ctx)
+	}
+	if err != nil {
+		return keptRefused{err}
+	}
+	u.keptPresent = there
+	return nil
+}
+
+// checkKept is keptReady before the stop, where a refusal stops nothing;
+// the snapshot's own after the stop stays the authority, since a name can
+// be made in between.
+func (u *updater) checkKept() error {
+	if err := u.keptReady(u.ctx); err != nil {
+		return fmt.Errorf("%v; nothing was stopped or changed", err)
+	}
+	return nil
+}
+
+// keptRefused is a refusal of the snapshot's read of the folders programs
+// keep: the update then starts the stack it stopped, as the backup does,
+// since nothing was changed.
+type keptRefused struct{ error }
+
+func (k keptRefused) Unwrap() error { return k.error }
 
 // longNames refuses folders programs keep that hold a name longer than
 // keptNameMax, which the read would archive and no restore could write
@@ -232,7 +278,8 @@ var personFolder = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // writeHomes puts the snapshot's folders programs keep back: the part
 // opened first, so one that does not open empties nothing; the kept-homes
-// volume made where it is not there yet, as compose would make it; then
+// volume made where it is not there (keptPresent, read before anything
+// was replaced), as compose would make it; then
 // everything on the mount removed and the part extracted onto it, both
 // through the stack. Each is whole or fails, so a restore run again after
 // a failure puts the part back from the start.
@@ -242,20 +289,15 @@ func (r *restorer) writeHomes() error {
 	if err != nil {
 		return err
 	}
-	if k.mount.Type == "volume" {
+	if k.mount.Type == "volume" && !r.keptPresent {
 		ctx, cancel := r.detached(composeRunTimeout)
-		_, err := r.dockerOutput(ctx, nil, "volume", "inspect", "--format", "{{.Name}}", k.mount.Source)
+		_, err = r.dockerOutput(ctx, nil, "volume", "create",
+			"--label", "com.docker.compose.project="+access.ProjectName("."),
+			"--label", "com.docker.compose.volume="+k.volume, k.mount.Source)
 		cancel()
 		if err != nil {
-			ctx, cancel := r.detached(composeRunTimeout)
-			_, err = r.dockerOutput(ctx, nil, "volume", "create",
-				"--label", "com.docker.compose.project="+access.ProjectName("."),
-				"--label", "com.docker.compose.volume="+k.volume, k.mount.Source)
-			cancel()
-			if err != nil {
-				f.Close()
-				return fmt.Errorf("docker could not make the volume %s, which holds the folders programs keep (%v)", k.mount.Source, err)
-			}
+			f.Close()
+			return fmt.Errorf("docker could not make the volume %s, which holds the folders programs keep (%v)", k.mount.Source, err)
 		}
 	}
 	free := context.WithoutCancel(r.ctx)
@@ -293,16 +335,10 @@ func (u *updater) checkRoom() error {
 		}
 		needs = append(needs, need{what, bytes})
 	}
-	if c.kept != nil {
-		// A mount that is not there yet holds nothing, and a run on it
-		// would make it.
-		there, err := u.keptThere(u.ctx)
-		if err != nil {
-			return fmt.Errorf("%v; nothing was changed", err)
-		}
-		if there {
-			measure("the folders programs keep", true, keptRoot)
-		}
+	// A mount that is not there yet holds nothing, and a run on it would
+	// make it (checkKept read which).
+	if c.kept != nil && u.keptPresent {
+		measure("the folders programs keep", true, keptRoot)
 	}
 	if c.storage == "local" {
 		measure("the storage root", false, c.dataPath)

@@ -334,7 +334,7 @@ func (u *updater) keepToolLines(failed error, what string, lines []byte) error {
 		u.toolLog = abs
 		name = abs
 	}
-	f, err := os.OpenFile(name, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600)
+	f, err := openToolLog(name)
 	if err == nil {
 		_, err = fmt.Fprintf(f, "== the stack's %s\n%s\n", what, u.redactor().Text(string(lines)))
 		err = errors.Join(err, f.Close())

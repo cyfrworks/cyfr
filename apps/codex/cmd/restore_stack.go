@@ -85,6 +85,15 @@ func (r *restorer) placeRestoredDatabase() error {
 	if err := r.makeSources(); err != nil {
 		return err
 	}
+	// Whether the folders programs keep are there is read before anything
+	// is replaced: one that cannot be told refuses the restore here.
+	if c.kept != nil {
+		there, err := r.keptThere(context.WithoutCancel(r.ctx))
+		if err != nil {
+			return err
+		}
+		r.keptPresent = there
+	}
 	if c.adapter != "sqlite" {
 		return nil
 	}

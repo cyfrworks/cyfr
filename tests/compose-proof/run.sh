@@ -3007,7 +3007,7 @@ runtime_case() {
 # longer refuses the next backup, which starts the stack again. Every file
 # here is empty but the sign-in: nothing written is large.
 kept_folder_round_trip() {
-  local volume file sign_in before after status long
+  local volume file sign_in before after status long shapes
   step "a program's sign-in in a person's kept folder comes back whole after cyfr backup, the homes volume's loss and cyfr restore"
   cli_ok homes-up up
   await_healthy
@@ -3037,6 +3037,26 @@ kept_folder_round_trip() {
     docker run --rm ${PROOF_RUN_PREFIX:+--name "$RUN-kept-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"} --network none --user 0 \
       -e LC_ALL=C -v "$volume:/k:ro" --entrypoint sh "$IMAGE" -c 'cd /k && find . -printf "%p\n" | awk "{ if (length(\$0) > n) n = length(\$0) } END { print n }"'
   }
+  # kept_shapes: folders whose own modes close them to root without
+  # DAC_OVERRIDE once tar has made or handed them over: a 0555 folder
+  # with a 0444 file, as a Go module cache keeps them; a 0000 folder with
+  # a file; a link inside a 0555 folder; one file under two names in two
+  # 0700 folders. kept_shapes_read lists them whole: every entry's owner,
+  # group, mode, type, link target and link count, each file's bytes, and
+  # whether the two names are one file.
+  kept_shapes() {
+    docker run --rm ${PROOF_RUN_PREFIX:+--name "$RUN-kept-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"} --network none --user 0 \
+      -v "$volume:/k" --entrypoint sh "$IMAGE" -c 'set -e; s=/k/0a1b/work/shapes; mkdir -p $s/gomod/mod $s/closed $s/ro $s/a $s/b
+        printf module > $s/gomod/mod/go.mod; printf closed > $s/closed/file; ln -s go.mod $s/ro/link; printf one > $s/a/one; ln $s/a/one $s/b/two
+        chown -R 40001:40001 /k/0a1b; chmod 0444 $s/gomod/mod/go.mod; chmod 0555 $s/gomod/mod $s/gomod $s/ro; chmod 0000 $s/closed; chmod 0700 $s/a $s/b'
+  }
+  kept_shapes_read() {
+    docker run --rm ${PROOF_RUN_PREFIX:+--name "$RUN-kept-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"} --network none --user 0 \
+      -v "$volume:/k:ro" --entrypoint sh "$IMAGE" -c 'set -e; cd /k/0a1b/work/shapes; find . -printf "%p %U %G %m %y %l %n\n" | sort
+        find . -type f -exec md5sum {} + | sort; [ a/one -ef b/two ] && echo "a/one and b/two are one file"'
+  }
+  kept_shapes || fail "the folders of closed modes could not be written"
+  shapes="$(kept_shapes_read)" || fail "the folders of closed modes could not be read before the backup"
   kept_long 63 || fail "the name at the limit could not be written"
   [ "$(kept_longest)" = 4095 ] || fail "the longest name under the kept root is $(kept_longest) bytes, not 4095"
   before="$(kept_file)" || fail "the sign-in could not be read before the backup"
@@ -3052,6 +3072,8 @@ kept_folder_round_trip() {
   [ "$after" = "$before" ] || fail "the sign-in reads '$after' after the restore, '$before' before the backup"
   long="$(kept_longest)"
   [ "$long" = 4095 ] || fail "the name of 4,095 bytes did not come back: the longest is $long"
+  [ "$(kept_shapes_read)" = "$shapes" ] || fail "the folders of closed modes did not come back as they were: $(diff <(printf '%s\n' "$shapes") <(kept_shapes_read) | head -n 20)"
+  ok "a 0555 folder with a 0444 file, a 0000 folder with a file, a link in a 0555 folder and one file under two names in two 0700 folders are back, each entry's owner, group, mode, link and bytes as they were"
   ok "the sign-in is back: $(printf '%s' "$after" | head -n 1) (uid, gid, mode, bytes), its bytes the same, and the name of 4,095 bytes with it"
 
   step "a name of 4,096 bytes in a person's kept folder refuses cyfr backup, which starts the stack again"

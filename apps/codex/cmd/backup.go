@@ -82,7 +82,7 @@ func runBackup(ctx context.Context, out, errOut io.Writer) error {
 		defer cancel()
 		return u.listRunning(ctx)
 	}
-	for _, step := range []func() error{u.readConfig, u.placeDatabase, u.probePostgres, listRunning, u.checkRoom} {
+	for _, step := range []func() error{u.readConfig, u.placeDatabase, u.probePostgres, listRunning, u.checkKept, u.checkRoom} {
 		if err := step(); err != nil {
 			if ctx.Err() != nil {
 				return errBackupInterrupted
@@ -248,6 +248,11 @@ type snapshotManifest struct {
 // holds the keyring. cyfr update and cyfr backup both take it.
 func (u *updater) takeSnapshot(release string, managed []string) error {
 	now := updateNow().UTC()
+	// The folders programs keep are read for what no restore could put
+	// back before any part is, so a refusal leaves no partial snapshot.
+	if err := u.keptReady(context.WithoutCancel(u.ctx)); err != nil {
+		return err
+	}
 	if err := os.Mkdir("backups", 0700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
@@ -282,7 +287,7 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	parts = append(parts, read...)
 	if c.kept != nil {
 		if err := u.readHomes(dir); err != nil {
-			return err
+			return keptRefused{err}
 		}
 		parts = append(parts, "homes")
 	}

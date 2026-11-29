@@ -482,6 +482,9 @@ type updater struct {
 	// there is one, beside the snapshot a restore puts back, else under
 	// backups/.
 	toolLog string
+	// keptPresent is whether the folders programs keep are there to read
+	// (keptReady).
+	keptPresent bool
 	// scaffold is the release's scaffold, written only after the snapshot
 	// holds every file of it that it manages.
 	scaffold scaffoldRelease
@@ -528,7 +531,7 @@ func (u *updater) run() error {
 	// Every step before the stop runs under ctx and changes no deployment
 	// state, so an interrupt or a failure here leaves the stack running on
 	// the compose file and the scaffold files as they were.
-	steps := []func() error{u.readConfig, u.placeDatabase, u.probePostgres, u.fetchScaffold, u.pull, u.readRoster, u.checkRoom}
+	steps := []func() error{u.readConfig, u.placeDatabase, u.probePostgres, u.fetchScaffold, u.pull, u.readRoster, u.checkKept, u.checkRoom}
 	for _, step := range steps {
 		if err := step(); err != nil {
 			if u.ctx.Err() != nil {
@@ -587,6 +590,11 @@ func (u *updater) run() error {
 		where := "no snapshot directory was made"
 		if u.snapshot != "" {
 			where = "the partial snapshot is " + u.snapshot
+		}
+		// Refused for the folders programs keep, nothing was changed: the
+		// stack it stopped starts again, as a backup's does.
+		if refused := (keptRefused{}); errors.As(err, &refused) {
+			return u.restartOld(fmt.Errorf("The snapshot failed: %v; %s, and nothing was changed", u.redactor().Text(err.Error()), where))
 		}
 		if unreleased := u.leaveStopped(); unreleased != "" {
 			return fmt.Errorf("The snapshot failed: %v.\n%s; %s; %s. Fix the cause and run 'cyfr update' again", u.redactor().Text(err.Error()), unreleased, u.composeAsRead(), where)

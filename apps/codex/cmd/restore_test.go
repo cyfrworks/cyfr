@@ -132,6 +132,7 @@ case "$1" in
         case "$*" in *compose.project=*) answer "network-ours-$n" ;; *) answer "network-all-$n" ;; esac ;;
     esac ;;
   rm) answer rm ;;
+  volume) answer volume ;;
   image) answer image ;;
   pull) answer pull ;;
   run)

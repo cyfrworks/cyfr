@@ -80,6 +80,41 @@ func TestAFailedExtractionKeepsItsLinesInAFileBesideTheSnapshot(t *testing.T) {
 	if _, err := readSnapshot(r.dir); err != nil {
 		t.Errorf("the snapshot no longer reads after the failed restore: %v", err)
 	}
+	// A second failed restore adds its lines to the same file.
+	if _, err := r.restore(false); err == nil {
+		t.Fatal("the second restore did not fail")
+	}
+	if n := strings.Count(read(t, logged), "== the stack's write of the folders programs keep"); n != 2 {
+		t.Errorf("%s holds %d sections after two failed restores, want 2", logged, n)
+	}
+}
+
+// The kept lines file is made new or is this account's own: a link
+// another account placed at its name is not followed, and the lines are
+// then said to be unkept, not written where it leads.
+func TestTheKeptLinesFileFollowsNoLink(t *testing.T) {
+	r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+		volume := s.addLocus()
+		keptFile(t, volume, signIn, "token-of-the-program")
+		if err := unix.Mkfifo(filepath.Join(volume, "0a1b", "programs", "mcp_1", "private.fifo"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	logged := filepath.Join(filepath.Dir(r.dir), "restore-"+filepath.Base(r.dir)+".log")
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.WriteFile(elsewhere, []byte("another's"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, logged); err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.restore(false)
+	if err == nil || !strings.Contains(err.Error(), "its programs' own lines could not be kept") {
+		t.Fatalf("restore answered %v\n%s", err, out)
+	}
+	if got := read(t, elsewhere); got != "another's" {
+		t.Errorf("the lines were written through the link: %q", got)
+	}
 }
 
 // A snapshot's part that does not open empties nothing: the volume is as
@@ -105,5 +140,34 @@ func TestAHomesPartThatDoesNotOpenLeavesTheFoldersAsTheyAre(t *testing.T) {
 	}
 	if got := read(t, filepath.Join(volume, filepath.FromSlash(signIn))); got != "signed in again since" {
 		t.Errorf("the program's sign-in reads %q after the failed restore", got)
+	}
+}
+
+// A kept bind whose folder this account cannot look for, its parent one it
+// may not search, is no folder that is not there: the backup refuses
+// before anything stops, and the folders are untouched.
+func TestABackupRefusesAKeptBindItCannotLookFor(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root searches any folder")
+	}
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.backupScaffold()
+	parent := filepath.Join(t.TempDir(), "closed")
+	kept := filepath.Join(parent, "kept")
+	keptFile(t, kept, signIn, "token-of-the-program")
+	s.addLocusBind(kept)
+	if err := os.Chmod(parent, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(parent, 0o755) })
+	out, err := s.backup()
+	if err == nil || !strings.Contains(err.Error(), "cyfr backup cannot tell whether the folder "+kept+", which holds the folders programs keep, is there (") ||
+		!strings.HasSuffix(err.Error(), "; nothing was stopped or changed") {
+		t.Fatalf("cyfr backup answered %v\n%s", err, out)
+	}
+	s.nothingStopped()
+	os.Chmod(parent, 0o755)
+	if got := read(t, filepath.Join(kept, filepath.FromSlash(signIn))); got != "token-of-the-program" {
+		t.Errorf("the program's sign-in reads %q", got)
 	}
 }

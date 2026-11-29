@@ -408,8 +408,15 @@ func (v containerView) tar(w io.Writer, args []string, stdin []byte, stderr io.W
 
 // findLong writes what find DIR -mindepth 1 -regextype posix-extended
 // -regex '.{N,}' -printf '%p\0' writes: every name under DIR of N bytes
-// or more.
+// or more. With the scenario's findlong.late, the first search finds nothing, as
+// one run before a name was made.
 func (v containerView) findLong(w io.Writer, args []string) error {
+	d := os.Getenv("FAKE_DOCKER_DIR")
+	if _, err := os.Stat(filepath.Join(d, "findlong.late")); err == nil {
+		if _, err := os.Stat(filepath.Join(d, "findlong.ran")); errors.Is(err, fs.ErrNotExist) {
+			return os.WriteFile(filepath.Join(d, "findlong.ran"), nil, 0o644)
+		}
+	}
 	re := args[slices.Index(args, "-regex")+1]
 	n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(re, ".{"), ",}"))
 	if err != nil {
