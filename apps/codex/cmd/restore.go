@@ -236,9 +236,11 @@ func readSnapshot(dir string) (*snapshotFiles, error) {
 	if s.parts[linkRegionPart] {
 		// The link service's own reader: what it refuses, the restored
 		// link service would not start on.
-		if s.region, err = link.ReadRegion(s.path(linkRegionPart)); err != nil {
+		region, err := link.ReadRegion(s.path(linkRegionPart))
+		if err != nil {
 			return nil, refuse("its %s does not hold a relay region's number, so the link could not run on it", linkRegionPart)
 		}
+		s.region = int(region)
 		compose, err := os.ReadFile(s.path("compose"))
 		if err != nil {
 			return nil, refuse("its compose file does not read (%v)", err)

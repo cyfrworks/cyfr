@@ -576,24 +576,34 @@ func TestBackupWithNoRegionHoldsNone(t *testing.T) {
 	}
 }
 
-// A region the link service would not start on fails the snapshot, as
-// that service's own reader refuses it: no snapshot.json is written, and
-// the stack that ran is started again.
-func TestBackupFailsOnARegionThatDoesNotRead(t *testing.T) {
+// A region the link service would not start on never fails a backup: the
+// snapshot is whole without the part, the command says in one line that
+// the file does not read, that the link service will not start until it
+// is removed and that this snapshot restores no region, and a restore
+// takes the snapshot.
+func TestBackupLeavesOutARegionThatDoesNotRead(t *testing.T) {
 	for name, content := range map[string]string{"no number": "eu\n", "zero": "0\n", "padded": "07\n", "two lines": "7\n7\n"} {
 		t.Run(name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
 			s.backupScaffold()
 			s.linkRegion(content)
 			out, err := s.backup()
-			if err == nil || !strings.Contains(err.Error(), "The snapshot failed: "+link.RegionFile+", where the link keeps its relay region, does not hold a region's number") || !strings.Contains(err.Error(), "The stack was started again") {
+			if err != nil {
 				t.Fatalf("cyfr backup answered %v\n%s", err, out)
 			}
-			if got := read(t, filepath.Join(s.snapshotDir(), "snapshot.json")); got != "<absent>" {
-				t.Errorf("the failed snapshot holds snapshot.json: %s", got)
+			if want := link.RegionFile + ", where the link keeps its relay region, does not read as a region's number: the link service will not start until it is removed, and this snapshot restores no region.\n"; !strings.Contains(out, want) {
+				t.Errorf("cyfr backup's output lacks %q:\n%s", want, out)
 			}
-			if !s.hasCall("ENGINE start backup") {
-				t.Errorf("the stack was not started again:\n%s", strings.Join(s.log(), "\n"))
+			dir := s.snapshotDir()
+			if got := read(t, filepath.Join(dir, linkRegionPart)); got != "<absent>" {
+				t.Errorf("the snapshot holds the region that does not read, %q", got)
+			}
+			snap, err := readSnapshot(dir)
+			if err != nil || snap.parts[linkRegionPart] || snap.region != 0 {
+				t.Errorf("cyfr restore reads the backup as %v (%v), want a whole snapshot with no region part", snap, err)
+			}
+			if !strings.Contains(out, "The stack runs again.\n") {
+				t.Errorf("the stack was not started again:\n%s", out)
 			}
 		})
 	}

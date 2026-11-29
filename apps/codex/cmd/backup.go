@@ -404,8 +404,9 @@ const (
 // started) or the volume holds no region. The file is read as the
 // snapshot reads the storage, through the stack, the volume alone mounted,
 // read only, where the link service mounts it. A region the link service
-// itself would not start on (link.ReadRegion) fails the snapshot: a
-// restore would refuse it.
+// itself would not start on (link.ReadRegion), or one that is no regular
+// file, is left out and said: a backup is never refused over that one
+// file, and a restore would refuse a snapshot that held it.
 func (u *updater) readLinkRegion(dir string) (bool, error) {
 	ctx, cancel := u.detached(composeRunTimeout)
 	defer cancel()
@@ -421,7 +422,7 @@ func (u *updater) readLinkRegion(dir string) (bool, error) {
 	}
 	folder := path.Dir(link.RegionFile)
 	config := &stackConfig{image: u.config.image, mounts: []composeMount{{Type: "volume", Source: volumes[0], Target: folder}}}
-	held := false
+	held, regular := false, true
 	err = u.runStack(context.WithoutCancel(u.ctx), stackCall{config: config, consume: func(r io.Reader) error {
 		tr := tar.NewReader(r)
 		for {
@@ -435,10 +436,10 @@ func (u *updater) readLinkRegion(dir string) (bool, error) {
 			if p != link.RegionFile {
 				continue
 			}
-			if h.Typeflag != tar.TypeReg {
-				return fmt.Errorf("%s, where the link keeps its relay region, is not a regular file", link.RegionFile)
-			}
 			held = true
+			if regular = h.Typeflag == tar.TypeReg; !regular {
+				continue
+			}
 			// A region is a few digits: what a larger file holds past
 			// them does not read as one either.
 			if err := copyTo(io.LimitReader(tr, 64), filepath.Join(dir, linkRegionPart)); err != nil {
@@ -449,8 +450,14 @@ func (u *updater) readLinkRegion(dir string) (bool, error) {
 	if err != nil || !held {
 		return false, err
 	}
-	if _, err := link.ReadRegion(filepath.Join(dir, linkRegionPart)); err != nil {
-		return false, fmt.Errorf("%s, where the link keeps its relay region, does not hold a region's number, so the link service does not start on it and no restore could put it back", link.RegionFile)
+	if regular {
+		if _, err = link.ReadRegion(filepath.Join(dir, linkRegionPart)); err == nil {
+			return true, nil
+		}
+		if err := os.Remove(filepath.Join(dir, linkRegionPart)); err != nil {
+			return false, err
+		}
 	}
-	return true, nil
+	fmt.Fprintf(u.out, "%s, where the link keeps its relay region, does not read as a region's number: the link service will not start until it is removed, and this snapshot restores no region.\n", link.RegionFile)
+	return false, nil
 }
