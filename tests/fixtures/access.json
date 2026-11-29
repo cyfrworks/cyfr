@@ -364,6 +364,7 @@
       },
       "removals": [
         "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
         "CYFR_TAILNET_NODE_ID"
       ]
     },
@@ -396,6 +397,7 @@
       },
       "removals": [
         "CADDY_ACME_EMAIL",
+        "CYFR_LINK",
         "CYFR_TAILNET_NODE_ID"
       ]
     },
@@ -2974,7 +2976,8 @@
           "published": [
             "127.0.0.1",
             4001
-          ]
+          ],
+          "tunnel": "none"
         },
         "trust": {
           "hops": 1
