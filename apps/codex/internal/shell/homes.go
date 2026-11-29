@@ -200,11 +200,13 @@ func linked(home string, rec ClientRecord) bool {
 // Join is the installation key this computer is let into the CYFR l
 // reaches by, at its private address: the one its entry there keeps, or,
 // where the list holds none there, a new one kept in a new entry with the
-// link, which moves the list's count (made). A link the entry holds is
-// replaced by l, which names the same server and port, so a link given
-// anew (its relay region chosen again) is the one kept. An entry being
-// forgotten or a folder's is refused.
-func (f Homes) Join(l link.Link) (key string, made bool, err error) {
+// link, which moves the list's count; and whether that CYFR opened here
+// before, its entry naming the account service it was opened with, as it
+// does only once that CYFR let this installation in and opened (opened).
+// A link the entry holds is replaced by l, which names the same server
+// and port, so a link given anew (its relay region chosen again) is the
+// one kept. An entry being forgotten or a folder's is refused.
+func (f Homes) Join(l link.Link) (key string, opened bool, err error) {
 	l.Role, l.Secret = link.Reach, ""
 	home := l.Public().Address(l.Port)
 	var refused error
@@ -218,7 +220,7 @@ func (f Homes) Join(l link.Link) (key string, made bool, err error) {
 			refused = fmt.Errorf("this computer lists %s as the CYFR in %s, not as one reached by its link", home, rec.Project)
 			return false
 		case held && rec.InstallKey != "":
-			key = rec.InstallKey
+			key, opened = rec.InstallKey, rec.Directory != ""
 			if rec.Link == l.String() {
 				return false
 			}
@@ -229,14 +231,14 @@ func (f Homes) Join(l link.Link) (key string, made bool, err error) {
 			refused = fmt.Errorf("this computer lists %s as a CYFR it reaches without a link", home)
 			return false
 		}
-		key, made = link.NewInstallKey(), true
+		key = link.NewInstallKey()
 		list.add(home, ClientRecord{Link: l.String(), InstallKey: key})
 		return true
 	})
 	if err := errors.Join(err, refused); err != nil {
 		return "", false, err
 	}
-	return key, made, nil
+	return key, opened, nil
 }
 
 // homesLocks holds one lock a list's path: every writer of a list in this

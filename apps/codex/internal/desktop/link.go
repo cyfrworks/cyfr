@@ -23,12 +23,13 @@ import (
 // computer's installation key there, kept from the paste on. The service
 // opens the tunnel to it under that key and asks to be let in: until the
 // CYFR lets this computer in, the chooser shows its request, as text and
-// as a QR code, with its code and check, at once where the key is new
-// (no device list holds it yet), and asks again while it shows it,
-// through that tunnel alone (request.Again). The person's Cancel there,
-// or of the account service asked about, Forget of that CYFR, a lock,
-// another CYFR opened and the app's end each close the tunnel at once,
-// with the link's role and secret (Service.unjoin). Once let in, the CYFR
+// as a QR code, with its code and check, at once where that CYFR never
+// opened here and the link only reaches, and asks again while it shows
+// it, through that tunnel alone (request.Again). The person's Cancel
+// there, or of the account service asked about, Forget of that CYFR, a
+// lock, a chooser shown anew (its first ask, Service.state), another CYFR
+// opened and the app's end each close the tunnel at once, with the link's
+// role and secret (Service.unjoin). Once let in, the CYFR
 // is opened as one elsewhere, its account
 // service read and approved as any, with every connection of the
 // device's shell, HTTP and its channel, through the tunnel (Tunnel), and
@@ -37,7 +38,9 @@ import (
 // link's token is handed to the first hello and to main as a folder's
 // is; an invitation's code to main alone, which opens its page on the
 // passkey road. Either is held from its Connect until it is handed on
-// with the proposal (routed) or the tunnel closes, whichever is first.
+// with the proposal (routed) or the tunnel closes, whichever is first;
+// the CYFR committed keeps neither (selectHome), and the shell drops the
+// token once the hello it brought is admitted (shell.Shell.admitted).
 
 // Tunnel is a tunnel to one CYFR through its link (link.Tunnel): Ask is
 // nil once that CYFR lets this computer in, and DialContext reaches its
@@ -116,12 +119,16 @@ func linkOf(address string) (l link.Link, isLink bool, refusal string) {
 // not let this computer in: the request, its QR code, drawn by the page
 // from the path's modules on a square of side size, and its code and
 // check, for a device already in to approve.
+//
+// Offline says this computer could not reach the link's relay at the last
+// ask (link.ErrRelayUnreached): the request is shown all the same.
 type joinAnswer struct {
 	Request string `json:"request"`
 	Code    string `json:"code"`
 	Check   string `json:"check"`
 	Size    int    `json:"size"`
 	Path    string `json:"path"`
+	Offline bool   `json:"offline,omitempty"`
 }
 
 // joinOf is the join answer for the installation key key.
@@ -141,10 +148,14 @@ func joinOf(key string) (*joinAnswer, error) {
 
 // connectLink is a Connect at the CYFR at home, which l reaches: its
 // entry's installation key there, its tunnel, and either its opening or,
-// until it lets this computer in, its request. A key made at this Connect
-// is on no device list, so its request is answered at once, unasked; the
-// chooser's next ask (again) asks through the tunnel kept for it and opens
-// none, so once that tunnel has closed nothing is asked.
+// until it lets this computer in, its request. A CYFR that never opened
+// here has not let this installation in as far as this computer knows,
+// so for a link that only reaches its request is answered at once,
+// unasked; a setup link's CYFR, with no person yet, lets every
+// installation in, and an invitation's lets in the installation it was
+// made for, so either asks first. The chooser's next ask (again) asks
+// through the tunnel kept for it and opens none, so once that tunnel has
+// closed nothing is asked.
 func (s *Service) connectLink(run context.Context, epoch uint64, home string, l link.Link, from shell.Row, again bool) answer {
 	if s.Tunnel == nil {
 		return answer{Error: "This app reaches no CYFR by its link."}
@@ -155,14 +166,14 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 			return answer{Error: stoppedAsking(home)}
 		}
 	} else {
-		key, made, err := s.Homes.Join(l)
+		key, opened, err := s.Homes.Join(l)
 		if err != nil {
 			return answer{Error: "This computer cannot keep the CYFR at " + home + ": " + err.Error() + "."}
 		}
 		if t, err = s.joinedTo(home, l, key); err != nil {
 			return answer{Error: "This app could not open the link to " + home + " (" + err.Error() + ")."}
 		}
-		if made {
+		if !opened && l.Role == link.Reach {
 			return joinAt(home, key)
 		}
 	}
@@ -172,6 +183,12 @@ func (s *Service) connectLink(run context.Context, epoch uint64, home string, l 
 			return answer{Error: lockedSentence}
 		case !s.stillJoining(t):
 			return answer{Error: stoppedAsking(home)}
+		case errors.Is(err, link.ErrRelayUnreached):
+			a := joinAt(home, t.key)
+			if a.Join != nil {
+				a.Join.Offline = true
+			}
+			return a
 		case !errors.Is(err, link.ErrNotLetIn):
 			return answer{Error: "The link to " + home + " did not answer (" + err.Error() + ")."}
 		}

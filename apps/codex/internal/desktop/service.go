@@ -610,6 +610,15 @@ func (s *Service) opened(home string) answer {
 }
 
 func (s *Service) state(_ context.Context, epoch uint64, _ request) answer {
+	// A chooser's first ask: no page shows a link's request any more, so
+	// the tunnel kept for one closes (unjoin), however the page before it
+	// went, by the rail, a reload or its loss.
+	s.mu.Lock()
+	j := s.joining
+	s.mu.Unlock()
+	if j != nil {
+		s.unjoin(j.home)
+	}
 	a := s.shown()
 	a.Epoch = epoch
 	return a
@@ -1042,7 +1051,10 @@ func (s *Service) selectHome(run context.Context, epoch uint64, sel *shell.Selec
 		s.pages.Reachable = s.here.Answers
 	}
 	s.Tell(Message{Type: TypeOpened, Home: home, Attempt: proposal.Attempt})
+	// What the device's pages serve keeps no setup token or invitation
+	// code: main has them, with the proposal.
 	s.committed = proposal
+	s.committed.Setup, s.committed.Invite = "", ""
 	s.changed()
 	s.voidOffer()
 	return s.opened(home)

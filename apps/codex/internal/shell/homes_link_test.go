@@ -12,6 +12,7 @@ import (
 
 	"github.com/tailscale/tailcat"
 
+	"github.com/cyfr/codex/internal/account"
 	"github.com/cyfr/codex/internal/link"
 )
 
@@ -55,9 +56,9 @@ func TestJoinKeepsOneInstallationKeyFromTheFirstPaste(t *testing.T) {
 	reach, setup := linkOf(t, ""), linkOf(t, "setup")
 	home := reach.Public().Address(reach.Port)
 
-	key, made, err := f.Join(setup)
-	if err != nil || !made {
-		t.Fatal(made, err)
+	key, opened, err := f.Join(setup)
+	if err != nil || opened {
+		t.Fatal(opened, err)
 	}
 	if _, err := link.ParseInstallKey(key); err != nil {
 		t.Fatalf("Join answered %q: %v", key, err)
@@ -70,8 +71,8 @@ func TestJoinKeepsOneInstallationKeyFromTheFirstPaste(t *testing.T) {
 	if strings.Contains(string(raw), setup.Secret) {
 		t.Fatalf("the list keeps the setup token: %s", raw)
 	}
-	if again, made, err := f.Join(reach); err != nil || again != key || made {
-		t.Fatalf("a second Join answered %q, made %v, %v", again, made, err)
+	if again, opened, err := f.Join(reach); err != nil || again != key || opened {
+		t.Fatalf("a second Join answered %q, opened %v, %v", again, opened, err)
 	}
 	if l := listOf(t, f); l.Generations != 1 {
 		t.Fatalf("a second Join moved the count: %+v", l)
@@ -89,11 +90,22 @@ func TestJoinKeepsOneInstallationKeyFromTheFirstPaste(t *testing.T) {
 	if moved.String() == reach.String() || moved.Public() != reach.Public() {
 		t.Fatal("the link given anew is not another link of the same server")
 	}
-	if again, made, err := f.Join(moved); err != nil || again != key || made {
-		t.Fatalf("a link given anew answered %q, made %v, %v", again, made, err)
+	if again, opened, err := f.Join(moved); err != nil || again != key || opened {
+		t.Fatalf("a link given anew answered %q, opened %v, %v", again, opened, err)
 	}
 	if l := listOf(t, f); len(l.Homes) != 1 || l.Homes[home].Link != moved.String() || l.Homes[home].InstallKey != key {
 		t.Fatalf("a link given anew left the list %+v", l)
+	}
+	// Opened once, its entry names its account service: Join says so.
+	sel, err := f.Select(home, account.DefaultDirectory, true, Typed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sel.Commit("https://cyfr.run"); err != nil {
+		t.Fatal(err)
+	}
+	if again, opened, err := f.Join(moved); err != nil || again != key || !opened {
+		t.Fatalf("a Join after the CYFR opened answered %q, opened %v, %v", again, opened, err)
 	}
 
 	if err := f.Update(func(l *HomeList) bool {
@@ -109,7 +121,7 @@ func TestJoinKeepsOneInstallationKeyFromTheFirstPaste(t *testing.T) {
 	}
 
 	folder := Homes(filepath.Join(t.TempDir(), "homes.json"))
-	sel, _ := folder.SelectLocal(home, "/srv/cyfr", Typed)
+	sel, _ = folder.SelectLocal(home, "/srv/cyfr", Typed)
 	if err := sel.Commit(""); err != nil {
 		t.Fatal(err)
 	}

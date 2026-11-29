@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tailscale/tailcat"
 )
 
 // An installation key reads back as itself, and a zero key, a key in
@@ -280,5 +282,101 @@ func TestInstallationLinksNoProbe(t *testing.T) {
 				t.Errorf("the %s binary links %s", goos, b)
 			}
 		}
+	}
+}
+
+// relayedAt is the vector link's server with its relay at 127.0.0.1:port.
+func relayedAt(t *testing.T, port int) Link {
+	t.Helper()
+	l, err := ParseLink(readVectors(t).Links[0].Text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ci, err := tailcat.ParseAddr(l.Tailcat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range ci.Region[0].Nodes {
+		n.IPv4, n.IPv6, n.DERPPort = "127.0.0.1", "", port
+	}
+	l.Tailcat = ci.Addr()
+	return l
+}
+
+// The relay a tunnel asks after an unanswered ask is the one its link's
+// own address names, at its IPv4 address and relay port: it answers while
+// something listens there and not once nothing does.
+func TestTheRelayIsAskedWhereTheLinkNamesIt(t *testing.T) {
+	l, err := ParseLink(readVectors(t).Links[0].Text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := relayOf(l.Tailcat); err != nil || got != "192.0.2.1:443" {
+		t.Fatalf("the vector's relay reads as %q, %v", got, err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	tun, err := OpenTunnel(relayedAt(t, port), NewInstallKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tun.Close()
+	if err := tun.relayAnswers(context.Background()); err != nil {
+		t.Fatalf("a relay that listens did not answer: %v", err)
+	}
+	ln.Close()
+	if err := tun.relayAnswers(context.Background()); err == nil {
+		t.Fatal("a relay that refuses answered")
+	}
+}
+
+// An ask whose relay refuses every connection says so (ErrRelayUnreached),
+// not that the server has not let this installation in.
+func TestAnAskWhoseRelayRefusesSaysSo(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	tun, err := OpenTunnel(relayedAt(t, port), NewInstallKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tun.Close()
+	if err := tun.Ask(context.Background()); !errors.Is(err, ErrRelayUnreached) || errors.Is(err, ErrNotLetIn) {
+		t.Fatalf("the ask answered %v", err)
+	}
+}
+
+// Closing the tunnel ends an ask in flight at once, not after its ten
+// seconds.
+func TestACloseEndsAnAskInFlight(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	tun, err := OpenTunnel(relayedAt(t, ln.Addr().(*net.TCPAddr).Port), NewInstallKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := make(chan error, 1)
+	began := time.Now()
+	go func() { asked <- tun.Ask(context.Background()) }()
+	time.Sleep(500 * time.Millisecond) // sleep-ok: the ask under way before the close; its end is what is measured
+	tun.Close()
+	select {
+	case err := <-asked:
+		if !errors.Is(err, net.ErrClosed) || time.Since(began) > 5*time.Second {
+			t.Fatalf("the ask ended %v after %v", err, time.Since(began))
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("the ask ran on after the close")
 	}
 }

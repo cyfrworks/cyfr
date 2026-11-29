@@ -865,6 +865,7 @@ test("a link's CYFR not letting this computer in shows its request and asks agai
   assert.equal($("request").textContent, join.join.request)
   assert.equal($("code").textContent, "0123 4567 89ab cdef")
   assert.equal($("check").textContent, "fedcba98")
+  assert.equal($("relay").hidden, true, "the relay reached")
   const [svg] = $("qr").children
   assert.equal(svg.attributes.viewBox, "0 0 29 29")
   assert.deepEqual(svg.children.map((c) => [c.tag, c.attributes.d ?? c.attributes.width]), [["rect", "29"], ["path", "M4 4h1v1h-1z"]])
@@ -891,4 +892,15 @@ test("Cancel of the account service a CYFR names tells cyfr, which closes a link
   assert.deepEqual(went.asked.at(-1), ["/bootstrap/cancel", {cyfr: PRIVATE}])
   assert.equal($("notice").textContent, "Nothing was sent to that account service.")
   assert.equal($("confirm").hidden, true)
+})
+
+test("a link's request whose relay this computer cannot reach says so beside it", async () => {
+  const PRIVATE = "http://h-xeypbemm44chehc5.localhost:4000"
+  const join = {cyfr: PRIVATE, join: {request: "cyfr-join/1/" + "ab".repeat(32), code: "0123456789abcdef", check: "fedcba98", size: 29,
+    path: "M4 4h1v1h-1z", offline: true}}
+  const {$} = await chooser("", {}, join)
+  $("address").value = "cyfr://link/1/4000/tcabc"
+  $("connect").fire("submit")
+  await settled()
+  assert.deepEqual([$("join").hidden, $("relay").hidden], [false, false])
 })

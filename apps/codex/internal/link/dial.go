@@ -26,7 +26,9 @@ import (
 // Its network use is the pinned tailcat library's as a client of a
 // self-contained address, which names its relay region whole, so nothing
 // fetches a region list: the region's relay on 443 and its STUN, and a
-// network check every 5 minutes and on a network change. It advertises its
+// network check every 5 minutes and on a network change; and, after an ask
+// the server did not answer, one TCP connection to that relay's host and
+// port, closed at once (relayAnswers). It advertises its
 // own interface addresses and the public address STUN sees to the server
 // alone, inside the tunnel's encrypted discovery messages, so that the
 // server, which tells an installation none of its own (name.go), can reach
@@ -48,14 +50,22 @@ const (
 )
 
 // pingWithin bounds one check: a connection through the tunnel to the
-// server's port, closed at once.
-const pingWithin = 10 * time.Second
+// server's port, closed at once. relayWithin bounds the connection to the
+// relay after an unanswered ask.
+const (
+	pingWithin  = 10 * time.Second
+	relayWithin = 5 * time.Second
+)
 
 // ErrNotLetIn is a server's silence to an installation not on its device
-// list: the tunnel did not open within the ask's time. tailcat's ask does
-// not say whether its relay was reached, so a relay out of reach, with no
-// network for one, reads the same.
-var ErrNotLetIn = errors.New("the CYFR has not let this installation in")
+// list: the tunnel did not open within the ask's time, its relay reached.
+// ErrRelayUnreached is an unanswered ask whose relay this computer cannot
+// open a connection to, with no network for one: tailcat's ask says
+// neither, so the relay is asked apart (relayAnswers).
+var (
+	ErrNotLetIn       = errors.New("the CYFR has not let this installation in")
+	ErrRelayUnreached = errors.New("this computer cannot reach the link's relay")
+)
 
 // NewInstallKey is a new installation key for one server: a tailcat client
 // key in its text form, privkey:<64 hex>, which the installation keeps in
@@ -94,6 +104,7 @@ type Tunnel struct {
 	key    key.NodePrivate
 	port   uint16
 	host   string
+	relay  string
 	every  time.Duration
 	misses int
 
@@ -115,7 +126,11 @@ func OpenTunnel(l Link, keyText string) (*Tunnel, error) {
 	if err := selfContained(string(l.Tailcat)); err != nil {
 		return nil, err
 	}
-	t := &Tunnel{server: l.Tailcat, key: k, port: uint16(l.Port), host: Host(l), every: PingEvery, misses: Misses,
+	relay, err := relayOf(l.Tailcat)
+	if err != nil {
+		return nil, err
+	}
+	t := &Tunnel{server: l.Tailcat, key: k, port: uint16(l.Port), host: Host(l), relay: relay, every: PingEvery, misses: Misses,
 		stop: make(chan struct{}), done: make(chan struct{})}
 	t.client = t.newClient()
 	return t, nil
@@ -127,6 +142,51 @@ func OpenTunnel(l Link, keyText string) (*Tunnel, error) {
 // spell it: with the port, 80 included.
 func Host(l Link) string {
 	return net.JoinHostPort(l.Public().Name()+".localhost", strconv.Itoa(l.Port))
+}
+
+// relayOf is the host and port of the relay the self-contained address a
+// names, as its client dials it: its region's first node that relays, at
+// its IPv4 address, else its IPv6 one, else its name, and its relay port,
+// 443 where it names none.
+func relayOf(a tailcat.Addr) (string, error) {
+	ci, err := tailcat.ParseAddr(a)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range ci.Region {
+		for _, n := range r.Nodes {
+			if n.STUNOnly {
+				continue
+			}
+			host := n.HostName
+			if ip := net.ParseIP(n.IPv6); ip != nil {
+				host = n.IPv6
+			}
+			if ip := net.ParseIP(n.IPv4); ip != nil {
+				host = n.IPv4
+			}
+			port := n.DERPPort
+			if port == 0 {
+				port = 443
+			}
+			return net.JoinHostPort(host, strconv.Itoa(port)), nil
+		}
+	}
+	return "", errors.New("its address names no relay")
+}
+
+// relayAnswers is nil when a TCP connection to the link's relay opens
+// within relayWithin: one connection, closed at once, to a host the
+// tunnel uses already.
+func (t *Tunnel) relayAnswers(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, relayWithin)
+	defer cancel()
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "tcp", t.relay)
+	if err != nil {
+		return err
+	}
+	return conn.Close()
 }
 
 func (t *Tunnel) newClient() *tailcat.Client {
@@ -145,18 +205,37 @@ func (t *Tunnel) current() (*tailcat.Client, error) {
 }
 
 // Ask announces the installation to the server and waits for the server
-// to answer it, up to ten seconds (tailcat's own bound) or ctx's end:
-// nil once the server has let it in, ErrNotLetIn when it said nothing,
-// as it says nothing to a key not on its device list. Once let in, the
-// tunnel checks its server from here on (watch).
+// to answer it, up to ten seconds (tailcat's own bound), ctx's end or the
+// tunnel's close: nil once the server has let it in, ErrNotLetIn when it
+// said nothing, as it says nothing to a key not on its device list, or
+// ErrRelayUnreached when its relay cannot be reached either. A close ends
+// it at once with net.ErrClosed. Once let in, the tunnel checks its server
+// from here on (watch).
 func (t *Tunnel) Ask(ctx context.Context) error {
 	c, err := t.current()
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-t.stop:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 	if _, err := c.Ping(ctx); err != nil {
+		select {
+		case <-t.stop:
+			return net.ErrClosed
+		default:
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if relay := t.relayAnswers(ctx); relay != nil {
+			return fmt.Errorf("%w (%v)", ErrRelayUnreached, relay)
 		}
 		return fmt.Errorf("%w (%v)", ErrNotLetIn, err)
 	}

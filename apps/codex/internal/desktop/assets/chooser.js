@@ -35,12 +35,13 @@ function state(wait){return ask("/bootstrap/state",{}).then(r=>r.status===403&&w
 // while it shows, the same Connect is asked again (again), through the
 // tunnel cyfr keeps for that request alone, until the CYFR lets this
 // computer in or the person cancels, which cyfr is told (cancel): an ask
-// the CYFR does not answer takes the link's ten seconds.
+// the CYFR does not answer takes the link's ten seconds. Where cyfr could
+// not reach the link's relay (offline), the page says so beside it.
 let joinAt=null,joinNo=0,joinHome="";
 function draw(j){const n="http://www.w3.org/2000/svg",svg=document.createElementNS(n,"svg"),bg=document.createElementNS(n,"rect"),dark=document.createElementNS(n,"path");
 svg.setAttribute("viewBox","0 0 "+j.size+" "+j.size);svg.setAttribute("shape-rendering","crispEdges");svg.setAttribute("role","img");svg.setAttribute("aria-label","This computer's request as a QR code");
 bg.setAttribute("width",j.size);bg.setAttribute("height",j.size);bg.setAttribute("fill","#fff");dark.setAttribute("d",j.path);dark.setAttribute("fill","#000");svg.append(bg,dark);$("qr").replaceChildren(svg)}
-function joined(a){joinHome=a.cyfr;$("joining").textContent=a.cyfr;$("request").textContent=a.join.request;$("code").textContent=a.join.code.replace(/(.{4})(?=.)/g,"$1 ");$("check").textContent=a.join.check;draw(a.join);
+function joined(a){joinHome=a.cyfr;$("joining").textContent=a.cyfr;$("request").textContent=a.join.request;$("code").textContent=a.join.code.replace(/(.{4})(?=.)/g,"$1 ");$("check").textContent=a.join.check;$("relay").hidden=!a.join.offline;draw(a.join);
 const at=joinAt,no=++joinNo;setTimeout(()=>{if(at===joinAt&&no===joinNo)post("/bootstrap/connect",Object.assign({again:true},at)).then(a=>{if(at===joinAt&&no===joinNo)connected(a)})},3000)}
 function unjoin(){joinAt=null;joinNo++}
 function show(a,told){say(a.error||told);asked=a.confirm?a:null;const stay=!!(a.next&&(passkey||told)),join=!!(a.join&&joinAt);if(!join)unjoin();$("join").hidden=!join;if(join)joined(a);$("confirm").hidden=!asked;$("choose").hidden=!!asked||stay||join;$("road").hidden=!stay;
