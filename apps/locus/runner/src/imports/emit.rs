@@ -5,15 +5,18 @@
 //! checks, masks, numbers and pushes it on the stream the attempt was
 //! opened on, answering the JSON the guest's `emit` returns. An event past
 //! the node's `max_request_size` is refused here as a `resource_limit`,
-//! before it crosses the wire that would refuse its body; a call CYFR does
-//! not answer is a `dispatch_error`. A formula's invoke `emit` is the same
-//! call (`emit`).
+//! before it crosses the wire that would refuse its body. A call whose
+//! answer was lost is never posted again, since CYFR may already have
+//! pushed and charged its event, and is `uncertain`; any other call CYFR
+//! does not answer is a `dispatch_error`. A formula's invoke `emit` is the
+//! same call (`emit`).
 
 use serde_json::Value;
 
 use super::formula::Kind;
 use super::{Guest, Run, args, catalyst, ended, error_json};
 use crate::host::{Outcome, Reading};
+use crate::words;
 
 impl catalyst::cyfr::emit::events::Host for Guest {
     async fn emit(&mut self, event: String) -> wasmtime::Result<String> {
@@ -41,6 +44,9 @@ pub async fn emit(run: &Run, event: String) -> wasmtime::Result<String> {
         .call("push_deltas", args([("deltas", Value::Array(vec![delta]))]))
         .await;
     ended("push_deltas", &outcome)?;
+    if let Outcome::Uncertain = outcome {
+        return Ok(error_json(Kind::Uncertain.name(), words::UNCERTAIN));
+    }
     if let Outcome::Answered(Reading::Ok(replies)) = &outcome
         && let Value::Array(replies) = replies.value()
         && let [Value::String(reply)] = replies.as_slice()

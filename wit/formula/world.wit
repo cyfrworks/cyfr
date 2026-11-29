@@ -52,8 +52,10 @@ interface invoke {
     /// its subscribers (SSE clients, LiveView, CLI) read. The call returns
     /// once the host has answered: it checks, masks and numbers the event
     /// as for `cyfr:emit/events.emit`. The wait for that answer is bounded
-    /// by the host call timeout of 30 seconds, and a lost answer is asked
-    /// for once more; an emit that gets no answer returns an error.
+    /// by the host call timeout of 30 seconds. A lost answer is never asked
+    /// for again, since the host may already have pushed the event, and
+    /// returns an `uncertain` error; any other unanswered emit returns an
+    /// error too.
     /// Response: {"ok": true, "sequence": "N.n"}, {"ok": true} when a
     /// streamed delta's text is held back, or {"error": {...}}
     emit: func(json-event: string) -> string;

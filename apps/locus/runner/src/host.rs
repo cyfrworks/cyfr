@@ -45,8 +45,6 @@ pub enum Retry {
     Idempotent,
     /// Asked again: a second close of the same outcome is the first's.
     Outcome,
-    /// Asked again as the same batch.
-    Batch,
     /// Asked again under the same key.
     Keyed,
     /// Never asked again: its effect may have happened.
@@ -60,7 +58,7 @@ const CALLBACKS: [(&str, Retry, u64); 16] = [
     ("renew", Retry::Idempotent, 30_000),
     ("complete", Retry::Outcome, 30_000),
     ("fail", Retry::Outcome, 30_000),
-    ("push_deltas", Retry::Batch, 30_000),
+    ("push_deltas", Retry::Never, 30_000),
     ("oauth_token", Retry::Never, 30_000),
     ("take_rate", Retry::Never, 30_000),
     ("fetch_artifact", Retry::Idempotent, 30_000),
