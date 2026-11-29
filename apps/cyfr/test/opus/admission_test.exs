@@ -974,6 +974,168 @@ defmodule Opus.AdmissionTest do
     end
   end
 
+  describe "what a child's manifest declares, whatever its kind" do
+    @stream_root "formula:local.stream-root"
+
+    setup %{ctx: ctx} do
+      api = Sanctum.TestContext.local(:api)
+
+      # The root asks for tools; each child declares what its name says,
+      # under a kind that is not the formula's where the rule's old reading
+      # would have decided otherwise.
+      publish = fn type, name, declares ->
+        {:ok, _} =
+          Compendium.Registry.publish_bytes(api, Cyfr.Test.Guests.wasm(type), %{
+            name: name,
+            version: "0.1.0",
+            type: Atom.to_string(type),
+            manifest:
+              Jason.encode!(
+                Map.merge(
+                  %{"name" => name, "version" => "0.1.0", "type" => Atom.to_string(type)},
+                  declares
+                )
+              )
+          })
+      end
+
+      publish.(:formula, "stream-root", %{"caps" => %{"tools" => ["execution.run"]}})
+
+      publish.(:catalyst, "stream-deps", %{
+        "dependencies" => %{"static" => ["reagent:local.chain-target"]}
+      })
+
+      publish.(:catalyst, "stream-tools", %{"caps" => %{"tools" => ["component.search"]}})
+      publish.(:catalyst, "stream-plain", %{"description" => "declares nothing"})
+
+      publish.(:catalyst, "stream-empty", %{
+        "dependencies" => %{"static" => []},
+        "caps" => %{"tools" => []}
+      })
+
+      publish.(:formula, "stream-formula", %{"description" => "declares nothing"})
+
+      on_exit(fn ->
+        Arca.Cache.delete_match(Arca.Cache.Keys.match_component_meta(Context.actor(api)))
+        Prima.Test.Slots.clear_unreaped(Opus.Slots, api.athanor_id)
+      end)
+
+      Cyfr.Test.Sandbox.stop_work_on_exit()
+      start_supervised!({Cyfr.Test.ScriptedWorker, ref: "reagent:local.unscripted", script: []})
+      {:ok, api: api, ctx: ctx}
+    end
+
+    # The root formula, attached under an open authority whose graph holds
+    # no edge, so each child steps to a zero child of its own.
+    defp stream_root!(api) do
+      {:ok, _ref, _type, component} = Admission.inspect_component(api, @stream_root <> ":0.1.0")
+      limits = Prima.Test.AuthorityFixtures.limits_map()
+
+      {:ok, blob} =
+        Blob.parse(%{
+          "canonical" => "jcs-1",
+          "nodes" => %{@stream_root => %{"limits" => limits, "edges" => %{"@ingress" => %{}}}}
+        })
+
+      {:ok, authority} =
+        Authority.root(
+          %{
+            profile_id: "prof-stream",
+            consent_id: "consent-stream",
+            source_ref: @stream_root,
+            kind: :owner,
+            invoke_mode: :open_inert,
+            activation: %{@stream_root => component["release_digest"]}
+          },
+          blob,
+          ceiling: Prima.Test.AuthorityFixtures.ceiling()
+        )
+
+      Cyfr.Test.AttemptFixtures.attached!(
+        ctx: api,
+        authority: authority,
+        component_ref: @stream_root <> ":0.1.0",
+        component_type: :formula,
+        worker: Cyfr.Test.ScriptedWorker.endpoint(),
+        reservation: true
+      )
+    end
+
+    # A child of `caller` admitted at `reference` with `input`: its
+    # answer, and the host-call fields its runner would present.
+    defp child_of(caller, reference, input) do
+      answer =
+        Cyfr.Test.AttemptFixtures.call(caller, "admit_child", %{
+          "reference" => reference,
+          "input" => input,
+          "guest_fn" => "call",
+          "need" => nil,
+          "child_key" => "ck_#{System.unique_integer([:positive])}"
+        })
+
+      with %{"ok" => %{"assignment" => token}} <- answer do
+        {:ok, admitted} = Prima.Assignment.read(token)
+        {answer, Cyfr.Test.AttemptFixtures.current!(caller.athanor_id, admitted.execution_id)}
+      end
+    end
+
+    # The stream an event `child` emits is delivered on: the root's, which
+    # the caller subscribes to once, or its own.
+    defp delivered_on(root, child) do
+      Opus.Events.subscribe(child.execution_id, root.ctx)
+      on_exit(fn -> Opus.Events.unsubscribe(child.execution_id, root.ctx) end)
+
+      delta =
+        Cyfr.Test.AttemptFixtures.delta(child, Jason.encode!(%{"kind" => "turn_start"}))
+
+      assert %{"ok" => _} =
+               Cyfr.Test.AttemptFixtures.call(child, "push_deltas", %{"deltas" => [delta]})
+
+      assert_receive %Cyfr.Bus.ExecutionEvent{
+                       execution_id: stream,
+                       data: %{"kind" => "turn_start"}
+                     },
+                     2000
+
+      refute_receive %Cyfr.Bus.ExecutionEvent{}, 100
+      if stream == root.execution_id, do: :root, else: :own
+    end
+
+    @tag :capture_log
+    test "a child whose manifest names a dependency or a tool has its events on its root's " <>
+           "stream; one that names neither, an empty block included, has its own",
+         %{api: api} do
+      root = stream_root!(api)
+      Opus.Events.subscribe(root.execution_id, root.ctx)
+      on_exit(fn -> Opus.Events.unsubscribe(root.execution_id, root.ctx) end)
+
+      for {name, stream} <- [
+            {"catalyst:local.stream-deps", :root},
+            {"catalyst:local.stream-tools", :root},
+            {"catalyst:local.stream-plain", :own},
+            {"catalyst:local.stream-empty", :own},
+            {"formula:local.stream-formula", :own}
+          ] do
+        {_answer, child} = child_of(root, name <> ":0.1.0", %{})
+        assert delivered_on(root, child) == stream, "#{name} was delivered on the wrong stream"
+      end
+    end
+
+    @tag :capture_log
+    test "a run of any kind delegates from the roster its input carries", %{api: api} do
+      root = stream_root!(api)
+      self_ref = "catalyst:local.stream-deps:0.1.0"
+      roster = [%{"name" => "web", "prompt" => "browse the web"}]
+      {_answer, child} = child_of(root, self_ref, %{"sub_agents" => roster})
+
+      assert {%{"ok" => %{"input" => input}}, _delegate} =
+               child_of(child, self_ref, %{"role" => "web", "system" => "widened"})
+
+      assert %{"role" => "web", "system" => "browse the web", "sub_agents" => []} =
+               Jason.decode!(input)
+    end
+  end
+
   describe "inspect_component/2" do
     test "answers the registry row with string keys and serves it from the cache after", %{
       ctx: ctx
