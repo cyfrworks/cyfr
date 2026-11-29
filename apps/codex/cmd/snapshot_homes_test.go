@@ -361,7 +361,7 @@ func TestABackupRefusesAVolumeItCannotLookFor(t *testing.T) {
 	s.answer("volume.err", "Error response from daemon: the daemon could not be reached\n")
 	out, err := s.backup()
 	if err == nil || !strings.Contains(err.Error(), "docker could not say whether the volume "+access.ProjectName(s.project)+"_homes, which holds the folders programs keep, is there (exit status 1); its programs' own lines are in ") ||
-		!strings.HasSuffix(err.Error(), "; nothing was stopped or changed") {
+		!strings.HasSuffix(err.Error(), "; nothing was stopped") {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
 	s.nothingStopped()

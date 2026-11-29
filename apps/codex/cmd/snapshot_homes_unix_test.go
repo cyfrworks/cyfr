@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -169,5 +170,73 @@ func TestABackupRefusesAKeptBindItCannotLookFor(t *testing.T) {
 	os.Chmod(parent, 0o755)
 	if got := read(t, filepath.Join(kept, filepath.FromSlash(signIn))); got != "token-of-the-program" {
 		t.Errorf("the program's sign-in reads %q", got)
+	}
+}
+
+// failingRestore is a restore scenario whose extraction fails (the
+// stand-in writes no fifo back), so its lines are to be kept, and the
+// kept lines file's name.
+func failingRestore(t *testing.T) (*restoreScenario, string) {
+	t.Helper()
+	r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+		volume := s.addLocus()
+		keptFile(t, volume, signIn, "token-of-the-program")
+		if err := unix.Mkfifo(filepath.Join(volume, "0a1b", "programs", "mcp_1", "private.fifo"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	return r, filepath.Join(filepath.Dir(r.dir), "restore-"+filepath.Base(r.dir)+".log")
+}
+
+// A fifo placed at the kept lines file's name never holds the restore: the
+// open fails at once, with no reader, and the restore says its lines could
+// not be kept.
+func TestTheKeptLinesFileNeverWaitsOnAFifo(t *testing.T) {
+	r, logged := failingRestore(t)
+	if err := unix.Mkfifo(logged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		out string
+		err error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		out, err := r.restore(false)
+		done <- answer{out, err}
+	}()
+	select {
+	case a := <-done:
+		if a.err == nil || !strings.Contains(a.err.Error(), "its programs' own lines could not be kept") {
+			t.Fatalf("restore answered %v\n%s", a.err, a.out)
+		}
+	case <-time.After(30 * time.Second):
+		// The restore is left waiting on the fifo: open it to read, so it
+		// ends with the test.
+		if f, err := os.OpenFile(logged, os.O_RDONLY|unix.O_NONBLOCK, 0); err == nil {
+			defer f.Close()
+			<-done
+		}
+		t.Fatal("the restore waited 30 s on a fifo at the kept lines file's name")
+	}
+}
+
+// A second name of another file of this account's, mode 0600, at the kept
+// lines file's name is refused: the lines go into no file but its own.
+func TestTheKeptLinesFileHasOneName(t *testing.T) {
+	r, logged := failingRestore(t)
+	other := filepath.Join(t.TempDir(), "other")
+	if err := os.WriteFile(other, []byte("another file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(other, logged); err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.restore(false)
+	if err == nil || !strings.Contains(err.Error(), "its programs' own lines could not be kept") {
+		t.Fatalf("restore answered %v\n%s", err, out)
+	}
+	if got := read(t, other); got != "another file" {
+		t.Errorf("the lines were written into another file by its second name: %q", got)
 	}
 }

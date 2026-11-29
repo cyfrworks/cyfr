@@ -193,10 +193,14 @@ func (u *updater) keptReady(ctx context.Context) error {
 // the snapshot's own after the stop stays the authority, since a name can
 // be made in between.
 func (u *updater) checkKept() error {
-	if err := u.keptReady(u.ctx); err != nil {
-		return fmt.Errorf("%v; nothing was stopped or changed", err)
+	err := u.keptReady(u.ctx)
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, new(linesKept)):
+		return fmt.Errorf("%v; nothing was stopped", err)
 	}
-	return nil
+	return fmt.Errorf("%v; nothing was stopped or changed", err)
 }
 
 // keptRefused is a refusal of the snapshot's read of the folders programs

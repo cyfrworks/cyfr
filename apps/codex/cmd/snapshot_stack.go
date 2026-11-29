@@ -342,8 +342,15 @@ func (u *updater) keepToolLines(failed error, what string, lines []byte) error {
 	if err != nil {
 		return fmt.Errorf("%w; its programs' own lines could not be kept (%v)", failed, err)
 	}
-	return fmt.Errorf("%w; its programs' own lines are in %s", failed, name)
+	return linesKept{fmt.Errorf("%w; its programs' own lines are in %s", failed, name)}
 }
+
+// linesKept is a failure whose programs' own lines a file now holds, so a
+// refusal before anything stops says nothing was stopped, not that nothing
+// was changed.
+type linesKept struct{ error }
+
+func (l linesKept) Unwrap() error { return l.error }
 
 // progress is when a run through the stack last took or gave bytes.
 type progress struct {
