@@ -264,10 +264,7 @@ defmodule Sanctum.Link do
   """
   @spec code(ClientIp.peer()) :: %{code: String.t(), check: String.t()}
   def code(peer) do
-    digest =
-      Base.encode16(:crypto.hash(:sha256, @join <> Base.decode16!(peer, case: :lower)),
-        case: :lower
-      )
+    digest = Prima.Digest.sha256_hex(@join <> Base.decode16!(peer, case: :lower))
 
     %{code: binary_part(digest, 0, 16), check: binary_part(digest, 16, 8)}
   end
