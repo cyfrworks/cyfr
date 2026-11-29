@@ -15,6 +15,8 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
+	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
@@ -132,33 +134,54 @@ func TestABodyThatDoesNotArriveWholeWithinItsTimeIsAnswered408(t *testing.T) {
 //     percent-encoded letter, and an absolute-form target on either route:
 //     Plug.Router matches them, Go answers 404 and closes;
 //   - chunked beside a Content-Length, and two equal Content-Length
-//     headers: Bandit answers 400 before the plug runs, Go reads the body
-//     and serves the request;
+//     headers: Bandit answers 400 before the plug runs; Go reads the body
+//     and serves the request (here a signed pool request, answered with the
+//     keeper's report);
 //   - a request line of 10,100 bytes, a header of 10,100 and 61 headers,
-//     within MaxHeaderBytes: Bandit answers 414 or 431, Go serves them.
+//     within MaxHeaderBytes: Bandit answers 414 or 431, Go serves them;
+//   - an Expect header other than 100-continue: net/http answers 417 before
+//     the handler sees the request, signed or not, where Elixir serves a
+//     signed one and answers an unsigned one 401;
+//   - no Host: both refuse it 400, in their own words;
+//   - an HTTP/2.0 version line that is no preface: Go answers 505, Bandit
+//     400.
 func TestTheSpellingsAndFramingsGoAnswersOtherwiseThanElixir(t *testing.T) {
-	addr, _ := doorListener(t)
+	key := runtimetest.NewServiceKey(t, testService)
+	report := protocol.Report{Boot: strings.Repeat("a", 32), Wall: "given"}
+	addr, _ := bareListener(t, key.Hex, &reportKeeper{asked: make(chan protocol.Request, 16),
+		answer: func(req protocol.Request) (any, error) { return protocol.NewReported(req.ID, report), nil }})
+	worker, _ := macenvelope.DecodeRoot(key.Hex)
+	body := `{"v":1,"after":41}`
+	signed := poolHeader(t, macenvelope.Label("runtime")+"/pool", locuspool.HeldPoolKey(worker), time.Now().UnixMilli(), []byte(body))
+	auth := workerwire.AuthHeader + ": " + signed + "\r\n"
 	headers := strings.Repeat("X-Many: x\r\n", 61)
+	const reported = `{"v":1,"report":`
 	for _, c := range []struct {
 		why, request string
 		status       int
-		body         string
+		body         string // the answer, or with prefix its start, or with any nothing checked
+		prefix, any  bool
 		closes       bool
 	}{
-		{"the pool route with a trailing slash", "POST /locus/v1/pool/ HTTP/1.1\r\nHost: w\r\nContent-Length: 0\r\n\r\n", 404, notFoundAnswer, true},
-		{"the pool route with doubled slashes", "POST //locus/v1/pool HTTP/1.1\r\nHost: w\r\nContent-Length: 0\r\n\r\n", 404, notFoundAnswer, true},
-		{"the pool route with an inner doubled slash", "POST /locus//v1/pool HTTP/1.1\r\nHost: w\r\nContent-Length: 0\r\n\r\n", 404, notFoundAnswer, true},
-		{"the pool route with an encoded letter", "POST /locus/v1/%70ool HTTP/1.1\r\nHost: w\r\nContent-Length: 0\r\n\r\n", 404, notFoundAnswer, true},
-		{"a worker route in absolute form", "POST http://" + addr + "/worker/v1/status HTTP/1.1\r\nHost: w\r\nContent-Length: 0\r\n\r\n", 404, notFoundAnswer, true},
-		{"the pool route in absolute form", "POST http://" + addr + "/locus/v1/pool HTTP/1.1\r\nHost: w\r\nContent-Length: 0\r\n\r\n", 404, notFoundAnswer, true},
-		{"chunked beside a Content-Length", "POST /worker/v1/status HTTP/1.1\r\nHost: w\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n", 401, malformedAnswer, true},
-		{"two equal Content-Length headers", "POST /worker/v1/status HTTP/1.1\r\nHost: w\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{}", 401, malformedAnswer, true},
-		{"a request line of 10,100 bytes", "POST /worker/v1/status?" + strings.Repeat("q", 10_100) + " HTTP/1.1\r\nHost: w\r\nContent-Length: 0\r\n\r\n", 401, malformedAnswer, true},
-		{"a header of 10,100 bytes", "POST /worker/v1/status HTTP/1.1\r\nHost: w\r\nX-Pad: " + strings.Repeat("x", 10_100) + "\r\nContent-Length: 0\r\n\r\n", 401, malformedAnswer, true},
-		{"61 headers", "POST /worker/v1/status HTTP/1.1\r\nHost: w\r\n" + headers + "Content-Length: 0\r\n\r\n", 401, malformedAnswer, true},
+		{why: "the pool route with a trailing slash", request: "POST /locus/v1/pool/ HTTP/1.1\r\nHost: w\r\nContent-Length: 0\r\n\r\n", status: 404, body: notFoundAnswer, closes: true},
+		{why: "the pool route with doubled slashes", request: "POST //locus/v1/pool HTTP/1.1\r\nHost: w\r\nContent-Length: 0\r\n\r\n", status: 404, body: notFoundAnswer, closes: true},
+		{why: "the pool route with an inner doubled slash", request: "POST /locus//v1/pool HTTP/1.1\r\nHost: w\r\nContent-Length: 0\r\n\r\n", status: 404, body: notFoundAnswer, closes: true},
+		{why: "the pool route with an encoded letter", request: "POST /locus/v1/%70ool HTTP/1.1\r\nHost: w\r\nContent-Length: 0\r\n\r\n", status: 404, body: notFoundAnswer, closes: true},
+		{why: "a worker route in absolute form", request: "POST http://" + addr + "/worker/v1/status HTTP/1.1\r\nHost: w\r\nContent-Length: 0\r\n\r\n", status: 404, body: notFoundAnswer, closes: true},
+		{why: "the pool route in absolute form", request: "POST http://" + addr + "/locus/v1/pool HTTP/1.1\r\nHost: w\r\nContent-Length: 0\r\n\r\n", status: 404, body: notFoundAnswer, closes: true},
+		{why: "a signed body chunked beside a Content-Length", request: "POST /locus/v1/pool HTTP/1.1\r\nHost: w\r\n" + auth + "Content-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n" + fmt.Sprintf("%x", len(body)) + "\r\n" + body + "\r\n0\r\n\r\n", status: 200, body: reported, prefix: true},
+		{why: "a signed body with two equal Content-Length headers", request: "POST /locus/v1/pool HTTP/1.1\r\nHost: w\r\n" + auth + fmt.Sprintf("Content-Length: %d\r\nContent-Length: %d\r\n\r\n", len(body), len(body)) + body, status: 200, body: reported, prefix: true},
+		{why: "a request line of 10,100 bytes", request: "POST /worker/v1/status?" + strings.Repeat("q", 10_100) + " HTTP/1.1\r\nHost: w\r\nContent-Length: 0\r\n\r\n", status: 401, body: malformedAnswer, closes: true},
+		{why: "a header of 10,100 bytes", request: "POST /worker/v1/status HTTP/1.1\r\nHost: w\r\nX-Pad: " + strings.Repeat("x", 10_100) + "\r\nContent-Length: 0\r\n\r\n", status: 401, body: malformedAnswer, closes: true},
+		{why: "61 headers", request: "POST /worker/v1/status HTTP/1.1\r\nHost: w\r\n" + headers + "Content-Length: 0\r\n\r\n", status: 401, body: malformedAnswer, closes: true},
+		{why: "an unsigned request expecting other than 100-continue", request: "POST /worker/v1/status HTTP/1.1\r\nHost: w\r\nExpect: something-else\r\nContent-Length: 0\r\n\r\n", status: 417, any: true, closes: true},
+		{why: "a signed request expecting other than 100-continue", request: "POST /locus/v1/pool HTTP/1.1\r\nHost: w\r\n" + auth + "Expect: something-else\r\n" + fmt.Sprintf("Content-Length: %d\r\n\r\n", len(body)) + body, status: 417, any: true, closes: true},
+		{why: "a request with no Host", request: "POST /worker/v1/status HTTP/1.1\r\nContent-Length: 0\r\n\r\n", status: 400, any: true, closes: true},
+		{why: "an HTTP/2.0 version line that is no preface", request: "POST /worker/v1/status HTTP/2.0\r\nHost: w\r\nContent-Length: 0\r\n\r\n", status: 505, any: true, closes: true},
 	} {
 		a, err := raw(t, addr, c.request, 10*time.Second)
-		if err != nil || a.status != c.status || a.body != c.body || a.close != c.closes {
+		bodyOK := c.any || a.body == c.body || c.prefix && strings.HasPrefix(a.body, c.body)
+		if err != nil || a.status != c.status || !bodyOK || a.close != c.closes {
 			t.Errorf("%s: answered %+v, %v; want %d %s (closes %v)", c.why, a, err, c.status, c.body, c.closes)
 		}
 	}
