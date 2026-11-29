@@ -101,6 +101,11 @@ defmodule Cyfr.StackShapeTest do
   @compose "docker-compose.yml"
   @health "apps/locus/health.sh"
   @config "apps/locus/lib/locus/config.ex"
+  # The runtime role's settings, the Go role's parser's vector: its
+  # variables and their defaults.
+  @runtime_settings "tests/fixtures/locus_settings.json"
+  # Where the runtime's service names the pool it spawns its runners in.
+  @runtime_pool "apps/locus/keeper/internal/runtime/handle.go"
   @locus_lib "apps/locus/lib/"
 
   # Each role's image suites: their directory, and the harness that reads
@@ -344,7 +349,7 @@ defmodule Cyfr.StackShapeTest do
     suites = for {_name, {dir, _harness}} <- @suites, path <- wildcard("#{dir}/*.py"), do: path
 
     paths =
-      [@dockerfile, @compose, @health | overlays] ++
+      [@dockerfile, @compose, @health, @runtime_settings, @runtime_pool | overlays] ++
         suites ++ Map.keys(@suite_files) ++ wildcard("#{@locus_lib}**/*.ex")
 
     Map.new(paths, &{&1, read!(&1)})
@@ -375,7 +380,8 @@ defmodule Cyfr.StackShapeTest do
   # - `:port`: what the guard exposes, each role's probe in the image's
   #   health script, cyfr's address for each role, the port the runtime is
   #   told to listen on, the overlays' published ports, and
-  #   `Locus.Config`'s listener defaults, answered and documented.
+  #   each role's listener default: `Locus.Config`'s, answered and
+  #   documented, and the runtime's settings vector's.
   # - `:service`: the service's and the guard's container names, and
   #   everything else an overlay layers: its services and every other key
   #   it gives them (`overlay_drift/3`).
@@ -507,21 +513,37 @@ defmodule Cyfr.StackShapeTest do
       else: [{@compose, :tmpfs, :release}]
   end
 
-  # The one variable of a role's roster that names its listener's port.
+  # The one variable of a role's roster that names its listener's port:
+  # the runtime's of its settings vector, each other role's of
+  # `Locus.Config`'s.
+  defp port_variable(%{name: :runtime}) do
+    [variable] =
+      for %{"name" => name} <- runtime_variables(read!(@runtime_settings)),
+          String.ends_with?(name, "_PORT"),
+          do: name
+
+    variable
+  end
+
   defp port_variable(role) do
     [variable] = Enum.filter(Locus.Config.variables(role.name), &String.ends_with?(&1, "_PORT"))
     variable
   end
 
-  # The port each role's listener takes where its variable is unset, as
-  # `Locus.Config` answers a node holding each role's key.
+  # The runtime's variables, as its settings vector's text lists them.
+  defp runtime_variables(text), do: Jason.decode!(text)["variables"]
+
+  # The default the runtime's settings vector's text gives `variable`.
+  defp runtime_default(text, variable),
+    do: Enum.find_value(runtime_variables(text), &(&1["name"] == variable && &1["default"]))
+
+  # The port the builds' and the backends' listeners take where their
+  # variable is unset, as `Locus.Config` answers a node holding both keys.
   defp listener_defaults do
     key = String.duplicate("ab", 32)
     flat = %{"LOCUS_BUILDS_KEY" => key, "LOCUS_BACKENDS_KEY" => key}
     {:ok, settings} = Locus.Config.from_env(&Map.get(flat, &1), Map.keys(flat))
-    env = %{"LOCUS_RUNTIME_KEY" => key, "LOCUS_RUNTIME_HOST_API_URL" => "http://cyfr:4300"}
-    {:ok, runtime} = Locus.Config.runtime_from_env(&Map.get(env, &1))
-    %{builds: settings[:port], backends: settings[:backends_port], runtime: runtime[:port]}
+    %{builds: settings[:port], backends: settings[:backends_port]}
   end
 
   defp port_drift(texts, services, release, roles) do
@@ -558,9 +580,15 @@ defmodule Cyfr.StackShapeTest do
                      &1 == "#{variable}=#{role.port}")
                )},
             {@health, health_probe?(health, role)},
-            {@config,
-             defaults[role.name] == role.port and
-               documented_default(config, variable) == "#{role.port}"}
+            if(role.name == :runtime,
+              do:
+                {@runtime_settings,
+                 runtime_default(Map.fetch!(texts, @runtime_settings), variable) == role.port},
+              else:
+                {@config,
+                 defaults[role.name] == role.port and
+                   documented_default(config, variable) == "#{role.port}"}
+            )
           ],
           not spelled?,
           do: {path, :port, role.name}
@@ -952,14 +980,22 @@ defmodule Cyfr.StackShapeTest do
       :attach_dir, _role -> release.run_dir
     end
 
-    # `Locus.Config` documents the attach directory's default for the role
-    # whose variable it is: the run folder the keeper names.
+    # The runtime's settings take the attach directory's default from the
+    # run folder the keeper names.
     documented =
-      for role <- roles,
-          @attach_variable in Locus.Config.variables(role.name),
-          documented_default(Map.fetch!(texts, @config), @attach_variable) !=
-            "the role's run folder (`#{@run_dir_variable}`)",
-          do: {@config, :pool, role.name}
+      for %{"name" => @attach_variable} = variable <-
+            runtime_variables(Map.fetch!(texts, @runtime_settings)),
+          variable["default_from"] != @run_dir_variable,
+          do: {@runtime_settings, :pool, :runtime}
+
+    # The runtime's service names its runners' pool in Go.
+    spelled =
+      spelled ++
+        for [value] <-
+              Regex.scan(~r/^const RunnerPool = "([^"]*)"$/m, Map.fetch!(texts, @runtime_pool),
+                capture: :all_but_first
+              ),
+            do: {@runtime_pool, role(roles, :runtime), :pool, value}
 
     wrong =
       for {path, role, kind, value} <- spelled,
@@ -1459,8 +1495,6 @@ defmodule Cyfr.StackShapeTest do
     runtime_overlay = "tests/locus-runtime-image/compose.runtime.yml"
     backends_overlay = "tests/locus-backends-image/compose.backends.yml"
     builds_last_overlay = "tests/builder-image/compose.no-writable-cgroups.yml"
-    channel = "apps/locus/lib/locus/runtime/keeper/channel.ex"
-    runtime_keeper = "apps/locus/lib/locus/runtime/keeper.ex"
     runtime_last_overlay = "tests/locus-runtime-image/compose.no-writable-cgroups.yml"
 
     release_grace =
@@ -1512,9 +1546,9 @@ defmodule Cyfr.StackShapeTest do
       {"the builder overlay starting the builds role as another uid",
        {builds_overlay, ~s("#{role_spec(builds)}"), ~s("builds:0:#{builds.port}:#{builds.pool}")},
        [{builds_overlay, :entrypoint, :builds}]},
-      {"the runtime's channel asking another pool",
-       {channel, ~s(@pool "#{runtime.pool}"), ~s(@pool "#{runtime.pool}s")},
-       [{channel, :pool, :runtime}]},
+      {"the runtime's service spawning in another pool",
+       {@runtime_pool, ~s(const RunnerPool = "#{runtime.pool}"),
+        ~s(const RunnerPool = "#{runtime.pool}s")}, [{@runtime_pool, :pool, :runtime}]},
       {"a table with a ninth runner",
        {release, with_role.(:runtime, &%{&1 | uids: first..(last + 1)//1})},
        [
@@ -1582,18 +1616,19 @@ defmodule Cyfr.StackShapeTest do
        {builds_harness, ~s(GUARD = RELEASE["guard"]),
         ~s(GUARD = RELEASE["guard"]) <> "\n" <> ~s(GUARD="wrong-guard")},
        [{builds_harness, :suite, :builds}]},
-      {"the runtime keeper's remedy naming another pool",
-       {runtime_keeper, "--pool #{runtime.pool}:", "--pool #{runtime.pool}s:"},
-       [{runtime_keeper, :pool, :runtime}]},
       {"the builder's last overlay layering another service",
        {builds_last_overlay, "\n  #{release.service}:\n", "\n  #{release.guard}:\n"},
        [{builds_last_overlay, :service, :builds}]},
       {"the documented backends port",
        {@config, "| 1..65535 | #{backends.port} |", "| 1..65535 | #{backends.port + 2} |"},
        [{@config, :port, :backends}]},
-      {"the documented attach directory",
-       {@config, "| the role's run folder (`KEEPER_RUN_DIR`) |", "| `#{release.run_dir}` |"},
-       [{@config, :pool, :runtime}]},
+      {"the runtime's attach directory taken from another folder",
+       {@runtime_settings, ~s("default_from": "#{@run_dir_variable}"),
+        ~s("default_from": "HOME")}, [{@runtime_settings, :pool, :runtime}]},
+      {"the runtime's settings defaulting another port",
+       {@runtime_settings, ~s("default": #{runtime.port},\n      "max": 65535,),
+        ~s("default": #{runtime.port + 2},\n      "max": 65535,)},
+       [{@runtime_settings, :port, :runtime}]},
       # An overlay is read whole, so no blank line, comment or spelling of
       # a key ends the reading early.
       {"the backends overlay publishing a second port after a blank line",

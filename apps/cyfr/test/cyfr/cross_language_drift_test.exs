@@ -674,7 +674,9 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/locus-runtime-image/stack.py", ~w(release roles)}
     ],
     "locus_settings.json" => [
+      {"apps/cyfr/test/cyfr/docs_drift_test.exs", ~w(variables)},
       {"apps/cyfr/test/cyfr/platform_settings_roster_test.exs", ~w(variables)},
+      {"apps/cyfr/test/cyfr/stack_shape_test.exs", ~w(variables)},
       {"apps/locus/keeper/internal/role/role_test.go", ~w(variables environment reads refusals)},
       {"apps/locus/test/locus/runtime/settings_test.exs",
        ~w(variables environment reads refusals)}
