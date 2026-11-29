@@ -215,10 +215,12 @@ same worktree refuses, naming the run that holds it.
   admits what `apps/locus/runner/deny.toml` allows. The suites that start
   runners run them as the program this checkout built, the pair of
   `scripts/runner.sh build` (the binary and its stamp, the hash of the
-  crate but its tests, `rust-toolchain.toml` and `wit/`), and refuse a runner whose pair
-  is missing or stale: a stage builds it before its tests
-  (`scripts/lib/stage-deps.sh`), and outside a stage `scripts/runner.sh
-  build` does. Without the toolchain every other suite runs.
+  crate but its tests, `rust-toolchain.toml` and `wit/`); the core's suite
+  runs the runtime role as the test build of `cyfr-locus` beside it, with
+  its own stamp (`scripts/locus-bins.sh`). Each refuses a binary that is
+  missing or stale: a stage builds both before its tests
+  (`scripts/lib/stage-deps.sh`), and outside a stage `scripts/locus-bins.sh
+  build` does. Without the Rust and Go toolchains every other suite runs.
 - A test waits on an event or a bounded condition (`assert_receive`,
   `Prima.Test.Wait.wait_until/3`), not on a clock. A `Process.sleep` or
   `:timer.sleep` under `apps/*/test` carries its reason on its line or in

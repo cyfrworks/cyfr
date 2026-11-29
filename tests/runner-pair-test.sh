@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# scripts/runner.sh pair, the real script over this checkout's sources,
-# against pairs in a scratch target folder (CARGO_TARGET_DIR, which the
-# script honours), never the checkout's own pair: a binary that is not
-# there is refused as not built, one whose stamp is not the checkout's is
-# refused as stale, and only one whose stamp is the checkout's is named.
-# It needs sha256sum and no build: the binary is a stand-in, since the
-# guard reads its mode and its stamp alone.
+# scripts/runner.sh pair and scripts/locus-bins.sh pair, the real scripts
+# over this checkout's sources, against pairs in scratch folders
+# (CARGO_TARGET_DIR and LOCUS_BINS_DIR, which they honour), never the
+# checkout's own: a binary that is not there is refused as not built, one
+# whose stamp is not the checkout's is refused as stale, and only binaries
+# whose stamps are the checkout's are named. It needs sha256sum and no
+# build: each binary is a stand-in, since the guards read its mode and its
+# stamp alone.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 S=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-runner-pair-test.XXXXXX") || exit 1
@@ -64,5 +65,45 @@ chmod 0644 "$release/cyfr-runner"
 pair
 [ "$status" = 1 ] && [ -z "$out" ] || fail "status $status, printed '$out'"
 grep -qF "is not built" <<<"$said" || fail "said: $said"
+
+# locus-bins.sh pair: the runner's pair as runner.sh pair reads it, then
+# the test build of the runtime role beside its own stamp.
+chmod 0755 "$release/cyfr-runner"
+bins="$S/bins"
+mkdir -p "$bins"
+role="$bins/cyfr-locus-test"
+bins_pair() {
+  status=0
+  out=$(CARGO_TARGET_DIR="$S" LOCUS_BINS_DIR="$bins" "$root/scripts/locus-bins.sh" pair 2>"$S/said") || status=$?
+  said=$(cat "$S/said")
+}
+role_want=$("$root/scripts/locus-bins.sh" stamp) || { echo "FAIL: the role's stamp: $?" >&2; exit 1; }
+[ "${#role_want}" = 64 ] && [ "$role_want" != "$want" ] || { echo "FAIL: the role's stamp: $role_want" >&2; exit 1; }
+
+begin "a role that is not there is not built"
+bins_pair
+[ "$status" = 1 ] && [ -z "$out" ] || fail "status $status, printed '$out'"
+[ "$said" = "locus-bins: $role is not built (scripts/locus-bins.sh build)" ] || fail "said: $said"
+
+begin "a role whose stamp is the runner's is stale"
+printf '#!/bin/sh\nexit 0\n' >"$role"
+chmod 0755 "$role"
+printf '%s\n' "$want" >"$role.stamp"
+bins_pair
+[ "$status" = 1 ] && [ -z "$out" ] || fail "status $status, printed '$out'"
+[ "$said" = "locus-bins: $role is stale: its stamp is not the checkout's (scripts/locus-bins.sh build)" ] ||
+  fail "said: $said"
+
+begin "the checkout's stamps name the runner, then the role"
+printf '%s\n' "$role_want" >"$role.stamp"
+bins_pair
+[ "$status" = 0 ] && [ "$out" = "$release/cyfr-runner"$'\n'"$role" ] && [ -z "$said" ] ||
+  fail "status $status, printed '$out', said '$said'"
+
+begin "a stale runner refuses the bins whatever the role"
+printf '%s\n' "$role_want" >"$release/cyfr-runner.stamp"
+bins_pair
+[ "$status" = 1 ] && [ -z "$out" ] || fail "status $status, printed '$out'"
+grep -qF "runner: $release/cyfr-runner is stale" <<<"$said" || fail "said: $said"
 
 echo "runner-pair-test: every case passed"

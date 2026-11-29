@@ -30,14 +30,15 @@
 #      own compile writes under deps/, which every folder shares (erlex's
 #      generated parser), so two cold builds started together race there.
 #      One folder needs no turn: its first row compiles what it lacks.
-#   3. With a test folder (test or test_pg), the runner. Those rows run
-#      the runtime's suites, whose keeper runs the runner program this
-#      checkout built and refuses a pair (the binary and its stamp) that
-#      is missing or not the checkout's (scripts/runner.sh pair). Such a
-#      pair is built (scripts/runner.sh build) on one quarter, held to
-#      1800 s, before any row runs; one already current is kept. A host
-#      without cargo builds none and says so, and those suites then refuse
-#      to start. A tree without the runner's crate has no pair to prepare.
+#   3. With a test folder (test or test_pg), Locus's test binaries. Those
+#      rows run the runtime's suites, which run the runner program and the
+#      test build of the runtime role this checkout built, and refuse
+#      either (the binary and its stamp) when it is missing or not the
+#      checkout's (scripts/locus-bins.sh pair). What is missing or stale is
+#      built (scripts/locus-bins.sh build) on one quarter, held to 1800 s,
+#      before any row runs; what is current is kept. A host without cargo
+#      or go builds none and says so, and those suites then refuse to
+#      start. A tree without the runner's crate has none to prepare.
 # Warm, it starts no BEAM and takes no quarter. A fetch run by hand changes
 # deps/, so the stamps it leaves older send each folder through the compile
 # again, which finds nothing to do. Its waits, for the worktree's lock and
@@ -117,15 +118,15 @@ for folder in "$@"; do
   [ -f apps/locus/runner/Cargo.toml ] || break
   case $folder in
     test | test_pg)
-      if scripts/runner.sh pair >/dev/null 2>&1; then
-        echo '==> runner: warm'
-      elif ! PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" command -v cargo >/dev/null 2>&1; then
-        echo '==> runner: no cargo on PATH, so no pair is built; the runtime suites refuse to start without it'
+      if scripts/locus-bins.sh pair >/dev/null 2>&1; then
+        echo '==> locus bins: warm'
+      elif ! PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" command -v cargo >/dev/null 2>&1 || ! command -v go >/dev/null 2>&1; then
+        echo '==> locus bins: no cargo or no go on PATH, so none is built; the runtime suites refuse to start without them'
       else
-        echo '==> runner'
+        echo '==> locus bins'
         # In the background, so a signal reaches its trap while it queues
         # or runs.
-        scripts/heavy-check.sh -t 1800 -- env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" scripts/runner.sh build 9>&- &
+        scripts/heavy-check.sh -t 1800 -- env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" scripts/locus-bins.sh build 9>&- &
         compiling=$!
         wait "$compiling" || exit 1
         compiling=

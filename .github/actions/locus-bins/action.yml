@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+# Lay down Locus's test binaries this run's locus-bins job built for the
+# caller's architecture, each beside its stamp: the WASM runner's release
+# binary at _build/runner/release, where scripts/runner.sh pair finds it,
+# and the test build of the runtime role at _build/locus-bins, where
+# scripts/locus-bins.sh pair finds both; and check both stamps against
+# the checkout. The core's suites run the runtime role as that build, its
+# runners as that runner, and refuse either when its stamp is not the
+# checkout's. The caller checks the repository out first and needs
+# locus-bins.
+name: Locus's test binaries
+description: Download the locus-bins job's binaries and stamps for one architecture and check them against the checkout
+inputs:
+  arch:
+    description: The locus-bins job's architecture, amd64 or arm64
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Fetch Locus's test binaries
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: locus-bins-${{ inputs.arch }}
+        path: ${{ runner.temp }}/locus-bins
+    # The archive keeps the binaries' modes, which an artifact does not.
+    - name: Lay the binaries down and check their stamps
+      shell: bash
+      run: |
+        set -euo pipefail
+        tar -xf "$RUNNER_TEMP/locus-bins/locus-bins.tar"
+        scripts/locus-bins.sh pair
