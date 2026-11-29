@@ -487,6 +487,24 @@ func TestAThousandKillsOfWhatNoRunnerHoldsLeaveARunnersCancelledChildrenItsOwn(t
 	equal(t, "the report's attempts", sorted(attemptsOf(r.report())), sorted([]string{a.Assignment.Attempt, "att_child"}))
 }
 
+// A runner's complete is its subtree's end whatever execution it names:
+// the pool tells one end of a subtree, so one naming another execution ends
+// what the service holds for it, reported as any unclean completion after a
+// cancel is.
+func TestACompleteNamingAnotherExecutionEndsTheRunnersSubtree(t *testing.T) {
+	r := startService(t)
+	a := r.attempt(component(t, "echo.wasm"))
+	h := r.running(a)
+	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"})
+	r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), "att_child") })
+	if status, answer := r.kill("exec_child"); status != 200 || answer != okAnswer {
+		t.Fatalf("the kill was answered %d %s", status, answer)
+	}
+	r.frame(h, runnerwire.Complete{ExecutionID: "exec_someone_else", Clean: false})
+	equal(t, "the report's attempts", sorted(attemptsOf(r.report())), sorted([]string{a.Assignment.Attempt, "att_child"}))
+	r.waitUntil("nothing held", func() bool { return len(r.attempts()) == 0 })
+}
+
 // A kill offered before a runner was assigned is never that runner's
 // cancelled child: its unclean completion is not reported.
 func TestAKillOfferedBeforeARunnerWasAssignedIsNeverItsCancelledChild(t *testing.T) {
