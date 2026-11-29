@@ -144,9 +144,10 @@ func TestQRTextDrawsTheCodeWithAQuietZone(t *testing.T) {
 }
 
 // The QR code drawn in a terminal for a link decodes to the link's text,
-// read from the drawing alone as a phone's reader reads it (readQR): the
-// setup link, the longest text CYFR draws (about 340 bytes), a link that
-// only reaches, and a browser address.
+// read from the drawing alone as a phone's reader reads it (readQR), and
+// fits an 80-column terminal: the setup link, the longest text CYFR draws
+// (about 340 bytes), whose code at M would be 81 columns, a link that only
+// reaches, and a browser address.
 func TestQRTextDecodesToTheSameText(t *testing.T) {
 	reach := "cyfr://link/1/4000/tc" + strings.Repeat("Ab3_-x9Qk", 27) + "w"
 	for _, text := range []string{
@@ -157,6 +158,9 @@ func TestQRTextDecodesToTheSameText(t *testing.T) {
 		drawn, err := QRText(text)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if width := len([]rune(strings.SplitN(drawn, "\n", 2)[0])); width > terminalColumns {
+			t.Errorf("the code drawn for %d bytes is %d columns, wider than %d", len(text), width, terminalColumns)
 		}
 		got, err := readQR(drawnModules(t, drawn))
 		if err != nil {
@@ -200,7 +204,7 @@ func drawnModules(t *testing.T, drawn string) [][]bool {
 // BCH codewords; the data modules read in their two-column zigzag with the
 // mask undone; the codewords dealt back into their blocks, each held to
 // its Reed-Solomon check; then the byte-mode segment they carry. It knows
-// the block structure of level M alone, the level QRText draws.
+// the block structure of levels M and L, the levels QRText draws.
 func readQR(m [][]bool) (string, error) {
 	size := len(m)
 	version := (size - 17) / 4
@@ -238,9 +242,9 @@ func readQR(m [][]bool) (string, error) {
 			level, mask = data>>3, data&7
 		}
 	}
-	const levelM = 0
-	if level != levelM {
-		return "", fmt.Errorf("the format information %015b names no level M code", read)
+	// The format information's level bits: M is 0, L is 1.
+	if level != 0 && level != 1 {
+		return "", fmt.Errorf("the format information %015b names no level M or L code", read)
 	}
 
 	function := make([][]bool, size)
@@ -327,11 +331,17 @@ func readQR(m [][]bool) (string, error) {
 		}
 	}
 
-	// Level M's blocks and error correction codewords per block, by
-	// version.
-	blocksM := [41]int{0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49}
-	eccM := [41]int{0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28}
-	count, ecc := blocksM[version], eccM[version]
+	// Levels M's and L's blocks and error correction codewords per block,
+	// by version (ISO/IEC 18004 table 9).
+	blockCounts := [2][41]int{
+		{0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49},
+		{0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25},
+	}
+	eccCounts := [2][41]int{
+		{0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28},
+		{0, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30},
+	}
+	count, ecc := blockCounts[level][version], eccCounts[level][version]
 	short, shortLen := count-raw%count, raw/count
 	blocks := make([][]byte, count)
 	for j := range blocks {

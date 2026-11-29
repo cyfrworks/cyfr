@@ -11,8 +11,9 @@
 // The link service's outbound calls, the whole of the pinned tailcat
 // library's network use, are its own inventory beside the control
 // plane's (Sanctum.Egress):
-//   - at every start, a fetch of https://tailcat.dev/derpmap.json, Tailscale's
-//     relay regions (a DNS lookup; HTTPS_PROXY is honoured);
+//   - at every start, a GET of https://tailcat.dev/derpmap.json, Tailscale's
+//     relay regions, with the header Tailcat-Mode: server (a DNS lookup;
+//     HTTPS_PROXY is honoured);
 //   - at a first start with no CYFR_LINK_REGION, STUN over IPv4 and IPv6
 //     to every region, falling back to an HTTPS /derp/latency-check and an
 //     ICMP echo per region;
