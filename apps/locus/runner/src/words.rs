@@ -67,7 +67,7 @@ pub fn call_failed(export: &str, words: &str) -> String {
 /// consent, in MiB when it is a whole number of them.
 pub fn out_of_memory(sentence: &str, limit: u64) -> String {
     const MIB: u64 = 1024 * 1024;
-    let limit = if limit % MIB == 0 {
+    let limit = if limit.is_multiple_of(MIB) {
         format!("{} MiB", limit / MIB)
     } else {
         format!("{limit} byte")
