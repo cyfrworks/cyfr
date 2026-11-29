@@ -128,7 +128,7 @@ func Main(args []string) int {
 			return ExitConfig
 		}
 		if r.Floor {
-			if runner, err = RunnerProcessors(environ, r, cpus[i]-cgroup.ServiceCPU(cpus[i]), runtime.NumCPU()); err != nil {
+			if runner, err = RunnerProcessors(environ, r, cgroup.WorkCPU(cpus[i]), runtime.NumCPU()); err != nil {
 				log.Error("refusing to start: role %s: %v", r.Name, err)
 				return ExitConfig
 			}
@@ -600,14 +600,13 @@ func makePool(log *logx.Logger, tree poolTree, roles []*role, cpus []uint64, run
 			return admission.Sizes{}, fmt.Errorf("role %s's group: %w", r.spec.Name, err)
 		}
 		floor = floor || r.spec.Floor
-		service := cgroup.ServiceCPU(cpus[i])
-		r.workCPU = cpus[i] - service
+		r.workCPU = cgroup.WorkCPU(cpus[i])
 		runners := ""
 		if r.spec.Floor {
 			runners = fmt.Sprintf(", %d for each of its runners", runner)
 		}
 		log.Info("role %s: processors %s for its service and %s for its work%s, its spawns' groups in %s", r.spec.Name,
-			describeQuota(service), describeQuota(cpus[i]-service), runners, r.groups.Path())
+			describeQuota(cgroup.ServiceCPU(cpus[i])), describeQuota(r.workCPU), runners, r.groups.Path())
 	}
 	total, err := memTotal(meminfo)
 	if err != nil {

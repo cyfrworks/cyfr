@@ -267,6 +267,10 @@ func TestRunnerProcessorsAreAWholeNumberUpToTheCeiling(t *testing.T) {
 			"the lesser of this machine's 16 processors and the 0.5 LOCUS_RUNTIME_CPU_LIMIT holds for runtime's work, rounded down, at least 1", 50_000, 16},
 		{"17", "LOCUS_RUNTIME_RUNNER_PROCESSORS is not a whole number from 1 to 16, the processors a runner may have here: " +
 			"this machine's 16 processors, since LOCUS_RUNTIME_CPU_LIMIT sets runtime's work no bound", 0, 16},
+		{"2", "LOCUS_RUNTIME_RUNNER_PROCESSORS is not a whole number from 1 to 1, the processors a runner may have here: " +
+			"the lesser of this machine's 1 processor and the 3.5 LOCUS_RUNTIME_CPU_LIMIT holds for runtime's work, rounded down, at least 1", 350_000, 1},
+		{"2", "LOCUS_RUNTIME_RUNNER_PROCESSORS is not a whole number from 1 to 1, the processors a runner may have here: " +
+			"this machine's 1 processor, since LOCUS_RUNTIME_CPU_LIMIT sets runtime's work no bound", 0, 1},
 	} {
 		if _, err := read(c.value, c.work, c.machine); err == nil || err.Error() != c.sentence {
 			t.Errorf("%q at work %d on %d processors: %v", c.value, c.work, c.machine, err)

@@ -588,10 +588,14 @@ func RunnerProcessors(environ []string, r RoleSpec, workCPU uint64, machine int)
 		}
 		n, err := strconv.ParseUint(value, 10, 64)
 		if err != nil || value != strconv.FormatUint(n, 10) || n < 1 || n > ceiling {
-			terms := fmt.Sprintf("the lesser of this machine's %d processors and the %s %s holds for %s's work, rounded down, at least 1",
-				machine, strconv.FormatFloat(float64(workCPU)/cgroup.CPUPeriod, 'f', -1, 64), r.envPrefix()+cpuLimitEnv, r.Name)
+			processors := fmt.Sprintf("%d processors", machine)
+			if machine == 1 {
+				processors = "1 processor"
+			}
+			terms := fmt.Sprintf("the lesser of this machine's %s and the %s %s holds for %s's work, rounded down, at least 1",
+				processors, strconv.FormatFloat(float64(workCPU)/cgroup.CPUPeriod, 'f', -1, 64), r.envPrefix()+cpuLimitEnv, r.Name)
 			if workCPU == 0 {
-				terms = fmt.Sprintf("this machine's %d processors, since %s sets %s's work no bound", machine, r.envPrefix()+cpuLimitEnv, r.Name)
+				terms = fmt.Sprintf("this machine's %s, since %s sets %s's work no bound", processors, r.envPrefix()+cpuLimitEnv, r.Name)
 			}
 			return 0, fmt.Errorf("%s is not a whole number from 1 to %d, the processors a runner may have here: %s", name, ceiling, terms)
 		}
