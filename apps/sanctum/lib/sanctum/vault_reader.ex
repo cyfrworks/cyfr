@@ -184,6 +184,28 @@ defmodule Sanctum.VaultReader do
     end
   end
 
+  @doc """
+  Whether a component under the consent edge's vault resource `resource`
+  could be handed the bound entry's material: true when the entry reads
+  as a consent read reads it (`load_and_unseal/2`: under the context's
+  actor, active, at the binding digest the consent approved) and is
+  disclosed. Every other answer is false, each a binding that hands
+  nothing over: an anonymous caller, an entry that is missing, not active
+  or rebound, and an attach-only one. Metadata only: nothing is unsealed,
+  no token is dispensed, no use is recorded and no binding lifetime is
+  spent, so a key edge and an OAuth edge that names only scopes are
+  answered alike.
+  """
+  @spec disclosed?(Context.t(), vault_resource()) :: boolean()
+  def disclosed?(%Context{anonymous: true}, _resource), do: false
+
+  def disclosed?(%Context{} = ctx, %{entry_id: _} = resource) do
+    case bound_entry(ctx, resource) do
+      {:ok, entry} -> check_disclosed(entry) == :ok
+      {:error, _hands_nothing} -> false
+    end
+  end
+
   # A component is handed material only from a disclosed entry, and only
   # while the binding that names it is live for this use; both are decided
   # before the material is unsealed.
@@ -385,16 +407,24 @@ defmodule Sanctum.VaultReader do
 
   # `admit` decides, on the entry's metadata alone, whether its material
   # may be unsealed for this read; nothing is unsealed when it refuses.
-  defp load_and_unseal(%Context{} = ctx, %{entry_id: entry_id} = resource, admit) do
+  defp load_and_unseal(%Context{} = ctx, resource, admit) do
     actor = Context.actor(ctx)
 
-    with {:ok, entry} <- Arca.VaultStorage.get(actor, entry_id),
-         :ok <- check_status(entry),
-         :ok <- check_binding(entry, resource),
+    with {:ok, entry} <- bound_entry(ctx, resource),
          :ok <- admit.(entry),
          {:ok, payload} <- unseal_material(actor, entry) do
       Arca.VaultStorage.touch_last_used(actor, entry.id)
       {:ok, entry, payload}
+    end
+  end
+
+  # The entry `resource` binds, under the context's actor, active and at
+  # the binding digest the consent approved.
+  defp bound_entry(%Context{} = ctx, %{entry_id: entry_id} = resource) do
+    with {:ok, entry} <- Arca.VaultStorage.get(Context.actor(ctx), entry_id),
+         :ok <- check_status(entry),
+         :ok <- check_binding(entry, resource) do
+      {:ok, entry}
     end
   end
 

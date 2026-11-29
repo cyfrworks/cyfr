@@ -19,6 +19,15 @@ defmodule Opus.Host.Children do
   the calling runner and live, with no cancel asked of it and its execution
   running (`Arca.ExecutionAttempts.live?/4`); otherwise the call is `lost`.
 
+  ## A run that can read its credential
+
+  A run whose edge binds a disclosed entry, by Sanctum's word at its
+  attach (`Prima.Authority.credential_holder?/2`), has every
+  `admit_child` and `tool_call` refused `credential_holder` before its
+  authority is stepped or the catalog is reached: a call of itself, an
+  edge-less child and a tool alike. Nothing is admitted or charged, and a
+  refused tool call is recorded as the gate records its refusals.
+
   ## admit_child
 
   The body names the child's `child_key`, the key the runner minted for
@@ -194,7 +203,8 @@ defmodule Opus.Host.Children do
   """
   @spec call(Attempt.caller(), op()) :: {:ok, term()} | {:error, term()}
   def call(caller, {:admit_child, child}) do
-    with {:ok, chain} <- Attempt.call(caller.execution_id, caller, :chain) do
+    with {:ok, chain} <- Attempt.call(caller.execution_id, caller, :chain),
+         :ok <- not_holder(chain) do
       case admit(caller, chain, child) do
         {:ok, claimed} -> answer_child(caller, claimed)
         {:error, reason} when reason in [:lost, :unavailable] -> {:error, reason}
@@ -206,30 +216,9 @@ defmodule Opus.Host.Children do
   def call(caller, {:tool_call, tool}) do
     case Attempt.call(caller.execution_id, caller, :chain) do
       {:ok, chain} ->
-        # The call that admitted the calling execution is the parent of
-        # this one: read off the execution's own row, never the guest's.
-        lineage = %{
-          parent_execution_id: caller.execution_id,
-          root_execution_id: chain.root_execution_id,
-          attempt: caller.attempt,
-          call_id: chain.call_id
-        }
-
-        result =
-          Sanctum.Gate.call_in_chain(tool.name, chain.ctx, tool.args, chain.authority,
-            guest_fn: tool.guest_fn,
-            lineage: lineage
-          )
-
-        case answered(caller, chain, tool, result) do
-          :ok ->
-            case result do
-              {:ok, result} -> tool_result(result)
-              {:error, reason} -> {:error, tool_refusal(reason, chain)}
-            end
-
-          {:error, :unavailable} ->
-            {:error, :unavailable}
+        case not_holder(chain) do
+          :ok -> call_tool(caller, chain, tool)
+          {:error, _refusal} = refused -> holder_tool_refused(chain, tool, refused)
         end
 
       # The attempt refused the call before any chain existed — its row is
@@ -251,6 +240,38 @@ defmodule Opus.Host.Children do
     with {:ok, chain} <- Attempt.call(caller.execution_id, caller, :chain) do
       release(caller, chain, child_id)
     end
+  end
+
+  # ---------------------------------------------------------------------------
+  # A run that can read its credential
+  # ---------------------------------------------------------------------------
+
+  defp not_holder(chain) do
+    if Prima.Authority.credential_holder?(chain.authority, chain.disclosed),
+      do: {:error, guest_error(:credential_holder, Prima.Refusal.message(:credential_holder))},
+      else: :ok
+  end
+
+  # The gate never sees this call, so its refusal is recorded here as the
+  # gate records a refusal made at its entry's head
+  # (`Sanctum.Dispatch.call_in_chain/5`): an admission refusal on the
+  # in-chain plane, under the run's context, a fresh call id and the
+  # context's request or a new one, with the call that admitted the run as
+  # its parent, the tool and its action, and a request-log row.
+  defp holder_tool_refused(chain, tool, refused) do
+    refusal = %{Sanctum.Refusals.classify(:credential_holder) | stage: :admission}
+
+    decision =
+      Sanctum.Decisions.refused(chain.ctx, refusal,
+        request_id: chain.ctx.request_id || Prima.UUID7.request_id(),
+        plane: :in_chain,
+        parent_call_id: chain.call_id,
+        tool: tool.name,
+        action: tool.args["action"]
+      )
+
+    Sanctum.Decisions.open(chain.ctx, decision, %{method: "tools/call", input: %{}})
+    refused
   end
 
   # ---------------------------------------------------------------------------
@@ -396,6 +417,34 @@ defmodule Opus.Host.Children do
   # ---------------------------------------------------------------------------
   # tool_call
   # ---------------------------------------------------------------------------
+
+  defp call_tool(caller, chain, tool) do
+    # The call that admitted the calling execution is the parent of this
+    # one: read off the execution's own row, never the guest's.
+    lineage = %{
+      parent_execution_id: caller.execution_id,
+      root_execution_id: chain.root_execution_id,
+      attempt: caller.attempt,
+      call_id: chain.call_id
+    }
+
+    result =
+      Sanctum.Gate.call_in_chain(tool.name, chain.ctx, tool.args, chain.authority,
+        guest_fn: tool.guest_fn,
+        lineage: lineage
+      )
+
+    case answered(caller, chain, tool, result) do
+      :ok ->
+        case result do
+          {:ok, result} -> tool_result(result)
+          {:error, reason} -> {:error, tool_refusal(reason, chain)}
+        end
+
+      {:error, :unavailable} ->
+        {:error, :unavailable}
+    end
+  end
 
   # The threads the call's answer carries join the run before the answer
   # reaches the guest. An outside server's tool names no catalog

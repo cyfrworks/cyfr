@@ -341,6 +341,25 @@ defmodule Prima.Authority do
   def attached_fields(%Blob.Edge{}), do: MapSet.new()
   def attached_fields(nil), do: MapSet.new()
 
+  @doc """
+  Whether a run under `authority` holds a readable credential: its edge
+  binds a vault entry, and `disclosed` — Sanctum's word on that entry,
+  which the run's attempt asks for when its runner attaches — says the
+  entry is disclosed, an OAuth one naming only scopes included. Such a
+  run's guest runs no other component and calls no tool: every child it
+  asks for, a call of itself and an edge-less one included, and every
+  tool call it makes are refused `credential_holder`. An attach-only
+  entry, a share, a publisher's provided values (public by its
+  declaration) and an edge with no vault hold none. Calls CYFR itself
+  starts with that authority, such as an assistant's model step, are not
+  the run's own and are not decided here.
+  """
+  @spec credential_holder?(t(), boolean()) :: boolean()
+  def credential_holder?(%__MODULE__{resources: %Blob.Edge{vault: %{entry_id: _}}}, true),
+    do: true
+
+  def credential_holder?(%__MODULE__{}, disclosed) when is_boolean(disclosed), do: false
+
   # ============================================================================
   # Wire
   # ============================================================================

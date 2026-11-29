@@ -289,6 +289,75 @@ defmodule Sanctum.VaultReaderTest do
     end
   end
 
+  # A scopes-only OAuth edge, the one an attach reads nothing for, on an
+  # entry disclosed or attach-only.
+  defp scopes_only(ctx, attach_only) do
+    {entry, resource} =
+      mint_material_entry(ctx, %{}, %{
+        attach_only: attach_only,
+        kind: "oauth",
+        provider_hint: "google",
+        oauth: %{"access_token" => "tok-#{attach_only}"},
+        oauth_scopes: Jason.encode!(["gmail.readonly"])
+      })
+
+    {entry, %{resource | projection: %{fields: %{}, scopes: ["gmail.readonly"]}}}
+  end
+
+  defp set_entry!(entry, fields) do
+    {1, _} =
+      Arca.Repo.update_all(
+        Ecto.Query.from(v in Arca.Schemas.VaultEntry, where: v.id == ^entry.id),
+        set: fields
+      )
+
+    :ok
+  end
+
+  describe "disclosed?/2" do
+    test "answers the bound entry's disclosure from its metadata, unsealing and recording nothing",
+         %{ctx: ctx} do
+      for attach_only <- [false, true] do
+        {entry, resource} = scopes_only(ctx, attach_only)
+
+        # Sealed bytes that would not open: a read that unsealed them would
+        # be refused, and so answer nothing disclosed.
+        :ok = set_entry!(entry, sealed_payload: "not-a-ciphertext")
+
+        before = last_used_at(ctx, entry)
+        assert VaultReader.disclosed?(ctx, resource) == not attach_only
+        assert last_used_at(ctx, entry) == before
+      end
+    end
+
+    test "a key edge is answered as an OAuth edge is", %{ctx: ctx} do
+      {_entry, disclosed} = mint_material_entry(ctx, %{"k" => "v"})
+      {_entry, attached} = mint_material_entry(ctx, %{"k" => "v"}, %{attach_only: true})
+
+      assert VaultReader.disclosed?(ctx, disclosed)
+      refute VaultReader.disclosed?(ctx, attached)
+    end
+
+    test "a binding that hands nothing over discloses nothing: an anonymous caller, a missing, " <>
+           "revoked or rebound entry",
+         %{ctx: ctx} do
+      {_entry, resource} = scopes_only(ctx, false)
+      assert VaultReader.disclosed?(ctx, resource)
+      refute VaultReader.disclosed?(%{ctx | anonymous: true}, resource)
+      refute VaultReader.disclosed?(ctx, %{resource | entry_id: Prima.UUID7.generate_id("vlt")})
+
+      {revoked, resource} = scopes_only(ctx, false)
+      :ok = set_entry!(revoked, status: "revoked")
+      refute VaultReader.disclosed?(ctx, resource)
+
+      {rebound, resource} = scopes_only(ctx, false)
+      :ok = set_entry!(rebound, provider_hint: "rebound")
+
+      assert capture_log(fn -> refute VaultReader.disclosed?(ctx, resource) end) =~
+               "binding digest mismatch"
+    end
+  end
+
   # A profile whose head binds `resource`'s entry at a binding key, with
   # `lifetime`; answers the resource carrying that key and the use a run
   # under the head dispenses for.
