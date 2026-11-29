@@ -2061,6 +2061,63 @@ defmodule Emissary.Web.DeviceChannelTest do
       end
     end
 
+    # A person offered both ways for this CYFR (the app on macOS or
+    # Windows) has the code at the page and at the shell alike: whichever
+    # redeems it first wins, and the other finds a person this CYFR holds.
+    test "the page's redemption first, then the same person's hello still carrying the spent " <>
+           "code, admits the device as a person this CYFR holds, through the installation " <>
+           "the page listed",
+         %{account: account, dir: dir, key: key, invitation: invitation, code: code} = context do
+      peer = hex(context.tunnel_key)
+      account = DirectoryServer.add_passkey!(dir.dir, account)
+      {:ok, hash} = Sanctum.Invitations.code_hash(code)
+
+      assert {:ok, %{user: %{id: user_id}, session_token: _token}} =
+               page_sign_in(account, {:invitation, hash}, peer)
+
+      assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Arca.Schemas.Invitation, invitation.id)
+      assert [install] = installs()
+      before = invitations()
+
+      {state, request} = asked(hello_message(account, key, {:invitation, code}), tunneled(peer))
+      {state, device} = admitted(state, request, key)
+      assert state.hello == :admitted
+      assert [%{user_id: ^user_id, id: client_id}] = device_clients()
+      assert client_id == device.client_id
+
+      assert %{via: via} =
+               Arca.Repo.get_by!(Arca.Schemas.DeviceCertificate, paired_client_id: client_id)
+
+      assert via == install.id
+      assert invitations() == before
+      assert installs() == [install]
+    end
+
+    # As the page's road does today: its page reads a spent code as an
+    # invitation that can no longer be used, and a sign-in under it by the
+    # person this CYFR holds signs them in.
+    test "the hello's redemption first, then the page under the spent code: it reads as an " <>
+           "invitation that can no longer be used, and a sign-in under it signs the person in",
+         %{account: account, dir: dir, key: key, code: code, tunnel_key: tunnel_key} do
+      peer = hex(tunnel_key)
+      account = DirectoryServer.add_passkey!(dir.dir, account)
+
+      {state, request} = asked(hello_message(account, key, {:invitation, code}), tunneled(peer))
+      {_state, _device} = admitted(state, request, key)
+      {:ok, %{id: user_id}} = Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
+      before = invitations()
+      listed = installs()
+      {:ok, hash} = Sanctum.Invitations.code_hash(code)
+
+      assert {:error, :invitation_invalid} = Sanctum.Invitations.lookup(code, peer)
+
+      assert {:ok, %{user: %{id: ^user_id}, session_token: _token}} =
+               page_sign_in(account, {:invitation, hash}, peer)
+
+      assert invitations() == before
+      assert installs() == listed
+    end
+
     # The pairing is written in the redemption's transaction, so a device
     # its person removed here stays out, and its invitation unspent.
     test "a device its person removed here is told so, closes 4403, and the invitation stays " <>
@@ -2781,6 +2838,19 @@ defmodule Emissary.Web.DeviceChannelTest do
 
   defp refused_way(:unknown, _context, _code, peer),
     do: {Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false), tunneled(peer)}
+
+  # A sign-in at the CYFR's page through the tunnel peer `peer`, under
+  # `admission`, answered by the account's passkey: what
+  # `Sanctum.SignIn.answer/3` answers.
+  defp page_sign_in(account, admission, peer) do
+    binding = {:browser, "channel-#{System.unique_integer([:positive])}"}
+
+    {:ok, %{request: request}} =
+      Sanctum.SignIn.request(:sign_in, binding, admission: admission, entry: :tunnel)
+
+    answer = DirectoryServer.passkey_answer(request, account, hd(account.passkeys))
+    Sanctum.SignIn.answer(answer, binding, entry: :tunnel, peer: peer)
+  end
 
   # The account's person held here, and the invitation's installation as
   # the refusal `reason` of its redemption finds it: listed in another's

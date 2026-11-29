@@ -52,7 +52,7 @@ function connected(a){if(!(passkey&&a.next))show(a)}
 function onward(at,to){say("Connecting\u2026");post("/bootstrap/connect",{address:at}).then(a=>a.next?location.assign(to):say(a.error))}
 function reopen(at){$("address").value=at;$("reopen").hidden=true;say("Connecting\u2026");joinAt={address:at,kept:true};post("/bootstrap/connect",joinAt).then(a=>{if(a.error){$("reopen").hidden=false;$("reopen").onclick=()=>reopen(at)}connected(a)})}
 function box(){$("reopen").hidden=true;say("Opening This box\u2026");post("/bootstrap/box",{}).then(a=>{if(a.error){$("reopen").hidden=false;$("reopen").onclick=box}connected(a)})}
-function connect(address,kept){$("reopen").hidden=true;say("Connecting\u2026");joinAt=kept?{address,kept}:passkey?{address,passkey}:{address};post("/bootstrap/connect",joinAt).then(connected)}
+function connect(address,kept){$("reopen").hidden=true;say("Connecting\u2026");joinAt=kept?{address,kept}:{address};post("/bootstrap/connect",joinAt).then(connected)}
 state(125).then(a=>{epoch=a.epoch||0;if(a.cyfr)$("address").value=a.cyfr;folder(a);const told=main.told.map(n=>notices[n]).filter(Boolean).join(" ").replace("{CYFR}",a.cyfr||"");show(a,told);if(a.setup)progress(a.setup);else if(main.connect){$("address").value=main.connect;connect(main.connect,true)}else if(main.way==="setup"&&!main.box)here();else if(main.way==="box"&&main.box)box();else if(a.resume&&!told)reopen(a.resume);else if(a.resume_box&&main.box&&!told)box()});
 $("connect").addEventListener("submit",e=>{e.preventDefault();connect($("address").value)});
 function here(){say("");$("choose").hidden=true;$("setup").hidden=false;check()}
