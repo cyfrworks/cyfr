@@ -21,7 +21,7 @@ defmodule Compendium.ComponentFeaturesAdmissionTest do
   alias Compendium.Registry
 
   @root Path.expand("../../../..", __DIR__)
-  @hostile Path.join(@root, "apps/locus/test/support/runtime/test_wasm/hostile")
+  @hostile Path.join(@root, "tests/wasm/hostile")
   @refused ~w(async_lift gc_alloc exception_throw externref_table atomic_fence shared_memory)
 
   # The guests whose feature the validator's defaults leave off, which the

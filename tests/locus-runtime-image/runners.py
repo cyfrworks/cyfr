@@ -147,13 +147,13 @@ from stack import (  # noqa: E402
 from imagesuite import FLOOR_RUNNERS, read_output, run_name  # noqa: E402
 
 FIXTURES = {
-    "spin": os.path.join(ROOT, "apps", "locus", "test", "support", "runtime", "test_wasm", "spin.wasm"),
-    "echo": os.path.join(ROOT, "apps", "locus", "test", "support", "runtime", "test_wasm", "echo.wasm"),
+    "spin": os.path.join(ROOT, "tests", "wasm", "spin.wasm"),
+    "echo": os.path.join(ROOT, "tests", "wasm", "echo.wasm"),
     "stub": os.path.join(ROOT, "apps", "cyfr", "test", "support", "test_wasm", "step_stub", "step_stub.wasm"),
     "probe": os.path.join(ROOT, "apps", "cyfr", "test", "integration", "runtime", "support", "test_wasm", "nested_probe", "nested_probe.wasm"),
     "web": os.path.join(ROOT, "seed", "components", "catalysts", "local", "http", "1.1.5", "catalyst.wasm"),
-    "attached": os.path.join(ROOT, "apps", "locus", "test", "support", "runtime", "test_wasm", "hostile", "attached_header_probe.wasm"),
-    "vault": os.path.join(ROOT, "apps", "locus", "test", "support", "runtime", "test_wasm", "hostile", "vault_probe.wasm"),
+    "attached": os.path.join(ROOT, "tests", "wasm", "hostile", "attached_header_probe.wasm"),
+    "vault": os.path.join(ROOT, "tests", "wasm", "hostile", "vault_probe.wasm"),
 }
 REFS = {
     "spin": "reagent:local.spin:0.1.0",

@@ -879,7 +879,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       "a planted harness text that reads it, for the drift check's own case",
     {"locus_roles.json", "apps/cyfr/test/cyfr/stack_shape_test.exs"} =>
       "the drift check holds every image harness to reading it",
-    {"wire_json.json", "apps/locus/test/support/runtime/test_wasm/hostile/big_integer.wat"} =>
+    {"wire_json.json", "tests/wasm/hostile/big_integer.wat"} =>
       "its comment names the bound its guest answers past"
   }
 

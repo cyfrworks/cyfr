@@ -33,7 +33,7 @@ defmodule Locus.Runtime.QuestionTest do
   @moduletag timeout: 300_000
 
   @probe Path.expand(
-           "../../../../locus/test/support/runtime/test_wasm/question_probe/question_probe.wasm",
+           "../../../../../tests/wasm/question_probe/question_probe.wasm",
            __DIR__
          )
 

@@ -65,7 +65,7 @@ func TestMain(m *testing.M) {
 // component is a test component's bytes.
 func component(t *testing.T, name string) []byte {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(checkout, "apps/locus/test/support/runtime/test_wasm", name))
+	b, err := os.ReadFile(filepath.Join(checkout, "tests/wasm", name))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -269,7 +269,7 @@ defmodule CyfrWeb.WebhookFlowIntegrationTest do
   end
 
   @attached_probe Path.expand(
-                    "../../../locus/test/support/runtime/test_wasm/hostile/attached_header_probe.wasm",
+                    "../../../../tests/wasm/hostile/attached_header_probe.wasm",
                     __DIR__
                   )
   @attached_secret "sk-webhook-e7-canary-93c0a7"

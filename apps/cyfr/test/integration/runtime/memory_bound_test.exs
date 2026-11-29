@@ -29,7 +29,7 @@ defmodule Locus.Runtime.MemoryBoundTest do
 
   @moduletag timeout: 120_000
 
-  @dir Path.expand("../../../../locus/test/support/runtime/test_wasm/hostile", __DIR__)
+  @dir Path.expand("../../../../../tests/wasm/hostile", __DIR__)
   @mib 1024 * 1024
 
   setup tags do

@@ -32,10 +32,10 @@ esac
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 cd "$root" || exit 1
 
-locus=apps/locus/test/support/runtime/test_wasm
+shared=tests/wasm
 cyfr=apps/cyfr/test/support/test_wasm
-wat="$locus $locus/hostile $cyfr/guests tests/locus-runtime-image"
-rust="$cyfr/chat_fixture $cyfr/step_stub $locus/formula_probe $locus/question_probe apps/cyfr/test/integration/runtime/support/test_wasm/nested_probe"
+wat="$shared $shared/hostile $cyfr/guests tests/locus-runtime-image"
+rust="$cyfr/chat_fixture $cyfr/step_stub $shared/formula_probe $shared/question_probe apps/cyfr/test/integration/runtime/support/test_wasm/nested_probe"
 
 differs=()
 refused=()
@@ -43,7 +43,7 @@ refused=()
 # Every checked-in binary a recipe builds. Locus's two recipes and CYFR's
 # guests' refuse a binary in their directory that is none of their own.
 built="tests/locus-runtime-image/hog.wasm"
-for dir in "$locus" "$locus/hostile" "$cyfr/guests"; do
+for dir in "$shared" "$shared/hostile" "$cyfr/guests"; do
   for wasm in "$dir"/*.wasm; do built="$built $wasm"; done
 done
 for dir in $rust; do built="$built $dir/$(basename "$dir").wasm"; done

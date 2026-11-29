@@ -39,7 +39,7 @@ defmodule Locus.Runtime.AttachedFetchTest do
   @moduletag timeout: 300_000
 
   @probe Path.expand(
-           "../../../../locus/test/support/runtime/test_wasm/hostile/attached_header_probe.wasm",
+           "../../../../../tests/wasm/hostile/attached_header_probe.wasm",
            __DIR__
          )
   @nested Path.expand("support/test_wasm/nested_probe/nested_probe.wasm", __DIR__)

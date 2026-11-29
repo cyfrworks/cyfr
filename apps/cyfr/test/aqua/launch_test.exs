@@ -243,7 +243,7 @@ defmodule Aqua.LaunchTest do
   # ---------------------------------------------------------------------------
 
   @probe Path.expand(
-           "../../../locus/test/support/runtime/test_wasm/hostile/attached_header_probe.wasm",
+           "../../../../tests/wasm/hostile/attached_header_probe.wasm",
            __DIR__
          )
   @default_secret "sk-launch-default-0c1d"

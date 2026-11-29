@@ -26,8 +26,8 @@ defmodule Locus.Runtime.RunnerBoundaryTest do
 
   @moduletag timeout: 90_000
 
-  @echo File.read!(Path.expand("../../support/runtime/test_wasm/echo.wasm", __DIR__))
-  @spin File.read!(Path.expand("../../support/runtime/test_wasm/spin.wasm", __DIR__))
+  @echo File.read!(Path.expand("../../../../../tests/wasm/echo.wasm", __DIR__))
+  @spin File.read!(Path.expand("../../../../../tests/wasm/spin.wasm", __DIR__))
 
   # A runner's first attach, bounded for a loaded host.
   @boot_ms 30_000

@@ -98,7 +98,7 @@ runtime_stack = load("runtime_stack", os.path.join(ROOT, "tests", "locus-runtime
 
 OWNER = owner_of("roles")
 SERVICE_ID = "wrk_roles"
-ECHO = os.path.join(ROOT, "apps", "locus", "test", "support", "runtime", "test_wasm", "echo.wasm")
+ECHO = os.path.join(ROOT, "tests", "wasm", "echo.wasm")
 ECHO_REF = "reagent:local.echo:0.1.0"
 # Each role's process's bounds in its leaf, outside the pool's work: no
 # memory bound, no swap, and its service's share of the role's processors as

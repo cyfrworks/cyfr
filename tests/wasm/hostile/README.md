@@ -83,8 +83,8 @@ checked in, and the digests recorded below with the checked-in files, and
 the pin moves, and record what the build prints below.
 
 ```sh
-apps/locus/test/support/runtime/test_wasm/hostile/build.sh           # build and write
-apps/locus/test/support/runtime/test_wasm/hostile/build.sh --check   # compare only
+tests/wasm/hostile/build.sh           # build and write
+tests/wasm/hostile/build.sh --check   # compare only
 ```
 
 ```text

@@ -19,9 +19,7 @@ defmodule Opus.InputDepthTest do
 
   alias Opus.Provider
 
-  @echo File.read!(
-          Path.expand("../../../../locus/test/support/runtime/test_wasm/echo.wasm", __DIR__)
-        )
+  @echo File.read!(Path.expand("../../../../../tests/wasm/echo.wasm", __DIR__))
   @ref "reagent:local.depth-echo:0.1.0"
   @max Prima.RunnerControl.max_input_depth()
   @output_refused "Component returned invalid JSON output: it is nested deeper than " <>

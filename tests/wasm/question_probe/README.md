@@ -40,8 +40,8 @@ changes, or the `catalyst` world it is built against (`wit/catalyst`,
 prints below.
 
 ```sh
-apps/locus/test/support/runtime/test_wasm/question_probe/build.sh          # build and write
-apps/locus/test/support/runtime/test_wasm/question_probe/build.sh --check  # build and compare
+tests/wasm/question_probe/build.sh          # build and write
+tests/wasm/question_probe/build.sh --check  # build and compare
 ```
 
 `build.sh` runs `apps/cyfr/test/support/test_wasm/build-fixture.sh`, the

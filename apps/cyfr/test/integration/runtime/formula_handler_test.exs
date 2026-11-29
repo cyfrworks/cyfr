@@ -45,7 +45,7 @@ defmodule Cyfr.FormulaHostCallsTest do
   # The hostile probe that sends its input as its one request, naming its
   # need `api_key` as the request's connection (`Locus.Runtime.AttachedFetchTest`).
   @attached_probe Path.expand(
-                    "../../../../locus/test/support/runtime/test_wasm/hostile/attached_header_probe.wasm",
+                    "../../../../../tests/wasm/hostile/attached_header_probe.wasm",
                     __DIR__
                   )
   @account_secrets %{

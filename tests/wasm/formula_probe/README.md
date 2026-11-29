@@ -32,8 +32,8 @@ changes, or the `formula` world it is built against (`wit/formula`,
 prints below.
 
 ```sh
-apps/locus/test/support/runtime/test_wasm/formula_probe/build.sh          # build and write
-apps/locus/test/support/runtime/test_wasm/formula_probe/build.sh --check  # build and compare
+tests/wasm/formula_probe/build.sh          # build and write
+tests/wasm/formula_probe/build.sh --check  # build and compare
 ```
 
 `build.sh` runs `apps/cyfr/test/support/test_wasm/build-fixture.sh`, the

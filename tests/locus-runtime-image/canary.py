@@ -7,7 +7,7 @@ service, run as docker-compose.yml's locus-runtime service against the scripted
 control plane (control_plane.py).
 
 The hostile `credential_canary` catalyst
-(apps/locus/test/support/runtime/test_wasm/hostile/) sends its input as its one
+(tests/wasm/hostile/) sends its input as its one
 request, naming its connection, to an upstream on this machine that
 reflects the request's headers and body. The control plane attaches a
 canary value to the request by the connection's rule, as CYFR does, and
@@ -70,7 +70,7 @@ import runners  # noqa: E402
 from control_plane import ZERO_AUTHORITY, ControlPlane  # noqa: E402
 from stack import ROOT, SERVICE, Stack, expect, run  # noqa: E402
 
-GUEST = os.path.join(ROOT, "apps", "locus", "test", "support", "runtime", "test_wasm", "hostile", "credential_canary.wasm")
+GUEST = os.path.join(ROOT, "tests", "wasm", "hostile", "credential_canary.wasm")
 REF = "catalyst:local.credential-canary:0.1.0"
 # The host the guest's request names: `.test` resolves nowhere, and the
 # control plane makes an attached request to this machine at the URL's port.

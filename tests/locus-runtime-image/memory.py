@@ -113,7 +113,7 @@ def children_for(bound):
     whatever else the runner holds is the margin by which they pass it, however little another architecture gives it."""
     return -(-bound // CHILD_BYTES)
 
-ECHO = os.path.join(ROOT, "apps", "locus", "test", "support", "runtime", "test_wasm", "echo.wasm")
+ECHO = os.path.join(ROOT, "tests", "wasm", "echo.wasm")
 ECHO_REF = "reagent:local.echo:0.1.0"
 SEED = os.path.join(ROOT, "seed", "components")
 CHAT_FIXTURE = os.path.join(ROOT, "apps", "cyfr", "test", "support", "test_wasm", "chat_fixture", "chat_fixture.wasm")
