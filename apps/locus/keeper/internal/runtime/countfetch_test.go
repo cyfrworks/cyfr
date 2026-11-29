@@ -349,6 +349,7 @@ func TestGuestsThatStopReadingLeaveTheLargestHostCallAnswerItsRoom(t *testing.T)
 		all = append(all, stopped{r, refs, runnerwire.InitialCredit})
 	}
 	settle()
+	t.Logf("the pinned fetches settled: %s", last)
 	frameBytes := len(frames[0])
 	for i := range 3 {
 		r := fetchRigOn(t, host, count, limits)
@@ -359,6 +360,7 @@ func TestGuestsThatStopReadingLeaveTheLargestHostCallAnswerItsRoom(t *testing.T)
 		all = append(all, stopped{r, refs, runnerwire.InitialCredit - frameBytes})
 	}
 	settle()
+	t.Logf("every fetch settled: %s", last)
 	status := toolCall(all[0].r)
 	if status != 200 {
 		t.Fatalf("the largest answer was answered %d beside guests that stopped reading, the count holding %d", status, count.Held())
@@ -645,4 +647,34 @@ func stackID(stack string) int64 {
 	}
 	id, _ := strconv.ParseInt(fields[1], 10, 64)
 	return id
+}
+
+// Nothing of a relay runs once its end is told: its fetches' workers, which
+// its end stops, have ended by then, whatever they waited on (an upstream
+// that holds its answer, a guest that stopped reading, the count's room),
+// so a test's cleanup, which waits for the relay's end, leaves no worker
+// running into the next test.
+func TestARelaysEndWaitsForItsWorkers(t *testing.T) {
+	up, release, holding := heldUpstream(t, true)
+	defer release()
+	big := bytes.Repeat([]byte("b"), 2*runnerwire.InitialCredit)
+	bigUp := serveUpstream(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(big) })
+	r := newFetchRig(t, func(o *runtimetest.AttemptOptions) {
+		o.Limits = map[string]any{"max_response_size": 4 * len(big)}
+		o.Timeout = 2 * time.Minute
+	})
+	for range 3 {
+		r.fetch(r.pin(up.url("/held"), "fetch", ""), "GET", "/held", nil, nil)
+	}
+	stalled := r.fetch(r.pin(bigUp.url("/big"), "fetch", ""), "GET", "/big", nil, nil)
+	for range 3 {
+		<-holding
+	}
+	waitFor(t, func() bool { r.drain(); return r.received(stalled) >= runnerwire.InitialCredit })
+	r.relay.stop()
+	<-r.relay.done
+	if states := workerStates(); len(states) != 0 {
+		t.Fatalf("%d of its workers ran past the relay's end: %v", len(states), states)
+	}
+	waitFor(t, func() bool { return r.count.Held() == 0 })
 }
