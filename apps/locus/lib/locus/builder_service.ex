@@ -18,7 +18,7 @@ defmodule Locus.BuilderService do
   ## Health
 
   `POST /locus/v1/builds/health` answers without authentication, as the
-  protocol says: the release and the toolchains, from a body read within
+  protocol says: the toolchains, from a body read within
   #{@max_health_bytes} bytes.
 
   ## The pool
@@ -221,10 +221,7 @@ defmodule Locus.BuilderService do
     with {:ok, body, conn} <- read(conn, @max_health_bytes),
          :ok <- readable(BuilderProtocol.read_health_request(body), conn) do
       {:ok, line} =
-        BuilderProtocol.encode_health(%{
-          release: BuilderProtocol.release(),
-          toolchains: Locus.Builder.available_toolchains()
-        })
+        BuilderProtocol.encode_health(%{toolchains: Locus.Builder.available_toolchains()})
 
       answer(conn, 200, line)
     else
