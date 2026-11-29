@@ -233,7 +233,7 @@ defmodule PrismWeb.AquaLive do
   # The grant this page asked for. Granted, the model got its key: the
   # kept catalogue predates the key, so it is dropped before the re-read —
   # a key bound here shows in the picker now, not when the entry lapses.
-  # The same prompt binds a model's key and re-consents a formula whose
+  # The same prompt binds a model's key and re-consents a source whose
   # closure moved, so what it says names what was consented. A refused
   # commit leaves the prompt open; anything else ended it.
   @impl PrismWeb.SystemLayer.Hook
@@ -353,16 +353,15 @@ defmodule PrismWeb.AquaLive do
 
   # A brain's grant is answered by its one `models` call, which also fills
   # the picker for that brain (`answered/3`): the catalogue is not asked
-  # again, which would ask the same brain a second time.
+  # again, which would ask the same brain a second time. Any other source,
+  # an agent or a component of any kind, was consented.
   defp granted(socket, ref) do
     PrismWeb.ModelCatalog.forget(socket.assigns.context.athanor_id)
 
     socket =
-      case ref do
-        "formula:local." <> name -> consented(socket, name)
-        "agent:local." <> name -> consented(socket, name)
-        brain -> ask_models(socket, brain)
-      end
+      if provider_of(socket, ref),
+        do: ask_models(socket, ref),
+        else: consented(socket, short_ref(ref))
 
     socket
     |> load_section(:agents)
@@ -981,9 +980,10 @@ defmodule PrismWeb.AquaLive do
   end
 
   @doc """
-  What the athanor's consent status says: one row per formula or agent
-  whose consent no longer answers or leaves out actions it asks for, each
-  with its Grant again, which opens its grant, or —
+  What the athanor's consent status says: one row per agent, or local
+  component that declares dependencies, whose consent no longer answers
+  or leaves out actions it asks for, each with its Grant again, which
+  opens its grant, or —
   when the status could not be read — one line that says so and offers
   nothing to press, so an outage never reads as "all consents current".
   """
@@ -1628,9 +1628,13 @@ defmodule PrismWeb.AquaLive do
 
   defp down_line(_agent, _providers), do: nil
 
-  defp short_ref("formula:local." <> name), do: name
-  defp short_ref("agent:local." <> name), do: name
-  defp short_ref(ref), do: ref
+  # A local source, an agent or a component of any kind, by its name.
+  defp short_ref(ref) do
+    case String.split(ref, ":local.", parts: 2) do
+      [_kind, name] -> name
+      _published -> ref
+    end
+  end
 
   # The soul is read and its brain is not connected: the setup is the
   # page's first step.

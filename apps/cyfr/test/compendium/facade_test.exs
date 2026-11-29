@@ -123,7 +123,7 @@ defmodule Compendium.FacadeTest do
     group_search_results: 1,
     inspect_component: 2,
     layout: 2,
-    local_formula_refs: 1,
+    local_dependent_refs: 1,
     manifest_leaves: 1,
     model_catalysts: 1,
     pack_archive_bound: 0,
@@ -341,17 +341,34 @@ defmodule Compendium.FacadeTest do
     end
   end
 
-  describe "local_formula_refs/1" do
-    test "the athanor's own formulas as name-level refs, once each", %{ctx: ctx} do
-      :ok = put_component!(ctx, "formula", "report", "1.0.0", %{})
-      :ok = put_component!(ctx, "formula", "report", "1.1.0", %{})
-      :ok = put_component!(ctx, "catalyst", "claude", "1.0.0", %{})
+  describe "local_dependent_refs/1" do
+    test "the athanor's own components that declare dependencies, of any kind, once each",
+         %{ctx: ctx} do
+      deps = %{"dependencies" => %{"static" => ["catalyst:local.http"]}}
 
-      assert {:ok, ["formula:local.report"]} = Compendium.local_formula_refs(ctx)
+      :ok = put_component!(ctx, "formula", "report", "1.0.0", deps)
+      :ok = put_component!(ctx, "formula", "report", "1.1.0", deps)
+      :ok = put_component!(ctx, "reagent", "digest", "1.0.0", deps)
+      :ok = put_component!(ctx, "catalyst", "relay", "1.0.0", deps)
+      :ok = put_component!(ctx, "catalyst", "claude", "1.0.0", %{})
+      # Its latest release no longer declares any: its consent is judged
+      # against that one.
+      :ok = put_component!(ctx, "formula", "dropped", "1.0.0", deps)
+      :ok = put_component!(ctx, "formula", "dropped", "2.0.0", %{})
+
+      assert {:ok, ["catalyst:local.relay", "formula:local.report", "reagent:local.digest"]} =
+               Compendium.local_dependent_refs(ctx)
+    end
+
+    test "a component whose dependencies cannot be read is listed, never read as declaring none",
+         %{ctx: ctx} do
+      :ok = put_component!(ctx, "reagent", "torn", "1.0.0", %{"dependencies" => "nothing"})
+
+      assert {:ok, ["reagent:local.torn"]} = Compendium.local_dependent_refs(ctx)
     end
 
     test "an athanor that names no athanor is forbidden", %{ctx: ctx} do
-      assert {:error, :forbidden} = Compendium.local_formula_refs(%{ctx | athanor_id: nil})
+      assert {:error, :forbidden} = Compendium.local_dependent_refs(%{ctx | athanor_id: nil})
     end
   end
 end

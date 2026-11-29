@@ -460,32 +460,50 @@ defmodule Compendium do
   end
 
   @doc """
-  The athanor's own formulas, as the name-level refs a fill consents:
-  `{:ok, ["formula:local.<name>"]}`. A store that cannot answer is
+  The athanor's own components whose manifest declares dependencies,
+  whatever their kind, as the name-level refs a fill consents:
+  `{:ok, ["formula:local.<name>", "reagent:local.<name>"]}`, sorted.
+  Installing a component can widen only such a component's consent
+  closure. A name is read at its latest version, the one its consent is
+  judged against (`Sanctum.Consent.ShapeDerivation.manifest_blocks/2`). A
+  stored manifest whose `dependencies` cannot be read is listed, so its
+  damage is reported where the consent is read, never taken for a
+  component that declares none. A store that cannot answer is
   `{:error, :unavailable}`; a context that names no athanor is
   `{:error, :forbidden}`.
   """
-  @spec local_formula_refs(Context.t()) ::
+  @spec local_dependent_refs(Context.t()) ::
           {:ok, [String.t()]} | {:error, :unavailable | :forbidden}
-  def local_formula_refs(%Context{} = ctx) do
+  def local_dependent_refs(%Context{} = ctx) do
     case Arca.ComponentStorage.list_components(Context.actor(ctx),
            publisher: Prima.ComponentPath.default_publisher(),
-           component_type: "formula",
            limit: :none
          ) do
       {:ok, rows} ->
         {:ok,
          rows
-         |> Enum.map(
-           &Prima.ComponentRef.build("formula", Prima.ComponentPath.default_publisher(), &1.name)
-         )
-         |> Enum.uniq()}
+         |> Enum.group_by(&{&1.component_type, &1.name})
+         |> Enum.map(fn {_name, versions} -> Prima.ComponentRow.latest_of(versions) end)
+         |> Enum.filter(&declares_dependencies?/1)
+         |> Enum.map(&Prima.ComponentRow.node_key/1)
+         |> Enum.sort()}
 
       {:error, :no_athanor} ->
         {:error, :forbidden}
 
       {:error, _unreadable} ->
         {:error, :unavailable}
+    end
+  end
+
+  # Whether a stored row's manifest declares a static dependency. One whose
+  # manifest or block does not read cannot be said to declare none.
+  defp declares_dependencies?(%{manifest: manifest}) do
+    with {:ok, decoded} <- Prima.Manifest.decode_strict(manifest),
+         {:ok, []} <- Prima.Manifest.Dependencies.from_manifest(decoded) do
+      false
+    else
+      _declares_or_damaged -> true
     end
   end
 

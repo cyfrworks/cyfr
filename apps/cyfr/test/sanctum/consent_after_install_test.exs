@@ -6,12 +6,13 @@ defmodule Sanctum.ConsentAfterInstallTest do
   What installing a component does to what the athanor consented to.
 
   A baseline consent is minted against the closure that exists when the
-  athanor is filled. Installing a component a formula names as an optional
-  dependency widens that closure, so the consent no longer answers for it
-  and a turn is refused until its person consents again. The athanor reports
-  that state rather than leaving it unexplained — and only for the
-  formula the install touched: the bundled assistant's closure ships in
-  the seed and stands.
+  athanor is filled. Installing a component a local component names as an
+  optional dependency widens that closure, whatever the naming
+  component's kind, so the consent no longer answers for it and a turn is
+  refused until its person consents again. The athanor reports that state
+  rather than leaving it unexplained — and only for the components the
+  install touched: the bundled assistant's closure ships in the seed and
+  stands.
   """
   use ExUnit.Case, async: false
 
@@ -83,6 +84,7 @@ defmodule Sanctum.ConsentAfterInstallTest do
   @repo_root Path.expand("../../../..", __DIR__)
   @bundle Path.join(@repo_root, "seed/components")
   @formula "formula:local.uses-remote"
+  @reagent "reagent:local.uses-remote-too"
   @remote "catalyst:moonmoon69.claude"
 
   setup tags do
@@ -93,6 +95,7 @@ defmodule Sanctum.ConsentAfterInstallTest do
     bundle_dir = Path.join(seed_dir, "components")
     copy_bundle!(bundle_dir)
     write_formula!(bundle_dir)
+    write_reagent!(bundle_dir)
     File.cp_r!(Path.join(@repo_root, "seed/aqua"), Path.join(seed_dir, "aqua"))
 
     {:ok, server} =
@@ -170,6 +173,7 @@ defmodule Sanctum.ConsentAfterInstallTest do
              Opus.authority_for(in_athanor, :default, @formula)
 
     assert Aqua.ConsentStatus.state(in_athanor, @formula) == {:ok, :current}
+    assert Aqua.ConsentStatus.state(in_athanor, @reagent) == {:ok, :current}
 
     # The optional provider is installed, as the console's Install does.
     # That widens the closure the formula's consent was minted against, so
@@ -191,12 +195,19 @@ defmodule Sanctum.ConsentAfterInstallTest do
              Opus.authority_for(in_athanor, :default, @formula)
 
     assert Aqua.ConsentStatus.state(in_athanor, @formula) == {:ok, :stale}
-    # One row, naming the grant it compared, which its Grant again opens.
-    assert {:ok, [%{ref: @formula, state: :stale, profile_id: profile_id}]} =
-             Aqua.stale_consent_refs(in_athanor)
+    assert Aqua.ConsentStatus.state(in_athanor, @reagent) == {:ok, :stale}
+    # A row for each, whatever its kind, naming the grant it compared,
+    # which its Grant again opens.
+    assert {:ok,
+            [
+              %{ref: @formula, state: :stale, profile_id: formula_profile},
+              %{ref: @reagent, state: :stale, profile_id: reagent_profile}
+            ]} = Aqua.stale_consent_refs(in_athanor)
 
-    {:ok, profiles} = Sanctum.Consent.profiles(in_athanor, @formula)
-    assert profile_id in Enum.map(profiles, & &1.id)
+    for {ref, profile_id} <- [{@formula, formula_profile}, {@reagent, reagent_profile}] do
+      {:ok, profiles} = Sanctum.Consent.profiles(in_athanor, ref)
+      assert profile_id in Enum.map(profiles, & &1.id)
+    end
 
     # The bundled assistant names nothing the install touched: its closure
     # ships in the seed, so its consent stands and a turn still pins it.
@@ -222,6 +233,30 @@ defmodule Sanctum.ConsentAfterInstallTest do
       "dependencies" => %{
         "static" => [
           %{"ref" => "catalyst:local.http", "optional" => false, "reason" => "HTTP"},
+          %{"ref" => @remote, "optional" => true, "reason" => "a provider installed later"}
+        ]
+      },
+      "schema" => %{"input" => %{"type" => "object"}, "output" => %{"type" => "object"}}
+    }
+
+    File.write!(Path.join(dir, "cyfr-manifest.json"), Jason.encode!(manifest))
+  end
+
+  # A local reagent that names the same provider: its kind does not change
+  # what the install does to its consent.
+  defp write_reagent!(bundle_dir) do
+    dir = Path.join([bundle_dir, "reagents", "local", "uses-remote-too", "1.0.0"])
+    File.mkdir_p!(dir)
+    File.write!(Path.join(dir, "reagent.wasm"), Cyfr.Test.Guests.wasm(:reagent))
+
+    manifest = %{
+      "name" => "uses-remote-too",
+      "type" => "reagent",
+      "version" => "1.0.0",
+      "publisher" => "local",
+      "description" => "Names a published provider when one is installed",
+      "dependencies" => %{
+        "static" => [
           %{"ref" => @remote, "optional" => true, "reason" => "a provider installed later"}
         ]
       },

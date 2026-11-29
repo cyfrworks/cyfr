@@ -971,6 +971,33 @@ defmodule Compendium.ProviderTest do
       refute Map.has_key?(action_schema(tool, "register")["properties"], "directory")
     end
 
+    test "a registered component's declared dependencies are checked whatever its kind",
+         %{ctx: ctx, test_dir: test_dir} do
+      for type <- ["reagent", "catalyst"] do
+        setup_dep_test_dir(test_dir, type, "needs-#{type}", "0.1.0", %{
+          "type" => type,
+          "version" => "0.1.0",
+          "description" => "A #{type} that declares a dependency not on the tree",
+          "dependencies" => %{
+            "static" => [
+              %{
+                "ref" => "catalyst:local.absent-#{type}-dep:0.1.0",
+                "optional" => false,
+                "reason" => "Required"
+              }
+            ]
+          }
+        })
+      end
+
+      assert {:ok, result} = Provider.handle("component", ctx, %{"action" => "register"})
+
+      assert Enum.sort(result.missing_local_deps) == [
+               "catalyst:local.absent-catalyst-dep:0.1.0",
+               "catalyst:local.absent-reagent-dep:0.1.0"
+             ]
+    end
+
     test "a registered formula whose stored manifest does not decode is reported as damage",
          %{ctx: ctx, test_dir: test_dir} do
       name = "torn-register"
