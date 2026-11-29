@@ -70,9 +70,9 @@ The CYFR in the directory: first, at a terminal or with --yes, where .env names 
 
 1. Fetch the release's signed manifest (release.json) and verify it; a manifest that does not verify, one without a schema fingerprint (any release's before the fingerprint was carried), or no network access to it, refuses.
 2. Read docker-compose.yml, which the release's own replaces at the switch (step 6). It must hold the bundled stack: a service named cyfr and a service, under any name, whose image is ghcr.io/cyfrworks/cyfr-locus; one without either refuses, naming 'cyfr init --force'. The offer names each managed image that changes, by its repository, and each image line that names no managed image (ghcr.io/cyfrworks/cyfr, ghcr.io/cyfrworks/cyfr-locus, the bundled Caddy or the bundled Tailscale), which the release's file does not keep, and, where this machine has both devices and .env does not name both (step 6), that the first start that runs each person's programs in a computer of their own removes the folder each program keeps, with its sign-in, or, where .env names both and this machine no longer has them, that a program whose folder was made in a person's own computer does not start until it has them again. Then read the schema fingerprint and the release of the cyfr that runs this CYFR, through the running cyfr or, when cyfr is stopped, offline in a one-off container of its image that mounts nothing, skips its entrypoint, has no network and never pulls, and refuse a fingerprint other than the manifest's, a release newer than this one or an answer that does not read. Then compare docker-compose.yml with the one that release shipped, read from its verified scaffold, the image lines aside: a file you changed is said before anything stops, its differing lines (at most 12, no value of an environment line), that going on writes the release's file and the snapshot keeps yours, and, in a sentence of its own, each managed service whose volumes differ, since the stack would start without the data the folders you mount there hold. The update then asks 'Replace docker-compose.yml with release <version>'s and update this CYFR?', the answer defaulting to no; --yes does not answer it, and with no terminal to ask on the update refuses with the same words. Nothing of your file is merged into the release's.
-3. While the stack still runs: read its configuration, naming the storage root it snapshots, fetch and verify the release's scaffold files (guides, WIT definitions, the seccomp profiles, the shipped Aqua prompts, its .env.example and its docker-compose.yml) without writing them, pull every image the release's docker-compose.yml manages by the manifest's digest, then read the cluster's roster, refusing a running cyfr on a newer release than this one and refusing while a server outside this stack holds a live slot on another release than this one (a host of the cluster already updated stays). A restore that has not finished (CYFR_RESTORE_INCOMPLETE in .env) refuses. Then, on Ubuntu 26.04 with AppArmor on, where the kernel has not loaded the AppArmor profile built into this cyfr, by its name, which carries its content, offer it as 'cyfr init' does, before anything is changed: declined, the stack runs on as it was.
+3. While the stack still runs: read its configuration, naming the storage root it snapshots, fetch and verify the release's scaffold files (guides, WIT definitions, the seccomp profiles, the shipped Aqua prompts, its .env.example and its docker-compose.yml) without writing them, pull every image the release's docker-compose.yml manages by the manifest's digest, then read the cluster's roster, refusing a running cyfr on a newer release than this one and refusing while a server outside this stack holds a live slot on another release than this one (a host of the cluster already updated stays). A restore that has not finished (CYFR_RESTORE_INCOMPLETE in .env) refuses, and so does a snapshot the disk that holds backups/ has not the room for, saying what it needs and what is free. Then, on Ubuntu 26.04 with AppArmor on, where the kernel has not loaded the AppArmor profile built into this cyfr, by its name, which carries its content, offer it as 'cyfr init' does, before anything is changed: declined, the stack runs on as it was.
 4. Cancel a tailnet join that waits for approval, then stop every service, timing each, and re-read the roster offline until no slot of another release than this one is live (at most one lease); one still live, or an image on a newer release than this one, restarts the old stack and refuses.
-5. Snapshot the database, the local storage root, every scaffold file the release manages as it stands, the keyring, .env and docker-compose.yml as it stands into backups/<UTC timestamp>/, snapshot.json last.
+5. Snapshot the database, the local storage root, the folders programs keep and every person's /work with each program's sign-in (the Locus service's homes volume, whole), every scaffold file the release manages as it stands, the keyring, .env and docker-compose.yml as it stands into backups/<UTC timestamp>/, snapshot.json last.
 6. Write the release's scaffold files and change .env by the .env.example the release this CYFR ran shipped and this release's, both read from the releases' verified scaffolds (the install's own .env.example is the one 'cyfr init' laid down, which no update replaces): remove each setting the old one shipped that the new one no longer declares, the names said (a setting the old .env.example never shipped is yours and stays); set each line that holds the old one's shipped value, where the new one ships another, to the new value, the names and values said; and name, leaving them as you set them, the lines that name as a host a service of the old release's docker-compose.yml that this release's does not run, in any form (a URL, a host and port, a list of them or of id=URL items), by key, line in .env as the update leaves it and the service named, never the value, with the edit that puts in that service's place the host this release's shipped value for the name names (set or commented in its .env.example), in the line or in its URL, keeping the rest of the line, or the advice to name a service it runs, and that CYFR cannot reach that host until each such line is changed and 'cyfr up' is run. A setting assigned more than once is yours: none of its lines changes, and it is named with its lines. No other value you set changes, and a CYFR on no release version changes none. Then write the release's docker-compose.yml in place of the project's, its managed image lines pinned to <image>:<version>@<digest> (Caddy and Tailscale keep their tags), and say once that the file it replaced, with any edits of yours, is the snapshot's compose part; a failure of any puts the scaffold files and .env back from the snapshot and starts the old stack again under its own file. Then name the release's AppArmor profile in .env (CYFR_LOCUS_APPARMOR) and write there the devices a person's computer of their own runs through as this machine had them when the update began, the ones its offer showed (CYFR_LOCUS_KVM and CYFR_LOCUS_TUN: /dev/kvm and /dev/net/tun where it has both, both empty where it lacks either), which the snapshot holds as it stood, and start the stack as every cyfr start runs, waiting for cyfr's health, then, under the head that start read, for every service of the stack it started, within one deadline 150 s on: healthy where it has a health check, running where it has none. A failure from here leaves the stack stopped and prints the services that did not come up with 'docker compose logs <service>', the refusal a service's boot logged, its '[Name] FATAL:' line, the snapshot and the restore command; old code never starts over migrated data. Once the stack is up, the profile .env named before is taken off the machine, through the sudo login the offer asked for, or its removal command is printed.
 
 The update holds the stack's lock from before its first docker call to its end, after finishing a change an interrupted command left; every docker call it makes runs under that lock. Exit status 3: the update is done and the new release started, but on this machine only, because the tailnet machine is not ready to serve it (not the one .env names, not joined, or HTTPS off); the message says what to do. An interrupt before the stop changes nothing. From the stop until the switch, the running step finishes and the update ends as that step's failure would; an update killed in that time leaves the start of the old stack to the next cyfr command that takes the lock, which says so. Once the switch begins, the switch and the start run to their end, so the stack is never left half-switched; an interrupt then is reported, not acted on.`,
@@ -477,6 +477,14 @@ type updater struct {
 	leaving  string
 	left     scaffoldRelease
 	snapshot string
+	// toolLog is the file a failed run through the stack writes its
+	// programs' own lines to (keepToolLines): beside the snapshot once
+	// there is one, beside the snapshot a restore puts back, else under
+	// backups/.
+	toolLog string
+	// keptPresent is whether the folders programs keep are there to read
+	// (keptReady).
+	keptPresent bool
 	// scaffold is the release's scaffold, written only after the snapshot
 	// holds every file of it that it manages.
 	scaffold scaffoldRelease
@@ -523,7 +531,7 @@ func (u *updater) run() error {
 	// Every step before the stop runs under ctx and changes no deployment
 	// state, so an interrupt or a failure here leaves the stack running on
 	// the compose file and the scaffold files as they were.
-	steps := []func() error{u.readConfig, u.placeDatabase, u.probePostgres, u.fetchScaffold, u.pull, u.readRoster}
+	steps := []func() error{u.readConfig, u.placeDatabase, u.probePostgres, u.fetchScaffold, u.pull, u.readRoster, u.checkKept, u.checkRoom}
 	for _, step := range steps {
 		if err := step(); err != nil {
 			if u.ctx.Err() != nil {
@@ -582,6 +590,11 @@ func (u *updater) run() error {
 		where := "no snapshot directory was made"
 		if u.snapshot != "" {
 			where = "the partial snapshot is " + u.snapshot
+		}
+		// Refused for the folders programs keep, nothing was changed: the
+		// stack it stopped starts again, as a backup's does.
+		if refused := (keptRefused{}); errors.As(err, &refused) {
+			return u.restartOld(fmt.Errorf("The snapshot failed: %v; %s, and nothing was changed", u.redactor().Text(err.Error()), where))
 		}
 		if unreleased := u.leaveStopped(); unreleased != "" {
 			return fmt.Errorf("The snapshot failed: %v.\n%s; %s; %s. Fix the cause and run 'cyfr update' again", u.redactor().Text(err.Error()), unreleased, u.composeAsRead(), where)
@@ -1454,17 +1467,22 @@ func (u *updater) docker(ctx context.Context, stdin io.Reader, stdout io.Writer,
 func (u *updater) dockerRemoving(ctx context.Context, remove string, stdin io.Reader, stdout io.Writer, args ...string) error {
 	errOut := u.redactor().Writer(u.errOut)
 	defer errOut.Flush()
+	return u.dockerTo(ctx, remove, stdin, stdout, errOut, args...)
+}
+
+// dockerTo is dockerRemoving with the call's standard error into stderr.
+func (u *updater) dockerTo(ctx context.Context, remove string, stdin io.Reader, stdout, stderr io.Writer, args ...string) error {
 	switch {
 	case stdout != nil:
 	case sameWriter(u.out, u.errOut):
 		// One writer behind both, as exec gives a child's two streams one.
-		stdout = errOut
+		stdout = stderr
 	default:
 		out := u.redactor().Writer(u.out)
 		defer out.Flush()
 		stdout = out
 	}
-	res, err := u.engine.Docker().Run(ctx, access.Call{Args: args, Deadline: callDeadline(ctx), Stdin: stdin, Stdout: stdout, Stderr: errOut, RemoveOnEnd: remove})
+	res, err := u.engine.Docker().Run(ctx, access.Call{Args: args, Deadline: callDeadline(ctx), Stdin: stdin, Stdout: stdout, Stderr: stderr, RemoveOnEnd: remove})
 	return callFailure(u.redactor(), res, err)
 }
 
@@ -1579,6 +1597,9 @@ type stackConfig struct {
 	storage string // local | s3
 	// keyring is the snapshot's keyring file, dotenv lines.
 	keyring string
+	// kept is the Locus service's kept-homes mount, nil where the
+	// configuration runs no Locus service (snapshot_homes.go).
+	kept *keptHomes
 }
 
 // storageMount is one bind making up the storage root: rel is where it
@@ -1739,6 +1760,11 @@ func (u *updater) readConfig() error {
 	}
 	containerToHost := func(p string) (string, bool) { return mountedHost(mounts, p) }
 	c := &stackConfig{image: cyfr.Image, mounts: config.resolve(mounts)}
+	kept, problem := keptIn(config)
+	if problem != "" {
+		return fmt.Errorf("%s, so cyfr %s cannot snapshot them; nothing was changed", strings.ToUpper(problem[:1])+problem[1:], u.command)
+	}
+	c.kept = kept
 	// nestedMounts answers every mount whose target lies strictly under the
 	// container path root, shallower first, refusing one that is not a bind:
 	// its bytes are no host directory the snapshot can copy.
@@ -1840,7 +1866,7 @@ func (u *updater) readConfig() error {
 	} else {
 		f.Close()
 	}
-	if c.image == "" && (c.adapter == "sqlite" || c.storage == "local") {
+	if c.image == "" && (c.adapter == "sqlite" || c.storage == "local" || c.kept != nil) {
 		return fmt.Errorf("the cyfr service names no image, through which cyfr %s reads its storage; nothing was changed", u.command)
 	}
 	if project, err := os.Getwd(); err == nil {

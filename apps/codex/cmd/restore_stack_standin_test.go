@@ -119,6 +119,23 @@ func standInStackWrite(ctx context.Context, c access.Call, v containerView, prog
 		}
 	case program == "tar" && len(args) == 7 && slices.Equal(args[:4], []string{"-x", "-f", "-", "-C"}) && slices.Equal(args[5:], []string{"--no-same-owner", "--no-overwrite-dir"}):
 		err = v.extract(tar.NewReader(c.Stdin), args[4], spend, half, killed)
+	case program == "find" && len(args) == 4 && slices.Equal(args[1:], []string{"-mindepth", "1", "-delete"}):
+		var h string
+		if h, err = v.writable(args[0], false); err == nil {
+			var entries []os.DirEntry
+			if entries, err = os.ReadDir(h); err == nil {
+				for _, e := range entries {
+					if err = spend(); err == nil {
+						err = os.RemoveAll(filepath.Join(h, e.Name()))
+					}
+					if err != nil {
+						break
+					}
+				}
+			}
+		}
+	case program == "tar" && len(args) == 8 && slices.Equal(args[:4], []string{"-x", "-f", "-", "-C"}) && slices.Equal(args[5:], []string{"--numeric-owner", "--same-owner", "--same-permissions"}):
+		err = v.extract(tar.NewReader(c.Stdin), args[4], spend, half, killed)
 	case program == "dd" && slices.Equal(args[1:], []string{"bs=1M", "conv=fsync", "status=none"}) && strings.HasPrefix(args[0], "of="):
 		data, _ := io.ReadAll(c.Stdin)
 		n := half(int64(len(data)))
@@ -207,6 +224,9 @@ func (v containerView) extract(tr *tar.Reader, dir string, spend func() error, h
 			return err
 		}
 		name := strings.TrimSuffix(h.Name, "/")
+		if name != "." {
+			name = strings.TrimPrefix(name, "./")
+		}
 		if path.IsAbs(name) || !fs.ValidPath(name) {
 			return fmt.Errorf("tar: %s: member name refused", h.Name)
 		}
