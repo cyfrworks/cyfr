@@ -27,44 +27,56 @@ defmodule PrismWeb.AquaLiveConsentStatusTest do
     end
   end
 
-  # A source whose ask moved since its consent, a seed upgrade among the
-  # ways, reads as changed and cannot run.
-  test "a stale source is a row saying what it uses changed, with its own Grant again" do
-    html =
-      render_component(&AquaLive.consent_status/1,
-        stale_consents: {:ok, [{"formula:local.uses-remote", :stale}]}
-      )
+  # A row as `Aqua.stale_consent_refs/1` gives it.
+  defp row(ref, state, gaps, profile_id \\ "prof-test") do
+    %{
+      ref: ref,
+      state: state,
+      gaps: Map.merge(%{actions: [], parts: [], hands: %{}}, gaps),
+      profile_id: profile_id
+    }
+  end
 
-    assert texts(html, ~s([id="aqua-consent-drift-formula:local.uses-remote"] p)) == [
+  defp warning(ref, state, gaps) do
+    html =
+      render_component(&AquaLive.consent_status/1, stale_consents: {:ok, [row(ref, state, gaps)]})
+    {html, texts(html, ~s([id="aqua-consent-drift-#{ref}"] p))}
+  end
+
+  # A source whose ask moved since its consent, a seed upgrade among the
+  # ways, reads as changed and cannot run; its Grant again names the grant
+  # it compared.
+  test "a stale source is a row saying what it uses changed, with its own Grant again" do
+    {html, sentence} = warning("formula:local.uses-remote", :stale, %{})
+
+    assert sentence == [
              "What uses-remote uses changed since this athanor consented — a capability, the " <>
                "model it runs on or a component it calls — so it cannot run until you consent again."
            ]
 
-    button = ~s(button[phx-click="open_consent"][phx-value-ref="formula:local.uses-remote"])
-    assert texts(html, button) == ["Grant again"]
+    button =
+      ~s(button[phx-click="open_consent"][phx-value-ref="formula:local.uses-remote"]) <>
+        ~s([phx-value-profile="prof-test"])
 
+    assert texts(html, button) == ["Grant again"]
     refute html =~ "Consent status unavailable"
   end
 
   # A grant that answers for its source but left actions out says which,
-  # in the words each is declared with, and how to add them; never that
-  # the athanor consented to an older source.
+  # in the words each is declared with, that a call to one is refused, and
+  # how to add them: the boxes the sheet marks; never that the athanor
+  # consented to an older source.
   test "a narrowed grant is a row naming what it leaves out and how to add it" do
-    html =
-      render_component(&AquaLive.consent_status/1,
-        stale_consents:
-          {:ok, [{"agent:local.aqua", {:narrowed, %{actions: ["notes.keep"], parts: []}}}]}
-      )
+    {html, sentence} = warning("agent:local.aqua", :narrowed, %{actions: ["notes.keep"]})
 
-    assert texts(html, ~s([id="aqua-consent-drift-agent:local.aqua"] p)) == [
+    assert sentence == [
              "Your grant for Aqua leaves out one action it asks for " <>
                "(#{Aqua.action_title("notes", "keep")}), so a call to it is refused. " <>
-               "To allow it, press Grant again and tick it."
+               "To allow it, press Grant again and tick the box marked not in your grant."
            ]
 
     button = ~s(button[phx-click="open_consent"][phx-value-ref="agent:local.aqua"])
     assert texts(html, button) == ["Grant again"]
-
     refute html =~ "older"
     refute html =~ "notes.keep"
   end
@@ -72,50 +84,79 @@ defmodule PrismWeb.AquaLiveConsentStatusTest do
   test "a narrowed grant past four actions names four, counts the rest, and names a formula " <>
          "by its name" do
     missing = ~w(notes.keep notes.pin notes.list notes.read notes.forget notes.search)
-
-    html =
-      render_component(&AquaLive.consent_status/1,
-        stale_consents:
-          {:ok, [{"formula:local.keeper", {:narrowed, %{actions: missing, parts: []}}}]}
-      )
+    {_html, sentence} = warning("formula:local.keeper", :narrowed, %{actions: missing})
 
     shown =
       missing
       |> Enum.take(4)
       |> Enum.map_join(", ", &apply(Aqua, :action_title, String.split(&1, ".")))
 
-    assert texts(html, ~s([id="aqua-consent-drift-formula:local.keeper"] p)) == [
+    assert sentence == [
              "Your grant for keeper leaves out 6 actions it asks for (#{shown} and 2 more), " <>
-               "so a call to one is refused. To allow them, press Grant again and tick them."
+               "so a call to one is refused. To allow them, press Grant again and tick the " <>
+               "boxes marked not in your grant."
+           ]
+  end
+
+  # The provider's own search left out is not refused: a turn never asks
+  # the model for it (`Aqua.Loop.Request.native_search?/2`), so the row
+  # says it is not used.
+  test "a grant that leaves out Search says it is not used, alone or beside actions" do
+    {_html, alone} = warning("agent:local.aqua", :narrowed, %{actions: ["native_search"]})
+
+    assert alone == [
+             "Your grant for Aqua leaves out Search, so Aqua does not use it. To allow it, " <>
+               "press Grant again and tick the box marked not in your grant."
+           ]
+
+    refute hd(alone) =~ "refused"
+
+    {_html, beside} =
+      warning("agent:local.aqua", :narrowed, %{actions: ["native_search", "notes.keep"]})
+
+    assert beside == [
+             "Your grant for Aqua leaves out one action it asks for " <>
+               "(#{Aqua.action_title("notes", "keep")}), so a call to it is refused. It also " <>
+               "leaves out Search, so Aqua does not use it. To allow them, press Grant again " <>
+               "and tick the boxes marked not in your grant."
            ]
   end
 
   # A component the source runs on whose grant leaves out what it asks
-  # for is named beside the actions, or alone.
+  # for is named beside the actions, or alone: its folders and actions are
+  # boxes of their own on the sheet.
   test "a narrowed grant names each component it runs on that its grant leaves part of out" do
-    html =
-      render_component(&AquaLive.consent_status/1,
-        stale_consents:
-          {:ok,
-           [
-             {"agent:local.aqua",
-              {:narrowed, %{actions: ["files.list"], parts: ["catalyst:local.files"]}}},
-             {"formula:local.fetcher",
-              {:narrowed, %{actions: [], parts: ["catalyst:local.files", "catalyst:local.http"]}}}
-           ]}
-      )
+    {_html, beside} =
+      warning("agent:local.aqua", :narrowed, %{
+        actions: ["notes.keep"],
+        parts: ["catalyst:local.files"]
+      })
 
-    assert texts(html, ~s([id="aqua-consent-drift-agent:local.aqua"] p)) == [
+    assert beside == [
              "Your grant for Aqua leaves out one action it asks for " <>
-               "(#{Aqua.action_title("files", "list")}) and part of what its component files " <>
-               "asks for, so a call to one is refused. To allow them, press Grant again and " <>
-               "tick them."
+               "(#{Aqua.action_title("notes", "keep")}), so a call to it is refused. It also " <>
+               "leaves out part of what its component files asks for, so a call that needs it " <>
+               "is refused. To allow them, press Grant again and tick the boxes marked not in " <>
+               "your grant."
            ]
 
-    assert texts(html, ~s([id="aqua-consent-drift-formula:local.fetcher"] p)) == [
+    {_html, one} = warning("agent:local.aqua", :narrowed, %{parts: ["catalyst:local.files"]})
+
+    assert one == [
+             "Your grant for Aqua leaves out part of what its component files asks for, so a " <>
+               "call that needs it is refused. To allow it, press Grant again and tick the " <>
+               "boxes marked not in your grant."
+           ]
+
+    {_html, two} =
+      warning("formula:local.fetcher", :narrowed, %{
+        parts: ["catalyst:local.files", "catalyst:local.http"]
+      })
+
+    assert two == [
              "Your grant for fetcher leaves out part of what its components files and http " <>
                "ask for, so a call that needs them is refused. To allow them, press Grant " <>
-               "again and tick them."
+               "again and tick the boxes marked not in your grant."
            ]
   end
 

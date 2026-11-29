@@ -780,7 +780,8 @@ defmodule Cyfr.Boundaries do
       reason:
         "the assistant runs what it runs through the execution domain's root facade " <>
           "alone: a turn claims, pauses, resumes and releases its root there, and a " <>
-          "model listing or a consent status derives an authority there; nothing of " <>
+          "model listing or a consent status derives an authority there, and a consent " <>
+          "status reads what a grant leaves out there (`Opus.held_diff/3`); nothing of " <>
           "admission, dispatch or the attempt's rows is the assistant's to name. " <>
           "Its browser tool acts through Aqua's browser's holder (`Opus.Browser`), which " <>
           "proves the caller and holds the person's browser session, and stops it when " <>

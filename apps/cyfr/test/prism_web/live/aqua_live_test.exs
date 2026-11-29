@@ -4736,8 +4736,8 @@ defmodule PrismWeb.AquaLiveTest do
       assert Enum.sort(marked(view)) == unticked_on(schedule, "agent:local.aqua")
 
       assert texts(view, ~s(#system-layer-dialog [data-test="grant-leaves-out"])) == [
-               "Grant as it stands leaves out the 7 things marked not in your grant. " <>
-                 "Tick them to allow them."
+               "7 boxes marked not in your grant are still unticked: Grant as it stands " <>
+                 "leaves them out."
              ]
 
       confirm_grant!(view, ctx)
@@ -4754,7 +4754,8 @@ defmodule PrismWeb.AquaLiveTest do
         fn ->
           texts(view, banner <> " p") == [
             "Your grant for Aqua leaves out 7 actions it asks for (#{shown} and 3 more), " <>
-              "so a call to one is refused. To allow them, press Grant again and tick them."
+              "so a call to one is refused. To allow them, press Grant again and tick the " <>
+              "boxes marked not in your grant."
           ]
         end,
         "the banner naming what the grant left out"
@@ -4808,8 +4809,8 @@ defmodule PrismWeb.AquaLiveTest do
       assert Enum.sort(marked(view)) == unticked_on(part_values, part.node)
 
       assert texts(view, ~s(#system-layer-dialog [data-test="grant-leaves-out"])) == [
-               "Grant as it stands leaves out the #{length(part_values)} things marked not in " <>
-                 "your grant. Tick them to allow them."
+               "#{length(part_values)} boxes marked not in your grant are still unticked: " <>
+                 "Grant as it stands leaves them out."
              ]
 
       confirm_grant!(view, ctx)
@@ -4820,7 +4821,8 @@ defmodule PrismWeb.AquaLiveTest do
         fn ->
           texts(view, banner <> " p") == [
             "Your grant for Aqua leaves out part of what its component files asks for, so a " <>
-              "call that needs it is refused. To allow it, press Grant again and tick it."
+              "call that needs it is refused. To allow it, press Grant again and tick the " <>
+              "boxes marked not in your grant."
           ]
         end,
         "the banner naming the component"
@@ -4846,6 +4848,92 @@ defmodule PrismWeb.AquaLiveTest do
         settled(fn -> texts(view, group <> "-switch") == ["On"] end, "#{group} on and granted")
       end
 
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # A formula's one grant, made under a name of its own and leaving an
+    # action out: the banner names it, and its Grant again opens that
+    # grant, the action marked and unticked, never a new grant beside it.
+    test "the banner's Grant again opens the grant it compared, under its own name",
+         %{conn: conn, ctx: ctx} do
+      name = "named-grant-#{System.unique_integer([:positive])}"
+      ref = "formula:local." <> name
+      label = "personal-grant"
+
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:formula), %{
+          name: name,
+          version: "1.0.0",
+          type: "formula",
+          manifest: Jason.encode!(%{"caps" => %{"tools" => ["notes.keep"]}})
+        })
+
+      {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref, label: label})
+      decisions = %{ref: ref, label: label, subset: %{ref => %{"tools" => []}}}
+      {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
+
+      {:ok, _} =
+        Sanctum.Consent.Commit.commit(ctx, %{
+          decisions: decisions,
+          plan_token: plan.plan_token,
+          proof: preview.proof,
+          commit_digest: preview.commit_digest,
+          expected_consent_revision: plan.expected_consent_revision
+        })
+
+      granted? = fn ->
+        {:ok, authority} = Opus.authority_for(ctx, :default, ref)
+        Prima.Authority.Transition.tool_granted?(authority, "notes", "keep")
+      end
+
+      refute granted?.()
+      {view, _html} = mount_athanor(conn, "/aqua")
+      banner = ~s([id="aqua-consent-drift-#{ref}"])
+      settled(fn -> has_element?(view, banner, "one action it asks for") end, "the banner")
+
+      open_grant!(view, banner)
+      assert marked(view) == [{ref, "notes.keep", false}]
+      tick_marked!(view)
+      view |> element(~s(#system-layer-dialog button[phx-click="confirm"])) |> render_click()
+      settled(granted?, "the action granted")
+
+      {:ok, profiles} = Sanctum.Consent.profiles(ctx, ref)
+      assert Enum.map(profiles, & &1.label) == [label]
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    # Search switched off and granted, then on and granted as the sheet
+    # opens: the provider's own search is left out, and a turn does not ask
+    # the model for it, so the page says it is not used, never that a call
+    # is refused; the sheet names its box Web search, marked.
+    test "Search left out of the grant reads as not used, and its box is named Web search",
+         %{conn: conn, ctx: ctx} do
+      soul_on_open!(ctx)
+      {view, _html} = mount_athanor(conn, "/aqua")
+      search = "#aqua-group-search"
+
+      switch_to!(view, search, "Off")
+      grant_as_it_opens!(view, ctx, "#aqua-may-use")
+      switch_to!(view, search, "On")
+      grant_as_it_opens!(view, ctx, "#aqua-may-use")
+
+      offered = %{"native_search" => "offered"}
+      refute Aqua.Loop.Request.native_search?(offered, soul_authority!(ctx))
+      banner = ~s([id="aqua-consent-drift-agent:local.aqua"])
+
+      settled(
+        fn ->
+          texts(view, banner <> " p") == [
+            "Your grant for Aqua leaves out Search, so Aqua does not use it. To allow it, " <>
+              "press Grant again and tick the box marked not in your grant."
+          ]
+        end,
+        "the banner saying Search is not used"
+      )
+
+      open_grant!(view, banner)
+      assert marked(view) == [{"agent:local.aqua", "native_search", false}]
+      assert has_element?(view, "#system-layer-dialog label.consent-sheet__value", "Web search")
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -5788,7 +5876,7 @@ defmodule PrismWeb.AquaLiveTest do
         assert(
           line ==
             "#{count} switched on are not in your grant: to allow them, press Grant again " <>
-              "and tick them."
+              "and tick the boxes marked not in your grant."
         ),
       else: assert(line =~ "switched on are not in your grant: to allow them, press Grant again")
   end
@@ -5822,7 +5910,7 @@ defmodule PrismWeb.AquaLiveTest do
 
     assert texts(view, group <> ~s( [data-test="aqua-not-granted"])) == [
              "Your grant leaves out part of what these run on, the component files: to allow " <>
-               "it, press Grant again and tick it."
+               "it, press Grant again and tick the boxes marked not in your grant."
            ]
   end
 

@@ -168,7 +168,27 @@ defmodule PrismWeb.AquaLive do
     {:noreply, if(asked?, do: assign(socket, :setup_toggled, nil), else: socket)}
   end
 
+  @grant_gone "That grant is no longer there: reload the page to see your grants as they stand."
+
+  # The banner's Grant again names the grant its row compared: opened by
+  # that grant's label, so a grant under a name of its own is given again,
+  # never a second one beside it.
   @impl true
+  def handle_event("open_consent", %{"ref" => ref, "profile" => profile_id}, socket)
+      when is_binary(ref) and ref != "" and is_binary(profile_id) and profile_id != "" do
+    case PrismWeb.Ops.call_tool(socket, "profile/list", %{"ref" => ref}) do
+      {:ok, %{profiles: profiles}} ->
+        case Enum.find(profiles, &(&1[:id] == profile_id)) do
+          %{label: label} when is_binary(label) -> {:noreply, ask_grant(socket, ref, label)}
+          _gone -> {:noreply, put_flash(socket, :error, @grant_gone)}
+        end
+
+      {:error, reason} ->
+        {:noreply,
+         put_flash(socket, :error, "Cannot ask for this grant: #{error_message(reason)}")}
+    end
+  end
+
   def handle_event("open_consent", %{"ref" => ref}, socket) when is_binary(ref) and ref != "" do
     {:noreply, ask_grant(socket, ref)}
   end
@@ -191,12 +211,12 @@ defmodule PrismWeb.AquaLive do
 
   # The grant for `ref`, asked in the page's system layer, whose sheet
   # binds the key; a walk that cannot be read is said instead.
-  defp ask_grant(socket, ref) do
+  defp ask_grant(socket, ref, label \\ nil) do
     seq = socket.assigns.prompt_seq + 1
     id = "grant-#{seq}"
     socket = assign(socket, :prompt_seq, seq)
 
-    case SystemLayer.grant_prompt(socket, id, ref) do
+    case SystemLayer.grant_prompt(socket, id, ref, if(label, do: [label: label], else: [])) do
       {:ok, prompt} ->
         SystemLayer.show(prompt)
         assign(socket, :grant_prompt, {id, ref})
@@ -863,48 +883,68 @@ defmodule PrismWeb.AquaLive do
 
   # The sentence for a consent that leaves out part of what its source
   # asks for, named by its source: each of its own actions by the words it
-  # is declared with, each component it runs on by its name, and how to
-  # add them: the grant's sheet, opened again, opens them unticked and
-  # marked not in the grant.
-  defp consent_warning(ref, {:narrowed, %{actions: actions, parts: parts}}) do
-    {them, refused} =
-      case {actions, parts} do
-        {[_one], []} -> {"it", "a call to it is"}
-        {[], [_one]} -> {"it", "a call that needs it is"}
-        {[], _parts} -> {"them", "a call that needs them is"}
-        _several -> {"them", "a call to one is"}
-      end
+  # is declared with and what leaving it out does (an action is refused
+  # when called; the provider's Search is not asked of the model at all),
+  # each component it runs on by its name, and how to add them: the
+  # grant's sheet, opened again, opens them unticked and marked not in the
+  # grant.
+  defp consent_warning(%{ref: ref, state: :narrowed, gaps: gaps}) do
+    name = source_name(ref)
+    {search, actions} = Enum.split_with(gaps.actions, &(&1 == "native_search"))
 
-    "Your grant for #{source_name(ref)} leaves out " <>
-      Enum.join(left_out_words(actions) ++ part_words(parts), " and ") <>
-      ", so #{refused} refused. To allow #{them}, press Grant again and tick #{them}."
+    clauses =
+      action_clause(actions) ++
+        if(search == [], do: [], else: ["Search, so #{name} does not use it"]) ++
+        part_clause(gaps.parts)
+
+    {first, also} = {hd(clauses), tl(clauses)}
+
+    "Your grant for #{name} leaves out #{first}." <>
+      Enum.map_join(also, &" It also leaves out #{&1}.") <>
+      " To allow #{them(actions, search, gaps.parts)}, press Grant again and tick the " <>
+      "#{boxes(actions, search, gaps.parts)} marked not in your grant."
   end
 
-  defp consent_warning(ref, :stale) do
+  defp consent_warning(%{ref: ref, state: :stale}) do
     "What #{short_ref(ref)} uses changed since this athanor consented — a capability, the " <>
       "model it runs on or a component it calls — so it cannot run until you consent again."
   end
 
-  defp left_out_words([]), do: []
+  defp action_clause([]), do: []
 
-  defp left_out_words(actions) do
+  defp action_clause([action]),
+    do: ["one action it asks for (#{action_words(action)}), so a call to it is refused"]
+
+  defp action_clause(actions) do
     shown = actions |> Enum.take(4) |> Enum.map_join(", ", &action_words/1)
     rest = if length(actions) > 4, do: " and #{length(actions) - 4} more", else: ""
-
-    count =
-      case actions do
-        [_one] -> "one action"
-        _many -> "#{length(actions)} actions"
-      end
-
-    ["#{count} it asks for (#{shown}#{rest})"]
+    ["#{length(actions)} actions it asks for (#{shown}#{rest}), so a call to one is refused"]
   end
 
-  defp part_words([]), do: []
-  defp part_words([part]), do: ["part of what its component #{part_name(part)} asks for"]
+  defp part_clause([]), do: []
 
-  defp part_words(parts),
-    do: ["part of what its components #{Enum.map_join(parts, " and ", &part_name/1)} ask for"]
+  defp part_clause([part]),
+    do: [
+      "part of what its component #{part_name(part)} asks for, so a call that needs it is " <>
+        "refused"
+    ]
+
+  defp part_clause(parts),
+    do: [
+      "part of what its components #{Enum.map_join(parts, " and ", &part_name/1)} ask for, " <>
+        "so a call that needs them is refused"
+    ]
+
+  # One thing left out, or several; one box to tick, or several: a
+  # component's part is folders and actions, more than one box.
+  defp them([_one], [], []), do: "it"
+  defp them([], [_search], []), do: "it"
+  defp them([], [], [_part]), do: "it"
+  defp them(_actions, _search, _parts), do: "them"
+
+  defp boxes([_one], [], []), do: "box"
+  defp boxes([], [_search], []), do: "box"
+  defp boxes(_actions, _search, _parts), do: "boxes"
 
   # A component by its own name, the last of its ref's segments.
   defp part_name(ref) do
@@ -914,12 +954,21 @@ defmodule PrismWeb.AquaLive do
     end
   end
 
+  # What Aqua's grant leaves out of its list, from the page's one read of
+  # its consent (`Aqua.stale_consent_refs/1`), for its switches to say.
+  defp soul_left_out({:ok, rows}) do
+    case Enum.find(rows, &(&1.ref == Prima.AgentRef.soul_ref())) do
+      %{gaps: %{actions: actions, hands: hands}} -> %{actions: actions, hands: hands}
+      nil -> %{actions: [], hands: %{}}
+    end
+  end
+
+  defp soul_left_out(_unread), do: %{actions: [], hands: %{}}
+
   # Aqua by the name the page gives it; any other source by its own.
   defp source_name(ref) do
     if ref == Prima.AgentRef.soul_ref(), do: "Aqua", else: short_ref(ref)
   end
-
-  defp action_words("native_search"), do: "Search"
 
   defp action_words(name) do
     case String.split(name, ".", parts: 2) do
@@ -954,18 +1003,20 @@ defmodule PrismWeb.AquaLive do
 
     ~H"""
     <%!-- A capability, the model or a component a source calls moves the
-          shape it was consented against, so recovery is per source. --%>
+          shape it was consented against, so recovery is per source; the
+          grant opened again is the one the row compared. --%>
     <div
-      :for={{ref, state} <- @stale}
-      id={"aqua-consent-drift-" <> ref}
+      :for={row <- @stale}
+      id={"aqua-consent-drift-" <> row.ref}
       role="status"
       class="rounded border border-amber-800/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-200 flex items-start justify-between gap-3"
     >
-      <p>{consent_warning(ref, state)}</p>
+      <p>{consent_warning(row)}</p>
       <button
         type="button"
         phx-click="open_consent"
-        phx-value-ref={ref}
+        phx-value-ref={row.ref}
+        phx-value-profile={row.profile_id}
         class="shrink-0 rounded bg-amber-700 hover:bg-amber-600 px-2 py-1 text-[11px] font-medium text-white"
       >
         Grant again
@@ -1635,6 +1686,7 @@ defmodule PrismWeb.AquaLive do
         module={AgentsComponent}
         id="aqua-agents"
         context={@context}
+        left_out={soul_left_out(@stale_consents)}
         athanor={@athanor}
         provenance={@provenance}
         models_by_provider={@models_by_provider}

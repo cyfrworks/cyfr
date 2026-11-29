@@ -2222,6 +2222,7 @@ defmodule PrismWeb.ConsentSheetComponent do
             checked={wildcard_row?(@row)}
           />
           <span>{if wildcard_row?(@row), do: "Every tool of the catalog (*)", else: "No tools"}</span>
+          <.not_held :if={Map.get(@not_held, "tools", []) == wildcard()} />
         </label>
       </div>
       <div :if={not @every?}>
@@ -2236,7 +2237,7 @@ defmodule PrismWeb.ConsentSheetComponent do
             phx-value-choice={tool}
             checked={on?}
           />
-          <span class="font-mono">{tool}</span>
+          <span class="font-mono">{if tool == "native_search", do: "Web search", else: tool}</span>
           <.not_held :if={tool in Map.get(@not_held, "tools", [])} />
         </label>
       </div>
@@ -2629,15 +2630,25 @@ defmodule PrismWeb.ConsentSheetComponent do
   # field, what that grant holds within the ask, so the rest of the ask is
   # what it does not hold, the boxes the sheet opens unticked. A field it
   # does not name the grant holds whole, and a first grant names none. A
-  # wildcard tools ask is one box, every tool or none, and is not marked.
+  # wildcard tools ask is one box, every tool or none: marked when the
+  # grant holds less than every tool.
   defp not_held(plan, "tools", node) do
-    if asked_tools(plan, node) == wildcard(), do: %{}, else: held_out(plan, "tools", node)
+    if asked_tools(plan, node) == wildcard(),
+      do: every_tool_held_out(plan, node),
+      else: held_out(plan, "tools", node)
   end
 
   defp not_held(plan, kind, node) when kind in ["egress", "storage"],
     do: held_out(plan, kind, node)
 
   defp not_held(_plan, _kind, _node), do: %{}
+
+  defp every_tool_held_out(plan, node) do
+    case held_within_ask(field(plan, :head_narrowing), node, "tools", "tools") do
+      held when is_list(held) -> %{"tools" => wildcard()}
+      nil -> %{}
+    end
+  end
 
   defp held_out(plan, kind, node) do
     narrowing = field(plan, :head_narrowing)
@@ -2662,7 +2673,7 @@ defmodule PrismWeb.ConsentSheetComponent do
 
   # What the sheet would grant as it stands leaves out of the ask and the
   # grant it replaces does not hold: each value marked not in the grant
-  # whose box is unticked.
+  # whose box is still unticked (a wildcard box ticked grants every tool).
   defp left_out(plan, shown) do
     for {kind, rows} <- shown,
         row <- rows,
@@ -2674,13 +2685,12 @@ defmodule PrismWeb.ConsentSheetComponent do
 
   defp left_out_line([_one]),
     do:
-      "Grant as it stands leaves out the one thing marked not in your grant. " <>
-        "Tick it to allow it."
+      "One box marked not in your grant is still unticked: Grant as it stands leaves it out."
 
   defp left_out_line(values),
     do:
-      "Grant as it stands leaves out the #{length(values)} things marked not in your grant. " <>
-        "Tick them to allow them."
+      "#{length(values)} boxes marked not in your grant are still unticked: Grant as it " <>
+        "stands leaves them out."
 
   # Each value the ask names, and each the grant holds, with whether the
   # grant holds it.

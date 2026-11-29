@@ -114,6 +114,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
      |> assign(:answers, %{})
      |> assign(:asking, MapSet.new())
      |> assign(:judgement, nil)
+     # What Aqua's grant leaves out of its list, from the page's one read of
+     # its consent, which the banner shows too.
+     |> assign(:left_out, %{actions: [], hands: %{}})
      |> assign(:browser, nil)
      |> assign(:model_status, %{})
      |> assign(:brain_options, %{})
@@ -828,10 +831,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
     update(socket, :answers, &Map.take(&1, on))
   end
 
-  # Why a turn would not hand each entry of the list, whether the grant
-  # covers it, and which entries switched on it leaves out, from the
-  # answers held: the answered servers read again, which answer from what
-  # they hold, one judgement at a time.
+  # Why a turn would not hand each entry of the list, and whether the grant
+  # covers it, from the answers held: the answered servers read again,
+  # which answer from what they hold, one judgement at a time.
   defp judge(%{assigns: %{soul: %{"tools" => tools}}} = socket) do
     %{context: ctx, answers: answers} = socket.assigns
     answered = for {name, %{}} <- answers, do: name
@@ -839,10 +841,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
     socket
     |> cancel_async(:judgement)
-    |> start_async(:judgement, fn ->
-      judgement = Aqua.offerings(ctx, tools, answered)
-      {tag, Map.put(judgement, :left_out, Aqua.left_out_of_grant(ctx, tools))}
-    end)
+    |> start_async(:judgement, fn -> {tag, Aqua.offerings(ctx, tools, answered)} end)
   end
 
   defp judge(socket), do: socket
@@ -1810,7 +1809,7 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         browser={@browser}
         groups={shown_groups(assigns)}
         grant_moved={match?(%{grant: :to_give_again}, @judgement)}
-        left_out={(@judgement && @judgement[:left_out]) || %{actions: [], hands: %{}}}
+        left_out={@left_out}
         servers_read={@servers != nil}
         context={@context}
         provenance={@provenance}
@@ -2978,19 +2977,21 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   # What of a group's entries switched on the grant leaves out, and the way
   # to grant it: the grant, opened again, opens it unticked.
   defp not_granted_words([_one], _hand_short),
-    do: "Switched on, not in your grant: to allow it, press Grant again and tick it."
+    do:
+      "Switched on, not in your grant: to allow it, press Grant again and tick the box " <>
+        "marked not in your grant."
 
   defp not_granted_words([], hand_short) do
     names = hand_short |> Enum.uniq() |> Enum.map_join(" and ", &hand_name/1)
 
     "Your grant leaves out part of what these run on, the component #{names}: to allow it, " <>
-      "press Grant again and tick it."
+      "press Grant again and tick the boxes marked not in your grant."
   end
 
   defp not_granted_words(keys, _hand_short),
     do:
       "#{length(keys)} switched on are not in your grant: to allow them, press Grant again " <>
-        "and tick them."
+        "and tick the boxes marked not in your grant."
 
   # A catalyst by its own name, the last segment of its ref.
   defp hand_name(ref), do: ref |> String.split(".") |> List.last()
