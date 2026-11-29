@@ -41,7 +41,8 @@ import (
 type roleReport struct {
 	UID, GID int
 	Groups   []int
-	// Status holds /proc/self/status's capability sets and NoNewPrivs.
+	// Status holds /proc/self/status's capability sets and NoNewPrivs, and
+	// Core its core limit (coreLimit).
 	Status map[string]string
 	// NS names each namespace it is in.
 	NS  map[string]string
@@ -76,6 +77,7 @@ func roleHelper(args []string) int {
 			}
 		}
 	}
+	r.Status["Core"] = coreLimit()
 	for _, ns := range []string{"user", "pid", "ipc", "mnt", "net", "cgroup"} {
 		r.NS[ns], _ = os.Readlink("/proc/self/ns/" + ns)
 	}
@@ -401,11 +403,12 @@ func (ru *roleUnderTest) spawn(t *testing.T, id string) (string, int, *relayConn
 	return spawned["spawn_id"].(string), int(spawned["uid"].(float64)), rc
 }
 
-// A role's process runs in a space of its own: its uid, no capability, no
-// namespace of the keeper's nor of the other role's, its environment
-// alone, its own processes, /tmp, /dev/shm, loopback and abstract sockets,
-// the image read-only and its own run folder writable at its path, and no
-// other role's run folder, home root or kept root.
+// A role's process runs in a space of its own: its uid, no capability, the
+// keeper's core limit, no namespace of the keeper's nor of the other
+// role's, its environment alone, its own processes, /tmp, /dev/shm,
+// loopback and abstract sockets, the image read-only and its own run
+// folder writable at its path, and no other role's run folder, home root
+// or kept root.
 func TestARoleRunsInItsOwnSpace(t *testing.T) {
 	rk := newRolesKeeper(t, nil)
 	rk.start(t)
@@ -430,6 +433,9 @@ func TestARoleRunsInItsOwnSpace(t *testing.T) {
 		}
 		if rep.Status["NoNewPrivs"] != "1" {
 			t.Errorf("role %s: NoNewPrivs %q", name, rep.Status["NoNewPrivs"])
+		}
+		if rep.Status["Core"] != noCoreDump {
+			t.Errorf("role %s's core limit is %q, not %q", name, rep.Status["Core"], noCoreDump)
 		}
 		for ns, own := range rep.NS {
 			if own == "" || own == keeperNS[ns] || own == other.report.NS[ns] {

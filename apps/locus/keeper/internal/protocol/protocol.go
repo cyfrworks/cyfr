@@ -552,8 +552,11 @@ func ValidHost(host string) bool {
 type Limits struct {
 	Nofile uint64 `json:"nofile"`
 	Nproc  uint64 `json:"nproc"`
-	Core   uint64 `json:"core"`
-	Fsize  uint64 `json:"fsize"`
+	// Core can only be 0, no core. The stage enforces it as the core
+	// limit 1 whatever a request carries (stage.NoCoreDump), since a
+	// piped core_pattern ignores a limit of 0.
+	Core  uint64 `json:"core"`
+	Fsize uint64 `json:"fsize"`
 }
 
 // Ceilings are the default limits and the most a request may ask for.
