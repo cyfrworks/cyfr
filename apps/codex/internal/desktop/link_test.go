@@ -485,3 +485,42 @@ func TestEveryWayAwayFromALinksRequestClosesItsTunnel(t *testing.T) {
 		})
 	}
 }
+
+// A Cancel while the CYFR a link reaches is proposed to main opens
+// nothing: the home-ready that follows commits nothing, and the route
+// served for that proposal ends with its tunnel.
+func TestACancelWhileItsCYFRIsProposedOpensNothing(t *testing.T) {
+	la := newLinkedApp(t, t.TempDir())
+	text, l := linkVector(t, "")
+	home := l.Public().Address(l.Port)
+	if got := la.post(t, "/bootstrap/connect", map[string]string{"address": text}); got.Join == nil {
+		t.Fatalf("a link given first answered %+v", got)
+	}
+	la.in.Store(true)
+	done := la.connect(t, "/bootstrap/connect", map[string]string{"address": text, "again": "true"})
+	m := la.next(t)
+	if m.Type != TypeHome || m.Proxy == "" {
+		t.Fatalf("main heard %+v", m)
+	}
+	if got := la.post(t, "/bootstrap/cancel", map[string]string{"cyfr": home}); got.Error != "" {
+		t.Fatalf("Cancel answered %+v", got)
+	}
+	la.ready(home)
+	if got := answered(t, done); got.Next != "" || got.Error != stoppedAsking(home) {
+		t.Fatalf("Connect answered %+v", got)
+	}
+	la.quiet(t)
+	la.mu.Lock()
+	pages, linked := la.pages, la.linked
+	la.mu.Unlock()
+	if pages != nil || linked != nil || !la.tunnels[0].isClosed() {
+		t.Fatalf("the CYFR opened: pages %v, linked %v, tunnel closed %v", pages, linked, la.tunnels[0].isClosed())
+	}
+	socks, err := proxy.SOCKS5("tcp", strings.TrimPrefix(m.Proxy, "socks5://"), nil, proxy.Direct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&http.Client{Transport: &http.Transport{Dial: socks.Dial}}).Get(home + "/"); err == nil {
+		t.Error("the route served for the proposal still carries the CYFR")
+	}
+}

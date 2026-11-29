@@ -2802,6 +2802,13 @@ test("on the passkey road only the linked CYFR's kept session takes its route, b
   assert.deepEqual(proxiesOf(chooser), [], "the chooser's session")
   assert.deepEqual(world.proxies.filter((p) => p.partition === contentStore(LINKED)), [{partition: contentStore(LINKED), config: ROUTE, loadsBefore: 0}])
   assert.deepEqual(world.loads.map((l) => l.url), [LINKED + "/"])
+  // Its page not loading, the chooser shows in a session of memory, which
+  // takes no route either.
+  fails(content(), LINKED + "/threads")
+  await turns()
+  const shown = content().webContents.session.partition
+  assert.ok(shown !== contentStore(LINKED) && !shown.startsWith("persist:"), "the chooser in memory's session")
+  assert.deepEqual(proxiesOf(shown), [], "the chooser's session after a failed load")
 })
 
 test("a linked CYFR whose route cannot be given loads nothing of it and locks, its chooser saying why", async () => {

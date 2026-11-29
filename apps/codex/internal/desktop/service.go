@@ -788,18 +788,15 @@ func (s *Service) approve(ctx context.Context, epoch uint64, req request) answer
 
 // cancel is the person's Cancel on the chooser of the CYFR at req.Home:
 // of this computer's request shown for it, or of the account service
-// asked about. That service waits on no approval, and the tunnel a link
-// was given for there closes at once, with what it holds (unjoin).
+// asked about. The tunnel a link was given for there closes at once, with
+// what it holds and the approval it waits on (unjoin).
 func (s *Service) cancel(_ context.Context, _ uint64, req request) answer {
 	s.mu.Lock()
-	if a := s.stale(req); a != nil {
-		s.mu.Unlock()
-		return *a
-	}
-	if s.pending != nil && s.pending.home == req.Home {
-		s.pending = nil
-	}
+	stale := s.stale(req)
 	s.mu.Unlock()
+	if stale != nil {
+		return *stale
+	}
 	s.unjoin(req.Home)
 	return answer{}
 }
