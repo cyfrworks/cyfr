@@ -66,6 +66,15 @@ type vectors struct {
 		Why  string `json:"why"`
 		Line string `json:"line"`
 	} `json:"invalid_replies"`
+	AthanorIDs athanorIDVectors `json:"athanor_ids"`
+}
+
+// athanorIDVectors are the athanor id's grammar, each id its bytes in hex.
+type athanorIDVectors struct {
+	Valid, Invalid []struct {
+		Why string `json:"why"`
+		Hex string `json:"hex"`
+	}
 }
 
 func loadVectors(t *testing.T) vectors {
@@ -79,6 +88,30 @@ func loadVectors(t *testing.T) vectors {
 		t.Fatal(err)
 	}
 	return v
+}
+
+// athanorPattern holds the shared grammar of an athanor's id, which the
+// cyfr command and Prima hold too.
+func TestAthanorIDsAreTheSharedGrammar(t *testing.T) {
+	ids := loadVectors(t).AthanorIDs
+	if len(ids.Valid) == 0 || len(ids.Invalid) == 0 {
+		t.Fatal("the vectors hold no athanor ids")
+	}
+	for _, want := range []bool{true, false} {
+		list := ids.Valid
+		if !want {
+			list = ids.Invalid
+		}
+		for _, id := range list {
+			raw, err := hex.DecodeString(id.Hex)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := athanorPattern.Match(raw); got != want {
+				t.Errorf("athanorPattern matches %s (%q): %v, want %v", id.Why, raw, got, want)
+			}
+		}
+	}
 }
 
 // The frame and line bounds are each side's own constants; the vectors pin

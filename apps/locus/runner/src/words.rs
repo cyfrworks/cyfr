@@ -62,6 +62,22 @@ pub fn call_failed(export: &str, words: &str) -> String {
     format!("Component call failed for {export}: {words}")
 }
 
+/// A trap's `sentence` (`call_failed`) after the store refused the run's
+/// memory a growth past the node's `limit` bytes: the limit is the node's
+/// consent, in MiB when it is a whole number of them.
+pub fn out_of_memory(sentence: &str, limit: u64) -> String {
+    const MIB: u64 = 1024 * 1024;
+    let limit = if limit.is_multiple_of(MIB) {
+        format!("{} MiB", limit / MIB)
+    } else {
+        format!("{limit} byte")
+    };
+    format!(
+        "{sentence}. Before the trap, the component asked for more memory than its {limit} limit \
+         and was refused, so it most likely ran out of memory."
+    )
+}
+
 /// A guest's output that is no JSON value as Prima reads one.
 pub const OUTPUT_NOT_JSON: &str = "Component returned invalid JSON output";
 

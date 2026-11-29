@@ -77,7 +77,7 @@ defmodule Prima.LayoutTest do
                  minimised: true
                },
                %{
-                 tincture: "tincture:local.flappy-bird",
+                 tincture: "tincture:local.weather-lookup",
                  placement: :window,
                  order: 2,
                  geometry: %{x: 4700, y: 4400, w: 2300, h: 5000},
