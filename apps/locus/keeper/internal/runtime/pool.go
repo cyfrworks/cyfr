@@ -703,7 +703,9 @@ func (s *poolState) onMessage(r *pooled, e HandleEvent) {
 		}
 	case runnerwire.Exit:
 		s.told(r, PoolEvent{Kind: PoolExit, Message: m})
-		s.taint(r, 0)
+		if !ending(r) {
+			s.taint(r, 0)
+		}
 	}
 }
 
@@ -795,19 +797,16 @@ func heldOf(h *protocol.Held) map[string]any {
 // place still waits for room reads no release until the keeper answers, and
 // holds its turn in the keeper's queue meanwhile: its handle gives the place
 // up at once, and no retirement bound is armed, which the wait for room
-// would outlast. A runner already released keeps the bound its first release
-// armed.
+// would outlast. Only a runner not yet being ended is tainted.
 func (s *poolState) taint(r *pooled, graceMs int64) {
-	if r.state == tainted || r.state == refused {
+	if ending(r) {
 		return
 	}
 	if !r.placed {
 		r.h.Release(0)
 	} else {
 		r.h.Release(graceMs)
-		if r.retireSeq == 0 {
-			r.retireSeq = s.armRetire(r, graceMs)
-		}
+		r.retireSeq = s.armRetire(r, graceMs)
 	}
 	r.state, r.keptAt = tainted, time.Time{}
 	s.refillLater(refillBackoff)

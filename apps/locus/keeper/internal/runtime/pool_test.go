@@ -585,7 +585,7 @@ func TestATaintNamingAnExecutionItsRunnerHasCompletedOrAnotherThanItRunsEndsNoth
 	}
 	p.pool.Taint(h.ID(), 0, "exec_1")
 	r, _ := p.runner(h)
-	equal(t, "the releases and the runner's execution", []any{k.released(), r.ExecutionID}, []any{[]string(nil), "exec_2"})
+	equal(t, "the runner's state and execution, the releases", []any{r.State, r.ExecutionID, k.released()}, []any{"busy", "exec_2", []string(nil)})
 	p.pool.Taint(h.ID(), 0, "exec_2")
 	p.waitUntil("its release", func() bool { return slicesEqual(k.released(), []string{h.ID() + " 0"}) })
 }
