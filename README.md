@@ -529,7 +529,33 @@ A start that leaves CYFR answering on this machine only, because its tailnet mac
 
 **A domain address.** `cyfr access browser domain --domain <your domain>` serves CYFR at `https://<your domain>/` through the `caddy` service, which obtains its certificate over ACME. The domain must point at this machine, and ports 80 and 443 must be open (see [Prerequisites](#prerequisites)). Once the change is made, `cyfr access browser domain` resolves the domain from this machine and says `Done.` only when it resolves; otherwise it says that no one reaches CYFR there, and no certificate is issued, until the domain's DNS names this machine.
 
-**Your own proxy.** `cyfr access browser proxy --domain <your domain>` is for a proxy you already run on this machine (nginx, a tunnel's client, a NAS's proxy), which serves `https://<your domain>/` and its certificate itself. CYFR starts no Caddy and publishes its proxy listener on this machine's loopback, at `127.0.0.1:4001` unless `--publish` names another IPv4 loopback address and port; point your proxy there, passing the `Host` it serves and `X-Forwarded-For` and `X-Forwarded-Proto` headers. It is the only listener whose forwarded headers CYFR trusts, and only as `.env` says: set `CYFR_TRUSTED_PROXY_HOPS` in `.env` to how many proxies stand in front of CYFR (1 for your proxy alone), or list them in `CYFR_TRUSTED_PROXY_CIDRS`, before you run it; without one the change is refused, and so is a start. Your proxy reaches CYFR through Docker's published port, so CYFR sees Docker's address rather than your proxy's: the hops are the setting to state. **A stated limit:** every program on this machine that can connect to the published port counts as your proxy: CYFR sees Docker's gateway as the peer and cannot tell one local program from another. With `CYFR_TRUSTED_PROXY_HOPS=0` no forwarded address is believed, and every caller counts as one address. With one hop or more, or a `CYFR_TRUSTED_PROXY_CIDRS` that covers Docker's gateway, any such program chooses the client address CYFR uses for its per-address limits and for an API key's address allowlist. Credentials are still required either way, and the scheme is the listener's, not a header's. Any other kind publishes no proxy listener.
+**Your own proxy.** `cyfr access browser proxy --domain <your domain>` is for a proxy you already run on this machine (nginx, a tunnel's client, a NAS's proxy), which serves `https://<your domain>/` and its certificate itself. The address you give is the one the browser shows, port included: a proxy on port 8443 is `--domain cyfr.example.com:8443`. A page at any other address cannot open CYFR's live connection, so its buttons do nothing, and CYFR's log says which address the page was at. CYFR starts no Caddy and publishes its proxy listener on this machine's loopback, at `127.0.0.1:4001` unless `--publish` names another IPv4 loopback address and port; point your proxy there, passing the `Host` it serves, the `X-Forwarded-For` and `X-Forwarded-Proto` headers, and the WebSocket upgrade (`Upgrade` and `Connection`), as this nginx site on port 8443 does:
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 8443 ssl;
+    server_name cyfr.example.com;
+    ssl_certificate     /etc/ssl/certs/cyfr.example.com.pem;
+    ssl_certificate_key /etc/ssl/private/cyfr.example.com.key;
+
+    location / {
+        proxy_pass http://127.0.0.1:4001;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+}
+```
+
+With that site, `cyfr access browser proxy --domain cyfr.example.com:8443` gives CYFR the address `https://cyfr.example.com:8443`; on port 443, leave the port out. The proxy listener is the only listener whose forwarded headers CYFR trusts, and only as `.env` says: set `CYFR_TRUSTED_PROXY_HOPS` in `.env` to how many proxies stand in front of CYFR (1 for your proxy alone), or list them in `CYFR_TRUSTED_PROXY_CIDRS`, before you run it; without one the change is refused, and so is a start. Your proxy reaches CYFR through Docker's published port, so CYFR sees Docker's address rather than your proxy's: the hops are the setting to state. **A stated limit:** every program on this machine that can connect to the published port counts as your proxy: CYFR sees Docker's gateway as the peer and cannot tell one local program from another. With `CYFR_TRUSTED_PROXY_HOPS=0` no forwarded address is believed, and every caller counts as one address. With one hop or more, or a `CYFR_TRUSTED_PROXY_CIDRS` that covers Docker's gateway, any such program chooses the client address CYFR uses for its per-address limits and for an API key's address allowlist. Credentials are still required either way, and the scheme is the listener's, not a header's. Any other kind publishes no proxy listener.
 
 **The supported path.** `cyfr up`, `cyfr access`, `cyfr update` and `cyfr restore` run Docker Compose themselves, with checks of their own. They hold the stack's lock. They clear every `COMPOSE_*` variable from their environment, select the files and profiles from CYFR's settings, and refuse a `.env` that sets a `COMPOSE_*` variable, since Compose would read it to choose the stack's files, project or services behind cyfr's back. They refuse a compose file that sets an access setting in the `cyfr` service's `environment:` or drops its `env_file: .env`. They open Tailscale Serve only once the tailnet machine is the one `.env` names. And they make a change of browser address one journaled change, which the next of them recovers if it is interrupted. Running `docker compose` directly is outside that path and skips all of these. The server's own boot check stays either way: a release refuses to start on access settings in `.env` that contradict each other, with the sentence that names the fix.
 

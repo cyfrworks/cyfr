@@ -66,6 +66,7 @@ var emailLocal = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
 
 const (
 	domainRule      = "a domain is two or more labels of letters, digits and hyphens, and not localhost, an IP address or a ts.net name"
+	proxyDomainRule = domainRule + ", with :<port> after it when your proxy serves another port than 443, as the browser's address shows it"
 	tailnetNameRule = "a tailnet machine name is <machine>.<tailnet>.ts.net"
 	emailRule       = "an email address is a name of letters, digits, dots, plus signs, hyphens and underscores, then @ and a domain"
 )
@@ -139,8 +140,14 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 		if domain == "" {
 			return Derivation{}, refuse("access_domain_host_invalid", map[string]string{"browser": t.Browser})
 		}
-		if !PublicDomain(domain) {
-			return Derivation{}, invalid(t.Domain, "domain", domainRule)
+		valid, rule := PublicDomain, domainRule
+		if t.Browser == BrowserProxy {
+			// A browser's address leaves out port 443, and so does this one.
+			domain = strings.TrimSuffix(domain, ":443")
+			valid, rule = ProxyHost, proxyDomainRule
+		}
+		if !valid(domain) {
+			return Derivation{}, invalid(t.Domain, "domain", rule)
 		}
 		if email != "" && !validEmail(email) {
 			return Derivation{}, invalid(email, "email", emailRule)
@@ -407,7 +414,11 @@ func bootHead(browser string, get func(string) string) (Head, error) {
 			return Head{}, refuse("access_tailnet_node_invalid", omitEmpty(map[string]string{"value": nodeID}))
 		}
 	case BrowserDomain, BrowserProxy:
-		if !PublicDomain(host) {
+		valid := PublicDomain
+		if browser == BrowserProxy {
+			valid = ProxyHost
+		}
+		if !valid(host) {
 			return Head{}, refuse("access_domain_host_invalid", omitEmpty(map[string]string{"browser": browser, "host": host}))
 		}
 	}

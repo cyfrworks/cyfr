@@ -843,6 +843,29 @@ defmodule Cyfr.RuntimeConfig do
       not String.ends_with?("." <> host, ".ts.net")
   end
 
+  @doc """
+  Whether `host` is a proxy's host as the browser's address shows it: a
+  public domain name (`public_domain?/1`), and the port after it when the
+  proxy serves another port than 443, with no leading zero and none past
+  65535. A browser leaves out 443, so that port is never written: the
+  browser address, `https://<host>`, is then the `Origin` a page there
+  sends.
+  """
+  @spec proxy_host?(String.t()) :: boolean()
+  def proxy_host?(host) when is_binary(host) do
+    case String.split(host, ":") do
+      [name] ->
+        public_domain?(name)
+
+      [name, port] ->
+        public_domain?(name) and Regex.match?(~r/\A[1-9][0-9]{0,4}\z/, port) and
+          String.to_integer(port) <= 65_535 and port != "443"
+
+      _ ->
+        false
+    end
+  end
+
   defp dns_label?(label), do: Regex.match?(@dns_label, label)
 
   # ── the private address ────────────────────────────────────────────────────
@@ -1001,7 +1024,9 @@ defmodule Cyfr.RuntimeConfig do
   end
 
   defp access_host(browser, host) when browser in ["domain", "proxy"] do
-    if is_binary(host) and public_domain?(host),
+    valid? = if browser == "proxy", do: &proxy_host?/1, else: &public_domain?/1
+
+    if is_binary(host) and valid?.(host),
       do: :ok,
       else: {:error, {:access_domain_host_invalid, reject_nil(%{browser: browser, host: host})}}
   end
