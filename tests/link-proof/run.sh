@@ -376,8 +376,10 @@ docker run -d --name "$CLIENT" --network "${RUN}_link" \
 client_holds() { LOGGED='^holding$' logged docker logs "$CLIENT"; }
 await "the client to hold" 30 client_holds
 relay="$(docker exec "$CLIENT" /link-proof ask relay)" || fail "the client read no relay from the link: $relay"
-[ "$relay" = "region=$REGION host=$RELAY_HOST port=443" ] || fail "the link's address names the relay $relay, not the stand-in's"
-ok "the link names the stand-in's relay, $RELAY_HOST:443 in region $REGION, in its own address"
+# The address carries the region's one node, not its number: the region
+# the link serves on is the service's line's and its volume's, above.
+[ "$relay" = "host=$RELAY_HOST port=443" ] || fail "the link's address names the relay $relay, not the stand-in's"
+ok "the link names the stand-in's relay, $RELAY_HOST:443, as its address's one relay"
 
 step "socket: the tunnel listener's socket opens to the two containers' user alone"
 status="$(through_socket "$READY")" || fail "the image's user in cyfr could not ask the tunnel listener's socket: $status"
