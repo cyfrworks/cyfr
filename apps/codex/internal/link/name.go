@@ -28,11 +28,12 @@
 // mapper. An admitted peer is told the public address and port the relay's
 // STUN sees and never this container's own interface addresses: the
 // compose file runs the service with TS_DEBUG_OMIT_LOCAL_ADDRS=true, which
-// drops magicsock's EndpointLocal kind alone. So two devices on the same
-// network as the server meet through the relay or the router's public
-// address, never directly. The library registers /debug/pprof and
-// /debug/vars on Go's default mux, which the service never serves; it
-// keeps no state on disk and makes no TUN device, route or firewall rule.
+// drops magicsock's EndpointLocal kind alone. The service still answers
+// the endpoints a peer advertises, so whether a peer on the server's
+// network forms a direct path depends on the peer's end. The library
+// registers /debug/pprof and /debug/vars on Go's default mux, which the
+// service never serves; it keeps no state on disk and makes no TUN
+// device, route or firewall rule.
 package link
 
 import (
