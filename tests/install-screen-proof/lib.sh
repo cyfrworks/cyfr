@@ -635,7 +635,8 @@ named = [m.group(1) for m in re.finditer(r"^\s*image:\s*ghcr\.io/cyfrworks/(cyfr
 old = [l for l in diff if l.startswith("<")]
 new = [l for l in diff if l.startswith(">")]
 want = [app if n == "cyfr" else locus for n in named]
-sys.exit(0 if named.count("cyfr") == 1 and named.count("cyfr-locus") >= 1 and len(old) == len(named)
+# The cyfr image runs twice: cyfr and the link service (cyfr-link).
+sys.exit(0 if named.count("cyfr") == 2 and named.count("cyfr-locus") >= 1 and len(old) == len(named)
          and [l.split("image:")[1].strip() for l in new] == want else 1)' \
     "$GUEST_DIR/compose-candidate.diff" "$ROOT/docker-compose.yml" "$APP_IMAGE" "$LOCUS_IMAGE"
   check "the guest's aqua/ is this tree's seed/aqua, file for file, as cyfr init laid it down" \

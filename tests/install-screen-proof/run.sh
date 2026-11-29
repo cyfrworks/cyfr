@@ -51,8 +51,9 @@
 # hands it over; it stays in root's file on the guest, is used for that
 # canvas alone; the proof closes Prism's card that shows it with its Done
 # before it goes on. The evidence holds credentials of the run's own
-# guest, its session cookies, the API key, the six words and the setup
-# token among them, and that guest no longer exists when the run ends;
+# guest, its session cookies, the API key, the six words, the setup
+# token and the link `cyfr up` prints (it carries the link's pre-shared
+# key) among them, and that guest no longer exists when the run ends;
 # the evidence stays on this host and is read before it is attached
 # anywhere. Every press and read
 # of the screen is a person's: the display read by tesseract on QEMU's

@@ -29,9 +29,9 @@
 # The install is the shipped stack as `cyfr init` lays it down, nothing
 # overlaid, with no browser address, with what a person sets in .env: a port of the
 # run's own (CYFR_PORT, never 4000), builds on, a host of their own added
-# to the private egress list, and the account directory and both
-# registries at an address nothing answers, so nothing of the run reaches
-# an outside service (the release fixture's people are cached here alone,
+# to the private egress list, the account directory and both registries
+# at an address nothing answers, and the link off, so nothing of the run
+# reaches an outside service (the release fixture's people are cached here alone,
 # tests/release-boot/fixture.exs `person`). Before the update the old
 # release holds a person signed in, a message in their thread, a program
 # whose home is kept with a file in it, and a build made through the
@@ -341,11 +341,16 @@ states() {
 # a service it does not declare: cyfr's container in cyfr_id. Such an
 # install runs every profile of the file but the browser addresses'
 # (domain, tailnet), which builds on (the old releases' locus-builds) makes
-# true of this one.
+# true of this one, and the link's (link) only while .env turns it on
+# (CYFR_LINK=on), which this install's does not (below).
 stack_healthy() {
   local closes=$((SECONDS + 180)) declared now why profiles=() profile
   for profile in $(docker compose -f "$1" --project-directory "$WORK" config --profiles); do
-    case "$profile" in domain | tailnet) ;; *) profiles+=(--profile "$profile") ;; esac
+    case "$profile" in
+      domain | tailnet) ;;
+      link) [ "$(env_value CYFR_LINK)" != on ] || profiles+=(--profile link) ;;
+      *) profiles+=(--profile "$profile") ;;
+    esac
   done
   declared="$(compose ${profiles[@]+"${profiles[@]}"} config --services | sort)"
   now="$(states)" || fail "the project's containers could not be listed"
@@ -714,6 +719,10 @@ env_set CYFR_PORT "$port"
 env_set CYFR_REGISTRY_URL 127.0.0.1:9
 env_set CYFR_OCI_REGISTRY_URL 127.0.0.1:9
 env_set CYFR_DIRECTORY_URL http://127.0.0.1:9
+# The link reaches Tailscale's relays, an outside service: an init that
+# turned it on (CYFR_LINK=on) has it turned off here, and an older
+# release's init wrote no CYFR_LINK.
+[ "$(env_value CYFR_LINK)" != on ] || env_set CYFR_LINK ""
 [ -n "$(env_value CYFR_LOCUS_BUILDS_KEY)" ] || env_set CYFR_LOCUS_BUILDS_KEY "$(openssl rand -hex 32)"
 egress="$(env_value CYFR_PRIVATE_EGRESS_TARGETS)"
 env_set CYFR_PRIVATE_EGRESS_TARGETS "${egress:+$egress,}fixture.test"
