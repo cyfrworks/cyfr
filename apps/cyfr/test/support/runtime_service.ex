@@ -3,45 +3,86 @@
 
 defmodule Cyfr.Test.RuntimeService do
   @moduledoc """
-  The runtime's worker service of the test boot, reached as CYFR reaches it and
-  reaching CYFR as it does: over HTTP, through the listeners the boot
-  starts on ports of the system's choosing. Its runners are OS processes
-  of their own (the test build's direct launcher, `config/test.exs`),
-  pooled and reused across tests.
+  The runtime role of the test boot, reached as CYFR reaches it and
+  reaching CYFR as it does: the test build of `cyfr-locus role runtime`, a
+  child process of this VM, over HTTP through its listener and CYFR's host
+  API listener, each on a port of the system's choosing. Its runners are
+  OS processes of its own (the test build's direct launcher, which runs
+  the checkout's runner), pooled and reused across tests. Both binaries
+  are Locus's test binaries, which `scripts/locus-bins.sh pair` names and
+  refuses when either is missing or not the checkout's.
 
-  The umbrella starts CYFR's host API listener (`Opus.HostListener`,
-  port 0 under `config/test.exs`) and the Locus application, whose listener
-  (`Locus.Runtime.WorkerListener`) also binds port 0. Neither knows the other's port
-  until both are up, so `wire!/1`, run once by `test_helper.exs` and by the
-  step bench, gives the service `wrk_local` its credentials — the key CYFR
-  derives for it and where its runners reach CYFR — restarting it when they
-  are not the ones it holds, and puts the service's endpoint in
-  `config :cyfr, :locus_runtime_workers`, where `Opus.Dispatch` finds it. For
-  the suite, the runners reach the host listener through the suite's wire
-  (`Cyfr.Test.TwoServices.Wire`), which a test watches, holds a call on or
-  loses a call on without restarting the service; the bench run alone
-  (`mix cyfr.bench.step`) reaches it directly. A test that replaces `:locus_runtime_workers` restores what it found.
+  `wire!/1`, run once by `test_helper.exs` and by the step bench, starts
+  the role with the key CYFR derives for `wrk_local` and where its runners
+  reach CYFR, starting it again when those are not the ones it holds, and
+  puts its endpoint in `config :cyfr, :locus_runtime_workers`, where
+  `Opus.Dispatch` finds it. For the suite, the runners reach the host
+  listener through the suite's wire (`Cyfr.Test.TwoServices.Wire`), which
+  a test watches, holds a call on or loses a call on without restarting
+  the role; the bench run alone (`mix cyfr.bench.step`) reaches it
+  directly. A test that replaces `:locus_runtime_workers` restores what
+  it found.
 
-  `status/0` and `boot/0` ask the service over the wire, `request!/3` and
-  `start!/3` post a `Prima.WorkerAPI` request to the service's listener
-  signed as CYFR signs it, and `restart!/0` restarts the service, a new boot
-  holding no attempt and a pool refilled from nothing, as an operator's
-  restart does.
+  The role is held by this module's process, registered under its name:
+  its environment is built from nothing but its settings and this VM's
+  temp folder, where its runners' homes go, it binds
+  loopback alone, and its first boot takes a port of the system's choosing,
+  read from its ready line, which every later boot takes again, so an
+  endpoint a test holds names the role across a restart. Its standard
+  input is the test build's keeper channel: when this VM ends, the role
+  and its runners end with it. Every request the helper makes of the role
+  goes by a client of its own, which no test's Req defaults reach. Every
+  line the role logs is logged here at
+  its level, so a test's captured log holds the role's lines as it held
+  the in-VM service's. An end of the role that no restart asked for is
+  logged as an error with its last lines, and every later call refuses.
+
+  `status/0` and `boot/0` ask the role over the wire, `request!/3` and
+  `start!/3` post a `Prima.WorkerAPI` request to its listener signed as
+  CYFR signs it, and `restart!/0` ends the role and starts another, a new
+  boot holding no attempt and a pool refilled from nothing, as an
+  operator's restart does. `runners/0`, `retire_busy/0` and
+  `await_reports/0` are its test control (`tests/fixtures/locus_test_control.json`,
+  the control's one definition), on its listener in the test build alone.
   """
 
-  alias Opus.{HostListener, Keys, WorkerClient}
+  use GenServer
+
+  require Logger
+
+  alias Opus.{HostListener, Keys}
   alias Cyfr.Test.TwoServices
   alias Prima.{WorkerAPI, WorkerAuth, WorkerWire}
 
-  # The service is a sibling application, not a dependency: CYFR names it
-  # here as the suite's, never in its own code.
-  @compile {:no_warn_undefined,
-            [
-              Locus.Runtime.Credentials,
-              Locus.Runtime.Test.Runners
-            ]}
-
   @service "wrk_local"
+
+  @root Path.expand("../../../..", __DIR__)
+
+  # The test control's one definition, read as this module compiles.
+  @control_vector Path.join(@root, "tests/fixtures/locus_test_control.json")
+  @external_resource @control_vector
+  @control @control_vector |> File.read!() |> Jason.decode!()
+  @routes Map.new(@control["routes"], &{&1, @control["prefix"] <> &1})
+  @states Map.new(@control["states"], &{&1, String.to_atom(&1)})
+
+  # Bounds of the helper's own, as the in-VM service's test support had
+  # them: every busy runner retired, the reports in flight answered, an
+  # asked end awaited, a boot's ready line read.
+  @retire_ms 30_000
+  @reports_ms 70_000
+  @end_ms 10_000
+  @boot_ms 30_000
+  # The role's lines kept to say why it ended.
+  @kept_lines 40
+
+  @typedoc "One runner as the role's test control lists it: `pid` is its OS process."
+  @type runner :: %{
+          id: String.t(),
+          state: atom(),
+          pid: non_neg_integer(),
+          athanor: String.t() | nil,
+          execution_id: String.t() | nil
+        }
 
   @doc "The configured worker service's id."
   @spec service() :: String.t()
@@ -49,15 +90,12 @@ defmodule Cyfr.Test.RuntimeService do
 
   @doc """
   Point the runtime at the running host listener — through the suite's wire
-  unless `proxy: false` — and CYFR at the runtime's listener. Answers the
-  service's endpoint (`t:Prima.WorkerAPI.endpoint/0`).
+  unless `proxy: false` — and CYFR at the runtime's listener, starting the
+  role, or starting it again when it holds other settings. Answers the
+  role's endpoint (`t:Prima.WorkerAPI.endpoint/0`).
   """
   @spec wire!(keyword()) :: Prima.WorkerAPI.endpoint()
   def wire!(opts \\ []) do
-    unless Process.whereis(Locus.Runtime.Supervisor),
-      do:
-        raise("the runtime's worker service is not running: run the suite from the umbrella root")
-
     {:ok, worker_key} = Keys.locus_runtime_key(@service)
 
     reached =
@@ -65,24 +103,25 @@ defmodule Cyfr.Test.RuntimeService do
         do: TwoServices.serve_wire!(host_url()).url,
         else: host_url()
 
-    # Everything the service's credentials are read from, spelled here so
-    # the suite does not depend on what another suite in this VM (the
-    # runtime's own, which serves a scripted host) left in the application
-    # env. The rest of `config :locus, :runtime` (the keeper) stays.
-    env = [
-      service_id: @service,
-      service_key: Base.encode16(worker_key, case: :lower),
-      host_url: reached,
-      bind: "127.0.0.1",
-      port: 0
-    ]
+    settings = %{
+      "LOCUS_RUNTIME_SERVICE_ID" => @service,
+      "LOCUS_RUNTIME_KEY" => Base.encode16(worker_key, case: :lower),
+      "LOCUS_RUNTIME_HOST_API_URL" => reached,
+      "LOCUS_RUNTIME_BIND" => "127.0.0.1",
+      "LOCUS_LOG_LEVEL" => "warning",
+      "LOCUS_LOG_FORMAT" => "json",
+      # The direct launcher makes each runner's home in the role's temp
+      # folder, and a role ended by a restart or with this VM leaves them:
+      # this VM's own, which the harness that ran it sweeps.
+      "TMPDIR" => System.tmp_dir!()
+    }
 
-    runtime = Application.get_env(:locus, :runtime, [])
-
-    if Enum.any?(env, fn {key, value} -> Keyword.get(runtime, key) != value end) or
-         Locus.Runtime.Credentials.current() == nil do
-      Application.put_env(:locus, :runtime, Keyword.merge(runtime, env))
-      restart!()
+    with nil <- GenServer.whereis(__MODULE__),
+         {:error, why} <- GenServer.start(__MODULE__, settings, name: __MODULE__) do
+      raise "the runtime role did not start: #{inspect(why)}"
+    else
+      {:ok, _pid} -> :ok
+      _pid -> :ok = GenServer.call(__MODULE__, {:settings, settings}, call_ms())
     end
 
     endpoint = endpoint()
@@ -102,23 +141,25 @@ defmodule Cyfr.Test.RuntimeService do
   @doc "The base URL of the runtime's listener: where CYFR posts its requests."
   @spec url() :: String.t()
   def url do
-    {_id, server, _type, _modules} =
-      Locus.Runtime.Supervisor
-      |> Supervisor.which_children()
-      |> List.keyfind(Locus.Runtime.WorkerListener, 0)
-
-    {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
-    "http://127.0.0.1:#{port}"
+    case GenServer.call(__MODULE__, :port, call_ms()) do
+      {:ok, port} -> "http://127.0.0.1:#{port}"
+      {:error, ended} -> raise ended
+    end
   end
 
   @doc "The service's endpoint entry, running any component."
   @spec endpoint() :: Prima.WorkerAPI.endpoint()
   def endpoint, do: %{id: @service, url: url(), components: nil}
 
-  @doc "The service's status, asked over the wire by CYFR's own client."
-  @spec status() :: WorkerAPI.status()
+  @doc """
+  The service's status, asked over the wire: signed as CYFR's own client
+  signs it, by this boot, and read as it reads it.
+  """
+  @spec status() :: Prima.WorkerAPI.status()
   def status do
-    {:ok, status} = WorkerClient.status(endpoint())
+    {200, answer} = request!(:status, %{}, boot: Prima.Boot.id())
+    {:ok, value} = WorkerWire.read_answer(answer)
+    {:ok, status} = WorkerAPI.read_status(value)
     status
   end
 
@@ -126,25 +167,59 @@ defmodule Cyfr.Test.RuntimeService do
   @spec boot() :: String.t()
   def boot, do: status().boot
 
-  @doc """
-  Answer once every runner exit the service is reporting has been
-  answered by CYFR or given up on (`Locus.Runtime.Test.Runners.await_reports/1`):
-  for a test outside the wiring suite that ends a runner, before its end.
-  """
-  @spec await_reports() :: :ok
-  def await_reports, do: Locus.Runtime.Test.Runners.await_reports()
+  @doc "Every runner the role's pool holds, in the order they were spawned."
+  @spec runners() :: [runner()]
+  def runners do
+    {200, body} = control!("runners", @end_ms)
+    decoded("runners", 200, body)
+  end
 
   @doc """
-  Restart the worker service and its runners: a new boot that holds no
-  attempt, reloads its credentials and fills its pool from nothing.
-  Answers the new boot id. For a sync test only: the service is one.
+  End every runner busy now, with no grace, and answer once no runner is
+  left being ended, with the ids of those it ended. Fresh and idle runners
+  stay pooled. A role a test is starting again has none to end: its
+  runners went with the one before.
+  """
+  @spec retire_busy() :: [String.t()]
+  def retire_busy do
+    case control("retire_busy", @retire_ms) do
+      {:ok, {200, body}} -> decoded("retire_busy", 200, body)
+      {:error, :unreachable} -> []
+      {:ok, other} -> raise "the runtime role answered retire_busy #{inspect(other)}"
+    end
+  end
+
+  @doc """
+  Answer once every runner exit the role is reporting has been answered by
+  CYFR or given up on: for a test outside the wiring suite that ends a
+  runner, before its end. A role a test is starting again has none.
+  """
+  @spec await_reports() :: :ok
+  def await_reports do
+    case control("await_reports", @reports_ms) do
+      {:ok, {200, body}} -> true = decoded("await_reports", 200, body)
+      {:error, :unreachable} -> true
+      {:ok, other} -> raise "the runtime role answered await_reports #{inspect(other)}"
+    end
+
+    :ok
+  end
+
+  @doc """
+  Restart the role and its runners: the role ended and another started on
+  its port, a new boot that holds no attempt and fills its pool from
+  nothing. Answers the new boot id. For a sync test only: the role is one.
   """
   @spec restart!() :: String.t()
   def restart! do
-    :ok = Supervisor.terminate_child(Locus.Runtime.Supervisor, Locus.Runtime.WorkerService.Tree)
+    old = boot()
+    :ok = GenServer.call(__MODULE__, :restart, call_ms())
 
-    {:ok, _pid} =
-      Supervisor.restart_child(Locus.Runtime.Supervisor, Locus.Runtime.WorkerService.Tree)
+    Prima.Test.Wait.wait_until(
+      fn -> boot() != old end,
+      @boot_ms,
+      "the runtime role's new boot"
+    )
 
     boot()
   end
@@ -168,12 +243,12 @@ defmodule Cyfr.Test.RuntimeService do
 
     {:ok, header} = WorkerAuth.request_header(WorkerAuth.dispatch_key(worker_key), request, body)
 
-    {:ok, %Req.Response{status: status, body: answer}} =
-      Req.post(url() <> WorkerWire.worker_route(callback),
-        headers: [{WorkerWire.auth_header(), header}],
-        body: body,
-        retry: false,
-        decode_body: false
+    {:ok, {status, answer}} =
+      post_role(
+        WorkerWire.worker_route(callback),
+        [{WorkerWire.auth_header(), header}],
+        body,
+        @end_ms
       )
 
     {status, Jason.decode!(answer)}
@@ -193,9 +268,10 @@ defmodule Cyfr.Test.RuntimeService do
   end
 
   @doc """
-  The Bandit servers of the wire between CYFR and the runtime — CYFR's
-  host API listener, the runtime's listener and the suite's wire — whose
-  connection processes carry the calls in flight.
+  The Bandit servers of the wire between CYFR and the runtime that this VM
+  holds — CYFR's host API listener and the suite's wire — whose connection
+  processes carry the calls in flight. The role's own listener is another
+  process's, and reaches no database.
   """
   @spec listeners() :: [pid()]
   def listeners do
@@ -209,21 +285,281 @@ defmodule Cyfr.Test.RuntimeService do
         _ -> []
       end
 
-    runtime =
-      with pid when is_pid(pid) <- Process.whereis(Locus.Runtime.Supervisor),
-           {_id, server, _type, _modules} <-
-             pid |> Supervisor.which_children() |> List.keyfind(Locus.Runtime.WorkerListener, 0) do
-        [server]
-      else
-        _ -> []
-      end
-
     wire =
       case TwoServices.wire() do
         %{server: server} -> [server]
         nil -> []
       end
 
-    host ++ runtime ++ wire
+    host ++ wire
+  end
+
+  @doc false
+  # The value of a control's answer: its route's, from its status and body,
+  # as the vector defines them.
+  @spec decoded(String.t(), non_neg_integer(), binary()) :: term()
+  def decoded(route, 200, body) when is_map_key(@routes, route) do
+    %{"v" => 3, "ok" => value} = Jason.decode!(body)
+    value(route, value)
+  end
+
+  defp value("runners", runners) when is_list(runners), do: Enum.map(runners, &runner/1)
+
+  defp value("retire_busy", ids) when is_list(ids) do
+    true = Enum.all?(ids, &is_binary/1)
+    ids
+  end
+
+  defp value("await_reports", true), do: true
+
+  # One runner of the answer, its five members and no other.
+  defp runner(runner) do
+    %{
+      "id" => id,
+      "state" => state,
+      "pid" => pid,
+      "athanor" => athanor,
+      "execution_id" => execution
+    } =
+      runner
+
+    5 = map_size(runner)
+    true = is_binary(id) and is_integer(pid) and pid >= 0
+    true = (is_binary(athanor) or is_nil(athanor)) and (is_binary(execution) or is_nil(execution))
+
+    %{
+      id: id,
+      state: Map.fetch!(@states, state),
+      pid: pid,
+      athanor: athanor,
+      execution_id: execution
+    }
+  end
+
+  @doc false
+  # The OS pid of the role's process.
+  @spec os_pid() :: pos_integer()
+  def os_pid, do: GenServer.call(__MODULE__, :os_pid, call_ms())
+
+  @doc false
+  # The role's last lines, each once this process has logged it.
+  @spec lines() :: [String.t()]
+  def lines, do: GenServer.call(__MODULE__, :lines, call_ms())
+
+  # A control's answer, or unreachable where the role is not listening, as
+  # while a test starts it again.
+  defp control(route, bound_ms), do: post_role(Map.fetch!(@routes, route), [], "", bound_ms)
+
+  # Every request the helper makes of the role goes by Finch, on Req's own
+  # pool, and never through Req: a test may set this VM's Req defaults (a
+  # stub's plug, among them) until its end, after this sweep has run, and
+  # none of the helper's requests may take them. Answers the status and
+  # body, or unreachable where the role is not listening, as while a test
+  # starts it again.
+  defp post_role(path, headers, body, bound_ms) do
+    request = Finch.build(:post, url() <> path, headers, body)
+
+    case Finch.request(request, Req.Finch, receive_timeout: bound_ms) do
+      {:ok, %Finch.Response{status: status, body: answer}} ->
+        {:ok, {status, answer}}
+
+      {:error, %Mint.TransportError{reason: :econnrefused}} ->
+        {:error, :unreachable}
+
+      {:error, %Mint.TransportError{reason: :timeout}} ->
+        raise "the runtime role did not answer POST #{path} within #{bound_ms} ms"
+
+      {:error, error} ->
+        raise "the runtime role's POST #{path} failed: #{Exception.message(error)}"
+    end
+  end
+
+  defp control!(route, bound_ms) do
+    {:ok, answer} = control(route, bound_ms)
+    answer
+  end
+
+  # A call into the owner waits for a restart's end and the next boot.
+  defp call_ms, do: @end_ms + @boot_ms + 5_000
+
+  # ---------------------------------------------------------------------------
+  # The owner of the role's process
+
+  @impl true
+  def init(settings) do
+    case boot(settings, "0") do
+      {:ok, state} -> {:ok, state}
+      {:error, why} -> {:stop, why}
+    end
+  end
+
+  @impl true
+  def handle_call(:port, _from, %{ended: nil} = state), do: {:reply, {:ok, state.port}, state}
+  def handle_call(:port, _from, state), do: {:reply, {:error, state.ended}, state}
+
+  def handle_call({:settings, settings}, _from, %{settings: settings} = state),
+    do: {:reply, :ok, state}
+
+  def handle_call({:settings, settings}, _from, state), do: again(%{state | settings: settings})
+  def handle_call(:restart, _from, state), do: again(state)
+  def handle_call(:lines, _from, state), do: {:reply, :queue.to_list(state.lines), state}
+  def handle_call(:os_pid, _from, state), do: {:reply, state.os_pid, state}
+
+  @impl true
+  def handle_info({os, {:data, data}}, %{os: os} = state), do: {:noreply, read(state, data)}
+
+  def handle_info({os, {:exit_status, code}}, %{os: os} = state) do
+    why =
+      "the runtime role ended unasked (exit #{code}); its last lines:\n" <>
+        Enum.join(:queue.to_list(state.lines), "\n")
+
+    Logger.error(why)
+    {:noreply, %{state | ended: why, os: nil}}
+  end
+
+  def handle_info(_message, state), do: {:noreply, state}
+
+  # The role ended and another started on its port with the settings held.
+  defp again(state) do
+    :ok = stop(state)
+
+    case boot(state.settings, Integer.to_string(state.port)) do
+      {:ok, next} -> {:reply, :ok, next}
+      {:error, why} -> {:stop, why, {:error, why}, %{state | os: nil, ended: why}}
+    end
+  end
+
+  defp stop(%{os: nil}), do: :ok
+
+  # The role's process ended, and its end read. An end already waiting is
+  # read first, and then nothing is signalled: its pid was reaped, and may
+  # by now be another process's. Only a child this process has not seen
+  # end is signalled.
+  defp stop(%{os: os, os_pid: os_pid}) do
+    receive do
+      {^os, {:exit_status, _code}} -> :ok
+    after
+      0 ->
+        {_, 0} =
+          System.cmd("kill", ["-KILL", Integer.to_string(os_pid)],
+            env: bare_env(),
+            stderr_to_stdout: true
+          )
+
+        receive do
+          {^os, {:exit_status, _code}} -> :ok
+        after
+          @end_ms -> raise "the runtime role, pid #{os_pid}, did not end within #{@end_ms} ms"
+        end
+    end
+  end
+
+  # The role booted with settings on port, once its ready line names its
+  # address; the lines it logs before it are logged as it logs them.
+  defp boot(settings, port) do
+    [runner, role] = bins!()
+    # Every inherited variable is unset: the role refuses any LOCUS_ name it
+    # does not read, and the control plane's own.
+    env =
+      Enum.map(System.get_env(), fn {name, _value} -> {String.to_charlist(name), false} end) ++
+        Enum.map(Map.put(settings, "LOCUS_RUNTIME_PORT", port), fn {name, value} ->
+          {String.to_charlist(name), String.to_charlist(value)}
+        end)
+
+    os =
+      Port.open({:spawn_executable, role}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        {:line, 65_536},
+        args: ["role", "runtime", "--runner", runner],
+        env: env
+      ])
+
+    {:os_pid, os_pid} = Port.info(os, :os_pid)
+
+    state = %{
+      os: os,
+      os_pid: os_pid,
+      port: nil,
+      settings: settings,
+      lines: :queue.new(),
+      partial: "",
+      ended: nil
+    }
+
+    ready(state, System.monotonic_time(:millisecond) + @boot_ms)
+  end
+
+  defp ready(%{os: os} = state, deadline) do
+    receive do
+      {^os, {:data, data}} ->
+        state = read(state, data)
+        if state.port, do: {:ok, state}, else: ready(state, deadline)
+
+      {^os, {:exit_status, code}} ->
+        {:error,
+         "the runtime role ended at its boot (exit #{code}): " <>
+           Enum.join(:queue.to_list(state.lines), "\n")}
+    after
+      max(deadline - System.monotonic_time(:millisecond), 0) ->
+        {:error, "the runtime role printed no ready line within #{@boot_ms} ms"}
+    end
+  end
+
+  # A line the role wrote, whole or the start of a longer one.
+  defp read(state, {:noeol, chunk}), do: %{state | partial: state.partial <> chunk}
+
+  defp read(state, {:eol, chunk}) do
+    line = state.partial <> chunk
+    state = %{state | partial: "", lines: keep(state.lines, line)}
+
+    case line do
+      "[Locus] runtime ready on 127.0.0.1:" <> port when state.port == nil ->
+        %{state | port: String.to_integer(port)}
+
+      _ ->
+        log(line)
+        state
+    end
+  end
+
+  defp keep(lines, line) do
+    lines = :queue.in(line, lines)
+    if :queue.len(lines) > @kept_lines, do: :queue.drop(lines), else: lines
+  end
+
+  # A JSON line at its level; anything else (a refused boot, a stack) as
+  # an error.
+  defp log(line) do
+    case Jason.decode(line) do
+      {:ok, %{"level" => level, "message" => message}} when is_binary(message) ->
+        Logger.log(level(level), "[Locus] " <> message)
+
+      _ ->
+        Logger.error("[Locus] " <> line)
+    end
+  end
+
+  defp level(name) when name in ~w(emergency alert critical error warning notice info debug),
+    do: String.to_existing_atom(name)
+
+  defp level(_name), do: :error
+
+  # This VM's environment unset but for keep: a command run here reads
+  # nothing else of it.
+  defp bare_env(keep \\ []),
+    do: for({name, _value} <- System.get_env(), name not in keep, do: {name, nil})
+
+  # The runner's path, then the role's, refused where either is missing or
+  # stale.
+  defp bins! do
+    case System.cmd(Path.join(@root, "scripts/locus-bins.sh"), ["pair"],
+           env: bare_env(~w(PATH CARGO_TARGET_DIR LOCUS_BINS_DIR)),
+           stderr_to_stdout: true
+         ) do
+      {out, 0} -> String.split(out, "\n", trim: true)
+      {out, _status} -> raise "Locus's test binaries are not the checkout's: #{out}"
+    end
   end
 end

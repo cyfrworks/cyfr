@@ -32,11 +32,11 @@ ExUnit.configure(
       toolchain_excludes ++ Arca.Test.Adapter.exclusions()
 )
 
-# The suite runs from the umbrella root, where the runtime's worker service is
-# up beside CYFR: its listener and CYFR's host API listener each bound a
-# port of the system's choosing, and here each is pointed at the other,
-# so every run the suite dispatches crosses the wire as a deployment's
-# does (`Cyfr.Test.RuntimeService`).
+# The runtime role runs beside CYFR, the test build of `cyfr-locus role
+# runtime` as a child process of this VM, its runners its own: its listener
+# and CYFR's host API listener each bind a port of the system's choosing,
+# and here each is pointed at the other, so every run the suite dispatches
+# crosses the wire as a deployment's does (`Cyfr.Test.RuntimeService`).
 Cyfr.Test.RuntimeService.wire!()
 
 # The Locus builds service is up beside them too, serving builds on a

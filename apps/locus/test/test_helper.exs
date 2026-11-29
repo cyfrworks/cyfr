@@ -50,12 +50,13 @@ replaced =
     host_url: "http://127.0.0.1:9",
     bind: "127.0.0.1",
     port: 0,
-    keeper: :direct
+    keeper: :direct,
+    direct_keeper: Locus.DirectLauncher.Runner
   )
 
 # These settings are this suite's, not the VM's: once Locus's suite ends,
 # the runtime role's keyword goes back to the value they replaced, so a
-# later suite in this VM (cyfr's, which wires the service itself) does not
+# later suite in this VM (cyfr's, whose runtime is the Go role) does not
 # inherit this suite's host or keeper. `after_suite` callbacks accumulate across the
 # apps of one VM, so the restore runs once, after this suite.
 restore_key = {:locus_test_helper, :runtime_restored}
@@ -70,6 +71,14 @@ restore_key = {:locus_test_helper, :runtime_restored}
 # started.
 counts = [{Locus.Output, :builds}, {Locus.Output, :backends}]
 
+# Until the runtime role's Elixir is deleted (the native Locus plan's N4b,
+# which deletes these lines with it): the umbrella's test boot configures
+# no runtime, since the core's suite runs the Go role, so an umbrella run
+# serves the runtime for this suite alone, its count and its tree started
+# here and stopped with the restore. A run of this app alone (the island)
+# serves it from its boot, from apps/locus/config/config.exs.
+runtime = [{Locus.Output, :runtime} | Locus.Runtime.children(:service)]
+
 ExUnit.after_suite(fn _ ->
   unless :persistent_term.get(restore_key, false) do
     :persistent_term.put(restore_key, true)
@@ -79,15 +88,24 @@ ExUnit.after_suite(fn _ ->
       _ = Supervisor.terminate_child(Locus.Supervisor, count)
       _ = Supervisor.delete_child(Locus.Supervisor, count)
     end
+
+    # N4b deletes these lines (above).
+    for %{id: id} <- Enum.reverse(Enum.map(runtime, &Supervisor.child_spec(&1, []))) do
+      _ = Supervisor.terminate_child(Locus.Supervisor, id)
+      _ = Supervisor.delete_child(Locus.Supervisor, id)
+    end
   end
 end)
 
-# The umbrella starts the application before this helper runs (and another
-# suite in this VM may have given the service other credentials): the
-# runtime's service tree is restarted so it holds these.
+# The umbrella starts the application before this helper runs, serving no
+# runtime: the runtime's tree is started here, holding these settings.
 case Application.ensure_all_started(:locus) do
-  {:ok, []} -> Locus.Runtime.Test.ScriptedHost.restart_service!()
-  {:ok, _started} -> :ok
+  # N4b deletes this clause's body with the runtime (above).
+  {:ok, []} ->
+    for child <- runtime, do: {:ok, _pid} = Supervisor.start_child(Locus.Supervisor, child)
+
+  {:ok, _started} ->
+    :ok
 end
 
 for count <- counts, do: {:ok, _pid} = Supervisor.start_child(Locus.Supervisor, count)

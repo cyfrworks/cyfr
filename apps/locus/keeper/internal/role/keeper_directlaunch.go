@@ -6,6 +6,9 @@
 package role
 
 import (
+	"errors"
+	"fmt"
+	"io"
 	"net/netip"
 	"path/filepath"
 
@@ -23,13 +26,28 @@ func keeperArgs(args []string) bool {
 
 // openKeeper opens the test build's keeper: the direct launcher, which
 // runs the runner program the flag names as plain children of the role,
-// with no keeper's channel; its runners end with the role. The test build
+// with no keeper's channel; its runners end with the role. The role's
+// standard input stands for that channel: its end, or a failed read, is the
+// channel lost, and the role ends as a shipped role ends at its channel's
+// loss. Whatever started the role holds its input, so the role and its
+// runners end with it, a test suite that dies among them. The test build
 // binds loopback alone: its test control is unsigned, and lists and retires
 // runners for whoever reaches it.
-func openKeeper(_ string, args []string, s Settings, _ *Log) (keeperOf, int, string) {
+func openKeeper(_ string, args []string, s Settings, _ *Log, stdin io.Reader) (keeperOf, int, string) {
 	if ip, err := netip.ParseAddr(s.Bind); err != nil || !ip.IsLoopback() {
 		return keeperOf{}, ExitConfig, "LOCUS_RUNTIME_BIND=" + s.Bind + " is not a loopback address: the test build's runtime role, whose test control is unsigned, binds loopback alone"
 	}
 	launcher := runtime.NewDirectLauncher(args[1])
-	return keeperOf{keeper: launcher, lost: nil, cause: func() error { return nil }, close: launcher.Close}, 0, ""
+	lost := make(chan struct{})
+	var cause error
+	go func() {
+		if _, err := io.Copy(io.Discard, stdin); err != nil {
+			cause = fmt.Errorf("its standard input failed: %w", err)
+		} else {
+			cause = errors.New("its standard input ended")
+		}
+		close(lost)
+	}()
+	// cause is written before lost closes, and read only after it has.
+	return keeperOf{keeper: launcher, lost: lost, cause: func() error { return cause }, close: launcher.Close}, 0, ""
 }

@@ -11,12 +11,16 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"io"
 	"math/big"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -86,6 +90,80 @@ func TestAnHTTPSFetchIsCarriedWholeWithTheHeadersOfHTTP(t *testing.T) {
 			t.Fatalf("over https %s ended %q, the upstream saw %q", path, got.end, seen)
 		}
 	}
+}
+
+// An upstream that offers HTTP/2 through ALPN is spoken to in HTTP/1.1:
+// the fetch offers no protocol but HTTP/1.1, so the request the upstream
+// reads is an HTTP/1 one, and its answer is carried whole. A client that
+// offers h2 is answered h2 by the same upstream, so the upstream does
+// offer it.
+func TestAnHTTPSUpstreamOfferingHTTP2IsSpokenToInHTTP1(t *testing.T) {
+	pair, trusted := trustedLeaf(t)
+	if !trusted {
+		return
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var majors []int
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			mu.Lock()
+			majors = append(majors, req.ProtoMajor)
+			mu.Unlock()
+			_, _ = io.WriteString(w, "spoken")
+		}),
+		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{pair}, NextProtos: []string{"h2", "http/1.1"}},
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() { _ = srv.ServeTLS(ln, "", "") }()
+	t.Cleanup(func() { _ = srv.Close() })
+	c, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{ServerName: "api.test", NextProtos: []string{"h2", "http/1.1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	offered := c.ConnectionState().NegotiatedProtocol
+	_ = c.Close()
+	if offered != "h2" {
+		t.Fatalf("the upstream answered a client offering h2 with %q", offered)
+	}
+	r := newFetchRig(t)
+	url := "https://api.test:" + strconv.Itoa(ln.Addr().(*net.TCPAddr).Port) + "/"
+	got := r.read(r.fetch(r.pin(url, "fetch", ""), "GET", "/", nil, nil), true)
+	mu.Lock()
+	defer mu.Unlock()
+	if got.end != "" || got.status != 200 || string(got.body) != "spoken" || len(majors) != 1 || majors[0] != 1 {
+		t.Fatalf("ended %q, %d %q; the upstream read requests of HTTP/%v", got.end, got.status, got.body, majors)
+	}
+}
+
+// trustedLeaf is the certificate and key for api.test the test's own CA
+// signs, and true, in the process of its own that trusts that CA; outside
+// it, it runs t again in such a process, fails t unless it passed there,
+// and answers false.
+func trustedLeaf(t *testing.T) (tls.Certificate, bool) {
+	t.Helper()
+	leaf := os.Getenv(httpsLeafEnv)
+	if leaf == "" {
+		dir := t.TempDir()
+		ca, cert, key := testCertificates(t, dir)
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v")
+		cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+ca, "SSL_CERT_DIR="+filepath.Join(dir, "none"),
+			httpsLeafEnv+"="+cert+string(os.PathListSeparator)+key)
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()) {
+			t.Fatalf("%s, in a process of its own: %v\n%s", t.Name(), err, out)
+		}
+		return tls.Certificate{}, false
+	}
+	cert, key, _ := strings.Cut(leaf, string(os.PathListSeparator))
+	pair, err := tls.LoadX509KeyPair(cert, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pair, true
 }
 
 // testCertificates writes a CA and a certificate for api.test it signs into

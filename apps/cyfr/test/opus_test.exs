@@ -16,7 +16,6 @@ defmodule OpusTest do
   alias Opus.{Dispatch, Keys}
   alias Cyfr.Test.{ScriptedWorker, ScriptedWorkerListener}
   alias Prima.Test.AuthorityFixtures
-  alias Prima.WorkerAuth
 
   # A worker service that answers as a service other than the one it is
   # configured as.
@@ -200,15 +199,13 @@ defmodule OpusTest do
 
   test "the test boot's worker services are endpoints, and the runtime holds the key CYFR derives for its id",
        %{configured: configured} do
-    assert [%{id: "wrk_local", url: url, components: nil}] = configured
+    assert [%{id: "wrk_local", url: url, components: nil} = endpoint] = configured
     assert url == Cyfr.Test.RuntimeService.url()
     assert {:ok, %{service: "wrk_local"}} = Dispatch.worker()
-    assert Application.get_env(:locus, :runtime)[:service_id] == "wrk_local"
     assert Application.get_env(:cyfr, :locus_runtime_root) == Keys.root()
 
-    {:ok, worker_key} = WorkerAuth.worker_key(Keys.root(), "wrk_local")
-
-    assert Application.get_env(:locus, :runtime)[:service_key] ==
-             Base.encode16(worker_key, case: :lower)
+    # CYFR's client signs with the key it derives for wrk_local, and the
+    # role answers only a request that key signs.
+    assert {:ok, %{service: "wrk_local"}} = Opus.WorkerClient.status(endpoint)
   end
 end

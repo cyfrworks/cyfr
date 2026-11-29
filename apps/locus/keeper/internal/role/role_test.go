@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -53,7 +54,7 @@ var testServices = map[string]Service{
 
 func TestMain(m *testing.M) {
 	if name := os.Getenv(helperEnv); name != "" {
-		os.Exit(run("runtime", nil, os.Environ(), os.Stdout, os.Stderr, testServices[name]))
+		os.Exit(run("runtime", nil, os.Environ(), os.Stdin, os.Stdout, os.Stderr, testServices[name]))
 	}
 	os.Exit(m.Run())
 }
@@ -275,9 +276,18 @@ type started struct {
 // answers once its ready line was read.
 func start(t *testing.T, env map[string]string, service string, channel *os.File) *started {
 	t.Helper()
+	return startWith(t, env, service, channel, nil)
+}
+
+// startWith is start with stdin, if any, as the role's standard input.
+func startWith(t *testing.T, env map[string]string, service string, channel, stdin *os.File) *started {
+	t.Helper()
 	cmd := exec.Command(os.Args[0])
 	cmd.Env = append(environ(env), helperEnv+"="+service, coverDir(t))
 	cmd.ExtraFiles = []*os.File{channel}
+	if stdin != nil {
+		cmd.Stdin = stdin
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -350,6 +360,39 @@ func TestTheReadyLineNamesThePortTheRoleListensOn(t *testing.T) {
 	}
 	if want := "[Locus] error: the keeper's channel is lost (the keeper closed it); the runtime role ends, and every spawn it held with it\n"; role.stderr.String() != want {
 		t.Fatalf("the role's standard error is %q", role.stderr.String())
+	}
+}
+
+// The shipped role never reads its standard input: given one that holds
+// bytes and then ends, it serves on, ends only at its keeper's channel's
+// loss, and leaves every byte unread. Only the test build's role reads its
+// input, as its keeper's channel (keeper_directlaunch.go).
+func TestTheShippedRoleReadsNoStandardInputAndGoesOnWhenItEnds(t *testing.T) {
+	in, out, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { in.Close() })
+	if _, err := out.WriteString("unread\n"); err != nil {
+		t.Fatal(err)
+	}
+	out.Close()
+	keeper, theirs, name := channelPair(t)
+	role := startWith(t, roleEnv(t, name, nil), "stand-in", theirs, in)
+	resp, err := http.Get("http://127.0.0.1:" + port(t, role.ready) + "/worker/v1/status")
+	if err != nil {
+		t.Fatalf("the role whose input ended does not serve: %v; its standard error: %s", err, role.stderr.String())
+	}
+	resp.Body.Close()
+	keeper.Close()
+	if code := role.ended(t); code != ExitLost {
+		t.Fatalf("the role ended %d; its standard error: %s", code, role.stderr.String())
+	}
+	if want := "[Locus] error: the keeper's channel is lost (the keeper closed it); the runtime role ends, and every spawn it held with it\n"; role.stderr.String() != want {
+		t.Fatalf("the role's standard error is %q", role.stderr.String())
+	}
+	if left, _ := io.ReadAll(in); string(left) != "unread\n" {
+		t.Fatalf("the role read its standard input: %q is left of it", left)
 	}
 }
 

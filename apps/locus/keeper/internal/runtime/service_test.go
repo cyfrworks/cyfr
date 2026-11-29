@@ -18,6 +18,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
@@ -678,6 +679,59 @@ func TestARunnerStartingAChildPastTheBoundIsEndedAndItsReportNamesWhatWasHeld(t 
 
 // longID is a long id of a kind, numbered i.
 func longID(kind string, i int) string { return fmt.Sprintf("%s_%0*d", kind, 200, i) }
+
+// An end report at its bound, every child it names at the longest id the
+// protocol carries and every byte of each one JSON writes as two, and the
+// memory limit that ended the runner the longest one, fits the host API's
+// bound and is accepted: the host verifies and answers it, refuses
+// nothing, and it names the root first and every child the service held.
+func TestAnEndReportAtItsBoundWithEveryAttemptAtItsLongestFitsAndIsAccepted(t *testing.T) {
+	r := startService(t)
+	a := r.attempt(component(t, "echo.wasm"))
+	h := r.running(a)
+	max := workerwire.MaxReportAttempts
+	held := worstIDs(max - 1)
+	var frames []runnerwire.Message
+	for i, id := range held {
+		frames = append(frames, runnerwire.Child{ExecutionID: "exec_child_" + itoa(i+1), Attempt: id})
+	}
+	r.frame(h, frames...)
+	r.waitUntil("every child held", func() bool { got, _ := r.svc.Attempts(); return len(got) == max })
+	code := 137
+	r.spawnOf(h).inject(keeperclient.Event{Kind: keeperclient.EventExited, Exit: protocol.NewExited("", &code, nil, ptr(protocol.MemoryMachine))})
+	report := r.report()
+	got := attemptsOf(report)
+	if len(got) != max || report["memory"] != "machine" {
+		t.Fatalf("the report names %d attempts of %d, the memory %v", len(got), max, report["memory"])
+	}
+	if got[0] != a.Assignment.Attempt {
+		t.Fatalf("the report names %q first, not the root", got[0])
+	}
+	equal(t, "the children it names", sorted(got[1:]), sorted(held))
+	if body := r.host.Requests("runner_exited")[0].Body; len(body) > workerwire.MaxBodyBytes {
+		t.Fatalf("the report's body is %d bytes", len(body))
+	}
+	for _, req := range r.host.Requests("") {
+		if req.Refused != "" {
+			t.Fatalf("the host refused a %s: %s", req.Op, req.Refused)
+		}
+	}
+	if r.log.has("was not reported") || r.log.has("out of its report") {
+		t.Fatalf("the log: %v", r.log.all())
+	}
+}
+
+// worstIDs are n distinct ids, each the longest the protocol carries and
+// every byte of it one JSON writes as two: a report at its largest.
+func worstIDs(n int) []string {
+	escaped := strings.NewReplacer("0", `"`, "1", `\`)
+	out := make([]string, n)
+	for i := range out {
+		bits := escaped.Replace(fmt.Sprintf("%012b", i+1))
+		out[i] = strings.Repeat(`\`, macenvelope.MaxText-len(bits)) + bits
+	}
+	return out
+}
 
 // An exit listing ids the service does not hold follows the held ones, in
 // its order and each once, up to the bound; the rest is left out and

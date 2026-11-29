@@ -3156,14 +3156,9 @@ defmodule Cyfr.Boundaries do
     "apps/cyfr/test/integration/**" =>
       "the wiring suite: the umbrella runs one VM and these " <>
         "cases are integration tests of CYFR against a real worker service.",
-    "apps/cyfr/test/support/runtime_service.ex" =>
-      "starts and stops the in-VM worker service the integration suite runs against.",
-    "apps/cyfr/test/support/sandbox.ex" =>
-      "drains the runner pool between cases, which is the only way a pooled runner " <>
-        "holding a sandbox connection is released before the next test.",
     "apps/cyfr/test/cyfr/test_sandbox_test.exs" =>
-      "the sandbox helper's own case: what it drains IS the pool, so the assertion " <>
-        "has to name it."
+      "the sandbox helper's own case runs the wiring suite's probe " <>
+        "(`Locus.Runtime.Test.NestedExecution`) to leave a runner busy for the sweep."
   }
 
   @doc """

@@ -11,8 +11,10 @@
 // The test build (the directlaunch tag) boots `cyfr-locus role runtime
 // --runner PATH` without the keeper's channel: its keeper is the direct
 // launcher (runtime.DirectLauncher), which runs the runner program at PATH
-// as plain children of the role (D13). The shipped binary has neither the
-// flag nor the launcher.
+// as plain children of the role (D13), and its standard input stands for
+// the keeper's channel: the role ends when it ends, so the role and its
+// runners end with whatever started them. The shipped binary has neither
+// the flag nor the launcher, and never reads its standard input.
 //
 // A role's boot reads its settings (Runtime), checks that fd 3 is the
 // keeper's channel, opens its keeper client and attach socket, listens,
@@ -100,13 +102,13 @@ func Main(args []string) int {
 		fmt.Fprintln(os.Stderr, "usage: "+Usage)
 		return ExitUsage
 	}
-	return run(args[0], args[1:], os.Environ(), os.Stdout, os.Stderr, services[args[0]])
+	return run(args[0], args[1:], os.Environ(), os.Stdin, os.Stdout, os.Stderr, services[args[0]])
 }
 
 // run boots the role name with the service its work is, from environ and
 // what follows its name, and serves until what holds its state fails,
-// answering its exit code.
-func run(name string, args, environ []string, stdout, stderr io.Writer, service Service) int {
+// answering its exit code. Only the test build's keeper reads stdin.
+func run(name string, args, environ []string, stdin io.Reader, stdout, stderr io.Writer, service Service) int {
 	fatal := func(code int, message string) int {
 		fmt.Fprintln(stderr, FatalPrefix+message)
 		return code
@@ -116,7 +118,7 @@ func run(name string, args, environ []string, stdout, stderr io.Writer, service 
 		return fatal(ExitConfig, err.Error())
 	}
 	log := NewLog(stderr, settings.LogLevel, settings.LogFormat)
-	k, code, message := openKeeper(name, args, settings, log)
+	k, code, message := openKeeper(name, args, settings, log, stdin)
 	if code != 0 {
 		return fatal(code, message)
 	}

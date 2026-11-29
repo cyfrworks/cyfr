@@ -23,16 +23,18 @@ defmodule Cyfr.Test.Sandbox do
   they wrote to, then the decision log's writers, which work at every tier
   starts. Each child is stopped synchronously, so the sweep returns
   only once every child is gone. The runtime's runners are OS
-  processes, and their handles' supervisor (`Locus.Runtime.RunnerPool.Runners`) is
-  swept through the pool instead (`pooled/0`): every busy runner is ended
-  at once and awaited (`Locus.Runtime.Test.Runners.retire_busy/2`), fresh and idle
-  ones stay pooled for the next test, and every report of a runner's exit
-  the service has in flight is awaited (`Locus.Runtime.Test.Runners.await_reports/1`),
-  so no runner's host call and no report lands after the owner is gone.
-  Then the connections open on the listeners of the worker wire
+  processes of the runtime role's (`Cyfr.Test.RuntimeService`), swept
+  after the runs' attempts through its test control: every busy runner is
+  ended at once and awaited (`Cyfr.Test.RuntimeService.retire_busy/0`),
+  fresh and idle ones stay pooled for the next test, and every report of a
+  runner's exit the role has in flight is awaited
+  (`Cyfr.Test.RuntimeService.await_reports/0`), so no runner's host call
+  and no report lands after the owner is gone. Then the connections open
+  on this VM's listeners of the worker wire
   (`Cyfr.Test.RuntimeService.listeners/0`) are closed: a host call a stopped
   runner had in flight runs on one of them, and it must not reach the
-  database after the owner is gone.
+  database after the owner is gone. The role's own listener is another
+  process's and reaches no database.
 
   Every process the test spawned is ended before the owner goes too, sync
   or async: a process whose parent, callers or ancestors lead back to the
@@ -83,9 +85,6 @@ defmodule Cyfr.Test.Sandbox do
   code handles is logged below error level and is not counted.
   """
 
-  # The runtime is a sibling application, not a dependency.
-  @compile {:no_warn_undefined, [Locus.Runtime.RunnerPool, Locus.Runtime.Test.Runners]}
-
   @supervisors [
     Aqua.RunnerSupervisor,
     Aqua.TaskSupervisor,
@@ -110,14 +109,14 @@ defmodule Cyfr.Test.Sandbox do
     Opus.Browser.Holders,
     Opus.Programs.Relays,
     Opus.Attempt.Supervisor,
-    Locus.Runtime.RunnerPool.Runners,
     Opus.Events.Supervisor,
     Arca.DecisionLog.Writers
   ]
 
-  # Swept through the pool whose runners' handles it supervises, never by
-  # stopping its children: a handle stopped kills its runner with no report.
-  @pooled [Locus.Runtime.RunnerPool.Runners]
+  # The supervisor after whose children the runtime role's busy runners are
+  # ended: what starts work goes before the work it started, and the runs'
+  # attempts hold the runners' subtrees.
+  @runners_after Opus.Attempt.Supervisor
 
   # Where the test process keeps what its sweeps spare: its sandbox owner
   # and what it started before the sandbox.
@@ -147,10 +146,6 @@ defmodule Cyfr.Test.Sandbox do
   @doc "The supervisors a sync test's work is swept from, in the order they are stopped."
   @spec supervisors() :: [atom()]
   def supervisors, do: @supervisors
-
-  @doc "The supervisors of `supervisors/0` swept through their pool rather than stopped."
-  @spec pooled() :: [atom()]
-  def pooled, do: @pooled
 
   @doc """
   Start this test's sandbox owner (shared unless the test is async), let
@@ -375,11 +370,13 @@ defmodule Cyfr.Test.Sandbox do
 
     stopped =
       Enum.flat_map(@supervisors, fn name ->
-        case Process.whereis(name) do
-          nil -> []
-          _supervisor when name in @pooled -> retire_runners()
-          supervisor -> stop_children(supervisor)
-        end
+        stopped =
+          case Process.whereis(name) do
+            nil -> []
+            supervisor -> stop_children(supervisor)
+          end
+
+        if name == @runners_after, do: stopped ++ retire_runners(), else: stopped
       end)
 
     close_connections()
@@ -972,17 +969,19 @@ defmodule Cyfr.Test.Sandbox do
         do: DynamicSupervisor.terminate_child(supervisor, child)
   end
 
-  # The runtime's busy runners are ended and awaited, then the reports
-  # of their exits: answered as stopped work when there was any. A service
-  # a test is restarting has no pool to ask, and its runners went with the
-  # old one.
+  # The runtime role's busy runners are ended and awaited through its test
+  # control, then the reports of their exits: answered as stopped work when
+  # one was ended. A VM whose boot started no role has none, and a role a
+  # test is starting again has none either: its runners went with the one
+  # before.
   defp retire_runners do
-    busy = Locus.Runtime.RunnerPool.status(Locus.Runtime.RunnerPool).runners.busy
-    :ok = Locus.Runtime.Test.Runners.retire_busy(Locus.Runtime.RunnerPool)
-    :ok = Locus.Runtime.Test.Runners.await_reports()
-    List.duplicate(:retired, busy)
-  catch
-    :exit, {:noproc, _call} -> []
+    if GenServer.whereis(Cyfr.Test.RuntimeService) do
+      ended = Cyfr.Test.RuntimeService.retire_busy()
+      :ok = Cyfr.Test.RuntimeService.await_reports()
+      Enum.map(ended, &{:retired, &1})
+    else
+      []
+    end
   end
 
   # A connection process carries one request; killed, its caller sees a

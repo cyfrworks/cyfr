@@ -431,10 +431,7 @@ defmodule Locus.Runtime.WorkerServiceWireTest do
   # The runner's process dies as a crashed or OOM-killed one does: killed
   # outright, with nothing written on its channel.
   defp kill_runner_process!(runner) do
-    %{pid: handle} =
-      Enum.find(Locus.Runtime.Test.Runners.runners(Locus.Runtime.RunnerPool), &(&1.id == runner))
-
-    %{os_pid: os_pid} = Locus.Runtime.RunnerProcess.info(handle)
+    %{pid: os_pid} = Enum.find(RuntimeService.runners(), &(&1.id == runner))
     {_, 0} = signal("KILL", os_pid)
     :ok
   end
@@ -450,29 +447,23 @@ defmodule Locus.Runtime.WorkerServiceWireTest do
   end
 
   # The runner the pool handed the run to, whether or not it took it.
-  defp runner_given(id) do
-    Enum.find(
-      Locus.Runtime.Test.Runners.runners(Locus.Runtime.RunnerPool),
-      &(&1.state == :busy and &1.execution_id == id)
-    )
-  end
+  defp runner_given(id),
+    do: Enum.find(RuntimeService.runners(), &(&1.state == :busy and &1.execution_id == id))
 
   # Every runner waiting for a subtree, stopped as it stands and let go on
   # when the test ends: its id to its OS process.
   defp stop_waiting_runners! do
-    pool = Locus.Runtime.RunnerPool
-
     wait_until(
-      fn -> Enum.any?(Locus.Runtime.Test.Runners.runners(pool), &(&1.state == :fresh)) end,
+      fn -> Enum.any?(RuntimeService.runners(), &(&1.state == :fresh and &1.pid > 0)) end,
       60_000,
       "a runner waiting for a subtree"
     )
 
     stopped =
-      for %{id: id, pid: handle, state: state} <- Locus.Runtime.Test.Runners.runners(pool),
-          state in [:fresh, :idle],
+      for %{id: id, pid: os_pid, state: state} <- RuntimeService.runners(),
+          state in [:fresh, :idle] and os_pid > 0,
           into: %{},
-          do: {id, Locus.Runtime.RunnerProcess.info(handle).os_pid}
+          do: {id, os_pid}
 
     on_exit(fn -> for {_id, os_pid} <- stopped, do: signal("CONT", os_pid) end)
     for {_id, os_pid} <- stopped, do: {_, 0} = signal("STOP", os_pid)

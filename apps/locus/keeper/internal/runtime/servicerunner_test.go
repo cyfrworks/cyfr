@@ -6,9 +6,12 @@
 package runtime
 
 import (
+	"encoding/base64"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -64,6 +67,83 @@ func TestAKillStopsARealRunnerItsExitIsReportedOnceAndTheKillIsIdempotent(t *tes
 	if status, answer := r.kill("exec_never_here"); status != 200 || answer != notFoundAnswer {
 		t.Fatalf("a kill of nothing was answered %d %s", status, answer)
 	}
+}
+
+// A host call whose answer is lost taints the real runner that made it,
+// which is never handed out again: its component's fetch answered with
+// nothing that opens, the runner closes its attempt failed, its completion
+// unclean, and the pool ends it, with nothing reported, since CYFR closed
+// the attempt. The next start is run by a fresh runner.
+// (runner_boundary_test "a host answer that is lost taints the runner,
+// which is never reused".)
+func TestAHostCallWhoseAnswerIsLostTaintsTheRealRunnerWhichIsNeverHandedOutAgain(t *testing.T) {
+	r := startService(t, realRunners)
+	echo := component(t, "echo.wasm")
+	r.host.Answer("fetch_artifact", runtimetest.Drop())
+	lost := r.fresh()
+	r.started(r.attempt(echo))
+	r.waitUntil("the attempt's fail", func() bool { return len(r.host.Requests("fail")) == 1 })
+	outcome, _ := r.host.Requests("fail")[0].Args["outcome"].(map[string]any)
+	if sentence, _ := outcome["error"].(string); !strings.Contains(sentence, "could not be fetched") {
+		t.Fatalf("the attempt failed with %v", outcome)
+	}
+	equal(t, "the runners that attached", attachRunners(r), []any{lost.ID()})
+	r.waitUntil("the runner gone from the pool", func() bool { return r.stateOf(lost) == "" })
+	r.awaitReports()
+	if got := r.reports(); len(got) != 0 {
+		t.Fatalf("a closed attempt was reported: %v", got)
+	}
+	r.host.Answer("fetch_artifact", runtimetest.Ok(base64.StdEncoding.EncodeToString(echo)))
+	r.started(r.attempt(echo))
+	r.waitUntil("the next run's completion", func() bool { return len(r.host.Requests("complete")) == 1 })
+	runners := attachRunners(r)
+	if len(runners) != 2 || runners[0] != lost.ID() || runners[1] == lost.ID() {
+		t.Fatalf("the runners that attached: %v; the tainted one %s", runners, lost.ID())
+	}
+}
+
+// A guest stopped at its timeout taints its real runner, which is ended
+// with no process left: the runner stops the guest at its budget and fails
+// its attempt abandoned, its completion unclean, and the pool ends it; the
+// service's watch, its grace past the test, plays no part, and nothing is
+// reported. (runner_boundary_test "a guest stopped at its timeout taints
+// its runner, which is ended with no process left".)
+func TestAGuestStoppedAtItsTimeoutTaintsItsRealRunnerAndNoProcessIsLeft(t *testing.T) {
+	r := startService(t, realRunners, func(o *ServiceOptions) { o.WatchdogGrace = time.Hour })
+	// The runner is taken before the attempt's deadline is set: it is
+	// known by its process and its attach, never by a poll for its busy
+	// moment, which ends at that deadline.
+	stopped := r.fresh()
+	pid := stopped.Info().PID
+	if pid <= 0 {
+		t.Fatalf("the fresh runner's process is %d", pid)
+	}
+	a := r.attempt(component(t, "spin.wasm"), func(o *runtimetest.AttemptOptions) { o.Timeout = 500 * time.Millisecond })
+	r.started(a)
+	r.waitUntil("the attempt's fail", func() bool { return len(r.host.Requests("fail")) == 1 })
+	equal(t, "the runners that attached", attachRunners(r), []any{stopped.ID()})
+	outcome, _ := r.host.Requests("fail")[0].Args["outcome"].(map[string]any)
+	if outcome["abandoned"] != true {
+		t.Fatalf("the attempt failed with %v", outcome)
+	}
+	r.waitUntil("the runner's process gone", func() bool { return syscall.Kill(pid, 0) != nil })
+	r.waitUntil("the runner gone from the pool", func() bool { return r.stateOf(stopped) == "" })
+	r.awaitReports()
+	if got := r.host.Requests("complete"); len(got) != 0 {
+		t.Fatalf("the stopped attempt completed: %v", got)
+	}
+	if got := r.reports(); len(got) != 0 {
+		t.Fatalf("a closed attempt was reported: %v", got)
+	}
+}
+
+// attachRunners are the runners each attach the host saw named, in order.
+func attachRunners(r *serviceRig) []any {
+	var out []any
+	for _, req := range r.host.Requests("attach") {
+		out = append(out, req.Fields["runner"])
+	}
+	return out
 }
 
 // A real runner's operator events reach the host in a batch signed with the

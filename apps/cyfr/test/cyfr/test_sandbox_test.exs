@@ -84,9 +84,10 @@ defmodule Cyfr.Test.SandboxTest do
   the connection, but a fill's and Aqua's: a fill's attempt, keeper and
   pulls, and a thread's runner with its loop and the loop's workers, are
   killed in the same instant as the test's descendants, however each was
-  started, and no runner is started again. The runtime's runners are swept through their pool
-  instead: a runner the test left busy is ended and its exit reported,
-  and the fresh runners stay pooled for the next test.
+  started, and no runner is started again. The runtime's runners are swept through the
+  runtime role's test control instead: a runner the test left busy is
+  ended and its exit reported, and the fresh runners stay pooled for the
+  next test.
 
   `end_views/0` finds each view a test mounted as the test supervisor's
   LiveView child and the views' work by the test among its callers, and
@@ -110,11 +111,6 @@ defmodule Cyfr.Test.SandboxTest do
     running = repository_dynamic_supervisors()
     assert running != []
     assert Enum.sort(running) == Enum.sort(Enum.filter(Sandbox.supervisors(), &Process.whereis/1))
-  end
-
-  test "the runtime's runners are swept through their pool, not stopped" do
-    assert Sandbox.pooled() == [Locus.Runtime.RunnerPool.Runners]
-    assert Locus.Runtime.RunnerPool.Runners in repository_dynamic_supervisors()
   end
 
   @tag ownership_timeout: 1_000
@@ -728,11 +724,7 @@ defmodule Cyfr.Test.SandboxTest do
         %{busy: busy, fresh: fresh} = Agent.get(seen, & &1)
         Agent.stop(seen)
 
-        pooled =
-          Map.new(
-            Locus.Runtime.Test.Runners.runners(Locus.Runtime.RunnerPool),
-            &{&1.id, &1.state}
-          )
+        pooled = Map.new(Cyfr.Test.RuntimeService.runners(), &{&1.id, &1.state})
 
         refute Map.has_key?(pooled, busy), "the busy runner outlived the sweep"
 
@@ -791,10 +783,16 @@ defmodule Cyfr.Test.SandboxTest do
 
       assert_receive {:held, ^root_id, _call}, 30_000
 
-      runners = Locus.Runtime.Test.Runners.runners(Locus.Runtime.RunnerPool)
-      assert [%{id: busy}] = for(%{state: :busy} = runner <- runners, do: runner)
+      runners = Cyfr.Test.RuntimeService.runners()
+      assert [%{id: busy, pid: busy_pid}] = for(%{state: :busy} = runner <- runners, do: runner)
       fresh = for %{state: :fresh, id: id} <- runners, do: id
       Agent.update(seen, fn _ -> %{busy: busy, fresh: fresh} end)
+
+      # Stopped, the runner cannot end at its kill: the role ends it only at
+      # the release's grace, so the sweep's check holds only if the sweep
+      # waits for it (`Cyfr.Test.RuntimeService.retire_busy/0`'s wait).
+      unset_all = Enum.map(System.get_env(), fn {name, _value} -> {name, nil} end)
+      {_, 0} = System.cmd("kill", ["-STOP", Integer.to_string(busy_pid)], env: unset_all)
     end
   end
 
@@ -1010,7 +1008,7 @@ defmodule Cyfr.Test.SandboxTest do
   # The dynamic supervisors a sweep stops the children of. The children of
   # `Sandbox.killed_supervisors/0` are swept by the kills.
   defp swept_by_stopping,
-    do: repository_dynamic_supervisors() -- (Sandbox.pooled() ++ Sandbox.killed_supervisors())
+    do: repository_dynamic_supervisors() -- Sandbox.killed_supervisors()
 
   # The runners' supervisor after a sweep: this process, running and not
   # suspended, with no child, and able to start one.
@@ -1186,7 +1184,7 @@ defmodule Cyfr.Test.SandboxTest do
 
   # The tree the repository builds is walked: its `Supervisor.start_link/2`
   # groups, and a supervisor a module of the repository starts from a
-  # function of its own (the runtime's service tree). A library's own supervisor
+  # function of its own. A library's own supervisor
   # is not descended into, and a dynamic supervisor's children are the work
   # a sweep stops.
   defp dynamic_supervisors(supervisor) do

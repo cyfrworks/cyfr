@@ -287,10 +287,15 @@ func TestRetiringTheBusyRunnersEndsEachAndAnswersOnceTheyAreGoneKeepingTheFreshA
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), bounded)
 	defer cancel()
-	if err := p.pool.RetireBusy(ctx); err != nil {
+	ended, err := p.pool.RetireBusy(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
 	equal(t, "the counts", p.counts(), "fresh 1 idle 1 busy 0 tainted 0")
+	want := []string{a.ID(), b.ID()}
+	slices.Sort(ended)
+	slices.Sort(want)
+	equal(t, "the runners it ended", ended, want)
 	released := strings.Join(k.released(), ",")
 	for _, h := range []*Handle{a, b} {
 		if !strings.Contains(released, h.ID()+" 0") {
@@ -298,9 +303,9 @@ func TestRetiringTheBusyRunnersEndsEachAndAnswersOnceTheyAreGoneKeepingTheFreshA
 		}
 		p.gone(h)
 	}
-	// Nothing busy: answered at once.
-	if err := p.pool.RetireBusy(ctx); err != nil {
-		t.Fatal(err)
+	// Nothing busy: answered at once, naming none.
+	if ended, err := p.pool.RetireBusy(ctx); err != nil || len(ended) != 0 {
+		t.Fatal(ended, err)
 	}
 
 	// A runner released with a grace far past the bound is not due until
