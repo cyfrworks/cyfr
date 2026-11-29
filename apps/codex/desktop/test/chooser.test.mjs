@@ -734,6 +734,67 @@ test("Ways in shows how the folder's CYFR is reached, shows the change pressed, 
   assert.equal($("show").hidden, false)
 })
 
+// The link for the CYFR app on Ways in: shown as cyfr answers it, its line,
+// its text and its QR code drawn from the modules alone, or why there is
+// none; its switch shows the change of the link alone and makes it by the
+// number shown, as a browser address's change is, ending on the link as
+// the change read it, and a refused change keeps what the last look read.
+test("Ways in shows the link with its QR code, and its switch turns it off as a change shown first", async () => {
+  const kinds = [{kind: "none", who: "only this computer"}]
+  const line = "To reach this server from the CYFR app, scan this code there or paste this link: "
+  const on = {state: "on", line, text: "cyfr://link/1/4000/abc", size: 25, path: "M4 4h1v1h-1z"}
+  const now = {kind: "none", private: "http://h-xeypbemm44chehc5.localhost:4000", kinds, link: on}
+  const preview = ["CYFR will be reached from this computer.", "  Link for the CYFR app: on → off"]
+  const refused = "Nothing was changed."
+  const {$, went} = await chooser("", {folder: "/home/ada/cyfr", found: true}, {}, "#road=words", {docker: [{docker: {ready: true}}],
+    setup: {"/bootstrap/ways": [{ways: now}],
+      "/bootstrap/preview": [{ways: {...now, link: undefined, preview}, shown: 4}, {ways: {...now, link: undefined, preview: ["  Link for the CYFR app: off → on"]}, shown: 5}],
+      "/bootstrap/change": [{ways: {...now, said: ["The CYFR app no longer reaches this server through its link."], link: {state: "off"}}}, {ways: {...now, link: undefined, error: refused}}]}})
+  $("here").fire("click")
+  await settled()
+  $("wayin").fire("click")
+  await settled()
+  assert.deepEqual([$("linkis").textContent, $("linkline").textContent, $("linktext").textContent], ["on", line, on.text])
+  assert.deepEqual([$("linkline").hidden, $("linktext").hidden, $("linkqr").hidden, $("linkwhy").hidden, $("linkswitch").hidden], [false, false, false, true, false])
+  const [svg] = $("linkqr").children
+  assert.deepEqual([svg.attributes.viewBox, svg.children[1].attributes.d], ["0 0 25 25", on.path])
+  assert.equal($("linkswitch").textContent, "Turn the link off")
+
+  $("linkswitch").fire("click")
+  await settled()
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/preview", {picks: 0, way: {link: "off"}}])
+  assert.equal($("shown").textContent, preview.join("\n"))
+  assert.deepEqual([$("make").hidden, $("keep").hidden], [false, false])
+  $("make").fire("click")
+  await settled()
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/change", {picks: 0, shown: 4}])
+  assert.equal($("shown").textContent, "The CYFR app no longer reaches this server through its link.")
+  assert.deepEqual([$("linkis").textContent, $("linkline").hidden, $("linktext").hidden, $("linkqr").hidden], ["off", true, true, true])
+  assert.equal($("linkswitch").textContent, "Turn the link on")
+
+  // Turning it on again is refused: the link the change read last stays.
+  $("linkswitch").fire("click")
+  await settled()
+  assert.deepEqual(went.asked.at(-1), ["/bootstrap/preview", {picks: 0, way: {link: "on"}}])
+  $("make").fire("click")
+  await settled()
+  assert.equal($("notice").textContent, refused)
+  assert.deepEqual([$("linkis").textContent, $("linkswitch").textContent], ["off", "Turn the link on"])
+})
+
+test("Ways in says why there is no link while it is on and the server holds none", async () => {
+  const why = "The link is on, but not connected yet (the link service has not given the server its link). Open Ways in again in a minute; Open CYFR starts CYFR if it is stopped."
+  const now = {kind: "none", private: "http://h-xeypbemm44chehc5.localhost:4000", kinds: [{kind: "none", who: "only this computer"}], link: {state: "on", why}}
+  const {$} = await chooser("", {folder: "/home/ada/cyfr", found: true}, {}, "#road=words", {docker: [{docker: {ready: true}}],
+    setup: {"/bootstrap/ways": [{ways: now}]}})
+  $("here").fire("click")
+  await settled()
+  $("wayin").fire("click")
+  await settled()
+  assert.deepEqual([$("linkis").textContent, $("linkwhy").textContent, $("linkwhy").hidden], ["on", why, false])
+  assert.deepEqual([$("linkline").hidden, $("linktext").hidden, $("linkqr").hidden, $("linkswitch").textContent], [true, true, true, "Turn the link off"])
+})
+
 // The form leaves every judgement of what was typed to the engine: no
 // field of it is checked by the page or the engine's window, so a value a
 // browser would refuse, in a field the kind chosen hides too, never holds

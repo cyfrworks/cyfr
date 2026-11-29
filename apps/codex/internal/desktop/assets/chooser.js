@@ -38,9 +38,12 @@ function state(wait){return ask("/bootstrap/state",{}).then(r=>r.status===403&&w
 // the CYFR does not answer takes the link's ten seconds. Where cyfr could
 // not reach the link's relay (offline), the page says so beside it.
 let joinAt=null,joinNo=0,joinHome="";
-function draw(j){const n="http://www.w3.org/2000/svg",svg=document.createElementNS(n,"svg"),bg=document.createElementNS(n,"rect"),dark=document.createElementNS(n,"path");
-svg.setAttribute("viewBox","0 0 "+j.size+" "+j.size);svg.setAttribute("shape-rendering","crispEdges");svg.setAttribute("role","img");svg.setAttribute("aria-label","This computer's request as a QR code");
-bg.setAttribute("width",j.size);bg.setAttribute("height",j.size);bg.setAttribute("fill","#fff");dark.setAttribute("d",j.path);dark.setAttribute("fill","#000");svg.append(bg,dark);$("qr").replaceChildren(svg)}
+// A QR code drawn from the modules cyfr answers with: a dark path on a
+// light square of side size.
+function qr(size,path,label){const n="http://www.w3.org/2000/svg",svg=document.createElementNS(n,"svg"),bg=document.createElementNS(n,"rect"),dark=document.createElementNS(n,"path");
+svg.setAttribute("viewBox","0 0 "+size+" "+size);svg.setAttribute("shape-rendering","crispEdges");svg.setAttribute("role","img");svg.setAttribute("aria-label",label);
+bg.setAttribute("width",size);bg.setAttribute("height",size);bg.setAttribute("fill","#fff");dark.setAttribute("d",path);dark.setAttribute("fill","#000");svg.append(bg,dark);return svg}
+function draw(j){$("qr").replaceChildren(qr(j.size,j.path,"This computer's request as a QR code"))}
 function joined(a){joinHome=a.cyfr;$("joining").textContent=a.cyfr;$("request").textContent=a.join.request;$("code").textContent=a.join.code.replace(/(.{4})(?=.)/g,"$1 ");$("check").textContent=a.join.check;$("relay").hidden=!a.join.offline;draw(a.join);
 const at=joinAt,no=++joinNo;setTimeout(()=>{if(at===joinAt&&no===joinNo)post("/bootstrap/connect",Object.assign({again:true},at)).then(a=>{if(at===joinAt&&no===joinNo)connected(a)})},3000)}
 function unjoin(){joinAt=null;joinNo++}
@@ -73,19 +76,26 @@ $("unjoin").addEventListener("click",()=>{const at=joinAt&&joinHome;unjoin();sho
 // Make this change names that number and nothing else of it. An edit drops
 // what was shown, and a preview answered after an edit is not shown. After
 // a change whose outcome the app does not know, the page takes no input
-// and offers only Back; Ways in reads the state afresh.
+// and offers only Back; Ways in reads the state afresh. The link for the
+// CYFR app is shown as cyfr access link show prints it, with its QR code,
+// or why there is none, as the last look or change made read it (a change
+// refused reads none); its switch shows and makes the change of the link
+// alone, on or off, as a change of the browser address is.
 let ways={kinds:[]},radios=[],asking=0,shownNo=0,lost=false
 function reach(){lost=$("taking").disabled=false;$("setup").hidden=true;$("reach").hidden=false;$("where").textContent=$("folder").textContent;unshown();say("Reading how CYFR is reached\u2026");post("/bootstrap/ways",{}).then(a=>{reached(a);say(a.error||(a.ways||{}).error)})}
 function now(w){$("private").textContent=w.private;$("browser").textContent=w.browser||"None";$("kind").textContent=w.kind}
-function reached(a){const w=a.ways||{};if(!w.kinds)return;ways=w;now(w);radios=[];
+function linked(l){l=l||{};const shows=!!l.text;$("linkis").textContent=l.state||"Unknown";$("linkline").textContent=shows?l.line:"";$("linktext").textContent=shows?l.text:"";
+$("linkline").hidden=$("linktext").hidden=$("linkqr").hidden=!shows;if(shows)$("linkqr").replaceChildren(qr(l.size,l.path,"The link as a QR code"));
+$("linkwhy").textContent=l.why||"";$("linkwhy").hidden=!l.why;$("linkswitch").hidden=lost||!l.state;$("linkswitch").textContent=l.state==="on"?"Turn the link off":"Turn the link on"}
+function reached(a){const w=a.ways||{};if(!w.kinds)return;w.link=w.link||ways.link;ways=w;now(w);linked(w.link);radios=[];
 $("kinds").replaceChildren(...w.kinds.map(k=>{const l=document.createElement("label"),r=document.createElement("input"),b=document.createElement("b"),who=document.createElement("span");
 r.type="radio";r.name="kind";r.value=k.kind;r.checked=k.kind===w.kind;b.textContent=k.kind;who.textContent=k.who;l.append(r,b,who);radios.push(r);return l}));fields()}
 function chosen(){const r=radios.find(r=>r.checked);return ways.kinds.find(k=>r&&k.kind===r.value)}
 function field(o){return o.replace("-","")}
 function fields(){const k=chosen()||{};for(const o of new Set(ways.kinds.flatMap(k=>k.options||[])))$("for"+field(o)).hidden=!(k.options||[]).includes(o);unshown()}
 function unshown(){asking++;shownNo=0;$("shown").hidden=$("make").hidden=$("keep").hidden=true;$("show").hidden=false}
-function preview(){const k=chosen();if(!k||lost)return;const way={kind:k.kind};for(const o of k.options||[])way[o.replace("-","_")]=$(field(o)).value.trim();
-const mine=++asking;say("Working out the change\u2026");post("/bootstrap/preview",{picks,way}).then(a=>{if(mine!==asking)return;const w=a.ways||{};if(w.private)now(w);say(a.error||w.error);if(!w.preview)return;
+function preview(){const k=chosen();if(!k||lost)return;const way={kind:k.kind};for(const o of k.options||[])way[o.replace("-","_")]=$(field(o)).value.trim();previewOf(way)}
+function previewOf(way){const mine=++asking;say("Working out the change\u2026");post("/bootstrap/preview",{picks,way}).then(a=>{if(mine!==asking)return;const w=a.ways||{};if(w.private)now(w);say(a.error||w.error);if(!w.preview)return;
 shownNo=a.shown||0;$("shown").textContent=w.preview.join("\n");$("shown").hidden=false;$("make").hidden=$("keep").hidden=!shownNo;$("show").hidden=!!shownNo})}
 // A change setup's work answered with no reading of how CYFR is reached
 // now is one whose outcome the app does not know: its sentence says what to
@@ -93,10 +103,11 @@ shownNo=a.shown||0;$("shown").textContent=w.preview.join("\n");$("shown").hidden
 // offers the change shown again.
 function make(){$("make").hidden=$("keep").hidden=$("leave").hidden=true;say("Making the change\u2026");
 post("/bootstrap/change",{picks,shown:shownNo}).then(a=>{const w=a.ways||{};reached(a);$("leave").hidden=false;$("shown").textContent=(w.said||[]).join("\n");$("shown").hidden=!w.said;
-if(a.ways&&!w.kinds){lost=$("taking").disabled=true;$("show").hidden=true}else if(!w.kinds)unshown();say(a.error||w.error)})}
+if(a.ways&&!w.kinds){lost=$("taking").disabled=true;$("show").hidden=$("linkswitch").hidden=true}else if(!w.kinds)unshown();say(a.error||w.error)})}
 $("wayin").addEventListener("click",reach);
 $("way").addEventListener("submit",e=>{e.preventDefault();preview()});
 $("way").addEventListener("input",()=>{if(lost)return;fields();say("")});
 $("make").addEventListener("click",make);
+$("linkswitch").addEventListener("click",()=>{if(!lost)previewOf({link:(ways.link||{}).state==="on"?"off":"on"})});
 $("keep").addEventListener("click",()=>{unshown();say("Nothing changed.")});
 $("leave").addEventListener("click",()=>{$("reach").hidden=true;$("setup").hidden=false;say("")});

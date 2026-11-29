@@ -5,15 +5,19 @@ package cmd
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/cyfr/codex/internal/desktop"
 	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/setup"
 	"github.com/spf13/cobra"
@@ -109,22 +113,36 @@ func runLinkSwitch(ctx context.Context, value string, yes bool, out io.Writer) e
 			return c, nil
 		}
 		return c, askConfirmed(ctx, in, out)
-	}, func(e stackEngine, c accessChange, _ bool) {
+	}, linkSwitched(ctx, out, false))
+	if errors.Is(err, errDeclined) {
+		return nil
+	}
+	return err
+}
+
+// linkSwitched is what a change of the link ends on once made, under its
+// lock: turned off, that the CYFR app no longer reaches this server; turned
+// on, the link once the server holds it (readyLink). At a terminal the
+// link is printed with its QR code (sayLink), or how to start a CYFR that
+// is not running; the app's Ways in (app) prints nothing of it, since the
+// look that follows shows the link or why there is none, and only waits.
+func linkSwitched(ctx context.Context, out io.Writer, app bool) func(stackEngine, accessChange, bool) {
+	return func(e stackEngine, c accessChange, _ bool) {
 		head := c.p.New
 		switch {
 		case !head.Link():
 			fmt.Fprintln(out, "The CYFR app no longer reaches this server through its link.")
 		case !stackRuns(ctx, e, "cyfr"):
-			fmt.Fprintln(out, "CYFR is not running; `cyfr up` starts it and prints the link for the CYFR app.")
+			if !app {
+				fmt.Fprintln(out, "CYFR is not running; `cyfr up` starts it and prints the link for the CYFR app.")
+			}
+		case app:
+			_, _ = readyLink(ctx, e, head, linkWait, io.Discard)
 		default:
 			l, err := readyLink(ctx, e, head, linkWait, out)
 			sayLink(out, l, err, setupTokenFor(ctx, e, head))
 		}
-	})
-	if errors.Is(err, errDeclined) {
-		return nil
 	}
-	return err
 }
 
 // linkChange is the change of e's link to value ("on" or "off") alone, its
@@ -417,14 +435,153 @@ func sayLink(out io.Writer, l link.Link, err error, token string) {
 		fmt.Fprintf(out, "The link for the CYFR app is not ready yet (%v); `cyfr access link show` prints it once it is.\n", err)
 		return
 	}
-	line := "To reach this server from the CYFR app, scan this code there or paste this link: "
-	if token != "" {
-		l.Role, l.Secret = link.Setup, token
-		line = "To set up its first person from the CYFR app, scan this code there or paste this setup link: "
-	}
-	text := l.String()
+	line, text := linkShown(l, token)
 	fmt.Fprintln(out, line+text)
 	if code, err := setup.QRText(text); err == nil {
 		fmt.Fprint(out, code)
 	}
+}
+
+// linkShown is the link l as it is shown to a person, and the line that
+// says what to do with it: with token, the setup token of a CYFR no one
+// is set up on, its setup link; otherwise the link.
+func linkShown(l link.Link, token string) (line, text string) {
+	line = "To reach this server from the CYFR app, scan this code there or paste this link: "
+	if token != "" {
+		l.Role, l.Secret = link.Setup, token
+		line = "To set up its first person from the CYFR app, scan this code there or paste this setup link: "
+	}
+	return line, l.String()
+}
+
+// waysInFolder is setup's work's access step of the app's Ways in for the
+// CYFR in dir (setup_project.go): a way that names the link is shown or
+// made as cyfr access link on|off makes it (linkInFolder), any other as
+// cyfr access browser does (accessInFolder); a look, and a change that
+// was made, then carry the link as Ways in shows it (waysLink). A change
+// refused or stopped reads nothing more: a quit before the lock leaves
+// nothing recovered.
+func waysInFolder(ctx context.Context, dir, step string, asked []string) (*desktop.WaysAnswer, error) {
+	var way desktop.WaysAsk
+	if len(asked) == 1 {
+		dec := json.NewDecoder(strings.NewReader(asked[0]))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&way); err != nil {
+			return nil, fmt.Errorf("The way asked does not read (%v). Nothing was changed.", err)
+		}
+	}
+	var a *desktop.WaysAnswer
+	var err error
+	if way.Link != "" {
+		a, err = linkInFolder(ctx, dir, step, way)
+	} else {
+		a, err = accessInFolder(ctx, dir, step, asked)
+	}
+	if err == nil && (step == desktop.WaysLook || step == desktop.WaysChange && a.Error == "") {
+		a.Link = waysLink(ctx)
+	}
+	return a, err
+}
+
+// linkInFolder is the change of the link to way.Link, on or off, in dir:
+// shown (preview) as cyfr access link on|off shows it, its two digests
+// kept for the change, or made (change) on the command's confirmed path
+// once Docker answers here, worked out again under the lock and made only
+// with the digests and lines shown, otherwise the engine's stale refusal
+// and nothing changed. Each answers how CYFR is reached as it is then.
+func linkInFolder(ctx context.Context, dir, step string, way desktop.WaysAsk) (*desktop.WaysAnswer, error) {
+	if err := os.Chdir(dir); err != nil {
+		return nil, fmt.Errorf("CYFR cannot use the folder %s (%v). Nothing was changed.", dir, err)
+	}
+	e, err := openEngine(dir)
+	if err != nil {
+		return nil, engineFailure(err)
+	}
+	a := &desktop.WaysAnswer{}
+	var out bytes.Buffer
+	switch step {
+	case desktop.WaysPreview:
+		c, err := linkChange(ctx, e, way.Link)
+		if err != nil {
+			a.Error = err.Error()
+			break
+		}
+		printPreview(&out, c.p, false)
+		a.Preview, a.Old, a.New = printedLines(&out), c.p.OldDigest, c.p.NewDigest
+	case desktop.WaysChange:
+		if err := linkChangeInFolder(ctx, way, &out); err != nil {
+			a.Error = err.Error()
+		}
+		a.Said = printedLines(&out)
+		_ = reachedNow(e, a)
+		return a, nil
+	}
+	return a, reachedNow(e, a)
+}
+
+// linkChangeInFolder makes the change of the link the app showed (way: its
+// value, its digests and its lines) on the command's confirmed path.
+func linkChangeInFolder(ctx context.Context, way desktop.WaysAsk, out io.Writer) error {
+	if err := dockerAnswersHere(ctx); err != nil {
+		return err
+	}
+	id, err := newRequestID()
+	if err != nil {
+		return err
+	}
+	return confirmedChange(ctx, "access link "+way.Link, id, out, true, func(e stackEngine) (accessChange, error) {
+		c, err := linkChange(ctx, e, way.Link)
+		if err != nil {
+			return accessChange{}, err
+		}
+		var now bytes.Buffer
+		printPreview(&now, c.p, false)
+		if c.p.OldDigest != way.Old || c.p.NewDigest != way.New || !slices.Equal(printedLines(&now), way.Lines) {
+			return accessChange{}, refusalError{access.Stale(c.p.OldWords)}
+		}
+		return c, nil
+	}, linkSwitched(ctx, out, true))
+}
+
+// waysLink is the link for the CYFR app as Ways in shows it: on or off
+// as .env says, read without the lock, and while it is on the link the
+// server holds now, read once under the lock as cyfr access link show
+// reads it, or why it holds none. What cannot be read at all is said in
+// Why, with no state.
+func waysLink(ctx context.Context) *desktop.WaysLink {
+	unread := func(err error) *desktop.WaysLink {
+		return &desktop.WaysLink{Why: "How the link is set could not be read (" + err.Error() + ")."}
+	}
+	e, err := openEngine(".")
+	if err != nil {
+		return unread(engineFailure(err))
+	}
+	if head, err := e.Head(); err != nil {
+		return unread(engineFailure(err))
+	} else if !head.Link() {
+		return &desktop.WaysLink{State: access.LinkOff}
+	}
+	e, unlock, _, err := lockedEngine(ctx, e, "access link show", io.Discard)
+	if err != nil {
+		return unread(err)
+	}
+	defer unlock()
+	head, err := e.Head()
+	switch {
+	case err != nil:
+		return unread(engineFailure(err))
+	case !head.Link():
+		return &desktop.WaysLink{State: access.LinkOff}
+	}
+	w := &desktop.WaysLink{State: access.LinkOn}
+	l, err := readyLink(ctx, e, head, 0, io.Discard)
+	if err != nil {
+		w.Why = "The link is on, but not connected yet (" + err.Error() + "). Open Ways in again in a minute; Open CYFR starts CYFR if it is stopped."
+		return w
+	}
+	w.Line, w.Text = linkShown(l, setupTokenFor(ctx, e, head))
+	if w.Size, w.Path, err = setup.QRPath(w.Text); err != nil {
+		w.Size, w.Path = 0, ""
+	}
+	return w
 }
