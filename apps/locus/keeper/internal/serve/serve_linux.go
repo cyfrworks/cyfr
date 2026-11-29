@@ -95,6 +95,11 @@ const RunRoot = "/run/locus"
 // Main runs `cyfr-locus serve` with the arguments after the subcommand.
 func Main(args []string) int {
 	log := logx.New("cyfr-locus")
+	// First, so that no process this one starts, and not this one, can
+	// give its memory to the host's core collector or a core file.
+	if !stage.StartWithoutCoreDumps(log) {
+		return ExitConfig
+	}
 	cfg, err := ParseArgs(args)
 	if err != nil {
 		log.Error("%v; usage: %s", err, Usage)

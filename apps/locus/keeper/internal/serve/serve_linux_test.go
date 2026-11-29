@@ -42,7 +42,8 @@ import (
 // TestMain gives the test binary the commands spawns run as `<helper> …`:
 // `hold` and `mapped` are the memory tests', `fill` the relay's end's,
 // `mounts` and `queue` the space tests', `dial`, `ask` and `own` the network tests',
-// `role` a role's process (roleHelper).
+// `role` a role's process (roleHelper), `crash` and `limits` the core
+// tests' (core_linux_test.go).
 // The keeper under test starts its own helpers, `stage`, `relay`, `retire`
 // and `home`, from a plain build of cyfr-locus (keeperBinary).
 func TestMain(m *testing.M) {
@@ -66,6 +67,11 @@ func TestMain(m *testing.M) {
 			os.Exit(queue(os.Args[2:]))
 		case "role":
 			os.Exit(roleHelper(os.Args[2:]))
+		case "crash":
+			os.Exit(crash())
+		case "limits":
+			fmt.Println(coreLimit())
+			os.Exit(0)
 		}
 	}
 	os.Exit(m.Run())
@@ -289,6 +295,11 @@ func newKeeperOf(t *testing.T, reach string) *keeper {
 		t.Fatal(err)
 	}
 	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	// serve.Main's first step, which every process the keeper starts
+	// inherits.
+	if err := stage.ForbidCoreDumps(); err != nil {
 		t.Fatal(err)
 	}
 

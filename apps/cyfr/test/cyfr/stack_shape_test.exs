@@ -31,6 +31,12 @@ defmodule Cyfr.StackShapeTest do
 
   @root Path.expand("../../../..", __DIR__)
 
+  # The core limit every service runs under, soft and hard: at 1 the
+  # kernel writes no core file and pipes nothing to a piped core_pattern's
+  # collector on the host, which at 0 is given a crashing process's whole
+  # memory.
+  @no_core_dump %{"core" => %{"soft" => 1, "hard" => 1}}
+
   # The hardening the Locus service runs under, beside its tmpfs mounts
   # and volumes, which are the table's (`tmpfs/1`, `locus_volumes/1`).
   @hardening %{
@@ -40,6 +46,7 @@ defmodule Cyfr.StackShapeTest do
     "read_only" => true,
     "ipc" => "none",
     "restart" => "unless-stopped",
+    "ulimits" => @no_core_dump,
     "logging" => %{
       "driver" => "json-file",
       "options" => %{"max-size" => "10m", "max-file" => "3"}
@@ -247,6 +254,7 @@ defmodule Cyfr.StackShapeTest do
         "retries" => 3
       },
       "restart" => "unless-stopped",
+      "ulimits" => @no_core_dump,
       "logging" => @hardening["logging"],
       "deploy" => %{"resources" => %{"limits" => %{"memory" => "32M"}}}
     }
@@ -1134,10 +1142,45 @@ defmodule Cyfr.StackShapeTest do
     refute Enum.any?(environment, &String.starts_with?(&1, "LOCUS_BACKENDS_CPU_LIMIT="))
   end
 
+  # Every service holds a person's data or a key: cyfr the decrypted
+  # credentials and the sessions, Locus every run's keys and a person's
+  # work, its guard every routed space's names, Caddy the TLS keys and the
+  # requests it forwards, tailscale its node key and its traffic.
+  test "every service runs under the core limit of 1, soft and hard" do
+    assert without_core_limit(read!("docker-compose.yml")) == []
+  end
+
+  test "a service left without the core limit of 1 fails" do
+    compose = read!("docker-compose.yml")
+    release = LocusRoles.release()
+    block = "    ulimits:\n      core:\n        soft: 1\n        hard: 1\n"
+    pieces = String.split(compose, block)
+
+    # Each service's limit removed alone, in the file's order, and one
+    # set to 0: each names its service and no other.
+    removed =
+      for i <- 1..(length(pieces) - 1) do
+        {before, rest} = Enum.split(pieces, i)
+        without_core_limit(Enum.join(before, block) <> Enum.join(rest, block))
+      end
+
+    assert removed == [["cyfr"], [release.service], [release.guard], ["caddy"], ["tailscale"]]
+
+    zero = String.replace(block, "soft: 1", "soft: 0")
+    assert without_core_limit(String.replace(compose, block, zero, global: false)) == ["cyfr"]
+  end
+
+  # The services of a compose text, sorted, that run under any core limit
+  # but 1, soft and hard.
+  defp without_core_limit(compose) do
+    for({name, service} <- services(compose), service["ulimits"] != @no_core_dump, do: name)
+    |> Enum.sort()
+  end
+
   # cyfr-locus bounds each role and each spawn only where the container's
   # cgroup is mounted writable, and clones each into a space of its own,
   # which takes the keeper's seccomp profile too. The container carries no
-  # compose limit: the keeper writes the pool's bounds into its groups.
+  # compose memory limit: the keeper writes the pool's bounds into its groups.
   test "the locus service keeps its hardening, its mounts and its guard's namespace" do
     assert locus_violations(read!("docker-compose.yml")) == []
   end
