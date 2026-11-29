@@ -40,11 +40,13 @@ defmodule Sanctum.Link do
   ## Sockets and the control channel
 
   A socket a tunnel peer opens is tracked by its peer (`track/2`, the
-  tunnel listener's): when the peer's standing ends, every one is ended at
+  tunnel listener's): when the peer is refused, its standing ended or the
+  first person set up while it was provisional, every one is ended at
   once, and the link service is told to drop the peer (`drop` on every
   open control channel, `CyfrWeb.Ingress.LinkControl`), which neither
   waits on. A control channel's `peers` is reconciled the same way: each
-  reported peer that does not stand is dropped (`reconcile/1`). The link
+  reported peer that is refused is dropped, and a provisional one kept
+  (`reconcile/1`). The link
   the service sends when its channel opens is kept for whoever shows it
   (`link/0`).
 
@@ -269,19 +271,19 @@ defmodule Sanctum.Link do
 
   @doc """
   A standing change of the peers `peers` committed: the memo is dropped,
-  and each that no longer stands is ended (`drop/1`).
+  and each that is refused now is ended (`drop/1`).
   """
   @spec changed([ClientIp.peer()]) :: :ok
   def changed(peers) when is_list(peers) do
     :ets.match_delete(@memo, {{:reach, :_}, :_})
-    for peer <- Enum.uniq(peers), ClientIp.peer?(peer), not standing?(peer), do: drop(peer)
+    for peer <- Enum.uniq(peers), ClientIp.peer?(peer), refused?(peer), do: drop(peer)
     :ok
   end
 
   @doc """
   A change of every peer's standing committed (the first person set up, a
-  restore declared): the memo is dropped, and every tracked peer that no
-  longer stands is ended.
+  restore declared): the memo is dropped, and every tracked peer that is
+  refused now is ended.
   """
   @spec changed_all() :: :ok
   def changed_all do
@@ -289,12 +291,13 @@ defmodule Sanctum.Link do
   end
 
   @doc """
-  The control channel's `peers`: every reported peer that does not stand
-  is dropped.
+  The control channel's `peers`: every reported peer that is refused is
+  dropped. A provisional peer, served the setup surface while no person
+  is set up, is kept.
   """
   @spec reconcile([ClientIp.peer()]) :: :ok
   def reconcile(peers) when is_list(peers) do
-    for peer <- peers, ClientIp.peer?(peer), not standing?(peer), do: drop(peer)
+    for peer <- peers, ClientIp.peer?(peer), refused?(peer), do: drop(peer)
     :ok
   end
 
@@ -308,7 +311,7 @@ defmodule Sanctum.Link do
     end)
   end
 
-  defp standing?(peer), do: match?({:standing, _install}, reach(peer))
+  defp refused?(peer), do: reach(peer) == :refused
 
   @doc """
   Register the calling process as an open control channel, and keep the

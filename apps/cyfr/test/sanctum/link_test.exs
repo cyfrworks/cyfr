@@ -187,6 +187,21 @@ defmodule Sanctum.LinkTest do
     end
   end
 
+  describe "the control channel's peers" do
+    test "a provisional peer is kept while no person is set up, and dropped once one is" do
+      peer = hex(key())
+      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, :control, nil)
+
+      :ok = Link.reconcile([peer])
+      refute_received {:link_drop, ^peer}
+
+      _person = person()
+      Link.changed_all()
+      :ok = Link.reconcile([peer])
+      assert_received {:link_drop, ^peer}
+    end
+  end
+
   describe "removing an installation" do
     test "ends its sessions and its sockets, and its key no longer stands" do
       {user_id, athanor_id} = person()
