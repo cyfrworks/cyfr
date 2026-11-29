@@ -145,7 +145,7 @@ defmodule Locus.BuilderTest do
 
       # What a health answer carries is what the wire reads.
       assert {:ok, line} =
-               BuilderProtocol.encode_health(%{release: "0.0.0", toolchains: toolchains})
+               BuilderProtocol.encode_health(%{toolchains: toolchains})
 
       assert {:ok, {:health, %{toolchains: ^toolchains}}} = BuilderProtocol.read_line(line)
     end

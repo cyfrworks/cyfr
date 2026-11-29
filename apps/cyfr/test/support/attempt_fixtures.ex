@@ -59,7 +59,7 @@ defmodule Cyfr.Test.AttemptFixtures do
   - `:digest` — the digest of the component's artifact, in the assignment
     and the attempt (default the digest of the reference's own bytes);
   - `:input` — the input the row is admitted with (default
-    `%{"fixture" => true}`); a formula's delegation roster is its
+    `%{"fixture" => true}`); its delegation roster is its
     `sub_agents` (`Opus.Delegation.roster/1`);
   - `:declared_needs` and `:activation_digest` — the resolver's transition
     inputs its guest's children are stepped with (default `[]` and none);
@@ -121,7 +121,7 @@ defmodule Cyfr.Test.AttemptFixtures do
         stream_id: Keyword.get(opts, :stream_id, record.id),
         declared_needs: Keyword.get(opts, :declared_needs, []),
         activation_digest: Keyword.get(opts, :activation_digest),
-        roster: if(component_type == :formula, do: Delegation.roster(input), else: []),
+        roster: Delegation.roster(input),
         service_id: service_id,
         boot_id: boot_id,
         deadline: deadline,

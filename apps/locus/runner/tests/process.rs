@@ -685,6 +685,66 @@ fn guests_output_at_the_bound() {
 }
 
 #[test]
+fn a_guests_output_past_the_room_its_close_carries_fails_its_attempt_in_its_sentence() {
+    // formula_probe answers its one tool call's answer as its output. A
+    // complete's body, sealed, spans at most `MAX_BODY_BYTES` (1 MiB of
+    // base64url, about 768 KiB of JSON): an output of 700 KiB is recorded
+    // whole, and one of 800 KiB fails its attempt, which CYFR records, its
+    // complete never posted.
+    let probe = "apps/locus/test/support/runtime/test_wasm/formula_probe/formula_probe.wasm";
+    let steps = json!({"steps": [{"fn": "call",
+                                  "arg": {"tool": "compendium", "action": "search", "args": {}}}]});
+    let run = |bytes: usize| {
+        let job = Job::new("formula", probe, &steps.to_string())
+            .bound(json!({"max_concurrent_tasks": 1, "batch_timeout": "30s"}));
+        let mut service = Service::start();
+        service.assign(
+            &job,
+            Box::new(move |call, job| match call.op.as_str() {
+                "tool_call" => Reply::Ok(json!({"text": "x".repeat(bytes)})),
+                _ => standard(call, job),
+            }),
+        );
+        let frame = service.frame(SOON);
+        (service, job, frame)
+    };
+
+    let (service, job, frame) = run(700 * 1024);
+    assert_eq!(
+        frame,
+        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true})
+    );
+    assert!(service.calls_of("fail").is_empty(), "{:?}", service.ops());
+    let output = &service.calls_of("complete")[0].args["outcome"]["output"];
+    assert_eq!(
+        output["answers"][0]["output"]["text"]
+            .as_str()
+            .map(str::len),
+        Some(700 * 1024),
+        "{:?}",
+        service.ops()
+    );
+
+    let (service, job, frame) = run(800 * 1024);
+    assert_eq!(
+        frame,
+        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true})
+    );
+    assert!(
+        service.calls_of("complete").is_empty(),
+        "{:?}",
+        service.ops()
+    );
+    assert_eq!(
+        service.calls_of("fail")[0].args["outcome"],
+        json!({"attempt": job.attempt, "execution_id": job.execution_id, "fence": 2,
+               "abandoned": false, "status": "failed",
+               "error": "Component returned output too large to record: its close is past the \
+                         1048576 bytes a host call carries, about 768 KiB of JSON"})
+    );
+}
+
+#[test]
 fn a_guests_integer_past_cyfrs_bound_fails_its_attempt_clean_and_the_runner_runs_the_next() {
     // big_integer answers its input's length in nines. CYFR reads an
     // integer of at most `max_integer_chars` characters
@@ -1790,6 +1850,12 @@ fn nothing_of_the_token_or_the_keys_is_left_in_the_runners_memory_after_its_clos
         &format!("{HOSTILE}/vault_probe.wasm"),
         &json!({"a_padding": "0123456789abcdef0123456789abcdef", "note": input}).to_string(),
     );
+    // A vault field attach answers that the guest never reads: the runner
+    // holds it in the run's fields, cleared before the store goes. Looked
+    // for past its first 16 bytes too. A value the guest reads crosses to
+    // it as the plain `String` the generated binding takes, which this
+    // scan neither holds the runner to nor looks for (`imports/mod.rs`).
+    let unread = "vault-value-head-VAULTNEEDLEsk-live-fedcba9876543210";
     let token = job.token();
     let sent = Message::Assign {
         assignment: zeroize::Zeroizing::new(token.clone()),
@@ -1800,15 +1866,18 @@ fn nothing_of_the_token_or_the_keys_is_left_in_the_runners_memory_after_its_clos
     service.send_line(&line);
     service.serve(
         job.clone(),
-        Box::new(|call, job| match call.op.as_str() {
-            "attach" => Reply::Ok(json!({"PROBE_KEY": "the-value"})),
+        Box::new(move |call, job| match call.op.as_str() {
+            "attach" => Reply::Ok(json!({"PROBE_KEY": "the-value", "PROBE_UNREAD": unread})),
             _ => standard(call, job),
         }),
     );
     assert_eq!(service.frame(SOON)["clean"], true);
+    // The guest was handed the value: it read the field it was granted.
+    let output = &service.calls_of("complete")[0].args["outcome"]["output"];
+    assert_eq!(output, &json!({"status": 200, "data": {"read": "OEEE"}}));
     let call_hex = cyfr_runner::wire::hex(&job.call_key);
     let seal_hex = cyfr_runner::wire::hex(&job.seal_key);
-    let needles: [&[u8]; 7] = [
+    let needles: [&[u8]; 8] = [
         support::RUNNER.as_bytes(),
         &token.as_bytes()[..64],
         call_hex.as_bytes(),
@@ -1816,14 +1885,15 @@ fn nothing_of_the_token_or_the_keys_is_left_in_the_runners_memory_after_its_clos
         &job.call_key,
         &job.seal_key,
         input.as_bytes(),
+        &unread.as_bytes()[16..],
     ];
     let found = support::scan(service.pid(), &needles);
     // The scan finds what is there: the runner's own id.
     assert!(found[0] > 0, "the scan read the runner's memory: {found:?}");
     assert_eq!(
         &found[1..],
-        &[0, 0, 0, 0, 0, 0],
-        "token, keys' hex, keys' bytes, input"
+        &[0, 0, 0, 0, 0, 0, 0],
+        "token, keys' hex, keys' bytes, input, unread vault value"
     );
 }
 

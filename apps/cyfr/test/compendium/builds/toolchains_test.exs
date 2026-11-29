@@ -25,7 +25,6 @@ defmodule Compendium.Builds.ToolchainsTest do
 
   test "the configured builder's toolchains are the answer" do
     ScriptedBuilder.health(%{
-      release: "9.9.9",
       toolchains: %{
         rust: %{available: true, command: "cargo", description: "Rust"},
         javascript: %{available: false, command: "npm", description: "JavaScript"}
