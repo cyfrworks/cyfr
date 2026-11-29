@@ -7,14 +7,18 @@
 //! (`cyfr_runner::subtree::serve`) until it ends:
 //! 0 when its control channel ends with nothing running, 1 when it ends
 //! otherwise (after an `exit` frame where it has one to write), 69 when its
-//! engine cannot be built, and 78 when its environment is refused or names
-//! a channel it was not given. A panic aborts it, and its keeper reports
+//! system-call filter cannot be installed or its engine cannot be built,
+//! and 78 when its environment is refused or names a channel it was not
+//! given or cannot connect to. A panic aborts it, and its keeper reports
 //! the exit.
 //!
 //! Its control channel is descriptor 3, or standard input and output when
 //! `RUNTIME_CONTROL_FD` is 0; its relay is descriptor 4, or the unix socket
-//! `RUNTIME_RELAY_SOCKET` names, which it connects to with its first
-//! assignment. The loop runs on a thread of `STACK_BYTES`, the stack the
+//! `RUNTIME_RELAY_SOCKET` names, which it connects to at once: a socket it
+//! cannot connect to ends it with 78, as a descriptor that is not open
+//! does. Both channels are held before its system-call filter
+//! (`cyfr_runner::filter`) is installed, which allows neither `socket` nor
+//! `connect`, and before its engine is made, while no other thread exists. The loop runs on a thread of `STACK_BYTES`, the stack the
 //! JSON reader needs at its deepest (`cyfr_runner::wire`), and so does each
 //! worker.
 
@@ -28,7 +32,7 @@ use std::process::ExitCode;
 
 use cyfr_runner::control::{Environment, Lines, Relay, Writer};
 use cyfr_runner::engine::Engine;
-use cyfr_runner::subtree::{RelayAt, serve};
+use cyfr_runner::subtree::serve;
 use cyfr_runner::wire::STACK_BYTES;
 
 fn main() -> ExitCode {
@@ -60,14 +64,31 @@ fn main() -> ExitCode {
     };
     let relay = match &environment.relay {
         Relay::Fd(fd) => match adopt(*fd) {
-            Some(stream) => Some(Ok(stream)),
+            Some(stream) => Some(stream),
             None => {
                 cyfr_runner::log_line!("cyfr-runner: the relay descriptor {fd} is not open");
                 return ExitCode::from(78);
             }
         },
-        Relay::Socket(path) => Some(Err(path.clone())),
+        Relay::Socket(path) => match UnixStream::connect(path) {
+            Ok(stream) => Some(stream),
+            Err(error) => {
+                cyfr_runner::log_line!(
+                    "cyfr-runner: the relay socket {path} cannot be connected: {error}"
+                );
+                return ExitCode::from(78);
+            }
+        },
     };
+    // From here every call the runner makes, on every thread it starts, is
+    // one its list allows (`cyfr_runner::filter`); a runner that cannot
+    // install it does not run.
+    if let Err(unfiltered) = cyfr_runner::filter::install() {
+        cyfr_runner::log_line!(
+            "cyfr-runner: the system-call filter cannot be installed: {unfiltered}"
+        );
+        return ExitCode::from(69);
+    }
     let engine = match Engine::new() {
         Ok(engine) => engine,
         Err(error) => {
@@ -89,7 +110,7 @@ fn run(
     environment: Environment,
     engine: std::sync::Arc<Engine>,
     control: Option<UnixStream>,
-    relay: Option<Result<UnixStream, String>>,
+    relay: Option<UnixStream>,
 ) -> u8 {
     // As many workers as the runner's processors (`available_parallelism`
     // reads its quota), so a formula's children need not wait for each
@@ -119,11 +140,10 @@ fn run(
     // workers.
     let status = runtime.block_on(async move {
         let relay_at = match relay {
-            Some(Ok(stream)) => match nonblocking(stream) {
-                Some(stream) => Some(RelayAt::Stream(stream)),
+            Some(stream) => match nonblocking(stream) {
+                Some(stream) => Some(stream),
                 None => return 78,
             },
-            Some(Err(path)) => Some(RelayAt::Socket(path)),
             None => None,
         };
         match control {
