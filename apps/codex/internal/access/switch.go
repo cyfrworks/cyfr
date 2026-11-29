@@ -175,7 +175,8 @@ func (e *Engine) preview(ctx context.Context, t Target, joinID string) (Preview,
 	if err != nil {
 		return Preview{}, err
 	}
-	if t.Browser == BrowserTailnet && joinID == "" && e.tailnetActive(ctx, st) {
+	// A change of the link alone keeps the machine that serves the head.
+	if t.Browser == BrowserTailnet && joinID == "" && t.Link == "" && e.tailnetActive(ctx, st) {
 		return Preview{}, Refuse("tailnet_active", map[string]string{"name": st.head.Host})
 	}
 	d, err := e.derive(ctx, st, t, joinID)

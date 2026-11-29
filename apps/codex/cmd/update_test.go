@@ -58,7 +58,8 @@ func unsetenv(t *testing.T, key string) {
 // network name each, the containers attached to network id from
 // network-ours-<id>.* (this project's) and network-all-<id>.*, and its
 // removal from network-rm-<id>.*; an `up -d --no-deps`, the start of the
-// services beside the head's, answers from up-no-deps.*; <key>.signal
+// services beside the head's, answers from up-no-deps.*; the link
+// service's log answers from logs-link.*; <key>.signal
 // sends SIGTERM to the updating process first and <key>.block waits for
 // <key>.release. eval.live answers that many live reads first.
 const fakeDocker = `#!/bin/bash
@@ -102,6 +103,7 @@ if [ "$1" = compose ]; then
     up) case "$*" in *--no-deps*) answer up-no-deps ;; *) answer up ;; esac ;;
     ps) case "$*" in *--format*) answer stack ;; *) answer ps ;; esac ;;
     config) case "$*" in *--services*) answer services ;; *) answer config ;; esac ;;
+    logs) case "${@: -1}" in link) answer logs-link ;; *) answer logs ;; esac ;;
     run)
       n="$(cat "$d/eval.live" 2>/dev/null || echo 0)"
       if [ "$n" -gt 0 ]; then

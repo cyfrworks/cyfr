@@ -105,6 +105,18 @@ func Options(kind string) []string {
 	return takes
 }
 
+// Kept is the target that derives h's browser address again with the
+// link set to link ("on" or "off"): a change of the link alone. A tailnet
+// head's machine is the join's or the running machine's, as Derive takes
+// it.
+func Kept(h Head, link string) Target {
+	t := Target{Browser: h.Browser, ACMEEmail: h.ACMEEmail, Publish: h.Publish, Link: link}
+	if h.Browser == BrowserDomain || h.Browser == BrowserProxy {
+		t.Domain = h.Host
+	}
+	return t
+}
+
 // Derive is the head a target makes from the current settings and, for
 // tailnet, the join record, with the .env change that writes it. A domain
 // is read without case; every other input is taken as given. An input that
