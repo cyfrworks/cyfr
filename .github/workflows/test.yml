@@ -1196,14 +1196,17 @@ jobs:
       # The runtime service's tests run here, where the pair is built: its
       # direct launcher runs the pair as each runner (internal/runtime, and
       # the test build's runtime role in internal/role, under the
-      # directlaunch build tag, which no shipped binary carries).
+      # directlaunch build tag, which no shipped binary carries). Its timeout
+      # is past go test's ten minutes, which the count's three 90 s cases
+      # bring the runtime package near, and under the job's 30; the stage
+      # table's runner-launch row runs the same command.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: apps/locus/keeper/go.mod
           cache-dependency-path: apps/locus/keeper/go.sum
       - name: The runtime service's tests on the real runner
         working-directory: apps/locus/keeper
-        run: go test -tags directlaunch -count=1 ./internal/runtime/... ./internal/role/
+        run: go test -tags directlaunch -count=1 -timeout 25m ./internal/runtime/... ./internal/role/
       # The archive keeps the binary's mode, which an artifact does not.
       - name: Pack the pair
         run: tar -C _build/runner/release -cf "$RUNNER_TEMP/runner.tar" cyfr-runner cyfr-runner.stamp

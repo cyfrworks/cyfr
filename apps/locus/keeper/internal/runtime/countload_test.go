@@ -40,6 +40,8 @@ const (
 	loadGap = 5 * time.Second
 	// upstreamThinks is how long the upstream holds each fetch.
 	upstreamThinks = time.Second
+	// pageBytes is the size of the page the upstream answers.
+	pageBytes = 1024
 	// questionHeld is how long the host holds each question_wait, the
 	// longest a runner asks CYFR to hold one (question.rs).
 	questionHeld = 20 * time.Second
@@ -63,6 +65,9 @@ type loadRig struct {
 	formulas map[string]runtimetest.Attempt
 	// peak is the most the count held at once.
 	peak atomic.Int64
+	// holding and mostHeld are the fetches the upstream holds now and the
+	// most it held at once.
+	holding, mostHeld atomic.Int64
 	// The cases' components: a catalyst that fetches once, the formula
 	// probe and the question probe.
 	fetcher, formulaProbe, questionProbe []byte
@@ -76,8 +81,12 @@ func startLoad(t *testing.T, runners int) *loadRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := strings.Repeat("x", 1024)
+	lr := &loadRig{}
 	upstream := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		held := lr.holding.Add(1)
+		defer lr.holding.Add(-1)
+		for most := lr.mostHeld.Load(); held > most && !lr.mostHeld.CompareAndSwap(most, held); most = lr.mostHeld.Load() {
+		}
 		select {
 		case <-time.After(upstreamThinks):
 		case <-req.Context().Done():
@@ -93,11 +102,11 @@ func startLoad(t *testing.T, runners int) *loadRig {
 		o.Keeper.(*poolKeeper).uids = runners
 		count = o.Count
 	})
-	lr := &loadRig{serviceRig: r, count: count,
-		fetch:  fmt.Sprintf(`{"method":"GET","url":"http://api.test:%d/page"}`, ln.Addr().(*net.TCPAddr).Port),
-		closes: map[string]chan map[string]any{}, formulas: map[string]runtimetest.Attempt{},
-		fetcher: component(t, "hostile/attached_header_probe.wasm"), formulaProbe: component(t, "formula_probe/formula_probe.wasm"),
-		questionProbe: component(t, "question_probe/question_probe.wasm")}
+	lr.serviceRig, lr.count = r, count
+	lr.fetch = fmt.Sprintf(`{"method":"GET","url":"http://api.test:%d/page"}`, ln.Addr().(*net.TCPAddr).Port)
+	lr.closes, lr.formulas = map[string]chan map[string]any{}, map[string]runtimetest.Attempt{}
+	lr.fetcher, lr.formulaProbe = component(t, "hostile/attached_header_probe.wasm"), component(t, "formula_probe/formula_probe.wasm")
+	lr.questionProbe = component(t, "question_probe/question_probe.wasm")
 	r.host.Pins(map[string]string{"api.test": "127.0.0.1"}, time.Hour)
 	r.host.Script("complete", func(args map[string]any, call runtimetest.Call) runtimetest.Answer {
 		attempt, _ := call.Fields["attempt"].(string)
@@ -124,7 +133,7 @@ func startLoad(t *testing.T, runners int) *loadRig {
 		}
 		child := r.host.Attempt(runtimetest.AttemptOptions{Parent: &parent, Component: lr.fetcher,
 			Type: "catalyst", Input: input, Egress: openEgress})
-		return runtimetest.Admitted(t, parent, child)
+		return runtimetest.Admitted(offTest{t}, parent, child)
 	})
 	return lr
 }
@@ -261,10 +270,15 @@ func closedClean(want func(output any) bool) func(map[string]any) string {
 	}
 }
 
-// pageAnswered is a fetch run's output: the upstream's page, answered 200.
+// page is what the upstream answers each fetch.
+var page = strings.Repeat("x", pageBytes)
+
+// pageAnswered is a fetch run's output: the upstream's page whole, answered
+// 200.
 func pageAnswered(output any) bool {
 	o, _ := output.(map[string]any)
-	return o != nil && fmt.Sprint(o["status"]) == "200" && strings.Contains(fmt.Sprint(o["body"]), "xxxxxxxx")
+	body, _ := o["body"].(string)
+	return o != nil && fmt.Sprint(o["status"]) == "200" && body == page
 }
 
 // awaitedAll is a formula's output whose await answered every child
@@ -310,8 +324,9 @@ func (lr *loadRig) watch(stop <-chan struct{}) {
 
 // load runs every group of loops at once for loadWindow, and fails the test
 // for a run lost, a loop past its gap, a run reported or failed, a call the
-// host refused, or a count not given back.
-func (lr *loadRig) load(groups ...group) {
+// host refused, a count not given back, or fewer fetches held at once than
+// held, the figure the case is for.
+func (lr *loadRig) load(held int64, groups ...group) {
 	lr.t.Helper()
 	stop := time.Now().Add(loadWindow)
 	sampled := make(chan struct{})
@@ -349,7 +364,10 @@ func (lr *loadRig) load(groups ...group) {
 		lr.t.Logf("%s: %d loops, %d runs (%.1f a second), the largest gap %v", g.name, g.loops, runs,
 			float64(runs)/loadWindow.Seconds(), largest)
 	}
-	lr.t.Logf("the count held %d bytes at most", lr.peak.Load())
+	lr.t.Logf("the count held %d bytes at most; the upstream held %d fetches at once at most", lr.peak.Load(), lr.mostHeld.Load())
+	if lr.mostHeld.Load() < held {
+		lr.t.Errorf("the upstream held %d fetches at once at most, short of the case's %d", lr.mostHeld.Load(), held)
+	}
 	if fails := lr.host.Requests("fail"); len(fails) > 0 {
 		lr.t.Errorf("%d runs failed, the first %v", len(fails), fails[0].Args)
 	}
@@ -365,6 +383,14 @@ func (lr *loadRig) load(groups ...group) {
 	}
 	lr.waitUntil("the count given back", func() bool { return lr.count.Held() == 0 })
 }
+
+// offTest is a test as code off its goroutine may fail it: a fatal failure
+// is told as an error and that code goes on, since FailNow ends only the
+// test's own goroutine.
+type offTest struct{ testing.TB }
+
+func (o offTest) Fatal(args ...any)                 { o.TB.Helper(); o.TB.Error(args...) }
+func (o offTest) Fatalf(format string, args ...any) { o.TB.Helper(); o.TB.Errorf(format, args...) }
 
 // group is a case's loops of one kind: how many, what each run is, what
 // its close must answer, and the longest a loop may go without one.
@@ -385,7 +411,7 @@ func fetchLoops(lr *loadRig) group {
 // least every 5 s.
 func TestTheCountUnderLoadKeepsFortyEightRunnersEachHoldingAFetch(t *testing.T) {
 	lr := startLoad(t, 48)
-	lr.load(fetchLoops(lr))
+	lr.load(48, fetchLoops(lr))
 }
 
 // Four loops of a formula spawning eight children, each child holding one
@@ -393,7 +419,7 @@ func TestTheCountUnderLoadKeepsFortyEightRunnersEachHoldingAFetch(t *testing.T) 
 // is lost, and each loop completes a formula at least every 5 s.
 func TestTheCountUnderLoadKeepsFourFormulasOfEightFetchingChildren(t *testing.T) {
 	lr := startLoad(t, 4)
-	lr.load(group{name: "formula", loops: 4, mint: func(athanor string) runtimetest.Attempt { return lr.formula(athanor, 8) },
+	lr.load(32, group{name: "formula", loops: 4, mint: func(athanor string) runtimetest.Attempt { return lr.formula(athanor, 8) },
 		check: closedClean(awaitedAll(8)), gap: loadGap})
 }
 
@@ -404,6 +430,6 @@ func TestTheCountUnderLoadKeepsFourFormulasOfEightFetchingChildren(t *testing.T)
 func TestTheCountUnderLoadKeepsFetchesBesideSixteenHeldQuestions(t *testing.T) {
 	lr := startLoad(t, 48+16)
 	lr.holdQuestions()
-	lr.load(fetchLoops(lr), group{name: "question", loops: 16, mint: lr.question, check: closedClean(allowed),
+	lr.load(48, fetchLoops(lr), group{name: "question", loops: 16, mint: lr.question, check: closedClean(allowed),
 		gap: questionHeld + loadGap})
 }

@@ -102,7 +102,7 @@ handoff	test-wasm	1	900	test	apps/locus/test/support/runtime/test_wasm/**,apps/c
 # A change to the runner's program alone reaches the service's launch of
 # it: the boundary and the worker service suites run the checkout's build
 # of the program (stage-deps.sh builds a stale pair first).
-handoff	runner-launch	1	1800	test	apps/locus/runner/**,rust-toolchain.toml,wit/**,apps/locus/keeper/internal/runtime/**,apps/locus/keeper/internal/runnerwire/**,apps/locus/keeper/internal/role/**	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/locus/test/locus/runtime/runner_boundary_test.exs apps/locus/test/locus/runtime/worker_service_test.exs && cd apps/locus/keeper && go test -tags directlaunch -count=1 ./internal/runtime/... ./internal/role/
+handoff	runner-launch	1	1800	test	apps/locus/runner/**,rust-toolchain.toml,wit/**,apps/locus/keeper/internal/runtime/**,apps/locus/keeper/internal/runnerwire/**,apps/locus/keeper/internal/role/**	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/locus/test/locus/runtime/runner_boundary_test.exs apps/locus/test/locus/runtime/worker_service_test.exs && cd apps/locus/keeper && go test -tags directlaunch -count=1 -timeout 25m ./internal/runtime/... ./internal/role/
 # Locus compiled and tested from its declared apps alone, as the pull
 # request's island job does.
 handoff	locus-alone	1	900	-	named	env TMPDIR="$STAGE_LOGDIR" scripts/locus-island.sh
