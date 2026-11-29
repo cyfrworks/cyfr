@@ -582,12 +582,13 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/registry-stand-in/standin_test.py", ~w(chains directory entries)}
     ],
     "keeper_protocol.json" => [
+      {"apps/codex/cmd/snapshot_homes_test.go", ~w(athanor_ids)},
       {"apps/cyfr/test/compendium/packs_test.exs", ~w(pack_bounds pack_archive pack_paths)},
       {"apps/cyfr/test/opus/programs/definition_test.exs",
        ~w(reserved_env_prefixes request_bounds)},
       {"apps/cyfr/test/opus/programs/session_test.exs", ~w(pack_waits)},
       {"apps/locus/keeper/internal/protocol/protocol_test.go",
-       ~w(reserved_env_prefixes reserved_env signals bounds request_bounds rlimits kept_unbounded_rlimits frames control_frames relay_frames valid_requests invalid_requests home_requests replies home_replies home_elsewhere packs_requests packs_replies invalid_replies)},
+       ~w(reserved_env_prefixes reserved_env signals bounds request_bounds rlimits kept_unbounded_rlimits frames control_frames relay_frames valid_requests invalid_requests home_requests replies home_replies home_elsewhere packs_requests packs_replies invalid_replies athanor_ids)},
       {"apps/locus/keeper/internal/packview/packview_test.go",
        ~w(pack_bounds pack_waits pack_archive pack_paths)},
       {"apps/locus/keeper/internal/relay/relay_test.go", ~w(relay_streams)},
@@ -599,7 +600,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/test/locus/runtime/keeper_channel_test.exs", ~w(control_frames replies)},
       {"apps/locus/test/locus/runtime/keeper_memory_test.exs", ~w(valid_requests replies)},
       {"apps/prima/test/prima/keeper_protocol_test.exs",
-       ~w(reserved_env_prefixes reserved_env signals bounds request_bounds rlimits kept_unbounded_rlimits frames control_frames relay_frames relay_streams valid_requests invalid_requests home_requests replies home_replies home_elsewhere packs_requests packs_replies invalid_replies)},
+       ~w(reserved_env_prefixes reserved_env signals bounds request_bounds rlimits kept_unbounded_rlimits frames control_frames relay_frames relay_streams valid_requests invalid_requests home_requests replies home_replies home_elsewhere packs_requests packs_replies invalid_replies athanor_ids)},
       {"apps/prima/test/prima/locus_pool_test.exs", ~w(replies)}
     ],
     "layout.json" => [

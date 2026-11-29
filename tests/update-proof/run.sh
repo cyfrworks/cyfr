@@ -63,7 +63,8 @@
 #     and the file owned by the uid it ran as before; a build of its own
 #     (not the first one's record) compiles;
 #   - the update's snapshot says it is complete, holds every part its
-#     manifest lists, each there and not empty, every file of it is the
+#     manifest lists, the folders programs keep (homes) among them, each
+#     there and not empty, every file of it is the
 #     person's, and its database copy passes PRAGMA integrity_check and
 #     holds the person's row.
 #
@@ -596,6 +597,8 @@ snapshot_readings() {
   [ -n "$snapshot" ] && [ -f "$snapshot/snapshot.json" ] || fail "the update names no snapshot that holds a snapshot.json: '$snapshot'"
   [ "$(jget "$(cat "$snapshot/snapshot.json")" complete)" = true ] || fail "the snapshot $snapshot does not say complete"
   why="$(snapshot_parts "$snapshot")" || fail "$why"
+  python3 -I -c 'import json, sys; sys.exit("homes" not in json.load(open(sys.argv[1]))["parts"])' "$snapshot/snapshot.json" ||
+    fail "the snapshot $snapshot lists no part homes, the folders programs keep"
   others="$(find "$snapshot" ! -user "$(id -u)" | head -n 5)"
   [ -z "$others" ] || fail "the snapshot holds files that are not the person's: $others"
   copy="$PROOF/snapshot-db"
