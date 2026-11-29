@@ -1023,16 +1023,15 @@ defmodule Opus.Admission do
     |> Enum.sort()
   end
 
-  # A run whose manifest declares `dependencies` or `caps.tools` can run
-  # children or call tools, so its events go on its root's stream, which
-  # the caller watching the whole run subscribes to; any other run's go on
-  # its own.
+  # A run whose manifest names a dependency or a tool can run children or
+  # call tools, so its events go on its root's stream, which the caller
+  # watching the whole run subscribes to; any other run's go on its own. An
+  # empty `dependencies` block or `caps.tools` list names nothing.
   defp root_stream?(run) do
-    case manifest(run) do
-      %{"dependencies" => _} -> true
-      %{"caps" => %{"tools" => _}} -> true
-      _ -> false
-    end
+    manifest = manifest(run)
+
+    match?({:ok, [_ | _]}, Prima.Manifest.Dependencies.from_manifest(manifest)) or
+      match?(%{"caps" => %{"tools" => [_ | _]}}, manifest)
   end
 
   # A manifest that does not decode declares nothing. The line names the

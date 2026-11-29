@@ -1006,6 +1006,12 @@ defmodule Opus.AdmissionTest do
       })
 
       publish.(:catalyst, "stream-plain", %{"description" => "declares nothing"})
+
+      publish.(:catalyst, "stream-empty", %{
+        "dependencies" => %{"static" => []},
+        "caps" => %{"tools" => []}
+      })
+
       publish.(:formula, "stream-formula", %{"description" => "declares nothing"})
 
       on_exit(fn ->
@@ -1072,12 +1078,11 @@ defmodule Opus.AdmissionTest do
       end
     end
 
-    # The stream an event `child` emits is delivered on: the root's or
-    # its own.
+    # The stream an event `child` emits is delivered on: the root's, which
+    # the caller subscribes to once, or its own.
     defp delivered_on(root, child) do
-      streams = Enum.uniq([root.execution_id, child.execution_id])
-      Enum.each(streams, &Opus.Events.subscribe(&1, root.ctx))
-      on_exit(fn -> Enum.each(streams, &Opus.Events.unsubscribe(&1, root.ctx)) end)
+      Opus.Events.subscribe(child.execution_id, root.ctx)
+      on_exit(fn -> Opus.Events.unsubscribe(child.execution_id, root.ctx) end)
 
       delta =
         Cyfr.Test.AttemptFixtures.delta(child, Jason.encode!(%{"kind" => "turn_start"}))
@@ -1097,13 +1102,16 @@ defmodule Opus.AdmissionTest do
 
     @tag :capture_log
     test "a child whose manifest declares dependencies has its events on its root's stream; " <>
-           "one that declares neither dependencies nor tools has its own",
+           "one that names neither a dependency nor a tool, an empty block included, has its own",
          %{api: api} do
       root = stream_root!(api)
+      Opus.Events.subscribe(root.execution_id, root.ctx)
+      on_exit(fn -> Opus.Events.unsubscribe(root.execution_id, root.ctx) end)
 
       for {name, stream} <- [
             {"catalyst:local.stream-deps", :root},
             {"catalyst:local.stream-plain", :own},
+            {"catalyst:local.stream-empty", :own},
             {"formula:local.stream-formula", :own}
           ] do
         {_answer, child} = child_of(root, name <> ":0.1.0", %{})
