@@ -65,6 +65,7 @@ const (
 	setupLine      = "To set up its first person from the CYFR app, scan this code there or paste this setup link: "
 	linkSetupToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	notSetUp       = "[Cyfr] Not set up: no one is set up on this CYFR yet. Its first person, who administers it, opens the setup link.\n"
+	waitLine       = "Waiting up to a minute for the link for the CYFR app; Ctrl-C stops the wait, and `cyfr access link show` prints the link later.\n"
 	linkStartedAt  = "2026-10-28T00:01:02.123456789Z"
 )
 
@@ -173,8 +174,9 @@ func TestUpPrintsTheLinkAndKeepsItsRegion(t *testing.T) {
 }
 
 // A link that is not ready by the end of the wait never fails `cyfr up`:
-// the start is said, then why the link is not ready yet and that `cyfr
-// access link show` prints it once it is, and the command exits 0. A link
+// the start is said, then that it waits, for what and how long, then why
+// the link is not ready yet and that `cyfr access link show` prints it
+// once it is, and the command exits 0. A link
 // service that has not reached its relay names no region, so nothing is
 // written to .env and the endpoint is not asked; one that has, whose
 // server holds no link yet, has its region kept all the same.
@@ -197,7 +199,7 @@ func TestUpSaysALinkThatIsNotReady(t *testing.T) {
 			if err := runUp(context.Background(), &out); err != nil {
 				t.Fatalf("cyfr up failed on a link that is not ready: %v", err)
 			}
-			want := "CYFR server started.\n  Prism on this computer: " + testPrivate + "/\n  Prism in a browser:     https://cyfr.example.com/\n" +
+			want := "CYFR server started.\n  Prism on this computer: " + testPrivate + "/\n  Prism in a browser:     https://cyfr.example.com/\n" + waitLine +
 				"The link for the CYFR app is not ready yet (" + c.why + "); `cyfr access link show` prints it once it is.\n"
 			if out.String() != want {
 				t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
@@ -213,6 +215,52 @@ func TestUpSaysALinkThatIsNotReady(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Ctrl-C, which ends the command's context, ends `cyfr up`'s wait for the
+// link at once, whatever is left of its minute: the start is said, then the
+// wait, then that the link is not ready because the wait was stopped, and
+// the command exits 0 with the lock released, the stack as the start left
+// it.
+func TestUpsWaitForTheLinkEndsAtCtrlC(t *testing.T) {
+	s := linkScenario(t, "")
+	linkWait = time.Minute
+	s.answer("logs.out", "booting\n")
+	s.answer("logs-link.out", "cyfr-link: starting\n")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := &cancelAt{at: waitLine, cancel: cancel}
+	began := time.Now()
+	if err := runUp(ctx, out); err != nil {
+		t.Fatalf("cyfr up stopped in its wait answered %v", err)
+	}
+	if took := time.Since(began); took > 10*time.Second {
+		t.Errorf("cyfr up's wait ended %v after Ctrl-C's start, not at once", took)
+	}
+	want := "CYFR server started.\n  Prism on this computer: " + testPrivate + "/\n  Prism in a browser:     https://cyfr.example.com/\n" + waitLine +
+		"The link for the CYFR app is not ready yet (the wait for it was stopped); `cyfr access link show` prints it once it is.\n"
+	if out.String() != want {
+		t.Errorf("cyfr up printed\n%s\nwant\n%s", out.String(), want)
+	}
+	if holder := s.engine.held(); holder != "" {
+		t.Errorf("the lock is still held, by %s", holder)
+	}
+}
+
+// cancelAt is output that ends a context once at is written to it, as
+// Ctrl-C would end it once the person reads that line.
+type cancelAt struct {
+	bytes.Buffer
+	at     string
+	cancel func()
+}
+
+func (c *cancelAt) Write(p []byte) (int, error) {
+	n, err := c.Buffer.Write(p)
+	if strings.Contains(c.String(), c.at) {
+		c.cancel()
+	}
+	return n, err
 }
 
 // A link is printed only once the link container holds the region .env

@@ -118,7 +118,7 @@ func runLinkSwitch(ctx context.Context, value string, yes bool, out io.Writer) e
 		case !stackRuns(ctx, e, "cyfr"):
 			fmt.Fprintln(out, "CYFR is not running; `cyfr up` starts it and prints the link for the CYFR app.")
 		default:
-			l, err := readyLink(ctx, e, head, linkWait)
+			l, err := readyLink(ctx, e, head, linkWait, out)
 			sayLink(out, l, err, setupTokenFor(ctx, e, head))
 		}
 	})
@@ -163,7 +163,7 @@ func runLinkShow(ctx context.Context, out io.Writer) error {
 	if !head.Link() {
 		return errors.New("The link for the CYFR app is off, so the application does not reach this server. `cyfr access link on` turns it on.")
 	}
-	l, err := readyLink(ctx, e, head, 0)
+	l, err := readyLink(ctx, e, head, 0, io.Discard)
 	if err != nil {
 		return fmt.Errorf("The link for the CYFR app is not ready yet (%v). Run `cyfr access link show` again in a minute; `cyfr up` starts CYFR if it is stopped.", err)
 	}
@@ -266,7 +266,7 @@ func runLinkRotate(ctx context.Context, yes bool, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "Done. CYFR's private address is %s now, and its link is new: give every installation of the CYFR app the new link.\n", next)
 	if head.Link() {
-		l, err := readyLink(ctx, e, head, linkWait)
+		l, err := readyLink(ctx, e, head, linkWait, out)
 		sayLink(out, l, err, setupTokenFor(ctx, e, head))
 	}
 	return started
@@ -282,8 +282,9 @@ func stackRuns(ctx context.Context, e stackEngine, services ...string) bool {
 }
 
 // linkWait bounds how long a start waits for the link service to serve
-// and for the server's endpoint to hold its link (readyLink); linkPoll is
-// how often it looks again. Variables so a test waits less.
+// and for the server's endpoint to hold its link (readyLink), the minute
+// its line says; linkPoll is how often it looks again. Variables so a test
+// waits less.
 var (
 	linkWait = time.Minute
 	linkPoll = 2 * time.Second
@@ -299,10 +300,12 @@ func (l lasting) Unwrap() error { return l.error }
 // e's lock: first the relay region the link service chose is kept
 // (keepRegion), once, then the link is read (endpointLink). It looks again
 // every linkPoll until wait has passed or ctx ends, once with no wait, and
-// its error says why there is no link yet.
-func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.Duration) (link.Link, error) {
+// its error says why there is no link yet. Before it first waits it says
+// so on out, what for and how long; an end of ctx, as Ctrl-C ends it, ends
+// the wait at once.
+func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.Duration, out io.Writer) (link.Link, error) {
 	until := time.Now().Add(wait)
-	kept := false
+	kept, said := false, false
 	for {
 		var err error
 		if !kept {
@@ -315,16 +318,26 @@ func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.D
 				return l, nil
 			}
 		}
+		if ctx.Err() != nil {
+			return link.Link{}, errWaitStopped
+		}
 		if errors.As(err, new(lasting)) || time.Now().Add(linkPoll).After(until) {
 			return link.Link{}, err
 		}
+		if !said {
+			fmt.Fprintln(out, "Waiting up to a minute for the link for the CYFR app; Ctrl-C stops the wait, and `cyfr access link show` prints the link later.")
+			said = true
+		}
 		select {
 		case <-ctx.Done():
-			return link.Link{}, err
+			return link.Link{}, errWaitStopped
 		case <-time.After(linkPoll):
 		}
 	}
 }
+
+// errWaitStopped is a wait for the link ended before the link was ready.
+var errWaitStopped = errors.New("the wait for it was stopped")
 
 // regionMarker begins the one line the link service prints once it serves
 // (cmd/cyfr-link): the relay region it runs on.
