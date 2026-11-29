@@ -629,6 +629,7 @@ defmodule Prima.RefusalTest do
     "destination_mismatch" => :forbidden,
     "scope_not_attenuable" => :forbidden,
     "disclosure_refused" => :forbidden,
+    "credential_holder" => :forbidden,
     "not_offered" => :forbidden,
     "owner_not_standing" => :forbidden,
     "provider_mismatch" => :invalid_argument,

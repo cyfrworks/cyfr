@@ -5,17 +5,22 @@ Code.require_file("support/formula_host_helper.exs", __DIR__)
 
 defmodule Cyfr.CredentialHolderTest do
   @moduledoc """
-  A run that can read its credential runs no other component and calls no
-  tool (`Prima.Authority.credential_holder?/2`), on Sanctum's word at
-  attach of whether the entry its edge binds is disclosed.
+  A run that can read its credential runs no component, itself included,
+  and calls no tool (`Prima.Authority.credential_holder?/2`): one whose
+  entry Sanctum said at attach was disclosed, or one dispensed a token
+  since, for the rest of its life.
 
-  Two formula attempts are bound alike, each to an OAuth entry through a
+  Formula attempts are bound alike, each to an OAuth entry through a
   projection naming only its scopes, so their attach reads no field and
-  hands nothing over: one entry disclosed, the other attach-only. Each
+  hands nothing over: one entry disclosed, another attach-only. Each
   posts, as its runner's worker service posts them, a call of itself, a
   child no edge names and a catalog tool call. The disclosed one is
   refused all three; the attach-only one is admitted all three, and its
-  entry's token, a canary, never crosses to its runner.
+  entry's token, a canary, never crosses to its runner while the disclosed
+  one's dispensed token does, in the same recording. A run that attached
+  while its disclosed entry was inactive holds nothing and keeps its work
+  until a token is dispensed to it, and from then on is refused, whatever
+  becomes of the entry.
   """
 
   use ExUnit.Case, async: false
@@ -67,8 +72,9 @@ defmodule Cyfr.CredentialHolderTest do
   # The formula's attempt, bound at its own node with the catalog's
   # `tools.list` granted on its ingress, its edge's vault an OAuth entry
   # holding `token` whose projection names its scopes alone, disclosed or
-  # attach-only.
-  defp host!(ctx, disclose, token) do
+  # attach-only. With `status:`, the entry is in that status when the
+  # runner attaches.
+  defp host!(ctx, disclose, token, opts \\ []) do
     {:ok, _ref, _type, component} = Opus.Admission.inspect_component(ctx, @self_ref)
     activation = component["release_digest"]
 
@@ -97,7 +103,7 @@ defmodule Cyfr.CredentialHolderTest do
         ceiling: Sanctum.Policy.Ceiling.platform_ceiling()
       )
 
-    {authority, _entry} =
+    {authority, entry} =
       Cyfr.Test.AttemptFixtures.vault_authority!(
         ctx,
         %{kind: "oauth", oauth: %{"access_token" => token}, disclose: disclose},
@@ -108,7 +114,14 @@ defmodule Cyfr.CredentialHolderTest do
     authority = %{authority | resources: %{authority.resources | tools: ["tools.list"]}}
     assert authority.resources.vault.projection == %{fields: %{}, scopes: ["fixture.scope"]}
 
-    FormulaHost.attached!(ctx: ctx, authority: authority, component_ref: @self_ref)
+    if status = Keyword.get(opts, :status), do: set_status!(ctx, entry, status)
+
+    host = FormulaHost.attached!(ctx: ctx, authority: authority, component_ref: @self_ref)
+    Map.put(host, :entry, entry)
+  end
+
+  defp set_status!(ctx, entry, status) do
+    assert {:ok, _} = Arca.VaultStorage.set_status(Sanctum.Context.actor(ctx), entry.id, status)
   end
 
   defp limits do
@@ -123,6 +136,23 @@ defmodule Cyfr.CredentialHolderTest do
     }
   end
 
+  defp refused,
+    do: %{"type" => "credential_holder", "message" => Prima.Refusal.message(:credential_holder)}
+
+  # A call of itself, an edge-less child, each called and spawned, and a
+  # tool call: each refused `credential_holder`.
+  defp assert_holder!(host) do
+    refused = refused()
+
+    for guest_fn <- ["call", "spawn"], reference <- [@self_ref, @other_ref] do
+      assert {:error, "guest_error", ^refused} =
+               FormulaHost.admit_child(host, reference, guest_fn),
+             "#{guest_fn} of #{reference}"
+    end
+
+    assert {:error, "guest_error", ^refused} = FormulaHost.tool_call(host, "tools", "list")
+  end
+
   # A child CYFR admitted is handed to the runner the attempt presents,
   # which is no process: it gives the child back, which closes it failed
   # and releases what it held.
@@ -135,12 +165,16 @@ defmodule Cyfr.CredentialHolderTest do
     child
   end
 
-  # Everything that crossed to the formula's runner: its attach, every
-  # answer on the wire, and every assignment, the formula's own and each
-  # child's, read open.
-  defp crossed(host) do
+  defp token(host), do: FormulaHost.call(host, :oauth_token, %{"provider" => "google"})
+
+  # Everything that crossed to the hosts' runners in this test's one
+  # recording: their attach, every answer on the wire, and every
+  # assignment, each host's own and each child's, read open.
+  defp crossed(hosts) do
     answers = Enum.map(TwoServices.calls(), & &1.answer)
-    tokens = [host.assignment | for(%{"ok" => %{"assignment" => t}} <- answers, do: t)]
+
+    tokens =
+      Enum.map(hosts, & &1.assignment) ++ for(%{"ok" => %{"assignment" => t}} <- answers, do: t)
 
     assignments =
       Enum.map(tokens, fn token ->
@@ -148,7 +182,10 @@ defmodule Cyfr.CredentialHolderTest do
         assignment
       end)
 
-    inspect([host.secrets, answers, assignments], limit: :infinity, printable_limit: :infinity)
+    inspect([Enum.map(hosts, & &1.secrets), answers, assignments],
+      limit: :infinity,
+      printable_limit: :infinity
+    )
   end
 
   defp children(parent_id),
@@ -161,44 +198,25 @@ defmodule Cyfr.CredentialHolderTest do
     host = host!(ctx, true, @disclosed_token)
     assert host.secrets == %{}
 
-    refused = %{
-      "type" => "tool_denied",
-      "message" => Prima.Refusal.message(:credential_holder)
-    }
-
-    for guest_fn <- ["call", "spawn"], reference <- [@self_ref, @other_ref] do
-      assert {:error, "guest_error", ^refused} =
-               FormulaHost.admit_child(host, reference, guest_fn),
-             "#{guest_fn} of #{reference}"
-    end
-
-    assert {:error, "guest_error", ^refused} = FormulaHost.tool_call(host, "tools", "list")
-
+    assert_holder!(host)
     assert children(host.execution_id) == []
     assert Sanctum.TestContext.invoke_budget(host.authority).in_flight == 0
 
-    # Its token is dispensed, and the scan of what crossed finds it.
-    assert {:ok, @disclosed_token} =
-             FormulaHost.call(host, :oauth_token, %{"provider" => "google"})
-
-    assert crossed(host) =~ @disclosed_token
-
-    # The refused tool call is recorded as the gate records its refusals.
+    # The refused tool call is recorded as the gate records a refusal at its
+    # entry's head: no action, and a request-log row.
     wait_until(fn ->
       Arca.Repo.exists?(
         from(d in Arca.Schemas.DecisionLog,
           where:
             d.athanor_id == ^ctx.athanor_id and d.plane == "in_chain" and d.tool == "tools" and
-              d.action == "list" and d.admission == "refused" and d.refusal_class == "forbidden" and
-              d.reason == ^refused["message"]
+              is_nil(d.action) and d.admission == "refused" and d.refusal_class == "forbidden" and
+              d.reason == ^refused()["message"]
         )
       )
     end)
   end
 
-  test "a run bound alike to an attach-only entry keeps its authorised work, and the entry's " <>
-         "token never reaches its runner",
-       %{ctx: ctx} do
+  test "a run bound alike to an attach-only entry keeps its authorised work", %{ctx: ctx} do
     host = host!(ctx, false, @attached_token)
     assert host.secrets == %{}
 
@@ -220,16 +238,45 @@ defmodule Cyfr.CredentialHolderTest do
              host.execution_id |> children() |> Enum.map(& &1.id) |> Enum.sort()
 
     assert {:ok, _listed} = FormulaHost.tool_call(host, "tools", "list")
+  end
 
-    # Its token is never handed over: a dispense is refused before it is
-    # unsealed, and nothing that crossed to its runner, its assignment, its
-    # attach or any answer on the wire, carries it.
-    assert {:error, "guest_error", %{"type" => "oauth_error"}} =
-             FormulaHost.call(host, :oauth_token, %{"provider" => "google"})
+  test "an attach-only entry's token never reaches its runner, while a disclosed one's " <>
+         "dispensed token crosses, in one recording",
+       %{ctx: ctx} do
+    disclosed = host!(ctx, true, @disclosed_token)
+    attached = host!(ctx, false, @attached_token)
 
-    crossed = crossed(host)
-    assert crossed =~ host.authority.resources.vault.entry_id
+    # A dispense of the attach-only entry is refused before it is unsealed;
+    # the disclosed one's token is answered.
+    assert {:ok, @disclosed_token} = token(disclosed)
+    assert {:error, "guest_error", %{"type" => "oauth_error"}} = token(attached)
+
+    crossed = crossed([disclosed, attached])
+    assert crossed =~ @disclosed_token
     refute crossed =~ @attached_token
+  end
+
+  test "a run that attached while its disclosed entry was inactive keeps its work until a " <>
+         "token is dispensed to it, and is refused from then on, whatever its entry becomes",
+       %{ctx: ctx} do
+    host = host!(ctx, true, @disclosed_token, status: "needs_reauth")
+    assert host.secrets == %{}
+
+    # Nothing reached it: it holds nothing and keeps its work.
+    assert {:ok, admitted} = FormulaHost.admit_child(host, @other_ref, "call")
+    release!(host, admitted)
+    assert {:ok, _listed} = FormulaHost.tool_call(host, "tools", "list")
+
+    # The entry is authorized again under the same binding, and the run is
+    # handed its token: from that answer on, it holds a readable credential.
+    set_status!(ctx, host.entry, "active")
+    assert {:ok, @disclosed_token} = token(host)
+    assert_holder!(host)
+
+    # It stays one when the entry it read is revoked.
+    set_status!(ctx, host.entry, "revoked")
+    assert_holder!(host)
+    assert length(children(host.execution_id)) == 1
   end
 end
 

@@ -21,13 +21,13 @@ defmodule Opus.Host.Children do
 
   ## A run that can read its credential
 
-  A run whose edge binds a disclosed entry, by Sanctum's word at its
-  attach (`Prima.Authority.credential_holder?/2`), has every
-  `admit_child` and `tool_call` refused before its authority is stepped or
-  the catalog is reached, as `tool_denied` in `Prima.Refusal`'s
-  `credential_holder` sentence: a call of itself, an edge-less child and a
-  tool alike. Nothing is admitted or charged, and a
-  refused tool call is recorded as the gate records its refusals.
+  A run that could read its credential at attach, or was dispensed one
+  since (`Prima.Authority.credential_holder?/2`), has every `admit_child`
+  and `tool_call` refused `credential_holder` before its authority is
+  stepped or the catalog is reached: a call of itself, an edge-less child
+  and a tool alike. Nothing is admitted or charged. A refused tool call is
+  recorded as the gate records a refusal at its entry's head; a refused
+  child admission is recorded nowhere, as a denied one is not.
 
   ## admit_child
 
@@ -249,16 +249,17 @@ defmodule Opus.Host.Children do
 
   defp not_holder(chain) do
     if Prima.Authority.credential_holder?(chain.authority, chain.disclosed),
-      do: {:error, guest_error(:tool_denied, Prima.Refusal.message(:credential_holder))},
+      do: {:error, guest_error(:credential_holder, Prima.Refusal.message(:credential_holder))},
       else: :ok
   end
 
   # The gate never sees this call, so its refusal is recorded here as the
   # gate records a refusal made at its entry's head
-  # (`Sanctum.Dispatch.call_in_chain/5`): an admission refusal on the
-  # in-chain plane, under the run's context, a fresh call id and the
-  # context's request or a new one, with the call that admitted the run as
-  # its parent, the tool and its action, and a request-log row.
+  # (`Sanctum.Dispatch.call_in_chain/5`), field for field: an admission
+  # refusal on the in-chain plane, under the run's context, a fresh call id
+  # and the context's request or a new one, with the call that admitted the
+  # run as its parent and the tool, no action, and a request-log row with
+  # no input.
   defp holder_tool_refused(chain, tool, refused) do
     refusal = %{Sanctum.Refusals.classify(:credential_holder) | stage: :admission}
 
@@ -266,14 +267,17 @@ defmodule Opus.Host.Children do
       Sanctum.Decisions.refused(chain.ctx, refusal,
         request_id: chain.ctx.request_id || Prima.UUID7.request_id(),
         plane: :in_chain,
-        parent_call_id: chain.call_id,
-        tool: tool.name,
-        action: tool.args["action"]
+        parent_call_id: parent_call_id(chain.call_id),
+        tool: tool.name
       )
 
     Sanctum.Decisions.open(chain.ctx, decision, %{method: "tools/call", input: %{}})
     refused
   end
+
+  # The call that admitted the run, as the gate reads it off a lineage.
+  defp parent_call_id("call_" <> _ = call_id), do: call_id
+  defp parent_call_id(_none), do: nil
 
   # ---------------------------------------------------------------------------
   # release_child

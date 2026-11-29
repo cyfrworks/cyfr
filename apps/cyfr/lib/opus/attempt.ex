@@ -266,8 +266,10 @@ defmodule Opus.Attempt do
   @typedoc """
   What a run's guest's children, catalog tools and attached requests are
   decided under: the context its guest's calls run in, the run's
-  authority, whether the entry its edge binds is disclosed (Sanctum's word
-  at attach, which `Prima.Authority.credential_holder?/2` reads), its
+  authority, whether a credential was disclosed to it (Sanctum's word at
+  attach that the entry its edge binds is disclosed, or a token dispensed
+  to it since; once true it stays true, and
+  `Prima.Authority.credential_holder?/2` reads it), its
   component's reference, its root, the admission decision
   its row was started under (`call_id`, the parent call of every call its
   guest makes; nil when none was recorded), the declared needs and
@@ -535,7 +537,8 @@ defmodule Opus.Attempt do
     refused in its reply.
   - `{:oauth_token, provider}` dispenses a token from the edge's vault
     resource, charged to the node's `oauth:` rate and added to the masking
-    set before it is answered: `{:ok, token}`, or
+    set before it is answered, and from then on the run holds a readable
+    credential (`t:chain/0`'s `disclosed`): `{:ok, token}`, or
     `{:error, {:guest_error, "oauth_error", sentence}}` naming the shape of
     what went wrong, never the material involved.
   - `{:take_rate, bucket}` takes one request from the node's consented rate
@@ -1815,7 +1818,9 @@ defmodule Opus.Attempt do
     case resolve_token(state, provider) do
       {:ok, token} ->
         token_request(state, provider, start_time, %{status: :ok})
-        {{:ok, token}, %{state | tokens: [token | state.tokens]}}
+        # A run handed a token holds a readable credential from then on,
+        # whatever its entry was at attach.
+        {{:ok, token}, %{state | tokens: [token | state.tokens], disclosed: true}}
 
       {:error, reason} ->
         message = refusal_message(reason)
