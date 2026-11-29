@@ -358,6 +358,10 @@ type handleState struct {
 	released  bool
 	// failedTold is whether its failure was told.
 	failedTold bool
+	// owed is whether the spawn is owed the word for a data event the
+	// handle is reading: a failure in the middle of it gives the word, or
+	// the spawn's stream is never read again and its end never comes.
+	owed bool
 
 	// holds and heldLast are the executions of the subtree the runner holds
 	// and of the one it held last, whose events are its own.
@@ -854,8 +858,10 @@ func (s *handleState) onAttached() {
 func (s *handleState) onData(e keeperclient.Event) {
 	switch e.Stream {
 	case frame.StreamControl:
+		s.owed = true
 		s.buffer = append(s.buffer, e.Data...)
 		s.lines()
+		s.owed = false
 		s.spawn.Taken()
 	case frame.StreamRelay:
 		if s.relay != nil {
@@ -866,9 +872,11 @@ func (s *handleState) onData(e keeperclient.Event) {
 	default:
 		// The runner is no party the service trusts: each of its lines is
 		// quoted, so none ends the log's line or makes another.
+		s.owed = true
 		for _, line := range splitLog(e.Data) {
 			s.o.Log.Info("runner %s: %q", s.o.ID, line)
 		}
+		s.owed = false
 		s.spawn.Taken()
 	}
 }
@@ -1061,6 +1069,10 @@ func (s *handleState) failed(r any) {
 		s.drop()
 		s.notify(HandleEvent{Kind: RunnerReleased})
 	default:
+		if s.owed {
+			s.owed = false
+			s.spawn.Taken()
+		}
 		if !s.releasing {
 			s.spawn.Release(0)
 		}
