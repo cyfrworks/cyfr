@@ -78,7 +78,7 @@ func TestRegionKeptThatTheMapLacksFailsTheStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := ConfigFromEnv(env(map[string]string{KeyVar: keyText, SecretVar: strings.Repeat("5e", 32), SocketVar: filepath.Join(t.TempDir(), "e.sock"), PortVar: fmt.Sprint(testPort)}, nil))
+	cfg, err := ConfigFromEnv(env(map[string]string{KeyVar: keyText, SecretVar: strings.Repeat("5e", 32), SocketVar: "/run/cyfr-link/endpoint.sock", PortVar: fmt.Sprint(testPort)}, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
