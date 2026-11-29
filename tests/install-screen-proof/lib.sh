@@ -747,6 +747,16 @@ account_settings() {
     sh "$GUEST_DIR/env-account.txt" "$ACCOUNT_SERVICE" "$gateway"
 }
 
+# link_off: once init has written .env, before cyfr up, the box's link is
+# off, CYFR_LINK out of .env as `cyfr access link off` leaves it, as the
+# update and compose proofs turn it off and for their reason: on, the box
+# would reach tailcat.dev and Tailscale's relays every night.
+# tests/link-proof proves the link, against a relay of its own.
+link_off() {
+  guest_ssh "sed -i '/^CYFR_LINK=/d' ~/cyfr/.env" >"$GUEST_DIR/link-off.txt" 2>&1 || fail "the box's link was not turned off ($GUEST_DIR/link-off.txt)"
+  check "the box's .env has the link off" guest_ssh "! grep -q '^CYFR_LINK=' ~/cyfr/.env"
+}
+
 # account_trust WHEN: the box's CYFR node takes the run's authority as its
 # trusted store (`:public_key.cacerts_load/1` over `bin/cyfr rpc`), as an
 # operator adds a certificate authority to a node's store, after a boot
