@@ -1963,15 +1963,25 @@ defmodule Emissary.Web.DeviceChannelTest do
 
     # Decided (#4406): the device road admits no one the page's road at the
     # same entry refuses. A browser invitation's code through the tunnel
-    # with a standing installation's peer is taken, as the page reached
-    # through that tunnel takes it, and lists no installation, as the
-    # page's redemption lists none.
+    # with the peer of an installation standing on its install row is
+    # taken, as the page reached through that tunnel takes it: the device
+    # is issued through that row, and the redemption lists no installation,
+    # as the page's lists none.
     test "a browser invitation's code through the tunnel with a standing installation's peer " <>
-           "admits the device, spends it and lists no installation",
-         %{account: account, key: key, ctx: ctx, tunnel_key: tunnel_key} do
+           "admits the device through that installation, spends it and lists no installation",
+         %{account: account, key: key, ctx: ctx, first: first} do
+      install_key = :crypto.strong_rand_bytes(32)
+
+      {:ok, install} =
+        Arca.PairedClients.record_install(
+          Prima.Actor.in_athanor(Sanctum.Test.People.athanor!(first.id).id),
+          %{user_id: first.id, tunnel_key: install_key}
+        )
+
+      peer = hex(install_key)
+      assert Sanctum.Link.reach(peer) == {:standing, install.id}
       {:ok, %{invitation: browser, code: code}} = Sanctum.Invitations.create(ctx, nil)
-      peer = hex(tunnel_key)
-      assert Sanctum.Link.reach(peer) == {:standing, nil}
+      listed = installs()
 
       {state, request} = asked(hello_message(account, key, {:invitation, code}), tunneled(peer))
       {state, device} = admitted(state, request, key)
@@ -1980,8 +1990,13 @@ defmodule Emissary.Web.DeviceChannelTest do
 
       assert [%{user_id: ^user_id, id: client_id}] = device_clients()
       assert client_id == device.client_id
+
+      assert %{via: via} =
+               Arca.Repo.get_by!(Arca.Schemas.DeviceCertificate, paired_client_id: client_id)
+
+      assert via == install.id
       assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Arca.Schemas.Invitation, browser.id)
-      assert installs() == []
+      assert installs() == listed
     end
 
     test "a person this CYFR holds is admitted on a new device by it through its installation, " <>
