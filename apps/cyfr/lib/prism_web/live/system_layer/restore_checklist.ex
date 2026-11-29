@@ -161,9 +161,9 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
             aria-labelledby={"#{@id}-profiles"}
             class="space-y-1"
           >
-            <h3 id={"#{@id}-profiles"} class="font-medium">Apps to consent to again</h3>
+            <h3 id={"#{@id}-profiles"} class="font-medium">Grants to consent to again</h3>
             <p class="text-gray-300">
-              Every app's grant asks for your consent again before it runs.
+              Every grant asks for your consent again before it runs.
             </p>
             <ul class="divide-y divide-gray-800">
               <li
@@ -185,7 +185,7 @@ defmodule PrismWeb.SystemLayer.RestoreChecklist do
                   Consent again
                 </.link>
                 <p :if={profile.label != "default"} class="text-xs text-gray-300">
-                  The app asks for consent to this profile again when it next uses it.
+                  It asks for consent to this profile again when it next uses it.
                 </p>
               </li>
             </ul>

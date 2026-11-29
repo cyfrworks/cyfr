@@ -1410,8 +1410,8 @@ defmodule PrismWeb.VaultLive do
         <section data-test="shared-by-you" class="space-y-2">
           <h3 class="text-sm font-medium text-gray-400">Shared by you</h3>
           <p class="text-xs text-gray-500">
-            Keys of yours that others on this CYFR may grant to their own apps. No one sees a
-            key: CYFR attaches it to their requests bound for its destination. Today's use counts
+            Keys of yours that others on this CYFR may grant to their own tinctures. No one sees
+            a key: CYFR attaches it to their requests bound for its destination. Today's use counts
             everyone's requests; a day ends at midnight UTC. An empty cap is no limit, and 0 admits
             no use.
           </p>
@@ -1528,8 +1528,8 @@ defmodule PrismWeb.VaultLive do
         <section data-test="shared-with-you" class="space-y-2">
           <h3 class="text-sm font-medium text-gray-400">Shared with you</h3>
           <p class="text-xs text-gray-500">
-            Keys others on this CYFR share with you, which you may grant to your own apps. You never
-            see a key: CYFR attaches it to your requests bound for its destination. Your use today
+            Keys others on this CYFR share with you, which you may grant to your own tinctures. You
+            never see a key: CYFR attaches it to your requests bound for its destination. Your use today
             counts your own requests alone.
           </p>
           <p

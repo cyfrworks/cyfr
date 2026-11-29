@@ -235,7 +235,7 @@ defmodule PrismWeb.ThreadPaneLive do
       socket
       |> assign(:athanor, athanor)
       |> assign(:athanor_route, PrismWeb.Focus.route_of(ctx))
-      |> assign(:ui_mode, Prism.Labels.mode(session["ui_mode"], ctx))
+      |> assign(:ui_mode, Prism.Mode.mode(session["ui_mode"], ctx))
       |> assign(:thread, nil)
       |> assign(:members, member_labels(ctx))
       |> assign(:roster, roster)
@@ -2720,6 +2720,7 @@ defmodule PrismWeb.ThreadPaneLive do
             "Aqua proposes a change to a scroll. Nothing changes until you save it."
         end}
       </p>
+      <p data-glossary="scroll" class="text-gray-500">{Prima.Glossary.sentence(:scroll)}</p>
       <p id={@id <> "-name"} class="font-mono text-gray-200">{@proposal["name"]}</p>
       <p id={@id <> "-description"} class="text-gray-300">{@proposal["description"]}</p>
       <pre

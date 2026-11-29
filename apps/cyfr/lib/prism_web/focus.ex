@@ -77,8 +77,7 @@ defmodule PrismWeb.Focus do
   end
 
   # What the layout reads of the person: the publisher namespace, and the
-  # lite/dev preference that decides which views it offers and what it
-  # calls them (`Prism.Labels`).
+  # lite/dev preference that decides which views it offers (`Prism.Mode`).
   defp person_assigns(socket) do
     ctx = socket.assigns.context
 
@@ -89,12 +88,12 @@ defmodule PrismWeb.Focus do
 
   defp ui_mode(%Context{user_id: user_id} = ctx) when is_binary(user_id) do
     case Sanctum.Tenancy.Users.get(user_id) do
-      {:ok, user} -> Prism.Labels.mode(Sanctum.Tenancy.Users.prefs(user)["mode"], ctx)
-      _ -> Prism.Labels.default(ctx)
+      {:ok, user} -> Prism.Mode.mode(Sanctum.Tenancy.Users.prefs(user)["mode"], ctx)
+      _ -> Prism.Mode.default(ctx)
     end
   end
 
-  defp ui_mode(ctx), do: Prism.Labels.default(ctx)
+  defp ui_mode(ctx), do: Prism.Mode.default(ctx)
 
   @doc "The route segment of the athanor a context works in, or nil."
   @spec route_of(Context.t()) :: String.t() | nil

@@ -16,7 +16,8 @@ defmodule PrismWeb.ConsentSheetComponent do
   and nothing to commit. Beneath the rows, before the person confirms,
   it lists each binding of the
   profile's head the preview says the grant removes: the need it was
-  bound for ("a binding of this app's calls" where that cannot be told),
+  bound for ("a binding of this tincture's calls", in the root's own word, where
+  that cannot be told),
   its account or "default", and its entry's name, else its id or the
   label of the profile that lent it.
 
@@ -115,7 +116,7 @@ defmodule PrismWeb.ConsentSheetComponent do
       inside the ask, as the commit does), the storage paths through a picker
       over `file.list` inside each asked folder, the tools per action (a
       wildcard ask whole or none), and the limits, each capped at the ask
-      and sent only when lowered. Where a catalyst's network ask names
+      and sent only when lowered. Where a node's network ask names
       methods beside GET and HEAD, one control narrows it to the GET and
       HEAD it asks for, named by those methods.
 
@@ -648,13 +649,13 @@ defmodule PrismWeb.ConsentSheetComponent do
     end)
   end
 
-  # A catalyst's network methods narrowed to the GET and HEAD it asks for,
+  # A node's network methods narrowed to the GET and HEAD it asks for,
   # or back to its whole ask: offered only where it asks for others too.
   def handle_event("get_head_only", %{"node" => node}, socket) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       asked = asked_values(socket.assigns.plan, node, "egress", "methods")
 
-      case get_and_head(node, asked) do
+      case get_and_head(asked) do
         [_ | _] = kept ->
           granted = granted_values(socket, node, "egress", "methods")
           chosen = if Enum.sort(granted) == Enum.sort(kept), do: asked, else: kept
@@ -1013,14 +1014,12 @@ defmodule PrismWeb.ConsentSheetComponent do
     end
   end
 
-  # The GET and HEAD a catalyst's method ask names, when it names others
-  # too: what "GET and HEAD only" keeps. Nothing for any other node.
-  defp get_and_head("catalyst:" <> _ = _node, asked) do
+  # The GET and HEAD a node's method ask names, when it names others too:
+  # what "GET and HEAD only" keeps.
+  defp get_and_head(asked) do
     kept = Enum.filter(@read_methods, &(&1 in asked))
     if kept != [] and length(kept) < length(asked), do: kept, else: []
   end
-
-  defp get_and_head(_node, _asked), do: []
 
   # A narrowing named by the methods it keeps, never as "read only": a GET
   # can still disclose.
@@ -1283,15 +1282,19 @@ defmodule PrismWeb.ConsentSheetComponent do
       |> assign(:shown, shown_rows(assigns.plan, assigns.preview))
       |> assign(:approving?, approving?(assigns.preview))
       |> assign(:now, DateTime.utc_now())
+      |> assign(:word, word(assigns.plan[:source_ref] || assigns.ref))
 
     ~H"""
     <div class="consent-sheet space-y-3 text-sm" id={"consent-sheet-#{@id}"}>
       <header class="consent-sheet__header">
-        <h3 class="font-medium">{title(@plan)}</h3>
+        <h3 class="font-medium">{title(@plan, @word)}</h3>
         <!-- Which furnace the grant lands in: a vault entry is the athanor's,
              and binding one in the wrong chat is the easy mistake. -->
         <p :if={@plan} class="consent-sheet__subtitle text-gray-400">
           {@ref}{if assigns[:athanor_name], do: " · in #{@athanor_name}"}
+        </p>
+        <p :if={@word == "tincture"} class="text-gray-400" data-glossary="tincture">
+          {Prima.Glossary.sentence(:tincture)}
         </p>
       </header>
 
@@ -1303,7 +1306,7 @@ defmodule PrismWeb.ConsentSheetComponent do
         role="alert"
         data-test="grant-unresolved"
       >
-        <p class="font-medium">This app cannot be granted yet.</p>
+        <p class="font-medium">This {@word} cannot be granted yet.</p>
         <p>{unresolved_sentence(unresolved(@plan))}</p>
       </section>
 
@@ -1322,8 +1325,8 @@ defmodule PrismWeb.ConsentSheetComponent do
         </section>
 
         <p :if={@moved} role="alert" class="text-sm text-amber-400" data-test="grant-moved">
-          This app or its grant changed while this was open, so it opens again on the grant as
-          it stands now — review it before you confirm.
+          This {@word} or its grant changed while this was open, so it opens again on the grant
+          as it stands now — review it before you confirm.
         </p>
 
         <section
@@ -1359,7 +1362,7 @@ defmodule PrismWeb.ConsentSheetComponent do
           <.refusal refusal={@refusal} at={:suggestion} />
           <.refusal refusal={@account_refusal} at={:account} />
           <p :if={asks_no_credentials?(@plan)} class="consent-sheet__empty">
-            This app asks for no credentials.
+            This {@word} asks for no credentials.
           </p>
 
           <.need
@@ -1415,7 +1418,7 @@ defmodule PrismWeb.ConsentSheetComponent do
 
         <section class="consent-sheet__rows space-y-2" data-test="grant-rows">
           <h4 class="font-medium">
-            {if @approving?, do: "You are approving", else: "This app asks for"}
+            {if @approving?, do: "You are approving", else: "This #{@word} asks for"}
           </h4>
           <p :if={@shown == []} class="consent-sheet__empty">Nothing beyond its own limits.</p>
           <p :if={component_writes?(@shown)} class="consent-sheet__warning" role="note">
@@ -1465,7 +1468,7 @@ defmodule PrismWeb.ConsentSheetComponent do
               class="consent-sheet__removal"
               data-binding={item["binding_key"]}
             >
-              {removal_line(item)}
+              {removal_line(item, @word)}
             </p>
           </div>
 
@@ -1486,7 +1489,7 @@ defmodule PrismWeb.ConsentSheetComponent do
             does: what it can reach is only what you grant here.
           </p>
           <div
-            :for={group <- ask_groups(@plan, @plan[:source_ref] || @ref)}
+            :for={group <- ask_groups(@plan, @plan[:source_ref] || @ref, @word)}
             data-test="grant-asks-node"
             data-node={group.node}
           >
@@ -1635,7 +1638,7 @@ defmodule PrismWeb.ConsentSheetComponent do
       </p>
 
       <p :if={@provided?} class="consent-sheet__provided" data-test="grant-provided">
-        Provided by {publisher(@from)}, the app's public configuration, sent only to <span class="font-mono">{destination_label(field(@need, :destination))}</span>.
+        Provided by {publisher(@from)} as public configuration, sent only to <span class="font-mono">{destination_label(field(@need, :destination))}</span>.
       </p>
 
       <div :if={not @provided?} class="consent-sheet__choices flex flex-wrap gap-2">
@@ -2120,7 +2123,7 @@ defmodule PrismWeb.ConsentSheetComponent do
 
     narrowing =
       if controls? and kind == "egress",
-        do: get_and_head(assigns.row["node"], asked_methods(assigns.ask)),
+        do: get_and_head(asked_methods(assigns.ask)),
         else: []
 
     assigns =
@@ -2606,14 +2609,14 @@ defmodule PrismWeb.ConsentSheetComponent do
   # dependency's edge, of which dependency and from which node), its
   # account or the default, and its entry by name, else by its id or the
   # label of the profile that lent it.
-  defp removal_line(item) do
-    "Removes #{removed_need(item)} #{removed_slot(item)}: #{removed_entry(item)}"
+  defp removal_line(item, word) do
+    "Removes #{removed_need(item, word)} #{removed_slot(item)}: #{removed_entry(item)}"
   end
 
-  defp removed_need(%{"edge" => "@ingress", "need" => need}),
-    do: need || "a binding of this app's calls"
+  defp removed_need(%{"edge" => "@ingress", "need" => need}, word),
+    do: need || "a binding of this #{word}'s calls"
 
-  defp removed_need(%{"edge" => edge, "node" => node, "need" => need}) do
+  defp removed_need(%{"edge" => edge, "node" => node, "need" => need}, _word) do
     [dep | _need] = String.split(edge, "|", parts: 2)
     "#{need || "a binding"} of #{dep} from #{node}"
   end
@@ -2796,12 +2799,12 @@ defmodule PrismWeb.ConsentSheetComponent do
 
   # Whose credential a binding is: the athanor's own entry, a key another
   # person shares (its name already says whose, "Shared by" its owner), or
-  # the public configuration the app's publisher ships.
+  # the public configuration its publisher ships.
   defp source_words("own", _node), do: "an entry of this athanor"
   defp source_words("share", _node), do: "a key shared with you"
 
   defp source_words("provided", node),
-    do: "provided by #{publisher(node)}, the app's public configuration"
+    do: "provided by #{publisher(node)} as public configuration"
 
   defp source_words(source, _node), do: to_string(source)
 
@@ -2993,10 +2996,23 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp list_label(values, _none) when is_list(values), do: Enum.join(values, ", ")
   defp list_label(_values, none), do: none
 
-  defp title(nil), do: "Loading…"
-  defp title(%{expected_consent_revision: 0}), do: "Grant this app"
-  defp title(%{expected_consent_revision: _granted}), do: "Review this app's grant"
-  defp title(_plan), do: "Grant this app"
+  defp title(nil, _word), do: "Loading…"
+  defp title(%{expected_consent_revision: 0}, word), do: "Grant this #{word}"
+  defp title(%{expected_consent_revision: _granted}, word), do: "Review this #{word}'s grant"
+  defp title(_plan, word), do: "Grant this #{word}"
+
+  @doc """
+  What a person calls the grant's root, `ref`: its kind's own word
+  (`tincture`, `catalyst`, …), or `component` for a reference that does
+  not read.
+  """
+  @spec word(String.t() | nil) :: String.t()
+  def word(ref) do
+    case Prima.ComponentRef.parse(ref || "") do
+      {:ok, %{type: type}} -> type
+      _unreadable -> "component"
+    end
+  end
 
   defp choice_class(true), do: "consent-sheet__choice consent-sheet__choice--selected"
   defp choice_class(_unselected), do: "consent-sheet__choice"
@@ -3042,12 +3058,12 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp asks(nil), do: []
   defp asks(plan), do: plan[:asks] || []
 
-  defp ask_groups(plan, app) do
+  defp ask_groups(plan, app, word) do
     plan
     |> asks()
     |> Enum.chunk_by(& &1.node)
     |> Enum.map(fn [%{node: node} | _] = asks ->
-      %{node: node, heading: if(node != app, do: "#{node}, which this app uses"), asks: asks}
+      %{node: node, heading: if(node != app, do: "#{node}, which this #{word} uses"), asks: asks}
     end)
   end
 end

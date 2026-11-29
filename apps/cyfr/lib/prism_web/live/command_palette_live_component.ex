@@ -120,14 +120,14 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   # typed the components are the newest few.
   defp load_items(socket) do
     ctx = socket.assigns[:context]
-    mode = Prism.Labels.mode(socket.assigns[:ui_mode])
+    mode = Prism.Mode.mode(socket.assigns[:ui_mode])
 
     items =
       cond do
         is_nil(ctx) ->
           nav_items(mode)
 
-        Prism.Labels.dev?(mode) ->
+        Prism.Mode.dev?(mode) ->
           nav_items(mode) ++
             context_actions(socket.assigns[:active_context]) ++
             recent_request_items(ctx) ++
@@ -139,7 +139,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
 
     socket
     |> assign(:all_items, items)
-    |> assign(:components?, not is_nil(ctx) and Prism.Labels.dev?(mode))
+    |> assign(:components?, not is_nil(ctx) and Prism.Mode.dev?(mode))
     |> find_components()
     |> find_threads()
     |> refilter()
@@ -292,7 +292,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
         hint: id,
         to: "/",
         icon: "palette",
-        keywords: "open app #{id}"
+        keywords: "open tincture #{id}"
       }
     ]
   end
@@ -331,7 +331,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
           %{
             kind: :component,
             label: ref,
-            hint: type_word(comp[:component_type]),
+            hint: comp[:component_type] || "",
             to: "/components/#{URI.encode(ref)}",
             icon: "cube",
             keywords: ("component " <> ref) |> String.downcase()
@@ -343,8 +343,8 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
     end
   end
 
-  # A desktop opens the shell's chooser of desktops by its key; an app,
-  # the tincture focused in the picker (`PrismWeb.DesktopLive`).
+  # A desktop opens the shell's chooser of desktops by its key; another
+  # tincture, the tincture focused in the picker (`PrismWeb.DesktopLive`).
   defp tincture_path(t) do
     if Prism.Frames.canvas?(t),
       do: "/?shell=desktops",
@@ -353,7 +353,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
           "&tincture_name=#{URI.encode_www_form(t.name)}"
   end
 
-  # An app is listed by its name; two of one name, from two publishers,
+  # A tincture is listed by its name; two of one name, from two publishers,
   # each by its publisher and name, so no two results read alike.
   defp tincture_items(ctx) do
     try do
@@ -364,11 +364,11 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
         %{
           kind: :tincture,
           label: if(Map.has_key?(shared, t.name), do: "#{t.publisher}.#{t.name}", else: t.name),
-          hint: if(Prism.Frames.canvas?(t), do: "desktop", else: "app"),
+          hint: if(Prism.Frames.canvas?(t), do: "desktop", else: "tincture"),
           to: tincture_path(t),
           icon: "palette",
           keywords:
-            ["app", t.publisher, t.name, t.title]
+            ["tincture", t.publisher, t.name, t.title]
             |> Enum.filter(& &1)
             |> Enum.join(" ")
             |> String.downcase()
@@ -395,7 +395,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   defp filter_items(items, nil), do: items
 
   # What is typed matched; a row whose shown name holds it comes before one
-  # found only by its other words (an app's description), so the first
+  # found only by its other words (a tincture's description), so the first
   # result, the one Enter opens, is the one the person named.
   defp filter_items(items, query) do
     needle = String.downcase(query)
@@ -409,17 +409,11 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   defp short(nil), do: ""
   defp short(s), do: truncate(s, 16)
 
-  # A component's kind as the person reads it: an app is an app; another
-  # kind keeps CYFR's own word for it.
-  defp type_word("tincture"), do: "app"
-  defp type_word(type) when is_binary(type), do: type
-  defp type_word(_none), do: ""
-
   defp kind_label(:nav), do: "Page"
   defp kind_label(:action), do: "Action"
   defp kind_label(:recent_request), do: "Request"
   defp kind_label(:component), do: "Component"
-  defp kind_label(:tincture), do: "App"
+  defp kind_label(:tincture), do: "Tincture"
   defp kind_label(:thread), do: "Thread"
 
   # ============================================================================
@@ -452,9 +446,9 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
               type="text"
               name="value"
               placeholder={
-                if Prism.Labels.dev?(assigns[:ui_mode]),
+                if Prism.Mode.dev?(assigns[:ui_mode]),
                   do: "Search pages, components, requests…  (Esc to close)",
-                  else: "Search pages, apps, threads…  (Esc to close)"
+                  else: "Search pages, tinctures, threads…  (Esc to close)"
               }
               value={@query}
               phx-keyup="search"

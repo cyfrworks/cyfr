@@ -51,9 +51,11 @@ defmodule PrismWeb.TipsLive do
       <.tip id="desktop" title="Change your desktop" athanor_route={@athanor_route}>
         <p>
           <strong>Desktops</strong>, on the shelf along the bottom, opens <strong>Choose your desktop</strong>: pick one and it takes the place of the one you are
-          looking at, with your open apps kept. Each app opens as a window, a tile at an edge or
-          full, and stays where you leave it.
+          looking at, with your open tinctures kept. Each tincture opens as a window, a tile at an
+          edge or full, and stays where you leave it.
         </p>
+        <p data-glossary="tincture">{Prima.Glossary.sentence(:tincture)}</p>
+        <p data-glossary="canvas">{Prima.Glossary.sentence(:canvas)}</p>
         <p>
           To have Aqua change it, open your Aqua from the shelf (Ctrl+J) and say what you want to
           see. Aqua writes a new version, and your desktop checks that it starts before it shows

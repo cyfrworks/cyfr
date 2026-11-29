@@ -934,9 +934,10 @@ defmodule PrismWeb.ShellCanvasTest do
       canvas_verb!(view, canvas(view).id, :open, %{"ref" => "tincture:local.app-dash"})
       html = render(view)
 
-      assert html =~ ~r/data-canvas-place="full".*role="toolbar" aria-label="App controls"/s
-      assert html =~ ~s(aria-label="Close app")
-      refute html =~ ~r/aria-label="[^"]*[Tt]incture/
+      assert html =~ ~r/data-canvas-place="full".*role="toolbar" aria-label="Tincture controls"/s
+      assert html =~ ~s(aria-label="Close tincture")
+      # The tincture is named app-dash: a label may hold its name.
+      refute html =~ ~r/aria-label="[^"]*\b[Aa]pps?\b(?!-)/
     end
 
     test "a layout published by another session of the same person is read again here; another person's is not",

@@ -1972,7 +1972,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert has_element?(
                view,
                ~s(#system-layer-dialog [data-kind="grant"]),
-               "This app asks for no credentials."
+               "This catalyst asks for no credentials."
              )
 
       view |> element(~s(#system-layer-dialog button[phx-click="confirm"])) |> render_click()

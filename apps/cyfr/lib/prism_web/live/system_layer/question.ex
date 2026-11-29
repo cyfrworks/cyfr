@@ -180,8 +180,8 @@ defmodule PrismWeb.SystemLayer.Question do
   defp subject({:words, words}), do: {capital(words), " is"}
 
   @doc """
-  Who started a run, by the name a person knows it by: `:you`; an app or
-  an assistant by its own name alone (`{:named, "q-asker"}`), which
+  Who started a run, by the name a person knows it by: `:you`; a tincture
+  or an assistant by its own name alone (`{:named, "q-asker"}`), which
   Details names in full (`caller_words/1`); and a caller with no name of
   its own by the card's words for it (`{:words, "a schedule (…abc123)"}`).
   """
@@ -190,14 +190,14 @@ defmodule PrismWeb.SystemLayer.Question do
     case Caller.decode(text) do
       {:ok, :person} -> :you
       {:ok, {:agent, name}} -> {:named, name}
-      {:ok, {:tincture, ref}} -> {:named, app_name(ref)}
+      {:ok, {:tincture, ref}} -> {:named, tincture_name(ref)}
       _other -> {:words, caller_words(text)}
     end
   end
 
-  # An app's own name, from its reference (`<publisher>.<name>`) as the
+  # A tincture's own name, from its reference (`<publisher>.<name>`) as the
   # reference's owner reads it: a publisher may hold dots, a name none.
-  defp app_name(ref) do
+  defp tincture_name(ref) do
     case Prima.ComponentRef.parse("tincture:" <> ref) do
       {:ok, %Prima.ComponentRef{name: name}} -> name
       {:error, _unread} -> ref
@@ -214,8 +214,8 @@ defmodule PrismWeb.SystemLayer.Question do
 
   @doc """
   Who started a run, from its caller's text (`Prima.Question.Caller`), as
-  a person reads it: "you", the assistant's name, the app's publisher and
-  name, or for a device, a key, a schedule and a webhook the kind and the
+  a person reads it: "you", the assistant's name, the tincture's publisher
+  and name, or for a device, a key, a schedule and a webhook the kind and the
   end of its id. `any`, a standing answer's caller, is anyone.
   """
   @spec caller_words(String.t()) :: String.t()
@@ -233,7 +233,7 @@ defmodule PrismWeb.SystemLayer.Question do
   defp words(:person), do: "you"
   defp words(:unknown), do: "someone CYFR does not know"
   defp words({:agent, name}), do: "the assistant #{name}"
-  defp words({:tincture, name}), do: "the app #{name}"
+  defp words({:tincture, name}), do: "the tincture #{name}"
   defp words({:device, id}), do: "a paired device (#{short(id)})"
   defp words({:key, id}), do: "an API key (#{short(id)})"
   defp words({:schedule, id}), do: "a schedule (#{short(id)})"
@@ -326,6 +326,13 @@ defmodule PrismWeb.SystemLayer.Question do
                 </time>
               </dd>
             </dl>
+            <p
+              :if={match?({:ok, {:tincture, _}}, Caller.decode(@subject.caller))}
+              class="text-xs text-gray-400"
+              data-glossary="tincture"
+            >
+              {Prima.Glossary.sentence(:tincture)}
+            </p>
           </div>
         </details>
         <%!-- How long it still waits, which the layer's script counts down

@@ -3807,7 +3807,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       # A first grant is titled by the component's name.
       assert has_element?(view, "#system-layer-title", "Grant #{name}")
-      assert has_element?(view, ".consent-sheet__header h3", "Grant this app")
+      assert has_element?(view, ".consent-sheet__header h3", "Grant this catalyst")
 
       # The wildcard ask is one row, every tool, whole or none.
       assert has_element?(view, ~s([data-row="tools"]), "Every tool of the catalog (*)")
@@ -4005,7 +4005,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       # A grant the athanor holds is reviewed, named by no revision.
       assert has_element?(view, "#system-layer-title", "Grant #{name}")
-      assert has_element?(view, ".consent-sheet__header h3", "Review this app's grant")
+      assert has_element?(view, ".consent-sheet__header h3", "Review this catalyst's grant")
       refute html =~ "consent rev"
       assert has_element?(view, ~s([data-test="grant-delta"]), "which your grant does not give")
       assert has_element?(view, ~s([data-test="grant-delta"]), "c.layer.example")
@@ -6079,7 +6079,7 @@ defmodule PrismWeb.SystemLayerTest do
         })
 
       %{
-        grant: {grant(ctx, "k-grant"), "Approve what this app may use and reach"},
+        grant: {grant(ctx, "k-grant"), "Approve what this tincture may use and reach"},
         credential_entry:
           {credential("k-credential", "probe"), "The value goes straight to your vault"},
         share:
