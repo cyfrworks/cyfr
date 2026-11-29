@@ -379,14 +379,21 @@ func TestABodyPastTheBoundIsRefusedAndTheRestDroppedSoItsClientReadsTheRefusal(t
 		t.Fatal(err)
 	}
 	time.Sleep(300 * time.Millisecond) // sleep-ok: nothing answers a body still within the bound
-	written := make(chan error, 1)
-	go func() { _, err := k.c.Write(body[workerwire.MaxBodyBytes:]); written <- err }()
+	// The rest, as a client that writes its whole body before it reads its
+	// answer writes it: in pieces, over longer than net/http holds a
+	// connection open on its own once it has answered.
+	rest := body[workerwire.MaxBodyBytes:]
+	for len(rest) > 0 {
+		n := min(64<<10, len(rest))
+		if _, err := k.c.Write(rest[:n]); err != nil {
+			t.Fatalf("the rest of the body was not taken: %v", err)
+		}
+		rest = rest[n:]
+		time.Sleep(100 * time.Millisecond) // sleep-ok: a client writing its body slowly, past net/http's own linger
+	}
 	a, err := k.read(10 * time.Second)
 	if err != nil || a.status != 413 || a.body != malformedAnswer || !a.close {
 		t.Fatalf("the body past the bound was answered %+v, %v", a, err)
-	}
-	if err := <-written; err != nil {
-		t.Fatalf("the rest of the body was not taken: %v", err)
 	}
 	// A clean close, the rest read and dropped, never a reset.
 	_ = k.c.SetReadDeadline(time.Now().Add(10 * time.Second))

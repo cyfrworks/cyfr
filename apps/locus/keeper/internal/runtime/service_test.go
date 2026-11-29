@@ -167,8 +167,24 @@ func TestAStartWhoseHandleDiedHoldingItIsNotSentAgainAndTheServiceLives(t *testi
 	if len(r.given(a)) != 0 {
 		t.Fatalf("the work was given to %v", r.given(a))
 	}
+	if asked := r.runAsks(); len(asked) != 1 {
+		t.Fatalf("the runners asked to run it: %v", asked)
+	}
 	r.keeper.set(func(k *poolKeeper) { k.panicRun = false })
 	r.started(r.attempt(component(t, "echo.wasm")))
+}
+
+// runAsks are the runners the keeper was asked to make run, in order.
+func (r *serviceRig) runAsks() []string {
+	r.keeper.mu.Lock()
+	defer r.keeper.mu.Unlock()
+	var out []string
+	for _, req := range r.keeper.asked {
+		if req.Type == protocol.TypeAssign && req.Kind == protocol.KindRun && !slices.Contains(out, req.Place) {
+			out = append(out, req.Place)
+		}
+	}
+	return out
 }
 
 // A start whose keeper leaves its runner's assign unanswered goes to

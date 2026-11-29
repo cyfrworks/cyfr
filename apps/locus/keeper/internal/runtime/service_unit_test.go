@@ -113,7 +113,7 @@ func TestAKilledStartWhoseTakeIsAnsweredWithARunnerTaintsItAndIsUnavailable(t *t
 	if !st.onKill("exec_k") {
 		t.Fatal("a kill of a start under way was not ok")
 	}
-	runner := &Handle{id: "runner_k"}
+	runner := &Handle{id: "runner_k", cmds: newMailbox[handleCmd](), done: make(chan struct{})}
 	st.onPool(PoolEvent{Kind: PoolTaken, Label: s.label, Runner: runner})
 	select {
 	case a := <-s.reply:
