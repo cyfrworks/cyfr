@@ -5329,7 +5329,7 @@ type WebhookCreateArgs struct {
 	Name string `json:"name"`
 	// Component reference to invoke on inbound delivery (e.g. 'f:local.handle-github-push')
 	TargetRef string `json:"target_ref"`
-	// Profile the webhook fires under (required on create). Deliveries run with this profile's consented authority; binding takes the consent authorization class, so an interactive session or consent-capable key is needed.
+	// Profile the webhook fires under (required on create). Deliveries run with this profile's consented authority; binding takes the consent authorization class, so an interactive session or a paired device is needed: no operation gives an API key the consent capability.
 	ProfileId string `json:"profile_id"`
 	// JSON object merged into the invocation envelope. The reserved key '_webhook' is set by the controller and must not be present here. Max 16 KB.
 	InputTemplate Field[map[string]any] `json:"input_template,omitzero"`
@@ -5435,7 +5435,7 @@ type WebhookUpdateArgs struct {
 	Name string `json:"name"`
 	// Component reference to invoke on inbound delivery (e.g. 'f:local.handle-github-push')
 	TargetRef Field[string] `json:"target_ref,omitzero"`
-	// Profile the webhook fires under (required on create). Deliveries run with this profile's consented authority; binding takes the consent authorization class, so an interactive session or consent-capable key is needed.
+	// Profile the webhook fires under (required on create). Deliveries run with this profile's consented authority; binding takes the consent authorization class, so an interactive session or a paired device is needed: no operation gives an API key the consent capability.
 	ProfileId Field[string] `json:"profile_id,omitzero"`
 	// JSON object merged into the invocation envelope. The reserved key '_webhook' is set by the controller and must not be present here. Max 16 KB.
 	InputTemplate Field[map[string]any] `json:"input_template,omitzero"`
