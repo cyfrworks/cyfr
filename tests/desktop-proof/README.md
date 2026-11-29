@@ -44,6 +44,7 @@ For each script `home.sh` starts afresh, in the pairing proof's topology
 |---|---|
 | `separate` | `x.test`, reading accounts and names at the account service `dir.test` |
 | `pair` | `separate`'s `x.test` and a second CYFR, `b.test`, reading accounts at `dir.test` as `x.test` does, with a setup token of its own: two CYFRs of one account. A CYFR's public address carries no port, so the two differ by name |
+| `link` | `separate`'s `x.test` with its link on: the image's `cyfr-link` beside it on this host's network, with the tunnel key and control secret `cyfr init` minted for it, its tunnel listener a socket in a folder of the cell's of mode 0700, and tailcat.dev and its relay stood in for by `tests/link-proof`'s own program (`link-proof relay`) on a network of the run's own, whose authority the link service and the client's system alone trust. The proof's inputs gain the link the CYFR holds and its private address |
 
 Each CYFR has a setup token of the run's own. The account service is the
 cyfr.run stand-in (`tests/registry-stand-in/`, `identity_standin` in
@@ -276,6 +277,22 @@ account window makes. The app is launched four times (`run.sh`):
 The chooser is `cyfr`'s own, with nothing stood in: on the passkey road it
 stays with both ways on, and with a notice to show it stays on either road
 until a way on is taken.
+
+## `link/`: joining a CYFR by its link (shape `link`)
+
+The six-word road, one launch. `x.test` keeps its browser address, where
+the person's account sets it up on the second client and this computer's
+key is first admitted, and is reached by its link too. Each row is a
+claim about the running app; the proof stops at the first that fails.
+
+| Row | What holds | What the row observes |
+|---|---|---|
+| `enrolled` | this computer's key is admitted at `x.test` by its browser address, and Prism opens there | the content window at Prism |
+| `request` | given the link, the chooser shows this computer's request to the CYFR's private address, with its code in groups of four, its check and its QR code, and the rail lists that address | the chooser's request section; the rail's rows |
+| `refused` | until its request is allowed the CYFR does not let this computer in: asked again, twice and more, the app shows the same request | the chooser's own Connect requests and the section after them |
+| `approved` | **Devices** in Prism at `x.test` takes the pasted request, the allowing confirmed in the device's own window with the passphrase, and lists the installation | the Devices list's **CYFR app** row |
+| `prism` | once allowed, the private address pressed on the rail is let in: its account service asked about as any CYFR's, the device's pages unlocked there, and Prism open at the private address, whose session sends that address to the app's proxy and keeps the app's own pages direct; nothing of the app's reaches `x.test`'s front meanwhile | the chooser's question; the content window; the session's proxy for the private address and for the app's loopback; `x.test`'s front |
+| `routed_alone` | Prism's session reaches the private address through the link alone: neither the CYFR's own loopback listener on this host at its port, which the engine's own rule would give the private name, nor another private name, while the app's unrouted network reaches that listener | requests of the content's session and of the app's default one |
 
 ## `pair/`: two CYFRs in one window (shape `pair`)
 

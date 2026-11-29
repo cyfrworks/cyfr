@@ -17,7 +17,8 @@
 #            left: the user `proof`; the run's authority
 #            (/fixture/authority.pem) trusted by the system, which cyfr
 #            reads, and by that user's NSS store, which the app's engine
-#            reads; and, where the script has a proof entry, its bundle
+#            reads, with the link shape's relay authority by the system
+#            alone; and, where the script has a proof entry, its bundle
 #            (/fixture/proof.asar) in place of the installed app.asar
 # Nothing else is configured, and the container has no Docker.
 #
@@ -44,6 +45,10 @@ case "${1:-}" in
     ;;
   proof)
     cp /fixture/authority.pem /usr/local/share/ca-certificates/cyfr-proof.crt
+    # The link shape's relay stand-in (home.sh link_start), whose relay
+    # the app's tunnel reaches: trusted by the system alone, which cyfr
+    # reads; the app's engine never reaches it.
+    if [ -f /fixture/relay.pem ]; then cp /fixture/relay.pem /usr/local/share/ca-certificates/cyfr-proof-relay.crt; fi
     update-ca-certificates >/dev/null
     useradd -m proof
     su proof -c 'mkdir -p ~/.pki/nssdb && certutil -d sql:$HOME/.pki/nssdb -N --empty-password &&

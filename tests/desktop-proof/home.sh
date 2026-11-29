@@ -152,6 +152,7 @@ cleanup() {
   identity_front_stop
   ( server_stop ) || [ "$code" -ne 0 ] || code=1
   docker ps -aq --filter "name=^$CELLS-" | xargs -r docker rm -f >/dev/null 2>&1 || true
+  docker network rm "$CELLS-relay" >/dev/null 2>&1 || true
   mkdir -p "$OUT/$NAME" && cp -R "$FIXTURE/out/." "$OUT/$NAME/" 2>/dev/null || true
   if [ "${RELEASE_BOOT_KEEP:-}" = 1 ]; then
     echo "kept $WORK"
@@ -173,9 +174,72 @@ image_release "$IMAGE" "$CELLS"
 #   pair      separate's x.test and a second CYFR, b.test, reading
 #             accounts at dir.test as x.test does, set up with a setup
 #             token of its own: two CYFRs of one account
+#   link      separate's x.test with its link on: the link service beside
+#             it and tailcat.dev stood in for (link_start)
 SHAPE=separate
 if [ -f "$(dirname "$SCRIPT")/home" ]; then SHAPE="$(tr -d '[:space:]' <"$(dirname "$SCRIPT")/home")"; fi
-case "$SHAPE" in separate | pair) ;; *) fail "$(dirname "$SCRIPT")/home names no shape this driver makes: '$SHAPE'" ;; esac
+case "$SHAPE" in separate | pair | link) ;; *) fail "$(dirname "$SCRIPT")/home names no shape this driver makes: '$SHAPE'" ;; esac
+
+# The link shape's link (README.md): tailcat.dev stood in for from outside
+# the product, as tests/link-proof does, by that proof's own program
+# (`link-proof relay`, built here) in a container of the app image on a
+# network of the run's own, which serves tailcat.dev's relay map and the
+# relay it names under an authority it makes at its start; and the link
+# service, the image's cyfr-link, beside the cell on this host's network as
+# this user, with the tunnel key and control secret cyfr init minted for
+# the cell and the cell's socket, the
+# stand-in's authority alone trusted and its two names answered by the
+# stand-in. The cell's tunnel listener is the socket in its own folder of
+# mode 0700. RELAY_IP is the stand-in's address, which the client's names
+# answer too; the link the service gave the cell is written to LINK_FILE.
+RELAY_IP=""
+LINK_FILE=""
+link_cell() {
+  local cell="$1" name
+  mkdir -m 0700 "$cell/link" "$cell/link-state"
+  for name in CYFR_LINK_KEY CYFR_LINK_SECRET; do
+    [ -n "$(cell_value "$cell" "$name")" ] || fail "cyfr init minted no $name for $cell"
+    LOG_SECRETS+=("$(cell_value "$cell" "$name")")
+  done
+  identity_env "$cell" CYFR_LINK on
+  identity_env "$cell" CYFR_LINK_SOCKET "$cell/link/endpoint.sock"
+}
+link_start() {
+  local cell="$1" i
+  mkdir -p "$WORK/relay" "$WORK/bin"
+  (cd "$ROOT/tests/link-proof" && CGO_ENABLED=0 go build -o "$WORK/bin/link-proof" .) ||
+    fail "the link proof's program could not be built"
+  docker network create "$CELLS-relay" >/dev/null
+  docker run -d --name "$CELLS-relay-standin" --network "$CELLS-relay" --user "$(id -u):$(id -g)" \
+    -v "$WORK/bin/link-proof:/link-proof:ro" -v "$WORK/relay:/relay" --entrypoint /link-proof "$IMAGE" \
+    relay --out /relay --names tailcat.dev,relay.link-proof.test --region 974 --next 975 >/dev/null
+  for i in $(seq 60); do
+    docker logs "$CELLS-relay-standin" 2>&1 | grep -qx serving && break
+    [ "$i" -lt 60 ] || fail "the relay stand-in did not serve within 30 s"
+    sleep 0.5 # sleep-ok: polls the stand-in's one line, which no event announces
+  done
+  RELAY_IP="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$CELLS-relay\").IPAddress}}" "$CELLS-relay-standin")"
+  [[ "$RELAY_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "the relay stand-in has no address"
+  cp "$WORK/relay/ca.pem" "$FIXTURE/relay.pem"
+  docker run -d --name "$CELLS-link" --network host --user "$(id -u):$(id -g)" \
+    --add-host "tailcat.dev:$RELAY_IP" --add-host "relay.link-proof.test:$RELAY_IP" \
+    -v "$WORK:$WORK" -v "$cell/link-state:/var/lib/cyfr-link" -v "$WORK/relay/ca.pem:/run/link-proof/ca.pem:ro" \
+    -e SSL_CERT_FILE=/run/link-proof/ca.pem -e SSL_CERT_DIR=/run/link-proof -e TS_DEBUG_OMIT_LOCAL_ADDRS=true \
+    -e "CYFR_LINK_KEY=$(cell_value "$cell" CYFR_LINK_KEY)" -e "CYFR_LINK_SECRET=$(cell_value "$cell" CYFR_LINK_SECRET)" \
+    -e "CYFR_LINK_SOCKET=$cell/link/endpoint.sock" -e "CYFR_PORT=$(cell_port "$cell")" \
+    --entrypoint /usr/local/bin/cyfr-link "$IMAGE" >/dev/null
+  # The link the cell holds once the service's control channel is open
+  # (Sanctum.Link.link/0), the release's own answer.
+  LINK_FILE="$WORK/link.txt"
+  for i in $(seq 60); do
+    cell_cyfr "$cell" rpc 'IO.puts(Sanctum.Link.link() || "")' >"$LINK_FILE" 2>/dev/null || true
+    grep -q '^cyfr://link/1/' "$LINK_FILE" && break
+    [ "$i" -lt 60 ] || { docker logs "$CELLS-link" 2>&1 | tail -n 20 >&2; fail "the cell held no link within 60 s"; }
+    sleep 1 # sleep-ok: polls the release's own answer, which no event announces
+  done
+  LOG_SECRETS+=("$(head -n 1 "$LINK_FILE")")
+  printf '%s %s\n' "$(cell_value "$cell" CYFR_LINK_PUBLIC)" "$(cell_port "$cell")" >"$LINK_FILE.public"
+}
 
 step "the run's authority, the account service and the CYFR ($SHAPE), from $IMAGE"
 browser_authority
@@ -202,6 +266,7 @@ for cell in "$X" ${B:+"$B"}; do
   identity_env "$cell" CYFR_REGISTRY_URL dir.test
 done
 identity_env "$X" CYFR_SETUP_TOKEN "$SETUP_TOKEN"
+if [ "$SHAPE" = link ]; then link_cell "$X"; fi
 if [ "$SHAPE" = pair ]; then
   SECOND_SETUP_TOKEN="$(openssl rand -hex 32)"
   LOG_SECRETS+=("$SECOND_SETUP_TOKEN")
@@ -218,6 +283,7 @@ for cell in "$X" ${B:+"$B"}; do
   identity_start "$cell"
   identity_front_start "$(basename "$cell").test" "$(cell_proxy_port "$cell")"
 done
+if [ "$SHAPE" = link ]; then link_start "$X"; fi
 
 # What the script and its proof get: the CYFR's address, its account
 # service, the run's authority, the setup token, the worker service's
@@ -226,10 +292,18 @@ done
 cp "$BROWSER_AUTHORITY/authority.pem" "$FIXTURE/authority.pem"
 fronts=()
 for host in "${!IDENTITY_FRONTS[@]}"; do fronts+=("$host" "$(identity_front_control "$host")"); done
-python3 -I -c 'import json, sys; a = sys.argv; json.dump({"home": "https://x.test", "directory": "https://dir.test", "setup_token": a[1],
-  "worker_port": int(a[3]), "fronts": dict(zip(a[5::2], a[6::2])),
-  **({"second": "https://b.test", "second_setup_token": a[4]} if a[4] else {})}, open(a[2], "w"))' \
-  "$SETUP_TOKEN" "$FIXTURE/inputs.json" "$WORKER_PORT" "$SECOND_SETUP_TOKEN" "${fronts[@]}"
+# The link shape's private address, http://h-<name>.localhost:<port>, the
+# name the first 16 characters of the lowercase base32 of the SHA-256 of the
+# tunnel public key (internal/link Public.Name; tests/fixtures/link.json).
+python3 -I -c 'import base64, hashlib, json, sys; a = sys.argv
+def private(f):
+  pub, port = open(f).read().split()
+  return "http://h-%s.localhost:%s" % (base64.b32encode(hashlib.sha256(bytes.fromhex(pub)).digest()).decode().lower()[:16], port)
+json.dump({"home": "https://x.test", "directory": "https://dir.test", "setup_token": a[1],
+  "worker_port": int(a[3]), "fronts": dict(zip(a[6::2], a[7::2])),
+  **({"second": "https://b.test", "second_setup_token": a[4]} if a[4] else {}),
+  **({"link": open(a[5]).readline().strip(), "private": private(a[5] + ".public")} if a[5] else {})}, open(a[2], "w"))' \
+  "$SETUP_TOKEN" "$FIXTURE/inputs.json" "$WORKER_PORT" "$SECOND_SETUP_TOKEN" "$LINK_FILE" "${fronts[@]}"
 if [ -f "$(dirname "$SCRIPT")/proof.js" ]; then
   node "$HERE/pack.mjs" "$(dirname "$SCRIPT")/proof.js" "$FIXTURE/proof.asar"
 fi
@@ -238,6 +312,7 @@ chmod -R a+rwX "$FIXTURE"
 step "the client: the installed app, with no Docker"
 hosts=()
 for host in "${!IDENTITY_FRONTS[@]}"; do hosts+=(--add-host "$host:${IDENTITY_FRONTS[$host]}"); done
+if [ -n "$RELAY_IP" ]; then hosts+=(--add-host "relay.link-proof.test:$RELAY_IP"); fi
 docker rm -f "$CLIENT" >/dev/null 2>&1 || true
 docker run -d --name "$CLIENT" --network host --security-opt seccomp=unconfined \
   "${hosts[@]}" \
