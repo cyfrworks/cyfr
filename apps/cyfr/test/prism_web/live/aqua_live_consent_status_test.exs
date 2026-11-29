@@ -63,8 +63,8 @@ defmodule PrismWeb.AquaLiveConsentStatusTest do
     refute html =~ "Consent status unavailable"
   end
 
-  # The status lists a local component that declares dependencies
-  # whatever its kind (`Compendium.local_dependent_refs/1`): each is named
+  # The status lists a local component that declares dependencies or tools
+  # whatever its kind (`Compendium.local_source_refs/1`): each is named
   # by its name.
   test "a stale local component of any kind is named by its name" do
     for ref <- ["reagent:local.uses-remote", "catalyst:local.uses-remote"] do

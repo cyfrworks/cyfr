@@ -123,7 +123,7 @@ defmodule Compendium.FacadeTest do
     group_search_results: 1,
     inspect_component: 2,
     layout: 2,
-    local_dependent_refs: 1,
+    local_source_refs: 1,
     manifest_leaves: 1,
     model_catalysts: 1,
     pack_archive_bound: 0,
@@ -341,34 +341,44 @@ defmodule Compendium.FacadeTest do
     end
   end
 
-  describe "local_dependent_refs/1" do
-    test "the athanor's own components that declare dependencies, of any kind, once each",
+  describe "local_source_refs/1" do
+    test "the athanor's own components that declare dependencies or tools, of any kind, " <>
+           "once each",
          %{ctx: ctx} do
       deps = %{"dependencies" => %{"static" => ["catalyst:local.http"]}}
+      tools = %{"caps" => %{"tools" => ["notes.keep"]}}
 
       :ok = put_component!(ctx, "formula", "report", "1.0.0", deps)
       :ok = put_component!(ctx, "formula", "report", "1.1.0", deps)
       :ok = put_component!(ctx, "reagent", "digest", "1.0.0", deps)
       :ok = put_component!(ctx, "catalyst", "relay", "1.0.0", deps)
+      :ok = put_component!(ctx, "tincture", "notebook", "1.0.0", tools)
       :ok = put_component!(ctx, "catalyst", "claude", "1.0.0", %{})
       # Its latest release no longer declares any: its consent is judged
       # against that one.
       :ok = put_component!(ctx, "formula", "dropped", "1.0.0", deps)
       :ok = put_component!(ctx, "formula", "dropped", "2.0.0", %{})
 
-      assert {:ok, ["catalyst:local.relay", "formula:local.report", "reagent:local.digest"]} =
-               Compendium.local_dependent_refs(ctx)
+      assert {:ok,
+              [
+                "catalyst:local.relay",
+                "formula:local.report",
+                "reagent:local.digest",
+                "tincture:local.notebook"
+              ]} = Compendium.local_source_refs(ctx)
     end
 
-    test "a component whose dependencies cannot be read is listed, never read as declaring none",
+    test "a component whose blocks cannot be read is listed, never read as declaring neither",
          %{ctx: ctx} do
       :ok = put_component!(ctx, "reagent", "torn", "1.0.0", %{"dependencies" => "nothing"})
+      :ok = put_component!(ctx, "catalyst", "frayed", "1.0.0", %{"caps" => %{"tools" => 7}})
 
-      assert {:ok, ["reagent:local.torn"]} = Compendium.local_dependent_refs(ctx)
+      assert {:ok, ["catalyst:local.frayed", "reagent:local.torn"]} =
+               Compendium.local_source_refs(ctx)
     end
 
     test "an athanor that names no athanor is forbidden", %{ctx: ctx} do
-      assert {:error, :forbidden} = Compendium.local_dependent_refs(%{ctx | athanor_id: nil})
+      assert {:error, :forbidden} = Compendium.local_source_refs(%{ctx | athanor_id: nil})
     end
   end
 end

@@ -210,7 +210,9 @@ defmodule PrismWeb.AquaLive do
     do: {:noreply, assign(socket, :setup_toggled, open != "true")}
 
   # The grant for `ref`, asked in the page's system layer, whose sheet
-  # binds the key; a walk that cannot be read is said instead.
+  # binds the key; a walk that cannot be read is said instead. The prompt
+  # keeps whether it consents a source again, an agent or a component the
+  # page's consent status names, or grants a brain.
   defp ask_grant(socket, ref, label \\ nil) do
     seq = socket.assigns.prompt_seq + 1
     id = "grant-#{seq}"
@@ -219,7 +221,7 @@ defmodule PrismWeb.AquaLive do
     case SystemLayer.grant_prompt(socket, id, ref, if(label, do: [label: label], else: [])) do
       {:ok, prompt} ->
         SystemLayer.show(prompt)
-        assign(socket, :grant_prompt, {id, ref})
+        assign(socket, :grant_prompt, {id, ref, source?(socket, ref)})
 
       {:error, reason} ->
         put_flash(socket, :error, "Cannot ask for this grant: #{error_message(reason)}")
@@ -237,10 +239,10 @@ defmodule PrismWeb.AquaLive do
   # closure moved, so what it says names what was consented. A refused
   # commit leaves the prompt open; anything else ended it.
   @impl PrismWeb.SystemLayer.Hook
-  def system_layer_report(id, outcome, %{assigns: %{grant_prompt: {id, ref}}} = socket) do
+  def system_layer_report(id, outcome, %{assigns: %{grant_prompt: {id, ref, source?}}} = socket) do
     case outcome do
       :confirmed ->
-        {:noreply, socket |> assign(:grant_prompt, nil) |> granted(ref)}
+        {:noreply, socket |> assign(:grant_prompt, nil) |> granted(ref, source?)}
 
       {:refused, reason} when reason != :invalid_prompt ->
         {:noreply, socket}
@@ -353,15 +355,15 @@ defmodule PrismWeb.AquaLive do
 
   # A brain's grant is answered by its one `models` call, which also fills
   # the picker for that brain (`answered/3`): the catalogue is not asked
-  # again, which would ask the same brain a second time. Any other source,
-  # an agent or a component of any kind, was consented.
-  defp granted(socket, ref) do
+  # again, which would ask the same brain a second time. A source was
+  # consented.
+  defp granted(socket, ref, source?) do
     PrismWeb.ModelCatalog.forget(socket.assigns.context.athanor_id)
 
     socket =
-      if provider_of(socket, ref),
-        do: ask_models(socket, ref),
-        else: consented(socket, short_ref(ref))
+      if source?,
+        do: consented(socket, short_ref(ref)),
+        else: ask_models(socket, ref)
 
     socket
     |> load_section(:agents)
@@ -981,9 +983,9 @@ defmodule PrismWeb.AquaLive do
 
   @doc """
   What the athanor's consent status says: one row per agent, or local
-  component that declares dependencies, whose consent no longer answers
-  or leaves out actions it asks for, each with its Grant again, which
-  opens its grant, or —
+  component that declares dependencies or tools, whose consent no longer
+  answers or leaves out actions it asks for, each with its Grant again,
+  which opens its grant, or —
   when the status could not be read — one line that says so and offers
   nothing to press, so an outage never reads as "all consents current".
   """
@@ -1627,6 +1629,19 @@ defmodule PrismWeb.AquaLive do
   end
 
   defp down_line(_agent, _providers), do: nil
+
+  # Whether `ref` is a source the page consents again: an agent, or a
+  # component its read of the consent status names.
+  defp source?(socket, ref) do
+    rows =
+      case socket.assigns.stale_consents do
+        {:ok, rows} -> rows
+        {:error, _refused, rows} -> rows
+        {:error, _refused} -> []
+      end
+
+    Prima.AgentRef.agent_ref?(ref) or Enum.any?(rows, &(&1.ref == ref))
+  end
 
   # A local source, an agent or a component of any kind, by its name.
   defp short_ref(ref) do

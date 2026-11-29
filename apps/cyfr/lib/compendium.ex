@@ -460,21 +460,22 @@ defmodule Compendium do
   end
 
   @doc """
-  The athanor's own components whose manifest declares dependencies,
+  The athanor's own components that a consent status reports on,
   whatever their kind, as the name-level refs a fill consents:
-  `{:ok, ["formula:local.<name>", "reagent:local.<name>"]}`, sorted.
-  Installing a component can widen only such a component's consent
-  closure. A name is read at its latest version, the one its consent is
-  judged against (`Sanctum.Consent.ShapeDerivation.manifest_blocks/2`). A
-  stored manifest whose `dependencies` cannot be read is listed, so its
-  damage is reported where the consent is read, never taken for a
-  component that declares none. A store that cannot answer is
-  `{:error, :unavailable}`; a context that names no athanor is
-  `{:error, :forbidden}`.
+  `{:ok, ["formula:local.<name>", "reagent:local.<name>"]}`, sorted. Such
+  a component declares `dependencies`, a closure an install can widen
+  and whose parts a grant can leave out, or `caps.tools`, its own actions
+  a grant can leave out (`Aqua.ConsentStatus`). A name is read at its
+  latest version, the one its consent is judged against
+  (`Sanctum.Consent.ShapeDerivation.manifest_blocks/2`). A stored
+  manifest whose blocks do not read is listed, so its damage is reported
+  where the consent is read, never taken for a component that declares
+  neither. A store that cannot answer is `{:error, :unavailable}`; a
+  context that names no athanor is `{:error, :forbidden}`.
   """
-  @spec local_dependent_refs(Context.t()) ::
+  @spec local_source_refs(Context.t()) ::
           {:ok, [String.t()]} | {:error, :unavailable | :forbidden}
-  def local_dependent_refs(%Context{} = ctx) do
+  def local_source_refs(%Context{} = ctx) do
     case Arca.ComponentStorage.list_components(Context.actor(ctx),
            publisher: Prima.ComponentPath.default_publisher(),
            limit: :none
@@ -484,7 +485,7 @@ defmodule Compendium do
          rows
          |> Enum.group_by(&{&1.component_type, &1.name})
          |> Enum.map(fn {_name, versions} -> Prima.ComponentRow.latest_of(versions) end)
-         |> Enum.filter(&declares_dependencies?/1)
+         |> Enum.filter(&reaches?/1)
          |> Enum.map(&Prima.ComponentRow.node_key/1)
          |> Enum.sort()}
 
@@ -496,16 +497,23 @@ defmodule Compendium do
     end
   end
 
-  # Whether a stored row's manifest declares a static dependency. One whose
-  # manifest or block does not read cannot be said to declare none.
-  defp declares_dependencies?(%{manifest: manifest}) do
+  # Whether a stored row's manifest declares a static dependency or a
+  # tool. One whose manifest or blocks do not read cannot be said to
+  # declare neither.
+  defp reaches?(%{manifest: manifest}) do
     with {:ok, decoded} <- Prima.Manifest.decode_strict(manifest),
-         {:ok, []} <- Prima.Manifest.Dependencies.from_manifest(decoded) do
-      false
+         {:ok, deps} <- Prima.Manifest.Dependencies.from_manifest(decoded),
+         %{tools: tools} <- declared_caps(decoded) do
+      deps != [] or tools != []
     else
-      _declares_or_damaged -> true
+      _damaged -> true
     end
   end
+
+  defp declared_caps(%{"caps" => _} = manifest),
+    do: Prima.Manifest.Caps.from_manifest(manifest, &Arca.Storage.valid_guest_path?/1)
+
+  defp declared_caps(_none), do: Prima.Manifest.Caps.empty()
 
   # ---------------------------------------------------------------------------
   # Components: inspection, resolution, activation and blobs

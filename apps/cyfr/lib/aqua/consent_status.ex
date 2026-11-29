@@ -5,8 +5,8 @@ defmodule Aqua.ConsentStatus do
   @moduledoc """
   Whether the consent this athanor signed still covers what the source
   asks for — for the Aqua soul and its crew, which are agent sources, and
-  for the athanor's own components that declare dependencies, whatever
-  their kind, which a person may bring.
+  for the athanor's own components that declare dependencies or tools,
+  whatever their kind, which a person may bring.
 
   The chain authority checks every in-chain call against the consent blob
   the athanor froze, not against the manifest on disk. A source whose ask
@@ -21,7 +21,7 @@ defmodule Aqua.ConsentStatus do
   names that gap so a page can say what is left out (`stale_refs/1`).
 
   The sources are the component domain's facts
-  (`Compendium.agent_source_refs/1`, `Compendium.local_dependent_refs/1`),
+  (`Compendium.agent_source_refs/1`, `Compendium.local_source_refs/1`),
   what was consented is the authority a turn would pin
   (`Opus.authority_for/3`), and what a grant leaves out is consent's own
   comparison of the head with the ask as it stands
@@ -217,10 +217,11 @@ defmodule Aqua.ConsentStatus do
   end
 
   @doc """
-  Every local component that declares dependencies, whatever its kind,
-  and every agent, whose consent no longer answers, or leaves out part
-  of what it asks for (`t:row/0`), the components first: the one read a
-  page makes of them, which its banner and Aqua's switches both show.
+  Every local component that declares dependencies or tools, whatever
+  its kind (`Compendium.local_source_refs/1`), and every agent, whose
+  consent no longer answers, or leaves out part of what it asks for
+  (`t:row/0`), the components first: the one read a page makes of them,
+  which its banner and Aqua's switches both show.
 
   Installing a component widens the closure a consent was minted against,
   and it widens it for every source that names it. Recovery is per
@@ -235,7 +236,7 @@ defmodule Aqua.ConsentStatus do
   @spec stale_refs(Context.t()) ::
           {:ok, [row()]} | {:error, refusal(), [row()]} | {:error, refusal()}
   def stale_refs(%Context{} = ctx) do
-    with {:ok, components} <- Compendium.local_dependent_refs(ctx),
+    with {:ok, components} <- Compendium.local_source_refs(ctx),
          {:ok, agents} <- Compendium.agent_source_refs(ctx) do
       (components ++ Enum.map(agents, & &1.ref))
       |> Enum.reduce({[], nil}, fn ref, {rows, refused} ->
