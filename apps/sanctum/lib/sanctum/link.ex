@@ -42,9 +42,11 @@ defmodule Sanctum.Link do
   revocation (`Sanctum.Invitations`) name their peer (`changed/1`); a
   denial or an allow of a person, the platform administrator's mark
   taken away (`Sanctum.Tenancy.Users`), a thread's change
-  (`Sanctum.SharedThreads`), a private invitation's redemption, the
-  first person's setup (`Sanctum.Newcomer`) and a declared restore read
-  every connected peer again (`changed_all/0`). A change that can only
+  (`Sanctum.SharedThreads`), the first person's setup
+  (`Sanctum.Newcomer`) and a declared restore read every connected peer
+  again (`changed_all/0`). A private invitation's redemption drops the
+  memo alone (`changed([])`): it moves its key from the invitation to an
+  install row and refuses no one. A change that can only
   let a key stand, a mark given or a thread reopened, needs nothing of
   the link, which memoizes no refusal, and an allow-again leaves an
   installation refused until its request is approved anew. This server
@@ -76,10 +78,13 @@ defmodule Sanctum.Link do
   is refused is dropped, and a provisional one kept (`reconcile/1`); the
   report is kept, so a change of every peer's standing reads the peers
   the service holds as well as the sockets (`changed_all/0`). The link
-  the service sends when its channel opens is kept for whoever shows it
-  (`link/0`), and stays after the channel closes: it is still what the
-  CYFR app reaches this server at, which the service sends again when it
-  reconnects.
+  the service sends when its channel opens is the value of that
+  channel's registration, so it ends with the channel's process, a kill
+  included: `link/0` answers the newest open channel's link, and `nil`
+  once none is open, which each caller says as the link not connected
+  until the service connects again and sends its current one. A new
+  channel that opens before the old one ends keeps its own link through
+  the old one's close.
 
   Everything here is this server's own memory: a restart forgets the
   pending requests and the link until the service reconnects, and tracks
@@ -363,22 +368,32 @@ defmodule Sanctum.Link do
   defp refused?(peer), do: reach(peer) == :refused
 
   @doc """
-  Register the calling process as an open control channel, and keep the
-  link it received.
+  Register the calling process as an open control channel, holding the
+  link it received for as long as the process lives. A channel receives
+  one link (`CyfrWeb.Ingress.LinkControl`); a new link comes with a new
+  channel.
   """
   @spec channel_open(String.t()) :: :ok
   def channel_open(link) when is_binary(link) do
-    {:ok, _owner} = Registry.register(@channels, :control, nil)
-    :ets.insert(@memo, {:link, link})
+    {:ok, _owner} =
+      Registry.register(@channels, :control, {System.unique_integer([:monotonic]), link})
+
     :ok
   end
 
-  @doc "The link the link service last sent, or `nil` before it has."
+  @doc "The link of the newest open control channel, or `nil` while none is open."
   @spec link() :: String.t() | nil
   def link do
-    case lookup(:link) do
-      text when is_binary(text) -> text
-      _none -> nil
+    # The registry removes an ended process's entry after it ends, not as
+    # it does, so a channel's link is answered only while it lives.
+    held =
+      for {pid, {opened, text}} <- Registry.lookup(@channels, :control),
+          Process.alive?(pid),
+          do: {opened, text}
+
+    case held do
+      [] -> nil
+      _open -> held |> Enum.max_by(fn {opened, _text} -> opened end) |> elem(1)
     end
   end
 

@@ -232,6 +232,47 @@ defmodule Sanctum.LinkTest do
     end
   end
 
+  describe "the link" do
+    test "is the newest open channel's, kept through an older one's close, and none once " <>
+           "every channel has ended, a killed one included" do
+      assert Link.link() == nil
+
+      first = channel!("cyfr://link/1/4000/first")
+      assert Link.link() == "cyfr://link/1/4000/first"
+      second = channel!("cyfr://link/1/4000/second")
+      assert Link.link() == "cyfr://link/1/4000/second"
+
+      ended!(first, fn -> send(first, :close) end)
+      assert Link.link() == "cyfr://link/1/4000/second"
+
+      ended!(second, fn -> Process.exit(second, :kill) end)
+      assert Link.link() == nil
+    end
+  end
+
+  # A control channel that received `text`, open until it is told to close
+  # and ended with the test at the latest.
+  defp channel!(text) do
+    test = self()
+
+    pid =
+      spawn(fn ->
+        :ok = Link.channel_open(text)
+        send(test, {:opened, self()})
+        receive do: (:close -> :ok)
+      end)
+
+    on_exit(fn -> Process.exit(pid, :kill) end)
+    assert_receive {:opened, ^pid}
+    pid
+  end
+
+  defp ended!(pid, ending) do
+    ref = Process.monitor(pid)
+    ending.()
+    assert_receive {:DOWN, ^ref, :process, ^pid, _reason}
+  end
+
   describe "the control channel's peers" do
     test "a change of every standing drops a peer the link service reported, though it " <>
            "holds no socket here" do

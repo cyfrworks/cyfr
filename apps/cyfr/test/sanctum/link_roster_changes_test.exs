@@ -81,22 +81,8 @@ defmodule Sanctum.LinkRosterChangesTest do
   end
 
   # The link the link service sent when its channel opened, held by this
-  # test as the open channel. No call forgets a link once received (only
-  # a restart does), so the one held before is put back in its memo.
-  defp link!(text) do
-    held = Link.link()
-    on_exit(fn -> put_link(held) end)
-    :ok = Link.channel_open(text)
-  end
-
-  defp no_link! do
-    held = Link.link()
-    on_exit(fn -> put_link(held) end)
-    put_link(nil)
-  end
-
-  defp put_link(nil), do: :ets.delete(Sanctum.Link.Memo, :link)
-  defp put_link(text), do: :ets.insert(Sanctum.Link.Memo, {:link, text})
+  # test's process as the open channel, so it ends with the test.
+  defp link!(text), do: :ok = Link.channel_open(text)
 
   defp installs,
     do: Arca.Repo.all(from(p in PairedClient, where: p.source_kind == "install"))
@@ -347,7 +333,8 @@ defmodule Sanctum.LinkRosterChangesTest do
     end
 
     test "no private invitation is made while no link was received", %{ctx: ctx} do
-      no_link!()
+      # No control channel is open in this test.
+      nil = Link.link()
 
       assert {:error, :link_unavailable} =
                create(ctx, %{"request" => Link.request(hex(key()))})

@@ -296,6 +296,51 @@ defmodule CyfrWeb.IngressTunnelTest do
 
       :ok = :gen_tcp.close(socket)
     end
+
+    test "holds the link it was sent while it is open, and none once its connection closes",
+         %{path: path} do
+      link = "cyfr://link/1/4000/ingress-tunnel-test"
+      peer = hex(key())
+      assert Link.link() == nil
+
+      assert {"HTTP/1.1 101 Switching Protocols", _none, socket} =
+               upgrade(path, "/link/control", [@protocol, {"x-cyfr-link-secret", @secret}])
+
+      # The answer to the admit that follows the link says the link was read.
+      :ok = :gen_tcp.send(socket, text_frame(Jason.encode!(%{type: "link", text: link})))
+      :ok = :gen_tcp.send(socket, text_frame(Jason.encode!(%{type: "admit", key: peer})))
+      assert %{"type" => "answer", "key" => ^peer} = Jason.decode!(read_frame(socket))
+      assert Link.link() == link
+
+      [{channel, _held}] = Registry.lookup(Sanctum.Link.Channels, :control)
+      ref = Process.monitor(channel)
+      :ok = :gen_tcp.close(socket)
+      assert_receive {:DOWN, ^ref, :process, ^channel, _reason}, 5_000
+      assert Link.link() == nil
+    end
+  end
+
+  # A text frame as a client sends it, masked (RFC 6455 §5.3).
+  defp text_frame(text) do
+    mask = :crypto.strong_rand_bytes(4)
+    size = byte_size(text)
+    length = if size < 126, do: <<1::1, size::7>>, else: <<1::1, 126::7, size::16>>
+    keys = :binary.bin_to_list(mask)
+
+    masked =
+      text
+      |> :binary.bin_to_list()
+      |> Enum.with_index(fn byte, i -> Bitwise.bxor(byte, Enum.at(keys, rem(i, 4))) end)
+      |> :binary.list_to_bin()
+
+    <<0x81, length::binary, mask::binary, masked::binary>>
+  end
+
+  # The payload of one unmasked text frame the server sends.
+  defp read_frame(socket) do
+    {:ok, <<0x81, size>>} = :gen_tcp.recv(socket, 2, 5_000)
+    {:ok, payload} = :gen_tcp.recv(socket, size, 5_000)
+    payload
   end
 
   describe "a refused peer" do

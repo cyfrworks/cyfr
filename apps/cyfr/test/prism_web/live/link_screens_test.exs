@@ -59,19 +59,8 @@ defmodule PrismWeb.LinkScreensTest do
   defp text(html), do: html |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim()
 
   # The link the link service sent when its channel opened, held by this
-  # test as the open channel. No call forgets a link once received (only
-  # a restart does), so the one held before is put back in its memo.
-  defp link!(text) do
-    held = Link.link()
-
-    on_exit(fn ->
-      if held,
-        do: :ets.insert(Sanctum.Link.Memo, {:link, held}),
-        else: :ets.delete(Sanctum.Link.Memo, :link)
-    end)
-
-    :ok = Link.channel_open(text)
-  end
+  # test's process as the open channel, so it ends with the test.
+  defp link!(text), do: :ok = Link.channel_open(text)
 
   defp invitation_of(code) do
     {:ok, hash} = Sanctum.Invitations.code_hash(code)
