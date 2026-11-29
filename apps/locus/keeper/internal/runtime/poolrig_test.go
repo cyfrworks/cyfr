@@ -95,6 +95,13 @@ type poolKeeper struct {
 	// holdSpawns, while set, holds every spawn's events from its owner
 	// until the test closes it.
 	holdSpawns chan struct{}
+	// The service's tests' own: every control write refused with
+	// refuseWrite, unwritten; every run assign held until its caller gives
+	// up (holdRuns); every run assign a panic in its asker (panicRun).
+	refuseWrite  error
+	refuseWrites int // how many more writes refuseWrite refuses
+	holdRuns     bool
+	panicRun     bool
 }
 
 type spawnRefusal struct {
@@ -205,6 +212,15 @@ func (k *poolKeeper) Ask(ctx context.Context, req protocol.Request) (any, error)
 		if k.refuseWarm && req.Kind == protocol.KindWarm || k.refuseRun && req.Kind == protocol.KindRun {
 			k.mu.Unlock()
 			return nil, &keeperclient.Refusal{Code: "unknown_place"}
+		}
+		if req.Kind == protocol.KindRun && k.panicRun {
+			k.mu.Unlock()
+			panic("the keeper's assign failed its asker")
+		}
+		if req.Kind == protocol.KindRun && k.holdRuns {
+			k.mu.Unlock()
+			<-ctx.Done()
+			return nil, ctx.Err()
 		}
 		k.places[req.Place] = strings.TrimSpace(req.Kind + " " + req.Athanor)
 	}
@@ -370,6 +386,22 @@ type poolSpawn struct {
 	pending *int64
 	words   int           // the owner's words for data events taken
 	gate    chan struct{} // its events are held until it closes, when set
+}
+
+// Write refuses a control write unwritten while the keeper's test refuses
+// writes.
+func (ps *poolSpawn) Write(ctx context.Context, stream byte, data []byte) error {
+	ps.k.mu.Lock()
+	refused := ps.k.refuseWrite
+	if refused != nil && stream == frame.StreamControl {
+		if ps.k.refuseWrites--; ps.k.refuseWrites <= 0 {
+			ps.k.refuseWrite = nil
+		}
+		ps.k.mu.Unlock()
+		return refused
+	}
+	ps.k.mu.Unlock()
+	return ps.scriptedSpawn.Write(ctx, stream, data)
 }
 
 func (ps *poolSpawn) Taken() {

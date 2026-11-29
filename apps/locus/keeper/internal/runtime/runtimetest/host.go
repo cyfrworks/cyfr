@@ -54,6 +54,7 @@ type Host struct {
 	scripts    map[string]Script
 	artifacts  map[string][]byte
 	requests   []Request
+	service    *ServiceKey
 }
 
 // Request is one call the host saw: its operation, its args and header
@@ -64,6 +65,9 @@ type Request struct {
 	Fields  macenvelope.Message
 	Refused string
 	At      time.Time
+	// Header and Body are a report's, as it was posted.
+	Header string
+	Body   []byte
 }
 
 // Answer is what a script answers a call with.
@@ -259,6 +263,10 @@ func (h *Host) serve(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	header := req.Header.Get(workerwire.AuthHeader)
+	if isReport(op) {
+		h.serveReport(w, req, op, header, body)
+		return
+	}
 	parsed, err := workerauth.Call.Parse(header)
 	if err != nil {
 		h.refuse(w, op, "malformed", http.StatusUnauthorized)
@@ -467,10 +475,15 @@ type Attempt struct {
 func Secrets(a Attempt) []string {
 	var out []string
 	for _, b := range a.keyBytes {
-		out = append(out, hex.EncodeToString(b), base64.StdEncoding.EncodeToString(b),
-			base64.RawURLEncoding.EncodeToString(b), base64.RawStdEncoding.EncodeToString(b))
+		out = append(out, textsOf(b)...)
 	}
 	return out
+}
+
+// textsOf is a key's bytes as text in every form a key is written.
+func textsOf(b []byte) []string {
+	return []string{hex.EncodeToString(b), base64.StdEncoding.EncodeToString(b),
+		base64.RawURLEncoding.EncodeToString(b), base64.RawStdEncoding.EncodeToString(b)}
 }
 
 // Attempt mints an attempt on h.
