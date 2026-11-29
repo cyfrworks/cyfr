@@ -203,7 +203,7 @@ A consent binds to the exact action and resources its preview showed. Who may co
 
 ### 5.5 Credentials
 
-A credential a component uses lives in one vault entry bound to its destination. CYFR attaches it to the request it is bound to, which goes once to its pinned address, and the component never holds it unless its consent names that disclosure. A registry push token is a credential held outside the vault's entries (`Sanctum.RegistryCredentials`). A program's own sign-in is no vault entry either: it lives in the program's kept folder, which no CYFR process reads and no backup carries.
+A credential a component uses lives in one vault entry bound to its destination. CYFR attaches it to the request it is bound to, which goes once to its pinned address, and the component never holds it unless its consent names that disclosure. A registry push token is a credential held outside the vault's entries (`Sanctum.RegistryCredentials`). A program's own sign-in is no vault entry either: it lives in the program's kept folder, which no CYFR process reads but the snapshot's read, which archives every kept folder whole for `cyfr backup` and `cyfr update`, and the restore's write, which puts them back; a snapshot carries every program's sign-in.
 
 ### 5.6 Egress
 
@@ -256,7 +256,7 @@ Configuration is parsed explicitly, and an invalid security-relevant value is re
 ### 6.9 Backup, runtime and budgets
 
 - Update, backup and restore are the machine's `cyfr` commands, and each stops this host's stack. An update is refused before anything stops when its schema fingerprint is not the running cell's, and goes on beside a peer already on its release. A backup, like a restore, refuses while another server holds a live slot.
-- A restore is declared: the boot consumes its marker under the live lease before any admission path opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself. *Not built yet:* an outside rollback floor against an undeclared restore.
+- A restore is declared: the boot consumes its marker under the live lease before any admission path opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself. The one exception is a program's own sign-in, which CYFR does not hold and cannot suspend: it comes back live with its kept folder, one signed out since the backup included, and where the backup's copy may be known its person signs the program out at its provider and resets its folder. *Not built yet:* an outside rollback floor against an undeclared restore.
 - A storage reserve keeps headroom to take authority away (`Cyfr.StorageReserve`): below it the gate admits only reads, the operations declared `reduces_authority` and the confirmations they need, and the cell's renewal and shutdown never refuse.
 - Startup and shutdown run in dependency order, and a latency budget is stated by the proof that measures it.
 

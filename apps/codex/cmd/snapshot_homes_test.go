@@ -4,12 +4,20 @@
 package cmd
 
 import (
+	"archive/tar"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cyfr/codex/internal/access"
 )
@@ -22,6 +30,26 @@ import (
 // the fake docker, where a run through the stack mounts it.
 func (s *updateScenario) addLocus() string {
 	s.t.Helper()
+	name := access.ProjectName(s.project) + "_homes"
+	s.addKept(map[string]any{"type": "volume", "source": "homes", "target": keptRoot, "volume": map[string]any{}}, name)
+	volume := filepath.Join(s.fake, "volumes", name)
+	if err := os.MkdirAll(volume, 0o755); err != nil {
+		s.t.Fatal(err)
+	}
+	return volume
+}
+
+// addLocusBind is addLocus with the kept-homes mount a bind of the host
+// folder source, which it does not make.
+func (s *updateScenario) addLocusBind(source string) {
+	s.t.Helper()
+	s.addKept(map[string]any{"type": "bind", "source": source, "target": keptRoot, "bind": map[string]any{}}, "")
+}
+
+// addKept gives the scenario's configuration the Locus service mounting
+// mount at keptRoot, and the homes volume named name where name is set.
+func (s *updateScenario) addKept(mount map[string]any, name string) {
+	s.t.Helper()
 	raw, err := os.ReadFile(filepath.Join(s.fake, "config.out"))
 	if err != nil {
 		s.t.Fatal(err)
@@ -30,21 +58,17 @@ func (s *updateScenario) addLocus() string {
 	if err := json.Unmarshal(raw, &config); err != nil {
 		s.t.Fatal(err)
 	}
-	name := access.ProjectName(s.project) + "_homes"
 	config["services"].(map[string]any)["locus"] = map[string]any{
 		"image":   "cyfr-locus:built-from-the-tree",
-		"volumes": []map[string]any{{"type": "volume", "source": "homes", "target": keptRoot, "volume": map[string]any{}}},
+		"volumes": []map[string]any{mount},
 	}
-	config["volumes"] = map[string]any{"homes": map[string]any{"name": name}}
+	if name != "" {
+		config["volumes"] = map[string]any{"homes": map[string]any{"name": name}}
+	}
 	if raw, err = json.Marshal(config); err != nil {
 		s.t.Fatal(err)
 	}
 	s.answer("config.out", string(raw))
-	volume := filepath.Join(s.fake, "volumes", name)
-	if err := os.MkdirAll(volume, 0o755); err != nil {
-		s.t.Fatal(err)
-	}
-	return volume
 }
 
 // keptFile writes a file of a person's folder on the kept-homes volume.
@@ -88,8 +112,13 @@ func TestARestoreBringsBackTheFoldersProgramsKeep(t *testing.T) {
 	}
 	keptFile(t, volume, "since/written", "after the snapshot")
 
-	if out, err := r.restore(false); err != nil {
+	out, err := r.restore(false)
+	if err != nil {
 		t.Fatalf("restore: %v\n%s", err, out)
+	}
+	// The declared restore says once that the sign-ins come back live.
+	if strings.Count(out, restoredSignIns) != 1 {
+		t.Errorf("the restore does not say once that programs' sign-ins come back live:\n%s", out)
 	}
 	if got := read(t, filepath.Join(volume, filepath.FromSlash(signIn))); got != "token-of-the-program" {
 		t.Errorf("the program's sign-in reads %q after the restore", got)
@@ -103,12 +132,14 @@ func TestARestoreBringsBackTheFoldersProgramsKeep(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(volume, "since")); !os.IsNotExist(err) {
 		t.Errorf("what was written since the snapshot is still there (%v)", err)
 	}
-	head := "run --ulimit core=1:1 --rm --name NAME --label cyfr.restore-write=" + access.ProjectName(r.project) +
-		" --pull never --network none --log-driver none --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add FSETID --security-opt no-new-privileges --read-only"
+	head := func(capabilities string) string {
+		return "run --ulimit core=1:1 --rm --name NAME --label cyfr.restore-write=" + access.ProjectName(r.project) +
+			" --pull never --network none --log-driver none --user 0:0 --cap-drop ALL " + capabilities + " --security-opt no-new-privileges --read-only"
+	}
 	mount := " --mount type=volume,source=" + access.ProjectName(r.project) + "_homes,target=" + keptRoot + " " + stackImage
 	want := []string{
-		head + " --entrypoint find" + mount + " " + keptRoot + " -mindepth 1 -delete",
-		head + " -i --entrypoint tar" + mount + " -x -f - -C " + keptRoot + " --numeric-owner --same-owner --same-permissions",
+		head("--cap-add DAC_OVERRIDE") + " --entrypoint find" + mount + " " + keptRoot + " -mindepth 1 -delete",
+		head("--cap-add CHOWN --cap-add FOWNER --cap-add FSETID") + " -i --entrypoint tar" + mount + " -x -f - -C " + keptRoot + " --numeric-owner --same-owner --same-permissions",
 	}
 	if got := slices.DeleteFunc(r.stackWrites(), func(l string) bool { return !strings.Contains(l, "target="+keptRoot) }); !slices.Equal(got, want) {
 		t.Errorf("the folders programs keep were written with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -175,4 +206,224 @@ func TestABackupWithoutTheRoomStopsNothing(t *testing.T) {
 	}
 	s.nothingStopped()
 	s.noBackups()
+}
+
+// keptReads are the scenario's reads through the stack of the folders
+// programs keep, each one's container name as NAME.
+func (s *updateScenario) keptReads() []string {
+	return slices.DeleteFunc(s.stackReads(), func(l string) bool { return !strings.Contains(l, "target="+keptRoot) })
+}
+
+// The reads of the folders programs keep mount the kept-homes mount alone,
+// read only, and hold DAC_READ_SEARCH alone: the room's measure before the
+// stop, then after it the search for a name no restore can write back, in
+// the C locale, and the archive.
+func TestTheReadsOfTheFoldersProgramsKeepMountThemAloneReadOnly(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.backupScaffold()
+	keptFile(t, s.addLocus(), signIn, "token-of-the-program")
+	if out, err := s.backup(); err != nil {
+		t.Fatalf("cyfr backup answered %v\n%s", err, out)
+	}
+	head := "run --ulimit core=1:1 --rm --name NAME --pull never --network none --log-driver none --user 0:0 --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges --read-only"
+	mount := " --mount type=volume,source=" + access.ProjectName(s.project) + "_homes,target=" + keptRoot + ",readonly " + stackImage
+	want := []string{
+		head + " --entrypoint du" + mount + " -s -c -B1 -- " + keptRoot,
+		head + " -e LC_ALL=C --entrypoint find" + mount + " " + keptRoot + " -mindepth 1 -regextype posix-extended -regex .{" + strconv.Itoa(keptNameMax+len(keptRoot)) + ",} -printf %p\\0",
+		head + " --entrypoint tar" + mount + " --sparse --numeric-owner --format=posix -C " + keptRoot + " -cf - .",
+	}
+	if got := s.keptReads(); !slices.Equal(got, want) {
+		t.Errorf("the folders programs keep were read with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// longFolder is a person's folder on the kept-homes volume that the
+// keeper's record names, with the record.
+func longFolder(t *testing.T, volume, athanor string) string {
+	t.Helper()
+	sum := sha256.Sum256([]byte(athanor))
+	folder := hex.EncodeToString(sum[:])
+	keptFile(t, volume, ".disks/"+folder+".json", `{"athanor":`+strconv.Quote(athanor)+`,"form":"directory","uid":40001,"homes":["mcp_1"]}`)
+	return folder
+}
+
+// A snapshot refuses folders that hold a name no restore can write back:
+// one longer than keptNameMax, as the archive names it from the kept root.
+// The backup then does what a failed snapshot does: no snapshot is whole,
+// the stack runs again, and the refusal names whose folder it is by the
+// keeper's record and what to do, never the name. A name at the limit is
+// taken.
+func TestASnapshotRefusesANameTooLongToPutBack(t *testing.T) {
+	saved := keptNameMax
+	t.Cleanup(func() { keptNameMax = saved })
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.backupScaffold()
+	volume := s.addLocus()
+	folder := longFolder(t, volume, "athanor-of-the-person")
+	atLimit := folder + "/work/at-the-limit"
+	keptNameMax = len("./" + atLimit)
+	keptFile(t, volume, atLimit, "kept")
+	keptFile(t, volume, folder+"/work/past-the-limit-name", "kept")
+
+	out, err := s.backup()
+	if err == nil || !strings.Contains(err.Error(), `the folders programs keep hold a path too long for a restore to put back, in the kept folder of athanor "athanor-of-the-person"; remove it, or reset that program's folder (Reset folder on its program), then run 'cyfr backup' again`) ||
+		!strings.Contains(err.Error(), "The stack was started again") {
+		t.Fatalf("cyfr backup answered %v\n%s", err, out)
+	}
+	if strings.Contains(out+err.Error(), "past-the-limit") {
+		t.Errorf("the refusal names what the folder holds:\n%v\n%s", err, out)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(s.project, "backups", "*", "snapshot.json")); len(matches) != 0 {
+		t.Errorf("a snapshot was made whole: %v", matches)
+	}
+	if err := os.Remove(filepath.Join(volume, folder, "work", "past-the-limit-name")); err != nil {
+		t.Fatal(err)
+	}
+	updateNow = func() time.Time { return takenAt.Add(time.Minute) }
+	if out, err := s.backup(); err != nil {
+		t.Fatalf("cyfr backup of a name at the limit answered %v\n%s", err, out)
+	}
+}
+
+// The room's measure takes du's total when du printed one, whatever its
+// exit: a running program's files vanish under it. Its lines, which name
+// what a person keeps, reach no output.
+func TestTheRoomTakesDusTotalWhenFilesVanishUnderIt(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.backupScaffold()
+	keptFile(t, s.addLocus(), signIn, "token-of-the-program")
+	s.answer("du.out", "4096\t/var/lib/locus/kept\n4096\ttotal\n")
+	s.answer("du.exit", "1")
+	s.answer("du.err", "du: cannot access '/var/lib/locus/kept/0a1b/work/cache/vanished': No such file or directory")
+	out, err := s.backup()
+	if err != nil {
+		t.Fatalf("cyfr backup answered %v\n%s", err, out)
+	}
+	if strings.Contains(out, "vanished") || strings.Contains(out, "could not measure") || strings.Contains(out, "never ran") {
+		t.Errorf("the backup said\n%s", out)
+	}
+}
+
+// A measure that gives no total is said in one line, naming the file its
+// lines are kept in, and the backup goes on as it did before the check.
+func TestARoomThatCannotBeMeasuredIsSaidAndTheBackupGoesOn(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.backupScaffold()
+	keptFile(t, s.addLocus(), signIn, "token-of-the-program")
+	s.answer("du.out", "")
+	s.answer("du.exit", "1")
+	s.answer("du.err", "du: cannot read directory '/var/lib/locus/kept/0a1b/work/private': Input/output error")
+	out, err := s.backup()
+	if err != nil {
+		t.Fatalf("cyfr backup answered %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "cyfr backup could not measure the room the snapshot needs (") || !strings.Contains(out, "so it goes on without that check.") || strings.Contains(out, "private") || strings.Contains(out, "never ran") {
+		t.Errorf("the backup said\n%s", out)
+	}
+	logs, _ := filepath.Glob(filepath.Join(s.project, "backups", "cyfr-backup-*.log"))
+	if len(logs) != 1 || !strings.Contains(out, logs[0]) || !strings.Contains(read(t, logs[0]), "work/private") {
+		t.Errorf("the measure's own lines are not kept in the one file the backup names: %v\n%s", logs, out)
+	}
+	if info, err := os.Stat(logs[0]); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the file of its own lines is %v (%v), want mode 0600", info, err)
+	}
+}
+
+// A kept-homes volume that is not there yet holds nothing: no measure or
+// read of it runs before or after the stop, which would make it without
+// compose's labels, and the snapshot's part is an empty archive.
+func TestAKeptVolumeNotThereYetIsNeitherMeasuredNorMade(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.backupScaffold()
+	volume := s.addLocus()
+	if err := os.Remove(volume); err != nil {
+		t.Fatal(err)
+	}
+	s.answer("volume.exit", "1")
+	if out, err := s.backup(); err != nil {
+		t.Fatalf("cyfr backup answered %v\n%s", err, out)
+	}
+	if reads := s.keptReads(); len(reads) != 0 {
+		t.Errorf("the backup ran on the folders programs keep:\n%s", strings.Join(reads, "\n"))
+	}
+	if _, err := os.Lstat(volume); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the kept-homes volume was made (%v)", err)
+	}
+	archive, err := os.Open(filepath.Join(s.snapshotDir(), "homes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	if _, err := tar.NewReader(archive).Next(); !errors.Is(err, io.EOF) {
+		t.Errorf("the part homes is no empty archive (%v)", err)
+	}
+}
+
+// A kept-homes bind whose folder holds the project is refused before
+// anything is replaced; one whose folder is not there is made before the
+// put-back, and the folders come back into it.
+func TestARestoreChecksAndMakesAKeptBind(t *testing.T) {
+	kept := filepath.Join(t.TempDir(), "kept")
+	r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+		s.addLocusBind(kept)
+		keptFile(t, kept, signIn, "token-of-the-program")
+	})
+	if err := os.RemoveAll(kept); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := r.restore(false); err != nil {
+		t.Fatalf("restore: %v\n%s", err, out)
+	}
+	if got := read(t, filepath.Join(kept, filepath.FromSlash(signIn))); got != "token-of-the-program" {
+		t.Errorf("the program's sign-in reads %q in the bind's folder after the restore", got)
+	}
+
+	other := filepath.Join(t.TempDir(), "kept")
+	r2 := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+		s.addLocusBind(other)
+		keptFile(t, other, signIn, "token-of-the-program")
+	})
+	// The configuration the restore reads now mounts the project there.
+	r2.addLocusBind(r2.project)
+	before := read(t, filepath.Join(r2.project, "data", "cyfr.db"))
+	out, err := r2.restore(false)
+	if err == nil || !strings.Contains(err.Error(), "the folders programs keep are on the host "+resolvedOr(r2.project)+", which holds the project or the snapshot, so they cannot be emptied and written back") {
+		t.Fatalf("restore over a bind holding the project answered %v\n%s", err, out)
+	}
+	if got := read(t, filepath.Join(r2.project, "data", "cyfr.db")); got != before {
+		t.Errorf("the refused restore replaced the database")
+	}
+	if writes := r2.stackWrites(); len(writes) != 0 {
+		t.Errorf("the refused restore wrote through the stack:\n%s", strings.Join(writes, "\n"))
+	}
+}
+
+// A restore that writes only the folders programs keep through the stack,
+// of a configuration on PostgreSQL and S3, refuses a cyfr service that
+// names no image, as one that writes its storage does: every write through
+// the stack runs that image.
+func TestARestoreOfTheFoldersAloneRefusesACyfrServiceWithNoImage(t *testing.T) {
+	env := map[string]string{"CYFR_DATABASE": "postgres", "CYFR_DATABASE_URL": pgURL, "CYFR_STORAGE": "s3"}
+	r := newRestoreScenario(t, shippedCompose(t), env, func(s *updateScenario) {
+		s.answer("dump.out", "PGDMP custom-format dump")
+		keptFile(t, s.addLocus(), signIn, "token-of-the-program")
+	})
+	r.answer("probe.out", "170004\n")
+	raw, err := os.ReadFile(filepath.Join(r.fake, "config.out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal(raw, &config); err != nil {
+		t.Fatal(err)
+	}
+	config["services"].(map[string]any)["cyfr"].(map[string]any)["image"] = ""
+	if raw, err = json.Marshal(config); err != nil {
+		t.Fatal(err)
+	}
+	r.answer("config.out", string(raw))
+	out, err := r.restore(false)
+	if err == nil || !strings.Contains(err.Error(), "the cyfr service names no image, through which cyfr restore writes its storage") {
+		t.Fatalf("restore answered %v\n%s", err, out)
+	}
 }

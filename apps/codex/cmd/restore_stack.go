@@ -193,6 +193,13 @@ func targets(mounts []composeMount) []string {
 // left as it is, a stack that ran having made it.
 func (r *restorer) makeSources() error {
 	c := r.config
+	if k := c.kept; k != nil && k.mount.Type == "bind" {
+		made, err := makeAbsent(k.mount.Source, false)
+		r.made = append(r.made, made...)
+		if err != nil {
+			return fmt.Errorf("cyfr restore could not make %s, the folder the folders programs keep are mounted from, which is not there (%v)", k.mount.Source, err)
+		}
+	}
 	storage, database := c.writableMounts()
 	writable := append(storage, database...)
 	for _, m := range writable {

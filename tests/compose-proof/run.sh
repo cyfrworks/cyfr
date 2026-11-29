@@ -3001,8 +3001,13 @@ runtime_case() {
 # The folder lies where the keeper lays a person's folder out
 # (apps/locus/keeper/internal/home/disk.go), under a uid of the kept range,
 # with no record of the keeper's, which leaves an unrecorded folder alone.
+# Beside it lies a name of the longest the restore writes back, 4,095
+# bytes as the archive names it from the kept root (keptNameMax in
+# apps/codex/cmd/snapshot_homes.go), which comes back too; then one byte
+# longer refuses the next backup, which starts the stack again. Every file
+# here is empty but the sign-in: nothing written is large.
 kept_folder_round_trip() {
-  local volume file sign_in before after status
+  local volume file sign_in before after status long
   step "a program's sign-in in a person's kept folder comes back whole after cyfr backup, the homes volume's loss and cyfr restore"
   cli_ok homes-up up
   await_healthy
@@ -3017,6 +3022,23 @@ kept_folder_round_trip() {
     docker run --rm ${PROOF_RUN_PREFIX:+--name "$RUN-kept-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"} --network none --user 0 \
       -v "$volume:/k:ro" --entrypoint sh "$IMAGE" -c "stat -c '%u %g %a %s' $file && cat $file"
   }
+  # kept_long LEAF_BYTES: an empty file under 20 folders of 200 bytes in
+  # the person's /work, its name from the kept root ./0a1b/work/... of
+  # 4,032 + LEAF_BYTES bytes.
+  kept_long() {
+    docker run --rm ${PROOF_RUN_PREFIX:+--name "$RUN-kept-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"} --network none --user 0 \
+      -v "$volume:/k" --entrypoint sh "$IMAGE" -c 'set -e; cd /k/0a1b/work; d=$(printf "d%.0s" $(seq 200)); i=0
+        while [ $i -lt 20 ]; do mkdir -p $d; cd $d; i=$((i+1)); done
+        : > "$(printf "l%.0s" $(seq '"$1"'))"; chown -R 40001:40001 /k/0a1b'
+  }
+  # kept_longest: the length of the longest name under the kept root, as
+  # the archive names it.
+  kept_longest() {
+    docker run --rm ${PROOF_RUN_PREFIX:+--name "$RUN-kept-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"} --network none --user 0 \
+      -e LC_ALL=C -v "$volume:/k:ro" --entrypoint sh "$IMAGE" -c 'cd /k && find . -printf "%p\n" | awk "{ if (length(\$0) > n) n = length(\$0) } END { print n }"'
+  }
+  kept_long 63 || fail "the name at the limit could not be written"
+  [ "$(kept_longest)" = 4095 ] || fail "the longest name under the kept root is $(kept_longest) bytes, not 4095"
   before="$(kept_file)" || fail "the sign-in could not be read before the backup"
   backup_take homes-backup
   python3 -I -c 'import json, sys; sys.exit("homes" not in json.load(open(sys.argv[1]))["parts"])' "$SNAPSHOT/snapshot.json" ||
@@ -3028,7 +3050,22 @@ kept_folder_round_trip() {
   [ "$status" -eq 0 ] || fail "cyfr restore exited $status: $(tail -n 20 "$WORK/homes-restore.log")"
   after="$(kept_file)" || fail "the sign-in is not there after the restore: $(tail -n 20 "$WORK/homes-restore.log")"
   [ "$after" = "$before" ] || fail "the sign-in reads '$after' after the restore, '$before' before the backup"
-  ok "the sign-in is back: $(printf '%s' "$after" | head -n 1) (uid, gid, mode, bytes), its bytes the same"
+  long="$(kept_longest)"
+  [ "$long" = 4095 ] || fail "the name of 4,095 bytes did not come back: the longest is $long"
+  ok "the sign-in is back: $(printf '%s' "$after" | head -n 1) (uid, gid, mode, bytes), its bytes the same, and the name of 4,095 bytes with it"
+
+  step "a name of 4,096 bytes in a person's kept folder refuses cyfr backup, which starts the stack again"
+  await_healthy
+  kept_long 64 || fail "the name past the limit could not be written"
+  status=0
+  cli_run homes-long backup || status=$?
+  [ "$status" -ne 0 ] || fail "cyfr backup took a snapshot of a name no restore can write back: $(tail -n 20 "$WORK/homes-long.log")"
+  grep -qF "the folders programs keep hold a path too long for a restore to put back, in a folder the keeper has no record of" "$WORK/homes-long.log" &&
+    grep -qF "The stack was started again" "$WORK/homes-long.log" ||
+    fail "cyfr backup refused otherwise: $(tail -n 20 "$WORK/homes-long.log")"
+  ! grep -q 'llllllll\|dddddddd' "$WORK/homes-long.log" || fail "the refusal says a name from the person's folder"
+  await_healthy
+  ok "cyfr backup refused it in its own words and started the stack again"
 }
 
 # ---------------------------------------------------------------------------

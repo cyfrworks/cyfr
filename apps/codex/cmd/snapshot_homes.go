@@ -4,14 +4,20 @@
 package cmd
 
 import (
+	"archive/tar"
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,14 +42,27 @@ import (
 // stack mounts them.
 const keptRoot = "/var/lib/locus/kept"
 
-// keptWriteCapabilities are what a restore's write of the folders programs
-// keep holds, each shown needed by run: CHOWN gives each entry its owner
-// and group; DAC_OVERRIDE lets the clear enter and empty a folder only its
-// person's uid may; FOWNER lets tar set the mode of an entry it has given
-// to another uid, without which it fails; FSETID keeps a set-group-id bit
-// on an entry whose group the container's root is not in, which the
-// kernel otherwise drops without a word.
-var keptWriteCapabilities = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID"}
+// keptClearCapabilities and keptWriteCapabilities are what a restore's
+// two writes of the folders programs keep hold, each shown needed by run:
+// the clear holds DAC_OVERRIDE alone, to enter and empty a folder only its
+// person's uid may; the extraction holds CHOWN, to give each entry its
+// owner and group, FOWNER, to set the mode of an entry it has given to
+// another uid, without which it fails, and FSETID, to keep a set-group-id
+// bit on an entry whose group the container's root is not in, which the
+// kernel otherwise drops without a word. The extraction makes each folder
+// as root and gives it its owner last, so it needs no DAC_OVERRIDE.
+var (
+	keptClearCapabilities = []string{"DAC_OVERRIDE"}
+	keptWriteCapabilities = []string{"CHOWN", "FOWNER", "FSETID"}
+)
+
+// keptNameMax is the longest name under keptRoot, as the read's tar and
+// find spell it from there (./<person>/work/...), that the restore's
+// extraction writes back: measured with the image's GNU tar 1.35, a file
+// or folder of 4,095 bytes comes back and one of 4,096 fails ("File name
+// too long"), the kernel's PATH_MAX of 4,096 with its NUL. A snapshot
+// refuses a longer one (longNames). A variable so a test sets it.
+var keptNameMax = 4095
 
 // keptHomes is the Locus service's kept-homes mount as docker mounts it,
 // and, for a named volume, its name in the compose file.
@@ -87,22 +106,138 @@ func keptIn(config composeConfig) (kept *keptHomes, problem string) {
 }
 
 // readHomes writes the folders programs keep into the new snapshot
-// directory dir as its part homes, read through the stack.
+// directory dir as its part homes, read through the stack: an empty
+// archive where the mount is not there yet, since a read of it would make
+// it. It refuses, before it reads them, folders holding a name no restore
+// can write back (longNames), and says how many sockets it left out,
+// which no archive holds.
 func (u *updater) readHomes(dir string) error {
 	fmt.Fprintln(u.out, "Reading the folders programs keep...")
-	return u.runStack(context.WithoutCancel(u.ctx), stackCall{kept: true, consume: func(r io.Reader) error {
-		return copyTo(r, dir+string(os.PathSeparator)+"homes")
+	target := dir + string(os.PathSeparator) + "homes"
+	free := context.WithoutCancel(u.ctx)
+	there, err := u.keptThere(free)
+	if err != nil {
+		return err
+	}
+	if !there {
+		f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return err
+		}
+		return errors.Join(tar.NewWriter(f).Close(), f.Sync(), f.Close())
+	}
+	if err := u.longNames(free); err != nil {
+		return err
+	}
+	var lines bytes.Buffer
+	err = u.runStack(free, stackCall{kept: true, stderr: &lines, consume: func(r io.Reader) error {
+		return copyTo(r, target)
 	}}, "tar", "--sparse", "--numeric-owner", "--format=posix", "-C", keptRoot, "-cf", "-", ".")
+	if err != nil {
+		return err
+	}
+	if n := bytes.Count(lines.Bytes(), []byte(": socket ignored\n")); n > 0 {
+		fmt.Fprintf(u.out, "Left out %d socket%s of the folders programs keep, which no snapshot holds.\n", n, map[bool]string{true: "", false: "s"}[n == 1])
+	}
+	return nil
 }
 
-// writeHomes puts the snapshot's folders programs keep back: the
-// kept-homes volume made where it is not there yet, as compose would make
-// it, then everything on the mount removed and the part extracted onto
-// it, both through the stack. Each is whole or fails, so a restore run
-// again after a failure puts the part back from the start.
+// keptThere reports whether the kept-homes mount's volume or folder is
+// there: a run through the stack would make a volume that is not, without
+// compose's labels, and a bind's missing folder fails it.
+func (u *updater) keptThere(ctx context.Context) (bool, error) {
+	k := u.config.kept
+	if k.mount.Type == "bind" {
+		_, err := os.Stat(k.mount.Source)
+		return err == nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, composeRunTimeout)
+	defer cancel()
+	res, err := u.engine.Docker().Run(ctx, access.Call{Args: []string{"volume", "inspect", "--format", "{{.Name}}", k.mount.Source}, Deadline: callDeadline(ctx)})
+	if err != nil {
+		return false, fmt.Errorf("docker could not say whether the volume %s, which holds the folders programs keep, is there (%v)", k.mount.Source, u.redactor().Err(err))
+	}
+	return res.ExitCode == 0, nil
+}
+
+// longNames refuses folders programs keep that hold a name longer than
+// keptNameMax, which the read would archive and no restore could write
+// back. find, in the C locale so every byte counts as one, prints only
+// such names; each is told by the person's folder it lies in, and that
+// person by the athanor the keeper's own record for the folder names, never
+// by anything inside it.
+func (u *updater) longNames(ctx context.Context) error {
+	var found bytes.Buffer
+	err := u.runStack(ctx, stackCall{kept: true, env: []string{"LC_ALL=C"}, consume: func(r io.Reader) error {
+		_, err := io.Copy(&cappedWriter{b: &found, n: toolLinesCap}, r)
+		return err
+	}}, "find", keptRoot, "-mindepth", "1", "-regextype", "posix-extended", "-regex", fmt.Sprintf(".{%d,}", keptNameMax+len(keptRoot)), "-printf", `%p\0`)
+	if err != nil {
+		return err
+	}
+	if found.Len() == 0 {
+		return nil
+	}
+	var folders []string
+	for _, name := range bytes.Split(found.Bytes(), []byte{0}) {
+		rel, ok := strings.CutPrefix(string(name), keptRoot+"/")
+		if !ok {
+			continue
+		}
+		folder, _, _ := strings.Cut(rel, "/")
+		if !slices.Contains(folders, folder) {
+			folders = append(folders, folder)
+		}
+	}
+	var whose []string
+	for _, folder := range folders {
+		whose = append(whose, u.keptOwner(ctx, folder))
+	}
+	return fmt.Errorf("the folders programs keep hold a path too long for a restore to put back, in %s; remove it, or reset that program's folder (Reset folder on its program), then run 'cyfr %s' again", strings.Join(whose, " and in "), u.command)
+}
+
+// keptOwner names the person whose kept folder folder is: the athanor the
+// keeper's record for it names, where that record is there and names the
+// athanor whose folder name it is; else that the keeper has no record of
+// it.
+func (u *updater) keptOwner(ctx context.Context, folder string) string {
+	unknown := "a folder the keeper has no record of"
+	if !personFolder.MatchString(folder) {
+		return unknown
+	}
+	var record bytes.Buffer
+	err := u.runStack(ctx, stackCall{kept: true, mayFail: true, consume: func(r io.Reader) error {
+		tr := tar.NewReader(r)
+		if _, err := tr.Next(); err != nil {
+			return err
+		}
+		_, err := io.Copy(&record, io.LimitReader(tr, 1<<20))
+		return err
+	}}, "tar", "-C", keptRoot, "-cf", "-", "--", ".disks/"+folder+".json")
+	var disk struct {
+		Athanor string `json:"athanor"`
+	}
+	if err != nil || json.Unmarshal(record.Bytes(), &disk) != nil {
+		return unknown
+	}
+	if sum := sha256.Sum256([]byte(disk.Athanor)); hex.EncodeToString(sum[:]) != folder {
+		return unknown
+	}
+	return "the kept folder of athanor " + strconv.Quote(disk.Athanor)
+}
+
+// personFolder is a person's folder's name on the kept-homes mount: the
+// SHA-256 of their athanor's id, in lowercase hex.
+var personFolder = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// writeHomes puts the snapshot's folders programs keep back: the part
+// opened first, so one that does not open empties nothing; the kept-homes
+// volume made where it is not there yet, as compose would make it; then
+// everything on the mount removed and the part extracted onto it, both
+// through the stack. Each is whole or fails, so a restore run again after
+// a failure puts the part back from the start.
 func (r *restorer) writeHomes() error {
 	k := r.config.kept
-	// Opened first, so a part that does not open empties nothing.
 	f, err := os.Open(r.snap.path("homes"))
 	if err != nil {
 		return err
@@ -125,11 +260,11 @@ func (r *restorer) writeHomes() error {
 	}
 	free := context.WithoutCancel(r.ctx)
 	writable := []string{keptRoot}
-	if err := r.runStack(free, stackCall{kept: true, writable: writable}, "find", keptRoot, "-mindepth", "1", "-delete"); err != nil {
+	if err := r.runStack(free, stackCall{kept: true, writable: writable, capabilities: keptClearCapabilities}, "find", keptRoot, "-mindepth", "1", "-delete"); err != nil {
 		f.Close()
 		return err
 	}
-	return r.runStack(free, stackCall{kept: true, writable: writable, stdin: f},
+	return r.runStack(free, stackCall{kept: true, writable: writable, capabilities: keptWriteCapabilities, stdin: f},
 		"tar", "-x", "-f", "-", "-C", keptRoot, "--numeric-owner", "--same-owner", "--same-permissions")
 }
 
@@ -145,28 +280,38 @@ func (u *updater) checkRoom() error {
 		bytes uint64
 	}
 	var needs []need
-	measure := func(what string, kept bool, paths ...string) error {
+	measured := true
+	measure := func(what string, kept bool, paths ...string) {
+		if !measured {
+			return
+		}
 		bytes, err := u.duThroughStack(kept, paths...)
 		if err != nil {
-			return fmt.Errorf("cyfr %s could not measure %s through the stack (%v); nothing was changed", u.command, what, err)
+			measured = false
+			fmt.Fprintf(u.out, "cyfr %s could not measure the room the snapshot needs (%v), so it goes on without that check.\n", u.command, err)
+			return
 		}
 		needs = append(needs, need{what, bytes})
-		return nil
 	}
 	if c.kept != nil {
-		if err := measure("the folders programs keep", true, keptRoot); err != nil {
-			return err
+		// A mount that is not there yet holds nothing, and a run on it
+		// would make it.
+		there, err := u.keptThere(u.ctx)
+		if err != nil {
+			return fmt.Errorf("%v; nothing was changed", err)
+		}
+		if there {
+			measure("the folders programs keep", true, keptRoot)
 		}
 	}
 	if c.storage == "local" {
-		if err := measure("the storage root", false, c.dataPath); err != nil {
-			return err
-		}
+		measure("the storage root", false, c.dataPath)
 	}
 	if c.adapter == "sqlite" && (c.storage != "local" || !underPath(c.dbReal, c.dataPath)) {
-		if err := measure("the database", false, c.dbReal); err != nil {
-			return err
-		}
+		measure("the database", false, c.dbReal)
+	}
+	if !measured {
+		return nil
 	}
 	var total uint64
 	for _, n := range needs {
@@ -195,24 +340,27 @@ func (u *updater) checkRoom() error {
 // duThroughStack answers how many bytes the container paths take on
 // their disks, each entry counted once (du -s -c), read through the stack:
 // the folders programs keep with kept, the cyfr service's mounts without.
+// du prints its total also when an entry vanished under it, which a
+// running program's files do, and exits non-zero then: a total printed is
+// the answer, whatever the exit.
 func (u *updater) duThroughStack(kept bool, paths ...string) (uint64, error) {
 	var last string
-	err := u.runStack(u.ctx, stackCall{kept: kept, consume: func(r io.Reader) error {
-		lines := bufio.NewScanner(io.LimitReader(r, 1<<20))
-		for lines.Scan() {
-			last = lines.Text()
+	var lines bytes.Buffer
+	err := u.runStack(u.ctx, stackCall{kept: kept, stderr: &lines, mayFail: true, consume: func(r io.Reader) error {
+		scan := bufio.NewScanner(io.LimitReader(r, 1<<20))
+		for scan.Scan() {
+			last = scan.Text()
 		}
-		return lines.Err()
+		return scan.Err()
 	}}, "du", append([]string{"-s", "-c", "-B1", "--"}, paths...)...)
-	if err != nil {
-		return 0, err
+	field, label, _ := strings.Cut(last, "\t")
+	if total, perr := strconv.ParseUint(field, 10, 64); perr == nil && label == "total" {
+		return total, nil
 	}
-	field, _, _ := strings.Cut(last, "\t")
-	bytes, err := strconv.ParseUint(field, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("du answered %q", last)
+	if err == nil {
+		err = errors.New("du printed no total")
 	}
-	return bytes, nil
+	return 0, u.keepToolLines(err, "measure of the room the snapshot needs", lines.Bytes())
 }
 
 // sizeWords is n bytes for reading: GiB with one decimal from 1 GiB on,

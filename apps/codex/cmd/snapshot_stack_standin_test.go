@@ -16,6 +16,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/cyfr/codex/internal/access"
@@ -93,15 +94,26 @@ func standInStackRead(ctx context.Context, c access.Call) (access.Result, error)
 		}
 		fmt.Fprintln(c.Stdout, real)
 	case "find":
-		err = v.find(c.Stdout, args)
+		if slices.Contains(args, "-regex") {
+			err = v.findLong(c.Stdout, args)
+		} else {
+			err = v.find(c.Stdout, args)
+		}
 	case "du":
 		err = v.du(c.Stdout, args)
 	case "tar":
-		err = v.tar(c.Stdout, args, stdin)
+		stderr := c.Stderr
+		if stderr == nil {
+			stderr = io.Discard
+		}
+		err = v.tar(c.Stdout, args, stdin, stderr)
 	default:
 		err = fmt.Errorf("the stand-in runs no %s", program)
 	}
 	if err != nil {
+		if c.Stderr != nil {
+			fmt.Fprintln(c.Stderr, err)
+		}
 		return access.Result{ExitCode: 2, Stderr: []byte(err.Error())}, nil
 	}
 	return access.Result{}, nil
@@ -303,7 +315,7 @@ func (v containerView) find(w io.Writer, args []string) error {
 // after -- or read NUL-separated from stdin (-T -), or the one member
 // last; --dereference follows a member that is a link, and
 // --no-recursion archives a directory alone.
-func (v containerView) tar(w io.Writer, args []string, stdin []byte) error {
+func (v containerView) tar(w io.Writer, args []string, stdin []byte, stderr io.Writer) error {
 	var members []string
 	base := "/"
 	if i := slices.Index(args, "-C"); i >= 0 {
@@ -339,6 +351,11 @@ func (v containerView) tar(w io.Writer, args []string, stdin []byte) error {
 			} else if link, err = os.Readlink(h); err != nil {
 				return err
 			}
+		}
+		if info.Mode()&fs.ModeSocket != 0 {
+			// GNU tar leaves a socket out, naming it on its standard error.
+			fmt.Fprintf(stderr, "tar: %s: socket ignored\n", name)
+			return nil
 		}
 		hdr, err := tar.FileInfoHeader(info, link)
 		if err != nil {
@@ -382,12 +399,45 @@ func (v containerView) tar(w io.Writer, args []string, stdin []byte) error {
 	return tw.Close()
 }
 
-// du writes what du -s -c -B1 -- PATHS writes: each path's bytes, its
-// files' sizes summed, then their total; or the scenario's du.out.
-func (v containerView) du(w io.Writer, args []string) error {
-	if canned, err := os.ReadFile(filepath.Join(os.Getenv("FAKE_DOCKER_DIR"), "du.out")); err == nil {
-		_, err = w.Write(canned)
+// findLong writes what find DIR -mindepth 1 -regextype posix-extended
+// -regex '.{N,}' -printf '%p\0' writes: every name under DIR of N bytes
+// or more.
+func (v containerView) findLong(w io.Writer, args []string) error {
+	re := args[slices.Index(args, "-regex")+1]
+	n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(re, ".{"), ",}"))
+	if err != nil {
+		return fmt.Errorf("the stand-in reads no regex %s", re)
+	}
+	h, err := v.host(args[0])
+	if err != nil {
 		return err
+	}
+	return filepath.WalkDir(h, func(p string, _ fs.DirEntry, err error) error {
+		if err != nil || p == h {
+			return err
+		}
+		rel, _ := filepath.Rel(h, p)
+		if name := path.Join(args[0], filepath.ToSlash(rel)); len(name) >= n {
+			fmt.Fprintf(w, "%s\x00", name)
+		}
+		return nil
+	})
+}
+
+// du writes what du -s -c -B1 -- PATHS writes: each path's bytes, its
+// files' sizes summed, then their total; or the scenario's du.out, then
+// its du.err on standard error and du.exit as a failure.
+func (v containerView) du(w io.Writer, args []string) error {
+	d := os.Getenv("FAKE_DOCKER_DIR")
+	if canned, err := os.ReadFile(filepath.Join(d, "du.out")); err == nil {
+		if _, err := w.Write(canned); err != nil {
+			return err
+		}
+		if _, err := os.Stat(filepath.Join(d, "du.exit")); err == nil {
+			said, _ := os.ReadFile(filepath.Join(d, "du.err"))
+			return errors.New(string(said))
+		}
+		return nil
 	}
 	i := slices.Index(args, "--")
 	var total int64
@@ -433,7 +483,7 @@ func standInArchive(t interface{ Fatal(...any) }, project string, names ...strin
 			stdin = append(append(stdin, rootRel(fields[4])...), 0)
 		}
 	}
-	if err := v.tar(&b, []string{"--no-recursion", "-T", "-"}, stdin); err != nil {
+	if err := v.tar(&b, []string{"--no-recursion", "-T", "-"}, stdin, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	return b.String()

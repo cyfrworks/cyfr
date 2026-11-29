@@ -477,6 +477,11 @@ type updater struct {
 	leaving  string
 	left     scaffoldRelease
 	snapshot string
+	// toolLog is the file a failed run through the stack writes its
+	// programs' own lines to (keepToolLines): beside the snapshot once
+	// there is one, beside the snapshot a restore puts back, else under
+	// backups/.
+	toolLog string
 	// scaffold is the release's scaffold, written only after the snapshot
 	// holds every file of it that it manages.
 	scaffold scaffoldRelease
@@ -1454,17 +1459,22 @@ func (u *updater) docker(ctx context.Context, stdin io.Reader, stdout io.Writer,
 func (u *updater) dockerRemoving(ctx context.Context, remove string, stdin io.Reader, stdout io.Writer, args ...string) error {
 	errOut := u.redactor().Writer(u.errOut)
 	defer errOut.Flush()
+	return u.dockerTo(ctx, remove, stdin, stdout, errOut, args...)
+}
+
+// dockerTo is dockerRemoving with the call's standard error into stderr.
+func (u *updater) dockerTo(ctx context.Context, remove string, stdin io.Reader, stdout, stderr io.Writer, args ...string) error {
 	switch {
 	case stdout != nil:
 	case sameWriter(u.out, u.errOut):
 		// One writer behind both, as exec gives a child's two streams one.
-		stdout = errOut
+		stdout = stderr
 	default:
 		out := u.redactor().Writer(u.out)
 		defer out.Flush()
 		stdout = out
 	}
-	res, err := u.engine.Docker().Run(ctx, access.Call{Args: args, Deadline: callDeadline(ctx), Stdin: stdin, Stdout: stdout, Stderr: errOut, RemoveOnEnd: remove})
+	res, err := u.engine.Docker().Run(ctx, access.Call{Args: args, Deadline: callDeadline(ctx), Stdin: stdin, Stdout: stdout, Stderr: stderr, RemoveOnEnd: remove})
 	return callFailure(u.redactor(), res, err)
 }
 

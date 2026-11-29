@@ -262,6 +262,7 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 		dir = abs
 	}
 	u.snapshot = dir
+	u.toolLog = dir + ".log"
 	fmt.Fprintf(u.out, "Taking a snapshot into %s...\n", dir)
 	c := u.config
 	var parts []string

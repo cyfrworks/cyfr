@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -74,15 +75,16 @@ type stackEntry struct {
 // paths call.writable writable, every other read only, and holds no
 // capability but writing past permissions, and is labelled the project's
 // (restoreWriteLabel), so a later restore of the project removes one an
-// earlier one left (removeLeftWrites). A run of the folders programs keep
-// (call.kept) mounts the Locus service's kept-homes mount alone, at
-// keptRoot, and a write of them holds keptWriteCapabilities.
+// earlier one left (removeLeftWrites); call.capabilities, when set, are
+// what it holds instead. A run of the folders programs keep (call.kept)
+// mounts the Locus service's kept-homes mount alone, at keptRoot. Each of
+// call.env is set in the run's environment.
 func stackRunArgs(name string, c *stackConfig, call stackCall, program string, args ...string) []string {
 	writable := call.writable
 	capabilities := []string{"DAC_READ_SEARCH"}
 	switch {
-	case writable != nil && call.kept:
-		capabilities = keptWriteCapabilities
+	case call.capabilities != nil:
+		capabilities = call.capabilities
 	case writable != nil:
 		capabilities = []string{"DAC_OVERRIDE"}
 	}
@@ -96,6 +98,9 @@ func stackRunArgs(name string, c *stackConfig, call stackCall, program string, a
 		run = append(run, "--cap-add", capability)
 	}
 	run = append(run, "--security-opt", "no-new-privileges", "--read-only")
+	for _, setting := range call.env {
+		run = append(run, "-e", setting)
+	}
 	if call.stdin != nil {
 		run = append(run, "-i")
 	}
@@ -153,12 +158,21 @@ func stackRunName(write bool) string {
 // none), the container paths of the mounts it writes (nil for a read,
 // which writes none), what consumes its standard output as it arrives
 // (nil discards it), and whether it runs on the folders programs keep
-// (kept) rather than the cyfr service's storage.
+// (kept) rather than the cyfr service's storage; the capabilities it holds
+// where they are not a read's or a write's own, the settings of its
+// environment, and stderr, where its programs' own lines go: they may name
+// what a person keeps, so they never reach the terminal. A failed run
+// writes them to the command's tool log (keepToolLines) unless the caller
+// takes them (mayFail).
 type stackCall struct {
-	stdin    io.Reader
-	writable []string
-	consume  func(io.Reader) error
-	kept     bool
+	stdin        io.Reader
+	writable     []string
+	consume      func(io.Reader) error
+	kept         bool
+	capabilities []string
+	env          []string
+	stderr       *bytes.Buffer
+	mayFail      bool
 }
 
 // runThroughStack is a read through the stack (runStack) whose standard
@@ -212,10 +226,14 @@ func (u *updater) runStack(base context.Context, call stackCall, program string,
 			defer context.AfterFunc(ctx, func() { closer.Close() })()
 		}
 	}
+	stderr := call.stderr
+	if stderr == nil {
+		stderr = &bytes.Buffer{}
+	}
 	pr, pw := io.Pipe()
 	ran := make(chan error, 1)
 	go func() {
-		err := u.dockerRemoving(ctx, name, stdin, pw, stackRunArgs(name, u.config, call, program, args...)...)
+		err := u.dockerTo(ctx, name, stdin, pw, &cappedWriter{b: stderr, n: toolLinesCap}, stackRunArgs(name, u.config, call, program, args...)...)
 		if err != nil {
 			pw.CloseWithError(runFailed{err})
 		} else {
@@ -265,12 +283,66 @@ func (u *updater) runStack(base context.Context, call stackCall, program string,
 	switch {
 	case err != nil && !errors.As(err, new(runFailed)):
 		return err
-	case runErr != nil && write:
-		return fmt.Errorf("the stack's %s through its image %s failed (%v)", what, u.config.image, runErr)
-	case runErr != nil:
-		return fmt.Errorf("the stack's %s through its image %s failed (%v); a stack that never ran may lack the image: run 'cyfr up' or 'docker compose pull cyfr' first", what, u.config.image, runErr)
+	case runErr == nil:
+		return nil
 	}
-	return nil
+	failed := fmt.Errorf("the stack's %s through its image %s failed (%v)", what, u.config.image, runErr)
+	if noImage(stderr.Bytes()) {
+		failed = fmt.Errorf("%w; this machine has no such image, as a stack that never ran may not: run 'cyfr up' or 'docker compose pull cyfr' first", failed)
+	}
+	if call.mayFail {
+		return failed
+	}
+	return u.keepToolLines(failed, what, stderr.Bytes())
+}
+
+// toolLinesCap bounds what a run's programs' own lines may take.
+const toolLinesCap = 1 << 20
+
+// cappedWriter keeps the first n bytes written to it and drops the rest.
+type cappedWriter struct {
+	b *bytes.Buffer
+	n int
+}
+
+func (w *cappedWriter) Write(p []byte) (int, error) {
+	if room := w.n - w.b.Len(); room > 0 {
+		w.b.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
+
+// noImage reports whether docker's lines say the run's image is not on
+// this machine.
+func noImage(lines []byte) bool {
+	return bytes.Contains(lines, []byte("No such image")) || bytes.Contains(lines, []byte("Unable to find image"))
+}
+
+// keepToolLines answers failed, with the run's programs' own lines, which
+// may name what a person keeps, written to the command's tool log at mode
+// 0600 and that file named, never the lines themselves.
+func (u *updater) keepToolLines(failed error, what string, lines []byte) error {
+	if len(lines) == 0 {
+		return failed
+	}
+	name := u.toolLog
+	if name == "" {
+		if err := os.Mkdir("backups", 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("%w; its programs' own lines could not be kept (%v)", failed, err)
+		}
+		abs, _ := filepath.Abs(filepath.Join("backups", "cyfr-"+u.command+"-"+updateNow().UTC().Format("20060102T150405Z")+".log"))
+		u.toolLog = abs
+		name = abs
+	}
+	f, err := os.OpenFile(name, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600)
+	if err == nil {
+		_, err = fmt.Fprintf(f, "== the stack's %s\n%s\n", what, u.redactor().Text(string(lines)))
+		err = errors.Join(err, f.Close())
+	}
+	if err != nil {
+		return fmt.Errorf("%w; its programs' own lines could not be kept (%v)", failed, err)
+	}
+	return fmt.Errorf("%w; its programs' own lines are in %s", failed, name)
 }
 
 // progress is when a run through the stack last took or gave bytes.

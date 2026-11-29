@@ -38,7 +38,7 @@ var restoreCmd = &cobra.Command{
 	Use:         "restore <snapshot>",
 	Annotations: map[string]string{dockerAnnotation: "yes"},
 	Short:       "Put a snapshot from backups/ back with the whole cluster stopped, and declare the restore",
-	Long: `Put back a snapshot 'cyfr update' took (backups/<timestamp>/) and declare the restore, so the next start suspends every credential the backup carried until its owner re-enables it.
+	Long: `Put back a snapshot 'cyfr update' took (backups/<timestamp>/) and declare the restore, so the next start suspends every credential the backup carried until its owner re-enables it, but for each program's own sign-in, which comes back live with the folders programs keep.
 
 1. Read the snapshot: snapshot.json must be there and say complete, its parts must be exactly what the directory holds, and its .env must be one cyfr can start CYFR from (no COMPOSE_* setting, and access settings that agree); an incomplete snapshot, a layout cyfr restore cannot invert or a .env cyfr refuses refuses before anything stops. So does a project directory or scaffold directory this account cannot write, and a scaffold file whose path leads outside the project.
 2. Take the stack's lock, finishing a change an interrupted command left; cancel a tailnet join that waits for approval; then stop this host's stack, timing each service.
@@ -97,6 +97,11 @@ const (
 // the access engine's .cyfr/: a node's keys stay out of every backup, and a
 // restored home's node is validated against its .env before Serve opens.
 var snapshotParts = []string{"database", "database-wal", "storage", "homes", "scaffold", "keyring", ".env", "compose"}
+
+// restoredSignIns is the declared restore's one exception, said once: a
+// program's own sign-in is no credential CYFR holds, so the restore cannot
+// suspend it, and it comes back live with the folder that holds it.
+const restoredSignIns = "Every program's sign-in in the folders programs keep is back as the snapshot held it, and works: one signed out since the snapshot is signed in again. Where a copy of the snapshot may be known, sign each program out at its provider and reset its folder (Reset folder on the program), then sign it in again."
 
 var restoreIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
@@ -374,6 +379,13 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 		return engineFailure(err)
 	}
 	r := &restorer{updater: updater{ctx: ctx, command: "restore", out: out, errOut: errOut, engine: e, head: head}, snap: snap, start: start}
+	// Beside the snapshot, not in it: a restore run again reads the
+	// snapshot's folder, which holds only its parts. Its name does not
+	// hold the snapshot's path, which .env's bar names and the redactor
+	// so blanks.
+	if abs, err := filepath.Abs(snap.dir); err == nil {
+		r.toolLog = filepath.Join(filepath.Dir(abs), "restore-"+filepath.Base(abs)+".log")
+	}
 	return r.run()
 }
 
@@ -476,6 +488,9 @@ func (r *restorer) run() error {
 		return fmt.Errorf("The restore %s is declared, but %s could not be taken out of .env (%v); take that line out of .env and start the stack with 'cyfr up'", r.restoreID, restoreBarrier, err)
 	}
 	fmt.Fprintf(r.out, "Declared restore %s; the first start suspends every credential the backup carried until its owner re-enables it.\n", r.restoreID)
+	if r.config.kept != nil {
+		fmt.Fprintln(r.out, restoredSignIns)
+	}
 	// The record of the machine's last tailnet join is this home's before
 	// the restore: the snapshot's .env names its own node, which the start
 	// validates against the machine before Serve opens.
@@ -974,7 +989,7 @@ func (r *restorer) readRestoredConfig() error {
 			return refuse("its %s is not the one the snapshot's keyring file (%s) holds; set it as that file holds it, so the restored data can be read", name, r.snap.path("keyring"))
 		}
 	}
-	if c.image == "" && (c.adapter == "sqlite" || c.storage == "local") {
+	if c.image == "" && (c.adapter == "sqlite" || c.storage == "local" || c.kept != nil) {
 		return refuse("the cyfr service names no image, through which cyfr restore writes its storage")
 	}
 	r.config = c
@@ -990,7 +1005,7 @@ func (r *restorer) readRestoredConfig() error {
 // snapshot, and the database's, holding the snapshot or lying inside it.
 func (r *restorer) checkLayout() error {
 	c := r.config
-	if c.storage != "local" && c.adapter != "sqlite" {
+	if c.storage != "local" && c.adapter != "sqlite" && c.kept == nil {
 		return nil
 	}
 	refuse := func(format string, args ...any) error {
@@ -1022,6 +1037,14 @@ func (r *restorer) checkLayout() error {
 	for _, m := range database {
 		if host := resolvedOr(m.Source); m.Type == "bind" && (within(snapshot, host) || within(host, snapshot)) {
 			return refuse("the SQLite database's files are on the host %s, which holds the snapshot or lies inside it, so their bytes cannot be replaced", host)
+		}
+	}
+	// The folders programs keep are emptied whole before they are written
+	// back: a bind that holds the project or the snapshot, or lies inside
+	// the snapshot, would lose them.
+	if k := c.kept; k != nil && k.mount.Type == "bind" {
+		if host := resolvedOr(k.mount.Source); within(project, host) || within(snapshot, host) || within(host, snapshot) {
+			return refuse("the folders programs keep are on the host %s, which holds the project or the snapshot, so they cannot be emptied and written back", host)
 		}
 	}
 	return nil
