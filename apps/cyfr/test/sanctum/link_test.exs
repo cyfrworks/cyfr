@@ -346,15 +346,25 @@ defmodule Sanctum.LinkTest do
       {:ok, _removed} = Arca.PairedClients.remove(actor(ada_athanor), relayed)
       {again, again_peer} = install!(ada, ada_athanor)
 
-      :ok = Link.channel_open("cyfr://link/1/4000/test")
+      # The link service's channel, as the tunnel listener serves it: its
+      # link, then a report of its peers, each with its path.
+      control = fn message, state ->
+        {:ok, state} =
+          CyfrWeb.Ingress.LinkControl.handle_in({Jason.encode!(message), opcode: :text}, state)
 
-      :ok =
-        Link.reconcile(%{
-          direct_peer => "direct",
-          relayed_peer => "relay",
-          again_peer => "relay",
-          hex(key()) => "relay"
-        })
+        state
+      end
+
+      reported = [
+        {direct_peer, "direct"},
+        {relayed_peer, "relay"},
+        {again_peer, "relay"},
+        {hex(key()), "relay"}
+      ]
+
+      {keys, paths} = Enum.unzip(reported)
+      state = control.(%{"type" => "link", "text" => "cyfr://link/1/4000/test"}, %{open: false})
+      _state = control.(%{"type" => "peers", "keys" => keys, "paths" => paths}, state)
 
       paths = fn ctx ->
         {:ok, listed} = Sanctum.Pairing.list(ctx)
