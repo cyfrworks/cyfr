@@ -728,3 +728,25 @@ func TestAHandleThatFailsWhileItsRunnerWritesOnIsReleased(t *testing.T) {
 	})
 	handleReleased(t, h, heard)
 }
+
+// A killed runner its keeper does not retire, whose channel then closes and
+// which sends its exit frame, is said unretired once and stays held: taint
+// leaves a runner already being ended alone, the one guard of that since the
+// callers' own checks went, as Elixir's taint_runner/4 does
+// (runner_pool.ex:795-796). (Round two of the review, its P9.)
+func TestAKilledRunnersLaterEndsArmNoSecondRetirementBound(t *testing.T) {
+	k := newPoolKeeper(t)
+	p := startPool(t, k, func(o *PoolOptions) { o.retireBound = 200 * time.Millisecond })
+	h := p.attached("ath_a", "exec_1")
+	k.neverRetired(h.ID(), func() {
+		p.pool.Taint(h.ID(), 0, "exec_1")
+		p.waitUntil("the runner tainted", func() bool { return p.state(h) == "tainted" })
+		p.say(h, "close")
+		p.frame(h, runnerwire.Exit{Runner: h.ID()})
+		time.Sleep(time.Second) // sleep-ok: five retirement bounds, in which a second bound armed by the close or the frame would be said
+		if n := p.unretiredLines(h.ID()); n != 1 {
+			t.Fatalf("the killed runner was said unretired %d times; once is the rule", n)
+		}
+		equal(t, "its state", p.state(h), "tainted")
+	})
+}

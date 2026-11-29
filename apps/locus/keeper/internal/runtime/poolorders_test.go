@@ -135,9 +135,11 @@ func (k *memKeeper) Spawn(req protocol.Request) (Spawn, error) {
 	case k.refuseCode != "" || len(k.spawns) >= k.uids:
 		k.refusals++
 		delete(k.places, req.Place)
+		// With no uid free the keeper answers capacity (uid_busy is a
+		// disk's uid's, which this keeper has none of).
 		code := k.refuseCode
 		if code == "" {
-			code = protocol.CodeUIDBusy
+			code = protocol.CodeCapacity
 		}
 		s.q = []keeperclient.Event{{Kind: keeperclient.EventRefused, Code: code}}
 		s.last = true

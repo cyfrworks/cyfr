@@ -366,7 +366,7 @@ func TestTheKeepersAskThatAKeptRunnerGiveWayReleasesItAndThePlaceWaitingIsAdmitt
 		return c
 	})
 	backends.write(t, placeLine("p1", "program", "ath_c", ""))
-	backends.expect(t, protocol.NewPlaced("p1", limitsOf(protocol.KindProgram, work).MemoryBytes))
+	backends.expect(t, protocol.NewPlaced("p1", limitsOf(protocol.KindProgram, work, admission.Processors[admission.Runner]).MemoryBytes))
 	ck.waitPlace(t, a.ID(), false, false)
 	counts(t, p, runners(1, 0, 0, 0))
 }
