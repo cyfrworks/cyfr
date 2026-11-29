@@ -44,8 +44,10 @@ type ServiceOptions struct {
 	Credentials Credentials
 	// Boot is this boot's id, which every assignment it takes names.
 	Boot string
-	// Keeper runs its runners.
-	Keeper Keeper
+	// Keeper runs its runners, each the program Command names
+	// (RunnerCommand when empty).
+	Keeper  Keeper
+	Command []string
 	// Host posts its runners' calls and its own reports; Count counts what
 	// it holds for them.
 	Host  *HostClient
@@ -233,7 +235,7 @@ func StartService(ctx context.Context, o ServiceOptions) (*Service, error) {
 		return host.reportEvents(ctx, c, boot, events, count, log)
 	}, wait, log)
 	po := PoolOptions{
-		ServiceID: c.ServiceID, Boot: boot, Keeper: o.Keeper,
+		ServiceID: c.ServiceID, Boot: boot, Keeper: o.Keeper, Command: o.Command,
 		Owner:  func(e PoolEvent) { s.box.Put(serviceMsg{pool: &e}) },
 		Events: s.events.Forward,
 		Relay:  RelayOptions{Host: host, Count: count}, WatchdogGrace: o.WatchdogGrace, IdleTTL: o.IdleTTL, Log: log,
