@@ -3,7 +3,7 @@
 
 defmodule Opus.ChargeTest do
   @moduledoc """
-  A spawn-shaped child under a known attempt charges the root's
+  A child under a known attempt, called or spawned, charges the root's
   reservation row whether or not the caller named the charge: the
   chain gives an unnamed one an identity and a pre-minted child id, and
   the row refuses the run when the reservation is full.
@@ -40,16 +40,18 @@ defmodule Opus.ChargeTest do
     {:ok, ctx: ctx, auth: auth, root_id: root_id, attempt: root_attempt.attempt}
   end
 
-  test "identify/1 names an unnamed spawn under its attempt and mints the child's id", %{
+  test "identify/1 names an unnamed child under its attempt and mints its id", %{
     attempt: attempt
   } do
-    opts = Charge.identify(ctx: nil, attempt: attempt, guest_fn: :spawn)
+    for guest_fn <- [:spawn, :call] do
+      opts = Charge.identify(ctx: nil, attempt: attempt, guest_fn: guest_fn)
 
-    assert %{id: "chg_" <> _, attempt: ^attempt, generation: 0, holder_execution_id: child} =
-             Keyword.fetch!(opts, :charge)
+      assert %{id: "chg_" <> _, attempt: ^attempt, generation: 0, holder_execution_id: child} =
+               Keyword.fetch!(opts, :charge)
 
-    assert child == Keyword.fetch!(opts, :execution_id)
-    assert String.starts_with?(child, "exec_")
+      assert child == Keyword.fetch!(opts, :execution_id)
+      assert String.starts_with?(child, "exec_")
+    end
 
     # A given identity and id are kept; no attempt, no identity.
     given = %{
@@ -61,11 +63,6 @@ defmodule Opus.ChargeTest do
 
     assert [charge: ^given] = Charge.identify(charge: given)
     assert [guest_fn: :spawn] = Charge.identify(guest_fn: :spawn)
-
-    # A synchronous call takes no charge, so it is given no identity to
-    # admit under.
-    assert [attempt: ^attempt, guest_fn: :call] =
-             Charge.identify(attempt: attempt, guest_fn: :call)
   end
 
   test "a full reservation refuses an unnamed spawn before anything runs", %{

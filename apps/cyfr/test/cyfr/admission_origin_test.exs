@@ -161,7 +161,8 @@ defmodule Cyfr.AdmissionOriginTest do
 
   def gate_in_chain(_conn) do
     ctx = scheduled()
-    lineage = AttemptFixtures.lineage!(ctx)
+    authority = granting()
+    lineage = AttemptFixtures.lineage!(ctx, %{authority: authority})
 
     {:ok, %{"origin" => seen}} =
       with_probe(fn ->
@@ -169,7 +170,7 @@ defmodule Cyfr.AdmissionOriginTest do
           Probe.tool(),
           Sanctum.Context.enter_guest(ctx),
           %{"action" => "peek", "origin" => "interactive"},
-          granting(),
+          authority,
           lineage: lineage
         )
       end)
@@ -182,7 +183,8 @@ defmodule Cyfr.AdmissionOriginTest do
       AttemptFixtures.attached!(
         ctx: scheduled(),
         authority: granting(),
-        component_ref: "#{@node}:0.1.0"
+        component_ref: "#{@node}:0.1.0",
+        reservation: true
       )
 
     answer =

@@ -223,14 +223,29 @@ defmodule Cyfr.Test.AttemptFixtures do
   origin, answered as `Sanctum.Gate.call_in_chain/5`'s `:lineage` — the
   execution as parent and root, and the attempt that owns it — with
   `extra` merged in. An in-chain call is admitted only under such an
-  attempt.
+  attempt. `extra[:authority]`, which is not merged, is the authority the
+  chain calls under: the root holds its budget's reservation, as every
+  root does, so each call it makes is charged to it; a reservation an
+  earlier root of the test holds for that budget stays the one charged.
   """
   @spec lineage!(Sanctum.Context.t(), map()) :: map()
   def lineage!(ctx, extra \\ %{}) do
+    {authority, extra} = Map.pop(extra, :authority)
+
     record =
       Record.new(ctx, "formula:local.lineage-fixture:0.1.0", %{}, component_type: :formula)
 
-    :ok = Record.write_started(ctx, record)
+    reservation =
+      case authority do
+        %Authority{budget: %Authority.Budget{id: id, cap: cap}} ->
+          if Arca.BudgetReservations.lookup(Sanctum.Context.actor(ctx), id) == nil,
+            do: %{budget_id: id, cap: cap}
+
+        nil ->
+          nil
+      end
+
+    :ok = Record.write_started(ctx, record, reservation: reservation)
 
     Map.merge(
       %{parent_execution_id: record.id, root_execution_id: record.id, attempt: record.attempt},

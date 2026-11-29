@@ -399,7 +399,8 @@ defmodule Opus.ArchiveFenceTest do
       guest: guest,
       authority: authority
     } do
-      assert {:ok, _status} = status(guest, authority, AttemptFixtures.lineage!(ctx))
+      assert {:ok, _status} =
+               status(guest, authority, AttemptFixtures.lineage!(ctx, %{authority: authority}))
     end
 
     test "refuses absent, partial or mismatched lineage, and a guest cannot supply it", %{
