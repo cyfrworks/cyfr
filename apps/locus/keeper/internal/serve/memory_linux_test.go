@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -568,13 +569,34 @@ func (k *keeper) failAtItsBound(t *testing.T, group *cgroup.Group, bound uint64)
 	k.awaitExit(t, writer)
 	// os.WriteFile opens a cgroup's file non-blocking, and the kernel then
 	// takes a lower memory.max without the reclaim and the OOM it needs.
+	// The kernel's reclaim and OOM also stop at a signal pending on the
+	// writing thread, a child's SIGCHLD or the runtime's own, and then
+	// count nothing: the bound is written on a thread of its own that
+	// blocks every signal.
 	set := func(bytes uint64) {
-		fd, err := unix.Open(filepath.Join(dir, "memory.max"), unix.O_WRONLY|unix.O_CLOEXEC, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer unix.Close(fd)
-		if _, err := unix.Write(fd, []byte(fmt.Sprint(bytes))); err != nil {
+		written := make(chan error, 1)
+		go func() {
+			// Never unlocked: the thread ends with this goroutine, and its
+			// mask with it.
+			runtime.LockOSThread()
+			var all unix.Sigset_t
+			for i := range all.Val {
+				all.Val[i] = ^uint64(0)
+			}
+			if err := unix.PthreadSigmask(unix.SIG_BLOCK, &all, nil); err != nil {
+				written <- err
+				return
+			}
+			fd, err := unix.Open(filepath.Join(dir, "memory.max"), unix.O_WRONLY|unix.O_CLOEXEC, 0)
+			if err != nil {
+				written <- err
+				return
+			}
+			defer unix.Close(fd)
+			_, err = unix.Write(fd, []byte(fmt.Sprint(bytes)))
+			written <- err
+		}()
+		if err := <-written; err != nil {
 			t.Fatal(err)
 		}
 	}
