@@ -1276,11 +1276,13 @@ func (r *restorer) putParts() error {
 // linkService is the compose service that runs the link, cyfr-link.
 const linkService = "link"
 
-// linkRegionScript writes its standard input over the file it is given,
-// as the link service writes its region (link's writeRegion): a file
-// beside it, synced, renamed into place, and the folder synced, so the
-// region is the one before or the snapshot's whole, never a part of it.
-const linkRegionScript = `set -e; umask 077; f="$1"; t="${f%/*}/.region-restore"; cat >"$t"; sync "$t"; mv -f "$t" "$f"; sync "${f%/*}"`
+// linkRegionScript writes the region it is given, its second argument,
+// over the file it is given, its first, as the link service writes its
+// region (link's writeRegion): a file beside it, synced, renamed into
+// place, and the folder synced, so the region is the one before or the
+// snapshot's whole, never a part of it; a run that fails part-way removes
+// the file beside it.
+const linkRegionScript = `set -e; umask 077; f="$1"; t="${f%/*}/.region-restore"; trap 'rm -f "$t"' EXIT; printf '%s\n' "$2" >"$t"; sync "$t"; mv -f "$t" "$f"; sync "${f%/*}"`
 
 // writeLinkRegion puts the snapshot's relay region where the restored
 // link service reads it (link.RegionFile), in place of this machine's:
@@ -1293,11 +1295,11 @@ const linkRegionScript = `set -e; umask 077; f="$1"; t="${f%/*}/.region-restore"
 func (r *restorer) writeLinkRegion() error {
 	ctx, cancel := r.detached(composeRunTimeout)
 	defer cancel()
-	args, err := r.composeArgs(ctx, "run", "--rm", "--no-deps", "-T", "--entrypoint", "sh", linkService, "-c", linkRegionScript, "sh", link.RegionFile)
+	args, err := r.composeArgs(ctx, "run", "--rm", "--no-deps", "-T", "--entrypoint", "sh", linkService, "-c", linkRegionScript, "sh", link.RegionFile, strconv.Itoa(r.snap.region))
 	if err != nil {
 		return err
 	}
-	if err := r.docker(ctx, strings.NewReader(strconv.Itoa(r.snap.region)+"\n"), nil, args...); err != nil {
+	if err := r.docker(ctx, nil, nil, args...); err != nil {
 		return fmt.Errorf("the link's relay region could not be written through the %s service (%v)", linkService, err)
 	}
 	return nil

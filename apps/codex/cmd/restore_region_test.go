@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -72,8 +73,8 @@ func TestRestorePutsTheLinksRegionBack(t *testing.T) {
 			if wrote < 0 || last < 0 || wrote < last || declared < wrote || started < declared {
 				t.Errorf("the region was not written after the other parts (%d after %d), before the declaration (%d) and the start (%d):\n%s", wrote, last, declared, started, strings.Join(log, "\n"))
 			}
-			if wrote >= 0 && !strings.HasSuffix(log[wrote], " sh "+link.RegionFile) {
-				t.Errorf("the region's write names %q, want the link service's own file", log[wrote])
+			if wrote >= 0 && !strings.HasSuffix(log[wrote], " sh "+link.RegionFile+" 7") {
+				t.Errorf("the region's write names %q, want the link service's own file and the snapshot's region", log[wrote])
 			}
 			if !strings.Contains(out, "Putting the link's relay region back...\n") {
 				t.Errorf("the restore did not say it puts the region back:\n%s", out)
@@ -193,4 +194,24 @@ func TestARestoreRefusedOrCutShortLeavesTheMachinesRegion(t *testing.T) {
 			t.Errorf("after the restore run again the link service reads region %d (%v), want 7", region, err)
 		}
 	})
+}
+
+// The region's script, cut short at its rename, leaves the folder as it
+// was: the region before whole, and no file beside it.
+func TestTheRegionsScriptRemovesItsFileWhenItFails(t *testing.T) {
+	folder, bin := t.TempDir(), t.TempDir()
+	region := filepath.Join(folder, filepath.Base(link.RegionFile))
+	if err := os.WriteFile(region, []byte("3\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "mv"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if out, err := exec.Command("sh", "-c", linkRegionScript, "sh", region, "7").CombinedOutput(); err == nil {
+		t.Fatalf("the script answered no failure:\n%s", out)
+	}
+	if entries, _ := os.ReadDir(folder); len(entries) != 1 || read(t, region) != "3\n" {
+		t.Errorf("the failed script left %d entries and the region %q, want the region before alone", len(entries), read(t, region))
+	}
 }

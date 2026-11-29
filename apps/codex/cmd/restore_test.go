@@ -107,8 +107,8 @@ if [ "$1" = compose ]; then
           if [ ! -f "$d/link-write.exit" ]; then
             volume="$d/volumes/${project}_link-state"
             mkdir -p "$volume"
-            path="${@: -1}"
-            sh -c "${@: -3:1}" sh "$volume/${path##*/}" || exit 1
+            path="${@: -2:1}"
+            sh -c "${@: -4:1}" sh "$volume/${path##*/}" "${@: -1}" || exit 1
           fi
           answer link-write ;;
       esac
