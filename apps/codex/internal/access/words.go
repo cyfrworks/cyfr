@@ -3,6 +3,8 @@
 
 package access
 
+import "strings"
+
 // Words are what a person reads for a head, each shown as before → after
 // when a change is previewed. None names a compose term. Private is the
 // address the server's own machine reaches it at, which every server has;
@@ -110,6 +112,10 @@ func (r *Refusal) Sentence() string {
 		}
 		return tailnet("CYFR_TAILNET_NODE_ID is missing")
 	case "access_domain_host_invalid":
+		if p["port"] == "443" {
+			name := strings.TrimSuffix(p["host"], ":443")
+			return "CYFR_BROWSER is `proxy`, but CYFR_HOST `" + p["host"] + "` writes out port 443, which a browser leaves out of the address, so no page's origin would match it. Run `cyfr access browser proxy --domain " + name + "`, which writes CYFR_HOST without the port."
+		}
 		return "CYFR_BROWSER is `" + p["browser"] + "`, but " + hostIs("CYFR_HOST is not set to") + " a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser " + p["browser"] + " --domain <your domain>`."
 	case "access_public_url_mismatch":
 		now := "it is not set"

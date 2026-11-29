@@ -1616,6 +1616,18 @@ defmodule Prima.Refusal do
     {:invalid_argument, tailnet_sentence(what)}
   end
 
+  # A proxy's host with the default port written out: the one fault a
+  # browser address of that host has, named with what to write instead.
+  defp row({:access_domain_host_invalid, %{browser: "proxy", host: host, port: "443"}})
+       when is_binary(host) do
+    name = String.replace_suffix(host, ":443", "")
+
+    {:invalid_argument,
+     "CYFR_BROWSER is `proxy`, but CYFR_HOST `#{host}` writes out port 443, which a browser " <>
+       "leaves out of the address, so no page's origin would match it. Run `cyfr access " <>
+       "browser proxy --domain #{name}`, which writes CYFR_HOST without the port."}
+  end
+
   defp row({:access_domain_host_invalid, %{browser: browser} = payload})
        when browser in ["domain", "proxy"] do
     what =
