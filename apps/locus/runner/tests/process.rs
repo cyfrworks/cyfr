@@ -685,6 +685,66 @@ fn guests_output_at_the_bound() {
 }
 
 #[test]
+fn a_guests_output_past_the_room_its_close_carries_fails_its_attempt_in_its_sentence() {
+    // formula_probe answers its one tool call's answer as its output. A
+    // complete's body, sealed, spans at most `MAX_BODY_BYTES` (1 MiB of
+    // base64url, about 768 KiB of JSON): an output of 700 KiB is recorded
+    // whole, and one of 800 KiB fails its attempt, which CYFR records, its
+    // complete never posted.
+    let probe = "apps/locus/test/support/runtime/test_wasm/formula_probe/formula_probe.wasm";
+    let steps = json!({"steps": [{"fn": "call",
+                                  "arg": {"tool": "compendium", "action": "search", "args": {}}}]});
+    let run = |bytes: usize| {
+        let job = Job::new("formula", probe, &steps.to_string())
+            .bound(json!({"max_concurrent_tasks": 1, "batch_timeout": "30s"}));
+        let mut service = Service::start();
+        service.assign(
+            &job,
+            Box::new(move |call, job| match call.op.as_str() {
+                "tool_call" => Reply::Ok(json!({"text": "x".repeat(bytes)})),
+                _ => standard(call, job),
+            }),
+        );
+        let frame = service.frame(SOON);
+        (service, job, frame)
+    };
+
+    let (service, job, frame) = run(700 * 1024);
+    assert_eq!(
+        frame,
+        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true})
+    );
+    assert!(service.calls_of("fail").is_empty(), "{:?}", service.ops());
+    let output = &service.calls_of("complete")[0].args["outcome"]["output"];
+    assert_eq!(
+        output["answers"][0]["output"]["text"]
+            .as_str()
+            .map(str::len),
+        Some(700 * 1024),
+        "{:?}",
+        service.ops()
+    );
+
+    let (service, job, frame) = run(800 * 1024);
+    assert_eq!(
+        frame,
+        json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": true})
+    );
+    assert!(
+        service.calls_of("complete").is_empty(),
+        "{:?}",
+        service.ops()
+    );
+    assert_eq!(
+        service.calls_of("fail")[0].args["outcome"],
+        json!({"attempt": job.attempt, "execution_id": job.execution_id, "fence": 2,
+               "abandoned": false, "status": "failed",
+               "error": "Component returned output too large to record: its close is past the \
+                         1048576 bytes a host call carries, about 768 KiB of JSON"})
+    );
+}
+
+#[test]
 fn a_guests_integer_past_cyfrs_bound_fails_its_attempt_clean_and_the_runner_runs_the_next() {
     // big_integer answers its input's length in nines. CYFR reads an
     // integer of at most `max_integer_chars` characters
