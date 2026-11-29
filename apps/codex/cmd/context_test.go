@@ -33,12 +33,12 @@ func TestValidateContextURL(t *testing.T) {
 }
 
 func TestIsLoopbackHost(t *testing.T) {
-	for _, h := range []string{"localhost", "127.0.0.1", "127.0.0.53", "::1"} {
+	for _, h := range []string{"localhost", "127.0.0.1", "127.0.0.53", "::1", "h-xeypbemm44chehc5.localhost", "Cyfr.LocalHost"} {
 		if !isLoopbackHost(h) {
 			t.Errorf("expected %q to be loopback", h)
 		}
 	}
-	for _, h := range []string{"cyfr.example.com", "10.0.0.1", "example.org"} {
+	for _, h := range []string{"cyfr.example.com", "10.0.0.1", "example.org", "localhost.example.com", "evil-localhost", "localhost.evil.com"} {
 		if isLoopbackHost(h) {
 			t.Errorf("expected %q to be non-loopback", h)
 		}
