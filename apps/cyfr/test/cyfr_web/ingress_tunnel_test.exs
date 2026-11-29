@@ -204,6 +204,40 @@ defmodule CyfrWeb.IngressTunnelTest do
 
   defp peer_header(peer), do: {"x-cyfr-link-peer", peer}
 
+  describe "the socket's folder" do
+    test "missing, not a folder, or not this server's to write refuses the boot in a " <>
+           "sentence naming it and what makes it, and a folder of its own passes",
+         %{path: path} do
+      dir = Path.dirname(path)
+      assert CyfrWeb.Ingress.tunnel_folder(path) == :ok
+
+      missing = Path.join([dir, "gone", "endpoint.sock"])
+      assert {:error, sentence} = CyfrWeb.Ingress.tunnel_folder(missing)
+
+      for words <-
+            [missing, Path.dirname(missing) <> ", does not exist", "/run/cyfr-link"] ++
+              ["outside the image", "Nothing started", "cyfr access link off"],
+          do: assert(sentence =~ words, words)
+
+      plain = Path.join(dir, "plain")
+      File.write!(plain, "")
+      assert {:error, sentence} = CyfrWeb.Ingress.tunnel_folder(Path.join(plain, "e.sock"))
+      assert sentence =~ plain <> ", is not a folder"
+
+      # Root writes any folder, so only another user is refused one.
+      {uid, 0} = System.cmd("id", ["-u"])
+
+      if String.trim(uid) != "0" do
+        closed = Path.join(dir, "closed")
+        File.mkdir_p!(closed)
+        File.chmod!(closed, 0o500)
+        on_exit(fn -> File.chmod(closed, 0o700) end)
+        assert {:error, sentence} = CyfrWeb.Ingress.tunnel_folder(Path.join(closed, "e.sock"))
+        assert sentence =~ closed <> ", is not this server's to write"
+      end
+    end
+  end
+
   describe "the peer header" do
     test "missing, doubled or malformed answers 400 link_peer_invalid, before any plug", %{
       path: path

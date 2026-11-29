@@ -187,6 +187,42 @@ defmodule CyfrWeb.Ingress do
     Supervisor.start_link([server], strategy: :one_for_one)
   end
 
+  @doc """
+  Whether the folder of the tunnel listener's socket `path` is there for
+  this server to make the socket in: `:ok`, or `{:error, sentence}`,
+  naming the folder and what makes it, with which the boot is refused
+  before anything starts (`Cyfr.Application`). The image makes it
+  (`/run/cyfr-link`), which the compose file shares with the link service;
+  a release run outside the image needs its operator to make it.
+  """
+  @spec tunnel_folder(Path.t()) :: :ok | {:error, String.t()}
+  def tunnel_folder(path) when is_binary(path) do
+    folder = Path.dirname(path)
+
+    # arca:bypass-ok=D — the folder of the tunnel listener's own Unix socket, an OS endpoint and no athanor's file.
+    case File.stat(folder) do
+      {:ok, %File.Stat{type: :directory, access: access}} when access in [:write, :read_write] ->
+        :ok
+
+      {:ok, %File.Stat{type: :directory}} ->
+        {:error, unfit_folder(path, folder, "is not this server's to write")}
+
+      {:ok, %File.Stat{}} ->
+        {:error, unfit_folder(path, folder, "is not a folder")}
+
+      {:error, _reason} ->
+        {:error, unfit_folder(path, folder, "does not exist")}
+    end
+  end
+
+  defp unfit_folder(path, folder, why) do
+    "CYFR_LINK is on, and the folder of the link's socket (CYFR_LINK_SOCKET, #{path}), " <>
+      "#{folder}, #{why}, so the endpoint could not listen for the link service. " <>
+      "Nothing started. The image makes it, /run/cyfr-link, which the compose file shares " <>
+      "with the link service; a release run outside the image needs its operator to make " <>
+      "it, writable by the user the server runs as, or run `cyfr access link off`."
+  end
+
   @doc false
   # Phoenix's adapter callback, `c:Phoenix.Endpoint.server_info/1`: the
   # loopback listener is Phoenix's own `{endpoint, :http}` child.
