@@ -1255,7 +1255,7 @@ func (r *restorer) restorePostgres() error {
 	defer cancel()
 	var stderr bytes.Buffer
 	res, err := r.engine.Docker().Run(ctx, access.Call{
-		Args:     []string{"run", "--rm", "-i", "--network", "host", r.pgImage(), "sh", "-c", restoreScript},
+		Args:     access.ContainerRun("--rm", "-i", "--network", "host", r.pgImage(), "sh", "-c", restoreScript),
 		Deadline: callDeadline(ctx),
 		Stdin:    io.MultiReader(pgURLInput(r.config.pgURL), dump),
 		Stdout:   io.Discard,

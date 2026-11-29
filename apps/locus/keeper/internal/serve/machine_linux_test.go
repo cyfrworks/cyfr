@@ -202,17 +202,21 @@ func TestARefusedChangeRefusesItsSessionAndAWithdrawnOneEndsTheVM(t *testing.T) 
 	k.guard.mu.Unlock()
 	k.place(t, "p-s3", "ath_a")
 	k.s.handleSpawn(k.c, k.spawnReq("s3", "p-s3", "vlt_a3", []string{"b.example.com"}))
-	if m := k.next(t); m["type"] != "error" || m["code"] != protocol.CodeGuardUnavailable {
-		t.Fatalf("a session whose route was withdrawn answered %v", m)
-	}
-	vmEventually(t, "the VM's end", f.ended)
-	// The first session ends as the VM's end.
-	var exited map[string]any
-	for exited == nil {
-		if m := k.next(t); m["type"] == "exited" && m["spawn_id"] == one {
+	// The refusal is the request's answer and the first session's end is
+	// the VM's: the keeper writes them from two places, in either order.
+	var refused, exited map[string]any
+	for refused == nil || exited == nil {
+		switch m := k.next(t); {
+		case m["type"] == "error":
+			refused = m
+		case m["type"] == "exited" && m["spawn_id"] == one:
 			exited = m
 		}
 	}
+	if refused["code"] != protocol.CodeGuardUnavailable {
+		t.Fatalf("a session whose route was withdrawn answered %v", refused)
+	}
+	vmEventually(t, "the VM's end", f.ended)
 	if exited["signal"] != "SIGKILL" {
 		t.Fatalf("a session of a VM whose route was withdrawn exited %v", exited)
 	}

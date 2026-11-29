@@ -98,11 +98,15 @@ export function passkeys(credentials, rpId, {limit = LIMIT_MS, timers = globalTh
 
     /**
      * A new discoverable passkey for the account whose identifier's digest
-     * bytes are `userId`, shown as `name`. Resolves to its raw credential
-     * id, its 65-byte P-256 point and, when the browser reports one, its
-     * maker's `aaguid`; rejects for any other algorithm.
+     * bytes are `userId`, shown as `name`. An authenticator keeps one such
+     * passkey per host and `userId` and overwrites it with a new one (CTAP
+     * 2.1 §6.1.2 step 17), so `exclude`, raw credential ids, names the
+     * passkeys an authenticator must refuse to replace: one that holds any
+     * of them refuses with an `InvalidStateError`. Resolves to its raw
+     * credential id, its 65-byte P-256 point and, when the browser reports
+     * one, its maker's `aaguid`; rejects for any other algorithm.
      */
-    async create({userId, name, challenge}) {
+    async create({userId, name, challenge, exclude = []}) {
       const credential = await within(limit, timers, (signal) => credentials.create({
         signal,
         publicKey: {
@@ -110,6 +114,7 @@ export function passkeys(credentials, rpId, {limit = LIMIT_MS, timers = globalTh
           rp: {id: rpId, name: "CYFR"},
           user: {id: userId, name, displayName: name},
           pubKeyCredParams: [{type: "public-key", alg: ES256}],
+          excludeCredentials: exclude.map((id) => ({type: "public-key", id})),
           authenticatorSelection: {residentKey: "required", requireResidentKey: true, userVerification: "required"},
           attestation: "none"
         }
