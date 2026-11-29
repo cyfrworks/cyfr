@@ -1,6 +1,6 @@
 # CYFR architecture
 
-This document outlines CYFR's architecture in the present tense of its end state: the layers, what each part owns, how the parts talk, the guarantees two or more parts keep, and why. A **Not built yet** line names what the code lacks, so a sentence without one describes the code as built. A sentence belongs here only if it says who owns a thing, who may reach or trust whom, which channel joins two parts, or a guarantee two parts must both keep; the rest lives once, in its owner's documentation. Names, directories, binaries and prefixes are in [`README.md`'s glossary](README.md#glossary).
+This document outlines CYFR's architecture in the present tense of its end state, and why. A **Not built yet** line names what the code lacks, so a sentence without one describes the code as built. A sentence belongs here only if it says who owns a thing, who may reach or trust whom, which channel joins two parts, or a guarantee two parts must both keep; the rest lives once, in its owner's documentation. Names, directories, binaries and prefixes are in [`README.md`'s glossary](README.md#glossary).
 
 ## 1. Purpose and principles
 
@@ -75,7 +75,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 - Supervision, boot, the cell claim and the composition root.
 - The bus (`Cyfr.Bus`), the telemetry bridge, configuration, the addresses and platform settings (§6.8).
-- The endpoint: the listener that accepted a request is its ingress and address, never a header (`CyfrWeb.Ingress`).
+- The endpoint: the listener that accepted a request is its ingress and address, never a header (`CyfrWeb.Ingress`). The tunnel listener serves a peer on the device list or, before a first person, setup alone (`Sanctum.Link`).
 - The admission roster of every path an intent enters by (`Cyfr.Admission`) and the boundary catalog (`Cyfr.Boundaries`). *Not built yet:* the local socket and the compositor, which the roster declares and defers.
 
 ### Compendium: components
@@ -144,6 +144,7 @@ Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `locus` (`prima`, 
 | After a commit | An event on the bus, which never grants authority |
 | A surface acting | A declared operation through the gate, or a call that decides for itself, as sign-in does (§5.3) |
 | A surface reading | Domain facades under the caller's context, never a security row |
+| The link service and the endpoint | A WebSocket, `cyfr-link-control/v1` |
 | The trust island and the control plane | A signed, versioned protocol whose shapes live in Prima; to a program's driver, Opus's own brain wire or browser framing |
 
 Telemetry becomes a bus message only through Host's bridge.
@@ -207,7 +208,7 @@ A credential a component uses lives in one vault entry bound to its destination.
 
 ### 5.6 Egress
 
-Guest egress is a HostAPI operation: Opus decides it under the attempt's authority, never resolving a host that authority refuses, and pins the address and every redirect. The control plane's own outbound calls are an inventory, and an owner's call to an outside service goes through Sanctum's pinned transport.
+Guest egress is a HostAPI operation: Opus decides it under the attempt's authority, never resolving a host that authority refuses, and pins the address and every redirect. The control plane's own outbound calls and the link service's are inventories, and an owner's call to an outside service goes through Sanctum's pinned transport.
 
 ### 5.7 Isolation of untrusted processes
 
@@ -251,7 +252,7 @@ One baseline migration is the schema, on both adapters alike, and a database run
 
 ### 6.8 Configuration and settings
 
-Configuration is parsed explicitly, and an invalid security-relevant value is refused. An unreadable settings store refuses the boot. Beside the private address, the browser address is a deployment setting the listeners, exposure and proxy trust follow (`Cyfr.RuntimeConfig`): only the machine's own `cyfr` writes it, and the boot refuses a setting that contradicts it.
+Configuration is parsed explicitly, and an invalid security-relevant value is refused. An unreadable settings store refuses the boot. Beside the private address, the browser address and the link are deployment settings the listeners, exposure and proxy trust follow (`Cyfr.RuntimeConfig`): only the machine's own `cyfr` writes it, and the boot refuses a setting that contradicts it.
 
 ### 6.9 Backup, runtime and budgets
 
@@ -279,7 +280,7 @@ Prism is one screen in two layers: the desktop and its apps, tinctures in frames
 - The glass is the client: display, input and one key of its person's account that it never exports.
 - A hub is the always-on home of shared threads, and a door is a home's own rule for whom it admits (`Sanctum.Door`).
 - Home, glass, hub, cell, node and door are this document's words, and nothing a person reads uses them (`scripts/ci/vocabulary.sh`).
-- Every wire between homes names its version, and CYFR has no relay.
+- Every wire between homes names its version; the link uses Tailscale's relays.
 - *Not built yet:* replicas and their journal, home transfer, the hub as a model provider and as a standby, push delivery to a glass, notices and their read state across homes, and the governance floor over an export of a shared thread.
 
 **Why.** A decision about an athanor is made in one place, so no node acts for a home because a lease looks expired or a clock says it is lost.

@@ -5,7 +5,34 @@
 // `cyfr init` mints, and the private name and address its public half
 // gives the server. tests/fixtures/link.json binds it to
 // Cyfr.RuntimeConfig (private_name/1, resolve_link/3), which derives the
-// same name from the same key.
+// same name from the same key. It also holds the link service, cyfr-link
+// (Serve), and the grammar of the link and of an installation's request.
+//
+// The link service's outbound calls, the whole of the pinned tailcat
+// library's network use, are its own inventory beside the control
+// plane's (Sanctum.Egress):
+//   - at every start, a fetch of https://tailcat.dev/derpmap.json, Tailscale's
+//     relay regions (a DNS lookup; HTTPS_PROXY is honoured);
+//   - at a first start with no CYFR_LINK_REGION, STUN over IPv4 and IPv6
+//     to every region, falling back to an HTTPS /derp/latency-check and an
+//     ICMP echo per region;
+//   - while it runs, the chosen region alone: its relay on 443, STUN every
+//     20 to 26 seconds while a peer is connected, and a network check every
+//     5 minutes and on a network change;
+//   - after a failed DNS lookup alone, a cloud resolver fallback that can
+//     ask 169.254.169.254 on Azure, Hyper-V or old GCP.
+//
+// Never a control plane, a log upload, an update check or a metrics
+// upload: the image builds it with tailcat's build tags, which leave out
+// captive portal detection, log upload, client metrics and the port
+// mapper. An admitted peer is told the public address and port the relay's
+// STUN sees and never this container's own interface addresses: the
+// compose file runs the service with TS_DEBUG_OMIT_LOCAL_ADDRS=true, which
+// drops magicsock's EndpointLocal kind alone. So two devices on the same
+// network as the server meet through the relay or the router's public
+// address, never directly. The library registers /debug/pprof and
+// /debug/vars on Go's default mux, which the service never serves; it
+// keeps no state on disk and makes no TUN device, route or firewall rule.
 package link
 
 import (

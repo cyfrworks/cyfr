@@ -75,6 +75,19 @@ The app never gives a page your camera, microphone, screen or other devices.
 
 ---
 
+## The Link
+
+`cyfr init` turns on this CYFR's link (`CYFR_LINK=on` in `.env`): a private way in for installations of the CYFR app from any network, with no browser address and no Tailscale account. The link service (the compose service `link`) holds this CYFR's end, reaches out through Tailscale's free relays and opens no port. `cyfr up` prints the link, `cyfr://link/…`, and its QR code, the setup link's while no one is set up here; `cyfr access link show` prints them again, `cyfr access link off` and `on` turn the link off and on, and `cyfr access link rotate` gives this CYFR a new key, which is a new private address and a new link to give every installation.
+
+- **Only the device list connects.** An installation reaches this CYFR through the link only while it is on the device list, under **Devices** in Prism's shell, shown as **CYFR app** and its code. Every other installation is refused, with the same answer for every page. Before anyone is set up here, any installation is served setup and sign-in alone, and the installation the first person sets up through is put on their list.
+- **Allowing one.** An installation the link refuses asks with a request, `cyfr-join/1/` and 64 characters, and a 16-character code with an 8-character check beside it. Under **Devices**, paste the request, or type the code. A typed code is looked up once among the installations that asked in the last two minutes, and **Devices** shows its check: allow it only if the installation in front of you shows the same check. Allowing needs a fresh confirmation. A code two installations share allows neither, and both must ask again: paste the request instead.
+- **Removing one.** **Remove from this CYFR** on an installation ends every session and certificate that came through it and closes its connections at once. A device of yours that came only through it is removed too. The installation stays out until **Allow again**, after which its request can be allowed again.
+- **Inviting someone who uses the app.** An invitation form shows this CYFR's link to send them first. Their app shows its request; paste it into the form, and the invitation link you get is this CYFR's link with the invitation, admitting that installation alone. Using the invitation puts it on their device list.
+- **What an admitted installation learns.** The public address and port this CYFR's relay sees, never this CYFR's addresses on your network. Two devices on the same network as this CYFR still meet through the relay or the router's public address, never directly.
+- **After a restore** no installation is on any list. Sign in on this CYFR's own machine and allow them again.
+
+---
+
 ## Staying Connected
 
 A device certificate is one CYFR's own word that a device of your account is admitted there. It names the device's key, its client there, your account and the athanor, and that CYFR signs it with a key of its own that no other CYFR reads.
