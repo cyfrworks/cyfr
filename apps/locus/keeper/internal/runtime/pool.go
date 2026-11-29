@@ -33,6 +33,9 @@ const (
 	// maxBackoff is the longest of those waits, which double from
 	// refillBackoff.
 	maxBackoff = 30 * time.Second
+	// poolAskWait is how long the pool waits for the keeper's answer to its
+	// runner pool's size, the keeper client's bound for a pool.
+	poolAskWait = 5 * time.Second
 )
 
 // PoolOptions are what a pool is started with.
@@ -284,10 +287,13 @@ type poolTimer struct {
 
 // StartPool asks the keeper for its runner pool's size, the pool's uid
 // budget, and starts the pool, which spawns the warm floor's runners at
-// once. A keeper that refuses the ask, or a context that ends first, starts
-// no pool. The pool ends with ctx.
+// once. A keeper that refuses the ask, does not answer it within
+// poolAskWait, or a context that ends first, starts no pool. The pool ends
+// with ctx.
 func StartPool(ctx context.Context, o PoolOptions) (*Pool, error) {
-	reply, err := o.Keeper.Ask(ctx, protocol.Request{Type: protocol.TypePool, Pool: RunnerPool})
+	ask, cancel := context.WithTimeout(ctx, poolAskWait)
+	reply, err := o.Keeper.Ask(ask, protocol.Request{Type: protocol.TypePool, Pool: RunnerPool})
+	cancel()
 	if err != nil {
 		return nil, fmt.Errorf("runtime: the keeper's %s pool: %w", RunnerPool, err)
 	}
@@ -1054,7 +1060,11 @@ func (s *poolState) spawn() *pooled {
 // newRunnerID is a runner's id, as Prima.UUID7.generate_id("runner") makes
 // one: "runner_" and a UUID of version 7, its first 48 bits the Unix
 // milliseconds and the rest random.
-func newRunnerID() string {
+func newRunnerID() string { return newID("runner") }
+
+// newID is a fresh id of prefix: the prefix, an underscore and a UUID
+// version 7 (Prima.UUID7.generate_id/1).
+func newID(prefix string) string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		panic(err)
@@ -1065,5 +1075,5 @@ func newRunnerID() string {
 	b[6] = b[6]&0x0f | 0x70
 	b[8] = b[8]&0x3f | 0x80
 	h := hex.EncodeToString(b[:])
-	return "runner_" + h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+	return prefix + "_" + h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }
