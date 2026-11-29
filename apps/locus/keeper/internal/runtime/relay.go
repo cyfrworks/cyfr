@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	goruntime "runtime"
+	"sync"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/frame"
@@ -109,7 +110,9 @@ var (
 // the runner's own close, its panic) is its abnormal end, given as cause,
 // which fails a runner still running.
 type relay struct {
-	in   *mailbox[relayIn]
+	in *mailbox[relayIn]
+	// done closes once nothing of the relay runs: its goroutine and its
+	// fetches' workers, whose context its end cancels first.
 	done chan struct{}
 	// cause is why it ended, nil for its ordinary end; set before done
 	// closes.
@@ -152,6 +155,7 @@ type relayState struct {
 	attempts map[string]*bound
 	calls    map[*poster]bool
 	fetches  map[uint64]*fetch
+	workers  sync.WaitGroup
 }
 
 func startRelay(p RelayParams) *relay {
@@ -189,6 +193,7 @@ func (r *relay) bind(b *binding) error {
 // run is the relay's goroutine. A panic in it is its abnormal end.
 func (s *relayState) run(cancel context.CancelFunc) {
 	defer close(s.r.done)
+	defer s.workers.Wait()
 	defer cancel()
 	defer func() {
 		if r := recover(); r != nil {

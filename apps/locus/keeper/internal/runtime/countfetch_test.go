@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	goruntime "runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -266,42 +267,98 @@ func TestGuestsThatStopReadingLeaveTheLargestHostCallAnswerItsRoom(t *testing.T)
 		o.Limits = map[string]any{"timeout": "90s", "max_response_size": 4 * size}
 		o.Timeout = 2 * time.Minute
 	}
+	// Each fetch's worker is named by the fetch it tells for, so the
+	// barrier below counts each fetch once, by its own worker.
+	tellers := map[int64]stoppedFetch{}
+	var tellersMu sync.Mutex
+	hook := func(relay *relay, re uint64) {
+		tellersMu.Lock()
+		tellers[goroutineID()] = stoppedFetch{relay, re}
+		tellersMu.Unlock()
+	}
+	workerTells.Store(&hook)
+	t.Cleanup(func() { workerTells.Store(nil) })
 	type stopped struct {
-		r    *relayRig
-		refs []uint64
+		r      *relayRig
+		refs   []uint64
+		window int
 	}
 	var all []stopped
-	for i := range 3 {
-		r := fetchRigOn(t, host, count, limits)
-		var refs []uint64
-		for j := range runnerwire.MaxFetches {
-			refs = append(refs, r.attached("call_"+string(rune('a'+i))+string(rune('a'+j)), "GET", "https://api.test/x", nil, nil))
-		}
-		all = append(all, stopped{r, refs})
-	}
-	for range 2 {
-		r := fetchRigOn(t, host, count, limits)
-		var refs []uint64
-		for range 8 {
-			refs = append(refs, r.fetch(r.pin(up.url("/big"), "fetch", ""), "GET", "/big", nil, nil))
-		}
-		all = append(all, stopped{r, refs})
-	}
-	// Every fetch reads what its window and the count let it, the runner
-	// granting nothing back: then each fetch's worker is parked, once,
-	// either handing the relay what is past its window or waiting for its
-	// room, and each fetch is counted once, by its worker.
 	last := ""
 	defer func() {
 		if t.Failed() {
 			t.Logf("at the last look: %s", last)
 		}
 	}()
-	waitFor(t, func() bool {
-		workers, parked := fetchWorkers()
-		last = fmt.Sprintf("%d workers, %d parked, the count holding %d", workers, parked, count.Held())
-		return workers == 3*runnerwire.MaxFetches+2*8 && parked == workers
-	})
+	// Every fetch has read its window or its worker waits for room, each
+	// fetch counted once (Locus.Runtime.RelayCountTest's settled/1): a
+	// fetch past its window holds what is past it until its guest reads,
+	// and a fetch short of it can be held only by the count. A worker
+	// handing the relay a word short of its window is on its way, not
+	// settled.
+	settle := func() {
+		t.Helper()
+		waitFor(t, func() bool {
+			states := workerStates()
+			tellersMu.Lock()
+			defer tellersMu.Unlock()
+			named := map[stoppedFetch]int64{}
+			for gid, f := range tellers {
+				named[f] = gid
+			}
+			done, total, unnamed := 0, 0, 0
+			for _, s := range all {
+				s.r.drain()
+				for _, re := range s.refs {
+					total++
+					gid, told := named[stoppedFetch{s.r.relay, re}]
+					switch {
+					case s.r.received(re) >= s.window:
+						done++
+					case told && states[gid] == "ask":
+						done++
+					case !told:
+						unnamed++
+					}
+				}
+			}
+			// A worker that has told nothing is short of its window, and
+			// settled only waiting for its room.
+			waiting := 0
+			for gid, state := range states {
+				if _, told := tellers[gid]; !told && state == "ask" {
+					waiting++
+				}
+			}
+			last = fmt.Sprintf("%d of %d settled, %d told nothing and %d of those wait, the count holding %d",
+				done, total, unnamed, waiting, count.Held())
+			return done+unnamed == total && waiting == unnamed
+		})
+	}
+	// The pinned fetches first, then the attached ones, each until it
+	// settles: past their windows they hold more than the asks that leave
+	// room may (a piece and its read-ahead, a frame each), so some wait
+	// for room, and a piece or a frame that took the answers' room would
+	// starve the answer.
+	for range 2 {
+		r := fetchRigOn(t, host, count, limits)
+		var refs []uint64
+		for range 8 {
+			refs = append(refs, r.fetch(r.pin(up.url("/big"), "fetch", ""), "GET", "/big", nil, nil))
+		}
+		all = append(all, stopped{r, refs, runnerwire.InitialCredit})
+	}
+	settle()
+	frameBytes := len(frames[0])
+	for i := range 3 {
+		r := fetchRigOn(t, host, count, limits)
+		var refs []uint64
+		for j := range runnerwire.MaxFetches {
+			refs = append(refs, r.attached("call_"+string(rune('a'+i))+string(rune('a'+j)), "GET", "https://api.test/x", nil, nil))
+		}
+		all = append(all, stopped{r, refs, runnerwire.InitialCredit - frameBytes})
+	}
+	settle()
 	status := toolCall(all[0].r)
 	if status != 200 {
 		t.Fatalf("the largest answer was answered %d beside guests that stopped reading, the count holding %d", status, count.Held())
@@ -388,6 +445,7 @@ func TestTheServicesOwnCallsAnswersWaitForRoom(t *testing.T) {
 // for its head, or for an attached fetch's frame, which is given back.
 func TestOneFetchWorkersAbnormalEndEndsItAloneFetchFailed(t *testing.T) {
 	up := serveUpstream(t, reached)
+	t.Cleanup(func() { workerTells.Store(nil) })
 	for _, attached := range []bool{false, true} {
 		r := newFetchRig(t)
 		if attached {
@@ -397,12 +455,13 @@ func TestOneFetchWorkersAbnormalEndEndsItAloneFetchFailed(t *testing.T) {
 		sibling := r.pin(up.url("/two"), "fetch", "")
 		target := r.end.sent
 		held := make(chan int64, 1)
-		workerTells = func(re uint64) {
-			if re == target {
+		hook := func(relay *relay, re uint64) {
+			if relay == r.relay && re == target {
 				held <- r.count.Held()
 				panic("a fetch worker's failure")
 			}
 		}
+		workerTells.Store(&hook)
 		var one uint64
 		if attached {
 			one = r.attached("call_one", "GET", "https://api.test/one", nil, nil)
@@ -413,7 +472,7 @@ func TestOneFetchWorkersAbnormalEndEndsItAloneFetchFailed(t *testing.T) {
 		if got := r.read(one, true); got.end != "fetch_failed" {
 			t.Fatalf("the failed worker's fetch ended %q", got.end)
 		}
-		workerTells = nil
+		workerTells.Store(nil)
 		if got := r.read(two, true); got.end != "" || string(got.body) != "reached /two" {
 			t.Fatalf("its sibling ended %q", got.end)
 		}
@@ -425,7 +484,6 @@ func TestOneFetchWorkersAbnormalEndEndsItAloneFetchFailed(t *testing.T) {
 		}
 		waitFor(t, func() bool { return r.count.Held() == 0 })
 	}
-	t.Cleanup(func() { workerTells = nil })
 }
 
 // Answers asking together for several times the count are each answered
@@ -544,20 +602,47 @@ func TestAnOwnCallsAnswerHoldsItsRoomUntilItIsRead(t *testing.T) {
 	waitFor(t, func() bool { return r.count.Held() == 0 })
 }
 
-// fetchWorkers is how many fetch workers run, and how many of them are
-// parked handing the relay a word or waiting for the count's room: one
-// goroutine a fetch, each in one place.
-func fetchWorkers() (workers, parked int) {
+// stoppedFetch is a fetch by its relay and its seq.
+type stoppedFetch struct {
+	relay *relay
+	re    uint64
+}
+
+// workerStates is each fetch worker's goroutine and where it is parked:
+// ask, waiting for the count's room; tell, handing its relay a word; or
+// running.
+func workerStates() map[int64]string {
 	buf := make([]byte, 1<<24)
+	states := map[int64]string{}
 	for _, g := range strings.Split(string(buf[:goruntime.Stack(buf, true)]), "\n\n") {
 		if !strings.Contains(g, "internal/runtime.(*relayState).pinnedFetch(") &&
 			!strings.Contains(g, "internal/runtime.(*relayState).attachedFetch(") {
 			continue
 		}
-		workers++
-		if strings.Contains(g, "internal/runtime.(*relayState).tell(") || strings.Contains(g, "internal/runtime.(*Count).ask(") {
-			parked++
+		state := "running"
+		switch {
+		case strings.Contains(g, "internal/runtime.(*Count).ask("):
+			state = "ask"
+		case strings.Contains(g, "internal/runtime.(*relayState).tell("):
+			state = "tell"
 		}
+		states[stackID(g)] = state
 	}
-	return workers, parked
+	return states
+}
+
+// goroutineID is the calling goroutine's id, as its stack names it.
+func goroutineID() int64 {
+	buf := make([]byte, 64)
+	return stackID(string(buf[:goruntime.Stack(buf, false)]))
+}
+
+// stackID is the id a goroutine's stack begins with: goroutine N [...].
+func stackID(stack string) int64 {
+	fields := strings.Fields(stack)
+	if len(fields) < 2 {
+		return -1
+	}
+	id, _ := strconv.ParseInt(fields[1], 10, 64)
+	return id
 }

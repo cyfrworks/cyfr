@@ -29,7 +29,7 @@ const httpsLeafEnv = "RUNTIME_TEST_HTTPS_LEAF"
 
 // A fetch over https is carried whole, and its headers are the ones the
 // same answer over http gives, in the same order: nothing of the answer is
-// read below TLS. The upstream's certificate is signed by a CA of the
+// read below TLS; and its target goes out as over http. The upstream's certificate is signed by a CA of the
 // test's own, which the test trusts by running again in a process of its
 // own with SSL_CERT_FILE naming it, since a process reads the system's
 // roots once.
@@ -73,6 +73,18 @@ func TestAnHTTPSFetchIsCarriedWholeWithTheHeadersOfHTTP(t *testing.T) {
 	}
 	if heads[0] != heads[1] || heads[0] != "alpha: 2, alpha: 4, content-length: 1048576, mid: 3, zeta: 1" {
 		t.Fatalf("the headers over http %q, over https %q", heads[0], heads[1])
+	}
+	// Over https as over http, a path that begins with slashes goes out as
+	// written, in origin form, never naming another host.
+	u := serveRaw(t, "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok", over)
+	for _, path := range []string{"////evil.test/x", "/////evil.test/x", "//x//evil.test/p", "//evil.test/x"} {
+		r := newFetchRig(t)
+		before := len(u.requests())
+		got := r.read(r.fetch(r.pin(u.url("https", "/"), "fetch", ""), "GET", path, nil, nil), true)
+		seen := u.requests()[before:]
+		if got.end != "" || len(seen) != 1 || !strings.HasPrefix(seen[0], "GET "+path+" HTTP/1.1\r\nHost: api.test:") {
+			t.Fatalf("over https %s ended %q, the upstream saw %q", path, got.end, seen)
+		}
 	}
 }
 

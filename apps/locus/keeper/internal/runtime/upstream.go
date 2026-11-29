@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -127,10 +128,20 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 	if err != nil {
 		return "http_error"
 	}
-	// The target goes out as written: Opaque is written as it is, where a
-	// path is escaped again.
-	request.URL.Path, request.URL.Opaque, request.URL.RawQuery = "", target.path, target.query
-	request.URL.ForceQuery = false
+	// The target goes out in origin form, the path as written in RawPath
+	// beside its reading: an Opaque that begins with two slashes is written
+	// as an absolute target naming another host. Whatever Go's client would
+	// write is checked against the guest's bytes, and a target it would
+	// write otherwise is refused, never rewritten.
+	decoded, err := url.PathUnescape(target.path)
+	if err != nil {
+		return "http_error"
+	}
+	request.URL.Opaque, request.URL.Path, request.URL.RawPath = "", decoded, target.path
+	request.URL.RawQuery, request.URL.ForceQuery = target.query, false
+	if request.URL.RequestURI() != target.String() {
+		return "http_error"
+	}
 	request.Host = network.HostHeader(pin.Scheme, host, strconv.Itoa(pin.Port))
 	for _, h := range req.headers {
 		request.Header.Add(h[0], h[1])
@@ -144,9 +155,10 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 		return transportCode(err, connectFailed.Load())
 	}
 	defer resp.Body.Close()
-	if resp.ProtoMajor != 1 {
+	if resp.ProtoMajor != 1 || resp.StatusCode < 100 || resp.StatusCode > 599 {
 		// A status line naming another version than 1 is no answer Mint
-		// reads (invalid_status_line).
+		// reads (invalid_status_line), nor one whose status no frame
+		// carries: only this fetch ends.
 		return "http_error"
 	}
 	return s.answered(ctx, re, b, resp, readBytes)
@@ -155,21 +167,27 @@ func (s *relayState) connect(ctx context.Context, re uint64, b *bound, req pinne
 // target is a request's target, its path and its query.
 type target struct{ path, query string }
 
-// requestTarget is the target a pinned fetch sends, as the Elixir
-// service's HTTP client writes it (Finch's request_path/1): the guest's
-// path, or / where it has none, and its query where it is not empty; or
-// false for one Mint refuses as invalid_request_target, which is then never
-// sent. Mint takes a byte that URI.char_unescaped?/1 takes (an unreserved or
-// a reserved character) or a % before two hexadecimal digits, and no other.
+// String is the target as its request line carries it.
+func (t target) String() string {
+	if t.query == "" {
+		return t.path
+	}
+	return t.path + "?" + t.query
+}
+
+// requestTarget is the target a pinned fetch sends, in origin form: the
+// guest's path as written, its first byte a slash, and its query where it
+// is not empty (Finch's request_path/1); or false for one that begins with
+// no slash, or that Mint refuses as invalid_request_target, which is then
+// never sent. Mint takes a byte that URI.char_unescaped?/1 takes (an
+// unreserved or a reserved character) or a % before two hexadecimal
+// digits, and no other.
 func requestTarget(path string, query *string) (target, bool) {
 	t := target{path: path}
-	if t.path == "" {
-		t.path = "/"
-	}
 	if query != nil {
 		t.query = *query
 	}
-	return t, validTarget(t.path) && validTarget(t.query)
+	return t, strings.HasPrefix(t.path, "/") && validTarget(t.path) && validTarget(t.query)
 }
 
 func validTarget(s string) bool {

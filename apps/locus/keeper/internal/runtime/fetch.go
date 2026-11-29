@@ -11,6 +11,7 @@ import (
 	goruntime "runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/frame"
@@ -145,10 +146,10 @@ type pinnedRequest struct {
 // limits, and no header that frames, routes or overrides the request.
 func pinnedAdmitted(b *bound, held heldPin, f runnerwire.Frame) (pinnedRequest, string) {
 	now := time.Now().UnixMilli()
-	path := network.ParseURI(f.Path)
+	path, query := splitTarget(f.Path)
 	host := unbracket(held.pin.Host)
-	url := uriString(held.pin.Scheme, host, held.pin.Port, path.Path, path.Query)
-	r := pinnedRequest{url: url, path: path.Path, query: path.Query, uri: network.ParseURI(url), pin: held.pin, method: f.Method,
+	url := uriString(held.pin.Scheme, host, held.pin.Port, path, query)
+	r := pinnedRequest{url: url, path: path, query: query, uri: network.ParseURI(url), pin: held.pin, method: f.Method,
 		headers: f.Headers, body: f.Body, purpose: held.purpose, from: held.from}
 	switch {
 	case uint64(now) >= b.deadline:
@@ -194,6 +195,21 @@ func attachedAdmitted(b *bound, f runnerwire.Frame) (network.AttachedRequest, st
 		return r, "request_too_large"
 	}
 	return r, ""
+}
+
+// splitTarget is a frame's path as the guest wrote it: its path to the
+// first ? or #, and its query from the first ? to the first #, none
+// without a ?; its fragment is no part of the request. A path that begins
+// with two slashes is a path: the frame names no authority, where
+// URI.parse/1, which the Elixir relay reads it with, takes its first
+// segment for one.
+func splitTarget(frame string) (string, *string) {
+	frame, _, _ = strings.Cut(frame, "#")
+	path, query, ok := strings.Cut(frame, "?")
+	if !ok {
+		return path, nil
+	}
+	return path, &query
 }
 
 func framing(headers [][2]string) bool {
@@ -252,7 +268,9 @@ func (s *relayState) startWorker(ft *fetch, b *bound, work func(context.Context)
 	ft.timer = time.AfterFunc(max(left, 0), func() {
 		s.r.in.Put(relayIn{fetchDeadline: &re})
 	})
+	s.workers.Add(1)
 	go func() {
+		defer s.workers.Done()
 		end := "fetch_failed"
 		defer func() {
 			if r := recover(); r != nil {
@@ -270,18 +288,20 @@ func (s *relayState) startWorker(ft *fetch, b *bound, work func(context.Context)
 }
 
 // workerTells, nil but in this package's tests, is told each word a
-// worker hands the relay, on the worker's own goroutine, as the worker holds
-// the word's room: the one point a test can fail a worker that holds what
-// the count gave it. Nothing the worker owns can be made to fail from
-// outside: its dialer, its connection and its answer's reader are the
-// standard library's over a real socket.
-var workerTells func(re uint64)
+// worker hands its relay, the relay and the fetch named, on the worker's own
+// goroutine, as the worker holds the word's room: the one point a test can
+// fail a worker that holds what the count gave it, or see which fetch a
+// worker is. Nothing the worker owns can be made to fail from outside: its
+// dialer, its connection and its answer's reader are the standard
+// library's over a real socket. It is read atomically, since tests set it
+// while workers run.
+var workerTells atomic.Pointer[func(r *relay, re uint64)]
 
 // tell hands the relay a worker's word and waits until the relay has
 // written it, or until the fetch ends.
 func (s *relayState) tell(ctx context.Context, w *fetchWord) bool {
-	if workerTells != nil {
-		workerTells(w.re)
+	if hook := workerTells.Load(); hook != nil {
+		(*hook)(s.r, w.re)
 	}
 	w.written = make(chan struct{})
 	s.r.in.Put(relayIn{fetch: w})

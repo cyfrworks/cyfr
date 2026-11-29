@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -164,8 +166,9 @@ func TestAnAnswersHeadIsToldWithItsFirstBodyByte(t *testing.T) {
 // is or not at all: one Mint refuses as invalid_request_target ends the
 // fetch http_error with nothing sent, in the path and the query alike
 // (/var/tmp/cyfr/native/n3/probes-b2/mint_targets.out, Mint 1.11). A
-// fragment is no part of it, nor an authority the path names, nor an empty
-// query's mark.
+// fragment is no part of it, nor an empty query's mark; a path that begins
+// with two slashes is sent as written, where the Elixir relay takes its
+// first segment for an authority and drops it (a stated difference).
 func TestARequestsTargetIsSentAsWrittenOrNotAtAll(t *testing.T) {
 	ok := "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok"
 	for _, path := range []string{`/a"b`, "/a{b}", "/a}b", "/a|b", `/a\b`, "/a^b", "/a`b", "/a<b>", "/%zz", "/a%2", "/a%", "/%g0",
@@ -177,7 +180,7 @@ func TestARequestsTargetIsSentAsWrittenOrNotAtAll(t *testing.T) {
 	}
 	for path, target := range map[string]string{
 		"/a%2Fb": "/a%2Fb", "/a%41%7e%7E": "/a%41%7e%7E", "/!$&'()*+,;=:@[]~_-.": "/!$&'()*+,;=:@[]~_-.",
-		"/q?a=1&b=[2]&c=:@/?": "/q?a=1&b=[2]&c=:@/?", "/a#frag": "/a", "//evil.test/x": "/x", "/q?": "/q",
+		"/q?a=1&b=[2]&c=:@/?": "/q?a=1&b=[2]&c=:@/?", "/a#frag": "/a", "//evil.test/x": "//evil.test/x", "/q?": "/q",
 		"/a?x=1#f": "/a?x=1",
 	} {
 		got, seen := fetchRaw(t, ok, path)
@@ -250,5 +253,125 @@ func TestAnOwnCallMeetingAnotherVersionIsLogged(t *testing.T) {
 	want := fmt.Sprintf("runner %s: take_rate was refused: the host speaks another version of the wire", relayRunner)
 	if !r.log.has(want) {
 		t.Fatalf("the log: %v", r.log.all())
+	}
+}
+
+// A guest's path never puts another host on the request line, whatever it
+// begins with: the target goes out in origin form, as written, its first
+// byte a slash, and an upstream routes it by the Host the pin names. Read
+// as the raw request line, and at a Go server, which routes an absolute
+// target by the host it names.
+func TestATargetNeverNamesAnotherHost(t *testing.T) {
+	routed := serveUpstream(t, func(w http.ResponseWriter, req *http.Request) {
+		_, _ = io.WriteString(w, req.Host+" "+req.RequestURI)
+	})
+	for _, path := range []string{"////evil.test/x", "/////evil.test/x", "//x//evil.test/p", "//evil.test/x", "//evil.test:80/x?y=1"} {
+		got, seen := fetchRaw(t, "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok", path)
+		if got.end != "" || len(seen) != 1 || !strings.HasPrefix(seen[0], "GET "+path+" HTTP/1.1\r\nHost: api.test:") {
+			t.Errorf("%s: ended %q, the upstream saw %q", path, got.end, seen)
+		}
+		r := newFetchRig(t)
+		at := r.read(r.fetch(r.pin(routed.url("/"), "fetch", ""), "GET", path, nil, nil), true)
+		if want := "api.test:" + strconv.Itoa(routed.port) + " " + path; at.end != "" || string(at.body) != want {
+			t.Errorf("%s: a Go server routed it as %q, ended %q; want %q", path, at.body, at.end, want)
+		}
+	}
+}
+
+// Every target the check passes goes out as the guest wrote it, and every
+// other is refused before the dial: a table of targets drawn, from a fixed
+// seed, from the bytes the check takes, with runs of slashes, dots, colons,
+// at signs and percent pairs good and bad, each received at the upstream
+// with a request line whose target is the guest's bytes in origin form and
+// whose Host is the pinned host's, or refused with nothing sent.
+func TestEveryTargetTheCheckPassesGoesOutAsWritten(t *testing.T) {
+	const seed, count = 20261129, 1200
+	rnd := rand.New(rand.NewPCG(seed, seed))
+	plain := "!$&'()*+,-.0123456789:;=@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]_abcdefghijklmnopqrstuvwxyz~"
+	runs := []string{"/", "//", "////", ".", "..", "/./", "/../", ":", "::", "@", "@@", "%2F", "%2f", "%41", "%00", "%7e",
+		"%zz", "%4", "%", "%g0", "?", "=", "&"}
+	ok := "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok"
+	u := serveRaw(t, ok, nil)
+	r := newFetchRig(t, func(o *runtimetest.AttemptOptions) { o.Timeout = 10 * time.Minute })
+	sent, refused := 0, 0
+	for i := range count {
+		var b strings.Builder
+		b.WriteByte('/')
+		for n := rnd.IntN(12); n >= 0; n-- {
+			if rnd.IntN(3) == 0 {
+				b.WriteString(runs[rnd.IntN(len(runs))])
+			} else {
+				b.WriteByte(plain[rnd.IntN(len(plain))])
+			}
+		}
+		path := b.String()
+		if strings.HasSuffix(path, "?") {
+			path += "q"
+		}
+		bad := false
+		for j := 0; j < len(path); j++ {
+			if path[j] == '%' {
+				hex := func(c byte) bool { return strings.IndexByte("0123456789abcdefABCDEF", c) >= 0 }
+				if j+2 >= len(path) || !hex(path[j+1]) || !hex(path[j+2]) {
+					bad = true
+					break
+				}
+				j += 2
+			}
+		}
+		before := len(u.requests())
+		got := r.read(r.fetch(r.pin(u.url("http", "/"), "fetch", ""), "GET", path, nil, nil), true)
+		seen := u.requests()[before:]
+		switch {
+		case bad && (got.end != "http_error" || len(seen) != 0):
+			t.Fatalf("target %d, %q: ended %q, the upstream saw %q; a bad percent pair is refused before the dial", i, path, got.end, seen)
+		case bad:
+			refused++
+		case got.end != "" || len(seen) != 1 || !strings.HasPrefix(seen[0], "GET "+path+" HTTP/1.1\r\nHost: api.test:"+strconv.Itoa(u.port)+"\r\n"):
+			t.Fatalf("target %d, %q: ended %q, the upstream saw %q", i, path, got.end, seen)
+		default:
+			sent++
+		}
+	}
+	t.Logf("seed %d: %d targets, %d sent as written, %d refused", seed, count, sent, refused)
+	if sent < count/2 || refused < count/20 {
+		t.Fatalf("the table drew %d sent and %d refused of %d", sent, refused, count)
+	}
+}
+
+// An upstream status no frame carries, outside 100 to 599, ends that fetch
+// http_error and nothing else: a second fetch on the same relay completes.
+// For 600 and more it is a stated difference: the Elixir relay ends there.
+func TestAStatusOutsideItsRangeEndsItsFetchAlone(t *testing.T) {
+	up := serveUpstream(t, reached)
+	for _, status := range []string{"000", "099", "600", "999"} {
+		bad := serveRaw(t, "HTTP/1.1 "+status+" Odd\r\ncontent-length: 2\r\n\r\nok", nil)
+		r := newFetchRig(t)
+		one := r.fetch(r.pin(bad.url("http", "/"), "fetch", ""), "GET", "/", nil, nil)
+		two := r.fetch(r.pin(up.url("/two"), "fetch", ""), "GET", "/two", nil, nil)
+		if got := r.read(one, true); got.end != "http_error" || got.status != 0 {
+			t.Errorf("a status %s ended %q with a head of %d", status, got.end, got.status)
+		}
+		if got := r.read(two, true); got.end != "" || string(got.body) != "reached /two" {
+			t.Errorf("beside a status %s a second fetch ended %q", status, got.end)
+		}
+	}
+}
+
+// Answers Go's client reads otherwise than the Elixir relay's, each a
+// stated difference held as Go does it.
+func TestAnswersGosClientReadsOtherwise(t *testing.T) {
+	for _, c := range []struct{ name, answer, end, headers, body string }{
+		{"gzip and chunked", "HTTP/1.1 200 OK\r\ntransfer-encoding: gzip, chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n", "http_error", "", ""},
+		{"chunked twice", "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ntransfer-encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n", "http_error", "", ""},
+		{"two equal lengths", "HTTP/1.1 200 OK\r\ncontent-length: 2\r\ncontent-length: 2\r\n\r\nok", "", "content-length: 2", "ok"},
+		{"a space before a colon", "HTTP/1.1 200 OK\r\nx-odd : 1\r\ncontent-length: 2\r\n\r\nok", "", "content-length: 2", "ok"},
+		{"Chunked", "HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n", "", "transfer-encoding: chunked", "ok"},
+		{"HTTP/0.9", "ok, and no status line", "http_error", "", ""},
+	} {
+		got, _ := fetchRaw(t, c.answer, "/")
+		if got.end != c.end || joined(got.headers) != c.headers || string(got.body) != c.body {
+			t.Errorf("%s: ended %q, headers %q, body %q; want %q, %q, %q", c.name, got.end, joined(got.headers), got.body, c.end, c.headers, c.body)
+		}
 	}
 }
