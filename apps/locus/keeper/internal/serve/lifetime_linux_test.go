@@ -231,3 +231,33 @@ func TestTheKeepersEndAsksEveryVMToEndAtOnce(t *testing.T) {
 		}
 	}
 }
+
+// A VM the guard's loss killed, its route made over the lost connection, is
+// never asked to end at the keeper's end: its kill is its end, waited for
+// within the close's bound like any end that began before the keeper's.
+func TestAVMTheGuardsLossKilledIsNotAskedToEndAtTheKeepersEnd(t *testing.T) {
+	const bound = time.Second
+	closeWithin(t, bound)
+	k := newVMKeeper(t)
+	k.disk(t, "ath_a", "vlt_a1")
+	k.session(t, "s1", "ath_a", "vlt_a1", nil)
+	f := k.guest.booted()[0]
+	// The kill holds past the bound: a VM still running at the keeper's
+	// end would be asked to end.
+	gate := make(chan struct{})
+	f.mu.Lock()
+	f.killGate = gate
+	f.mu.Unlock()
+	k.s.guardLost(k.guard.conn)
+	time.AfterFunc(2*bound, func() { close(gate) })
+	k.s.endMachines()
+	f.mu.Lock()
+	asked := f.asked
+	f.mu.Unlock()
+	if asked != 0 {
+		t.Fatalf("a VM the guard's loss killed was asked to end at the keeper's end, within %s", asked)
+	}
+	if !f.ended() || f.HowEnded() != vm.EndKilled {
+		t.Fatalf("the VM the guard's loss killed ended %t, %q: want killed", f.ended(), f.HowEnded())
+	}
+}

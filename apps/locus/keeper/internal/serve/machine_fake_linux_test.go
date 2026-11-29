@@ -63,6 +63,8 @@ type fakeVM struct {
 	silent  bool
 	stuck   bool
 	onEnd   func()
+	// killGate, where set, holds a kill until it closes.
+	killGate chan struct{}
 	// keepControls leaves its control connections standing at its end, as
 	// a connection whose end is not yet seen; group is its VMM's group.
 	keepControls bool
@@ -112,7 +114,15 @@ func (f *fakeVM) end(how vm.Ended, cause cgroup.Cause) {
 	})
 }
 
-func (f *fakeVM) Kill() { f.end(vm.EndKilled, cgroup.NotKilled) }
+func (f *fakeVM) Kill() {
+	f.mu.Lock()
+	gate := f.killGate
+	f.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	f.end(vm.EndKilled, cgroup.NotKilled)
+}
 
 // End is acknowledged at once, unless the guest is told to leave its end
 // unacknowledged: then the VMM is killed, as vm.Machine.End kills one past

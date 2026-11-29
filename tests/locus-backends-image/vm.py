@@ -1383,18 +1383,18 @@ def keeper_stopped(image):
         expect(late < GUEST_WRITEBACK_S - 10, f"the stop ended within {GUEST_WRITEBACK_S - 10} s of the write, well "
                "before the guest writes it back by itself", f"{late:.1f} s")
         logs = stack.logs()
-        expect(logs.count(STOP_ENDS_SAID) == said + 1 and UNACKNOWLEDGED_SAID not in logs
-               and logs.count(STOPPED_SAID) == stopped + 1,
-               "the keeper's stop asks the person's VM to end, which it acknowledges, and the keeper stops",
-               logs[-3000:])
         run("docker", "start", stack.container)
         stack.published()
         c = synced(stack, [(owner, [vm_probe()])])
         later = boot_id(c, owner, "b")
-        kept = sh(c, owner, 'cat "$HOME/unsynced.txt"', "b")
-        expect(later != first and kept["stdout"] == text,
+        kept = sh(c, owner, 'cat "$HOME/unsynced.txt" 2>&1; ls -l "$HOME/unsynced.txt" 2>&1', "b")
+        expect(later != first and kept["stdout"].startswith(text + "-rw"),
                "the person's next VM finds the file the session wrote before the stop whole",
-               [first, later, len(kept["stdout"]), kept["stdout"][:64]])
+               [first, later, len(kept["stdout"]), kept["stdout"][-160:]])
+        expect(logs.count(STOP_ENDS_SAID) == said + 1 and UNACKNOWLEDGED_SAID not in logs
+               and logs.count(STOPPED_SAID) == stopped + 1,
+               "the keeper's stop asked the person's VM to end, which it acknowledged, and the keeper stopped",
+               logs[-3000:])
     finally:
         stack.down()
 
