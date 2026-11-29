@@ -190,10 +190,11 @@ defmodule CyfrWeb.Ingress do
   @doc """
   Whether the folder of the tunnel listener's socket `path` is there for
   this server to make the socket in: `:ok`, or `{:error, sentence}`,
-  naming the folder and what makes it, with which the boot is refused
-  before anything starts (`Cyfr.Application`). The image makes it
-  (`/run/cyfr-link`), which the compose file shares with the link service;
-  a release run outside the image needs its operator to make it.
+  naming the folder, why it does not serve and who makes it, with which
+  the boot is refused before anything starts (`Cyfr.Application`). The
+  image makes `/run/cyfr-link`, which the compose file shares with the
+  link service; another folder, or a release run outside the image, is
+  its operator's to make.
   """
   @spec tunnel_folder(Path.t()) :: :ok | {:error, String.t()}
   def tunnel_folder(path) when is_binary(path) do
@@ -210,17 +211,21 @@ defmodule CyfrWeb.Ingress do
       {:ok, %File.Stat{}} ->
         {:error, unfit_folder(path, folder, "is not a folder")}
 
-      {:error, _reason} ->
+      {:error, :enoent} ->
         {:error, unfit_folder(path, folder, "does not exist")}
+
+      {:error, reason} ->
+        {:error, unfit_folder(path, folder, "could not be read (#{:file.format_error(reason)})")}
     end
   end
 
   defp unfit_folder(path, folder, why) do
     "CYFR_LINK is on, and the folder of the link's socket (CYFR_LINK_SOCKET, #{path}), " <>
       "#{folder}, #{why}, so the endpoint could not listen for the link service. " <>
-      "Nothing started. The image makes it, /run/cyfr-link, which the compose file shares " <>
-      "with the link service; a release run outside the image needs its operator to make " <>
-      "it, writable by the user the server runs as, or run `cyfr access link off`."
+      "Nothing started. The image makes /run/cyfr-link, which the compose file shares with " <>
+      "the link service; for another folder, or a release run outside the image, its " <>
+      "operator makes the folder one the user the server runs as can reach and write, or " <>
+      "runs `cyfr access link off`."
   end
 
   @doc false

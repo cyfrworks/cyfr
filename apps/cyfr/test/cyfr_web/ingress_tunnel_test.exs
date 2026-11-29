@@ -234,6 +234,20 @@ defmodule CyfrWeb.IngressTunnelTest do
         assert {:error, sentence} = CyfrWeb.Ingress.tunnel_folder(Path.join(closed, "e.sock"))
         assert sentence =~ closed <> ", is not this server's to write"
       end
+
+      # A folder inside one this server cannot search does not read; root
+      # searches any.
+      locked = Path.join(dir, "locked")
+      inner = Path.join(locked, "inner")
+      File.mkdir_p!(inner)
+      File.chmod!(locked, 0o600)
+      on_exit(fn -> File.chmod(locked, 0o700) end)
+
+      if File.stat(inner) == {:error, :eacces} do
+        assert {:error, sentence} = CyfrWeb.Ingress.tunnel_folder(Path.join(inner, "e.sock"))
+        assert sentence =~ inner <> ", could not be read (permission denied)"
+        refute sentence =~ "does not exist"
+      end
     end
   end
 
