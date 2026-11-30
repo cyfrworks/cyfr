@@ -416,7 +416,8 @@ defmodule PrismWeb.ConsentSheetComponentTest do
         "tincture:local.sheet-app",
         nil,
         %{},
-        choices
+        choices,
+        %{}
       )
 
     assert decisions["selections"] == [
@@ -1381,7 +1382,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
   defp regrant_sheet(plan) do
     choices = Prism.ConsentChoices.initial_choices(plan, DateTime.utc_now())
 
-    decisions = Prism.ConsentChoices.decisions(@regrant, nil, %{}, choices)
+    decisions = Prism.ConsentChoices.decisions(@regrant, nil, %{}, choices, %{})
 
     rows =
       for %{"lifetime" => lifetime} <- decisions["bindings"],
@@ -1577,7 +1578,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
     choices = Prism.ConsentChoices.initial_choices(lent, DateTime.utc_now())
 
-    assert Prism.ConsentChoices.decisions(@regrant, nil, %{}, choices)["selections"] == [
+    assert Prism.ConsentChoices.decisions(@regrant, nil, %{}, choices, %{})["selections"] == [
              %{
                "dep" => dep,
                "from" => @regrant,
@@ -1656,7 +1657,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
     choices = Prism.ConsentChoices.initial_choices(plan, DateTime.utc_now())
 
-    decisions = Prism.ConsentChoices.decisions(@regrant, nil, %{}, choices)
+    decisions = Prism.ConsentChoices.decisions(@regrant, nil, %{}, choices, %{})
 
     assert decisions["bindings"] == [
              %{"need" => "api_key", "entry_id" => "vlt_h", "lifetime" => %{"kind" => "standing"}},
@@ -2178,6 +2179,142 @@ defmodule PrismWeb.ConsentSheetComponentTest do
         assert has_element?(view, ~s([data-row="limits"] [data-test="grant-refusal"]))
         refute Map.has_key?(decisions(view), "subset")
       end
+    end
+  end
+
+  describe "Grant again on an edge_only grant with a tool server" do
+    setup %{conn: conn} do
+      user = test_user()
+      conn = log_in_user(conn, user)
+      athanor = seated_athanor()
+      {:ok, view, _html} = live_isolated(conn, PrismWeb.ConsentSheetComponentTest.Host)
+      local = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
+      name = "sheet-regrant-#{System.unique_integer([:positive])}"
+      ref = "reagent:local.#{name}"
+
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
+          name: name,
+          version: "0.1.0",
+          type: "reagent"
+        })
+
+      for name <- ["regrantsrv", "gonesrv"] do
+        {:ok, _server} =
+          Arca.McpServerStorage.insert(Sanctum.Context.actor(local), %{
+            cap: 0,
+            name: name,
+            url: "https://127.0.0.1:9/mcp",
+            config_json: Jason.encode!(%{"headers" => %{}, "timeout_ms" => 1_000})
+          })
+      end
+
+      # The grant as the command line committed it: edge_only, with two tool
+      # servers and their patterns, none of which the sheet offers.
+      first = %{
+        "ref" => ref,
+        "invoke_mode" => "edge_only",
+        "tool_servers" => [
+          %{"server_name" => "regrantsrv", "tool_patterns" => ["issues.*"]},
+          %{"server_name" => "gonesrv", "tool_patterns" => ["pulls.*"]}
+        ]
+      }
+
+      {:ok, plan} = Sanctum.Providers.Profile.handle(local, %{"action" => "plan", "ref" => ref})
+
+      {:ok, preview} =
+        Sanctum.Providers.Profile.handle(local, %{"action" => "preview", "decisions" => first})
+
+      {:ok, %{profile_id: profile_id, revision: 1}} =
+        Sanctum.Providers.Profile.handle(local, %{
+          "action" => "commit",
+          "decisions" => first,
+          "plan_token" => plan.plan_token,
+          "proof" => preview.proof,
+          "commit_digest" => preview.commit_digest,
+          "expected_consent_revision" => 0
+        })
+
+      {:ok, before, _refs} =
+        Arca.ConsentStorage.get_head(Sanctum.Context.actor(local), profile_id)
+
+      # One of its servers leaves the athanor, which asks for the grant again.
+      {:ok, _deleted} = Arca.McpServerStorage.delete(Sanctum.Context.actor(local), "gonesrv")
+
+      context = :sys.get_state(view.pid).socket.assigns.context
+      {:ok, grant} = PrismWeb.SystemLayer.grant_prompt(context, "g-regrant", ref)
+      send(view.pid, {:prompt, grant})
+      render(view)
+      render(view)
+
+      %{view: view, local: local, profile_id: profile_id, before: before, node: ref}
+    end
+
+    test "previews the head's mode and its tool server still here, names the one gone as " <>
+           "removed, and commits the head it renews without that one alone",
+         %{view: view, local: local, profile_id: profile_id, before: before, node: node} do
+      {by_cid, _ids, _next} = :sys.get_state(view.pid).components
+
+      subject =
+        Enum.find_value(by_cid, fn {_cid, entry} ->
+          if elem(entry, 0) == PrismWeb.SystemLayer, do: elem(entry, 2).current.subject
+        end)
+
+      assert subject.decisions == %{
+               "ref" => node,
+               "bindings" => [],
+               "invoke_mode" => "edge_only",
+               "tool_servers" => [
+                 %{"server_name" => "regrantsrv", "tool_patterns" => ["issues.*"]}
+               ]
+             }
+
+      assert [%{"values" => %{"name" => "regrantsrv", "tool_patterns" => ["issues.*"]}}] =
+               Enum.filter(subject.preview.rows, &(&1["kind"] == "tool_servers"))
+
+      assert has_element?(view, ~s([data-row="tool_servers"]), "regrantsrv")
+      refute has_element?(view, ~s([data-row="tool_servers"]), "gonesrv")
+
+      assert has_element?(
+               view,
+               ~s([data-test="grant-removed"] [data-server="gonesrv"]),
+               "Removes tool server gonesrv: this athanor can no longer grant it"
+             )
+
+      view |> element(~s(button[data-test="prompt-confirm"])) |> render_click()
+
+      Prima.Test.Wait.wait_until(
+        fn ->
+          match?(
+            {:ok, %{revision: 2}, _refs},
+            Arca.ConsentStorage.get_head(Sanctum.Context.actor(local), profile_id)
+          )
+        end,
+        5_000,
+        "the re-grant's commit"
+      )
+
+      {:ok, renewed, []} = Arca.ConsentStorage.get_head(Sanctum.Context.actor(local), profile_id)
+
+      # One revision on, every other column the head it renews, but the
+      # policy, its digest and the commit's, which lose the gone server alone.
+      own = [:id, :revision, :granted_at]
+      policy = [:resolved_policy, :blob_digest, :commit_digest]
+      assert renewed.revision == before.revision + 1
+      assert Map.drop(renewed, own ++ policy) == Map.drop(before, own ++ policy)
+
+      without_gone =
+        before.resolved_policy
+        |> Jason.decode!()
+        |> update_in(
+          ["nodes", node, "edges", "@ingress", "tool_servers"],
+          &Enum.reject(&1, fn server -> server["server_name"] == "gonesrv" end)
+        )
+
+      assert Jason.decode!(renewed.resolved_policy) == without_gone
+      assert renewed.blob_digest == Prima.Digest.sha256(renewed.resolved_policy)
+      assert renewed.commit_digest == subject.preview.commit_digest
+      assert renewed.commit_digest != before.commit_digest
     end
   end
 
