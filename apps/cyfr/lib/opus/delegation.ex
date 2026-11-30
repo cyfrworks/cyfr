@@ -3,22 +3,22 @@
 
 defmodule Opus.Delegation do
   @moduledoc """
-  What a formula's child of the same formula may be.
+  What a run's child of the same component may be.
 
-  A formula's roster is the `sub_agents` its admitted input carries
-  (`roster/1`), each a map with a `name`. CYFR takes it from the input it
-  admitted and stages for the formula and keeps it with the formula's
-  attempt (`Opus.Attempt`); a runner's copy of the input is never
-  read.
+  A run's roster is the `sub_agents` its admitted input carries
+  (`roster/1`), each a map with a `name`, whatever its kind: only a run
+  that admits a child reads it. CYFR takes it from the input it admitted
+  and keeps it with the run's attempt (`Opus.Attempt`); a runner's copy
+  of the input is never read.
 
-  A formula invoking itself is delegation when there is a roster to
+  A run invoking itself is delegation when there is a roster to
   delegate from, and the roster is then the only source of what a delegate
   may be (`input/4`): the child must name a `role` the roster lists, and
   its `tool_policy`, `system` and roster are the roster entry's, whatever
   the guest's request carried, so a model-written child input can never
   widen the policy the parent was admitted with. A parent with no roster (a
-  delegate itself, or a formula that recurses plainly) delegates to nobody:
-  a child of the same formula that names a role or carries a policy or a
+  delegate itself, or a run that recurses plainly) delegates to nobody:
+  a child of the same component that names a role or carries a policy or a
   roster is refused, and one that carries none of those is the ordinary
   recursion it looks like. Any other reference is an ordinary child, its
   input its own.
@@ -26,7 +26,7 @@ defmodule Opus.Delegation do
 
   @host_controlled ~w(role tool_policy sub_agents)
 
-  @doc "The delegation roster a formula's input carries: its `sub_agents` that name themselves, or `[]`."
+  @doc "The delegation roster a run's input carries: its `sub_agents` that name themselves, or `[]`."
   @spec roster(term()) :: [map()]
   def roster(%{"sub_agents" => roster}) when is_list(roster),
     do: Enum.filter(roster, &(is_map(&1) and is_binary(&1["name"])))
@@ -34,7 +34,7 @@ defmodule Opus.Delegation do
   def roster(_input), do: []
 
   @doc """
-  The input a child of `reference` is admitted with, for a parent formula
+  The input a child of `reference` is admitted with, for a parent run
   of `parent_ref` holding `roster`: `{:ok, input}`, or
   `{:error, {:delegation_refused, sentence}}`.
   """

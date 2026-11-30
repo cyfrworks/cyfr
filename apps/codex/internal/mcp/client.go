@@ -167,14 +167,17 @@ func encodeHeaderValue(v string) string {
 //
 // There is no handshake, so every request declares its own protocol version,
 // client identity and capabilities. Params may be a struct or a map, so it is
-// round-tripped through JSON to get a map to add `_meta` to. A repeat of a
+// round-tripped through JSON to get a map to add `_meta` to, its numbers kept
+// as written (UseNumber), so an integer past 2^53 is sent exactly. A repeat of a
 // sensitive change also carries the confirmation's secret id under
 // ConfirmationIDKey; every other request carries none.
 func withMeta(params any, progressToken, confirmationID string) map[string]any {
 	m := map[string]any{}
 	if params != nil {
 		if b, err := json.Marshal(params); err == nil {
-			_ = json.Unmarshal(b, &m)
+			dec := json.NewDecoder(bytes.NewReader(b))
+			dec.UseNumber()
+			_ = dec.Decode(&m)
 		}
 	}
 	meta := map[string]any{

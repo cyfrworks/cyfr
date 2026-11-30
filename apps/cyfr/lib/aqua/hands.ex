@@ -72,14 +72,18 @@ defmodule Aqua.Hands do
   # ---------------------------------------------------------------------------
 
   @doc """
-  A component reference at name level — `type:ns.name`, the version (and
-  anything after it) dropped — so `catalyst:local.files:0.5.2` and
-  `catalyst:local.files` are the same catalyst here as they are for the
-  chain.
+  A component reference at name level, as `Prima.ComponentRef` parses it
+  (`type:ns.name`, the version dropped), or nil for a string that is not
+  a reference. A hand is decided by its reference whatever spelling names
+  it: `c:local.files:0.5.2` and `catalyst:local.files` are the same
+  catalyst here as they are for the chain's admission.
   """
-  @spec name_level(String.t()) :: String.t()
+  @spec name_level(String.t()) :: String.t() | nil
   def name_level(reference) when is_binary(reference) do
-    reference |> String.split(":", parts: 3) |> Enum.take(2) |> Enum.join(":")
+    case Prima.ComponentRef.to_name_ref(reference) do
+      {:ok, name_ref} -> name_ref
+      {:error, _not_a_reference} -> nil
+    end
   end
 
   # ---------------------------------------------------------------------------

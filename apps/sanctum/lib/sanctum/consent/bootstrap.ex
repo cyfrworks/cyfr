@@ -49,11 +49,11 @@ defmodule Sanctum.Consent.Bootstrap do
 
   ## The administrator's key at first sign-in
 
-  A shipped catalyst's one need that CYFR attaches (it declares `attach`
-  and not `disclose`) is the need a shared key can meet. At the first
-  mint of the catalyst's default profile, a person's first sign-in to
-  their own athanor binds that need to a share of the platform
-  administrator's to everyone (`Sanctum.Shares.administrator_shares/1`,
+  A shipped component's one need that CYFR attaches (it declares `attach`
+  and not `disclose`) is the need a shared key can meet, whatever the
+  component's kind. At the first mint of its default profile, a person's
+  first sign-in to their own athanor binds that need to a share of the
+  platform administrator's to everyone (`Sanctum.Shares.administrator_shares/1`,
   newest first and never the person's own), in the default slot,
   standing. A share fits when its source is of the need's kind, its
   destination covers the hosts and paths the need declares
@@ -65,7 +65,7 @@ defmodule Sanctum.Consent.Bootstrap do
   destination but their fields leave the need unmapped it logs
   `{:fields_unmapped, need}`. No component policy is read: a share's
   source's destination is the one bound on where its key goes. A
-  catalyst with several such needs binds none, since its ingress edge
+  component with several such needs binds none, since its ingress edge
   carries one need's bindings. A server-side mint (`auth_method:
   :system`) has no person and binds nothing, and neither does a mint in
   an athanor that is not the person's own, since a share is bound only
@@ -81,7 +81,7 @@ defmodule Sanctum.Consent.Bootstrap do
   none. A revision with no person, a boot's seed sync, chooses nothing:
   it carries the head's binding row as the head holds it (the share, the
   digest, the key and the lifetime) onto the need CYFR attaches, so a
-  shipped catalyst's new release does not silently drop it, while the
+  shipped component's new release does not silently drop it, while the
   binding is still of that need's kind, the destination it was bound at
   still covers the need, and an active share whose active source derives
   the digest the head bound (`Sanctum.Shares.binding_facts/1`).
@@ -99,7 +99,7 @@ defmodule Sanctum.Consent.Bootstrap do
   nothing to bind. An outage of the shares (reading the administrator's
   shares, or the share a revision keeps) skips the source
   `{:unavailable, "Shares"}`, with any head kept, and a later run mints
-  or revises it whole. A catalyst whose stored manifest does not decode
+  or revises it whole. A component whose stored manifest does not decode
   is skipped `{:corrupt, {:manifest, ref}}`, as its shape derivation
   refuses it. A revision whose head policy does not parse, or a revision
   with no person whose ingress names a binding no ref row holds, is
@@ -107,7 +107,7 @@ defmodule Sanctum.Consent.Bootstrap do
   other refusals offer nothing: a context with no person to read the
   offer as, as `Sanctum.Consent.Plan` reads the same call, a share no
   longer offered or not active or whose source is not active, an owner
-  who does not stand, or a person denied, and the catalyst is minted, or
+  who does not stand, or a person denied, and the component is minted, or
   revised, without a binding.
 
   ## Why provisioning is the only caller
@@ -433,7 +433,7 @@ defmodule Sanctum.Consent.Bootstrap do
   # person, and the revision's lock refuses it (`Arca.ConsentStorage`'s
   # audience compare): the walk writes again with no binding, as when no
   # share fits, rather than binding a share outside its audience or
-  # leaving the catalyst unminted.
+  # leaving the component unminted.
   defp unbound_if_narrowed(write, binding) do
     case write.(binding) do
       {:error, {:audience_changed, _share_id}} when not is_nil(binding) -> write.(nil)
@@ -457,14 +457,14 @@ defmodule Sanctum.Consent.Bootstrap do
   defp person?(%Context{auth_method: :system}), do: false
   defp person?(%Context{}), do: true
 
-  # The one need of a shipped catalyst a shared key can meet (it
+  # The one need of a shipped component a shared key can meet (it
   # attaches, and the component never reads it), or nil when it has none
-  # or several. A stored manifest that does not decode declares no need
-  # this walk can read: the source is skipped as damaged, as its shape
-  # derivation refuses it, never bound or minted as one with no need.
+  # or several, whatever the component's kind. A stored manifest that does
+  # not decode declares no need this walk can read: the source is skipped
+  # as damaged, as its shape derivation refuses it, never bound or minted
+  # as one with no need.
   defp attached_need(component, source_ref) do
-    with "catalyst" <- to_string(component.component_type),
-         {:ok, manifest} <- Prima.Manifest.decode_strict(Map.get(component, :manifest)),
+    with {:ok, manifest} <- Prima.Manifest.decode_strict(Map.get(component, :manifest)),
          needs when is_list(needs) <- Prima.Manifest.Needs.from_manifest(manifest),
          [need] <-
            Enum.filter(needs, fn need ->
@@ -478,7 +478,7 @@ defmodule Sanctum.Consent.Bootstrap do
     end
   end
 
-  # The share a newly provisioned athanor's catalyst binds: the newest of
+  # The share a newly provisioned athanor's component binds: the newest of
   # the administrator's shares to everyone, read for the walk's person in
   # their own athanor, whose source is of the need's kind, covers it and
   # maps it under the automatic field map. `{:ok, nil}` when none fits, or

@@ -1195,7 +1195,7 @@ A layout is a person's: a caller that is not one is refused as `invalid_argument
 
 ### Feeds (`feed` tool)
 
-A feed is one operation of an installed catalyst or formula, run with fixed arguments on an interval, whose result a canvas reads by the feed's name. Its result is the `data` of the operation's 2xx `{status, data}` envelope, held to the shape the component's manifest declares for that operation (`results`, the [Component Guide](component-guide.md)); an error envelope, a status outside 2xx or an output that is no envelope is refused, and a refused result changes nothing. A feed fires as a schedule does, under its profile, with the `schedule` origin, and an athanor holds at most the operator's `max_feeds_per_athanor` live feeds (1,000 unless the operator sets it, and 0 removes the ceiling), counted apart from its schedules.
+A feed is one operation of an installed catalyst, reagent or formula, run with fixed arguments on an interval, whose result a canvas reads by the feed's name. Its result is the `data` of the operation's 2xx `{status, data}` envelope, held to the shape the component's manifest declares for that operation (`results`, the [Component Guide](component-guide.md)); an error envelope, a status outside 2xx or an output that is no envelope is refused, and a refused result changes nothing. A feed fires as a schedule does, under its profile, with the `schedule` origin, and an athanor holds at most the operator's `max_feeds_per_athanor` live feeds (1,000 unless the operator sets it, and 0 removes the ceiling), counted apart from its schedules.
 
 | Action | Key args | What it does |
 |--------|----------|--------------|

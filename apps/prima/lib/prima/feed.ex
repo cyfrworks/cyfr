@@ -257,7 +257,8 @@ defmodule Prima.Feed.Binding do
 
     * `name` — the feed-name grammar (`Prima.Feed.name?/1`);
     * `label` — 1 to 80 code points with no control character;
-    * `reference` — a versionless `catalyst` or `formula` reference in its
+    * `reference` — a versionless reference to a WebAssembly component,
+      of any kind (`Prima.ComponentRef.executable_types/0`), in its
       canonical spelling (`Prima.ComponentRef.to_string/1` of what
       `Prima.ComponentRef.parse/1` reads);
     * `operation` — 1 to 64 code points with no control character, the
@@ -278,7 +279,6 @@ defmodule Prima.Feed.Binding do
   @label_max 80
   @max_actions 8
   @keys ~w(name label reference operation args interval_minutes result_shape actions)
-  @reference_types ~w(catalyst formula)
 
   @type t :: %__MODULE__{
           name: String.t(),
@@ -384,11 +384,11 @@ defmodule Prima.Feed.Binding do
 
   defp reference(ref, path) when is_binary(ref) do
     case Prima.ComponentRef.parse(ref) do
-      {:ok, %Prima.ComponentRef{type: type, version: nil} = parsed}
-      when type in @reference_types ->
-        if Prima.ComponentRef.to_string(parsed) == ref,
-          do: {:ok, ref},
-          else: Read.refuse(path, "reference")
+      {:ok, %Prima.ComponentRef{type: type, version: nil} = parsed} ->
+        if type in Prima.ComponentRef.executable_types() and
+             Prima.ComponentRef.to_string(parsed) == ref,
+           do: {:ok, ref},
+           else: Read.refuse(path, "reference")
 
       _other ->
         Read.refuse(path, "reference")
@@ -488,7 +488,7 @@ defmodule Prima.Feed do
   # The reasons a feed adds to the shape's vocabulary (`Shape.reasons/0`).
   @feed_reasons %{
     "text" => "a label outside its code-point range or with a control character",
-    "reference" => "not a canonically spelt, versionless catalyst or formula reference",
+    "reference" => "not a canonically spelt, versionless reference to a WebAssembly component",
     "size" => "JSON text longer than its bound",
     "json" => "a value Prima.Json.encode/1 cannot write as JSON text"
   }

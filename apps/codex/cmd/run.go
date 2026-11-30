@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/cyfr/codex/internal/mcp"
 	"github.com/cyfr/codex/internal/ops"
+	"io"
 	"strings"
 
 	"github.com/cyfr/codex/internal/output"
@@ -270,10 +271,19 @@ func runRows(result map[string]any) []map[string]string {
 }
 
 // runInput is a run's --input: a JSON object, the one shape a run's input
-// takes.
+// takes. It is read strictly (strictValue): a member repeated in any object
+// is refused, and every number is kept as written, so an integer past 2^53
+// reaches CYFR exactly.
 func runInput(text string) (map[string]any, error) {
-	var value any
-	if err := json.Unmarshal([]byte(text), &value); err != nil {
+	dec := json.NewDecoder(strings.NewReader(text))
+	dec.UseNumber()
+	value, err := strictValue(dec, "")
+	if err == nil {
+		if _, end := dec.Token(); end != io.EOF {
+			err = errors.New("text follows the JSON value")
+		}
+	}
+	if err != nil {
 		return nil, fmt.Errorf("Invalid JSON input: %w", err)
 	}
 	object, ok := value.(map[string]any)
@@ -281,4 +291,46 @@ func runInput(text string) (map[string]any, error) {
 		return nil, errors.New(`The input must be a JSON object, such as '{"text":"hello"}'.`)
 	}
 	return object, nil
+}
+
+// strictValue reads the next JSON value from dec token by token, so a
+// repeated member is seen rather than resolved to its last value, and
+// names it by its JSON Pointer (pointer is the value's own).
+func strictValue(dec *json.Decoder, pointer string) (any, error) {
+	token, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	switch token {
+	case json.Delim('{'):
+		object := map[string]any{}
+		for dec.More() {
+			token, err := dec.Token()
+			if err != nil {
+				return nil, err
+			}
+			key, _ := token.(string)
+			at := pointer + "/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(key)
+			if _, seen := object[key]; seen {
+				return nil, fmt.Errorf("repeated member at %s", at)
+			}
+			if object[key], err = strictValue(dec, at); err != nil {
+				return nil, err
+			}
+		}
+		_, err = dec.Token()
+		return object, err
+	case json.Delim('['):
+		list := []any{}
+		for index := 0; dec.More(); index++ {
+			value, err := strictValue(dec, fmt.Sprintf("%s/%d", pointer, index))
+			if err != nil {
+				return nil, err
+			}
+			list = append(list, value)
+		}
+		_, err = dec.Token()
+		return list, err
+	}
+	return token, nil
 }
