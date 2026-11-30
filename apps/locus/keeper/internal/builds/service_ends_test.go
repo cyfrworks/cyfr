@@ -137,8 +137,8 @@ func TestABuildThatExitsNonZeroIsFailedWithItsStatus(t *testing.T) {
 }
 
 // A build that fails after its outputs' chunks were streamed is failed
-// with its status, the chunks its client read kept as nothing, and gives
-// back what it held (builder_service_test.exs:646).
+// with its status, its last line, and gives back what it held
+// (builder_service_test.exs:646).
 func TestABuildThatFailsAfterItsOutputsChunksGivesBackWhatItHeld(t *testing.T) {
 	r := startService(t, nil, nil)
 	c, sp := r.running("ath_a", time.Minute)
