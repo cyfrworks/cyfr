@@ -10,7 +10,8 @@ defmodule Cyfr.Test.RuntimeServiceTest do
   reads back to its value, and an answer the vector does not define is
   refused. The helper takes its routes and states from the vector as it
   compiles. A runner the control lists with pid 0 reads with none, and
-  `signal_runner!/2` signals a runner only once it is listed with its pid.
+  `signal_runner!/2` signals a runner only once it is listed with its pid;
+  `stop_runner!/1` registers the CONT before it sends the STOP.
   A line the role logs reaches this VM's log at its level, as
   the in-VM service's did, so a test's captured log holds it.
   """
@@ -104,6 +105,29 @@ defmodule Cyfr.Test.RuntimeServiceTest do
     end
 
     refute_received {:kill, _}
+  end
+
+  test "stop_runner! registers its runner's CONT before the STOP, so a test ended in the STOP leaves it running" do
+    test = self()
+    read = fn -> RuntimeService.decoded("runners", 200, listed(4242)) end
+
+    # The STOP's command never answers: the test is ended in it, as by its
+    # timeout.
+    kill = fn args ->
+      send(test, {:kill, args})
+      if hd(args) == "-STOP", do: receive(do: (:never -> {"", 0})), else: {"", 0}
+    end
+
+    on_exit = fn restore -> send(test, {:on_exit, restore}) end
+
+    stopping =
+      spawn(fn -> RuntimeService.stop_runner!("runner_9", read, kill, 5_000, on_exit) end)
+
+    assert {:on_exit, restore} = next_message!()
+    assert {:kill, ["-STOP", "4242"]} = next_message!()
+    Process.exit(stopping, :kill)
+    restore.()
+    assert {:kill, ["-CONT", "4242"]} = next_message!()
   end
 
   test "a line the role logs reaches this VM's log at its level" do
@@ -206,6 +230,14 @@ defmodule Cyfr.Test.RuntimeServiceTest do
           }
         ]
       })
+
+  defp next_message! do
+    receive do
+      message -> message
+    after
+      5_000 -> flunk("no message within 5 s")
+    end
+  end
 
   defp recording_kill do
     test = self()

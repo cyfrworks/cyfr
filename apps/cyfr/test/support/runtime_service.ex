@@ -45,7 +45,7 @@ defmodule Cyfr.Test.RuntimeService do
   `await_reports/0` are its test control (`tests/fixtures/locus_test_control.json`,
   the control's one definition), on its listener in the test build alone.
   `signal_runner!/2` is the one way a test signals a runner's process, and
-  `continue_runner/1` lets one it stopped go on.
+  `stop_runner!/1` stops one until the test's end.
   """
 
   use GenServer
@@ -216,7 +216,7 @@ defmodule Cyfr.Test.RuntimeService do
   @doc """
   Send runner `id`'s process the signal `name` (as `kill` names it: "STOP",
   "KILL") once the test control lists the runner with its pid, and answer
-  that pid, for `continue_runner/1`. Raises naming the runner when no pid
+  that pid. Raises naming the runner when no pid
   is listed within a bound, or when `kill` refuses. `kill` is given no pid
   but a positive one: 0 or a negative one would signal a process group,
   this VM's among them.
@@ -234,24 +234,39 @@ defmodule Cyfr.Test.RuntimeService do
           ([String.t()] -> {Collectable.t(), non_neg_integer()}),
           non_neg_integer()
         ) :: pos_integer()
-  def signal_runner!(id, name, read, kill, bound_ms) when is_binary(id) do
-    os_pid = pid_of!(id, read, System.monotonic_time(:millisecond) + bound_ms, bound_ms)
-
-    case signal(kill, name, os_pid) do
-      {_, 0} -> os_pid
-      {out, status} -> raise "kill -#{name} #{os_pid} of runner #{id} exited #{status}: #{out}"
-    end
-  end
+  def signal_runner!(id, name, read, kill, bound_ms) when is_binary(id),
+    do: signal!(kill, name, id, runner_pid!(id, read, bound_ms))
 
   @doc """
-  Let the runner `signal_runner!/2` stopped as `os_pid` go on. Its end
-  since then is not an error: nothing of `kill`'s answer is asserted.
+  Stop runner `id`'s process until the test's end, as `signal_runner!/2`
+  signals it, and answer its pid. Its CONT is registered with the test's
+  `on_exit` before the STOP is sent, so a test ended anywhere after leaves
+  no runner stopped for the next; a runner ended by then is not an error,
+  and nothing of the CONT's `kill` is asserted.
   """
-  @spec continue_runner(pos_integer()) :: :ok
-  def continue_runner(os_pid) do
-    _ = signal(&kill/1, "CONT", os_pid)
-    :ok
+  @spec stop_runner!(String.t()) :: pos_integer()
+  def stop_runner!(id),
+    do: stop_runner!(id, &runners/0, &kill/1, @pid_ms, &ExUnit.Callbacks.on_exit/1)
+
+  @doc false
+  # stop_runner!/1 as signal_runner!/5, registering its CONT with `on_exit`.
+  @spec stop_runner!(
+          String.t(),
+          (-> [runner()]),
+          ([String.t()] -> {Collectable.t(), non_neg_integer()}),
+          non_neg_integer(),
+          ((-> term()) -> term())
+        ) :: pos_integer()
+  def stop_runner!(id, read, kill, bound_ms, on_exit) when is_binary(id) do
+    os_pid = runner_pid!(id, read, bound_ms)
+    on_exit.(fn -> signal(kill, "CONT", os_pid) end)
+    signal!(kill, "STOP", id, os_pid)
   end
+
+  # Runner id's pid once the control lists one, within bound_ms; signals
+  # nothing.
+  defp runner_pid!(id, read, bound_ms),
+    do: pid_of!(id, read, System.monotonic_time(:millisecond) + bound_ms, bound_ms)
 
   defp pid_of!(id, read, deadline, bound_ms) do
     case Enum.find(read.(), &(&1.id == id)) do
@@ -266,6 +281,13 @@ defmodule Cyfr.Test.RuntimeService do
         # sleep-ok: a bounded poll of the test control for the runner's pid
         Process.sleep(10)
         pid_of!(id, read, deadline, bound_ms)
+    end
+  end
+
+  defp signal!(kill, name, id, os_pid) do
+    case signal(kill, name, os_pid) do
+      {_, 0} -> os_pid
+      {out, status} -> raise "kill -#{name} #{os_pid} of runner #{id} exited #{status}: #{out}"
     end
   end
 

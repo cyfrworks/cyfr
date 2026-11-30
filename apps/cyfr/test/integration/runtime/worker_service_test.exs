@@ -453,11 +453,7 @@ defmodule Locus.Runtime.WorkerServiceWireTest do
           state in [:fresh, :idle] and is_integer(os_pid),
           do: id
 
-    for id <- waiting, into: %{} do
-      os_pid = RuntimeService.signal_runner!(id, "STOP")
-      on_exit(fn -> RuntimeService.continue_runner(os_pid) end)
-      {id, os_pid}
-    end
+    for id <- waiting, into: %{}, do: {id, RuntimeService.stop_runner!(id)}
   end
 
   defp input(fixture), do: Jason.encode!(fixture.input)
