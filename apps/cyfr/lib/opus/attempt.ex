@@ -128,8 +128,10 @@ defmodule Opus.Attempt do
   for itself: whoever ended the row tells it (`stop_ended/1`), and its own
   check reads its row each second and acts at the second reading that
   finds it ended, so a closer that died after its commit leaves nothing
-  held, and one that lives, which stops what waits on the run before it
-  tells the attempt, is never overtaken. One path decides, however the
+  held. The second reading leaves a living closer its usual time to tell
+  the attempt; it is a delay, not an order, and a waiter the check answers
+  first finds its run, and an Aqua worker its turn, already ended. One
+  path decides, however the
   attempt hears. An attempt no runner attached to stops and gives back
   what the run held, its place in the queue or its slot among it; its
   waiter answers the row and kills a runner its start may have reached,
@@ -1117,9 +1119,10 @@ defmodule Opus.Attempt do
 
   # The check each second reads the attempt's own row, which only another's
   # write ends while the attempt lives, and acts at the second reading that
-  # finds it ended: a closer that is alive tells the attempt itself, once
-  # it has stopped what waits on the run, and the check is for a closer
-  # that is gone. A runner it killed is waited for.
+  # finds it ended: a living closer has its usual time to tell the attempt
+  # first, and a closer that is gone leaves it to the check. A waiter it
+  # answers before the closer stopped what waits on the run finds its run
+  # ended. A runner it killed is waited for.
   defp checked(%__MODULE__{runner_killed: :killed} = state), do: {:noreply, state}
 
   defp checked(state) do

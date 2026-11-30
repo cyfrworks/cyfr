@@ -415,8 +415,10 @@ defmodule Aqua.Runner do
   A turn a peer member holds was taken from it by the cancellation's
   fence and released claim, as a takeover takes one. Then the
   descendants each turn's end settled are stopped
-  (`Opus.descendants_settled/1`): after the runtime that waits on them, so
-  nothing their end wakes is stopped in the middle of what it does.
+  (`Opus.descendants_settled/1`). A descendant's attempt may have read its
+  row ended and answered a worker waiting on it before that: the worker's
+  turn has ended, so what it does then writes nothing a person or a later
+  turn reads.
   """
   @spec stop_cancelled([
           %{
