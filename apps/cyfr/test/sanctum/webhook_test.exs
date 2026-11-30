@@ -11,31 +11,34 @@ defmodule Sanctum.WebhookTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     # Webhook create/update validates that target_ref names a registered
-    # component; register the refs these tests point at.
-    Sanctum.Test.ComponentHelpers.register_test_component("handler", "1.0.0", "formula", %{})
-    Sanctum.Test.ComponentHelpers.register_test_component("h", "1.0.0", "formula", %{})
+    # reagent; register the refs these tests point at.
+    Sanctum.Test.ComponentHelpers.register_test_component("handler", "1.0.0", "r", %{})
+    Sanctum.Test.ComponentHelpers.register_test_component("h", "1.0.0", "r", %{})
 
     # A webhook binds a consented profile at create; these tests focus on
     # other behaviour, so seed one owner profile per target.
     ctx = Sanctum.TestContext.local()
-    ConsentFixtures.bindable_profile(ctx, "f:local.handler", profile_id: "prof-handler")
-    ConsentFixtures.bindable_profile(ctx, "f:local.h", profile_id: "prof-h")
+    ConsentFixtures.bindable_profile(ctx, "r:local.handler", profile_id: "prof-handler")
+    ConsentFixtures.bindable_profile(ctx, "r:local.h", profile_id: "prof-h")
 
     {:ok, ctx: ctx}
   end
+
+  @function "api#on-push"
 
   # Injects the seeded profile for the target so each test stays a one-liner;
   # a test may still pass its own :profile_id to exercise binding behaviour.
   defp create(ctx, opts) do
     profile =
       case opts[:target_ref] do
-        "f:local.h" -> "prof-h"
+        "r:local.h" -> "prof-h"
         _ -> "prof-handler"
       end
 
     confirmed_create(
       ctx,
       opts
+      |> Map.put_new(:function, @function)
       |> Map.put_new(:profile_id, profile)
       # These fixtures name no timestamp/idempotency header, so they must
       # say so: `create/2` refuses a webhook whose replay posture was
@@ -70,10 +73,10 @@ defmodule Sanctum.WebhookTest do
     test "a target the athanor does not hold refuses, and not as a signature failure",
          %{ctx: ctx} do
       assert {:error, message} =
-               create(ctx, %{name: "ghost", target_ref: "f:local.no-such-handler"})
+               create(ctx, %{name: "ghost", target_ref: "r:local.no-such-handler"})
 
       assert is_binary(message)
-      assert message =~ "not found in registry"
+      assert message =~ "is not in the Compendium"
 
       # The refusals that belong to the signature and replay posture are
       # typed words; this one is a target refusal and none of them.
@@ -82,22 +85,65 @@ defmodule Sanctum.WebhookTest do
     end
 
     test "a target pinned to a version the athanor no longer holds refuses", %{ctx: ctx} do
-      assert {:ok, _} = create(ctx, %{name: "pinned-ok", target_ref: "f:local.handler:1.0.0"})
+      assert {:ok, _} = create(ctx, %{name: "pinned-ok", target_ref: "r:local.handler:1.0.0"})
 
       assert {:error, message} =
-               create(ctx, %{name: "pinned-gone", target_ref: "f:local.handler:9.9.9"})
+               create(ctx, %{name: "pinned-gone", target_ref: "r:local.handler:9.9.9"})
 
-      assert message =~ "not found in registry"
+      assert message =~ "is not in the Compendium"
     end
 
     test "a ref that is not a ref refuses before the registry is asked", %{ctx: ctx} do
       assert {:error, message} = create(ctx, %{name: "junk", target_ref: "local.handler"})
       assert message =~ "Cannot use target_ref"
     end
+
+    test "a target that is not a reagent refuses before the registry is asked", %{ctx: ctx} do
+      for target <- ["t:local.handler", "t:local.handler:1.0.0", "agent:local.handler"] do
+        assert {:error, {:invalid_argument, message}} =
+                 create(ctx, %{name: "page", target_ref: target})
+
+        assert message =~ "a webhook calls a reagent, whose reference begins with r:", target
+      end
+
+      assert {:error, :not_found} = Webhook.get(ctx, "page")
+    end
+  end
+
+  describe "the function a delivery calls" do
+    test "is stored and read back with the webhook", %{ctx: ctx} do
+      assert {:ok, %{function: "api#on-push"}} =
+               create(ctx, %{name: "fn", target_ref: "r:local.handler"})
+
+      assert {:ok, %{function: "api#on-push"}} = Webhook.get(ctx, "fn")
+
+      assert {:ok, %{function: "handle"}} = Webhook.update(ctx, "fn", %{function: "handle"})
+      assert {:ok, %{function: "handle"}} = Webhook.get(ctx, "fn")
+    end
+
+    test "is required at create, and named by its canonical name", %{ctx: ctx} do
+      assert {:error, "name, target_ref and function are required"} =
+               Webhook.create(ctx, %{name: "no-fn", target_ref: "r:local.handler"})
+
+      for function <- ["", "api#", "#on-push", "api#on push", 7, nil] do
+        assert {:error, {:invalid_argument, message}} =
+                 create(ctx, %{name: "bad-fn", target_ref: "r:local.handler", function: function})
+
+        assert message =~ "function must name one function of the reagent", inspect(function)
+      end
+
+      {:ok, _} = create(ctx, %{name: "fn-update", target_ref: "r:local.handler"})
+
+      assert {:error, {:invalid_argument, message}} =
+               Webhook.update(ctx, "fn-update", %{function: "api#"})
+
+      assert message =~ "function must name one function of the reagent"
+      assert {:ok, %{function: "api#on-push"}} = Webhook.get(ctx, "fn-update")
+    end
   end
 
   describe "replay protection is a decision, not a default" do
-    # `prof-handler` is seeded for `f:local.handler` in the setup above;
+    # `prof-handler` is seeded for `r:local.handler` in the setup above;
     # these call `Webhook.create/2` directly rather than through the
     # `create/2` helper, which supplies the decision by default.
     @profile "prof-handler"
@@ -108,7 +154,8 @@ defmodule Sanctum.WebhookTest do
       assert {:error, :replay_protection_required} =
                confirmed_create(ctx, %{
                  name: "unstated",
-                 target_ref: "f:local.handler",
+                 target_ref: "r:local.handler",
+                 function: @function,
                  profile_id: profile
                })
 
@@ -122,7 +169,8 @@ defmodule Sanctum.WebhookTest do
       assert {:ok, %{replay_protection: "none"}} =
                confirmed_create(ctx, %{
                  name: "stated-none",
-                 target_ref: "f:local.handler",
+                 target_ref: "r:local.handler",
+                 function: @function,
                  profile_id: profile,
                  replay_protection: "none"
                })
@@ -134,7 +182,8 @@ defmodule Sanctum.WebhookTest do
       assert {:ok, %{replay_protection: "timestamp"}} =
                confirmed_create(ctx, %{
                  name: "stated-ts",
-                 target_ref: "f:local.handler",
+                 target_ref: "r:local.handler",
+                 function: @function,
                  profile_id: profile,
                  timestamp_header: "x-timestamp"
                })
@@ -142,7 +191,8 @@ defmodule Sanctum.WebhookTest do
       assert {:ok, %{replay_protection: "idempotency_key"}} =
                confirmed_create(ctx, %{
                  name: "stated-idem",
-                 target_ref: "f:local.handler",
+                 target_ref: "r:local.handler",
+                 function: @function,
                  profile_id: profile,
                  idempotency_key_header: "x-delivery-id"
                })
@@ -157,7 +207,8 @@ defmodule Sanctum.WebhookTest do
       {:ok, _} =
         confirmed_create(ctx, %{
           name: "walked-back",
-          target_ref: "f:local.handler",
+          target_ref: "r:local.handler",
+          function: @function,
           profile_id: @profile,
           timestamp_header: "x-timestamp"
         })
@@ -182,7 +233,8 @@ defmodule Sanctum.WebhookTest do
       {:ok, _} =
         confirmed_create(ctx, %{
           name: "swapped",
-          target_ref: "f:local.handler",
+          target_ref: "r:local.handler",
+          function: @function,
           profile_id: @profile,
           timestamp_header: "x-timestamp"
         })
@@ -197,13 +249,14 @@ defmodule Sanctum.WebhookTest do
 
   describe "create/2" do
     test "generates whsec_/wh_ prefixed credentials and stores", %{ctx: ctx} do
-      assert {:ok, result} = create(ctx, %{name: "github", target_ref: "f:local.handler"})
+      assert {:ok, result} = create(ctx, %{name: "github", target_ref: "r:local.handler"})
 
       assert String.starts_with?(result.secret, "whsec_")
       assert String.starts_with?(result.slug, "wh_")
       assert byte_size(result.secret) > 30
-      assert result.target_ref == "f:local.handler"
-      assert result.input_template == %{}
+      assert result.target_ref == "r:local.handler"
+      assert result.function == "api#on-push"
+      assert result.args_template == %{}
       assert result.signature_header == "x-cyfr-signature"
       assert is_binary(result.url)
       assert String.ends_with?(result.url, "/hooks/" <> result.slug)
@@ -214,7 +267,7 @@ defmodule Sanctum.WebhookTest do
       # never a request's host.
       Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example.com")
 
-      assert {:ok, result} = create(ctx, %{name: "absolute", target_ref: "f:local.handler"})
+      assert {:ok, result} = create(ctx, %{name: "absolute", target_ref: "r:local.handler"})
       assert result.url == "https://cyfr.example.com/hooks/" <> result.slug
     end
 
@@ -223,58 +276,68 @@ defmodule Sanctum.WebhookTest do
     } do
       Prima.Test.Env.put_app_env(:sanctum, :browser_address, nil)
 
-      assert {:ok, result} = create(ctx, %{name: "private", target_ref: "f:local.handler"})
+      assert {:ok, result} = create(ctx, %{name: "private", target_ref: "r:local.handler"})
       assert result.url == Sanctum.private_address() <> "/hooks/" <> result.slug
     end
 
-    test "stores input_template and reads it back via get/2", %{ctx: ctx} do
+    test "stores args_template and reads it back via get/2", %{ctx: ctx} do
       {:ok, _} =
         create(ctx, %{
           name: "with-template",
-          target_ref: "f:local.handler",
-          input_template: %{"channel" => "alerts", "priority" => "high"}
+          target_ref: "r:local.handler",
+          args_template: %{"channel" => "alerts", "priority" => "high"}
         })
 
       {:ok, fetched} = Webhook.get(ctx, "with-template")
-      assert fetched.input_template == %{"channel" => "alerts", "priority" => "high"}
+      assert fetched.args_template == %{"channel" => "alerts", "priority" => "high"}
       refute Map.has_key?(fetched, :secret)
       refute Map.has_key?(fetched, :secret_encrypted)
     end
 
-    test "rejects input_template containing reserved key _webhook (string)", %{ctx: ctx} do
-      assert {:error, :reserved_key} =
+    test "a template that names webhook is refused, and nothing is written", %{ctx: ctx} do
+      assert {:error, :delivery_param_in_template} =
                create(ctx, %{
                  name: "reserved",
-                 target_ref: "f:local.handler",
-                 input_template: %{"_webhook" => %{"foo" => "bar"}}
+                 target_ref: "r:local.handler",
+                 args_template: %{"webhook" => %{"body" => "forged"}}
+               })
+
+      assert {:error, :not_found} = Webhook.get(ctx, "reserved")
+
+      # The old envelope's key is an ordinary argument name now.
+      assert {:ok, %{args_template: %{"_webhook" => 1}}} =
+               create(ctx, %{
+                 name: "old-key",
+                 target_ref: "r:local.handler",
+                 args_template: %{"_webhook" => 1}
                })
     end
 
-    test "rejects input_template that is not a map", %{ctx: ctx} do
-      assert {:error, :invalid_input_template} =
+    test "rejects args_template that is not a map", %{ctx: ctx} do
+      assert {:error, :invalid_args_template} =
                create(ctx, %{
                  name: "bad",
-                 target_ref: "f:local.handler",
-                 input_template: ["not", "an", "object"]
+                 target_ref: "r:local.handler",
+                 args_template: ["not", "an", "object"]
                })
     end
 
-    test "rejects input_template larger than 16 KB", %{ctx: ctx} do
+    test "rejects args_template larger than 16 KB", %{ctx: ctx} do
       huge = %{"data" => String.duplicate("x", 17 * 1024)}
 
-      assert {:error, :input_template_too_large} =
+      assert {:error, :args_template_too_large} =
                create(ctx, %{
                  name: "big",
-                 target_ref: "f:local.handler",
-                 input_template: huge
+                 target_ref: "r:local.handler",
+                 args_template: huge
                })
     end
 
     test "duplicate name returns already_exists", %{ctx: ctx} do
-      {:ok, _} = create(ctx, %{name: "dup", target_ref: "f:local.handler"})
+      {:ok, _} = create(ctx, %{name: "dup", target_ref: "r:local.handler"})
 
       assert {:error, :already_exists} =
-               create(ctx, %{name: "dup", target_ref: "f:local.handler"})
+               create(ctx, %{name: "dup", target_ref: "r:local.handler"})
     end
 
     test "missing required fields returns error", %{ctx: ctx} do
@@ -286,16 +349,16 @@ defmodule Sanctum.WebhookTest do
       {:ok, result} =
         create(ctx, %{
           name: "case",
-          target_ref: "f:local.handler",
+          target_ref: "r:local.handler",
           signature_header: "X-Hub-Signature-256"
         })
 
       assert result.signature_header == "x-hub-signature-256"
     end
 
-    test "rejects a target_ref that names no registered component", %{ctx: ctx} do
+    test "rejects a target_ref that names no registered reagent", %{ctx: ctx} do
       assert {:error, message} =
-               create(ctx, %{name: "ghost", target_ref: "f:local.never-published"})
+               create(ctx, %{name: "ghost", target_ref: "r:local.never-published"})
 
       assert message =~ "never-published"
     end
@@ -303,8 +366,8 @@ defmodule Sanctum.WebhookTest do
 
   describe "list/1, get/2" do
     test "list excludes secrets", %{ctx: ctx} do
-      {:ok, _} = create(ctx, %{name: "a", target_ref: "f:local.handler"})
-      {:ok, _} = create(ctx, %{name: "b", target_ref: "f:local.handler"})
+      {:ok, _} = create(ctx, %{name: "a", target_ref: "r:local.handler"})
+      {:ok, _} = create(ctx, %{name: "b", target_ref: "r:local.handler"})
 
       {:ok, hooks} = Webhook.list(ctx)
       assert length(hooks) >= 2
@@ -321,28 +384,30 @@ defmodule Sanctum.WebhookTest do
   end
 
   describe "update/3" do
-    test "changes input_template without rotating secret", %{ctx: ctx} do
+    test "changes args_template without rotating secret", %{ctx: ctx} do
       {:ok, %{secret: original_secret}} =
-        create(ctx, %{name: "u", target_ref: "f:local.handler"})
+        create(ctx, %{name: "u", target_ref: "r:local.handler"})
 
       assert {:ok, updated} =
-               Webhook.update(ctx, "u", %{input_template: %{"v" => 1}})
+               Webhook.update(ctx, "u", %{args_template: %{"v" => 1}})
 
-      assert updated.input_template == %{"v" => 1}
+      assert updated.args_template == %{"v" => 1}
 
       # Same secret still verifies — proves rotate did not happen.
       assert :ok = verify_with_secret(ctx, "u", original_secret, "body")
     end
 
-    test "rejects update with reserved key in input_template", %{ctx: ctx} do
-      {:ok, _} = create(ctx, %{name: "r", target_ref: "f:local.handler"})
+    test "an update whose template names webhook is refused", %{ctx: ctx} do
+      {:ok, _} = create(ctx, %{name: "r", target_ref: "r:local.handler"})
 
-      assert {:error, :reserved_key} =
-               Webhook.update(ctx, "r", %{input_template: %{"_webhook" => 1}})
+      assert {:error, :delivery_param_in_template} =
+               Webhook.update(ctx, "r", %{args_template: %{"webhook" => 1}})
+
+      assert {:ok, %{args_template: %{}}} = Webhook.get(ctx, "r")
     end
 
     test "ignores unknown fields", %{ctx: ctx} do
-      {:ok, _} = create(ctx, %{name: "i", target_ref: "f:local.handler"})
+      {:ok, _} = create(ctx, %{name: "i", target_ref: "r:local.handler"})
 
       assert {:error, :no_fields} = Webhook.update(ctx, "i", %{not_a_field: "x"})
     end
@@ -352,26 +417,26 @@ defmodule Sanctum.WebhookTest do
     end
 
     test "rejects repointing at an unregistered target_ref", %{ctx: ctx} do
-      {:ok, _} = create(ctx, %{name: "repoint", target_ref: "f:local.handler"})
+      {:ok, _} = create(ctx, %{name: "repoint", target_ref: "r:local.handler"})
 
       assert {:error, message} =
-               Webhook.update(ctx, "repoint", %{target_ref: "f:local.never-published"})
+               Webhook.update(ctx, "repoint", %{target_ref: "r:local.never-published"})
 
       assert message =~ "never-published"
 
       # Original target is untouched
-      assert {:ok, %{target_ref: "f:local.handler"}} = Webhook.get(ctx, "repoint")
+      assert {:ok, %{target_ref: "r:local.handler"}} = Webhook.get(ctx, "repoint")
     end
 
     test "repointing at a registered target_ref succeeds", %{ctx: ctx} do
-      {:ok, _} = create(ctx, %{name: "repoint-ok", target_ref: "f:local.handler"})
+      {:ok, _} = create(ctx, %{name: "repoint-ok", target_ref: "r:local.handler"})
 
-      assert {:ok, %{target_ref: "f:local.h"}} =
-               Webhook.update(ctx, "repoint-ok", %{target_ref: "f:local.h"})
+      assert {:ok, %{target_ref: "r:local.h"}} =
+               Webhook.update(ctx, "repoint-ok", %{target_ref: "r:local.h"})
     end
 
     test "refuses an explicit nil profile_id (unbind)", %{ctx: ctx} do
-      {:ok, _} = create(ctx, %{name: "no-unbind", target_ref: "f:local.handler"})
+      {:ok, _} = create(ctx, %{name: "no-unbind", target_ref: "r:local.handler"})
 
       assert {:error, message} = Webhook.update(ctx, "no-unbind", %{profile_id: nil})
       assert message =~ "profile_id is required"
@@ -380,7 +445,7 @@ defmodule Sanctum.WebhookTest do
 
   describe "revoke/2" do
     test "soft-disables and excludes from list", %{ctx: ctx} do
-      {:ok, _} = create(ctx, %{name: "rev", target_ref: "f:local.handler"})
+      {:ok, _} = create(ctx, %{name: "rev", target_ref: "r:local.handler"})
       assert :ok = Webhook.revoke(ctx, "rev")
 
       {:ok, hooks} = Webhook.list(ctx)
@@ -396,14 +461,14 @@ defmodule Sanctum.WebhookTest do
       assert {:error, {:confirmation_required, %{operation: "webhook.create"}}} =
                Webhook.create(person, %{
                  name: "unproven",
-                 target_ref: "f:local.handler",
+                 target_ref: "r:local.handler",
                  profile_id: "prof-handler",
                  replay_protection: "none"
                })
 
       assert {:error, :not_found} = Webhook.get(person, "unproven")
 
-      {:ok, %{secret: secret}} = create(person, %{name: "proven", target_ref: "f:local.handler"})
+      {:ok, %{secret: secret}} = create(person, %{name: "proven", target_ref: "r:local.handler"})
 
       assert {:error, {:confirmation_required, %{operation: "webhook.rotate"}}} =
                Webhook.rotate(person, "proven")
@@ -417,7 +482,7 @@ defmodule Sanctum.WebhookTest do
     test "old secret keeps verifying during the grace window, dropped after expiry",
          %{ctx: ctx} do
       {:ok, %{secret: old_secret, slug: slug, url: url}} =
-        create(ctx, %{name: "rot", target_ref: "f:local.handler"})
+        create(ctx, %{name: "rot", target_ref: "r:local.handler"})
 
       assert {:ok, rotated} = rotate(ctx, "rot")
       assert rotated.secret != old_secret
@@ -443,7 +508,7 @@ defmodule Sanctum.WebhookTest do
 
     test "the answer carries when the old secret stops verifying, as it is stored",
          %{ctx: ctx} do
-      {:ok, _} = create(ctx, %{name: "until", target_ref: "f:local.handler"})
+      {:ok, _} = create(ctx, %{name: "until", target_ref: "r:local.handler"})
       assert {:ok, rotated} = rotate(ctx, "until")
 
       assert rotated |> Map.keys() |> Enum.sort() ==
@@ -506,7 +571,7 @@ defmodule Sanctum.WebhookTest do
   describe "a webhook a declared restore suspended" do
     test "releases no secret: its delivery is refused as an unknown slug's is", %{ctx: ctx} do
       {:ok, %{slug: slug, secret: secret}} =
-        create(ctx, %{name: "restored", target_ref: "f:local.handler"})
+        create(ctx, %{name: "restored", target_ref: "r:local.handler"})
 
       assert {:ok, %{signing_secrets: _}} = Webhook.resolve_ingress(slug)
       assert :ok = deliver(slug, secret, "body")
@@ -519,8 +584,8 @@ defmodule Sanctum.WebhookTest do
     end
 
     test "is listed as suspended, by the id that re-enables it", %{ctx: ctx} do
-      {:ok, _} = create(ctx, %{name: "held", target_ref: "f:local.handler"})
-      {:ok, _} = create(ctx, %{name: "live", target_ref: "f:local.h"})
+      {:ok, _} = create(ctx, %{name: "held", target_ref: "r:local.handler"})
+      {:ok, _} = create(ctx, %{name: "live", target_ref: "r:local.h"})
       :ok = suspend!(ctx, "held")
 
       {:ok, hooks} = Webhook.list(ctx)
@@ -535,7 +600,7 @@ defmodule Sanctum.WebhookTest do
   describe "reenable/2" do
     setup %{ctx: ctx} do
       {:ok, %{slug: slug, secret: secret}} =
-        create(ctx, %{name: "held", target_ref: "f:local.handler"})
+        create(ctx, %{name: "held", target_ref: "r:local.handler"})
 
       {:ok, %{id: id}} = Webhook.get(ctx, "held")
       :ok = suspend!(ctx, "held")
@@ -589,7 +654,7 @@ defmodule Sanctum.WebhookTest do
 
       assert %{enabled: false} = stored_hook(id)
 
-      {:ok, _} = create(person, %{name: "live", target_ref: "f:local.h"})
+      {:ok, _} = create(person, %{name: "live", target_ref: "r:local.h"})
       {:ok, %{id: live}} = Webhook.get(ctx, "live")
 
       assert {:error, :not_suspended} =
@@ -600,7 +665,7 @@ defmodule Sanctum.WebhookTest do
   describe "verify_with_grace/3" do
     test "verifies a correctly-signed payload", %{ctx: ctx} do
       {:ok, %{slug: slug, secret: secret}} =
-        create(ctx, %{name: "v", target_ref: "f:local.handler"})
+        create(ctx, %{name: "v", target_ref: "r:local.handler"})
 
       body = ~s({"hello":"world"})
       assert :ok = verify_with_slug(slug, secret, body)
@@ -608,7 +673,7 @@ defmodule Sanctum.WebhookTest do
 
     test "rejects tampered body", %{ctx: ctx} do
       {:ok, %{slug: slug, secret: secret}} =
-        create(ctx, %{name: "tamper", target_ref: "f:local.handler"})
+        create(ctx, %{name: "tamper", target_ref: "r:local.handler"})
 
       body = ~s({"hello":"world"})
       sig = "sha256=" <> hmac_hex(secret, body)
@@ -621,7 +686,7 @@ defmodule Sanctum.WebhookTest do
     end
 
     test "rejects malformed signature header", %{ctx: ctx} do
-      {:ok, %{slug: slug}} = create(ctx, %{name: "m", target_ref: "f:local.handler"})
+      {:ok, %{slug: slug}} = create(ctx, %{name: "m", target_ref: "r:local.handler"})
       {:ok, hook} = Webhook.resolve_ingress(slug)
 
       assert {:error, :malformed_signature} =
@@ -637,7 +702,7 @@ defmodule Sanctum.WebhookTest do
       {:ok, %{slug: slug, secret: secret}} =
         create(ctx, %{
           name: "ts-ok",
-          target_ref: "f:local.handler",
+          target_ref: "r:local.handler",
           timestamp_header: "X-Cyfr-Timestamp"
         })
 
@@ -656,7 +721,7 @@ defmodule Sanctum.WebhookTest do
       {:ok, %{slug: slug, secret: secret}} =
         create(ctx, %{
           name: "ts-skew",
-          target_ref: "f:local.handler",
+          target_ref: "r:local.handler",
           timestamp_header: "X-Cyfr-Timestamp"
         })
 
@@ -675,7 +740,7 @@ defmodule Sanctum.WebhookTest do
       {:ok, %{slug: slug, secret: secret}} =
         create(ctx, %{
           name: "ts-window",
-          target_ref: "f:local.handler",
+          target_ref: "r:local.handler",
           timestamp_header: "X-Cyfr-Timestamp"
         })
 
@@ -696,7 +761,7 @@ defmodule Sanctum.WebhookTest do
       {:ok, %{slug: slug, secret: secret}} =
         create(ctx, %{
           name: "ts-outage",
-          target_ref: "f:local.handler",
+          target_ref: "r:local.handler",
           timestamp_header: "X-Cyfr-Timestamp"
         })
 
@@ -716,7 +781,7 @@ defmodule Sanctum.WebhookTest do
 
     test "rejects malformed (non-integer) timestamps", %{ctx: ctx} do
       {:ok, %{slug: slug, secret: secret}} =
-        create(ctx, %{name: "ts-bad", target_ref: "f:local.handler"})
+        create(ctx, %{name: "ts-bad", target_ref: "r:local.handler"})
 
       {:ok, hook} = Webhook.resolve_ingress(slug)
 
@@ -730,7 +795,7 @@ defmodule Sanctum.WebhookTest do
     test "without a timestamp arg, body-only HMAC verifies (replay protection off)",
          %{ctx: ctx} do
       {:ok, %{slug: slug, secret: secret}} =
-        create(ctx, %{name: "no-ts", target_ref: "f:local.handler"})
+        create(ctx, %{name: "no-ts", target_ref: "r:local.handler"})
 
       {:ok, hook} = Webhook.resolve_ingress(slug)
       body = ~s({"a":1})
@@ -744,7 +809,7 @@ defmodule Sanctum.WebhookTest do
       {:ok, %{slug: slug}} =
         create(ctx, %{
           name: "empty-ts",
-          target_ref: "f:local.handler",
+          target_ref: "r:local.handler",
           timestamp_header: ""
         })
 
@@ -759,7 +824,7 @@ defmodule Sanctum.WebhookTest do
       {:ok, %{slug: slug}} =
         create(ctx, %{
           name: "clear-ts",
-          target_ref: "f:local.handler",
+          target_ref: "r:local.handler",
           timestamp_header: "X-Cyfr-Timestamp"
         })
 
@@ -780,18 +845,18 @@ defmodule Sanctum.WebhookTest do
     end
   end
 
-  describe "decode_input_template/1" do
+  describe "decode_args_template/1" do
     test "valid JSON object decodes" do
-      assert {:ok, %{"k" => "v"}} = Webhook.decode_input_template(~s({"k":"v"}))
+      assert {:ok, %{"k" => "v"}} = Webhook.decode_args_template(~s({"k":"v"}))
     end
 
     test "non-object JSON returns :not_an_object" do
-      assert {:error, :not_an_object} = Webhook.decode_input_template(~s([1,2,3]))
-      assert {:error, :not_an_object} = Webhook.decode_input_template("42")
+      assert {:error, :not_an_object} = Webhook.decode_args_template(~s([1,2,3]))
+      assert {:error, :not_an_object} = Webhook.decode_args_template("42")
     end
 
     test "invalid JSON returns :invalid_json" do
-      assert {:error, :invalid_json} = Webhook.decode_input_template(~s({broken))
+      assert {:error, :invalid_json} = Webhook.decode_args_template(~s({broken))
     end
   end
 

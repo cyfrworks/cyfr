@@ -65,7 +65,7 @@ defmodule Sanctum.Consent.AccountsTest do
         manifest: Jason.encode!(manifest)
       })
 
-    "reagent:local." <> name
+    "r:local." <> name
   end
 
   defp entry!(ctx, name) do

@@ -114,7 +114,7 @@ defmodule Sanctum.VaultTest do
 
   # A profile of its own consumer, so a case may mint one per entry.
   defp mint_profile_with_ref(ctx, entry_id, binding_digest) do
-    consumer = "formula:local.consumer-#{System.unique_integer([:positive])}"
+    consumer = "r:local.consumer-#{System.unique_integer([:positive])}"
 
     {:ok, profile} =
       Arca.Test.Writers.put_profile(%{

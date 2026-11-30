@@ -26,7 +26,7 @@ defmodule Sanctum.ApiKeyTest do
       assert %{
                api_key: @prefix <> _,
                name: "test-key",
-               scope: ["execute", "component_read", "storage_read"],
+               scope: ["execute", "entry_read", "storage_read"],
                tools: [],
                created_at: created_at
              } = result
@@ -52,7 +52,7 @@ defmodule Sanctum.ApiKeyTest do
             {["execute", "*"], "*"},
             {["execute", 7], 7},
             {["execute", "storage"], "storage"},
-            {["execute", "catalyst:local.ship"], "catalyst:local.ship"},
+            {["execute", "r:local.ship"], "r:local.ship"},
             {"execute", "execute"}
           ] do
         assert {:error, {:unknown_permission, ^entry}} =
@@ -72,8 +72,8 @@ defmodule Sanctum.ApiKeyTest do
               ~s(["execute", "*"]),
               ~s([null, "*"]),
               ~s(["execute", 7]),
-              ~s(["execute", "c:local.ship"]),
-              ~s(["execute", "catalyst:local.ship:1.0.0"]),
+              ~s(["execute", "agent:local.ship"]),
+              ~s(["execute", "r:local.ship:1.0.0"]),
               ~s({"execute": true}),
               ~s("execute"),
               "null",
@@ -82,7 +82,7 @@ defmodule Sanctum.ApiKeyTest do
               "not json"
             ]) do
         name = "stored-#{n}"
-        {:ok, %{api_key: raw}} = create_key(ctx, %{name: name, tools: ["c:local.ship"]})
+        {:ok, %{api_key: raw}} = create_key(ctx, %{name: name, tools: ["r:local.ship"]})
         {:ok, %{id: id}} = ApiKey.get(ctx, name)
 
         Arca.Repo.update_all(from(k in Arca.Schemas.ApiKey, where: k.id == ^id),
@@ -102,8 +102,8 @@ defmodule Sanctum.ApiKeyTest do
 
         capture_log(fn ->
           for target <- [
-                {:component, "catalyst:local.ship:1.0.0"},
-                {:component, "catalyst:local.other:1.0.0"},
+                {:component, "r:local.ship:1.0.0"},
+                {:component, "r:local.other:1.0.0"},
                 {:outside, "greeter:hello"}
               ] do
             assert {:error, :invalid_api_key} = ApiKey.admit_tool(key_ctx, target)
@@ -120,8 +120,8 @@ defmodule Sanctum.ApiKeyTest do
     test "tools are kept by name without a version; a versioned or bare name makes no key",
          %{ctx: ctx} do
       for tool <- [
-            "c:local.ship:1.0.0",
-            "c:ship",
+            "r:local.ship:1.0.0",
+            "r:ship",
             "ship",
             "agent:local.aqua",
             "greeter: hello",
@@ -133,16 +133,16 @@ defmodule Sanctum.ApiKeyTest do
 
       # A component by its canonical name; an outside server's tool as
       # written.
-      named = ["catalyst:local.ship", "reagent:acme.io.fetch", "greeter:hello"]
+      named = ["r:local.ship", "r:acme.io.fetch", "greeter:hello"]
 
       assert {:ok, %{scope: ["execute"], tools: ^named}} =
                create_key(ctx, %{
                  name: "narrow",
                  scope: ["execute"],
                  tools: [
-                   "c:local.ship",
+                   "r:local.ship",
                    "r:acme.io.fetch",
-                   "catalyst:local.ship",
+                   "r:local.ship",
                    "greeter:hello"
                  ]
                })
@@ -318,7 +318,7 @@ defmodule Sanctum.ApiKeyTest do
   describe "rotate/2" do
     test "issues a new secret keeping the key's permissions and tools", %{ctx: ctx} do
       {:ok, original} =
-        create_key(ctx, %{name: "rotating", scope: ["execute"], tools: ["c:local.ship"]})
+        create_key(ctx, %{name: "rotating", scope: ["execute"], tools: ["r:local.ship"]})
 
       {:ok, rotated} = rotate_key(ctx, "rotating")
 
@@ -326,7 +326,7 @@ defmodule Sanctum.ApiKeyTest do
                api_key: @prefix <> _,
                name: "rotating",
                scope: ["execute"],
-               tools: ["catalyst:local.ship"],
+               tools: ["r:local.ship"],
                rotated_at: rotated_at
              } = rotated
 
@@ -362,20 +362,20 @@ defmodule Sanctum.ApiKeyTest do
       {:ok, created} =
         create_key(ctx, %{
           name: "valid-key",
-          scope: ["vault_read", "component_manage"]
+          scope: ["vault_read", "entry_manage"]
         })
 
       {:ok, validated} = ApiKey.validate(created.api_key)
 
       assert validated.name == "valid-key"
       refute Map.has_key?(validated, :type)
-      assert validated.scope == ["vault_read", "component_manage"]
+      assert validated.scope == ["vault_read", "entry_manage"]
       refute Map.has_key?(validated, :rate_limit)
     end
 
     test "a key's tools stay out of its metadata and its context", %{ctx: ctx} do
       {:ok, created} =
-        create_key(ctx, %{name: "narrow-valid", scope: ["execute"], tools: ["c:local.ship"]})
+        create_key(ctx, %{name: "narrow-valid", scope: ["execute"], tools: ["r:local.ship"]})
 
       {:ok, validated} = ApiKey.validate(created.api_key)
 

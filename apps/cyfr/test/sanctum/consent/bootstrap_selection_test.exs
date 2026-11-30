@@ -23,8 +23,8 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
   @repo_root Path.expand("../../../../..", __DIR__)
   @bundle Path.join(@repo_root, "seed/components")
   @aqua "agent:local.aqua"
-  @claude "catalyst:local.claude"
-  @list "formula:local.list-models"
+  @claude "r:local.claude"
+  @list "r:local.list-models"
 
   setup tags do
     Arca.Cache.init()
@@ -34,7 +34,7 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
       Path.join(System.tmp_dir!(), "cyfr_selection_#{System.unique_integer([:positive])}")
 
     seed_dir = Path.join(test_dir, "seed")
-    copy_bundle!(Path.join(seed_dir, "components"))
+    copy_bundle!(Path.join(seed_dir, "entries"))
     File.cp_r!(Path.join(@repo_root, "seed/aqua"), Path.join(seed_dir, "aqua"))
     :ok = Cyfr.Test.SeedBundle.seat!(seed_dir)
 
@@ -58,7 +58,7 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
       })
 
     ctx = Sanctum.Context.internal(user_id: "_seed", athanor_id: athanor.id, scope: :athanor)
-    {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "components")
+    {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "entries")
     {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "aqua")
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
@@ -107,7 +107,7 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
     {_aqua, aqua_head, aqua_refs} = head!(ctx, @aqua)
     assert aqua_refs == []
     refute Map.has_key?(Jason.decode!(aqua_head.resolved_policy)["nodes"], @claude)
-    assert edge!(aqua_head.resolved_policy, @aqua, "catalyst:local.files").vault == nil
+    assert edge!(aqua_head.resolved_policy, @aqua, "r:local.files").vault == nil
 
     # Idempotent: nothing to mint or revise on the next boot.
     assert {:ok, %{minted: [], revised: []}} = Bootstrap.run(ctx)
@@ -115,14 +115,14 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
 
   test "a person's own formula is not machine-minted", %{ctx: ctx} do
     shipped = [
-      "components",
-      "formulas",
+      "entries",
       "local",
+      "r",
       "list-models",
       shipped_version("formulas", "list-models")
     ]
 
-    mine = ["components", "formulas", "local", "mine", "0.1.0"]
+    mine = ["entries", "local", "r", "mine", "0.1.0"]
     {:ok, manifest} = Arca.get_json(Sanctum.Context.actor(ctx), shipped ++ ["cyfr-manifest.json"])
     {:ok, wasm} = Arca.get(Sanctum.Context.actor(ctx), shipped ++ ["formula.wasm"])
 
@@ -134,18 +134,18 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
     {:ok, _} = Compendium.Registry.register_from_arca(ctx, mine)
 
     {:ok, %{minted: minted, skipped: skipped}} = Bootstrap.run(ctx)
-    refute "formula:local.mine" in minted
-    assert {"formula:local.mine", :not_vouched} in skipped
+    refute "r:local.mine" in minted
+    assert {"r:local.mine", :not_vouched} in skipped
 
     assert {:ok, []} =
-             Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "formula:local.mine")
+             Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.mine")
   end
 
   test "an edited shipped component is not re-minted", %{ctx: ctx} do
     {:ok, _} = Bootstrap.run(ctx)
     {_claude, first, _} = head!(ctx, @claude)
     version = shipped_version("catalysts", "claude")
-    unit = ["components", "catalysts", "local", "claude", version]
+    unit = ["entries", "local", "r", "claude", version]
     {:ok, manifest} = Arca.get_json(Sanctum.Context.actor(ctx), unit ++ ["cyfr-manifest.json"])
 
     :ok =
@@ -177,13 +177,13 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
     seed_dir = Application.get_env(:arca, :seed_path)
     current = shipped_version("catalysts", "claude")
     ship_version!(seed_dir, "claude", current, "9.0.0")
-    File.rm_rf!(Path.join([seed_dir, "components", "catalysts", "local", "claude", current]))
+    File.rm_rf!(Path.join([seed_dir, "entries", "local", "r", "claude", current]))
 
     assert {:ok, :own} =
              Arca.Overlay.unit_status(Sanctum.Context.actor(ctx), [
-               "components",
-               "catalysts",
+               "entries",
                "local",
+               "r",
                "claude",
                current
              ])
@@ -195,7 +195,7 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
 
     # The athanor takes the new release: the assistant's closure moves, and
     # every node of it is the seed's own or unchanged since the head.
-    {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "components")
+    {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "entries")
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
 
     # The catalyst's own head re-mints too: its new release widened its
@@ -221,8 +221,8 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
 
     # A person's own claude release moves the closure again; that closure
     # is not the seed's, so the boot leaves the head where it is.
-    own = ["components", "catalysts", "local", "claude", "9.1.0"]
-    shipped = ["components", "catalysts", "local", "claude", "9.0.0"]
+    own = ["entries", "local", "r", "claude", "9.1.0"]
+    shipped = ["entries", "local", "r", "claude", "9.0.0"]
     {:ok, manifest} = Arca.get_json(Sanctum.Context.actor(ctx), shipped ++ ["cyfr-manifest.json"])
     {:ok, wasm} = Arca.get(Sanctum.Context.actor(ctx), shipped ++ ["catalyst.wasm"])
 
@@ -246,8 +246,8 @@ defmodule Sanctum.Consent.BootstrapSelectionTest do
   # version's files under a new version directory, the manifest bumped and
   # its egress widened so the release digest moves as a real release does.
   defp ship_version!(seed_dir, name, from, to) do
-    src = Path.join([seed_dir, "components", "catalysts", "local", name, from])
-    dest = Path.join([seed_dir, "components", "catalysts", "local", name, to])
+    src = Path.join([seed_dir, "entries", "local", "r", name, from])
+    dest = Path.join([seed_dir, "entries", "local", "r", name, to])
     File.mkdir_p!(dest)
     File.cp!(Path.join(src, "catalyst.wasm"), Path.join(dest, "catalyst.wasm"))
 

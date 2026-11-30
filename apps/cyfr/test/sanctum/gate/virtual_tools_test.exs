@@ -15,14 +15,14 @@ defmodule Sanctum.Gate.VirtualToolsTest do
   test "the four families, each on its catalyst" do
     assert VirtualTools.tools() == ["files", "http", "request_setup", "storage"]
 
-    assert VirtualTools.catalyst_for("files") == "catalyst:local.files"
-    assert VirtualTools.catalyst_for("storage") == "catalyst:local.files"
-    assert VirtualTools.catalyst_for("http") == "catalyst:local.http"
+    assert VirtualTools.catalyst_for("files") == "r:local.files"
+    assert VirtualTools.catalyst_for("storage") == "r:local.files"
+    assert VirtualTools.catalyst_for("http") == "r:local.http"
     assert VirtualTools.catalyst_for("request_setup") == nil
     assert VirtualTools.catalyst_for("component") == nil
     assert VirtualTools.catalyst_for(nil) == nil
 
-    assert VirtualTools.catalysts() == ["catalyst:local.files", "catalyst:local.http"]
+    assert VirtualTools.catalysts() == ["r:local.files", "r:local.http"]
 
     assert VirtualTools.tool?("files")
     refute VirtualTools.tool?("component")

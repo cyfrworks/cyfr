@@ -172,13 +172,13 @@ defmodule Sanctum.Dispatch do
   mismatched lineage, or a grant whose athanor was archived, admits nothing;
   nothing in `args` can supply it. The discovery predicates
   (`Sanctum.Catalog.in_chain_view/1`,
-  `Sanctum.Catalog.in_chain_reachable?/2`) read no lineage and admit no
+  `Sanctum.Catalog.chain_reachable?/2`) read no lineage and admit no
   call.
 
-  The call, called or spawned, charges the root invoke budget inside the
-  transition step and releases it when the synchronous dispatch returns.
+  The call charges the root invoke budget inside the transition step and
+  releases it when the synchronous dispatch returns.
 
-  Options: `:guest_fn` (`:call` | `:spawn`, default `:call`), `:cancel_handle`
+  Options: `:cancel_handle`
   (a caller-owned name for this call, by which `Sanctum.RunningTasks.cancel_handle/1`
   stops the supervised handler alone), plus `call_external/4`'s
   options. The runner defaults to `:supervised` here: the handler runs on
@@ -191,8 +191,6 @@ defmodule Sanctum.Dispatch do
 
   def call_in_chain(name, %Context{} = ctx, args, %Prima.Authority{} = authority, opts)
       when is_map(args) do
-    guest_fn = Keyword.get(opts, :guest_fn, :call)
-
     # An outbound call is an execution of its own: its id exists before
     # the charge, so the hold names it as its holder and admission can
     # stamp the hold admitted.
@@ -204,7 +202,6 @@ defmodule Sanctum.Dispatch do
     opts =
       opts
       |> Keyword.put_new(:runner, :supervised)
-      |> Keyword.put(:guest_fn, guest_fn)
       |> with_charge_identity()
       |> with_slot()
       # The authority is conjoined at the gate (`route/5`), after the
@@ -807,7 +804,6 @@ defmodule Sanctum.Dispatch do
   # refusal of any earlier conjunct takes no budget.
   defp route(name, ctx, args, opts, true = _in_chain?) do
     authority = Keyword.fetch!(opts, :authority)
-    guest_fn = Keyword.get(opts, :guest_fn, :call)
 
     with :ok <- lineage_standing(ctx, Keyword.get(opts, :lineage)),
          :ok <- Catalog.in_chain_reachability(name, args),
@@ -815,7 +811,7 @@ defmodule Sanctum.Dispatch do
          {:ok, cast} <- validate_chain_arguments(name, args),
          {:ok, target, server} <- in_chain_target(ctx, name, cast),
          {:ok, resource} <-
-           authority_step(authority, guest_fn, target, hold(ctx, authority, opts)) do
+           authority_step(authority, target, hold(ctx, authority, opts)) do
       warn_on_description_drift(ctx, authority, resource)
 
       # The server row the transition was judged on is the one dispatch
@@ -849,10 +845,10 @@ defmodule Sanctum.Dispatch do
     end
   end
 
-  defp authority_step(authority, guest_fn, target, hold) do
+  defp authority_step(authority, target, hold) do
     # Taken guarded: the slot's holder, this process, is watched from the
     # instant it holds it, so a stop inside the charge leaves no slot.
-    case Sanctum.Authority.step(authority, guest_fn, target, hold) do
+    case Sanctum.Authority.step(authority, :call, target, hold) do
       {:allow_tool, resource} ->
         {:ok, resource}
 
@@ -901,7 +897,7 @@ defmodule Sanctum.Dispatch do
           opts
           |> Keyword.put(:hold, hold_of(authority, Keyword.get(opts, :charge)))
           |> held_until(window_ms && started + window_ms - @give_back_margin_ms)
-          |> Keyword.drop([:guest_fn, :charge, :slot, :authority, :holder_window_ms])
+          |> Keyword.drop([:charge, :slot, :authority, :holder_window_ms])
 
         try do
           case dispatch(name, ctx, args, dispatch_opts) do

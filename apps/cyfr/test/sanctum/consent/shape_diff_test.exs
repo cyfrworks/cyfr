@@ -42,7 +42,7 @@ defmodule Sanctum.Consent.ShapeDiffTest do
     {:ok, ctx: ctx}
   end
 
-  @source "reagent:local.diffed"
+  @source "r:local.diffed"
 
   defp blob(edge) do
     Jason.encode!(%{
@@ -164,7 +164,7 @@ defmodule Sanctum.Consent.ShapeDiffTest do
   end
 
   describe "provided configuration" do
-    @dep "reagent:local.diffed-db"
+    @dep "r:local.diffed-db"
 
     defp publish_app!(ctx, version, host, values) do
       {:ok, _} =
@@ -219,7 +219,7 @@ defmodule Sanctum.Consent.ShapeDiffTest do
     test "a changed provided address is a new shape, and the diff names the dependency, the " <>
            "need and what moved, never a value",
          %{ctx: ctx} do
-      ref = "reagent:local.diffed-app"
+      ref = "r:local.diffed-app"
       publish_app!(ctx, "1.0.0", "abc.supabase.co", %{"anon_key" => "eyJ-one"})
 
       {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
@@ -258,8 +258,8 @@ defmodule Sanctum.Consent.ShapeDiffTest do
   end
 
   describe "every node of the closure" do
-    @lib "reagent:local.diffed-lib"
-    @user "reagent:local.diffed-user"
+    @lib "r:local.diffed-lib"
+    @user "r:local.diffed-user"
 
     defp publish_reagent!(ctx, name, version, manifest) do
       {:ok, _} =
@@ -367,7 +367,7 @@ defmodule Sanctum.Consent.ShapeDiffTest do
 
   test "a side that cannot be read is refused, never a diff", %{ctx: ctx} do
     assert {:error, _unparsed} = ShapeDiff.compute(ctx, @source, "not a blob")
-    assert {:error, _absent} = ShapeDiff.compute(ctx, "reagent:local.never-published", blob(%{}))
+    assert {:error, _absent} = ShapeDiff.compute(ctx, "r:local.never-published", blob(%{}))
   end
 
   test "a component whose stored manifest does not decode is refused as that damage", %{

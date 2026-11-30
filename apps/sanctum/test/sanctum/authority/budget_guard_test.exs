@@ -62,10 +62,10 @@ defmodule Sanctum.Authority.BudgetGuardTest do
       Arca.Execution.admit(
         %{
           id: Prima.UUID7.execution_id(),
-          reference: "reagent:local.guard:0.1.0",
+          reference: "r:local.guard:0.1.0",
           user_id: "usr_guard",
           athanor_id: athanor.id,
-          component_type: "reagent",
+          function: "api#run",
           origin: :programmatic
         },
         reservation: %{budget_id: budget.id, cap: 1},

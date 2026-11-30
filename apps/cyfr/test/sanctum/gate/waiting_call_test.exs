@@ -23,7 +23,7 @@ defmodule Sanctum.Gate.WaitingCallTest do
   alias Sanctum.Context
 
   @tool "waiting_probe"
-  @node "formula:local.waiting-probe"
+  @node "r:local.waiting-probe"
   @athanor "ath_test"
   @user "waiting_user"
   @window_ms 2_000
@@ -153,7 +153,7 @@ defmodule Sanctum.Gate.WaitingCallTest do
           reference: "#{@node}:1.0.0",
           user_id: @user,
           athanor_id: @athanor,
-          component_type: "formula",
+          function: "api#run",
           origin: :programmatic
         },
         reservation: %{budget_id: auth.budget.id, cap: 1},

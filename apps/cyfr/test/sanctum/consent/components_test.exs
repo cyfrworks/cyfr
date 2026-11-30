@@ -184,11 +184,11 @@ defmodule Sanctum.Consent.ComponentsTest do
     ship!(ctx, "facts-shape", "reagent")
 
     assert {:ok, %{needs: _, caps: _}} =
-             ShapeDerivation.shape_input(ctx, "reagent:local.facts-shape")
+             ShapeDerivation.shape_input(ctx, "r:local.facts-shape")
 
     without_facts(fn ->
-      assert {:error, {:unavailable, "Components"}} =
-               ShapeDerivation.shape_input(ctx, "reagent:local.facts-shape")
+      assert {:error, {:unavailable, "The Compendium"}} =
+               ShapeDerivation.shape_input(ctx, "r:local.facts-shape")
     end)
   end
 
@@ -203,7 +203,7 @@ defmodule Sanctum.Consent.ComponentsTest do
     # And with the facts back, the same walk mints — so the refusal above
     # was the port's and not an empty athanor.
     assert {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert "reagent:local.facts-mint" in minted
+    assert "r:local.facts-mint" in minted
   end
 
   # Consent reaches the transport through the ports and nowhere else: no

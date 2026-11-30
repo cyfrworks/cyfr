@@ -818,10 +818,10 @@ defmodule Sanctum.Vault.OAuthGrantTest do
 
       view = idp_entry!(ctx, "G2")
 
-      {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: "reagent:local.grant-bound"})
+      {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: "r:local.grant-bound"})
 
       decisions = %{
-        ref: "reagent:local.grant-bound",
+        ref: "r:local.grant-bound",
         bindings: [%{need: "@ingress", entry_id: view.id, scopes: @scopes}]
       }
 
@@ -852,7 +852,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       assert Jason.decode!(after_entry.oauth_scopes) |> Enum.sort() == Enum.sort(wider)
 
       {:ok, [profile]} =
-        Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "reagent:local.grant-bound")
+        Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.grant-bound")
 
       assert profile.status == :needs_consent
       # The scopes moved; the endpoints did not.
