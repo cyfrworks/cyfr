@@ -264,3 +264,41 @@ func TestAKeysBytesLeaveOnlyAsItsHexadecimalDigits(t *testing.T) {
 		t.Fatalf("the zero key appended %q", got)
 	}
 }
+
+// VerifyAt answers each of its refusals with its error and nothing of the
+// header, in its order: Parse's, then the window, then the MAC; a header
+// at the window's edge verifies, with its fields and body hash.
+func TestVerifyAtRefusesWithItsErrorAndNothingOfTheHeader(t *testing.T) {
+	e := Envelope{Prefix: "cyfr-locus/v1/test", Kind: "test", Fields: []Field{{Name: "ts", Type: Integer}}}
+	key, _ := KeyFromBytes([]byte(strings.Repeat("k", 32)))
+	other, _ := KeyFromBytes([]byte(strings.Repeat("o", 32)))
+	const now, window = int64(1_800_000_000_000), int64(30_000)
+	signed := func(k Key, ts int64) string {
+		h, err := e.Header(k, Message{"ts": uint64(ts)}, []byte("body"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	for _, c := range []struct {
+		name   string
+		header string
+		want   error
+	}{
+		{"malformed", "v1 kind=test", ErrMalformed},
+		{"another version", "v2 " + strings.TrimPrefix(signed(key, now), "v1 "), ErrUnknownVersion},
+		{"past the window", signed(key, now-window-1), ErrOutsideWindow},
+		{"ahead of the window", signed(key, now+window+1), ErrOutsideWindow},
+		{"another key's MAC", signed(other, now), ErrBadMAC},
+		{"another key's MAC past the window", signed(other, now+window+1), ErrOutsideWindow},
+	} {
+		p, err := e.VerifyAt(key, c.header, now, window)
+		if err != c.want || p.Message != nil || p.BodyHash != "" || p.MAC != "" {
+			t.Errorf("%s: %+v, %v; want only %v", c.name, p, err, c.want)
+		}
+	}
+	p, err := e.VerifyAt(key, signed(key, now-window), now, window)
+	if err != nil || p.Message["ts"] != uint64(now-window) || p.BodyHash != BodyHash([]byte("body")) {
+		t.Errorf("a header at the window's edge: %+v, %v", p, err)
+	}
+}

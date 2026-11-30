@@ -35,6 +35,10 @@ defmodule Locus.Config do
   Every role's bind is read as a pin's address is
   (`Prima.PinnedTarget.parse_ip/1`, through `Prima.EnvValue.bind/2`).
 
+  `tests/fixtures/locus_settings.json`'s `builds` section holds the
+  builds role's rows and the log's, their defaults, ranges, reads and
+  refusals (`Locus.ConfigTest` holds this module to it).
+
   A node serves the builds service when it holds a builds key and the
   backends service when it holds a backends key (`Locus.Application`); the
   release must hold at least one.

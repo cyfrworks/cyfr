@@ -98,6 +98,23 @@ func TestAPinWithNoAddressIsRefused(t *testing.T) {
 	}
 }
 
+// An address that is not UTF-8 as a whole has no family, as
+// Prima.PinnedTarget.parse_ip/1 refuses it, though its zone is any text:
+// JSON carries no such text, so host_api.json holds no case of it.
+func TestAnAddressThatIsNotUTF8HasNoFamily(t *testing.T) {
+	if family, ok := Family("fe80::1%eth0"); !ok || family != 6 {
+		t.Fatalf("fe80::1%%eth0 has the family %d, %v", family, ok)
+	}
+	for _, ip := range []string{"fe80::1%\xff", "fe80::1%net\xff", "fe80::1%\xed\xa0\x80", "\xff1.2.3.4"} {
+		if family, ok := Family(ip); ok {
+			t.Errorf("%q has the family %d", ip, family)
+		}
+	}
+	if validHost("[fe80::1%\xff]") {
+		t.Error("a bracketed host that is not UTF-8 is a pin's host")
+	}
+}
+
 func TestAPinExpiresPastItsExpiry(t *testing.T) {
 	top := hostVectors(t)
 	for _, raw := range wiretest.Cases(t, top.PinExpiry, 6) {

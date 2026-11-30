@@ -68,6 +68,11 @@ var (
 	ErrUnsealable     = errors.New("unsealable")
 	// ErrNoKey is a zero Key given where a key signs, derives or seals.
 	ErrNoKey = errors.New("no_key")
+	// ErrOutsideWindow is a header whose ts is further than its wire's
+	// window from the verifier's clock (VerifyAt).
+	ErrOutsideWindow = errors.New("outside_window")
+	// ErrBadMAC is a header whose MAC is not the key's (VerifyAt).
+	ErrBadMAC = errors.New("bad_mac")
 )
 
 // InvalidField is a message whose field Name holds no value its type
@@ -471,6 +476,28 @@ func (e Envelope) VerifyHeader(key Key, m Message, bodyHash, mac string) bool {
 	}
 	expected, ok := key.mac([]byte(e.canonical(vs, bodyHash)))
 	return ok && equal(EncodeURL(expected), mac)
+}
+
+// VerifyAt reads header as one of e's and verifies it with key at now
+// (Unix ms): Parse's error first (ErrUnknownVersion, ErrMalformed), then
+// ErrOutsideWindow for a ts further than windowMs from now either side (at
+// windowMs it verifies), then ErrBadMAC for a MAC that is not key's. It is
+// the one verify of every wire whose envelope signs a ts, each passing its
+// own window; the body is the caller's to check against the parsed hash
+// (VerifyBody). The zero Key verifies nothing. e must have an Integer
+// field ts.
+func (e Envelope) VerifyAt(key Key, header string, now, windowMs int64) (Parsed, error) {
+	p, err := e.Parse(header)
+	if err != nil {
+		return Parsed{}, err
+	}
+	if d := int64(p.Message["ts"].(uint64)) - now; d < -windowMs || d > windowMs {
+		return Parsed{}, ErrOutsideWindow
+	}
+	if !e.VerifyHeader(key, p.Message, p.BodyHash, p.MAC) {
+		return Parsed{}, ErrBadMAC
+	}
+	return p, nil
 }
 
 // VerifyBody is whether body is the one a verified header named by its

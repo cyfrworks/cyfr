@@ -45,10 +45,10 @@ const (
 var (
 	// ErrOutsideWindow is a header whose ts is past WindowMs from the
 	// clock.
-	ErrOutsideWindow = errors.New("outside_window")
+	ErrOutsideWindow = macenvelope.ErrOutsideWindow
 	// ErrBadMAC is a header whose MAC is not the service's pool key's, or
 	// a body that is not the one its header hashed.
-	ErrBadMAC = errors.New("bad_mac")
+	ErrBadMAC = macenvelope.ErrBadMAC
 	// ErrVersion is a request body at another version, or at none: read
 	// before anything else of it.
 	ErrVersion = errors.New("version")
@@ -78,19 +78,18 @@ func HeldPoolKey(held macenvelope.Key) macenvelope.Key {
 // macenvelope.ErrUnknownVersion, macenvelope.ErrMalformed,
 // ErrOutsideWindow and ErrBadMAC. The zero Key verifies nothing.
 func VerifyHeader(poolKey macenvelope.Key, header string, now int64) (string, error) {
-	e := envelope()
-	p, err := e.Parse(header)
+	p, err := envelope().VerifyAt(poolKey, header, now, WindowMs)
 	if err != nil {
 		return "", err
 	}
-	if d := int64(p.Message["ts"].(uint64)) - now; d < -WindowMs || d > WindowMs {
-		return "", ErrOutsideWindow
-	}
-	if !e.VerifyHeader(poolKey, p.Message, p.BodyHash, p.MAC) {
-		return "", ErrBadMAC
-	}
 	return p.BodyHash, nil
 }
+
+// AthanorID is whether id is an athanor's id as every Locus wire gives
+// it: 1 to 256 bytes of printable ASCII without spaces
+// (Prima.RunnerControl.athanor_id_pattern/0). It is the one Go definition
+// the wires read; the pattern stays this package's.
+func AthanorID(id string) bool { return athanor.MatchString(id) }
 
 // VerifyBody is nil when body is the one a verified header hashed, and
 // ErrBadMAC otherwise.
@@ -194,7 +193,7 @@ func valid(r Report) error {
 		if c.Rev < 1 || (i > 0 && c.Rev <= r.Counters[i-1].Rev) ||
 			!safe(c.Rev, c.Bytes, c.MibMs, c.MeasuredMs, c.PeakBytes, c.Cap, c.Machine, c.Either) ||
 			!isDay(c.Day) || !kinds[c.Kind] ||
-			(c.Athanor != "" && !athanor.MatchString(c.Athanor)) || (c.Subject != "" && !subject.MatchString(c.Subject)) {
+			(c.Athanor != "" && !AthanorID(c.Athanor)) || (c.Subject != "" && !subject.MatchString(c.Subject)) {
 			return ErrMalformed
 		}
 	}

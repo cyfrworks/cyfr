@@ -285,6 +285,11 @@ jobs:
       # that no longer matches it fails here.
       - name: The configuration guide is the roster's
         run: mix cyfr.gen.configuration_guide --check
+      # The Go builder's Cargo.toml templates and WIT files are written from
+      # Prima.CargoToml and wit/: a template or a WIT file moved without a
+      # render fails here.
+      - name: The Go builder's sources are Prima's and wit/'s
+        run: mix cyfr.gen.builder_sources --check
       # The tincture SDK is built from apps/cyfr/assets/js/sdk into
       # priv/static/sdk/cyfr.js and tracked, since a tincture's entry page
       # embeds it at compile time. A source edit without a rebuild fails

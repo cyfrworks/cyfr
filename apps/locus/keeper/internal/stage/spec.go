@@ -178,9 +178,9 @@ func (s Spec) Validate() error {
 	if err := protocol.ValidateCommand(s.Argv, s.Env); err != nil {
 		return err
 	}
-	c := protocol.Ceilings
+	c := protocol.Ceilings()
 	l := s.Limits
-	// A kept spawn's file size may be unlimited (protocol.KeptUnbounded),
+	// A kept spawn's file size may be unlimited (protocol.ResolveKept),
 	// and a person's VMM's is its disk's image's own size.
 	fsizeOK := l.Fsize != 0 && (l.Fsize <= c.Fsize || (s.Kept && l.Fsize == protocol.Unlimited) ||
 		(s.Disk != "" && l.Fsize == home.ImageBytes))

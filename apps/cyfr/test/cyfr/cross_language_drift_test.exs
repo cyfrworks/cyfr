@@ -628,23 +628,30 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(auth_header routes key_hex builds_key_hex sync status open auth_rejected)},
       {"apps/locus/test/locus/backends/service_test.exs",
        ~w(version routes key_hex owner hello sync release status open invalid_messages fence_rejected refusals capacity_held)},
-      {"apps/locus/test/locus/listener_test.exs", ~w(version key_hex owner hello sync)},
+      {"apps/locus/test/locus/listener_test.exs", ~w(key_hex owner hello sync)},
       {"apps/prima/test/prima/locus_backends_test.exs",
        ~w(version domain service label auth_header boot_header window_ms routes statuses bounds reserved_env_prefixes literal_env_names key_hex control_key_hex seal_key_hex owner owner_key_hex builds_key_hex key_text hello sync release status open recv open_terminal input output resize open_packs packs_hold packs_put seal header_parse valid_fields invalid_fields invalid_messages auth_rejected fence_rejected refusals capacity_held masking masking_stream terminal_type)},
       {"tests/locus-backends-image/harness.py",
        ~w(version service label auth_header boot_header window_ms routes statuses bounds key_hex control_key_hex seal_key_hex owner owner_key_hex release status home seal refusals open_terminal input output resize open_packs packs_hold packs_put)}
     ],
     "locus_builds.json" => [
+      {"apps/cyfr/test/cyfr/path_safety_test.exs", ~w(paths)},
       {"apps/cyfr/test/support/scripted_builder.ex", ~w(key_hex request_key_hex lines)},
+      {"apps/locus/keeper/internal/wire/builderprotocol/builderprotocol_test.go",
+       ~w(version domain service label auth_header window_ms routes statuses bounds languages language_for stages component_wasm component_lockfile key_hex request_key_hex key_text request health_request lines auth_rejected auth_accepted invalid_requests invalid_health_requests request_reads writes log invalid_lines)},
+      {"apps/locus/keeper/internal/wire/pathsafety/pathsafety_test.go", ~w(paths)},
       {"apps/locus/test/locus/backends/auth_test.exs",
        ~w(auth_header routes key_hex backends_key_hex request auth_rejected)},
       {"apps/locus/test/locus/builds_vectors_test.exs",
-       ~w(auth_header routes statuses bounds key_hex request_key_hex request health_request lines invalid_requests auth_rejected)},
+       ~w(auth_header routes statuses bounds key_hex request_key_hex request health_request lines invalid_requests invalid_health_requests auth_rejected counted)},
+      {"apps/locus/test/locus/diagnostics_test.exs", ~w(log)},
+      {"apps/locus/test/locus/listener_test.exs",
+       ~w(request key_hex backends_request_key_hex listener)},
       {"apps/prima/test/prima/builder_protocol_test.exs",
-       ~w(version domain service label auth_header window_ms routes statuses bounds languages language_for stages component_wasm component_lockfile key_hex request_key_hex backends_key_hex backends_request_key_hex key_text request health_request lines invalid_requests invalid_lines auth_rejected)},
+       ~w(version domain service label auth_header window_ms routes statuses bounds languages language_for stages component_wasm component_lockfile key_hex request_key_hex backends_key_hex backends_request_key_hex key_text request health_request lines invalid_requests invalid_health_requests request_reads invalid_lines auth_rejected auth_accepted writes)},
       {"tests/builder-image/stack.py",
        ~w(version service label auth_header routes statuses key_hex request_key_hex request)},
-      {"tests/builder-image/stack_test.py", ~w(bounds lines)}
+      {"tests/builder-image/stack_test.py", ~w(lines)}
     ],
     "locus_pool.json" => [
       {"apps/locus/keeper/internal/wire/locuspool/locuspool_test.go", ~w(kinds wire)},
@@ -673,7 +680,9 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/cyfr/test/cyfr/docs_drift_test.exs", ~w(variables)},
       {"apps/cyfr/test/cyfr/platform_settings_roster_test.exs", ~w(variables)},
       {"apps/cyfr/test/cyfr/stack_shape_test.exs", ~w(variables)},
-      {"apps/locus/keeper/internal/role/role_test.go", ~w(variables environment reads refusals)}
+      {"apps/locus/keeper/internal/role/builds_test.go", ~w(builds)},
+      {"apps/locus/keeper/internal/role/role_test.go", ~w(variables environment reads refusals)},
+      {"apps/locus/test/locus/config_test.exs", ~w(builds)}
     ],
     "locus_test_control.json" => [
       {"apps/cyfr/test/cyfr/test_runtime_service_test.exs", ~w(answers states)},

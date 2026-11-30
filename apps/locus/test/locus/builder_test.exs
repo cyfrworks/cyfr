@@ -367,6 +367,16 @@ defmodule Locus.BuilderTest do
       assert {:compiling, "the build produced no output files in dist/"} in progress.()
     end
 
+    test "whose file's name is not UTF-8 is failed, its archive refused before the wire's encoder" do
+      {on_progress, progress} = collecting()
+      script = ~S|mkdir -p dist && echo hi > dist/index.html && echo x > "dist/$(printf 'a\377')"|
+
+      assert {:error, {:failed, {:status, 0}}} =
+               build(scripted(script), on_progress: on_progress)
+
+      assert {:compiling, "the build's output names an unsafe path"} in progress.()
+    end
+
     test "whose files pass the wire's count is refused, never cut to fit" do
       {on_progress, progress} = collecting()
       max = BuilderProtocol.max_output_files()

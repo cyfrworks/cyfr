@@ -409,7 +409,7 @@ func (s *Spawn) sendRelease(line []byte) {
 }
 
 // Signal asks the keeper to signal the spawn's leader with sig, one of
-// protocol.Signals.
+// the signals a signal request may name (protocol.ParseRequest).
 func (s *Spawn) Signal(sig string) error {
 	defer fatal("Spawn.Signal")
 	s.mu.Lock()

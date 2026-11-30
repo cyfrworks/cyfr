@@ -54,7 +54,7 @@
 //
 // A place follows one piece of work from before its preparation to its
 // release. The client names it with an `id` of its own minted before any
-// preparation, with its `kind` (Kinds) and, where it has them, the
+// preparation, with its `kind` (kinds) and, where it has them, the
 // `athanor` it is for, of the grammar every Locus wire gives an athanor's
 // id, and its `subject` (a program's or a terminal's row), of the id
 // grammar, and the keeper answers `placed` once it has room for it (below);
@@ -97,7 +97,7 @@
 // beside the variables the stage sets itself (PATH, HOME, USER, LOGNAME and
 // TMPDIR): nothing of the keeper's or any client's environment is
 // inherited, so the request names exactly the variables that reach the
-// command, and a reserved name (ReservedEnv, ReservedEnvPrefixes) is
+// command, and a reserved name (reservedEnv, reservedEnvPrefixes) is
 // refused.
 //
 // The keeper is the one admission of all a machine's Locus work (package
@@ -330,8 +330,8 @@ const (
 	KindTerminal = "terminal"
 )
 
-// Kinds are every kind a place may be.
-var Kinds = []string{KindWarm, KindRun, KindBuild, KindProgram, KindTerminal}
+// kinds are every kind a place may be.
+var kinds = []string{KindWarm, KindRun, KindBuild, KindProgram, KindTerminal}
 
 // An `exited`'s `memory` values beside null.
 const (
@@ -460,7 +460,7 @@ const (
 	CodeNoMemory = "no_memory"
 )
 
-// Bounds on a request. These, Signals, ReservedEnv, Ceilings and Floors
+// Bounds on a request. These, signals, reservedEnv, ceilings and floors
 // are the shared vectors' request_bounds, signals, reserved_env and
 // rlimits, which CYFR's codec holds too.
 const (
@@ -499,18 +499,18 @@ const (
 	MaxRev = 1<<53 - 1
 )
 
-// Signals a `signal` request may name.
-var Signals = []string{"SIGTERM", "SIGKILL", "SIGINT", "SIGHUP", "SIGQUIT", "SIGUSR1", "SIGUSR2"}
+// signals a `signal` request may name.
+var signals = []string{"SIGTERM", "SIGKILL", "SIGINT", "SIGHUP", "SIGQUIT", "SIGUSR1", "SIGUSR2"}
 
-// ReservedEnv are names the keeper sets itself or that belong to CYFR and
+// reservedEnv are names the keeper sets itself or that belong to CYFR and
 // Locus; a spawn request may not carry them.
-var ReservedEnv = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "PWD"}
+var reservedEnv = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "PWD"}
 
-// ReservedEnvPrefixes are name prefixes a spawn request may not carry:
+// reservedEnvPrefixes are name prefixes a spawn request may not carry:
 // CYFR's, Locus's and the keeper's own, which ChannelEnv carries. The list
 // is the shared vectors' reserved_env_prefixes, which CYFR and Locus hold
 // too.
-var ReservedEnvPrefixes = []string{"CYFR_", "LOCUS_", "KEEPER_"}
+var reservedEnvPrefixes = []string{"CYFR_", "LOCUS_", "KEEPER_"}
 
 var (
 	idPattern      = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
@@ -561,20 +561,25 @@ type Limits struct {
 	Fsize uint64 `json:"fsize"`
 }
 
-// Ceilings are the default limits and the most a request may ask for.
-var Ceilings = Limits{Nofile: 1024, Nproc: 1024, Core: 0, Fsize: 256 << 20}
+// ceilings are the default limits and the most a request may ask for,
+// read outside the package through Ceilings.
+var ceilings = Limits{Nofile: 1024, Nproc: 1024, Core: 0, Fsize: 256 << 20}
+
+// Ceilings are the default limits and the most a request may ask for, a
+// copy each call.
+func Ceilings() Limits { return ceilings }
 
 // Unlimited is RLIM_INFINITY: no limit at all.
 const Unlimited = ^uint64(0)
 
-// KeptUnbounded names the limits a kept spawn takes no default for: its
+// keptUnbounded names the limits a kept spawn takes no default for: its
 // file size, since its disk is bounded by its home_max_bytes and the kept
 // homes' volume, and a program a person installs may write a file past
 // the ceiling. A request may still lower each to the ceilings' range.
-var KeptUnbounded = []string{"fsize"}
+var keptUnbounded = []string{"fsize"}
 
-// Floors are the least a request may lower each limit to.
-var Floors = Limits{Nofile: 16, Nproc: 1, Core: 0, Fsize: 1}
+// floors are the least a request may lower each limit to.
+var floors = Limits{Nofile: 16, Nproc: 1, Core: 0, Fsize: 1}
 
 // Rlimits is a request's optional lowering of the ceilings.
 type Rlimits struct {
@@ -584,7 +589,7 @@ type Rlimits struct {
 	Fsize  *uint64 `json:"fsize,omitempty"`
 }
 
-// ResolveKept is Resolve for a kept spawn: a limit KeptUnbounded names
+// ResolveKept is Resolve for a kept spawn: a limit keptUnbounded names
 // that r does not set is Unlimited.
 func (r *Rlimits) ResolveKept() Limits {
 	out := r.Resolve()
@@ -596,7 +601,7 @@ func (r *Rlimits) ResolveKept() Limits {
 
 // Resolve returns the ceilings lowered by whatever r sets. r may be nil.
 func (r *Rlimits) Resolve() Limits {
-	out := Ceilings
+	out := ceilings
 	if r == nil {
 		return out
 	}
@@ -621,10 +626,10 @@ func (r *Rlimits) validate() error {
 		ceiling uint64
 		min     uint64
 	}{
-		{"nofile", r.Nofile, Ceilings.Nofile, Floors.Nofile},
-		{"nproc", r.Nproc, Ceilings.Nproc, Floors.Nproc},
-		{"core", r.Core, Ceilings.Core, Floors.Core},
-		{"fsize", r.Fsize, Ceilings.Fsize, Floors.Fsize},
+		{"nofile", r.Nofile, ceilings.Nofile, floors.Nofile},
+		{"nproc", r.Nproc, ceilings.Nproc, floors.Nproc},
+		{"core", r.Core, ceilings.Core, floors.Core},
+		{"fsize", r.Fsize, ceilings.Fsize, floors.Fsize},
 	} {
 		if f.v != nil && (*f.v > f.ceiling || *f.v < f.min) {
 			return fmt.Errorf("rlimits.%s must be within %d..%d", f.name, f.min, f.ceiling)
@@ -888,8 +893,8 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 		if !spawnIDPattern.MatchString(req.SpawnID) {
 			return nil, refuse("spawn_id must be 32 lowercase hex digits")
 		}
-		if !contains(Signals, req.Sig) {
-			return nil, refuse("sig must be one of " + strings.Join(Signals, ", "))
+		if !contains(signals, req.Sig) {
+			return nil, refuse("sig must be one of " + strings.Join(signals, ", "))
 		}
 	case TypeResize:
 		if !req.only("spawn_id", "rows", "cols") {
@@ -1066,12 +1071,12 @@ func validatePacks(req *Request) error {
 	return nil
 }
 
-// validateWhose checks whose a place or an assign says it is: one of Kinds,
+// validateWhose checks whose a place or an assign says it is: one of kinds,
 // and an athanor of the athanor grammar and a subject of the id grammar,
 // each optional.
 func validateWhose(req *Request) error {
-	if !contains(Kinds, req.Kind) {
-		return errors.New("kind must be one of " + strings.Join(Kinds, ", "))
+	if !contains(kinds, req.Kind) {
+		return errors.New("kind must be one of " + strings.Join(kinds, ", "))
 	}
 	if req.present["athanor"] && !athanorPattern.MatchString(req.Athanor) {
 		return errors.New("athanor must match " + athanorPattern.String())
@@ -1207,10 +1212,10 @@ func ValidateEnvName(name string) error {
 	if !envNamePattern.MatchString(name) {
 		return fmt.Errorf("env name %q must match %s", name, envNamePattern)
 	}
-	if contains(ReservedEnv, name) {
+	if contains(reservedEnv, name) {
 		return fmt.Errorf("env name %s is reserved", name)
 	}
-	for _, prefix := range ReservedEnvPrefixes {
+	for _, prefix := range reservedEnvPrefixes {
 		if strings.HasPrefix(name, prefix) {
 			return fmt.Errorf("env name %s uses the reserved prefix %s", name, prefix)
 		}

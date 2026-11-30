@@ -24,7 +24,7 @@ func validSpec() Spec {
 		Home:     "/var/lib/locus/homes/20007-0123456789abcdef0123456789abcdef",
 		Argv:     []string{"/bin/sh", "-c", "npx -y pkg"},
 		Env:      map[string]string{"NODE_ENV": "production", "API_KEY": "k"},
-		Limits:   protocol.Ceilings,
+		Limits:   protocol.Ceilings(),
 		Reach:    pool.ReachRouted,
 		Cgroup:   "/keeper-20007",
 	}
@@ -249,7 +249,7 @@ func TestRoleSpecValidation(t *testing.T) {
 		"no channel":            func(s *Spec) { s.Control = false },
 		"a terminal":            func(s *Spec) { s.Terminal = true },
 		"a kept home":           func(s *Spec) { s.Kept = true },
-		"limits of its own":     func(s *Spec) { s.Limits = protocol.Ceilings },
+		"limits of its own":     func(s *Spec) { s.Limits = protocol.Ceilings() },
 		"another role's leaf":   func(s *Spec) { s.Cgroup = "/service/builds" },
 		"a spawn's group":       func(s *Spec) { s.Cgroup = "/work/runtime/keeper-10011" },
 		"a malformed variable":  func(s *Spec) { s.Env = map[string]string{"A=B": "c"} },

@@ -127,18 +127,16 @@ func (h *Host) serveReport(w http.ResponseWriter, req *http.Request, op, header 
 		h.refuse(w, op, "unknown_service", http.StatusUnauthorized)
 		return
 	}
-	p, err := workerauth.Report.Parse(header)
-	if err != nil {
-		h.refuse(w, op, "malformed", http.StatusUnauthorized)
-		return
-	}
-	ts, _ := p.Message["ts"].(uint64)
-	if d := int64(ts) - time.Now().UnixMilli(); d < -workerauth.WindowMs || d > workerauth.WindowMs {
+	p, err := workerauth.Report.VerifyAt(s.Dispatch(), header, time.Now().UnixMilli(), workerauth.WindowMs)
+	switch {
+	case err == macenvelope.ErrOutsideWindow:
 		h.refuse(w, op, "outside_window", http.StatusUnauthorized)
 		return
-	}
-	if !workerauth.Report.VerifyHeader(s.Dispatch(), p.Message, p.BodyHash, p.MAC) || workerauth.VerifyBody(p.BodyHash, body) != nil {
+	case err == macenvelope.ErrBadMAC || err == nil && workerauth.VerifyBody(p.BodyHash, body) != nil:
 		h.refuse(w, op, "bad_mac", http.StatusUnauthorized)
+		return
+	case err != nil:
+		h.refuse(w, op, "malformed", http.StatusUnauthorized)
 		return
 	}
 	if p.Message["service"] != s.ID {

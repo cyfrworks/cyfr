@@ -4,8 +4,9 @@
 defmodule Locus.ListenerTest do
   @moduledoc """
   What each of the island's signed listeners answers before a request
-  runs, as one table: the builds service (`Locus.BuilderService`, cases B
-  and BH) and the backends service's control, session and close routes
+  runs, as one table: the builds service (`Locus.BuilderService`, the
+  cases of `tests/fixtures/locus_builds.json`'s listener section, and B10)
+  and the backends service's control, session and close routes
   (`Locus.Backends.Service`, cases C, S, SH and CL).
   Each case is driven against the real plug on a loopback port and asserts
   the answer's status, its exact body and its connection handling: "close"
@@ -45,6 +46,11 @@ defmodule Locus.ListenerTest do
   @e @vectors["owner"]["epoch"]
   @instant @vectors["hello"]["ts"]
   @lease_ms 30_000
+
+  @builds Path.expand("../../../../tests/fixtures/locus_builds.json", __DIR__)
+          |> File.read!()
+          |> Jason.decode!()
+  @builds_key Base.decode16!(@builds["key_hex"], case: :lower)
 
   @worker_api Path.expand("../../../../tests/fixtures/worker_api.json", __DIR__)
               |> File.read!()
@@ -337,8 +343,6 @@ defmodule Locus.ListenerTest do
 
   defp nonce, do: Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)
 
-  defp system_now, do: System.system_time(:millisecond)
-
   # A socket whose transport reports a shut to the test instead of making
   # one, so the deadline's helper can be observed without a connection.
   defmodule ShutReporter do
@@ -350,172 +354,43 @@ defmodule Locus.ListenerTest do
 
   describe "the builds service" do
     setup do
+      Prima.Test.Env.put_app_env(:locus, :request_key, BuilderProtocol.request_key(@builds_key))
+
+      # No toolchain on PATH: a request that reads within its budget is
+      # answered unavailable, with nothing run.
+      Prima.Test.Env.put_system_env("PATH", "/nonexistent")
+
+      server =
+        start_supervised!(
+          Locus.Application.listener(
+            plug: {Locus.BuilderService, now: fn -> @builds["request"]["ts"] end},
+            ip: {127, 0, 0, 1},
+            port: 0,
+            startup_log: false
+          )
+        )
+
+      {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
+      {:ok, port: port}
+    end
+
+    test "every case of the vectors' listener section is answered as it says", ctx do
+      assert @builds["listener"] != []
+
+      for c <- @builds["listener"] do
+        if c["keyless"],
+          do:
+            Prima.Test.Env.without_app_env(:locus, :request_key, fn ->
+              builds_case(ctx.port, c)
+            end),
+          else: builds_case(ctx.port, c)
+      end
+    end
+  end
+
+  describe "the builds service, a body that cannot be read" do
+    setup do
       {:ok, port: Wire.serve!()}
-    end
-
-    test "B1: a method or path that is no operation is malformed", ctx do
-      for {method, path, headers} <- [
-            {"GET", BuilderProtocol.route(:build), []},
-            {"POST", "/locus/v1/builds/other", []}
-          ] do
-        client = ctx.port |> connect() |> send_request(method, path, headers, "")
-        sentence = "#{method} on this path is no operation of the builds service"
-        {_answer, client} = assert_refused(client, 400, bs(:malformed, sentence), :open)
-        assert_health_answered(client)
-      end
-    end
-
-    test "B2: a service without a key refuses bad_mac before any header", ctx do
-      Application.delete_env(:locus, :request_key)
-      body = build_body()
-
-      client = ctx.port |> connect() |> send_request("POST", build_route(), [], body)
-      {_answer, client} = assert_refused(client, 401, bs(:unauthorized, :bad_mac), :open)
-      assert_health_answered(client)
-    end
-
-    test "B3: no header, two, or one that is no header, is malformed", ctx do
-      body = build_body()
-      header = Wire.header(body)
-
-      for headers <- [
-            [],
-            [{"x-cyfr-auth", header}, {"x-cyfr-auth", header}],
-            [{"x-cyfr-auth", "Bearer test-builder-token"}]
-          ] do
-        client = ctx.port |> connect() |> send_request("POST", build_route(), headers, body)
-        {_answer, client} = assert_refused(client, 401, bs(:unauthorized, :malformed), :open)
-        assert_health_answered(client)
-      end
-    end
-
-    test "B4: a header at another version is unknown_version, answered before the body", ctx do
-      body = build_body()
-      "v1 " <> rest = Wire.header(body)
-
-      client =
-        ctx.port
-        |> connect()
-        |> send_request("POST", build_route(), [{"x-cyfr-auth", "v2 " <> rest}], body, :none)
-
-      {_answer, client} =
-        assert_refused(client, 401, bs(:unauthorized, :unknown_version), :open, @unread_ms)
-
-      # The body the request promised, then another request on the same connection.
-      client |> send_bytes(body) |> assert_health_answered()
-    end
-
-    test "B5: a timestamp outside the window, either side, is outside_window", ctx do
-      body = build_body()
-      window = BuilderProtocol.window_ms()
-
-      for ts <- [system_now() - window - 5_000, system_now() + window + 5_000] do
-        client =
-          ctx.port
-          |> connect()
-          |> send_request(
-            "POST",
-            build_route(),
-            [{"x-cyfr-auth", Wire.header(body, ts: ts)}],
-            body
-          )
-
-        {_answer, client} = assert_refused(client, 401, bs(:unauthorized, :outside_window), :open)
-        assert_health_answered(client)
-      end
-    end
-
-    test "B6: another key is bad_mac, answered before the body", ctx do
-      body = build_body()
-      header = Wire.header(body, key: :binary.copy(<<1>>, 32))
-
-      client =
-        ctx.port
-        |> connect()
-        |> send_request("POST", build_route(), [{"x-cyfr-auth", header}], body, :none)
-
-      {_answer, client} =
-        assert_refused(client, 401, bs(:unauthorized, :bad_mac), :open, @unread_ms)
-
-      client |> send_bytes(body) |> assert_health_answered()
-    end
-
-    test "B7: a nonce presented twice is replayed, whatever became of the first", ctx do
-      body = build_body(%{deadline: system_now() - 1})
-      nonce = Wire.nonce()
-
-      for {status, expected} <- [
-            {504, bs(:timeout, %{"budget_ms" => 0})},
-            {401, bs(:unauthorized, :replayed)}
-          ] do
-        client =
-          ctx.port
-          |> connect()
-          |> send_request(
-            "POST",
-            build_route(),
-            [{"x-cyfr-auth", Wire.header(body, nonce: nonce)}],
-            body
-          )
-
-        {_answer, client} = assert_refused(client, status, expected, :open)
-        assert_health_answered(client)
-      end
-    end
-
-    test "B7b: a verified header's nonce is spent before its body is checked", ctx do
-      body = build_body(%{deadline: system_now() - 1})
-      header = Wire.header(body)
-
-      client =
-        ctx.port
-        |> connect()
-        |> send_request("POST", build_route(), [{"x-cyfr-auth", header}], body <> " ")
-
-      {_answer, client} = assert_refused(client, 401, bs(:unauthorized, :bad_mac), :open)
-      client = send_request(client, "POST", build_route(), [{"x-cyfr-auth", header}], body)
-      {_answer, client} = assert_refused(client, 401, bs(:unauthorized, :replayed), :open)
-      assert_health_answered(client)
-    end
-
-    test "B8: a declared length past the bound is refused unread, naming both sizes", ctx do
-      max = BuilderProtocol.max_request_bytes()
-      header = Wire.header("whatever was signed")
-
-      client =
-        ctx.port
-        |> connect()
-        |> send_request(
-          "POST",
-          build_route(),
-          [{"content-length", "#{max + 1}"}, {"x-cyfr-auth", header}],
-          "",
-          :none
-        )
-
-      sentence = "the request is #{max + 1} bytes; at most #{max} are read"
-      assert_refused(client, 400, bs(:malformed, sentence), :close, @unread_ms)
-    end
-
-    test "B9: a chunked body past the bound is malformed", ctx do
-      max = BuilderProtocol.max_request_bytes()
-      body = String.duplicate("x", max + 1)
-      chunk = [Integer.to_string(byte_size(body), 16), "\r\n", body, "\r\n0\r\n\r\n"]
-
-      client =
-        ctx.port
-        |> connect()
-        |> send_request(
-          "POST",
-          build_route(),
-          [{"transfer-encoding", "chunked"}, {"x-cyfr-auth", Wire.header(body)}],
-          "",
-          :none
-        )
-        |> send_bytes(chunk)
-
-      sentence = "the request runs past #{max} bytes; at most #{max} are read"
-      assert_refused(client, 400, bs(:malformed, sentence), :close)
     end
 
     test "B10: a body that cannot be read is malformed, the connection kept", _ctx do
@@ -526,60 +401,103 @@ defmodule Locus.ListenerTest do
 
       assert_answer(answer, 400, bs(:malformed, "the body could not be read"), :open)
     end
+  end
 
-    test "B11: a body other than the signed one is bad_mac", ctx do
-      body = build_body()
+  # One case of the builds vectors' listener section, on one connection:
+  # each request sent as it says and answered with its status, its line and
+  # its connection's handling, then a health request where it stays open.
+  defp builds_case(port, %{"name" => name, "requests" => requests}) do
+    nonce = Wire.nonce()
 
-      client =
-        ctx.port
-        |> connect()
-        |> send_request("POST", build_route(), [{"x-cyfr-auth", Wire.header(body)}], body <> " ")
+    client =
+      Enum.reduce_while(requests, connect(port), fn r, client ->
+        body = builds_body(r["body"])
+        headers = builds_headers(r, body, nonce) ++ builds_framing(r, body)
+        sent = (r["tamper"] && body <> r["tamper"]) || body
 
-      {_answer, client} = assert_refused(client, 401, bs(:unauthorized, :bad_mac), :open)
-      assert_health_answered(client)
+        sent =
+          if r["chunked"],
+            do: [Integer.to_string(byte_size(sent), 16), "\r\n", sent, "\r\n0\r\n\r\n"],
+            else: sent
+
+        sent = IO.iodata_to_binary(sent)
+        closes = if r["closes"], do: :close, else: :open
+
+        {answer, client} =
+          if r["before_body"] or r["content_length"] do
+            client = send_request(client, r["method"], r["path"], headers, sent, :none)
+            answer(client, @unread_ms)
+          else
+            client |> send_request(r["method"], r["path"], headers, sent) |> answer()
+          end
+
+        assert answer.status == r["status"], "#{name}: #{inspect(answer)}"
+
+        case r["answer"] do
+          nil ->
+            assert {:ok, {:health, _}} =
+                     answer.body |> String.trim_trailing() |> BuilderProtocol.read_line(),
+                   name
+
+          line ->
+            assert answer.body == line <> "\n", name
+        end
+
+        assert_answer(answer, r["status"], answer.body, closes)
+
+        cond do
+          r["closes"] ->
+            assert_closed(client)
+            {:halt, nil}
+
+          r["before_body"] ->
+            {:cont, send_bytes(client, sent)}
+
+          true ->
+            {:cont, client}
+        end
+      end)
+
+    if client, do: assert_health_answered(client)
+  end
+
+  defp builds_body(%{"text" => text}), do: text
+  defp builds_body(%{"size" => bytes}), do: String.duplicate("x", bytes)
+
+  defp builds_framing(%{"content_length" => n}, _body) when is_integer(n),
+    do: [{"content-length", Integer.to_string(n)}]
+
+  defp builds_framing(%{"chunked" => true}, _body), do: [{"transfer-encoding", "chunked"}]
+  defp builds_framing(_r, _body), do: []
+
+  defp builds_headers(r, body, nonce) do
+    signed = fn key ->
+      ts = @builds["request"]["ts"] + (r["ts_offset_ms"] || 0)
+      {:ok, header} = BuilderProtocol.request_header(key, %{ts: ts, nonce: nonce}, body)
+      header
     end
 
-    test "B12: a body at another version, at none, or not an object", ctx do
-      wire = build_body() |> Jason.decode!()
+    auth = &[{"x-cyfr-auth", &1}]
+    request_key = BuilderProtocol.request_key(@builds_key)
 
-      for {body, status, expected} <- [
-            {Jason.encode!(%{wire | "version" => 1}), 409,
-             bs(:protocol_mismatch, %{"builder" => BuilderProtocol.version(), "client" => 1})},
-            {Jason.encode!(Map.delete(wire, "version")), 409,
-             bs(:protocol_mismatch, %{"builder" => BuilderProtocol.version(), "client" => nil})},
-            {"[]", 400, bs(:malformed, "the body is not a JSON object")}
-          ] do
-        client =
-          ctx.port
-          |> connect()
-          |> send_request("POST", build_route(), [{"x-cyfr-auth", Wire.header(body)}], body)
+    case r["header"] do
+      "none" ->
+        []
 
-        {_answer, client} = assert_refused(client, status, expected, :open)
-        assert_health_answered(client)
-      end
-    end
+      "signed" ->
+        auth.(signed.(request_key))
 
-    test "BH: health past its bound, at another version, or with a field it lacks", ctx do
-      over = String.duplicate(" ", 5_000)
+      "twice" ->
+        auth.(signed.(request_key)) ++ auth.(signed.(request_key))
 
-      client =
-        ctx.port
-        |> connect()
-        |> send_request("POST", health_route(), [], over, :none)
+      "text" ->
+        auth.(r["header_text"])
 
-      sentence = "the request is 5000 bytes; at most 4096 are read"
-      assert_refused(client, 400, bs(:malformed, sentence), :close, @unread_ms)
+      "v2" ->
+        auth.("v2 " <> String.trim_leading(signed.(request_key), "v1 "))
 
-      for {body, status, expected} <- [
-            {~s({"version":1}), 409,
-             bs(:protocol_mismatch, %{"builder" => BuilderProtocol.version(), "client" => 1})},
-            {~s({"version":#{BuilderProtocol.version()},"verbose":true}), 400,
-             bs(:malformed, "verbose is not a field of this message")}
-          ] do
-        client = ctx.port |> connect() |> send_request("POST", health_route(), [], body)
-        {_answer, client} = assert_refused(client, status, expected, :open)
-        assert_health_answered(client)
-      end
+      "other_key" ->
+        auth.(signed.(Base.decode16!(@builds["backends_request_key_hex"], case: :lower)))
     end
   end
 

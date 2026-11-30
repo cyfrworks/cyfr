@@ -363,6 +363,92 @@ defmodule Locus.ConfigTest do
     assert Locus.Backends.bind() == Config.backends_bind()
     assert Locus.Backends.port() == Config.backends_port()
   end
+
+  describe "the builds role's settings, as locus_settings.json's builds section holds them" do
+    # Read as this module compiles, so a checkout without the section fails
+    # here, naming it. Every row is matched inside its loop, so a row
+    # without a member fails instead of being passed over.
+    @builds Path.expand("../../../../tests/fixtures/locus_settings.json", __DIR__)
+            |> File.read!()
+            |> Jason.decode!()
+            |> Map.fetch!("builds")
+
+    # A read's settings as from_env/2 answers them, every one: the request
+    # key as its bytes, the bind as its address, the log's as atoms, and
+    # the backends' defaults beside them.
+    defp builds_answer(settings) do
+      assert %{
+               "request_key" => request_key,
+               "bind" => bind,
+               "port" => port,
+               "timeout_ms" => timeout_ms,
+               "max_concurrent" => max_concurrent,
+               "cargo_seed" => cargo_seed,
+               "log_level" => log_level,
+               "log_format" => log_format
+             } = settings
+
+      assert map_size(settings) == 8
+      {:ok, address} = Prima.PinnedTarget.parse_ip(bind)
+
+      Map.merge(Map.new(@backends_defaults), %{
+        request_key: Base.decode16!(request_key, case: :lower),
+        bind: address,
+        port: port,
+        timeout_ms: timeout_ms,
+        max_concurrent: max_concurrent,
+        cargo_seed: cargo_seed,
+        log_level: String.to_existing_atom(log_level),
+        log_format: String.to_existing_atom(log_format)
+      })
+    end
+
+    test "the section's variables are the builds role's and the release's log settings, in order" do
+      assert Enum.map(@builds["variables"], & &1["name"]) ===
+               Config.variables(:builds) ++ Config.variables(:release)
+    end
+
+    test "the base environment reads every default, the required key as its request key" do
+      environment = @builds["environment"]
+
+      defaults =
+        Map.new(@builds["variables"], fn variable ->
+          assert %{"name" => name, "setting" => setting, "default" => default} = variable
+
+          if Map.get(variable, "required", false) do
+            assert variable["required"] === true and default === nil, name
+            key = Base.decode16!(Map.fetch!(environment, name), case: :mixed)
+            {setting, Base.encode16(Prima.BuilderProtocol.request_key(key), case: :lower)}
+          else
+            {setting, default}
+          end
+        end)
+
+      assert {:ok, settings} = Config.from_env(env(environment), Map.keys(environment))
+      assert Map.new(settings) == builds_answer(defaults)
+    end
+
+    test "every read is the settings it names" do
+      for read <- @builds["reads"] do
+        assert %{"environment" => environment, "settings" => expected, "why" => why} = read
+        assert map_size(read) == 3, why
+        assert {:ok, settings} = Config.from_env(env(environment), Map.keys(environment)), why
+        assert Map.new(settings) == builds_answer(expected), why
+      end
+    end
+
+    test "every refusal is its message, and no message shows the key" do
+      # Every key a refusal spells begins as the fixture's does.
+      key = binary_part(@builds["environment"]["LOCUS_BUILDS_KEY"], 0, 16)
+
+      for refusal <- @builds["refusals"] do
+        assert %{"environment" => environment, "message" => message, "why" => why} = refusal
+        assert map_size(refusal) == 3, why
+        assert Config.from_env(env(environment), Map.keys(environment)) == {:error, message}, why
+        refute String.contains?(String.downcase(message), key), why
+      end
+    end
+  end
 end
 
 defmodule Locus.RuntimeConfigFileTest do

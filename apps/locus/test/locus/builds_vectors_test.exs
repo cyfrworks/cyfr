@@ -90,16 +90,6 @@ defmodule Locus.BuildsVectorsTest do
     header
   end
 
-  defp synthesized(%{"files" => count, "bytes" => bytes}) do
-    b64 = Base.encode64(:binary.copy(<<0>>, bytes))
-    sources = for index <- 1..count, do: %{"path" => "f/#{index}.bin", "base64" => b64}
-
-    @vectors["request"]["body"]
-    |> Jason.decode!()
-    |> Map.put("sources", sources)
-    |> Jason.encode!()
-  end
-
   test "the routes and the header are the vectors'" do
     assert BuilderProtocol.routes() ==
              %{build: @vectors["routes"]["build"], health: @vectors["routes"]["health"]}
@@ -143,22 +133,82 @@ defmodule Locus.BuildsVectorsTest do
     end
   end
 
-  test "every invalid body is refused with the class its error names", %{port: port} do
+  test "every invalid body is answered with the vectors' refusal, its line byte for byte", %{
+    port: port
+  } do
     assert @vectors["invalid_requests"] != []
 
     for vector <- @vectors["invalid_requests"] do
-      {status, [{:refusal, refusal}]} = refuse_invalid(port, vector)
-      class = if vector["error"] == "version", do: :protocol_mismatch, else: :malformed
+      forget_nonces()
+      {status, bytes} = refuse_invalid(port, vector)
+      name = vector["name"]
+      assert status == vector["status"], name
 
-      assert elem(refusal, 0) == class, vector["name"]
-      assert status == @vectors["statuses"][Atom.to_string(class)], vector["name"]
+      case vector do
+        %{"answer" => answer} ->
+          assert bytes == answer <> "\n", name
+          line = Jason.decode!(bytes)
+          # Strictly: 3.0 is not 3, so a reason's number is the answer's.
+          assert {line["class"], line["reason"]} === {vector["class"], vector["reason"]}, name
+
+        %{"unknown" => unknown} ->
+          assert {:ok, {:refusal, {:malformed, sentence}}} =
+                   bytes |> String.trim_trailing() |> BuilderProtocol.read_line()
+
+          assert [field] =
+                   Enum.filter(unknown, &(sentence == "#{&1} is not a field of this message"))
+
+          assert field in unknown, name
+      end
     end
+  end
+
+  test "every invalid health body is answered with the vectors' refusal, byte for byte", %{
+    port: port
+  } do
+    for vector <- @vectors["invalid_health_requests"] do
+      {status, bytes} = raw(port, vector["body"], nil, "health")
+      assert {status, bytes} == {vector["status"], vector["answer"] <> "\n"}, vector["name"]
+      line = Jason.decode!(bytes)
+
+      assert {line["class"], line["reason"]} === {vector["class"], vector["reason"]},
+             vector["name"]
+    end
+  end
+
+  test "what a build is granted is the vectors' count, part by part" do
+    counted = @vectors["counted"]
+    frame = Prima.KeeperProtocol.max_frame_bytes()
+    envelope = counted["envelope_bytes"]
+
+    parts = %{
+      "frame_bytes" => frame,
+      "read_bytes" => 2 * (IO.iodata_length(Prima.KeeperProtocol.end_frame(:stdout)) + frame),
+      "log_line_bytes" => BuilderProtocol.max_line_bytes(),
+      "progress_bytes" => 2 * (6 * BuilderProtocol.max_line_bytes() + envelope),
+      "output_line_bytes" =>
+        4 * div(frame + 2, 3) + 2 * BuilderProtocol.max_output_path_bytes() + envelope,
+      "sent_bytes" =>
+        BuilderProtocol.max_output_files() * (BuilderProtocol.max_output_path_bytes() + envelope),
+      "result_line_bytes" => BuilderProtocol.max_result_line_bytes()
+    }
+
+    assert Map.drop(counted, ~w(held_bytes envelope_bytes)) == parts
+    held = parts |> Map.drop(["frame_bytes"]) |> Map.values() |> Enum.sum()
+    assert counted["held_bytes"] == held
+    assert Locus.Builder.held_bytes() == held
   end
 
   test "the health body is answered, without a key, with a line of the vectors' shape", %{
     port: port
   } do
     assert {200, [{:health, health}]} = post(port, "health", @vectors["health_request"]["body"])
+
+    assert [_ | _] = also = @vectors["health_request"]["also_read"]
+
+    for body <- also do
+      assert {200, [{:health, ^health}]} = post(port, "health", body)
+    end
 
     vector = @vectors["lines"]["health"]
     assert Map.keys(health) == [:toolchains]
@@ -279,6 +329,7 @@ defmodule Locus.BuildsVectorsTest do
   end
 
   # A declared size is refused from the header; every other body is sent.
+  # Each answers its status and its body's bytes.
   defp refuse_invalid(port, %{"declared_bytes" => bytes}) do
     conn =
       Wire.open_raw(port, [
@@ -287,22 +338,19 @@ defmodule Locus.BuildsVectorsTest do
       ])
 
     {status, conn} = Wire.status(conn)
-    {line, conn} = Wire.line(conn)
-    Wire.close(conn)
-    {status, [line]}
+    {:length, length} = conn.framing
+    {status, read_exactly(conn, length)}
   end
 
-  defp refuse_invalid(port, %{"synthesize" => synthesize}) do
-    body = synthesized(synthesize)
-    post(port, "build", body, signed(body))
+  defp refuse_invalid(port, vector) do
+    body = if s = vector["synthesize"], do: Prima.Test.Synthesize.text(s), else: vector["body"]
+    raw(port, body, signed(body))
   end
-
-  defp refuse_invalid(port, %{"body" => body}), do: post(port, "build", body, signed(body))
 
   # The answer's status and its body's bytes, unread.
-  defp raw(port, body, header) do
-    conn =
-      Wire.open(port, @vectors["routes"]["build"], body, [{@vectors["auth_header"], header}])
+  defp raw(port, body, header, route \\ "build") do
+    headers = if header, do: [{@vectors["auth_header"], header}], else: []
+    conn = Wire.open(port, @vectors["routes"][route], body, headers)
 
     {status, conn} = Wire.status(conn)
     {:length, length} = conn.framing

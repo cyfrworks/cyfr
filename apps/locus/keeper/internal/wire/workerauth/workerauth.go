@@ -43,8 +43,8 @@ const WindowMs = 30_000
 var (
 	ErrUnknownVersion = macenvelope.ErrUnknownVersion
 	ErrMalformed      = macenvelope.ErrMalformed
-	ErrOutsideWindow  = errors.New("outside_window")
-	ErrBadMAC         = errors.New("bad_mac")
+	ErrOutsideWindow  = macenvelope.ErrOutsideWindow
+	ErrBadMAC         = macenvelope.ErrBadMAC
 	ErrUnsealable     = macenvelope.ErrUnsealable
 )
 
@@ -247,22 +247,10 @@ type Verified struct {
 	BodyHash string
 }
 
-func within(ts any, now int64) bool {
-	t := int64(ts.(uint64))
-	d := t - now
-	return d >= -WindowMs && d <= WindowMs
-}
-
 func verify(e macenvelope.Envelope, key macenvelope.Key, header string, now int64) (Verified, error) {
-	p, err := e.Parse(header)
+	p, err := e.VerifyAt(key, header, now, WindowMs)
 	if err != nil {
 		return Verified{}, err
-	}
-	if !within(p.Message["ts"], now) {
-		return Verified{}, ErrOutsideWindow
-	}
-	if !e.VerifyHeader(key, p.Message, p.BodyHash, p.MAC) {
-		return Verified{}, ErrBadMAC
 	}
 	return Verified{Fields: p.Message, BodyHash: p.BodyHash}, nil
 }
