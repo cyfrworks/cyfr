@@ -753,7 +753,7 @@ defmodule Sanctum.Consent.CommitTest do
     # policy, under a digest that still matches its bytes.
     test "refuses plan, preview and commit alike, and the head stands", %{ctx: ctx} do
       publish!(ctx, "commit-stale-head")
-      ref = "reagent:local.commit-stale-head"
+      ref = "r:local.commit-stale-head"
       assert {:ok, %{profile_id: profile_id, revision: 1}} = walk!(ctx, ref)
 
       # A walk taken while the head still read.

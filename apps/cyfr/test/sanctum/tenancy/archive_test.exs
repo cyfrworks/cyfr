@@ -130,7 +130,7 @@ defmodule Sanctum.Tenancy.ArchiveTest do
 
     {:ok, waiter} =
       Task.start(fn ->
-        Opus.Dispatch.run(ctx, @reference, %{},
+        Opus.Dispatch.run(ctx, @reference, %{"function" => "api#run", "args" => %{}},
           authority: Prima.Authority.zero(),
           execution_id: id
         )
