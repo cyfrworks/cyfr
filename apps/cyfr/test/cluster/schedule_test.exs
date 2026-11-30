@@ -22,6 +22,7 @@ defmodule Cyfr.Cluster.ScheduleTest do
   describe "one due schedule" do
     test "made on one member and cast to neither, is armed by both schedulers and claimed by one" do
       athanor = Cell.call(:a, Fixtures, :athanor!, ["schedule-armed"])
+      {:ok, input} = Prima.Call.encode(%{"function" => "api#run", "args" => %{}})
 
       # Made by the server itself, a creator never denied, with the call
       # document a reagent's schedule stores as its input, so a fire gets
@@ -37,7 +38,7 @@ defmodule Cyfr.Cluster.ScheduleTest do
             reference: "r:local.cluster:1.0.0",
             resolved_reference: "r:local.cluster:1.0.0",
             profile_id: "prof_cluster",
-            input: Prima.Call.encode(%{"function" => "api#run", "args" => %{}}),
+            input: input,
             next_run_at: DateTime.add(DateTime.utc_now(), -1, :second),
             cap: 1_000
           }
