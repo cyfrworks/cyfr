@@ -602,6 +602,30 @@ func TestARunnerTheKeeperRefusedAfterItsStartIsReportedWithItsRefusalsCode(t *te
 	}
 }
 
+// A start that finds every uid held by runners at work is never answered ok
+// for a runner the keeper has no uid for: the keeper is asked no spawn past
+// its uids, and nothing of the start is reported ended for want of a uid
+// (P7's finding 1: twelve athanors at once on eight uids).
+func TestAStartFindingEveryUidHeldByRunnersAtWorkIsNeverAcceptedForARunnerWithNoUid(t *testing.T) {
+	r := startService(t, func(o *ServiceOptions) {
+		o.Keeper.(*poolKeeper).set(func(k *poolKeeper) { k.uids, k.counted = 2, true })
+	})
+	echo := component(t, "echo.wasm")
+	r.running(r.attempt(echo))
+	r.running(r.attempt(echo))
+	status, answer := r.start(r.attempt(echo))
+	refused := r.keeper.refusedForUids()
+	if refused > 0 {
+		r.waitUntil("its report", func() bool { return len(r.reports()) > 0 })
+	}
+	r.awaitReports()
+	capacity := `{"v":3,"error":"unavailable","message":"cyfr-locus refused to start a runner (capacity)"}`
+	if status != 503 || answer != capacity || refused > 0 || len(r.reports()) > 0 {
+		t.Fatalf("the start was answered %d %s, the keeper refused %d spawns for want of a uid, and the host saw %v",
+			status, answer, refused, r.reports())
+	}
+}
+
 // An exit is reported under the runner the service assigned, never the one
 // it names; with what the service held first, a cancelled child it leaves
 // out among them, then what it lists that the service does not hold; one
