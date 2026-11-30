@@ -88,7 +88,11 @@ defmodule PrismWeb.ConsentSheetComponent do
   `until` still ahead keeps its time, and one that has passed opens with
   nothing pressed. "Remove" drops a row. A row whose name is missing,
   invalid or taken, or with no entry or no lifetime pressed, is no
-  decision, so the grant is narrower than the head, never wider.
+  decision, so the grant is narrower than the head, never wider. A row
+  chosen whole while its edge's default has no lifetime chosen keeps its
+  choice and waits for the default: nothing is previewed and Grant waits
+  until the default's lifetime is chosen, as the home grants no account
+  beside no default.
 
   A grant opened for an account (the walk's `account`, which
   `PrismWeb.SystemLayer.grant_prompt/4` places) opens with that account's
@@ -165,6 +169,7 @@ defmodule PrismWeb.ConsentSheetComponent do
       account_problem: 2,
       accounts_on: 2,
       answer_map: 5,
+      awaits_default?: 2,
       candidates_of: 1,
       choices_of: 2,
       decisions: 5,
@@ -305,7 +310,7 @@ defmodule PrismWeb.ConsentSheetComponent do
     socket
     |> assign(
       plan: plan,
-      preview: if(maps_pending?(choices), do: nil, else: Map.get(walk, :preview)),
+      preview: if(holds_grant?(choices), do: nil, else: Map.get(walk, :preview)),
       choices: choices,
       subset: subset_of(decisions["subset"]),
       label: label_of(decisions["label"]) || socket.assigns.label,
@@ -882,8 +887,14 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp map_refusal({:account, _edge, _ref} = slot), do: {:lifetime, slot}
   defp map_refusal(slot), do: slot_refusal(slot)
 
-  defp maps_pending?(choices),
-    do: Enum.any?(choices, fn {_slot, choice} -> map_pending?(choice) end)
+  # What holds the grant with nothing previewed: a field map still to be
+  # chosen, or an account chosen whole while its edge's default is
+  # undecided.
+  defp holds_grant?(choices),
+    do:
+      Enum.any?(choices, fn {slot, choice} ->
+        map_pending?(choice) or awaits_default?(slot, choices)
+      end)
 
   # What the home last previewed: the choices and the preview of exactly
   # those, put back whole when it refuses a later choice.
@@ -1129,6 +1140,10 @@ defmodule PrismWeb.ConsentSheetComponent do
   #
   # A field map still to be chosen holds the grant: nothing is previewed,
   # so there is nothing to confirm, until each field has an entry field.
+  # So does an account chosen whole while its edge's default is undecided,
+  # until the default is: the home refuses an account beside no default,
+  # and the choice is kept, with no refusal, while the person chooses the
+  # default.
   # A refusal of a choice with no walk previewed before it is shown beside
   # that choice too, with nothing to confirm.
   defp preview(socket, at \\ nil)
@@ -1136,7 +1151,7 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp preview(%{assigns: %{plan: %{unresolved: %{}}}} = socket, _at), do: socket
 
   defp preview(socket, at) do
-    if maps_pending?(socket.assigns.choices) do
+    if holds_grant?(socket.assigns.choices) do
       assign(socket, preview: nil, error: nil, refusal: nil)
     else
       read_preview(socket, at)

@@ -28,10 +28,11 @@ defmodule PrismWeb.AquaLive.Catalog do
   pairs the user can toggle. native_search is included as a bare key
   (no actions enum) since Aqua's turn treats it specially.
 
-  Only actions a running chain can reach are offered: the agent's allowlist
-  is what it may do *during a turn*, and an action outside that plane could
-  be ticked and then refused at the call. Those live on
-  their own pages, where the person does them as themselves.
+  Only actions a turn can run are offered (`Aqua.turn_reachable?/2`): a
+  launch, which Aqua runs itself, or an action a running chain reaches.
+  The agent's allowlist is what it may do *during a turn*, and an action
+  no turn can run could be ticked and then refused at the call. Those live
+  on their own pages, where the person does them as themselves.
 
   Returns `[{tool, [{action, kind}]}]` of CYFR's own: the operation
   table's tools and Aqua's virtual tools. Every entry has a kind atom
@@ -92,8 +93,7 @@ defmodule PrismWeb.AquaLive.Catalog do
     |> Enum.sort_by(&elem(&1, 0))
   end
 
-  defp reachable?(name, action) when is_binary(name),
-    do: Sanctum.Catalog.chain_reachable?(name, action)
+  defp reachable?(name, action) when is_binary(name), do: Aqua.turn_reachable?(name, action)
 
   defp reachable?(_name, _action), do: false
 
