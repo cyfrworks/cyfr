@@ -228,6 +228,7 @@ defmodule Prima.EnvValueTest do
                  EnvValue.url(env(%{"CYFR_LOCUS_BACKENDS_URL" => bad}), "CYFR_LOCUS_BACKENDS_URL")
 
         assert message =~ "CYFR_LOCUS_BACKENDS_URL"
+
         assert message =~
                  "http or https URL with a host name, an IPv4 address or an IPv6 address " <>
                    "in brackets, and no path"
