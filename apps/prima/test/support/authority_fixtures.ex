@@ -18,10 +18,10 @@ defmodule Prima.Test.AuthorityFixtures do
   alias Prima.Authority
   alias Prima.Authority.Blob
 
-  @formula "formula:local.daily-report"
-  @catalyst "catalyst:supabase.com.database"
-  @http "catalyst:local.http"
-  @reagent "reagent:local.ta"
+  @formula "r:local.daily-report"
+  @catalyst "r:supabase.com.database"
+  @http "r:local.http"
+  @reagent "r:local.ta"
   @server_digest "sha256:github-server"
 
   def formula_ref, do: @formula

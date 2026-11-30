@@ -10,7 +10,7 @@ defmodule Prima.Authority.RootIngressTest do
 
   # Direct catalyst invocation receives resources through the synthetic @ingress edge.
 
-  @catalyst "catalyst:supabase.com.database"
+  @catalyst "r:supabase.com.database"
 
   defp catalyst_rooted_blob do
     {:ok, blob} =

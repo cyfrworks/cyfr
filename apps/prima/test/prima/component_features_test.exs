@@ -224,7 +224,7 @@ defmodule Prima.ComponentFeaturesTest do
       end
 
       assert Enum.sort(Map.keys(@vectors["sentences"])) ==
-               ["component_feature_refused", "component_invalid"]
+               ["component_invalid", "reagent_feature_refused"]
     end
 
     test "every case is what check/1 answers with the pinned validator" do
@@ -247,7 +247,7 @@ defmodule Prima.ComponentFeaturesTest do
 
     test "a refusal for a feature is logged naming the family of the feature its guest uses" do
       families =
-        for %{"outcome" => "component_feature_refused", "feature" => feature} = vector <-
+        for %{"outcome" => "reagent_feature_refused", "feature" => feature} = vector <-
               @vectors["cases"] do
           bytes = case_bytes(vector)
           digest = Prima.Digest.sha256(bytes)
@@ -258,7 +258,7 @@ defmodule Prima.ComponentFeaturesTest do
           log =
             capture_log(fn ->
               assert ComponentFeatures.check(bytes) ==
-                       {:error, {:component_feature_refused, digest}}
+                       {:error, {:reagent_feature_refused, digest}}
             end)
 
           assert log =~
@@ -268,7 +268,18 @@ defmodule Prima.ComponentFeaturesTest do
           family
         end
 
-      assert Enum.sort(Enum.uniq(families)) == Enum.sort(Map.keys(@vectors["families"]))
+      # Every family is named but async's: the validator's own defaults
+      # leave each of its features off now that base async is admitted, so
+      # a guest using one is an invalid component, refused before any
+      # family is looked for.
+      async = Map.fetch!(@vectors["families"], "async")
+
+      for %{"feature" => feature} = vector <- @vectors["cases"], feature in async do
+        assert vector["outcome"] == "component_invalid", vector["why"]
+      end
+
+      assert Enum.sort(Enum.uniq(families)) ==
+               Enum.sort(Map.keys(@vectors["families"]) -- ["async"])
     end
 
     test "each feature's guest uses its feature and no other refused one", %{validator: validator} do

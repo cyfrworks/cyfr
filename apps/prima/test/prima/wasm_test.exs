@@ -12,25 +12,15 @@ defmodule Prima.WasmTest do
   # Valid Component Model binary (magic + component preamble)
   @valid_component <<0x00, 0x61, 0x73, 0x6D, 0x0D, 0x00, 0x01, 0x00>>
 
-  # Tracked cargo-component output — the realest component fixtures there
-  # are. The list-models formula is found at its newest shipped version
-  # rather than pinned, so a release bump cannot leave this pointing at a
-  # directory that no longer ships.
-  @seed_formula [__DIR__, "../../../../seed/components/formulas/local/list-models/*/formula.wasm"]
-                |> Path.join()
-                |> Path.wildcard()
-                |> Enum.sort_by(fn path ->
-                  path
-                  |> Path.split()
-                  |> Enum.at(-2)
-                  |> String.split(".")
-                  |> Enum.map(&String.to_integer/1)
-                end)
-                |> List.last()
-  @seed_catalyst Path.expand(
-                   "../../../../seed/components/catalysts/local/http/1.1.5/catalyst.wasm",
-                   __DIR__
-                 )
+  # A reagent built against cyfr:host: the shipped files reagent's WIT
+  # folder, made into a component around a placeholder core module
+  # (wasm-tools 1.263.0: `component embed --dummy
+  # seed/entries/local/r/files/1.0.0/src/wit --world reagent`, then
+  # `component new`). Its exports are async, so it needs `cm-async`.
+  @reagent Path.expand("../support/fixtures/components/files_dummy.wasm", __DIR__)
+
+  @host_imports for i <- ~w(types http storage secrets events ask invoke clock),
+                    do: "cyfr:host/#{i}@1.0.0"
 
   # A core module exporting a function named "run": the magic and
   # version 1, a type section of one () -> (), a function section of one
@@ -44,7 +34,7 @@ defmodule Prima.WasmTest do
 
   describe "a padded component" do
     test "is valid at exactly every size, across the widths its length's encoding takes" do
-      seed = File.read!(@seed_catalyst)
+      seed = File.read!(@reagent)
 
       for extra <- [10, 11, 129, 130, 131, 132, 16_386, 16_387, 16_388] do
         padded = Prima.Test.PaddedComponent.pad(seed, byte_size(seed) + extra)
@@ -62,7 +52,7 @@ defmodule Prima.WasmTest do
   describe "validate/1" do
     test "admits a component as large as a runner can fetch, and refuses one byte more" do
       max = Prima.HostAPI.max_artifact_bytes()
-      seed = File.read!(@seed_catalyst)
+      seed = File.read!(@reagent)
 
       assert {:ok, %{size: ^max}} = Wasm.validate(Prima.Test.PaddedComponent.pad(seed, max))
 
@@ -74,7 +64,7 @@ defmodule Prima.WasmTest do
                Prima.Refusal.classify(reason)
 
       assert message ==
-               "The component is #{max + 1} bytes, and a component runs only up to #{max} " <>
+               "The reagent is #{max + 1} bytes, and a reagent runs only up to #{max} " <>
                  "bytes; make it smaller to register it."
     end
 
@@ -85,23 +75,16 @@ defmodule Prima.WasmTest do
       assert result.size == 8
       assert String.starts_with?(result.digest, "sha256:")
       assert result.exports == []
-      assert result.exports_complete == true
-      assert result.suggested_type == :reagent
+      assert result.imports == []
+      assert result.complete == true
     end
 
-    test "parses a real component's world exports and suggests its type" do
-      # The seed binaries are tracked source and the realest fixtures there
-      # are: cargo-component output, one world export each.
-      for {path, export, type} <- [
-            {@seed_formula, "cyfr:formula/run@0.1.0", :formula},
-            {@seed_catalyst, "cyfr:catalyst/run@0.1.0", :catalyst}
-          ] do
-        {:ok, result} = Wasm.validate(File.read!(path))
+    test "reads a reagent's exports and imports, whatever they are named" do
+      {:ok, result} = Wasm.validate(File.read!(@reagent))
 
-        assert result.exports == [export]
-        assert result.exports_complete == true
-        assert result.suggested_type == type
-      end
+      assert result.exports == ["api"]
+      assert result.imports == @host_imports
+      assert result.complete == true
     end
 
     test "refuses a core module as one, whatever it exports, in a sentence the refusal answers" do
@@ -137,69 +120,6 @@ defmodule Prima.WasmTest do
     test "rejects oversized binary" do
       result = Wasm.validate(String.duplicate("x", 100))
       assert {:error, :invalid_magic_bytes} = result
-    end
-  end
-
-  describe "validate/2 — the declared type's world" do
-    test "accepts a component that exports its declared world" do
-      assert {:ok, _} = Wasm.validate(File.read!(@seed_catalyst), "catalyst")
-      assert {:ok, _} = Wasm.validate(File.read!(@seed_formula), "formula")
-    end
-
-    test "refuses a component declared as a type whose world it does not export" do
-      # The whole point: a mistyped artifact must be refused at
-      # registration, before the executor resolves vault material and
-      # builds a catalyst host surface around it.
-      assert {:error, {:wrong_world, message}} =
-               Wasm.validate(File.read!(@seed_formula), "catalyst")
-
-      assert message =~ "cyfr:catalyst/run@0.1.0"
-      assert message =~ "cyfr:formula/run@0.1.0"
-
-      assert {:error, {:wrong_world, _}} =
-               Wasm.validate(File.read!(@seed_catalyst), "reagent")
-    end
-
-    test "a component exporting nothing is refused for every executable type" do
-      for type <- ~w(catalyst reagent formula) do
-        assert {:error, {:wrong_world, message}} =
-                 Wasm.validate(@valid_component, type)
-
-        assert message =~ "exports nothing"
-      end
-    end
-
-    test "an export section the parser cannot walk refuses, fail-closed" do
-      # A component whose export section carries an ascribed extern type
-      # (option byte 0x01) — this parser does not walk externdesc, so the
-      # world cannot be verified and registration must refuse rather than
-      # trust a partial answer.
-      name = "cyfr:catalyst/run@0.1.0"
-
-      # vec count 1, tag 0x00, name, sort instance (0x05), idx 0, opt 0x01
-      export_section_body =
-        <<1, 0x00, byte_size(name), name::binary, 0x05, 0, 0x01, 0xFF>>
-
-      binary =
-        @valid_component <>
-          <<11, byte_size(export_section_body), export_section_body::binary>>
-
-      # The world is asked before the features, so the refusal is the
-      # world's; alone, the validator refuses the binary as no valid
-      # component (its export names an instance that does not exist).
-      assert {:error, {:unverifiable_exports, message}} =
-               Wasm.validate(binary, "catalyst")
-
-      assert {:error, {:component_invalid, _digest}} = Wasm.validate(binary)
-
-      assert message =~ "could not be fully parsed"
-    end
-
-    test "a core module is refused as one for every type, before its world is asked" do
-      for type <- ~w(catalyst reagent formula tincture) do
-        assert {:error, {:core_module, _message}} =
-                 Wasm.validate(@core_module_with_export, type)
-      end
     end
   end
 end

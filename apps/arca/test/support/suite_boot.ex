@@ -87,9 +87,9 @@ defmodule Arca.Test.SuiteBoot do
 
   # Independent app suites have no host: preserve an umbrella boot's
   # identity, and install the unit locators only when nothing has. An
-  # umbrella run's boot installed the component domain's locators and
+  # umbrella run's boot installed the entry domain's locators and
   # keeps them; a build of the contracts and the persistence app alone
-  # has no component domain, and installs the suite's stand-ins.
+  # has no entry domain, and installs the suite's stand-ins.
   defp install_stand_ins! do
     try do
       Prima.Boot.id()
@@ -114,7 +114,7 @@ defmodule Arca.Test.SuiteBoot do
     File.mkdir_p!(base_path)
 
     seed_path = Application.fetch_env!(:arca, :seed_path)
-    File.mkdir_p!(Path.join(seed_path, "components"))
+    File.mkdir_p!(Path.join(seed_path, hd(Prima.ComponentPath.base_prefix())))
 
     for template <- templates do
       File.cp_r!(Path.join(repository_seed(), template), Path.join(seed_path, template))

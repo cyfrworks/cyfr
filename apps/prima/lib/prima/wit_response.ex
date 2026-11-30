@@ -3,13 +3,15 @@
 
 defmodule Prima.WitResponse do
   @moduledoc """
-  Shared WIT-boundary response encoding for catalyst host functions.
+  The reply a `push_deltas` answer carries for each delta
+  (`c:Prima.HostAPI.push_deltas/2`), a JSON text the runner reads into its
+  guest's `emit` result:
 
-  Shares JSON response rules across `cyfr:http`, `cyfr:storage` and `cyfr:formula` host functions:
-
-    * an encode failure must still yield valid JSON (never a raised error across
-      the WIT boundary), and
-    * errors use one envelope — `{"error": {"type", "message"}}`.
+    * a reply that cannot be encoded is still valid JSON, the fallback
+      error, never a raised error, and
+    * a refusal is one envelope, `{"error": {"type", "message"}}`, whose
+      type and message the runner hands its guest as its error's refusal
+      record.
 
   Callers pass an already-stringified `message`, so each keeps its own reason
   coercion (a bare string, `to_string/1`, or a richer `stringify_reason/1`).

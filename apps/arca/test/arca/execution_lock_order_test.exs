@@ -193,7 +193,6 @@ defmodule Arca.ExecutionLockOrderTest do
             reference: "agent:local.#{agent}",
             user_id: actor.user_id,
             athanor_id: actor.athanor_id,
-            component_type: "agent",
             kind: "turn",
             turn_id: turn.id,
             origin: :interactive
@@ -312,10 +311,10 @@ defmodule Arca.ExecutionLockOrderTest do
         Arca.Execution.admit(
           %{
             id: id,
-            reference: "catalyst:local.probe:1.0.0",
+            reference: "r:local.probe:1.0.0",
             user_id: "usr_test",
             athanor_id: athanor_id,
-            component_type: "catalyst",
+            function: "api#run",
             origin: :programmatic
           },
           Arca.Test.Actor.standing(athanor_id)
@@ -478,10 +477,10 @@ defmodule Arca.ExecutionLockOrderTest do
   defp tree_row(athanor_id, attrs) do
     Map.merge(
       %{
-        reference: "formula:local.tree:1.0.0",
+        reference: "r:local.tree:1.0.0",
         user_id: "usr_test",
         athanor_id: athanor_id,
-        component_type: "formula",
+        function: "api#run",
         origin: if(Map.get(attrs, :parent_execution_id), do: nil, else: :programmatic),
         root_execution_id: Map.get(attrs, :parent_execution_id) && attrs.parent_execution_id
       },
@@ -765,7 +764,6 @@ defmodule Arca.ExecutionLockOrderTest do
               reference: "agent:local.aqua",
               user_id: actor.user_id,
               athanor_id: actor.athanor_id,
-              component_type: "agent",
               kind: "turn",
               turn_id: turn.id,
               origin: :interactive
@@ -845,7 +843,6 @@ defmodule Arca.ExecutionLockOrderTest do
             reference: "agent:local.aqua",
             user_id: actor.user_id,
             athanor_id: actor.athanor_id,
-            component_type: "agent",
             kind: "turn",
             turn_id: turn.id,
             origin: :interactive
@@ -999,7 +996,6 @@ defmodule Arca.ExecutionLockOrderTest do
             reference: "agent:local.planner",
             user_id: actor.user_id,
             athanor_id: actor.athanor_id,
-            component_type: "agent",
             kind: "turn",
             turn_id: turn.id,
             origin: :interactive

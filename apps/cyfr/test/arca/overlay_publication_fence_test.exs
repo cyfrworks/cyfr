@@ -60,8 +60,8 @@ defmodule Arca.OverlayPublicationFenceTest do
   alias Arca.Storage.UnitLocator
   alias Arca.StorageUnits
 
-  @unit ["components", "catalysts", "local", "fenced", "1.0.0"]
-  @wasm @unit ++ ["catalyst.wasm"]
+  @unit ["entries", "local", "r", "fenced", "1.0.0"]
+  @wasm @unit ++ ["reagent.wasm"]
 
   setup tags do
     # Shared: a unit's row is read and written by the tasks a test spawns.
@@ -89,8 +89,7 @@ defmodule Arca.OverlayPublicationFenceTest do
     Arca.Overlay.commit_unit(
       actor,
       @unit,
-      {:files,
-       [{["cyfr-manifest.json"], ~s({"type":"catalyst","v":#{v}})}, {["catalyst.wasm"], "V#{v}"}]},
+      {:files, [{["cyfr-manifest.json"], ~s({"v":#{v}})}, {["reagent.wasm"], "V#{v}"}]},
       [cap: :exempt] ++ opts
     )
   end

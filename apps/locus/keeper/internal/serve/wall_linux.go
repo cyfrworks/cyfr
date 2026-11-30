@@ -15,7 +15,6 @@ import (
 	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/protocol"
-	"github.com/cyfr/locus/keeper/internal/retire"
 	"github.com/cyfr/locus/keeper/internal/vm"
 )
 
@@ -127,7 +126,10 @@ func deviceHeld(path, name string, minor uint32, byGroup bool) string {
 // folder and its record, so the person's programs sign in again in their
 // VM. Nothing turns one form into the other. A retirement that does not
 // finish leaves that disk refusing every session of it (startKeptSpawn).
+// On every machine it then finishes each removal a keeper killed part way
+// left (finishRemovals).
 func (s *server) giveWall() {
+	defer s.finishRemovals()
 	class, why := s.wallOf()
 	// The one place the report's wall is set: handleReport copies it.
 	wall := class == protocol.WallGiven
@@ -139,7 +141,8 @@ func (s *server) giveWall() {
 	s.log.Info("each person's work runs in a separate small computer on this machine: a VM of their own, booted at their first session")
 	s.retireDirectories()
 	// No VM runs at the start: every disk that has never held a kept home
-	// goes, one a keeper killed while retiring it left among them.
+	// goes, one a keeper killed while retiring it left among them
+	// (settleDisk).
 	s.mu.Lock()
 	s.keptMaps()
 	var unkept []string
@@ -151,12 +154,12 @@ func (s *server) giveWall() {
 	s.mu.Unlock()
 	sort.Strings(unkept)
 	for _, a := range unkept {
-		s.retireUnkept(a)
+		s.settleDisk(a)
 	}
 }
 
 // retireDirectories retires every disk of the directory form, on a keeper
-// that gives the wall.
+// that gives the wall (retireDisk).
 func (s *server) retireDirectories() {
 	s.mu.Lock()
 	s.keptMaps()
@@ -170,33 +173,13 @@ func (s *server) retireDirectories() {
 	sort.Slice(directories, func(i, j int) bool { return directories[i].UID < directories[j].UID })
 	retired := 0
 	for _, d := range directories {
-		if s.retireDisk(d) {
-			retired++
+		if err := s.retireDisk(d.Athanor); err != nil {
+			s.log.Error("the directory disk of uid %d was not retired: %v: its sessions are refused", d.UID, err)
+			continue
 		}
+		retired++
 	}
 	if len(directories) > 0 {
 		s.log.Info("%d of %d disks of the directory form retired: their people sign in to their programs again", retired, len(directories))
 	}
-}
-
-// retireDisk retires a disk of the directory form whole, as its uid: every
-// process of the uid, its folder, then its record.
-func (s *server) retireDisk(d home.Disk) bool {
-	unlock := s.lockDisk(d.Athanor)
-	defer unlock()
-	path := s.cfg.Kept.DiskPath(d.Athanor)
-	if exit := s.runRetire(KeptAccount(d.UID), []string{path}, 0); exit != retire.ExitClean && exit != retire.ExitResidue {
-		s.log.Error("the directory disk of uid %d was not retired (retire exited %d): its sessions are refused", d.UID, exit)
-		return false
-	}
-	if _, err := os.Lstat(path); err == nil || !os.IsNotExist(err) {
-		s.log.Error("the directory disk of uid %d is still there after its retirement: its sessions are refused", d.UID)
-		return false
-	}
-	if err := s.cfg.Kept.RemoveDisk(d.Athanor); err != nil {
-		s.log.Error("the record of the retired directory disk of uid %d: %v", d.UID, err)
-		return false
-	}
-	s.indexDisk(d.Athanor, nil)
-	return true
 }

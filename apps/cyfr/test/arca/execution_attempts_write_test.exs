@@ -52,10 +52,10 @@ defmodule Arca.ExecutionAttemptsWriteTest do
       Arca.Execution.admit(
         %{
           id: "exec_write_#{System.unique_integer([:positive])}",
-          reference: "catalyst:local.write:0.1.0",
+          reference: "r:local.write:0.1.0",
           user_id: actor.user_id,
           athanor_id: actor.athanor_id,
-          component_type: "catalyst",
+          function: "api#run",
           input: "{}",
           origin: :programmatic
         },

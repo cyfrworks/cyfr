@@ -106,7 +106,7 @@ defmodule Arca.ExecutionAttempts do
   | append | the settlement onto the generation holding the settled base and the suffix, while the base is still settled | the bytes were appended once, whole, and the attempt held its row before and after |
   | delete | the settlement that tombstones the path's row | the path reads nothing, and the attempt held its row before and after |
 
-  A write outside `data/` (a unit under `components/`) commits at the
+  A write outside `data/` (a unit under `entries/`) commits at the
   adapter's own write of the path, as `Arca` writes it.
 
   The write is the guest's once step 3 commits `confirmed`; until then it

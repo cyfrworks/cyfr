@@ -7,7 +7,7 @@ defmodule Prima.Authority.TransitionToolTest do
   alias Prima.Authority.Transition
   alias Prima.Test.AuthorityFixtures, as: Fixtures
 
-  @catalyst "catalyst:supabase.com.database"
+  @catalyst "r:supabase.com.database"
 
   defp tool(name, action), do: {:tool, %{tool: name, action: action}}
   defp external(digest, tool), do: {:external_tool, %{server_digest: digest, tool: tool}}

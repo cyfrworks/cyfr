@@ -258,12 +258,12 @@ defmodule Arca.Test.LockWaitTest do
     setup tags do
       Arca.Test.Sandbox.setup!(tags)
       base = Path.join(System.tmp_dir!(), "lock_wait_unit_#{System.unique_integer([:positive])}")
-      File.mkdir_p!(Path.join(base, "seed/components"))
+      File.mkdir_p!(Path.join(base, "seed/entries"))
       on_exit(fn -> File.rm_rf!(base) end)
       Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(base, "data"))
       Prima.Test.Env.put_app_env(:arca, :seed_path, Path.join(base, "seed"))
       name = "lock-wait-#{System.unique_integer([:positive])}"
-      %{actor: Arca.Test.Actor.local(), unit: ["components", "catalysts", "local", name, "1.0.0"]}
+      %{actor: Arca.Test.Actor.local(), unit: ["entries", "local", "r", name, "1.0.0"]}
     end
 
     # The writer is parked at its commit's announcement, inside its

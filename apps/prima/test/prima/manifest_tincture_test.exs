@@ -32,7 +32,7 @@ defmodule Prima.ManifestTinctureTest do
     "streams" => [%{"name" => "executions.deltas", "subject" => "*"}]
   }
 
-  defp manifest(tincture), do: %{"type" => "tincture", "tincture" => tincture}
+  defp manifest(tincture), do: %{"tincture" => tincture}
 
   defp refused(tincture) do
     assert {:error, {:invalid_tincture, sentence}} = Tincture.from_manifest(manifest(tincture))
@@ -66,7 +66,7 @@ defmodule Prima.ManifestTinctureTest do
     assert {:ok, %Tincture{frame: %Frame{capabilities: []}, streams: [], actions: []}} =
              Tincture.from_manifest(manifest(%{"entry" => "index.html"}))
 
-    assert {:ok, %Tincture{}} = Tincture.from_manifest(%{"type" => "catalyst"})
+    assert {:ok, %Tincture{}} = Tincture.from_manifest(%{"name" => "db"})
     refute Tincture.declared?(manifest(%{"entry" => "index.html"}))
     refute Tincture.declared?(%{})
     assert Tincture.declared?(manifest(%{"actions" => []}))

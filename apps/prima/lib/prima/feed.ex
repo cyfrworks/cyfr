@@ -71,15 +71,15 @@ defmodule Prima.Feed.Read do
 
   def label(_value, _max, _path), do: raise(ArgumentError, @misuse)
 
-  def operation(value, path) when is_binary(path) do
+  def function(value, path) when is_binary(path) do
     cond do
-      Prima.Manifest.Results.operation?(value) -> {:ok, value}
+      Prima.Manifest.Results.function?(value) -> {:ok, value}
       is_binary(value) -> refuse(path, "name")
       true -> refuse(path, "type")
     end
   end
 
-  def operation(_value, _path), do: raise(ArgumentError, @misuse)
+  def function(_value, _path), do: raise(ArgumentError, @misuse)
 
   def args(%{} = args, path) when not is_struct(args) and is_binary(path) do
     with :ok <- json_text(args, Prima.Feed.args_max_bytes(), path), do: {:ok, args}
@@ -126,12 +126,12 @@ defmodule Prima.Feed.Action do
     * `label` — 1 to 40 code points with no control character, the
       control's label;
     * `kind` — `:refresh` reruns the feed and publishes its result, and
-      carries no `operation`, `args` or `pick`; `:run` runs `operation` (1
-      to 64 code points with no control character) with `args` (a JSON
+      carries no `function`, `args` or `pick`; `:run` runs `function` (a
+      canonical function name, `Prima.TinctureWire.function_name?/1`) with `args` (a JSON
       object, `{}` allowed, at most 4096 bytes of JSON text) and publishes
       nothing;
     * `pick` — a `run` action's optional name of the one argument of its
-      operation that a press's picked value fills (`[a-z][a-z0-9_]{0,62}`),
+      function that a press's picked value fills (`[a-z][a-z0-9_]{0,62}`),
       an argument its `args` leave open (`Prima.Feed.input/2`).
 
   In JSON the kind is the string `refresh` or `run`, and `pick` is absent
@@ -150,13 +150,13 @@ defmodule Prima.Feed.Action do
           name: String.t(),
           label: String.t(),
           kind: kind(),
-          operation: String.t() | nil,
+          function: String.t() | nil,
           args: map() | nil,
           pick: String.t() | nil
         }
 
   @enforce_keys [:name, :label, :kind]
-  defstruct [:name, :label, :kind, operation: nil, args: nil, pick: nil]
+  defstruct [:name, :label, :kind, function: nil, args: nil, pick: nil]
 
   @doc "The most code points an action's label takes."
   @spec label_max() :: pos_integer()
@@ -168,7 +168,7 @@ defmodule Prima.Feed.Action do
   """
   @spec validate(term()) :: {:ok, t()} | {:error, Prima.Feed.refusal()}
   def validate(%{} = json) when not is_struct(json) do
-    with :ok <- Read.known_keys(json, ~w(name label kind operation args pick), ""),
+    with :ok <- Read.known_keys(json, ~w(name label kind function args pick), ""),
          {:ok, name} <- Read.fetch(json, "name", ""),
          {:ok, name} <- Read.name(name, "/name"),
          {:ok, label} <- Read.fetch(json, "label", ""),
@@ -183,7 +183,7 @@ defmodule Prima.Feed.Action do
   def validate(_json), do: Read.refuse("", "type")
 
   @doc """
-  The JSON form: string keys, `operation` and `args` only for `run`, and
+  The JSON form: string keys, `function` and `args` only for `run`, and
   `pick` only for a `run` that names one. Any other term, an action
   missing a field it writes among them, raises an `ArgumentError` naming
   no value.
@@ -196,7 +196,7 @@ defmodule Prima.Feed.Action do
         name: name,
         label: label,
         kind: :run,
-        operation: operation,
+        function: function,
         args: args,
         pick: pick
       }) do
@@ -204,7 +204,7 @@ defmodule Prima.Feed.Action do
       "name" => name,
       "label" => label,
       "kind" => "run",
-      "operation" => operation,
+      "function" => function,
       "args" => args
     }
 
@@ -221,19 +221,19 @@ defmodule Prima.Feed.Action do
   defp kind(_kind), do: Read.refuse("/kind", "type")
 
   defp kind_fields(:refresh, json) do
-    case Enum.find(~w(operation args pick), &Map.has_key?(json, &1)) do
+    case Enum.find(~w(function args pick), &Map.has_key?(json, &1)) do
       nil -> {:ok, %{}}
       key -> Read.refuse("/" <> key, "unknown_key")
     end
   end
 
   defp kind_fields(:run, json) do
-    with {:ok, operation} <- Read.fetch(json, "operation", ""),
-         {:ok, operation} <- Read.operation(operation, "/operation"),
+    with {:ok, function} <- Read.fetch(json, "function", ""),
+         {:ok, function} <- Read.function(function, "/function"),
          {:ok, args} <- Read.fetch(json, "args", ""),
          {:ok, args} <- Read.args(args, "/args"),
          {:ok, pick} <- pick(json, args) do
-      {:ok, %{operation: operation, args: args, pick: pick}}
+      {:ok, %{function: function, args: args, pick: pick}}
     end
   end
 
@@ -257,16 +257,15 @@ defmodule Prima.Feed.Binding do
 
     * `name` — the feed-name grammar (`Prima.Feed.name?/1`);
     * `label` — 1 to 80 code points with no control character;
-    * `reference` — a versionless reference to a WebAssembly component,
-      of any kind (`Prima.ComponentRef.executable_types/0`), in its
+    * `reference` — a versionless reference to a reagent (`r:`), in its
       canonical spelling (`Prima.ComponentRef.to_string/1` of what
       `Prima.ComponentRef.parse/1` reads);
-    * `operation` — 1 to 64 code points with no control character, the
-      rule a `results` key follows (`Prima.Manifest.Results`);
+    * `function` — a canonical function name, the rule a `results` key
+      follows (`Prima.Manifest.Results`);
     * `args` — a JSON object, `{}` allowed, at most 4096 bytes of JSON text;
     * `interval_minutes` — one of `Prima.Feed.intervals/0`;
     * `result_shape` — a `Prima.Canvas.Shape`, held normalized; the
-      component manifest's `results[operation]` when bound;
+      reagent manifest's `results[function]` when bound;
     * `actions` — at most 8 `Prima.Feed.Action`s with distinct names.
 
   `validate/1` of `to_json/1` answers the binding it was written from.
@@ -278,13 +277,13 @@ defmodule Prima.Feed.Binding do
 
   @label_max 80
   @max_actions 8
-  @keys ~w(name label reference operation args interval_minutes result_shape actions)
+  @keys ~w(name label reference function args interval_minutes result_shape actions)
 
   @type t :: %__MODULE__{
           name: String.t(),
           label: String.t(),
           reference: String.t(),
-          operation: String.t(),
+          function: String.t(),
           args: map(),
           interval_minutes: pos_integer(),
           result_shape: Shape.t(),
@@ -295,7 +294,7 @@ defmodule Prima.Feed.Binding do
     :name,
     :label,
     :reference,
-    :operation,
+    :function,
     :args,
     :interval_minutes,
     :result_shape,
@@ -322,7 +321,7 @@ defmodule Prima.Feed.Binding do
          {:ok, name} <- read(json, "name", &Read.name/2),
          {:ok, label} <- read(json, "label", &Read.label(&1, @label_max, &2)),
          {:ok, reference} <- read(json, "reference", &reference/2),
-         {:ok, operation} <- read(json, "operation", &Read.operation/2),
+         {:ok, function} <- read(json, "function", &Read.function/2),
          {:ok, args} <- read(json, "args", &Read.args/2),
          {:ok, interval} <- read(json, "interval_minutes", &interval/2),
          {:ok, shape} <- read(json, "result_shape", &result_shape/2),
@@ -332,7 +331,7 @@ defmodule Prima.Feed.Binding do
          name: name,
          label: label,
          reference: reference,
-         operation: operation,
+         function: function,
          args: args,
          interval_minutes: interval,
          result_shape: shape,
@@ -353,7 +352,7 @@ defmodule Prima.Feed.Binding do
         name: name,
         label: label,
         reference: reference,
-        operation: operation,
+        function: function,
         args: args,
         interval_minutes: interval_minutes,
         result_shape: result_shape,
@@ -366,7 +365,7 @@ defmodule Prima.Feed.Binding do
       "name" => name,
       "label" => label,
       "reference" => reference,
-      "operation" => operation,
+      "function" => function,
       "args" => args,
       "interval_minutes" => interval_minutes,
       "result_shape" => result_shape,
@@ -384,11 +383,10 @@ defmodule Prima.Feed.Binding do
 
   defp reference(ref, path) when is_binary(ref) do
     case Prima.ComponentRef.parse(ref) do
-      {:ok, %Prima.ComponentRef{type: type, version: nil} = parsed} ->
-        if type in Prima.ComponentRef.executable_types() and
-             Prima.ComponentRef.to_string(parsed) == ref,
-           do: {:ok, ref},
-           else: Read.refuse(path, "reference")
+      {:ok, %Prima.ComponentRef{kind: "r", version: nil} = parsed} ->
+        if Prima.ComponentRef.to_string(parsed) == ref,
+          do: {:ok, ref},
+          else: Read.refuse(path, "reference")
 
       _other ->
         Read.refuse(path, "reference")
@@ -445,7 +443,7 @@ end
 
 defmodule Prima.Feed do
   @moduledoc """
-  A feed: one component operation with fixed arguments, run on an interval,
+  A feed: one reagent's function with fixed arguments, run on an interval,
   whose result a canvas reads by the feed's name, with labelled actions a
   canvas may show as controls.
 
@@ -488,7 +486,7 @@ defmodule Prima.Feed do
   # The reasons a feed adds to the shape's vocabulary (`Shape.reasons/0`).
   @feed_reasons %{
     "text" => "a label outside its code-point range or with a control character",
-    "reference" => "not a canonically spelt, versionless reference to a WebAssembly component",
+    "reference" => "not a canonically spelt, versionless reference to a reagent",
     "size" => "JSON text longer than its bound",
     "json" => "a value Prima.Json.encode/1 cannot write as JSON text"
   }
@@ -524,32 +522,32 @@ defmodule Prima.Feed do
   def reasons, do: Map.merge(Shape.reasons(), @feed_reasons)
 
   @doc """
-  The component input a binding or a `run` action that names no pick runs
-  with, the catalyst input convention: `%{"operation" => operation,
-  "params" => args}`. An action that names a pick runs with a picked value
+  The call a binding or a `run` action that names no pick runs: the call
+  document (`Prima.Call`), `%{"function" => function, "args" => args}`.
+  An action that names a pick runs with a picked value
   (`input/2`), so here it raises an `ArgumentError` naming no value.
   """
   @spec input(Binding.t() | Action.t()) :: %{String.t() => term()}
-  def input(%Binding{operation: operation, args: args}),
-    do: %{"operation" => operation, "params" => args}
+  def input(%Binding{function: function, args: args}),
+    do: %{"function" => function, "args" => args}
 
-  def input(%Action{kind: :run, operation: operation, args: args, pick: nil}),
-    do: %{"operation" => operation, "params" => args}
+  def input(%Action{kind: :run, function: function, args: args, pick: nil}),
+    do: %{"function" => function, "args" => args}
 
   # Never a clause error: its report would print the term.
   def input(_source),
     do: raise(ArgumentError, "input/1 takes a binding or a run action that names no pick")
 
   @doc """
-  The component input a `run` action that names a pick runs with when it
+  The call a `run` action that names a pick runs when it
   is pressed with the picked `value`: its args with the pick's argument
   set to `value`. An action that names no pick, or a value that is not a
   string, raises an `ArgumentError` naming no value: a caller checks first.
   """
   @spec input(Action.t(), String.t()) :: %{String.t() => term()}
-  def input(%Action{kind: :run, operation: operation, args: args, pick: pick}, value)
+  def input(%Action{kind: :run, function: function, args: args, pick: pick}, value)
       when is_binary(pick) and is_map(args) and is_binary(value),
-      do: %{"operation" => operation, "params" => Map.put(args, pick, value)}
+      do: %{"function" => function, "args" => Map.put(args, pick, value)}
 
   def input(_action, _value),
     do: raise(ArgumentError, "input/2 takes a run action that names a pick and a picked string")
@@ -583,7 +581,7 @@ defmodule Prima.Feed do
   `binding` (its id), `feed` (its name), `revision` (the accepted seq),
   `at` (ISO 8601 in UTC), `result`, and the binding's display part,
   `label` and `actions` (`[{name, label}]` in the binding's order). It
-  never carries the operation, the arguments, the reference or the
+  never carries the function, the arguments, the reference or the
   interval. A binding id outside its grammar, or any other argument
   outside its type, a binding missing a field the envelope carries among
   them, raises an `ArgumentError` naming no value.

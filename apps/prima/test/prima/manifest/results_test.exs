@@ -7,7 +7,7 @@ defmodule Prima.Manifest.ResultsTest do
   `tests/fixtures/canvas_shape.json`: every valid block answers its shapes
   normalized, and every refused block is refused in the form
   `Prima.Manifest`'s other block checks answer. Beside them, the bound on
-  how many operations a block names.
+  how many functions a block names.
   """
 
   use ExUnit.Case, async: true
@@ -18,7 +18,7 @@ defmodule Prima.Manifest.ResultsTest do
 
   defp vectors, do: @vectors |> File.read!() |> Jason.decode!() |> Map.fetch!("results")
 
-  test "every valid block answers each operation's shape normalized" do
+  test "every valid block answers each function's shape normalized" do
     for %{"why" => why, "block" => block, "normalized" => normalized} <- vectors()["valid"] do
       assert Results.validate(block) == {:ok, normalized}, why
     end
@@ -31,20 +31,25 @@ defmodule Prima.Manifest.ResultsTest do
     end
   end
 
-  test "an operation name is 1 to 64 code points with no control character" do
+  test "a function name is its canonical name, at most 512 bytes" do
     shape = %{"type" => "json"}
 
-    assert {:ok, _} = Results.validate(%{String.duplicate("é", 64) => shape})
+    assert {:ok, _} = Results.validate(%{("api#" <> String.duplicate("o", 508)) => shape})
 
     assert {:error, {:invalid_results, _}} =
-             Results.validate(%{String.duplicate("é", 65) => shape})
+             Results.validate(%{("api#" <> String.duplicate("o", 509)) => shape})
 
-    assert {:error, {:invalid_results, _}} = Results.validate(%{"tab\there" => shape})
-    assert Results.operation?("quote")
-    refute Results.operation?("")
+    assert {:error, {:invalid_results, _}} = Results.validate(%{"api#tab\there" => shape})
+    assert {:error, {:invalid_results, _}} = Results.validate(%{"api#quoté" => shape})
+    assert Results.function?("api#quote")
+    assert Results.function?("model:chat/chat@1.0.0#chat")
+    assert Results.function?("quote")
+    refute Results.function?("api#read_text")
+    refute Results.function?("")
+    refute Results.function?(:quote)
   end
 
-  test "a block names at most 64 operations" do
+  test "a block names at most 64 functions" do
     block = Map.new(1..65, &{"op#{&1}", %{"type" => "boolean"}})
     sixty_four = block |> Enum.sort() |> Enum.take(64) |> Map.new()
 
@@ -53,7 +58,7 @@ defmodule Prima.Manifest.ResultsTest do
     assert {:error, {:invalid_results, _}} = Results.validate(block)
   end
 
-  test "a refused shape names its operation, path and reason" do
+  test "a refused shape names its function, path and reason" do
     block = %{"quote" => %{"type" => "list", "of" => %{"type" => "string"}, "max" => 1001}}
 
     assert {:error, {:invalid_results, sentence}} = Results.validate(block)
@@ -93,7 +98,7 @@ defmodule Prima.Manifest.ResultsTest do
     for key <- [<<0xFF>> <> canary, canary <> <<0xC3>>] do
       cases = [
         {%{key => %{"type" => "json"}},
-         "results keys are operation names of 1 to 64 characters with no control character"},
+         "results keys are functions' canonical names, as api#quote"},
         {%{"q" => %{"type" => "json", key => 1}},
          ~s{results.q: the shape is refused at "" (unknown_key)}},
         {%{"q" => %{"type" => "list", "of" => %{"type" => "json", key => 1}}},

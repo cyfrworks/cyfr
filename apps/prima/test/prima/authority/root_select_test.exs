@@ -10,7 +10,7 @@ defmodule Prima.Authority.RootSelectTest do
   @owner %{
     id: "prof_owner",
     kind: :owner,
-    source_ref: "tincture:local.dashboard",
+    source_ref: "t:local.dashboard",
     label: "default",
     status: :active
   }

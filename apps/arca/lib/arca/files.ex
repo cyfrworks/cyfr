@@ -5,7 +5,7 @@ defmodule Arca.Files do
   @moduledoc """
   The athanor's files as a person sees them: one tree whose folders are
   the console tier of the storage layout (`Arca.Storage.console_folders/0`),
-  spoken in the console's names — `data/`, `components/`, `aqua/`,
+  spoken in the console's names — `data/`, `entries/`, `aqua/`,
   `threads/`, `notes/`. The server's own storage has no name here
   and is never listed; another athanor's tree is unreachable because the
   athanor is the actor's, never the path's. Every operation takes the
@@ -15,9 +15,9 @@ defmodule Arca.Files do
   What a folder allows is its tier:
 
     * `:open` (`data/`) — list, read, write and delete anything.
-    * `:shaped` (`components/`, `aqua/`) — files are read and edited in
-      place, but only inside a unit the root's grammar recognises: a
-      component version directory of the `local` publisher, the soul, the
+    * `:shaped` (`entries/`, `aqua/`) — files are read and edited in
+      place, but only inside a unit the root's grammar recognises: an
+      entry's version directory of the `local` publisher, the soul, the
       rules file, a crew member or a pack of scrolls. Units are made and removed by their
       own verbs (scaffold, pull, fork, the Aqua page); a unit the server
       ships is restored, never deleted. A pack, `aqua/scrolls/<pack>/`, is
@@ -28,7 +28,7 @@ defmodule Arca.Files do
       or of a pack's record, is refused with the pack's own sentence
       (`Compendium.Packs.admit_edit/4`). The storage layer stamps a write here with
       a pending projection generation (`Arca.StorageProjectionChanges`),
-      so the component and agent indexes' next read reflects it or
+      so the entry and agent indexes' next read reflects it or
       answers unavailable.
     * `:removable` (`threads/`) — listed, read, downloaded and deleted:
       a file, a message's folder or a thread's folder goes, never the
@@ -43,9 +43,9 @@ defmodule Arca.Files do
   document names (`document_roots/0`). Listed, read and downloaded the
   same as any `:read` folder.
 
-  A write into a component's manifest must decode and pass the one
+  A write into an entry's manifest must decode and pass the one
   manifest validator (`Prima.Manifest.validate/2`, with this layer's
-  guest-path predicate), and a write under another publisher's component
+  guest-path predicate), and a write under another publisher's entry
   is refused by the shared namespace rule (`Prima.ComponentNamespace`).
 
   Every operation answers the typed refusals `Prima.Refusal` names,
@@ -64,8 +64,8 @@ defmodule Arca.Files do
   # Folders whose files are fenced documents keyed by their path here.
   @document_roots ["notes"]
 
-  # The component tree's root, as the contracts lay it out.
-  @components_root hd(Prima.ComponentPath.base_prefix())
+  # The entry tree's root, as the contracts lay it out.
+  @entries_root hd(Prima.ComponentPath.base_prefix())
 
   @type entry :: %{name: String.t(), kind: :dir | :file, size: non_neg_integer() | nil}
   @type folder :: %{name: String.t(), tier: tier()}
@@ -212,8 +212,8 @@ defmodule Arca.Files do
   @doc """
   Put `content` at `path` — `utf8` text, or bytes as `base64`. The tier
   decides whether the write may land and the storage cap whether it fits;
-  a read of the registry or the agent index after it observes it. A
-  component's manifest must decode and validate as one. The server's
+  a read of the registry or the agent index after it observes it. An
+  entry's manifest must decode and validate as one. The server's
   store of unit revisions, a shaped folder's `.staging/`, refuses as
   `{:reserved_path, path}` (`Arca.Overlay.reserved/1`).
   """
@@ -464,9 +464,9 @@ defmodule Arca.Files do
   defp deletable(:read, _physical, segments),
     do: {:error, {:invalid_argument, read_only_message(:read, segments)}}
 
-  # A pulled component is fork-to-modify, never rewritten in place — the
+  # A pulled entry is fork-to-modify, never rewritten in place — the
   # same rule the guest boundary applies, reading the unit's publisher the
-  # way it does. A unit outside the component tree, an aqua unit, has no
+  # way it does. A unit outside the entry tree, an aqua unit, has no
   # publisher.
   defp local_unit(unit, segments) do
     case Prima.ComponentPath.publisher(unit) do
@@ -487,10 +487,11 @@ defmodule Arca.Files do
     end
   end
 
-  defp above_unit_message([@components_root | _], segments) do
-    "'#{join(segments)}' is outside any component: component files live inside a version " <>
-      "directory (components/{type}s/local/{name}/{version}/…) — scaffold or pull one from " <>
-      "the Components page (in the dev view: Settings, Preferences, Mode)"
+  defp above_unit_message([@entries_root | _], segments) do
+    "'#{join(segments)}' is outside any entry: an entry's files live inside a version " <>
+      "directory (#{@entries_root}/local/{kind}/{name}/{version}/…, the kind r for a reagent " <>
+      "or t for a tincture) — scaffold or pull one from the Compendium (in the dev view: " <>
+      "Settings, Preferences, Mode)"
   end
 
   defp above_unit_message(["aqua" | _], segments) do
@@ -797,14 +798,14 @@ defmodule Arca.Files do
       else: {:error, {:invalid_argument, "'#{path}' is not text — write it whole instead"}}
   end
 
-  # A component's manifest is what registers it, so what lands there must
+  # An entry's manifest is what registers it, so what lands there must
   # be one.
   defp valid_content(physical, bytes) do
     case Arca.Storage.locate(physical) do
-      {:dir, [@components_root | _] = unit, sentinel} ->
+      {:dir, [@entries_root | _] = unit, sentinel} ->
         if physical == unit ++ [sentinel], do: valid_manifest(bytes, sentinel), else: :ok
 
-      _not_a_component ->
+      _not_an_entry ->
         :ok
     end
   end

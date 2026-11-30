@@ -8,7 +8,7 @@ defmodule Prima.ToolPatternTest do
 
   describe "matches?/2" do
     test "wildcard matches everything" do
-      assert ToolPattern.matches?("*", "component.get")
+      assert ToolPattern.matches?("*", "entry.get")
       assert ToolPattern.matches?("*", "anything")
       assert ToolPattern.matches?("*", "")
     end
@@ -20,10 +20,10 @@ defmodule Prima.ToolPatternTest do
     end
 
     test "prefix.* matches on the dot boundary only" do
-      assert ToolPattern.matches?("component.*", "component.get")
-      assert ToolPattern.matches?("component.*", "component.push")
-      refute ToolPattern.matches?("component.*", "component")
-      refute ToolPattern.matches?("component.*", "componentx.get")
+      assert ToolPattern.matches?("entry.*", "entry.get")
+      assert ToolPattern.matches?("entry.*", "entry.push")
+      refute ToolPattern.matches?("entry.*", "entry")
+      refute ToolPattern.matches?("entry.*", "entryx.get")
     end
 
     test "a bare prefix* is not a pattern — substring matching is the hazard" do
@@ -34,7 +34,7 @@ defmodule Prima.ToolPatternTest do
 
     test "other * placements match nothing" do
       refute ToolPattern.matches?("a*b", "axb")
-      refute ToolPattern.matches?("*.get", "component.get")
+      refute ToolPattern.matches?("*.get", "entry.get")
       refute ToolPattern.matches?("a.*.b", "a.x.b")
     end
 
@@ -54,9 +54,9 @@ defmodule Prima.ToolPatternTest do
   describe "valid?/1" do
     test "accepts the grammar" do
       assert ToolPattern.valid?("*")
-      assert ToolPattern.valid?("component.get")
+      assert ToolPattern.valid?("entry.get")
       assert ToolPattern.valid?("repo_get")
-      assert ToolPattern.valid?("component.*")
+      assert ToolPattern.valid?("entry.*")
       assert ToolPattern.valid?("a.b.*")
     end
 
@@ -74,15 +74,15 @@ defmodule Prima.ToolPatternTest do
   end
 
   describe "expand/2" do
-    @catalog ~w(component.get component.push execution.run storage.read)
+    @catalog ~w(entry.get entry.push execution.run storage.read)
 
     test "wildcard takes the whole catalog, sorted" do
       assert ToolPattern.expand(["*"], @catalog) == Enum.sort(@catalog)
     end
 
     test "prefix.* takes its dot-boundary matches" do
-      assert ToolPattern.expand(["component.*"], @catalog) ==
-               ["component.get", "component.push"]
+      assert ToolPattern.expand(["entry.*"], @catalog) ==
+               ["entry.get", "entry.push"]
     end
 
     test "exact names must exist in the catalog" do
@@ -91,7 +91,7 @@ defmodule Prima.ToolPatternTest do
     end
 
     test "invalid and stale patterns expand to nothing" do
-      assert ToolPattern.expand(["component*", "read*", ""], @catalog) == []
+      assert ToolPattern.expand(["entry*", "read*", ""], @catalog) == []
     end
 
     test "a reserved name is taken only by naming it" do
@@ -101,7 +101,7 @@ defmodule Prima.ToolPatternTest do
     end
 
     test "overlapping patterns dedupe" do
-      assert ToolPattern.expand(["component.*", "component.get", "*"], @catalog) ==
+      assert ToolPattern.expand(["entry.*", "entry.get", "*"], @catalog) ==
                Enum.sort(@catalog)
     end
   end

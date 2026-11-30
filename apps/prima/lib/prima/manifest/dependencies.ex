@@ -23,7 +23,7 @@ defmodule Prima.Manifest.Dependencies do
   @typedoc "One declared static dependency, as a row and an edge both read it."
   @type dependency :: %{
           dependency_ref: String.t(),
-          dep_type: String.t(),
+          dep_kind: String.t(),
           dep_namespace: String.t(),
           dep_name: String.t(),
           dep_version: String.t() | nil,
@@ -81,7 +81,7 @@ defmodule Prima.Manifest.Dependencies do
         {:ok,
          %{
            dependency_ref: ref_str,
-           dep_type: parsed.type,
+           dep_kind: parsed.kind,
            dep_namespace: parsed.namespace,
            dep_name: parsed.name,
            dep_version: parsed.version,

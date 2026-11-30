@@ -36,7 +36,7 @@ defmodule Prima.FeedTest do
   end
 
   defp run_action(args),
-    do: %{"name" => "go", "label" => "Go", "kind" => "run", "operation" => "go", "args" => args}
+    do: %{"name" => "go", "label" => "Go", "kind" => "run", "function" => "go", "args" => args}
 
   # The report of the ArgumentError `fun` raises, its stacktrace included;
   # any other exception, or none, fails the test.
@@ -81,8 +81,8 @@ defmodule Prima.FeedTest do
       Binding.validate(%{
         "name" => "sized",
         "label" => "Sized",
-        "reference" => "catalyst:local.sized",
-        "operation" => "read",
+        "reference" => "r:local.sized",
+        "function" => "read",
         "args" => %{},
         "interval_minutes" => 1,
         "result_shape" => shape,
@@ -134,7 +134,7 @@ defmodule Prima.FeedTest do
       refute Feed.binding_id?(Prima.UUID7.generate_id("feed") <> "\n")
     end
 
-    test "a binding and a run action run with their operation and args as params, a pick's value set" do
+    test "a binding and a run action run their function and args as a call, a pick's value set" do
       bindings = bindings()
 
       for %{"why" => why, "binding" => index, "input" => input} = row <- vectors()["inputs"] do
@@ -315,7 +315,7 @@ defmodule Prima.FeedTest do
       assert {:ok, _} = Binding.validate(%{btc | "label" => String.duplicate("é", 80)})
 
       action = %{"name" => "go", "label" => String.duplicate("é", 40), "kind" => "refresh"}
-      assert {:ok, %Action{kind: :refresh, operation: nil, args: nil}} = Action.validate(action)
+      assert {:ok, %Action{kind: :refresh, function: nil, args: nil}} = Action.validate(action)
 
       assert Action.validate(%{action | "label" => String.duplicate("é", 41)}) ==
                {:error, %{path: "/label", reason: "text"}}
@@ -326,11 +326,11 @@ defmodule Prima.FeedTest do
         "name" => "buy",
         "label" => "Buy",
         "kind" => "run",
-        "operation" => "order",
+        "function" => "order",
         "args" => %{}
       }
 
-      assert {:ok, %Action{kind: :run, operation: "order", args: %{}} = action} =
+      assert {:ok, %Action{kind: :run, function: "order", args: %{}} = action} =
                Action.validate(run)
 
       assert Action.to_json(action) == run
@@ -363,7 +363,7 @@ defmodule Prima.FeedTest do
       text = Jason.encode!(envelope)
       refute text =~ btc.reference
       refute text =~ ~s("args")
-      refute text =~ ~s("operation")
+      refute text =~ ~s("function")
       refute text =~ ~s("interval_minutes")
       refute text =~ "depth"
     end
@@ -468,17 +468,17 @@ defmodule Prima.FeedTest do
       secret = %{btc | args: %{"key" => @canary}}
       [refresh | _] = btc.actions
 
-      run = %Action{name: "go", label: @canary, kind: :run, operation: @canary, args: %{}}
+      run = %Action{name: "go", label: @canary, kind: :run, function: @canary, args: %{}}
       picked = %{run | pick: "server", args: %{"key" => @canary}}
 
       calls = [
-        fn -> Feed.input(%{"operation" => @canary}) end,
+        fn -> Feed.input(%{"function" => @canary}) end,
         fn -> Feed.input(%{refresh | label: @canary}) end,
         fn -> Feed.input(picked) end,
         fn -> Feed.input(run, @canary) end,
         fn -> Feed.input(picked, {@canary}) end,
         fn -> Feed.input(%{picked | args: [@canary]}, "value") end,
-        fn -> Feed.input(%{"operation" => @canary}, @canary) end,
+        fn -> Feed.input(%{"function" => @canary}, @canary) end,
         fn -> Feed.cron(%{secret | interval_minutes: 7}) end,
         fn -> Feed.cron({@canary}) end,
         fn -> Feed.check_result(%{"result_shape" => @canary}, %{"price" => @canary}) end,
@@ -517,7 +517,7 @@ defmodule Prima.FeedTest do
         {&Read.fetch/3, [%{"name" => 1}, "name", ""]},
         {&Read.name/2, ["btc", "/name"]},
         {&Read.label/3, ["Bitcoin", 80, "/label"]},
-        {&Read.operation/2, ["quote", "/operation"]},
+        {&Read.function/2, ["quote", "/function"]},
         {&Read.args/2, [%{}, "/args"]},
         {&Read.json_text/3, [%{}, 4096, "/args"]},
         {&Read.refuse/2, ["/args", "size"]},
@@ -544,14 +544,14 @@ defmodule Prima.FeedTest do
       # The canary sits in more than one field of each struct, so it is
       # still there whichever one field is removed.
       refresh = %{refresh | name: @canary, label: @canary}
-      run = %{run | name: @canary, label: @canary, operation: @canary, args: %{"key" => @canary}}
+      run = %{run | name: @canary, label: @canary, function: @canary, args: %{"key" => @canary}}
 
       secret = %{
         btc
         | name: @canary,
           label: @canary,
-          reference: "catalyst:local." <> @canary,
-          operation: @canary,
+          reference: "r:local." <> @canary,
+          function: @canary,
           args: %{"key" => @canary},
           actions: [refresh, run]
       }
@@ -571,8 +571,8 @@ defmodule Prima.FeedTest do
       refute carries_canary?(raised(fn -> Binding.to_json(Map.delete(secret, :name)) end))
     end
 
-    test "Action.to_json/1 of a run action without its operation", %{run: run} do
-      refute carries_canary?(raised(fn -> Action.to_json(Map.delete(run, :operation)) end))
+    test "Action.to_json/1 of a run action without its function", %{run: run} do
+      refute carries_canary?(raised(fn -> Action.to_json(Map.delete(run, :function)) end))
     end
 
     test "envelope/5 of a binding without its label", %{secret: secret, id: id, at: at} do
@@ -590,7 +590,7 @@ defmodule Prima.FeedTest do
       binding_calls = [
         {"Binding.to_json/1", &Binding.to_json/1, every_binding_field},
         {"Feed.envelope/5", &Feed.envelope(id, &1, 1, at, %{}), [:name, :label, :actions]},
-        {"Feed.input/1", &Feed.input/1, [:operation, :args]},
+        {"Feed.input/1", &Feed.input/1, [:function, :args]},
         {"Feed.cron/1", &Feed.cron/1, [:interval_minutes]},
         {"Feed.check_result/2", &Feed.check_result(&1, %{"price" => 1}), [:result_shape]}
       ]
@@ -607,9 +607,9 @@ defmodule Prima.FeedTest do
         {"Action.to_json/1 of a refresh", refresh, &Action.to_json/1, refresh_reads},
         {"Action.to_json/1 of a run", run, &Action.to_json/1, every_action_field},
         {"Action.to_json/1 of a picked run", picked, &Action.to_json/1, every_action_field},
-        {"Feed.input/1 of a run", run, &Feed.input/1, [:kind, :operation, :args, :pick]},
+        {"Feed.input/1 of a run", run, &Feed.input/1, [:kind, :function, :args, :pick]},
         {"Feed.input/2 of a picked run", picked, &Feed.input(&1, "value"),
-         [:kind, :operation, :args, :pick]},
+         [:kind, :function, :args, :pick]},
         {"Binding.to_json/1 of a refresh", refresh, &Binding.to_json(%{secret | actions: [&1]}),
          refresh_reads},
         {"Binding.to_json/1 of a run", run, &Binding.to_json(%{secret | actions: [&1]}),

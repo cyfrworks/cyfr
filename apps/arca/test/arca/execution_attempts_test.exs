@@ -30,10 +30,10 @@ defmodule Arca.ExecutionAttemptsTest do
       Arca.Execution.admit(
         %{
           id: "exec_att_#{System.unique_integer([:positive])}",
-          reference: "catalyst:local.files:0.1.0",
+          reference: "r:local.files:0.1.0",
           user_id: actor.user_id,
           athanor_id: actor.athanor_id,
-          component_type: "catalyst",
+          function: "api#run",
           input: "{}",
           origin: :programmatic
         },
@@ -282,10 +282,10 @@ defmodule Arca.ExecutionAttemptsTest do
              Arca.Execution.admit(
                %{
                  id: "exec_child_1",
-                 reference: "catalyst:local.files:0.1.0",
+                 reference: "r:local.files:0.1.0",
                  user_id: actor.user_id,
                  athanor_id: actor.athanor_id,
-                 component_type: "catalyst",
+                 function: "api#run",
                  parent_execution_id: root.id,
                  root_execution_id: root.id
                },
@@ -316,10 +316,10 @@ defmodule Arca.ExecutionAttemptsTest do
              Arca.Execution.admit(
                %{
                  id: "exec_child_2",
-                 reference: "catalyst:local.files:0.1.0",
+                 reference: "r:local.files:0.1.0",
                  user_id: actor.user_id,
                  athanor_id: actor.athanor_id,
-                 component_type: "catalyst",
+                 function: "api#run",
                  parent_execution_id: root.id,
                  root_execution_id: root.id
                },
@@ -339,10 +339,10 @@ defmodule Arca.ExecutionAttemptsTest do
         Arca.Execution.admit(
           %{
             id: id,
-            reference: "reagent:local.child:0.1.0",
+            reference: "r:local.child:0.1.0",
             user_id: actor.user_id,
             athanor_id: actor.athanor_id,
-            component_type: "reagent",
+            function: "api#run",
             parent_execution_id: parent.id,
             root_execution_id: parent.id
           },

@@ -505,41 +505,49 @@
   "results": {
     "valid": [
       {
-        "why": "a component may declare no results",
+        "why": "a reagent may declare no results",
         "block": {},
         "normalized": {}
       },
       {
-        "why": "each operation's shape, normalized",
-        "block": {"quote": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "status": {"type": "enum", "values": ["open", "closed"]}},
-        "normalized": {"quote": {"type": "object", "nullable": false, "fields": {"symbol": {"type": "string", "nullable": false, "max": 16}, "price": {"type": "number", "nullable": false}, "change": {"type": "number", "nullable": true}, "at": {"type": "time", "nullable": false}, "candles": {"type": "list", "nullable": false, "max": 500, "of": {"type": "object", "nullable": false, "fields": {"t": {"type": "time", "nullable": false}, "o": {"type": "number", "nullable": false}, "h": {"type": "number", "nullable": false}, "l": {"type": "number", "nullable": false}, "c": {"type": "number", "nullable": false}}, "required": ["c", "h", "l", "o", "t"]}}}, "required": ["at", "price", "symbol"]}, "status": {"type": "enum", "nullable": false, "values": ["open", "closed"]}}
+        "why": "each function's shape by its canonical name, normalized: an interface's function and the world's own",
+        "block": {"api#quote": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "status": {"type": "enum", "values": ["open", "closed"]}},
+        "normalized": {"api#quote": {"type": "object", "nullable": false, "fields": {"symbol": {"type": "string", "nullable": false, "max": 16}, "price": {"type": "number", "nullable": false}, "change": {"type": "number", "nullable": true}, "at": {"type": "time", "nullable": false}, "candles": {"type": "list", "nullable": false, "max": 500, "of": {"type": "object", "nullable": false, "fields": {"t": {"type": "time", "nullable": false}, "o": {"type": "number", "nullable": false}, "h": {"type": "number", "nullable": false}, "l": {"type": "number", "nullable": false}, "c": {"type": "number", "nullable": false}}, "required": ["c", "h", "l", "o", "t"]}}}, "required": ["at", "price", "symbol"]}, "status": {"type": "enum", "nullable": false, "values": ["open", "closed"]}}
       },
       {
-        "why": "an operation name of 64 code points",
-        "block": {"oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo": {"type": "json"}},
-        "normalized": {"oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo": {"type": "json", "nullable": false}}
+        "why": "a function name of 512 bytes",
+        "block": {"api#oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo": {"type": "json"}},
+        "normalized": {"api#oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo": {"type": "json", "nullable": false}}
       }
     ],
     "invalid": [
       {
         "why": "a results block is an object",
-        "block": [{"quote": {"type": "json"}}]
+        "block": [{"api#quote": {"type": "json"}}]
       },
       {
-        "why": "an operation name past 64 characters",
-        "block": {"ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo": {"type": "json"}}
+        "why": "a function name past 512 bytes",
+        "block": {"api#ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo": {"type": "json"}}
       },
       {
-        "why": "an empty operation name",
+        "why": "an empty function name",
         "block": {"": {"type": "json"}}
       },
       {
-        "why": "an operation name with a control character",
-        "block": {"quote\n": {"type": "json"}}
+        "why": "a function name with a control character",
+        "block": {"api#quote\n": {"type": "json"}}
       },
       {
-        "why": "an operation's shape outside the grammar",
-        "block": {"quote": {"type": "list", "of": {"type": "string"}, "max": 1001}}
+        "why": "a function name outside WIT's grammar",
+        "block": {"api#read_text": {"type": "json"}}
+      },
+      {
+        "why": "a name that is no function's: an interface alone",
+        "block": {"api#": {"type": "json"}}
+      },
+      {
+        "why": "a function's shape outside the grammar",
+        "block": {"api#quote": {"type": "list", "of": {"type": "string"}, "max": 1001}}
       }
     ]
   }

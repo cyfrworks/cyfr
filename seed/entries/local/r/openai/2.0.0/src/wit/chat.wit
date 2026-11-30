@@ -211,6 +211,8 @@ interface chat {
     /// object: `text.delta {text}`, `tool_call.start {index, id, name}`,
     /// `tool_call.delta {index, arguments}`, `tool_call.end {index}`,
     /// `usage {usage}`, `stop {stop_reason}` and `declined {declined}`.
+    /// Their members are spelt as Prima.Model's grammar spells them
+    /// (`input_tokens`, `end_turn`); `declined` is its JSON form.
     chat: async func(request: request) -> result<response, declined>;
 
     /// What the reagent can do. Asked of no model, it answers without a

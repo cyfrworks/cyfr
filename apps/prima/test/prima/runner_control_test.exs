@@ -98,7 +98,6 @@ defmodule Prima.RunnerControlTest do
   # A roster member's type as the fixture spells it.
   defp member_type(%{"type" => "integer"}), do: :integer
   defp member_type(%{"type" => "string"}), do: :string
-  defp member_type(%{"type" => "string_or_null"}), do: :string_or_null
 
   defp member_type(%{"one_of" => words, "or" => "http_status"}),
     do: {:one_of, words, :http_status}
@@ -254,7 +253,7 @@ defmodule Prima.RunnerControlTest do
         end)
 
       assert roster == RunnerControl.event_roster()
-      assert length(roster) == 9
+      assert length(roster) == 6
     end
 
     test "every valid event encodes to exactly its line and decodes to its message" do
@@ -309,7 +308,7 @@ defmodule Prima.RunnerControlTest do
             {:missing_field, "measurements.system_time"},
             {:missing_field, "metadata.status"},
             {:wrong_type, "measurements.duration_ms"},
-            {:wrong_type, "metadata.component_ref"},
+            {:wrong_type, "metadata.entry_ref"},
             {:invalid_field, "measurements.duration_ms"},
             {:invalid_field, "measurements.system_time"},
             {:invalid_field, "metadata.status"},
@@ -510,13 +509,13 @@ defmodule Prima.RunnerControlTest do
       type: :event,
       name: "storage.call",
       measurements: %{duration_ms: 3},
-      metadata: %{component_ref: "formula:local.daily-report", action: "read", status: "ok"}
+      metadata: %{entry_ref: "r:local.daily-report", action: "read", status: "ok"}
     }
 
     test "encodes its members in the roster's order, whatever the map's" do
       assert encoded(@event) ==
                ~s({"v":1,"type":"event","name":"storage.call","measurements":{"duration_ms":3},) <>
-                 ~s("metadata":{"component_ref":"formula:local.daily-report","action":"read","status":"ok"}}\n)
+                 ~s("metadata":{"entry_ref":"r:local.daily-report","action":"read","status":"ok"}}\n)
     end
 
     test "raises for what decode would refuse" do
@@ -542,7 +541,7 @@ defmodule Prima.RunnerControlTest do
         type: :event,
         name: "http.request",
         measurements: %{duration_ms: 1, system_time: 1},
-        metadata: %{component_ref: "c", method: "GET", hostname: "h", status: 200}
+        metadata: %{entry_ref: "c", method: "GET", hostname: "h", status: 200}
       }
 
       assert {:ok, _} = http |> encoded() |> RunnerControl.decode()
@@ -563,7 +562,7 @@ defmodule Prima.RunnerControlTest do
         type: :event,
         name: "http.request",
         measurements: %{duration_ms: 1, system_time: 1},
-        metadata: %{component_ref: escaped, method: escaped, hostname: escaped, status: 200}
+        metadata: %{entry_ref: escaped, method: escaped, hostname: escaped, status: 200}
       }
 
       assert_raise ArgumentError, ~r/past 4096 bytes/, fn -> RunnerControl.encode(message) end

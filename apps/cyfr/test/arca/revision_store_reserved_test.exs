@@ -88,9 +88,9 @@ defmodule Arca.RevisionStoreReservedTest do
       assert_own_member_intact(actor)
     end
 
-    test "the whole components staging area, through the athanor's files",
+    test "the whole entries staging area, through the athanor's files",
          %{ctx: ctx, actor: actor} do
-      unit = ["components", "reagents", "local", "mine", "0.1.0"]
+      unit = ["entries", "local", "r", "mine", "0.1.0"]
 
       Arca.Test.UnitFixtures.lay_unit!(ctx, unit, [
         {"reagent.wasm", @valid_wasm},
@@ -99,8 +99,8 @@ defmodule Arca.RevisionStoreReservedTest do
 
       assert {:ok, :own} = Arca.Overlay.unit_status(actor, unit)
 
-      assert {:error, {:reserved_path, ["components", ".staging"]}} =
-               Files.delete(actor, "components/.staging")
+      assert {:error, {:reserved_path, ["entries", ".staging"]}} =
+               Files.delete(actor, "entries/.staging")
 
       assert {:ok, :own} = Arca.Overlay.unit_status(actor, unit)
       assert {:ok, _} = Arca.get(actor, unit ++ ["cyfr-manifest.json"])
@@ -148,8 +148,8 @@ defmodule Arca.RevisionStoreReservedTest do
       assert {:error, {:reserved_path, ^object}} =
                Arca.put_if_none_match(actor, object, "overwritten")
 
-      assert {:error, {:reserved_path, ["components", ".staging"]}} =
-               Arca.ensure_dir(actor, ["components", ".staging"])
+      assert {:error, {:reserved_path, ["entries", ".staging"]}} =
+               Arca.ensure_dir(actor, ["entries", ".staging"])
 
       assert {:error, :not_found} = Arca.get(actor, planted)
       assert_own_member_intact(actor)

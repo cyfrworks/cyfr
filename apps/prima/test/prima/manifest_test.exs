@@ -65,11 +65,10 @@ defmodule Prima.ManifestTest do
       assert :ok =
                validate(%{
                  "name" => "x",
-                 "type" => "reagent",
-                 "contracts" => ["model/chat@1"],
+                 "examples" => %{"api#query" => [%{"args" => %{"q" => "x"}}]},
                  "caps" => %{"storage" => %{"paths" => ["data/"], "actions" => ["read"]}},
                  "tincture" => %{"connect" => ["api.example.com", "*.example.org"]},
-                 "dependencies" => %{"static" => ["catalyst:local.files"]}
+                 "dependencies" => %{"static" => ["r:local.files"]}
                })
 
       assert :ok = validate(nil)
@@ -96,21 +95,54 @@ defmodule Prima.ManifestTest do
       assert {:error, {:invalid_manifest, [{:invalid_needs, {:not_a_map, 7}}]}} =
                validate(%{"needs" => 7})
 
-      assert {:error, {:invalid_manifest, [{:invalid_contracts, _}]}} =
-               validate(%{"contracts" => "model/chat@1"})
+      # A manifest's kind is its blocks': a tincture block and an agent
+      # block are two kinds, refused before any block is read.
+      assert {:error, {:invalid_manifest, [{:invalid_kind, _}]}} =
+               validate(%{"tincture" => %{}, "agent" => %{}, "caps" => "nope"})
+
+      assert {:error, {:invalid_manifest, [{:invalid_examples, _}]}} =
+               validate(%{"examples" => [%{"args" => %{}}]})
 
       assert {:error, {:invalid_manifest, [{:invalid_agent, _}]}} =
-               validate(%{"type" => "reagent", "agent" => %{}})
+               validate(%{"agent" => %{"catalyst" => "r:local.openai"}})
 
       assert {:error, {:invalid_manifest, [{:invalid_dependencies, _}]}} =
-               validate(%{"dependencies" => ["catalyst:local.files"]})
+               validate(%{"dependencies" => ["r:local.files"]})
+    end
+
+    test "examples are keyed by a function's canonical name, each with its args" do
+      assert :ok = validate(%{"examples" => %{}})
+      assert :ok = validate(%{"examples" => %{"query" => [], "api#query" => [%{"args" => %{}}]}})
+
+      for examples <- [
+            %{"api#" => [%{"args" => %{}}]},
+            %{"api#query" => %{"args" => %{}}},
+            %{"api#query" => [%{"input" => %{}}]},
+            %{"api#query" => [%{"args" => []}]},
+            %{"api#query" => List.duplicate(%{"args" => %{}}, 17)}
+          ] do
+        assert {:error, {:invalid_manifest, [{:invalid_examples, _}]}} =
+                 validate(%{"examples" => examples}),
+               inspect(examples)
+      end
+    end
+
+    test "an agent block names its brain, a reagent's reference at its name" do
+      assert :ok = validate(%{"agent" => %{}})
+      assert :ok = validate(%{"agent" => %{"brain" => "r:local.openai", "model" => "gpt-5"}})
+
+      for brain <- ["t:local.openai", "r:local.openai:1.0.0", "", 7] do
+        assert {:error, {:invalid_manifest, [{:invalid_agent, _}]}} =
+                 validate(%{"agent" => %{"brain" => brain}}),
+               inspect(brain)
+      end
     end
 
     test "a provides block is read, and refused as its owner spells it" do
       provides = %{
-        "dependencies" => %{"static" => ["catalyst:local.supabase"]},
+        "dependencies" => %{"static" => ["r:local.supabase"]},
         "provides" => %{
-          "catalyst:local.supabase" => %{
+          "r:local.supabase" => %{
             "database" => %{
               "destination" => %{"hosts" => ["abc.supabase.co"]},
               "values" => %{"anon_key" => "public"}
@@ -126,7 +158,7 @@ defmodule Prima.ManifestTest do
 
       # A malformed dependencies block is refused first, as its own.
       assert {:error, {:invalid_manifest, [{:invalid_dependencies, _}]}} =
-               validate(Map.put(provides, "dependencies", ["catalyst:local.supabase"]))
+               validate(Map.put(provides, "dependencies", ["r:local.supabase"]))
     end
 
     test "a need's hosts are refused outside the egress the manifest asks" do
@@ -158,16 +190,16 @@ defmodule Prima.ManifestTest do
       assert :ok = Manifest.validate(caps, fn _path -> true end)
     end
 
-    test "a results block is read on any component type, and refused as its owner spells it" do
+    test "a results block is read on a manifest of any kind, and refused as its owner spells it" do
       results = %{
-        "quote" => %{
+        "api#quote" => %{
           "type" => "object",
           "fields" => %{"price" => %{"type" => "number"}, "symbol" => %{"type" => "string"}}
         }
       }
 
-      for type <- ~w(catalyst formula reagent tincture) do
-        assert :ok = validate(%{"type" => type, "results" => results})
+      for blocks <- [%{}, %{"tincture" => %{}}, %{"agent" => %{}}] do
+        assert :ok = validate(Map.put(blocks, "results", results))
       end
 
       assert :ok = validate(%{"results" => %{}})
@@ -186,20 +218,27 @@ defmodule Prima.ManifestTest do
 
       assert sentence =~ "results.quote"
 
-      # In the refusal order, after the tincture block and before contracts.
+      # In the refusal order, after the tincture block and before examples.
       assert {:error, {:invalid_manifest, [{:invalid_tincture, _}]}} =
                validate(%{"tincture" => "nope", "results" => "nope"})
 
       assert {:error, {:invalid_manifest, [{:invalid_results, _}]}} =
-               validate(%{"results" => "nope", "contracts" => "nope"})
+               validate(%{"results" => "nope", "examples" => "nope"})
     end
   end
 
-  describe "known_keys/0 and contracts/1" do
-    test "the roster names every block the validator reads" do
+  describe "known_keys/0, kind/1 and what a manifest declares it reaches" do
+    test "the roster names every block the validator reads, and no type, schema or contracts" do
       for key <-
-            ~w(needs caps dependencies tincture contracts agent provides results name type version) do
+            ~w(needs caps dependencies tincture examples agent provides results asks name version) do
         assert key in Manifest.known_keys()
+      end
+
+      for key <- ~w(type schema contracts) do
+        refute key in Manifest.known_keys()
+
+        assert {:error, {:invalid_manifest, [{:unknown_manifest_keys, _}]}} =
+                 validate(%{key => []})
       end
     end
 
@@ -210,14 +249,31 @@ defmodule Prima.ManifestTest do
       assert :ok = validate(%{"results" => %{}})
     end
 
-    test "contracts are family/name@major names; a malformed block declares none" do
-      assert Manifest.contracts(%{"contracts" => ["model/chat@1", 7, "nope"]}) == [
-               "model/chat@1"
-             ]
+    test "a manifest's kind is its blocks': a tincture's, an agent's, or else a reagent's" do
+      assert Manifest.kind(%{"tincture" => %{}}) == {:ok, "t"}
+      assert Manifest.kind(%{"agent" => %{}}) == {:ok, "agent"}
+      assert Manifest.kind(%{"caps" => %{}}) == {:ok, "r"}
+      assert Manifest.kind(%{}) == {:ok, "r"}
+      assert Manifest.kind(%{"tincture" => %{}, "agent" => %{}}) == :error
+    end
 
-      assert Manifest.contracts(%{"contracts" => "model/chat@1"}) == []
-      assert Manifest.contracts(%{}) == []
-      assert Manifest.contracts(nil) == []
+    test "a dependency is a non-empty static list, and a tool a non-empty caps.tools" do
+      assert Manifest.declares_dependencies?(%{
+               "dependencies" => %{"static" => ["r:local.files"]}
+             })
+
+      refute Manifest.declares_dependencies?(%{"dependencies" => %{"static" => []}})
+      # A dynamic block reaches reagents that hold no authority: no dependency.
+      refute Manifest.declares_dependencies?(%{"dependencies" => %{"dynamic" => %{}}})
+      refute Manifest.declares_dependencies?(%{"dependencies" => ["r:local.files"]})
+      refute Manifest.declares_dependencies?(%{})
+      refute Manifest.declares_dependencies?(nil)
+
+      assert Manifest.declares_tools?(%{"caps" => %{"tools" => ["entry.search"]}})
+      refute Manifest.declares_tools?(%{"caps" => %{"tools" => []}})
+      refute Manifest.declares_tools?(%{"caps" => "nope"})
+      refute Manifest.declares_tools?(%{})
+      refute Manifest.declares_tools?(nil)
     end
   end
 

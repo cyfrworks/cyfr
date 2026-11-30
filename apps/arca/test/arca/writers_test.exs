@@ -48,7 +48,7 @@ defmodule Arca.Test.WritersTest do
       suffix = System.unique_integer([:positive])
       actor = Prima.Actor.in_athanor(@athanor)
       before = DateTime.utc_now()
-      source_ref = "reagent:local.writers-#{suffix}"
+      source_ref = "r:local.writers-#{suffix}"
 
       assert {:ok, written} = Writers.put_profile(profile_attrs(source_ref))
       assert "prof_" <> _ = written.id
@@ -71,7 +71,7 @@ defmodule Arca.Test.WritersTest do
       assert DateTime.compare(read.inserted_at, DateTime.utc_now()) != :gt
 
       given = "prof_writers_given_#{suffix}"
-      public_ref = "reagent:local.writers-given-#{suffix}"
+      public_ref = "r:local.writers-given-#{suffix}"
 
       assert {:ok, %{id: ^given}} =
                Writers.put_profile(profile_attrs(public_ref, %{id: given, kind: "public"}))
@@ -101,12 +101,12 @@ defmodule Arca.Test.WritersTest do
             {%{kind: "guest"}, {:invalid, %{kind: ["is invalid"]}}},
             {%{status: "sleeping"}, {:invalid, %{status: ["is invalid"]}}}
           ] do
-        source_ref = "reagent:local.refused-#{suffix}"
+        source_ref = "r:local.refused-#{suffix}"
         assert Writers.put_profile(profile_attrs(source_ref, over)) == {:error, refusal}
         assert no_profiles?(actor, source_ref)
       end
 
-      missing = "reagent:local.no-athanor-#{suffix}"
+      missing = "r:local.no-athanor-#{suffix}"
       no_athanor = Map.delete(profile_attrs(missing), :athanor_id)
       assert_raise KeyError, fn -> Writers.put_profile(no_athanor) end
 
@@ -124,12 +124,12 @@ defmodule Arca.Test.WritersTest do
     Map.merge(
       %{
         id: id,
-        reference: "formula:local.writers:1.0.0",
+        reference: "r:local.writers:1.0.0",
         user_id: "user_writers",
         athanor_id: @athanor,
         started_at: ~U[2026-10-13 00:00:00.000000Z],
         status: "running",
-        component_type: "formula"
+        function: "api#run"
       },
       over
     )
@@ -144,7 +144,7 @@ defmodule Arca.Test.WritersTest do
         blank(Arca.Schemas.Execution),
         Map.merge(execution_attrs(id), %{
           root_execution_id: id,
-          kind: "component",
+          kind: "reagent",
           event_seq: 0,
           read_threads: "[]"
         })

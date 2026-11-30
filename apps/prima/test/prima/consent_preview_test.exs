@@ -132,10 +132,9 @@ defmodule Prima.ConsentPreviewTest do
           do: {Row.identity(row), values["edge"]}
 
     assert [
-             {{:credential, "reagent:local.weather", "reagent:local.weather|@ingress|default"},
-              "@ingress"},
-             {{:credential, "reagent:local.weather",
-               "reagent:local.weather|reagent:local.geo|name:Geo account"}, "reagent:local.geo"}
+             {{:credential, "r:local.weather", "r:local.weather|@ingress|default"}, "@ingress"},
+             {{:credential, "r:local.weather", "r:local.weather|r:local.geo|name:Geo account"},
+              "r:local.geo"}
            ] = weather
 
     deltas =
@@ -151,7 +150,7 @@ defmodule Prima.ConsentPreviewTest do
   test "a wildcard tools row names every tool alone and is never narrowed" do
     {:ok, %ConsentPreview{rows: rows}} = ConsentPreview.decode(vectors()["preview"])
 
-    assert [%Row{node: "reagent:local.geo", narrowed: false}] =
+    assert [%Row{node: "r:local.geo", narrowed: false}] =
              Enum.filter(rows, &(&1.kind == :tools and &1.values["tools"] == Row.wildcard()))
 
     tools = Enum.find(rows, &(&1.kind == :tools))

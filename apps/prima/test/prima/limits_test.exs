@@ -223,10 +223,13 @@ defmodule Prima.LimitsTest do
   # ============================================================================
 
   describe "defaults/1" do
-    # These literals are the only source of type defaults; the pins are what
-    # keep a refactor from silently loosening what an empty ask grants.
-    test "the per-type literals are pinned" do
-      for type <- Prima.ComponentRef.valid_type_atoms() do
+    # These literals are the only source of the defaults of a reagent, a
+    # tincture and an agent; the pins are what keep a refactor from silently
+    # loosening what an empty ask grants.
+    @kinds [:reagent, :tincture, :agent]
+
+    test "the per-kind literals are pinned" do
+      for type <- @kinds do
         limits = Limits.defaults(type)
 
         assert limits.max_memory_bytes == 64 * 1024 * 1024
@@ -237,15 +240,13 @@ defmodule Prima.LimitsTest do
         assert limits.batch_timeout == "5m"
       end
 
-      assert Limits.defaults(:catalyst).timeout == "3m"
-      assert Limits.defaults(:formula).timeout == "5m"
       assert Limits.defaults(:reagent).timeout == "1m"
       assert Limits.defaults(:tincture).timeout == "1m"
-      assert Limits.defaults(:agent) == Limits.defaults(:formula)
+      assert Limits.defaults(:agent).timeout == "5m"
     end
 
     test "every default is a complete, valid Limits" do
-      for type <- Prima.ComponentRef.valid_type_atoms() do
+      for type <- @kinds do
         limits = Limits.defaults(type)
 
         map =
