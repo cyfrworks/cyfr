@@ -7,6 +7,7 @@ package runtime
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -498,5 +499,45 @@ func TestAHandleThatDiesAtItsPlaceDuringARefusalLeavesTheRefusal(t *testing.T) {
 	}
 	if p.log.has("a runner's release ends the keeper's refusal") {
 		t.Fatal("the release of a runner that never spawned ended the refusal")
+	}
+}
+
+// A take that finds every uid held, one by the runner the pool spawned ahead
+// while the keeper refused runners and that no take waits on, waits on that
+// spawn and hears its own answer: the runner once it attaches, or the
+// keeper's refusal of it; no other spawn is asked. (The review of C0, its
+// finding 1: the take was refused capacity, and the runner then stood fresh.)
+func TestATakeFindingEveryUidHeldWaitsOnTheUnclaimedRunnerSpawnedAheadAndHearsItsAnswer(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		t.Run(fmt.Sprintf("its spawn refused %t", refused), func(t *testing.T) {
+			k := newPoolKeeper(t)
+			k.uids = 2
+			p := startPool(t, k)
+			p.attachedAfter(func() {
+				k.set(func(k *poolKeeper) { k.refuseSpawn = &spawnRefusal{code: protocol.CodeExecFailed} })
+			}, "ath_a", "exec_a")
+			p.waitUntil("the refill's refusal", p.refusing)
+			k.set(func(k *poolKeeper) { k.refuseSpawn, k.holdPlaces = nil, true })
+			p.waitUntil("the refill's retry placing", func() bool { return len(k.heldPlaces()) == 1 })
+			retry := k.heldPlaces()[0]
+			spawns := len(k.spawned())
+			label := p.ask("ath_b", "exec_b", soon())
+			// The pool has handled the take once it answers its status.
+			_ = p.pool.Status()
+			if refused {
+				k.set(func(k *poolKeeper) { k.refuseSpawn = &spawnRefusal{code: protocol.CodeExecFailed} })
+			}
+			k.answerPlace(retry, nil)
+			h, err := p.answer(label)
+			if refused {
+				var keeper *KeeperRefused
+				if h != nil || !errors.As(err, &keeper) || keeper.Refusal.Reason != protocol.CodeExecFailed {
+					t.Fatalf("the take was answered %v (%v); want the keeper's refusal of the retry", h, err)
+				}
+			} else if err != nil || h == nil || h.ID() != retry {
+				t.Fatalf("the take was answered %v (%v); want the retry %s", h, err, retry)
+			}
+			equal(t, "the spawns asked since the take", len(k.spawned())-spawns, 1)
+		})
 	}
 }
