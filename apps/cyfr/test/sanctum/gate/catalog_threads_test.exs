@@ -134,7 +134,8 @@ defmodule Sanctum.Gate.CatalogThreadsTest do
     id = Record.generate_id()
 
     record =
-      Record.new(ctx, "r:local.read-threads:0.1.0", %{},
+      Record.new(ctx, "r:local.read-threads:0.1.0", %{"function" => "api#run", "args" => %{}},
+        function: "api#run",
         execution_id: id,
         launch: %{read_threads: threads, execution_id: id, agent: "aqua"}
       )

@@ -755,7 +755,7 @@ defmodule Compendium.Providers.RegistryTest do
                %{
                  "category" => "dmca",
                  "target_namespace" => "alice",
-                 "target_component_id" => nil,
+                 "target_entry_id" => nil,
                  "details" => "It copies my published work.",
                  "attestations_signed" => true
                }
@@ -773,7 +773,7 @@ defmodule Compendium.Providers.RegistryTest do
       sent = %{
         "category" => "malware",
         "target_namespace" => "alice",
-        "target_component_id" => nil,
+        "target_entry_id" => nil,
         "details" => "It copies my published work.",
         "attestations_signed" => false
       }

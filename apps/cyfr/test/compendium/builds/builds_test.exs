@@ -452,7 +452,7 @@ defmodule Compendium.BuildsTest do
       assert {:error, reason} = compile(ctx)
 
       assert Sanctum.Refusals.render(reason) ==
-               "The component is #{max + 1} bytes, and a component runs only up to #{max} " <>
+               "The reagent is #{max + 1} bytes, and a reagent runs only up to #{max} " <>
                  "bytes; make it smaller to register it."
 
       refute Arca.exists?(Sanctum.Context.actor(ctx), @wasm_path)

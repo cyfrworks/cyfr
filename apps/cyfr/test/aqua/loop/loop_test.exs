@@ -262,18 +262,10 @@ defmodule Aqua.LoopTest do
     assert {root, spec.call_id} == {"call_turn_root_admission", "call_turn_root_admission"}
   end
 
-  test "a turn past its agent's consented time starts its next round",
+  test "a turn has no deadline of its own: it completes, each answer of its brain held to the " <>
+         "brain's consented timeout",
        %{ctx: ctx, thread: thread} do
     turn = accept!(ctx, thread, "take your time")
-
-    # A turn has no time limit of its own. Its active time is set to a day,
-    # far past the agent's consented three minutes, and its next round
-    # still starts.
-    {1, _} =
-      Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-        set: [active_ms: 24 * 60 * 60 * 1000]
-      )
-
     script!([reply("hi")])
     assert :completed = Task.await(run(ctx, turn), 30_000)
 

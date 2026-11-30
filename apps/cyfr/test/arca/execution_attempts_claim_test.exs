@@ -327,7 +327,7 @@ defmodule Arca.ExecutionAttemptsClaimTest do
            )
 
     # A cancel is a terminal write: nothing is held or live after it.
-    assert {:ok, _ran} =
+    assert :ok =
              ExecutionAttempts.close(
                actor,
                attempt.attempt,

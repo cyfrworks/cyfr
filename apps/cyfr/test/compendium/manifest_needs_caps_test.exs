@@ -96,7 +96,7 @@ defmodule Compendium.ManifestNeedsCapsTest do
             {"api_key:anthropic.com", %{"hosts" => ["api.anthropic.com"]}},
             {"oauth:google", %{"hosts" => ["gmail.googleapis.com"]}},
             {"bundle:supabase.com", %{"hosts" => ["*.supabase.co"]}},
-            {"catalyst:db", %{}}
+            {"reagent:db", %{}}
           ] do
         manifest = %{"needs" => %{"n" => Map.merge(%{"type" => good, "reason" => "r"}, extra)}}
         assert :ok = Needs.validate(manifest)
@@ -187,7 +187,7 @@ defmodule Compendium.ManifestNeedsCapsTest do
 
       assert :ok =
                Caps.validate(%{
-                 "caps" => %{"storage" => %{"paths" => ["data/notes", "components/", "*"]}}
+                 "caps" => %{"storage" => %{"paths" => ["data/notes", "entries/", "*"]}}
                })
 
       # A grant no runtime would honor — the host scopes are not guest

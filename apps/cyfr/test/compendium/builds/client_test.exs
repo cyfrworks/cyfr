@@ -320,14 +320,17 @@ defmodule Compendium.Builds.ClientTest do
       assert {:error, {:malformed, {:lockfile_too_large, _size, _max}}} = build()
     end
 
+    # Each language builds one kind, so another build is the other kind's.
     test "of another language or type than the one asked for is refused" do
       ScriptedBuilder.script([
         {:stream, [{:result, tincture(%{"index.html" => "<p>hi</p>"})}]},
-        {:stream, [{:result, %{reagent() | target_type: :tincture}}]}
+        {:stream, [{:result, reagent()}]}
       ])
 
       assert {:error, {:malformed, {:another_build, :javascript, :tincture}}} = build()
-      assert {:error, {:malformed, {:another_build, :rust, :tincture}}} = build()
+
+      assert {:error, {:malformed, {:another_build, :rust, :reagent}}} =
+               build(request(%{target_type: :tincture, sources: %{"package.json" => "{}"}}))
     end
 
     test "whose path escapes, is named twice, or names other outputs, or whose outputs pass a bound, is refused" do

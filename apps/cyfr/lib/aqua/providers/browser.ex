@@ -237,7 +237,7 @@ defmodule Aqua.Providers.Browser do
             ),
             Arg.new("tincture", :string,
               description:
-                "for page, a tincture version of yours to show as it is served, as tincture:local.<name>:<version>"
+                "for page, a tincture version of yours to show as it is served, as t:local.<name>:<version>"
             )
           ],
           family

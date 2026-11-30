@@ -81,7 +81,7 @@ defmodule Aqua.Loop do
 
   alias Aqua.Loop.Binding
   alias Aqua.Loop.Binding.Call
-  alias Aqua.Loop.{Clock, Policy, Turn}
+  alias Aqua.Loop.{Policy, Turn}
   alias Aqua.{Reader, Tape}
   alias Sanctum.Context
 
@@ -115,8 +115,6 @@ defmodule Aqua.Loop do
       :spec,
       :claim,
       :turn,
-      # The turn's active time, which its harness reads (`Aqua.Loop.Clock`).
-      :clock,
       activity: [],
       # The places in `activity` of a program brain's own tools still shown
       # running, by the harness's id for each run (`own_activity/5`),
@@ -378,8 +376,7 @@ defmodule Aqua.Loop do
           spec: spec,
           facts: Aqua.Harness.facts(spec),
           claim: claim,
-          turn: turn,
-          clock: Clock.new(turn.active_ms)
+          turn: turn
         }
 
         Aqua.Loop.Stream.announce_fence(spec.guest, turn)
@@ -646,8 +643,7 @@ defmodule Aqua.Loop do
            facts: Aqua.Harness.facts(spec),
            spec: spec,
            claim: claim,
-           turn: spec.turn,
-           clock: Clock.new(started.active_ms)
+           turn: spec.turn
          }}
       else
         {:error, reason} -> {:error, {:after_claim, claim, turn, reason}}
@@ -1172,8 +1168,8 @@ defmodule Aqua.Loop do
 
   # What the harness is handed of the turn (`t:Aqua.Harness.work/0`): its
   # contexts, the turn as built and as this loop holds it, whose fence is
-  # the one it acquired, the admitted step, what the work runs with, the
-  # turn's active time and the turn's rows as it reads them.
+  # the one it acquired, the admitted step, what the work runs with and the
+  # turn's rows as it reads them.
   defp work(%State{spec: spec} = state, admitted) do
     %{
       ctx: spec.ctx,
@@ -1188,7 +1184,6 @@ defmodule Aqua.Loop do
       system: spec.system,
       facts: spec.facts,
       tools: spec.tools,
-      active_ms: fn -> Clock.read(state.clock) end,
       history: history(spec.guest, state.turn)
     }
   end
@@ -2166,8 +2161,7 @@ defmodule Aqua.Loop do
         if moved[:aborted],
           do: announce(state, :message, moved.aborted)
 
-        {:ok,
-         %{state | turn: paused, claim: nil, clock: Clock.paused(state.clock, paused.active_ms)}}
+        {:ok, %{state | turn: paused, claim: nil}}
 
       {:error, _} = error ->
         error
@@ -2371,8 +2365,7 @@ defmodule Aqua.Loop do
            launch_step_id: launch_step_id
          ) do
       {:ok, %{turn: paused}} ->
-        {:ok,
-         %{state | turn: paused, claim: nil, clock: Clock.paused(state.clock, paused.active_ms)}}
+        {:ok, %{state | turn: paused, claim: nil}}
 
       {:error, _} = error ->
         error
@@ -2414,13 +2407,7 @@ defmodule Aqua.Loop do
            fence: state.turn.fence
          ) do
       {:ok, %{turn: resumed} = claim} ->
-        {:ok,
-         %{
-           state
-           | turn: resumed,
-             claim: claim,
-             clock: Clock.running(state.clock, resumed.active_ms)
-         }}
+        {:ok, %{state | turn: resumed, claim: claim}}
 
       {:error, _reason} when tries < length(@resume_backoff_ms) ->
         Process.sleep(Enum.at(@resume_backoff_ms, tries))

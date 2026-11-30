@@ -482,7 +482,7 @@ defmodule Arca.OverlayTest do
       :ok = Arca.put(actor, fresh ++ ["reagent.wasm"], "NEW")
 
       assert {:ok, entries} = Arca.list_typed(actor, fresh)
-      assert Enum.sort(entries) == [{"reagent.wasm", :file}, {@sentinel, :file}]
+      assert Enum.sort(entries) == [{@sentinel, :file}, {"reagent.wasm", :file}]
       assert {:ok, "NEW"} = Arca.get(actor, fresh ++ ["reagent.wasm"])
       assert Arca.Overlay.unit_status(actor, fresh) == {:ok, :own}
     end
@@ -544,10 +544,12 @@ defmodule Arca.OverlayTest do
 
       :ok =
         own_unit!(actor, unit, ~s({"description":"kept"}), [
-          {["reagent.wasm"], wasm}
+          {["reagent.wasm"], wasm} | Cyfr.Test.Guests.unit_files(:reagent)
         ])
 
-      assert {:ok, %{description: "kept"}} = Compendium.Registry.get(ctx, name, "1.0.0")
+      assert {:ok, %{description: "kept"}} =
+               Compendium.Registry.get(ctx, name, "1.0.0", "local", "r")
+
       {root, key} = Arca.Storage.UnitLocator.unit_key(unit)
       {:ok, %{current_revision: revision}} = Arca.StorageUnits.current(actor, root, key)
 
@@ -579,7 +581,7 @@ defmodule Arca.OverlayTest do
                  units: ["local/r/#{name}/1.0.0"]
                )
 
-      assert {:error, :not_found} = Compendium.Registry.get(ctx, name, "1.0.0")
+      assert {:error, :not_found} = Compendium.Registry.get(ctx, name, "1.0.0", "local", "r")
 
       assert {:ok, %{epoch: epoch, acknowledged_epoch: epoch}} =
                Arca.StorageProjectionRoots.epoch(actor, "entries")

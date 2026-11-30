@@ -5,9 +5,9 @@ defmodule Sanctum.Authority.ZeroAuthorityTest do
 
   alias Prima.Authority
 
-  # A zero authority's invoke budget admits one spawn at a time, per zero/0 call.
+  # A zero authority's invoke budget admits one call at a time, per zero/0 call.
 
-  test "zero budget admits exactly one spawn" do
+  test "zero budget admits exactly one call" do
     zero = Authority.zero()
 
     assert Sanctum.TestContext.invoke_budget(zero) == %{in_flight: 0, cap: 1}

@@ -4663,27 +4663,6 @@ defmodule Aqua.ProgramTest do
       refute_receive {:session, "send", _wire, _fields}, 500
     end
 
-    test "a program turn has no deadline: one whose active time is past its turn's keeps running",
-         %{ctx: ctx, thread: thread, row: row, fake: fake} do
-      turn = accept!(ctx, thread, row, "take your time")
-
-      {1, _} =
-        Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-          set: [active_ms: 24 * 60 * 60 * 1000]
-        )
-
-      loop = run(ctx, turn)
-      started!(fake, row)
-      _post = sent()
-      [input] = inputs(ctx, turn)
-      say(fake, row, accepted(input))
-      say(fake, row, ask(turn, "ask-1", "program", %{"action" => "list"}))
-      assert %{"t" => "answer"} = answer = sent()
-      say(fake, row, %{"t" => "accepted", "id" => answer["id"]})
-      say(fake, row, idle(turn, [input.id]))
-      assert :completed = Task.await(loop, 30_000)
-    end
-
     test "a loop that dies has the session it left closed by its attendant, its native session " <>
            "kept and nothing opened again",
          %{ctx: ctx, thread: thread, row: row, fake: fake} do

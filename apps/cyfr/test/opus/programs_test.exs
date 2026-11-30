@@ -2102,7 +2102,7 @@ defmodule Opus.ProgramsTest do
       assert {:ok, %{epoch: 2}} =
                Sanctum.TestContext.confirming(person, &update.(&1, row.epoch, "printf safe"))
 
-      tools_granted!(ctx, "reagent:local.tool-user", "claude")
+      tools_granted!(ctx, "r:local.tool-user", "claude")
 
       assert {:error, {:confirmation_required, %{id: id}}} =
                update.(person, 2, "cat .credentials")
@@ -2115,7 +2115,7 @@ defmodule Opus.ProgramsTest do
                "operation" => "mcp_servers.update",
                "details" => %{
                  "environment" => ["DEBUG (a literal, not shown)"],
-                 "grants_asking_again" => ["reagent:local.tool-user"]
+                 "grants_asking_again" => ["r:local.tool-user"]
                }
              } = preview(person, id)
 
@@ -2131,7 +2131,7 @@ defmodule Opus.ProgramsTest do
       Prima.Test.Env.put_app_env(:cyfr, :external_server_reconciler_enabled, true)
       start_supervised!(Emissary.External.Reconciler)
       ctx = %{ctx | origin: :interactive}
-      tools_granted!(ctx, "reagent:local.tool-user", "claude")
+      tools_granted!(ctx, "r:local.tool-user", "claude")
       {person, _user} = Sanctum.TestContext.person!(%{admin | origin: :interactive})
       actor = Sanctum.Context.actor(ctx)
 
@@ -2158,7 +2158,7 @@ defmodule Opus.ProgramsTest do
                  "folder" => folder,
                  "becomes" => "https://example.com/mcp",
                  "becomes_headers" => "none",
-                 "grants_asking_again" => ["reagent:local.tool-user"]
+                 "grants_asking_again" => ["r:local.tool-user"]
                }
              } = preview(person, id)
 
@@ -2322,14 +2322,15 @@ defmodule Opus.ProgramsTest do
       github = mcp_row(ctx, "github")
       ctx = %{ctx | origin: :interactive}
       actor = Sanctum.Context.actor(ctx)
-      ref = "reagent:local.tool-user"
+      ref = "r:local.tool-user"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: "tool-user",
-          version: "1.0.0",
-          type: "reagent"
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: "tool-user", version: "1.0.0"},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       commit!(ctx, ref, %{tool_servers: [%{server_name: "github"}]})
       assert {:ok, [%{status: "active"}]} = Arca.ProfileStorage.list_for_source(actor, ref)
@@ -2356,7 +2357,7 @@ defmodule Opus.ProgramsTest do
     test "a removal asks, names the grants that use it, and asks them again",
          %{ctx: ctx, admin: admin, row: row} do
       ctx = %{ctx | origin: :interactive}
-      tools_granted!(ctx, "reagent:local.tool-user", "claude")
+      tools_granted!(ctx, "r:local.tool-user", "claude")
       {person, _user} = Sanctum.TestContext.person!(%{admin | origin: :interactive})
       actor = Sanctum.Context.actor(ctx)
       delete = &Provider.handle("mcp_servers", &1, %{"action" => "delete", "name" => "claude"})
@@ -2369,7 +2370,7 @@ defmodule Opus.ProgramsTest do
                "resource" => "claude",
                "details" => %{
                  "folder" => folder,
-                 "grants_asking_again" => ["reagent:local.tool-user"]
+                 "grants_asking_again" => ["r:local.tool-user"]
                }
              } = preview(person, id)
 
@@ -2379,7 +2380,7 @@ defmodule Opus.ProgramsTest do
       assert {:ok, %{deleted: "claude"}} = delete.(%{person | confirmation_id: id})
 
       assert {:ok, [%{status: "needs_consent"}]} =
-               Arca.ProfileStorage.list_for_source(actor, "reagent:local.tool-user")
+               Arca.ProfileStorage.list_for_source(actor, "r:local.tool-user")
     end
 
     # A row whose stored hosts do not read has no record, so its removal
