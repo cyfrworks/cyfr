@@ -1365,7 +1365,7 @@ impl Fetch {
     /// body, without waiting: none when nothing is there yet. A body piece
     /// taken is granted back to the service.
     pub fn try_next(&mut self, most: usize) -> Option<Taken> {
-        self.take(most, false)
+        self.take(most)
     }
 
     /// A receiver that sees each change of the inbox from now on.
@@ -1383,20 +1383,13 @@ impl Fetch {
 
     /// The next of the answer, at most `most` bytes of its body at once,
     /// waiting at most `wait` for one; none when nothing arrived. Each body
-    /// piece taken is granted back to the service. A reader of `text` takes
-    /// the valid text before an invalid byte apart from it, so what came
-    /// before is not lost to what follows.
-    pub async fn next(
-        &mut self,
-        most: usize,
-        text: bool,
-        wait: std::time::Duration,
-    ) -> Option<Taken> {
+    /// piece taken is granted back to the service.
+    pub async fn next(&mut self, most: usize, wait: std::time::Duration) -> Option<Taken> {
         let mut changed = self.shared.changed.subscribe();
         let until = tokio::time::Instant::now() + wait;
         loop {
             changed.borrow_and_update();
-            if let Some(taken) = self.take(most, text) {
+            if let Some(taken) = self.take(most) {
                 return Some(taken);
             }
             if tokio::time::timeout_at(until, changed.changed())
@@ -1408,7 +1401,7 @@ impl Fetch {
         }
     }
 
-    fn take(&mut self, most: usize, text: bool) -> Option<Taken> {
+    fn take(&mut self, most: usize) -> Option<Taken> {
         let taken = {
             let mut inbox = self.shared.inbox.lock().expect("a fetch's inbox");
             if !inbox.head_read
@@ -1418,9 +1411,7 @@ impl Fetch {
                 return Some(Taken::Head { status, headers });
             }
             if !inbox.body.is_empty() {
-                let ended = inbox.end.is_some();
-                // Nothing yet, when a character waits for its rest.
-                take_front(&mut inbox.body, most, text, ended).map(Taken::Body)
+                take_front(&mut inbox.body, most).map(Taken::Body)
             } else {
                 inbox.end.clone().map(Taken::End)
             }
@@ -1435,33 +1426,12 @@ impl Fetch {
     }
 }
 
-// The first `most` bytes of `body`; for a reader of text, cut where it
-// stops being text. When some of the bytes at the front read as UTF-8 and
-// those up to the cut do not, exactly the valid part is taken: before an
-// invalid byte, and before a character unfinished, whether by the stream or
-// by the read's size, so a whole event is never lost to what follows it.
-// When none at the front does, an invalid sequence is taken alone, so the
-// text after it is not lost with it; and an unfinished character waits for
-// its rest (none is taken) while the stream has not ended, and is taken as
-// it is once it has. The bytes after the cut move down and the places they
-// leave are cleared, so the buffer never moves.
-fn take_front(
-    body: &mut Vec<u8>,
-    most: usize,
-    text: bool,
-    ended: bool,
-) -> Option<Zeroizing<Vec<u8>>> {
-    let mut cut = body.len().min(if text { most.max(4) } else { most });
+// The first `most` bytes of `body`. The bytes after them move down and
+// the places they leave are cleared, so the buffer never moves.
+fn take_front(body: &mut Vec<u8>, most: usize) -> Option<Zeroizing<Vec<u8>>> {
+    let cut = body.len().min(most);
     if cut == 0 {
         return None;
-    }
-    if text && let Err(error) = std::str::from_utf8(&body[..cut]) {
-        match (error.valid_up_to(), error.error_len()) {
-            (0, Some(invalid)) => cut = invalid,
-            (0, None) if !ended => return None,
-            (0, None) => {}
-            (valid, _) => cut = valid,
-        }
     }
     let taken = Zeroizing::new(body[..cut].to_vec());
     let held = body.len();

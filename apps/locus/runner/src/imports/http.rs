@@ -1207,7 +1207,7 @@ impl<U: Send + 'static> http::HostWithStore<U> for HasSelf<Guest> {
 /// No body arrives before its head.
 async fn head(run: &Run, asked: &Asked, fetch: &mut Fetch) -> Result<(u16, Headers), Refusal> {
     let wait = Duration::from_millis(run.limits.timeout_ms()) + RELAY_GRACE;
-    match fetch.next(1, false, wait).await {
+    match fetch.next(1, wait).await {
         None => Err(refusal(
             Kind::Timeout,
             words::request_timeout(run.limits.timeout_ms()),
