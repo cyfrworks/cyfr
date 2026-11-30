@@ -78,8 +78,9 @@ cyfr key create --name "node-backend"
 # Runs one tool and nothing else, whatever its version
 cyfr key create --name "web-reader" --tool "r:local.http"
 
-# Builds and runs reagents and tinctures, from CI/CD's addresses only
-cyfr key create --name "github-actions" --scope "execute,entry_read,storage_read,entry_manage,storage_write" --ip-allowlist "140.82.112.0/20"
+# Builds and runs reagents and tinctures, from your CI runner's addresses only
+# (203.0.113.0/24 is a placeholder: put the range your runner calls from)
+cyfr key create --name "ci-builder" --scope "execute,entry_read,storage_read,entry_manage,storage_write" --ip-allowlist "203.0.113.0/24"
 
 # Manages keys and webhooks
 cyfr key create --name "key-admin" --scope "admin"
@@ -156,7 +157,7 @@ A key's permissions are ticked from a preset; the first is what a key made witho
 Restrict which IPs can use a key (recommended for CI/CD):
 
 ```bash
-cyfr key create --name "ci" --ip-allowlist "140.82.112.0/20,10.0.0.1"
+cyfr key create --name "ci" --ip-allowlist "203.0.113.0/24,10.0.0.1"   # placeholders: your runner's addresses
 ```
 
 Supports exact IPs and CIDR notation. Both IPv4 and IPv6 are supported.
@@ -562,7 +563,7 @@ const reagents = await cyfr("entry", {
 
 ### CI/CD with a Build Key
 
-CI/CD compiles and runs reagents, which need `execute`: give it a key made from the "Build reagents and tinctures" preset, with an IP allowlist (the `github-actions` key above). A key of `admin` alone can do neither.
+CI/CD compiles and runs reagents, which need `execute`: give it a key made from the "Build reagents and tinctures" preset, with an IP allowlist naming the addresses your runner calls from (the `ci-builder` key above). A key of `admin` alone can do neither. GitHub's hosted runners call from GitHub's published Actions ranges, which are many and change, so a fixed allowlist fits a runner with a fixed address, such as a self-hosted one.
 
 **CLI-based (recommended):**
 
@@ -917,16 +918,19 @@ Its manifest names both in `dependencies.static`; granting it on the Compendium 
 ```
 api#create(email: string, name: string) -> result<json, failure>
 
-1. invoke.run(r:local.user-validator:0.1.0, api#validate-create, {"email": …, "name": …})
+1. invoke.run({reference: "r:local.user-validator:0.1.0", function: "api#validate-create",
+               args: "{\"email\": …, \"name\": …}", need: none, connection: none})
    → {"err": errors}: return err(invalid(errors))
 
-2. invoke.run(r:local.supabase:0.2.0, api#insert, {"table": "users", "row": "{\"email\": …, \"name\": …}"})
+2. invoke.run({reference: "r:local.supabase:0.2.0", function: "api#insert",
+               args: "{\"table\": \"users\", \"row\": \"{\\\"email\\\": …, \\\"name\\\": …}\"}",
+               need: none, connection: none})
    → {"err": message}: return err(database(message))
 
 3. return ok(the inserted row)
 ```
 
-`invoke.run` answers `ok` with the child's result as JSON, its `err` case included, and CYFR's `error` only when the child's run broke or was refused. A `json` parameter or result is a WIT `string`, so its JSON form is a string holding the JSON text: `row` is passed as one, and `api#create`'s `ok` carries one.
+`invoke.run` takes one `child` record (`cyfr:host/invoke`), whose `args` is the arguments object as JSON text. It answers `ok` with the child's result as JSON, its `err` case included, and CYFR's `error` only when the child's run broke or was refused. A `json` parameter or result is a WIT `string`, so its JSON form is a string holding the JSON text: `row` is passed as one, and `api#create`'s `ok` carries one.
 
 #### 4. Frontend calls it
 
