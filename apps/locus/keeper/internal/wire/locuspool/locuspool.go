@@ -45,10 +45,10 @@ const (
 var (
 	// ErrOutsideWindow is a header whose ts is past WindowMs from the
 	// clock.
-	ErrOutsideWindow = errors.New("outside_window")
+	ErrOutsideWindow = macenvelope.ErrOutsideWindow
 	// ErrBadMAC is a header whose MAC is not the service's pool key's, or
 	// a body that is not the one its header hashed.
-	ErrBadMAC = errors.New("bad_mac")
+	ErrBadMAC = macenvelope.ErrBadMAC
 	// ErrVersion is a request body at another version, or at none: read
 	// before anything else of it.
 	ErrVersion = errors.New("version")
@@ -78,16 +78,9 @@ func HeldPoolKey(held macenvelope.Key) macenvelope.Key {
 // macenvelope.ErrUnknownVersion, macenvelope.ErrMalformed,
 // ErrOutsideWindow and ErrBadMAC. The zero Key verifies nothing.
 func VerifyHeader(poolKey macenvelope.Key, header string, now int64) (string, error) {
-	e := envelope()
-	p, err := e.Parse(header)
+	p, err := envelope().VerifyAt(poolKey, header, now, WindowMs)
 	if err != nil {
 		return "", err
-	}
-	if d := int64(p.Message["ts"].(uint64)) - now; d < -WindowMs || d > WindowMs {
-		return "", ErrOutsideWindow
-	}
-	if !e.VerifyHeader(poolKey, p.Message, p.BodyHash, p.MAC) {
-		return "", ErrBadMAC
 	}
 	return p.BodyHash, nil
 }

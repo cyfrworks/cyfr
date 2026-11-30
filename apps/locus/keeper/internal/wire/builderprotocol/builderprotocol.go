@@ -142,21 +142,19 @@ type Auth struct {
 // "unknown_version" (a version token other than v1), "malformed",
 // "outside_window", "bad_mac". The zero Key verifies nothing.
 func VerifyHeader(requestKey macenvelope.Key, header string, now int64) (Auth, string, string) {
-	p, err := request.Parse(header)
-	switch {
-	case err == macenvelope.ErrUnknownVersion:
+	p, err := request.VerifyAt(requestKey, header, now, WindowMs)
+	switch err {
+	case nil:
+		return Auth{Ts: p.Message["ts"].(uint64), Nonce: p.Message["nonce"].(string)}, p.BodyHash, ""
+	case macenvelope.ErrUnknownVersion:
 		return Auth{}, "", "unknown_version"
-	case err != nil:
+	case macenvelope.ErrOutsideWindow:
+		return Auth{}, "", "outside_window"
+	case macenvelope.ErrBadMAC:
+		return Auth{}, "", "bad_mac"
+	default:
 		return Auth{}, "", "malformed"
 	}
-	ts := p.Message["ts"].(uint64)
-	if d := int64(ts) - now; d < -WindowMs || d > WindowMs {
-		return Auth{}, "", "outside_window"
-	}
-	if !request.VerifyHeader(requestKey, p.Message, p.BodyHash, p.MAC) {
-		return Auth{}, "", "bad_mac"
-	}
-	return Auth{Ts: ts, Nonce: p.Message["nonce"].(string)}, p.BodyHash, ""
 }
 
 // VerifyBody is whether body is the one a verified header named; another
