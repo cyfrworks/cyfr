@@ -183,8 +183,9 @@ defmodule Opus.Providers.FeedTest do
                   started_at ended_at error origin retryable revision at)
 
       # A run names the function it calls, none for a run of no reagent's
-      # function.
-      assert runs.shape["fields"]["function"] == %{"type" => "string", "nullable" => true}
+      # function; a string field is held to the shape's default bound.
+      assert runs.shape["fields"]["function"] ==
+               %{"type" => "string", "max" => 256, "nullable" => true}
 
       # Each carries the delivery contract: a feed's result by its binding,
       # revisioned by its result's sequence; a run by its id, never leaving.
