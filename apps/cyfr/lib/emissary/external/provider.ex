@@ -35,6 +35,14 @@ defmodule Emissary.External.Provider do
   earlier change of it has not finished. Each is a person's act:
   interactive, admin.
 
+  `remove_disk` is a platform administrator's (`scope: :platform`):
+  the removal of an archived person's disk, every kept folder of theirs
+  and their `/work`, decided by `Opus.Programs.remove_disk/2` under the
+  administrator's fresh confirmation, and answered in their words here.
+  `removed` and `removing` are its results; a `conflict` and a refusal
+  before anything was sent change nothing; and an answer that did not
+  come is `uncertain`, never done and never failed.
+
   Both carry the tool patterns the server is allowed to offer at all. Every
   action but `list` is `permission: :admin`, because it reads or changes
   where this server sends requests, what the backends service runs and
@@ -400,10 +408,26 @@ defmodule Emissary.External.Provider do
           planes: [:external],
           consent: :interactive,
           permission: :admin
+        ),
+        Operation.new(
+          "mcp_servers",
+          "remove_disk",
+          "Remove a person's disk",
+          [
+            Arg.new("person", :string,
+              required: true,
+              description:
+                "The id (usr_…) of a person whose athanor is archived; their files in /work, " <>
+                  "every program's folder and those programs' sign-ins are removed"
+            )
+          ],
+          scope: :platform,
+          kind: :destructive,
+          planes: [:external]
         )
       ],
       description:
-        "Manage programs and tool servers: tool servers elsewhere over HTTP (Notion, GitHub, custom servers) and programs CYFR runs on the backends service (npx packages), each marked mcp (CYFR offers its tools) or driven (a person or a brain runs it). Create, update, delete, enable/disable, restart and test them; open a program on a terminal and reset its home. A tool server's and an mcp program's tools appear in tools/list as server_name:tool_name.",
+        "Manage programs and tool servers: tool servers elsewhere over HTTP (Notion, GitHub, custom servers) and programs CYFR runs on the backends service (npx packages), each marked mcp (CYFR offers its tools) or driven (a person or a brain runs it). Create, update, delete, enable/disable, restart and test them; open a program on a terminal and reset its home; and, as a platform administrator, remove an archived person's disk. A tool server's and an mcp program's tools appear in tools/list as server_name:tool_name.",
       title: "Programs"
     )
   end
@@ -420,6 +444,7 @@ defmodule Emissary.External.Provider do
   defp dispatch("restart", ctx, args), do: handle_restart(ctx, args)
   defp dispatch("open", ctx, args), do: handle_open(ctx, args)
   defp dispatch("reset_home", ctx, args), do: handle_reset_home(ctx, args)
+  defp dispatch("remove_disk", ctx, args), do: handle_remove_disk(ctx, args)
 
   # ============================================================================
   # Action Handlers
@@ -1251,6 +1276,77 @@ defmodule Emissary.External.Provider do
       end
     end
   end
+
+  # An administrator's removal of an archived person's disk. Every answer
+  # is said here, once: done, still finishing, refused with nothing
+  # changed, or unknown, which is neither done nor failed.
+  defp handle_remove_disk(ctx, %{"person" => person}) when is_binary(person) and person != "" do
+    case Opus.Programs.remove_disk(ctx, person) do
+      {:ok, %{disk: disk, name: name, threads: threads} = removal} ->
+        {:ok,
+         %{
+           person: removal.person,
+           disk: Atom.to_string(disk),
+           message: disk_words(disk, whose(name)) <> threads_words(threads)
+         }}
+
+      {:error, reason} ->
+        {:error, disk_refusal(reason)}
+    end
+  end
+
+  defp handle_remove_disk(_ctx, _args),
+    do: {:error, {:invalid_argument, "Missing required parameter: person"}}
+
+  defp disk_words(:removed, whose), do: "#{whose} disk is removed."
+
+  defp disk_words(:removing, whose),
+    do:
+      "#{whose} disk is being removed. Their programs have not all stopped yet. Nothing of " <>
+        "theirs can start meanwhile, and the disk is removed once they have stopped, at the " <>
+        "latest when CYFR next starts."
+
+  defp threads_words(:forgotten), do: ""
+
+  defp threads_words(:unforgotten),
+    do:
+      " Their threads could not all be told that the disk is gone: remove the disk again to " <>
+        "tell them."
+
+  defp disk_refusal({:not_archived, name}),
+    do:
+      {:conflict,
+       "Only an archived athanor's disk can be removed, and #{whose(name, :mid)} athanor is open."}
+
+  defp disk_refusal({:conflict, name}),
+    do:
+      {:conflict,
+       "Nothing was removed: something of #{whose(name, :mid)} is still starting or changing, " <>
+         "or their disk is already being removed. Ask again in a minute."}
+
+  defp disk_refusal({:unanswered, name}),
+    do:
+      {:uncertain,
+       "CYFR did not hear back, so it cannot say whether #{whose(name, :mid)} disk is " <>
+         "removed. If the removal began, it finishes by itself. Ask again to find out: asking " <>
+         "again removes what is left, or says it is removed."}
+
+  defp disk_refusal(:backends_not_configured),
+    do: {:conflict, "This CYFR runs no programs, so it holds no disk to remove."}
+
+  # Nothing was sent: no answer from the programs at the greeting, or the
+  # athanor unread before the send.
+  defp disk_refusal(:backends_unavailable), do: {:unavailable, "The programs' machine"}
+  defp disk_refusal(:athanor_unread), do: {:unavailable, "The athanor store"}
+
+  # The gate's, the confirmation's and the stores' own, as they are.
+  defp disk_refusal(reason), do: reason
+
+  # Whose disk, by the person's @name, else as the person.
+  defp whose(name), do: whose(name, :start)
+  defp whose(name, _at) when is_binary(name), do: name <> "'s"
+  defp whose(nil, :start), do: "The person's"
+  defp whose(nil, :mid), do: "the person's"
 
   defp program_row(ctx, name) do
     case Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), name) do

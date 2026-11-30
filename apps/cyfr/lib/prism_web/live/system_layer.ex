@@ -3773,6 +3773,19 @@ defmodule PrismWeb.SystemLayer do
     end
   end
 
+  # What an administrator's removal of a person's disk takes, and what a
+  # snapshot brings back, said before it is confirmed
+  # (`mcp_servers.remove_disk`).
+  defp consequence(%{action: "disk_removal", preview: %{"details" => %{"name" => name}}})
+       when is_binary(name) do
+    "Remove #{name}'s disk? Their files in /work, every program's folder with the programs " <>
+      "they installed there, and those programs' sign-ins are removed from this CYFR. This " <>
+      "cannot be undone. Snapshots taken before now still hold them until you delete those " <>
+      "snapshots, and restoring one brings back their athanor and their disk as they were " <>
+      "then. If you let #{name} in again, they start with an empty disk (their programs are " <>
+      "still listed, and each is signed in again)."
+  end
+
   defp consequence(_entry), do: nil
 
   @doc """

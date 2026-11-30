@@ -41,6 +41,11 @@ defmodule Opus.Programs do
   the brain sessions threads kept for the home are forgotten, so a member
   whose brain ran there starts a new one.
 
+  An archive retires no home: a person let in again finds their programs
+  signed in. A platform administrator removes an archived person's disk
+  whole by their own confirmed act (`remove_disk/2`): every kept home of
+  theirs, their `/work` and the service's copy of their packs.
+
   ## Terminals
 
   `start/3` runs a program row's command, with the words its caller gives
@@ -259,6 +264,138 @@ defmodule Opus.Programs do
     with {:ok, forgotten} <-
            Arca.ThreadStorage.forget_sessions(Prima.Actor.in_athanor(athanor_id), row_id) do
       Opus.Brain.forgotten(athanor_id, forgotten)
+    end
+  end
+
+  @doc """
+  A platform administrator's removal of the disk of `person_id`'s own
+  athanor, which must be archived: every kept home on it, its `/work`
+  and the service's copy of the person's packs (`Prima.LocusBackends`,
+  `remove_disk`). It is `mcp_servers.remove_disk`'s decision, in this
+  order: the person (a person's id, `usr_…`), their own athanor, read
+  archived where a read that fails refuses and never reads as archived,
+  and only then the administrator's fresh confirmation
+  (`Sanctum.Consent.confirm_disk_removal/2`), bound to the person. The
+  box reads the athanor archived again before every send
+  (`Opus.Programs.Box`, "Messages"), and nothing sends the ask again by
+  itself: asking again is another act, confirmed again.
+
+  Answers `{:ok, %{person: id, name: name, disk: :removed | :removing,
+  threads: :forgotten | :unforgotten}}`: `:removing` where the person's
+  work had not all ended within the service's bound, the removal then
+  finishing by itself. `name` is the person's `@name`, or nil, as each
+  refusal made once the person is read carries it, `{reason, name}`.
+  Refusals before anything is sent: `:platform_admin_required`,
+  `{:invalid_argument, _}`, `{:not_found, "Person", id}`,
+  `{:unavailable, _}` for a store that did not answer, the
+  confirmation's own, `{:not_archived, name}`, and from the box
+  `:backends_not_configured`, `:control_plane_lost` and `:athanor_unread`;
+  then `{:conflict, name}`, the service busy with something of that
+  athanor's, another removal among them, nothing changed; and
+  `{:unanswered, name}`, sent with no answer that says what became of
+  the disk: its outcome unknown.
+
+  On `:removed`, `:removing` and `:unanswered` the brain sessions threads
+  kept for each of the athanor's program rows are forgotten, as `home/3`
+  forgets one home's, so none resumes onto a disk that may be gone;
+  `threads: :unforgotten` where the store could not, which a removal
+  asked again does.
+  """
+  @spec remove_disk(Sanctum.Context.t(), String.t()) ::
+          {:ok,
+           %{
+             person: String.t(),
+             name: String.t() | nil,
+             disk: :removed | :removing,
+             threads: :forgotten | :unforgotten
+           }}
+          | {:error, term()}
+  def remove_disk(%Sanctum.Context{platform_admin: true} = ctx, person_id)
+      when is_binary(person_id) do
+    with {:ok, person} <- removal_person(person_id),
+         {:ok, athanor_id} <- archived_athanor(person),
+         :ok <- Sanctum.Consent.confirm_disk_removal(ctx, disk_removal(person)) do
+      name = at_name(person)
+
+      case ask_removal(athanor_id) do
+        {:ok, disk} ->
+          threads = forget_all(athanor_id)
+          {:ok, %{person: person.id, name: name, disk: disk, threads: threads}}
+
+        {:error, :unanswered} ->
+          _ = forget_all(athanor_id)
+          {:error, {:unanswered, name}}
+
+        {:error, reason} when reason in [:conflict, :not_archived] ->
+          {:error, {reason, name}}
+
+        {:error, _refused} = refused ->
+          refused
+      end
+    end
+  end
+
+  def remove_disk(%Sanctum.Context{}, _person_id), do: {:error, :platform_admin_required}
+
+  defp removal_person(person_id) do
+    if Prima.PersonId.person?(person_id) do
+      case Sanctum.Tenancy.Users.get(person_id) do
+        {:ok, person} -> {:ok, person}
+        {:error, :not_found} -> {:error, {:not_found, "Person", person_id}}
+        {:error, _unanswered} -> {:error, {:unavailable, "The people store"}}
+      end
+    else
+      {:error, {:invalid_argument, "A person is named by their id (usr_…)"}}
+    end
+  end
+
+  # Read strictly: a read that fails is no archive.
+  defp archived_athanor(person) do
+    case Sanctum.Tenancy.Athanors.get_by_owner(person.id) do
+      {:ok, %{id: id, status: "archived"}} -> {:ok, id}
+      {:ok, %{}} -> {:error, {:not_archived, at_name(person)}}
+      {:error, :not_found} -> {:error, {:not_found, "Athanor", at_name(person) || person.id}}
+      {:error, _unanswered} -> {:error, {:unavailable, "The athanor store"}}
+    end
+  end
+
+  # The change the administrator confirms: the person by id, shown by name.
+  defp disk_removal(person) do
+    shown = at_name(person) || person.id
+
+    %{
+      operation: "mcp_servers.remove_disk",
+      arguments: %{"person" => person.id},
+      resource: shown,
+      details: %{"name" => shown}
+    }
+  end
+
+  defp at_name(%{namespace: name}) when is_binary(name) and name != "", do: "@" <> name
+  defp at_name(_person), do: nil
+
+  # A call that ends after the ask was queued, or the box's end, leaves
+  # the outcome unknown; only no box at all sends nothing.
+  defp ask_removal(athanor_id) do
+    case box_pid(box_of(athanor_id)) do
+      nil -> {:error, :backends_not_configured}
+      pid -> GenServer.call(pid, {:remove_disk, athanor_id}, Box.disk_call_timeout_ms())
+    end
+  catch
+    :exit, _ -> {:error, :unanswered}
+  end
+
+  defp forget_all(athanor_id) do
+    with {:ok, rows} <- Arca.McpServerStorage.list(Prima.Actor.in_athanor(athanor_id)),
+         [] <-
+           for(
+             %{transport: "program", id: row_id} <- rows,
+             {:error, _unanswered} <- [forget_sessions(athanor_id, row_id)],
+             do: row_id
+           ) do
+      :forgotten
+    else
+      _unforgotten -> :unforgotten
     end
   end
 

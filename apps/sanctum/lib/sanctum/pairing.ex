@@ -89,6 +89,7 @@ defmodule Sanctum.Pairing do
   | `:program_definition` | a fresh confirmation |
   | `:question_always_any` | a fresh confirmation |
   | `:platform_admin_marking` | a fresh confirmation, the platform administrator's |
+  | `:disk_removal` | a fresh confirmation, the platform administrator's |
 
   `sensitive?/1` answers the table. `vault_unlock` and `home_transfer`
   are sensitive, and no operation makes either. `credential_sharing` is
@@ -102,7 +103,10 @@ defmodule Sanctum.Pairing do
   `question_always_any` is a component's action allowed always, for every
   caller, decided by `Sanctum.Questions`: the widest answer a person can
   give a component's question, on its card or set beforehand. Every other
-  answer needs the session.
+  answer needs the session. `disk_removal` is a platform administrator's
+  removal of an archived person's disk, every kept folder of theirs and
+  their `/work` with it, decided by `Opus.Programs.remove_disk/2` and
+  asked through `Sanctum.Consent.confirm_disk_removal/2`.
 
   `sensitive?/1` is what the deciding sites ask
   (`Sanctum.Consent.Authz.confirm/3`): the table's answer, so a sensitive
@@ -142,7 +146,8 @@ defmodule Sanctum.Pairing do
     restore_reenable: :fresh,
     program_definition: :fresh,
     question_always_any: :fresh,
-    platform_admin_marking: :fresh
+    platform_admin_marking: :fresh,
+    disk_removal: :fresh
   }
 
   @typedoc "An action the table names."
@@ -161,6 +166,7 @@ defmodule Sanctum.Pairing do
           | :program_definition
           | :question_always_any
           | :platform_admin_marking
+          | :disk_removal
 
   @typedoc "A paired client and the certificate it connects under."
   @type paired :: %{client_id: String.t(), certificate: DeviceCert.t()}

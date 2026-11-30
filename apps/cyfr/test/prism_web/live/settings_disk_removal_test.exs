@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule PrismWeb.SettingsDiskRemovalTest do
+  @moduledoc """
+  Remove disk in Settings' allowlist, against a scripted backends service
+  (`Cyfr.Test.ScriptedBackends`): it stands on a deny that names a person
+  of this CYFR and on no other entry, a deny of someone who never joined
+  among them; it asks the administrator's fresh confirmation through the
+  system layer, whose sheet says what goes; once confirmed the row says
+  the removal is under way and the page then says its answer, an answer
+  that did not come as a warning, never as done and never as failed.
+  """
+  use PrismWeb.ConnCase, async: false
+
+  import Prima.Test.Wait
+
+  alias Cyfr.Test.ScriptedBackends, as: Scripted
+  alias Sanctum.Tenancy.Users
+
+  @root :crypto.strong_rand_bytes(32)
+
+  setup do
+    fake = Scripted.start(self(), @root)
+    Scripted.supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)
+    assert_receive {:control, "hello", _hello, _fields}, 2_000
+    assert_receive {:control, "reconcile", _reconcile, _fields}, 2_000
+    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+
+    ops = test_user()
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
+    {:ok, own} = Sanctum.Tenancy.Athanors.get_by_owner(ops.user_id)
+
+    admin =
+      Sanctum.Context.build(
+        user_id: ops.user_id,
+        athanor_id: own.id,
+        permissions: [:*],
+        scope: :athanor,
+        auth_method: :session,
+        authenticated: true
+      )
+
+    mira = test_user()
+    record_namespace!(mira)
+    {:ok, mira_row} = Users.get(mira.user_id)
+    {:ok, _} = Sanctum.Door.Store.deny("person", mira.user_id, ops.user_id)
+    {:ok, _} = Users.deny(mira_row)
+
+    %{
+      fake: fake,
+      ops: ops,
+      own: own,
+      admin: admin,
+      mira: mira,
+      athanor: Sanctum.Test.People.athanor!(mira.user_id).id,
+      who: "@" <> mira.namespace
+    }
+  end
+
+  defp flash(view, kind), do: :sys.get_state(view.pid).socket.assigns.flash[kind]
+
+  defp mount!(%{ops: ops, own: own}) do
+    {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings", own)
+    view
+  end
+
+  defp remove_disk(view, %{mira: mira}) do
+    view
+    |> element(~s([data-test="door-remove-disk"][phx-value-person="#{mira.user_id}"]))
+    |> render_click()
+
+    render_async(view, 5_000)
+  end
+
+  defp asked(%{admin: admin, ops: ops}) do
+    assert {:ok, [%{ref: ref, operation: "mcp_servers.remove_disk"}]} =
+             Arca.PendingConfirmations.list_open(Sanctum.Context.actor(admin), ops.user_id)
+
+    ref
+  end
+
+  defp confirm!(view, %{admin: admin} = setup) do
+    Sanctum.TestContext.prove!(admin, asked(setup))
+    view
+  end
+
+  test "stands on a deny naming a person of this CYFR, and on no deny of someone who never joined, nor on an allow",
+       %{ops: ops, mira: mira} = setup do
+    nobody =
+      "per_" <> Prima.Digest.sha256_hex("never-joined-#{System.unique_integer([:positive])}")
+
+    {:ok, _} = Sanctum.Door.Store.deny("identifier", nobody, ops.user_id)
+    allowed = "per_" <> Prima.Digest.sha256_hex("allowed-#{System.unique_integer([:positive])}")
+    {:ok, _} = Sanctum.Door.Store.allow("identifier", allowed, ops.user_id)
+
+    view = mount!(setup)
+
+    assert [person] =
+             view
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.query(~s([data-test="door-remove-disk"]))
+             |> LazyHTML.attribute("phx-value-person")
+
+    assert person == mira.user_id
+  end
+
+  test "asks the administrator's fresh confirmation, whose sheet says what goes and what a snapshot brings back; confirmed, the row says it is under way and the page that the disk is removed",
+       %{fake: fake, athanor: athanor, who: who} = setup do
+    view = mount!(setup)
+    remove_disk(view, setup)
+
+    _ref = asked(setup)
+    refute_receive {:control, "remove_disk", _message, _fields}, 300
+
+    sheet = view |> element(~s([data-test="confirmation-consequence"])) |> render()
+    said = sheet |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.trim()
+
+    assert said ==
+             "Remove #{who}'s disk? Their files in /work, every program's folder with the " <>
+               "programs they installed there, and those programs' sign-ins are removed from " <>
+               "this CYFR. This cannot be undone. Snapshots taken before now still hold them " <>
+               "until you delete those snapshots, and restoring one brings back their athanor " <>
+               "and their disk as they were then. If you let #{who} in again, they start with " <>
+               "an empty disk (their programs are still listed, and each is signed in again)."
+
+    PrismWeb.Vocabulary.refute_vocabulary(sheet)
+
+    Scripted.hold(fake, "remove_disk", 10_000)
+    confirm!(view, setup)
+    assert_receive {:held, "remove_disk", handler}, 5_000
+
+    wait_until(
+      fn ->
+        has_element?(view, ~s([data-test="door-removing-disk"]), "Removing #{who}'s disk…")
+      end,
+      2_000,
+      "the row says the removal is under way"
+    )
+
+    refute has_element?(view, ~s([data-test="door-remove-disk"]))
+    assert_received {:control, "remove_disk", %{"athanor" => ^athanor}, _fields}
+
+    send(handler, :go)
+    render_async(view, 5_000)
+
+    assert flash(view, "info") == "#{who}'s disk is removed."
+    assert has_element?(view, ~s([data-test="door-remove-disk"]))
+    refute has_element?(view, ~s([data-test="door-removing-disk"]))
+  end
+
+  test "an answer that did not come shows as a warning, never as done and never as failed",
+       %{fake: fake, who: who} = setup do
+    view = mount!(setup)
+    remove_disk(view, setup)
+    Scripted.refuse_once(fake, "remove_disk", "unavailable")
+    confirm!(view, setup)
+    assert_receive {:control, "remove_disk", _message, _fields}, 5_000
+
+    wait_until(fn -> flash(view, "warning") != nil end, 5_000, "the page says the answer")
+
+    assert flash(view, "warning") ==
+             "CYFR did not hear back, so it cannot say whether #{who}'s disk is removed. If " <>
+               "the removal began, it finishes by itself. Ask again to find out: asking again " <>
+               "removes what is left, or says it is removed."
+
+    assert flash(view, "info") == nil
+    assert flash(view, "error") == nil
+  end
+end

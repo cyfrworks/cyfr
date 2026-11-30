@@ -1,0 +1,342 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Opus.Programs.DiskRemovalTest do
+  @moduledoc """
+  `mcp_servers.remove_disk`, a platform administrator's removal of an
+  archived person's disk (`Opus.Programs.remove_disk/2`), against a
+  scripted backends service (`Cyfr.Test.ScriptedBackends`): refused,
+  sending nothing, to anyone else, for an open athanor before any
+  confirmation, and without the administrator's fresh confirmation bound
+  to that person; confirmed, one `remove_disk` naming that person's
+  athanor, their threads' kept sessions forgotten and no one else's; an
+  answer that did not come, for each of its five causes, unknown, never
+  done and never failed; and a resend after a restart of the service
+  reads the athanor archived again.
+  """
+  use ExUnit.Case, async: false
+
+  import Ecto.Query, only: [from: 2]
+
+  alias Cyfr.Test.ScriptedBackends, as: Scripted
+  alias Emissary.External.Provider
+  alias Sanctum.Tenancy.Users
+
+  @root :crypto.strong_rand_bytes(32)
+
+  setup tags do
+    Cyfr.Test.Sandbox.setup!(tags)
+    Arca.Cache.init()
+
+    n = System.unique_integer([:positive])
+    [ops, mira, nell] = for name <- ~w(ops mira nell), do: person!(name, n)
+    {:ok, mira} = Users.set_namespace(mira, "mira-#{n}")
+    {:ok, _} = Sanctum.TestContext.ensure_platform(ops.id)
+    admin = Sanctum.TestContext.session!(ops.id) |> Map.put(:platform_admin, true)
+
+    fake = Scripted.start(self(), @root)
+    controller = start_controller(fake, Map.get(tags, :disk_wait_ms))
+    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+
+    %{
+      admin: admin,
+      ops: ops,
+      mira: mira,
+      nell: nell,
+      athanor: Sanctum.Test.People.athanor!(mira).id,
+      fake: fake,
+      controller: controller,
+      who: "@mira-#{n}"
+    }
+  end
+
+  defp person!(name, n) do
+    {:ok, user} =
+      Sanctum.Test.People.linked(%{
+        id: "github|https://github.com|#{name}-#{n}",
+        provider: "github",
+        email: "#{name}#{n}@example.com",
+        verified: true
+      })
+
+    user
+  end
+
+  defp start_controller(fake, disk_wait_ms) do
+    opts = [url: fake.url, root: @root, tick_ms: 3_600_000]
+    opts = if disk_wait_ms, do: Keyword.put(opts, :disk_wait_ms, disk_wait_ms), else: opts
+    controller = Scripted.supervise_controller(opts)
+    assert_receive {:control, "hello", %{"g" => 1}, %{boot: "-"}}, 2_000
+    assert_receive {:control, "reconcile", %{"keep" => []}, _fields}, 2_000
+    controller
+  end
+
+  defp remove(ctx, person),
+    do: Provider.handle("mcp_servers", ctx, %{"action" => "remove_disk", "person" => person})
+
+  defp confirmed_removal(admin, person),
+    do: Sanctum.TestContext.confirming(admin, &remove(&1, person))
+
+  defp deny!(person) do
+    {:ok, _} = Users.deny(person)
+    :ok
+  end
+
+  defp asked_confirmations(ops) do
+    Arca.Repo.all(
+      from(c in Arca.Schemas.PendingConfirmation,
+        where: c.user_id == ^ops.id,
+        select: c.operation
+      )
+    )
+  end
+
+  # A kept program of the person's athanor, and a thread whose brain
+  # session that program keeps on its disk.
+  defp kept_session!(person, session) do
+    actor =
+      Arca.Test.Actor.local(
+        athanor_id: Sanctum.Test.People.athanor!(person).id,
+        user_id: person.id
+      )
+
+    {:ok, row} =
+      Arca.McpServerStorage.insert(actor, %{
+        cap: 0,
+        name: "claude",
+        transport: "program",
+        mark: "driven",
+        url: nil,
+        home: "kept",
+        config_json:
+          Jason.encode!(%{"command" => "npx -y @anthropic-ai/claude-code", "env" => %{}})
+      })
+
+    {:ok, thread} = Arca.Test.Days.thread(actor)
+    progress = Jason.encode!(%{"row" => row.id, "epoch" => 1})
+
+    {1, _} =
+      from(t in Arca.Schemas.Thread, where: t.id == ^thread.id)
+      |> Arca.Repo.update_all(set: [brain_session: session, brain_progress: progress])
+
+    {actor, thread}
+  end
+
+  defp kept_session({actor, thread}) do
+    {:ok, %{brain_session: session}} = Arca.ThreadStorage.get(actor, thread.id)
+    session
+  end
+
+  defp uncertain?(reason), do: Prima.Refusal.classify(reason).class == :uncertain
+
+  describe "refused before anything is sent" do
+    test "to a person who is not a platform administrator, at the gate and at the decision",
+         %{mira: mira, nell: nell} do
+      deny!(mira)
+      person = Sanctum.TestContext.session!(nell.id)
+
+      assert {:error, refusal} =
+               Sanctum.Gate.call_external("mcp_servers", person, %{
+                 "action" => "remove_disk",
+                 "person" => mira.id
+               })
+
+      assert Prima.Refusal.classify(refusal).class == :forbidden
+      assert {:error, :platform_admin_required} = Opus.Programs.remove_disk(person, mira.id)
+      assert asked_confirmations(nell) == []
+      refute_receive {:control, "remove_disk", _message, _fields}, 300
+    end
+
+    test "for an open athanor, before any confirmation is asked",
+         %{admin: admin, ops: ops, mira: mira, who: who} do
+      assert {:error, {:conflict, sentence}} = remove(admin, mira.id)
+
+      assert sentence ==
+               "Only an archived athanor's disk can be removed, and #{who}'s athanor is open."
+
+      assert asked_confirmations(ops) == []
+      refute_receive {:control, "remove_disk", _message, _fields}, 300
+    end
+
+    test "without the administrator's fresh confirmation, or with one given for another person",
+         %{admin: admin, mira: mira, nell: nell} do
+      deny!(mira)
+      deny!(nell)
+
+      assert {:error, {:confirmation_required, %{operation: "mcp_servers.remove_disk"}}} =
+               remove(admin, mira.id)
+
+      nells =
+        Sanctum.TestContext.confirmed(admin, :disk_removal, %{
+          operation: "mcp_servers.remove_disk",
+          arguments: %{"person" => nell.id},
+          resource: nell.id,
+          details: %{"name" => nell.id}
+        })
+
+      assert is_binary(nells.confirmation_id)
+      assert {:error, _not_mira} = remove(nells, mira.id)
+      refute_receive {:control, "remove_disk", _message, _fields}, 300
+    end
+
+    test "for a person this CYFR does not hold, or a value that names no person's id",
+         %{admin: admin, mira: mira} do
+      assert {:error, {:not_found, "Person", "usr_nobody"}} = remove(admin, "usr_nobody")
+      assert {:error, {:invalid_argument, _}} = remove(admin, "@mira")
+
+      assert {:error, {:invalid_argument, _}} =
+               remove(admin, Users.identifier(mira.id) |> elem(1))
+
+      refute_receive {:control, "remove_disk", _message, _fields}, 300
+    end
+
+    test "where the athanors cannot be read, never read as archived", %{admin: admin, mira: mira} do
+      deny!(mira)
+
+      # The table cannot be read: renamed inside the sandbox's transaction,
+      # which rolls it back.
+      Arca.Repo.query!("ALTER TABLE athanors RENAME TO athanors_unavailable")
+      assert {:error, {:unavailable, "The athanor store"}} = remove(admin, mira.id)
+      refute_receive {:control, "remove_disk", _message, _fields}, 300
+    end
+  end
+
+  describe "confirmed" do
+    test "removes the archived person's disk alone, and forgets their threads' kept sessions, no one else's",
+         %{admin: admin, mira: mira, nell: nell, athanor: athanor, who: who} do
+      mine = kept_session!(mira, "claude-session-mira")
+      theirs = kept_session!(nell, "claude-session-nell")
+      deny!(mira)
+
+      assert {:ok, %{disk: "removed", person: person, message: message}} =
+               confirmed_removal(admin, mira.id)
+
+      assert person == mira.id
+      assert message == "#{who}'s disk is removed."
+      assert_receive {:control, "remove_disk", %{"athanor" => ^athanor} = sent, _fields}, 2_000
+      assert Map.keys(sent) == ~w(athanor type version)
+      refute_receive {:control, "remove_disk", _message, _fields}, 300
+
+      assert kept_session(mine) == nil
+      assert kept_session(theirs) == "claude-session-nell"
+    end
+
+    test "a removal still finishing is said as one",
+         %{admin: admin, mira: mira, fake: fake, who: who} do
+      deny!(mira)
+      Scripted.set(fake, :disk, "removing")
+
+      assert {:ok, %{disk: "removing", message: message}} = confirmed_removal(admin, mira.id)
+
+      assert message ==
+               "#{who}'s disk is being removed. Their programs have not all stopped yet. " <>
+                 "Nothing of theirs can start meanwhile, and the disk is removed once they " <>
+                 "have stopped, at the latest when CYFR next starts."
+    end
+
+    test "a conflict removes nothing and forgets nothing",
+         %{admin: admin, mira: mira, fake: fake, who: who} do
+      mine = kept_session!(mira, "claude-session-mira")
+      deny!(mira)
+      Scripted.refuse_once(fake, "remove_disk", "conflict")
+
+      assert {:error, {:conflict, sentence}} = confirmed_removal(admin, mira.id)
+
+      assert sentence ==
+               "Nothing was removed: something of #{who}'s is still starting or changing, or " <>
+                 "their disk is already being removed. Ask again in a minute."
+
+      assert kept_session(mine) == "claude-session-mira"
+    end
+  end
+
+  describe "an answer that did not come is unknown, never done and never failed" do
+    defp unknown!(result, who) do
+      assert {:error, {:uncertain, sentence} = reason} = result
+      assert uncertain?(reason)
+
+      assert sentence ==
+               "CYFR did not hear back, so it cannot say whether #{who}'s disk is removed. If " <>
+                 "the removal began, it finishes by itself. Ask again to find out: asking " <>
+                 "again removes what is left, or says it is removed."
+    end
+
+    test "when the service answers unavailable, and the threads are told all the same",
+         %{admin: admin, mira: mira, fake: fake, who: who} do
+      mine = kept_session!(mira, "claude-session-mira")
+      deny!(mira)
+      Scripted.refuse_once(fake, "remove_disk", "unavailable")
+
+      unknown!(confirmed_removal(admin, mira.id), who)
+      assert kept_session(mine) == nil
+    end
+
+    @tag disk_wait_ms: 300
+    test "when no answer comes within the wait", %{admin: admin, mira: mira, fake: fake, who: who} do
+      deny!(mira)
+      Scripted.hold(fake, "remove_disk", 3_000)
+
+      unknown!(confirmed_removal(admin, mira.id), who)
+    end
+
+    test "when the service cannot be reached", %{admin: admin, mira: mira, fake: fake, who: who} do
+      deny!(mira)
+      Scripted.down(fake)
+
+      unknown!(confirmed_removal(admin, mira.id), who)
+    end
+
+    test "when the answer cannot be read", %{admin: admin, mira: mira, fake: fake, who: who} do
+      deny!(mira)
+      Scripted.set(fake, :answer_version, Prima.LocusBackends.version() + 1)
+
+      unknown!(confirmed_removal(admin, mira.id), who)
+    end
+
+    test "when the process sending it dies after the send",
+         %{admin: admin, mira: mira, fake: fake, controller: controller, who: who} do
+      deny!(mira)
+      Scripted.hold(fake, "remove_disk", 5_000)
+      removal = Task.async(fn -> confirmed_removal(admin, mira.id) end)
+      assert_receive {:held, "remove_disk", _handler}, 5_000
+
+      [sender] = controller |> :sys.get_state() |> Map.fetch!(:beside) |> Map.keys()
+      Process.exit(sender, :kill)
+
+      unknown!(Task.await(removal), who)
+    end
+  end
+
+  describe "a resend after a restart of the service" do
+    test "is sent under the new boot while the athanor is archived",
+         %{admin: admin, mira: mira, fake: fake, athanor: athanor} do
+      deny!(mira)
+      Scripted.restart(fake, "bb_second")
+
+      assert {:ok, %{disk: "removed"}} = confirmed_removal(admin, mira.id)
+      assert_receive {:control, "hello", _hello, %{boot: "-"}}, 2_000
+
+      assert_receive {:control, "remove_disk", %{"athanor" => ^athanor}, %{boot: "bb_second"}},
+                     2_000
+    end
+
+    test "reads the athanor again, and sends nothing once it is reopened",
+         %{admin: admin, mira: mira, fake: fake, who: who} do
+      deny!(mira)
+      Scripted.restart(fake, "bb_second")
+      Scripted.hold(fake, "hello", 5_000)
+      removal = Task.async(fn -> confirmed_removal(admin, mira.id) end)
+      assert_receive {:held, "hello", greeting}, 5_000
+
+      {:ok, _} = Users.allow(mira)
+      send(greeting, :go)
+
+      assert {:error, {:conflict, sentence}} = Task.await(removal)
+
+      assert sentence ==
+               "Only an archived athanor's disk can be removed, and #{who}'s athanor is open."
+
+      refute_receive {:control, "remove_disk", _message, _fields}, 300
+    end
+  end
+end

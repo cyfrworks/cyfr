@@ -37,7 +37,7 @@ defmodule Locus.Backends.Owners do
   | `home` while an open prepares in it, or while a change of it runs | `conflict`, nothing changed |
   | `home` | every session of the home among the athanor's owners ended, then the home reset or retired; `conflict` if a launcher's request will still make it |
   | `remove_disk` while an open of the athanor prepares or is held, a change or a measure of one of its homes runs, or another removal of its disk | `conflict`, nothing changed |
-  | `remove_disk` | every session of the athanor's owners ended, then its disk removed and its homes forgotten; `conflict` if the launcher refused it so, else `unavailable` |
+  | `remove_disk` | every session of the athanor's owners ended, then its disk removed and its homes forgotten; `conflict` if the launcher refused it so; else `unavailable`, which says nothing of the disk: a removal the keeper marked, or one past its bound (`Prima.LocusBackends.remove_disk_wait_ms/0`), is finished by the keeper itself |
 
   While a disk is being removed, every open of its athanor is
   `unavailable`, one of a lifetime whose session is still being stopped
@@ -867,7 +867,7 @@ defmodule Locus.Backends.Owners do
     %{launcher: launcher, launcher_server: server, stop_grace_ms: grace_ms} = state
 
     {_ref, state} =
-      run(state, {:remove_disk, from, message}, @home_timeout_ms + grace_ms + 30_000, fn ->
+      run(state, {:remove_disk, from, message}, LocusBackends.remove_disk_wait_ms(), fn ->
         stop_all(pids, nil, grace_ms)
 
         if Code.ensure_loaded?(launcher) and function_exported?(launcher, :disk_remove, 2),

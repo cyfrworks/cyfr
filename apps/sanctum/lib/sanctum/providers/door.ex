@@ -15,8 +15,10 @@ defmodule Sanctum.Providers.Door do
   registry later gives someone else moves no access; `list` shows the
   label beside the identifier. Each entry `list` and `requests` answer
   carries the `name` of whom it names, when one is known: its label, else
-  the name the person it names holds here; and a request a member asked
-  for carries `asked_by_name`, theirs.
+  the name the person it names holds here; a deny naming a person this
+  CYFR holds carries `person`, their id, which an administrator's removal
+  of their disk names (`mcp_servers.remove_disk`); and a request a member
+  asked for carries `asked_by_name`, theirs.
 
   `allow` writes an allow of an identifier or `*`, by which the door
   admits an account at sign-in. Every person here is an account's, and the
@@ -574,6 +576,8 @@ defmodule Sanctum.Providers.Door do
   # The label is a key only when the entry was made from a handle; a name
   # only when one is known.
   defp render(entry) do
+    holder = held(entry.kind, entry.value)
+
     %{
       id: entry.id,
       kind: entry.kind,
@@ -586,9 +590,14 @@ defmodule Sanctum.Providers.Door do
       created_at: entry.created_at
     }
     |> then(&if(is_binary(entry.label), do: Map.put(&1, :label, entry.label), else: &1))
-    |> known(:name, entry.label || held_name(entry.kind, entry.value))
+    |> known(:name, entry.label || namespace(holder))
+    |> known(:person, denied_person(entry, holder))
     |> known(:asked_by_name, asker_name(entry))
   end
+
+  # The person a deny names, by their id, when this CYFR holds them.
+  defp denied_person(%{effect: "deny"}, {:ok, %{id: id}}), do: id
+  defp denied_person(_entry, _holder), do: nil
 
   # An administrator as `list` answers them: their id, and their name here
   # when they hold one.
@@ -597,15 +606,15 @@ defmodule Sanctum.Providers.Door do
   defp known(rendered, _key, nil), do: rendered
   defp known(rendered, key, name), do: Map.put(rendered, key, name)
 
-  # The name the person an entry names holds here, by their id or their
-  # account's identifier.
-  defp held_name("person", user_id), do: namespace(Users.get(user_id))
-  defp held_name("identifier", identifier), do: namespace(Users.get_by_identifier(identifier))
-  defp held_name(_kind, _value), do: nil
+  # The person an entry names, by their id or their account's identifier,
+  # as this CYFR holds them.
+  defp held("person", user_id), do: Users.get(user_id)
+  defp held("identifier", identifier), do: Users.get_by_identifier(identifier)
+  defp held(_kind, _value), do: nil
 
   # A request is asked by a member, by their id, or by the refused account
   # itself, whose name the entry already carries.
-  defp asker_name(%{requested_by: "usr_" <> _ = user_id}), do: held_name("person", user_id)
+  defp asker_name(%{requested_by: "usr_" <> _ = user_id}), do: namespace(Users.get(user_id))
   defp asker_name(_entry), do: nil
 
   defp namespace({:ok, %{namespace: name}}) when is_binary(name) and name != "", do: name

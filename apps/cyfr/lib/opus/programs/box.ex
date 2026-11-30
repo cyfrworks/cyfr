@@ -53,11 +53,12 @@ defmodule Opus.Programs.Box do
   each encoded at the protocol version and signed with the control key under
   a sequence number that only grows. Every answer is read strictly at the
   same version. A `home` and a `homes`, whose work on the service may take
-  minutes, are the exception: each is sent once nothing else is out, and
-  then waits beside the one call in a process the box monitors, one at a
-  time for each home and one list at a time, so a slow removal holds no
-  renewal. A message sent after one of them may reach the service first,
-  which then refuses it `stale_control`, applying nothing: it is sent again
+  minutes, are the exception, as is a `remove_disk`: each is sent once
+  nothing else is out, and then waits beside the one call in a process the
+  box monitors, one at a time for each home and one list at a time, so a
+  slow removal holds no renewal. A message sent after one of them may
+  reach the service first, which then refuses it `stale_control`,
+  applying nothing: it is sent again
   under a new sequence. Its answer settles the callers that waited when it
   was sent, and no one else: one that asked later is sent a message of its
   own. It tells the box of the service's boot only while the box still
@@ -89,6 +90,18 @@ defmodule Opus.Programs.Box do
       does not land is retried on every tick until it does. A reset of a
       home whose earlier change is not yet answered is refused `:conflict`
       at once, and a retire asked meanwhile is sent once that is answered;
+    * `remove_disk`, an administrator's removal of an archived person's
+      disk (`Opus.Programs.remove_disk/2`), sent beside like a `home`, for
+      each ask, and never again by itself. Its process reads that the
+      athanor is archived before every send, a resend after a restart of
+      the service among them, and sends nothing for one that is not, or
+      whose athanor cannot be read. It waits for the answer past the
+      service's own bound (`Prima.LocusBackends.remove_disk_wait_ms/0`),
+      so the service's answer is what it hears. Only `removed`,
+      `removing` and a refusal `conflict` say what became of the disk;
+      once it was sent, any other end of it, no answer, an unreadable
+      one or its process dying among them, is `:unanswered`: the
+      removal's outcome is unknown;
     * `status` for `mcp_servers.get`, naming one owner, refused as
       `{:error, :too_many_owners}` or `{:error, :status_too_large}` past the
       wire's bounds, never cut.
@@ -272,6 +285,7 @@ defmodule Opus.Programs.Box do
       idle_ms: 900_000,
       athanor_memory_bytes: nil,
       tick_ms: 10_000,
+      disk_wait_ms: nil,
       owners: %{},
       # The `mcp_backend` claim this controller holds for each owner, and
       # the keys whose claims it is giving up once the service has released
@@ -328,6 +342,8 @@ defmodule Opus.Programs.Box do
     * `:generation` — the zero-arity function this member's generation is
       read from: `{:ok, generation}`, `:none` (generation 1) or anything
       else (nothing is sent). Default `Arca.ControlPlane.generation/0`.
+    * `:disk_wait_ms` — how long a `remove_disk` waits for its answer;
+      default `disk_wait_ms/0`.
   """
   def start_link(opts) do
     url = Keyword.get(opts, :url)
@@ -430,6 +446,22 @@ defmodule Opus.Programs.Box do
   @spec control_timeout_ms() :: pos_integer()
   def control_timeout_ms, do: 2 * @control_timeout_ms
 
+  @doc """
+  How long a `remove_disk` waits for its answer: the service's own bound
+  on one (`Prima.LocusBackends.remove_disk_wait_ms/0`) and the box's own
+  wait for a control answer beyond it.
+  """
+  @spec disk_wait_ms() :: pos_integer()
+  def disk_wait_ms, do: LocusBackends.remove_disk_wait_ms() + @control_timeout_ms
+
+  @doc """
+  How long a caller of `Opus.Programs.remove_disk/2` waits for the box:
+  the removal's wait, one resend's quick refusal after a restart of the
+  service, and its turn behind the one call in flight.
+  """
+  @spec disk_call_timeout_ms() :: pos_integer()
+  def disk_call_timeout_ms, do: disk_wait_ms() + 2 * @control_timeout_ms
+
   # ============================================================================
   # Server
   # ============================================================================
@@ -447,7 +479,8 @@ defmodule Opus.Programs.Box do
         seal_key: LocusBackends.seal_key(root),
         cyfr_boot: Prima.Boot.id(),
         fixed: Keyword.take(opts, [:lease_ms, :idle_ms, :athanor_memory_bytes, :tick_ms]),
-        generation_source: Keyword.get(opts, :generation, &Arca.ControlPlane.generation/0)
+        generation_source: Keyword.get(opts, :generation, &Arca.ControlPlane.generation/0),
+        disk_wait_ms: Keyword.get(opts, :disk_wait_ms, disk_wait_ms())
       })
 
     send(self(), :tick)
@@ -631,6 +664,15 @@ defmodule Opus.Programs.Box do
           {:noreply, %{state | homes: homes} |> enqueue({:home, hkey}) |> dispatch()}
       end
     end
+  end
+
+  # Each ask is sent on its own, never joined to another or sent again
+  # by the box; the service answers a second one while the first runs
+  # `conflict`.
+  def handle_call({:remove_disk, athanor}, from, state) do
+    if plane_generation(state) == :not_owner,
+      do: {:reply, {:error, :control_plane_lost}, state},
+      else: {:noreply, state |> enqueue({:disk, athanor, from}) |> dispatch()}
   end
 
   def handle_call({:release_referencing, athanor_id, names}, _from, state) do
@@ -1134,7 +1176,7 @@ defmodule Opus.Programs.Box do
 
   # The calls whose work on the service may take minutes, sent beside the
   # one call the box waits on ("Messages").
-  defp beside?(job), do: elem(job, 0) in [:home, :homes]
+  defp beside?(job), do: elem(job, 0) in [:home, :homes, :disk]
 
   defp out_beside?(state, job),
     do: Enum.any?(state.beside, &match?({_pid, {^job, _spec, _monitor}}, &1))
@@ -1171,6 +1213,11 @@ defmodule Opus.Programs.Box do
     do: reply_release_waiters(state, Map.keys(state.release_waiters))
 
   defp refuse(state, {:home, hkey}, reason), do: home_failed(state, hkey, reason)
+
+  defp refuse(state, {:disk, _athanor, from}, reason) do
+    GenServer.reply(from, {:error, reason})
+    state
+  end
 
   defp refuse(state, {:terminal_id, from, _named}, reason) do
     GenServer.reply(from, {:error, reason})
@@ -1308,6 +1355,13 @@ defmodule Opus.Programs.Box do
     end
   end
 
+  defp prepare({:disk, athanor, _from}, state) do
+    spec =
+      Map.merge(base_spec(state, :remove_disk), %{athanor: athanor, wait_ms: state.disk_wait_ms})
+
+    {:send, Map.put(spec, :body, %{type: :remove_disk, athanor: athanor})}
+  end
+
   defp prepare({:homes}, state) do
     spec = Map.put(base_spec(state, :homes), :body, %{type: :homes})
     {:send, Map.put(spec, :waiters, state.listing)}
@@ -1374,6 +1428,17 @@ defmodule Opus.Programs.Box do
         else: post(spec, keys.control, spec.body)
 
     {:released, answer, released_claims(spec, answer)}
+  end
+
+  # The athanor is read archived at every try, before anything is sent: a
+  # reopened one, or one that cannot be read, is asked nothing.
+  defp do_perform(%{kind: :remove_disk} = spec, keys) do
+    case Sanctum.Tenancy.Athanors.get(spec.athanor) do
+      {:ok, %{status: "archived"}} -> post(spec, keys.control, spec.body)
+      {:ok, %{}} -> :not_archived
+      {:error, :not_found} -> :not_archived
+      {:error, _unread} -> :athanor_unread
+    end
   end
 
   defp do_perform(spec, keys), do: post(spec, keys.control, spec.body)
@@ -1591,7 +1656,7 @@ defmodule Opus.Programs.Box do
       headers = [{"content-type", "application/json"}, {LocusBackends.auth_header(), header}]
 
       opts = [
-        receive_timeout: @control_timeout_ms,
+        receive_timeout: Map.get(spec, :wait_ms, @control_timeout_ms),
         private_policy: :operator,
         max_response_bytes: answer_bytes(message.type)
       ]
@@ -1684,7 +1749,7 @@ defmodule Opus.Programs.Box do
   # longer runs is sent again, after the box greets the boot the answer
   # names: a restart of the service fails none of them, and the boot that
   # answered never refuses the same call twice.
-  defp resent?(job, spec, boot, result) when elem(job, 0) in [:home, :homes, :status],
+  defp resent?(job, spec, boot, result) when elem(job, 0) in [:home, :homes, :disk, :status],
     do: stale_boot?(spec.boot, boot) and refusal(result) == :stale_boot
 
   defp resent?(_job, _spec, _boot, _result), do: false
@@ -1896,6 +1961,38 @@ defmodule Opus.Programs.Box do
   defp settle_job(state, {:home, hkey}, spec, result) do
     log_failure("home", result)
     home_failed(state, hkey, refusal(result), spec.waiters)
+  end
+
+  # A removal says what became of the disk only by its answer for the
+  # athanor asked or a `conflict`; a refusal before anything was sent says
+  # nothing was. Any other end of one sent leaves its outcome unknown.
+  defp settle_job(
+         state,
+         {:disk, athanor, from},
+         _spec,
+         {:http, 200, _boot, %{athanor: athanor, state: disk}}
+       ) do
+    GenServer.reply(from, {:ok, disk})
+    state
+  end
+
+  defp settle_job(state, {:disk, _athanor, from}, _spec, result)
+       when result in [:not_archived, :athanor_unread] do
+    GenServer.reply(from, {:error, result})
+    state
+  end
+
+  defp settle_job(state, {:disk, _athanor, from}, _spec, result) do
+    case refusal(result) do
+      :conflict ->
+        GenServer.reply(from, {:error, :conflict})
+
+      _unknown ->
+        log_failure("remove_disk", result)
+        GenServer.reply(from, {:error, :unanswered})
+    end
+
+    state
   end
 
   # The homes' list, the same way: one out at a time, answering those that
