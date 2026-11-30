@@ -366,7 +366,8 @@ defmodule Cyfr.Cluster.HostRoutingTest do
       "fence" => held.fence,
       "status" => "completed",
       "output" => Jason.encode!(%{"ok" => true}),
-      "duration_ms" => 1
+      "duration_ms" => 1,
+      "uncertain" => []
     }
 
     call(held, "complete", %{"outcome" => outcome})

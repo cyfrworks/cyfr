@@ -1172,7 +1172,8 @@ impl Reader<'_> {
 /// piece after is granted back at once, and its end is still recorded. An
 /// attached fetch whose answer ended lost or uncertain leaves the channel
 /// doubtful until the runner's next subtree, which it is not given: what
-/// CYFR did is unknown (`idle`). A frame the codec refuses is answered with
+/// CYFR did is unknown (`idle`). An attempt's fetches whose end has not
+/// arrived are named by `unseen` when it closes. A frame the codec refuses is answered with
 /// a `close` naming its code; that, the service's own `close`, the stream's
 /// end or a failed write closes the relay: every call still waiting is
 /// answered as lost, every fetch still open ends `Ended::Closed`, and
@@ -1223,6 +1224,10 @@ enum Command {
     },
     Abandon {
         re: u64,
+    },
+    Unseen {
+        attempt: String,
+        reply: tokio::sync::oneshot::Sender<Vec<String>>,
     },
 }
 
@@ -1567,6 +1572,21 @@ impl Relay {
         answer.await.unwrap_or(Err(Unfetched::Closed))
     }
 
+    /// The fetches of `attempt` whose end has not arrived, each by its call
+    /// id or, for a pinned one, its pin's id, in the order they were sent:
+    /// what each did is not known. None once the relay is closed.
+    pub async fn unseen(&self, attempt: &str) -> Vec<String> {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        let command = Command::Unseen {
+            attempt: attempt.to_owned(),
+            reply,
+        };
+        if self.commands.send(command).is_err() {
+            return Vec::new();
+        }
+        answer.await.unwrap_or_default()
+    }
+
     /// Wait until the relay is closed.
     pub async fn closed(&self) {
         let mut closed = self.closed.clone();
@@ -1653,9 +1673,12 @@ async fn write_frames<W>(
     }
 }
 
-/// A fetch as the relay holds it: its inbox, how much of its answer it
-/// received and granted back, and what its sender holds until it ends.
+/// A fetch as the relay holds it: the attempt it is of and its name, its
+/// call id or its pin's id; its inbox; how much of its answer it received
+/// and granted back; and what its sender holds until it ends.
 struct Owned {
+    attempt: String,
+    name: String,
     shared: std::sync::Arc<Shared>,
     received: u64,
     granted: u64,
@@ -1747,6 +1770,16 @@ impl Serving {
             return Ok(());
         }
         let re = open.sent;
+        let (attempt, name) = match &frame {
+            Outgoing::PinnedFetch { attempt, pin, .. } => (attempt.clone(), pin.clone()),
+            Outgoing::AttachedFetch {
+                attempt, call_id, ..
+            } => (attempt.clone(), call_id.clone()),
+            _ => {
+                let _ = reply.send(Err(Unfetched::Invalid(Invalid("kind"))));
+                return Ok(());
+            }
+        };
         let bytes = match open.encode(&frame) {
             Ok(bytes) => bytes,
             Err(Unsent::Invalid(invalid)) => {
@@ -1778,6 +1811,8 @@ impl Serving {
         self.owned.insert(
             re,
             Owned {
+                attempt,
+                name,
                 shared: shared.clone(),
                 received: 0,
                 granted: 0,
@@ -1923,6 +1958,26 @@ impl Serving {
             doubtful
         });
         self.doubtful |= doubtful;
+    }
+
+    // The names of `attempt`'s fetches whose end has not arrived. An
+    // attached answer's own end counts, though the service's `fetch_end`
+    // follows it.
+    fn unseen(&self, attempt: &str) -> Vec<String> {
+        self.owned
+            .values()
+            .filter(|owned| {
+                owned.attempt == attempt
+                    && owned
+                        .shared
+                        .inbox
+                        .lock()
+                        .expect("a fetch's inbox")
+                        .end
+                        .is_none()
+            })
+            .map(|owned| owned.name.clone())
+            .collect()
     }
 
     // The service's end of the fetch `re`: its code, or none for an answer
@@ -2112,6 +2167,10 @@ async fn serve<R>(
                     }
                     Command::Credit { re, bytes } => serving.grant(re, bytes),
                     Command::Abandon { re } => serving.abandon(re),
+                    Command::Unseen { attempt, reply } => {
+                        let _ = reply.send(serving.unseen(&attempt));
+                        Ok(())
+                    }
                 };
                 if done.is_err() {
                     break;
@@ -2185,6 +2244,9 @@ async fn serve<R>(
             }
             Command::Fetch { reply, .. } => {
                 let _ = reply.send(Err(Unfetched::Closed));
+            }
+            Command::Unseen { reply, .. } => {
+                let _ = reply.send(Vec::new());
             }
             Command::Credit { .. } | Command::Abandon { .. } => {}
         }
