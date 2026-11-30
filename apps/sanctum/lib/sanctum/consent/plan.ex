@@ -58,8 +58,17 @@ defmodule Sanctum.Consent.Plan do
   the person narrowed it against the live ask, every node of the closure,
   each entry naming its node and whether the head never held it or the
   ask no longer names it (`Sanctum.Consent.ShapeDiff`, read against the
-  ask the narrowing is). With no head, `head_bindings`, `head_narrowing`
-  and `shape_diff` are empty. A plan
+  ask the narrowing is); and `head_decisions`, what the head decided that
+  no choice of a walk restates, in the decisions' wire shape: its
+  `invoke_mode` and, for a component, whose tool servers are the caller's
+  choice, its `tool_servers` by name and patterns, which a re-grant sends
+  with its own choices so it renews them as they were, never as the
+  defaults; and `head_tool_servers_gone`, by name, each of those servers
+  the athanor can no longer grant (gone from it, or its configuration no
+  longer digests), which `head_decisions` leaves out, so a re-grant
+  renews without it and a surface says so. With no head,
+  `head_bindings`, `head_narrowing`, `head_decisions`,
+  `head_tool_servers_gone` and `shape_diff` are empty. A plan
   reads the head once, so all it says of the head and the revision it
   expects are of one read. A head row that does not decode, or whose
   policy fails its digest or does not parse, refuses the plan
@@ -175,6 +184,8 @@ defmodule Sanctum.Consent.Plan do
           head_bindings: [head_binding()],
           head_narrowing: map(),
           head_tool_servers: [%{name: String.t(), digest: String.t(), record: map()}],
+          head_decisions: map(),
+          head_tool_servers_gone: [String.t()],
           shape_diff: [Sanctum.Consent.ShapeDiff.entry()],
           candidates: [map()],
           tool_server_candidates: [Sanctum.Proxy.tool_server_candidate()],
@@ -298,6 +309,7 @@ defmodule Sanctum.Consent.Plan do
          }}
 
       head = head_facts(stored, reads)
+      chosen = chosen_servers(ctx, stored, {source_ref, manifest})
 
       {:ok,
        %{
@@ -316,6 +328,8 @@ defmodule Sanctum.Consent.Plan do
          head_bindings: head.bindings,
          head_narrowing: head_narrowing,
          head_tool_servers: head_tool_servers(stored, source_ref),
+         head_decisions: head_decisions(stored, chosen),
+         head_tool_servers_gone: head_tool_servers_gone(chosen),
          shape_diff: shape_diff,
          candidates: candidates,
          tool_server_candidates: tool_server_candidates(ctx, source_ref, manifest),
@@ -1280,13 +1294,63 @@ defmodule Sanctum.Consent.Plan do
   # Each tool server the head grants, as its grant recorded it: what a
   # card compares the server asked for again with. A head that does not
   # read was refused by `held_narrowing/3`.
-  defp head_tool_servers(:none, _source_ref), do: []
+  defp head_tool_servers(stored, source_ref) do
+    for server <- head_servers(stored, source_ref),
+        do: %{name: server.server_name, digest: server.server_digest, record: server.record}
+  end
 
-  defp head_tool_servers({:ok, head, _profile_id}, source_ref) do
+  # The head's invoke mode, and a component's tool servers as the caller
+  # chose them, each the athanor can still grant: an agent source's are
+  # its tools' own (`declared_tool_servers/2`), derived again by every
+  # walk.
+  defp head_decisions(:none, _chosen), do: %{}
+
+  defp head_decisions({:ok, head, _profile_id}, chosen) do
+    held = %{"invoke_mode" => Atom.to_string(head.invoke_mode)}
+
+    case chosen do
+      nil ->
+        held
+
+      {kept, _gone} ->
+        servers =
+          for server <- kept,
+              do: %{"server_name" => server.server_name, "tool_patterns" => server.tool_patterns}
+
+        Map.put(held, "tool_servers", servers)
+    end
+  end
+
+  defp head_tool_servers_gone({_kept, gone}), do: Enum.map(gone, & &1.server_name)
+  defp head_tool_servers_gone(nil), do: []
+
+  # A component's head servers, split into those the athanor can still
+  # grant and those it cannot, read as the commit resolves a server
+  # (`Sanctum.Consent.Commit.resolve_tool_servers/2`): a server it holds
+  # under a configuration that digests. Nil for an agent source, whose
+  # servers no caller chooses.
+  defp chosen_servers(_ctx, :none, _source), do: nil
+
+  defp chosen_servers(ctx, stored, {source_ref, manifest}) do
+    case declared_tool_servers(source_ref, manifest) do
+      nil -> stored |> head_servers(source_ref) |> Enum.split_with(&grantable?(ctx, &1))
+      _declared -> nil
+    end
+  end
+
+  defp grantable?(ctx, %{server_name: name}) do
+    match?(
+      {:ok, %{server_digest: digest, record: %{}}} when is_binary(digest),
+      Sanctum.Proxy.impl!().consent_candidate(ctx, name)
+    )
+  end
+
+  defp head_servers(:none, _source_ref), do: []
+
+  defp head_servers({:ok, head, _profile_id}, source_ref) do
     with {:ok, blob} <- Sanctum.Consent.Loader.head_blob(head),
          {:ok, %{tool_servers: servers}} <- Prima.Authority.Blob.ingress(blob, source_ref) do
-      for server <- servers,
-          do: %{name: server.server_name, digest: server.server_digest, record: server.record}
+      servers
     else
       _none -> []
     end

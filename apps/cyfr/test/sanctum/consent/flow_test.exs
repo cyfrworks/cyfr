@@ -84,6 +84,24 @@ defmodule Sanctum.Consent.FlowTest do
     })
   end
 
+  # A walk through the profile tool, in the wire shape the sheet and the
+  # command line send: plan, preview of `decisions`, commit.
+  defp tool_walk!(ctx, ref, decisions) do
+    {:ok, plan} = Profile.handle(ctx, %{"action" => "plan", "ref" => ref})
+
+    {:ok, preview} =
+      Profile.handle(ctx, %{"action" => "preview", "decisions" => decisions})
+
+    Profile.handle(ctx, %{
+      "action" => "commit",
+      "decisions" => decisions,
+      "plan_token" => plan.plan_token,
+      "proof" => preview.proof,
+      "commit_digest" => preview.commit_digest,
+      "expected_consent_revision" => plan.expected_consent_revision
+    })
+  end
+
   describe "grant" do
     test "binds a credential to an unmoved owner consent as the next revision", %{ctx: ctx} do
       publish!(ctx, "flow-grant")
@@ -560,6 +578,91 @@ defmodule Sanctum.Consent.FlowTest do
       refute head.resolved_policy =~ literal
       refute Jason.encode!(preview) =~ literal
       refute inspect(again) =~ literal
+    end
+
+    test "a re-grant as the sheet sends it renews the head whole: its invoke mode and its " <>
+           "tool servers are kept, never reset to the defaults, but a server the athanor " <>
+           "no longer holds",
+         %{ctx: ctx} do
+      publish!(ctx, "flow-mcp-regrant")
+      ref = "reagent:local.flow-mcp-regrant"
+      actor = Sanctum.Context.actor(ctx)
+
+      for name <- ["regrantsrv", "gonesrv"] do
+        {:ok, _server} =
+          Arca.McpServerStorage.insert(actor, %{
+            cap: 0,
+            name: name,
+            url: "https://127.0.0.1:9/mcp",
+            config_json: Jason.encode!(%{"headers" => %{}, "timeout_ms" => 1_000})
+          })
+      end
+
+      # The first grant, as the command line commits it: edge_only, with two
+      # tool servers and their patterns, none of which the sheet offers.
+      first = %{
+        "ref" => ref,
+        "invoke_mode" => "edge_only",
+        "tool_servers" => [
+          %{"server_name" => "regrantsrv", "tool_patterns" => ["issues.*"]},
+          %{"server_name" => "gonesrv", "tool_patterns" => ["pulls.*"]}
+        ]
+      }
+
+      assert {:ok, %{profile_id: profile_id, revision: 1}} = tool_walk!(ctx, ref, first)
+      {:ok, before, []} = Arca.ConsentStorage.get_head(actor, profile_id)
+      assert before.invoke_mode == "edge_only"
+
+      # One of its servers leaves the athanor, which blocks the profile to
+      # be granted again.
+      assert {:ok, _deleted} = Arca.McpServerStorage.delete(actor, "gonesrv")
+
+      # Grant again, as the sheet opens it (`PrismWeb.SystemLayer.grant_prompt/4`):
+      # the plan's choices, its head's narrowing and its head's decisions.
+      {:ok, plan} = Plan.plan(ctx, %{ref: ref})
+
+      assert plan.head_decisions == %{
+               "invoke_mode" => "edge_only",
+               "tool_servers" => [
+                 %{"server_name" => "regrantsrv", "tool_patterns" => ["issues.*"]}
+               ]
+             }
+
+      assert plan.head_tool_servers_gone == ["gonesrv"]
+
+      choices = Prism.ConsentChoices.initial_choices(plan, DateTime.utc_now())
+
+      again =
+        Prism.ConsentChoices.decisions(
+          ref,
+          nil,
+          plan.head_narrowing,
+          choices,
+          plan.head_decisions
+        )
+
+      assert {:ok, %{profile_id: ^profile_id, revision: 2}} = tool_walk!(ctx, ref, again)
+      {:ok, renewed, []} = Arca.ConsentStorage.get_head(actor, profile_id)
+
+      # The renewed revision is the one it renews, one revision on, every
+      # column but its own id and time, and the policy, its digest and the
+      # commit's digest, which differ by the gone server alone.
+      own = [:id, :revision, :granted_at]
+      policy = [:resolved_policy, :blob_digest, :commit_digest]
+      assert renewed.revision == before.revision + 1
+      assert Map.drop(renewed, own ++ policy) == Map.drop(before, own ++ policy)
+
+      without_gone =
+        before.resolved_policy
+        |> Jason.decode!()
+        |> update_in(
+          ["nodes", ref, "edges", "@ingress", "tool_servers"],
+          &Enum.reject(&1, fn server -> server["server_name"] == "gonesrv" end)
+        )
+
+      assert Jason.decode!(renewed.resolved_policy) == without_gone
+      assert renewed.blob_digest == Prima.Digest.sha256(renewed.resolved_policy)
+      assert renewed.commit_digest != before.commit_digest
     end
 
     test "an unknown server cannot be granted", %{ctx: ctx} do
