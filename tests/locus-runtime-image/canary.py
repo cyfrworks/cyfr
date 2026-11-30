@@ -81,12 +81,11 @@ RULE = {"in": "header", "name": "x-api-key", "template": "{value}"}
 FIELD = "CANARY_KEY"
 MASK = "[REDACTED]"
 BOOT_S = 60
-# The memory a dump must have read to count, by process: a fresh runner's
-# dump reads some 78 MiB, its program's 22 MiB among them; the runtime role's
-# floor is held well under what its dump was measured to read.
+# The memory a dump must have read to count, the runner's and the runtime
+# role's alike: each was measured to read some 87 MiB (91,054,080 and
+# 90,783,744 bytes on pull request 744's run), the runner's program's 22 MiB
+# among the runner's, and the floor is held well under both.
 MIN_DUMP_BYTES = 48 << 20
-MIN_ROLE_DUMP_BYTES = 8 << 20
-FLOORS = {"runner_memory": MIN_DUMP_BYTES, "service_memory": MIN_ROLE_DUMP_BYTES}
 
 # Every readable mapping of process $1, as /proc/$1/maps lists it, written
 # to stdout. On stderr, one line for each readable mapping dd could not
@@ -299,7 +298,7 @@ def kernel_omission(path):
 def memory_verdict(status, total, said, floor=MIN_DUMP_BYTES):
     """What is wrong with a memory dump, by its observer's `status`, the `total` bytes it wrote and what it `said`
     (DUMP_MEMORY), and the mappings it did not read: the observer exited non-zero, its account is missing, its
-    lines do not add up to its counts, its bytes are not the bytes read or fewer than `floor` (FLOORS), or it could
+    lines do not add up to its counts, its bytes are not the bytes read or fewer than `floor`, or it could
     not read a mapping still mapped that is not a `kernel_omission`. Answers (problems, the mappings not read)."""
     problems = []
     if status != 0:
@@ -442,7 +441,7 @@ def dumped(label, seen):
     control's)."""
     for name in ("runner_memory", "service_memory"):
         _found, total, said, status = seen[name]
-        problems, omissions = memory_verdict(status, total, said, FLOORS[name])
+        problems, omissions = memory_verdict(status, total, said)
         account = said.splitlines()[-1] if said else ""
         expect(problems == [],
                f"{label}: the {name.replace('_', ' ')} dump read {total} bytes ({account}); not read: "
