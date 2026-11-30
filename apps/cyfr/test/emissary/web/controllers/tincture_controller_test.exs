@@ -21,7 +21,6 @@ defmodule Emissary.Web.TinctureControllerTest do
   defp public_version!(name, tincture, files) do
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => tincture
@@ -34,7 +33,7 @@ defmodule Emissary.Web.TinctureControllerTest do
   # JSON, JSON that is no object, text that is not JSON, or none at all,
   # in `ctx`'s athanor.
   defp stored_version!(name, stored, files, ctx \\ Sanctum.TestContext.local()) do
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", name, "1.0.0",
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
       manifest: stored || "",
       files: files
     )
@@ -46,7 +45,7 @@ defmodule Emissary.Web.TinctureControllerTest do
         id: "test_#{name}_#{:rand.uniform(1_000_000)}",
         name: name,
         version: "1.0.0",
-        component_type: "tincture",
+        kind: "t",
         description: name,
         tags: "[]",
         digest: digest(name),
@@ -66,7 +65,7 @@ defmodule Emissary.Web.TinctureControllerTest do
       Arca.Test.Writers.put_profile(%{
         id: "prof_#{name}_#{:rand.uniform(1_000_000)}",
         athanor_id: ctx.athanor_id,
-        source_ref: "tincture:local.#{name}",
+        source_ref: "t:local.#{name}",
         kind: "public",
         label: "public",
         status: "active"
@@ -81,10 +80,10 @@ defmodule Emissary.Web.TinctureControllerTest do
   # derives nothing over them from the units the fixtures committed.
   defp acknowledged!(ctx) do
     actor = Sanctum.Context.actor(ctx)
-    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "components")
+    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "entries")
 
     {:ok, :acknowledged} =
-      Arca.StorageProjectionChanges.replace(actor, "components", token, fn -> :acknowledged end)
+      Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
 
     :ok
   end
@@ -132,20 +131,18 @@ defmodule Emissary.Web.TinctureControllerTest do
     # ── Private tincture (auth-dash) ─────────────────────────────────
     private_manifest = %{
       "name" => "auth-dash",
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => %{
         "entry" => "index.html",
         "window" => %{"width" => 800, "height" => 600}
-      },
-      "schema" => %{"tables" => %{}, "queries" => %{}}
+      }
     }
 
     private =
       Arca.Test.UnitFixtures.tenant_component!(
         ctx,
-        "tincture",
+        "t",
         "local",
         "auth-dash",
         "1.0.0",
@@ -160,7 +157,6 @@ defmodule Emissary.Web.TinctureControllerTest do
     # ── Public tincture (pub-dash) ───────────────────────────────────
     public_manifest = %{
       "name" => "pub-dash",
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => %{
@@ -169,7 +165,7 @@ defmodule Emissary.Web.TinctureControllerTest do
       },
       "dependencies" => %{
         "static" => [
-          %{"ref" => "reagent:local.echo", "reason" => "echo test"}
+          %{"ref" => "r:local.echo", "reason" => "echo test"}
         ]
       }
     }
@@ -177,7 +173,7 @@ defmodule Emissary.Web.TinctureControllerTest do
     public =
       Arca.Test.UnitFixtures.tenant_component!(
         ctx,
-        "tincture",
+        "t",
         "local",
         "pub-dash",
         "1.0.0",
@@ -188,7 +184,7 @@ defmodule Emissary.Web.TinctureControllerTest do
         ]
       )
 
-    # ── Register components ──────────────────────────────────────────
+    # ── Register entries ─────────────────────────────────────────────
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     rl_manifest = %{public_manifest | "name" => "rl-dash"}
@@ -200,7 +196,7 @@ defmodule Emissary.Web.TinctureControllerTest do
       |> Map.put("name", "nl-dash")
       |> put_in(["tincture", "connect"], ["evil.com\n", "ok.example.com"])
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", "nl-dash", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "nl-dash", "1.0.0",
       manifest: nl_manifest,
       files: [{"index.html", "<html><head></head><body>NL</body></html>"}]
     )
@@ -212,7 +208,7 @@ defmodule Emissary.Web.TinctureControllerTest do
       |> put_in(["tincture", "entry"], "dist/index.html")
       |> put_in(["tincture", "build"], %{"tool" => "vite"})
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", "built-dash", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "built-dash", "1.0.0",
       manifest: built_manifest,
       files: [
         {"index.html", "<html><head></head><body>Source</body></html>"},
@@ -234,7 +230,7 @@ defmodule Emissary.Web.TinctureControllerTest do
           id: "test_#{name}_#{:rand.uniform(1_000_000)}",
           name: name,
           version: "1.0.0",
-          component_type: "tincture",
+          kind: "t",
           description: name,
           tags: "[]",
           digest: digest(name),
@@ -255,7 +251,7 @@ defmodule Emissary.Web.TinctureControllerTest do
     # Dedicated fixture for the fail-closed test: its policy carries a rate
     # limit from the start, so the test swaps no policy and invalidates no
     # cache mid-test.
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", "rl-dash", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "rl-dash", "1.0.0",
       manifest: rl_manifest,
       files: [{"index.html", "<html><head></head><body>RL</body></html>"}]
     )
@@ -268,7 +264,7 @@ defmodule Emissary.Web.TinctureControllerTest do
         Arca.Test.Writers.put_profile(%{
           id: "prof_#{name}_#{:rand.uniform(1_000_000)}",
           athanor_id: ctx.athanor_id,
-          source_ref: "tincture:local.#{name}",
+          source_ref: "t:local.#{name}",
           kind: "public",
           label: "public",
           status: "active"
@@ -319,7 +315,7 @@ defmodule Emissary.Web.TinctureControllerTest do
       {:ok, %{api_key: key}} =
         Sanctum.TestContext.create_key(ctx, %{
           name: "tincture-address-key-#{:rand.uniform(1_000_000)}",
-          scope: ["execute", "component_read", "storage_read"]
+          scope: ["execute", "entry_read", "storage_read"]
         })
 
       {:ok, session} = Sanctum.TestContext.create_session(ctx)
@@ -382,7 +378,7 @@ defmodule Emissary.Web.TinctureControllerTest do
       [_, nonce] = Regex.run(~r/'nonce-([A-Za-z0-9_-]+)'/, csp)
 
       {:ok, component} =
-        Compendium.inspect_component(Sanctum.TestContext.local(), "tincture:local.pub-dash:1.0.0")
+        Compendium.inspect_component(Sanctum.TestContext.local(), "t:local.pub-dash:1.0.0")
 
       manifest = component["manifest"]
 
@@ -600,7 +596,7 @@ defmodule Emissary.Web.TinctureControllerTest do
         assert get(conn, "/t/@test/local/pub-dash").status == 200
 
         # The athanor and the public profile resolve; the version cannot.
-        Arca.Repo.query!("ALTER TABLE components RENAME TO components_unavailable")
+        Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
 
         refused = get(build_conn(), unquote(path))
         assert json_response(refused, 503)["code"] == "unavailable"
@@ -719,7 +715,7 @@ defmodule Emissary.Web.TinctureControllerTest do
       # the page is never a first-party page of this origin.
       [csp] = get_resp_header(page, "content-security-policy")
       [_, nonce] = Regex.run(~r/'nonce-([A-Za-z0-9_-]+)'/, csp)
-      {:ok, component} = Compendium.inspect_component(ctx, "tincture:local.auth-dash:1.0.0")
+      {:ok, component} = Compendium.inspect_component(ctx, "t:local.auth-dash:1.0.0")
       manifest = component["manifest"]
 
       assert csp ==
@@ -917,7 +913,7 @@ defmodule Emissary.Web.TinctureControllerTest do
       {:ok, %{api_key: key}} =
         Sanctum.TestContext.create_key(reader, %{
           name: "allowlisted-#{:rand.uniform(1_000_000)}",
-          scope: ["execute", "component_read", "storage_read"],
+          scope: ["execute", "entry_read", "storage_read"],
           ip_allowlist: ["127.0.0.1"]
         })
 
@@ -944,7 +940,7 @@ defmodule Emissary.Web.TinctureControllerTest do
     test "a registry that cannot say which version it holds serves nothing, and says so",
          %{conn: conn, ctx: ctx} do
       path = served(credential(ctx), ["app.js"])
-      Arca.Repo.query!("ALTER TABLE components RENAME TO components_unavailable")
+      Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
 
       asset = get(conn, path)
       assert json_response(asset, 503)["code"] == "unavailable"

@@ -18,7 +18,7 @@ defmodule Emissary.MCP.ChainLoggingTest do
   alias Prima.Authority.Blob
   alias Sanctum.Context
 
-  @node "formula:local.chain-logging"
+  @node "r:local.chain-logging"
 
   setup tags do
     Arca.Cache.init()
