@@ -99,23 +99,29 @@ func TestPackedSourcesReadBackToTheSameFilesInPiecesOfAnySize(t *testing.T) {
 	}
 }
 
-// The build's tar extracts the packed sources to the same files, a name
-// past ustar's 100 bytes among them (its prefix, or a PAX header where no
-// prefix fits) and one not ASCII. :erl_tar's archive of that last name is
-// one the build's tar refuses: its PAX record states a length one byte
-// short.
+// The build's tar extracts the packed sources to the same files: names
+// past ustar's 100 bytes among them, split into a prefix (folders that
+// join to exactly 156 bytes too, whose file :erl_tar's archive puts one
+// character short in its last folder) or with a PAX header where no split
+// fits, and one not ASCII, :erl_tar's archive of which the build's tar
+// refuses: its PAX record states a length one byte short.
 func TestPackedSourcesExtractAsTheBuildsTarExtractsThem(t *testing.T) {
 	tarPath, err := exec.LookPath("tar")
 	if err != nil {
 		t.Skip("no tar on PATH: the build's tar extracts the sources")
 	}
 	long := strings.Repeat("s", 200)
+	// Two folders that join to exactly 156 bytes, and a name no slash splits.
+	folders156 := strings.Repeat("x", 100) + "/" + strings.Repeat("y", 55) + "/" + strings.Repeat("z", 10)
+	unsplit := strings.Repeat("a", 160) + "/b"
 	sources := map[string][]byte{
 		"src/lib.rs":                             []byte("pub fn f() {}\n"),
 		"empty":                                  {},
 		strings.Repeat("p", 150) + "/" + "n.txt": []byte("prefixed"),
 		long + "/" + long + "/" + long + "/x.txt": []byte("past ustar"),
 		"é/" + strings.Repeat("é", 60):            []byte("not ascii"),
+		folders156:                                []byte("folders of 156 bytes"),
+		unsplit:                                   []byte("no split"),
 	}
 	archive, err := pack(sources)
 	if err != nil {

@@ -38,15 +38,18 @@ const block = 512
 // pack is a tar archive of files, in byte order of path, as
 // Locus.Archive.pack/1 makes one: each a regular file of mode 0644, owned
 // by uid and gid 0, of the time it was packed, and no directory entry. A
-// name is written in ustar where it is ASCII and fits, split into a prefix
-// where it needs one, and with a PAX header otherwise: every name that is
-// not ASCII, as :erl_tar writes them, and every ASCII one past 256 bytes
-// or with no split that fits. :erl_tar splits only at the last slash, so
-// an ASCII name of 101 to 256 bytes whose last segment is 100 bytes, or
-// whose folders run past 155, gets a PAX header there and is split here.
-// The build's tar extracts both forms, but refuses a PAX record whose
-// stated length is one byte short, which :erl_tar writes for some names
-// that are not ASCII and this writer never does.
+// name is written in ustar where it is ASCII and fits the name field's 100
+// bytes, or splits at the last slash of its first 156 bytes into a prefix
+// of at most 155 and a name of at most 100 (archive/tar's rule), and with
+// a PAX header otherwise, every name not ASCII among them. :erl_tar splits
+// at the last slash alone, so the two write different headers for some
+// ASCII names of 101 to 256 bytes; and where two or more folders join to
+// exactly 156 bytes, :erl_tar writes all of them into the 155-byte prefix,
+// and the build's tar extracts its file one character short in its last
+// folder. The build's tar extracts this writer's archives at the names
+// given (TestPackedSourcesExtractAsTheBuildsTarExtractsThem), and refuses
+// a PAX record whose stated length is one byte short, which :erl_tar
+// writes for some names that are not ASCII.
 func pack(files map[string][]byte) ([]byte, error) {
 	var buf bytes.Buffer
 	w := tar.NewWriter(&buf)
