@@ -253,17 +253,33 @@ defmodule Cyfr.OrphanChildrenTest do
       assert_receive {:root, root}, 30_000
       :ok = :sys.resume(attempt)
 
-      assert {:ok, %{status: :completed, output: output, read_threads: [], metadata: metadata}} =
-               root
-
-      assert metadata.execution_id == root_id
-      {answer, rest} = Map.pop!(decoded(output), "result_raw")
-      answer = Jason.decode!(answer)
+      assert {:ok, %{output: %{"result_raw" => result_raw}}} = root
+      answer = Jason.decode!(result_raw)
       message = get_in(answer, ["error", "message"])
       assert message =~ ~r/^Execution timeout after \d+ms$/
-
-      assert rest == @rest
       assert answer == Map.put(@task, "error", %{"type" => "uncertain", "message" => message})
+
+      # The caller's whole answer: the output, and the metadata the
+      # completed row holds.
+      row = Arca.Repo.get!(Arca.Schemas.Execution, root_id)
+
+      assert root ==
+               {:ok,
+                %{
+                  status: :completed,
+                  output: Map.put(@rest, "result_raw", result_raw),
+                  read_threads: [],
+                  metadata: %{
+                    execution_id: root_id,
+                    duration_ms: row.duration_ms,
+                    component_type: String.to_existing_atom(row.component_type),
+                    component_digest: row.component_digest,
+                    user_id: ctx.user_id,
+                    reference: row.reference,
+                    policy_applied: atomized(Jason.decode!(row.host_policy)),
+                    signature_verified: false
+                  }
+                }}
 
       # Once the child's attempt has heard of its cancel and its runner's
       # end, the tree holds nothing: the formula completed, the child is
@@ -405,6 +421,13 @@ defmodule Cyfr.OrphanChildrenTest do
       unreaped: Map.get(Prima.Slots.status(Opus.Slots).unreaped, ctx.athanor_id, 0)
     }
   end
+
+  # A JSON object read back with the atom keys the answer carries.
+  defp atomized(map) when is_map(map),
+    do: Map.new(map, fn {key, value} -> {String.to_existing_atom(key), atomized(value)} end)
+
+  defp atomized(list) when is_list(list), do: Enum.map(list, &atomized/1)
+  defp atomized(value), do: value
 
   defp current_attempt(id), do: Arca.Repo.get!(Arca.Schemas.Execution, id).current_attempt
 
