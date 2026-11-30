@@ -22,7 +22,7 @@ defmodule Locus.Config do
   |---|---|---|---|
   | `LOCUS_BUILDS_KEY` | `:request_key` | 64 hexadecimal digits, the builds service key | none: the node serves no builds |
   | `LOCUS_BUILDS_BIND` | `:bind` | an IPv4 or IPv6 address | `0.0.0.0` |
-  | `LOCUS_BUILDS_PORT` | `:port` | 1..65535 | 4100 |
+  | `LOCUS_BUILDS_PORT` | `:port` | 0..65535 | 4100 |
   | `LOCUS_BUILDS_TIMEOUT_MS` | `:timeout_ms` | 1000..600000 | 270000 |
   | `LOCUS_BUILDS_MAX_CONCURRENT` | `:max_concurrent` | 1..1024 | 2 |
   | `LOCUS_BUILDS_CARGO_SEED` | `:cargo_seed` | a directory | none |
@@ -174,7 +174,7 @@ defmodule Locus.Config do
   defp builds(getenv) do
     with {:ok, key} <- EnvValue.hex_key(getenv, variable(:builds, :request_key)),
          {:ok, bind} <- EnvValue.bind(getenv, variable(:builds, :bind)),
-         {:ok, port} <- EnvValue.port(getenv, variable(:builds, :port)),
+         {:ok, port} <- EnvValue.port(getenv, variable(:builds, :port), 0..65_535),
          {:ok, timeout_ms} <-
            EnvValue.milliseconds(getenv, variable(:builds, :timeout_ms), 1_000..600_000),
          {:ok, max} <-
@@ -195,7 +195,7 @@ defmodule Locus.Config do
   defp backends(getenv) do
     with {:ok, key} <- EnvValue.hex_key(getenv, variable(:backends, :backends_key)),
          {:ok, bind} <- EnvValue.bind(getenv, variable(:backends, :backends_bind)),
-         {:ok, port} <- EnvValue.port(getenv, variable(:backends, :backends_port)) do
+         {:ok, port} <- EnvValue.port(getenv, variable(:backends, :backends_port), 1..65_535) do
       {:ok,
        [
          backends_key: key,

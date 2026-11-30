@@ -240,8 +240,8 @@ defmodule Locus.ConfigTest do
           {"LOCUS_BUILDS_KEY", "not-a-key", "64 hexadecimal digits"},
           {"LOCUS_BUILDS_KEY", String.slice(@key_hex, 0..62), "64 hexadecimal digits"},
           {"LOCUS_BUILDS_BIND", "builder", "IPv4 or IPv6 address"},
-          {"LOCUS_BUILDS_PORT", "0", "port from 1 to 65535"},
-          {"LOCUS_BUILDS_PORT", "http", "port from 1 to 65535"},
+          {"LOCUS_BUILDS_PORT", "-1", "port from 0 to 65535"},
+          {"LOCUS_BUILDS_PORT", "http", "port from 0 to 65535"},
           {"LOCUS_BUILDS_TIMEOUT_MS", "999", "milliseconds from 1000 to 600000"},
           {"LOCUS_BUILDS_TIMEOUT_MS", "5m", "milliseconds from 1000 to 600000"},
           {"LOCUS_BUILDS_MAX_CONCURRENT", "0", "builds from 1 to 1024"},
@@ -250,6 +250,7 @@ defmodule Locus.ConfigTest do
           {"LOCUS_LOG_FORMAT", "xml", "text or json"},
           {"LOCUS_BACKENDS_KEY", "not-a-key", "64 hexadecimal digits"},
           {"LOCUS_BACKENDS_BIND", "backends", "IPv4 or IPv6 address"},
+          {"LOCUS_BACKENDS_PORT", "0", "port from 1 to 65535"},
           {"LOCUS_BACKENDS_PORT", "65536", "port from 1 to 65535"}
         ] do
       assert {:error, message} = Config.from_env(env(Map.put(full(), variable, bad))), variable

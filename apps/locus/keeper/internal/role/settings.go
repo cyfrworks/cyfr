@@ -102,7 +102,7 @@ var variables = append([]Variable{
 var buildsVariables = append([]Variable{
 	{Name: "LOCUS_BUILDS_KEY", Setting: "request_key", Accepted: "64 hexadecimal digits (a 32-byte key)", Required: true},
 	{Name: "LOCUS_BUILDS_BIND", Setting: "bind", Accepted: "an IPv4 or IPv6 address", Default: "0.0.0.0"},
-	{Name: "LOCUS_BUILDS_PORT", Setting: "port", Accepted: "a port from 1 to 65535", Default: 4100, Min: 1, Max: 65535},
+	{Name: "LOCUS_BUILDS_PORT", Setting: "port", Accepted: "a port from 0 to 65535", Default: 4100, Min: 0, Max: 65535},
 	{Name: "LOCUS_BUILDS_TIMEOUT_MS", Setting: "timeout_ms", Accepted: "a whole number of milliseconds", Default: 270000, Min: 1000, Max: 600000, MaxLength: maxWholeLength},
 	{Name: "LOCUS_BUILDS_MAX_CONCURRENT", Setting: "max_concurrent", Accepted: "a whole number of builds", Default: 2, Min: 1, Max: 1024, MaxLength: maxWholeLength},
 	{Name: "LOCUS_BUILDS_CARGO_SEED", Setting: "cargo_seed", Accepted: "a directory"},

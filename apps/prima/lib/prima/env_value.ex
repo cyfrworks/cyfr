@@ -109,17 +109,21 @@ defmodule Prima.EnvValue do
     end
   end
 
-  @doc "A TCP port from 1 to 65535."
-  @spec port(getenv(), String.t()) :: {:ok, :inet.port_number() | nil} | {:error, String.t()}
-  def port(getenv, key) when is_function(getenv, 1) do
+  @doc """
+  A TCP port within `range`, its setting's: 1 to 65535, or 0 to 65535 for
+  a listener that takes a port of the system's choosing at 0.
+  """
+  @spec port(getenv(), String.t(), Range.t()) ::
+          {:ok, :inet.port_number() | nil} | {:error, String.t()}
+  def port(getenv, key, first..last//1 = range) when is_function(getenv, 1) do
     case trimmed(getenv, key) do
       nil ->
         {:ok, nil}
 
       text ->
         case Integer.parse(text) do
-          {port, ""} when port in 1..65_535 -> {:ok, port}
-          _ -> {:error, "#{key}=#{inspect(text)} is not a port from 1 to 65535."}
+          {port, ""} when port in range -> {:ok, port}
+          _ -> {:error, "#{key}=#{inspect(text)} is not a port from #{first} to #{last}."}
         end
     end
   end
