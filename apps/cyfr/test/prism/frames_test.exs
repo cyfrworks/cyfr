@@ -83,7 +83,7 @@ defmodule Prism.FramesTest do
   defp app(canvas, name, placement, fields \\ []),
     do:
       frame(
-        {:app, canvas, "tincture:local.#{name}"},
+        {:app, canvas, "t:local.#{name}"},
         placement,
         [tincture_id: "iframe_#{name}"] ++ fields
       )
@@ -114,22 +114,22 @@ defmodule Prism.FramesTest do
 
       canvas = %{
         id: "main",
-        tincture: "tincture:local.canvas",
+        tincture: "t:local.canvas",
         apps: [
-          layout_app("tincture:local.clock", :full, 1),
-          layout_app("tincture:local.radio", :window, 2, true),
-          layout_app("tincture:local.notes", :window, 3),
-          layout_app("tincture:local.sheet", :tile, 5)
+          layout_app("t:local.clock", :full, 1),
+          layout_app("t:local.radio", :window, 2, true),
+          layout_app("t:local.notes", :window, 3),
+          layout_app("t:local.sheet", :tile, 5)
         ]
       }
 
       assert [
-               {{:app, "main", "tincture:local.clock"}, :full, 1, false, %{id: "iframe_clock"}},
-               {{:app, "main", "tincture:local.radio"}, {:window, @g}, 2, true,
+               {{:app, "main", "t:local.clock"}, :full, 1, false, %{id: "iframe_clock"}},
+               {{:app, "main", "t:local.radio"}, {:window, @g}, 2, true,
                 %{id: "iframe_radio"}},
-               {{:app, "main", "tincture:local.notes"}, {:window, @g}, 3, false,
+               {{:app, "main", "t:local.notes"}, {:window, @g}, 3, false,
                 %{id: "iframe_notes"}},
-               {{:app, "main", "tincture:local.sheet"}, {:tile, :right, 2500}, 5, false,
+               {{:app, "main", "t:local.sheet"}, {:tile, :right, 2500}, 5, false,
                 %{id: "iframe_sheet"}}
              ] = Frames.placements(canvas, cards, "desk")
 
@@ -141,8 +141,8 @@ defmodule Prism.FramesTest do
     test "an entry naming a tincture nobody installed places nothing" do
       canvas = %{
         id: "main",
-        tincture: "tincture:local.canvas",
-        apps: [layout_app("tincture:acme.gone", :window, 0)]
+        tincture: "t:local.canvas",
+        apps: [layout_app("t:acme.gone", :window, 0)]
       }
 
       assert Frames.placements(canvas, [card("notes")], "desk") == []
@@ -167,23 +167,23 @@ defmodule Prism.FramesTest do
     test "a layout reference resolves to the listed card by publisher and name" do
       cards = [card("notes"), %{card("notes") | publisher: "acme", id: "iframe_acme"}]
 
-      assert %{id: "iframe_notes"} = Frames.resolve("tincture:local.notes", cards)
-      assert %{id: "iframe_acme"} = Frames.resolve("tincture:acme.notes", cards)
-      assert Frames.resolve("tincture:local.missing", cards) == nil
+      assert %{id: "iframe_notes"} = Frames.resolve("t:local.notes", cards)
+      assert %{id: "iframe_acme"} = Frames.resolve("t:acme.notes", cards)
+      assert Frames.resolve("t:local.missing", cards) == nil
       assert Frames.resolve("not a ref", cards) == nil
       assert Frames.resolve(nil, cards) == nil
-      assert Frames.ref_of(card("notes")) == "tincture:local.notes"
+      assert Frames.ref_of(card("notes")) == "t:local.notes"
     end
 
     test "each key names the canvas it belongs to, and a launch none" do
       assert Frames.canvas_of({:canvas, "main"}) == "main"
       assert Frames.canvas_of({:validation, "main"}) == "main"
-      assert Frames.canvas_of({:app, "work", "tincture:local.x"}) == "work"
+      assert Frames.canvas_of({:app, "work", "t:local.x"}) == "work"
       assert Frames.canvas_of({:full, "iframe_x"}) == nil
 
       assert Frames.canvas_key?({:canvas, "main"})
       assert Frames.canvas_key?({:validation, "main"})
-      refute Frames.canvas_key?({:app, "main", "tincture:local.x"})
+      refute Frames.canvas_key?({:app, "main", "t:local.x"})
       refute Frames.canvas_key?({:full, "iframe_x"})
     end
   end
@@ -217,21 +217,21 @@ defmodule Prism.FramesTest do
          %{t: t} do
       assert shown(t) == [
                {:canvas, "main"},
-               {:app, "main", "tincture:local.notes"},
-               {:app, "main", "tincture:local.clock"}
+               {:app, "main", "t:local.notes"},
+               {:app, "main", "t:local.clock"}
              ]
     end
 
     test "another canvas shown hides the first and every frame of it", %{t: t} do
       assert shown(%{t | canvas: "work"}) == [
                {:canvas, "work"},
-               {:app, "work", "tincture:local.sheet"}
+               {:app, "work", "t:local.sheet"}
              ]
     end
 
     test "the topmost full app of the visible canvas not minimised, or a launch above it, alone is shown",
          %{t: t} do
-      game = {:app, "main", "tincture:local.game"}
+      game = {:app, "main", "t:local.game"}
       t = stand(t, game, minimised: false, stack: 4)
       assert shown(t) == [game]
       assert %{tincture_id: "iframe_game"} = Frames.active(t)
@@ -242,8 +242,8 @@ defmodule Prism.FramesTest do
 
     test "a window raised above the full app ends its cover; the full app waits hidden until raised",
          %{t: t} do
-      game = {:app, "main", "tincture:local.game"}
-      notes = {:app, "main", "tincture:local.notes"}
+      game = {:app, "main", "t:local.game"}
+      notes = {:app, "main", "t:local.notes"}
       t = stand(t, game, minimised: false, stack: 4)
       assert shown(t) == [game]
 
@@ -253,7 +253,7 @@ defmodule Prism.FramesTest do
       assert shown(raised) == [
                {:canvas, "main"},
                notes,
-               {:app, "main", "tincture:local.clock"}
+               {:app, "main", "t:local.clock"}
              ]
 
       assert %{placement: :full, minimised: false} = Frames.get(raised, game)
@@ -261,13 +261,13 @@ defmodule Prism.FramesTest do
     end
 
     test "a full app is active only over its own canvas", %{t: t} do
-      t = stand(t, {:app, "main", "tincture:local.game"}, minimised: false, stack: 4)
+      t = stand(t, {:app, "main", "t:local.game"}, minimised: false, stack: 4)
 
       assert Frames.active(%{t | canvas: "work"}) == nil
 
       assert shown(%{t | canvas: "work"}) == [
                {:canvas, "work"},
-               {:app, "work", "tincture:local.sheet"}
+               {:app, "work", "t:local.sheet"}
              ]
 
       # Shown again over its canvas.
@@ -281,7 +281,7 @@ defmodule Prism.FramesTest do
     end
 
     test "activating anything but a launch changes nothing", %{t: t} do
-      assert Frames.activate(t, {:app, "main", "tincture:local.notes"}) == t
+      assert Frames.activate(t, {:app, "main", "t:local.notes"}) == t
       assert Frames.activate(t, {:canvas, "main"}) == t
       assert Frames.activate(t, {:full, "iframe_nobody"}) == t
     end
@@ -290,13 +290,13 @@ defmodule Prism.FramesTest do
          %{t: t} do
       t =
         t
-        |> stand({:app, "main", "tincture:local.game"}, minimised: false, stack: 4)
+        |> stand({:app, "main", "t:local.game"}, minimised: false, stack: 4)
         |> Frames.activate({:full, "iframe_radio"})
         |> Frames.forget({:full, "iframe_radio"})
 
-      assert %{key: {:app, "main", "tincture:local.game"}} = Frames.active(t)
+      assert %{key: {:app, "main", "t:local.game"}} = Frames.active(t)
 
-      t = Frames.forget(t, {:app, "main", "tincture:local.game"})
+      t = Frames.forget(t, {:app, "main", "t:local.game"})
       assert Frames.active(t) == nil
     end
   end
@@ -319,7 +319,7 @@ defmodule Prism.FramesTest do
 
       assert Frames.plan(t) == [
                {:freeze, {:canvas, "work"}},
-               {:freeze, {:app, "work", "tincture:local.notes"}}
+               {:freeze, {:app, "work", "t:local.notes"}}
              ]
 
       # Shown again, the frozen canvas is to thaw.
@@ -350,7 +350,7 @@ defmodule Prism.FramesTest do
         |> Frames.activate({:full, "iframe_a"})
         |> Frames.visibility()
 
-      assert Frames.plan(t) == [{:freeze, {:app, "main", "tincture:local.notes"}}]
+      assert Frames.plan(t) == [{:freeze, {:app, "main", "t:local.notes"}}]
     end
   end
 

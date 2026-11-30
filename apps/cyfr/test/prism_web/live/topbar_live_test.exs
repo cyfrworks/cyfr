@@ -209,7 +209,7 @@ defmodule PrismWeb.TopbarLiveTest do
       bar.pid,
       Cyfr.Bus.Tinctures.new(actor, :invoke_started, %{
         request_id: "req_app_1",
-        tincture_ref: "tincture:local.maps"
+        tincture_ref: "t:local.maps"
       })
     )
 
@@ -221,7 +221,7 @@ defmodule PrismWeb.TopbarLiveTest do
     refute html =~ "Recent tincture invokes"
     # The row names the app as a person does, never by its reference.
     assert html =~ ~r/<span[^>]*>\s*maps\s*<\/span>/
-    refute html =~ "tincture:local.maps"
+    refute html =~ "t:local.maps"
   end
 
   test "a tincture's request in flight is badged as a tincture's", %{conn: conn} do
@@ -296,7 +296,6 @@ defmodule PrismWeb.TopbarLiveTest do
           reference: "agent:local.aqua",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "agent",
           kind: "turn",
           turn_id: turn.id,
           origin: :interactive

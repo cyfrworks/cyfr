@@ -52,7 +52,7 @@ defmodule PrismWeb.CommandPaletteTest do
 
     assert html =~ "catalyst:local.palette-probe:0.1.0"
     assert has_element?(view, ~s(#command-palette [phx-value-to*="palette-probe"]))
-    assert has_element?(view, ~s(#command-palette input[placeholder^="Search pages, components"]))
+    assert has_element?(view, ~s(#command-palette input[placeholder^="Search pages, entries"]))
   end
 
   test "Search's own line names what the lite view searches, and no component", %{conn: conn} do

@@ -3,7 +3,7 @@
 
 defmodule Prism.Fallback do
   @moduledoc """
-  The fallback: the shipped canvas (`tincture:local.canvas`) shown in the
+  The fallback: the shipped canvas (`t:local.canvas`) shown in the
   place of a canvas of the person's that did not start or stopped, while
   every window, tile and the assistant stay as they are. Plain data and
   functions; it holds no process and stops nothing itself.
@@ -30,7 +30,7 @@ defmodule Prism.Fallback do
   """
 
   @reasons [:not_ready, :gone, :not_validated]
-  @shipped "tincture:local.canvas"
+  @shipped "t:local.canvas"
 
   @typedoc "Why the canvas fell back."
   @type reason :: :not_ready | :gone | :not_validated
@@ -104,7 +104,7 @@ defmodule Prism.Fallback do
   # A canvas is a local tincture, named by its component name.
   defp name(%__MODULE__{tincture: tincture}) do
     case Prima.ComponentRef.parse(tincture) do
-      {:ok, %Prima.ComponentRef{type: "tincture", namespace: "local", name: name}} -> name
+      {:ok, %Prima.ComponentRef{kind: "t", namespace: "local", name: name}} -> name
       _other -> nil
     end
   end

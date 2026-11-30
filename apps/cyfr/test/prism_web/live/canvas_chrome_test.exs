@@ -40,13 +40,12 @@ defmodule PrismWeb.CanvasChromeTest do
   defp lay!(ctx, name, tincture) do
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => tincture
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", name, "1.0.0",
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
       manifest: manifest,
       files: [{"index.html", "<html><head></head><body>#{name}</body></html>"}]
     )
@@ -60,7 +59,7 @@ defmodule PrismWeb.CanvasChromeTest do
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",
-        component_type: "tincture",
+        kind: "t",
         description: name,
         tags: "[]",
         digest: digest,
@@ -76,7 +75,7 @@ defmodule PrismWeb.CanvasChromeTest do
         updated_at: now
       })
 
-    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "tincture:local.#{name}")
+    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}")
     Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
     :ok
   end
@@ -101,7 +100,7 @@ defmodule PrismWeb.CanvasChromeTest do
 
   defp app(tincture, placement, order, minimised \\ false) do
     %{
-      "tincture" => "tincture:local.#{tincture}",
+      "tincture" => "t:local.#{tincture}",
       "placement" => placement,
       "order" => order,
       "minimised" => minimised
@@ -119,7 +118,7 @@ defmodule PrismWeb.CanvasChromeTest do
     canvases = [
       %{
         "id" => "main",
-        "tincture" => "tincture:local.markets",
+        "tincture" => "t:local.markets",
         "postures" => %{
           "desk" => %{
             "apps" => [
@@ -147,7 +146,7 @@ defmodule PrismWeb.CanvasChromeTest do
   defp frames(view), do: :sys.get_state(view.pid).socket.assigns.frames
 
   defp app_frame(view, name),
-    do: Frames.get(frames(view), {:app, "main", "tincture:local.#{name}"})
+    do: Frames.get(frames(view), {:app, "main", "t:local.#{name}"})
 
   defp control(view, frame, action),
     do: element(view, ~s(#canvas-frame-#{frame.id} [data-canvas-action="#{action}"]))
@@ -250,7 +249,7 @@ defmodule PrismWeb.CanvasChromeTest do
     control(view, window, "minimise") |> render_click()
     assert %{minimised: true, visible: false} = app_frame(view, "slot-dash")
 
-    render_hook(view, "app_restore", %{"ref" => "tincture:local.slot-dash"})
+    render_hook(view, "app_restore", %{"ref" => "t:local.slot-dash"})
     control(view, app_frame(view, "slot-dash"), "close") |> render_click()
     assert app_frame(view, "slot-dash") == nil
   end
@@ -272,7 +271,7 @@ defmodule PrismWeb.CanvasChromeTest do
     refute has_element?(view, "#{bar} .canvas-app-name", "Your vault")
     assert has_element?(view, ~s(#{bar} .canvas-app-title[title="#{title}"]), title)
 
-    shelf = ~s(#canvas-shelf-apps [data-canvas-shelf-app="tincture:local.slot-dash"])
+    shelf = ~s(#canvas-shelf-apps [data-canvas-shelf-app="t:local.slot-dash"])
     assert has_element?(view, shelf, "slot-dash")
     refute has_element?(view, shelf, "Your vault")
 
@@ -294,38 +293,38 @@ defmodule PrismWeb.CanvasChromeTest do
 
     assert has_element?(
              view,
-             ~s(#{shelf} [data-canvas-shelf-app="tincture:local.tile-dash"][data-canvas-active="true"][aria-pressed="true"]),
+             ~s(#{shelf} [data-canvas-shelf-app="t:local.tile-dash"][data-canvas-active="true"][aria-pressed="true"]),
              "tile-dash"
            )
 
     assert has_element?(
              view,
-             ~s(#{shelf} [data-canvas-shelf-app="tincture:local.slot-dash"][data-canvas-active="false"][data-canvas-minimised="false"])
+             ~s(#{shelf} [data-canvas-shelf-app="t:local.slot-dash"][data-canvas-active="false"][data-canvas-minimised="false"])
            )
 
     # Minimised in the layout and never opened: on the shelf, dimmed.
     assert has_element?(
              view,
-             ~s(#{shelf} [data-canvas-shelf-app="tincture:local.hidden-dash"][data-canvas-minimised="true"])
+             ~s(#{shelf} [data-canvas-shelf-app="t:local.hidden-dash"][data-canvas-minimised="true"])
            )
 
     assert app_frame(view, "hidden-dash") == nil
 
     # A click on the window raises it: it is the active one now.
     view
-    |> element(~s(#{shelf} [data-canvas-shelf-app="tincture:local.slot-dash"]))
+    |> element(~s(#{shelf} [data-canvas-shelf-app="t:local.slot-dash"]))
     |> render_click()
 
     assert has_element?(view, ~s(#canvas-frame-#{window.id}[data-canvas-active="true"]))
 
     assert has_element?(
              view,
-             ~s(#{shelf} [data-canvas-shelf-app="tincture:local.slot-dash"][data-canvas-active="true"])
+             ~s(#{shelf} [data-canvas-shelf-app="t:local.slot-dash"][data-canvas-active="true"])
            )
 
     # A click on the minimised one restores it, opened and raised.
     view
-    |> element(~s(#{shelf} [data-canvas-shelf-app="tincture:local.hidden-dash"]))
+    |> element(~s(#{shelf} [data-canvas-shelf-app="t:local.hidden-dash"]))
     |> render_click()
 
     assert %{minimised: false, visible: true} = hidden = app_frame(view, "hidden-dash")
@@ -336,7 +335,7 @@ defmodule PrismWeb.CanvasChromeTest do
 
     assert has_element?(
              view,
-             ~s(#{shelf} [data-canvas-shelf-app="tincture:local.hidden-dash"][data-canvas-minimised="true"])
+             ~s(#{shelf} [data-canvas-shelf-app="t:local.hidden-dash"][data-canvas-minimised="true"])
            )
   end
 
@@ -385,7 +384,7 @@ defmodule PrismWeb.CanvasChromeTest do
 
     defp full(tincture, order),
       do: %{
-        "tincture" => "tincture:local.#{tincture}",
+        "tincture" => "t:local.#{tincture}",
         "placement" => "full",
         "order" => order,
         "minimised" => false
@@ -426,7 +425,7 @@ defmodule PrismWeb.CanvasChromeTest do
     test "at a phone's width, the only open app minimised from it is restored from the shelf",
          %{conn: conn, ctx: ctx, user: user} do
       installed!(ctx)
-      lay_out!(ctx, user, "tincture:local.markets", "hand", [full("slot-dash", 0)])
+      lay_out!(ctx, user, "t:local.markets", "hand", [full("slot-dash", 0)])
       {view, _html} = mount_desktop(conn)
       view |> element("#canvas-hook") |> render_hook("posture", %{"posture" => "hand"})
       settled!(view, fn -> match?(%{visible: true}, app_frame(view, "slot-dash")) end)
@@ -443,7 +442,7 @@ defmodule PrismWeb.CanvasChromeTest do
       menu(view, app, "minimise") |> render_click()
 
       assert %{minimised: true, visible: false} = app_frame(view, "slot-dash")
-      shelf = ~s(#canvas-shelf-apps [data-canvas-shelf-app="tincture:local.slot-dash"])
+      shelf = ~s(#canvas-shelf-apps [data-canvas-shelf-app="t:local.slot-dash"])
       assert has_element?(view, shelf <> ~s([data-canvas-minimised="true"]))
 
       view |> element(shelf) |> render_click()
@@ -456,7 +455,7 @@ defmodule PrismWeb.CanvasChromeTest do
          %{conn: conn, ctx: ctx, user: user} do
       installed!(ctx)
 
-      lay_out!(ctx, user, "tincture:local.markets", "desk", [
+      lay_out!(ctx, user, "t:local.markets", "desk", [
         app("tile-dash", "window", 0),
         full("slot-dash", 1)
       ])
@@ -465,12 +464,12 @@ defmodule PrismWeb.CanvasChromeTest do
       settled!(view, fn -> match?(%{visible: true}, app_frame(view, "slot-dash")) end)
       full = app_frame(view, "slot-dash")
 
-      other = ~s(#capsule-menu-#{full.id} [data-canvas-menu-app="tincture:local.tile-dash"])
+      other = ~s(#capsule-menu-#{full.id} [data-canvas-menu-app="t:local.tile-dash"])
       assert has_element?(view, other, "tile-dash")
 
       refute has_element?(
                view,
-               ~s(#capsule-menu-#{full.id} [data-canvas-menu-app="tincture:local.slot-dash"])
+               ~s(#capsule-menu-#{full.id} [data-canvas-menu-app="t:local.slot-dash"])
              )
 
       :ok = open_menu!(view, full)
@@ -483,7 +482,7 @@ defmodule PrismWeb.CanvasChromeTest do
     test "minimises a launch from the picker, which shows the picker and comes back launched again",
          %{conn: conn, ctx: ctx, user: user} do
       installed!(ctx)
-      lay_out!(ctx, user, "tincture:local.ghost", "desk", [])
+      lay_out!(ctx, user, "t:local.ghost", "desk", [])
       {view, _html} = mount_desktop(conn)
       settled!(view, fn -> has_element?(view, "#shell-picker") end)
 
