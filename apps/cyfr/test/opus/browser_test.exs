@@ -1301,7 +1301,7 @@ defmodule Opus.BrowserTest do
       assert refusal(
                call(ctx, lineage, "page", %{
                  "html" => "<p/>",
-                 "tincture" => "tincture:local.x:1.0.0"
+                 "tincture" => "t:local.x:1.0.0"
                })
              ) ==
                "browser.page takes exactly one of html, files and tincture"
@@ -1333,7 +1333,7 @@ defmodule Opus.BrowserTest do
           ]
         )
 
-      assert {:ok, _} = call(ctx, lineage, "page", %{"tincture" => "tincture:local.viewer:1.0.0"})
+      assert {:ok, _} = call(ctx, lineage, "page", %{"tincture" => "t:local.viewer:1.0.0"})
       root = root(ctx, "viewer")
 
       assert_receive {:driver, :req, _s, %{"op" => "page", "args" => args}}, 5_000
@@ -1376,7 +1376,7 @@ defmodule Opus.BrowserTest do
 
     test "another publisher's tincture is refused as source refuses it, and nothing is put",
          %{ctx: ctx, lineage: lineage} do
-      path = "components/tinctures/acme/viewer/1.0.0"
+      path = Enum.join(Compendium.ComponentPath.version_dir("t", "acme", "viewer", "1.0.0"), "/")
 
       {:error, source_refusal} =
         Compendium.Providers.Source.handle("source", guest(ctx), %{
@@ -1384,9 +1384,9 @@ defmodule Opus.BrowserTest do
           "path" => path
         })
 
-      refused = call(ctx, lineage, "page", %{"tincture" => "tincture:acme.viewer:1.0.0"})
+      refused = call(ctx, lineage, "page", %{"tincture" => "t:acme.viewer:1.0.0"})
       assert refusal(refused) == Sanctum.Refusals.render(source_refusal)
-      assert refusal(refused) =~ "'acme' is another publisher's component"
+      assert refusal(refused) =~ "'acme' is another publisher's entry"
       refute_received {:session, "open", _open, _fields}
     end
 
@@ -1396,14 +1396,14 @@ defmodule Opus.BrowserTest do
       browser_row!(other)
       tincture!(other, "viewer", %{}, [{"index.html", "<html><head></head></html>"}])
 
-      assert refusal(call(ctx, lineage, "page", %{"tincture" => "tincture:local.viewer:1.0.0"})) ==
-               "Component not found: tincture:local.viewer:1.0.0"
+      assert refusal(call(ctx, lineage, "page", %{"tincture" => "t:local.viewer:1.0.0"})) ==
+               "Entry not found: t:local.viewer:1.0.0"
 
       # The same reference in its own athanor is put.
       {_turn, other_lineage} = turn!(other)
 
       assert {:ok, _} =
-               call(other, other_lineage, "page", %{"tincture" => "tincture:local.viewer:1.0.0"})
+               call(other, other_lineage, "page", %{"tincture" => "t:local.viewer:1.0.0"})
 
       assert_receive {:driver, :req, _s, %{"op" => "page", "win" => win}}, 5_000
       assert win == other_lineage["thread_id"]
@@ -1416,8 +1416,8 @@ defmodule Opus.BrowserTest do
         {"index.html", "<html><head></head></html>"}
       ])
 
-      assert refusal(call(ctx, lineage, "page", %{"tincture" => "tincture:local.home:1.0.0"})) ==
-               "tincture:local.home:1.0.0 is a canvas, which holds no page"
+      assert refusal(call(ctx, lineage, "page", %{"tincture" => "t:local.home:1.0.0"})) ==
+               "t:local.home:1.0.0 is a canvas, which holds no page"
 
       refute_received {:session, "open", _open, _fields}
     end
@@ -1468,7 +1468,7 @@ defmodule Opus.BrowserTest do
       many = for n <- 1..max_files, do: {"f#{n}.js", ""}
       tincture!(ctx, "many", %{}, [{"index.html", "<html><head></head></html>"} | many])
 
-      assert refusal(call(ctx, lineage, "page", %{"tincture" => "tincture:local.many:1.0.0"})) ==
+      assert refusal(call(ctx, lineage, "page", %{"tincture" => "t:local.many:1.0.0"})) ==
                "That page is too large to show: the browser takes at most #{max_files} files " <>
                  "and #{div(max_bytes, 1_048_576)} MiB in one page."
 
@@ -1537,8 +1537,8 @@ defmodule Opus.BrowserTest do
         {"dist/index.html", "<html><head></head><body>v</body></html>"}
       ])
 
-      put = put!(ctx, lineage, %{"tincture" => "tincture:local.viewer:1.0.0"})
-      body = ~s({"v":1,"ref":"reagent:local.x:1.0.0","operation":"run","args":{}})
+      put = put!(ctx, lineage, %{"tincture" => "t:local.viewer:1.0.0"})
+      body = ~s({"v":1,"ref":"r:local.x:1.0.0","function":"api#run","args":{}})
 
       # The call as the vectors spell it, which the driver marshals to.
       %{"fields" => fields, "example" => example} =
@@ -1564,7 +1564,7 @@ defmodule Opus.BrowserTest do
                request: request,
                op: "invoke",
                body: body,
-               put: %{turn_id: turn.id, tincture: "tincture:local.viewer:1.0.0"}
+               put: %{turn_id: turn.id, tincture: "t:local.viewer:1.0.0"}
              }
 
       # A page Aqua wrote, put by a turn of another thread, has no tincture.
@@ -1802,7 +1802,7 @@ defmodule Opus.BrowserTest do
         {"dist/index.html", "<html><head></head><body>v</body></html>"}
       ])
 
-      earlier = put!(ctx, lineage, %{"tincture" => "tincture:local.viewer:1.0.0"})
+      earlier = put!(ctx, lineage, %{"tincture" => "t:local.viewer:1.0.0"})
 
       # A later turn of the thread puts a page whose document calls before
       # the driver answers the put, while the earlier document still calls.
@@ -1836,7 +1836,7 @@ defmodule Opus.BrowserTest do
                request: from_earlier.request,
                op: "action",
                body: ~s({"v":"earlier"}),
-               put: %{turn_id: turn.id, tincture: "tincture:local.viewer:1.0.0"}
+               put: %{turn_id: turn.id, tincture: "t:local.viewer:1.0.0"}
              }
 
       assert from_later.request != from_earlier.request
@@ -3094,7 +3094,6 @@ defmodule Opus.BrowserTest do
   defp tincture!(ctx, name, tincture, files) do
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "description" => name,

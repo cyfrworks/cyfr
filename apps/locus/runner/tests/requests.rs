@@ -157,8 +157,8 @@ fn refused(kind: &str, message: &str) -> Value {
     json!({"err": {"refused": {"kind": kind, "message": message, "remediation": null}}})
 }
 
-/// An op's result, or a body's end: CYFR's failure of `kind`, after the
-/// request was sent.
+/// An op's result, or a body's end: the failure of `kind` of a request done
+/// or begun.
 fn failed(kind: &str, message: &str) -> Value {
     json!({"err": {"failed": {"kind": kind, "message": message, "remediation": null}}})
 }
@@ -567,11 +567,13 @@ fn a_pin_naming_another_origin_than_the_urls_or_one_prima_would_not_read_is_refu
 }
 
 #[test]
-fn the_relays_refusal_of_a_pinned_request_fails_it_and_is_reported_once_when_cyfr_records_its_kind()
-{
+fn the_relays_refusal_of_a_pinned_request_refuses_it_and_is_reported_once_when_cyfr_records_its_kind()
+ {
     // The relay's service end decides a pinned request's method, scheme,
-    // headers, size, rate and address; the runner records each of its
-    // refusals CYFR records, through the request's watcher.
+    // headers, size, rate and address before it connects: nothing was
+    // done, so each is refused. An answer past its size was begun, and
+    // fails. The runner records each of its refusals CYFR records, through
+    // the request's watcher.
     const CODES: [&str; 8] = [
         "method_blocked",
         "scheme_blocked",
@@ -613,7 +615,12 @@ fn the_relays_refusal_of_a_pinned_request_fails_it_and_is_reported_once_when_cyf
     let ran = completed(&service, &job);
     let mut recorded = Vec::new();
     for (index, (code, (message, records))) in CODES.iter().zip(&expected).enumerate() {
-        assert_eq!(*ran.result(index), failed(code, message), "{code}");
+        let answered = if *code == "response_too_large" {
+            failed(code, message)
+        } else {
+            refused(code, message)
+        };
+        assert_eq!(*ran.result(index), answered, "{code}");
         if *records {
             recorded.push(denial(code, message));
         }
@@ -896,11 +903,13 @@ fn a_pin_code_off_the_roster_or_a_transports_code_fails_the_request_as_the_http_
 }
 
 #[test]
-fn each_pin_code_the_relay_ends_a_fetch_with_fails_it_as_that_refused_pin_and_reports_nothing() {
-    // CYFR decides the send again at the relay's own ask. Its refusal there
-    // is the reagent's and recorded by CYFR already; a pin the service
-    // could not take (`unavailable`, `lost`, `elsewhere`, `expired`) is the
-    // runner's own refusal, of a type CYFR records none of.
+fn each_pin_code_the_relay_ends_a_fetch_with_refuses_it_as_that_refused_pin_and_reports_nothing() {
+    // CYFR decides the send again at the relay's own ask, before it
+    // connects: nothing was done, so the request is refused, as the same
+    // pin refused at the runner's ask is. Its refusal there is the
+    // reagent's and recorded by CYFR already; a pin the service could not
+    // take (`unavailable`, `lost`, `elsewhere`, `expired`) is the runner's
+    // own refusal, of a type CYFR records none of.
     const CODES: [&str; 10] = [
         "pin_domain",
         "pin_denied",
@@ -948,7 +957,7 @@ fn each_pin_code_the_relay_ends_a_fetch_with_fails_it_as_that_refused_pin_and_re
     );
     let ran = completed(&service, &job);
     for (index, (code, (kind, message))) in CODES.iter().zip(&expected).enumerate() {
-        assert_eq!(*ran.result(index), failed(kind, message), "{code}");
+        assert_eq!(*ran.result(index), refused(kind, message), "{code}");
     }
     assert_eq!(pins(&service).len(), CODES.len());
     assert_eq!(service.frames_of("fetch").len(), CODES.len());
@@ -1621,10 +1630,10 @@ fn a_run_keeps_its_latest_eight_redirects_the_oldest_forgotten_first() {
 }
 
 #[test]
-fn the_relays_metadata_refusal_of_a_hop_fails_it_private_ip_blocked_and_is_reported_once() {
+fn the_relays_metadata_refusal_of_a_hop_refuses_it_private_ip_blocked_and_is_reported_once() {
     // The relay's connection, not the runner, refuses a metadata address
-    // however CYFR pinned it, and ends the fetch the runner sent with its
-    // code.
+    // however CYFR pinned it, before it connects, and ends the fetch the
+    // runner sent with its code.
     let latest = at("/latest");
     let mut service = Service::start();
     let job = in_turn(vec![get(&latest), get(&latest)]);
@@ -1642,7 +1651,7 @@ fn the_relays_metadata_refusal_of_a_hop_fails_it_private_ip_blocked_and_is_repor
     let ran = completed(&service, &job);
     assert_eq!(
         *ran.result(1),
-        failed("private_ip_blocked", words::SERVICE_METADATA)
+        refused("private_ip_blocked", words::SERVICE_METADATA)
     );
     assert_eq!(
         pins(&service)[1],
@@ -1764,7 +1773,8 @@ fn an_attached_answer_sealed_for_another_call_reads_as_no_answer() {
 }
 
 #[test]
-fn cyfrs_refusal_of_an_attached_request_is_its_own_type_and_sentence_and_recorded_by_cyfr_alone() {
+fn cyfrs_refusal_of_an_attached_request_is_refused_in_its_own_type_and_sentence_and_recorded_by_cyfr_alone()
+ {
     let mut service = Service::start();
     let job = in_turn(vec![attached(&at("/v1/charge"))]);
     service.assign_fetching(
@@ -1785,10 +1795,52 @@ fn cyfrs_refusal_of_an_attached_request_is_its_own_type_and_sentence_and_recorde
     let ran = completed(&service, &job);
     assert_eq!(
         *ran.result(0),
-        failed("connection_not_granted", "The connection is not granted.")
+        refused("connection_not_granted", "The connection is not granted.")
     );
     assert!(denials(&service).is_empty());
     assert_eq!(ran.http_statuses(), [json!("error")]);
+}
+
+#[test]
+fn an_attached_request_cyfr_refuses_for_an_expired_grant_is_refused_and_one_it_began_and_failed_fails()
+ {
+    // CYFR checks the grant before it makes the request: nothing was done.
+    // Its `error` frame is of a request it made: done or begun.
+    let mut service = Service::start();
+    let job = in_turn(vec![attached(&at("/expired")), attached(&at("/begun"))]);
+    service.assign_fetching(
+        &job,
+        Box::new(standard),
+        by_path(|path, fetch, job| {
+            if path == "/expired" {
+                vec![
+                    support::attached_refusal(
+                        job,
+                        call_id(fetch),
+                        "grant_expired",
+                        "The grant for this account has expired; grant it again.",
+                    ),
+                    Upstream::End(Some("refused")),
+                ]
+            } else {
+                let error = json!({"type": "timeout", "message": "HTTP request timed out"});
+                vec![
+                    Upstream::Frame(sealed(fetch, job, 0, "error", error.to_string().as_bytes())),
+                    Upstream::End(None),
+                ]
+            }
+        }),
+    );
+    let ran = completed(&service, &job);
+    assert_eq!(
+        *ran.result(0),
+        refused(
+            "grant_expired",
+            "The grant for this account has expired; grant it again."
+        )
+    );
+    assert_eq!(*ran.result(1), failed("timeout", "HTTP request timed out"));
+    assert!(denials(&service).is_empty());
 }
 
 #[test]
@@ -1856,7 +1908,7 @@ fn a_credential_or_framing_or_override_header_is_refused_by_shape_beside_a_conne
     }
     assert_eq!(
         *ran.result(cases.len()),
-        failed("invalid_request", words::SERVICE_HEADER)
+        refused("invalid_request", words::SERVICE_HEADER)
     );
     let sent = service.frames_of("fetch");
     assert_eq!(sent.len(), 1);
@@ -1891,7 +1943,7 @@ fn a_connection_that_names_no_need_is_refused_unsent_and_unreported() {
 }
 
 #[test]
-fn an_attached_request_the_relay_refuses_fails_as_its_rule_says_naming_the_host_asked_and_is_reported()
+fn an_attached_request_the_relay_refuses_is_refused_as_its_rule_says_naming_the_host_asked_and_is_reported()
  {
     // D5 (a) keeps the asked host in the reagent's words and the report,
     // for an attached request too.
@@ -1916,9 +1968,9 @@ fn an_attached_request_the_relay_refuses_fails_as_its_rule_says_naming_the_host_
     let domain = words::service_domain(HOST);
     assert_eq!(
         *ran.result(0),
-        failed("method_blocked", words::SERVICE_METHOD)
+        refused("method_blocked", words::SERVICE_METHOD)
     );
-    assert_eq!(*ran.result(1), failed("domain_blocked", &domain));
+    assert_eq!(*ran.result(1), refused("domain_blocked", &domain));
     assert_eq!(
         denials(&service),
         [
@@ -1937,7 +1989,7 @@ fn an_attached_answer_lost_or_uncertain_leaves_the_runner_unclean_and_one_refuse
         ("lost", failed("http_error", words::HTTP_FAILED), false),
         (
             "method_blocked",
-            failed("method_blocked", words::SERVICE_METHOD),
+            refused("method_blocked", words::SERVICE_METHOD),
             true,
         ),
     ] {
@@ -2053,7 +2105,7 @@ fn an_attached_refusal_is_verified_as_it_arrives_within_its_headers_window() {
     let ran = completed(&service, &job);
     assert_eq!(
         *ran.result(0),
-        failed("connection_not_granted", "Not granted.")
+        refused("connection_not_granted", "Not granted.")
     );
     assert_eq!(*ran.result(1), failed("http_error", words::HTTP_FAILED));
 }
@@ -2134,6 +2186,163 @@ fn an_attached_answers_error_frame_keeps_cyfrs_type_and_sentence() {
         failed("http_error", "The upstream reset the connection.")
     );
     assert!(denials(&service).is_empty());
+}
+
+#[test]
+fn a_close_names_each_call_whose_answer_never_came_and_each_fetch_whose_end_never_came() {
+    // What the attempt cannot know the effect of, in its whole close: each
+    // fetch whose end had not arrived, a pinned one by its pin and an
+    // attached one by its call id; none for a fetch whose end arrived. The
+    // probe reads the one chunk its upstream sends and drops the body.
+    let read_in_part = |op: Value, ended: bool| {
+        let mut service = Service::start();
+        let job = in_turn(vec![with(op, json!({"read": 3, "end": false}))]);
+        service.assign_fetching(
+            &job,
+            pinning(),
+            Box::new(move |fetch, job| {
+                let mut answer = match fetch["call_id"].as_str() {
+                    Some(_) => {
+                        let head = json!({"status": 200, "headers": []}).to_string();
+                        vec![
+                            Upstream::Frame(sealed(fetch, job, 0, "head", head.as_bytes())),
+                            Upstream::Frame(sealed(fetch, job, 1, "chunk", b"one")),
+                        ]
+                    }
+                    None => vec![Upstream::Head(200, Vec::new(), b"one".to_vec())],
+                };
+                if ended {
+                    answer.push(Upstream::End(None));
+                }
+                answer
+            }),
+        );
+        let _ = completed(&service, &job);
+        (service, job)
+    };
+    let read = json!({"ok": {"fetched": {"status": 200, "headers": [], "body": "b25l",
+                                         "length": 3, "end": null}}});
+    let (pinned, job) = read_in_part(get(&at("/events")), false);
+    let close = whole_close(&pinned);
+    assert_eq!(
+        close,
+        closed(
+            &job,
+            &close,
+            json!([read]),
+            json!([{"key": "pin_1", "op": "fetch"}])
+        )
+    );
+    let (attached, job) = read_in_part(attached(&at("/events")), false);
+    let call_id = attached.frames_of("fetch")[0]["call_id"].clone();
+    let close = whole_close(&attached);
+    assert_eq!(
+        close,
+        closed(
+            &job,
+            &close,
+            json!([read]),
+            json!([{"key": call_id, "op": "fetch"}])
+        )
+    );
+    let (whole, job) = read_in_part(get(&at("/events")), true);
+    let close = whole_close(&whole);
+    assert_eq!(close, closed(&job, &close, json!([read]), json!([])));
+
+    // In one run, as SOP1's integration test runs it: an emit, a call
+    // never asked again, whose answer never came, named by the nonce its
+    // header carried; the probe goes on, and its fetch's end never comes.
+    let mut service = Service::start();
+    let job = in_turn(vec![
+        json!({"emit": r#"{"type":"stream.opening"}"#}),
+        with(get(&at("/events")), json!({"read": 3, "end": false})),
+    ]);
+    let mut pins = pinning();
+    service.assign_fetching(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "push_deltas" => Reply::Dropped,
+            _ => pins(call, job),
+        }),
+        Box::new(|_fetch, _job| vec![Upstream::Head(200, Vec::new(), b"one".to_vec())]),
+    );
+    let _ = completed(&service, &job);
+    let emitted = service.calls_of("push_deltas");
+    assert_eq!(emitted.len(), 1, "{:?}", service.ops());
+    let close = whole_close(&service);
+    assert_eq!(
+        close,
+        closed(
+            &job,
+            &close,
+            json!([{"err": {"uncertain": "push_deltas"}}, read]),
+            json!([
+                {"key": nonce_of(&emitted[0]), "op": "push_deltas"},
+                {"key": "pin_1", "op": "fetch"}
+            ])
+        )
+    );
+}
+
+#[test]
+fn a_run_whose_budget_ends_while_a_call_never_asked_again_waits_names_that_call_in_its_fail() {
+    // The read's answer never comes and the run's budget ends while it
+    // waits: the call is named by the nonce it was posted under, though
+    // the runner stopped waiting for it.
+    let mut service = Service::start();
+    let mut job = in_turn(vec![json!({"read": "notes/a.txt"})]);
+    job.timeout_ms = 2_000;
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "storage" => Reply::Silent,
+            _ => standard(call, job),
+        }),
+    );
+    let ended = loop {
+        let line = service.line(SOON);
+        if line["type"] != "event" {
+            break line;
+        }
+    };
+    assert_eq!(ended["type"], "complete", "{ended}");
+    let read = service.calls_of("storage");
+    assert_eq!(read.len(), 1, "{:?}", service.ops());
+    let fail = service.calls_of("fail");
+    assert_eq!(fail.len(), 1, "{:?}", service.ops());
+    assert_eq!(
+        fail[0].args,
+        json!({"outcome": {"attempt": job.attempt, "execution_id": job.execution_id, "fence": 2,
+                           "abandoned": true, "status": "failed",
+                           "error": words::timeout(job.timeout_ms),
+                           "uncertain": [{"key": nonce_of(&read[0]), "op": "storage"}]}})
+    );
+}
+
+/// The whole args of the attempt's one `complete`.
+fn whole_close(service: &Service) -> Value {
+    let complete = service.calls_of("complete");
+    assert_eq!(complete.len(), 1, "{:?}", service.ops());
+    complete[0].args.clone()
+}
+
+/// The close of `job` completed with the probe's `results`, naming
+/// `uncertain`; its time is the one `close` measured, a number.
+fn closed(job: &Job, close: &Value, results: Value, uncertain: Value) -> Value {
+    let millis = close["outcome"]["output"]["millis"].clone();
+    assert!(millis.is_u64(), "{close}");
+    json!({"outcome": {"attempt": job.attempt, "execution_id": job.execution_id, "fence": 2,
+                       "output": {"results": results, "millis": millis},
+                       "status": "completed", "uncertain": uncertain}})
+}
+
+/// The nonce a call's signed header carried.
+fn nonce_of(call: &support::Call) -> String {
+    call.header
+        .split(' ')
+        .find_map(|token| token.strip_prefix("nonce="))
+        .expect("the header's nonce")
+        .to_owned()
 }
 
 #[test]
@@ -2255,7 +2464,7 @@ fn an_attempt_waits_for_a_watchers_report_before_it_completes() {
     let ran = completed(&service, &job);
     assert_eq!(
         *ran.result(0),
-        failed("method_blocked", words::SERVICE_METHOD)
+        refused("method_blocked", words::SERVICE_METHOD)
     );
     let ops = service.ops();
     let answered = ops.iter().position(|op| op == "answered:record_denial");

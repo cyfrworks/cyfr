@@ -8,8 +8,7 @@
         "max_request_size": 1048576,
         "max_response_size": 5242880,
         "rate_limit": { "requests": 100, "window": "1m" },
-        "max_concurrent_tasks": 30,
-        "batch_timeout": "5m"
+        "max_concurrent_tasks": 30
       },
       "edges": {
         "@ingress": {},
@@ -119,8 +118,7 @@
         "max_request_size": 1048576,
         "max_response_size": 5242880,
         "rate_limit": { "requests": 100, "window": "1m" },
-        "max_concurrent_tasks": 10,
-        "batch_timeout": "5m"
+        "max_concurrent_tasks": 10
       },
       "edges": {}
     }

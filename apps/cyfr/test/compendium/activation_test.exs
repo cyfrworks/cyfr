@@ -145,8 +145,7 @@ defmodule Compendium.ActivationTest do
                "max_request_size" => 1,
                "max_response_size" => 1,
                "rate_limit" => %{"requests" => 1, "window" => "1m"},
-               "max_concurrent_tasks" => 1,
-               "batch_timeout" => "30s"
+               "max_concurrent_tasks" => 1
              },
              "edges" => %{}
            }}

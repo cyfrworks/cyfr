@@ -108,7 +108,7 @@ defmodule PrismWeb.ShellProgramsTest do
       %{
         "id" => "main",
         "tincture" => "t:local.markets",
-        "postures" => %{"desk" => %{"apps" => []}}
+        "postures" => %{"desk" => %{"tinctures" => []}}
       }
     ]
 

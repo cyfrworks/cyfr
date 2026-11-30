@@ -346,7 +346,7 @@ defmodule Sanctum.Consent.Normalize do
   }
   @subset_kinds ~w(egress storage tools limits)
   @limit_integers ~w(max_memory_bytes max_request_size max_response_size max_concurrent_tasks)
-  @limit_durations ~w(timeout batch_timeout)
+  @limit_durations ~w(timeout)
 
   @doc false
   # A narrowing, per consent-graph node: a record of the kinds whose
@@ -466,7 +466,7 @@ defmodule Sanctum.Consent.Normalize do
     do: {:error, {tag, :subset, "#{node} #{kind} must be a record"}}
 
   # The limits in `Prima.Limits`' own vocabulary: four non-negative
-  # integers, two exact durations and the rate limit's `requests` and
+  # integers, an exact duration and the rate limit's `requests` and
   # `window`, each optional.
   defp subset_limits(node, record, tag) when is_map(record) and not is_struct(record) do
     record
