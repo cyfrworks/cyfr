@@ -1130,14 +1130,18 @@ def test_sibling_survives(stack, plane):
            "cleanup: the sibling's runner survives the spinner's end", stack.runner_processes())
     wait_until(lambda: stack.runners()["idle"] >= 1, 10, "the sibling's runner to be idle for its athanor")
     # The spinner's runner stopped its guest, so its completion is unclean
-    # and reported once; the sibling's is clean and reported to no one.
+    # and reported once; the sibling's is clean and reported to no one. The
+    # plane is the suite's, holding the reports of the cases before this
+    # one, so only reports naming this case's two attempts are counted.
     exit_reports(plane, spinner, 10)
     time.sleep(0.5)
-    exited = plane.seen("runner_exited")
-    expect(len(exited) == 1 and exited[0]["attempts"] == [spinner["attempt"]]
-           and exited[0]["args"]["runner"] == spin_runner["runner"] and exited[0]["t"] > fail["answered_t"],
+    spun = [r for r in plane.seen("runner_exited") if spinner["attempt"] in r["attempts"]]
+    echoed = [r for r in plane.seen("runner_exited") if sibling["attempt"] in r["attempts"]]
+    expect(len(spun) == 1 and spun[0]["attempts"] == [spinner["attempt"]]
+           and spun[0]["args"]["runner"] == spin_runner["runner"] and spun[0]["answered"] == "ok"
+           and spun[0]["t"] > fail["answered_t"] and echoed == [],
            "settlement: the spinner's unclean completion was reported once, naming its closed attempt, and nothing "
-           "reported the sibling", exited)
+           "reported the sibling", plane.seen("runner_exited"))
     os_cleanup(stack, spin_runner, "cleanup")
 
 
