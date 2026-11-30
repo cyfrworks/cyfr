@@ -118,13 +118,13 @@ defmodule Sanctum.Providers.ShareTest do
         assert {op.kind, op.planes, op.consent, op.scope} ==
                  {:read, [:external, :in_chain], nil, nil}
 
-        assert Sanctum.Catalog.in_chain_reachable?("share", action), action
+        assert Sanctum.Catalog.chain_reachable?("share", action), action
       end
 
       for action <- @writes do
         op = operation(action)
         assert {op.planes, op.consent, op.scope} == {[:external], :interactive, nil}, action
-        refute Sanctum.Catalog.in_chain_reachable?("share", action), action
+        refute Sanctum.Catalog.chain_reachable?("share", action), action
       end
 
       assert operation("list").args == [] and operation("offered").args == []

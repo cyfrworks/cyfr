@@ -12,7 +12,7 @@ defmodule Sanctum.Context do
   auth_method, authenticated).
 
   `request_id` is the ingress request and the only correlation key. It
-  survives into a WASM closure unchanged, so every call a running component
+  survives into a WASM closure unchanged, so every call a running reagent
   makes is attributable to the request that started it — which is what lets
   `Arca.McpLog` show a chain as one group.
 

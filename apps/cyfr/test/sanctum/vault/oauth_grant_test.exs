@@ -810,11 +810,15 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       wasm = Cyfr.Test.Guests.wasm(:reagent)
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, wasm, %{
-          name: "grant-bound",
-          version: "1.0.0",
-          type: "reagent"
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          wasm,
+          %{
+            name: "grant-bound",
+            version: "1.0.0"
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       view = idp_entry!(ctx, "G2")
 

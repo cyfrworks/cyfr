@@ -762,7 +762,7 @@ defmodule Sanctum.Webhook do
   # Existence only; the ref is stored as given and still resolves per
   # delivery, matching update semantics for reagents.
   #
-  # The row is read through the component-facts port
+  # The row is read through the entry-facts port
   # (`Sanctum.Consent.Components`), which answers the exact version a
   # pinned ref names and the newest otherwise — so a pinned target whose
   # own version is gone is refused rather than admitted on its name.

@@ -31,7 +31,7 @@ defmodule Sanctum.ProvisioningTest do
     Map.put(claim, :slot, :none)
   end
 
-  @valid_wasm Cyfr.Test.Guests.wasm(:catalyst)
+  @valid_wasm Cyfr.Test.Guests.wasm(:reagent)
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -78,17 +78,15 @@ defmodule Sanctum.ProvisioningTest do
     {:ok, bundle_dir: bundle_dir}
   end
 
-  # A bundled catalyst with no published dependencies.
+  # A bundled reagent with no published dependencies.
   defp write_bundle!(bundle_dir, opts \\ []) do
     src = Path.join([bundle_dir, "local", "r", "foo", "1.0.0"])
-    File.mkdir_p!(src)
-    File.write!(Path.join(src, "catalyst.wasm"), @valid_wasm)
+    Cyfr.Test.Guests.lay!(src, :reagent)
 
     manifest =
       %{
         "name" => "foo",
         "version" => "1.0.0",
-        "type" => "catalyst",
         "caps" => %{"egress" => %{"domains" => []}}
       }
       |> maybe_deps(Keyword.get(opts, :deps))
@@ -103,7 +101,7 @@ defmodule Sanctum.ProvisioningTest do
 
   defp maybe_needs(manifest, nil), do: manifest
 
-  # The catalyst's egress names the hosts its needs call.
+  # The reagent's egress names the hosts its needs call.
   defp maybe_needs(manifest, needs) do
     hosts = needs |> Map.values() |> Enum.flat_map(& &1["hosts"]) |> Enum.uniq()
 
@@ -307,24 +305,22 @@ defmodule Sanctum.ProvisioningTest do
     :ok = Arca.put(Sanctum.Context.actor(in_athanor), version_dir ++ ["scratch.txt"], "x")
     assert {:ok, true} = Arca.Overlay.edited?(Sanctum.Context.actor(in_athanor), version_dir)
 
-    # The next release ships a second bundled catalyst.
+    # The next release ships a second bundled reagent.
     src = Path.join([bundle_dir, "local", "r", "fresh", "1.0.0"])
-    File.mkdir_p!(src)
-    File.write!(Path.join(src, "catalyst.wasm"), @valid_wasm)
+    Cyfr.Test.Guests.lay!(src, :reagent)
 
     File.write!(
       Path.join(src, "cyfr-manifest.json"),
       Jason.encode!(%{
         "name" => "fresh",
         "version" => "1.0.0",
-        "type" => "catalyst",
         "caps" => %{"egress" => %{"domains" => []}}
       })
     )
 
     assert :ok = Filler.sync_seeds()
 
-    # The edit survives the release, and the new catalyst is only offered.
+    # The edit survives the release, and the new reagent is only offered.
     assert Arca.Overlay.unit_status(Sanctum.Context.actor(in_athanor), version_dir) ==
              {:ok, :shipped}
 
@@ -346,7 +342,7 @@ defmodule Sanctum.ProvisioningTest do
 
     # Pulling it gives the athanor a row AND a baseline profile — invocable
     # without a human walking the consent sheet.
-    assert {:ok, %{component_ref: "r:local.fresh:1.0.0"}} =
+    assert {:ok, %{entry_ref: "r:local.fresh:1.0.0"}} =
              Filler.install_shipped(in_athanor, "r:local.fresh")
 
     assert Arca.Overlay.unit_status(Sanctum.Context.actor(in_athanor), fresh_dir) ==
@@ -378,12 +374,12 @@ defmodule Sanctum.ProvisioningTest do
     in_athanor = %{ctx | athanor_id: athanor.id}
     {:ok, _filled} = Provisioning.provision(athanor, in_athanor)
 
-    assert {:ok, %{component_ref: ref}} =
+    assert {:ok, %{entry_ref: ref}} =
              Filler.install_shipped(in_athanor, "r:local.foo")
 
     # The walk skips it as `:already_bootstrapped` the second time. That is
     # not this install failing — the consent it asked for is there.
-    assert {:ok, %{component_ref: ^ref}} =
+    assert {:ok, %{entry_ref: ^ref}} =
              Filler.install_shipped(in_athanor, "r:local.foo")
   end
 
@@ -448,15 +444,13 @@ defmodule Sanctum.ProvisioningTest do
 
     defp ship_foo!(bundle_dir, version) do
       src = Path.join([bundle_dir, "local", "r", "foo", version])
-      File.mkdir_p!(src)
-      File.write!(Path.join(src, "catalyst.wasm"), @valid_wasm)
+      Cyfr.Test.Guests.lay!(src, :reagent)
 
       File.write!(
         Path.join(src, "cyfr-manifest.json"),
         Jason.encode!(%{
           "name" => "foo",
           "version" => version,
-          "type" => "catalyst",
           "caps" => %{"egress" => %{"domains" => []}}
         })
       )
@@ -486,7 +480,7 @@ defmodule Sanctum.ProvisioningTest do
       person_revokes!(ctx, @foo)
       ship_foo!(bundle_dir, "1.1.0")
 
-      assert {:ok, %{component_ref: "r:local.foo:1.1.0"}} =
+      assert {:ok, %{entry_ref: "r:local.foo:1.1.0"}} =
                Filler.install_shipped(ctx, "r:local.foo:1.1.0")
 
       stays_revoked!(ctx)
@@ -506,15 +500,13 @@ defmodule Sanctum.ProvisioningTest do
       # pulled, so the fill fails and is tried again.
       write_bundle!(bundle_dir)
       bar = Path.join([bundle_dir, "local", "r", "bar", "1.0.0"])
-      File.mkdir_p!(bar)
-      File.write!(Path.join(bar, "catalyst.wasm"), @valid_wasm)
+      Cyfr.Test.Guests.lay!(bar, :reagent)
 
       File.write!(
         Path.join(bar, "cyfr-manifest.json"),
         Jason.encode!(%{
           "name" => "bar",
           "version" => "1.0.0",
-          "type" => "catalyst",
           "caps" => %{"egress" => %{"domains" => []}},
           "dependencies" => %{"static" => ["r:someone.elsewhere"]}
         })
@@ -715,7 +707,7 @@ defmodule Sanctum.ProvisioningTest do
   defp shipped_canvas!(bundle_dir) do
     canvas = Path.join([bundle_dir, "local", "t", "canvas"])
     File.mkdir_p!(Path.dirname(canvas))
-    File.cp_r!(Path.expand("../../../../seed/components/tinctures/local/canvas", __DIR__), canvas)
+    File.cp_r!(Path.expand("../../../../seed/entries/local/t/canvas", __DIR__), canvas)
     "t:local.canvas:" <> Cyfr.Test.SeedBundle.local_unit!("t", "canvas").version
   end
 
@@ -870,12 +862,12 @@ defmodule Sanctum.ProvisioningTest do
   end
 
   # The whole shipped seed, where the other cases use reduced bundles: a
-  # later seed one of whose components declares an optional dependency the
+  # later seed one of whose entries declares an optional dependency the
   # seed does not ship holds the first walk back, and this goes red.
   test "with the real shipped seed, the shipped canvas is granted when the sign-in answers, " <>
          "before any background fill has walked",
        %{bundle_dir: bundle_dir} do
-    File.cp_r!(Path.expand("../../../../seed/components", __DIR__), bundle_dir)
+    File.cp_r!(Path.expand("../../../../seed/entries", __DIR__), bundle_dir)
 
     canvas =
       "t:local.canvas:" <> Cyfr.Test.SeedBundle.local_unit!("t", "canvas").version
@@ -980,7 +972,7 @@ defmodule Sanctum.ProvisioningTest do
     @foo "r:local.foo"
     @unanswered "#{@foo}: Shares is unavailable — retry shortly"
 
-    # The bundled catalyst's one need attaches an openai.com key, which a
+    # The bundled reagent's one need attaches an openai.com key, which a
     # shared key can meet.
     @needs %{
       "api_key" => %{
@@ -1007,7 +999,7 @@ defmodule Sanctum.ProvisioningTest do
     defp back!(table),
       do: Arca.Repo.query!("ALTER TABLE #{table}_unavailable RENAME TO #{table}")
 
-    # The catalyst's head consent and its binding rows, as stored.
+    # The reagent's head consent and its binding rows, as stored.
     defp foo_head(athanor_id) do
       actor = Prima.Actor.in_athanor(athanor_id)
       {:ok, [profile]} = Arca.ProfileStorage.list_for_source(actor, @foo)
@@ -1039,7 +1031,7 @@ defmodule Sanctum.ProvisioningTest do
       back!("shares")
 
       # The athanor the admission minted had its fill stopped at the
-      # consent mint, with nothing minted for the catalyst; the row, the
+      # consent mint, with nothing minted for the reagent; the row, the
       # claim and the log name the source and the refusal's own sentence.
       assert {:ok, :failed} = first
       {:ok, failed} = Athanors.get(athanor_id)
@@ -1058,7 +1050,7 @@ defmodule Sanctum.ProvisioningTest do
                Arca.ProfileStorage.list_for_source(Prima.Actor.in_athanor(athanor_id), @foo)
 
       # The next sign-in tries the fill again at once, and with the store
-      # answering the catalyst is minted bound to the share.
+      # answering the reagent is minted bound to the share.
       assert {:ok, :ready} =
                Fill.settled!(athanor_id, fn -> Provisioning.after_sign_in(user.id) end)
 
@@ -1089,7 +1081,7 @@ defmodule Sanctum.ProvisioningTest do
     # head holds it; a store that cannot answer for the share decides
     # nothing, and a sync is a heal, so nothing is recorded on the row.
     @tag :capture_log
-    test "a boot's sync over a filled athanor that cannot read the share its catalyst binds " <>
+    test "a boot's sync over a filled athanor that cannot read the share its reagent binds " <>
            "changes nothing, and says the next sync tries again",
          %{bundle_dir: bundle_dir} do
       write_bundle!(bundle_dir, needs: @needs)
@@ -1797,15 +1789,14 @@ defmodule Sanctum.ProvisioningTest do
 
     defp ship_revisable!(ctx, version, caps) do
       {:ok, _component} =
-        Arca.Test.UnitFixtures.ship_and_register!(ctx, "catalyst", "local", "revised", version,
+        Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "revised", version,
           manifest: %{
             "name" => "revised",
-            "type" => "catalyst",
             "version" => version,
             "publisher" => "local",
             "caps" => caps
           },
-          wasm: Cyfr.Test.Guests.wasm(:catalyst)
+          wasm: Cyfr.Test.Guests.wasm(:reagent)
         )
 
       :ok
@@ -1998,7 +1989,7 @@ defmodule Sanctum.ProvisioningTest do
     assert msg =~ "local"
 
     assert {:ok, ref} = Compendium.Pull.oci_reference_for(ctx, "r:someone.thing:1.2.3")
-    assert ref =~ "someone/catalysts/thing:1.2.3"
+    assert ref =~ "someone/r/thing:1.2.3"
     assert {:error, _} = Compendium.Pull.oci_reference_for(ctx, "nonsense")
   end
 end

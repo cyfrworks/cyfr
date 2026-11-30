@@ -20,7 +20,7 @@ defmodule Sanctum.Dispatch do
 
   Who may run an operation is decided once, here, and the answer has
   three arms. A guest-planed context with no Authority is denied every
-  operation: a component reaches nothing by itself. A guest-planed
+  operation: a reagent reaches nothing by itself. A guest-planed
   context with an Authority reaches the in-chain set — the actions whose
   annotation names the `:in_chain` plane, derived from the declarations
   and nothing else — and only through `Sanctum.Authority.step/4`, the
@@ -108,7 +108,7 @@ defmodule Sanctum.Dispatch do
 
   @doc """
   Call a tool from the **external plane** — an ingress outside any running
-  component: the HTTP MCP surface, console LiveViews, the CLI.
+  reagent: the HTTP MCP surface, console LiveViews, the CLI.
 
   A context that has entered a guest closure is rejected here regardless of
   its permissions: whichever entry it reaches, a guest-planed context can
@@ -1273,7 +1273,7 @@ defmodule Sanctum.Dispatch do
   tool `name`'s handler stopped once it may have acted, by how it stopped:
   `"Tool <name> crashed; its outcome is unknown"`, and likewise for
   `:exited`, `:cancelled` and `:timed_out`. Its one definition: the gate
-  answers with it and the component guide quotes it.
+  answers with it and the reagent guide quotes it.
   """
   @spec uncertain_message(String.t(), :crashed | :exited | :cancelled | :timed_out) ::
           String.t()

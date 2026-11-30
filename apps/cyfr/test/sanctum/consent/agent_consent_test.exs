@@ -38,12 +38,12 @@ defmodule Sanctum.Consent.AgentConsentTest do
     Arca.Cache.init()
     Cyfr.Test.Sandbox.setup!(tags)
 
-    seed = Cyfr.Test.SeedBundle.lay!(~w(claude gemini files http))
+    seed = Cyfr.Test.SeedBundle.lay!(~w(openai openrouter files http))
 
-    # The seed's own crew: one member on a catalyst the soul does not run
-    # on, and two on programs.
+    # The seed's own crew: one member on a brain the soul does not run on,
+    # and two on programs.
     for {name, brain} <- [
-          {"explorer", [catalyst_ref: "r:local.gemini", model: "gemini-pro-latest"]},
+          {"explorer", [brain_ref: "r:local.openrouter", model: "openrouter/auto"]},
           {"claude-code", [program: "claude", model: "opus"]},
           {"openai-codex", [program: "openai-codex", model: "gpt-6.1-sol"]}
         ],
@@ -68,23 +68,22 @@ defmodule Sanctum.Consent.AgentConsentTest do
     edge
   end
 
-  defp bind_claude!(ctx) do
+  defp bind_openai!(ctx) do
     {:ok, entry} =
       Sanctum.TestContext.create_vault(ctx, %{
-        name: "claude key",
+        name: "openai key",
         kind: "api_key",
-        # The provider claude's need names; the shipped claude reads its
-        # key itself, so the entry is disclosed.
-        provider_hint: "anthropic.com",
-        fields: %{"ANTHROPIC_API_KEY" => "sk-test"},
-        destination: %{"hosts" => ["api.anthropic.com"]},
-        disclose: true
+        # The provider the shipped openai's need names; CYFR attaches the
+        # key to its calls to the need's host.
+        provider_hint: "openai.com",
+        fields: %{"OPENAI_API_KEY" => "sk-test"},
+        destination: %{"hosts" => ["api.openai.com"]}
       })
 
-    {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.claude"})
+    {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.openai"})
 
     decisions = %{
-      ref: "r:local.claude",
+      ref: "r:local.openai",
       bindings: [%{need: "api_key", entry_id: entry.id}]
     }
 
@@ -121,7 +120,7 @@ defmodule Sanctum.Consent.AgentConsentTest do
     {:ok, %{minted: minted, skipped: skipped}} = Bootstrap.run(ctx)
     assert @soul in minted
 
-    for brain <- ~w(r:local.claude r:local.gemini) do
+    for brain <- ~w(r:local.openai r:local.openrouter) do
       assert Enum.find_index(minted, &(&1 == brain)) < Enum.find_index(minted, &(&1 == @soul))
     end
 
@@ -143,12 +142,12 @@ defmodule Sanctum.Consent.AgentConsentTest do
     # call runs under the brain's own grant, which each shipped brain holds
     # with its own destination.
     nodes = Map.keys(Jason.decode!(head.resolved_policy)["nodes"])
-    refute "r:local.claude" in nodes or "r:local.gemini" in nodes
+    refute "r:local.openai" in nodes or "r:local.openrouter" in nodes
     assert refs == []
 
     for {brain, host} <- [
-          {"r:local.claude", "api.anthropic.com"},
-          {"r:local.gemini", "generativelanguage.googleapis.com"}
+          {"r:local.openai", "api.openai.com"},
+          {"r:local.openrouter", "openrouter.ai"}
         ] do
       {:ok, own} = Opus.authority_for(ctx, :default, brain)
       assert own.source_ref == brain
@@ -164,7 +163,7 @@ defmodule Sanctum.Consent.AgentConsentTest do
     # The grant's own ingress carries the catalog actions its list names,
     # expanded; a hand's actions are an edge, not actions.
     ingress = edge!(head.resolved_policy, @soul, "@ingress")
-    assert "component.list" in ingress.tools and "aqua.list" in ingress.tools
+    assert "entry.list" in ingress.tools and "aqua.list" in ingress.tools
     refute Enum.any?(ingress.tools, &String.starts_with?(&1, "files."))
 
     assert {:ok, %{minted: [], revised: []}} = Bootstrap.run(ctx)
@@ -182,7 +181,7 @@ defmodule Sanctum.Consent.AgentConsentTest do
     # as changed.
     write_agent!(ctx, "explorer", &%{&1 | model: "another-model"})
     write_agent!(ctx, "aqua", &%{&1 | member: "explorer"})
-    assert {:ok, %{catalyst_ref: "r:local.gemini"}} = AquaAgent.get(ctx, "aqua")
+    assert {:ok, %{brain_ref: "r:local.openrouter"}} = AquaAgent.get(ctx, "aqua")
     assert ShapeDerivation.live_digest(ctx, @soul) == {:ok, head.shape_digest}
     assert {:ok, []} = ShapeDiff.compute(ctx, @soul, head.resolved_policy)
 
@@ -239,7 +238,7 @@ defmodule Sanctum.Consent.AgentConsentTest do
   test "a grant narrowed to fewer tools keeps the provider's search it does not untick",
        %{ctx: ctx} do
     {:ok, _} = Bootstrap.run(ctx)
-    _entry = bind_claude!(ctx)
+    _entry = bind_openai!(ctx)
     {_, head, _} = head!(ctx, @soul)
     tools = edge!(head.resolved_policy, @soul, "@ingress").tools
     assert "native_search" in tools and "aqua.list" in tools
@@ -264,7 +263,7 @@ defmodule Sanctum.Consent.AgentConsentTest do
   end
 
   # A catalog action the soul's list does not reach, of a tool no
-  # bundled catalyst serves, so granting it adds no dependency.
+  # bundled reagent serves, so granting it adds no dependency.
   defp ungranted_action(ctx) do
     {:ok, soul} = AquaAgent.get(ctx, "aqua")
     held = ShapeDerivation.expand_tools(soul.tools)
@@ -277,14 +276,15 @@ defmodule Sanctum.Consent.AgentConsentTest do
     end)
   end
 
-  # A brain CYFR does not ship is the person's to grant, as any component
+  # A reagent CYFR does not ship is the person's to grant, as any entry
   # they install: no walk grants it, and Aqua's grant, which names no
   # brain, is minted all the same. A person's own newer release of a
   # shipped brain is theirs too.
-  test "a brain CYFR does not ship, installed, is granted by no walk, and Aqua's grant is " <>
+  test "a reagent CYFR does not ship, installed, is granted by no walk, and Aqua's grant is " <>
          "minted all the same",
        %{ctx: ctx} do
-    Arca.Test.UnitFixtures.chat_catalyst!(ctx, "made")
+    unit = Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "made", "0.1.0")
+    {:ok, _} = Compendium.Registry.register_from_arca(ctx, unit)
 
     {:ok, %{minted: minted, skipped: skipped}} = Bootstrap.run(ctx)
     assert @soul in minted
@@ -297,22 +297,15 @@ defmodule Sanctum.Consent.AgentConsentTest do
   test "a shipped brain whose newest release is a person's own is granted by no walk",
        %{ctx: ctx} do
     unit =
-      Arca.Test.UnitFixtures.tenant_component!(ctx, "catalyst", "local", "claude", "9.0.0",
-        manifest: %{
-          "name" => "claude",
-          "type" => "catalyst",
-          "version" => "9.0.0",
-          "publisher" => "local",
-          "contracts" => [Prima.Model.chat_contract()]
-        },
-        wasm: Cyfr.Test.Guests.wasm(:catalyst)
+      Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "openai", "9.0.0",
+        manifest: %{"name" => "openai", "version" => "9.0.0", "publisher" => "local"}
       )
 
     {:ok, _} = Compendium.Registry.register_from_arca(ctx, unit)
 
     {:ok, %{minted: minted, skipped: skipped}} = Bootstrap.run(ctx)
     assert @soul in minted
-    assert {"r:local.claude", :not_vouched} in skipped
+    assert {"r:local.openai", :not_vouched} in skipped
   end
 
   test "the shape never reads the prompt", %{ctx: ctx} do
@@ -330,7 +323,7 @@ defmodule Sanctum.Consent.AgentConsentTest do
     {:ok, %{"created" => "scout"}} =
       Cyfr.Test.AquaTool.call(ctx, %{"action" => "create", "name" => "scout"})
 
-    write_agent!(ctx, "scout", &%{&1 | catalyst_ref: "r:local.gemini", model: "m"})
+    write_agent!(ctx, "scout", &%{&1 | brain_ref: "r:local.openrouter", model: "m"})
 
     {:ok, %{minted: [], revised: [], skipped: skipped}} = Bootstrap.run(ctx)
     assert {@soul, :already_bootstrapped} in skipped
@@ -350,8 +343,8 @@ defmodule Sanctum.Consent.AgentConsentTest do
     write_agent!(ctx, "aqua", &%{&1 | tools: ["explorer.search" | &1.tools]})
 
     # The soul consents through the walk: it selects the key the member
-    # bound on claude — a selection needs a bound lender.
-    bind_claude!(ctx)
+    # bound on openai — a selection needs a bound lender.
+    bind_openai!(ctx)
     {:ok, plan} = Plan.plan(ctx, %{ref: @soul})
     decisions = %{ref: @soul}
     assert {:ok, preview} = Commit.preview(ctx, decisions)
@@ -368,7 +361,7 @@ defmodule Sanctum.Consent.AgentConsentTest do
     {_, head, _} = head!(ctx, @soul)
     refute Map.has_key?(Jason.decode!(head.resolved_policy)["nodes"], "agent:local.explorer")
     ingress = edge!(head.resolved_policy, @soul, "@ingress")
-    assert "component.list" in ingress.tools
+    assert "entry.list" in ingress.tools
     refute Enum.any?(ingress.tools, &String.starts_with?(&1, "explorer."))
   end
 
@@ -404,8 +397,7 @@ defmodule Sanctum.Consent.AgentConsentTest do
 
     src = Path.join([seed_dir, "entries", "local", "r", "http", current])
     dest = Path.join([seed_dir, "entries", "local", "r", "http", "9.0.0"])
-    File.mkdir_p!(dest)
-    File.cp!(Path.join(src, "catalyst.wasm"), Path.join(dest, "catalyst.wasm"))
+    File.cp_r!(src, dest)
 
     manifest =
       src
@@ -436,13 +428,13 @@ defmodule Sanctum.Consent.AgentConsentTest do
 
     assert {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
     assert authority.source_ref == @soul
-    assert "component.list" in authority.resources.tools
+    assert "entry.list" in authority.resources.tools
     assert "aqua.list" in authority.resources.tools
-    refute Map.has_key?(authority.policy.nodes, "r:local.claude")
+    refute Map.has_key?(authority.policy.nodes, "r:local.openai")
 
-    # The person binds the key on claude; claude's own grant holds it.
-    entry = bind_claude!(ctx)
-    {:ok, own} = Opus.authority_for(ctx, :default, "r:local.claude")
+    # The person binds the key on openai; openai's own grant holds it.
+    entry = bind_openai!(ctx)
+    {:ok, own} = Opus.authority_for(ctx, :default, "r:local.openai")
     assert own.resources.vault.entry_id == entry.id
 
     # The revision a turn would pin is retrievable as it was.

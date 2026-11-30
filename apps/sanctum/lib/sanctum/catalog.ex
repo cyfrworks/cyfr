@@ -24,7 +24,7 @@ defmodule Sanctum.Catalog do
   one action touches (`action_declaration/1`). Before `load!/0` has written
   the table, every read of it here raises `Sanctum.Catalog.NotLoadedError`
   rather than answering a narrower roster: a shape derived from no table
-  at all would grant nothing and read as a component that asks for
+  at all would grant nothing and read as an entry that asks for
   nothing.
 
   Callers outside the gate are admitted through `Sanctum.Gate`, whose
@@ -688,7 +688,7 @@ defmodule Sanctum.Catalog do
   then, for a root call of a `server:tool`, the caller's API key's: a key
   narrowed to named tools is admitted only to the outside tools it lists
   (`Sanctum.ApiKey.admit_tool/2`); in a chain the tool is a dependency of
-  the root the key started, and its grant decides, as for a component's,
+  the root the key started, and its grant decides, as for a reagent's,
   then the storage reserve's: an outside call is not a read and takes no
   authority away, so while the reserve is depleted it is refused before
   anything is written.

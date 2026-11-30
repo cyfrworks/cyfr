@@ -33,7 +33,6 @@ defmodule Sanctum.Consent.TinctureGrantTest do
   defp tincture_row!(ctx, name) do
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => %{"entry" => "index.html", "frame" => %{"capabilities" => []}}

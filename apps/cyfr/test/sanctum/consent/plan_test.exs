@@ -62,13 +62,12 @@ defmodule Sanctum.Consent.PlanTest do
     manifest =
       Map.merge(manifest, %{
         "name" => name,
-        "type" => "reagent",
         "version" => version,
         "publisher" => "local"
       })
 
     {:ok, component} =
-      Arca.Test.UnitFixtures.ship_and_register!(ctx, "reagent", "local", name, version,
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, version,
         manifest: manifest,
         wasm: @wasm
       )
@@ -81,7 +80,6 @@ defmodule Sanctum.Consent.PlanTest do
   defp tincture!(ctx, name, version, declaration) do
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => version,
       "publisher" => "local",
       "tincture" => Map.put(declaration, "entry", "index.html")
@@ -254,12 +252,12 @@ defmodule Sanctum.Consent.PlanTest do
       })
   end
 
-  describe "what the closure's catalysts say they ask" do
+  describe "what the closure's reagents say they ask" do
     setup %{ctx: ctx} do
-      ship!(ctx, "catalyst", "plan-asker", %{"asks" => [ask("delete_table"), ask("delete_rows")]})
-      ship!(ctx, "catalyst", "plan-quiet", %{})
+      ship!(ctx, "plan-asker", %{"asks" => [ask("delete_table"), ask("delete_rows")]})
+      ship!(ctx, "plan-quiet", %{})
 
-      ship!(ctx, "formula", "plan-asking-app", %{
+      ship!(ctx, "plan-asking-app", %{
         "dependencies" => %{
           "static" => [
             %{"ref" => "r:local.plan-quiet"},
@@ -273,19 +271,18 @@ defmodule Sanctum.Consent.PlanTest do
 
     defp ask(name), do: %{"name" => name, "title" => String.replace(name, "_", " ")}
 
-    defp ship!(ctx, type, name, manifest, version \\ "1.0.0") do
+    defp ship!(ctx, name, manifest, version \\ "1.0.0") do
       manifest =
         Map.merge(manifest, %{
           "name" => name,
-          "type" => type,
           "version" => version,
           "publisher" => "local"
         })
 
       {:ok, component} =
-        Arca.Test.UnitFixtures.ship_and_register!(ctx, type, "local", name, version,
+        Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, version,
           manifest: manifest,
-          wasm: Cyfr.Test.Guests.wasm(type)
+          wasm: Cyfr.Test.Guests.wasm(:reagent)
         )
 
       component
@@ -294,7 +291,7 @@ defmodule Sanctum.Consent.PlanTest do
     defp asked(node, names),
       do: for(name <- names, do: %{node: node, name: name, title: String.replace(name, "_", " ")})
 
-    test "a catalyst's own, in its manifest's order, under its node", %{ctx: ctx} do
+    test "a reagent's own, in its manifest's order, under its node", %{ctx: ctx} do
       {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.plan-asker"})
       assert plan.asks == asked("r:local.plan-asker", ["delete_table", "delete_rows"])
     end
@@ -310,10 +307,10 @@ defmodule Sanctum.Consent.PlanTest do
 
     test "the source's own first, then each dependency's by ref, each in its manifest's order",
          %{ctx: ctx} do
-      ship!(ctx, "catalyst", "plan-ask-zeta", %{"asks" => [ask("zeta_two"), ask("zeta_one")]})
-      ship!(ctx, "catalyst", "plan-ask-beta", %{"asks" => [ask("beta_two"), ask("beta_one")]})
+      ship!(ctx, "plan-ask-zeta", %{"asks" => [ask("zeta_two"), ask("zeta_one")]})
+      ship!(ctx, "plan-ask-beta", %{"asks" => [ask("beta_two"), ask("beta_one")]})
 
-      ship!(ctx, "catalyst", "plan-ask-source", %{
+      ship!(ctx, "plan-ask-source", %{
         "asks" => [ask("source_two"), ask("source_one")],
         "dependencies" => %{
           "static" => [
@@ -334,7 +331,7 @@ defmodule Sanctum.Consent.PlanTest do
     end
 
     test "a closure that does not resolve shows none, the source's own among them", %{ctx: ctx} do
-      ship!(ctx, "catalyst", "plan-ask-orphan", %{
+      ship!(ctx, "plan-ask-orphan", %{
         "asks" => [ask("delete_table")],
         "dependencies" => %{"static" => [%{"ref" => "r:local.plan-ask-absent"}]}
       })
@@ -346,10 +343,10 @@ defmodule Sanctum.Consent.PlanTest do
 
     test "two releases that differ only in asks have one shape, commit and release digest",
          %{ctx: ctx} do
-      quiet = ship!(ctx, "catalyst", "plan-ask-pair", %{}, "1.0.0")
+      quiet = ship!(ctx, "plan-ask-pair", %{}, "1.0.0")
 
       asking =
-        ship!(ctx, "catalyst", "plan-ask-pair", %{"asks" => [ask("delete_table")]}, "1.0.1")
+        ship!(ctx, "plan-ask-pair", %{"asks" => [ask("delete_table")]}, "1.0.1")
 
       assert quiet.release_digest == asking.release_digest
 
@@ -1379,9 +1376,7 @@ defmodule Sanctum.Consent.PlanTest do
       publish!(ctx, "plan-keyed", "1.0.0", keyed_manifest(Map.delete(keyed_need(), "attach")))
 
       # The release ships a newer version the athanor has not pulled.
-      Arca.Test.UnitFixtures.seed_component!("reagent", "local", "plan-keyed", "1.1.0",
-        wasm: @wasm
-      )
+      Arca.Test.UnitFixtures.seed_component!("r", "local", "plan-keyed", "1.1.0", wasm: @wasm)
 
       own!(ctx, "openai.com")
       shared!(shares)
@@ -1394,7 +1389,7 @@ defmodule Sanctum.Consent.PlanTest do
 
       assert Enum.filter(plan.warnings, &(&1 =~ "The api_key credential")) == [
                "The api_key credential needs a disclosed API key for api.openai.com: the " <>
-                 "component reads the value itself, and the vault has no disclosed one yet, " <>
+                 "reagent reads the value itself, and the vault has no disclosed one yet, " <>
                  "or update to version 1.1.0, which the release ships."
              ]
 
@@ -2250,7 +2245,7 @@ defmodule Sanctum.Consent.PlanTest do
 
   # A registered component whose stored manifest no longer decodes.
   defp damage_manifest!(name) do
-    Arca.Repo.query!("UPDATE components SET manifest = '{not json' WHERE name = '#{name}'")
+    Arca.Repo.query!("UPDATE entries SET manifest = '{not json' WHERE name = '#{name}'")
     Arca.Cache.delete_match(:_)
   end
 
@@ -2347,7 +2342,7 @@ defmodule Sanctum.Consent.PlanTest do
 
       {:ok, %{revision: revision}} = Sanctum.Consent.head_consent(ctx, profile_id)
 
-      Arca.Repo.query!("ALTER TABLE components RENAME TO components_unavailable")
+      Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
       Arca.Cache.delete_match(:_)
 
       answers = [
@@ -2375,7 +2370,7 @@ defmodule Sanctum.Consent.PlanTest do
       {:error, sheet} =
         PrismWeb.Ops.call_tool(ctx, "profile/preview", %{"decisions" => %{"ref" => @refused}})
 
-      Arca.Repo.query!("ALTER TABLE components_unavailable RENAME TO components")
+      Arca.Repo.query!("ALTER TABLE entries_unavailable RENAME TO entries")
       Arca.Cache.delete_match(:_)
 
       for {verb, {response, decision}} <- answers do
@@ -2389,11 +2384,11 @@ defmodule Sanctum.Consent.PlanTest do
       assert sheet == {:unavailable, "The Compendium"}
       assert {:ok, %{revision: ^revision}} = Sanctum.Consent.head_consent(ctx, profile_id)
 
-      # A component never installed keeps its answer at the preview.
+      # An entry never installed keeps its answer at the preview.
       assert Sanctum.Providers.Profile.handle(ctx, %{
                "action" => "preview",
                "decisions" => %{"ref" => "r:local.plan-never-installed"}
-             }) == {:error, "component_not_found"}
+             }) == {:error, "entry_not_found"}
     end
 
     # A closure the store could not answer while it was walked is an

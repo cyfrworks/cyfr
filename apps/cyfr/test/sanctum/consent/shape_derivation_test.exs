@@ -35,8 +35,6 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
   end
 
   defp publish!(ctx, name, version, attrs \\ %{}) do
-    type = Map.get(attrs, :type) || Map.get(attrs, "type") || "reagent"
-
     manifest =
       case Map.get(attrs, :manifest) || Map.get(attrs, "manifest") do
         json when is_binary(json) -> Jason.decode!(json)
@@ -45,15 +43,14 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       end
       |> Map.merge(%{
         "name" => name,
-        "type" => type,
         "version" => version,
         "publisher" => "local"
       })
 
     {:ok, component} =
-      Arca.Test.UnitFixtures.ship_and_register!(ctx, type, "local", name, version,
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, version,
         manifest: manifest,
-        wasm: type != "tincture" && Cyfr.Test.Guests.wasm(type)
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
     component
@@ -82,7 +79,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
   end
 
   defp live!(ctx, name) do
-    {:ok, component} = Compendium.Registry.get_latest(ctx, name, "local", "reagent")
+    {:ok, component} = Compendium.Registry.get_latest(ctx, name, "local", "r")
     {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
     live
   end
@@ -115,7 +112,6 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       changed =
         %{
           "name" => "shape-work",
-          "type" => "reagent",
           "version" => "1.0.0",
           "publisher" => "local"
         }
@@ -217,7 +213,6 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       })
 
       publish!(ctx, root_name, "1.0.0", %{
-        type: "formula",
         manifest:
           Jason.encode!(%{
             "dependencies" => %{
@@ -227,7 +222,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       })
     end
 
-    defp formula_head!(ctx, source_ref) do
+    defp root_head!(ctx, source_ref) do
       {:ok, [profile]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), source_ref)
       {:ok, consent} = Arca.ConsentStorage.head_consent(Sanctum.Context.actor(ctx), profile.id)
       {profile, consent}
@@ -236,7 +231,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
     test "a dependency re-released with different code demands fresh consent", %{ctx: ctx} do
       with_dep!(ctx, "dep-root", "dep-leaf", "1.0.0", "original")
       {:ok, _} = Bootstrap.run(ctx)
-      {profile, _consent} = formula_head!(ctx, "r:local.dep-root")
+      {profile, _consent} = root_head!(ctx, "r:local.dep-root")
 
       # The dependency's release digest moves; the ROOT's manifest is
       # untouched. Before the closure entered the shape this was
@@ -246,7 +241,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       # frozen at consent time.
       publish!(ctx, "dep-leaf", "1.0.1", %{manifest: Jason.encode!(roll_manifest("reworded"))})
 
-      {:ok, root} = Compendium.Registry.get_latest(ctx, "dep-root", "local", "formula")
+      {:ok, root} = Compendium.Registry.get_latest(ctx, "dep-root", "local", "r")
       {:ok, live} = Compendium.Activation.resolve_verified(ctx, root)
       {:ok, digest} = ShapeDerivation.live_digest(ctx, "r:local.dep-root")
 
@@ -262,14 +257,13 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
     test "re-releasing the source itself still rides the consent", %{ctx: ctx} do
       with_dep!(ctx, "src-root", "src-leaf", "1.0.0", "original")
       {:ok, _} = Bootstrap.run(ctx)
-      {profile, _consent} = formula_head!(ctx, "r:local.src-root")
+      {profile, _consent} = root_head!(ctx, "r:local.src-root")
 
       # Same dependency, new root release. The activation digest moves and
       # the shape does not, so this is the `{:allow_record, …}` arm — the
       # one the closure change must NOT break, or every versionless
       # consent would re-prompt on every publish.
       publish!(ctx, "src-root", "1.0.1", %{
-        type: "formula",
         manifest:
           Jason.encode!(%{
             "description" => "reworded",
@@ -279,7 +273,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
           })
       })
 
-      {:ok, root} = Compendium.Registry.get_latest(ctx, "src-root", "local", "formula")
+      {:ok, root} = Compendium.Registry.get_latest(ctx, "src-root", "local", "r")
       {:ok, live} = Compendium.Activation.resolve_verified(ctx, root)
       {:ok, digest} = ShapeDerivation.live_digest(ctx, "r:local.src-root")
 
@@ -315,7 +309,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
     # empty-ask revision never carried, so the live shape moves away from
     # what revision 1 was shown.
     publish!(ctx, "shape-chg", "1.0.1", %{
-      manifest: Jason.encode!(%{"caps" => %{"tools" => ["component.search"]}})
+      manifest: Jason.encode!(%{"caps" => %{"tools" => ["entry.search"]}})
     })
 
     {:ok, live_digest} = ShapeDerivation.live_digest(ctx, "r:local.shape-chg")
@@ -336,8 +330,8 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
     assert ShapeDerivation.expand_tools(["*"]) ==
              Enum.sort(Enum.uniq(catalog -- Caps.agent_only_tools()))
 
-    assert ShapeDerivation.expand_tools(["component.*"]) ==
-             Enum.sort(Enum.filter(catalog, &String.starts_with?(&1, "component.")))
+    assert ShapeDerivation.expand_tools(["entry.*"]) ==
+             Enum.sort(Enum.filter(catalog, &String.starts_with?(&1, "entry.")))
   end
 
   describe "the layout's write" do
@@ -345,7 +339,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       catalog = Sanctum.Catalog.tool_actions()
       assert "layout.edit" in catalog and "layout.get" in catalog
 
-      for patterns <- [["*"], ["layout.*"], ["layout.*", "*", "component.*"]] do
+      for patterns <- [["*"], ["layout.*"], ["layout.*", "*", "entry.*"]] do
         refute "layout.edit" in ShapeDerivation.expand_tools(patterns), inspect(patterns)
       end
 
@@ -360,11 +354,11 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
     end
 
     test "is asked for by no node key but an agent's, whatever its stored manifest names" do
-      # A manifest claiming to be an agent's, as a row stored before the
-      # publish held a manifest's type would keep it.
-      stored = %{"type" => "agent", "caps" => %{"tools" => ["layout.edit", "layout.get"]}}
+      # A manifest claiming to be an agent's, as a row stored past the
+      # publish's kind check would keep it.
+      stored = %{"agent" => %{}, "caps" => %{"tools" => ["layout.edit", "layout.get"]}}
 
-      for node <- ~w(r:local.arranger r:local.arranger r:local.arranger) do
+      for node <- ~w(r:local.arranger t:local.arranger) do
         assert {:ok, %{tools: ["layout.get"]}} = ShapeDerivation.declared_caps(stored, node),
                node
 
@@ -379,12 +373,12 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       assert {:ok, %{"tools" => ["layout.edit", "layout.get"]}, _limits} =
                Sanctum.Consent.BlobBuilder.node_grant("agent:local.arranger", stored)
 
-      for {node, type} <- [
-            {"r:local.arranger", "formula"},
-            {"agent:local.arranger", "agent"}
+      for {node, block} <- [
+            {"r:local.arranger", %{}},
+            {"agent:local.arranger", %{"agent" => %{}}}
           ],
           tools <- [["*"], ["layout.*"]] do
-        manifest = %{"type" => type, "caps" => %{"tools" => tools}}
+        manifest = Map.put(block, "caps", %{"tools" => tools})
 
         assert {:ok, %{"tools" => granted}, _limits} =
                  Sanctum.Consent.BlobBuilder.node_grant(node, manifest)
@@ -400,7 +394,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       writes = ["schedule.create", "schedule.update"]
       assert writes -- catalog == []
 
-      for patterns <- [["*"], ["schedule.*"], ["schedule.*", "*", "component.*"]] do
+      for patterns <- [["*"], ["schedule.*"], ["schedule.*", "*", "entry.*"]] do
         expanded = ShapeDerivation.expand_tools(patterns)
         for write <- writes, do: refute(write in expanded, "#{write} #{inspect(patterns)}")
       end
@@ -423,12 +417,11 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
 
     test "is asked for by no node key but an agent's, whatever its stored manifest names" do
       stored = %{
-        "type" => "agent",
+        "agent" => %{},
         "caps" => %{"tools" => ["schedule.create", "schedule.update", "schedule.list"]}
       }
 
-      for node <-
-            ~w(r:local.timer r:local.timer r:local.timer t:local.timer) do
+      for node <- ~w(r:local.timer t:local.timer) do
         assert {:ok, %{tools: ["schedule.list"]}} = ShapeDerivation.declared_caps(stored, node),
                node
       end
@@ -436,9 +429,9 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       assert {:ok, %{tools: tools}} = ShapeDerivation.declared_caps(stored, "agent:local.timer")
       assert Enum.sort(tools) == ["schedule.create", "schedule.list", "schedule.update"]
 
-      for {node, type} <- [{"r:local.timer", "formula"}, {"agent:local.timer", "agent"}],
+      for {node, block} <- [{"r:local.timer", %{}}, {"agent:local.timer", %{"agent" => %{}}}],
           tools <- [["*"], ["schedule.*"]] do
-        manifest = %{"type" => type, "caps" => %{"tools" => tools}}
+        manifest = Map.put(block, "caps", %{"tools" => tools})
 
         assert {:ok, %{"tools" => granted}, _limits} =
                  Sanctum.Consent.BlobBuilder.node_grant(node, manifest)
@@ -454,7 +447,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       catalog = Sanctum.Catalog.tool_actions()
       assert "feed.bind" in catalog and "feed.remove" in catalog
 
-      for patterns <- [["*"], ["feed.*"], ["feed.*", "*", "component.*"]] do
+      for patterns <- [["*"], ["feed.*"], ["feed.*", "*", "entry.*"]] do
         expanded = ShapeDerivation.expand_tools(patterns)
         refute "feed.bind" in expanded, inspect(patterns)
         refute "feed.remove" in expanded, inspect(patterns)
@@ -470,27 +463,32 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
                ["feed.list", "feed.press", "feed.remove"]
     end
 
-    test "a formula stored with a manifest claiming to be an agent is granted neither", %{
+    test "a reagent stored with a manifest claiming to be an agent is granted neither", %{
       ctx: ctx
     } do
-      # A publish refuses a manifest naming another type than the published
-      # one; a row stored before it did keeps its claim, and the grant reads
-      # the type the row was registered as, never the manifest's own.
+      # A publish refuses a manifest whose blocks declare another kind than
+      # the published one; a row stored past it keeps its claim, and the
+      # grant reads the kind the row was registered as, never the
+      # manifest's own.
       manifest = %{
-        "type" => "agent",
+        "agent" => %{},
         "caps" => %{"tools" => ["feed.bind", "feed.remove", "feed.list"]}
       }
 
       assert {:error, {:manifest_identity_mismatch, _}} =
-               Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:formula), %{
-                 name: "spoof",
-                 version: "1.0.0",
-                 type: "formula",
-                 manifest: Jason.encode!(manifest)
-               })
+               Compendium.Registry.publish_bytes(
+                 ctx,
+                 Cyfr.Test.Guests.wasm(:reagent),
+                 %{
+                   name: "spoof",
+                   version: "1.0.0",
+                   manifest: Jason.encode!(manifest)
+                 },
+                 unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+               )
 
       assert {:error, :not_found} =
-               Compendium.Registry.get(ctx, "spoof", "1.0.0", "local", "formula")
+               Compendium.Registry.get(ctx, "spoof", "1.0.0", "local", "r")
 
       now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
       digest = "sha256:" <> String.duplicate("5", 64)
@@ -502,7 +500,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
                  name: "spoof",
                  version: "1.0.0",
                  kind: "r",
-                 description: "A formula stored with an agent's manifest",
+                 description: "A reagent stored with an agent's manifest",
                  tags: "[]",
                  category: "test",
                  license: "MIT",
@@ -521,9 +519,9 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
                  updated_at: now
                })
 
-      {:ok, row} = Compendium.Registry.get(ctx, "spoof", "1.0.0", "local", "formula")
+      {:ok, row} = Compendium.Registry.get(ctx, "spoof", "1.0.0", "local", "r")
       {:ok, stored} = Prima.Manifest.decode_strict(row.manifest)
-      assert stored["type"] == "agent"
+      assert Prima.Manifest.kind(stored) == {:ok, "agent"}
 
       assert {:ok, %{"tools" => ["feed.list"]}, _limits} =
                Sanctum.Consent.BlobBuilder.node_grant("r:local.spoof", stored)
@@ -539,10 +537,10 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
                ShapeDerivation.declared_caps(stored, "agent:local.spoof")
     end
 
-    test "is in no component's grant from a pattern, an agent's included" do
-      for {node, type} <- [{"r:local.feeder", "formula"}, {"agent:local.feeder", "agent"}],
+    test "is in no entry's grant from a pattern, an agent's included" do
+      for {node, block} <- [{"r:local.feeder", %{}}, {"agent:local.feeder", %{"agent" => %{}}}],
           tools <- [["*"], ["feed.*"]] do
-        manifest = %{"type" => type, "caps" => %{"tools" => tools}}
+        manifest = Map.put(block, "caps", %{"tools" => tools})
         assert :ok = Prima.Manifest.Caps.validate(manifest, &Arca.Storage.valid_guest_path?/1)
 
         assert {:ok, %{"tools" => granted}, _limits} =
@@ -553,7 +551,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       end
 
       # An agent that names both exactly is granted both.
-      manifest = %{"type" => "agent", "caps" => %{"tools" => ["feed.bind", "feed.remove"]}}
+      manifest = %{"agent" => %{}, "caps" => %{"tools" => ["feed.bind", "feed.remove"]}}
 
       assert {:ok, %{"tools" => ["feed.bind", "feed.remove"]}, _limits} =
                Sanctum.Consent.BlobBuilder.node_grant("agent:local.feeder", manifest)
@@ -813,14 +811,13 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
     defp tincture!(ctx, name, version, tincture) do
       manifest = %{
         "name" => name,
-        "type" => "tincture",
         "version" => version,
         "publisher" => "local",
         "tincture" => Map.put(tincture, "entry", "index.html")
       }
 
       {:ok, _} =
-        Arca.Test.UnitFixtures.ship_and_register!(ctx, "tincture", "local", name, version,
+        Arca.Test.UnitFixtures.ship_and_register!(ctx, "t", "local", name, version,
           manifest: manifest,
           files: [{"index.html", "<html></html>"}]
         )
@@ -1075,14 +1072,14 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       assert ShapeDerivation.manifest_blocks(ctx, ref) == refusal
       assert ShapeDerivation.live_digest(ctx, ref) == refusal
 
-      {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, "shape-corrupt", "local", "reagent")
+      {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, "shape-corrupt", "local", "r")
       assert ShapeDerivation.dependency_releases(ctx, row, ref) == refusal
 
       assert %Prima.Refusal{class: :corrupt, message: "The stored manifest is damaged."} =
                Prima.Refusal.classify({:corrupt, {:manifest, ref}})
     end
 
-    test "reads as corrupt consent, not as a component that asks for nothing", %{ctx: ctx} do
+    test "reads as corrupt consent, not as an entry that asks for nothing", %{ctx: ctx} do
       publish!(ctx, "shape-corrupt-status", "1.0.0")
       corrupt_manifest!("shape-corrupt-status")
 
@@ -1096,8 +1093,8 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       corrupt_manifest!("shape-corrupt-registry")
 
       for read <- [
-            Compendium.Registry.get_latest(ctx, "shape-corrupt-registry", "local", "reagent"),
-            Compendium.Registry.get(ctx, "shape-corrupt-registry", "1.0.0", "local", "reagent")
+            Compendium.Registry.get_latest(ctx, "shape-corrupt-registry", "local", "r"),
+            Compendium.Registry.get(ctx, "shape-corrupt-registry", "1.0.0", "local", "r")
           ] do
         assert {:ok, %{manifest: stored}} = read
         assert is_binary(stored)

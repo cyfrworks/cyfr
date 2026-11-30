@@ -3,7 +3,7 @@
 
 defmodule Sanctum.Consent.ShapeDerivation do
   @moduledoc """
-  The one computation of a component's consent *shape* from live state.
+  The one computation of a source's consent *shape* from live state.
 
   Derives the shape at consent time and at load time. The loader compares
   these digests to decide whether a versionless release requires consent.
@@ -26,12 +26,12 @@ defmodule Sanctum.Consent.ShapeDerivation do
 
   A tincture's connect origins are shape too: `"tincture.connect"` lists
   the origins its frame may reach (`Prima.Manifest.Tincture.connect/1`),
-  in every shape and empty for a component that declares none, so a
+  in every shape and empty for a source that declares none, so a
   version that declares another origin asks again.
 
   A stored manifest that does not decode has no shape: every entry here
   answers `{:error, {:corrupt, {:manifest, source_ref}}}` for it, never the
-  empty ask, which would read as a component that asks for nothing.
+  empty ask, which would read as a source that asks for nothing.
 
   A tincture that declares a frame, a canvas, streams or system actions
   (`Prima.Manifest.Tincture`) carries that declaration's digest as
@@ -50,7 +50,7 @@ defmodule Sanctum.Consent.ShapeDerivation do
   `oauth` need row a non-empty `scopes` list, which the consent writes as
   the edge's projection. A need that declares none, or an empty list, has
   no projection to consent to, and the shape refuses it as a manifest
-  error naming the need and the component (`{:invalid_argument,
+  error naming the need and the source (`{:invalid_argument,
   sentence}`), never as a need that reads everything its entry holds.
   """
 
@@ -78,7 +78,7 @@ defmodule Sanctum.Consent.ShapeDerivation do
 
   # The list each bound need kind's projection names: an OAuth need's
   # scopes, every other kind's fields. The kinds not
-  # here are component-typed and project nothing.
+  # here name a reagent and project nothing.
   @projection_lists Map.new(
                       Prima.Manifest.Needs.binding_kinds(),
                       &{&1, if(&1 == "oauth", do: :scopes, else: :fields)}
@@ -412,8 +412,8 @@ defmodule Sanctum.Consent.ShapeDerivation do
   Binding or removing a feed and editing the layout
   (`#{Enum.join(@exact_only, "`, `")}`) are granted only by their exact
   names, never by a pattern (`*`, `feed.*`, `layout.*` or any other),
-  whatever the component's type. A component other than an agent may not
-  name one (`Prima.Manifest.Caps`), so no other component's grant holds
+  whatever the source's kind. A source other than an agent may not
+  name one (`Prima.Manifest.Caps`), so no other source's grant holds
   one; an agent that names one exactly keeps it, and the turn's policy
   decides whether it runs.
   """

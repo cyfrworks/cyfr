@@ -9,7 +9,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
   within its budget, its claim settles failed with the timeout once it has
   stopped, the timeout is recorded on the row, and the next attempt
   resumes from what landed, a dependency below a partially installed
-  remote component included. The seed sync heals a dependency an earlier
+  remote reagent included. The seed sync heals a dependency an earlier
   attempt lost. An explicit retry or an install that meets an attempt in
   progress is told so, typed, without waiting; an attempt killed where it
   stands is released by its keeper.
@@ -23,8 +23,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
   alias Sanctum.Provisioning
   alias Sanctum.Tenancy.Athanors
 
-  # A registry of two fixture catalysts: `someone/catalysts/elsewhere`,
-  # which the bundle requires, and `someone/catalysts/below`, which
+  # A registry of two fixture reagents: `someone/r/elsewhere`, which the
+  # bundle requires, and `someone/r/below`, which
   # `elsewhere` requires. Every manifest request tells the observer it
   # arrived, so a case can count who pulled. While the stall agent names a
   # repository, that repository's manifest request is accepted and held
@@ -42,8 +42,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
     @impl true
     def call(%Plug.Conn{request_path: path} = conn, opts) do
-      case Regex.run(~r{^/v1/components/([a-z]+)/([^/]+)/([^/]+)$}, path) do
-        [_, type, namespace, name] -> latest(conn, opts.fixtures, type, namespace, name)
+      case Regex.run(~r{^/v1/entries/([^/]+)/([a-z]+)/([^/]+)$}, path) do
+        [_, namespace, kind, name] -> latest(conn, opts.fixtures, namespace, kind, name)
         _ -> oci(conn, path, opts)
       end
     end
@@ -51,17 +51,17 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     # The registry's answer for a ref with no version: the one release each
     # fixture holds is its newest eligible, and a ref with no fixture has
     # none.
-    defp latest(conn, fixtures, type, namespace, name) do
-      if Map.has_key?(fixtures, "#{namespace}/#{type}s/#{name}") do
+    defp latest(conn, fixtures, namespace, kind, name) do
+      if Map.has_key?(fixtures, "#{namespace}/#{kind}/#{name}") do
         json(conn, 200, %{
-          "component_type" => type,
+          "kind" => kind,
           "namespace_slug" => namespace,
           "name" => name,
           "version" => "1.0.0",
           "status" => "active"
         })
       else
-        json(conn, 404, %{"errors" => [%{"code" => "COMPONENT_NOT_FOUND"}]})
+        json(conn, 404, %{"errors" => [%{"code" => "ENTRY_NOT_FOUND"}]})
       end
     end
 
@@ -122,7 +122,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
   end
 
   @repo_root Path.expand("../../../..", __DIR__)
-  @wasm Cyfr.Test.Guests.wasm(:catalyst)
+  @wasm Cyfr.Test.Guests.wasm(:reagent)
   # The deadline a case exercising the CUT sets for itself. Every other
   # case here pulls for real against the fixture registry, so the setup
   # leaves a budget that cannot expire under suite load: a fill that
@@ -239,7 +239,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "remote-regain-#{System.unique_integer([:positive])}"
     {:ok, original} = Arca.ControlPlane.take(node, node <> "#old", 60_000)
-    Agent.update(stall, fn _ -> "someone/catalysts/elsewhere" end)
+    Agent.update(stall, fn _ -> "someone/r/elsewhere" end)
     old_fill = Task.async(fn -> Provisioning.provision(athanor, ctx) end)
 
     on_exit(fn ->
@@ -255,7 +255,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
       end
     end)
 
-    assert_receive {:stalled, "someone/catalysts/elsewhere"}, 15_000
+    assert_receive {:stalled, "someone/r/elsewhere"}, 15_000
     actor = Sanctum.Context.actor(ctx)
     {:ok, held} = Claims.current(actor)
 
@@ -285,8 +285,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
                unit,
                {:files,
                 [
-                  {["cyfr-manifest.json"], ~s({"type":"catalyst","customized":true})},
-                  {["catalyst.wasm"], "SUCCESSOR-BYTES"}
+                  {["cyfr-manifest.json"], ~s({"customized":true})},
+                  {["reagent.wasm"], "SUCCESSOR-BYTES"}
                 ]},
                cap: :exempt
              )
@@ -304,7 +304,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     Agent.update(stall, fn _ -> nil end)
     result = Task.await(old_fill, 30_000)
     {:ok, current} = Arca.StorageUnits.current(actor, root, key)
-    {:ok, bytes} = Arca.get(actor, unit ++ ["catalyst.wasm"])
+    {:ok, bytes} = Arca.get(actor, unit ++ ["reagent.wasm"])
 
     assert {current.current_revision, bytes} == {theirs.current_revision, "SUCCESSOR-BYTES"},
            "old fill returned #{inspect(result)}; revision changed: " <>
@@ -316,7 +316,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     assert result == {:error, :provisioning_busy}
   end
 
-  test "a stale fill cannot replace its successor component row after committing its unit",
+  test "a stale fill cannot replace its successor entry row after committing its unit",
        %{ctx: ctx, athanor: athanor, stall: stall} do
     enabled = Application.fetch_env(:arca, :control_plane_claim_enabled)
 
@@ -341,7 +341,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "remote-regain-#{System.unique_integer([:positive])}"
     {:ok, original} = Arca.ControlPlane.take(node, node <> "#old", 60_000)
-    Agent.update(stall, fn _ -> "someone/catalysts/elsewhere" end)
+    Agent.update(stall, fn _ -> "someone/r/elsewhere" end)
     actor = Sanctum.Context.actor(ctx)
     unit = ["entries", "someone", "r", "elsewhere", "1.0.0"]
     {root, key} = Arca.Storage.UnitLocator.unit_key(unit)
@@ -384,7 +384,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
       end
     end)
 
-    assert_receive {:stalled, "someone/catalysts/elsewhere"}, 15_000
+    assert_receive {:stalled, "someone/r/elsewhere"}, 15_000
     actor = Sanctum.Context.actor(ctx)
     {:ok, held} = Claims.current(actor)
     Agent.update(stall, fn _ -> nil end)
@@ -414,7 +414,6 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     metadata = %{
       name: "elsewhere",
       version: "1.0.0",
-      type: "catalyst",
       publisher: "someone",
       description: "SUCCESSOR-ROW",
       manifest: manifest
@@ -423,6 +422,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     assert {:ok, _} =
              Compendium.Registry.publish_bytes(ctx, @wasm, metadata,
                allow_overwrite: true,
+               unit_files: Cyfr.Test.Guests.unit_files(:reagent),
                origin: :remote,
                source: "oci",
                claim: %{owner: next.owner, fence: next.fence, slot: next.slot}
@@ -431,7 +431,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     {:ok, theirs} = Arca.StorageUnits.current(actor, root, key)
 
     {:ok, successor_row} =
-      Arca.ComponentStorage.get_component(actor, "elsewhere", "1.0.0", "someone", "catalyst")
+      Arca.ComponentStorage.get_component(actor, "elsewhere", "1.0.0", "someone", "r")
 
     assert successor_row.description == "SUCCESSOR-ROW"
 
@@ -448,7 +448,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     assert current.current_revision == theirs.current_revision
 
     {:ok, current_row} =
-      Arca.ComponentStorage.get_component(actor, "elsewhere", "1.0.0", "someone", "catalyst")
+      Arca.ComponentStorage.get_component(actor, "elsewhere", "1.0.0", "someone", "r")
 
     assert current_row.description == "SUCCESSOR-ROW",
            "old fill returned #{inspect(result)}; row now says #{inspect(current_row.description)}"
@@ -513,19 +513,19 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
       %{
         name: "cleanup",
         version: "1.0.0",
-        type: "catalyst",
         publisher: "someone",
         description: description,
         manifest: Jason.encode!(manifest)
       }
     end
 
-    manifest = %{"name" => "cleanup", "version" => "1.0.0", "type" => "catalyst"}
+    manifest = %{"name" => "cleanup", "version" => "1.0.0"}
 
     old_publish =
       Task.async(fn ->
         Compendium.Registry.publish_bytes(ctx, @wasm, metadata.("STALE", manifest),
           allow_overwrite: false,
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent),
           origin: :remote,
           source: "oci",
           claim: %{owner: held.owner, fence: held.fence, slot: held.slot}
@@ -565,6 +565,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     assert {:ok, _} =
              Compendium.Registry.publish_bytes(ctx, @wasm, metadata.("SUCCESSOR-ROW", manifest),
                allow_overwrite: true,
+               unit_files: Cyfr.Test.Guests.unit_files(:reagent),
                origin: :remote,
                source: "oci",
                claim: %{owner: next.owner, fence: next.fence, slot: next.slot}
@@ -584,17 +585,17 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     assert revision == theirs.current_revision,
            "old publish returned #{inspect(result)}; the successor's unit was retired"
 
-    assert {:ok, @wasm} = Arca.get(actor, unit ++ ["catalyst.wasm"])
+    assert {:ok, @wasm} = Arca.get(actor, unit ++ ["reagent.wasm"])
 
     assert {:ok, %{description: "SUCCESSOR-ROW"}} =
-             Arca.ComponentStorage.get_component(actor, "cleanup", "1.0.0", "someone", "catalyst")
+             Arca.ComponentStorage.get_component(actor, "cleanup", "1.0.0", "someone", "r")
 
     assert {:error, _} = result
   end
 
   test "a stalled required pull ends within its budget, releases coordination, and the next attempt completes the closure",
        %{ctx: ctx, athanor: athanor, stall: stall} do
-    Agent.update(stall, fn _ -> "someone/catalysts/below" end)
+    Agent.update(stall, fn _ -> "someone/r/below" end)
     Application.put_env(:cyfr, :provisioning_required_pull_budget_ms, @cut_budget_ms)
 
     # The attempt runs in the background and settles failed: bounded by
@@ -616,10 +617,10 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     assert detail =~ "timeout"
 
     # What landed before the cut stays; what was cut is not there.
-    assert {:ok, _} = Compendium.Registry.get_latest(ctx, "elsewhere", "someone", "catalyst")
+    assert {:ok, _} = Compendium.Registry.get_latest(ctx, "elsewhere", "someone", "r")
 
     assert {:error, :not_found} =
-             Compendium.Registry.get_latest(ctx, "below", "someone", "catalyst")
+             Compendium.Registry.get_latest(ctx, "below", "someone", "r")
 
     # The deadline settled the claim: failed, saying where and why, and no
     # longer standing — the retry below takes the athanor at once.
@@ -630,17 +631,17 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     refute Claims.live?(claim)
 
     # The registry answers again: the explicit retry reads the installed
-    # remote component's manifest, finds the dependency below it, and
+    # remote reagent's manifest, finds the dependency below it, and
     # finishes the closure.
     Agent.update(stall, fn _ -> nil end)
     assert {:ok, %{provisioned_at: %DateTime{}}} = Provisioning.provision(athanor, ctx)
-    assert {:ok, _} = Compendium.Registry.get_latest(ctx, "below", "someone", "catalyst")
+    assert {:ok, _} = Compendium.Registry.get_latest(ctx, "below", "someone", "r")
   end
 
-  test "a sign-in mints nothing early while a shipped component's optional dependency is " <>
-         "missing: the fill pulls it and mints that component's consent over its whole closure",
+  test "a sign-in mints nothing early while a shipped reagent's optional dependency is " <>
+         "missing: the fill pulls it and mints that reagent's consent over its whole closure",
        %{ctx: ctx, athanor: athanor} do
-    # A shipped catalyst that declares the registry's `below` optional.
+    # A shipped reagent that declares the registry's `below` optional.
     # Minted before the pull, its consent would hold a closure without
     # `below`; the pull moves that shape, and a revision admits only nodes
     # the seed ships, so the fill's last walk could not mint it.
@@ -648,15 +649,13 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
       Path.join([Application.get_env(:arca, :seed_path), "entries", "local", "r"])
       |> Path.join("opt/1.0.0")
 
-    File.mkdir_p!(opt)
-    File.write!(Path.join(opt, "catalyst.wasm"), @wasm)
+    Cyfr.Test.Guests.lay!(opt, :reagent)
 
     File.write!(
       Path.join(opt, "cyfr-manifest.json"),
       Jason.encode!(%{
         "name" => "opt",
         "version" => "1.0.0",
-        "type" => "catalyst",
         "caps" => %{"egress" => %{"domains" => []}},
         "dependencies" => %{
           "static" => [%{"ref" => "r:someone.below", "optional" => true}]
@@ -690,7 +689,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     # A transient outage at an earlier sync leaves one dependency of the
     # closure unpulled; dropping its row is exactly that state. The next
     # boot registers no new bundle versions, and the closure still heals.
-    {:ok, below} = Compendium.Registry.get_latest(ctx, "below", "someone", "catalyst")
+    {:ok, below} = Compendium.Registry.get_latest(ctx, "below", "someone", "r")
 
     :ok =
       Arca.ComponentStorage.delete_component(
@@ -702,10 +701,10 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
       )
 
     assert {:error, :not_found} =
-             Compendium.Registry.get_latest(ctx, "below", "someone", "catalyst")
+             Compendium.Registry.get_latest(ctx, "below", "someone", "r")
 
     assert :ok = Filler.sync_seeds()
-    assert {:ok, _} = Compendium.Registry.get_latest(ctx, "below", "someone", "catalyst")
+    assert {:ok, _} = Compendium.Registry.get_latest(ctx, "below", "someone", "r")
   end
 
   test "two members on one athanor's first touch: one fills it, the other pulls nothing and is told which case it is",
@@ -715,9 +714,9 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     # The first member's attempt holds the athanor's claim and is parked in
     # its required pull. It runs in a process of its own so the second
     # member's touch happens beside it, as two members' would.
-    Agent.update(stall, fn _ -> "someone/catalysts/elsewhere" end)
+    Agent.update(stall, fn _ -> "someone/r/elsewhere" end)
     first = Task.async(fn -> Provisioning.provision(athanor, ctx) end)
-    assert_receive {:stalled, "someone/catalysts/elsewhere"}, 10_000
+    assert_receive {:stalled, "someone/r/elsewhere"}, 10_000
     drain_manifests()
 
     # The second member's first touch of the same athanor. It is told the
@@ -737,7 +736,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     Agent.update(stall, fn _ -> nil end)
     assert {:ok, %{provisioned_at: %DateTime{}}} = Task.await(first, 60_000)
     assert {:ok, %{fence: 1, outcome: "ready"}} = Claims.current(actor)
-    assert {:ok, _} = Compendium.Registry.get_latest(ctx, "below", "someone", "catalyst")
+    assert {:ok, _} = Compendium.Registry.get_latest(ctx, "below", "someone", "r")
   end
 
   test "an explicit retry that meets a running attempt is told it is in progress, at once",
@@ -768,7 +767,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
       # work against the repository's own trees.
       Cyfr.Test.Sandbox.stop_work_on_exit()
 
-      Agent.update(stall, fn _ -> "someone/catalysts/elsewhere" end)
+      Agent.update(stall, fn _ -> "someone/r/elsewhere" end)
       :ok
     end
 
@@ -852,7 +851,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
       # Killed once it is parked in the pull, not before: the claim is
       # visible while the attempt still has queries to run, and a process
       # killed inside one takes the shared sandbox connection with it.
-      assert_receive {:stalled, "someone/catalysts/elsewhere"}, 5_000
+      assert_receive {:stalled, "someone/r/elsewhere"}, 5_000
 
       # The pull runs beside the attempt, not inside it — unlinked, so its
       # crash stays its own — which is exactly what could outlive the
@@ -923,16 +922,14 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
   # ---- fixtures ---------------------------------------------------------------
 
-  # The bundle: one local catalyst that requires `r:someone.elsewhere`.
+  # The bundle: one local reagent that requires `r:someone.elsewhere`.
   defp write_bundle!(bundle_dir) do
     src = Path.join([bundle_dir, "local", "r", "foo", "1.0.0"])
-    File.mkdir_p!(src)
-    File.write!(Path.join(src, "catalyst.wasm"), @wasm)
+    Cyfr.Test.Guests.lay!(src, :reagent)
 
     manifest = %{
       "name" => "foo",
       "version" => "1.0.0",
-      "type" => "catalyst",
       "caps" => %{"egress" => %{"domains" => []}},
       "dependencies" => %{
         "static" => [%{"ref" => "r:someone.elsewhere", "optional" => false}]
@@ -944,6 +941,14 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
   # `elsewhere` requires `below`; `below` requires nothing.
   defp fixtures do
+    # The guest's WIT folder as an entry's WIT layer: its files relative to
+    # the folder, in a tar+gzip archive.
+    {:ok, wit} =
+      Compendium.Archive.create_tar_gz(
+        for {[_wit | rel], bytes} <- Cyfr.Test.Guests.unit_files(:reagent),
+            do: {String.to_charlist(Path.join(rel)), bytes}
+      )
+
     Map.new(["elsewhere", "below"], fn name ->
       static =
         if name == "elsewhere",
@@ -954,21 +959,33 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         Jason.encode!(%{
           "name" => name,
           "version" => "1.0.0",
-          "type" => "catalyst",
           "publisher" => "someone",
           "description" => "#{name} (fixture)",
           "dependencies" => %{"static" => static},
           "caps" => %{"egress" => %{"domains" => []}}
         })
 
-      {:ok, manifest_json, config_digest, wasm_digest} =
-        Compendium.OCI.Manifest.build(config, @wasm, "catalyst")
+      # A pull derives the functions from the WIT folder and the component
+      # (`Compendium.Registry`); the functions layer is the registry's index,
+      # which no pull reads.
+      functions = Jason.encode!([])
 
-      {"someone/catalysts/#{name}",
+      {:ok, manifest_json, config_digest, wasm_digest} =
+        Compendium.OCI.Manifest.build(config, @wasm, "r", %{},
+          functions_bytes: functions,
+          wit_bytes: wit
+        )
+
+      {"someone/r/#{name}",
        %{
          manifest: manifest_json,
          manifest_digest: Prima.Digest.sha256(manifest_json),
-         blobs: %{config_digest => config, wasm_digest => @wasm}
+         blobs: %{
+           config_digest => config,
+           wasm_digest => @wasm,
+           Prima.Digest.sha256(functions) => functions,
+           Prima.Digest.sha256(wit) => wit
+         }
        }}
     end)
   end

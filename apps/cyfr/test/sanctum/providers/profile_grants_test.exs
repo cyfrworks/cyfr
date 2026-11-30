@@ -839,25 +839,28 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
       ref = "r:local.grants-narrow"
 
       {:ok, _component} =
-        Compendium.Registry.publish_bytes(ctx, @wasm, %{
-          name: "grants-narrow",
-          version: "1.0.0",
-          type: "reagent",
-          manifest:
-            Jason.encode!(%{
-              "name" => "grants-narrow",
-              "version" => "1.0.0",
-              "type" => "reagent",
-              "caps" => %{
-                "egress" => %{
-                  "domains" => ["api.one.example", "api.two.example"],
-                  "methods" => ["GET"],
-                  "schemes" => ["https"]
-                },
-                "storage" => %{"paths" => ["data/"], "actions" => ["read"]}
-              }
-            })
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @wasm,
+          %{
+            name: "grants-narrow",
+            version: "1.0.0",
+            manifest:
+              Jason.encode!(%{
+                "name" => "grants-narrow",
+                "version" => "1.0.0",
+                "caps" => %{
+                  "egress" => %{
+                    "domains" => ["api.one.example", "api.two.example"],
+                    "methods" => ["GET"],
+                    "schemes" => ["https"]
+                  },
+                  "storage" => %{"paths" => ["data/"], "actions" => ["read"]}
+                }
+              })
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       subset = %{
         ref => %{
@@ -899,7 +902,6 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
-      "type" => "reagent",
       "needs" => %{
         "api_key" => %{
           "type" => "api_key:example.com",
@@ -912,12 +914,16 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
     }
 
     {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: name,
+          version: "1.0.0",
+          manifest: Jason.encode!(manifest)
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     [default, one, other] =
       for label <- ["default", "one", "other"] do

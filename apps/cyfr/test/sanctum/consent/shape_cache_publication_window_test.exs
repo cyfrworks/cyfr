@@ -76,9 +76,9 @@ defmodule Sanctum.Consent.ShapeCachePublicationWindowTest do
     root = "window-root-#{n}"
     source = "r:local.#{root}"
 
-    publish!(ctx, "reagent", leaf, "1.0.0", %{})
+    publish!(ctx, leaf, "1.0.0", %{})
 
-    publish!(ctx, "formula", root, "1.0.0", %{
+    publish!(ctx, root, "1.0.0", %{
       "dependencies" => %{"static" => [%{"ref" => "r:local.#{leaf}"}]}
     })
 
@@ -103,7 +103,7 @@ defmodule Sanctum.Consent.ShapeCachePublicationWindowTest do
 
     # Real publication, including its epoch advance and cache sweep, has
     # finished before the old reader is allowed to store anything.
-    publish!(ctx, "reagent", leaf, "1.0.1", %{
+    publish!(ctx, leaf, "1.0.1", %{
       "needs" => %{
         "key" => %{
           "type" => "api_key:example.com",
@@ -175,19 +175,18 @@ defmodule Sanctum.Consent.ShapeCachePublicationWindowTest do
     end
   end
 
-  defp publish!(ctx, type, name, version, extra) do
+  defp publish!(ctx, name, version, extra) do
     manifest =
       Map.merge(extra, %{
         "name" => name,
-        "type" => type,
         "version" => version,
         "publisher" => "local"
       })
 
     {:ok, row} =
-      Arca.Test.UnitFixtures.ship_and_register!(ctx, type, "local", name, version,
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, version,
         manifest: manifest,
-        wasm: Cyfr.Test.Guests.wasm(type)
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
     row

@@ -242,7 +242,7 @@ defmodule Sanctum.Consent.CommitDigest do
   end
 
   # A public profile that could invoke freely would let an anonymous caller
-  # reach anything the component can name. Refusing it here means a commit
+  # reach anything the source can name. Refusing it here means a commit
   # digest for such a consent cannot even be computed.
   defp check_public_is_contained(:public, :open_inert) do
     {:error, {:invalid_commit, :invoke_mode, "public profiles must be edge_only"}}

@@ -5,7 +5,7 @@ defmodule Sanctum.Consent.Bootstrap do
   Mint first consents for the **seed bundle** — the operator's own code.
 
   These are the one consent no person gives: provisioning grants the
-  shipped seed components their declared shape so the assistant works on
+  shipped seed entries their declared shape so the assistant works on
   a new athanor, and the person revokes each like any other consent
   (`profile.revoke`).
 
@@ -14,13 +14,13 @@ defmodule Sanctum.Consent.Bootstrap do
   source has a standing owner profile, or when any default owner profile
   of the source in the athanor was ever revoked by its person
   (`Sanctum.Consent.ungranted/2`); the source is then skipped `:revoked`.
-  Once a person has said no to a component's default grant, only that
+  Once a person has said no to a source's default grant, only that
   person's own consent grants it again; CYFR never does it for them,
   however many removals and installs follow. A source whose default
   profiles were revoked only by removals (`Compendium.Cascade`) is minted
   as before.
 
-  For every executable local component without a profile, mints an owner
+  For every executable local entry without a profile, mints an owner
   profile and a revision-1 consent whose blob grants each closure node its
   manifest-declared caps (the empty ask when a manifest declares none):
   the ingress edge carries the source's own resources, and every edge into
@@ -49,9 +49,9 @@ defmodule Sanctum.Consent.Bootstrap do
 
   ## The administrator's key at first sign-in
 
-  A shipped component's one need that CYFR attaches (it declares `attach`
+  A shipped entry's one need that CYFR attaches (it declares `attach`
   and not `disclose`) is the need a shared key can meet, whatever the
-  component's kind. At the first mint of its default profile, a person's
+  entry's kind. At the first mint of its default profile, a person's
   first sign-in to their own athanor binds that need to a share of the
   platform administrator's to everyone (`Sanctum.Shares.administrator_shares/1`,
   newest first and never the person's own), in the default slot,
@@ -63,9 +63,9 @@ defmodule Sanctum.Consent.Bootstrap do
   several fit, the newest binds; when none does, the walk binds nothing
   and still mints the consent, and where shares meet the need's kind and
   destination but their fields leave the need unmapped it logs
-  `{:fields_unmapped, need}`. No component policy is read: a share's
-  source's destination is the one bound on where its key goes. A
-  component with several such needs binds none, since its ingress edge
+  `{:fields_unmapped, need}`. No reagent policy is read: a share's
+  source's destination is the one bound on where its key goes. An
+  entry with several such needs binds none, since its ingress edge
   carries one need's bindings. A server-side mint (`auth_method:
   :system`) has no person and binds nothing, and neither does a mint in
   an athanor that is not the person's own, since a share is bound only
@@ -81,7 +81,7 @@ defmodule Sanctum.Consent.Bootstrap do
   none. A revision with no person, a boot's seed sync, chooses nothing:
   it carries the head's binding row as the head holds it (the share, the
   digest, the key and the lifetime) onto the need CYFR attaches, so a
-  shipped component's new release does not silently drop it, while the
+  shipped entry's new release does not silently drop it, while the
   binding is still of that need's kind, the destination it was bound at
   still covers the need, and an active share whose active source derives
   the digest the head bound (`Sanctum.Shares.binding_facts/1`).
@@ -99,7 +99,7 @@ defmodule Sanctum.Consent.Bootstrap do
   nothing to bind. An outage of the shares (reading the administrator's
   shares, or the share a revision keeps) skips the source
   `{:unavailable, "Shares"}`, with any head kept, and a later run mints
-  or revises it whole. A component whose stored manifest does not decode
+  or revises it whole. A source whose stored manifest does not decode
   is skipped `{:corrupt, {:manifest, ref}}`, as its shape derivation
   refuses it. A revision whose head policy does not parse, or a revision
   with no person whose ingress names a binding no ref row holds, is
@@ -107,7 +107,7 @@ defmodule Sanctum.Consent.Bootstrap do
   other refusals offer nothing: a context with no person to read the
   offer as, as `Sanctum.Consent.Plan` reads the same call, a share no
   longer offered or not active or whose source is not active, an owner
-  who does not stand, or a person denied, and the component is minted, or
+  who does not stand, or a person denied, and the source is minted, or
   revised, without a binding.
 
   ## Why provisioning is the only caller
@@ -120,16 +120,16 @@ defmodule Sanctum.Consent.Bootstrap do
   athanor.
 
   The crew's one grant, Aqua's agent source (`agent:local.aqua`, read
-  through the component-facts port), is a source here too, minted after
-  the components it runs on: its closure holds the hands its tools name
+  through the entry-facts port), is a source here too, minted after
+  the reagents it runs on: its closure holds the hands its tools name
   and no brain, since a turn's model call runs under the brain's own
   grant. A crew member is no source. A source is minted only while it is
   vouched for — the seed's own bytes, or a head that already names it
-  unchanged. A person-made component, and an edited shipped copy,
+  unchanged. A person-made entry, and an edited shipped copy,
   consent through the walk.
 
   Bootstrap consent applies only to the operator's seed bundle.
-  Components discovered by `component.register` require explicit consent.
+  Entries discovered by `entry.register` require explicit consent.
   """
 
   require Logger
@@ -158,7 +158,7 @@ defmodule Sanctum.Consent.Bootstrap do
   @outages [:database_error, :unavailable]
 
   @doc """
-  Bootstrap every executable local component in the caller's athanor.
+  Bootstrap every executable local entry in the caller's athanor.
 
   `granted_by` names who the mint is attributed to: the person whose
   sign-in provisioned the athanor (`ctx.user_id` when a person), or
@@ -178,10 +178,10 @@ defmodule Sanctum.Consent.Bootstrap do
   is unfenced: an athanor nothing else is filling.
 
   Answers `{:error, {:component_facts, reason}}` when the athanor's
-  component facts cannot be read (`Sanctum.Consent.Components`). That is
+  entry facts cannot be read (`Sanctum.Consent.Components`). That is
   not "nothing is vouched for": a walk that cannot see what the seed ships
   would skip every source as unvouched and report a clean, empty mint, so
-  it refuses instead, in a word no missing component and no denial shares.
+  it refuses instead, in a word no missing entry and no denial shares.
   """
   # The claim is the row `Arca.ProvisioningClaims` hands back, not a map
   # shaped like one: `holding/2` matches it structurally, which a struct
@@ -287,7 +287,7 @@ defmodule Sanctum.Consent.Bootstrap do
   end
 
   # An athanor whose Aqua file cannot be read bootstraps no agent and
-  # goes on: the components are a separate roster and a transient tree
+  # goes on: the entries are a separate roster and a transient tree
   # read must not hold them up. Facts that are not configured at all are
   # a different thing and refuse the walk — see `run/2`.
   defp agent_rows(ctx) do
@@ -323,7 +323,7 @@ defmodule Sanctum.Consent.Bootstrap do
 
       {:error, reason} ->
         Logger.error(
-          "[Sanctum.Consent.Bootstrap] component listing failed for " <>
+          "[Sanctum.Consent.Bootstrap] entry listing failed for " <>
             "#{ctx.athanor_id}: #{inspect(reason)}; bootstrapping nothing"
         )
 
@@ -439,7 +439,7 @@ defmodule Sanctum.Consent.Bootstrap do
   # person, and the revision's lock refuses it (`Arca.ConsentStorage`'s
   # audience compare): the walk writes again with no binding, as when no
   # share fits, rather than binding a share outside its audience or
-  # leaving the component unminted.
+  # leaving the source unminted.
   defp unbound_if_narrowed(write, binding) do
     case write.(binding) do
       {:error, {:audience_changed, _share_id}} when not is_nil(binding) -> write.(nil)
@@ -463,9 +463,9 @@ defmodule Sanctum.Consent.Bootstrap do
   defp person?(%Context{auth_method: :system}), do: false
   defp person?(%Context{}), do: true
 
-  # The one need of a shipped component a shared key can meet (it
-  # attaches, and the component never reads it), or nil when it has none
-  # or several, whatever the component's kind. A stored manifest that does
+  # The one need of a shipped entry a shared key can meet (it
+  # attaches, and the entry never reads it), or nil when it has none
+  # or several, whatever the entry's kind. A stored manifest that does
   # not decode declares no need this walk can read: the source is skipped
   # as damaged, as its shape derivation refuses it, never bound or minted
   # as one with no need.
@@ -484,7 +484,7 @@ defmodule Sanctum.Consent.Bootstrap do
     end
   end
 
-  # The share a newly provisioned athanor's component binds: the newest of
+  # The share a newly provisioned athanor's source binds: the newest of
   # the administrator's shares to everyone, read for the walk's person in
   # their own athanor, whose source is of the need's kind, covers it and
   # maps it under the automatic field map. `{:ok, nil}` when none fits, or
@@ -644,7 +644,7 @@ defmodule Sanctum.Consent.Bootstrap do
   # chooses nothing: it carries the head's binding row as the head holds
   # it (the share, the digest, the key and the lifetime) with the
   # destination it was bound at, onto the need CYFR attaches now (a need
-  # the component reads itself is never met by one), while the source is
+  # the reagent reads itself is never met by one), while the source is
   # still of that need's kind, the destination the head bound it at
   # (pinned by the equal binding digest) covers the need, and the share is
   # active with an active source that derives the digest the head bound
@@ -753,7 +753,7 @@ defmodule Sanctum.Consent.Bootstrap do
 
   # Only what is vouched for selects and is selected — the seed's own, or
   # what the head already selected on that edge at an unchanged digest: a
-  # person's own component consents through the walk, where the selection
+  # person's own entry consents through the walk, where the selection
   # is shown. An unvouched from never selects.
   #
   # A dependency edge holds one credential: when the vouched source

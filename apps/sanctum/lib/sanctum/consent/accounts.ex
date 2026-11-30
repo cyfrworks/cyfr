@@ -2,7 +2,7 @@
 # Copyright 2026 CYFR Works Inc.
 defmodule Sanctum.Consent.Accounts do
   @moduledoc """
-  The accounts an app's own calls may name, read from its stored head:
+  The accounts a source's own calls may name, read from its stored head:
   which named accounts its own profile's ingress binds (`list/1`), and
   which entry one name resolves to there (`resolve/4`).
 
@@ -83,9 +83,9 @@ defmodule Sanctum.Consent.Accounts do
     end
   end
 
-  # The app's own head read damaged is the loader's one reading of that
+  # The source's own head read damaged is the loader's one reading of that
   # damage, so a launch names it as the run's root would: the same stored
-  # state reads the same wherever an app's own head is read.
+  # state reads the same wherever a source's own head is read.
   defp own_refusal(reason, profile, source_ref) do
     if Sanctum.Consent.Loader.damage?(reason),
       do: Sanctum.Consent.Loader.damage_refusal(reason, profile.id, source_ref),
