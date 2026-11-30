@@ -3,10 +3,14 @@
 
 defmodule Arca.ExecutionLockOrderTest do
   @moduledoc """
-  Every execution write takes the execution row before any attempt row,
-  so two writes of one run wait on each other in one order and never
-  deadlock: a lapse of a run against the run's own terminal write, and a
-  lapse of a turn's root against the turn's end. A turn's writers take
+  Every write to a run's tree takes its locks in the one order
+  `Arca.Execution.settle_descendants!/2` states (execution rows ancestor
+  first, each attempt after its row, then charge rows, the reservation
+  last), so two writes of one tree wait on each other in that order and
+  never deadlock: a lapse of a run against the run's own terminal write, a
+  lapse of a turn's root against the turn's end, a grandchild's admission
+  against its grandparent's end, and a descendant's own end against an
+  ancestor's, each with its charges given back. A turn's writers take
   the turn before its thread, a retirement of the thread among them, and a
   room's deletion holds the athanor's lock a child's creation waits on.
   Turns, then the athanor's row, then thread rows
@@ -629,6 +633,138 @@ defmodule Arca.ExecutionLockOrderTest do
                  charge_of(grandchild_id)
                )
              end)
+
+    assert reservation_state(root) == open_reservation([])
+  end
+
+  # A root, its child, grandchild and great-grandchild, each child charged
+  # on the root's reservation under its parent's attempt and admitted.
+  defp great_grandparent!(athanor_id) do
+    {root, child} = grandparent!(athanor_id)
+    grandchild_id = "exec_lock_order_grandchild_#{System.unique_integer([:positive])}"
+    great_id = "exec_lock_order_great_#{System.unique_integer([:positive])}"
+    on_exit(fn -> unboxed(fn -> Enum.each([great_id, grandchild_id], &delete_run!/1) end) end)
+
+    unboxed(fn ->
+      grandchild = charged_child!(athanor_id, child, grandchild_id)
+      {root, child, grandchild, charged_child!(athanor_id, grandchild, great_id)}
+    end)
+  end
+
+  defp own_end(athanor_id, row, status) do
+    fn ->
+      Arca.Execution.record_end(
+        Prima.Actor.in_athanor(athanor_id),
+        row.id,
+        status,
+        %{completed_at: DateTime.utc_now(), duration_ms: 1},
+        row.current_attempt,
+        Keyword.put(Arca.Test.Actor.stored(), :verify, &Arca.Test.Actor.verify/1)
+      )
+    end
+  end
+
+  defp row_states(rows) do
+    unboxed(fn ->
+      Map.new(rows, fn row ->
+        stored = Arca.Repo.get!(Execution, row.id)
+        {row.id, {stored.status, stored.error_message}}
+      end)
+    end)
+  end
+
+  @parent_ended {"failed", "Parent execution ended"}
+
+  test "a descendant's end that holds a deeper row and its ancestor's end waiting on that row never deadlock" do
+    athanor_id = Arca.Test.Actor.athanor_id()
+    {root, child, grandchild, great} = great_grandparent!(athanor_id)
+
+    assert reservation_state(root) ==
+             open_reservation(Enum.map([child, grandchild, great], &charge_row(&1.id, true)))
+
+    log =
+      capture_log(fn ->
+        blocker = hold_attempt(great.current_attempt)
+
+        # The grandchild's own end takes its row and attempt and waits at
+        # its child's attempt; the root's end fences the child and waits on
+        # the grandchild's row. Neither holds the reservation while it waits.
+        {own, own_backend} = waiting(:own, own_end(athanor_id, grandchild, "completed"))
+        Arca.Test.LockWait.await_lock_wait!(own_backend, ["execution_attempts"])
+        {ending, ending_backend} = waiting(:ending, root_cancel(athanor_id, root))
+        Arca.Test.LockWait.await_lock_wait!(ending_backend, ["parent_execution_id", "FOR UPDATE"])
+        release(blocker)
+
+        assert {:ok, %{status: "completed", settled: own_settled}} = Task.await(own, 10_000)
+
+        assert Enum.map(own_settled, &{&1.id, &1.charges}) == [
+                 {great.id, given_back(root, great.id)}
+               ]
+
+        # The grandchild ended before the root's end read it: the root's end
+        # settles the child alone.
+        assert {:ok, %{status: "cancelled", settled: settled}} = Task.await(ending, 10_000)
+        assert Enum.map(settled, &{&1.id, &1.charges}) == [{child.id, given_back(root, child.id)}]
+      end)
+
+    refute log =~ "deadlock", log
+
+    assert row_states([root, child, grandchild, great]) == %{
+             root.id => {"cancelled", nil},
+             child.id => @parent_ended,
+             grandchild.id => {"completed", nil},
+             great.id => @parent_ended
+           }
+
+    # The grandchild's own charge is its attempt's to give back, as a run
+    # gives back its own after its end.
+    assert reservation_state(root) == open_reservation([charge_row(grandchild.id, true)])
+
+    assert :ok =
+             unboxed(fn ->
+               Arca.BudgetReservations.release(
+                 Prima.Actor.in_athanor(athanor_id),
+                 reservation_of(root.id),
+                 charge_of(grandchild.id)
+               )
+             end)
+
+    assert reservation_state(root) == open_reservation([])
+  end
+
+  test "an ancestor's end that holds a descendant's row and the descendant's own end waiting on it never deadlock" do
+    athanor_id = Arca.Test.Actor.athanor_id()
+    {root, child, grandchild, great} = great_grandparent!(athanor_id)
+
+    log =
+      capture_log(fn ->
+        blocker = hold_attempt(great.current_attempt)
+
+        # The root's end fences the child and the grandchild and waits at the
+        # great-grandchild's attempt; the grandchild's own end waits on its
+        # row.
+        {ending, ending_backend} = waiting(:ending, root_cancel(athanor_id, root))
+        Arca.Test.LockWait.await_lock_wait!(ending_backend, ["execution_attempts"])
+        {own, own_backend} = waiting(:own, own_end(athanor_id, grandchild, "completed"))
+        Arca.Test.LockWait.await_lock_wait!(own_backend, [~s("executions"), "FOR UPDATE"])
+        release(blocker)
+
+        assert {:ok, %{status: "cancelled", settled: settled}} = Task.await(ending, 10_000)
+
+        assert Enum.map(settled, &{&1.id, &1.charges}) ==
+                 Enum.map([child, grandchild, great], &{&1.id, given_back(root, &1.id)})
+
+        assert {:error, :not_running} = Task.await(own, 10_000)
+      end)
+
+    refute log =~ "deadlock", log
+
+    assert row_states([root, child, grandchild, great]) == %{
+             root.id => {"cancelled", nil},
+             child.id => @parent_ended,
+             grandchild.id => @parent_ended,
+             great.id => @parent_ended
+           }
 
     assert reservation_state(root) == open_reservation([])
   end

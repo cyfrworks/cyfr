@@ -183,7 +183,14 @@ defmodule Arca.BudgetReservations do
   def release(%Prima.Actor{athanor_id: athanor_id}, reservation_id, id)
       when is_binary(athanor_id) and athanor_id != "" do
     Arca.Repo.Errors.with_db_rescue("Arca.BudgetReservations.release", fn ->
-      Arca.Repo.transaction(fn -> release!(athanor_id, reservation_id, id) end)
+      Arca.Repo.transaction(fn ->
+        from(c in BudgetCharge,
+          where: c.athanor_id == ^athanor_id and c.reservation_id == ^reservation_id,
+          where: c.id == ^id
+        )
+        |> Arca.Repo.all()
+        |> give_back!(athanor_id)
+      end)
       |> case do
         {:ok, _} -> :ok
         other -> other
@@ -196,27 +203,28 @@ defmodule Arca.BudgetReservations do
 
   @doc """
   Give back, inside the caller's transaction, every charge whose holder
-  is the execution `holder_execution_id`: each row goes and its
-  reservation is decremented by what it held, as `release/3` does.
-  Answers `%{reservation_id, id}` of each charge given back; a charge a
-  give-back or a sweep released first is not answered.
+  is one of the executions `holder_execution_ids`: each row goes and its
+  reservation is decremented by what it held, as `release/3` does, every
+  charge row before any reservation (`Arca.Execution.settle_descendants!/2`
+  states the order). Answers, by holder, `%{reservation_id, id}` of each
+  charge given back; a charge a give-back or a sweep released first is
+  not answered, and a holder with none given back is absent.
   """
-  @spec release_held!(Prima.Actor.t(), String.t()) :: [
-          %{reservation_id: String.t(), id: String.t()}
-        ]
+  @spec release_held!(Prima.Actor.t(), [String.t()]) :: %{
+          String.t() => [%{reservation_id: String.t(), id: String.t()}]
+        }
   # arca:db-raise-ok inside the caller's transaction
-  def release_held!(%Prima.Actor{athanor_id: athanor_id}, holder_execution_id)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(holder_execution_id) do
+  def release_held!(%Prima.Actor{athanor_id: athanor_id}, holder_execution_ids)
+      when is_binary(athanor_id) and athanor_id != "" and is_list(holder_execution_ids) do
     from(c in BudgetCharge,
-      where: c.athanor_id == ^athanor_id and c.holder_execution_id == ^holder_execution_id,
-      order_by: [asc: c.reservation_id, asc: c.id],
-      select: %{reservation_id: c.reservation_id, id: c.id}
+      where: c.athanor_id == ^athanor_id and c.holder_execution_id in ^holder_execution_ids
     )
     |> Arca.Repo.all()
-    |> Enum.filter(&(release!(athanor_id, &1.reservation_id, &1.id) == 1))
+    |> give_back!(athanor_id)
+    |> Enum.group_by(& &1.holder_execution_id, &%{reservation_id: &1.reservation_id, id: &1.id})
   end
 
-  def release_held!(%Prima.Actor{}, _holder_execution_id),
+  def release_held!(%Prima.Actor{}, _holder_execution_ids),
     do: Arca.QueryHelpers.no_athanor!("Arca.BudgetReservations.release_held!/2")
 
   @doc """
@@ -337,14 +345,9 @@ defmodule Arca.BudgetReservations do
                       c.attempt in subquery(dead_attempts)))
           )
 
-        reclaimed =
-          reclaimable
-          |> Arca.Repo.all()
-          |> Enum.map(&release!(athanor_id, &1.reservation_id, &1.id))
-          |> Enum.sum()
-
+        reclaimed = reclaimable |> Arca.Repo.all() |> give_back!(athanor_id)
         recount!(athanor_id)
-        reclaimed
+        length(reclaimed)
       end)
     end)
     |> Arca.Data.project()
@@ -352,41 +355,40 @@ defmodule Arca.BudgetReservations do
 
   def sweep(%Prima.Actor{}), do: {:error, :no_athanor}
 
+  # Delete each charge, by reservation then id, then decrement each
+  # reservation once by what its deleted rows held, by id: every charge row
+  # before any reservation row, the order `Arca.Execution.settle_descendants!/2`
+  # states. A row read can be gone by its delete: a give-back or a sweep that
+  # released it first committed between them, and decremented for it; it is
+  # neither counted nor answered. Answers the charges deleted.
   # arca:db-raise-ok inside the caller's transaction
-  defp release!(athanor_id, reservation_id, id) do
-    row =
-      Arca.Repo.one(
-        from(c in BudgetCharge,
-          where: c.athanor_id == ^athanor_id and c.reservation_id == ^reservation_id,
-          where: c.id == ^id
-        )
-      )
-
-    case row do
-      nil ->
-        0
-
-      # The row read can be gone by the delete: a give-back or a sweep that
-      # released it first committed between them, and decremented for it.
-      %BudgetCharge{n: n} ->
-        case Arca.Repo.delete_all(
-               from(c in BudgetCharge,
-                 where: c.athanor_id == ^athanor_id and c.reservation_id == ^reservation_id,
-                 where: c.id == ^id
-               )
-             ) do
-          {1, _} ->
-            from(r in BudgetReservation,
-              where: r.athanor_id == ^athanor_id and r.id == ^reservation_id
+  defp give_back!(charges, athanor_id) do
+    given =
+      charges
+      |> Enum.sort_by(&{&1.reservation_id, &1.id})
+      |> Enum.filter(fn %BudgetCharge{reservation_id: reservation_id, id: id} ->
+        match?(
+          {1, _},
+          Arca.Repo.delete_all(
+            from(c in BudgetCharge,
+              where: c.athanor_id == ^athanor_id and c.reservation_id == ^reservation_id,
+              where: c.id == ^id
             )
-            |> Arca.Repo.update_all(inc: [charged: -n])
+          )
+        )
+      end)
 
-            1
+    given
+    |> Enum.group_by(& &1.reservation_id, & &1.n)
+    |> Enum.sort()
+    |> Enum.each(fn {reservation_id, held} ->
+      from(r in BudgetReservation,
+        where: r.athanor_id == ^athanor_id and r.id == ^reservation_id
+      )
+      |> Arca.Repo.update_all(inc: [charged: -Enum.sum(held)])
+    end)
 
-          {0, _} ->
-            0
-        end
-    end
+    given
   end
 
   # The reservation's charged total is the sum of its surviving rows, read
