@@ -228,6 +228,27 @@ defmodule Cyfr.RuntimeConfigTest do
       end
     end
 
+    test "an IPv6 address is a worker's address in brackets alone: written bare it refuses the boot" do
+      assert {:ok, [%{url: "http://[fd00::1]:4301"}, %{url: "http://[fd00::2]"}]} =
+               RuntimeConfig.resolve_workers(
+                 env(%{
+                   "CYFR_LOCUS_RUNTIME_WORKERS" =>
+                     "wrk_a=http://[fd00::1]:4301,wrk_b=http://[fd00::2]/"
+                 })
+               )
+
+      for bad <- ["wrk_a=http://2001:db8::1", "wrk_a=http://fe80::1%25eth0:4200"] do
+        assert {:error, message} =
+                 RuntimeConfig.resolve_workers(env(%{"CYFR_LOCUS_RUNTIME_WORKERS" => bad}))
+
+        assert message =~ bad
+
+        assert message =~
+                 "a URL is http or https with a host name, an IPv4 address or an IPv6 " <>
+                   "address in brackets, and no path."
+      end
+    end
+
     test "two entries of one service id refuse the boot" do
       assert {:error, message} =
                RuntimeConfig.resolve_workers(
@@ -435,6 +456,20 @@ defmodule Cyfr.RuntimeConfigTest do
 
         assert key == :binary.copy(<<0x0F>>, 32)
       end
+    end
+
+    test "a backends URL naming an IPv6 address without brackets refuses the boot" do
+      assert {:error, message} =
+               RuntimeConfig.resolve_locus_builds(
+                 env(%{
+                   "CYFR_LOCUS_BACKENDS_URL" => "http://2001:db8::1",
+                   "CYFR_LOCUS_BUILDS_KEY" => @key_hex
+                 })
+               )
+
+      assert message ==
+               ~s(CYFR_LOCUS_BACKENDS_URL="http://2001:db8::1" must be an http or https URL ) <>
+                 "with a host name, an IPv4 address or an IPv6 address in brackets, and no path."
     end
 
     test "the key without the backends URL refuses the boot, naming it and never the key" do

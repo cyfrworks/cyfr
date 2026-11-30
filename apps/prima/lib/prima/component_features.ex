@@ -240,7 +240,7 @@ defmodule Prima.ComponentFeatures do
       try do
         case write_folder(dir, files) do
           :ok -> ["-c", @wit_folder, validator, dir] |> wit_run("") |> wit_answer(label)
-          {:error, why} -> unavailable(label, why)
+          {:error, reason} -> folder_unwritable(label, reason)
         end
       after
         # arca:bypass-ok=D — the run's own temporary folder, a toolchain sandbox.
@@ -298,8 +298,6 @@ defmodule Prima.ComponentFeatures do
              end
            end) do
       :ok
-    else
-      {:error, reason} -> {:error, "its folder could not be written (#{inspect(reason)})"}
     end
   end
 
@@ -394,6 +392,16 @@ defmodule Prima.ComponentFeatures do
 
   defp unavailable(digest, why) do
     Logger.error("[Prima.ComponentFeatures] #{digest} refused unchecked: #{why}")
+    {:error, :component_validator_unavailable}
+  end
+
+  # The file system's term reaches the log line alone.
+  defp folder_unwritable(label, reason) do
+    Logger.error(
+      "[Prima.ComponentFeatures] #{label} refused unchecked: its folder could not be " <>
+        "written (#{inspect(reason)})"
+    )
+
     {:error, :component_validator_unavailable}
   end
 

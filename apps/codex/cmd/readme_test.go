@@ -65,9 +65,10 @@ func readmeCLIRows(t *testing.T) []string {
 		case strings.HasPrefix(line, "## "):
 			inside = strings.TrimSpace(line) == "## CLI Reference"
 		case inside && strings.HasPrefix(line, "|"):
-			cells := strings.Split(line, "|")
+			// A cell's own bar is written \| (cyfr new reagent\|tincture).
+			cells := strings.Split(strings.ReplaceAll(line, `\|`, "\x00"), "|")
 			if len(cells) > 1 {
-				rows = append(rows, cells[1])
+				rows = append(rows, strings.ReplaceAll(cells[1], "\x00", "|"))
 			}
 		}
 	}

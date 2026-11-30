@@ -13,19 +13,17 @@ import (
 // The shared fixture binds this parser's verdicts to Prima.ComponentRef's
 // (its Elixir twin reads the same file from cross_language_drift_test.exs).
 // The drift test proves both sources spell the same regexes; this proves
-// they reach the same verdicts. Every case carries a full
-// type:namespace.name:version ref on purpose — the sides differ
-// deliberately on MISSING segments (this CLI accepts typeless/bare refs and
-// infers elsewhere; the server refuses them), and that difference belongs
-// to each side's own tests.
+// they reach the same verdicts, a kindless reference, a long form and s:
+// refused on both sides. A valid case's version is null when the
+// reference names every version.
 type fixtureCase struct {
-	Ref       string `json:"ref"`
-	Valid     bool   `json:"valid"`
-	Type      string `json:"type"`
-	Namespace string `json:"namespace"`
-	Name      string `json:"name"`
-	Version   string `json:"version"`
-	Why       string `json:"why"`
+	Ref       string  `json:"ref"`
+	Valid     bool    `json:"valid"`
+	Kind      string  `json:"kind"`
+	Namespace string  `json:"namespace"`
+	Name      string  `json:"name"`
+	Version   *string `json:"version"`
+	Why       string  `json:"why"`
 }
 
 func TestSharedFixtureVerdicts(t *testing.T) {
@@ -53,8 +51,8 @@ func TestSharedFixtureVerdicts(t *testing.T) {
 				t.Errorf("%s: refused (%v) but the fixture says valid", c.Ref, err)
 				continue
 			}
-			if got := ExpandType(p.Type); got != c.Type {
-				t.Errorf("%s: type %q, fixture says %q", c.Ref, got, c.Type)
+			if p.Kind != c.Kind {
+				t.Errorf("%s: kind %q, fixture says %q", c.Ref, p.Kind, c.Kind)
 			}
 			if p.Namespace != c.Namespace {
 				t.Errorf("%s: namespace %q, fixture says %q", c.Ref, p.Namespace, c.Namespace)
@@ -62,8 +60,10 @@ func TestSharedFixtureVerdicts(t *testing.T) {
 			if p.Name != c.Name {
 				t.Errorf("%s: name %q, fixture says %q", c.Ref, p.Name, c.Name)
 			}
-			if p.Version != c.Version {
-				t.Errorf("%s: version %q, fixture says %q", c.Ref, p.Version, c.Version)
+			if c.Version == nil && p.HasVersion {
+				t.Errorf("%s: version %q, fixture says none", c.Ref, p.Version)
+			} else if c.Version != nil && (!p.HasVersion || p.Version != *c.Version) {
+				t.Errorf("%s: version %q, fixture says %q", c.Ref, p.Version, *c.Version)
 			}
 		} else if err == nil {
 			t.Errorf("%s: validated but the fixture says invalid (%s)", c.Ref, c.Why)

@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-# Build a seed reagent from its tracked source with plain Cargo and write
-# its src/build.stamp, which binds the shipped reagent.wasm to the source
-# tree it was built from, so a source edit without a rebuild fails CI.
+# Build a seed reagent from its tracked source with plain Cargo, lay its
+# wit/ folder and write its src/build.stamp, which binds the shipped
+# reagent.wasm to the source tree it was built from, so a source edit
+# without a rebuild fails CI. The version directory then holds what a
+# build answers (the builder protocol): reagent.wasm and, in wit/, the
+# crate's wit/ .wit files that are regular files, deps included, at their
+# paths; registration compares the two.
 #
 # Usage:
 #   scripts/build-seed-guest.sh <version-dir> [--feature F] [--from <source-dir>]
@@ -11,7 +15,7 @@
 #
 #   <version-dir>: a seed reagent version directory,
 #                  seed/entries/local/r/<name>/<version>, whose reagent.wasm
-#                  is written or checked.
+#                  and wit/ are written or checked.
 #   --feature F:   the build turns on the source crate's Cargo feature F,
 #                  one its [features] table declares.
 #   --from DIR:    the reagent is built from another shipped version's
@@ -26,8 +30,9 @@
 # source tree's digest), `wasm` (reagent.wasm's digest) and `rustc`. The
 # check refuses a stamp whose source directory is missing or carries no
 # crate, whose feature the source does not declare, whose source digest or
-# binary digest differs, and a version directory that both names another's
-# source and carries a source of its own.
+# binary digest differs, a version directory that both names another's
+# source and carries a source of its own, and one whose wit/ is missing or
+# is not the source crate's .wit files.
 #
 # Exit 0 when built or checked, 1 when the check fails, 2 on usage.
 #
@@ -73,6 +78,38 @@ source_digest() {
 }
 
 file_digest() { shasum -a 256 "$1" | cut -d' ' -f1; }
+
+# A WIT folder as digest and path lines, in byte order. Of a crate's wit/
+# (`crate`) only the .wit files that are regular files count, as the
+# builder answers them; of a version's (`shipped`) every entry counts, so
+# a stray file, a link or a folder of no .wit file differs.
+wit_listing() {
+  (
+    cd "$1"
+    [ -d wit ] || exit 0
+    if [ "$2" = crate ]; then
+      find wit -type f -name '*.wit'
+    else
+      find wit -mindepth 1 \( ! -type d -o -empty \)
+    fi | LC_ALL=C sort | while IFS= read -r f; do
+      if [ -f "$f" ] && [ ! -L "$f" ]; then
+        printf '%s  %s\n' "$(shasum -a 256 "$f" | cut -d' ' -f1)" "$f"
+      else
+        printf 'not-a-file  %s\n' "$f"
+      fi
+    done
+  )
+}
+
+# Lay the version's wit/ from the crate's: its .wit files, at their paths.
+lay_wit() {
+  local f
+  rm -rf "$dir/wit"
+  (cd "$1" && find wit -type f -name '*.wit') | while IFS= read -r f; do
+    mkdir -p "$dir/$(dirname "$f")"
+    cp "$1/$f" "$dir/$f"
+  done
+}
 
 stamped() { sed -n "s/^$1 //p" "$stamp" | head -1; }
 
@@ -124,6 +161,10 @@ check() {
   if [ "$want_wasm" != "$(file_digest "$shipped")" ]; then
     fail "$label's reagent.wasm is not the binary the build script wrote — run $0 to rebuild it"
   fi
+  [ -d "$dir/wit" ] || fail "$label ships no wit/ folder — run $0 to lay it"
+  if [ "$(wit_listing "$dir" shipped)" != "$(wit_listing "$crate" crate)" ]; then
+    fail "$label's wit/ is not its source's WIT — run $0 to lay it again"
+  fi
   echo "reagent.wasm is the reviewed source's build ($label${from:+ from $from}${feature:+ with $feature})"
 }
 
@@ -143,6 +184,7 @@ build() {
   (cd "$crate" && cargo build --release --target wasm32-wasip2 --quiet ${feature:+--features "$feature"})
   built="$(ls "$crate"/target/wasm32-wasip2/release/*.wasm | head -1)"
   cp "$built" "$shipped"
+  lay_wit "$crate"
   mkdir -p "$dir/src"
   {
     [ -z "$from" ] || echo "from $from"
@@ -152,6 +194,7 @@ build() {
     echo "rustc $(cd "$crate" && rustc --version | cut -d' ' -f2-)"
   } > "$stamp"
   echo "wrote $shipped ($(wc -c < "$shipped" | tr -d ' ') bytes)"
+  echo "laid $dir/wit ($(wit_listing "$dir" shipped | wc -l | tr -d ' ') files)"
   echo "stamped $stamp"
   (cd "$crate" && cargo clean --quiet)
 }

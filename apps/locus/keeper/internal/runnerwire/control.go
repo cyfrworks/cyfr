@@ -232,8 +232,6 @@ func Roster() []EventEntry {
 				{"status", MemberType{Kind: MemberOneOf, Words: []string{"response_too_large", "timeout", "error"}, HTTPStatus: true}}}},
 		{"storage.call", []EventMember{integerMember("duration_ms")},
 			[]EventMember{stringMember("entry_ref"), stringMember("action"), wordMember("status", "ok", "error")}},
-		{"mcp_tool.call", []EventMember{integerMember("duration_ms")},
-			[]EventMember{stringMember("execution_id"), stringMember("tool_action"), wordMember("status", "ok", "error")}},
 		{"invoke.run", []EventMember{integerMember("duration_ms")}, []EventMember{stringMember("parent_execution_id")}},
 		{"invoke.tool", []EventMember{integerMember("duration_ms")}, []EventMember{stringMember("parent_execution_id")}},
 	}

@@ -101,8 +101,8 @@ func TestCallTool_TextContentJSON(t *testing.T) {
 	if result["status"] != "ok" {
 		t.Errorf("expected status 'ok', got %v", result["status"])
 	}
-	// JSON numbers unmarshal as float64
-	if result["count"] != float64(42) {
+	// An answer's numbers are kept as written.
+	if result["count"] != json.Number("42") {
 		t.Errorf("expected count 42, got %v", result["count"])
 	}
 }

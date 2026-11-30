@@ -40,7 +40,7 @@ defmodule Cyfr.ConsentPreviewRenderTest do
   head's bindings the preview removes are no row, and
   `Prima.ConsentPreview.kinds/0` omits them, so each output is held to
   them explicitly, each a line of its own. The sheet asks nothing about
-  who may start the component. The command line's rendering is held to
+  who may start the entry. The command line's rendering is held to
   the same vectors by `apps/codex/cmd/profile_test.go`.
   """
 
@@ -56,22 +56,22 @@ defmodule Cyfr.ConsentPreviewRenderTest do
   @sentences [
     "r:local.weather uses weather-api, an entry of this athanor, for its own calls: " <>
       "a weather.example account, sent only to https://api.weather.example. " <>
-      "CYFR attaches the value and the component never holds it.",
+      "CYFR attaches the value and the reagent never holds it.",
     "r:local.maps will use maps, an entry of this athanor, through its 'shared-maps' " <>
       "profile, from r:local.weather for its tiles need: sent only to " <>
       "https://tiles.maps.example, methods GET, paths /v1/tiles. " <>
-      "The component reads the value itself.",
+      "The reagent reads the value itself.",
     "r:local.geo uses weather-api, an entry of this athanor, from " <>
       "r:local.weather, as the account 'Geo account': a weather.example account, " <>
       "sent only to https://*.weather.example port 8443, methods GET, POST, paths /v2. " <>
-      "CYFR attaches the value and the component never holds it.",
+      "CYFR attaches the value and the reagent never holds it.",
     "r:local.quotes uses Shared by Terry, a key shared with you, from " <>
       "r:local.weather: a market.example account, sent only to " <>
       "https://api.market.example, methods GET, paths /v1/. " <>
-      "CYFR attaches the value and the component never holds it.",
+      "CYFR attaches the value and the reagent never holds it.",
     "r:local.maps uses maps public key, provided by local as public " <>
       "configuration, from r:local.weather for its geocode need: sent only to " <>
-      "https://geo.maps.example, paths /geocode. The component reads the value itself."
+      "https://geo.maps.example, paths /geocode. The reagent reads the value itself."
   ]
 
   # The vectors' removals, each as its line: the need it was bound for (or
@@ -134,7 +134,7 @@ defmodule Cyfr.ConsentPreviewRenderTest do
         assert LazyHTML.attribute(element, "data-node") == [row["node"]]
         text = element |> LazyHTML.text() |> String.replace(~r/\s+/, " ")
 
-        # The person sees which component of the closure the row is for.
+        # The person sees which entry of the closure the row is for.
         assert text =~ row["node"], "#{kind} row does not name its node #{row["node"]}: #{text}"
 
         for {field, value} <- row["values"], want <- expected(row, field, value) do
@@ -172,8 +172,8 @@ defmodule Cyfr.ConsentPreviewRenderTest do
     for sentence <- @sentences, do: assert(sentence in sentences, "missing: #{sentence}")
 
     # An attach-only credential's sentence says CYFR attaches the value and
-    # the component never holds it; a disclosed one's never says so.
-    attached = "CYFR attaches the value and the component never holds it."
+    # the reagent never holds it; a disclosed one's never says so.
+    attached = "CYFR attaches the value and the reagent never holds it."
     credentials = Enum.filter(preview.rows, &(&1["kind"] == "credential"))
 
     for {row, sentence} <- Enum.zip(credentials, sentences) do
@@ -191,14 +191,14 @@ defmodule Cyfr.ConsentPreviewRenderTest do
     assert Enum.any?(credentials, &(&1["values"]["source"] == "share"))
 
     # No control claims more than its methods, and no row says the
-    # component never holds a value without saying CYFR attaches it.
+    # reagent never holds a value without saying CYFR attaches it.
     text = html |> LazyHTML.from_fragment() |> LazyHTML.text() |> String.downcase()
 
     for claim <- ["read only", "read-only", "attached by cyfr"] do
       refute text =~ claim, "the rendering says #{claim}"
     end
 
-    refute text =~ "the component never holds the value"
+    refute text =~ "the reagent never holds the value"
     refute text =~ "://no host"
   end
 
@@ -227,7 +227,7 @@ defmodule Cyfr.ConsentPreviewRenderTest do
     do: ["#{requests} per #{window}"]
 
   # A credential binding's values, in the renderer's words: whose entry,
-  # where it goes, whether the component holds it, how long it stands.
+  # where it goes, whether the reagent holds it, how long it stands.
   defp expected(_row, "destination", destination) do
     port = if destination["port"], do: ["port #{destination["port"]}"], else: []
 
@@ -251,10 +251,10 @@ defmodule Cyfr.ConsentPreviewRenderTest do
 
   defp expected(_row, "label", label), do: ["through its '#{label}' profile"]
   defp expected(_row, "provider", provider), do: ["a #{provider} account"]
-  defp expected(_row, "disclosed", true), do: ["The component reads the value itself."]
+  defp expected(_row, "disclosed", true), do: ["The reagent reads the value itself."]
 
   defp expected(_row, "disclosed", false),
-    do: ["CYFR attaches the value and the component never holds it."]
+    do: ["CYFR attaches the value and the reagent never holds it."]
 
   defp expected(_row, "suggested", true), do: ["Suggested"]
   defp expected(_row, "choice_required", true), do: ["Choose which entry to use"]
@@ -313,7 +313,7 @@ defmodule Cyfr.ConsentPreviewRenderTest do
   end
 
   test "Prism's consent sheet draws every row of every kind and each value, and never asks " <>
-         "who may start the component" do
+         "who may start the entry" do
     ctx =
       Context.build(
         user_id: "render_test_user",

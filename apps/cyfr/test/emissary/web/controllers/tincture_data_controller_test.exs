@@ -658,9 +658,8 @@ defmodule Emissary.Web.TinctureDataControllerTest do
         )
 
       previous = Application.get_env(:cyfr, :locus_runtime_workers)
-      on_exit(fn -> Application.put_env(:cyfr, :locus_runtime_workers, previous) end)
 
-      Application.put_env(
+      Prima.Test.Env.put_app_env(
         :cyfr,
         :locus_runtime_workers,
         Cyfr.Test.ScriptedWorker.workers(reference, previous)

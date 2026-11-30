@@ -114,9 +114,9 @@ defmodule Compendium.ActivationTest do
       assert {:ok, %{graph: graph}} = Activation.resolve(ctx, root)
 
       assert Map.keys(graph) |> Enum.sort() == [
-               "r:local.root",
                "r:local.dep-a",
-               "r:local.dep-b"
+               "r:local.dep-b",
+               "r:local.root"
              ]
 
       # Version never appears in a key — code identity is the digest.
@@ -252,7 +252,7 @@ defmodule Compendium.ActivationTest do
         )
 
       assert {:ok, %{graph: graph}} = Activation.resolve(ctx, root)
-      assert Map.keys(graph) |> Enum.sort() == ["r:local.tolerant", "r:local.present"]
+      assert Map.keys(graph) |> Enum.sort() == ["r:local.present", "r:local.tolerant"]
       assert graph["r:local.present"] == leaf.release_digest
     end
 

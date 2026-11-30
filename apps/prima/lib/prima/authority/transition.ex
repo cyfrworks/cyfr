@@ -103,14 +103,12 @@ defmodule Prima.Authority.Transition do
   @typedoc """
   A chain-authority refusal as a caller holds it: a deny reason the
   invoke budget added (`:stale_attempt`, `:reservation_released`), a
-  delegation refused in its own sentence, a malformed target, or a need
-  the chain's request could not name.
+  malformed target, or a need the chain's request could not name.
   """
   @type refusal ::
           deny_reason()
           | :stale_attempt
           | :reservation_released
-          | {:delegation_refused, String.t()}
           | {:invoke_invalid, {:malformed_target, guest_fn(), atom()}}
           | {:invalid_need, term()}
 
@@ -141,8 +139,6 @@ defmodule Prima.Authority.Transition do
   def deny_message(:reservation_released),
     do: "the invocation's budget reservation was already released"
 
-  def deny_message({:delegation_refused, sentence}) when is_binary(sentence), do: sentence
-
   def deny_message({:invoke_invalid, {:malformed_target, _fun, _tag}}),
     do: "The chain named a target that does not exist."
 
@@ -166,7 +162,6 @@ defmodule Prima.Authority.Transition do
       do: true
 
   def refusal?({:need, why}) when why in [:required, :undeclared], do: true
-  def refusal?({:delegation_refused, sentence}) when is_binary(sentence), do: true
   def refusal?({:invoke_invalid, {:malformed_target, _fun, _tag}}), do: true
   def refusal?({:invalid_need, _need}), do: true
   def refusal?(_reason), do: false

@@ -253,7 +253,7 @@ defmodule Prima.RunnerControlTest do
         end)
 
       assert roster == RunnerControl.event_roster()
-      assert length(roster) == 6
+      assert length(roster) == 5
     end
 
     test "every valid event encodes to exactly its line and decodes to its message" do

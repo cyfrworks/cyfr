@@ -276,6 +276,22 @@ func pendingConfirmation(err error) (*ConsentError, string) {
 	return ce, id
 }
 
+// decodeExact reads an answer with every number kept as written
+// (json.Number), so an integer past 2^53 and a reagent's s64 or u64 result
+// reach the person exactly, as the JSON form says (tests/fixtures/
+// json_form.json). A reader takes a number from an answer as a json.Number.
+func decodeExact(data []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("text follows the JSON value")
+	}
+	return nil
+}
+
 // encodeArguments is a tool's arguments as the JSON object tools/call sends.
 func encodeArguments(args any) (json.RawMessage, error) {
 	if args == nil {
@@ -328,10 +344,10 @@ func (c *Client) callTool(ctx context.Context, name string, encoded json.RawMess
 	}
 
 	var toolResult ToolCallResult
-	if err := json.Unmarshal(resultBytes, &toolResult); err != nil {
+	if err := decodeExact(resultBytes, &toolResult); err != nil {
 		// Try as raw map
 		var raw map[string]any
-		if err2 := json.Unmarshal(resultBytes, &raw); err2 != nil {
+		if err2 := decodeExact(resultBytes, &raw); err2 != nil {
 			return nil, fmt.Errorf("unmarshal result: %w", err2)
 		}
 		return raw, nil
@@ -354,7 +370,7 @@ func (c *Client) callTool(ctx context.Context, name string, encoded json.RawMess
 	// Fall back to parsing text content as JSON
 	if len(toolResult.Content) > 0 && toolResult.Content[0].Type == "text" {
 		var result map[string]any
-		if err := json.Unmarshal([]byte(toolResult.Content[0].Text), &result); err != nil {
+		if err := decodeExact([]byte(toolResult.Content[0].Text), &result); err != nil {
 			return map[string]any{"text": toolResult.Content[0].Text}, nil
 		}
 		return result, nil
@@ -509,7 +525,7 @@ func (c *Client) doRequestOnce(ctx context.Context, req JSONRPCRequest, progress
 
 		// HTTP 404 with -32601 denotes an unimplemented method.
 		var errResp JSONRPCResponse
-		if json.Unmarshal(respBody, &errResp) == nil && errResp.Error != nil {
+		if decodeExact(respBody, &errResp) == nil && errResp.Error != nil {
 			return nil, withRequestID(rpcError(errResp.Error), requestID)
 		}
 		return nil, fmt.Errorf("HTTP %d (request id %s): %s", httpResp.StatusCode, requestID, string(respBody))
@@ -528,7 +544,7 @@ func (c *Client) doRequestOnce(ctx context.Context, req JSONRPCRequest, progress
 	}
 
 	var resp JSONRPCResponse
-	if err := json.Unmarshal(respBody, &resp); err != nil {
+	if err := decodeExact(respBody, &resp); err != nil {
 		return nil, fmt.Errorf("unmarshal response: %w", err)
 	}
 
@@ -600,7 +616,7 @@ func handleFrame(payload []byte, onProgress ProgressFunc, last **JSONRPCResponse
 	}
 
 	var resp JSONRPCResponse
-	if json.Unmarshal(payload, &resp) == nil {
+	if decodeExact(payload, &resp) == nil {
 		*last = &resp
 	}
 }

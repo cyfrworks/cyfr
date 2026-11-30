@@ -188,7 +188,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
   end
 
   test "the Go ref constants match Prima.ComponentRef's" do
-    elixir = read!("apps/prima/lib/prima/component_ref.ex")
     go = read!("apps/codex/internal/ref/ref.go")
 
     # The length caps the regex test cannot see: Go's named constants, and
@@ -218,27 +217,25 @@ defmodule Cyfr.CrossLanguageDriftTest do
     refute Prima.ComponentRef.valid_personal_slug?(slug.(personal + 1))
 
     publisher = cap.("publisherSlugMaxLen")
-    assert :ok = Prima.ComponentRef.validate("c:#{host.(publisher)}.widget:1.0.0")
-    assert {:error, _} = Prima.ComponentRef.validate("c:#{host.(publisher + 1)}.widget:1.0.0")
+    assert :ok = Prima.ComponentRef.validate("r:#{host.(publisher)}.widget:1.0.0")
+    assert {:error, _} = Prima.ComponentRef.validate("r:#{host.(publisher + 1)}.widget:1.0.0")
 
     name = cap.("nameMaxLen")
-    assert :ok = Prima.ComponentRef.validate("c:alice.#{slug.(name)}:1.0.0")
-    assert {:error, _} = Prima.ComponentRef.validate("c:alice.#{slug.(name + 1)}:1.0.0")
+    assert :ok = Prima.ComponentRef.validate("r:alice.#{slug.(name)}:1.0.0")
+    assert {:error, _} = Prima.ComponentRef.validate("r:alice.#{slug.(name + 1)}:1.0.0")
 
-    # Derived, not spelled: a literal roster here goes green for a fifth
-    # component kind while checking nothing about it.
-    for type <- Prima.ComponentRef.valid_types() do
-      assert elixir =~ ~s("#{type}"), "type #{type} missing from Elixir roster"
-      assert go =~ ~s("#{type}":), "type #{type} missing from Go roster"
-    end
+    # Derived, not spelled: the CLI's kind letters are Prima's entry kinds,
+    # and the word it shows for each is the one the glossary's reference
+    # sentence gives that letter, so a third kind on either side alone
+    # fails here.
+    [_, words] = Regex.run(~r/var kindWords = map\[string\]string\{(.*?)\}/s, go)
+    go_words = ~r/"([a-z])": "([a-z]+)"/ |> Regex.scan(words, capture: :all_but_first)
 
-    for {short, full} <- [
-          {"c", "catalyst"},
-          {"r", "reagent"},
-          {"f", "formula"},
-          {"t", "tincture"}
-        ] do
-      assert go =~ ~s("#{short}": "#{full}")
+    assert Enum.sort(Enum.map(go_words, &hd/1)) == Enum.sort(Prima.ComponentRef.kinds())
+
+    for [kind, word] <- go_words do
+      assert Prima.Glossary.sentence(:reference) =~ "#{kind}: for a #{word}",
+             "the CLI calls #{kind}: a #{word}, and the glossary does not"
     end
   end
 
@@ -422,7 +419,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/runner/tests/process.rs", ~w(read)},
       {"apps/prima/test/prima/authority_test.exs",
        ~w(version read refused durations egress ceiling)},
-      {"tests/locus-runtime-image/memory.py", ~w(ceiling)}
+      {"tests/locus-runtime-image/memory.py", ~w(ceiling)},
+      {"tests/locus-runtime-image/runners.py", ~w(read)}
     ],
     "brain_wire.json" => [
       {"apps/cyfr/test/opus/brain/wire_test.exs",
@@ -536,7 +534,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/keeper/internal/wire/authority/authority_test.go",
        ~w(edge_checks request_sizes method_bytes upcase_special)},
       {"apps/locus/keeper/internal/wire/hostapi/hostapi_test.go",
-       ~w(version routes retries timeouts_ms max_body_bytes max_answer_bytes max_report_events keys calls answer_outcomes frames_content_types answer_bounds)},
+       ~w(version routes retries timeouts_ms max_body_bytes max_answer_bytes max_report_events uncertain_ops keys calls answer_outcomes frames_content_types answer_bounds)},
       {"apps/locus/keeper/internal/wire/network/network_test.go",
        ~w(domain_cases domain_bytes urls header_rules framing_headers override_headers override_prefixes credential_headers host_headers attached_requests connect_timeout_ms)},
       {"apps/locus/keeper/internal/wire/pinned/pinned_test.go",
@@ -547,9 +545,9 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/runner/tests/invoke.rs", ~w(connection_cases)},
       {"apps/locus/runner/tests/requests.rs", ~w(calls)},
       {"apps/locus/runner/tests/vectors.rs",
-       ~w(version max_body_bytes retries timeouts_ms keys calls connection_cases question_cases answer_outcomes frame_cases framing_headers override_headers override_prefixes credential_headers pin_answer_refusals)},
+       ~w(version max_body_bytes retries timeouts_ms uncertain_ops keys calls connection_cases question_cases answer_outcomes frame_cases framing_headers override_headers override_prefixes credential_headers pin_answer_refusals)},
       {"apps/prima/test/prima/host_api_test.exs",
-       ~w(routes retries timeouts_ms max_body_bytes max_answer_bytes max_report_events window_ms standing keys calls pre_body_refusals report events_report retry_identity connection_cases question_cases egress_pin_cases egress_policy_cases egress_pin_internal_purposes frame_cases frame_splits frame_body_bytes frames_content_types domain_cases domain_bytes urls upcase_special header_rules host_headers attached_requests pin_expiry pin_requests pin_purposes pin_refusal_names)},
+       ~w(routes retries timeouts_ms max_body_bytes max_answer_bytes max_report_events uncertain_ops window_ms standing keys calls pre_body_refusals report events_report retry_identity connection_cases question_cases egress_pin_cases egress_policy_cases egress_pin_internal_purposes frame_cases frame_splits frame_body_bytes frames_content_types domain_cases domain_bytes urls upcase_special header_rules host_headers attached_requests pin_expiry pin_requests pin_purposes pin_refusal_names)},
       {"apps/prima/test/prima/network_test.exs",
        ~w(framing_headers override_headers override_prefixes credential_headers connect_timeout_ms)},
       {"apps/prima/test/prima/pinned_target_test.exs", ~w(pin_answer_refusals)},
@@ -563,7 +561,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/locus-runtime-image/memory.py", ~w(max_answer_bytes)},
       {"tests/locus-runtime-image/runners.py", ~w(report)},
       {"tests/locus-runtime-image/worker_auth.py",
-       ~w(version auth_header routes retries timeouts_ms window_ms standing keys calls pre_body_refusals body_refusals report events_report retry_identity connection_cases question_cases egress_pin_cases egress_policy_cases egress_pin_internal_purposes frame_cases framing_headers override_headers override_prefixes credential_headers)}
+       ~w(version auth_header routes retries timeouts_ms uncertain_ops window_ms standing keys calls pre_body_refusals body_refusals report events_report retry_identity connection_cases question_cases egress_pin_cases egress_policy_cases egress_pin_internal_purposes frame_cases framing_headers override_headers override_prefixes credential_headers)}
     ],
     "directory_wire.json" => [
       {"apps/codex/internal/account/wire_test.go", ~w(keys scenarios)},
@@ -586,6 +584,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/registry-stand-in/standin_test.py", ~w(chains directory entries)}
     ],
     "json_form.json" => [
+      {"apps/codex/cmd/run_test.go", ~w(types)},
       {"apps/cyfr/assets/test/sdk/client.test.mjs", ~w(types)},
       {"apps/locus/runner/tests/boundary.rs", ~w(types functions schemas)},
       {"apps/prima/test/prima/json_form_test.exs", ~w(types functions mismatches schemas)},
@@ -773,6 +772,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/keeper/internal/runnerwire/relay_test.go",
        ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches max_call_depth codes counted exchange refusals encode_refusals)},
       {"apps/locus/keeper/internal/runtime/relay_test.go", ~w(call_checks)},
+      {"apps/locus/keeper/internal/wire/hostapi/hostapi_test.go", ~w(ops codes)},
       {"apps/locus/keeper/internal/wire/network/network_test.go", ~w(methods)},
       {"apps/locus/keeper/internal/wire/workerauth/workerauth_test.go",
        ~w(max_signed_header_bytes)},
@@ -782,7 +782,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/prima/test/prima/runner_relay_test.exs",
        ~w(version attempt max_body_bytes max_frame_bytes initial_credit max_headers max_header_name_bytes max_header_value_bytes max_signed_header_bytes max_attached_frame_bytes ops methods purposes max_path_bytes max_url_bytes max_calls max_fetches max_call_depth codes counted exchange refusals encode_refusals)},
       {"tests/locus-runtime-image/namespace_test.py", ~w(exchange)},
-      {"tests/locus-runtime-image/runners.py", ~w(initial_credit)}
+      {"tests/locus-runtime-image/runners.py", ~w(initial_credit)},
+      {"tests/locus-runtime-image/worker_auth.py", ~w(ops codes)}
     ],
     "setup-folders.json" => [
       {"apps/codex/cmd/setup_test.go", ~w(systems taken refused)},
@@ -885,8 +886,6 @@ defmodule Cyfr.CrossLanguageDriftTest do
   # line and read none of it, each with what it does with the name. Exact:
   # an entry the scan no longer finds fails as well.
   @named_not_read %{
-    {"json_form.json", "apps/cyfr/test/integration/runtime/support/nested_execution_helper.exs"} =>
-      "its moduledoc names the JSON form the probe's steps answer in",
     {"keeper_protocol.json", "tests/builder-image/memory.py"} =>
       "its docstring names the protocol its keeper client speaks",
     {"locus_builds.json", "apps/cyfr/test/cyfr/stack_shape_test.exs"} =>

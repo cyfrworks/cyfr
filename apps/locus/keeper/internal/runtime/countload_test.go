@@ -227,18 +227,17 @@ func (lr *loadRig) fetching(athanor string) runtimetest.Attempt {
 // waits for them all: the shape that lost runs while a held fetch could
 // take the room host-call answers wait for.
 func (lr *loadRig) parent(athanor string, children int) runtimetest.Attempt {
-	var fetch struct {
-		Function string         `json:"function"`
-		Args     map[string]any `json:"args"`
-	}
-	if err := json.Unmarshal([]byte(lr.fetch), &fetch); err != nil {
-		lr.t.Fatal(err)
-	}
-	args, err := wirejson.Write(fetch.Args)
+	// Read as the wire reads it, so the fetch's integers stay integers
+	// wirejson writes (encoding/json would make them floats it refuses).
+	fetch, err := wirejson.Object([]byte(lr.fetch))
 	if err != nil {
 		lr.t.Fatal(err)
 	}
-	child := map[string]any{"child": map[string]any{"reference": "r:local.fetch:0.1.0", "function": fetch.Function, "args": string(args)}}
+	args, err := wirejson.Write(fetch["args"])
+	if err != nil {
+		lr.t.Fatal(err)
+	}
+	child := map[string]any{"child": map[string]any{"reference": "r:local.fetch:0.1.0", "function": fetch["function"], "args": string(args)}}
 	ops := make([]any, children)
 	for i := range ops {
 		ops[i] = child

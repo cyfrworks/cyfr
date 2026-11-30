@@ -27,7 +27,7 @@ type selector struct {
 	// interactive terminal to ask on.
 	Usage string
 	// Normalize, when set, post-processes a positionally-given argument
-	// (e.g. resolving a version-less component ref). Picker values are
+	// (e.g. resolving a version-less reference). Picker values are
 	// already normalized by construction and skip it.
 	Normalize func(ctx context.Context, arg string) (string, error)
 	// Confirm, when non-empty, is a fmt template rendered with the picked
