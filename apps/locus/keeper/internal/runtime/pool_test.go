@@ -495,7 +495,11 @@ func TestAStartWaitingForTheUidOfARunnerWhoseRefusalForRoomCrossesItsKillIsAnswe
 	p.answer(z)
 }
 
-func TestWithEveryUidHeldByRunnersAtWorkNoRunnerGivesWayAndTheKeepersRefusalAnswersTheStart(t *testing.T) {
+// With every uid held by runners at work no runner gives way, and a take
+// more is answered at once with the keeper's refusal of a spawn for want of
+// a uid: the keeper is asked no spawn past its uids, and the pool remembers
+// no refusal of the keeper's.
+func TestWithEveryUidHeldByRunnersAtWorkNoRunnerGivesWayAndATakeMoreIsRefusedForCapacityAtOnce(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.uids = 2
 	p := startPool(t, k)
@@ -504,12 +508,15 @@ func TestWithEveryUidHeldByRunnersAtWorkNoRunnerGivesWayAndTheKeepersRefusalAnsw
 	b := p.take("ath_b", "exec_b")
 	p.spawnOf(b)
 	equal(t, "the counts", p.counts(), "fresh 0 idle 0 busy 2 tainted 0")
-	k.set(func(k *poolKeeper) { k.refuseSpawn = &spawnRefusal{code: "capacity"} })
-	c := p.take("ath_c", "exec_c")
-	if g := p.gone(c); g.Kind != GoneRefused || g.Refusal.Reason != "capacity" {
-		t.Fatalf("the third start's runner ended %+v", g)
+	h, err := p.answer(p.ask("ath_c", "exec_c", soon()))
+	var refused *KeeperRefused
+	if h != nil || !errors.As(err, &refused) || refused.Refusal.Reason != protocol.CodeCapacity ||
+		refused.Refusal.Message != "cyfr-locus refused to start a runner (capacity)" || refused.Refusal.Held != nil {
+		t.Fatalf("the third take was answered %v (%v)", h, err)
 	}
-	equal(t, "the releases and states", []any{k.released(), p.state(a), p.state(b)}, []any{[]string(nil), "busy", "busy"})
+	equal(t, "the releases, states, spawns and refusal",
+		[]any{k.released(), p.state(a), p.state(b), len(k.spawned()), p.refusing()},
+		[]any{[]string(nil), "busy", "busy", 2, false})
 }
 
 // giveWay is the keeper's ask that h give way, and waits until the pool has
