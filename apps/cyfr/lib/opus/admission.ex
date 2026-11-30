@@ -45,13 +45,18 @@ defmodule Opus.Admission do
   alias Opus.{Record, Telemetry}
   alias Sanctum.Context
 
-  @typedoc "The decision produced for one in-chain invocation."
+  @typedoc """
+  The decision produced for one in-chain invocation. `charged?` says
+  whether its step took a slot of the root's budget, which the caller
+  holds and must release; a root edge's step takes none.
+  """
   @type child_decision :: %{
           authority: Authority.t(),
           component: map() | nil,
           reference: String.t(),
           need: String.t() | nil,
-          bound?: boolean()
+          bound?: boolean(),
+          charged?: boolean()
         }
 
   @typedoc "A loaded root: its authority, the activation stamp the loader verified and the profile selected."
@@ -163,7 +168,8 @@ defmodule Opus.Admission do
   profile selection, public-first: authentication never upgrades a public
   route. There is no selector to fall back to, so a call without a route
   raises. `opts[:need]` names the edge's need; the other options are
-  `authority_for/4`'s.
+  `authority_for/4`'s. The dependency runs as the root execution, and a
+  root holds no slot of its own budget, so the step charges nothing.
   """
   @spec root_edge(Context.t(), String.t(), String.t(), keyword()) ::
           {:ok, %{root: root(), decision: child_decision()}} | {:error, term()}
@@ -179,7 +185,10 @@ defmodule Opus.Admission do
              opts
            ),
          {:ok, decision} <-
-           step_invoke(root.authority, reference, Keyword.get(opts, :need), ctx: ctx) do
+           step_invoke(root.authority, reference, Keyword.get(opts, :need),
+             ctx: ctx,
+             as_root: true
+           ) do
       {:ok, %{root: root, decision: decision}}
     end
   end
@@ -194,9 +203,12 @@ defmodule Opus.Admission do
   `:connection` is the account the call asks its edge for: the child
   holds that account's binding, or the edge's default for nil (the
   default), and an account the edge does not bind is denied
-  `:connection_not_granted` (`Prima.Authority.Transition`). A
-  spawn-shaped step charges the root's invoke budget; the caller releases
-  it (`Sanctum.Authority.release_invoke/1`). A denial charges nothing.
+  `:connection_not_granted` (`Prima.Authority.Transition`). A step that
+  starts a child, called or spawned, charges the root's invoke budget, and
+  its decision says `charged?: true`; the caller releases it
+  (`Sanctum.Authority.release_invoke/1`). A denial charges nothing, and so
+  does `:as_root` (`root_edge/4`), whose decision says `charged?: false`:
+  its child runs as the root, which holds no slot of its own budget.
   """
   @spec step_invoke(Authority.t(), String.t(), String.t() | nil, keyword()) ::
           {:ok, child_decision()} | {:error, term()}
@@ -224,9 +236,21 @@ defmodule Opus.Admission do
            connection: Keyword.get(opts, :connection)
          }}
 
-      decision = %{component: component, reference: reference, need: need}
+      as_root? = Keyword.get(opts, :as_root, false)
 
-      case Sanctum.Authority.step(authority, guest_fn, target) do
+      decision = %{
+        component: component,
+        reference: reference,
+        need: need,
+        charged?: not as_root?
+      }
+
+      step =
+        if as_root?,
+          do: &Prima.Authority.Transition.step/3,
+          else: &Sanctum.Authority.step/3
+
+      case step.(authority, guest_fn, target) do
         {:child, child} -> {:ok, Map.merge(decision, %{authority: child, bound?: true})}
         {:child_zero, zero} -> {:ok, Map.merge(decision, %{authority: zero, bound?: false})}
         {:deny, reason} -> {:error, {:invoke_denied, reason}}
@@ -315,8 +339,8 @@ defmodule Opus.Admission do
   selected, which are also the row's and the assignment's), `:worker`
   (that worker service's `Prima.WorkerAPI` module) and `:held_invoke` (true
   when the calling
-  process holds the charged invoke-budget slot of a spawned child, with
-  `:charge` naming its row).
+  process holds the charged invoke-budget slot of a child, called or
+  spawned, with `:charge` naming its row).
 
   Answers `{:ok, admitted}`. A reference that cannot be resolved or typed
   answers `{:error, reason}` with no row. A row an admission barrier

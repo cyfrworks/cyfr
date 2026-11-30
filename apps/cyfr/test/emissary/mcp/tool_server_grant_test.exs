@@ -123,7 +123,7 @@ defmodule Emissary.MCP.ToolServerGrantTest do
 
     {:ok, %{tools: tools}} =
       Sanctum.Gate.call_in_chain("tools", guest(ctx), %{"action" => "list"}, auth,
-        lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx))
+        lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx), %{authority: auth})
       )
 
     names = Enum.map(tools, & &1["name"])
@@ -148,7 +148,7 @@ defmodule Emissary.MCP.ToolServerGrantTest do
 
     {:ok, %{tools: tools}} =
       Sanctum.Gate.call_in_chain("tools", guest(ctx), %{"action" => "list"}, auth,
-        lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx))
+        lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx), %{authority: auth})
       )
 
     internal = Enum.reject(tools, &String.contains?(&1["name"], ":"))
@@ -191,7 +191,7 @@ defmodule Emissary.MCP.ToolServerGrantTest do
 
     {:error, reason} =
       Sanctum.Gate.call_in_chain("ghserver:issues.list", guest(ctx), %{}, auth,
-        lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx))
+        lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx), %{authority: auth})
       )
 
     # It got PAST the authority — the failure is the unreachable upstream,
@@ -223,13 +223,15 @@ defmodule Emissary.MCP.ToolServerGrantTest do
          %{key: key, digest: digest} do
       assert Sanctum.ApiKey.admit_tool(key, {:component, "f:local.mcp-consumer:0.1.0"}) == :ok
 
+      auth = authority_with_server(digest)
+
       {:error, reason} =
         Sanctum.Gate.call_in_chain(
           "ghserver:issues.list",
           guest(key),
           %{},
-          authority_with_server(digest),
-          lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(key))
+          auth,
+          lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(key), %{authority: auth})
         )
 
       # Past the admission: the failure is the unreachable upstream.
@@ -239,13 +241,15 @@ defmodule Emissary.MCP.ToolServerGrantTest do
 
     test "a dependency its root is not granted is refused by the grant, not by the key",
          %{key: key, digest: digest} do
+      auth = authority_with_server(digest)
+
       {:error, %Prima.Refusal{stage: :admission, message: message}} =
         Sanctum.Gate.call_in_chain(
           "ghserver:repo_get",
           guest(key),
           %{},
-          authority_with_server(digest),
-          lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(key))
+          auth,
+          lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(key), %{authority: auth})
         )
 
       assert message =~ "Denied by chain authority"
@@ -263,7 +267,7 @@ defmodule Emissary.MCP.ToolServerGrantTest do
 
     {:error, %Prima.Refusal{stage: :admission, message: message}} =
       Sanctum.Gate.call_in_chain("ghserver:repo_get", guest(ctx), %{}, auth,
-        lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx))
+        lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx), %{authority: auth})
       )
 
     assert message =~ "Denied by chain authority"
@@ -282,7 +286,7 @@ defmodule Emissary.MCP.ToolServerGrantTest do
 
     {:error, %Prima.Refusal{stage: :admission, message: message}} =
       Sanctum.Gate.call_in_chain("othersrv:issues.list", guest(ctx), %{}, auth,
-        lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx))
+        lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx), %{authority: auth})
       )
 
     assert message =~ "Denied by chain authority"
@@ -302,7 +306,7 @@ defmodule Emissary.MCP.ToolServerGrantTest do
 
     {:error, %Prima.Refusal{stage: :admission, message: message}} =
       Sanctum.Gate.call_in_chain("ghserver:issues.list", guest(ctx), %{}, auth,
-        lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx))
+        lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx), %{authority: auth})
       )
 
     assert message =~ "Denied by chain authority"
@@ -335,7 +339,7 @@ defmodule Emissary.MCP.ToolServerGrantTest do
     # authority and fails only at the program, which nothing runs here.
     {:error, reason} =
       Sanctum.Gate.call_in_chain("fetcher:issues.list", guest(ctx), %{}, auth,
-        lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx))
+        lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx), %{authority: auth})
       )
 
     refute match?(%Prima.Refusal{stage: :admission}, reason)
@@ -352,7 +356,7 @@ defmodule Emissary.MCP.ToolServerGrantTest do
     assert {:error,
             %Prima.Refusal{stage: :admission, class: :forbidden, reason: {:invoke_denied, _}}} =
              Sanctum.Gate.call_in_chain("fetcher:issues.list", guest(ctx), %{}, auth,
-               lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx))
+               lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx), %{authority: auth})
              )
   end
 
@@ -360,7 +364,7 @@ defmodule Emissary.MCP.ToolServerGrantTest do
   # upstream nothing serves here) or is refused by it.
   defp authorized?(ctx, auth) do
     case Sanctum.Gate.call_in_chain("ghserver:issues.list", guest(ctx), %{}, auth,
-           lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx))
+           lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx), %{authority: auth})
          ) do
       {:error, %Prima.Refusal{stage: :admission, class: :forbidden, reason: {:invoke_denied, _}}} ->
         false
@@ -509,7 +513,7 @@ defmodule Emissary.MCP.ToolServerGrantTest do
     defp offered(ctx, auth, name, args),
       do:
         Sanctum.Gate.call_in_chain(name, guest(ctx), args, auth,
-          lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx))
+          lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx), %{authority: auth})
         )
 
     @read %{"method" => "read", "uri" => "file:///any"}
@@ -554,7 +558,7 @@ defmodule Emissary.MCP.ToolServerGrantTest do
 
     {:error, %Prima.Refusal{stage: :admission, message: message}} =
       Sanctum.Gate.call_in_chain("ghost:issues.list", guest(ctx), %{}, auth,
-        lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx))
+        lineage: Cyfr.Test.AttemptFixtures.lineage!(guest(ctx), %{authority: auth})
       )
 
     assert message =~ "Denied by chain authority"

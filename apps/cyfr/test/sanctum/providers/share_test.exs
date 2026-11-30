@@ -100,7 +100,9 @@ defmodule Sanctum.Providers.ShareTest do
 
   defp in_chain(ctx, args, authority) do
     lineage =
-      ctx |> Cyfr.Test.AttemptFixtures.lineage!() |> Map.take([:parent_execution_id, :attempt])
+      ctx
+      |> Cyfr.Test.AttemptFixtures.lineage!(%{authority: authority})
+      |> Map.take([:parent_execution_id, :attempt])
 
     Sanctum.Gate.call_in_chain("share", Sanctum.Context.enter_guest(ctx), args, authority,
       lineage: lineage

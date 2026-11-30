@@ -30,10 +30,16 @@ defmodule Aqua.Providers.ThreadsTest do
 
     me = %{reader.ctx | origin: :interactive}
 
-    {turn, run} = open_turn!(me)
+    {turn, run, budget} = open_turn!(me)
 
     {:ok,
-     me: me, reader: reader.user.id, other: other.user.id, thread: thread, turn: turn, run: run}
+     me: me,
+     reader: reader.user.id,
+     other: other.user.id,
+     thread: thread,
+     turn: turn,
+     run: run,
+     budget: budget}
   end
 
   defp say(user_id, thread, text) do
@@ -48,7 +54,10 @@ defmodule Aqua.Providers.ThreadsTest do
   # An open turn of the person's Aqua in a thread of their own, with its
   # root execution: the lineage a call from it carries, as the handler reads
   # it, and as the host stamps a call its own run makes.
+  # The turn's root holds the reservation of `budget`, the budget its
+  # chain's calls are charged to.
   defp open_turn!(ctx) do
+    budget = Prima.Authority.Budget.new(4)
     {:ok, own} = Arca.Test.Days.thread(Context.actor(ctx))
 
     {:ok, %{turn: turn}} =
@@ -69,7 +78,7 @@ defmodule Aqua.Providers.ThreadsTest do
           turn_id: turn.id,
           origin: :interactive
         },
-        reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
+        reservation: %{budget_id: budget.id, cap: budget.cap},
         grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
         verify: &Sanctum.ExecutionStanding.verify/1
       )
@@ -89,7 +98,7 @@ defmodule Aqua.Providers.ThreadsTest do
        root_execution_id: execution.id,
        attempt: attempt.attempt,
        thread_id: own.id
-     }}
+     }, budget}
   end
 
   # A chain authority granting the two reads, the shape the consent blob
@@ -136,12 +145,14 @@ defmodule Aqua.Providers.ThreadsTest do
   # A call through the gate from a component's run: a real execution's
   # attempt, which the host names in the lineage, and no turn's.
   defp in_chain(ctx, args) do
+    authority = granting()
+
     lineage =
       ctx
-      |> Cyfr.Test.AttemptFixtures.lineage!()
+      |> Cyfr.Test.AttemptFixtures.lineage!(%{authority: authority})
       |> Map.take([:parent_execution_id, :root_execution_id, :attempt])
 
-    Sanctum.Gate.call_in_chain("threads", Context.enter_guest(ctx), args, granting(),
+    Sanctum.Gate.call_in_chain("threads", Context.enter_guest(ctx), args, authority,
       lineage: lineage
     )
   end
@@ -351,7 +362,7 @@ defmodule Aqua.Providers.ThreadsTest do
   end
 
   test "a component granted the reads, started by a key or a webhook, is refused; the turn's own run is answered",
-       %{me: me, other: other, thread: thread, run: run} do
+       %{me: me, other: other, thread: thread, run: run, budget: budget} do
     say(other, thread, "ship friday")
     read = %{"action" => "read", "thread" => thread.id}
 
@@ -364,7 +375,11 @@ defmodule Aqua.Providers.ThreadsTest do
     end
 
     assert {:ok, %{unread: 1, text: text}} =
-             Sanctum.Gate.call_in_chain("threads", Context.enter_guest(me), read, granting(),
+             Sanctum.Gate.call_in_chain(
+               "threads",
+               Context.enter_guest(me),
+               read,
+               %{granting() | budget: budget},
                lineage: run
              )
 

@@ -24,7 +24,7 @@ defmodule Sanctum.Dispatch do
   context with an Authority reaches the in-chain set — the actions whose
   annotation names the `:in_chain` plane, derived from the declarations
   and nothing else — and only through `Sanctum.Authority.step/3`, the
-  transition relation with a spawn's budget charged, which answers for the
+  transition relation with the call's budget charged, which answers for the
   chain's grants; the identity conjunct is then the caller's own
   permission. An external-plane caller, a person or a
   key, is judged by the annotations alone: plane, auth, permission,
@@ -49,7 +49,7 @@ defmodule Sanctum.Dispatch do
   `Sanctum.RunningTasks` so a cancel stops it (`call_external/4`'s
   `:runner`).
 
-  A spawn-shaped in-chain call with a charge identity holds its budget
+  An in-chain call with a charge identity holds its budget
   charge for one window, the handler's timeout (`:holder_window_ms`, five
   minutes by default), and that window is one deadline: it is measured
   from just before the charge is taken, on this member's monotonic clock,
@@ -175,7 +175,7 @@ defmodule Sanctum.Dispatch do
   `Sanctum.Catalog.in_chain_reachable?/2`) read no lineage and admit no
   call.
 
-  A `:spawn`-shaped call charges the root invoke budget inside the
+  The call, called or spawned, charges the root invoke budget inside the
   transition step and releases it when the synchronous dispatch returns.
 
   Options: `:guest_fn` (`:call` | `:spawn`, default `:call`), `:cancel_handle`
@@ -197,7 +197,7 @@ defmodule Sanctum.Dispatch do
     # the charge, so the hold names it as its holder and admission can
     # stamp the hold admitted.
     opts =
-      if String.contains?(name, ":") and guest_fn == :spawn,
+      if String.contains?(name, ":"),
         do: Keyword.put_new_lazy(opts, :execution_id, &Prima.UUID7.execution_id/0),
         else: opts
 
@@ -205,7 +205,7 @@ defmodule Sanctum.Dispatch do
       opts
       |> Keyword.put_new(:runner, :supervised)
       |> Keyword.put(:guest_fn, guest_fn)
-      |> with_charge_identity(guest_fn)
+      |> with_charge_identity()
       # The authority is conjoined at the gate (`route/5`), after the
       # caller's own authorization and the arguments' cast: one decision.
       |> Keyword.put(:authority, authority)
@@ -277,13 +277,13 @@ defmodule Sanctum.Dispatch do
   defp lineage_standing(_ctx, _lineage),
     do: {:error, {:invalid_argument, "An in-chain call names the execution that makes it"}}
 
-  # A spawn-shaped call charges the reservation row beside the slot. The
-  # loop names the charge per dispatch; a call under a chain's attempt
-  # without one — a guest's own call, its attempt on the host-stamped
-  # lineage — is given a charge of its own, with no holder, so the row's
-  # deadline is the dispatcher's timeout. Under no attempt at all the
-  # slot alone is the hold.
-  defp with_charge_identity(opts, :spawn) do
+  # A call charges the reservation row beside the slot. The loop names
+  # the charge per dispatch; a call under a chain's attempt without one —
+  # a guest's own call, its attempt on the host-stamped lineage — is given
+  # a charge of its own, with no holder, so the row's deadline is the
+  # dispatcher's timeout. Under no attempt at all the slot alone is the
+  # hold.
+  defp with_charge_identity(opts) do
     case {Keyword.get(opts, :charge), get_in(opts, [:lineage, :attempt])} do
       {%{id: _}, _} ->
         opts
@@ -301,8 +301,6 @@ defmodule Sanctum.Dispatch do
     end
   end
 
-  defp with_charge_identity(opts, _guest_fn), do: opts
-
   # The hold an outbound execution's admission stamps: the reservation the
   # chain's authority was minted with and the charge row taken at the gate.
   defp hold_of(%Prima.Authority{budget: %{id: reservation_id}}, %{id: id}),
@@ -313,7 +311,7 @@ defmodule Sanctum.Dispatch do
   # `opts[:charge]` is `%{id, attempt, generation, holder_execution_id}`;
   # the row is held for the call's window, counted on the cell's clock
   # where the row is written and swept.
-  defp charge_row(:spawn, %Context{athanor_id: athanor_id} = ctx, authority, opts, window_ms)
+  defp charge_row(%Context{athanor_id: athanor_id} = ctx, authority, opts, window_ms)
        when is_binary(athanor_id) do
     case Keyword.get(opts, :charge) do
       %{id: _} = charge ->
@@ -332,7 +330,7 @@ defmodule Sanctum.Dispatch do
     end
   end
 
-  defp charge_row(_guest_fn, _ctx, _authority, _opts, _window_ms), do: :ok
+  defp charge_row(_ctx, _authority, _opts, _window_ms), do: :ok
 
   defp release_row(%Context{athanor_id: athanor_id} = ctx, authority, opts)
        when is_binary(athanor_id) do
@@ -812,7 +810,7 @@ defmodule Sanctum.Dispatch do
       # The server row the transition was judged on is the one dispatch
       # speaks to — one revision per call, never a second read that a
       # change in between could answer.
-      charged(name, ctx, cast, authority, guest_fn, Keyword.put(opts, :server, server))
+      charged(name, ctx, cast, authority, Keyword.put(opts, :server, server))
     else
       # Recorded with the arguments as the caller sent them.
       {:error, reason} -> refused(opts, args, Refusals.admission(reason))
@@ -871,25 +869,25 @@ defmodule Sanctum.Dispatch do
 
   defp hold(_ctx, _authority, _opts), do: :guarded
 
-  # A spawn-shaped transition charged the invoke budget; this process
+  # The transition charged the invoke budget; this process
   # holds the slot, guarded from the instant it took it
   # (`authority_step/4`), and a kill would skip the `after` — the guard
   # releases on :DOWN. With a charge identity the hold is a row too,
   # reclaimable past the dispatcher's own timeout; a waiting call's row
   # has none, and is given back at its end, at its holder's death
   # (`hold/3`), or at its attempt's end.
-  defp charged(name, ctx, args, authority, guest_fn, opts) do
+  defp charged(name, ctx, args, authority, opts) do
     # The window starts before the charge is taken, so the cell's deadline,
     # set inside the charge's transaction, is after the handler's.
     started = System.monotonic_time(:millisecond)
     window_ms = window(opts)
 
-    case charge_row(guest_fn, ctx, authority, opts, window_ms) do
+    case charge_row(ctx, authority, opts, window_ms) do
       :ok ->
         dispatch_opts =
           opts
           |> Keyword.put(:hold, hold_of(authority, Keyword.get(opts, :charge)))
-          |> held_until(guest_fn, window_ms && started + window_ms - @give_back_margin_ms)
+          |> held_until(window_ms && started + window_ms - @give_back_margin_ms)
           |> Keyword.drop([:guest_fn, :charge, :authority, :holder_window_ms])
 
         try do
@@ -902,10 +900,8 @@ defmodule Sanctum.Dispatch do
               refused
           end
         after
-          if guest_fn == :spawn do
-            Sanctum.Authority.release_invoke(authority)
-            release_row(ctx, authority, opts)
-          end
+          Sanctum.Authority.release_invoke(authority)
+          release_row(ctx, authority, opts)
         end
 
       {:error, reason} ->
@@ -927,16 +923,14 @@ defmodule Sanctum.Dispatch do
   # A call holding a charge row runs until its window's deadline, on this
   # member's monotonic clock; any other runs for the default timeout, and
   # one that waits has neither.
-  defp held_until(opts, _guest_fn, nil), do: opts
+  defp held_until(opts, nil), do: opts
 
-  defp held_until(opts, :spawn, deadline) do
+  defp held_until(opts, deadline) do
     case Keyword.get(opts, :charge) do
       %{id: _} -> Keyword.put(opts, :deadline, deadline)
       _ -> opts
     end
   end
-
-  defp held_until(opts, _guest_fn, _deadline), do: opts
 
   # The admitted call, run: a catalogued tool's handler, or — on a miss —
   # the proxy port for a `server:tool` name, once it has resolved the name

@@ -72,9 +72,9 @@ defmodule Sanctum.Authority.WirePropertyTest do
     {:ok, twin} = Authority.from_wire(wire)
     assert twin.budget.id == auth.budget.id
 
-    assert :ok = Sanctum.Authority.try_acquire_invoke(auth)
+    assert :ok = Sanctum.Authority.guarded_acquire_invoke(auth)
     assert Sanctum.TestContext.invoke_budget(twin).in_flight == 1
-    assert {:error, :invoke_budget_exhausted} = Sanctum.Authority.try_acquire_invoke(twin)
+    assert {:error, :invoke_budget_exhausted} = Sanctum.Authority.guarded_acquire_invoke(twin)
     :ok = Sanctum.Authority.release_invoke(twin)
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
   end

@@ -10,7 +10,8 @@ defmodule Sanctum.Authority.StepTest do
   alias Sanctum.Test.AuthorityGen, as: Gen
 
   # `Sanctum.Authority.step/3` is the transition relation with the root
-  # invoke budget charged for every spawn that starts work.
+  # invoke budget charged for every outcome that starts work, called or
+  # spawned.
 
   @catalyst "catalyst:supabase.com.database"
 
@@ -18,41 +19,51 @@ defmodule Sanctum.Authority.StepTest do
   defp external(digest, tool), do: {:external_tool, %{server_digest: digest, tool: tool}}
 
   # ============================================================================
-  # Root budget (spawn only)
+  # Root budget
   # ============================================================================
 
-  describe "spawn budget" do
-    test "spawn charges the root budget; call does not" do
+  describe "invoke budget" do
+    test "a called child and a spawned one each take a slot of the root budget" do
       auth = Fixtures.root!(%{}, ceiling: %{max_concurrent_tasks: 2})
 
-      # Synchronous calls never consume budget.
-      for _ <- 1..5 do
-        assert {:child, _} =
-                 Sanctum.Authority.step(
-                   auth,
-                   :call,
-                   Fixtures.invoke(@catalyst,
-                     need: "source",
-                     declared_needs: Fixtures.formula_needs()
-                   )
+      assert {:child, _} =
+               Sanctum.Authority.step(
+                 auth,
+                 :call,
+                 Fixtures.invoke(@catalyst,
+                   need: "source",
+                   declared_needs: Fixtures.formula_needs()
                  )
-      end
+               )
 
-      assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
-
-      assert {:child_zero, _} =
-               Sanctum.Authority.step(auth, :spawn, Fixtures.invoke("formula:local.a"))
+      assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
 
       assert {:child_zero, _} =
                Sanctum.Authority.step(auth, :spawn, Fixtures.invoke("formula:local.b"))
 
-      assert {:deny, :invoke_budget_exhausted} =
-               Sanctum.Authority.step(auth, :spawn, Fixtures.invoke("formula:local.c"))
+      for fun <- [:call, :spawn] do
+        assert {:deny, :invoke_budget_exhausted} =
+                 Sanctum.Authority.step(auth, fun, Fixtures.invoke("formula:local.c"))
+      end
 
       Sanctum.Authority.release_invoke(auth)
 
       assert {:child_zero, _} =
-               Sanctum.Authority.step(auth, :spawn, Fixtures.invoke("formula:local.c"))
+               Sanctum.Authority.step(auth, :call, Fixtures.invoke("formula:local.c"))
+    end
+
+    test "a budget of 0 starts no work" do
+      auth = Fixtures.root!(%{}, ceiling: %{max_concurrent_tasks: 0})
+
+      for fun <- [:call, :spawn] do
+        assert {:deny, :invoke_budget_exhausted} =
+                 Sanctum.Authority.step(auth, fun, Fixtures.invoke("formula:local.a"))
+
+        assert {:deny, :invoke_budget_exhausted} =
+                 Sanctum.Authority.step(auth, fun, tool("storage", "read"))
+      end
+
+      assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
     end
 
     test "the budget is root-keyed: children spend the same pool" do
@@ -102,10 +113,10 @@ defmodule Sanctum.Authority.StepTest do
   end
 
   # ============================================================================
-  # Spawned tool dispatch charges the root budget
+  # Tool dispatch charges the root budget
   # ============================================================================
 
-  describe "spawn budget on tools" do
+  describe "invoke budget on tools" do
     test "a spawned tool dispatch takes a slot; a denied one does not" do
       auth = Fixtures.root!(%{}, ceiling: %{max_concurrent_tasks: 1})
 
@@ -130,14 +141,18 @@ defmodule Sanctum.Authority.StepTest do
                )
     end
 
-    test "a synchronous tool call never consumes budget" do
+    test "a called tool dispatch takes a slot until it is released" do
       auth = Fixtures.root!(%{}, ceiling: %{max_concurrent_tasks: 1})
 
-      for _ <- 1..5 do
-        assert {:allow_tool, _} = Sanctum.Authority.step(auth, :call, tool("storage", "read"))
-      end
+      assert {:allow_tool, _} = Sanctum.Authority.step(auth, :call, tool("storage", "read"))
+      assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
 
-      assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
+      assert {:deny, :invoke_budget_exhausted} =
+               Sanctum.Authority.step(auth, :call, tool("storage", "read"))
+
+      Sanctum.Authority.release_invoke(auth)
+
+      assert {:allow_tool, _} = Sanctum.Authority.step(auth, :call, tool("storage", "read"))
     end
   end
 
