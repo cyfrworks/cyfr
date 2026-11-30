@@ -121,6 +121,12 @@ func Main(args []string) int {
 		log.Error("refusing to start: %v", err)
 		return ExitConfig
 	}
+	// From here the floor's role's pool is its runners' uids alone:
+	// accounts, residue, spaces and the pool's answer never see the rest.
+	if cfg, err = cfg.Runners(environ); err != nil {
+		log.Error("refusing to start: %v", err)
+		return ExitConfig
+	}
 	runner := admission.Processors[admission.Runner]
 	for i, r := range cfg.Roles {
 		if cpus[i], err = RoleCPU(environ, r); err != nil {

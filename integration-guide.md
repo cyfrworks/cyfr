@@ -1405,9 +1405,10 @@ on another container platform, or on a host of its own. Its entrypoint,
 `LOCUS_<ROLE>_*` variables, so the container is given what compose's
 `environment:` gives the `locus` service besides the settings of its env
 example (`.env.locus.example`), the pool's numbers, each role's processors
-and each runner's (`LOCUS_CORE_RESERVE_BYTES`, `LOCUS_SERVICE_BYTES`,
-`LOCUS_<ROLE>_CPU_LIMIT` and `LOCUS_RUNTIME_RUNNER_PROCESSORS`, which the
-keeper writes into its cgroups and no role is handed), and the hardening the compose file gives the service:
+and each runner's, and the runners' count (`LOCUS_CORE_RESERVE_BYTES`,
+`LOCUS_SERVICE_BYTES`, `LOCUS_<ROLE>_CPU_LIMIT`,
+`LOCUS_RUNTIME_RUNNER_PROCESSORS` and `LOCUS_RUNTIME_RUNNERS`, which the
+keeper writes into its cgroups and its pool and no role is handed), and the hardening the compose file gives the service:
 `cap_drop`, `cap_add`, `security_opt`, `init`, `ipc: none`, the read-only
 root and its tmpfs mounts. It runs in the network namespace of its egress
 guard, whose control socket the keeper names (`--guard`): the guard's

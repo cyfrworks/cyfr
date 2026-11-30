@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/directchild"
 	"github.com/cyfr/locus/keeper/internal/directchild/directchildtest"
 	"github.com/cyfr/locus/keeper/internal/frame"
@@ -178,5 +179,18 @@ func TestADirectRunnerWhoseStreamOutlivesItsGroupIsToldExitedWithinItsBound(t *t
 	}
 	if took := time.Since(start); took < directchild.PipeBound || took > directchild.PipeBound+5*time.Second {
 		t.Fatalf("the runner was told exited after %v; its streams' bound is %v", took, directchild.PipeBound)
+	}
+}
+
+// The launcher answers its pool's size as a keeper given no count of
+// runners does, the default and not the image's whole range: a suite on it
+// keeps no more runners than a person who sets nothing.
+func TestTheDirectLaunchersPoolIsTheDefaultCountOfRunners(t *testing.T) {
+	d := NewDirectLauncher(runnerPath)
+	t.Cleanup(d.Close)
+	reply, err := d.Ask(context.Background(), protocol.Request{Type: protocol.TypePool, ID: "p", Pool: RunnerPool})
+	want := protocol.NewPoolReply("p", RunnerPool, admission.DefaultRunners, admission.DefaultRunners, 0)
+	if err != nil || reply != want || admission.DefaultRunners != 8 {
+		t.Fatalf("the pool answered %+v, %v; want %+v, and the default 8", reply, err, want)
 	}
 }
