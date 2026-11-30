@@ -566,12 +566,12 @@ defmodule Locus.ConfigTest do
             |> Jason.decode!()
             |> Map.fetch!("builds")
 
-    # A read's settings as from_env/2 answers them, every one: the key as
-    # the request key derived from it, the bind as its address, the log's
-    # as atoms, and the backends' defaults beside them.
+    # A read's settings as from_env/2 answers them, every one: the request
+    # key as its bytes, the bind as its address, the log's as atoms, and
+    # the backends' defaults beside them.
     defp builds_answer(settings) do
       assert %{
-               "key" => key,
+               "request_key" => request_key,
                "bind" => bind,
                "port" => port,
                "timeout_ms" => timeout_ms,
@@ -585,7 +585,7 @@ defmodule Locus.ConfigTest do
       {:ok, address} = Prima.PinnedTarget.parse_ip(bind)
 
       Map.merge(Map.new(@backends_defaults), %{
-        request_key: Prima.BuilderProtocol.request_key(Base.decode16!(key, case: :mixed)),
+        request_key: Base.decode16!(request_key, case: :lower),
         bind: address,
         port: port,
         timeout_ms: timeout_ms,
@@ -601,7 +601,7 @@ defmodule Locus.ConfigTest do
                Config.variables(:builds) ++ Config.variables(:release)
     end
 
-    test "the base environment reads every variable's default, the required key as written" do
+    test "the base environment reads every default, the required key as its request key" do
       environment = @builds["environment"]
 
       defaults =
@@ -610,7 +610,8 @@ defmodule Locus.ConfigTest do
 
           if Map.get(variable, "required", false) do
             assert variable["required"] === true and default === nil, name
-            {setting, Map.fetch!(environment, name)}
+            key = Base.decode16!(Map.fetch!(environment, name), case: :mixed)
+            {setting, Base.encode16(Prima.BuilderProtocol.request_key(key), case: :lower)}
           else
             {setting, default}
           end

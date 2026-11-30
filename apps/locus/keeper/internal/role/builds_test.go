@@ -18,7 +18,7 @@ import (
 // buildsRead is a read's settings as locus_settings.json's builds section
 // writes them.
 type buildsRead struct {
-	Key           string  `json:"key"`
+	RequestKey    string  `json:"request_key"`
 	Bind          string  `json:"bind"`
 	Port          int     `json:"port"`
 	TimeoutMs     int     `json:"timeout_ms"`
@@ -67,7 +67,7 @@ func loadBuilds(t *testing.T) buildsVectors {
 }
 
 func (s BuildsSettings) asVector() buildsRead {
-	r := buildsRead{Key: s.Key, Bind: s.Bind, Port: s.Port, TimeoutMs: s.TimeoutMs, MaxConcurrent: s.MaxConcurrent, LogLevel: s.LogLevel, LogFormat: s.LogFormat}
+	r := buildsRead{RequestKey: string(s.RequestKey.AppendHex(nil)), Bind: s.Bind, Port: s.Port, TimeoutMs: s.TimeoutMs, MaxConcurrent: s.MaxConcurrent, LogLevel: s.LogLevel, LogFormat: s.LogFormat}
 	if s.CargoSeed != "" {
 		r.CargoSeed = &s.CargoSeed
 	}
@@ -181,17 +181,38 @@ func TestEveryBuildsRefusalOfTheVectorIsItsMessage(t *testing.T) {
 	}
 }
 
-// BuildsSettings format under every verb without the key.
+// BuildsSettings keep the request key alone, and neither it nor the
+// configured key shows in any format of them or in JSON.
 func TestBuildsSettingsFormatWithoutTheKey(t *testing.T) {
 	key := strings.Repeat("ab", 32)
 	s, err := Builds([]string{"LOCUS_BUILDS_KEY=" + key, "LOCUS_BUILDS_CARGO_SEED=/opt/cyfr/cargo-seed"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	derived := string(s.RequestKey.AppendHex(nil))
+	if len(derived) != 64 || derived == key {
+		t.Fatalf("the request key is %q", derived)
+	}
 	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
-		shown := fmt.Sprintf(verb, s)
-		if strings.Contains(strings.ToLower(shown), "abab") || !strings.Contains(shown, "/opt/cyfr/cargo-seed") {
+		shown := strings.ToLower(fmt.Sprintf(verb, s))
+		if strings.Contains(shown, "abab") || strings.Contains(shown, derived[:16]) || !strings.Contains(shown, "/opt/cyfr/cargo-seed") {
 			t.Errorf("%s shows %s", verb, shown)
 		}
+	}
+	if written, err := json.Marshal(s); err == nil {
+		t.Errorf("JSON writes the settings as %s", written)
+	}
+}
+
+// A bind that is not UTF-8 is refused as one that does not parse, as
+// Prima.PinnedTarget.parse_ip/1 refuses it, and shown as inspect/1 shows
+// it, its bytes: JSON carries no such text, so the vector holds no case
+// of it.
+func TestABindThatIsNotUTF8IsRefused(t *testing.T) {
+	v := loadBuilds(t).Builds
+	_, err := Builds(environ(map[string]string{"LOCUS_BUILDS_KEY": v.Environment["LOCUS_BUILDS_KEY"], "LOCUS_BUILDS_BIND": "fe80::1%" + "\xff"}))
+	want := "LOCUS_BUILDS_BIND=<<102, 101, 56, 48, 58, 58, 49, 37, 255>> is not an IPv4 or IPv6 address."
+	if err == nil || err.Error() != want {
+		t.Errorf("Builds answers %v, Locus.Config %q", err, want)
 	}
 }

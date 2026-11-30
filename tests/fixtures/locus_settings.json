@@ -1410,14 +1410,14 @@
     }
   ],
   "builds": {
-    "comment": "The vectors pinning the builds role's settings and the release's log settings, every name the Go builds role parses (role.Builds): until the swap Locus.Config reads them (Locus.Config.from_env/2, which reads every role's names at once), and apps/locus/test/locus/config_test.exs holds it to every case, as apps/locus/keeper/internal/role/builds_test.go holds role.Builds. variables are the names in Locus.Config's order, the builds role's and then the release's log settings: each its setting, what it accepts (a list is every value the setting takes, a sentence what the boot's refusal says it takes), and its default when unset, null for one that has none (the Cargo seed, which is then no directory) or is required (the key, without which the node serves no builds). A whole number carries the range it is read in (min and max, each inclusive) and, where its reader bounds its spelling, the most characters it is read in (max_length); the port has no such bound, read as Elixir's Integer.parse/1 reads a whole value: a decimal integer of any length, leading zeros and one sign before it allowed. The key is 64 hexadecimal digits in either case (Prima.MacEnvelope.decode_root/1 in Elixir, macenvelope.DecodeRoot in Go), and the bind is read as the top comment says a pin's ip is. environment is the environment every case starts from, and the builds key in it is a fixture's. reads are environments each read as its settings, every one of them (the key as its hexadecimal text as written, the bind as written, the port, the timeout and the concurrency as integers, the Cargo seed as its text or null for none, the log's level and format as their names); refusals are environments each refused with its message, each for one cause. No case names a LOCUS_BACKENDS_ or LOCUS_RUNTIME_ name: Locus.Config reads one beside a builds key, and the builds role, which reads only the names here, refuses it as a name the release does not read. A setting's value is read with the white space around it trimmed, Unicode's white space, and a value of white space alone is unset; that holds for the settings, not for a control-plane name or a LOCUS_ name the role does not read, which refuses the boot whatever its value, empty or white space alone among them. No message shows the key.",
+    "comment": "The vectors pinning the builds role's settings and the release's log settings, every name the Go builds role parses (role.Builds): until the swap Locus.Config reads them (Locus.Config.from_env/2, which reads every role's names at once), and apps/locus/test/locus/config_test.exs holds it to every case, as apps/locus/keeper/internal/role/builds_test.go holds role.Builds. variables are the names in Locus.Config's order, the builds role's and then the release's log settings: each its setting, what it accepts (a list is every value the setting takes, a sentence what the boot's refusal says it takes), and its default when unset, null for one that has none (the Cargo seed, which is then no directory) or is required (the key, without which the node serves no builds); the key's setting is request_key, the key build requests are verified with, derived from it (Prima.BuilderProtocol.request_key/1 in Elixir, builderprotocol.RequestKey in Go), for the configured key is kept nowhere. A whole number carries the range it is read in (min and max, each inclusive) and, where its reader bounds its spelling, the most characters it is read in (max_length); the port has no such bound, read as Elixir's Integer.parse/1 reads a whole value: a decimal integer of any length, leading zeros and one sign before it allowed. The key is 64 hexadecimal digits in either case (Prima.MacEnvelope.decode_root/1 in Elixir, macenvelope.DecodeRoot in Go), and the bind is read as the top comment says a pin's ip is, a text that is not UTF-8 as a whole being none, which JSON cannot carry: Go's pinned and role tests hold that case. environment is the environment every case starts from, and the builds key in it is a fixture's. reads are environments each read as its settings, every one of them (the request key as lowercase hexadecimal, the bind as written, the port, the timeout and the concurrency as integers, the Cargo seed as its text or null for none, the log's level and format as their names); refusals are environments each refused with its message: where several values refuse, the message is the first in Locus.Config.from_env/2's order, a control-plane name, a LOCUS_ name the role does not read, the key, the bind, the port, the timeout, the concurrency, no key at all, the log's level and then its format. A refused value is shown as Elixir's inspect/1 shows it: a string whose first 4096 characters are printable (String.printable?/2) in double quotes, with \\\" \\\\ #{ and the controls String.printable?/2 takes escaped and a character that looks like another or like none as \\\\u and four hexadecimal digits, followed by <> ... past 4096 characters, #{ counted as one; any other its bytes in decimal, <<52, 49>>, followed by , ... past 200 bytes. No case names a LOCUS_BACKENDS_ or LOCUS_RUNTIME_ name: Locus.Config reads one beside a builds key, and the builds role, which reads only the names here, refuses it as a name the release does not read. A setting's value is read with the white space around it trimmed, Unicode's white space, and a value of white space alone is unset; that holds for the settings, not for a control-plane name or a LOCUS_ name the role does not read, which refuses the boot whatever its value, empty or white space alone among them. No message shows the key.",
     "variables": [
       {
         "accepted": "64 hexadecimal digits (a 32-byte key)",
         "default": null,
         "name": "LOCUS_BUILDS_KEY",
         "required": true,
-        "setting": "key"
+        "setting": "request_key"
       },
       {
         "accepted": "an IPv4 or IPv6 address",
@@ -1493,11 +1493,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the base environment alone: every setting its default"
@@ -1516,11 +1516,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": "/opt/cyfr/cargo-seed",
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "json",
           "log_level": "emergency",
           "max_concurrent": 1,
           "port": 1,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 1000
         },
         "why": "every setting at its range's low edge"
@@ -1538,11 +1538,11 @@
         "settings": {
           "bind": "::",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "debug",
           "max_concurrent": 1024,
           "port": 65535,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 600000
         },
         "why": "every setting at its range's high edge"
@@ -1555,11 +1555,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "a port with a leading plus"
@@ -1572,11 +1572,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "a port with a leading zero"
@@ -1589,11 +1589,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4101,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "a port of 22 characters, leading zeros: a port is read in any length"
@@ -1606,11 +1606,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 1000
         },
         "why": "a timeout of 12 characters, leading zeros: the most a whole number is read in"
@@ -1623,11 +1623,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "info",
           "max_concurrent": 8,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "a concurrency of 12 characters, leading zeros"
@@ -1640,11 +1640,11 @@
         "settings": {
           "bind": "127.0.0.1",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "an IPv4 loopback bind"
@@ -1657,11 +1657,11 @@
         "settings": {
           "bind": "::1",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "an IPv6 loopback bind"
@@ -1673,14 +1673,14 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF",
           "log_format": "text",
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
-        "why": "an upper-case key: read as written"
+        "why": "an upper-case key: the same request key"
       },
       {
         "environment": {
@@ -1689,14 +1689,14 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789ABCDEF0123456789abcdef0123456789ABCDEF0123456789abcdef",
           "log_format": "text",
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
-        "why": "a key of both cases: read as written"
+        "why": "a key of both cases: the same request key"
       },
       {
         "environment": {
@@ -1705,14 +1705,14 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
-        "why": "a key with white space around it: trimmed"
+        "why": "a key with white space around it: trimmed, the same request key"
       },
       {
         "environment": {
@@ -1728,11 +1728,11 @@
         "settings": {
           "bind": "127.0.0.1",
           "cargo_seed": "/opt/cyfr/cargo-seed",
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "json",
           "log_level": "warning",
           "max_concurrent": 4,
           "port": 4300,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 60000
         },
         "why": "every value with white space around it: trimmed"
@@ -1745,11 +1745,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4300,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "a value with Unicode white space around it (an em space): trimmed"
@@ -1768,11 +1768,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "every value of white space alone: unset, its default"
@@ -1785,11 +1785,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": "/var/cache/cargo",
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "a Cargo seed set: read as its text"
@@ -1802,11 +1802,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "a Cargo seed empty: none"
@@ -1819,11 +1819,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "error",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the log level error"
@@ -1836,11 +1836,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the log level info"
@@ -1853,11 +1853,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "debug",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the log level debug"
@@ -1870,11 +1870,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "emergency",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the log level emergency"
@@ -1887,11 +1887,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "alert",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the log level alert"
@@ -1904,11 +1904,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "critical",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the log level critical"
@@ -1921,11 +1921,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "warning",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the log level warning"
@@ -1938,11 +1938,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "notice",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "the log level notice"
@@ -1956,11 +1956,11 @@
         "settings": {
           "bind": "0.0.0.0",
           "cargo_seed": null,
-          "key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "log_format": "text",
           "log_level": "info",
           "max_concurrent": 2,
           "port": 4100,
+          "request_key": "156123820ef1d51e8b687dc84ce093c8c5e4c7839f9c4c91c031e59c3e221ffc",
           "timeout_ms": 270000
         },
         "why": "a name outside LOCUS_ and the control plane's: not read"
@@ -2370,6 +2370,309 @@
         },
         "message": "LOCUS_PORT is not a variable the locus release reads: remove it, or use the name .env.locus.example gives",
         "why": "a LOCUS_ name of no role's prefix"
+      },
+      {
+        "environment": {
+          "CYFR_DATABASE_URL": "ecto://cyfr@db/cyfr",
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_SEED": "/opt"
+        },
+        "message": "the locus release must not see CYFR_DATABASE_URL: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+        "why": "a control-plane name and an unknown name: the control plane's first"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde",
+          "LOCUS_BUILDS_SEED": "/opt"
+        },
+        "message": "LOCUS_BUILDS_SEED is not a variable the locus release reads: remove it, or use the name .env.locus.example gives",
+        "why": "an unknown name and a key that does not parse: the unknown name first"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_PORT": "bad",
+          "LOCUS_BUILDS_SEED": "/opt"
+        },
+        "message": "LOCUS_BUILDS_SEED is not a variable the locus release reads: remove it, or use the name .env.locus.example gives",
+        "why": "an unknown name and a port that does not parse: the unknown name first"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_BIND": "localhost",
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde"
+        },
+        "message": "LOCUS_BUILDS_KEY must be 64 hexadecimal digits (a 32-byte key).",
+        "why": "a key and a bind that do not parse: the key first"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_BIND": "localhost",
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_PORT": "bad"
+        },
+        "message": "LOCUS_BUILDS_BIND=\"localhost\" is not an IPv4 or IPv6 address.",
+        "why": "a bind and a port that do not parse: the bind first"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_PORT": "bad",
+          "LOCUS_BUILDS_TIMEOUT_MS": "999"
+        },
+        "message": "LOCUS_BUILDS_PORT=\"bad\" is not a port from 1 to 65535.",
+        "why": "a port and a timeout that do not parse: the port first"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_MAX_CONCURRENT": "0",
+          "LOCUS_BUILDS_TIMEOUT_MS": "999"
+        },
+        "message": "LOCUS_BUILDS_TIMEOUT_MS=\"999\" must be a whole number of milliseconds from 1000 to 600000.",
+        "why": "a timeout and a concurrency that do not parse: the timeout first"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_MAX_CONCURRENT": "0",
+          "LOCUS_LOG_LEVEL": "loud"
+        },
+        "message": "LOCUS_BUILDS_MAX_CONCURRENT=\"0\" must be a whole number of builds from 1 to 1024.",
+        "why": "a concurrency and a log level that do not parse: the concurrency first"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_LOG_FORMAT": "yaml",
+          "LOCUS_LOG_LEVEL": "loud"
+        },
+        "message": "LOCUS_LOG_LEVEL=\"loud\" is not a Logger level; use one of error, info, debug, emergency, alert, critical, warning, notice.",
+        "why": "a log level and a log format that do not parse: the level first"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_PORT": "bad"
+        },
+        "message": "LOCUS_BUILDS_PORT=\"bad\" is not a port from 1 to 65535.",
+        "why": "no key and a port that does not parse: the port first (the review's case)"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_BIND": "localhost"
+        },
+        "message": "LOCUS_BUILDS_BIND=\"localhost\" is not an IPv4 or IPv6 address.",
+        "why": "no key and a bind that does not parse: the bind first"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_TIMEOUT_MS": "999"
+        },
+        "message": "LOCUS_BUILDS_TIMEOUT_MS=\"999\" must be a whole number of milliseconds from 1000 to 600000.",
+        "why": "no key and a timeout that does not parse: the timeout first"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_MAX_CONCURRENT": "0"
+        },
+        "message": "LOCUS_BUILDS_MAX_CONCURRENT=\"0\" must be a whole number of builds from 1 to 1024.",
+        "why": "no key and a concurrency that does not parse: the concurrency first"
+      },
+      {
+        "environment": {
+          "LOCUS_LOG_LEVEL": "loud"
+        },
+        "message": "LOCUS_RUNTIME_KEY, LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are all unset; a server serves the runtime with the first, builds with the second and backends with the third (64 hexadecimal digits each: the key `mix cyfr.locus.runtime_key` derives from CYFR_LOCUS_RUNTIME_ROOT, and the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).",
+        "why": "no key and a log level that does not parse: no key first"
+      },
+      {
+        "environment": {
+          "LOCUS_LOG_FORMAT": "yaml"
+        },
+        "message": "LOCUS_RUNTIME_KEY, LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are all unset; a server serves the runtime with the first, builds with the second and backends with the third (64 hexadecimal digits each: the key `mix cyfr.locus.runtime_key` derives from CYFR_LOCUS_RUNTIME_ROOT, and the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).",
+        "why": "no key and a log format that does not parse: no key first"
+      },
+      {
+        "environment": {
+          "CYFR_CRYPTO_KEYRING": "x",
+          "LOCUS_BUILDS_BIND": "localhost",
+          "LOCUS_BUILDS_MAX_CONCURRENT": "0",
+          "LOCUS_BUILDS_PORT": "bad",
+          "LOCUS_BUILDS_TIMEOUT_MS": "999",
+          "LOCUS_LOG_FORMAT": "yaml",
+          "LOCUS_LOG_LEVEL": "loud"
+        },
+        "message": "the locus release must not see CYFR_CRYPTO_KEYRING: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+        "why": "a control-plane name with every value refused and no key: the control plane's first"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_BIND": "localhost",
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde",
+          "LOCUS_BUILDS_MAX_CONCURRENT": "0",
+          "LOCUS_BUILDS_PORT": "bad",
+          "LOCUS_BUILDS_TIMEOUT_MS": "999",
+          "LOCUS_LOG_FORMAT": "yaml",
+          "LOCUS_LOG_LEVEL": "loud"
+        },
+        "message": "LOCUS_BUILDS_KEY must be 64 hexadecimal digits (a 32-byte key).",
+        "why": "a key that does not parse with every other value refused: the key first"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_BIND": "localhost",
+          "LOCUS_BUILDS_MAX_CONCURRENT": "0",
+          "LOCUS_BUILDS_PORT": "bad",
+          "LOCUS_BUILDS_TIMEOUT_MS": "999",
+          "LOCUS_LOG_FORMAT": "yaml",
+          "LOCUS_LOG_LEVEL": "loud"
+        },
+        "message": "LOCUS_BUILDS_BIND=\"localhost\" is not an IPv4 or IPv6 address.",
+        "why": "no key with every value refused: the bind first"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_PORT": "4#{1}"
+        },
+        "message": "LOCUS_BUILDS_PORT=\"4\\#{1}\" is not a port from 1 to 65535.",
+        "why": "a port with an interpolation marker: shown as \\#{"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_PORT": "4\t1"
+        },
+        "message": "LOCUS_BUILDS_PORT=\"4\\t1\" is not a port from 1 to 65535.",
+        "why": "a port with a tab inside it: shown as \\t"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_PORT": "4\"1\\2"
+        },
+        "message": "LOCUS_BUILDS_PORT=\"4\\\"1\\\\2\" is not a port from 1 to 65535.",
+        "why": "a port with a double quote and a backslash: each escaped"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_PORT": "4\u007f1\u001b"
+        },
+        "message": "LOCUS_BUILDS_PORT=\"4\\d1\\e\" is not a port from 1 to 65535.",
+        "why": "a port with a delete and an escape character: shown as \\d and \\e"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_PORT": "4\u00a01\u200b2"
+        },
+        "message": "LOCUS_BUILDS_PORT=\"4\\u00A01\\u200B2\" is not a port from 1 to 65535.",
+        "why": "a port with a no-break space and a zero-width space inside it: shown as \\u00A0 and \\u200B"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_PORT": "\uff14\uff11\u00e9"
+        },
+        "message": "LOCUS_BUILDS_PORT=\"\uff14\uff11\u00e9\" is not a port from 1 to 65535.",
+        "why": "a port of letters outside ASCII: shown as they are"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_PORT": "41\u008500"
+        },
+        "message": "LOCUS_BUILDS_PORT=<<52, 49, 194, 133, 48, 48>> is not a port from 1 to 65535.",
+        "why": "a port with U+0085, a character that is not printable: shown as its bytes"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_PORT": "4\u00011"
+        },
+        "message": "LOCUS_BUILDS_PORT=<<52, 1, 49>> is not a port from 1 to 65535.",
+        "why": "a port with a control character: shown as its bytes"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_PORT": "11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "message": "LOCUS_BUILDS_PORT=\"1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\" <> ... is not a port from 1 to 65535.",
+        "why": "a port of 4097 characters: shown as its first 4096"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_PORT": "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111#{2"
+        },
+        "message": "LOCUS_BUILDS_PORT=\"111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\\#{\" <> ... is not a port from 1 to 65535.",
+        "why": "a port of 4095 characters, an interpolation marker and one more: the marker is one of the 4096 shown"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_PORT": "#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{#{\u00851"
+        },
+        "message": "LOCUS_BUILDS_PORT=\"\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\#{\\x851\" is not a port from 1 to 65535.",
+        "why": "a port of 2048 interpolation markers and U+0085: the character past the 4096 String.printable?/2 reads is shown escaped"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_PORT": "1\u0085111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "message": "LOCUS_BUILDS_PORT=<<49, 194, 133, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, ...>> is not a port from 1 to 65535.",
+        "why": "a port of 201 bytes with a character that is not printable: shown as its first 200 bytes"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_PORT": "1\u008511111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "message": "LOCUS_BUILDS_PORT=<<49, 194, 133, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49>> is not a port from 1 to 65535.",
+        "why": "a port of 200 bytes with a character that is not printable: shown as every byte"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_BIND": "127.0.0.1\t1",
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        "message": "LOCUS_BUILDS_BIND=\"127.0.0.1\\t1\" is not an IPv4 or IPv6 address.",
+        "why": "a bind with a tab inside it: shown as \\t"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_TIMEOUT_MS": "60\u0085000"
+        },
+        "message": "LOCUS_BUILDS_TIMEOUT_MS=<<54, 48, 194, 133, 48, 48, 48>> must be a whole number of milliseconds from 1000 to 600000.",
+        "why": "a timeout with U+0085 inside it: shown as its bytes"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_MAX_CONCURRENT": "#{2}"
+        },
+        "message": "LOCUS_BUILDS_MAX_CONCURRENT=\"\\#{2}\" must be a whole number of builds from 1 to 1024.",
+        "why": "a concurrency with an interpolation marker: shown as \\#{"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_LOG_LEVEL": "#{info}"
+        },
+        "message": "LOCUS_LOG_LEVEL=\"\\#{info}\" is not a Logger level; use one of error, info, debug, emergency, alert, critical, warning, notice.",
+        "why": "a log level with an interpolation marker: shown as \\#{"
+      },
+      {
+        "environment": {
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_LOG_FORMAT": "js\ton"
+        },
+        "message": "LOCUS_LOG_FORMAT=\"js\\ton\" is not a log format; use text or json.",
+        "why": "a log format with a tab inside it: shown as \\t"
       }
     ]
   }

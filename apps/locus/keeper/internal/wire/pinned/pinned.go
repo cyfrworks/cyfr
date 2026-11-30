@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/wire/network"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -49,14 +50,18 @@ var (
 func ValidID(id string) bool { return idPattern.MatchString(id) }
 
 // Family is the family of an IP literal as Prima.PinnedTarget reads one,
-// and ok false for text that is no IP literal, which has none: 4 for a
-// dotted quad of four decimal octets without leading zeros, 6 for an IPv6
-// address, which may carry a zone after its first % only when its first
-// group is fe80 or ff02, its second 0, and it embeds no IPv4 address; a
-// zone that begins with 0 is a decimal number up to 65535, and any other
-// zone any text. That is Erlang's inet:parse_strict_address/1, without
-// the sign it reads in a field, which Prima refuses before any zone.
+// and ok false for text that is no IP literal, which has none: text that
+// is not UTF-8 as a whole is none, as Prima reads it; 4 for a dotted quad
+// of four decimal octets without leading zeros, 6 for an IPv6 address,
+// which may carry a zone after its first % only when its first group is
+// fe80 or ff02, its second 0, and it embeds no IPv4 address; a zone that
+// begins with 0 is a decimal number up to 65535, and any other zone any
+// text. That is Erlang's inet:parse_strict_address/1, without the sign it
+// reads in a field, which Prima refuses before any zone.
 func Family(ip string) (family int, ok bool) {
+	if !utf8.ValidString(ip) {
+		return 0, false
+	}
 	address, zone, zoned := strings.Cut(ip, "%")
 	a, err := netip.ParseAddr(address)
 	if err != nil || a.Zone() != "" {

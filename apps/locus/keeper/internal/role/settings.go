@@ -12,8 +12,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
+	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/pinned"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
@@ -98,7 +100,7 @@ var Variables = append([]Variable{
 // tests/fixtures/locus_settings.json's builds section holds each, and
 // Locus.Config is held to it.
 var BuildsVariables = append([]Variable{
-	{Name: "LOCUS_BUILDS_KEY", Setting: "key", Accepted: "64 hexadecimal digits (a 32-byte key)", Required: true},
+	{Name: "LOCUS_BUILDS_KEY", Setting: "request_key", Accepted: "64 hexadecimal digits (a 32-byte key)", Required: true},
 	{Name: "LOCUS_BUILDS_BIND", Setting: "bind", Accepted: "an IPv4 or IPv6 address", Default: "0.0.0.0"},
 	{Name: "LOCUS_BUILDS_PORT", Setting: "port", Accepted: "a port from 1 to 65535", Default: 4100, Min: 1, Max: 65535},
 	{Name: "LOCUS_BUILDS_TIMEOUT_MS", Setting: "timeout_ms", Accepted: "a whole number of milliseconds", Default: 270000, Min: 1000, Max: 600000, MaxLength: maxWholeLength},
@@ -204,12 +206,13 @@ func Runtime(environ []string) (Settings, error) {
 }
 
 // BuildsSettings are the builds role's, read from its environment by
-// Builds: its key, its listener, a build's ceiling, how many builds run at
-// once, the Cargo home a Rust build starts from, and its log's level and
-// format.
+// Builds: the key build requests are verified with, its listener, a
+// build's ceiling, how many builds run at once, the Cargo home a Rust
+// build starts from, and its log's level and format. The configured key
+// is kept nowhere: RequestKey is derived from it once.
 type BuildsSettings struct {
-	Key           string // its 64 hexadecimal digits, as written
-	Bind          string // as written
+	RequestKey    macenvelope.Key // builderprotocol.RequestKey of the configured key
+	Bind          string          // as written
 	Port          int
 	TimeoutMs     int
 	MaxConcurrent int
@@ -218,11 +221,11 @@ type BuildsSettings struct {
 	LogFormat     string
 }
 
-// String is the settings as their names read them, the key as its length
-// alone: no format of the settings shows it.
+// String is the settings as their names read them, the request key as
+// macenvelope.Key shows one, which is never its bytes.
 func (s BuildsSettings) String() string {
-	return fmt.Sprintf("{key: (%d hexadecimal digits), bind: %s, port: %d, timeout_ms: %d, max_concurrent: %d, cargo_seed: %s, log_level: %s, log_format: %s}",
-		len(s.Key), s.Bind, s.Port, s.TimeoutMs, s.MaxConcurrent, s.CargoSeed, s.LogLevel, s.LogFormat)
+	return fmt.Sprintf("{request_key: %v, bind: %s, port: %d, timeout_ms: %d, max_concurrent: %d, cargo_seed: %s, log_level: %s, log_format: %s}",
+		s.RequestKey, s.Bind, s.Port, s.TimeoutMs, s.MaxConcurrent, s.CargoSeed, s.LogLevel, s.LogFormat)
 }
 
 // Format is String under every verb.
@@ -231,7 +234,11 @@ func (s BuildsSettings) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s
 // Builds reads the builds role's settings from environ as Runtime reads
 // the runtime's, or refuses them with the message the boot prints, which
 // names the variable and never the key. Its port is a decimal integer of
-// any length, a sign before it and leading zeros allowed.
+// any length, a sign before it and leading zeros allowed. Where several
+// values refuse, the message is Locus.Config.from_env/2's, the first in
+// its order: a control-plane name, a LOCUS_ name the role does not read,
+// the key, the bind, the port, the timeout, the concurrency, no key at
+// all, the log's level, the log's format.
 func Builds(environ []string) (BuildsSettings, error) {
 	env, err := environment(environ, BuildsVariables)
 	if err != nil {
@@ -240,23 +247,23 @@ func Builds(environ []string) (BuildsSettings, error) {
 	named := func(name string) Variable { return variable(BuildsVariables, name) }
 
 	var s BuildsSettings
-	key, ok := trimmed(env, "LOCUS_BUILDS_KEY")
-	if !ok {
-		return BuildsSettings{}, errNoKey
+	text, keyed := trimmed(env, "LOCUS_BUILDS_KEY")
+	if keyed {
+		root, ok := macenvelope.DecodeRoot(text)
+		if !ok {
+			return BuildsSettings{}, errors.New("LOCUS_BUILDS_KEY must be " + named("LOCUS_BUILDS_KEY").Accepted + ".")
+		}
+		s.RequestKey = builderprotocol.RequestKey(root)
 	}
-	if _, ok := macenvelope.DecodeRoot(key); !ok {
-		return BuildsSettings{}, errors.New("LOCUS_BUILDS_KEY must be " + named("LOCUS_BUILDS_KEY").Accepted + ".")
-	}
-	s.Key = key
 	s.Bind = orDefault(env, BuildsVariables, "LOCUS_BUILDS_BIND")
 	if _, ok := pinned.Family(s.Bind); !ok {
-		return BuildsSettings{}, fmt.Errorf("LOCUS_BUILDS_BIND=%s is not %s.", quote(s.Bind), named("LOCUS_BUILDS_BIND").Accepted)
+		return BuildsSettings{}, fmt.Errorf("LOCUS_BUILDS_BIND=%s is not %s.", inspect(s.Bind), named("LOCUS_BUILDS_BIND").Accepted)
 	}
 	port := named("LOCUS_BUILDS_PORT")
 	s.Port = port.Default.(int)
 	if text, ok := trimmed(env, port.Name); ok {
 		if s.Port, ok = integerIn(text, port.Min, port.Max); !ok {
-			return BuildsSettings{}, fmt.Errorf("%s=%s is not %s.", port.Name, quote(text), port.Accepted)
+			return BuildsSettings{}, fmt.Errorf("%s=%s is not %s.", port.Name, inspect(text), port.Accepted)
 		}
 	}
 	if s.TimeoutMs, err = whole(env, named("LOCUS_BUILDS_TIMEOUT_MS")); err != nil {
@@ -266,6 +273,9 @@ func Builds(environ []string) (BuildsSettings, error) {
 		return BuildsSettings{}, err
 	}
 	s.CargoSeed, _ = trimmed(env, "LOCUS_BUILDS_CARGO_SEED")
+	if !keyed {
+		return BuildsSettings{}, errNoKey
+	}
 	if s.LogLevel, s.LogFormat, err = logSettings(env); err != nil {
 		return BuildsSettings{}, err
 	}
@@ -346,7 +356,7 @@ func whole(env map[string]string, v Variable) (int, error) {
 	}
 	n, err := strconv.Atoi(value)
 	if len(value) > v.MaxLength || !wholePattern.MatchString(value) || err != nil || n < v.Min || n > v.Max {
-		return 0, fmt.Errorf("%s=%s must be %s from %d to %d.", v.Name, quote(value), v.Accepted, v.Min, v.Max)
+		return 0, fmt.Errorf("%s=%s must be %s from %d to %d.", v.Name, inspect(value), v.Accepted, v.Min, v.Max)
 	}
 	return n, nil
 }
@@ -376,11 +386,11 @@ func integerIn(text string, min, max int) (int, bool) {
 func logSettings(env map[string]string) (level, format string, err error) {
 	level = orDefault(env, logVariables, "LOCUS_LOG_LEVEL")
 	if !slices.Contains(LogLevels, level) {
-		return "", "", fmt.Errorf("LOCUS_LOG_LEVEL=%s is not a Logger level; use one of %s.", quote(level), strings.Join(LogLevels, ", "))
+		return "", "", fmt.Errorf("LOCUS_LOG_LEVEL=%s is not a Logger level; use one of %s.", inspect(level), strings.Join(LogLevels, ", "))
 	}
 	format = orDefault(env, logVariables, "LOCUS_LOG_FORMAT")
 	if !slices.Contains(LogFormats, format) {
-		return "", "", fmt.Errorf("LOCUS_LOG_FORMAT=%s is not a log format; use %s.", quote(format), strings.Join(LogFormats, " or "))
+		return "", "", fmt.Errorf("LOCUS_LOG_FORMAT=%s is not a log format; use %s.", inspect(format), strings.Join(LogFormats, " or "))
 	}
 	return level, format, nil
 }
@@ -391,5 +401,111 @@ func cleanAbsolute(dir string) bool {
 	return filepath.IsAbs(dir) && filepath.Clean(dir) == dir
 }
 
-// quote is a refused value as its message shows it, in double quotes.
-func quote(value string) string { return strconv.Quote(value) }
+// Elixir's Inspect.Opts defaults, which inspect/1 shows a binary under:
+// the characters a string is shown in, and the bytes a binary that is no
+// printable string is.
+const (
+	printableLimit = 4096
+	byteLimit      = 200
+)
+
+// inspect is a refused value as Elixir's inspect/1 shows it, so a message
+// is Locus.Config's: a string whose first printableLimit characters are
+// printable (String.printable?/2) in double quotes, escaped as
+// Code.Identifier.escape/3 escapes it and ending in <> ... past the limit;
+// any other value its bytes in decimal, <<52, 49>>, ending in , ... past
+// byteLimit.
+func inspect(value string) string {
+	if !printable(value) {
+		b := []byte("<<")
+		for i := 0; i < len(value); i++ {
+			if i == byteLimit {
+				b = append(b, ", ..."...)
+				break
+			}
+			if i > 0 {
+				b = append(b, ", "...)
+			}
+			b = strconv.AppendInt(b, int64(value[i]), 10)
+		}
+		return string(append(b, ">>"...))
+	}
+	b := []byte{'"'}
+	for count, i := 0, 0; i < len(value); count++ {
+		if count == printableLimit {
+			return string(append(b, `" <> ...`...))
+		}
+		// #{ is one step of the limit, as Elixir counts it.
+		if strings.HasPrefix(value[i:], "#{") {
+			b, i = append(b, `\#{`...), i+2
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(value[i:])
+		if escaped, ok := escapes[r]; ok {
+			b = append(b, escaped...)
+		} else if size == 1 && r == utf8.RuneError {
+			b = appendHex(append(b, `\x`...), uint32(value[i]), 2)
+		} else {
+			b = appendChar(b, r)
+		}
+		i += size
+	}
+	return string(append(b, '"'))
+}
+
+// escapes are the characters a string shows escaped by a letter, its
+// double quote and backslash among them (Code.Identifier's escape_map/1).
+var escapes = map[rune]string{
+	'"': `\"`, '\\': `\\`, '\a': `\a`, '\b': `\b`, 0x7f: `\d`, 0x1b: `\e`,
+	'\f': `\f`, '\n': `\n`, '\r': `\r`, '\t': `\t`, '\v': `\v`,
+}
+
+// printable is String.printable?/2 at printableLimit characters: whether
+// each of the first is printable ASCII, one escapes shows by a letter, or
+// a code point from U+00A0 to U+D7FF, U+E000 to U+FFFD or U+10000 on.
+func printable(value string) bool {
+	for count, i := 0, 0; i < len(value) && count < printableLimit; count++ {
+		r, size := utf8.DecodeRuneInString(value[i:])
+		if _, escaped := escapes[r]; size == 1 && r == utf8.RuneError || !(r >= 0x20 && r <= 0x7e || escaped || printableRange(r)) {
+			return false
+		}
+		i += size
+	}
+	return true
+}
+
+func printableRange(r rune) bool {
+	return r >= 0xa0 && r <= 0xd7ff || r >= 0xe000 && r <= 0xfffd || r >= 0x10000
+}
+
+// appendChar is Code.Identifier's escape_char/2: a code point Elixir
+// shows as \uXXXX because it looks like another or like none (spaces,
+// joiners, bidirectional controls), a printable one as itself, and any
+// other as \xHH, \x{HHHH} or \x{HHHHHH}, \0 for NUL.
+func appendChar(b []byte, r rune) []byte {
+	switch {
+	case r == 0:
+		return append(b, `\0`...)
+	case r == 0xfeff || r >= 0x2061 && r <= 0x2064 || r == 0x061c || r == 0x200e || r == 0x200f ||
+		r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 || r >= 0xfff9 && r <= 0xfffc ||
+		r == 0x200c || r == 0x200d || r == 0x034f || r == 0x00a0 || r == 0x200b || r == 0x2060 ||
+		r == 0x2028 || r == 0x2029 || r >= 0x2000 && r <= 0x200a || r == 0x205f:
+		return appendHex(append(b, `\u`...), uint32(r), 4)
+	case r >= 0x20 && r <= 0x7e || printableRange(r):
+		return utf8.AppendRune(b, r)
+	case r < 0x100:
+		return appendHex(append(b, `\x`...), uint32(r), 2)
+	case r < 0x10000:
+		return append(appendHex(append(b, `\x{`...), uint32(r), 4), '}')
+	default:
+		return append(appendHex(append(b, `\x{`...), uint32(r), 6), '}')
+	}
+}
+
+// appendHex appends n as digits upper-case hexadecimal digits.
+func appendHex(b []byte, n uint32, digits int) []byte {
+	for shift := 4 * (digits - 1); shift >= 0; shift -= 4 {
+		b = append(b, "0123456789ABCDEF"[n>>shift&0xf])
+	}
+	return b
+}
