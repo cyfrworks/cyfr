@@ -44,11 +44,12 @@
 // made or refused, its leader's exit, its release) and the relay's (the
 // relay attached, what each read of its connection carried, the ends of
 // the control channel and the relay stream). So a runner's data may come
-// before the keeper's `spawned`, and an exit before the relay attaches.
-// Two orders are the client's own: an exit the keeper reports while the
-// connection is open is held until the connection ends, and at a
-// connection's end its streams' ends come first, then a held exit, then a
-// fault, then the release, last. A spawn refused before the keeper made
+// before the keeper's `spawned`. Two orders are the client's own. A
+// spawn's exit is told once its relay has attached and its connection has
+// ended, or, where no relay attached, when its release is told: never
+// before data the owner has yet to be handed. And at a connection's end
+// its streams' ends come first, then a held exit, then a fault, then the
+// release, last. A spawn refused before the keeper made
 // anything of it has nothing after its refusal; one refused once made is
 // released by the keeper, whose `released` follows.
 //
@@ -62,11 +63,10 @@
 // that waits in the socket, then in the relay, and the spawn's own writes
 // behind it, so nothing a spawn writes waits in this role's memory
 // uncounted. What the connection carried before
-// its end reaches the owner before the end, the exit and the release: an
-// exit the keeper reports while the connection is open is held until the
-// connection ends, and at the keeper's `released`, sent once the relay has
-// ended, what is left on the connection is read and handed to the owner
-// without its word. The relay never waits for this client's handshake of
+// its end reaches the owner before the end, the exit and the release: the
+// exit is held as above, and at the keeper's `released`, sent once the
+// relay has ended, what is left on the connection is read and handed to
+// the owner without its word. The relay never waits for this client's handshake of
 // its connection, so it can end first: at the keeper's `released` of a
 // spawn whose relay has not attached, the attach is waited for DrainBound,
 // and a relay that attaches then is read to its end before the release. From the spawn's release asked, or its exit reported,

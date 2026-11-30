@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -20,7 +21,8 @@ import (
 
 // releasedUnattached is a spawn without a control channel the peer made,
 // reported exited and released before its relay attached, and the
-// request's attach.
+// request's attach: its owner has heard it made, and its exit is held for
+// what a relay may still carry.
 func releasedUnattached(t *testing.T) (*Spawn, protocol.Request, *peer) {
 	t.Helper()
 	c, p, _ := newPeer(t)
@@ -33,10 +35,8 @@ func releasedUnattached(t *testing.T) (*Spawn, protocol.Request, *peer) {
 	code := 0
 	p.reply(t, protocol.NewExited(peerSpawnID, &code, nil, nil))
 	p.reply(t, protocol.NewReleased(peerSpawnID))
-	for _, want := range []EventKind{EventSpawned, EventExited} {
-		if e := next(t, sp); e.Kind != want {
-			t.Fatalf("heard %v, want %v", e.Kind, want)
-		}
+	if e := next(t, sp); e.Kind != EventSpawned {
+		t.Fatalf("heard %v", e.Kind)
 	}
 	return sp, req, p
 }
@@ -59,7 +59,7 @@ func lateRelay(t *testing.T, req protocol.Request, frames ...[2]string) net.Conn
 }
 
 // A relay that attaches after the keeper's released, within DrainBound, is
-// read to its end, and only then is the release told, once.
+// read to its end, and only then are the exit and the release told, once.
 func TestARelayAttachingAfterTheReleaseIsReadWholeThenReleased(t *testing.T) {
 	sp, req, _ := releasedUnattached(t)
 	if e, quiet := quiet(sp, 300*time.Millisecond); !quiet {
@@ -84,7 +84,7 @@ func TestARelayAttachingAfterTheReleaseIsReadWholeThenReleased(t *testing.T) {
 		}
 	}
 	if got[frame.StreamStdout] != "out" || got[frame.StreamStderr] != "err" || kinds[0] != EventAttached ||
-		kinds[len(kinds)-1] != EventReleased || count(kinds, EventReleased) != 1 {
+		!slices.Equal(kinds[len(kinds)-2:], []EventKind{EventExited, EventReleased}) || count(kinds, EventReleased) != 1 || count(kinds, EventExited) != 1 {
 		t.Fatalf("heard %v, %q", kinds, got)
 	}
 }
@@ -99,17 +99,19 @@ func count(kinds []EventKind, k EventKind) int {
 	return n
 }
 
-// A relay that never attaches leaves the release told at DrainBound, the
-// spawn's writes refused from the keeper's released, and nothing after it.
+// A relay that never attaches leaves the exit and the release told at
+// DrainBound, the spawn's writes refused from the keeper's released, and
+// nothing after them.
 func TestARelayThatNeverAttachesIsReleasedAtTheBound(t *testing.T) {
 	start := time.Now()
 	sp, _, _ := releasedUnattached(t)
 	if err := sp.Write(context.Background(), frame.StreamStdin, []byte("x")); !errors.Is(err, ErrStdinClosed) {
 		t.Fatalf("a write after the keeper's released: %v", err)
 	}
-	e := next(t, sp)
-	if e.Kind != EventReleased || time.Since(start) < DrainBound {
-		t.Fatalf("heard %v after %v", e.Kind, time.Since(start))
+	for _, want := range []EventKind{EventExited, EventReleased} {
+		if e := next(t, sp); e.Kind != want || time.Since(start) < DrainBound {
+			t.Fatalf("heard %v after %v, want %v at the bound", e.Kind, time.Since(start), want)
+		}
 	}
 	if _, err := sp.Next(context.Background()); !errors.Is(err, ErrSpawnDone) {
 		t.Fatalf("after the release: %v", err)
@@ -120,8 +122,10 @@ func TestARelayThatNeverAttachesIsReleasedAtTheBound(t *testing.T) {
 // as an attach after the release always was.
 func TestARelayAttachingPastTheBoundIsRefused(t *testing.T) {
 	sp, req, _ := releasedUnattached(t)
-	if e := next(t, sp); e.Kind != EventReleased {
-		t.Fatalf("heard %v", e.Kind)
+	for _, want := range []EventKind{EventExited, EventReleased} {
+		if e := next(t, sp); e.Kind != want {
+			t.Fatalf("heard %v, want %v", e.Kind, want)
+		}
 	}
 	relay := lateRelay(t, req)
 	_ = relay.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -155,6 +159,44 @@ func TestTheChannelsLossEndsTheWaitForALateAttach(t *testing.T) {
 	}
 	if waiting() {
 		t.Fatal("the wait for a late attach outlived the channel")
+	}
+}
+
+// An exit the keeper reports before the spawn's relay attached is told
+// only after what the relay carried: a relay that attaches then, before
+// the release, writes and ends, and its owner hears the attach, the data,
+// then the exit.
+func TestAnExitReportedBeforeTheRelayAttachedIsToldAfterWhatItCarried(t *testing.T) {
+	c, p, _ := newPeer(t)
+	sp, err := c.Spawn(protocol.Request{Place: "pl-1", Pool: "build", Argv: []string{"/bin/sh"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := p.request(t)
+	p.reply(t, protocol.NewSpawned(req.ID, peerSpawnID, 20001, 41))
+	code := 0
+	p.reply(t, protocol.NewExited(peerSpawnID, &code, nil, nil))
+	if e := next(t, sp); e.Kind != EventSpawned {
+		t.Fatalf("heard %v", e.Kind)
+	}
+	if e, silent := quiet(sp, 300*time.Millisecond); !silent {
+		t.Fatalf("before the relay attached, heard %v", e.Kind)
+	}
+	relay := lateRelay(t, req, [2]string{string(frame.StreamStdout), "out"})
+	relay.Close()
+	var kinds []EventKind
+	for e := next(t, sp); e.Kind != EventExited; e = next(t, sp) {
+		kinds = append(kinds, e.Kind)
+		if e.Kind == EventData {
+			sp.Taken()
+		}
+	}
+	if !slices.Equal(kinds, []EventKind{EventAttached, EventData}) {
+		t.Fatalf("before the exit, heard %v", kinds)
+	}
+	p.reply(t, protocol.NewReleased(peerSpawnID))
+	if e := next(t, sp); e.Kind != EventReleased {
+		t.Fatalf("after the exit, heard %v", e.Kind)
 	}
 }
 

@@ -516,14 +516,19 @@ func (s *Spawn) refuseHeldLocked() {
 	s.pending = nil
 }
 
-// exited is the keeper's `exited`: held while the relay's connection is
-// open, so it follows what the connection carried, and from it an owner
-// that takes nothing has its bound.
+// exited is the keeper's `exited`, held so that it follows what the relay
+// carried: while the relay's connection is open, until it ends; while no
+// relay has attached, until one attaches and its connection ends, or until
+// the release is told with none attached (noLateAttach). Each wait ends at
+// a bound there is: the connection's end, which from the exit's report an
+// owner that takes nothing meets at DrainBound (watchDrainLocked) and a
+// relay that stays open at DrainBound from the keeper's `released`; the
+// late attach's DrainBound from that `released`; or the channel's loss.
 func (s *Spawn) exited(r protocol.Exited) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := Event{Kind: EventExited, SpawnID: r.SpawnID, Exit: r}
-	if s.conn != nil {
+	if s.conn != nil || !s.attachedOnce {
 		s.exit = &e
 		s.ending = true
 		s.watchDrainLocked()
@@ -562,6 +567,10 @@ func (s *Spawn) releasedByKeeper() {
 		s.mu.Unlock()
 		return
 	}
+	if s.exit != nil {
+		s.pushLocked(*s.exit)
+		s.exit = nil
+	}
 	s.pushLocked(Event{Kind: EventReleased, SpawnID: s.spawnID})
 	spawnID := s.spawnID
 	s.mu.Unlock()
@@ -577,6 +586,10 @@ func (s *Spawn) noLateAttach() {
 		return
 	}
 	s.lateAttach = nil
+	if s.exit != nil {
+		s.pushLocked(*s.exit)
+		s.exit = nil
+	}
 	s.pushLocked(Event{Kind: EventReleased, SpawnID: s.spawnID})
 	spawnID := s.spawnID
 	s.mu.Unlock()

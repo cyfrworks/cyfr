@@ -493,25 +493,6 @@ func TestNoDeadlineEndsTheWaitForReleasedOnceTheExitIsHeard(t *testing.T) {
 	})
 }
 
-// A relay that attaches only after the exit is still read, and its reader
-// stops at the deadline as one read before the exit: the build released
-// with no grace at once and answered timeout at its release, its good
-// archive though (keeper.ex's releasing wait, near 831).
-func TestARelayAttachedAfterTheExitAndOpenAtTheDeadlineIsReleasedAndATimeout(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h := startRun(t, tincturePlan(t, 10), time.Second, nil)
-		h.push(spawned(), exitedWith(0), attached(), stdout(tarOf(true, hdr{name: "dist/a", data: []byte("x")})))
-		time.Sleep(time.Second) // sleep-ok: the bubble's clock reaches the deadline, the relay still open
-		synctest.Wait()
-		if _, releases, _ := h.sp.state(); !slicesEqual(releases, []int64{0}) {
-			t.Fatalf("at the deadline, releases %v", releases)
-		}
-		h.push(released())
-		_, err := h.answer()
-		refusalIs(t, err, builderprotocol.Timeout(1000))
-	})
-}
-
 // A relay that does not attach within 25 s of the spawn is released with
 // no grace, answered unavailable at the keeper's released (keeper.ex's
 // attach bound, which no Elixir test held).
@@ -948,8 +929,8 @@ func TestAShortArchiveIsFailedAndAConnectionCutByItsClientIsUnavailable(t *testi
 	}
 }
 
-// What a relay that attached only after the keeper's exit carries is still
-// read, and answered at its released. (Stdout read past the deadline is
+// What arrives after a keeper's exit is still read, and answered at its
+// released: the run takes the exit as told, whatever came before it. (Stdout read past the deadline is
 // the timeout, whenever it comes, as Locus.Keeper checks each frame.)
 func TestWhatArrivesAfterTheExitIsStillRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

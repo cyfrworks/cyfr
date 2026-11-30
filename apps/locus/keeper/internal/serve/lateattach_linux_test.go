@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -99,20 +100,18 @@ func (s *standIn) handOn(t *testing.T) {
 // A spawn so short that its relay has ended, and the keeper has reported
 // it released, before the client's handshake of the relay's connection:
 // the test holds the connection at a stand-in until the owner has heard
-// the keeper's exit and the keeper has forgotten the spawn, sending its
-// release, then hands it on. What the relay carried reaches the owner
-// before the release. The one window the test rests on is the 500 ms it
+// the keeper has forgotten the spawn, its exit and release sent, then hands
+// it on. Nothing but the spawn's making is told before the handshake: what
+// the relay carried reaches the owner first, then the exit and the
+// release. The one window the test rests on is the 500 ms it
 // gives the keeper's released to reach the client's reader once sent: a
 // line slower than that would let it pass without the client's wait.
 func TestARelayAttachedAfterItsReleaseStillDeliversItsOutput(t *testing.T) {
 	ck := newClientKeeper(t, false)
 	stand := standInAt(t, filepath.Join(filepath.Dir(ck.homes), "client"), ck.c.role.account)
 	sp := ck.spawn(t, "late-1", "echo out; echo err >&2", nil, false)
-	var kinds []keeperclient.EventKind
-	for len(kinds) == 0 || kinds[len(kinds)-1] != evExited {
-		kinds = append(kinds, hear(t, sp).Kind)
-	}
-	// The keeper's released follows its exit once the relay has ended and
+	kinds := []keeperclient.EventKind{hear(t, sp).Kind}
+	// The keeper's exit and released follow once the relay has ended and
 	// the spawn is retired. The client's handshake of it comes only after.
 	ck.forgotten(t)
 	if e, quiet := silent(sp, 500*time.Millisecond); !quiet {
@@ -122,7 +121,7 @@ func TestARelayAttachedAfterItsReleaseStillDeliversItsOutput(t *testing.T) {
 	h := untilDone(t, sp)
 	kinds = append(kinds, h.kinds...)
 	if string(h.data[frame.StreamStdout]) != "out\n" || string(h.data[frame.StreamStderr]) != "err\n" ||
-		kinds[len(kinds)-1] != evReleased {
+		!slices.Equal(kinds, []keeperclient.EventKind{evSpawned, evAttached, evData, evExited, evReleased}) {
 		t.Fatalf("heard %v, stdout %q, stderr %q", kinds, h.data[frame.StreamStdout], h.data[frame.StreamStderr])
 	}
 }
@@ -149,7 +148,8 @@ func (l *handleLog) String() string {
 
 // A runner that dies at boot faster than the role's handshake of its
 // relay, as the previous test's spawn does: the runtime's handle logs its
-// last lines, then tells its release. It rests on the same 500 ms window.
+// last lines, then tells its exit and its release; neither is told before
+// the handshake. It rests on the same 500 ms window.
 func TestARunnerThatDiesBeforeItsHandshakeHasItsLastLinesLogged(t *testing.T) {
 	ck := newClientKeeper(t, false)
 	stand := standInAt(t, filepath.Join(filepath.Dir(ck.homes), "client"), ck.c.role.account)
@@ -172,14 +172,13 @@ func TestARunnerThatDiesBeforeItsHandshakeHasItsLastLinesLogged(t *testing.T) {
 			}
 		}
 	}
-	if !until(runtime.RunnerExited, 30*time.Second) {
-		t.Fatalf("the runner's exit was not told: %s", log)
-	}
 	ck.forgotten(t)
-	released := until(runtime.RunnerReleased, 500*time.Millisecond)
+	if until(runtime.RunnerExited, 500*time.Millisecond) {
+		t.Fatalf("the runner's exit was told before its relay's handshake: %s", log)
+	}
 	stand.handOn(t)
-	if !released && !until(runtime.RunnerReleased, 30*time.Second) {
-		t.Fatalf("the runner's release was not told: %s", log)
+	if !until(runtime.RunnerExited, 30*time.Second) || !until(runtime.RunnerReleased, 30*time.Second) {
+		t.Fatalf("the runner's exit and release were not told: %s", log)
 	}
 	if !strings.Contains(log.String(), `runner rn-late-1: "the runner could not start"`) {
 		t.Fatalf("the runner's last line was not logged:\n%s", log)
@@ -195,10 +194,11 @@ func (l *runtimeLog) String() string {
 
 // A runner whose relay cannot dial the client's attach socket, on the
 // runtime's own pool: it exits at once, its control channel's end read, and
-// the client tells its release a drain bound after the keeper's, waiting
-// for an attach that never comes. That is inside the pool's retirement
-// bound (runtime's retireBound, 10 s from the runner's taint): the pool
-// never says it unretired.
+// the keeper retires it. The client tells its exit and its release
+// together, a drain bound after the keeper's release, having waited for an
+// attach that never comes: until then the pool holds it untainted, and its
+// retirement bound (runtime's retireBound, 10 s from the taint) starts only
+// then, so the pool never says it unretired.
 func TestARunnerWhoseRelayCannotDialIsReleasedWithinThePoolsRetirementBound(t *testing.T) {
 	ck := runtimeKeeper(t, admission.FloorBytes)
 	dir := filepath.Join(filepath.Dir(ck.homes), "client")
@@ -218,26 +218,42 @@ func TestARunnerWhoseRelayCannotDialIsReleasedWithinThePoolsRetirementBound(t *t
 	}
 	t.Cleanup(restore)
 	p, _, log := runtimePool(t, ck, `cat <&3 >/dev/null; exit 3`)
-	tainted := func() uint64 { return p.Status().Runners["tainted"] }
+	spawns := func() int {
+		ck.s.mu.Lock()
+		defer ck.s.mu.Unlock()
+		return len(ck.s.spawns)
+	}
 	poll := func(what string, done func() bool) time.Time {
 		for until := time.Now().Add(60 * time.Second); !done(); {
 			if time.Now().After(until) {
 				t.Fatalf("%s: the pool counted %v; the log: %s", what, p.Status().Runners, log)
 			}
-			time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded poll of the pool's counts
+			time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded poll of the keeper's spawns and the pool's counts
 		}
 		return time.Now()
 	}
 	// The floor's runner: its relay finds no socket, so its control channel
-	// ends unread and it exits, tainted. Its refill, a refill backoff later,
+	// ends unread and it exits; the keeper retires it and sends its exit and
+	// release. Its refill, a refill backoff after the pool hears its end,
 	// finds the socket again.
-	at := poll("the runner whose relay cannot dial", func() bool { return tainted() == 1 })
+	poll("the runner's spawn", func() bool { return spawns() == 1 })
+	at := poll("the keeper's release of it", func() bool { return spawns() == 0 })
 	restore()
-	took := poll("its release", func() bool { return tainted() == 0 }).Sub(at)
-	if took < keeperclient.DrainBound-250*time.Millisecond || took > keeperclient.DrainBound+3*time.Second {
-		t.Fatalf("released %v after its taint; the log: %s", took, log)
+	time.Sleep(time.Until(at.Add(time.Second))) // sleep-ok: well inside the client's wait for an attach
+	if n := p.Status().Runners["tainted"]; n != 0 {
+		t.Fatalf("a second after the keeper's release, the pool counted %d runner tainted: its exit was told before its release", n)
 	}
-	time.Sleep(time.Until(at.Add(11 * time.Second))) // sleep-ok: past the pool's retirement bound from the taint
+	gone := poll("its exit and release", func() bool {
+		n := uint64(0)
+		for _, c := range p.Status().Runners {
+			n += c
+		}
+		return n == 0
+	})
+	if took := gone.Sub(at); took < keeperclient.DrainBound-250*time.Millisecond || took > keeperclient.DrainBound+3*time.Second {
+		t.Fatalf("its end told %v after the keeper's release; the log: %s", took, log)
+	}
+	time.Sleep(time.Until(gone.Add(11 * time.Second))) // sleep-ok: past the pool's retirement bound from the taint
 	if strings.Contains(log.String(), "within the retirement bound") {
 		t.Fatalf("the pool said a runner unretired: %s", log)
 	}

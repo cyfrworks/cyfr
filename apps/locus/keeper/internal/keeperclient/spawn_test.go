@@ -365,12 +365,9 @@ func TestCloseRelayEndsTheRelayStream(t *testing.T) {
 func TestAnExitsMemoryReasonReachesItsOwner(t *testing.T) {
 	for _, memory := range []string{protocol.MemoryCap, protocol.MemoryMachine, protocol.MemoryEither, ""} {
 		c, p, _ := newPeer(t)
-		sp, err := c.Spawn(protocol.Request{Place: "pl-1", Pool: "runner", Argv: []string{"/bin/runner"}, Control: true})
-		if err != nil {
-			t.Fatal(err)
-		}
-		req := p.request(t)
-		p.reply(t, protocol.NewSpawned(req.ID, peerSpawnID, 20001, 41))
+		// The exit is told once the relay's connection has ended.
+		sp, relay := attachedSpawn(t, c, p)
+		relay.Close()
 		killed := "SIGKILL"
 		var reason *string
 		if memory != "" {

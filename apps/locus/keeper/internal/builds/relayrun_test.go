@@ -376,3 +376,94 @@ func TestAStdinFramePastItsBoundIsTheAnswerThoughTheExitAndReleaseCameFirst(t *t
 	_, err := r.answer()
 	refusalIs(t, err, builderprotocol.Unavailable("cyfr-locus could not run the build (stdin_timeout)"))
 }
+
+// lateRelay attaches as r's relay only once the keeper has reported the
+// build exited 0, reads its stdin to its end and writes out.
+func (r *relayRun) lateRelay(req protocol.Request, out []byte) *net.UnixConn {
+	r.t.Helper()
+	code := 0
+	r.reply(protocol.NewExited(relaySpawnID, &code, nil, nil))
+	relay, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: req.Attach.Path, Net: "unix"})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Cleanup(func() { relay.Close() })
+	if err := frame.Write(relay, frame.StreamAttach, []byte(req.Attach.Token)); err != nil {
+		r.t.Fatal(err)
+	}
+	_ = relay.SetReadDeadline(time.Now().Add(10 * time.Second))
+	buf := make([]byte, frame.MaxPayload)
+	for {
+		stream, data, err := frame.Read(relay, buf)
+		if err != nil {
+			r.t.Fatalf("the run's stdin: %v", err)
+		}
+		if stream == frame.StreamStdin && len(data) == 0 {
+			break
+		}
+	}
+	if err := frame.Write(relay, frame.StreamStdout, out); err != nil {
+		r.t.Fatal(err)
+	}
+	return relay
+}
+
+// startLateRun is a run, its deadline at deadline, whose spawn the keeper
+// answered made: its spawn request.
+func startLateRun(t *testing.T, deadline time.Time) (*relayRun, protocol.Request) {
+	t.Helper()
+	c, keeper, lines, log := channelPeerLogged(t)
+	r := &relayRun{t: t, client: log, keeper: keeper, lines: lines, budget: uint64(time.Until(deadline).Milliseconds()), done: make(chan struct{})}
+	go func() {
+		defer close(r.done)
+		r.built, r.err = Run(context.Background(), Keepers(c), tincturePlan(t, 10), RunOptions{Place: "build-1", Deadline: deadline,
+			BudgetMs: r.budget, Cap: testCap, Log: &testLog{}, Hand: func([]byte) error { return nil }})
+	}()
+	req := r.request(10 * time.Second)
+	r.reply(protocol.NewSpawned(req.ID, relaySpawnID, 20001, 41))
+	return r, req
+}
+
+// A relay that attaches only after the keeper reported the build's exit,
+// and is still being read at the deadline, is stopped there as any: the
+// build released with no grace and answered timeout, its good archive
+// though (keeper.ex's releasing wait, near 831).
+func TestALateRelayStillReadAtTheDeadlineIsReleasedAndATimeout(t *testing.T) {
+	r, req := startLateRun(t, time.Now().Add(2*time.Second))
+	relay := r.lateRelay(req, tarOf(true, hdr{name: "dist/a", data: []byte("x")}))
+	if q := r.request(10 * time.Second); q.Type != protocol.TypeRelease || q.GraceMs == nil || *q.GraceMs != 0 {
+		t.Fatalf("at the deadline the client sent %+v", q)
+	}
+	relay.Close()
+	r.reply(protocol.NewReleased(relaySpawnID))
+	_, err := r.answer()
+	refusalIs(t, err, builderprotocol.Timeout(r.budget))
+}
+
+// A relay that attaches only after the keeper reported the build's exit,
+// and whose connection both ends have closed before the deadline, leaves
+// only the keeper's retirement: no release is asked at the deadline, and
+// the build is answered by its exit at the keeper's released, as
+// Locus.Keeper answers it.
+func TestALateRelayEndedBeforeTheDeadlineIsAnsweredByItsExitAtTheRelease(t *testing.T) {
+	deadline := time.Now().Add(2 * time.Second)
+	r, req := startLateRun(t, deadline)
+	relay := r.lateRelay(req, tarOf(true, hdr{name: "dist/ok", data: []byte("ok")}))
+	if err := relay.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := relay.Read(make([]byte, 1)); n != 0 || err == nil {
+		t.Fatalf("the client's end: %d, %v", n, err)
+	}
+	if time.Until(deadline) <= 0 {
+		t.Fatal("the connection's end came past the deadline")
+	}
+	_ = r.keeper.SetReadDeadline(deadline.Add(150 * time.Millisecond))
+	if line, err := r.lines.ReadBytes('\n'); err == nil || len(line) != 0 {
+		t.Fatalf("past the deadline, the relay ended, the client sent %q", line)
+	}
+	r.reply(protocol.NewReleased(relaySpawnID))
+	if built, err := r.answer(); err != nil || len(built.Outputs) != 1 || built.Outputs[0].Path != "ok" {
+		t.Fatalf("%+v, %v", built, err)
+	}
+}
