@@ -20,9 +20,8 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerauth"
 )
 
-// The service's own reports (host_client_test's service half): their
-// bytes as host_api.json's report vectors have them, and how each crosses
-// to CYFR's stand-in.
+// The service's own reports: their bytes as host_api.json's report vectors
+// have them, and how each crosses to CYFR's stand-in.
 
 type reportVector struct {
 	Fields map[string]any `json:"fields"`
@@ -202,8 +201,7 @@ func TestAReportNothingListensForIsUnsent(t *testing.T) {
 }
 
 // An IPv6 literal is accepted as the host's address and never dialed: the
-// client dials CYFR over IPv4 alone, so every call to it is unsent, as the
-// Elixir service's are lost there (a stated difference).
+// client dials CYFR over IPv4 alone, so every call to it is unsent.
 func TestAnIPv6LiteralHostAddressIsNeverDialed(t *testing.T) {
 	ln, err := net.Listen("tcp6", "[::1]:0")
 	if err != nil {

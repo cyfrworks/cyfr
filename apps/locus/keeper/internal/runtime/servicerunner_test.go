@@ -74,8 +74,6 @@ func TestAKillStopsARealRunnerItsExitIsReportedOnceAndTheKillIsIdempotent(t *tes
 // nothing that opens, the runner closes its attempt failed, its completion
 // unclean, and the pool ends it, with nothing reported, since CYFR closed
 // the attempt. The next start is run by a fresh runner.
-// (runner_boundary_test "a host answer that is lost taints the runner,
-// which is never reused".)
 func TestAHostCallWhoseAnswerIsLostTaintsTheRealRunnerWhichIsNeverHandedOutAgain(t *testing.T) {
 	r := startService(t, realRunners)
 	echo := component(t, "echo.wasm")
@@ -106,8 +104,7 @@ func TestAHostCallWhoseAnswerIsLostTaintsTheRealRunnerWhichIsNeverHandedOutAgain
 // with no process left: the runner stops the guest at its budget and fails
 // its attempt abandoned, its completion unclean, and the pool ends it; the
 // service's watch, its grace past the test, plays no part, and nothing is
-// reported. (runner_boundary_test "a guest stopped at its timeout taints
-// its runner, which is ended with no process left".)
+// reported.
 func TestAGuestStoppedAtItsTimeoutTaintsItsRealRunnerAndNoProcessIsLeft(t *testing.T) {
 	r := startService(t, realRunners, func(o *ServiceOptions) { o.WatchdogGrace = time.Hour })
 	// The runner is taken before the attempt's deadline is set: it is

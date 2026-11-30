@@ -7,7 +7,7 @@ service, run as docker-compose.yml's locus-runtime service against the scripted
 control plane (control_plane.py).
 
 The hostile `credential_canary` catalyst
-(apps/locus/test/support/runtime/test_wasm/hostile/) sends its input as its one
+(tests/wasm/hostile/) sends its input as its one
 request, naming its connection, to an upstream on this machine that
 reflects the request's headers and body. The control plane attaches a
 canary value to the request by the connection's rule, as CYFR does, and
@@ -70,7 +70,7 @@ import runners  # noqa: E402
 from control_plane import ZERO_AUTHORITY, ControlPlane  # noqa: E402
 from stack import ROOT, SERVICE, Stack, expect, run  # noqa: E402
 
-GUEST = os.path.join(ROOT, "apps", "locus", "test", "support", "runtime", "test_wasm", "hostile", "credential_canary.wasm")
+GUEST = os.path.join(ROOT, "tests", "wasm", "hostile", "credential_canary.wasm")
 REF = "catalyst:local.credential-canary:0.1.0"
 # The host the guest's request names: `.test` resolves nowhere, and the
 # control plane makes an attached request to this machine at the URL's port.
@@ -81,8 +81,10 @@ RULE = {"in": "header", "name": "x-api-key", "template": "{value}"}
 FIELD = "CANARY_KEY"
 MASK = "[REDACTED]"
 BOOT_S = 60
-# The memory a dump must have read to count: a fresh runner's dump reads
-# some 78 MiB, its program's 22 MiB among them.
+# The memory a dump must have read to count, the runner's and the runtime
+# role's alike: each was measured to read some 87 MiB (91,054,080 and
+# 90,783,744 bytes on pull request 744's run), the runner's program's 22 MiB
+# among the runner's, and the floor is held well under both.
 MIN_DUMP_BYTES = 48 << 20
 
 # Every readable mapping of process $1, as /proc/$1/maps lists it, written
@@ -126,7 +128,7 @@ while read -r range perms _offset _device _inode path; do
       [ "$from" -lt "$end" ] && [ "$to" -gt "$start" ] || continue
       [ "$from" -ge "$start" ] || from=$start
       [ "$to" -le "$end" ] || to=$end
-      read_range "$from" "$to" || :
+      read_range "$from" "$to" || { omitted=$((omitted + 1)); echo "omitted $now $now_perms $path" >&2; }
     done < /proc/$pid/maps
   fi
 done <<EOF
@@ -289,14 +291,14 @@ def observe(command, needles, chunk_size=1 << 20):
 
 def kernel_omission(path):
     """Whether /proc/PID/mem refuses, of its own accord, a mapping of `path` mapped readable: the kernel's own
-    pages and a device's mapping."""
-    return path in KERNEL_PAGES or path.startswith("/dev/")
+    pages and a device's mapping. Shared memory is no device's: /dev/zero's and a /dev/shm file's read."""
+    return path in KERNEL_PAGES or (path.startswith("/dev/") and not path.startswith(("/dev/zero", "/dev/shm/")))
 
 
-def memory_verdict(status, total, said):
+def memory_verdict(status, total, said, floor=MIN_DUMP_BYTES):
     """What is wrong with a memory dump, by its observer's `status`, the `total` bytes it wrote and what it `said`
     (DUMP_MEMORY), and the mappings it did not read: the observer exited non-zero, its account is missing, its
-    lines do not add up to its counts, its bytes are not the bytes read or fewer than MIN_DUMP_BYTES, or it could
+    lines do not add up to its counts, its bytes are not the bytes read or fewer than `floor`, or it could
     not read a mapping still mapped that is not a `kernel_omission`. Answers (problems, the mappings not read)."""
     problems = []
     if status != 0:
@@ -317,8 +319,8 @@ def memory_verdict(status, total, said):
             problems.append(f"the observer counted {count} {kind} mappings but listed others")
     if claimed != total:
         problems.append(f"the observer counted {claimed} bytes but wrote {total}")
-    if total < MIN_DUMP_BYTES:
-        problems.append(f"the dump read {total} bytes, fewer than {MIN_DUMP_BYTES}")
+    if total < floor:
+        problems.append(f"the dump read {total} bytes, fewer than {floor}")
     for entry in listed:
         if entry[1] == "omitted" and not kernel_omission(entry[4]):
             problems.append(f"the observer could not read {entry[0]}")
@@ -367,7 +369,7 @@ def run_guest(stack, plane, reflector, athanor, attached_value, disclosed_value=
         expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, f"{athanor}: the canary guest starts")
         runner = memory.attached_runner(stack, plane, attempt)
         complete = plane.wait_seen("complete", execution_id, BOOT_S)[0]
-        service_pid = stack.service_beam_pid()
+        service_pid = stack.service_pid()
         runner_memory = scan(stack, DUMP_MEMORY, runner["pid"], needles)
         service_memory = scan(stack, DUMP_MEMORY, service_pid, needles)
         if plants:

@@ -4,7 +4,7 @@
 # nested-probe
 
 A minimal `cyfr:formula` world component (`export run; import invoke`) used
-by `Locus.Runtime.Test.NestedExecution` to build **real** nested WASM executions in
+by `Cyfr.Test.NestedExecution` to build **real** nested WASM executions in
 tests.
 
 Input selects the operation:

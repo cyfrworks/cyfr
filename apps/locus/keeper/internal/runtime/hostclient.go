@@ -44,9 +44,8 @@ func NewHostClient() *HostClient {
 	dialer := &net.Dialer{}
 	transport := &http.Transport{
 		Proxy: nil,
-		// IPv4 alone, as the Elixir service's client dials CYFR: no space
-		// has a route over IPv6, and a fallback to it would spend the call's
-		// window on an address that cannot answer.
+		// IPv4 alone: no space has a route over IPv6, and a fallback to it
+		// would spend the call's window on an address that cannot answer.
 		DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
 			return dialer.DialContext(ctx, "tcp4", address)
 		},

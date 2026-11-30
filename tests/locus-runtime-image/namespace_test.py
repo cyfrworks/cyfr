@@ -40,22 +40,26 @@ UID = stack.POOL_FIRST
 RUNNER = {"pid": 4242, "uid": UID, "home": os.path.join(stack.HOME_ROOT, "runner-a1"), "runner": "a1"}
 
 
-def docker(group, status=0):
+def docker(group, status=0, before=None):
     """`run` standing in for docker. The keeper group is `absent` or `present`, or `failed`: the exec itself exits
-    `status` and prints nothing. A probe exits as `test -e` does, and prints its word when it is written with one,
-    so the same container reads the same whichever form the code runs. Every other exec succeeds with an empty listing.
-    A checked call exits as imagesuite.run's does."""
+    `status` and prints nothing; `before` is what the first probe finds, when it differs. A probe exits as `test -e`
+    does, and prints its word when it is written with one, so the same container reads the same whichever form the
+    code runs. Every other exec succeeds with an empty listing. A checked call exits as imagesuite.run's does."""
+    probes = []
 
     def run(*args, check=True, env=None, timeout=None):
         script = args[-1]
+        group_now = before if before and "test -e" in script and not probes else group
+        if "test -e" in script:
+            probes.append(script)
         if "test -e" not in script:
             code, out = 0, ""
-        elif group == "failed":
+        elif group_now == "failed":
             code, out = status, ""
         elif "echo absent" in script:
-            code, out = 0, "present\n" if group == "present" else "absent\n"
+            code, out = 0, "present\n" if group_now == "present" else "absent\n"
         else:
-            code, out = (0 if group == "present" else 1), ""
+            code, out = (0 if group_now == "present" else 1), ""
         if check and code != 0:
             sys.exit(f"FAIL: {' '.join(args)} exited {code}")
         return subprocess.CompletedProcess(args, code, out, "" if code == 0 else "daemon error")
@@ -71,8 +75,8 @@ def settle(predicate, timeout, what, interval=None):
 
 
 class KillRunner(unittest.TestCase):
-    def kill(self, group, status=0):
-        fake = docker(group, status)
+    def kill(self, group, status=0, before="present"):
+        fake = docker(group, status, before)
         for module in (stack, imagesuite):
             patch = mock.patch.object(module, "run", fake)
             patch.start()
@@ -86,6 +90,11 @@ class KillRunner(unittest.TestCase):
 
     def test_an_absent_group_ends_the_kill(self):
         self.kill("absent")
+
+    def test_a_group_absent_before_the_kill_fails_it(self):
+        with self.assertRaises(SystemExit) as failed:
+            self.kill("absent", before="absent")
+        self.assertIn("is there before the kill", str(failed.exception.code))
 
     def test_a_present_group_does_not_end_the_kill(self):
         with self.assertRaises(SystemExit):
@@ -115,11 +124,77 @@ class RunnerFacts(unittest.TestCase):
         with self.assertRaises(SystemExit):
             namespace.runner_facts(self.observed(1, ""), {"pid": 4242, "uid": UID})
 
+    IDENTITIES = "net=net:[21]\nuser=user:[31]\nipc=ipc:[41]\nroutes=0\n"
+
     def test_the_facts_that_were_read_are_the_control(self):
-        facts = namespace.runner_facts(self.observed(0, f"uid_map={UID} {UID} 1\nfd=3 socket:[9]\n"),
+        facts = namespace.runner_facts(self.observed(0, f"uid_map={UID} {UID} 1\n{self.IDENTITIES}fd=3 socket:[9]\n"),
                                        {"pid": 4242, "uid": UID})
         self.assertEqual(facts["uid_map"], f"{UID} {UID} 1")
-        self.assertEqual(facts["fds"], {3: "socket:[9]"})
+        self.assertEqual((facts["user"], facts["fds"]), ("user:[31]", {3: "socket:[9]"}))
+
+    def test_an_identity_or_a_descriptor_target_that_did_not_read_fails_naming_it(self):
+        for output, unread in ((self.IDENTITIES.replace("user:[31]", ""), "user namespace"),
+                               (self.IDENTITIES.replace("net=net:[21]\n", ""), "net namespace"),
+                               (self.IDENTITIES.replace("routes=0\n", ""), "routes"),
+                               (self.IDENTITIES + "fd=3 socket:[9]\nfd=5 \n", "descriptor 5 was not read")):
+            with self.subTest(unread=unread):
+                with self.assertRaises(SystemExit) as failed:
+                    namespace.runner_facts(self.observed(0, output), {"pid": 4242, "uid": UID})
+                self.assertIn(unread, str(failed.exception.code))
+
+
+class RunnerSteps(unittest.TestCase):
+    """The network, descriptor and cgroup steps compare a runner's identities with the role's, as the observer read
+    them (the second review's stand-in): each holds only on readings that were read, and on a runner it examined."""
+
+    SERVICE = "net:[20]\nuser:[30]\nipc:[40]\nsocket:[50]\n"
+    RUNNER = ("net=net:[21]\nuser=user:[31]\nipc=ipc:[41]\ninterfaces=lo\nroutes=0\nfd=0 pipe:[10]\nfd=1 pipe:[11]\n"
+              "fd=2 pipe:[12]\nfd=3 socket:[13]\nfd=4 socket:[14]\ncgroup=0::" +
+              imagesuite.work_group(namespace.ROLE).removeprefix(imagesuite.CGROUP) + f"/keeper-{UID}/bound\n")
+
+    class Observer:
+        def __init__(self, service, runner, runners=True, status=0):
+            self.service, self.runner, self.listed, self.status = service, runner, runners, status
+
+        def service_pid(self):
+            return 123
+
+        def runner_processes(self):
+            return [{"pid": 234, "uid": UID}] if self.listed else []
+
+        def observe(self, command):
+            if command.startswith("readlink /proc/123/"):
+                return subprocess.CompletedProcess([], self.status, self.service, "")
+            return subprocess.CompletedProcess([], 0, self.runner, "")
+
+    def test_every_step_passes_on_readings_that_were_read(self):
+        for step in (namespace.test_network, namespace.test_descriptors, namespace.test_cgroup):
+            with self.subTest(step=step.__name__):
+                step(self.Observer(self.SERVICE, self.RUNNER))
+
+    def test_an_unread_runner_user_namespace_fails_the_network_step(self):
+        with self.assertRaises(SystemExit) as failed:
+            namespace.test_network(self.Observer(self.SERVICE, self.RUNNER.replace("user=user:[31]", "user=")))
+        self.assertIn("user namespace was not read", str(failed.exception.code))
+
+    def test_a_descriptor_whose_target_did_not_read_fails_the_descriptor_step(self):
+        with self.assertRaises(SystemExit) as failed:
+            namespace.test_descriptors(self.Observer(self.SERVICE, self.RUNNER + "fd=5 \n"))
+        self.assertIn("descriptor 5 was not read", str(failed.exception.code))
+
+    def test_the_roles_links_that_did_not_read_fail(self):
+        for service, status in ((self.SERVICE.replace("user:[30]\n", ""), 0), (self.SERVICE, 1)):
+            with self.subTest(status=status):
+                with self.assertRaises(SystemExit) as failed:
+                    namespace.test_network(self.Observer(service, self.RUNNER, status=status))
+                self.assertIn("namespaces and keeper channel was not read", str(failed.exception.code))
+
+    def test_a_step_with_no_runner_listed_fails(self):
+        for step in (namespace.test_network, namespace.test_descriptors, namespace.test_cgroup):
+            with self.subTest(step=step.__name__):
+                with self.assertRaises(SystemExit) as failed:
+                    step(self.Observer(self.SERVICE, self.RUNNER, runners=False))
+                self.assertIn("a runner is listed to examine", str(failed.exception.code))
 
 
 SPAWN_ID = "ab" * 16
@@ -385,6 +460,59 @@ class Work(unittest.TestCase):
         with self.assertRaises(SystemExit) as failed:
             namespace.judge_work(self.served(), self.calls(let=False), self.ATTEMPT)
         self.assertIn("was held until the client had read it", str(failed.exception.code).splitlines()[0])
+
+
+class Restart(unittest.TestCase):
+    """The runtime role's restart is read only from a kill of a role that was listed and a signal delivered: no
+    first pid, or a kill that failed, fails the proof before any pid is taken for the role started again."""
+
+    class Stand:
+        container = CONTAINER
+
+        def __init__(self, pids, status):
+            self.pids, self.status, self.commands = iter(pids), status, []
+
+        def container_state(self):
+            return {"restarts": 0}
+
+        def service_pid(self):
+            return next(self.pids)
+
+        def exec(self, command):
+            self.commands.append(command)
+            return subprocess.CompletedProcess([], self.status, "", "" if self.status == 0 else "kill: failed")
+
+        def wait_listener(self):
+            pass
+
+        def wait_pool(self, timeout):
+            pass
+
+        def runner_processes(self):
+            return [RUNNER]
+
+        def logs(self):
+            return ""
+
+    def restart(self, pids, status):
+        stand = self.Stand(pids, status)
+        with mock.patch.object(namespace, "run"), mock.patch.object(namespace, "assert_isolated"):
+            namespace.test_restart(stand)
+        return stand
+
+    def test_a_listed_role_killed_and_started_again_passes(self):
+        self.assertEqual(self.restart([41, 42], 0).commands, ["kill -9 41"])
+
+    def test_no_first_pid_fails_before_any_kill(self):
+        with self.assertRaises(SystemExit) as failed:
+            self.restart([None, 42], 0)
+        self.assertIn("no role process is listed", str(failed.exception.code))
+
+    def test_a_kill_that_failed_fails(self):
+        for first in (None, 41):
+            with self.subTest(first=first):
+                with self.assertRaises(SystemExit):
+                    self.restart([first, 42], 1)
 
 
 if __name__ == "__main__":

@@ -1169,16 +1169,9 @@ defmodule Cyfr.PlatformSettingsRosterTest do
     end
   end
 
-  describe "the runtime" do
-    defp runtime_env(overrides) do
-      Map.merge(
-        %{
-          "LOCUS_RUNTIME_KEY" => String.duplicate("ab", 32),
-          "LOCUS_RUNTIME_HOST_API_URL" => "http://cyfr:4300"
-        },
-        overrides
-      )
-    end
+  describe "the locus release" do
+    defp release_env(overrides),
+      do: Map.merge(%{"LOCUS_BUILDS_KEY" => String.duplicate("ab", 32)}, overrides)
 
     test "the locus release reads no roster: a stray CYFR_* name is not its to refuse" do
       # The control plane's own variables a test run carries are refused by
@@ -1192,7 +1185,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
 
       set = Map.merge(cleared, %{"RELEASE_NAME" => "locus", "CYFR_RETIRED_KNOB" => "1"})
 
-      with_env(runtime_env(set), fn ->
+      with_env(release_env(set), fn ->
         config =
           Config.Reader.read!(Path.join(@root, "config/locus_runtime.exs"),
             env: :prod,
@@ -1200,7 +1193,9 @@ defmodule Cyfr.PlatformSettingsRosterTest do
           )
 
         assert Keyword.keys(config) == [:locus]
-        assert config[:locus][:runtime][:service_key] == String.duplicate("ab", 32)
+
+        assert config[:locus][:request_key] ==
+                 Prima.BuilderProtocol.request_key(:binary.copy(<<0xAB>>, 32))
       end)
     end
   end

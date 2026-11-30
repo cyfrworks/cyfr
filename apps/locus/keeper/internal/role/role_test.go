@@ -396,6 +396,57 @@ func TestTheShippedRoleReadsNoStandardInputAndGoesOnWhenItEnds(t *testing.T) {
 	}
 }
 
+// The shipped role ends at its keeper's channel's loss though its standard
+// error has lost its reader, so the line that says so cannot be written: Go
+// ends a process whose write to a broken pipe on descriptor 2 fails, by
+// SIGPIPE. The keeper retires a role's spawns at its end however it ended
+// (serve's TestAGoRoleThatLosesItsChannelEndsAndStartsAgainAlone).
+func TestTheShippedRoleEndsAtItsChannelsLossThoughItsStandardErrorHasNoReader(t *testing.T) {
+	keeper, theirs, name := channelPair(t)
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(environ(roleEnv(t, name, nil)), helperEnv+"=stand-in", coverDir(t))
+	cmd.ExtraFiles = []*os.File{theirs}
+	cmd.Stderr = errW
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	errW.Close()
+	read := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(stdout).ReadString('\n')
+		read <- line
+	}()
+	select {
+	case line := <-read:
+		if !strings.HasPrefix(line, "[Locus] runtime ready on ") {
+			t.Fatalf("the role printed %q", line)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the role printed no ready line")
+	}
+	errR.Close()
+	keeper.Close()
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the role whose standard error has no reader did not end at its channel's loss")
+	}
+	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); !ok || !ws.Signaled() || ws.Signal() != syscall.SIGPIPE {
+		t.Fatalf("the role ended %v, not by SIGPIPE", cmd.ProcessState)
+	}
+}
+
 // A role whose listener cannot bind its port ends its boot ExitStart,
 // naming the address.
 func TestARoleThatCannotListenEndsItsBoot(t *testing.T) {

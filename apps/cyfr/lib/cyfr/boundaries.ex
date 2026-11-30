@@ -79,8 +79,6 @@ defmodule Cyfr.Boundaries do
       whose standing it does not require, and every read it makes before
       any caller is known, with the module that makes it and why: a system
       responsibility is rostered, never a caller's flag.
-    * `runtime_named_by_cyfr_tests/0` — which CYFR test files may name a
-      `Locus.Runtime` module, and why.
 
   Every check here takes a tree already read through
   `Prima.Test.CodeLines`: the module names a file names, for the namespace
@@ -153,10 +151,8 @@ defmodule Cyfr.Boundaries do
       layer: :locus,
       lib: "apps/locus/lib",
       umbrella_deps: [:prima],
-      note:
-        "the island: the runtime, which reaches CYFR over its host API alone, and builds " <>
-          "and backends, which CYFR reaches over their wires alone",
-      dependency_roots: ~w(Jason Req Plug Bandit ThousandIsland)
+      note: "the island's Elixir: builds and backends, which CYFR reaches over their wires alone",
+      dependency_roots: ~w(Jason Plug Bandit ThousandIsland)
     }
   ]
 
@@ -3147,33 +3143,6 @@ defmodule Cyfr.Boundaries do
   """
   @spec system_responsibilities() :: [map()]
   def system_responsibilities, do: @system_responsibilities
-
-  # ---------------------------------------------------------------------------
-  # 7. What the suites may name
-  # ---------------------------------------------------------------------------
-
-  @runtime_named_by_cyfr_tests %{
-    "apps/cyfr/test/integration/**" =>
-      "the wiring suite: the umbrella runs one VM and these " <>
-        "cases are integration tests of CYFR against a real worker service.",
-    "apps/cyfr/test/cyfr/test_sandbox_test.exs" =>
-      "the sandbox helper's own case runs the wiring suite's probe " <>
-        "(`Locus.Runtime.Test.NestedExecution`) to leave a runner busy for the sweep."
-  }
-
-  @doc """
-  Which CYFR test files may name a `Locus.Runtime` module, and why.
-
-  `apps/cyfr/mix.exs` declares no dependency on `locus`, and `apps/cyfr/lib`
-  names no Locus module — that is the production boundary. The suite is
-  another matter: the umbrella loads both applications into one VM, and
-  the integration suite's whole job is CYFR against a real worker
-  service. So a CYFR test MAY name a runtime module, from the wiring suite
-  and the support that starts it, and everywhere else by a row here.
-  Other `Locus` modules a CYFR test names are not rostered.
-  """
-  @spec runtime_named_by_cyfr_tests() :: %{String.t() => String.t()}
-  def runtime_named_by_cyfr_tests, do: @runtime_named_by_cyfr_tests
 
   # ---------------------------------------------------------------------------
   # 8. The filesystem seam

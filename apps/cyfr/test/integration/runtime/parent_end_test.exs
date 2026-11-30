@@ -3,7 +3,7 @@
 
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
 
-defmodule Locus.Runtime.ParentEndTest do
+defmodule Cyfr.ParentEndTest do
   @moduledoc """
   A run's end settles its descendants: every owning terminal write fails
   each descendant still open under the run, with its charge, in its own
@@ -33,7 +33,7 @@ defmodule Locus.Runtime.ParentEndTest do
   import Ecto.Query, only: [from: 2]
 
   alias Cyfr.Test.{RuntimeService, TwoServices}
-  alias Locus.Runtime.Test.NestedExecution, as: Probe
+  alias Cyfr.Test.NestedExecution, as: Probe
   alias Opus.{Attempt, Keys}
   alias Prima.{WorkerAuth, WorkerWire}
   alias Sanctum.Consent.Bootstrap

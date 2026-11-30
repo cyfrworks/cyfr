@@ -29,7 +29,7 @@ defmodule Cyfr.FormulaHostCallsTest do
   import Ecto.Query, only: [from: 2]
 
   alias Cyfr.Test.{AttemptFixtures, FormulaHost, HostCaller, TwoServices}
-  alias Locus.Runtime.Test.NestedExecution, as: Probe
+  alias Cyfr.Test.NestedExecution, as: Probe
   alias Prima.Authority
   alias Prima.Authority.Blob
   alias Sanctum.Consent.{Bootstrap}
@@ -43,9 +43,9 @@ defmodule Cyfr.FormulaHostCallsTest do
   @probe_node "formula:local.nested-probe"
 
   # The hostile probe that sends its input as its one request, naming its
-  # need `api_key` as the request's connection (`Locus.Runtime.AttachedFetchTest`).
+  # need `api_key` as the request's connection (`Cyfr.AttachedFetchTest`).
   @attached_probe Path.expand(
-                    "../../../../locus/test/support/runtime/test_wasm/hostile/attached_header_probe.wasm",
+                    "../../../../../tests/wasm/hostile/attached_header_probe.wasm",
                     __DIR__
                   )
   @account_secrets %{

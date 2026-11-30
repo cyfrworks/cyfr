@@ -45,7 +45,7 @@ defmodule Opus.Host.Egress do
   IPv6 literal in brackets), an `id` minted for it and an `expires_at` one
   header window (`Prima.WorkerAuth.window_ms/0`) past the call. Every
   request is decided here afresh: the relay asks again at the moment it
-  sends (`Locus.Runtime.Relay`). Each of the five refusals is recorded
+  sends (the Go runtime's relay). Each of the five refusals is recorded
   once, here, as a denial of the attempt's component in its athanor
   (`Sanctum.Policy.Enforcement.record/1`, as `Opus.Host.Storage` records
   a runner's `record_denial`): `domain` as `domain_blocked`, the others as

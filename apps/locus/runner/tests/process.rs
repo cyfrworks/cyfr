@@ -691,7 +691,7 @@ fn a_guests_output_past_the_room_its_close_carries_fails_its_attempt_in_its_sent
     // base64url, about 768 KiB of JSON): an output of 700 KiB is recorded
     // whole, and one of 800 KiB fails its attempt, which CYFR records, its
     // complete never posted.
-    let probe = "apps/locus/test/support/runtime/test_wasm/formula_probe/formula_probe.wasm";
+    let probe = "tests/wasm/formula_probe/formula_probe.wasm";
     let steps = json!({"steps": [{"fn": "call",
                                   "arg": {"tool": "compendium", "action": "search", "args": {}}}]});
     let run = |bytes: usize| {

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.SeedModelCatalystsTest do
+defmodule Cyfr.SeedModelCatalystsTest do
   @moduledoc """
   The five model catalysts the seed ships run under this host: each
   instantiates against the host's catalyst world, declares and answers

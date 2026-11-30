@@ -442,7 +442,7 @@ defmodule Emissary.Web.WebhookControllerTest do
     # consent activating that release, and a scripted worker service that
     # answers the run.
     @catalyst_wasm_path Path.expand(
-                          "../../../../../locus/test/support/runtime/test_wasm/hostile/attached_header_probe.wasm",
+                          "../../../../../../tests/wasm/hostile/attached_header_probe.wasm",
                           __DIR__
                         )
 

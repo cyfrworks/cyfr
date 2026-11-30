@@ -20,8 +20,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerapi"
 )
 
-// The pool's own timings, which no wire carries; each is
-// Locus.Runtime.RunnerPool's until the swap removes it.
+// The pool's own timings, which no wire carries.
 const (
 	// retireBound is how long past a release's grace the pool waits for the
 	// keeper to retire a runner before it says the runner is unretired.
@@ -198,8 +197,8 @@ type PoolStatus struct {
 	Refusal     *workerapi.Refusal
 }
 
-// Pool is the service's runners (Locus.Runtime.RunnerPool), each a handle on
-// one runner of the keeper's, in the four states a status counts:
+// Pool is the service's runners, each a handle on one runner of the
+// keeper's, in the four states a status counts:
 //
 //   - fresh: spawned ahead, or spawning, and never assigned: it is no
 //     athanor's. The pool keeps the warm floor's (admission.FloorRunners).
@@ -405,6 +404,10 @@ type poolState struct {
 	backoff  time.Duration
 	seq      int
 	refillAt int // the one refill timer's seq, 0 for none scheduled
+
+	// notStarted says NotStartedLine was logged in a run of refusals that
+	// no runner's attach has ended yet.
+	notStarted bool
 }
 
 func (s *poolState) run() {
@@ -652,6 +655,14 @@ func (s *poolState) on(r *pooled, e HandleEvent, taken bool) {
 	}
 }
 
+// NotStartedLine is the operator's line at error for a runner the keeper
+// did not start because the container cannot bound its memory, naming the
+// runner and the refusal's message (workerapi.KeeperRefusal): logged once
+// for each run of such refusals, which only a runner's attach ends
+// (started), not another refusal, nor a release, nor a spawn that ends
+// before it attaches.
+const NotStartedLine = "runner %s was not started: %s"
+
 // onRefused is the keeper's refusal of r. One it made nothing of leaves the
 // pool at once; one it made is the keeper's until its release, and keeps its
 // place among the runners ahead until then. A refusal for room of a runner a
@@ -659,9 +670,13 @@ func (s *poolState) on(r *pooled, e HandleEvent, taken bool) {
 // remembers.
 func (s *poolState) onRefused(r *pooled, e HandleEvent, taken bool) {
 	refusal := keeperRefusal(e.Err)
+	if refusal.Reason == protocol.CodeMemoryUnavailable && !s.notStarted {
+		s.notStarted = true
+		s.o.Log.Error(NotStartedLine, r.id, refusal.Message)
+	}
 	// A take that waits for the runner's uid makes it taken too: its place
 	// refused for room as it was being ended, before its release reached
-	// it, is that take's (runner_pool.ex:612).
+	// it, is that take's.
 	taken = taken || r.execution != "" || r.waiter != nil
 	s.told(r, PoolEvent{Kind: PoolGone, Gone: Gone{Kind: GoneRefused, Refusal: &refusal}})
 	if e.ReleaseFollows {
@@ -759,9 +774,10 @@ func (s *poolState) refused(refusal workerapi.Refusal) {
 	}
 }
 
-// started is a runner attached: a refusal the pool remembers ends, and the
-// pool fills.
+// started is a runner attached: a run of refusals ends, a refusal the pool
+// remembers with it, and the pool fills.
 func (s *poolState) started() {
+	s.notStarted = false
 	if s.refusal == nil {
 		return
 	}

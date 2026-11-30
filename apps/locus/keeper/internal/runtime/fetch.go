@@ -200,9 +200,7 @@ func attachedAdmitted(b *bound, f runnerwire.Frame) (network.AttachedRequest, st
 // splitTarget is a frame's path as the guest wrote it: its path to the
 // first ? or #, and its query from the first ? to the first #, none
 // without a ?; its fragment is no part of the request. A path that begins
-// with two slashes is a path: the frame names no authority, where
-// URI.parse/1, which the Elixir relay reads it with, takes its first
-// segment for one.
+// with two slashes is a path: the frame names no authority.
 func splitTarget(frame string) (string, *string) {
 	frame, _, _ = strings.Cut(frame, "#")
 	path, query, ok := strings.Cut(frame, "?")
@@ -490,9 +488,8 @@ func (b *bound) remember(h heldPin) {
 // and its opening), by the call's window, as its reading begins, and given
 // back once it is read and decoded. unsent is a call none of whose tries
 // was sent: nothing of it happened, whatever its class. A host that speaks
-// another version of the wire is logged, as Locus.Runtime.HostClient logs
-// it; an answer lost and asked once more, and a body past the host's bound,
-// which it logs as well, are not.
+// another version of the wire is logged; an answer lost and asked once
+// more, and a body past the host's bound, are not.
 func (s *relayState) ownCall(ctx context.Context, b *bound, callback string, args any) (result hostapi.Result, unsent bool) {
 	plain, err := wirejson.Write(workerwire.RequestBody(callback, args))
 	if err != nil {
@@ -538,7 +535,7 @@ func (s *relayState) ownCall(ctx context.Context, b *bound, callback string, arg
 	}
 	if result.OtherVersion {
 		// An operator's one sign of a wire's mismatch, under which every
-		// fetch ends: Locus.Runtime.HostClient's words.
+		// fetch ends.
 		s.p.Log.Warn("runner %s: %s was refused: the host speaks another version of the wire", s.p.Runner, callback)
 	}
 	return result, unsent && result.Outcome != hostapi.Answered

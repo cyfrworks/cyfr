@@ -2,12 +2,12 @@
 # Copyright 2026 CYFR Works Inc.
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
 
-defmodule Locus.Runtime.ActivationStampingTest do
+defmodule Cyfr.ActivationStampingTest do
   # Activation recording is dark: nothing reads these columns yet, and an
   # activation that cannot be resolved must never affect an execution.
   use ExUnit.Case, async: false
 
-  alias Locus.Runtime.Test.NestedExecution, as: Probe
+  alias Cyfr.Test.NestedExecution, as: Probe
   alias Sanctum.Consent.Bootstrap
 
   @moduletag timeout: 120_000

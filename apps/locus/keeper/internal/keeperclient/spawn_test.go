@@ -19,9 +19,7 @@ import (
 // A spawn's cases against a peer keeper and relay: the drain's clock, a
 // release's grace, an exit's memory reason, the order after a fault, a
 // write held for a relay that never attaches, a request the keeper would
-// refuse, and what a spawn's events show. They are the Elixir client's
-// cases (keeper_test.exs, keeper_channel_test.exs), which ran against a
-// fake keeper too.
+// refuse, and what a spawn's events show.
 
 const peerSpawnID = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
 
@@ -165,7 +163,7 @@ func TestAPromptOwnerKeepsTheLastFrameAfterAnOldRead(t *testing.T)  { promptOwne
 
 // A spawn's frames after its leader's exit reach its owner before the exit:
 // the exit waits behind what the owner still owes its word for, and the
-// connection is read on its word (keeper_test.exs:1234).
+// connection is read on its word.
 func TestASpawnsFramesAfterItsLeadersExitReachItsOwnerBeforeTheExit(t *testing.T) {
 	c, p, _ := newPeer(t)
 	sp, relay := attachedProgram(t, c, p)
@@ -194,8 +192,7 @@ func TestASpawnsFramesAfterItsLeadersExitReachItsOwnerBeforeTheExit(t *testing.T
 }
 
 // From the release on, the connection is read on the owner's word until the
-// relay ends, and what the relay left at once at the keeper's `released`
-// (keeper_test.exs:1307).
+// relay ends, and what the relay left at once at the keeper's `released`.
 func TestFromTheReleaseOnTheConnectionIsReadOnTheOwnersWordUntilTheRelayEnds(t *testing.T) {
 	c, p, _ := newPeer(t)
 	sp, relay := attachedProgram(t, c, p)
@@ -287,7 +284,7 @@ func TestAReleaseOfAGraceTheKeeperRefusesLeavesTheSpawnReleasable(t *testing.T) 
 }
 
 // A release carries its grace and is written once: a second asks nothing
-// more of the keeper (keeper_channel_test.exs:343, :375).
+// more of the keeper.
 func TestAReleaseCarriesItsGraceAndIsWrittenOnce(t *testing.T) {
 	c, p, _ := newPeer(t)
 	sp, _ := attachedSpawn(t, c, p)
@@ -302,7 +299,7 @@ func TestAReleaseCarriesItsGraceAndIsWrittenOnce(t *testing.T) {
 	}
 }
 
-// Signal writes the keeper's signal of the spawn (keeper_test.exs:1722).
+// Signal writes the keeper's signal of the spawn.
 func TestSignalAsksTheKeeperToSignalTheSpawn(t *testing.T) {
 	c, p, _ := newPeer(t)
 	sp, _ := attachedSpawn(t, c, p)
@@ -315,8 +312,8 @@ func TestSignalAsksTheKeeperToSignalTheSpawn(t *testing.T) {
 }
 
 // CloseRelay ends the relay stream toward the runner with a zero-length
-// frame, and refuses every relay write after it (runtime/keeper/channel.ex
-// calls it).
+// frame, and refuses every relay write after it (the runtime's relay calls
+// it).
 func TestCloseRelayEndsTheRelayStream(t *testing.T) {
 	c, p, _ := newPeer(t)
 	sp, relay := attachedSpawn(t, c, p)
@@ -332,7 +329,7 @@ func TestCloseRelayEndsTheRelayStream(t *testing.T) {
 
 // Each exit's memory reason reaches its owner apart: a kill at the spawn's
 // bound, one for a limit above it, one the counters cannot lay to either,
-// and none (keeper_test.exs:1805).
+// and none.
 func TestAnExitsMemoryReasonReachesItsOwner(t *testing.T) {
 	for _, memory := range []string{protocol.MemoryCap, protocol.MemoryMachine, protocol.MemoryEither, ""} {
 		c, p, _ := newPeer(t)
@@ -365,7 +362,7 @@ func TestAnExitsMemoryReasonReachesItsOwner(t *testing.T) {
 }
 
 // A write held for a relay that never attaches is refused at the spawn's
-// release (keeper_test.exs:1543).
+// release.
 func TestAWriteHeldForARelayThatNeverAttachesIsRefusedAtTheRelease(t *testing.T) {
 	c, p, _ := newPeer(t)
 	sp, err := c.Spawn(protocol.Request{Place: "pl-1", Pool: "runner", Argv: []string{"/bin/runner"}, Control: true})
@@ -393,8 +390,7 @@ func TestAWriteHeldForARelayThatNeverAttachesIsRefusedAtTheRelease(t *testing.T)
 }
 
 // After a relay's fault, its owner hears its streams' end, then the exit
-// the keeper reported while the connection was open, then the fault
-// (keeper.ex:2618-2656).
+// the keeper reported while the connection was open, then the fault.
 func TestAFaultFollowsTheExitHeldForTheConnection(t *testing.T) {
 	c, p, _ := newPeer(t)
 	sp, relay := attachedSpawn(t, c, p)

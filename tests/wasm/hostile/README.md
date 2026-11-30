@@ -14,8 +14,8 @@ own defaults leave the features of `stackful_lift`, `async_cancel`,
 each of them as invalid WebAssembly rather than as a refused feature's
 (`tests/fixtures/component_features.json`, which `Prima.ComponentFeaturesTest`
 plays). The tests that run them are the runner crate's
-(`apps/locus/runner/tests/`); `Locus.Runtime.MemoryBoundTest`,
-`Locus.Runtime.SecretAuditTest`, `Locus.Runtime.AttachedFetchTest`,
+(`apps/locus/runner/tests/`); `Cyfr.MemoryBoundTest`,
+`Cyfr.SecretAuditTest`, `Cyfr.AttachedFetchTest`,
 `Cyfr.FormulaHostCallsTest`, `Opus.Schedules.SchedulerTest`,
 `CyfrWeb.WebhookFlowIntegrationTest`, `Aqua.LaunchTest` and
 `Compendium.ComponentFeaturesAdmissionTest` in CYFR's; and the worker
@@ -83,8 +83,8 @@ checked in, and the digests recorded below with the checked-in files, and
 the pin moves, and record what the build prints below.
 
 ```sh
-apps/locus/test/support/runtime/test_wasm/hostile/build.sh           # build and write
-apps/locus/test/support/runtime/test_wasm/hostile/build.sh --check   # compare only
+tests/wasm/hostile/build.sh           # build and write
+tests/wasm/hostile/build.sh --check   # compare only
 ```
 
 ```text

@@ -1174,13 +1174,11 @@ jobs:
           retention-days: 1
           overwrite: true
 
-  # On amd64 and on a native arm64 runner: the runtime's native guest
-  # tests (test_wasm/ and its hostile guests) run the runner's Cranelift
-  # code for each architecture the Locus image ships.
+  # On amd64 and on a native arm64 runner, each architecture the Locus
+  # image ships.
   locus-independence:
     name: Locus compiles and tests from its declared apps alone (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    needs: locus-bins
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -1201,10 +1199,6 @@ jobs:
         run: |
           scripts/ci/retry.sh mix deps.get
           scripts/fetch-prebuilt-binaries.sh
-      # The runner's pair for this architecture, which the island copies.
-      - uses: ./.github/actions/locus-bins
-        with:
-          arch: ${{ matrix.arch }}
       # Locus compiled and tested from a copy holding only what it declares
       # (the script's header lists it).
       - name: Compile and test Locus from its declared apps alone

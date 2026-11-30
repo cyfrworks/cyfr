@@ -32,7 +32,7 @@ defmodule Cyfr.BudgetChargeTest do
   import Prima.Test.Wait
 
   alias Cyfr.Test.{AttemptFixtures, FormulaHost, HostCaller, ScriptedWorker}
-  alias Locus.Runtime.Test.NestedExecution, as: Probe
+  alias Cyfr.Test.NestedExecution, as: Probe
   alias Prima.Authority.Budget
   alias Prima.Authority.Transition
   alias Sanctum.Consent.Bootstrap

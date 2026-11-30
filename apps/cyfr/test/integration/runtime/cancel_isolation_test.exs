@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.CancelIsolationTest do
+defmodule Cyfr.CancelIsolationTest do
   @moduledoc """
   A cancel decides by the tenant's record first: a foreign tenant's cancel
   is refused before anything of the run is stopped, and the owning

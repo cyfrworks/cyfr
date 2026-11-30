@@ -14,7 +14,7 @@ defmodule Arca.Storage do
   `File.*` / `Path.wildcard` call elsewhere in `apps/cyfr/lib` is a
   regression — the same code would then behave differently on the local
   filesystem and on a configured object-store adapter. The execution
-  and build workers (`apps/locus/lib/locus/runtime`, `apps/locus/lib`) hold no tenant state
+  and build workers (`apps/locus/keeper`, `apps/locus/lib`) hold no tenant state
   and reach storage only through the control plane; the files they touch are
   a runner's or a build's own sandbox (group D), and the same scan holds
   them to their tags.

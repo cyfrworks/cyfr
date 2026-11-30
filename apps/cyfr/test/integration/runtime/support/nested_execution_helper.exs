@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
-unless Code.ensure_loaded?(Locus.Runtime.Test.NestedExecution) do
-  defmodule Locus.Runtime.Test.NestedExecution do
+unless Code.ensure_loaded?(Cyfr.Test.NestedExecution) do
+  defmodule Cyfr.Test.NestedExecution do
     @moduledoc """
     Builds real nested WASM executions from the checked-in `nested-probe`
     formula fixture (`test_wasm/nested_probe/`) — a fixture that actually

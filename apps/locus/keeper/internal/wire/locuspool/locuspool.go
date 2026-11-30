@@ -366,11 +366,10 @@ const (
 )
 
 // Status is the HTTP status and error a worker service answers a pool
-// refusal with, in its WorkerWire words (Locus.Runtime.WorkerListener):
-// a header's refusal 401 and its reason, a body past the bound 413
-// malformed, a body at another version 400 unknown_version and any other
-// 400 malformed, a keeper's 503 unavailable. A Refusal no route made has
-// none (ok false).
+// refusal with, in its WorkerWire words: a header's refusal 401 and its
+// reason, a body past the bound 413 malformed, a body at another version
+// 400 unknown_version and any other 400 malformed, a keeper's 503
+// unavailable. A Refusal no route made has none (ok false).
 func (r Refusal) Status() (status int, code string, ok bool) {
 	switch r.Stage {
 	case Unauthorized:

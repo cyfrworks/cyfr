@@ -18,7 +18,7 @@ defmodule Sanctum.Egress do
 
   A guest's request never comes here. Opus pins its target under the
   attempt's authority (`Opus.Host.Egress`); the runtime service connects
-  a guest's own fetch to that pin for its runners (`Locus.Runtime.Relay`),
+  a guest's own fetch to that pin for its runners (the Go runtime's relay),
   and the control plane connects a guest's attached request to it on a
   connection of its own (`Opus.Host.AttachedFetch`). Beside that attached
   request, the control plane's other outbound HTTP is a closed inventory

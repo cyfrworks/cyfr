@@ -3,7 +3,7 @@
 
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
 
-defmodule Locus.Runtime.ExecutorMaskedOutputTest do
+defmodule Cyfr.ExecutorMaskedOutputTest do
   @moduledoc """
   A credential handed to a run never leaves it unmasked: a vault field the
   run unsealed and an OAuth token dispensed to it are masked in the output,
@@ -35,7 +35,7 @@ defmodule Locus.Runtime.ExecutorMaskedOutputTest do
   import Prima.Test.Wait
 
   alias Cyfr.Test.TwoServices
-  alias Locus.Runtime.Test.NestedExecution, as: Probe
+  alias Cyfr.Test.NestedExecution, as: Probe
   alias Sanctum.Consent.{Bootstrap}
 
   @moduletag timeout: 120_000

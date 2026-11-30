@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.MemoryBoundTest do
+defmodule Cyfr.MemoryBoundTest do
   @moduledoc """
   The engine bounds a guest's memory by its consent, in the runner, before
   the runner's own memory bound is reached, and the runner stays clean for
@@ -29,7 +29,7 @@ defmodule Locus.Runtime.MemoryBoundTest do
 
   @moduletag timeout: 120_000
 
-  @dir Path.expand("../../../../locus/test/support/runtime/test_wasm/hostile", __DIR__)
+  @dir Path.expand("../../../../../tests/wasm/hostile", __DIR__)
   @mib 1024 * 1024
 
   setup tags do

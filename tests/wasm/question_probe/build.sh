@@ -21,4 +21,4 @@ case "$#:${1:-}" in
 esac
 here="$(dirname "$0")"
 # The one recipe of the suites' Rust fixtures, beside CYFR's.
-exec "$here/../../../../../../cyfr/test/support/test_wasm/build-fixture.sh" question_probe catalyst "$here" "$@"
+exec "$here/../../../apps/cyfr/test/support/test_wasm/build-fixture.sh" question_probe catalyst "$here" "$@"

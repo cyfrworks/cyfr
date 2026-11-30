@@ -12,9 +12,7 @@ defmodule Compendium.ComponentValidationTest do
 
   # A core module exporting `sum` and `multiply`: valid WebAssembly, but no
   # component.
-  @core_module File.read!(
-                 Path.join(__DIR__, "../../../locus/test/support/runtime/test_wasm/math.wasm")
-               )
+  @core_module File.read!(Path.join(__DIR__, "../../../../tests/wasm/math.wasm"))
 
   @valid_attrs %{name: "my-tool", version: "1.0.0", type: "reagent", publisher: "local"}
 

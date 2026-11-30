@@ -21,8 +21,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// The listener's own figures, which no CYFR file names: each is the
-// Elixir listener's dependencies' default until the swap removes it.
+// The listener's own figures, which no CYFR file names.
 const (
 	// ReadTimeout is how long the listener waits for a request's head, and
 	// for a connection's next request (ThousandIsland's read_timeout,
@@ -37,11 +36,11 @@ const (
 	MaxHeaderBytes = 10_000 + 50*10_000
 )
 
-// Handler is the service's listener (Locus.Runtime.WorkerListener): one
-// POST route for each WorkerAPI callback (workerwire.WorkerRoute), the pool
-// route (locuspool.Route), and, in the test build alone, the test control;
-// anything else is not_found. Its handlers keep nothing between requests:
-// each asks the service, or the pool, and waits.
+// Handler is the service's listener: one POST route for each WorkerAPI
+// callback (workerwire.WorkerRoute), the pool route (locuspool.Route), and,
+// in the test build alone, the test control; anything else is not_found.
+// Its handlers keep nothing between requests: each asks the service, or the
+// pool, and waits.
 //
 // A worker request is verified before its body is read, in the order
 // Prima.WorkerAuth documents: exactly one auth header, the header under

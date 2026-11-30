@@ -23,9 +23,8 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// The runtime role's report on the pool wire, at its listener over HTTP
-// (pool_route_test's runtime parts), as locus_pool.json's listener cases
-// say.
+// The runtime role's report on the pool wire, at its listener over HTTP, as
+// locus_pool.json's listener cases say.
 
 // answered is one answer read off a connection.
 type answered struct {

@@ -22,9 +22,8 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 
-// The service's starts, kills and reports at its listener
-// (worker_service_test, worker_service_pool_test), its runners shell
-// runners whose control lines the test hands their handles.
+// The service's starts, kills and reports at its listener, its runners
+// shell runners whose control lines the test hands their handles.
 
 // fresh is the pool's fresh runner, once one is attached.
 func (r *serviceRig) fresh() *Handle {
@@ -672,7 +671,7 @@ func TestARunnerStartingAChildPastTheBoundIsEndedAndItsReportNamesWhatWasHeld(t 
 	if len(body) > workerwire.MaxBodyBytes {
 		t.Fatalf("the report's body is %d bytes", len(body))
 	}
-	if !r.log.has("started a child past the 2033 attempts one report can name, and is ended") {
+	if r.log.count("started a child past the 2033 attempts one report can name, and is ended") != 1 {
 		t.Fatalf("the log: %v", r.log.all())
 	}
 }

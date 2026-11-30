@@ -22,9 +22,8 @@
 # beside the binary, so a source changed during the build leaves the pair
 # stale. stage-deps.sh builds a missing or stale pair before a test row,
 # through scripts/locus-bins.sh, which builds the runtime role's test build
-# beside it; the test build's keeper (Locus.DirectLauncher.Runner) and the
-# core's test helper refuse one, and the island (scripts/locus-island.sh)
-# copies the pair and this script.
+# beside it; the Go runtime's tests and the core's test helper refuse
+# one.
 #
 # Every cargo step is --locked to the committed Cargo.lock, under the Rust
 # release rust-toolchain.toml names, and builds into _build/runner (the

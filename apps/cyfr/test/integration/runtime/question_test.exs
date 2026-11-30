@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.QuestionTest do
+defmodule Cyfr.QuestionTest do
   @moduledoc """
   A catalyst's ask, end to end: the question probe
   (`test_wasm/question_probe` of the runtime's suite) run by the runtime in a runner
@@ -33,7 +33,7 @@ defmodule Locus.Runtime.QuestionTest do
   @moduletag timeout: 300_000
 
   @probe Path.expand(
-           "../../../../locus/test/support/runtime/test_wasm/question_probe/question_probe.wasm",
+           "../../../../../tests/wasm/question_probe/question_probe.wasm",
            __DIR__
          )
 

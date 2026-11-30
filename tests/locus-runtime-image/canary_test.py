@@ -100,6 +100,13 @@ class MemoryVerdict(unittest.TestCase):
         said = "vanished 1000-2000 rw-p \n" + self.account(PLENTY, vanished=1)
         self.assertEqual(canary.memory_verdict(0, PLENTY, said), ([], ["vanished 1000-2000 rw-p"]))
 
+    def test_shared_memory_unread_is_no_kernel_omission(self):
+        for path in ("/dev/zero (deleted)", "/dev/shm/wasmtime-1"):
+            with self.subTest(path=path):
+                said = f"omitted 1000-2000 rw-s {path}\n" + self.account(PLENTY, omitted=1)
+                self.assertEqual(canary.memory_verdict(0, PLENTY, said)[0],
+                                 [f"the observer could not read omitted 1000-2000 rw-s {path}"])
+
     def test_an_unexpected_omission_is_rejected(self):
         said = "omitted 1000-2000 rw-p [heap]\n" + self.account(PLENTY, omitted=1)
         problems, omissions = canary.memory_verdict(0, PLENTY, said)

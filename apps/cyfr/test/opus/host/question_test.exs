@@ -10,7 +10,7 @@ defmodule Opus.Host.QuestionTest do
   run whose attempt is no longer live is answered lost, ask and wait
   alike, with nothing recorded. The decision itself is
   `Sanctum.Questions`'; the runner's loop and the run's ends are proved end
-  to end (`Locus.Runtime.QuestionTest`).
+  to end (`Cyfr.QuestionTest`).
   """
 
   use ExUnit.Case, async: false
@@ -75,9 +75,7 @@ defmodule Opus.Host.QuestionTest do
              wit |> String.split("\n", parts: 4) |> List.last() |> String.trim_leading()
 
     source =
-      File.read!(
-        Path.join(@repo, "apps/locus/test/support/runtime/test_wasm/question_probe/src/lib.rs")
-      )
+      File.read!(Path.join(@repo, "tests/wasm/question_probe/src/lib.rs"))
 
     assert shown_rust == source
     assert section =~ "import cyfr:question/ask@0.1.0;"

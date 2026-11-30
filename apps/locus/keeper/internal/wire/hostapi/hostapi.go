@@ -4,10 +4,10 @@
 // Package hostapi is Prima.HostAPI in Go, as a worker service posts the
 // host calls it makes and reads what CYFR answers: each callback's route,
 // retry class and timeout, the bounds of a body and an answer, and what a
-// call's caller makes of each try's answer (Locus.Runtime.HostClient's
-// rule, which tests/fixtures/host_api.json's answer_outcomes hold).
-// Prima's module is the one definition of the wire, and host_api.json
-// holds this package to it.
+// call's caller makes of each try's answer (the rule
+// tests/fixtures/host_api.json's answer_outcomes hold). Prima's module is
+// the one definition of the wire, and host_api.json holds this package to
+// it.
 package hostapi
 
 import (
@@ -213,8 +213,7 @@ func Call(callback string, seal macenvelope.Key, try Try) (Result, error) {
 }
 
 // Report makes a worker service's own report of callback, signed with its
-// dispatch key, whose answers are plain (Locus.Runtime.HostClient's
-// runner_exited/7 and report_events/3): Call's rule, each answer read as it
+// dispatch key, whose answers are plain: Call's rule, each answer read as it
 // came. A report_events refusal of another status than 200 that names
 // unavailable at this version is answered so, never asked again: the
 // member that answered does not hold the control plane, and read nothing
@@ -285,8 +284,7 @@ func meet(callback string, open func(macenvelope.Message, []byte) ([]byte, error
 
 // Bounded is an answer's body as a caller keeps it, read to max bytes:
 // whole within the bound; past it, a 200 is no answer at all and any other
-// status keeps its status with no body (Locus.Runtime.HostClient's
-// post_call/5).
+// status keeps its status with no body.
 func Bounded(status int, body []byte, max int) Sent {
 	switch {
 	case len(body) <= max:

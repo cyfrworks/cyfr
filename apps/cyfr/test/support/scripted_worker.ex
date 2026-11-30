@@ -51,7 +51,7 @@ defmodule Cyfr.Test.ScriptedWorker do
   that, it ends a runner still running at its assignment's deadline plus
   the runtime's default watchdog grace (`watchdog_grace_ms:` sets
   another) and reports the exit, as the runtime's worker service does
-  (`Locus.Runtime.WorkerService`'s watch): no kill was asked of it, and
+  (its handle's watch): no kill was asked of it, and
   `expired/0` lists it. Its kill is idempotent as
   `c:Prima.WorkerAPI.kill/1` says: `:ok` for an execution a runner of this
   boot holds or already ended, whether by a kill or on its own, and
@@ -125,8 +125,9 @@ defmodule Cyfr.Test.ScriptedWorker do
   @probe_wait_ms 5_000
   @attach_wait_ms 5_000
   # How long past its deadline a runner is left before this worker service
-  # ends it: the runtime's default (`Locus.Runtime.Settings`'
-  # `watchdog_grace_ms`), so a test sees the order the runtime keeps.
+  # ends it: the runtime's default (its settings' `watchdog_grace_ms`,
+  # tests/fixtures/locus_settings.json), so a test sees the order the
+  # runtime keeps.
   @watchdog_grace_ms 5_000
   # A report's post is bounded by its callback's timeout; this is past it.
   @report_wait_ms HostAPI.request_timeout_ms(:runner_exited) + 5_000

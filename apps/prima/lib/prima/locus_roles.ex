@@ -18,9 +18,11 @@ defmodule Prima.LocusRoles do
   fixed address `host_api_address` on it, where its host API binds and
   where the guard lets the runtime's role process reach it. cyfr-locus
   runs as the container's root and starts one role process for each role
-  whose key is set, running `bin`; the role's spawns' homes lie under
-  `home_root`, the role's folder of it, and `run_dir`, a tmpfs of
-  `run_size` owned by root, holds each role's run folder.
+  whose key is set: the runtime's runs cyfr-locus's own executable as
+  `cyfr-locus role runtime`, and every other role's runs `bin`; the role's
+  spawns' homes lie under `home_root`, the role's folder of it, and
+  `run_dir`, a tmpfs of `run_size` owned by root, holds each role's run
+  folder.
 
   The release's endpoint, which cyfr serves, binds its loopback listener
   to one fixed address under compose: `endpoint_address`, on the network
@@ -72,14 +74,15 @@ defmodule Prima.LocusRoles do
   every other role has none (`nil`).
 
   A role's `memory` is what its process holds of its own: the bounds of
-  what it counts (`Locus.Output`), `unread` (the backends role's alone,
+  what it counts (`Locus.Output` for the builds and the backends, the Go
+  runtime's count for the runtime), `unread` (the backends role's alone,
   `nil` for the others) and `answering`, and the figures of what it holds
   uncounted that an image suite's allowance reads. The runtime names one
   transport read of a pinned fetch (`fetch_read_bytes`), the larger read a
   fetch takes when its count has room for it and the receive queue behind
   it (`fetch_read_ahead_bytes`), the most of a fetch's head the HTTP
-  client reads (`fetch_head_bytes`) and the freed segments its VM keeps
-  for reuse (`freed_segments_bytes`); every other role names none of them
+  client reads (`fetch_head_bytes`) and the freed memory it keeps for
+  reuse (`freed_segments_bytes`); every other role names none of them
   (`nil`). The release's `memory` holds what every role's process shares:
   the bytes of resident memory one byte it holds costs at most
   (`byte_cost`), one read of a held keeper connection
@@ -87,7 +90,8 @@ defmodule Prima.LocusRoles do
   (`keeper_read_copies`), and the kernel's queues beside the process, a
   relay connection's (`relay_queue_bytes`) and a TCP connection's send
   queue (`socket_queue_bytes`). What each is, its cap and how many there
-  can be at once, is `Locus.Output`'s table ("What each role holds").
+  can be at once, is `Locus.Output`'s table ("What each role holds") for
+  the builds and the backends.
 
   Every spawn's space is a user, network, IPC, pid, mount and cgroup
   namespace of its own, so no spawn shares a loopback, an abstract unix
@@ -100,8 +104,8 @@ defmodule Prima.LocusRoles do
   `tests/fixtures/locus_roles.json` holds the same table for the image
   suites and the Go runtime role, which cannot read this module:
   `Prima.LocusRolesTest` holds the file to it value by value, and the Go
-  reader (`internal/wire/locusroles`) holds the runtime row. `Locus.Application` selects a node's roles
-  from it, CYFR reaches the builds role beside the backends role at the
+  reader (`internal/wire/locusroles`) holds the runtime row. CYFR
+  reaches the builds role beside the backends role at the
   builds role's port (`Cyfr.RuntimeConfig`), and the stack's shape test
   holds every other spelling of a role's facts to it: the Locus image's
   users, directories, entrypoint and health probe, compose's services,
@@ -109,12 +113,11 @@ defmodule Prima.LocusRoles do
   ports, and the image suites' harnesses. The pool's memory bound and
   each role's processors are compose's (the `locus` service's
   environment), which the keeper writes into its groups; they are not
-  facts of this table,
-  and neither is the rule that a node serving the runtime serves no other
-  role (`Locus.Application`).
+  facts of this table, and neither is the command each role's process
+  runs, which is the keeper's command line.
   """
 
-  @typedoc "A role the `locus` release serves."
+  @typedoc "A role of Locus's: the runtime is cyfr-locus's own role process, the others the `locus` release."
   @type name :: :runtime | :builds | :backends
 
   @typedoc "The facts every role shares."

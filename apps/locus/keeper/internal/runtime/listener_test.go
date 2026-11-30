@@ -24,8 +24,7 @@ import (
 )
 
 // The listener's order, statuses and connections, over HTTP, as
-// worker_api.json's listener and starts cases say (worker_listener_test,
-// listener_test's runtime parts, runtime_http2_test).
+// worker_api.json's listener and starts cases say.
 
 // listenerCase is one request of worker_api.json's listener section.
 type listenerCase struct {
@@ -38,7 +37,6 @@ type listenerCase struct {
 	HeaderText string          `json:"header_text"`
 	TsOffsetMs int64           `json:"ts_offset_ms"`
 	Service    string          `json:"service"`
-	Creds      *bool           `json:"credentials"`
 	Body       listenerBody    `json:"body"`
 	BeforeBody bool            `json:"before_body"`
 	Closes     bool            `json:"closes"`
@@ -208,7 +206,7 @@ func (r *serviceRig) play(t *testing.T, k *conn, c listenerCase) {
 			t.Fatalf("%s: answered %d %s", c.Name, a.status, a.body)
 		}
 	} else if c.Answer == nil || a.status != c.Status || a.body != *c.Answer {
-		t.Fatalf("%s: answered %d %s; want %d %v", c.Name, a.status, a.body, c.Status, c.Answer)
+		t.Fatalf("%s: answered %d %s; want %d %s", c.Name, a.status, a.body, c.Status, answerText(c.Answer))
 	}
 	if a.close != c.Closes {
 		t.Fatalf("%s: the answer says the connection closes: %v", c.Name, a.close)
@@ -231,27 +229,20 @@ func (r *serviceRig) play(t *testing.T, k *conn, c listenerCase) {
 
 // Every listener case of worker_api.json is answered as it says: its
 // status and bytes, and whether its connection closes; a refusal made
-// before the body is answered before a byte of it is sent. The one case of
-// a service holding no credentials has no Go counterpart: the Go role
-// cannot run without its key, its boot refused (role.Runtime).
+// before the body is answered before a byte of it is sent.
 func TestEveryListenerCaseOfTheVectorsIsAnsweredAsItSays(t *testing.T) {
 	var cases []listenerCase
 	vector(t, "worker_api.json", &struct {
 		Listener *[]listenerCase `json:"listener"`
 	}{&cases})
-	if len(cases) < 33 {
+	if len(cases) < 32 {
 		t.Fatalf("%d listener cases", len(cases))
 	}
 	r := startService(t)
-	played := 0
 	for _, c := range cases {
 		if !c.HTTP {
 			t.Fatalf("%s is no HTTP case", c.Name)
 		}
-		if c.Creds != nil && !*c.Creds {
-			continue
-		}
-		played++
 		t.Run(c.Name, func(t *testing.T) {
 			k := r.dial()
 			if c.Requests == nil {
@@ -265,13 +256,19 @@ func TestEveryListenerCaseOfTheVectorsIsAnsweredAsItSays(t *testing.T) {
 			}
 		})
 	}
-	if played != len(cases)-1 {
-		t.Fatalf("played %d of %d", played, len(cases))
-	}
 }
 
-// Every start of worker_api.json is answered as it says, and only the one
-// accepted runs: the host sees one attach, its own.
+// answerText is a case's answer as its text, or none.
+func answerText(answer *string) string {
+	if answer == nil {
+		return "none"
+	}
+	return *answer
+}
+
+// Every start of worker_api.json, posted at its path under its header, is
+// answered as it says, and only the one accepted runs: the host sees one
+// attach, its own.
 func TestEveryStartOfTheVectorsIsAnsweredAsItSaysAndOnlyTheAcceptedOneRuns(t *testing.T) {
 	var cases []listenerCase
 	vector(t, "worker_api.json", &struct {
@@ -326,9 +323,18 @@ func TestEveryStartOfTheVectorsIsAnsweredAsItSaysAndOnlyTheAcceptedOneRuns(t *te
 				args[k] = v
 			}
 		}
-		status, answer := r.call("start", args)
+		// A start is posted at the row's path, under the header it names:
+		// every start's is the service's own signature.
+		if c.Header != "signed" {
+			t.Fatalf("%s's header is %q", c.Name, c.Header)
+		}
+		body, err := wirejson.Write(workerwire.RequestBody("start", args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, answer := r.post(c.Path, r.sign(body), body)
 		if c.Answer == nil || status != c.Status || answer != *c.Answer {
-			t.Errorf("%s: answered %d %s; want %d %v", c.Name, status, answer, c.Status, c.Answer)
+			t.Errorf("%s: answered %d %s; want %d %s", c.Name, status, answer, c.Status, answerText(c.Answer))
 		}
 		if answer == okAnswer {
 			oks++

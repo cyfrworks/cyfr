@@ -8,10 +8,7 @@ defmodule Locus.Keeper do
   @moduledoc """
   The one client of cyfr-locus (`apps/locus/keeper`): every role of a
   Locus node spawns through it. A build runs through it as the executor
-  (`run/2`), a backend as a long-lived spawn (`Locus.Launcher`), and a
-  runner of the runtime as a long-lived spawn with a control channel and
-  a relay (`spawn/2` with `control: true`), which the runtime's adapter
-  (`Locus.Runtime.Keeper.Channel`) asks for.
+  (`run/2`), and a backend as a long-lived spawn (`Locus.Launcher`).
 
   ## The channel
 
@@ -70,8 +67,7 @@ defmodule Locus.Keeper do
   its `released`, which frees its place and is cyfr-locus's word alone:
   its owner and its heir hear of its end only then, as of a started
   spawn's, and no release is asked of it. A run answers its refusal at
-  that `released` ("A run"); a runner's owner hears `{:refused, code,
-  spawn_id}`, then `:released`. A spawn whose caller stopped waiting for
+  that `released` ("A run"). A spawn whose caller stopped waiting for
   its answer before this server took it is never written: its heir is
   told it is released, nothing of it having started. The caller
   is its owner: this server holds the spawn's relay connection and sends
@@ -88,11 +84,10 @@ defmodule Locus.Keeper do
   frame, and read again only once its owner has said with `taken/1` that
   it took every message of the last, its spawn's end under way or not: a
   read's frames reach the owner as one message a stream, `{:stdout,
-  bytes}`, `{:stderr, bytes}`, `{:control, bytes}` or `{:relay, bytes}`
-  holding that stream's payloads of the read joined. What the relay
-  writes past that waits in the socket, then in the relay, and the
-  spawn's own writes wait behind it, so nothing it writes waits in this
-  node's memory uncounted. An owner that does not take holds its own
+  bytes}` or `{:stderr, bytes}` holding that stream's payloads of the read
+  joined. What the relay writes past that waits in the socket, then in
+  the relay, and the spawn's own writes wait behind it, so nothing it
+  writes waits in this node's memory uncounted. An owner that does not take holds its own
   spawn and no other, and never its release: from the release asked, or
   the exit reported, an owner that owes its word and takes nothing for
   5 s loses what its connection has not yet read, the connection closed,
@@ -130,31 +125,20 @@ defmodule Locus.Keeper do
   placed it, which may be only once there is room for it, or `{:error,
   {:no_memory, held}}` where the keeper found none
   (`Prima.KeeperProtocol`); its caller waits for either
-  (`Locus.Launcher.place_wait_ms/0`). The place is its owner's, the process named for
-  it: one that dies before a spawn names the place has the place dropped
-  here. So does the process that asked for it where that is not its
-  owner, as a preparation asks for its owner's, when it ends for any
-  reason but `:normal` before a spawn names the place; one that ends
-  `:normal` has finished, and leaves the place to its owner. `drop/2`
-  frees a place no spawn named, `assign/4` gives one another kind, athanor
-  and subject and answers once the keeper has applied it, or at the
-  instant its caller waits until: an assign cyfr-locus has not answered
-  by then is answered `{:launcher_unavailable, :timeout}` and forgotten,
-  its late answer ignored, and one whose instant has passed is not sent.
-  A spawn
-  naming a place takes it from its owner: the keeper frees it when that
-  spawn is released. A `give_way` the keeper sends of a place reaches the
-  process that follows it, as `notify` tells every event: the owner of
-  the spawn that named it, as `{Locus.Keeper, ref, {:give_way, place}}`,
-  for as long as that spawn lives, or the place's owner while no spawn
-  has named it, as `{Locus.Keeper, {:place, place}, {:give_way, place}}`;
-  one of a place this server does not follow is logged and dropped.
+  (`Locus.Launcher.place_wait_ms/0`). The place is its owner's, the
+  process named for it: one that dies before a spawn names the place has
+  the place dropped here. So does the process that asked for it where
+  that is not its owner, as a preparation asks for its owner's, when it
+  ends for any reason but `:normal` before a spawn names the place; one
+  that ends `:normal` has finished, and leaves the place to its owner.
+  `drop/2` frees a place no spawn named. A spawn naming a place takes it
+  from its owner: the keeper frees it when that spawn is released.
   `measure/2` answers a place's last reading as the keeper read it, whose
   it is and how old the reading is, and never waits for a read: a reading
-  not made is an error, never a zero. cyfr-locus applies a place, a drop
-  and an assign in the order they are sent. `report/2` answers what
-  cyfr-locus counted of this role's places, for the role's service to
-  serve on the pool wire (`Locus.PoolRoute`).
+  not made is an error, never a zero. cyfr-locus applies a place and a
+  drop in the order they are sent. `report/2` answers what cyfr-locus
+  counted of this role's places, for the role's service to serve on the
+  pool wire (`Locus.PoolRoute`).
 
   ## Kept homes
 
@@ -194,51 +178,17 @@ defmodule Locus.Keeper do
   `/run/cyfr/scrolls`. A cyfr-locus that keeps no homes refuses both
   `unavailable`.
 
-  ## A spawn with a control channel
-
-  A spec with `control: true` asks for a spawn whose fd 3 is a control
-  channel, carried on the relay as stream 4, and, of a relay pool, whose
-  fd 4 is its relay (`Prima.RunnerRelay`), carried as stream 5, the only
-  way out of its space: a runner of the runtime.
-  It is answered `{:ok, handle}` as soon as its request is written, with
-  no spawn id, uid or pid yet, since a runner is handed out while it is
-  still being staged. Its owner then hears `{:spawned, spawn_id, uid,
-  pid}`, or `{:refused, code}` for one cyfr-locus made nothing of, or
-  `{:refused, code, spawn_id}` for one it refused after it made it, whose
-  `:released` follows, then `:attached`, `{:control, bytes}` and
-  `:control_closed` (once), `{:relay, bytes}` and `:relay_closed` (once),
-  `{:stdout, bytes}` and `{:stderr, bytes}`, `{:exited, exit,
-  memory}`, `{:error, :relay_protocol}`, `{:error, :channel_lost}`
-  and `:released`.
-
-  `send_control/2` writes control bytes, a write made before the relay
-  attaches answered as `send/2`'s is; once it attaches they are written
-  first, then the zero-length
-  relay frame that opens the relay stream and ends nothing (the keeper
-  sends nothing on the stream before it). `send_relay/2` writes relay
-  bytes from any process while the stream is open, and `close_relay/1`
-  ends it with a zero-length frame. A frame the codec refuses, or one on
-  stdin or the attach stream, closes the connection: the owner hears the
-  control channel and the relay closed, then `{:error, :relay_protocol}`,
-  and releasing the spawn is the owner's. A spawn of this kind has no
-  attach bound, and an owner that dies has it released at once.
-
   ## Back-pressure
 
   One server serves every spawn on the node, so no connection it holds
   may hold it: each is written under a 5 s bound and closed when a write
   does not finish within it. Stdin of a long-lived spawn that stops
-  reading answers `{:error, :stdin_closed}`; a control or relay write
-  answers the socket's error, and the owner hears the control channel and
-  the relay closed. What the connection had already handed to this
-  server before a write failed reaches the owner first. A frame the
-  spawn sent that was still in the socket when the write failed is lost
-  with the connection, as a frame is when the spawn dies before writing
-  it: the socket drops what it holds unread when a write to it fails,
-  and the owner hears the close alone. A runner's attempts are then
-  closed by the worker service's report of its end
-  (`Locus.Runtime.WorkerService`), and those the service has no record
-  of by their leases (`Opus.Sweeper`).
+  reading answers `{:error, :stdin_closed}`. What the connection had
+  already handed to this server before a write failed reaches the owner
+  first. A frame the spawn sent that was still in the socket when the
+  write failed is lost with the connection, as a frame is when the spawn
+  dies before writing it: the socket drops what it holds unread when a
+  write to it fails.
 
   ## The memory bound
 
@@ -261,8 +211,8 @@ defmodule Locus.Keeper do
 
   ## What leaves this client
 
-  A spawn's argv and environment, its stdin, control and relay bytes, the
-  frames a relay sent that are not yet whole and the attach tokens are
+  A spawn's argv and environment, its stdin bytes, the frames a relay
+  sent that are not yet whole and the attach tokens are
   shown by no status and no crash report beyond their size. A crash
   report names the reason this server stopped by its kind alone, since a
   reason may carry a frame, a key or an environment value: an atom as
@@ -318,9 +268,6 @@ defmodule Locus.Keeper do
                 KeeperProtocol.max_frame_bytes()
   @channel_send_timeout_ms 30_000
   @pool_timeout_ms 5_000
-  # This server answers an assign by the instant its caller names; the
-  # caller waits this much past it for that answer.
-  @assign_answer_ms 500
   # A relay that stops reading holds its writer, never this server: a
   # write it has not taken within the bound closes its connection.
   @relay_send_timeout_ms 5_000
@@ -358,10 +305,6 @@ defmodule Locus.Keeper do
       _ -> @attach_dir
     end
   end
-
-  @doc "The environment variable naming the role's run folder, which the attach directory defaults to."
-  @spec run_dir_env() :: String.t()
-  def run_dir_env, do: @run_dir_env
 
   @doc "The environment variable cyfr-locus names the inherited channel in."
   @spec channel_env() :: String.t()
@@ -468,7 +411,6 @@ defmodule Locus.Keeper do
     opts = %{
       place: place,
       pool: pool,
-      control: Map.get(spec, :control, false) == true,
       home: Map.get(spec, :home),
       home_max_bytes: Map.get(spec, :home_max_bytes),
       pty: Map.get(spec, :pty),
@@ -488,9 +430,9 @@ defmodule Locus.Keeper do
   end
 
   @doc """
-  The owner's word that it took the last stdout, stderr, control or relay
-  bytes it was told of: once it has said so of every one, the spawn's
-  relay connection is read again.
+  The owner's word that it took the last stdout or stderr bytes it was
+  told of: once it has said so of every one, the spawn's relay connection
+  is read again.
   """
   @impl Locus.Launcher
   def taken(%{ref: ref, server: server}), do: GenServer.cast(server, {:taken, ref})
@@ -501,33 +443,6 @@ defmodule Locus.Keeper do
   catch
     :exit, reason -> {:error, {:launcher_unavailable, exit_kind(reason)}}
   end
-
-  @doc """
-  Write `data` to the control channel of a spawn asked for with
-  `control: true`, holding it until the relay attaches.
-  """
-  @impl Locus.Launcher
-  def send_control(%{ref: ref, server: server}, data) do
-    GenServer.call(server, {:control, ref, IO.iodata_to_binary(data)}, @channel_send_timeout_ms)
-  catch
-    :exit, reason -> {:error, {:launcher_unavailable, exit_kind(reason)}}
-  end
-
-  @doc """
-  Write `data` to the relay stream of a spawn with a control channel,
-  from any process; `{:error, :relay_closed}` while the stream is not
-  open. No data writes nothing, since a zero-length frame would end it.
-  """
-  @impl Locus.Launcher
-  def send_relay(%{ref: ref, server: server}, data) do
-    GenServer.call(server, {:relay, ref, IO.iodata_to_binary(data)}, @channel_send_timeout_ms)
-  catch
-    :exit, reason -> {:error, {:launcher_unavailable, exit_kind(reason)}}
-  end
-
-  @doc "End the relay stream of a spawn with a control channel: nothing more is written to it."
-  @impl Locus.Launcher
-  def close_relay(%{ref: ref, server: server}), do: GenServer.cast(server, {:close_relay, ref})
 
   @impl Locus.Launcher
   def signal(%{ref: ref, server: server}, sig) when is_binary(sig) do
@@ -589,25 +504,6 @@ defmodule Locus.Keeper do
 
   @impl Locus.Launcher
   def drop(server, place) when is_binary(place), do: GenServer.cast(server, {:drop, place})
-
-  @doc """
-  Give the place `place` `whose`'s kind, and its athanor and subject where
-  it names them: `:ok` once cyfr-locus has applied it, `{:error,
-  {:refused, "bad_request"}}` where it holds no such place, or where a
-  spawn naming packs claimed it and `whose` names another athanor
-  ("Places"),
-  `{:error, {:launcher_unavailable, :timeout}}` where it has not answered
-  by `until` (monotonic milliseconds), and `{:error, :unencodable}`,
-  nothing sent, for one the codec refuses.
-  """
-  @impl Locus.Launcher
-  def assign(server, place, whose, until)
-      when is_binary(place) and is_map(whose) and is_integer(until) do
-    wait = max(until - now(), 0)
-    GenServer.call(server, {:assign, place, whose, until}, wait + @assign_answer_ms)
-  catch
-    :exit, reason -> {:error, {:launcher_unavailable, exit_kind(reason)}}
-  end
 
   @doc """
   The last reading cyfr-locus took of `place` (`t:Prima.KeeperProtocol.reading/0`),
@@ -1022,18 +918,10 @@ defmodule Locus.Keeper do
          # Each measure and report in flight by its id: its place (or
          # `:report`) and its caller.
          measures: %{},
-         # Each assign in flight by its id, `assign-N` beside every spawn's
-         # `N`, measure's and pool's id: its caller.
-         assigns: %{},
          # Each place no spawn has named yet, by its id: its owner, the
          # owner's monitor, the monitor of a caller that is not its owner,
          # and its caller until cyfr-locus placed it.
          places: %{},
-         # The place each spawn named, to the spawn's ref, for as long as
-         # the spawn is followed: a `give_way` of it reaches its owner. A
-         # second spawn naming a place one already holds, which cyfr-locus
-         # refuses, neither takes the place's entry nor removes it.
-         named: %{},
          # The heir tags fenced while no spawn of them was held: a spawn
          # naming one is refused, so none starts after the fence's answer.
          fences: %{}
@@ -1201,7 +1089,7 @@ defmodule Locus.Keeper do
       %{kind: :run, owner: owner} when is_pid(owner) ->
         {:reply, {:ok, owner, ref}, state}
 
-      %{kind: kind, owner: owner} when kind in [:handle, :control] and is_pid(owner) ->
+      %{kind: :handle, owner: owner} when is_pid(owner) ->
         {:reply, {:ok, self(), ref}, state}
 
       _ ->
@@ -1228,35 +1116,6 @@ defmodule Locus.Keeper do
 
       _ ->
         {:reply, {:error, :unknown_spawn}, state}
-    end
-  end
-
-  def handle_call({:control, ref, data}, from, state) do
-    case state.requests[ref] do
-      %{kind: :control, conn: nil, attached: false} = entry ->
-        hold_write(state, ref, entry, from, :control, data)
-
-      %{kind: :control, conn: conn} = entry when conn != nil ->
-        write_through(state, ref, entry, from, :control, data)
-
-      %{kind: :control} ->
-        {:reply, {:error, :control_closed}, state}
-
-      _ ->
-        {:reply, {:error, :unknown_spawn}, state}
-    end
-  end
-
-  # An empty write would end the stream.
-  def handle_call({:relay, _ref, ""}, _from, state), do: {:reply, :ok, state}
-
-  def handle_call({:relay, ref, data}, from, state) do
-    case state.requests[ref] do
-      %{kind: :control, conn: conn, relay_open: true} = entry when conn != nil ->
-        write_through(state, ref, entry, from, :relay, data)
-
-      _closed ->
-        {:reply, {:error, :relay_closed}, state}
     end
   end
 
@@ -1293,38 +1152,6 @@ defmodule Locus.Keeper do
         }
 
         {:noreply, %{state | places: Map.put(state.places, id, place)}}
-
-      {:error, :unencodable} ->
-        {:reply, {:error, :unencodable}, state}
-
-      {:error, reason} ->
-        {:stop, {:shutdown, {:channel_lost, reason}},
-         {:error, {:launcher_unavailable, :channel_lost}}, state}
-    end
-  end
-
-  # An assign is the keeper's to apply, whichever process follows the
-  # place, and is answered once the keeper has applied it, or at `until`,
-  # when it is forgotten: its answer, however late, then reaches no one.
-  # One whose `until` has passed is not sent.
-  def handle_call({:assign, place, whose, until}, from, state) do
-    id = "assign-" <> Integer.to_string(state.next_id + 1)
-    state = %{state | next_id: state.next_id + 1}
-
-    request =
-      whose
-      |> Map.take([:kind, :athanor, :subject])
-      |> Map.merge(%{type: :assign, id: id, place: place})
-
-    sent = if until > now(), do: send_request(state, request), else: :passed
-
-    case sent do
-      :ok ->
-        Process.send_after(self(), {:assign_unanswered, id}, max(until - now(), 0))
-        {:noreply, %{state | assigns: Map.put(state.assigns, id, from)}}
-
-      :passed ->
-        {:reply, {:error, {:launcher_unavailable, :timeout}}, state}
 
       {:error, :unencodable} ->
         {:reply, {:error, :unencodable}, state}
@@ -1380,19 +1207,6 @@ defmodule Locus.Keeper do
 
   def handle_cast({:release, ref, grace_ms}, state),
     do: {:noreply, release_spawn(state, ref, grace_ms)}
-
-  def handle_cast({:close_relay, ref}, state) do
-    case state.requests[ref] do
-      %{kind: :control, conn: conn, relay_open: true} = entry when conn != nil ->
-        entry =
-          write(%{entry | relay_open: false}, nil, :relay, [KeeperProtocol.end_frame(:relay)])
-
-        {:noreply, put_entry(state, ref, entry)}
-
-      _closed ->
-        {:noreply, state}
-    end
-  end
 
   # The owner took a frame it was told: once it has taken every one, its
   # connection is read again. A take restarts the clock on what it still
@@ -1467,9 +1281,6 @@ defmodule Locus.Keeper do
     for {_id, {_place, from}} <- state.measures,
         do: GenServer.reply(from, {:error, {:launcher_unavailable, :channel_lost}})
 
-    for {_id, from} <- state.assigns,
-        do: GenServer.reply(from, {:error, {:launcher_unavailable, :channel_lost}})
-
     for {_id, %{from: from}} <- state.places,
         from != nil,
         do: GenServer.reply(from, {:error, {:launcher_unavailable, :channel_lost}})
@@ -1484,9 +1295,6 @@ defmodule Locus.Keeper do
     case state.requests[ref] do
       %{kind: :handle, conn: nil, attached: false, released: false} = entry ->
         {:noreply, attached(state, ref, entry, conn)}
-
-      %{kind: :control, conn: nil, attached: false} = entry ->
-        {:noreply, control_attached(state, ref, entry, conn)}
 
       _ ->
         :gen_tcp.close(conn)
@@ -1542,9 +1350,6 @@ defmodule Locus.Keeper do
 
   def handle_info({:drain_bound, ref}, state), do: {:noreply, drain_bound(state, ref)}
 
-  def handle_info({:assign_unanswered, id}, state),
-    do: {:noreply, assigned(state, id, {:error, {:launcher_unavailable, :timeout}})}
-
   def handle_info({:DOWN, monitor, :process, _pid, reason}, state) do
     case Enum.find(state.requests, fn {_ref, entry} -> entry.monitor == monitor end) do
       {ref, entry} -> {:noreply, abandon(state, ref, entry)}
@@ -1583,9 +1388,8 @@ defmodule Locus.Keeper do
   end
 
   # An attach token admits a relay as its spawn, a spawn's request carries
-  # its argv and environment, and its stdio, control and relay bytes carry
-  # what its owner wrote and what it answered: an attempt's opened keys, a
-  # tool's arguments and results among them. No status or crash report
+  # its argv and environment, and its stdio bytes carry what its owner
+  # wrote and what it answered: a tool's arguments and results among them. No status or crash report
   # shows more of any than its size, and the debug log, which holds them,
   # is left out. A stop reason may hold any of them, so a crash report
   # names it by its kind alone.
@@ -1633,8 +1437,7 @@ defmodule Locus.Keeper do
 
   defp redact_message({:tcp, conn, data}), do: {:tcp, conn, redacted(data)}
 
-  defp redact_message({stream, ref, data}) when stream in [:stdin, :control, :relay],
-    do: {stream, ref, redacted(data)}
+  defp redact_message({:stdin, ref, data}), do: {:stdin, ref, redacted(data)}
 
   defp redact_message({:attach, _token}), do: {:attach, :redacted}
 
@@ -1678,25 +1481,15 @@ defmodule Locus.Keeper do
         argv: argv,
         env: env
       }
-      |> put_given(:control, opts.control || nil)
       |> Map.merge(home)
       |> put_given(:pty, opts.pty)
       |> put_given(:hosts, opts.hosts)
       |> put_given(:packs, opts.packs)
 
-    # A spawn with a control channel is answered once its request is
-    # written; a long-lived spawn once cyfr-locus reports it spawned.
-    control? = opts.control
-
-    extra =
-      if control?,
-        do: %{kind: :control, owner: owner, from: nil, ref: ref, heir: opts.heir},
-        else: %{kind: :handle, owner: owner, from: from, ref: ref, heir: opts.heir}
+    # A long-lived spawn is answered once cyfr-locus reports it spawned.
+    extra = %{kind: :handle, owner: owner, from: from, ref: ref, heir: opts.heir}
 
     case start_spawn(state, request, extra) do
-      {:ok, ref, state} when control? ->
-        {:reply, {:ok, handle(ref, nil, nil, nil)}, state}
-
       {:ok, _ref, state} ->
         {:noreply, state}
 
@@ -1843,9 +1636,7 @@ defmodule Locus.Keeper do
         drain_timer: nil,
         exit: nil,
         pending: [],
-        inflight: [],
-        control_open: extra.kind == :control,
-        relay_open: false
+        inflight: []
       }
 
       {:ok, ref,
@@ -1854,15 +1645,13 @@ defmodule Locus.Keeper do
          | next_id: state.next_id + 1,
            requests: Map.put(state.requests, ref, entry),
            ids: Map.put(state.ids, id, ref),
-           tokens: Map.put(state.tokens, token, ref),
-           named: Map.put_new(state.named, request.place, ref)
+           tokens: Map.put(state.tokens, token, ref)
        }}
     end
   end
 
   # A place a spawn named is that spawn's now: cyfr-locus frees it at the
-  # spawn's release, whoever owned it, and a `give_way` of it reaches the
-  # spawn's owner (`state.named`).
+  # spawn's release, whoever owned it.
   defp named(state, place) do
     case Map.pop(state.places, place) do
       {nil, _places} ->
@@ -1906,9 +1695,6 @@ defmodule Locus.Keeper do
   defp on_reply({:error, id, _spawn_id, code}, state) when is_map_key(state.measures, id),
     do: measured(state, id, {:error, {:refused, code}})
 
-  defp on_reply({:error, id, _spawn_id, code}, state) when is_map_key(state.assigns, id),
-    do: assigned(state, id, {:error, {:refused, code}})
-
   # A place refused is no place: its caller hears the code.
   defp on_reply({:error, id, _spawn_id, code}, state) when is_map_key(state.places, id) do
     {entry, places} = Map.pop(state.places, id)
@@ -1916,8 +1702,6 @@ defmodule Locus.Keeper do
     if entry.from, do: GenServer.reply(entry.from, {:error, {:refused, code}})
     %{state | places: places}
   end
-
-  defp on_reply({:assigned, id}, state), do: assigned(state, id, :ok)
 
   defp on_reply({:placed, id, memory_bytes}, state) do
     case state.places[id] do
@@ -1937,27 +1721,6 @@ defmodule Locus.Keeper do
     unfollow(entry)
     if entry.from, do: GenServer.reply(entry.from, {:error, {:no_memory, held}})
     %{state | places: places}
-  end
-
-  # The keeper's ask, unasked for, that the idle runner of a place be
-  # released, reaches the process that follows the place: the owner of the
-  # spawn that named it, else the place's owner.
-  defp on_reply({:give_way, place}, state) do
-    case {state.named[place], state.places[place]} do
-      {ref, _place} when is_reference(ref) ->
-        with_request(state, ref, fn ref, entry ->
-          notify(entry, ref, {:give_way, place})
-          state
-        end)
-
-      {nil, %{owner: owner}} ->
-        Kernel.send(owner, {__MODULE__, {:place, place}, {:give_way, place}})
-        state
-
-      {nil, nil} ->
-        Logger.warning("[Locus.Keeper] the keeper asked a place it does not follow to give way")
-        state
-    end
   end
 
   defp on_reply({:error, id, _spawn_id, code}, state)
@@ -1991,7 +1754,7 @@ defmodule Locus.Keeper do
   defp on_reply({:exited, spawn_id, exit, memory}, state) do
     with_request(state, state.spawns[spawn_id], fn ref, entry ->
       case entry do
-        %{kind: kind, conn: conn} when kind in [:handle, :control] and conn != nil ->
+        %{kind: :handle, conn: conn} when conn != nil ->
           entry = %{entry | exit: exited(entry, exit, memory), ending: true}
           put_entry(state, ref, watch_drain(entry, ref))
 
@@ -2028,12 +1791,13 @@ defmodule Locus.Keeper do
     do: home_reply(state, id, {:packs, packs_state})
 
   # An `error` for a spawn this client does not follow is ignored, as is a
-  # refused resize: a spawn's size changes nothing of whom it belongs to.
+  # refused resize, since a spawn's size changes nothing of whom it belongs
+  # to, and a `give_way` or an `assigned`, which cyfr-locus sends the
+  # floor's role alone.
   defp on_reply(_reply, state), do: state
 
   # A run's caller hears the spawn's uid and pid; a long-lived spawn's
-  # caller is answered its handle, and the relay has its bound to attach; a
-  # spawn with a control channel, answered already, has its owner hear it.
+  # caller is answered its handle, and the relay has its bound to attach.
   defp spawned(%{kind: :run} = entry, ref, _spawn_id, uid, pid) do
     notify(entry, ref, {:spawned, uid, pid})
     entry
@@ -2048,14 +1812,9 @@ defmodule Locus.Keeper do
     %{entry | from: nil}
   end
 
-  defp spawned(%{kind: :control} = entry, ref, spawn_id, uid, pid) do
-    notify(entry, ref, {:spawned, spawn_id, uid, pid})
-    entry
-  end
-
   # Where cyfr-locus made the spawn before refusing it, its owner is told
   # its release follows: a long-lived spawn's caller is answered the handle
-  # it follows on, a run's caller and a runner's owner hear so.
+  # it follows on, and a run's caller hears so.
   defp refused(%{kind: :run} = entry, ref, code, nil), do: notify(entry, ref, {:error, code})
 
   defp refused(%{kind: :run} = entry, ref, code, _made),
@@ -2066,12 +1825,6 @@ defmodule Locus.Keeper do
 
   defp refused(%{kind: :handle, from: from}, _ref, code, made) when from != nil,
     do: GenServer.reply(from, {:error, {:refused, code, made}})
-
-  defp refused(%{kind: :control} = entry, ref, code, nil),
-    do: notify(entry, ref, {:refused, code})
-
-  defp refused(%{kind: :control} = entry, ref, code, made),
-    do: notify(entry, ref, {:refused, code, made.spawn_id})
 
   defp refused(_entry, _ref, _code, _made), do: :ok
 
@@ -2089,8 +1842,6 @@ defmodule Locus.Keeper do
   # A long-lived spawn's owner hears the exit as `Locus.Launcher` spells it.
   defp exited(%{kind: :handle}, {:status, code}, memory), do: {:exited, code, nil, memory}
   defp exited(%{kind: :handle}, {:signal, signal}, memory), do: {:exited, nil, signal, memory}
-
-  defp exited(%{kind: :control}, exit, memory), do: {:exited, exit, memory}
 
   # A measure or a report under an id of its own, settled by the reply
   # that names it (measured/3).
@@ -2121,19 +1872,6 @@ defmodule Locus.Keeper do
       {{_ref, from}, measures} ->
         GenServer.reply(from, answer)
         %{state | measures: measures}
-    end
-  end
-
-  # A reply settles the one assign it names; one whose caller stopped
-  # waiting reaches no one.
-  defp assigned(state, id, answer) do
-    case Map.pop(state.assigns, id) do
-      {nil, _assigns} ->
-        state
-
-      {from, assigns} ->
-        GenServer.reply(from, answer)
-        %{state | assigns: assigns}
     end
   end
 
@@ -2215,10 +1953,6 @@ defmodule Locus.Keeper do
         %{conn: nil} ->
           retired(state, ref, entry)
 
-        %{kind: :control, conn: conn} ->
-          state = state |> drain(ref, conn) |> conn_gone(conn)
-          retired(state, ref, state.requests[ref])
-
         %{kind: :handle, conn: conn} ->
           %{
             put_entry(state, ref, %{entry | released: true})
@@ -2243,25 +1977,6 @@ defmodule Locus.Keeper do
     entry = watch_drain(%{entry | conn: conn, writer: writer(conn, ref), attached: true}, ref)
     state = %{put_entry(state, ref, entry) | conns: Map.put(state.conns, conn, ref)}
     put_entry(state, ref, write_held(entry))
-  end
-
-  # The control bytes held for the runner go first, each answered to its
-  # caller once written, then the zero-length frame that opens the relay
-  # stream and ends nothing: the keeper sends none of the runner's relay
-  # bytes before it.
-  defp control_attached(state, ref, entry, conn) do
-    :ok = hold(conn)
-    notify(entry, ref, :attached)
-    entry = %{entry | conn: conn, writer: writer(conn, ref), attached: true, relay_open: true}
-    entry = watch_drain(entry, ref)
-    state = %{put_entry(state, ref, entry) | conns: Map.put(state.conns, conn, ref)}
-
-    entry =
-      entry
-      |> write_held()
-      |> write(nil, :control, [KeeperProtocol.end_frame(:relay)])
-
-    put_entry(state, ref, entry)
   end
 
   # A held connection is read one read at a time, of at most one frame
@@ -2375,11 +2090,10 @@ defmodule Locus.Keeper do
   # ————— writes —————
 
   # At most this many callers' writes wait for one connection at once,
-  # held before its relay attaches or handed to its writer: a runner's
-  # control writer, its relay's and the two frames the client writes
-  # itself, a session's caller and the one before it that timed out. A
-  # write past them is refused at once, so callers that time out and come
-  # again pile nothing up behind a relay that does not read.
+  # held before its relay attaches or handed to its writer, a session's
+  # caller and the one before it that timed out among them. A write past
+  # them is refused at once, so callers that time out and come again pile
+  # nothing up behind a relay that does not read.
   @max_waiting_writes 4
 
   # A write made before the relay attaches waits for it with its caller.
@@ -2439,7 +2153,7 @@ defmodule Locus.Keeper do
     receive do
       {:write, from, kind, frames, by} ->
         result = if waited?(from, by), do: write_frames(conn, frames), else: :gone
-        if from != nil and result != :gone, do: GenServer.reply(from, written(kind, result))
+        if result != :gone, do: GenServer.reply(from, written(kind, result))
         Kernel.send(server, {:wrote, ref, from, result})
         write_loop(server, watch, ref, conn)
 
@@ -2451,15 +2165,13 @@ defmodule Locus.Keeper do
     end
   end
 
-  # A write with no caller is the client's own; one whose caller still
-  # waits is made.
-  defp waited?(nil, _by), do: true
+  # A write whose caller still waits is made.
   defp waited?({pid, _tag}, by), do: Process.alive?(pid) and now() < by
 
   defp refuse_waiting do
     receive do
       {:write, from, kind, _frames, _by} ->
-        if from, do: GenServer.reply(from, written(kind, {:error, :closed}))
+        GenServer.reply(from, written(kind, {:error, :closed}))
         refuse_waiting()
     after
       0 -> :ok
@@ -2482,16 +2194,12 @@ defmodule Locus.Keeper do
 
   defp written(_kind, :ok), do: :ok
   defp written(:stdin, {:error, _reason}), do: {:error, :stdin_closed}
-  defp written(_kind, {:error, reason}), do: {:error, reason}
 
   # A caller's write is handed to the writer with the instant its call
   # gives up, and is the entry's to answer until the writer says it is.
   defp write(%{writer: writer} = entry, from, kind, frames) when is_list(frames) do
     Kernel.send(writer, {:write, from, kind, frames, now() + @channel_send_timeout_ms})
-
-    if from,
-      do: %{entry | inflight: entry.inflight ++ [{from, kind}]},
-      else: entry
+    %{entry | inflight: entry.inflight ++ [{from, kind}]}
   end
 
   defp stop_writer(%{writer: writer}) when is_pid(writer), do: Kernel.send(writer, :stop)
@@ -2536,14 +2244,12 @@ defmodule Locus.Keeper do
 
   # One read's frames reach the owner as one message a stream, in the
   # order the streams first come, each with that stream's payloads of the
-  # read joined, then the ends of streams the read carried: a read of the
-  # smallest frames costs the owner its bytes, never a message a frame.
-  # Every held spawn's relay carries its stdout and stderr; a spawn with a
-  # control channel's also carries the control stream and the relay
-  # stream. A frame on any other stream is its fault, after what came
+  # read joined: a read of the smallest frames costs the owner its bytes,
+  # never a message a frame. Every held spawn's relay carries its stdout
+  # and stderr; a frame on any other stream is its fault, after what came
   # before it.
   defp held_frames(state, ref, conn, entry, frames) do
-    {verdict, entry, pieces, ends} = gather(entry, frames, [], [])
+    {verdict, pieces} = gather(frames, [])
 
     entry =
       pieces
@@ -2552,22 +2258,19 @@ defmodule Locus.Keeper do
         hand_over(entry, ref, {stream, IO.iodata_to_binary(Enum.reverse(payloads))})
       end)
 
-    entry = Enum.reduce(Enum.reverse(ends), entry, &notify_entry(&2, ref, &1))
-
     case verdict do
       :ok -> put_entry(state, ref, entry)
       :fault -> relay_fault(put_entry(state, ref, entry), ref, conn)
     end
   end
 
-  defp gather(entry, [], pieces, ends), do: {:ok, entry, pieces, ends}
+  defp gather([], pieces), do: {:ok, pieces}
 
-  defp gather(entry, [{stream, payload} | frames], pieces, ends) do
-    case held_frame(entry, stream, payload) do
-      :skip -> gather(entry, frames, pieces, ends)
-      {:piece, stream} -> gather(entry, frames, piece(pieces, stream, payload), ends)
-      {:end, entry, event} -> gather(entry, frames, pieces, [event | ends])
-      :fault -> {:fault, entry, pieces, ends}
+  defp gather([{stream, payload} | frames], pieces) do
+    case held_frame(stream, payload) do
+      :skip -> gather(frames, pieces)
+      {:piece, stream} -> gather(frames, piece(pieces, stream, payload))
+      :fault -> {:fault, pieces}
     end
   end
 
@@ -2578,23 +2281,9 @@ defmodule Locus.Keeper do
     end
   end
 
-  defp held_frame(_entry, stream, "") when stream in [:stdout, :stderr], do: :skip
-
-  defp held_frame(_entry, stream, _payload) when stream in [:stdout, :stderr],
-    do: {:piece, stream}
-
-  defp held_frame(%{kind: :control, control_open: true} = entry, :control, ""),
-    do: {:end, %{entry | control_open: false}, :control_closed}
-
-  defp held_frame(%{kind: :control}, :control, ""), do: :skip
-  defp held_frame(%{kind: :control}, :control, _payload), do: {:piece, :control}
-
-  defp held_frame(%{kind: :control, relay_open: true} = entry, :relay, ""),
-    do: {:end, %{entry | relay_open: false}, :relay_closed}
-
-  defp held_frame(%{kind: :control}, :relay, ""), do: :skip
-  defp held_frame(%{kind: :control}, :relay, _payload), do: {:piece, :relay}
-  defp held_frame(_entry, _stream, _payload), do: :fault
+  defp held_frame(stream, "") when stream in [:stdout, :stderr], do: :skip
+  defp held_frame(stream, _payload) when stream in [:stdout, :stderr], do: {:piece, stream}
+  defp held_frame(_stream, _payload), do: :fault
 
   defp notify_entry(entry, ref, event) do
     notify(entry, ref, event)
@@ -2612,30 +2301,15 @@ defmodule Locus.Keeper do
   defp hand_over(entry, _ref, _event), do: entry
 
   # A relay at fault has its connection closed, and what follows is read
-  # from the state without it. A long-lived spawn is released with no
-  # grace; a spawn with a control channel's owner hears the fault after
-  # the channel's and the relay's close, and releasing it is the owner's.
+  # from the state without it: the long-lived spawn is released with no
+  # grace.
   defp relay_fault(state, ref, conn) do
     :gen_tcp.close(conn)
-    state = conn_gone(state, conn)
-
-    case state.requests[ref] do
-      nil ->
-        state
-
-      %{kind: :control} = entry ->
-        notify(entry, ref, {:error, :relay_protocol})
-        state
-
-      _held ->
-        release_spawn(state, ref, 0)
-    end
+    state |> conn_gone(conn) |> release_spawn(ref, 0)
   end
 
-  # The relay's connection is gone: a spawn with a control channel has its
-  # owner hear the channel and the relay closed, each once, and a held
-  # exit follows what the connection carried; a spawn already retired is
-  # done.
+  # The relay's connection is gone: a held exit follows what the
+  # connection carried; a spawn already retired is done.
   defp conn_gone(state, conn) do
     {ref, conns} = Map.pop(state.conns, conn)
     state = %{state | conns: conns}
@@ -2647,24 +2321,12 @@ defmodule Locus.Keeper do
     with_request(state, ref, fn ref, entry ->
       stop_writer(entry)
       entry = %{entry | conn: nil, frames: "", owed: 0, owing_since: nil}
-      entry = if entry.kind == :control, do: streams_closed(entry, ref), else: entry
       entry = if entry.exit, do: %{notify_entry(entry, ref, entry.exit) | exit: nil}, else: entry
 
       if entry.released,
         do: retired(put_entry(state, ref, entry), ref, entry),
         else: put_entry(state, ref, entry)
     end)
-  end
-
-  defp streams_closed(entry, ref) do
-    entry =
-      if entry.control_open,
-        do: notify_entry(%{entry | control_open: false}, ref, :control_closed),
-        else: entry
-
-    if entry.relay_open,
-      do: notify_entry(%{entry | relay_open: false}, ref, :relay_closed),
-      else: entry
   end
 
   # ————— the requests —————
@@ -2719,22 +2381,12 @@ defmodule Locus.Keeper do
     %{
       state
       | requests: requests,
-        named: unnamed(state.named, entry.place, ref),
         ids: Map.delete(state.ids, entry.id),
         spawns:
           if(entry.spawn_id, do: Map.delete(state.spawns, entry.spawn_id), else: state.spawns),
         tokens: Map.delete(state.tokens, entry.token),
         conns: if(entry.conn, do: Map.delete(state.conns, entry.conn), else: state.conns)
     }
-  end
-
-  # The place index without `place`'s entry, where that entry is the
-  # request `ref`'s.
-  defp unnamed(named, place, ref) do
-    case named do
-      %{^place => ^ref} -> Map.delete(named, place)
-      _another_or_none -> named
-    end
   end
 
   # A release is written once: a second asks for nothing more of cyfr-locus,

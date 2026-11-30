@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-defmodule Locus.Runtime.TimeoutTest do
+defmodule Cyfr.TimeoutTest do
   use ExUnit.Case, async: false
 
   alias Opus.{Dispatch, Provider}
@@ -12,7 +12,7 @@ defmodule Locus.Runtime.TimeoutTest do
   @spin_node "reagent:local.spin"
   @spin_ref "reagent:local.spin:0.1.0"
   # A reagent whose compute never returns: only the run's own timeout ends it.
-  @spin_wasm Path.expand("../../../../locus/test/support/runtime/test_wasm/spin.wasm", __DIR__)
+  @spin_wasm Path.expand("../../../../../tests/wasm/spin.wasm", __DIR__)
 
   setup tags do
     # Use a test-specific base path to avoid state leaking between tests

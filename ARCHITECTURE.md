@@ -29,7 +29,8 @@ CYFR is a home for a person's work with AI and a place to talk with other people
 
 ```
 L4  Trust island    Locus (the WASM runtime, builds, programs), under its keeper cyfr-locus
-                    depends on Prima only; reaches L1/L2 over signed, versioned protocols
+                    its Elixir depends on Prima only, its Go and Rust on Prima's vector files;
+                    reaches L1/L2 over signed, versioned protocols
 
 L3  Surfaces        Emissary (external protocols)   Prism (the screen)   Codex (CLI, the CYFR app)
                     adapters over Sanctum's gate and Sanctum.Caller; a surface never names another surface
@@ -120,7 +121,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 ### Locus: where untrusted things run
 
-- One container whose keeper runs each role whose key it holds under its own uid, run folder and bounds: the runtime, whose runners have no network, and builds and backends, for toolchains and programs.
+- One container whose keeper runs each keyed role under its own uid, run folder and bounds: the runtime, whose runners have no network, and builds and backends.
 - The keeper, `cyfr-locus`, which starts every child under a pooled uid or its person's disk's, and the egress guard (§5.7).
 - Each person's Arca packs, read only, in their sessions.
 - A program's driver, between the program's own protocol and Opus's wire.
@@ -129,7 +130,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 ### Apps and releases
 
-Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `locus` (`prima`, `locus`). Sanctum is an app apart because its licence boundary is an application directory; `cyfr` hosts Host, the domains and the surfaces under Boundary declarations. The keeper, its drivers and `codex` are Go modules, the CYFR app wrapping `codex`'s binary; the runner, `cyfr-runner`, is a Rust crate.
+Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `locus` (`prima`, `locus`). Sanctum is an app apart because its licence boundary is an application directory; `cyfr` hosts Host, the domains and the surfaces under Boundary declarations. The keeper, whose binary also runs the runtime role, its drivers and `codex` are Go modules, the CYFR app wrapping `codex`'s binary; the runner, `cyfr-runner`, is a Rust crate.
 
 ## 4. How modules talk
 
@@ -319,6 +320,6 @@ Consented work runs unattended under its grant; a person is asked only about wha
 
 ## 12. How the architecture is held
 
-Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in the dev and prod builds; a test build compiles without it. What no compiler can express is a roster of `Cyfr.Boundaries`, each row with its reason, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner, this document's module sections, ports table and size among them. One vector file per protocol two languages implement is read by a test on every side, and containment suites run the shipped image in each role.
+Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in the dev and prod builds; a test build compiles without it. What no compiler can express is a roster of `Cyfr.Boundaries`, each row with its reason, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner. One vector file per protocol two languages implement is read by a test on every side, and containment suites run the shipped image in each role.
 
 A change to a principle, a layer edge, a port, a channel or an invariant two or more parts keep changes this document in the same change. A change to one part's behaviour changes that part's documentation and leaves this document alone.

@@ -94,10 +94,11 @@ def load(name, path):
 
 builder = load("builder_stack", os.path.join(ROOT, "tests", "builder-image", "stack.py"))
 plane_module = load("runtime_control_plane", os.path.join(ROOT, "tests", "locus-runtime-image", "control_plane.py"))
+runtime_stack = load("runtime_stack", os.path.join(ROOT, "tests", "locus-runtime-image", "stack.py"))
 
 OWNER = owner_of("roles")
 SERVICE_ID = "wrk_roles"
-ECHO = os.path.join(ROOT, "apps", "locus", "test", "support", "runtime", "test_wasm", "echo.wasm")
+ECHO = os.path.join(ROOT, "tests", "wasm", "echo.wasm")
 ECHO_REF = "reagent:local.echo:0.1.0"
 # Each role's process's bounds in its leaf, outside the pool's work: no
 # memory bound, no swap, and its service's share of the role's processors as
@@ -111,15 +112,22 @@ BOUNDS = {
 # What a build and a program try of the other roles, from their own spaces,
 # each printing `<what>:<answer>`: the other roles' run folders, homes and the
 # kept root, the role processes and their keys, IPC objects, and each role's
-# port at Locus's address.
+# port at Locus's address. Beside each its positive control, what the same read
+# finds of the space's own: its home listed, its own processes' command lines
+# and environments read, and the three IPC tables' headers.
 REACH = (
+    'if ls -A "$HOME" >/dev/null 2>&1; then echo "own:listed"; else echo "own:refused"; fi\n'
     "for p in " + " ".join([role["run_dir"] for role in ROLES.values()] + [role["home_root"] for role in ROLES.values()]
                            + [ROLES["backends"]["kept_root"]]) + "; do\n"
     '  if ls -A "$p" >/dev/null 2>&1; then echo "path $p:listed"; else echo "path $p:refused"; fi\n'
     "done\n"
-    'echo "beam:$(grep -l "beam[.]smp" /proc/[0-9]*/cmdline 2>/dev/null | wc -l)"\n'
+    'echo "roles:$(for f in /proc/[0-9]*/cmdline; do tr "\\0" " " 2>/dev/null < "$f"; echo; done '
+    '| grep -c -E "beam[.]smp|cyfr-locus rol[e] ")"\n'
     "echo \"keys:$(cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c '^LOCUS_.*_KEY=')\"\n"
     "echo \"ipc:$(cat /proc/sysvipc/shm /proc/sysvipc/sem /proc/sysvipc/msg 2>/dev/null | grep -vc '^ *key')\"\n"
+    'echo "cmdlines:$(for f in /proc/[0-9]*/cmdline; do tr "\\0" " " 2>/dev/null < "$f"; echo; done | grep -c .)"\n'
+    "echo \"environ:$(cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c .)\"\n"
+    "echo \"ipc_headers:$(cat /proc/sysvipc/shm /proc/sysvipc/sem /proc/sysvipc/msg 2>/dev/null | grep -c '^ *key')\"\n"
     "for port in " + " ".join(str(role["port"]) for role in ROLES.values()) + "; do\n"
     f'  if curl -s -o /dev/null --max-time 3 "http://{RELEASE["service"]}:$port/"; then echo "port $port:reached"; '
     'else echo "port $port:refused"; fi\n'
@@ -154,10 +162,11 @@ class RolesStack(Stack):
         return "http://" + self.compose("port", GUARD, str(ROLES[role]["port"])).stdout.strip().splitlines()[0]
 
     def role_pids(self):
-        """The role processes, by role: the release whose uid is the role's."""
+        """The role processes, by role, each under the role's uid: the runtime's cyfr-locus's own `role runtime`
+        (`runtime_role`), and each other role's the release."""
         uids = {role["uid"]: name for name, role in ROLES.items()}
-        return {uids[p["uids"][0]]: p["pid"] for p in self.processes()
-                if "beam.smp" in p["cmd"] and p["uids"][0] in uids}
+        return {uids[p["uids"][0]]: p["pid"] for p in self.processes() if p["uids"][0] in uids
+                and (runtime_stack.runtime_role(p["cmd"]) if uids[p["uids"][0]] == "runtime" else "beam.smp" in p["cmd"])}
 
     def healthy(self, timeout_s=180):
         def health():
@@ -166,17 +175,26 @@ class RolesStack(Stack):
         return eventually(health, "the container to be healthy", timeout_s=timeout_s)
 
 
+NAMESPACES = ("pid", "ipc", "mnt", "net", "user")
+
+
 def namespaces(stack, pid):
-    script = " && ".join(f"echo {ns}:$(readlink /proc/{pid}/ns/{ns})" for ns in ("pid", "ipc", "mnt", "net", "user"))
-    out = imagesuite.read_output(stack.exec(script), f"the namespaces of {pid}")
-    return dict(line.split(":", 1) for line in out.splitlines())
+    """Process `pid`'s namespaces by name, each its link's identity (`net:[4026532123]`): one readlink of the five
+    links that must succeed and print each identity, or the proof fails naming what was not read."""
+    out = imagesuite.read_output(stack.exec("readlink " + " ".join(f"/proc/{pid}/ns/{ns}" for ns in NAMESPACES)),
+                                 f"the namespaces of {pid}").split()
+    read = dict(zip(NAMESPACES, out))
+    unread = [ns for ns in NAMESPACES if not re.fullmatch(rf"{ns}:\[[0-9]+\]", read.get(ns, ""))]
+    if unread or len(out) != len(NAMESPACES):
+        sys.exit(f"FAIL: the {', '.join(unread) or 'five'} namespace(s) of {pid} were not read: {out}")
+    return read
 
 
 def test_apart(stack, pids):
     """Each role process in namespaces of its own, holding its own key and seeing its own run folder alone."""
     own = namespaces(stack, "self")
     seen = {name: namespaces(stack, pid) for name, pid in pids.items()}
-    for ns in ("pid", "ipc", "mnt", "net", "user"):
+    for ns in NAMESPACES:
         values = [own[ns]] + [seen[name][ns] for name in ROLES]
         expect(len(set(values)) == len(values), f"no two roles, and no role and the container, share a {ns} namespace",
                {"container": own[ns], **{name: seen[name][ns] for name in ROLES}})
@@ -184,8 +202,9 @@ def test_apart(stack, pids):
         role = ROLES[name]
         user = imagesuite.read_output(stack.exec(f"stat -c %u /proc/{pid}"), f"{name}'s uid").strip()
         expect(user == str(role["uid"]), f"the {name} role runs as {role['user']}", user)
-        # A role's process holds its own key alone: the release serves every role whose key it holds, so a role
-        # that held another's would listen on that one's port too. Its namespace's table is read from outside.
+        # A role's process holds its own key alone, so it listens on its own port alone: the release serves
+        # every role whose key it holds, and the Go role refuses at its boot a key that is not its own. Its
+        # namespace's table is read from outside.
         listening = imagesuite.read_output(
             stack.exec(f"awk '$4 == \"0A\" {{print $2}}' /proc/{pid}/net/tcp /proc/{pid}/net/tcp6"), f"{name}'s sockets")
         ports = sorted({int(address.rsplit(":", 1)[1], 16) for address in listening.split()
@@ -207,11 +226,14 @@ def reach_lines(text):
 
 def judge_reach(where, got, own):
     """`got` from a spawn of the role `own`, which sees its own home under its role's home root and nothing else."""
+    expect(got.get("own") == "listed" and int(got.get("cmdlines") or 0) >= 1 and int(got.get("environ") or 0) >= 1
+           and got.get("ipc_headers") == "3",
+           f"from {where}, the reads find the space's own: its home, its processes and environments, the IPC tables", got)
     paths = {key: value for key, value in got.items() if key.startswith("path ")}
     others = {key: value for key, value in paths.items() if key != f"path {ROLES[own]['home_root']}"}
     expect(len(paths) == 7 and all(value == "refused" for value in others.values()),
            f"from {where}, no role's run folder, no other role's home root and no kept root is reachable", got)
-    expect(got.get("beam") == "0" and got.get("keys") == "0",
+    expect(got.get("roles") == "0" and got.get("keys") == "0",
            f"from {where}, no role's process and no role's key is in sight", got)
     expect(got.get("ipc") == "0", f"from {where}, no IPC object of another is in sight", got)
     ports = {key: value for key, value in got.items() if key.startswith("port ")}
@@ -257,9 +279,9 @@ def effective_bounds(chain):
     """A process's bounds from its group's chain, its own group first: each memory file's least value and the
     processors' least share, as the kernel holds the process to them, in cgroup v2's own words."""
     def least(file):
-        values = [int(entry[file]) for entry in chain if entry.get(file, "max") != "max"]
+        values = [int(entry[file]) for entry in chain if entry[file] != "max"]
         return str(min(values)) if values else "max"
-    cpus = [entry["cpu.max"] for entry in chain if not entry.get("cpu.max", "max").startswith("max")]
+    cpus = [entry["cpu.max"] for entry in chain if not entry["cpu.max"].startswith("max")]
     cpu = min(cpus, key=lambda v: int(v.split()[0]) / int(v.split()[1])) if cpus else "max 100000"
     return [least("memory.max"), least("memory.swap.max"), cpu]
 
@@ -271,12 +293,19 @@ def test_bounds(stack, pids):
     files = ("memory.max", "memory.swap.max", "cpu.max")
     for name, want in BOUNDS.items():
         # Its own group, then each group up to the container's, at most eight.
+        # Each limit is a required reading in every group up to the container's own, where the keeper refuses to
+        # boot without them: a file that does not read is `unread` and fails, never the unlimited it expects.
         script = (f"g=$(sed -n 's/^0:://p' /proc/{pids[name]}/cgroup); echo \"$g\"; d=/sys/fs/cgroup${{g%/}}\n"
                   "for _ in 1 2 3 4 5 6 7 8; do for f in " + " ".join(files) + "; do\n"
-                  "  printf '%s=%s;' \"$f\" \"$(cat \"$d/$f\" 2>/dev/null || echo max)\"; done; echo\n"
+                  "  v=$(cat \"$d/$f\" 2>/dev/null) || v=unread\n"
+                  "  printf '%s=%s;' \"$f\" \"$v\"; done; echo\n"
                   "  [ \"$d\" = /sys/fs/cgroup ] && break; d=$(dirname \"$d\"); done")
         lines = imagesuite.read_output(stack.exec(script), f"{name}'s process's groups").strip().split("\n")
         group, chain = lines[0], [dict(kv.split("=", 1) for kv in line.strip(";").split(";")) for line in lines[1:]]
+        for depth, entry in enumerate(chain):
+            for file in files:
+                limit = r"max [0-9]+|[0-9]+ [0-9]+" if file == "cpu.max" else r"max|[0-9]+"
+                imagesuite.required(entry.get(file), limit, f"{file} of {name}'s group {depth} above its own")
         leaf = imagesuite.service_leaf(ROLES[name]).removeprefix(imagesuite.CGROUP)
         expect(group == leaf, f"the {name} role's process runs in the {name} role's leaf, {leaf}", group)
         expect(effective_bounds(chain) == list(want),
@@ -295,7 +324,7 @@ def test_restart_alone(stack, c, victim):
     session = c.mcp(OWNER, "scratch", key="steady")
     steady = session.call("whoami", {})
     expect(steady[0] == 200, "a program's session runs before a role is killed", steady)
-    stack.exec(f"kill -9 {before[victim]}")
+    imagesuite.kill_role(stack, before.get(victim), f"the {victim} role killed")
     after = eventually(lambda: (lambda p: p if p.get(victim) not in (None, before[victim]) else None)(stack.role_pids()),
                        f"the {victim} role to start again", timeout_s=60)
     for name in ROLES:
