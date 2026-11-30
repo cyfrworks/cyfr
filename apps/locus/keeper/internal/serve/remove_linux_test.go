@@ -555,10 +555,9 @@ func (k *keeper) homeAnswerOf(t *testing.T, id, athanor string) map[string]any {
 	return k.homeAnswer(t, id)
 }
 
-// A kept spawn whose start found its disk just before the removal's mark is
-// waited for under its home's lock, reads the mark again where it would be
-// held and is refused, so none of its processes, nor any other of the
-// disk's uid, outlives the answer removed.
+// A kept spawn whose start found its disk just before the removal's mark
+// reads it again where it would be held and is refused, so none of its
+// processes, nor any other of the disk's uid, outlives the answer removed.
 func TestAStartThatFoundTheDiskBeforeItsMarkLeavesNoProcessOfItsUID(t *testing.T) {
 	k := keptKeeper(t)
 	path := k.keptPath("vlt_one")
@@ -655,5 +654,69 @@ func TestAPooledStartClaimedBeforeTheMarkIsRefusedAndFinishesTheRemoval(t *testi
 	})
 	if c, err := procfs.ScanUID("/proc", testKeptFirst, 0); err != nil || c.Live != 0 {
 		t.Fatalf("a process of the removed disk's uid outlived the removal: %+v %v", c, err)
+	}
+}
+
+// A home's making that found the person's disk before the removal's mark,
+// recorded on it and waiting for the uid's lock, is waited for under its
+// home's lock before anything of the person is touched, so it never makes
+// a folder on a disk already removed: it is answered first, and its home
+// goes with the disk.
+func TestAHomeMakeThatFoundTheDiskBeforeItsMarkIsWaitedFor(t *testing.T) {
+	k := keptKeeper(t)
+	k.share("ath_one", "vlt_one", "vlt_two")
+	if r := k.homeRequest(t, protocol.TypeHomeMake, "m1", k.keptPath("vlt_one"), testKeptFirst); r["type"] != protocol.TypeHomeMade {
+		t.Fatalf("home_make: %v", r)
+	}
+	lock := k.s.keptLock(testKeptFirst)
+	lock.Lock()
+	var once sync.Once
+	unlock := func() { once.Do(lock.Unlock) }
+	t.Cleanup(unlock)
+	go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMake, ID: "m2", Home: "vlt_two", Athanor: "ath_one"})
+	recorded := func(home string) bool {
+		k.s.mu.Lock()
+		defer k.s.mu.Unlock()
+		return k.s.homeDisk[home] != ""
+	}
+	eventually(t, "the second home's making waiting for its uid's lock", func() bool { return recorded("vlt_two") })
+	var ended sync.Once
+	endedAt := make(chan struct{})
+	k.s.removalStep = func(step string) {
+		if step == "ended" {
+			ended.Do(func() { close(endedAt) })
+		}
+	}
+	go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeDiskRemove, ID: "d1", Athanor: "ath_one"})
+	// The removal waits at the making's home's lock, beside the making
+	// itself, or it has passed it and ended the person's work.
+	waiting := func() bool {
+		k.s.mu.Lock()
+		defer k.s.mu.Unlock()
+		l := k.s.homeOps["vlt_two"]
+		return l != nil && l.refs == 2
+	}
+	eventually(t, "the removal at the making's home or past it", func() bool {
+		select {
+		case <-endedAt:
+			return true
+		default:
+		}
+		return waiting()
+	})
+	select {
+	case <-endedAt:
+		t.Fatal("the removal ended the person's work while a making of theirs that found the disk before the mark was under way")
+	default:
+	}
+	unlock()
+	if made := k.reply(t); made["id"] != "m2" || made["type"] != protocol.TypeHomeMade {
+		t.Fatalf("the making that found the disk before the mark answered %v, want it first", made)
+	}
+	if answer := k.homeAnswer(t, "d1"); answer["state"] != protocol.DiskRemoved {
+		t.Fatalf("the removal answered %v", answer)
+	}
+	if !gone(k.s.cfg.Kept.DiskPath("ath_one")) || recordOf(k.s.cfg.Kept, "ath_one") != nil || recorded("vlt_two") {
+		t.Fatal("the removed disk, its record or the made home stayed")
 	}
 }
