@@ -521,4 +521,62 @@ defmodule Sanctum.Gate.ProviderTest do
         |> Map.update!("required", &["action" | &1])
     end
   end
+
+  describe "handle/3 - tools list for a component_ref" do
+    setup do
+      Arca.Cache.init()
+      test_path = Path.join(System.tmp_dir!(), "tools_list_ref_#{:rand.uniform(1_000_000)}")
+      on_exit(fn -> File.rm_rf!(test_path) end)
+      Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+
+      {:ok, ctx: Sanctum.TestContext.local()}
+    end
+
+    defp register!(ctx, type, name, extra) do
+      unit =
+        Arca.Test.UnitFixtures.tenant_component!(ctx, type, "local", name, "1.0.0",
+          manifest:
+            Map.merge(
+              %{"name" => name, "type" => type, "version" => "1.0.0", "publisher" => "local"},
+              extra
+            ),
+          wasm: Cyfr.Test.Guests.wasm(type)
+        )
+
+      {:ok, _row} = Compendium.Registry.register_from_arca(ctx, unit)
+    end
+
+    defp tools_list(ctx, args),
+      do: SystemProvider.handle("tools", ctx, Map.put(args, "action", "list"))
+
+    test "the in-chain view of a reference narrows by its caps.tools, not its kind", %{ctx: ctx} do
+      register!(ctx, "catalyst", "tool-caller", %{"caps" => %{"tools" => ["storage.read"]}})
+      register!(ctx, "formula", "quiet-flow", %{})
+
+      {:ok, %{tools: all}} = tools_list(ctx, %{})
+      in_chain = Sanctum.Catalog.in_chain_view(all)
+      assert in_chain != all
+
+      caller = "catalyst:local.tool-caller:1.0.0"
+
+      assert tools_list(ctx, %{"component_ref" => caller}) ==
+               {:ok, %{tools: in_chain, component_ref: caller, filtered: true}}
+
+      quiet = "formula:local.quiet-flow"
+
+      assert tools_list(ctx, %{"component_ref" => quiet}) ==
+               {:ok,
+                %{tools: all, component_ref: quiet, component_type: "formula", filtered: false}}
+    end
+
+    test "a reference the athanor holds no row for has no view", %{ctx: ctx} do
+      absent = "formula:local.absent:1.0.0"
+
+      assert tools_list(ctx, %{"component_ref" => absent}) ==
+               {:error, {:not_found, {:component, absent}}}
+
+      assert {:error, "Invalid component_ref: " <> _reason} =
+               tools_list(ctx, %{"component_ref" => "absent"})
+    end
+  end
 end
