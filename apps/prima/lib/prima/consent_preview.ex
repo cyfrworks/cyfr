@@ -48,7 +48,7 @@ defmodule Prima.ConsentPreview do
       program's `folder`, `hosts` and `home_max_bytes`, each but its
       folder absent when unset
       (`Prima.Authority.Blob.server_record?/1`). One row per server.
-    * `limits` — the seven fields of `Prima.Limits`, as `Prima.Limits.to_map/1` writes them.
+    * `limits` — the six fields of `Prima.Limits`, as `Prima.Limits.to_map/1` writes them.
     * `frame` — a tincture's `capabilities`, `placement` (`canvas` for a
       desktop, one that declares the `tincture.desktop` block; absent for the
       shell's default) and `background`.

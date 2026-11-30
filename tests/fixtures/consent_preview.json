@@ -344,7 +344,6 @@
         "narrowed": true,
         "node": "reagent:local.weather",
         "values": {
-          "batch_timeout": "5m",
           "max_concurrent_tasks": 4,
           "max_memory_bytes": 67108864,
           "max_request_size": 1048576,
@@ -882,7 +881,6 @@
             "narrowed": true,
             "node": "reagent:local.weather",
             "values": {
-              "batch_timeout": "5m",
               "max_concurrent_tasks": 4,
               "max_memory_bytes": 67108864,
               "max_request_size": 1048576,
@@ -1392,7 +1390,6 @@
             "narrowed": true,
             "node": "reagent:local.weather",
             "values": {
-              "batch_timeout": "5m",
               "max_concurrent_tasks": 4,
               "max_memory_bytes": 67108864,
               "max_request_size": 1048576,
@@ -1419,7 +1416,6 @@
             "narrowed": true,
             "node": "reagent:local.weather",
             "values": {
-              "batch_timeout": "5m",
               "max_concurrent_tasks": 4,
               "max_memory_bytes": 67108864,
               "max_request_size": 1048576,

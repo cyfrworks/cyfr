@@ -2971,7 +2971,6 @@ func (args *ProfileCommitArgsDecisionsSubsetItemStorage) UnmarshalJSON(data []by
 }
 
 type ProfileCommitArgsDecisionsSubsetItemLimits struct {
-	BatchTimeout       Field[string]                                              `json:"batch_timeout,omitzero"`
 	MaxConcurrentTasks Field[int]                                                 `json:"max_concurrent_tasks,omitzero"`
 	MaxMemoryBytes     Field[int]                                                 `json:"max_memory_bytes,omitzero"`
 	MaxRequestSize     Field[int]                                                 `json:"max_request_size,omitzero"`
@@ -3333,7 +3332,6 @@ func (args *ProfilePreviewArgsDecisionsSubsetItemStorage) UnmarshalJSON(data []b
 }
 
 type ProfilePreviewArgsDecisionsSubsetItemLimits struct {
-	BatchTimeout       Field[string]                                               `json:"batch_timeout,omitzero"`
 	MaxConcurrentTasks Field[int]                                                  `json:"max_concurrent_tasks,omitzero"`
 	MaxMemoryBytes     Field[int]                                                  `json:"max_memory_bytes,omitzero"`
 	MaxRequestSize     Field[int]                                                  `json:"max_request_size,omitzero"`

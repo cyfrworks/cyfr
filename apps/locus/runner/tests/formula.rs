@@ -34,7 +34,7 @@ fn formula(steps: &[(&str, Value)]) -> Job {
         .map(|(name, arg)| json!({"fn": name, "arg": arg}))
         .collect();
     let mut job = Job::new("formula", PROBE, &json!({ "steps": steps }).to_string())
-        .bound(json!({"max_concurrent_tasks": 4, "batch_timeout": "30s"}));
+        .bound(json!({"max_concurrent_tasks": 4}));
     job.intercepted = vec!["execution.run".to_owned()];
     job
 }
@@ -1003,7 +1003,10 @@ fn a_task_is_awaited_polled_and_cancelled_and_one_given_up_on_is_stopped() {
             json!({"task_ids": ["task_3", "task_3", "task_7", 7]}),
         ),
     ]);
-    job = job.bound(json!({"max_concurrent_tasks": 4, "batch_timeout": "500ms"}));
+    // The assignment is the test's own: a 500 ms node under the job's 30 s
+    // run, which CYFR never issues (a run's time is its node's), so the
+    // await's own bound answers before the run's ends.
+    job = job.bound(json!({"max_concurrent_tasks": 4, "timeout": "500ms"}));
     job.intercepted = vec!["execution.run".to_owned()];
     let first = spin(&job, 60_000);
     let second = spin(&job, 60_000);
@@ -1177,7 +1180,10 @@ fn an_await_all_past_its_deadline_answers_a_running_task_timed_out_and_the_ended
             json!({"task_ids": ["task_1", "task_2", "task_3"]}),
         ),
     ]);
-    job = job.bound(json!({"max_concurrent_tasks": 4, "batch_timeout": "500ms"}));
+    // The assignment is the test's own: a 500 ms node under the job's 30 s
+    // run, which CYFR never issues (a run's time is its node's), so the
+    // await's own bound answers before the run's ends.
+    job = job.bound(json!({"max_concurrent_tasks": 4, "timeout": "500ms"}));
     job.intercepted = vec!["execution.run".to_owned()];
     let spinner = spin(&job, 60_000);
     let ended_both = Arc::new(Mutex::new(false));
@@ -1440,7 +1446,10 @@ fn an_await_any_over_several_tasks_none_of_which_ends_in_time_answers_all_timed_
             json!({"task_ids": ["task_2", "task_1", "task_2"]}),
         ),
     ]);
-    job = job.bound(json!({"max_concurrent_tasks": 4, "batch_timeout": "500ms"}));
+    // The assignment is the test's own: a 500 ms node under the job's 30 s
+    // run, which CYFR never issues (a run's time is its node's), so the
+    // await's own bound answers before the run's ends.
+    job = job.bound(json!({"max_concurrent_tasks": 4, "timeout": "500ms"}));
     job.intercepted = vec!["execution.run".to_owned()];
     service.assign(
         &job,
@@ -2430,7 +2439,7 @@ fn flooding(parent: &Job, count: usize) -> Job {
     steps.push(json!({"fn": "await-all", "arg": {"task_ids": ids}}));
     let mut flooder = parent
         .child("formula", PROBE, &json!({ "steps": steps }).to_string())
-        .bound(json!({"max_concurrent_tasks": count, "batch_timeout": "170s", "timeout": "175s"}));
+        .bound(json!({"max_concurrent_tasks": count, "timeout": "175s"}));
     flooder.intercepted = vec!["execution.run".to_owned()];
     flooder.timeout_ms = 175_000;
     flooder
@@ -2445,7 +2454,7 @@ fn guests_held_calls_never_keep_a_siblings_close_from_the_relay() {
         ("spawn", run("run", "formula:local.flood:0.1.0", json!({}))),
         ("await", json!("task_1")),
     ])
-    .bound(json!({"max_concurrent_tasks": 4, "batch_timeout": "170s", "timeout": "180s"}));
+    .bound(json!({"max_concurrent_tasks": 4, "timeout": "180s"}));
     job.intercepted = vec!["execution.run".to_owned()];
     job.timeout_ms = 180_000;
     let spinner = spin(&job, 3_000);

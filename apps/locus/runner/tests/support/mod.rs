@@ -147,7 +147,7 @@ impl Job {
     /// The job bound to a node of its own whose limits are the zero
     /// limits with `limits` in their place.
     pub fn bound(mut self, limits: Value) -> Job {
-        let mut node = json!({"batch_timeout": "30s", "max_concurrent_tasks": 1,
+        let mut node = json!({"max_concurrent_tasks": 1,
                               "max_memory_bytes": 67_108_864, "max_request_size": 1_048_576,
                               "max_response_size": 5_242_880,
                               "rate_limit": {"requests": 100, "window": "1m"}, "timeout": "30s"});

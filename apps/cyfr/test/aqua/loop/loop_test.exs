@@ -255,23 +255,29 @@ defmodule Aqua.LoopTest do
     assert {root, spec.call_id} == {"call_turn_root_admission", "call_turn_root_admission"}
   end
 
-  test "a turn lasts at least one answer of its brain, at the time the brain's node is consented",
+  test "a turn past its agent's consented time starts its next round",
        %{ctx: ctx, thread: thread} do
-    # The soul's brain is consented three minutes, under the agent's own
-    # time: the turn keeps the agent's.
-    turn = accept!(ctx, thread, "hello")
+    turn = accept!(ctx, thread, "take your time")
+
+    # A turn has no time limit of its own. Its active time is set to a day,
+    # far past the agent's consented three minutes, and its next round
+    # still starts.
+    {1, _} =
+      Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
+        set: [active_ms: 24 * 60 * 60 * 1000]
+      )
+
     script!([reply("hi")])
     assert :completed = Task.await(run(ctx, turn), 30_000)
 
+    # What still bounds it is each answer of its brain, held to the brain's
+    # own consented timeout.
     {:ok, pinned} = Tape.turn(ctx, turn.id)
     {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
     {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, authority: authority, excerpt?: false)
-    {:ok, own} = Prima.Limits.timeout_ms(Prima.Authority.limits(authority))
     {:ok, name_ref} = Prima.ComponentRef.to_name_ref(spec.catalyst)
     {:ok, brain} = Prima.Authority.node_limits(spec.brain_authority, name_ref)
     assert Prima.Limits.timeout_ms(brain) == {:ok, 3 * 60_000}
-    assert own > 3 * 60_000
-    assert spec.deadline_ms == own
   end
 
   test "a turn that pins no agent revision is refused, never run on the roster's entry", %{

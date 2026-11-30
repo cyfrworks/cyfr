@@ -188,7 +188,7 @@ WINDOW_AUTHORITY = {
     "policy": {"canonical": "jcs-1", "nodes": {WINDOW_NODE: {"edges": {}, "limits": {
         "timeout": "30s", "max_memory_bytes": 134_217_728, "max_request_size": 1_048_576,
         "max_response_size": 3 * WINDOW_BYTES, "rate_limit": {"requests": 100, "window": "1m"},
-        "max_concurrent_tasks": 1, "batch_timeout": "30s"}}}},
+        "max_concurrent_tasks": 1}}}},
 }
 # The attached case: the connection `api_key`, which the plane attaches as
 # a bearer token to requests for the egress case's fetch host, and the
