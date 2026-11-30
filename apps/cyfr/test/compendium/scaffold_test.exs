@@ -346,16 +346,23 @@ defmodule Compendium.ScaffoldTest do
       manifest =
         Jason.decode!(Arca.Test.UnitFixtures.unit_file!(ctx, base, "cyfr-manifest.json"))
 
-      assert manifest["description"] == "An app made in CYFR."
+      assert manifest["description"] == "A tincture made in CYFR."
     end
 
-    test "a vanilla app's first page speaks of an app", %{ctx: ctx} do
+    test "a vanilla tincture's first page speaks of a tincture", %{ctx: ctx} do
       assert {:ok, _} = Scaffold.create(ctx, "said-page", "tincture", "0.1.0")
       base = ["components", "tinctures", "local", "said-page", "0.1.0"]
       page = Arca.Test.UnitFixtures.unit_file!(ctx, base, "index.html")
 
-      assert page =~ "Edit this app to build your page."
-      refute page =~ ~r/tincture/i
+      assert page =~ "Edit this tincture to build your page."
+      assert app_words(page) == []
+
+      # The check reads the page's visible copy, not its markup: the
+      # element id "app" and the script app.js are no words a person reads.
+      assert app_words(~s(<div id="app"><script src="app.js"></script></div>)) == []
+
+      assert app_words(~s(<h1>Your app</h1><p>Apps</p><button title="x">Open App</button>)) ==
+               ["app", "Apps", "App"]
     end
 
     test "a tincture's manifest declares no window hints, and holds", %{ctx: ctx} do
@@ -653,5 +660,12 @@ defmodule Compendium.ScaffoldTest do
       for member <- ~w(invoke action stream open close title ready credential),
           do: assert(react =~ ~r/^\s+#{member}\(/m, "App.tsx declares no cyfr.#{member}")
     end
+  end
+
+  # Every app word in a page's visible copy: its text with the tags, and
+  # so their attributes, taken out.
+  defp app_words(page) do
+    copy = Regex.replace(~r/<[^>]*>/, page, " ")
+    ~r/\bapps?\b/i |> Regex.scan(copy) |> List.flatten()
   end
 end

@@ -683,7 +683,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
     test "the run's own head, damaged or unanswered, refuses the run in its own sentence",
          %{ctx: ctx, ref: ref, borrower: borrower} do
       damaged =
-        "This app's consent is damaged and cannot be used — " <>
+        "This consent is damaged and cannot be used — " <>
           "revoke profile #{borrower} and grant it again."
 
       :ok = Sanctum.Test.ConsentFixtures.hand_edit_head!(ctx, borrower, scope: "sideways")
@@ -698,7 +698,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
 
       assert %Prima.Refusal{
                class: :unavailable,
-               message: "This app's consent cannot be read right now — try again."
+               message: "This consent cannot be read right now — try again."
              } = Sanctum.Refusals.classify(reason)
     end
   end

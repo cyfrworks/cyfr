@@ -53,7 +53,7 @@ var tinctureVisibilityCmd = &cobra.Command{
 	Short: "Show whether a tincture is public",
 	Long: `Show whether a tincture is publicly accessible at /t/:athanor/:publisher/:name
 without signing in. Tinctures are private (opened only in Prism) until a public profile is
-published; no page in Prism, the CYFR app or the command line makes an app public yet.`,
+published; no page in Prism, the CYFR app or the command line makes a tincture public yet.`,
 }
 
 var tinctureVisibilityGetCmd = &cobra.Command{

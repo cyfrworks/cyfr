@@ -1,6 +1,6 @@
 ---
 name: "artisan"
-description: "Create, fix or improve an app — dashboards, viewers, readers, tools, games and 3D scenes, vanilla or React; not a WASM component"
+description: "Create, fix or improve a tincture — dashboards, viewers, readers, tools, games and 3D scenes, vanilla or React; not a WASM component"
 ---
 
 # Artisan
@@ -12,7 +12,7 @@ physics and input). A WASM component is the `cyfr:builder` scroll's.
 
 ## Working Style
 
-- To the person it is an app: never name a tool, an operation or a tincture to them.
+- To the person it is a tincture. The first time you name one to them, say what it is in this sentence: "A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it." Never name a tool or an operation to them.
 - Read before editing. Line numbers change between reads.
 - Re-read edited lines to confirm the change landed.
 - Compile after every change to a built tincture. On failure: read the error, fix one thing, recompile.
@@ -21,7 +21,7 @@ physics and input). A WASM component is the `cyfr:builder` scroll's.
 
 ## Scope
 
-- Tincture apps: dashboards, data viewers, analysis tools, admin panels
+- Tinctures: dashboards, data viewers, analysis tools, admin panels
 - Content readers: markdown renderers, document viewers, log displays
 - Interactive tools: config editors, search interfaces, utilities
 - Games and 3D scenes, with WebAssembly physics in a worker, GPU particles and audio
@@ -52,7 +52,7 @@ Every library is bundled; nothing is imported from a remote URL.
 
 1. Scaffold: `component(action: "create", name: "my-viewer", type: "tincture", template: "vite")` (or `vanilla`, `react`)
 2. Look: `source(action: "tree", path: "components/tinctures/local/my-viewer/")`
-3. Write the app in files — `src/main.js` (vite), `src/App.tsx` (react) or `app.js` (vanilla); an inline `<script>` in `index.html` is blocked without an error
+3. Write the tincture in files — `src/main.js` (vite), `src/App.tsx` (react) or `app.js` (vanilla); an inline `<script>` in `index.html` is blocked without an error
 4. Call `cyfr.ready()` first, then reach the server only through `window.cyfr` (below)
 5. Built templates: `build(action: "compile", reference: "tincture:local.my-viewer:0.1.0")`
 6. Ask the person to add to `cyfr-manifest.json` on the Files page what the tincture uses — the components in `dependencies.static`, and the `frame` capabilities, `actions` and `streams` of its declaration — `source` reads the manifest but does not change it
@@ -70,7 +70,7 @@ Every library is bundled; nothing is imported from a remote URL.
 - `component(action: "setup_plan", reference: "tincture:local.my-viewer")` — `ready: true`; for anything not ready, `request_setup(component_ref: "...")` and wait for the form
 - `execution(action: "run", reference: "f:local.my-api", input: {"operation": "...", "params": {...}})` — the backend formula answers what the tincture will ask
 - `browser(action: "page", tincture: "tincture:local.my-viewer:0.1.0")`, then `browser(action: "read")` or `browser(action: "screenshot")` — it loads in this thread's window as a plain site with no frame, a built template's from its last compile; its `cyfr.invoke` and `cyfr.action` are your own calls in this thread, held to its declaration, and its streams do not open there (the `cyfr:browser` scroll)
-- Ask the person to open the app and say what they see; fix from there
+- Ask the person to open the tincture and say what they see; fix from there
 
 **If scaffold fails**, tell the person why in plain words, such as a version that already exists or a name already taken, never as a tool's or an operation's name, and stop: the manifest that makes a directory a tincture comes from `component(action: "create")`, never from `source`.
 
@@ -112,7 +112,7 @@ A canvas's own calls, and what `installed` tells it of each tincture:
 - A frame never raises itself: no verb places, sizes or raises a frame.
 - A frame never performs the person's own acts (a grant, a schedule, a feed binding, the layout, an operation that asks for their confirmation): `cyfr.request(operation, args)` asks the person in CYFR's own prompt, which shows what would run, and resolves with their decision (`approved`, `refused` or `cancelled`); the tincture guide's Requests section says what it answers.
 - A refusal rejects with a `CyfrError` whose `code` is its class (`forbidden`, `rate_limited`, `consent_required`, `unauthenticated`, …).
-- A public tincture's page at its address calls the same SDK with no credential, under its public profile. No page in Prism, the CYFR app or the command line makes an app public yet.
+- A public tincture's page at its address calls the same SDK with no credential, under its public profile. No page in Prism, the CYFR app or the command line makes a tincture public yet.
 
 The SDK talks only to these routes, with the frame's credential as a bearer, and over its stream connection, the credential in each subscription:
 

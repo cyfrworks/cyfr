@@ -8,7 +8,9 @@ description: "Write a canvas, one page of the person's screen, from the shapes o
 A canvas is a tincture whose manifest carries the `tincture.desktop`
 block: one page of the person's screen, written in HTML, CSS and
 JavaScript on the `vanilla` template or in React on the `react` template.
-The Tincture Guide's "App or Desktop" and "The canvas declaration" give
+The first time you name a canvas to the person, say what it is in this
+sentence: "A canvas is the tincture beneath the others: your desktop page." And what a tincture is: "A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it."
+The Tincture Guide's "Tincture or Canvas" and "The canvas declaration" give
 every key of the block, its bounds and the chrome grammar; the write
 takes the keys as its arguments. CYFR puts its SDK,
 `cyfr`, in the page before the page's own scripts run. The page reads
@@ -124,13 +126,13 @@ working, which is kept, and which validation last failed.
   if tried again later; any other rejection is final, its `message` the
   sentence to show.
 - `cyfr.on(event, handler)` hears `installed` (`[{ref, name, icon,
-  open}]`, the person's installed apps, each with its emoji or null and
+  open}]`, the person's installed tinctures that are not canvases, each with its emoji or null and
   whether it is open over the canvas), `posture` (`hand` or `desk`), `covered` (the
   rectangles the windows over the canvas cover, in the page's own pixels;
-  a tile beside the canvas narrows the page instead, and a full app hides
+  a tile beside the canvas narrows the page instead, and a full tincture hides
   it) and `state` (`live` or `frozen`). The latest value, when one came, is
   handed over first.
-- `cyfr.open(ref)` opens an installed app, `cyfr.press(binding,
+- `cyfr.open(ref)` opens an installed tincture, `cyfr.press(binding,
   action)` presses an action of a feed the page declares, `binding`
   from that feed's latest `feed.results` event, and `cyfr.grant(ref)` asks
   the person to grant an installed component (`catalyst:local.openai`),

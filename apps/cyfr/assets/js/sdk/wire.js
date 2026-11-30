@@ -9,7 +9,7 @@
 // SDK's tests read it.
 //
 // Beside it, the messages the shell sends the frame over the port: its port
-// and its credential, an app's subject, and to a canvas its open
+// and its credential, a tincture's subject, and to a canvas its open
 // (`canvas`), what the shell tells it (`posture`, `covered`, `installed`,
 // `state`) and its answers (`pressed`, `prefs`), and to any frame the
 // answers to its open (`opened`) and its request (`requested`, `decided`).
@@ -51,7 +51,7 @@ export const CANVAS_VERBS = Object.freeze(["press", "failed", "grant", "prefs", 
 // `request`, which any frame sends.
 export const PERSON_VERBS = Object.freeze(["open", "press", "grant", "prefs", "ask", "settings", "request"])
 
-// The kinds of subject an app is opened on (`Prima.Manifest.Tincture`).
+// The kinds of subject a tincture is opened on (`Prima.Manifest.Tincture`).
 export const SUBJECT_KINDS = Object.freeze(["run", "thread", "schedule", "component", "file"])
 
 // What an open comes to: opened, refused (a refusal's class) or cancelled.
@@ -109,7 +109,7 @@ const MAX_TITLE = 120
 const DESKTOP_ID = /^[a-z][a-z0-9_-]{0,62}$/
 // A page's key, as Prism names its pages (`Prima.TinctureWire.page?/1`).
 const PAGE = /^[a-z][a-z0-9_]{0,31}$/
-// What an app is opened on (`Prima.TinctureWire.subject_id?/1`).
+// What a tincture is opened on (`Prima.TinctureWire.subject_id?/1`).
 const SUBJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/
 // An operation's name, `tool.action` (`Prima.Manifest.Tincture`), and the
 // operation a request for a grant names instead.
@@ -184,7 +184,7 @@ export const isRequest = (operation, args) =>
     ? isGrantArgs(args)
     : typeof operation === "string" && OPERATION.test(operation) && isObject(args)
 
-// What an app is opened on: exactly a kind the apps accept and an id.
+// What a tincture is opened on: exactly a kind the tinctures accept and an id.
 export const isSubject = (subject) =>
   isObject(subject) &&
   sameKeys(subject, ["kind", "id"]) &&
@@ -275,7 +275,7 @@ export function decodeAnswer(kind, body) {
 
 // ---- the stream connection ---------------------------------------------------
 
-// An app's stream connection; a canvas's is `socketPath/1`.
+// A tincture's stream connection; a canvas's is `socketPath/1`.
 export const SOCKET_PATH = "/_f/v1/socket"
 
 // The WebSocket close codes a stream connection ends with
@@ -405,7 +405,7 @@ function argsError(verb, args) {
       if (keys.length === 2) return null
       return keys.length === 3 && isSubject(args.subject)
         ? null
-        : "open's subject is exactly a kind the apps accept and an id"
+        : "open's subject is exactly a kind the tinctures accept and an id"
     case "title":
       return keys.length === 1 &&
         typeof args.title === "string" &&
@@ -484,7 +484,7 @@ export function socketPath(frame) {
 export const MODES = Object.freeze(["live", "validation"])
 
 // Shell to a frame, over its port: a canvas's open, what the shell tells
-// it, its answers, the answers to any frame's request, and an app's
+// it, its answers, the answers to any frame's request, and a tincture's
 // subject.
 export const TO_FRAME_VERBS = Object.freeze([
   "canvas",
@@ -523,8 +523,8 @@ export const ANSWER_VERBS = Object.freeze([...new Set(Object.values(ANSWER_OF).f
 export const APP_ANSWERS = Object.freeze([...new Set([...ANSWER_OF.open, ...ANSWER_OF.request])])
 
 // What a page hears through `cyfr.on`: on a canvas what the shell tells
-// it and `desktop`, its preferences, appearance and person; on an app,
-// `subject`, what it was opened on again.
+// it and `desktop`, its preferences, appearance and person; on another
+// tincture, `subject`, what it was opened on again.
 export const CANVAS_EVENTS = Object.freeze(["installed", "posture", "covered", "state", "desktop", "subject"])
 
 const POSTURES = ["desk", "hand"]
@@ -735,7 +735,7 @@ export function toFrameMessage(verb, frame, args) {
   return message
 }
 
-// The shell's reply to an app frame's handshake read back: `{ok: true,
+// The shell's reply to a tincture frame's handshake read back: `{ok: true,
 // credential, subject}`, the subject null when it was opened on none, or
 // `{ok: false, error}`.
 export function decodeFrameHandshake(reply) {

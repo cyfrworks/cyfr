@@ -359,7 +359,7 @@ defmodule Opus.ProviderTest do
         ctx,
         call,
         -33103,
-        "This app's consent cannot be read right now — try again.",
+        "This consent cannot be read right now — try again.",
         "unavailable"
       )
     end
@@ -372,7 +372,7 @@ defmodule Opus.ProviderTest do
         ctx,
         fn -> over_mcp(ctx, %{"reference" => ref, "input" => %{}}) end,
         -33104,
-        "This app's consent is damaged and cannot be used — revoke profile " <>
+        "This consent is damaged and cannot be used — revoke profile " <>
           "#{profile_id} and grant it again.",
         "corrupt"
       )
@@ -988,7 +988,7 @@ defmodule Opus.ProviderTest do
       ctx,
       fn -> over_mcp(ctx, %{"reference" => ref, "input" => %{}}) end,
       -33104,
-      "This app's consent is damaged and cannot be used — revoke profile " <>
+      "This consent is damaged and cannot be used — revoke profile " <>
         "#{profile_id} and grant it again.",
       "corrupt"
     )
