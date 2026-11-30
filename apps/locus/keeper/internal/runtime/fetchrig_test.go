@@ -44,13 +44,13 @@ func newFetchRig(t *testing.T, options ...func(*runtimetest.AttemptOptions)) *re
 }
 
 // fetchRigOn is newFetchRig's rig on host and count.
-func fetchRigOn(t *testing.T, host *runtimetest.Host, count *count.Count, options ...func(*runtimetest.AttemptOptions)) *relayRig {
+func fetchRigOn(t *testing.T, host *runtimetest.Host, answering *count.Count, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
 	all := append([]func(*runtimetest.AttemptOptions){func(o *runtimetest.AttemptOptions) {
 		o.Egress = openEgress
 	}}, options...)
 	host.Pins(map[string]string{"api.test": "127.0.0.1", "other.test": "127.0.0.1"}, time.Minute)
-	return relayOn(t, host, count, all...)
+	return relayOn(t, host, answering, all...)
 }
 
 // pin is the pin CYFR grants the runner's own egress_pin of url, through

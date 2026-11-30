@@ -132,15 +132,15 @@ func newRelayRig(t *testing.T, options ...func(*runtimetest.AttemptOptions)) *re
 
 // relayOn is a relay rig on host, its relay counting under count, as each
 // runner's relay of one service counts under the service's one count.
-func relayOn(t *testing.T, host *runtimetest.Host, count *count.Count, options ...func(*runtimetest.AttemptOptions)) *relayRig {
+func relayOn(t *testing.T, host *runtimetest.Host, answering *count.Count, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
-	return relayAt(t, host, count, host.URL, options...)
+	return relayAt(t, host, answering, host.URL, options...)
 }
 
 // relayAt is relayOn's rig, its attempt minted on host and its relay bound
 // with configured as the address the service was given, where its calls go
 // when the assignment names none.
-func relayAt(t *testing.T, host *runtimetest.Host, count *count.Count, configured string, options ...func(*runtimetest.AttemptOptions)) *relayRig {
+func relayAt(t *testing.T, host *runtimetest.Host, answering *count.Count, configured string, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
 	o := runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Component: []byte("component")}
 	for _, option := range options {
@@ -152,7 +152,7 @@ func relayAt(t *testing.T, host *runtimetest.Host, count *count.Count, configure
 		t.Fatal(err)
 	}
 	end := &relayEnd{t: t, channel: channel, wake: make(chan struct{}, 1)}
-	r := &relayRig{t: t, host: host, count: count, log: &testLog{}, end: end, attempt: a}
+	r := &relayRig{t: t, host: host, count: answering, log: &testLog{}, end: end, attempt: a}
 	r.relay = startRelay(RelayParams{Options: RelayOptions{Host: NewHostClient(), Count: r.count},
 		Runner: relayRunner, Spawn: end, Log: r.log})
 	t.Cleanup(func() { r.relay.stop(); <-r.relay.done })

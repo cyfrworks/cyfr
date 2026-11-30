@@ -145,12 +145,12 @@ func (h *HostClient) report(ctx context.Context, c Credentials, boot, hostURL, c
 // at names, at its address (Prima.HostAPI.runner_exited/2): with the
 // code of the keeper's refusal of it where CYFR has words for one
 // (workerapi.Reported), and the memory limit that ended it, if one did.
-func (h *HostClient) runnerExited(ctx context.Context, c Credentials, boot string, at at, runner string, attempts []string, refusal string, memory *string, count *count.Count, log Logger) (reported, string) {
+func (h *HostClient) runnerExited(ctx context.Context, c Credentials, boot string, at at, runner string, attempts []string, refusal string, memory *string, answering *count.Count, log Logger) (reported, string) {
 	body, err := exitBody(at.member, runner, attempts, refusal, memory)
 	if err != nil {
 		return reportedNot, "malformed"
 	}
-	return h.report(ctx, c, boot, at.hostURL, "runner_exited", body, count, log)
+	return h.report(ctx, c, boot, at.hostURL, "runner_exited", body, answering, log)
 }
 
 // exitBody is a runner_exited report's body.
@@ -173,12 +173,12 @@ func exitBody(member, runner string, attempts []string, refusal string, memory *
 // hostapi.MaxReportEvents, to the configured address, naming no member
 // (Prima.HostAPI.report_events_args/1): each record an event's name,
 // measurements and metadata.
-func (h *HostClient) reportEvents(ctx context.Context, c Credentials, boot string, events []runnerwire.Event, count *count.Count, log Logger) (reported, string) {
+func (h *HostClient) reportEvents(ctx context.Context, c Credentials, boot string, events []runnerwire.Event, answering *count.Count, log Logger) (reported, string) {
 	body, err := eventsBody(events)
 	if err != nil {
 		return reportedNot, "malformed"
 	}
-	return h.report(ctx, c, boot, c.HostURL, "report_events", body, count, log)
+	return h.report(ctx, c, boot, c.HostURL, "report_events", body, answering, log)
 }
 
 // eventsBody is a report_events batch's body.

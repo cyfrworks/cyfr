@@ -168,12 +168,12 @@ func startLoad(t *testing.T, runners int, figure int64) *loadRig {
 	go func() { _ = upstream.Serve(ln) }()
 	t.Cleanup(func() { _ = upstream.Close() })
 
-	var count *count.Count
+	var answering *count.Count
 	r := startService(t, realRunners, func(o *ServiceOptions) {
 		o.Keeper.(*poolKeeper).uids = runners
-		count = o.Count
+		answering = o.Count
 	})
-	lr.serviceRig, lr.count = r, count
+	lr.serviceRig, lr.count = r, answering
 	lr.fetch = fmt.Sprintf(`{"method":"GET","url":"http://api.test:%d/page"}`, ln.Addr().(*net.TCPAddr).Port)
 	lr.closes, lr.formulas = map[string]chan map[string]any{}, map[string]runtimetest.Attempt{}
 	lr.fetcher, lr.formulaProbe = component(t, "hostile/attached_header_probe.wasm"), component(t, "formula_probe/formula_probe.wasm")
