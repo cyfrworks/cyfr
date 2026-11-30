@@ -418,8 +418,8 @@ defmodule Opus.Host do
   defp dispatch(caller, {Children, {:tool_call, call}}),
     do: tool_call(caller, call.name, call.args, call.guest_fn)
 
-  defp dispatch(caller, {Children, {:release_child, child_id}}),
-    do: release_child(caller, child_id)
+  defp dispatch(caller, {Children, {:release_child, child_key}}),
+    do: release_child(caller, child_key)
 
   defp dispatch(caller, {:egress_pin, request}),
     do: egress_pin(caller, request.url, purpose: request.purpose, from: request.from)
@@ -506,7 +506,7 @@ defmodule Opus.Host do
     do: Children.call(caller, {:tool_call, %{name: name, args: args, guest_fn: guest_fn}})
 
   @impl HostAPI
-  def release_child(caller, child_id), do: Children.call(caller, {:release_child, child_id})
+  def release_child(caller, child_key), do: Children.call(caller, {:release_child, child_key})
 
   @impl HostAPI
   def egress_pin(caller, url, opts) do

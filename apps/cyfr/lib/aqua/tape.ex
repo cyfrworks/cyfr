@@ -322,7 +322,9 @@ defmodule Aqua.Tape do
 
   @doc """
   End a turn: the one terminal transaction (`TurnStorage.finish/4`),
-  under the grant its root's attempt stores. Every program session the
+  under the grant its root's attempt stores, which settles every
+  descendant still open under the turn's root; once it commits, Opus
+  stops them (`Opus.descendants_settled/1`). Every program session the
   turn started ends with it (`Opus.end_turn_programs/2`). A completion needs that
   grant to stand; a turn that fails, is cancelled or ends uncertain
   retires work and needs only the stored stamp. A turn with a reply
@@ -340,6 +342,7 @@ defmodule Aqua.Tape do
              |> Map.put_new(:fence, turn.fence)
              |> standing(if(status == "completed", do: :current, else: :retiring))
            ) do
+      Opus.descendants_settled(finished.settled)
       Opus.end_turn_programs(finished.athanor_id, finished.id)
       announce_lists(ctx, turn.thread_id, {:ended, finished})
       broadcast(ctx, turn.thread_id, :turn_finished, nil)
@@ -820,9 +823,10 @@ defmodule Aqua.Tape do
   Retire a child thread, its open turns cancelled with their replies in
   the same transaction (`Arca.ThreadStorage.retire/3`), under the stamp
   each root's attempt stores: a cancel retires work. Viewers hear the
-  turns end and the crew's delivery consumer is woken after the commit;
-  the runtime still holding the cancelled turns is the caller's to stop
-  (`Aqua.Runner.stop_cancelled/1`).
+  turns end and the crew's delivery consumer is woken after the commit,
+  and the descendants each turn's end settled are stopped
+  (`Opus.descendants_settled/1`); the runtime still holding the
+  cancelled turns is the caller's to stop (`Aqua.Runner.stop_cancelled/1`).
   """
   @spec retire(Context.t(), String.t()) ::
           {:ok, %{thread: map(), cancelled: [map()]}} | {:error, term()}
@@ -831,6 +835,8 @@ defmodule Aqua.Tape do
 
     with {:ok, %{cancelled: cancelled}} = retired <-
            Threads.retire(Sanctum.Context.actor(ctx), thread_id, standing(%{}, :retiring)) do
+      Opus.descendants_settled(Enum.flat_map(cancelled, & &1.settled))
+
       if cancelled != [] do
         broadcast(ctx, thread_id, :turn_finished, nil)
         wake_crew(ctx)
@@ -851,8 +857,10 @@ defmodule Aqua.Tape do
   @doc """
   Delete a thread, and with a room its crew members' child threads, their
   open turns cancelled in the same transaction (`Arca.ThreadStorage.delete/3`)
-  under the stamp each root's attempt stores; the runtime still holding
-  them is the caller's to stop (`Aqua.Runner.stop_cancelled/1`), and a
+  under the stamp each root's attempt stores; the descendants each turn's
+  end settled are stopped once it commits (`Opus.descendants_settled/1`);
+  the runtime still holding them is the caller's to stop
+  (`Aqua.Runner.stop_cancelled/1`), and a
   runner on another member stops on hearing each cancelled turn's thread
   told its turn finished. The holders of the program sessions the
   deletion owed their removal, its threads' and its readers', are closed
@@ -873,6 +881,7 @@ defmodule Aqua.Tape do
 
     with {:ok, %{cancelled: cancelled, forgotten: forgotten}} = deleted <-
            Threads.delete(actor, thread_id, standing(%{}, :retiring)) do
+      Opus.descendants_settled(Enum.flat_map(cancelled, & &1.settled))
       :ok = Opus.Brain.forgotten(ctx.athanor_id, forgotten)
       ThreadList.removed(ctx, thread_id)
       Activity.cancelled(ctx, open, cancelled)
@@ -895,7 +904,9 @@ defmodule Aqua.Tape do
   work ends in one transaction (`Arca.TurnStorage.stop_work/3`), a
   workspace thread's in it and in its crew members' threads, which is
   then `stopped`, a crew member's thread's with the requests its jobs
-  answer; each under the stamp its root's attempt stores. The runtime
+  answer; each under the stamp its root's attempt stores. The descendants
+  each turn's end settled are stopped once it commits
+  (`Opus.descendants_settled/1`). The runtime
   still holding the cancelled turns is the caller's to stop
   (`Aqua.Runner.stop_cancelled/1`). The thread's place in the person's
   list is announced after the commit.
@@ -921,6 +932,7 @@ defmodule Aqua.Tape do
       # the stop ended, and the deliveries it left nothing to land woken
       # to say so.
       Enum.each(aborted, &broadcast(ctx, &1.thread_id, :message, &1))
+      Opus.descendants_settled(Enum.flat_map(cancelled, & &1.settled))
       Enum.each(cancelled, &Opus.end_turn_programs(ctx.athanor_id, &1.turn_id))
       announce_lists(ctx, thread_id, nil)
       Activity.cancelled(ctx, open, cancelled)

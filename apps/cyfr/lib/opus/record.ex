@@ -673,7 +673,7 @@ defmodule Opus.Record do
                verify: &Sanctum.ExecutionStanding.verify/1
              ) do
           {:ok, execution} ->
-            questions_ended(record.athanor_id, execution)
+            ended(record, execution)
 
             :ok =
               publish(record, "execution.completed", execution.event_seq, %{
@@ -736,7 +736,7 @@ defmodule Opus.Record do
            verify: &Sanctum.ExecutionStanding.stamp_only/1
          ) do
       {:ok, execution} ->
-        questions_ended(record.athanor_id, execution)
+        ended(record, execution)
 
         publish(record, "execution.failed", execution.event_seq, %{
           "status" => "failed",
@@ -773,7 +773,7 @@ defmodule Opus.Record do
            verify: &Sanctum.ExecutionStanding.stamp_only/1
          ) do
       {:ok, execution} ->
-        questions_ended(record.athanor_id, execution)
+        ended(record, execution)
 
         publish(record, "execution.result_lost", execution.event_seq, %{
           "status" => "failed",
@@ -844,7 +844,7 @@ defmodule Opus.Record do
            verify: &Sanctum.ExecutionStanding.stamp_only/1
          ) do
       {:ok, execution} ->
-        questions_ended(record.athanor_id, execution)
+        ended(record, execution)
 
         data =
           %{"status" => Atom.to_string(status), "error" => record.error}
@@ -863,7 +863,7 @@ defmodule Opus.Record do
   each its `ref`, `user_id` and `deadline`, or the ended row whose
   `closed_questions` they are. A question whose own deadline has passed
   was ended by it and is `:expired`; any other was `:withdrawn`. Shared by
-  every write that ends a run (`Opus.Lapse`, `Opus.Cascade`).
+  every write that ends a run (`Opus.Lapse`, `Opus.Dispatch.settled/1`).
   """
   @spec questions_ended(String.t(), [map()] | map()) :: :ok
   def questions_ended(athanor_id, ended)
@@ -883,6 +883,14 @@ defmodule Opus.Record do
 
   def questions_ended(athanor_id, %{} = execution),
     do: questions_ended(athanor_id, Map.get(execution, :closed_questions, []))
+
+  # What follows a committed terminal write of `record`'s row: the
+  # questions it closed, then the descendants it settled
+  # (`Opus.Dispatch.settled/1`).
+  defp ended(record, execution) do
+    questions_ended(record.athanor_id, execution)
+    Opus.Dispatch.settled(execution.settled)
+  end
 
   @doc """
   Whether `execution.retry` runs `record` again, by its one rule: `:ok`

@@ -2259,7 +2259,11 @@ defmodule Arca.TurnStorage do
   owes an answer for, refuses it with `{:error, :call_pending}`: its loop
   goes on to dispatch the call, or to wait on its harness's work. A turn with a root attempt ends under its
   root's grant (the moduledoc's "The root's grant"), and a completion
-  names one whatever the turn holds. Event `turn.<status>`.
+  names one whatever the turn holds. Event `turn.<status>`. The end
+  settles every descendant still open under the root in the same
+  transaction (`Arca.Execution.settle_descendants!/2`); the answered turn
+  carries them as `settled`, for the caller to announce and stop after
+  the commit.
   """
   @spec finish(Prima.Actor.t(), String.t(), String.t(), map()) ::
           {:ok, map()} | {:error, term()}
@@ -2280,7 +2284,8 @@ defmodule Arca.TurnStorage do
         if status == "completed" and calls_pending?(athanor_id, turn),
           do: Arca.Repo.rollback(:call_pending)
 
-        ended!(athanor_id, turn, status, grant, attrs, :reply)
+        {ended, settled} = ended!(athanor_id, turn, status, grant, attrs, :reply)
+        ended |> Arca.Data.project() |> Map.put(:settled, settled)
       end)
     end)
     |> Arca.Data.project()
@@ -2298,11 +2303,12 @@ defmodule Arca.TurnStorage do
 
   # The one terminal write of a turn whose row the caller's transaction has
   # taken and whose grant it judged (`granted!/4`): the root attempt closed
-  # with the matching outcome, the root execution out of `running`/`paused`
-  # and its reservation released, the turn ended, its reply recorded
-  # (`:reply`; `:silent` when the room it would answer is going), and the
-  # thread's claim given up before the commit, so the thread is free the
-  # moment the end is visible.
+  # with the matching outcome, the root execution out of `running`/`paused`,
+  # its open descendants settled and its reservation released, the turn
+  # ended, its reply recorded (`:reply`; `:silent` when the room it would
+  # answer is going), and the thread's claim given up before the commit,
+  # so the thread is free the moment the end is visible. Answers the ended
+  # turn and the descendants settled.
   # arca:db-raise-ok inside the caller's transaction
   defp ended!(athanor_id, %Turn{} = turn, status, grant, attrs, reply)
        when reply in [:reply, :silent] do
@@ -2324,17 +2330,23 @@ defmodule Arca.TurnStorage do
         0
       end
 
-    if turn.root_execution_id do
-      execution_status!(
-        athanor_id,
-        turn.root_execution_id,
-        Prima.ExecutionState.open_statuses(),
-        Prima.TurnState.status_of(status),
-        error: Map.get(attrs, :error)
-      )
+    settled =
+      if turn.root_execution_id do
+        execution_status!(
+          athanor_id,
+          turn.root_execution_id,
+          Prima.ExecutionState.open_statuses(),
+          Prima.TurnState.status_of(status),
+          error: Map.get(attrs, :error)
+        )
 
-      Arca.BudgetReservations.close!(Prima.Actor.in_athanor(athanor_id), turn.root_execution_id)
-    end
+        actor = Prima.Actor.in_athanor(athanor_id)
+        settled = Arca.Execution.settle_descendants!(actor, turn.root_execution_id)
+        Arca.BudgetReservations.close!(actor, turn.root_execution_id)
+        settled
+      else
+        []
+      end
 
     {1, _} =
       from(t in Turn,
@@ -2368,7 +2380,7 @@ defmodule Arca.TurnStorage do
 
     turn = turn!(athanor_id, turn.id)
     event!(athanor_id, turn, "turn." <> status, nil, %{"error" => Map.get(attrs, :error)})
-    turn
+    {turn, settled}
   end
 
   # Who cancelled a turn is named on a cancel only (`finish/4`).
@@ -2397,7 +2409,9 @@ defmodule Arca.TurnStorage do
 
   Answers each cancelled turn with the steps that were dispatched: what
   its holder's runtime cancels after the commit — the loop, an
-  in-process handler, a child execution (`Aqua.Loop.abort_ended/4`).
+  in-process handler, a child execution (`Aqua.Loop.abort_ended/4`) —
+  and the descendants its end settled (`finish/4`'s `settled`), which
+  Opus stops after the commit.
   """
   @spec cancel_open!(
           Prima.Actor.t(),
@@ -2405,7 +2419,7 @@ defmodule Arca.TurnStorage do
           map(),
           :reply | :silent | {:silent_to, [String.t()]}
         ) :: [
-          %{turn_id: String.t(), thread_id: String.t(), steps: [map()]}
+          %{turn_id: String.t(), thread_id: String.t(), steps: [map()], settled: [map()]}
         ]
   # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
   def cancel_open!(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, attrs, reply)
@@ -2448,12 +2462,16 @@ defmodule Arca.TurnStorage do
       _skipped = skip_proposed!(actor, athanor_id, turn, reason)
       turn = turn!(athanor_id, turn_id)
       grant = granted!(athanor_id, turn, "cancelled", attrs)
-      _ended = ended!(athanor_id, turn, "cancelled", grant, attrs, reply_to(reply, turn))
+
+      {_ended, settled} =
+        ended!(athanor_id, turn, "cancelled", grant, attrs, reply_to(reply, turn))
 
       %{
         turn_id: turn_id,
         thread_id: thread_id,
-        steps: Enum.map(dispatched, &Map.take(&1, [:id, :generation, :kind, :child_execution_id]))
+        steps:
+          Enum.map(dispatched, &Map.take(&1, [:id, :generation, :kind, :child_execution_id])),
+        settled: settled
       }
     end)
   end

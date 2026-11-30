@@ -310,7 +310,7 @@ defmodule Opus.Host.QuestionTest do
     end
   end
 
-  test "a child's question that the cascade ends is closed and announced withdrawn, once", %{
+  test "a child's question its parent's end closes is closed and announced withdrawn, once", %{
     ctx: ctx
   } do
     component = ship!(ctx)
@@ -373,7 +373,10 @@ defmodule Opus.Host.QuestionTest do
     assert {:pending, ref} = Sanctum.Questions.ask(ctx, run, 1, request)
     assert_receive {:question, :opened, %{ref: ^ref}}
 
-    assert :ok = Opus.Cascade.fail_children_of(parent)
+    # The parent's cancel settles the child in its write, which closes the
+    # child's question; its withdrawal is announced after the commit.
+    assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, parent)
+    assert %{status: "failed"} = Arca.Repo.get!(Arca.Schemas.Execution, child)
 
     assert %{state: "ended"} = Arca.Repo.get!(Arca.Schemas.Question, ref)
     assert_receive {:question, :withdrawn, %{ref: ^ref}}

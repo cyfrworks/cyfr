@@ -625,14 +625,17 @@ defmodule Prima.HostAPI do
 
   @doc """
   Give back a child the caller's runner was handed but could not start:
-  its keys did not open, its assignment did not read, or its runner did
-  not come up. CYFR closes it failed and releases what it held, once, for
-  a child of the caller's execution that the caller's runner claims on its
-  boot and that is still running; a child that already ended answers `:ok`
-  as well, so a repeat is harmless. Any other child is `:lost`.
+  its keys did not open, or it did not run here. The child is named by
+  the `child_key` the runner admitted it under (`t:child_key/0`), which
+  the runner holds whether or not an answer to its admission reached it.
+  CYFR closes it failed and releases what it held, once, for the child of
+  the caller's execution under that key that the caller's runner claims
+  on its boot and that is still running; a child that already ended
+  answers `:ok` as well, so a repeat is harmless. Any other key is
+  `:lost`. A child the runner never gives back ends with its parent's
+  terminal write.
   """
-  @callback release_child(caller(), child_execution_id :: String.t()) ::
-              :ok | {:error, refusal()}
+  @callback release_child(caller(), child_key()) :: :ok | {:error, refusal()}
 
   @doc """
   Pin the address the caller's guest may reach `url` at, for one request

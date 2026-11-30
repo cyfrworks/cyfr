@@ -240,9 +240,9 @@ defmodule Opus.Sweeper do
   end
 
   # A turn's root ends with its turn, in the turn's one terminal
-  # transaction; whatever still holds the root on this member is stopped
-  # once the rows have ended, and so is every program session the turn
-  # started.
+  # transaction, which settles its descendants; whatever still holds the
+  # root or a descendant on this member is stopped once the rows have
+  # ended, and so is every program session the turn started.
   defp end_turn(actor, execution_id, turn_id, grant) do
     with {:ok, turn} <- Arca.TurnStorage.get(actor, turn_id),
          {:ok, ended} <-
@@ -254,6 +254,7 @@ defmodule Opus.Sweeper do
            }) do
       Logger.info("[Opus.Sweeper] retired turn #{ended.id} ended cancelled")
       Opus.Programs.end_turn(actor.athanor_id, ended.id)
+      Dispatch.settled(ended.settled)
       Dispatch.stop(execution_id, actor.athanor_id)
     else
       {:error, reason} ->

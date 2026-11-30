@@ -9,7 +9,7 @@ defmodule Cyfr.OrphanChildrenTest do
   A formula's children end with it and never outlive their deadline, which
   is their parent's at most.
 
-  Every child — called, spawned or streamed — runs in its formula's
+  Every child — called or spawned — runs in its formula's
   runner, bounded by the smaller of its own node's timeout and what
   remained of its parent's subtree deadline when it was admitted: held at
   a host call past that, its call is killed and its row fails with the
@@ -17,8 +17,7 @@ defmodule Cyfr.OrphanChildrenTest do
   is not known. A formula whose run was
   cancelled or has closed admits no new child, call-shaped or spawn-shaped,
   that its runner asks for: no row, no charge row and no invoke slot is
-  left behind. A `run_stream` child takes a
-  charge row, as a spawned child does, and gives it back.
+  left behind.
 
   The formula and its children are the `nested-probe`, each child asking
   for a catalog tool and held at that call on the suite's wire; a
@@ -114,54 +113,23 @@ defmodule Cyfr.OrphanChildrenTest do
     end
   end
 
-  test "a run_stream child takes a charge row and gives it back", %{ctx: ctx} do
-    root_id = Prima.UUID7.execution_id()
-    hold_children!(root_id)
-    TwoServices.hold!(:complete, root_id, once: true)
-    start_root(ctx, root_id, %{"op" => "call", "request" => request("run_stream")})
-
-    assert_receive {:held, ^root_id, close}, 30_000
-    assert_receive {:held, stream_id, stream}, 30_000
-    authority = TwoServices.entered(root_id)
-
-    assert Sanctum.TestContext.invoke_budget(authority).in_flight == 1
-
-    assert [%{holder_execution_id: ^stream_id, admitted_at: %DateTime{}}] =
-             charges(ctx, authority)
-
-    TwoServices.release!(stream)
-
-    wait_until(
-      fn -> Arca.Repo.get!(Arca.Schemas.Execution, stream_id).status == "completed" end,
-      30_000
-    )
-
-    wait_until(fn -> Sanctum.TestContext.invoke_budget(authority).in_flight == 0 end)
-    wait_until(fn -> charges(ctx, authority) == [] end)
-
-    TwoServices.release!(close)
-    assert_receive {:root, {:ok, %{output: output}}}, 30_000
-    assert %{"output" => %{"execution_id" => ^stream_id}} = raw(output, "result_raw")
-  end
-
   test "every child is killed at its deadline, within its parent's, held past it", %{ctx: ctx} do
     root_id = Prima.UUID7.execution_id()
     hold_children!(root_id)
 
-    # A spawned child, a streamed one and a called one, the guest waiting on
-    # the called one and then on the spawned one.
+    # A spawned child and a called one, the guest waiting on the called one
+    # and then on the spawned one.
     start_root(ctx, root_id, %{
       "op" => "steps",
       "steps" => [
         %{"spawn" => request("run", @brief)},
-        %{"call" => request("run_stream", @brief)},
         %{"call" => request("run", @brief)},
         %{"await" => 0}
       ]
     })
 
     held =
-      for _ <- 1..3 do
+      for _ <- 1..2 do
         assert_receive {:held, id, _held}, 30_000
         id
       end
@@ -196,9 +164,8 @@ defmodule Cyfr.OrphanChildrenTest do
     # and the spawned one's as the timeout, and as a call whose outcome is
     # not known: a child killed at its budget may have done its work.
     assert_receive {:root, {:ok, %{output: output}}}, 30_000
-    %{"results" => [spawned, streamed, called, awaited]} = decoded(output)
+    %{"results" => [spawned, called, awaited]} = decoded(output)
     assert %{"task_id" => _} = Jason.decode!(spawned)
-    assert %{"output" => %{"execution_id" => _}} = Jason.decode!(streamed)
 
     assert %{"error" => %{"type" => "uncertain", "message" => called_answer}} =
              Jason.decode!(called)

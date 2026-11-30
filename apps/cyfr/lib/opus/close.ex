@@ -9,8 +9,10 @@ defmodule Opus.Close do
   `complete/3` closes a run with its output: the output is masked, checked
   for an application error (unless the run's answer is its catalyst
   envelope) and against the node's response size, and written with its
-  result payload. `fail/3` closes a run with a reason and
-  fails the children a failed formula leaves running. Every text that
+  result payload. `fail/3` closes a run with a reason. Every terminal
+  write fails the descendants still open under the run in its own
+  transaction, and stops them after it commits (`Opus.Record`,
+  `Opus.Dispatch.settled/1`). Every text that
   leaves here — the output, the failure message on the row, the terminal
   event and the answer handed to the caller (an MCP client, a parent
   formula's guest, a tincture response, a webhook log) — is masked with the
@@ -33,7 +35,7 @@ defmodule Opus.Close do
 
   require Logger
 
-  alias Opus.{Cascade, Events, Record, StepSpans, Telemetry}
+  alias Opus.{Events, Record, StepSpans, Telemetry}
   alias Prima.SecretMasker
   alias Sanctum.Context
 
@@ -131,8 +133,6 @@ defmodule Opus.Close do
     result =
       if audit_error, do: put_in(result, [:metadata, :audit_error], audit_error), else: result
 
-    # A completed parent leaves its asynchronous children running; failure
-    # and cancellation cascade, and lease expiry reaps abandoned children.
     {:ok, result}
   end
 
@@ -213,10 +213,9 @@ defmodule Opus.Close do
   The write is fenced on the run's attempt. When the row is no longer
   running under it (the attempt wrote its terminal row before it ended, a
   cancel closed the row, a lapse closed it, or another attempt took it
-  over), nothing is written and no failure telemetry fires; a row that
-  stands cancelled or failed has its children still running failed, since
-  the close that ended it may have died before it stopped them; and the
-  answer is the row's: its result when it completed, its
+  over), nothing is written and no failure telemetry fires, since the
+  write that ended the row settled its descendants in its own
+  transaction; and the answer is the row's: its result when it completed, its
   error when it was cancelled, and when it failed, as the attempt that
   ended it closed (`Opus.Record.ended_outcome/1`) — `{:uncertain, error}`
   for `uncertain` (a lapse's), `{:result_lost, error}` for `result_lost`,
@@ -257,7 +256,6 @@ defmodule Opus.Close do
 
       case Record.write_uncertain(failed_record, close.admission) do
         {:error, :not_running} ->
-          stop_children_of_ended(failed_record)
           closed_answer(close, message)
 
         written ->
@@ -266,22 +264,6 @@ defmodule Opus.Close do
       end
     else
       closed_answer(close, message)
-    end
-  end
-
-  # The close that ended the row first stops the run's children, but it may
-  # have died before it did: while the row stands cancelled or failed they
-  # are failed here too, a pass that fails only children still running, so
-  # running it after that close's own leaves its work as it was. A row
-  # running under another attempt is that attempt's, its children with it;
-  # a completed run leaves its children running, as its own close does.
-  defp stop_children_of_ended(failed_record) do
-    case Record.reread(failed_record) do
-      {:ok, %Record{status: status}} when status in [:cancelled, :failed] ->
-        Cascade.fail_children(failed_record)
-
-      _completed_running_elsewhere_or_unread ->
-        :ok
     end
   end
 
@@ -545,8 +527,7 @@ defmodule Opus.Close do
 
   # What follows a failure's terminal write, whatever it answered: the
   # failure telemetry when the write committed (nothing when there was no
-  # running row to close, an audit error when it failed), and the cascade
-  # to a formula's running children. `admitted` says whether the row was
+  # running row to close, an audit error when it failed). `admitted` says whether the row was
   # written at all: one whose admission failed has no row for the write
   # to close, which is not a cancel winning the race.
   defp ended_failed(failed_record, written, message, admitted \\ :admitted) do
@@ -575,8 +556,6 @@ defmodule Opus.Close do
 
         emit_audit_error(failed_record, :failed, reason)
     end
-
-    Cascade.fail_children(failed_record)
 
     {:error, message}
   end

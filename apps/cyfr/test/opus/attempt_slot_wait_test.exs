@@ -21,7 +21,7 @@ defmodule Opus.AttemptSlotWaitTest do
   slot goes back once, nothing of a sibling's goes with it, and no runner
   attaches to the cancelled run.
 
-  A queued task leaves the same way when its parent's cascade ends its
+  A queued task leaves the same way when its parent's end settles its
   row and when its waiter is killed, and gives back what it held when it
   waits its slot wait out. An attempt whose row ended before it was asked
   for its slot does not queue. And a background root cancelled while it
@@ -352,14 +352,14 @@ defmodule Opus.AttemptSlotWaitTest do
       assert_slots(%{available: 1, queued: 0})
     end
 
-    test "whose parent is cancelled leaves the queue with the cascade, and takes no slot the kill of its sibling's runner frees",
+    test "whose parent is cancelled leaves the queue with its parent's end, and takes no slot the kill of its sibling's runner frees",
          %{ctx: ctx, held: held, root: root, sibling: sibling, queued: queued, waiter: waiter} do
-      ended = "Parent execution (#{root.id}) terminated"
+      ended = "Parent execution ended"
 
-      # The cascade is held right after it kills the sibling's runner, until
-      # the slot that kill frees has been offered to the queued task: in
-      # whichever order the cascade reaches the two, the queued task is
-      # offered a slot while the cascade is still under way.
+      # The cancel's stop of what it settled is held right after it kills
+      # the sibling's runner, until the slot that kill frees has been
+      # offered to the queued task: in whichever order the stop reaches the
+      # two, the queued task is offered a slot while it is still under way.
       Gate.hold_kill(sibling)
       canceller = Task.async(fn -> Opus.cancel(ctx, root.id) end)
       assert_receive {:killed, ^sibling, handler}, 10_000
@@ -442,7 +442,7 @@ defmodule Opus.AttemptSlotWaitTest do
   describe "an attempt whose row ended before it was asked for its slot" do
     test "does not wait for one: no stop found it, so it reads its row", %{ctx: ctx} do
       # A row ended before its attempt was registered is told to nobody:
-      # the terminal write alone, as a parent's cascade lands when its
+      # the terminal write alone, as a parent's end lands when its
       # child's admission commits.
       fixture = AttemptFixtures.attached!(ctx: ctx, attach: false)
       assert {:ok, %{status: :cancelled}} = Record.cancel(ctx, fixture.execution_id)

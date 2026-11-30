@@ -195,6 +195,31 @@ defmodule Arca.BudgetReservations do
   def release(%Prima.Actor{}, _reservation_id, _id), do: {:error, :no_athanor}
 
   @doc """
+  Give back, inside the caller's transaction, every charge whose holder
+  is the execution `holder_execution_id`: each row goes and its
+  reservation is decremented by what it held, as `release/3` does.
+  Answers `%{reservation_id, id}` of each charge given back; a charge a
+  give-back or a sweep released first is not answered.
+  """
+  @spec release_held!(Prima.Actor.t(), String.t()) :: [
+          %{reservation_id: String.t(), id: String.t()}
+        ]
+  # arca:db-raise-ok inside the caller's transaction
+  def release_held!(%Prima.Actor{athanor_id: athanor_id}, holder_execution_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(holder_execution_id) do
+    from(c in BudgetCharge,
+      where: c.athanor_id == ^athanor_id and c.holder_execution_id == ^holder_execution_id,
+      order_by: [asc: c.reservation_id, asc: c.id],
+      select: %{reservation_id: c.reservation_id, id: c.id}
+    )
+    |> Arca.Repo.all()
+    |> Enum.filter(&(release!(athanor_id, &1.reservation_id, &1.id) == 1))
+  end
+
+  def release_held!(%Prima.Actor{}, _holder_execution_id),
+    do: Arca.QueryHelpers.no_athanor!("Arca.BudgetReservations.release_held!/2")
+
+  @doc """
   The hold barrier, run inside admission's transaction: stamp the charge
   admitted while its hold stands. Answers the rows stamped — 0 when the
   hold expired or was reclaimed, and admission must abort.

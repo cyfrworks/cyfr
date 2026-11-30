@@ -23,7 +23,7 @@ defmodule Opus.Dispatch do
        with a parent, `:background` when `opts[:class]` says so, `:root`
        otherwise — waiting at most the run's timeout or 30 seconds; a
        refusal closes the run failed, and a run whose row ended while it
-       was queued (a cancel, its parent's cascade) leaves the queue when
+       was queued (a cancel, its parent's end) leaves the queue when
        its row ends and is not started
        (`Opus.Attempt.take_slot/3`);
     4. the waiter's registration becomes `{:dispatched, endpoint}`, the
@@ -69,13 +69,16 @@ defmodule Opus.Dispatch do
   A run refused before its attempt opens gives it back here.
 
   `cancel/2` cancels a running execution's row and kills what runs it
-  (`stop/2`); `stop/2` is also how a cascade stops a child
-  (`Opus.Cascade`).
+  (`stop/2`). Every terminal write of a run fails the descendants still
+  open under it in its own transaction (`Arca.Execution.settle_descendants!/2`),
+  and `settled/1`, after that write commits, announces them, gives back
+  their budget slots and stops what runs each.
   """
 
   require Logger
 
-  alias Opus.{Admission, Assignments, Attempt, Cascade, Charge, Close, Keys, Record, WorkerClient}
+  alias Opus.{Admission, Assignments, Attempt, Charge, Close, Events, Keys, Record, Telemetry}
+  alias Opus.WorkerClient
   alias Prima.{WorkerAPI, WorkerAuth}
   alias Sanctum.Context
 
@@ -183,11 +186,11 @@ defmodule Opus.Dispatch do
   @doc """
   Cancel a running execution: the tenant-scoped record cancel
   (`Opus.Record.cancel/2`) first, which decides whether this caller may
-  cancel it and is the only thing that decides the cancel; then its
-  running children are failed (`Opus.Cascade`), what runs it is stopped
-  (`stop/2`) and the cancel telemetry fires. A run cancelled while it is queued for its
-  execution slot gives back its invoke-budget slot and its charge row
-  here, and never takes the slot.
+  cancel it and is the only thing that decides the cancel, and which
+  settles its descendants in its write; then what runs it is stopped
+  (`stop/2`) and the cancel telemetry fires. A run cancelled while it is
+  queued for its execution slot gives back its invoke-budget slot and its
+  charge row here, and never takes the slot.
   """
   @spec cancel(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   def cancel(%Context{} = ctx, execution_id) do
@@ -196,10 +199,9 @@ defmodule Opus.Dispatch do
     # touched: a caller must not stop another tenant's run by its id.
     case Record.cancel(ctx, execution_id) do
       {:ok, record} ->
-        # The children are failed before the run is stopped: stopping it
-        # stops what it started, whose attempts would otherwise lapse the
-        # children's rows first.
-        Cascade.fail_children_of(execution_id)
+        # The descendants' rows ended in the cancel's own write, so
+        # stopping the run, which stops what it started, lapses none of
+        # them.
         stop(execution_id, record.athanor_id)
         Opus.Telemetry.execute_cancelled(record, ctx.user_id)
         {:ok, %{cancelled: true, execution_id: execution_id}}
@@ -207,6 +209,68 @@ defmodule Opus.Dispatch do
       error ->
         error
     end
+  end
+
+  @doc """
+  What follows, after its commit, a terminal write that settled
+  descendants (`Arca.Execution.settle_descendants!/2`): each descendant's
+  closed questions, failure telemetry and `execution.failed` event, then
+  each live root-budget slot it held given back by its charge
+  (`Sanctum.Authority.release_charge/2`), then what runs it stopped
+  (`stop/2`). Every row ended in that write, so no descendant starts on
+  an execution slot a stopped sibling gives back. Each step runs whatever
+  the one before did: a publication that cannot be made is logged, and
+  never leaves a descendant running.
+  """
+  @spec settled([map()]) :: :ok
+  def settled(descendants) when is_list(descendants) do
+    Enum.each(descendants, &announce_settled/1)
+
+    Enum.each(descendants, fn descendant ->
+      after_settled(descendant, "slot", fn ->
+        Enum.each(descendant.charges, &Sanctum.Authority.release_charge(&1.reservation_id, &1.id))
+      end)
+
+      after_settled(descendant, "stop", fn -> stop(descendant.id, descendant.athanor_id) end)
+    end)
+  end
+
+  defp announce_settled(descendant) do
+    after_settled(descendant, "questions", fn ->
+      Record.questions_ended(descendant.athanor_id, descendant.closed_questions)
+    end)
+
+    after_settled(descendant, "telemetry", fn ->
+      Telemetry.row_failed(descendant, %{
+        error: descendant.error_message,
+        error_class: :cancelled,
+        ended_at: descendant.completed_at,
+        duration_ms: descendant.duration_ms
+      })
+    end)
+
+    after_settled(descendant, "event", fn ->
+      Events.publish(descendant.id, descendant, "execution.failed", descendant.event_seq, %{
+        "status" => "failed",
+        "error" => descendant.error_message
+      })
+    end)
+  end
+
+  defp after_settled(descendant, what, fun) do
+    fun.()
+  rescue
+    exception ->
+      Logger.error(
+        "[Opus.Dispatch] #{descendant.id} was settled, but its #{what} failed: " <>
+          Prima.LogFilter.exception_message(exception)
+      )
+  catch
+    :exit, reason ->
+      Logger.error(
+        "[Opus.Dispatch] #{descendant.id} was settled, but its #{what} failed: " <>
+          Prima.LogFilter.inspect_reason(reason)
+      )
   end
 
   @doc """

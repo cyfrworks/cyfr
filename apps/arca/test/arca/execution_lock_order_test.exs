@@ -388,13 +388,149 @@ defmodule Arca.ExecutionLockOrderTest do
         release(blocker)
 
         # The lapse took the row first, so the end finds it no longer open.
-        assert {1, seq, []} = Task.await(lapse, 10_000)
+        assert {1, seq, [], []} = Task.await(lapse, 10_000)
         assert is_integer(seq)
         assert {:error, :not_running} = Task.await(ending, 10_000)
       end)
 
     refute log =~ "deadlock", log
     assert %Execution{status: "failed"} = unboxed(fn -> Arca.Repo.get!(Execution, id) end)
+  end
+
+  # A root with its reservation and a child under the root's attempt,
+  # committed: the grandparent and the parent of a grandchild a test
+  # admits while the root's run ends.
+  defp grandparent!(athanor_id) do
+    root_id = "exec_lock_order_root_#{System.unique_integer([:positive])}"
+    child_id = "exec_lock_order_child_#{System.unique_integer([:positive])}"
+    on_exit(fn -> unboxed(fn -> Enum.each([child_id, root_id], &delete_run!/1) end) end)
+
+    unboxed(fn ->
+      {:ok, %{execution: root}} =
+        Arca.Execution.admit(
+          tree_row(athanor_id, %{id: root_id}),
+          Keyword.put(
+            Arca.Test.Actor.standing(athanor_id),
+            :reservation,
+            %{budget_id: "bgt_#{root_id}", cap: 4}
+          )
+        )
+
+      {:ok, %{execution: child}} =
+        Arca.Execution.admit(
+          tree_row(athanor_id, %{id: child_id, parent_execution_id: root_id}),
+          Keyword.put(Arca.Test.Actor.standing(athanor_id), :parent_attempt, root.current_attempt)
+        )
+
+      {root, child}
+    end)
+  end
+
+  defp tree_row(athanor_id, attrs) do
+    Map.merge(
+      %{
+        reference: "formula:local.tree:1.0.0",
+        user_id: "usr_test",
+        athanor_id: athanor_id,
+        component_type: "formula",
+        origin: :programmatic,
+        root_execution_id: Map.get(attrs, :parent_execution_id) && attrs.parent_execution_id
+      },
+      attrs
+    )
+    |> Map.reject(fn {_key, value} -> is_nil(value) end)
+  end
+
+  defp grandchild_admission(athanor_id, child, id) do
+    fn ->
+      Arca.Execution.admit(
+        tree_row(athanor_id, %{
+          id: id,
+          parent_execution_id: child.id,
+          root_execution_id: child.root_execution_id
+        }),
+        Keyword.put(Arca.Test.Actor.standing(athanor_id), :parent_attempt, child.current_attempt)
+      )
+    end
+  end
+
+  defp root_cancel(athanor_id, root) do
+    fn ->
+      Arca.Execution.record_end(
+        Prima.Actor.in_athanor(athanor_id),
+        root.id,
+        "cancelled",
+        %{completed_at: DateTime.utc_now(), duration_ms: 1},
+        root.current_attempt,
+        Keyword.put(Arca.Test.Actor.stored(), :verify, &Arca.Test.Actor.verify/1)
+      )
+    end
+  end
+
+  test "a grandchild admitted while its grandparent's run ends waits for the end's fence and is settled with it" do
+    athanor_id = Arca.Test.Actor.athanor_id()
+    {root, child} = grandparent!(athanor_id)
+    grandchild_id = "exec_lock_order_grandchild_#{System.unique_integer([:positive])}"
+    on_exit(fn -> unboxed(fn -> delete_run!(grandchild_id) end) end)
+
+    log =
+      capture_log(fn ->
+        blocker = hold_attempt(child.current_attempt)
+
+        # The admission holds the child's attempt first: it waits for it,
+        # then the end waits behind it.
+        {admit, admit_backend} =
+          waiting(:admit, grandchild_admission(athanor_id, child, grandchild_id))
+
+        Arca.Test.LockWait.await_lock_wait!(admit_backend, ["execution_attempts"])
+        {ending, ending_backend} = waiting(:ending, root_cancel(athanor_id, root))
+        Arca.Test.LockWait.await_lock_wait!(ending_backend, ["execution_attempts"])
+        release(blocker)
+
+        assert {:ok, %{execution: %{id: ^grandchild_id}}} = Task.await(admit, 10_000)
+        assert {:ok, %{status: "cancelled", settled: settled}} = Task.await(ending, 10_000)
+        assert Enum.map(settled, & &1.id) == [child.id, grandchild_id]
+      end)
+
+    refute log =~ "deadlock", log
+
+    for id <- [child.id, grandchild_id] do
+      assert %Execution{status: "failed", error_message: "Parent execution ended"} =
+               unboxed(fn -> Arca.Repo.get!(Execution, id) end)
+    end
+  end
+
+  test "a grandchild admitted while its grandparent's run ends after the end's fence is refused, writing nothing" do
+    athanor_id = Arca.Test.Actor.athanor_id()
+    {root, child} = grandparent!(athanor_id)
+    grandchild_id = "exec_lock_order_grandchild_#{System.unique_integer([:positive])}"
+    on_exit(fn -> unboxed(fn -> delete_run!(grandchild_id) end) end)
+
+    log =
+      capture_log(fn ->
+        blocker = hold_attempt(child.current_attempt)
+
+        # The end reaches the child's attempt first: the admission behind it
+        # finds the attempt no longer running.
+        {ending, ending_backend} = waiting(:ending, root_cancel(athanor_id, root))
+        Arca.Test.LockWait.await_lock_wait!(ending_backend, ["execution_attempts"])
+
+        {admit, admit_backend} =
+          waiting(:admit, grandchild_admission(athanor_id, child, grandchild_id))
+
+        Arca.Test.LockWait.await_lock_wait!(admit_backend, ["execution_attempts"])
+        release(blocker)
+
+        assert {:ok, %{status: "cancelled", settled: settled}} = Task.await(ending, 10_000)
+        assert Enum.map(settled, & &1.id) == [child.id]
+        assert {:error, :parent_ended} = Task.await(admit, 10_000)
+      end)
+
+    refute log =~ "deadlock", log
+    refute unboxed(fn -> Arca.Repo.get(Execution, grandchild_id) end)
+
+    assert %Execution{status: "failed", error_message: "Parent execution ended"} =
+             unboxed(fn -> Arca.Repo.get!(Execution, child.id) end)
   end
 
   test "a lapse of a turn's root and the turn's end wait on each other in one order" do
@@ -483,7 +619,7 @@ defmodule Arca.ExecutionLockOrderTest do
 
         # The turn's end took its root first, so the lapse finds it ended.
         assert {:ok, %{status: "cancelled"}} = Task.await(finish, 10_000)
-        assert {0, nil, []} = Task.await(lapse, 10_000)
+        assert {0, nil, [], []} = Task.await(lapse, 10_000)
       end)
 
     refute log =~ "deadlock", log

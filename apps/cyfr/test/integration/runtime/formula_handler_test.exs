@@ -183,13 +183,16 @@ defmodule Cyfr.FormulaHostCallsTest do
     do: FormulaHost.admit_child(host, reference, guest_fn, Map.put(args, "input", input))
 
   # A child CYFR admitted is handed to the runner the attempt presents,
-  # which is no process: it gives the child back, as a runner that cannot
-  # start one does, which closes it failed and releases what it held.
+  # which is no process: it gives the child back by the key it was admitted
+  # under, as a runner that cannot start one does, which closes it failed
+  # and releases what it held.
   defp release!(host, {:ok, admitted}) do
     child = HostCaller.child(host, admitted)
 
     assert {:ok, true} =
-             FormulaHost.call(host, :release_child, %{"execution_id" => child.execution_id})
+             FormulaHost.call(host, :release_child, %{
+               "child_key" => Arca.Repo.get!(Arca.Schemas.Execution, child.execution_id).child_key
+             })
 
     assert %{status: "failed"} = Arca.Repo.get!(Arca.Schemas.Execution, child.execution_id)
     child
@@ -500,6 +503,27 @@ defmodule Cyfr.FormulaHostCallsTest do
                FormulaHost.tool_call(host, "key", "create")
 
       assert message =~ @not_reachable
+    end
+
+    test "execution.run_stream is no child of a chain: refused as an external-only tool, admitting nothing",
+         %{ctx: ctx} do
+      host = host!(ctx, authority(tools: ["execution.run_stream"]))
+      before = Arca.Repo.aggregate(Arca.Schemas.Execution, :count)
+
+      for guest_fn <- ["call", "spawn"] do
+        assert {:error, "guest_error", %{"type" => "dispatch_error", "message" => message}} =
+                 FormulaHost.tool_call(
+                   host,
+                   "execution",
+                   "run_stream",
+                   %{"reference" => Probe.probe_ref(), "input" => %{}},
+                   guest_fn
+                 )
+
+        assert message =~ @not_reachable
+      end
+
+      assert Arca.Repo.aggregate(Arca.Schemas.Execution, :count) == before
     end
 
     test "a spawned external-only tool call is refused as a called one is", %{ctx: ctx} do

@@ -232,7 +232,7 @@ defmodule Opus.EventsTest do
         assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, parent.execution_id)
       end)
 
-      message = "Parent execution (#{parent.execution_id}) terminated"
+      message = "Parent execution ended"
       assert %{status: "cancelled"} = Arca.Repo.get!(Arca.Schemas.Execution, parent.execution_id)
 
       assert %{status: "failed", error_message: ^message} =

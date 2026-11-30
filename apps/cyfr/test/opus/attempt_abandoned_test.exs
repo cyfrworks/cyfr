@@ -134,9 +134,9 @@ defmodule Opus.AttemptAbandonedTest do
     on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, parent.athanor_id) end)
     child = child!(parent)
 
-    # The report passes its ownership check, then the cancel ends the row
-    # and stops the children itself: the report's close cascades a second
-    # time.
+    # The report passes its ownership check, then the cancel ends the row,
+    # settling the children in its write and stopping them itself: the
+    # report's close then finds the row ended, and settles nothing again.
     checked = hold_after_ownership_check(parent)
     reporter = Task.async(fn -> abandoned(parent, @cancelled) end)
     assert_receive {:checked, checker}, 2_000

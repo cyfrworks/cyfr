@@ -27,7 +27,7 @@ const SOON: Duration = Duration::from_secs(60);
 const PROBE: &str = "apps/locus/test/support/runtime/test_wasm/formula_probe/formula_probe.wasm";
 
 /// A formula whose input is `steps`, each `[fn, arg]`, its host
-/// intercepting both child actions.
+/// intercepting the child action.
 fn formula(steps: &[(&str, Value)]) -> Job {
     let steps: Vec<Value> = steps
         .iter()
@@ -35,11 +35,14 @@ fn formula(steps: &[(&str, Value)]) -> Job {
         .collect();
     let mut job = Job::new("formula", PROBE, &json!({ "steps": steps }).to_string())
         .bound(json!({"max_concurrent_tasks": 4, "batch_timeout": "30s"}));
-    job.intercepted = vec![
-        "execution.run".to_owned(),
-        "execution.run_stream".to_owned(),
-    ];
+    job.intercepted = vec!["execution.run".to_owned()];
     job
+}
+
+/// The key `job`'s `index`th admission named its child by, which is how
+/// the child is given back.
+fn child_key_of(service: &Service, job: &Job, index: usize) -> Value {
+    calls(service, "admit_child", job)[index].args["child_key"].clone()
 }
 
 /// A request to run `reference` as a child on `input`.
@@ -275,7 +278,7 @@ fn refused_admission(name: &str, child: Job, spoil: fn(&mut Value, &Job, &Job)) 
     assert_eq!(released.len(), 1, "{name}: {:?}", service.ops());
     assert_eq!(
         released[0].args,
-        json!({"execution_id": child.execution_id}),
+        json!({"child_key": child_key_of(&service, &job, 0)}),
         "{name}"
     );
     assert!(ended.children.is_empty(), "{name}: {:?}", ended.children);
@@ -565,49 +568,6 @@ fn a_task_its_formula_left_running_is_stopped_with_its_store() {
 }
 
 #[test]
-fn a_streamed_child_runs_on_after_its_formula_and_the_subtree_completes_at_its_close() {
-    let mut service = Service::start();
-    let job = formula(&[(
-        "call",
-        run("run_stream", "reagent:local.spin:0.1.0", json!({})),
-    )]);
-    let child = spin(&job, 1_500);
-    service.assign(&job, admitting(vec![child.clone()]));
-    let ended = ended(&service, SOON);
-    assert_eq!(ended.last["type"], "complete", "{}", ended.last);
-    // Nothing waited for it: it ran to its own budget.
-    assert_eq!(ended.last["clean"], json!(false));
-    let id = &child.execution_id;
-    assert_eq!(
-        answers(&service, &job),
-        [json!({"status": "completed", "output": {"execution_id": id,
-                "stream_url": format!("/api/executions/{id}/events")}})]
-    );
-    assert_eq!(
-        calls(&service, "admit_child", &job)[0].args["guest_fn"],
-        "spawn"
-    );
-    let ops: Vec<(String, String)> = service
-        .calls
-        .lock()
-        .expect("the calls")
-        .iter()
-        .map(|call| (call.op.clone(), call.attempt.clone()))
-        .collect();
-    let formula_closed = ops
-        .iter()
-        .position(|(op, attempt)| op == "complete" && *attempt == job.attempt)
-        .expect("the formula closed");
-    let child_closed = ops
-        .iter()
-        .position(|(op, attempt)| op == "fail" && *attempt == child.attempt)
-        .expect("the child closed");
-    assert!(formula_closed < child_closed, "{ops:?}");
-    let fail = calls(&service, "fail", &child);
-    assert_eq!(fail[0].args["outcome"]["error"], words::timeout(1_500));
-}
-
-#[test]
 fn a_child_left_open_ends_the_subtree_with_an_exit_naming_every_open_attempt() {
     let mut service = Service::start();
     let job = formula(&[
@@ -868,8 +828,6 @@ fn tool_calls_and_tasks_answer_cyfrs_results_and_refusals_as_they_are() {
     let tool = |action: &str| json!({"tool": "component", "action": action, "args": {"q": 1}});
     let named = json!({"tool": "execution", "action": "run", "args":
         {"reference": "reagent:local.echo:0.1.0", "connection": "Work"}});
-    let streamed = json!({"tool": "execution", "action": "run_stream", "args":
-        {"reference": "reagent:local.echo:0.1.0", "connection": "Work"}});
     let mut job = formula(&[
         ("call", tool("search")),
         ("call", tool("setup")),
@@ -877,28 +835,20 @@ fn tool_calls_and_tasks_answer_cyfrs_results_and_refusals_as_they_are() {
         ("call", tool("lost")),
         ("spawn", tool("denied")),
         ("await", json!("task_1")),
-        ("call", streamed),
+        ("call", named.clone()),
         ("spawn", named.clone()),
-        (
-            "spawn",
-            run("run_stream", "reagent:local.echo:0.1.0", json!({})),
-        ),
         ("spawn", tool("search")),
         ("spawn", named),
         ("await-any", json!({"task_ids": ["task_2"]})),
         ("emit", json!({"type": "progress"})),
     ]);
     job = job.bound(json!({"max_concurrent_tasks": 1}));
-    job.intercepted = vec![
-        "execution.run".to_owned(),
-        "execution.run_stream".to_owned(),
-    ];
     service.assign(&job, Box::new(catalog));
     let ended = ended(&service, SOON);
     assert_eq!(ended.last["type"], "complete", "{}", ended.last);
     let answers = answers(&service, &job);
     assert_eq!(
-        answers[..12],
+        answers[..11],
         [
             json!({"status": "completed", "output": {"hits": []}}),
             json!({"error": {"type": "setup_required", "message": "This app needs a vault entry",
@@ -911,7 +861,6 @@ fn tool_calls_and_tasks_answer_cyfrs_results_and_refusals_as_they_are() {
             error("connection_not_granted", "The edge does not bind Work"),
             // A refused child takes no task: the next task is task_2.
             error("connection_not_granted", "The edge does not bind Work"),
-            error("invalid_request", words::RUN_STREAM_SPAWNED),
             json!({"task_id": "task_2"}),
             // The tracker is full: nothing is asked of CYFR.
             error("resource_limit", words::TASKS_EXCEEDED),
@@ -921,15 +870,12 @@ fn tool_calls_and_tasks_answer_cyfrs_results_and_refusals_as_they_are() {
     );
     // The emit is the formula's push_deltas; the standard script has none.
     assert_eq!(
-        answers[12],
+        answers[11],
         error("dispatch_error", "The emit call failed.")
     );
     let admits = calls(&service, "admit_child", &job);
     assert_eq!(admits.len(), 2, "{:?}", service.ops());
-    assert_eq!(
-        admits[0].args["guest_fn"], "spawn",
-        "run_stream is admitted spawn-shaped"
-    );
+    assert_eq!(admits[0].args["guest_fn"], "call");
     assert_eq!(admits[0].args["connection"], "Work");
     assert_eq!(admits[1].args["guest_fn"], "spawn");
     let spawned: Vec<&Value> = ended
@@ -1393,7 +1339,7 @@ fn child_named(action: &str, connection: Option<Value>) -> Value {
 }
 
 #[test]
-fn a_call_a_spawn_and_a_stream_each_ask_cyfr_for_the_account_they_name_and_for_none_when_they_name_none()
+fn a_call_and_a_spawn_each_ask_cyfr_for_the_account_they_name_and_for_none_when_they_name_none()
  {
     // CYFR refuses each as host_api.json's `named` connection case: the
     // guest's answer is CYFR's refusal as it gave it.
@@ -1413,7 +1359,6 @@ fn a_call_a_spawn_and_a_stream_each_ask_cyfr_for_the_account_they_name_and_for_n
     let job = formula(&[
         ("call", needing),
         ("spawn", child_named("run", Some(json!("Home")))),
-        ("call", child_named("run_stream", Some(json!("Archive")))),
         ("call", child_named("run", None)),
     ]);
     service.assign(
@@ -1429,7 +1374,7 @@ fn a_call_a_spawn_and_a_stream_each_ask_cyfr_for_the_account_they_name_and_for_n
         "connection_not_granted",
         refused["message"].as_str().expect("a sentence"),
     );
-    assert_eq!(answers(&service, &job), vec![denied; 4]);
+    assert_eq!(answers(&service, &job), vec![denied; 3]);
     // Each call's args whole but its child key, which is the runner's own.
     let sent: Vec<Value> = calls(&service, "admit_child", &job)
         .into_iter()
@@ -1452,7 +1397,6 @@ fn a_call_a_spawn_and_a_stream_each_ask_cyfr_for_the_account_they_name_and_for_n
         [
             admitted("call", json!("api_key"), Some("Work")),
             admitted("spawn", Value::Null, Some("Home")),
-            admitted("spawn", Value::Null, Some("Archive")),
             admitted("call", Value::Null, None),
         ]
     );
@@ -1893,9 +1837,13 @@ async fn a_child_whose_frame_is_not_written_runs_nothing_and_is_given_back() {
         .filter(|call| call.op == "release_child")
         .collect();
     assert_eq!(released.len(), 1, "{calls:?}");
+    let admitted: Vec<&support::Call> = calls
+        .iter()
+        .filter(|call| call.op == "admit_child")
+        .collect();
     assert_eq!(
         released[0].args,
-        json!({"execution_id": child.execution_id})
+        json!({"child_key": admitted[0].args["child_key"]})
     );
 }
 
@@ -2093,9 +2041,13 @@ async fn a_formula_stopped_while_its_childs_frame_is_written_gives_the_child_bac
         .filter(|call| call.op == "release_child")
         .collect();
     assert_eq!(released.len(), 1, "{ops:?}");
+    let admitted: Vec<&support::Call> = calls
+        .iter()
+        .filter(|call| call.op == "admit_child")
+        .collect();
     assert_eq!(
         released[0].args,
-        json!({"execution_id": child.execution_id})
+        json!({"child_key": admitted[0].args["child_key"]})
     );
     let of_child: Vec<&str> = calls
         .iter()

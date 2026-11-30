@@ -535,7 +535,7 @@ defmodule Arca.QuestionsTest do
       asked = admit!(run)
       others = admit!(other)
 
-      assert {1, seq, [%{ref: ref, user_id: @person}]} =
+      assert {1, seq, [%{ref: ref, user_id: @person}], []} =
                Execution.mark_failed_if_running(
                  run.id,
                  %{completed_at: DateTime.utc_now(), duration_ms: 1, error_message: "parent"},
@@ -553,7 +553,7 @@ defmodule Arca.QuestionsTest do
       lease = ExecutionAttempts.get(Prima.Actor.in_athanor(@athanor), run.attempt).lease_until
       failure = %{completed_at: DateTime.utc_now(), duration_ms: 1, error_message: "lapsed"}
 
-      assert {0, nil, []} =
+      assert {0, nil, [], []} =
                Execution.mark_failed_if_running(
                  run.id,
                  failure,
@@ -563,7 +563,7 @@ defmodule Arca.QuestionsTest do
 
       assert state(asked.ref) == "open"
 
-      assert {1, _seq, [%{ref: ref}]} =
+      assert {1, _seq, [%{ref: ref}], []} =
                Execution.mark_failed_if_running(
                  run.id,
                  failure,

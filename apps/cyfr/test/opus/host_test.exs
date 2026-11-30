@@ -796,7 +796,7 @@ defmodule Opus.HostTest do
       assert %{status: "failed", error_message: message} =
                Arca.Repo.get!(Arca.Schemas.Execution, child)
 
-      assert message == "Parent execution (#{fixture.execution_id}) terminated"
+      assert message == "Parent execution ended"
     end
 
     for {memory, said} <- [

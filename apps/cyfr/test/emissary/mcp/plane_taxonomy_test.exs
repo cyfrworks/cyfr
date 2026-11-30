@@ -282,8 +282,8 @@ defmodule Emissary.MCP.PlaneTaxonomyTest do
   test "the intercept set an assignment carries is the catalog's annotation" do
     intercepted = Catalog.host_intercepted_actions()
 
-    assert "execution.run" in intercepted
-    assert "execution.run_stream" in intercepted
+    # A chain runs no detached child: `run_stream` is the outside caller's.
+    assert intercepted == ["execution.run"]
     refute "execution.cancel" in intercepted
     refute "execution.list" in intercepted
     refute "system.status" in intercepted

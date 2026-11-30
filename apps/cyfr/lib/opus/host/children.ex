@@ -86,14 +86,17 @@ defmodule Opus.Host.Children do
 
   ## release_child
 
-  A child the runner was handed but could not start (its keys did not open,
-  its assignment did not read) is given back by its parent: for a child of
-  the calling execution that the calling runner claims on its boot and that
-  still runs, CYFR closes it failed and releases what it held, once. A
-  child that already ended answers `:ok` too, so a repeat is harmless; any
-  other execution is `lost`. A child whose keys CYFR itself could not seal
-  is closed the same way before the refusal is answered, so no admitted
-  child waits for its lease.
+  A child the runner was handed but could not start (its keys did not
+  open, it did not run here) is given back by its parent, named by the
+  `child_key` it was admitted under: for the child of the calling execution
+  under that key that the calling runner claims on its boot and that still
+  runs, CYFR closes it failed and releases what it held, once. A child that
+  already ended answers `:ok` too, so a repeat is harmless; a key no child
+  of the calling execution carries, or a child held elsewhere, is `lost`. A
+  child whose keys CYFR itself could not seal is closed the same way before
+  the refusal is answered, so no admitted child waits for its lease. A
+  child the runner never gives back ends with its parent: every terminal
+  write of the parent settles it (`Arca.Execution.settle_descendants!/2`).
 
   ## Refusals
 
@@ -126,11 +129,12 @@ defmodule Opus.Host.Children do
              connection: Prima.HostAPI.connection()
            }}
           | {:tool_call, %{name: String.t(), args: map(), guest_fn: :call | :spawn}}
-          | {:release_child, String.t()}
+          | {:release_child, Prima.HostAPI.child_key()}
 
   @doc """
   The operation a host call body's `op` and `args` name, `{:error, :lost}`
-  for one that is not an operation, or the guest error an `admit_child`
+  for one that is not an operation (a `release_child` whose `child_key` is
+  not a child key among them), or the guest error an `admit_child`
   without a well-formed `child_key`, or naming a `connection` that is not
   an account's name, is refused with.
   """
@@ -161,8 +165,11 @@ defmodule Opus.Host.Children do
     end
   end
 
-  def operation("release_child", %{"execution_id" => id}) when is_binary(id) and id != "",
-    do: {:ok, {:release_child, id}}
+  def operation("release_child", %{"child_key" => key}) do
+    if Prima.HostAPI.valid_child_key?(key),
+      do: {:ok, {:release_child, key}},
+      else: {:error, :lost}
+  end
 
   def operation(_op, _args), do: {:error, :lost}
 
@@ -237,9 +244,9 @@ defmodule Opus.Host.Children do
     end
   end
 
-  def call(caller, {:release_child, child_id}) do
+  def call(caller, {:release_child, child_key}) do
     with {:ok, chain} <- Attempt.call(caller.execution_id, caller, :chain) do
-      release(caller, chain, child_id)
+      release(caller, chain, child_key)
     end
   end
 
@@ -285,16 +292,18 @@ defmodule Opus.Host.Children do
   # ---------------------------------------------------------------------------
 
   # The child is the caller's to give back only while it is the caller's:
-  # admitted under this execution, claimed by this runner on this service
-  # and boot, and still running. Its attempt closes it failed, releasing
-  # its slot, invoke slot and charge, and the waiter hears the refusal.
+  # admitted under this execution with this key, claimed by this runner on
+  # this service and boot, and still running. Its attempt closes it failed,
+  # releasing its slot, invoke slot and charge, and the waiter hears the
+  # refusal.
   @terminal_attempt_states Prima.ExecutionState.terminal_attempt_states()
 
-  defp release(caller, chain, child_id) do
-    with %{parent_execution_id: parent} <-
-           Arca.Execution.get_tenant(Sanctum.Context.actor(chain.ctx), child_id),
-         true <- parent == caller.execution_id do
-      case Arca.ExecutionAttempts.current(Sanctum.Context.actor(chain.ctx), child_id) do
+  defp release(caller, chain, child_key) do
+    actor = Sanctum.Context.actor(chain.ctx)
+
+    with {:ok, %{id: child_id}} <-
+           Arca.Execution.child_by_key(actor, caller.execution_id, child_key) do
+      case Arca.ExecutionAttempts.current(actor, child_id) do
         %{state: "running", claimed_by: runner, service_id: service, boot_id: boot}
         when runner == caller.runner and service == caller.service and boot == caller.boot ->
           refuse_child(child_id, @not_started)
@@ -306,7 +315,7 @@ defmodule Opus.Host.Children do
           {:error, :lost}
       end
     else
-      _ -> {:error, :lost}
+      _none_or_unread -> {:error, :lost}
     end
   end
 
