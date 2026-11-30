@@ -49,9 +49,15 @@ defmodule Prima.ComponentFeatures do
       thread, and an atomic wait on a shared memory parks the thread it
       runs on where the run's budget, an epoch deadline, cannot end it,
       which is what the runner exists to prevent.
-    * 64-bit memories (`memory64`): the validator's defaults admit them
-      and the engine turns them off by name, so refusing them here keeps
-      the two answers the same.
+    * 64-bit memories (`memory64`), the component model's map type and
+      `implements` annotation (`cm-map`, `cm-implements`) and compact
+      import sections (`compact-imports`): the validator's defaults admit
+      them, and the engine turns memory64 off by name and leaves the
+      others off, so refusing them here keeps the two answers the same.
+
+  The list is every feature the pinned wasm-tools admits by default that
+  the runner's engine does not turn on. It is checked again whenever
+  either is bumped.
 
   Wide arithmetic (`wide-arithmetic`: `i64.add128`, `i64.sub128`,
   `i64.mul_wide_s`, `i64.mul_wide_u`) is admitted. The engine turns it on
@@ -91,7 +97,9 @@ defmodule Prima.ComponentFeatures do
     gc: ~w(gc gc-types),
     exceptions: ~w(exceptions legacy-exceptions),
     threads: ~w(threads),
-    memory64: ~w(memory64)
+    memory64: ~w(memory64),
+    component: ~w(cm-map cm-implements),
+    compact_imports: ~w(compact-imports)
   ]
 
   @refused Enum.flat_map(@families, &elem(&1, 1))

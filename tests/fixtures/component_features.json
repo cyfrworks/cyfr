@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors pinning Prima.ComponentFeatures, the WebAssembly features a component may not use and the check that refuses one, by the pinned wasm-tools (scripts/wasm-tools.sh): `refused` is Prima.ComponentFeatures.refused/0, wasmparser's names in its order, and `families` its families, by the family a refusal's log line names. `sentences` are Prima.Refusal.message/1's for each refusal, `{digest}` standing for the component's sha256 digest. Each case is a component, by its repository `path` or as `hex` bytes, with the refused `feature` a hostile guest is for, and the `outcome` of Prima.ComponentFeatures.check/1: `admitted`, or the refusal. The check validates with every refused feature off and, only when that refuses, with the validator's own defaults: valid there is `reagent_feature_refused`, invalid `component_invalid`, so a guest whose feature the defaults leave off is answered as invalid. Each feature's guest is valid with its feature on and every other refused feature off, beside the feature it builds on (gc-types for gc; cm-async, admitted, for the stackful ABI and the more async builtins), and invalid with its feature off. Read by apps/prima/test/prima/component_features_test.exs and by the Rust runner's crate, whose engine classifies a refused compile in the same order.",
+  "comment": "The vectors pinning Prima.ComponentFeatures, the WebAssembly features a component may not use and the check that refuses one, by the pinned wasm-tools (scripts/wasm-tools.sh): `refused` is Prima.ComponentFeatures.refused/0, wasmparser's names in its order, and `families` its families, by the family a refusal's log line names. `sentences` are Prima.Refusal.message/1's for each refusal, `{digest}` standing for the component's sha256 digest. Each case is a component, by its repository `path` or as `hex` bytes, with the refused `feature` a hostile guest is for, and the `outcome` of Prima.ComponentFeatures.check/1: `admitted`, or the refusal. The check validates with every refused feature off and, only when that refuses, with the validator's own defaults: valid there is `reagent_feature_refused`, invalid `component_invalid`, so a guest whose feature the defaults leave off is answered as invalid. Each feature's guest is valid with its feature on and every other refused feature off, beside the feature it builds on (gc-types for gc; cm-async, admitted, for the stackful ABI and the more async builtins), and invalid with its feature off. Read by apps/prima/test/prima/component_features_test.exs and by the Rust runner's crate, whose engine classifies a refused compile in the same order. The refused list is every feature the pinned wasm-tools admits by default that the runner's engine does not turn on, checked again at a bump of either.",
   "version": 1,
   "refused": [
     "cm-async-stackful",
@@ -11,7 +11,10 @@
     "exceptions",
     "legacy-exceptions",
     "threads",
-    "memory64"
+    "memory64",
+    "cm-map",
+    "cm-implements",
+    "compact-imports"
   ],
   "families": {
     "async": [
@@ -33,10 +36,17 @@
     ],
     "memory64": [
       "memory64"
+    ],
+    "component": [
+      "cm-map",
+      "cm-implements"
+    ],
+    "compact_imports": [
+      "compact-imports"
     ]
   },
   "sentences": {
-    "reagent_feature_refused": "The reagent {digest} uses a WebAssembly feature this runtime does not admit: the component model's async extensions, GC, exception handling, threads or 64-bit memories.",
+    "reagent_feature_refused": "The reagent {digest} uses a WebAssembly feature this runtime does not admit: the component model's async extensions, maps or implements, GC, exception handling, threads, 64-bit memories or compact imports.",
     "component_invalid": "The reagent {digest} is not valid WebAssembly."
   },
   "cases": [
@@ -109,6 +119,24 @@
       "why": "a core module of one 64-bit memory: valid with the validator's defaults, refused for memory64, which the engine turns off",
       "hex": "0061736d0d000100010d0061736d010000000503010401",
       "feature": "memory64",
+      "outcome": "reagent_feature_refused"
+    },
+    {
+      "why": "a component type of a map: valid with the validator's defaults, refused for cm-map, which the engine leaves off",
+      "hex": "0061736d0d000100070401637379",
+      "feature": "cm-map",
+      "outcome": "reagent_feature_refused"
+    },
+    {
+      "why": "an import implementing an interface it does not name: valid with the validator's defaults, refused for cm-implements, which the engine leaves off",
+      "hex": "0061736d0d00010007030142000a10010203666f6f010005613a622f630500",
+      "feature": "cm-implements",
+      "outcome": "reagent_feature_refused"
+    },
+    {
+      "why": "a core module importing two functions in one compact group: valid with the validator's defaults, refused for compact-imports, which the engine leaves off",
+      "hex": "0061736d0d000100011e0061736d01000000010401600000020e01016d007f020161000001620000",
+      "feature": "compact-imports",
       "outcome": "reagent_feature_refused"
     },
     {

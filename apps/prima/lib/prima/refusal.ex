@@ -1148,8 +1148,8 @@ defmodule Prima.Refusal do
       do:
         {:invalid_argument,
          "The reagent #{digest} uses a WebAssembly feature this runtime does not admit: " <>
-           "the component model's async extensions, GC, exception handling, threads " <>
-           "or 64-bit memories."}
+           "the component model's async extensions, maps or implements, GC, exception " <>
+           "handling, threads, 64-bit memories or compact imports."}
   end
 
   # A component larger than a runner can fetch (`Prima.Wasm`), refused
