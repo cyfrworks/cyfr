@@ -11,6 +11,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -309,6 +311,66 @@ func TestABuildWhoseDeadlinePassedBeforeRoomIsAnsweredTimeoutNothingSpawned(t *t
 		t.Fatalf("answered %q, %d spawned", lines, len(r.k.spawns))
 	}
 	r.slotsHeld(0)
+}
+
+// A build whose rustc probe ends past its deadline, whether the probe
+// outlived the deadline or started past it, is answered 504 timeout naming
+// its budget before any stream, its place dropped, no slot taken and
+// nothing spawned (stated difference S3: Elixir answers 200, then timeout
+// at its room).
+func TestABuildWhoseProbeEndsPastItsDeadlineIsAnswered504TimeoutItsPlaceDropped(t *testing.T) {
+	for _, c := range []struct {
+		why   string
+		setup func(*testing.T, *serviceRig)
+	}{
+		{"a probe that outlives the deadline", func(t *testing.T, _ *serviceRig) {
+			stubs(t, "exec /bin/sleep 30\n", "cargo", "rustc")
+		}},
+		{"a probe that starts past the deadline", func(_ *testing.T, r *serviceRig) {
+			r.k.place = func(context.Context, protocol.Request) (Placed, error) {
+				time.Sleep(1500 * time.Millisecond) // sleep-ok: the keeper's place comes past the build's deadline
+				return Placed{}, nil
+			}
+		}},
+	} {
+		t.Run(c.why, func(t *testing.T) {
+			r := startService(t, nil, nil)
+			c.setup(t, r)
+			cl := r.build(rustBody("ath_a", time.Second))
+			b, _ := io.ReadAll(cl.resp.Body)
+			if budget := timeoutBudget(t, strings.TrimSuffix(string(b), "\n")); cl.resp.StatusCode != http.StatusGatewayTimeout ||
+				budget < 500 || budget > 1000 {
+				t.Fatalf("answered %d %s", cl.resp.StatusCode, b)
+			}
+			places, drops := r.k.dropped(t, 1)
+			if len(places) != 1 || len(drops) != 1 || drops[0] != places[0].ID || r.s.slots.taken() != 0 || len(r.k.spawns) != 0 {
+				t.Fatalf("placed %v, dropped %v, %d slots, %d spawned", places, drops, r.s.slots.taken(), len(r.k.spawns))
+			}
+		})
+	}
+}
+
+// A client gone during its build's rustc probe ends the probe: its place
+// is dropped at once, nothing answered, no slot taken and nothing spawned
+// (plan 17.2).
+func TestAClientGoneDuringTheProbeDropsItsPlaceAtOnce(t *testing.T) {
+	r := startService(t, nil, nil)
+	started := filepath.Join(t.TempDir(), "started")
+	stubs(t, ": > '"+started+"'\nexec /bin/sleep 30\n", "cargo", "rustc")
+	body := rustBody("ath_a", time.Minute)
+	cn := dial(t, r.addr)
+	cn.send([]byte(fmt.Sprintf("POST %s HTTP/1.1\r\nHost: b\r\n%s: %s\r\nContent-Length: %d\r\n\r\n%s",
+		builderprotocol.BuildRoute, macenvelope.AuthHeader, r.header(body, "n_probe_gone"), len(body), body)))
+	waitFor(t, "the probe", func() bool { _, err := os.Stat(started); return err == nil })
+	left := time.Now()
+	_ = cn.c.Close()
+	r.k.dropped(t, 1)
+	if took := time.Since(left); took > 2*time.Second {
+		t.Errorf("the place was dropped %v after the client left", took)
+	}
+	if r.s.slots.taken() != 0 || len(r.k.spawns) != 0 {
+		t.Fatalf("%d slots, %d spawned", r.s.slots.taken(), len(r.k.spawns))
+	}
 }
 
 // A build whose client left and that the keeper has not released within
