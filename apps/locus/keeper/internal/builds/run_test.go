@@ -99,6 +99,7 @@ type scriptedSpawn struct {
 	frames   int
 	ended    bool
 	writeErr error // what a stdin write answers, once set
+	cut      bool  // the client closed its connection under its reader
 }
 
 func newScriptedSpawn() *scriptedSpawn {
@@ -148,6 +149,12 @@ func (s *scriptedSpawn) Release(graceMs int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.released = append(s.released, graceMs)
+}
+
+func (s *scriptedSpawn) Cut() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cut
 }
 
 func (s *scriptedSpawn) state() (taken int, released []int64, ended bool) {
@@ -847,6 +854,44 @@ func TestABuildsPlace(t *testing.T) {
 		go func() { time.Sleep(time.Second); cancel() }()
 		if _, _, err := Place(ctx, k, "ath_one", &testLog{}); !unanswered(err, false) {
 			t.Fatalf("a client gone: %v", err)
+		}
+	})
+}
+
+// Two ends that both leave an archive cut short: a build that wrote a
+// short archive and exited 0 is failed, its output refused; a client that
+// cut the build's connection under its reader, taking nothing for its drain
+// bound once the build ended, is no fault of the build's: unavailable.
+func TestAShortArchiveIsFailedAndAConnectionCutByItsClientIsUnavailable(t *testing.T) {
+	for _, cut := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			h := startRun(t, tincturePlan(t, 10), time.Minute, func(h *harness) { h.sp.cut = cut })
+			h.push(spawned(), attached(), stdout(tarOf(false, hdr{name: "dist/a", data: []byte("x")})), exitedWith(0), released())
+			_, err := h.answer()
+			if cut {
+				refusalIs(t, err, builderprotocol.Unavailable("cyfr-locus could not run the build (output_unread)"))
+				return
+			}
+			refusalIs(t, err, builderprotocol.FailedStatus(0))
+		})
+	}
+}
+
+// What a relay that attached only after the keeper's exit carries is still
+// read, and answered at its released. (Stdout read past the deadline is
+// the timeout, whenever it comes, as Locus.Keeper checks each frame.)
+func TestWhatArrivesAfterTheExitIsStillRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := startRun(t, tincturePlan(t, 10), time.Minute, nil)
+		h.push(spawned(), exitedWith(0))
+		time.Sleep(3 * time.Second)
+		h.push(attached(), stdout(tarOf(true, hdr{name: "dist/a", data: []byte("x")})), released())
+		built, err := h.answer()
+		if err != nil || len(built.Outputs) != 1 || built.Outputs[0].Path != "a" {
+			t.Fatalf("%+v, %v", built, err)
+		}
+		if _, releases, _ := h.sp.state(); len(releases) != 0 {
+			t.Fatalf("released: %v", releases)
 		}
 	})
 }

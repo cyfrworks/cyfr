@@ -41,13 +41,15 @@ type Placed struct {
 
 // Spawn is a build's spawn, as keeperclient.Spawn is: its events in order
 // (Next), the owner's word for each data event taken (Taken), its standard
-// input's writes and its end, and its release.
+// input's writes and its end, its release, and whether the client cut its
+// connection under its reader (Cut).
 type Spawn interface {
 	Next(ctx context.Context) (keeperclient.Event, error)
 	Taken()
 	Write(ctx context.Context, stream byte, data []byte) error
 	EndStdin(ctx context.Context) error
 	Release(graceMs int64)
+	Cut() bool
 }
 
 // Keepers is the keeper behind the role's client c.

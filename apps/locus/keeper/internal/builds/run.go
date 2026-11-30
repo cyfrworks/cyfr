@@ -182,6 +182,7 @@ type run struct {
 	stopped  bool  // its release was asked, or the keeper refused it once made
 	handLost bool  // a line was not taken: the client is gone
 	logged   bool  // a release not reported within releaseLog was logged
+	exitedAt time.Time
 	fedErr   error
 	fed      chan error
 	stopFeed context.CancelFunc
@@ -283,6 +284,14 @@ func (r *run) wait() bool {
 		if attaching {
 			until = r.attachBy
 		}
+		// Once its exit is heard, the relay's connection has ended, or a
+		// relay that ended before its handshake is being read: no deadline
+		// ends the wait for the keeper's word that nothing of it is left.
+		exited := r.exit != nil
+		if exited {
+			attaching = false
+			until = r.exitedAt.Add(releaseLog)
+		}
 		timer := time.NewTimer(time.Until(until))
 		select {
 		case ev := <-r.events:
@@ -290,11 +299,7 @@ func (r *run) wait() bool {
 			if done := r.on(ev); done {
 				return true
 			}
-			// Once stopped, or once its exit is heard, which the client
-			// holds until the relay's connection has ended, what is left
-			// is the keeper's word that nothing of the build remains:
-			// no deadline ends that wait.
-			if r.stopped || r.exit != nil {
+			if r.stopped {
 				return false
 			}
 		case err := <-r.fed:
@@ -309,6 +314,11 @@ func (r *run) wait() bool {
 				return false
 			}
 		case <-timer.C:
+			if exited {
+				r.logUnreleased()
+				r.exitedAt = r.exitedAt.Add(24 * time.Hour)
+				continue
+			}
 			if attaching {
 				r.stop(unavailable("cyfr-locus could not run the build (attach_timeout)"))
 			} else {
@@ -343,6 +353,7 @@ func (r *run) on(ev spawnEvent) bool {
 	case keeperclient.EventExited:
 		exit := e.Exit
 		r.exit = &exit
+		r.exitedAt = time.Now()
 	case keeperclient.EventRefused:
 		r.refused(e)
 		return e.SpawnID == ""
@@ -477,12 +488,17 @@ func (r *run) settle() {
 		case err := <-r.fed:
 			r.fed, r.fedErr = nil, err
 		case <-log.C:
-			if !r.logged {
-				r.logged = true
-				r.o.Log.Error("a build's spawn was not reported released within %d ms; the build waits for it",
-					releaseLog.Milliseconds())
-			}
+			r.logUnreleased()
 		}
+	}
+}
+
+// logUnreleased logs, once, a release not reported within releaseLog.
+func (r *run) logUnreleased() {
+	if !r.logged {
+		r.logged = true
+		r.o.Log.Error("a build's spawn was not reported released within %d ms; the build waits for it",
+			releaseLog.Milliseconds())
 	}
 }
 
@@ -529,6 +545,11 @@ func (r *run) answer() (Built, error) {
 		return Built{}, &Refused{builderprotocol.FailedSignal(*r.exit.Signal)}
 	case r.exit.Code != nil && *r.exit.Code != 0:
 		return Built{}, &Refused{builderprotocol.FailedStatus(int64(*r.exit.Code))}
+	case r.sp.Cut():
+		// The client closed the connection under its reader: what the
+		// build wrote was not all read, and the build is not at fault.
+		r.o.Log.Error("a build's output was not all read: its connection was closed under its reader")
+		return Built{}, unavailable("cyfr-locus could not run the build (output_unread)")
 	}
 	if r.out.skipped > 0 {
 		r.o.Log.Warn("skipped %d non-regular entries in build output", r.out.skipped)
