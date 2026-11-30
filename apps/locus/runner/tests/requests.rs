@@ -2189,6 +2189,163 @@ fn an_attached_answers_error_frame_keeps_cyfrs_type_and_sentence() {
 }
 
 #[test]
+fn a_close_names_each_call_whose_answer_never_came_and_each_fetch_whose_end_never_came() {
+    // What the attempt cannot know the effect of, in its whole close: each
+    // fetch whose end had not arrived, a pinned one by its pin and an
+    // attached one by its call id; none for a fetch whose end arrived. The
+    // probe reads the one chunk its upstream sends and drops the body.
+    let read_in_part = |op: Value, ended: bool| {
+        let mut service = Service::start();
+        let job = in_turn(vec![with(op, json!({"read": 3, "end": false}))]);
+        service.assign_fetching(
+            &job,
+            pinning(),
+            Box::new(move |fetch, job| {
+                let mut answer = match fetch["call_id"].as_str() {
+                    Some(_) => {
+                        let head = json!({"status": 200, "headers": []}).to_string();
+                        vec![
+                            Upstream::Frame(sealed(fetch, job, 0, "head", head.as_bytes())),
+                            Upstream::Frame(sealed(fetch, job, 1, "chunk", b"one")),
+                        ]
+                    }
+                    None => vec![Upstream::Head(200, Vec::new(), b"one".to_vec())],
+                };
+                if ended {
+                    answer.push(Upstream::End(None));
+                }
+                answer
+            }),
+        );
+        let _ = completed(&service, &job);
+        (service, job)
+    };
+    let read = json!({"ok": {"fetched": {"status": 200, "headers": [], "body": "b25l",
+                                         "length": 3, "end": null}}});
+    let (pinned, job) = read_in_part(get(&at("/events")), false);
+    let close = whole_close(&pinned);
+    assert_eq!(
+        close,
+        closed(
+            &job,
+            &close,
+            json!([read]),
+            json!([{"key": "pin_1", "op": "fetch"}])
+        )
+    );
+    let (attached, job) = read_in_part(attached(&at("/events")), false);
+    let call_id = attached.frames_of("fetch")[0]["call_id"].clone();
+    let close = whole_close(&attached);
+    assert_eq!(
+        close,
+        closed(
+            &job,
+            &close,
+            json!([read]),
+            json!([{"key": call_id, "op": "fetch"}])
+        )
+    );
+    let (whole, job) = read_in_part(get(&at("/events")), true);
+    let close = whole_close(&whole);
+    assert_eq!(close, closed(&job, &close, json!([read]), json!([])));
+
+    // In one run, as SOP1's integration test runs it: an emit, a call
+    // never asked again, whose answer never came, named by the nonce its
+    // header carried; the probe goes on, and its fetch's end never comes.
+    let mut service = Service::start();
+    let job = in_turn(vec![
+        json!({"emit": r#"{"type":"stream.opening"}"#}),
+        with(get(&at("/events")), json!({"read": 3, "end": false})),
+    ]);
+    let mut pins = pinning();
+    service.assign_fetching(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "push_deltas" => Reply::Dropped,
+            _ => pins(call, job),
+        }),
+        Box::new(|_fetch, _job| vec![Upstream::Head(200, Vec::new(), b"one".to_vec())]),
+    );
+    let _ = completed(&service, &job);
+    let emitted = service.calls_of("push_deltas");
+    assert_eq!(emitted.len(), 1, "{:?}", service.ops());
+    let close = whole_close(&service);
+    assert_eq!(
+        close,
+        closed(
+            &job,
+            &close,
+            json!([{"err": {"uncertain": "push_deltas"}}, read]),
+            json!([
+                {"key": nonce_of(&emitted[0]), "op": "push_deltas"},
+                {"key": "pin_1", "op": "fetch"}
+            ])
+        )
+    );
+}
+
+#[test]
+fn a_run_whose_budget_ends_while_a_call_never_asked_again_waits_names_that_call_in_its_fail() {
+    // The read's answer never comes and the run's budget ends while it
+    // waits: the call is named by the nonce it was posted under, though
+    // the runner stopped waiting for it.
+    let mut service = Service::start();
+    let mut job = in_turn(vec![json!({"read": "notes/a.txt"})]);
+    job.timeout_ms = 2_000;
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "storage" => Reply::Silent,
+            _ => standard(call, job),
+        }),
+    );
+    let ended = loop {
+        let line = service.line(SOON);
+        if line["type"] != "event" {
+            break line;
+        }
+    };
+    assert_eq!(ended["type"], "complete", "{ended}");
+    let read = service.calls_of("storage");
+    assert_eq!(read.len(), 1, "{:?}", service.ops());
+    let fail = service.calls_of("fail");
+    assert_eq!(fail.len(), 1, "{:?}", service.ops());
+    assert_eq!(
+        fail[0].args,
+        json!({"outcome": {"attempt": job.attempt, "execution_id": job.execution_id, "fence": 2,
+                           "abandoned": true, "status": "failed",
+                           "error": words::timeout(job.timeout_ms),
+                           "uncertain": [{"key": nonce_of(&read[0]), "op": "storage"}]}})
+    );
+}
+
+/// The whole args of the attempt's one `complete`.
+fn whole_close(service: &Service) -> Value {
+    let complete = service.calls_of("complete");
+    assert_eq!(complete.len(), 1, "{:?}", service.ops());
+    complete[0].args.clone()
+}
+
+/// The close of `job` completed with the probe's `results`, naming
+/// `uncertain`; its time is the one `close` measured, a number.
+fn closed(job: &Job, close: &Value, results: Value, uncertain: Value) -> Value {
+    let millis = close["outcome"]["output"]["millis"].clone();
+    assert!(millis.is_u64(), "{close}");
+    json!({"outcome": {"attempt": job.attempt, "execution_id": job.execution_id, "fence": 2,
+                       "output": {"results": results, "millis": millis},
+                       "status": "completed", "uncertain": uncertain}})
+}
+
+/// The nonce a call's signed header carried.
+fn nonce_of(call: &support::Call) -> String {
+    call.header
+        .split(' ')
+        .find_map(|token| token.strip_prefix("nonce="))
+        .expect("the header's nonce")
+        .to_owned()
+}
+
+#[test]
 fn an_attached_frame_that_does_not_read_ends_the_answer_there_and_every_byte_after_is_granted_back()
 {
     // The service ends the fetch only once every byte it sent was granted
