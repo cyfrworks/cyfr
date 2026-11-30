@@ -44,11 +44,9 @@ defmodule Cyfr.StorageAnswerBoundTest do
     test_path =
       Path.join(System.tmp_dir!(), "storage_bound_#{System.unique_integer([:positive])}")
 
-    keys = [:base_path, :seed_path]
-    prev = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
     # The real tracked bundle, served in place through the seed overlay.
-    Application.put_env(:arca, :seed_path, @seed_root)
+    Prima.Test.Env.put_app_env(:arca, :seed_path, @seed_root)
 
     ctx = Sanctum.TestContext.local(:api)
     Sanctum.TestContext.ready!(ctx.athanor_id)
@@ -56,12 +54,6 @@ defmodule Cyfr.StorageAnswerBoundTest do
     on_exit(fn ->
       Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
       File.rm_rf!(test_path)
-
-      for {key, value} <- prev do
-        if value,
-          do: Application.put_env(:arca, key, value),
-          else: Application.delete_env(:arca, key)
-      end
     end)
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
