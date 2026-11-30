@@ -60,6 +60,14 @@ pub fn fixture(name: &str) -> Value {
 pub const HOSTILE: &str = "tests/wasm/hostile";
 pub const TEST_WASM: &str = "tests/wasm";
 
+/// The runner's test reagent (`tests/wasm/probe`).
+pub const PROBE: &str = "tests/wasm/probe/probe.wasm";
+
+/// The call document of `function` with `args`.
+pub fn call(function: &str, args: Value) -> String {
+    json!({"function": function, "args": args}).to_string()
+}
+
 /// The time, in Unix milliseconds.
 pub fn now_ms() -> u64 {
     u64::try_from(
@@ -162,15 +170,16 @@ impl Job {
         self
     }
 
-    /// A job running the component at `path` as `kind` on `input`.
-    pub fn new(kind: &'static str, path: &str, input: &str) -> Job {
+    /// A job running the reagent at `path` on `input`, its call document
+    /// (`{"function": ..., "args": {...}}`).
+    pub fn new(path: &str, input: &str) -> Job {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         Job {
             execution_id: format!("exec_test-{n}"),
             attempt: format!("att_test-{n}"),
-            kind,
-            reference: format!("{kind}:local.test:0.1.0"),
+            kind: "reagent",
+            reference: "r:local.test:0.1.0".to_owned(),
             component: bytes(path),
             input: input.as_bytes().to_vec(),
             timeout_ms: 30_000,
@@ -190,11 +199,11 @@ impl Job {
         }
     }
 
-    /// A child of this job's subtree, running the component at `path` as
-    /// `kind` on `input`: of the same athanor and member, sharing its
-    /// family.
-    pub fn child(&self, kind: &'static str, path: &str, input: &str) -> Job {
-        let mut child = Job::new(kind, path, input);
+    /// A child of this job's subtree, running the reagent at `path` on
+    /// `input`, its call document: of the same athanor and member, sharing
+    /// its family.
+    pub fn child(&self, path: &str, input: &str) -> Job {
+        let mut child = Job::new(path, input);
         child.athanor.clone_from(&self.athanor);
         child.family = self.family.clone();
         child.cancelled = self.cancelled.clone();

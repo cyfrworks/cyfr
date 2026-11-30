@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package test:probe@0.1.0;
+
+/// The runner's test reagent: each function drives the runner's imports
+/// as a test asks, and answers what each import answered.
+interface api {
+    use cyfr:host/types@1.0.0.{error};
+    use cyfr:host/http@1.0.0.{method};
+    use cyfr:host/ask@1.0.0.{request as question, answer};
+    use cyfr:host/invoke@1.0.0.{child};
+
+    /// A request, and how much of its answer to read.
+    record fetch {
+        method: method,
+        url: string,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+        connection: option<string>,
+        /// The body's bytes to read before dropping it; none reads it whole.
+        read: option<u64>,
+        /// Whether to wait for the body's end.
+        end: bool,
+    }
+
+    /// What a request's answer came to.
+    record fetched {
+        status: u16,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+        /// The body's end, when it was waited for.
+        end: option<result<_, error>>,
+    }
+
+    /// One call of an import.
+    variant op {
+        fetch(fetch),
+        read(string),
+        write(tuple<string, list<u8>>),
+        append(tuple<string, list<u8>>),
+        %list(string),
+        delete(string),
+        exists(string),
+        secret(string),
+        token(string),
+        emit(string),
+        ask(question),
+        child(child),
+        tool(tuple<string, string, string>),
+        sleep(u64),
+    }
+
+    /// What one call answered.
+    variant done {
+        fetched(fetched),
+        bytes(list<u8>),
+        size(u64),
+        paths(list<string>),
+        flag(bool),
+        text(string),
+        nothing,
+        answered(answer),
+    }
+
+    /// Each call's answer, in order, and how long they all took.
+    record ran {
+        results: list<result<done, error>>,
+        millis: u64,
+    }
+
+    /// Make every call at once.
+    together: async func(ops: list<op>) -> ran;
+    /// Make the calls one after another.
+    in-turn: async func(ops: list<op>) -> ran;
+    /// Start `ops` together, drop every one still pending after `after`
+    /// milliseconds, then make `then` together.
+    dropping: async func(ops: list<op>, after: u64, then: list<op>) -> ran;
+
+    /// The bytes it was handed, counted.
+    take-bytes: func(data: list<u8>) -> u64;
+    /// The numbers it was handed, counted.
+    take-numbers: func(data: list<u32>) -> u64;
+    /// So many bytes, each its index's low byte.
+    give-bytes: func(length: u64) -> list<u8>;
+    /// So many numbers, each its index.
+    give-numbers: func(length: u64) -> list<u32>;
+    /// Its text, unchanged.
+    echo: func(text: string) -> string;
+    /// Never returns: only the run's budget ends it.
+    spin: func();
+    /// Traps.
+    trap: func();
+}
+
+world probe {
+    include cyfr:host/reagent@1.0.0;
+    export api;
+}
