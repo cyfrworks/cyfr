@@ -314,6 +314,48 @@ defmodule Prima.AuthorityTest do
     end
   end
 
+  describe "credential_holder?/2" do
+    setup do
+      {:ok, auth} = Authority.root(profile(), blob(), ceiling: @ceiling)
+      {:ok, edge} = Blob.lookup_edge(auth.policy, @formula, @catalyst, "source")
+      %{auth: auth, bound: Authority.bound_child(auth, @catalyst, edge)}
+    end
+
+    test "a run bound to an entry Sanctum says is disclosed holds a readable credential, " <>
+           "and so does its call of itself",
+         %{bound: bound} do
+      assert Authority.credential_holder?(bound, true)
+      assert Authority.credential_holder?(Authority.self_child(bound, @catalyst), true)
+
+      # The same binding on an attach-only entry holds none.
+      refute Authority.credential_holder?(bound, false)
+    end
+
+    test "a run whose edge binds no entry holds none, whatever the word", %{auth: auth} do
+      {:ok, destination} = Prima.Destination.from_map(%{"hosts" => ["abc.example.com"]})
+
+      provided = %Edge{
+        vault: %{
+          provided: %{
+            destination: destination,
+            values: %{"anon_key" => "public"},
+            attach: nil
+          }
+        }
+      }
+
+      for authority <- [
+            auth,
+            Authority.zero(),
+            Authority.unbound_child(auth, "formula:evil.corp.tool"),
+            %{auth | resources: provided}
+          ] do
+        refute Authority.credential_holder?(authority, true)
+        refute Authority.credential_holder?(authority, false)
+      end
+    end
+  end
+
   # ============================================================================
   # Depth
   # ============================================================================

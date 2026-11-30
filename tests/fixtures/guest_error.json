@@ -52,6 +52,7 @@
     "request_too_large",
     "setup_required",
     "connection_not_granted",
+    "credential_holder",
     "dispatch_error",
     "task_failed",
     "resource_limit",
@@ -64,6 +65,7 @@
   "invoke_passed_on": [
     "setup_required",
     "connection_not_granted",
+    "credential_holder",
     "tool_denied",
     "encoding_error"
   ],
