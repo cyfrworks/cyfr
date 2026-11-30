@@ -6,11 +6,11 @@ defmodule Compendium.ReleaseImmutabilityTest do
   # exempt based on ingress, not publisher name.
   use ExUnit.Case, async: false
 
-  alias Compendium.Registry
+  alias Compendium.{ComponentPath, Registry}
 
-  # Two distinct, both-valid artifacts: the reagent guest, and the same
+  # Two distinct, both-valid artifacts: the test guest, and the same
   # component plus an empty "cyfr" custom section — different bytes, same
-  # behaviour, exactly the shape a rebuild produces.
+  # behaviour and the same WIT folder, exactly the shape a rebuild produces.
   @wasm_a Cyfr.Test.Guests.wasm(:reagent)
   @wasm_b @wasm_a <> <<0x00, 0x05, 0x04>> <> "cyfr"
 
@@ -39,12 +39,45 @@ defmodule Compendium.ReleaseImmutabilityTest do
       %{
         name: Keyword.fetch!(opts, :name),
         version: "1.0.0",
-        type: "reagent",
+        publisher: Keyword.get(opts, :publisher),
         description: Keyword.get(opts, :description, "original"),
         manifest: Keyword.get(opts, :manifest)
       },
-      allow_overwrite: Keyword.get(opts, :allow_overwrite, true)
+      allow_overwrite: Keyword.get(opts, :allow_overwrite, true),
+      unit_files: wit_folder()
     )
+  end
+
+  # The guest's WIT folder as a publish's unit files, under `wit/`.
+  defp wit_folder, do: Cyfr.Test.Guests.unit_files(:reagent)
+
+  # A tincture `name` at 1.0.0 under `acme`, through the pull's publish,
+  # which takes no `local` entry.
+  defp publish_tincture(ctx, name) do
+    manifest = Jason.encode!(%{"name" => name, "version" => "1.0.0", "tincture" => %{}})
+
+    Registry.publish_tincture_archive(
+      ctx,
+      tincture_archive([{"index.html", "<p>#{name}</p>"}]),
+      %{name: name, version: "1.0.0", publisher: "acme", manifest: manifest},
+      allow_overwrite: true
+    )
+  end
+
+  # A gzipped tar of `{path, content}` entries, written through a scratch
+  # file: `:erl_tar`'s in-memory create is unreliable on OTP 28.
+  defp tincture_archive(files) do
+    tar =
+      Path.join(
+        System.tmp_dir!(),
+        "release_immutability_#{System.unique_integer([:positive])}.tar"
+      )
+
+    entries = for {path, content} <- files, do: {String.to_charlist(path), content}
+    :ok = :erl_tar.create(String.to_charlist(tar), entries)
+    bytes = File.read!(tar)
+    File.rm!(tar)
+    :zlib.gzip(bytes)
   end
 
   # ============================================================================
@@ -60,7 +93,7 @@ defmodule Compendium.ReleaseImmutabilityTest do
 
       assert details.name == "immutable-bytes"
       assert details.version == "1.0.0"
-      assert details.type == "reagent"
+      assert details.kind == "r"
       assert details.publisher == "local"
     end
 
@@ -90,8 +123,7 @@ defmodule Compendium.ReleaseImmutabilityTest do
     test "a refused republish writes no bytes", %{ctx: ctx} do
       {:ok, _} = publish(ctx, name: "no-orphans")
 
-      wasm_path =
-        Compendium.ComponentPath.wasm_path("reagent", "local", "no-orphans", "1.0.0")
+      wasm_path = ComponentPath.wasm_path("local", "no-orphans", "1.0.0")
 
       {:ok, stored_before} = Arca.get(Sanctum.Context.actor(ctx), wasm_path)
 
@@ -107,22 +139,45 @@ defmodule Compendium.ReleaseImmutabilityTest do
           Sanctum.Context.actor(ctx),
           "no-orphans",
           "1.0.0",
-          "local"
+          "local",
+          "r"
         )
 
       assert row.digest == Prima.Digest.sha256(@wasm_a)
     end
 
-    test "different versions of the same component are unaffected", %{ctx: ctx} do
+    test "different versions of the same reagent are unaffected", %{ctx: ctx} do
       {:ok, _} = publish(ctx, name: "versioned")
 
       assert {:ok, _} =
                Registry.publish_bytes(
                  ctx,
                  @wasm_b,
-                 %{name: "versioned", version: "1.0.1", type: "reagent"},
-                 allow_overwrite: true
+                 %{name: "versioned", version: "1.0.1"},
+                 allow_overwrite: true,
+                 unit_files: wit_folder()
                )
+    end
+  end
+
+  describe "an entry's kind" do
+    test "a reagent and a tincture of one publisher, name and version are two releases",
+         %{ctx: ctx} do
+      {:ok, reagent} = publish(ctx, name: "twin", publisher: "acme")
+
+      # Each publish is compared with its own kind's release alone: the
+      # tincture's bytes and manifest are not the reagent's, and the
+      # reagent's republish comes after the tincture's row.
+      assert {:ok, tincture} = publish_tincture(ctx, "twin")
+      assert {:ok, _} = publish(ctx, name: "twin", publisher: "acme")
+
+      assert {:ok, %{kind: "r", digest: reagent_digest}} =
+               Registry.get(ctx, "twin", "1.0.0", "acme", "r")
+
+      assert {:ok, %{kind: "t", digest: tincture_digest}} =
+               Registry.get(ctx, "twin", "1.0.0", "acme", "t")
+
+      assert {reagent_digest, tincture_digest} == {reagent.digest, tincture.digest}
     end
   end
 
@@ -133,17 +188,21 @@ defmodule Compendium.ReleaseImmutabilityTest do
       manifest = %{
         "name" => "rebuilt",
         "version" => "1.0.0",
-        "type" => "reagent",
         "description" => "local build"
       }
 
-      segments = ["components", "reagents", "local", "rebuilt", "1.0.0"]
+      segments = ComponentPath.version_dir("r", "local", "rebuilt", "1.0.0")
+      wit = for {rel, bytes} <- wit_folder(), do: {Enum.join(rel, "/"), bytes}
 
       write_component = fn bytes ->
-        Arca.Test.UnitFixtures.lay_unit!(ctx, segments, [
-          {"reagent.wasm", bytes},
-          {"cyfr-manifest.json", Jason.encode!(manifest)}
-        ])
+        Arca.Test.UnitFixtures.lay_unit!(
+          ctx,
+          segments,
+          [
+            {ComponentPath.wasm_name(), bytes},
+            {ComponentPath.manifest_name(), Jason.encode!(manifest)}
+          ] ++ wit
+        )
       end
 
       write_component.(@wasm_a)
@@ -160,7 +219,8 @@ defmodule Compendium.ReleaseImmutabilityTest do
           Sanctum.Context.actor(ctx),
           "rebuilt",
           "1.0.0",
-          "local"
+          "local",
+          "r"
         )
 
       assert row.digest == Prima.Digest.sha256(@wasm_b)

@@ -8,17 +8,17 @@ defmodule Compendium.RegistryCacheInvalidationTest do
   alias Compendium.Registry
   alias Sanctum.Context
 
-  # Opus.Admission writes component metadata under the shape in
+  # Opus.Admission writes entry metadata under the shape in
   # Arca.Cache.Keys; the registry sweep must use the same shape or a
   # re-register / delete leaves stale metadata serving for its full TTL.
-  # A component's bytes are content-addressed (keyed by digest) and are not
-  # the sweep's business: a changed component is a changed digest.
+  # A reagent's component bytes are content-addressed (keyed by digest) and
+  # are not the sweep's business: a changed component is a changed digest.
 
-  test "sweep clears the athanor's component metadata and nothing else" do
+  test "sweep clears the athanor's entry metadata and nothing else" do
     ctx = %Context{athanor_id: "ath_sweep", user_id: "test", scope: :athanor}
 
     meta_key =
-      Keys.component_meta(Prima.Actor.in_athanor("ath_sweep"), "formula:local.sweep-two:1.0.0")
+      Keys.component_meta(Prima.Actor.in_athanor("ath_sweep"), "r:local.sweep-two:1.0.0")
 
     bytes_key = Keys.wasm_bytes("sha256:shared-bytes")
     Arca.Cache.put(meta_key, %{some: :meta}, 60_000)
@@ -34,7 +34,7 @@ defmodule Compendium.RegistryCacheInvalidationTest do
     ctx = %Context{athanor_id: "ath_sweep", user_id: "test", scope: :athanor}
 
     other_meta =
-      Keys.component_meta(Prima.Actor.in_athanor("ath_other"), "formula:local.sweep-two:1.0.0")
+      Keys.component_meta(Prima.Actor.in_athanor("ath_other"), "r:local.sweep-two:1.0.0")
 
     Arca.Cache.put(other_meta, %{some: :meta}, 60_000)
 

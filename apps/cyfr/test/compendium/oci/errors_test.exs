@@ -44,7 +44,7 @@ defmodule Compendium.OCI.ErrorsTest do
                reason: :taken_down,
                status: 410,
                registry: "registry.cyfr.run",
-               message: "Component taken down on registry.cyfr.run"
+               message: "Entry taken down on registry.cyfr.run"
              } = err
     end
 
@@ -151,7 +151,7 @@ defmodule Compendium.OCI.ErrorsTest do
       err = Errors.from_response(410, "", "registry.cyfr.run")
 
       assert Errors.to_string(err) ==
-               "Component taken down on registry.cyfr.run (HTTP 410, taken_down)"
+               "Entry taken down on registry.cyfr.run (HTTP 410, taken_down)"
     end
   end
 end

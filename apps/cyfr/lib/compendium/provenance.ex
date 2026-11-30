@@ -3,7 +3,7 @@
 
 defmodule Compendium.Provenance do
   @moduledoc """
-  Where a component's bytes come from, as one derived classification:
+  Where an entry's bytes come from, as one derived classification:
 
   - `:bundled` — the athanor's copy of a unit the server ships.
   - `:bundled_modified` — a shipped copy whose bytes differ from what
@@ -18,8 +18,10 @@ defmodule Compendium.Provenance do
   the tree's answer (`Arca.Overlay.unit_status/2`). A row can cache the
   answer for display, but the tree wins.
 
-  `shipped_versions/2` lists bundled versions for a name; `status/2` compares
-  the tenant copy with its shipped counterpart.
+  `shipped_versions/2` lists bundled versions for a kind and name;
+  `status/2` compares the tenant copy with its shipped counterpart. The
+  seed tree mirrors the entry tree under `seed/`
+  (`seed/entries/local/{kind}/{name}/{version}/`).
   """
 
   alias Compendium.ComponentPath
@@ -66,7 +68,7 @@ defmodule Compendium.Provenance do
   defp superseded?([newest | _], version), do: Compendium.Semver.strictly_newer?(newest, version)
 
   @doc """
-  One component's whole answer: its provenance, and its drift from the
+  One entry's whole answer: its provenance, and its drift from the
   shipped bytes — `:pristine` for an unedited copy, `{:modified, diff}`
   for an edited one (whose provenance then reads `:bundled_modified`),
   `nil` where nothing shipped backs it.
@@ -129,7 +131,8 @@ defmodule Compendium.Provenance do
            ]}
           | {:error, term()}
   def annotate(%Context{} = ctx, rows) when is_list(rows) do
-    with {:ok, statuses} <- Arca.Overlay.unit_statuses(Sanctum.Context.actor(ctx), "components"),
+    with {:ok, statuses} <-
+           Arca.Overlay.unit_statuses(Sanctum.Context.actor(ctx), ComponentPath.root()),
          {:ok, catalog} <- shipped_catalog(rows) do
       annotated =
         Enum.map(rows, fn row ->
@@ -138,7 +141,7 @@ defmodule Compendium.Provenance do
               %{provenance: :remote, shipped_versions: [], superseded: false}
             else
               unit_status = Map.get(statuses, version_dir(row), :absent)
-              shipped = Map.fetch!(catalog, {type_of(row), row.name})
+              shipped = Map.fetch!(catalog, {row.kind, row.name})
 
               %{
                 provenance: of_status(unit_status),
@@ -186,7 +189,7 @@ defmodule Compendium.Provenance do
            Arca.ComponentStorage.list_components(Sanctum.Context.actor(ctx),
              name: cref.name,
              publisher: cref.namespace,
-             component_type: cref.type,
+             kind: cref.kind,
              limit: :none
            ) do
       versions = rows |> Enum.map(& &1.version) |> sort_versions_desc()
@@ -213,17 +216,17 @@ defmodule Compendium.Provenance do
     end
   end
 
-  # The release catalog for every distinct non-remote {type, name} in the
+  # The release catalog for every distinct non-remote {kind, name} in the
   # rows — one seed listing each, and the first listing fault fails the
   # whole annotate (a partially-lying catalog is worse than no answer).
   defp shipped_catalog(rows) do
     rows
     |> Enum.reject(&remote_row?/1)
-    |> Enum.map(&{type_of(&1), &1.name})
+    |> Enum.map(&{&1.kind, &1.name})
     |> Enum.uniq()
-    |> Enum.reduce_while({:ok, %{}}, fn {type, name}, {:ok, acc} ->
-      case shipped_versions(type, name) do
-        {:ok, versions} -> {:cont, {:ok, Map.put(acc, {type, name}, versions)}}
+    |> Enum.reduce_while({:ok, %{}}, fn {kind, name}, {:ok, acc} ->
+      case shipped_versions(kind, name) do
+        {:ok, versions} -> {:cont, {:ok, Map.put(acc, {kind, name}, versions)}}
         {:error, _} = error -> {:halt, error}
       end
     end)
@@ -231,7 +234,8 @@ defmodule Compendium.Provenance do
 
   defp remote_row?(row), do: Compendium.Source.remote?(Map.get(row, :source))
 
-  defp type_of(row), do: row |> Map.get(:component_type) |> to_string()
+  # The seed tree's copy of a logical path of the entry tree.
+  defp seed_path([root | rest]), do: Arca.Storage.seed_prefix(root) ++ rest
 
   # The fork's stamp. Lineage lives IN the manifest, deliberately: it
   # travels with the content on push and pull, and provenance stays
@@ -246,47 +250,52 @@ defmodule Compendium.Provenance do
   end
 
   @doc """
-  The versions this install's seed bundle ships for a local name — the
-  release catalog, read straight from the seed tree, newest first
-  (semver-descending; unparsable directory names sort last, by string).
+  The versions this install's seed bundle ships for a local name of a
+  kind (its letter) — the release catalog, read straight from the seed
+  tree, newest first (semver-descending; unparsable directory names sort
+  last, by string).
 
   A seed tree that cannot be listed answers `{:error, term}`, never an
   empty catalog — "ships nothing" during an outage would read as
   `superseded: false` on every row and misroute scaffold's shipped-name
-  refusal.
+  refusal. A kind that is not an entry kind's letter is refused
+  `{:error, {:invalid_kind, sentence}}`: it names no seed directory, and an
+  empty catalog would read as "ships nothing".
   """
   @spec shipped_versions(String.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
-  def shipped_versions(type, name) when is_binary(type) and is_binary(name) do
-    prefix =
-      Arca.Storage.seed_prefix("components") ++
-        [ComponentPath.type_plural(type), ComponentPath.default_publisher(), name]
+  def shipped_versions(kind, name) when is_binary(kind) and is_binary(name) do
+    prefix = seed_path(ComponentPath.name_dir(kind, ComponentPath.default_publisher(), name))
 
-    with {:ok, entries} <- Arca.list_typed(Prima.Actor.system(), prefix) do
+    with :ok <- valid_kind(kind),
+         {:ok, entries} <- Arca.list_typed(Prima.Actor.system(), prefix) do
       {:ok, sort_versions_desc(for {version, :dir} <- entries, do: version)}
     end
   end
 
   defp sort_versions_desc(versions), do: Compendium.Semver.sort_desc(versions)
 
-  @wasm_types ~w(catalyst reagent formula)
+  defp valid_kind(kind) do
+    case Prima.ComponentRef.validate_kind(kind) do
+      :ok -> :ok
+      {:error, sentence} -> {:error, {:invalid_kind, sentence}}
+    end
+  end
 
   @doc """
-  The release digest of the unit the seed ships at this atom-keyed
-  registry row's path — the install media's artifact and manifest, not
-  the athanor's copy.
+  The release digest of the reagent the seed ships at this atom-keyed
+  registry row's path — the install media's component and manifest, not
+  the athanor's copy. A tincture's row is `{:error, :not_wasm_unit}`.
   A version the seed does not hold is `{:error, :not_shipped}`. Cached
   under a seed-only key: a version directory is immutable.
   """
   @spec shipped_release_digest(map()) :: {:ok, String.t()} | {:error, term()}
   def shipped_release_digest(component) when is_map(component) do
-    type = type_of(component)
-
     publisher = ComponentPath.normalize_publisher(Map.get(component, :publisher))
     name = Map.get(component, :name)
     version = Map.get(component, :version)
 
     cond do
-      type not in @wasm_types ->
+      Map.get(component, :kind) != "r" ->
         {:error, :not_wasm_unit}
 
       not (is_binary(name) and name != "" and is_binary(version) and version != "") ->
@@ -294,7 +303,7 @@ defmodule Compendium.Provenance do
 
       true ->
         key =
-          {:seed_release_digest, Application.get_env(:arca, :seed_path), type, publisher, name,
+          {:seed_release_digest, Application.get_env(:arca, :seed_path), "r", publisher, name,
            version}
 
         case Arca.Cache.get(key) do
@@ -302,7 +311,7 @@ defmodule Compendium.Provenance do
             {:ok, digest}
 
           :miss ->
-            with {:ok, digest} <- compute_seed_release(type, publisher, name, version) do
+            with {:ok, digest} <- compute_seed_release(publisher, name, version) do
               Arca.Cache.put(key, digest, :timer.hours(24))
               {:ok, digest}
             end
@@ -310,15 +319,13 @@ defmodule Compendium.Provenance do
     end
   end
 
-  defp compute_seed_release(type, publisher, name, version) do
-    rel = [ComponentPath.type_plural(type), publisher, name, version]
-    prefix = Arca.Storage.seed_prefix("components") ++ rel
+  defp compute_seed_release(publisher, name, version) do
+    prefix = seed_path(ComponentPath.version_dir("r", publisher, name, version))
 
     with {:ok, manifest} <-
            Arca.get_json(Prima.Actor.system(), prefix ++ [ComponentPath.manifest_name()]),
          {:ok, manifest} <- Prima.Manifest.decode_strict(manifest),
-         {:ok, bytes} <-
-           Arca.get(Prima.Actor.system(), prefix ++ [ComponentPath.wasm_name(type)]) do
+         {:ok, bytes} <- Arca.get(Prima.Actor.system(), prefix ++ [ComponentPath.wasm_name()]) do
       digest = Prima.Digest.sha256(bytes)
       Compendium.ReleaseDigest.compute(digest, manifest)
     else
@@ -331,7 +338,7 @@ defmodule Compendium.Provenance do
   @spec version_dir(map()) :: [String.t()]
   def version_dir(component) do
     ComponentPath.version_dir(
-      to_string(Map.get(component, :component_type, "")),
+      Map.fetch!(component, :kind),
       Map.get(component, :publisher),
       component.name,
       component.version

@@ -5,7 +5,7 @@ defmodule Compendium.RegisterMintsNothingTest do
   @moduledoc """
   `entry.register` grants no consent, and cannot be reached in-chain.
 
-  Registration scans the tenant entry tree without minting consent.
+  Registration scans the tenant's entry tree without minting consent.
   Only provisioning the operator's seed bundle may bootstrap consent;
   filesystem provenance alone does not establish trusted seed content.
 
@@ -37,6 +37,9 @@ defmodule Compendium.RegisterMintsNothingTest do
 
     {:ok, ctx: Sanctum.TestContext.local()}
   end
+
+  # The guest's WIT folder as unit files under `wit/`.
+  defp wit_folder, do: Cyfr.Test.Guests.unit_files(:reagent)
 
   describe "the register action's reach" do
     test "is refused in-chain, so no Aqua turn can run it" do
@@ -80,7 +83,7 @@ defmodule Compendium.RegisterMintsNothingTest do
             version: "1.0.0",
             description: "register must not consent to this"
           },
-          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+          unit_files: wit_folder()
         )
 
       ref = "r:local.no-mint-please"
@@ -114,7 +117,7 @@ defmodule Compendium.RegisterMintsNothingTest do
             "name" => "seedish",
             "version" => "1.0.0",
             "publisher" => "local",
-            "description" => "stands in for a bundled reagent"
+            "description" => "stands in for a bundle reagent"
           },
           wasm: @wasm
         )
@@ -130,12 +133,12 @@ defmodule Compendium.RegisterMintsNothingTest do
     # `"filesystem"` means "bundled seed OR the athanor's own overlay", so
     # the scanner cannot tell them from the operator's. A `register` that
     # minted consent would make writing bytes and calling it a self-service
-    # owner consent over caps the reagent's own manifest declared.
+    # owner consent over caps the entry's own manifest declared.
     #
     # Bytes are written here through `Arca.put` under the internal-writes
     # scope, which is what a storage grant reduces to at the seam.
     test "bytes written straight onto the overlay tree earn no consent", %{ctx: ctx} do
-      unit = ["entries", "local", "r", "self-served", "1.0.0"]
+      unit = Compendium.ComponentPath.version_dir("r", "local", "self-served", "1.0.0")
 
       manifest =
         Jason.encode!(%{
@@ -144,15 +147,13 @@ defmodule Compendium.RegisterMintsNothingTest do
           "caps" => %{"egress" => %{"domains" => ["*"]}}
         })
 
+      files = [
+        {[Compendium.ComponentPath.manifest_name()], manifest},
+        {[Compendium.ComponentPath.wasm_name()], @wasm} | wit_folder()
+      ]
+
       {:ok, _} =
-        Arca.Overlay.commit_unit(
-          Sanctum.Context.actor(ctx),
-          unit,
-          {:files,
-           [{["cyfr-manifest.json"], manifest}, {["reagent.wasm"], @wasm}] ++
-             Cyfr.Test.Guests.unit_files(:reagent)},
-          cap: :exempt
-        )
+        Arca.Overlay.commit_unit(Sanctum.Context.actor(ctx), unit, {:files, files}, cap: :exempt)
 
       ref = "r:local.self-served"
       assert {:ok, []} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), ref)

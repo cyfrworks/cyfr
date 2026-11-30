@@ -57,7 +57,7 @@ defmodule Compendium.Registry.ClientTest do
   describe "get_component/5 - error handling" do
     test "returns %Errors{} naming the configured registry when it is unreachable", %{ctx: ctx} do
       {:error, %Errors{} = err} =
-        Client.get_component(ctx, "reagent", "cyfr", "data-processor", "1.0.0")
+        Client.get_component(ctx, "r", "cyfr", "data-processor", "1.0.0")
 
       assert err.registry == @registry
       assert err.reason == :registry_unavailable
@@ -126,12 +126,12 @@ defmodule Compendium.Registry.ClientTest do
     end
   end
 
-  describe "MCP component.deprecate" do
+  describe "MCP entry.deprecate" do
     test "rejects missing reason", %{ctx: ctx} do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "deprecate",
-          "reference" => "c:alice.widget:1.0.0"
+          "reference" => "r:alice.widget:1.0.0"
         })
 
       assert err_msg(msg) =~ "reason"
@@ -139,9 +139,9 @@ defmodule Compendium.Registry.ClientTest do
 
     test "rejects empty reason", %{ctx: ctx} do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "deprecate",
-          "reference" => "c:alice.widget:1.0.0",
+          "reference" => "r:alice.widget:1.0.0",
           "reason" => ""
         })
 
@@ -150,9 +150,9 @@ defmodule Compendium.Registry.ClientTest do
 
     test "rejects unpinned ref (no version)", %{ctx: ctx} do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "deprecate",
-          "reference" => "c:alice.widget",
+          "reference" => "r:alice.widget",
           "reason" => "use v2"
         })
 
@@ -195,7 +195,7 @@ defmodule Compendium.Registry.ClientTest do
     end
   end
 
-  describe "MCP component.yank" do
+  describe "MCP entry.yank" do
     # The gate casts the call against the action's declaration
     # (`Prima.Operation.cast/2`) before the handler runs.
     test "rejects missing reference" do
@@ -207,9 +207,9 @@ defmodule Compendium.Registry.ClientTest do
 
     test "rejects unpinned ref", %{ctx: ctx} do
       {:error, msg} =
-        Provider.handle("component", ctx, %{
+        Provider.handle("entry", ctx, %{
           "action" => "yank",
-          "reference" => "c:alice.widget"
+          "reference" => "r:alice.widget"
         })
 
       assert err_msg(msg) =~ "pinned version"

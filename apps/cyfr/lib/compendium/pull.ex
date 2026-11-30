@@ -3,13 +3,13 @@
 
 defmodule Compendium.Pull do
   @moduledoc """
-  Pull published components — and what they depend on — into an athanor.
+  Pull published entries — and what they depend on — into an athanor.
 
-  A component ref (`catalyst:moonmoon69.claude`, with or without a version)
+  An entry's reference (`r:moonmoon69.weather`, with or without a version)
   becomes an OCI reference on the canonical registry (`oci_reference_for/2`,
   taking the newest release the registry holds eligible when no version is
   given) and is pulled
-  through `Compendium.OCI.Client.pull/2`, which registers the component in
+  through `Compendium.OCI.Client.pull/2`, which registers the entry in
   the caller's athanor. `ensure_published_deps/2` walks a set of refs and
   every static dependency of what it pulled, so a seeded athanor holds the
   whole closure its bundle needs. A `local` ref names the server's own
@@ -17,7 +17,7 @@ defmodule Compendium.Pull do
 
   The pull credential is the caller's (`Compendium.OCI.Auth` selects it by
   `ctx.user_id`); a server-internal context pulls anonymously, which is
-  enough for public components.
+  enough for public entries.
   """
 
   require Logger
@@ -63,7 +63,7 @@ defmodule Compendium.Pull do
   end
 
   @doc """
-  Copy a shipped component into the caller's athanor and register it: a
+  Copy a shipped entry into the caller's athanor and register it: a
   `local` ref names what the server ships, so the pull is from the seed
   tree, never a registry. A versionless ref takes the newest shipped
   version. Its baseline consent is `Compendium.Provisioning.install_shipped/2`'s
@@ -80,14 +80,14 @@ defmodule Compendium.Pull do
   the member's as it stands.
   """
   @spec pull_shipped(Context.t(), String.t(), keyword()) ::
-          {:ok, %{status: String.t(), component_ref: String.t()}} | {:error, term()}
+          {:ok, %{status: String.t(), entry_ref: String.t()}} | {:error, term()}
   def pull_shipped(%Context{} = ctx, reference, opts \\ [])
       when is_binary(reference) and is_list(opts) do
     with {:ok, %Prima.ComponentRef{} = cref} <- Prima.ComponentRef.parse(reference),
          :ok <- local_ref(cref),
          {:ok, version} <- shipped_version(cref),
          unit =
-           Compendium.ComponentPath.version_dir(cref.type, cref.namespace, cref.name, version),
+           Compendium.ComponentPath.version_dir(cref.kind, cref.namespace, cref.name, version),
          :ok <-
            Arca.Overlay.pull_shipped(
              Sanctum.Context.actor(ctx),
@@ -96,7 +96,7 @@ defmodule Compendium.Pull do
            ),
          {:ok, _} <- Compendium.Registry.register_from_arca(ctx, unit) do
       pulled = %Prima.ComponentRef{cref | version: version}
-      {:ok, %{status: "pulled", component_ref: Prima.ComponentRef.to_string(pulled)}}
+      {:ok, %{status: "pulled", entry_ref: Prima.ComponentRef.to_string(pulled)}}
     end
   end
 
@@ -107,7 +107,7 @@ defmodule Compendium.Pull do
   # The version the seed ships for the ref: the named one when it does,
   # else the newest.
   defp shipped_version(%Prima.ComponentRef{} = cref) do
-    with {:ok, versions} <- Compendium.Provenance.shipped_versions(cref.type, cref.name) do
+    with {:ok, versions} <- Compendium.Provenance.shipped_versions(cref.kind, cref.name) do
       cond do
         is_nil(cref.version) and versions != [] -> {:ok, hd(versions)}
         cref.version in versions -> {:ok, cref.version}
@@ -117,7 +117,7 @@ defmodule Compendium.Pull do
   end
 
   @doc """
-  The static dependencies of a registered component's manifest that are
+  The static dependencies of a registered entry's manifest that are
   not present in the caller's athanor, as ref strings: `{:ok, refs}`. The
   required ones by default; `include: :all` adds the optional ones, and
   `include: :optional` names the optional ones alone. A stored manifest
@@ -144,10 +144,10 @@ defmodule Compendium.Pull do
   end
 
   @doc """
-  The OCI reference (as a string) a component ref pulls from: the canonical
-  registry, and when the ref names no version the newest release the
-  registry holds eligible, asked under `ctx`'s credential so a private
-  component's own releases are counted.
+  The OCI reference (as a string) an entry's reference pulls from: the
+  canonical registry, and when the reference names no version the newest
+  release the registry holds eligible, asked under `ctx`'s credential so
+  a private entry's own releases are counted.
   """
   @spec oci_reference_for(Context.t(), String.t()) ::
           {:ok, String.t()} | {:error, term()}
@@ -212,7 +212,7 @@ defmodule Compendium.Pull do
           dep_name: cref.name,
           dep_version: cref.version,
           dep_namespace: cref.namespace,
-          dep_type: cref.type
+          dep_kind: cref.kind
         }
 
         DependencyResolver.classify_availability(ctx, [dep]).all_satisfied
@@ -224,14 +224,14 @@ defmodule Compendium.Pull do
 
   defp pull(ctx, ref, claim) do
     with {:ok, oci_ref} <- oci_reference_for(ctx, ref),
-         {:ok, %{component_ref: pulled_ref}} <- Client.pull(ctx, oci_ref, claim),
+         {:ok, %{entry_ref: pulled_ref}} <- Client.pull(ctx, oci_ref, claim),
          {:ok, component, _} <- Compendium.Component.resolve_component(ctx, pulled_ref) do
       {:ok, component}
     end
   end
 
   defp component_id(%{id: id}) when is_binary(id), do: id
-  defp component_id(component), do: to_string(component[:name] || "component")
+  defp component_id(component), do: to_string(component[:name] || "entry")
 
   defp to_oci_ref(ctx, %Prima.ComponentRef{version: nil} = cref) do
     with {:ok, version} <- latest_release(ctx, cref) do
@@ -253,7 +253,7 @@ defmodule Compendium.Pull do
   # the tag list could take a yanked release.
   defp latest_release(ctx, %Prima.ComponentRef{} = cref) do
     answer =
-      Compendium.Registry.Client.get_latest_component(ctx, cref.type, cref.namespace, cref.name)
+      Compendium.Registry.Client.get_latest_component(ctx, cref.kind, cref.namespace, cref.name)
 
     case answer do
       {:ok, %{"version" => version} = component} ->
