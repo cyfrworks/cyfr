@@ -2262,6 +2262,112 @@ defmodule PrismWeb.SystemLayerTest do
       assert %{lifetime_kind: "until"} = rows["#{caller}|#{dep}|name:Later"]
     end
 
+    # The app's own default granted until a time now passed, and a grant
+    # asked for an account it has no binding for: the home grants no
+    # account beside no default, so the account's pick is kept and waits
+    # for the default's lifetime, chosen before or after it, and the grant
+    # then binds both.
+    for order <- [:pick_first, :lifetime_first] do
+      test "an account picked beside a default whose until has passed is kept, waits for the " <>
+             "default's lifetime and is granted with it (#{order})",
+           %{view: view, ctx: ctx} do
+        %{local: local, app: app, dep: dep, keys: {first, second, _third}} = named_world(ctx)
+        ahead = DateTime.utc_now() |> DateTime.add(3600) |> DateTime.truncate(:second)
+
+        {:ok, %{revision: 1}} =
+          commit_with!(local, app, %{
+            bindings: [
+              %{
+                need: "api_key",
+                entry_id: first.id,
+                lifetime: %{kind: "until", until: DateTime.to_iso8601(ahead)}
+              }
+            ],
+            selections: [%{dep: dep, entry_id: first.id}]
+          })
+
+        # The default's hour has gone by.
+        {_profile_id, head} = head_rows(local, app)
+
+        {1, _} =
+          Arca.Repo.update_all(
+            from(r in Arca.Schemas.ConsentVaultRef,
+              where:
+                r.athanor_id == ^local.athanor_id and r.consent_id == ^head.id and
+                  r.binding_key == ^"#{app}|@ingress|default"
+            ),
+            set: [expires_at: DateTime.add(DateTime.utc_now(), -60, :second)]
+          )
+
+        id = "g-awaits-#{unquote(order)}"
+
+        {:ok, grant} =
+          PrismWeb.SystemLayer.grant_prompt(view_context(view), id, app,
+            account: %{name: "Personal"}
+          )
+
+        prompt(view, grant)
+        assert has_element?(view, ~s([data-test="grant-lifetime-pending"]), "has passed")
+
+        personal = account("@ingress", "Personal")
+        picked = personal <> ~s( [data-test="grant-account-pick"][phx-value-entry_id="#{second.id}"])
+        pick = fn -> click(view, picked) end
+
+        lifetime = fn ->
+          click(view, ~s([data-test="grant-lifetime-pending"] [data-lifetime="standing"]))
+        end
+
+        if unquote(order) == :pick_first do
+          pick.()
+
+          # Kept, refused nowhere, sent nowhere, and Grant waits.
+          assert has_element?(view, picked <> ~s([aria-pressed="true"]))
+          refute has_element?(view, ~s([data-test="grant-refusal"]))
+          refute render(view) =~ "beside no default"
+          assert has_element?(view, ~s(button[phx-click="confirm"][disabled]))
+          assert decisions_now(view)["bindings"] == []
+
+          lifetime.()
+        else
+          lifetime.()
+          pick.()
+        end
+
+        assert has_element?(view, picked <> ~s([aria-pressed="true"]))
+        refute has_element?(view, ~s([data-test="grant-refusal"]))
+        refute has_element?(view, ~s(button[phx-click="confirm"][disabled]))
+        view |> element(~s(button[phx-click="confirm"])) |> render_click()
+        assert outcome(id) == :confirmed
+
+        {_profile, head} = head_rows(local, app)
+        assert head.revision == 2
+
+        standing = %{
+          lifetime_kind: "standing",
+          expires_at: nil,
+          share_id: nil,
+          via_label: nil,
+          consumed_by_root: nil
+        }
+
+        assert Map.new(head.vault_refs, fn ref ->
+                 {ref.binding_key,
+                  Map.take(ref, [
+                    :vault_entry_id,
+                    :lifetime_kind,
+                    :expires_at,
+                    :share_id,
+                    :via_label,
+                    :consumed_by_root
+                  ])}
+               end) == %{
+                 "#{app}|@ingress|default" => Map.put(standing, :vault_entry_id, first.id),
+                 "#{app}|@ingress|name:Personal" => Map.put(standing, :vault_entry_id, second.id),
+                 "#{app}|#{dep}|default" => Map.put(standing, :vault_entry_id, first.id)
+               }
+      end
+    end
+
     test "a grant asked for an account opens on that account's row: beside a default, a lent " <>
            "default and none, and on the app's own calls",
          %{view: view, ctx: ctx} do

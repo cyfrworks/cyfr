@@ -410,8 +410,8 @@ defmodule Prism.ConsentChoices do
   @spec decisions(String.t(), String.t() | nil, map(), %{slot() => choice()}, map()) :: map()
   def decisions(ref, label, subset, choices, held) do
     # A binding whose lifetime or field map the person has yet to choose is
-    # no decision, nor an account with no entry chosen or no name it can
-    # carry.
+    # no decision, nor an account with no entry chosen, no name it can
+    # carry or its edge's default undecided.
     sorted =
       choices
       |> Enum.filter(fn {slot, choice} -> decided?(slot, choice, choices) end)
@@ -438,15 +438,36 @@ defmodule Prism.ConsentChoices do
   end
 
   # Whether a choice is sent: a binding with a lifetime and every field it
-  # reads mapped, and an account with its entry, its lifetime, its map and
-  # a name it can carry.
+  # reads mapped, and an account with its entry, its lifetime, its map, a
+  # name it can carry and its edge's default decided.
   defp decided?({:account, _edge, _ref} = slot, choice, choices) do
     is_map(choice.lifetime) and choice.source in @entry_sources and is_binary(choice.id) and
-      not map_pending?(choice) and is_nil(account_problem(slot, choices))
+      not map_pending?(choice) and is_nil(account_problem(slot, choices)) and
+      not awaits_default?(slot, choices)
   end
 
   defp decided?(_slot, choice, _choices),
     do: is_map(choice.lifetime) and not map_pending?(choice)
+
+  @doc """
+  Whether the account in `slot` has its entry chosen while its edge's
+  default, which the walk offers, is not decided yet: the home refuses
+  accounts beside no default, so the account is no decision until the
+  default is, and it holds the grant meanwhile.
+  """
+  @spec awaits_default?(slot(), %{slot() => choice()}) :: boolean()
+  def awaits_default?({:account, edge, _ref} = slot, choices) do
+    choice = Map.fetch!(choices, slot)
+    default = named_slot(edge, nil)
+
+    choice.source in @entry_sources and is_binary(choice.id) and
+      case Map.fetch(choices, default) do
+        {:ok, held} -> not decided?(default, held, choices)
+        :error -> false
+      end
+  end
+
+  def awaits_default?(_slot, _choices), do: false
 
   # The order accounts are sent in: by edge, then by name.
   defp account_order({{:account, edge, _ref}, choice}), do: {edge, choice.name}
