@@ -5,8 +5,9 @@
 # Build a Rust test fixture, NAME.wasm in OUT_DIR, from OUT_DIR's
 # src/lib.rs, Cargo.lock and wit/ (the fixture's own WIT folder, with its
 # copy of CYFR's under wit/deps/cyfr-host/, which a test publishes beside
-# the binary): the crate is laid out in a scratch directory with the
-# canonical Cargo.toml (`Prima.CargoToml`, written by Prima alone, which
+# the binary): the crate is laid out in a scratch directory with OUT_DIR's
+# own Cargo.toml, or, as the builder does for a crate that carries none,
+# the canonical one (`Prima.CargoToml`, written by Prima alone, which
 # compiles without the rest of the umbrella), built with plain Cargo
 # `--locked`, and the scratch directory and the Cargo home are remapped out
 # of the paths rustc embeds, so the bytes carry nothing of where they were
@@ -20,8 +21,8 @@
 #   build-fixture.sh NAME OUT_DIR --check    build and compare with the
 #                                            checked-in binary
 #
-# Requires the toolchain below, the one pin of it, and refuses a missing
-# or other one by name. Exit 0 built or identical; 1 the
+# Requires the toolchain below, the one pin of it, and mix for a fixture
+# without a Cargo.toml, and refuses a missing or other one by name. Exit 0 built or identical; 1 the
 # binary differs; 2 usage; 69 the toolchain is missing or not the pinned
 # one.
 set -euo pipefail
@@ -41,7 +42,6 @@ case "${3:-}" in
 esac
 
 refuse() { echo "build-fixture.sh needs $1" >&2; exit 69; }
-command -v mix >/dev/null || refuse "mix, with which Prima writes the canonical Cargo.toml"
 case "$(rustc --version 2>/dev/null)" in
   "rustc $rustc_version "*) ;;
   *) refuse "rustc $rustc_version" ;;
@@ -68,13 +68,21 @@ cp "$out/src/lib.rs" "$work/src/lib.rs"
 cp "$out/Cargo.lock" "$work/Cargo.lock"
 cp -R "$out/wit" "$work/wit"
 
-(cd "$root/apps/prima" && CARGO_TOML="$work/Cargo.toml" MIX_ENV=test mix run --no-start -e \
-  "File.write!(System.fetch_env!(\"CARGO_TOML\"), Prima.CargoToml.template())" >&2)
+if [ -f "$out/Cargo.toml" ]; then
+  cp "$out/Cargo.toml" "$work/Cargo.toml"
+else
+  command -v mix >/dev/null || refuse "mix, with which Prima writes the canonical Cargo.toml"
+  (cd "$root/apps/prima" && CARGO_TOML="$work/Cargo.toml" MIX_ENV=test mix run --no-start -e \
+    "File.write!(System.fetch_env!(\"CARGO_TOML\"), Prima.CargoToml.template())" >&2)
+fi
 
 (cd "$work" && RUSTFLAGS="--remap-path-prefix=$work=/${name//_/-} --remap-path-prefix=$cargo_home=/cargo" \
   cargo build --release --target "$target" --locked >&2)
 
-built="$work/target/$target/release/cyfr_reagent.wasm"
+# The one component the crate's package builds, whatever its name.
+built=("$work/target/$target/release/"*.wasm)
+[ "${#built[@]}" -eq 1 ] && [ -f "${built[0]}" ] || { echo "the build made no one component" >&2; exit 1; }
+built="${built[0]}"
 digest() { shasum -a 256 "$1" | cut -d' ' -f1; }
 
 if [ "${3:-}" = --check ]; then

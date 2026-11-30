@@ -50,6 +50,12 @@ defmodule Prism.TinctureRegistry do
 
   alias Sanctum.Context
 
+  # The entry tree's root and the Compendium's projection of it, pinned at
+  # compile time from the one layout (`Prima.ComponentPath`). The tree is
+  # publisher first, so the whole root is walked and the tinctures are the
+  # manifests the path grammar places at a `t` version directory.
+  @entries_root hd(Prima.ComponentPath.base_prefix())
+
   # -- Public API --
 
   def start_link(opts \\ []) do
@@ -228,12 +234,6 @@ defmodule Prism.TinctureRegistry do
   end
 
   # -- Scanning --
-
-  # The entry tree's root and the Compendium's projection of it, pinned at
-  # compile time from the one layout (`Prima.ComponentPath`). The tree is
-  # publisher first, so the whole root is walked and the tinctures are the
-  # manifests the path grammar places at a `t` version directory.
-  @entries_root hd(Prima.ComponentPath.base_prefix())
 
   # Scanning runs through Arca (`list_recursive` + `get`) so the registry
   # populates identically on the Local FS adapter and any configured

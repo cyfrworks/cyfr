@@ -20,8 +20,8 @@ signed as CYFR signs them:
   network at all (tests/locus-runtime-image/runners.py).
 - Each role's live process runs in its role's leaf, outside the pool's
   work, and is held to its service's bounds, read from its own group up: no
-  memory bound and no swap, and half a processor of the runtime's and the
-  builds' (the backends' have no processor bound).
+  memory bound and no swap, one processor of the runtime's, half of one of
+  the builds' (the backends' have no processor bound).
 - At the shipped settings work is bounded at the machine's memory less
   compose's reserve and share, and rest at that less the floor's memory
   (tests/fixtures/locus_pool.json), the container having no limit of its
@@ -99,13 +99,14 @@ runtime_stack = load("runtime_stack", os.path.join(ROOT, "tests", "locus-runtime
 OWNER = owner_of("roles")
 SERVICE_ID = "wrk_roles"
 ECHO = os.path.join(ROOT, "tests", "wasm", "echo.wasm")
-ECHO_REF = "reagent:local.echo:0.1.0"
+ECHO_REF = "r:local.echo:0.1.0"
 # Each role's process's bounds in its leaf, outside the pool's work: no
 # memory bound, no swap, and its service's share of the role's processors as
-# cgroup v2's `cpu.max` reads them (the lesser of half a processor and half
-# the role's LOCUS_<ROLE>_CPU_LIMIT; the backends' have none).
+# cgroup v2's `cpu.max` reads them (the lesser of half the role's
+# LOCUS_<ROLE>_CPU_LIMIT and one processor for the runtime, the floor's role,
+# half of one for the builds; the backends' have none).
 BOUNDS = {
-    "runtime": ("max", "0", "50000 100000"),
+    "runtime": ("max", "0", "100000 100000"),
     "builds": ("max", "0", "50000 100000"),
     "backends": ("max", "0", "max 100000"),
 }
@@ -269,10 +270,10 @@ def test_run(stack, plane):
                         "the runtime to answer a signed status", timeout_s=90)
     boot = status[1]["ok"]["boot"]
     with open(ECHO, "rb") as f:
-        attempt = plane.mint(boot, "reagent", ECHO_REF, f.read(), {"roles": "one"}, "ath_roles", 30_000)
+        attempt = plane.mint(boot, ECHO_REF, f.read(), {"function": "compute", "args": {"input": "one"}}, "ath_roles", 30_000)
     expect(plane.start(base, attempt)[1] == {"v": 3, "ok": True}, "a run starts in the runtime role")
     complete = plane.wait_seen("complete", attempt["execution_id"], 90)[0]
-    expect(complete["args"]["outcome"]["output"] == {"roles": "one"}, "the run completes with its answer", complete)
+    expect(complete["args"]["outcome"]["output"] == "one", "the run completes with echo's answer, its input", complete)
 
 
 def effective_bounds(chain):
