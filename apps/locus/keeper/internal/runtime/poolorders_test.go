@@ -44,7 +44,7 @@ type memKeeper struct {
 	refuseCode string // refuse every spawn with it
 	refuseMade bool   // once made, its release following
 	refusals   int
-	pastUids   int               // spawns asked past its uids, each refused capacity
+	pastUids   int               // spawns asked with every uid held, whatever it answered
 	runAth     map[string]string // each place's athanor, as its first run assign named it
 	runs       int               // run assigns
 	cross      []string
@@ -127,6 +127,11 @@ func (k *memKeeper) Spawn(req protocol.Request) (Spawn, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	s := &memSpawn{k: k, id: req.Place, signal: make(chan struct{}, 1)}
+	// Counted against what holds a uid as it is asked, whatever the keeper
+	// answers it.
+	if len(k.spawns) >= k.uids {
+		k.pastUids++
+	}
 	switch {
 	case k.refuseCode != "" && k.refuseMade:
 		k.refusals++
@@ -141,7 +146,6 @@ func (k *memKeeper) Spawn(req protocol.Request) (Spawn, error) {
 		code := k.refuseCode
 		if code == "" {
 			code = protocol.CodeCapacity
-			k.pastUids++
 		}
 		s.q = []keeperclient.Event{{Kind: keeperclient.EventRefused, Code: code}}
 		s.last = true
