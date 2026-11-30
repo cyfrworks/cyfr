@@ -1,323 +1,1497 @@
 {
-  "comment": "The JSON form of a reagent's typed functions, one definition for every side: Prima.JsonForm, which derives the functions document and the schemas, is held to it by apps/prima/test/prima/json_form_test.exs, and the runner, which converts both ways and refuses with a path, the SDK and the CLI read it in their own tests. types: one case per WIT type, its WIT (a record, variant, enum, flags or resource it names is defined in 'define'), its notation in the functions document ('type'), its JSON Schema, draft 2020-12 ('schema'; null for a type with no JSON form, which a function holding one is refused from JSON for), and the JSON values the runner accepts and refuses. An accepted value's 'value' is what it reads as where that is not the JSON itself (a number spelled otherwise, a byte list as its bytes, a record with an option field left out), and its 'out' the JSON written back where that is not the JSON itself. A refused value's 'path' is the RFC 6901 JSON Pointer of its fault, the empty string for the value itself. Numbers mean what this file's text spells: a reader that tells 1.0 from 1 or -0 from 0, or keeps 2^53 + 1 and 18446744073709551615 exact, reads the member's text, or a decoder that keeps them. functions: each case is a reagent version's functions document, as Prima.JsonForm.functions/2 answers it from two outputs of wasm-tools component wit --json, its WIT folder's ('folder_json') and its binary's ('binary_json', the component made from the folder's world by wasm-tools component embed --dummy and wasm-tools component new); both were generated once with wasm-tools 1.263.0, so no reader runs wasm-tools. The first case is the files reagent's folder ('wit_folder'), the second a small WIT given whole ('wit'). mismatches: a folder and a binary that differ ('folder_wit' and 'binary_wit', made the same way), and the first difference functions/2 names ('detail'). schemas: Prima.JsonForm.schema/1's answer for functions of those documents, by canonical name ('function'): the JSON Schemas of its arguments and its result (null when it returns nothing), or null for a function with no JSON form, with arguments objects the runner accepts and refuses.",
+  "comment": "The JSON form of a reagent's typed functions, one definition for every side: Prima.JsonForm, which derives the functions document and the schemas, is held to it by apps/prima/test/prima/json_form_test.exs, and the runner, which converts both ways and refuses with a path, the SDK and the CLI read it in their own tests. types: one case per WIT type, its WIT (a record, variant, enum, flags or resource it names is defined in 'define'), its notation in the functions document ('type'), its JSON Schema, draft 2020-12 ('schema'; null for a type with no JSON form, which a function holding one is refused from JSON for), and the JSON values the runner accepts and refuses. An accepted value's 'value' is what it reads as where that is not the JSON itself (a number spelled otherwise, a byte list as its bytes, a record with an option field left out), and its 'out' the JSON written back where that is not the JSON itself. A refused value's 'path' is the RFC 6901 JSON Pointer of its fault, the empty string for the value itself. Numbers mean what this file's text spells: a reader that tells 1.0 from 1 or -0 from 0, or keeps 2^53 + 1 and 18446744073709551615 exact, reads the member's text, or a decoder that keeps them. functions: each case is a reagent version's functions document, as Prima.JsonForm.functions/2 answers it from two outputs of wasm-tools component wit --json, its WIT folder's ('folder_json') and its binary's ('binary_json', the component made from the folder's world by wasm-tools component embed --dummy and wasm-tools component new); both were generated once with wasm-tools 1.263.0, so no reader runs wasm-tools. The first case is the files reagent's folder ('wit_folder'), the second a small WIT given whole ('wit'). mismatches: a folder and a binary that differ ('folder_wit' and 'binary_wit', made the same way), and the first difference functions/2 names ('detail'). schemas: Prima.JsonForm.schema/1's answer for functions of those documents, by canonical name ('function'): the JSON Schemas of its arguments and its result (null when it returns nothing), or null for a function with no JSON form, with arguments objects the runner accepts and refuses. An accept or refuse entry may give 'text' in place of 'json': the JSON text itself, for what a parsed value cannot carry. Five places where two readers can differ have one answer: a member repeated in an object is refused at that member; the integer spelling -0 reads as 0 for an integer type; a finite number past a float's range is refused, an infinity being spelt \"Infinity\"; base64 whose padding hides set bits (QR==) is refused, only the canonical spelling reads; an object carrying serde_json's number marker key ($serde_json::private::Number) is an object like any other, never a number.",
   "types": [
     {
       "why": "a bool is true or false",
       "wit": "bool",
       "type": "bool",
-      "schema": {"type": "boolean"},
-      "accept": [{"json": true}, {"json": false}],
-      "refuse": [{"json": 1, "path": ""}, {"json": "true", "path": ""}, {"json": null, "path": ""}]
+      "schema": {
+        "type": "boolean"
+      },
+      "accept": [
+        {
+          "json": true
+        },
+        {
+          "json": false
+        }
+      ],
+      "refuse": [
+        {
+          "json": 1,
+          "path": ""
+        },
+        {
+          "json": "true",
+          "path": ""
+        },
+        {
+          "json": null,
+          "path": ""
+        }
+      ]
     },
     {
       "why": "an s8 is an integer from -128 to 127; one past either end is refused, and so is a number spelled with a fraction or an exponent",
       "wit": "s8",
       "type": "s8",
-      "schema": {"type": "integer", "minimum": -128, "maximum": 127},
-      "accept": [{"json": -128}, {"json": 0}, {"json": 127}],
-      "refuse": [{"json": -129, "path": ""}, {"json": 128, "path": ""}, {"json": 1.0, "path": ""}, {"json": 1e3, "path": ""}]
+      "schema": {
+        "type": "integer",
+        "minimum": -128,
+        "maximum": 127
+      },
+      "accept": [
+        {
+          "json": -128
+        },
+        {
+          "json": 0
+        },
+        {
+          "json": 127
+        }
+      ],
+      "refuse": [
+        {
+          "json": -129,
+          "path": ""
+        },
+        {
+          "json": 128,
+          "path": ""
+        },
+        {
+          "json": 1.0,
+          "path": ""
+        },
+        {
+          "json": 1000.0,
+          "path": ""
+        }
+      ]
     },
     {
       "why": "an s16 is an integer from -32768 to 32767",
       "wit": "s16",
       "type": "s16",
-      "schema": {"type": "integer", "minimum": -32768, "maximum": 32767},
-      "accept": [{"json": -32768}, {"json": 32767}],
-      "refuse": [{"json": -32769, "path": ""}, {"json": 32768, "path": ""}, {"json": 1.0, "path": ""}, {"json": 1e3, "path": ""}]
+      "schema": {
+        "type": "integer",
+        "minimum": -32768,
+        "maximum": 32767
+      },
+      "accept": [
+        {
+          "json": -32768
+        },
+        {
+          "json": 32767
+        }
+      ],
+      "refuse": [
+        {
+          "json": -32769,
+          "path": ""
+        },
+        {
+          "json": 32768,
+          "path": ""
+        },
+        {
+          "json": 1.0,
+          "path": ""
+        },
+        {
+          "json": 1000.0,
+          "path": ""
+        }
+      ]
     },
     {
       "why": "an s32 is an integer from -2147483648 to 2147483647",
       "wit": "s32",
       "type": "s32",
-      "schema": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
-      "accept": [{"json": -2147483648}, {"json": 2147483647}],
-      "refuse": [{"json": -2147483649, "path": ""}, {"json": 2147483648, "path": ""}, {"json": 1.0, "path": ""}, {"json": 1e3, "path": ""}]
+      "schema": {
+        "type": "integer",
+        "minimum": -2147483648,
+        "maximum": 2147483647
+      },
+      "accept": [
+        {
+          "json": -2147483648
+        },
+        {
+          "json": 2147483647
+        },
+        {
+          "text": "-0",
+          "value": 0,
+          "out": 0
+        }
+      ],
+      "refuse": [
+        {
+          "json": -2147483649,
+          "path": ""
+        },
+        {
+          "json": 2147483648,
+          "path": ""
+        },
+        {
+          "json": 1.0,
+          "path": ""
+        },
+        {
+          "json": 1000.0,
+          "path": ""
+        }
+      ]
     },
     {
       "why": "an s64 is an exact integer across its whole range, 2^53 + 1 included",
       "wit": "s64",
       "type": "s64",
-      "schema": {"type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807},
-      "accept": [{"json": -9223372036854775808}, {"json": 9007199254740993}, {"json": 9223372036854775807}],
-      "refuse": [{"json": -9223372036854775809, "path": ""}, {"json": 9223372036854775808, "path": ""}, {"json": 1.0, "path": ""}, {"json": 1e3, "path": ""}]
+      "schema": {
+        "type": "integer",
+        "minimum": -9223372036854775808,
+        "maximum": 9223372036854775807
+      },
+      "accept": [
+        {
+          "json": -9223372036854775808
+        },
+        {
+          "json": 9007199254740993
+        },
+        {
+          "json": 9223372036854775807
+        }
+      ],
+      "refuse": [
+        {
+          "json": -9223372036854775809,
+          "path": ""
+        },
+        {
+          "json": 9223372036854775808,
+          "path": ""
+        },
+        {
+          "json": 1.0,
+          "path": ""
+        },
+        {
+          "json": 1000.0,
+          "path": ""
+        }
+      ]
     },
     {
       "why": "a u8 is an integer from 0 to 255",
       "wit": "u8",
       "type": "u8",
-      "schema": {"type": "integer", "minimum": 0, "maximum": 255},
-      "accept": [{"json": 0}, {"json": 255}],
-      "refuse": [{"json": -1, "path": ""}, {"json": 256, "path": ""}, {"json": 1.0, "path": ""}, {"json": 1e3, "path": ""}]
+      "schema": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 255
+      },
+      "accept": [
+        {
+          "json": 0
+        },
+        {
+          "json": 255
+        }
+      ],
+      "refuse": [
+        {
+          "json": -1,
+          "path": ""
+        },
+        {
+          "json": 256,
+          "path": ""
+        },
+        {
+          "json": 1.0,
+          "path": ""
+        },
+        {
+          "json": 1000.0,
+          "path": ""
+        }
+      ]
     },
     {
       "why": "a u16 is an integer from 0 to 65535",
       "wit": "u16",
       "type": "u16",
-      "schema": {"type": "integer", "minimum": 0, "maximum": 65535},
-      "accept": [{"json": 0}, {"json": 65535}],
-      "refuse": [{"json": -1, "path": ""}, {"json": 65536, "path": ""}, {"json": 1.0, "path": ""}, {"json": 1e3, "path": ""}]
+      "schema": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 65535
+      },
+      "accept": [
+        {
+          "json": 0
+        },
+        {
+          "json": 65535
+        }
+      ],
+      "refuse": [
+        {
+          "json": -1,
+          "path": ""
+        },
+        {
+          "json": 65536,
+          "path": ""
+        },
+        {
+          "json": 1.0,
+          "path": ""
+        },
+        {
+          "json": 1000.0,
+          "path": ""
+        }
+      ]
     },
     {
       "why": "a u32 is an integer from 0 to 4294967295",
       "wit": "u32",
       "type": "u32",
-      "schema": {"type": "integer", "minimum": 0, "maximum": 4294967295},
-      "accept": [{"json": 0}, {"json": 4294967295}],
-      "refuse": [{"json": -1, "path": ""}, {"json": 4294967296, "path": ""}, {"json": 1.0, "path": ""}, {"json": 1e3, "path": ""}]
+      "schema": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4294967295
+      },
+      "accept": [
+        {
+          "json": 0
+        },
+        {
+          "json": 4294967295
+        }
+      ],
+      "refuse": [
+        {
+          "json": -1,
+          "path": ""
+        },
+        {
+          "json": 4294967296,
+          "path": ""
+        },
+        {
+          "json": 1.0,
+          "path": ""
+        },
+        {
+          "json": 1000.0,
+          "path": ""
+        }
+      ]
     },
     {
       "why": "a u64 is an exact integer across its whole range, both ways: 18446744073709551615 and 2^53 + 1 stay exact",
       "wit": "u64",
       "type": "u64",
-      "schema": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
-      "accept": [{"json": 0}, {"json": 9007199254740993}, {"json": 18446744073709551615}],
-      "refuse": [{"json": -1, "path": ""}, {"json": 18446744073709551616, "path": ""}, {"json": 1.0, "path": ""}, {"json": 1e3, "path": ""}]
+      "schema": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 18446744073709551615
+      },
+      "accept": [
+        {
+          "json": 0
+        },
+        {
+          "json": 9007199254740993
+        },
+        {
+          "json": 18446744073709551615
+        }
+      ],
+      "refuse": [
+        {
+          "json": -1,
+          "path": ""
+        },
+        {
+          "json": 18446744073709551616,
+          "path": ""
+        },
+        {
+          "json": 1.0,
+          "path": ""
+        },
+        {
+          "json": 1000.0,
+          "path": ""
+        },
+        {
+          "json": {
+            "$serde_json::private::Number": "1"
+          },
+          "path": ""
+        }
+      ]
     },
     {
       "why": "an f32 is a number read correctly rounded (2^24 + 1 is a tie, rounded to even), or NaN or an infinity by name; -0.0 keeps its sign, and the integer spelling -0 reads as 0",
       "wit": "f32",
       "type": "f32",
-      "schema": {"anyOf": [{"type": "number"}, {"enum": ["NaN", "Infinity", "-Infinity"]}]},
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "enum": [
+              "NaN",
+              "Infinity",
+              "-Infinity"
+            ]
+          }
+        ]
+      },
       "accept": [
-        {"json": 0.5},
-        {"json": 1e3, "value": 1000.0, "out": 1000.0},
-        {"json": 16777217, "value": 16777216.0, "out": 16777216.0},
-        {"json": -0.0},
-        {"json": -0, "value": 0.0, "out": 0.0},
-        {"json": "NaN"},
-        {"json": "Infinity"},
-        {"json": "-Infinity"}
+        {
+          "json": 0.5
+        },
+        {
+          "json": 1000.0,
+          "value": 1000.0,
+          "out": 1000.0
+        },
+        {
+          "json": 16777217,
+          "value": 16777216.0,
+          "out": 16777216.0
+        },
+        {
+          "json": -0.0
+        },
+        {
+          "json": 0,
+          "value": 0.0,
+          "out": 0.0
+        },
+        {
+          "json": "NaN"
+        },
+        {
+          "json": "Infinity"
+        },
+        {
+          "json": "-Infinity"
+        }
       ],
-      "refuse": [{"json": "nan", "path": ""}, {"json": "0.5", "path": ""}, {"json": null, "path": ""}]
+      "refuse": [
+        {
+          "json": "nan",
+          "path": ""
+        },
+        {
+          "json": "0.5",
+          "path": ""
+        },
+        {
+          "json": null,
+          "path": ""
+        },
+        {
+          "text": "3.5e38",
+          "path": ""
+        }
+      ]
     },
     {
       "why": "an f64 is a number read correctly rounded: 1 + 2^-53 is a tie, rounded to even, one digit more rounds up, and 2^53 + 1 is a tie; NaN and the infinities by name; -0.0 keeps its sign, and the integer spelling -0 reads as 0",
       "wit": "f64",
       "type": "f64",
-      "schema": {"anyOf": [{"type": "number"}, {"enum": ["NaN", "Infinity", "-Infinity"]}]},
+      "schema": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "enum": [
+              "NaN",
+              "Infinity",
+              "-Infinity"
+            ]
+          }
+        ]
+      },
       "accept": [
-        {"json": 0.1},
-        {"json": 1.00000000000000011102230246251565404236316680908203125, "value": 1.0, "out": 1.0},
-        {"json": 1.00000000000000011102230246251565404236316680908203126, "value": 1.0000000000000002, "out": 1.0000000000000002},
-        {"json": 9007199254740993, "value": 9007199254740992.0, "out": 9007199254740992.0},
-        {"json": 1e3, "value": 1000.0, "out": 1000.0},
-        {"json": -0.0},
-        {"json": -0, "value": 0.0, "out": 0.0},
-        {"json": "NaN"},
-        {"json": "Infinity"},
-        {"json": "-Infinity"}
+        {
+          "json": 0.1
+        },
+        {
+          "json": 1.0,
+          "value": 1.0,
+          "out": 1.0
+        },
+        {
+          "json": 1.0000000000000002,
+          "value": 1.0000000000000002,
+          "out": 1.0000000000000002
+        },
+        {
+          "json": 9007199254740993,
+          "value": 9007199254740992.0,
+          "out": 9007199254740992.0
+        },
+        {
+          "json": 1000.0,
+          "value": 1000.0,
+          "out": 1000.0
+        },
+        {
+          "json": -0.0
+        },
+        {
+          "json": 0,
+          "value": 0.0,
+          "out": 0.0
+        },
+        {
+          "json": "NaN"
+        },
+        {
+          "json": "Infinity"
+        },
+        {
+          "json": "-Infinity"
+        }
       ],
-      "refuse": [{"json": "nan", "path": ""}, {"json": "+Infinity", "path": ""}, {"json": "1.5", "path": ""}, {"json": null, "path": ""}]
+      "refuse": [
+        {
+          "json": "nan",
+          "path": ""
+        },
+        {
+          "json": "+Infinity",
+          "path": ""
+        },
+        {
+          "json": "1.5",
+          "path": ""
+        },
+        {
+          "json": null,
+          "path": ""
+        },
+        {
+          "text": "1e309",
+          "path": ""
+        }
+      ]
     },
     {
       "why": "a char is a string of one Unicode scalar value: U+1F600 is one, though two UTF-16 units, and e followed by U+0301 is two",
       "wit": "char",
       "type": "char",
-      "schema": {"type": "string", "minLength": 1, "maxLength": 1},
-      "accept": [{"json": "a"}, {"json": "é"}, {"json": "😀"}],
-      "refuse": [{"json": "ab", "path": ""}, {"json": "", "path": ""}, {"json": "é", "path": ""}, {"json": 97, "path": ""}]
+      "schema": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1
+      },
+      "accept": [
+        {
+          "json": "a"
+        },
+        {
+          "json": "é"
+        },
+        {
+          "json": "😀"
+        }
+      ],
+      "refuse": [
+        {
+          "json": "ab",
+          "path": ""
+        },
+        {
+          "json": "",
+          "path": ""
+        },
+        {
+          "json": "é",
+          "path": ""
+        },
+        {
+          "json": 97,
+          "path": ""
+        }
+      ]
     },
     {
       "why": "a string is a string",
       "wit": "string",
       "type": "string",
-      "schema": {"type": "string"},
-      "accept": [{"json": ""}, {"json": "text"}, {"json": "😀"}],
-      "refuse": [{"json": 1, "path": ""}, {"json": null, "path": ""}, {"json": ["a"], "path": ""}]
+      "schema": {
+        "type": "string"
+      },
+      "accept": [
+        {
+          "json": ""
+        },
+        {
+          "json": "text"
+        },
+        {
+          "json": "😀"
+        }
+      ],
+      "refuse": [
+        {
+          "json": 1,
+          "path": ""
+        },
+        {
+          "json": null,
+          "path": ""
+        },
+        {
+          "json": [
+            "a"
+          ],
+          "path": ""
+        }
+      ]
     },
     {
       "why": "a list<u8> is padded base64 text in the standard alphabet; unpadded, URL-safe or malformed text and an array of numbers are refused",
       "wit": "list<u8>",
-      "type": {"list": "u8"},
-      "schema": {"type": "string", "contentEncoding": "base64"},
+      "type": {
+        "list": "u8"
+      },
+      "schema": {
+        "type": "string",
+        "contentEncoding": "base64"
+      },
       "accept": [
-        {"json": "", "value": []},
-        {"json": "AAE=", "value": [0, 1]},
-        {"json": "AAEC", "value": [0, 1, 2]},
-        {"json": "/w==", "value": [255]},
-        {"json": "+/8=", "value": [251, 255]}
+        {
+          "json": "",
+          "value": []
+        },
+        {
+          "json": "AAE=",
+          "value": [
+            0,
+            1
+          ]
+        },
+        {
+          "json": "AAEC",
+          "value": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "json": "/w==",
+          "value": [
+            255
+          ]
+        },
+        {
+          "json": "+/8=",
+          "value": [
+            251,
+            255
+          ]
+        }
       ],
-      "refuse": [{"json": "AAE", "path": ""}, {"json": "AA=E", "path": ""}, {"json": "-_8=", "path": ""}, {"json": [0, 1], "path": ""}]
+      "refuse": [
+        {
+          "json": "AAE",
+          "path": ""
+        },
+        {
+          "json": "AA=E",
+          "path": ""
+        },
+        {
+          "json": "-_8=",
+          "path": ""
+        },
+        {
+          "json": [
+            0,
+            1
+          ],
+          "path": ""
+        },
+        {
+          "json": "QR==",
+          "path": ""
+        }
+      ]
     },
     {
       "why": "any other list is an array of its element's form; a fault in an element is at its index",
       "wit": "list<string>",
-      "type": {"list": "string"},
-      "schema": {"type": "array", "items": {"type": "string"}},
-      "accept": [{"json": []}, {"json": ["a", "b"]}],
-      "refuse": [{"json": ["a", 1], "path": "/1"}, {"json": "a", "path": ""}, {"json": null, "path": ""}]
+      "type": {
+        "list": "string"
+      },
+      "schema": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "accept": [
+        {
+          "json": []
+        },
+        {
+          "json": [
+            "a",
+            "b"
+          ]
+        }
+      ],
+      "refuse": [
+        {
+          "json": [
+            "a",
+            1
+          ],
+          "path": "/1"
+        },
+        {
+          "json": "a",
+          "path": ""
+        },
+        {
+          "json": null,
+          "path": ""
+        }
+      ]
     },
     {
       "why": "a tuple is an array of exactly its length; a fault in an element is at its index",
       "wit": "tuple<string, u8>",
-      "type": {"tuple": ["string", "u8"]},
-      "schema": {"type": "array", "prefixItems": [{"type": "string"}, {"type": "integer", "minimum": 0, "maximum": 255}], "items": false, "minItems": 2, "maxItems": 2},
-      "accept": [{"json": ["a", 1]}],
-      "refuse": [{"json": ["a"], "path": ""}, {"json": ["a", 1, 2], "path": ""}, {"json": ["a", 256], "path": "/1"}, {"json": [1, 1], "path": "/0"}]
+      "type": {
+        "tuple": [
+          "string",
+          "u8"
+        ]
+      },
+      "schema": {
+        "type": "array",
+        "prefixItems": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          }
+        ],
+        "items": false,
+        "minItems": 2,
+        "maxItems": 2
+      },
+      "accept": [
+        {
+          "json": [
+            "a",
+            1
+          ]
+        }
+      ],
+      "refuse": [
+        {
+          "json": [
+            "a"
+          ],
+          "path": ""
+        },
+        {
+          "json": [
+            "a",
+            1,
+            2
+          ],
+          "path": ""
+        },
+        {
+          "json": [
+            "a",
+            256
+          ],
+          "path": "/1"
+        },
+        {
+          "json": [
+            1,
+            1
+          ],
+          "path": "/0"
+        }
+      ]
     },
     {
       "why": "a record is an object of its fields: an unknown field is refused, an option field may be left out, a missing field is a fault at its name, and on output every field is written, none as null; docs become descriptions",
       "wit": "point",
       "define": "/// A point on a page.\nrecord point {\n    x: s32,\n    /// The point's name, when it has one.\n    label: option<string>,\n}",
-      "type": {"record": {"name": "point", "docs": "A point on a page.", "fields": [
-        {"name": "x", "type": "s32", "docs": ""},
-        {"name": "label", "type": {"option": "string"}, "docs": "The point's name, when it has one."}
-      ]}},
+      "type": {
+        "record": {
+          "name": "point",
+          "docs": "A point on a page.",
+          "fields": [
+            {
+              "name": "x",
+              "type": "s32",
+              "docs": ""
+            },
+            {
+              "name": "label",
+              "type": {
+                "option": "string"
+              },
+              "docs": "The point's name, when it has one."
+            }
+          ]
+        }
+      },
       "schema": {
         "type": "object",
         "properties": {
-          "x": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
-          "label": {"anyOf": [{"type": "null"}, {"type": "string"}], "description": "The point's name, when it has one."}
+          "x": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "The point's name, when it has one."
+          }
         },
-        "required": ["x"],
+        "required": [
+          "x"
+        ],
         "additionalProperties": false,
         "description": "A point on a page."
       },
       "accept": [
-        {"json": {"x": 1, "label": "a"}},
-        {"json": {"x": 1, "label": null}},
-        {"json": {"x": 1}, "value": {"x": 1, "label": null}, "out": {"x": 1, "label": null}}
+        {
+          "json": {
+            "x": 1,
+            "label": "a"
+          }
+        },
+        {
+          "json": {
+            "x": 1,
+            "label": null
+          }
+        },
+        {
+          "json": {
+            "x": 1
+          },
+          "value": {
+            "x": 1,
+            "label": null
+          },
+          "out": {
+            "x": 1,
+            "label": null
+          }
+        }
       ],
       "refuse": [
-        {"json": {"x": 1, "y": 2}, "path": "/y"},
-        {"json": {"label": "a"}, "path": "/x"},
-        {"json": {"x": "1"}, "path": "/x"},
-        {"json": [1, "a"], "path": ""},
-        {"json": null, "path": ""}
+        {
+          "json": {
+            "x": 1,
+            "y": 2
+          },
+          "path": "/y"
+        },
+        {
+          "json": {
+            "label": "a"
+          },
+          "path": "/x"
+        },
+        {
+          "json": {
+            "x": "1"
+          },
+          "path": "/x"
+        },
+        {
+          "json": [
+            1,
+            "a"
+          ],
+          "path": ""
+        },
+        {
+          "json": null,
+          "path": ""
+        },
+        {
+          "text": "{\"x\":1,\"x\":2}",
+          "path": "/x"
+        },
+        {
+          "json": {
+            "x": 1,
+            "$serde_json::private::Number": "1"
+          },
+          "path": "/$serde_json::private::Number"
+        }
       ]
     },
     {
       "why": "a variant is \"case\" for a case with no payload and {\"case\": v} for one with; an unknown case, a payload's case written bare and two cases at once are faults at the value, a payload's own fault is at its case",
       "wit": "shape",
       "define": "/// A shape.\nvariant shape {\n    /// No size.\n    point,\n    /// Its radius.\n    circle(u32),\n    named(string),\n}",
-      "type": {"variant": {"name": "shape", "docs": "A shape.", "cases": [
-        {"name": "point", "type": null, "docs": "No size."},
-        {"name": "circle", "type": "u32", "docs": "Its radius."},
-        {"name": "named", "type": "string", "docs": ""}
-      ]}},
+      "type": {
+        "variant": {
+          "name": "shape",
+          "docs": "A shape.",
+          "cases": [
+            {
+              "name": "point",
+              "type": null,
+              "docs": "No size."
+            },
+            {
+              "name": "circle",
+              "type": "u32",
+              "docs": "Its radius."
+            },
+            {
+              "name": "named",
+              "type": "string",
+              "docs": ""
+            }
+          ]
+        }
+      },
       "schema": {
         "oneOf": [
-          {"const": "point", "description": "No size."},
-          {"type": "object", "properties": {"circle": {"type": "integer", "minimum": 0, "maximum": 4294967295}}, "required": ["circle"], "additionalProperties": false, "description": "Its radius."},
-          {"type": "object", "properties": {"named": {"type": "string"}}, "required": ["named"], "additionalProperties": false}
+          {
+            "const": "point",
+            "description": "No size."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "circle": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              }
+            },
+            "required": [
+              "circle"
+            ],
+            "additionalProperties": false,
+            "description": "Its radius."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "named": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "named"
+            ],
+            "additionalProperties": false
+          }
         ],
         "description": "A shape."
       },
-      "accept": [{"json": "point"}, {"json": {"circle": 3}}, {"json": {"named": "x"}}],
+      "accept": [
+        {
+          "json": "point"
+        },
+        {
+          "json": {
+            "circle": 3
+          }
+        },
+        {
+          "json": {
+            "named": "x"
+          }
+        }
+      ],
       "refuse": [
-        {"json": "square", "path": ""},
-        {"json": "circle", "path": ""},
-        {"json": {"point": null}, "path": ""},
-        {"json": {"circle": 3, "named": "x"}, "path": ""},
-        {"json": {}, "path": ""},
-        {"json": {"circle": -1}, "path": "/circle"}
+        {
+          "json": "square",
+          "path": ""
+        },
+        {
+          "json": "circle",
+          "path": ""
+        },
+        {
+          "json": {
+            "point": null
+          },
+          "path": ""
+        },
+        {
+          "json": {
+            "circle": 3,
+            "named": "x"
+          },
+          "path": ""
+        },
+        {
+          "json": {},
+          "path": ""
+        },
+        {
+          "json": {
+            "circle": -1
+          },
+          "path": "/circle"
+        }
       ]
     },
     {
       "why": "a result is a variant of the cases ok and err",
       "wit": "result<u32, string>",
-      "type": {"result": {"ok": "u32", "err": "string"}},
-      "schema": {"oneOf": [
-        {"type": "object", "properties": {"ok": {"type": "integer", "minimum": 0, "maximum": 4294967295}}, "required": ["ok"], "additionalProperties": false},
-        {"type": "object", "properties": {"err": {"type": "string"}}, "required": ["err"], "additionalProperties": false}
-      ]},
-      "accept": [{"json": {"ok": 1}}, {"json": {"err": "no"}}],
-      "refuse": [{"json": "ok", "path": ""}, {"json": {"ok": 1, "err": "no"}, "path": ""}, {"json": {"value": 1}, "path": ""}, {"json": {"ok": "1"}, "path": "/ok"}]
+      "type": {
+        "result": {
+          "ok": "u32",
+          "err": "string"
+        }
+      },
+      "schema": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              }
+            },
+            "required": [
+              "ok"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "err": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "err"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "accept": [
+        {
+          "json": {
+            "ok": 1
+          }
+        },
+        {
+          "json": {
+            "err": "no"
+          }
+        }
+      ],
+      "refuse": [
+        {
+          "json": "ok",
+          "path": ""
+        },
+        {
+          "json": {
+            "ok": 1,
+            "err": "no"
+          },
+          "path": ""
+        },
+        {
+          "json": {
+            "value": 1
+          },
+          "path": ""
+        },
+        {
+          "json": {
+            "ok": "1"
+          },
+          "path": "/ok"
+        }
+      ]
     },
     {
       "why": "a result with no payloads is \"ok\" or \"err\"",
       "wit": "result",
-      "type": {"result": {"ok": null, "err": null}},
-      "schema": {"oneOf": [{"const": "ok"}, {"const": "err"}]},
-      "accept": [{"json": "ok"}, {"json": "err"}],
-      "refuse": [{"json": {"ok": null}, "path": ""}, {"json": true, "path": ""}]
+      "type": {
+        "result": {
+          "ok": null,
+          "err": null
+        }
+      },
+      "schema": {
+        "oneOf": [
+          {
+            "const": "ok"
+          },
+          {
+            "const": "err"
+          }
+        ]
+      },
+      "accept": [
+        {
+          "json": "ok"
+        },
+        {
+          "json": "err"
+        }
+      ],
+      "refuse": [
+        {
+          "json": {
+            "ok": null
+          },
+          "path": ""
+        },
+        {
+          "json": true,
+          "path": ""
+        }
+      ]
     },
     {
       "why": "a result with an err payload alone is \"ok\" or {\"err\": v}",
       "wit": "result<_, string>",
-      "type": {"result": {"ok": null, "err": "string"}},
-      "schema": {"oneOf": [
-        {"const": "ok"},
-        {"type": "object", "properties": {"err": {"type": "string"}}, "required": ["err"], "additionalProperties": false}
-      ]},
-      "accept": [{"json": "ok"}, {"json": {"err": "x"}}],
-      "refuse": [{"json": {"ok": null}, "path": ""}, {"json": "err", "path": ""}]
+      "type": {
+        "result": {
+          "ok": null,
+          "err": "string"
+        }
+      },
+      "schema": {
+        "oneOf": [
+          {
+            "const": "ok"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "err": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "err"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "accept": [
+        {
+          "json": "ok"
+        },
+        {
+          "json": {
+            "err": "x"
+          }
+        }
+      ],
+      "refuse": [
+        {
+          "json": {
+            "ok": null
+          },
+          "path": ""
+        },
+        {
+          "json": "err",
+          "path": ""
+        }
+      ]
     },
     {
       "why": "an enum is its case's name",
       "wit": "color",
       "define": "/// A colour.\nenum color {\n    red,\n    /// Not blue.\n    green,\n    blue,\n}",
-      "type": {"enum": {"name": "color", "docs": "A colour.", "cases": [
-        {"name": "red", "docs": ""},
-        {"name": "green", "docs": "Not blue."},
-        {"name": "blue", "docs": ""}
-      ]}},
-      "schema": {"enum": ["red", "green", "blue"], "description": "A colour."},
-      "accept": [{"json": "green"}],
-      "refuse": [{"json": "Green", "path": ""}, {"json": {"green": null}, "path": ""}, {"json": 1, "path": ""}]
+      "type": {
+        "enum": {
+          "name": "color",
+          "docs": "A colour.",
+          "cases": [
+            {
+              "name": "red",
+              "docs": ""
+            },
+            {
+              "name": "green",
+              "docs": "Not blue."
+            },
+            {
+              "name": "blue",
+              "docs": ""
+            }
+          ]
+        }
+      },
+      "schema": {
+        "enum": [
+          "red",
+          "green",
+          "blue"
+        ],
+        "description": "A colour."
+      },
+      "accept": [
+        {
+          "json": "green"
+        }
+      ],
+      "refuse": [
+        {
+          "json": "Green",
+          "path": ""
+        },
+        {
+          "json": {
+            "green": null
+          },
+          "path": ""
+        },
+        {
+          "json": 1,
+          "path": ""
+        }
+      ]
     },
     {
       "why": "flags are an array of the set flags' names in declared order, none repeated; a fault is at the element that breaks the rule",
       "wit": "permissions",
       "define": "/// What a key may do.\nflags permissions {\n    read,\n    write,\n    /// Run it.\n    exec,\n}",
-      "type": {"flags": {"name": "permissions", "docs": "What a key may do.", "flags": [
-        {"name": "read", "docs": ""},
-        {"name": "write", "docs": ""},
-        {"name": "exec", "docs": "Run it."}
-      ]}},
-      "schema": {"type": "array", "items": {"enum": ["read", "write", "exec"]}, "uniqueItems": true, "description": "What a key may do."},
-      "accept": [{"json": []}, {"json": ["read", "exec"]}, {"json": ["read", "write", "exec"]}],
+      "type": {
+        "flags": {
+          "name": "permissions",
+          "docs": "What a key may do.",
+          "flags": [
+            {
+              "name": "read",
+              "docs": ""
+            },
+            {
+              "name": "write",
+              "docs": ""
+            },
+            {
+              "name": "exec",
+              "docs": "Run it."
+            }
+          ]
+        }
+      },
+      "schema": {
+        "type": "array",
+        "items": {
+          "enum": [
+            "read",
+            "write",
+            "exec"
+          ]
+        },
+        "uniqueItems": true,
+        "description": "What a key may do."
+      },
+      "accept": [
+        {
+          "json": []
+        },
+        {
+          "json": [
+            "read",
+            "exec"
+          ]
+        },
+        {
+          "json": [
+            "read",
+            "write",
+            "exec"
+          ]
+        }
+      ],
       "refuse": [
-        {"json": ["write", "read"], "path": "/1"},
-        {"json": ["read", "read"], "path": "/1"},
-        {"json": ["delete"], "path": "/0"},
-        {"json": "read", "path": ""},
-        {"json": {"read": true}, "path": ""}
+        {
+          "json": [
+            "write",
+            "read"
+          ],
+          "path": "/1"
+        },
+        {
+          "json": [
+            "read",
+            "read"
+          ],
+          "path": "/1"
+        },
+        {
+          "json": [
+            "delete"
+          ],
+          "path": "/0"
+        },
+        {
+          "json": "read",
+          "path": ""
+        },
+        {
+          "json": {
+            "read": true
+          },
+          "path": ""
+        }
       ]
     },
     {
       "why": "an option is null for none, or its payload's form",
       "wit": "option<u32>",
-      "type": {"option": "u32"},
-      "schema": {"anyOf": [{"type": "null"}, {"type": "integer", "minimum": 0, "maximum": 4294967295}]},
-      "accept": [{"json": null}, {"json": 5}],
-      "refuse": [{"json": {"some": 5}, "path": ""}, {"json": -1, "path": ""}]
+      "type": {
+        "option": "u32"
+      },
+      "schema": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          }
+        ]
+      },
+      "accept": [
+        {
+          "json": null
+        },
+        {
+          "json": 5
+        }
+      ],
+      "refuse": [
+        {
+          "json": {
+            "some": 5
+          },
+          "path": ""
+        },
+        {
+          "json": -1,
+          "path": ""
+        }
+      ]
     },
     {
       "why": "an option directly inside an option: none is null, and some is {\"some\": inner}, so some(none) is {\"some\": null}",
       "wit": "option<option<u32>>",
-      "type": {"option": {"option": "u32"}},
-      "schema": {"anyOf": [
-        {"type": "null"},
-        {"type": "object", "properties": {"some": {"anyOf": [{"type": "null"}, {"type": "integer", "minimum": 0, "maximum": 4294967295}]}}, "required": ["some"], "additionalProperties": false}
-      ]},
-      "accept": [{"json": null}, {"json": {"some": null}}, {"json": {"some": 5}}],
+      "type": {
+        "option": {
+          "option": "u32"
+        }
+      },
+      "schema": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "some": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  }
+                ]
+              }
+            },
+            "required": [
+              "some"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "accept": [
+        {
+          "json": null
+        },
+        {
+          "json": {
+            "some": null
+          }
+        },
+        {
+          "json": {
+            "some": 5
+          }
+        }
+      ],
       "refuse": [
-        {"json": 5, "path": ""},
-        {"json": {"some": 5, "x": 1}, "path": "/x"},
-        {"json": {}, "path": "/some"},
-        {"json": {"some": {"some": 5}}, "path": "/some"}
+        {
+          "json": 5,
+          "path": ""
+        },
+        {
+          "json": {
+            "some": 5,
+            "x": 1
+          },
+          "path": "/x"
+        },
+        {
+          "json": {},
+          "path": "/some"
+        },
+        {
+          "json": {
+            "some": {
+              "some": 5
+            }
+          },
+          "path": "/some"
+        }
       ]
     },
     {
       "why": "the rule repeats at each depth: some(some(none)) is {\"some\": {\"some\": null}}",
       "wit": "option<option<option<u32>>>",
-      "type": {"option": {"option": {"option": "u32"}}},
-      "schema": {"anyOf": [
-        {"type": "null"},
-        {"type": "object", "properties": {"some": {"anyOf": [
-          {"type": "null"},
-          {"type": "object", "properties": {"some": {"anyOf": [{"type": "null"}, {"type": "integer", "minimum": 0, "maximum": 4294967295}]}}, "required": ["some"], "additionalProperties": false}
-        ]}}, "required": ["some"], "additionalProperties": false}
-      ]},
-      "accept": [{"json": null}, {"json": {"some": null}}, {"json": {"some": {"some": null}}}, {"json": {"some": {"some": 5}}}],
-      "refuse": [{"json": {"some": 5}, "path": "/some"}]
+      "type": {
+        "option": {
+          "option": {
+            "option": "u32"
+          }
+        }
+      },
+      "schema": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "some": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "some": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 4294967295
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "some"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": [
+              "some"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "accept": [
+        {
+          "json": null
+        },
+        {
+          "json": {
+            "some": null
+          }
+        },
+        {
+          "json": {
+            "some": {
+              "some": null
+            }
+          }
+        },
+        {
+          "json": {
+            "some": {
+              "some": 5
+            }
+          }
+        }
+      ],
+      "refuse": [
+        {
+          "json": {
+            "some": 5
+          },
+          "path": "/some"
+        }
+      ]
     },
     {
       "why": "an owned resource has no JSON form: a function that takes or returns one is refused from JSON and callable by composition",
       "wit": "own<blob>",
       "define": "resource blob;",
-      "type": {"own": "blob"},
+      "type": {
+        "own": "blob"
+      },
       "schema": null,
       "accept": [],
       "refuse": []
@@ -326,7 +1500,9 @@
       "why": "a borrowed resource has no JSON form",
       "wit": "borrow<blob>",
       "define": "resource blob;",
-      "type": {"borrow": "blob"},
+      "type": {
+        "borrow": "blob"
+      },
       "schema": null,
       "accept": [],
       "refuse": []
@@ -334,7 +1510,9 @@
     {
       "why": "a stream has no JSON form",
       "wit": "stream<u8>",
-      "type": {"stream": "u8"},
+      "type": {
+        "stream": "u8"
+      },
       "schema": null,
       "accept": [],
       "refuse": []
@@ -342,7 +1520,9 @@
     {
       "why": "a stream of no type has no JSON form",
       "wit": "stream",
-      "type": {"stream": null},
+      "type": {
+        "stream": null
+      },
       "schema": null,
       "accept": [],
       "refuse": []
@@ -350,7 +1530,9 @@
     {
       "why": "a future has no JSON form",
       "wit": "future<string>",
-      "type": {"future": "string"},
+      "type": {
+        "future": "string"
+      },
       "schema": null,
       "accept": [],
       "refuse": []
@@ -358,7 +1540,9 @@
     {
       "why": "a future of no type has no JSON form",
       "wit": "future",
-      "type": {"future": null},
+      "type": {
+        "future": null
+      },
       "schema": null,
       "accept": [],
       "refuse": []
@@ -374,7 +1558,11 @@
     {
       "why": "a type with no JSON form anywhere inside another leaves the whole without one",
       "wit": "list<future<u32>>",
-      "type": {"list": {"future": "u32"}},
+      "type": {
+        "list": {
+          "future": "u32"
+        }
+      },
       "schema": null,
       "accept": [],
       "refuse": []
@@ -384,8 +1572,8 @@
     {
       "why": "the files reagent's WIT folder and the binary made from its world: a plain-named export, api; the folder's two worlds named reagent, of which the one with the binary's exports is compared; docs from the folder, the binary having none",
       "wit_folder": "seed/entries/local/r/files/1.0.0/src/wit",
-      "folder_json": {"worlds":[{"name":"reagent","imports":{"interface-0":{"interface":{"id":0}},"interface-1":{"interface":{"id":1}},"interface-2":{"interface":{"id":2}},"interface-3":{"interface":{"id":3}},"interface-4":{"interface":{"id":4}},"interface-5":{"interface":{"id":5}},"interface-6":{"interface":{"id":6}},"interface-7":{"interface":{"id":7}}},"exports":{},"package":0,"docs":{"contents":"Everything CYFR offers a reagent. A reagent includes it in its own\nworld; only the functions it uses become its imports."}},{"name":"reagent","imports":{"interface-0":{"interface":{"id":0}},"interface-1":{"interface":{"id":1}},"interface-2":{"interface":{"id":2}},"interface-3":{"interface":{"id":3}},"interface-4":{"interface":{"id":4}},"interface-5":{"interface":{"id":5}},"interface-6":{"interface":{"id":6}},"interface-7":{"interface":{"id":7}}},"exports":{"api":{"interface":{"id":8}}},"package":1}],"interfaces":[{"name":"types","types":{"json":0,"refusal":2,"error":3,"webhook-request":6},"functions":{},"docs":{"contents":"The types every interface shares."},"package":0},{"name":"http","types":{"error":7,"method":8,"request":11,"response":15},"functions":{"send":{"name":"send","kind":"async-freestanding","params":[{"name":"request","type":11}],"result":16,"docs":{"contents":"Send a request and answer once its head arrives. A redirect is\nfollowed for at most 8 hops, each checked as a request of its own."}}},"docs":{"contents":"HTTP requests, made under the run's grant: its domains, methods and\nschemes, its rate, and its private-address policy. CYFR resolves every\nhost itself and connects only to the address it pinned."},"package":0},{"name":"storage","types":{"error":17},"functions":{"read":{"name":"read","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":18},"write":{"name":"write","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"contents","type":9}],"result":19,"docs":{"contents":"Replace the file's contents; answers the bytes written."}},"append":{"name":"append","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"contents","type":9}],"result":19,"docs":{"contents":"Add to the end of the file, creating it; answers the bytes written."}},"list":{"name":"list","kind":"async-freestanding","params":[{"name":"prefix","type":"string"}],"result":21,"docs":{"contents":"The paths directly under `prefix`."}},"delete":{"name":"delete","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":22,"docs":{"contents":"Whether there was a file to delete."}},"exists":{"name":"exists","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":22}},"docs":{"contents":"Files under the paths the run's grant names, in the athanor's storage.\nA directory's path ends in `/`."},"package":0},{"name":"secrets","types":{"error":23},"functions":{"get":{"name":"get","kind":"async-freestanding","params":[{"name":"name","type":"string"}],"result":24,"docs":{"contents":"A field of the bound credential. A field the grant does not\ndisclose is refused, and the refusal is recorded first."}},"token":{"name":"token","kind":"async-freestanding","params":[{"name":"provider","type":"string"}],"result":24,"docs":{"contents":"A current access token for `provider`, through the run's grant."}}},"docs":{"contents":"Credentials the run's grant discloses. A credential CYFR only attaches\nis never disclosed: name its need as a request's `connection` instead."},"package":0},{"name":"events","types":{"json":25,"error":26},"functions":{"emit":{"name":"emit","kind":"async-freestanding","params":[{"name":"event","type":25}],"result":27,"docs":{"contents":"Push one event, a JSON object, in call order. CYFR checks its size\nand the run's emit budget, masks every credential the run was\nhanded out of it, and numbers it. An event is never sent twice: a\nlost answer is `uncertain`, and the event is then on the stream\nonce or not at all."}}},"docs":{"contents":"The run's event stream, which its callers read while it runs."},"package":0},{"name":"ask","types":{"request":28,"unanswered":29,"answer":30},"functions":{"ask":{"name":"ask","kind":"async-freestanding","params":[{"name":"request","type":28}],"result":30}},"docs":{"contents":"Ask a person before an action that cannot be undone, and wait for the\nanswer. Only `allowed` lets the action go ahead."},"package":0},{"name":"invoke","types":{"json":31,"error":32,"child":33},"functions":{"run":{"name":"run","kind":"async-freestanding","params":[{"name":"child","type":33}],"result":34,"docs":{"contents":"Run a child and wait for its result, the JSON form of what its\nfunction returned, an `err` case included. `error` is CYFR's alone:\nthe child was refused, or its run broke. Dropping the call stops\nthe child."}},"tool":{"name":"tool","kind":"async-freestanding","params":[{"name":"name","type":"string"},{"name":"action","type":"string"},{"name":"args","type":31}],"result":34,"docs":{"contents":"Call a catalog tool the grant names, as `name` and `action`, with\n`args` a JSON object; answers the tool's result."}}},"docs":{"contents":"Other reagents and CYFR's catalog tools, under the run's grant. Each\nchild and tool call takes a place in the root run's budget until it\nends."},"package":0},{"name":"clock","types":{"error":35},"functions":{"sleep":{"name":"sleep","kind":"async-freestanding","params":[{"name":"milliseconds","type":"u64"}],"result":36,"docs":{"contents":"Wait so many milliseconds. A run has one sleep at a time: a second\nwhile one is pending is refused."}}},"docs":{"contents":"Time."},"package":0},{"name":null,"types":{"failure":37,"text":38,"lines":39,"written":40,"edit-action":41,"line-edit":44,"edited":45,"context-line":46,"match":48,"matches":50,"tree-view":51},"functions":{"read":{"name":"read","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":52,"docs":{"contents":"A file's bytes, as padded base64 text."}},"read-text":{"name":"read-text","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"offset","type":53},{"name":"limit","type":53}],"result":54,"docs":{"contents":"A file as UTF-8 text, from `offset` (0 when none is given), at\nmost `limit` bytes."}},"read-lines":{"name":"read-lines","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"start-line","type":42},{"name":"end-line","type":42}],"result":55,"docs":{"contents":"A file's lines, numbered, from `start-line` to `end-line`\ninclusive, counting from 1; the whole file when neither is\ngiven."}},"write":{"name":"write","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"content","type":"string"}],"result":56,"docs":{"contents":"Replace a file with bytes given as padded base64 text; answers\nthe bytes written."}},"write-text":{"name":"write-text","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"content","type":"string"}],"result":57,"docs":{"contents":"Replace a file with text."}},"append":{"name":"append","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"content","type":"string"}],"result":56,"docs":{"contents":"Add bytes given as padded base64 text to a file's end, creating\nit; answers the bytes appended."}},"append-text":{"name":"append-text","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"content","type":"string"}],"result":56,"docs":{"contents":"Add text to a file's end, creating it; answers the bytes\nappended."}},"edit":{"name":"edit","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"edits","type":58}],"result":59,"docs":{"contents":"Apply edits to a file's lines, in order."}},"list":{"name":"list","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":61,"docs":{"contents":"The paths directly under a directory."}},"delete":{"name":"delete","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":62,"docs":{"contents":"Delete a file; whether there was one."}},"exists":{"name":"exists","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":62},"search":{"name":"search","kind":"async-freestanding","params":[{"name":"pattern","type":43},{"name":"base-path","type":43}],"result":61,"docs":{"contents":"The paths under `base-path` (the whole storage when none is\ngiven) that match a glob, `**/*` when none is given."}},"grep":{"name":"grep","kind":"async-freestanding","params":[{"name":"pattern","type":"string"},{"name":"path","type":43},{"name":"include","type":43},{"name":"max-results","type":42},{"name":"context-lines","type":42}],"result":63,"docs":{"contents":"The lines under `path` that contain `pattern`, in files whose\nnames match `include` when given, at most `max-results` (50 when\nnone is given), each with `context-lines` around it (2 when none\nis given). Binary files are skipped."}},"tree":{"name":"tree","kind":"async-freestanding","params":[{"name":"path","type":43},{"name":"depth","type":42}],"result":64,"docs":{"contents":"A directory drawn as a tree, `depth` levels deep (3 when none is\ngiven); the whole storage when no path is given."}}},"docs":{"contents":"Files in the athanor's storage, under the paths the grant names:\ntext read whole, by bytes or by lines, written, appended and edited;\nbytes as base64 text; listing, globbing, searching and a tree. A\ndirectory's path ends in `/`."},"package":1}],"types":[{"name":"json","kind":{"type":"string"},"owner":{"interface":0},"docs":{"contents":"A JSON document as text. Its schema is that of whoever reads it: a\nchild reagent's function, a catalog tool, or the run's stream."}},{"name":null,"kind":{"option":0},"owner":null},{"name":"refusal","kind":{"record":{"fields":[{"name":"kind","type":"string"},{"name":"message","type":"string"},{"name":"remediation","type":1}]}},"owner":{"interface":0},"docs":{"contents":"CYFR's account of a call that did not succeed: a name from CYFR's\nerror reference, a sentence for a person, and, where CYFR knows\none, what would let the call succeed."}},{"name":"error","kind":{"variant":{"cases":[{"name":"refused","type":2,"docs":{"contents":"Refused before anything was done."}},{"name":"failed","type":2,"docs":{"contents":"Done or begun, and failed: an upstream's answer, a timeout, a\nbound."}},{"name":"uncertain","type":"string","docs":{"contents":"It may have had its effect; CYFR's answer was lost. The\noperation names what was asked."}}]}},"owner":{"interface":0},"docs":{"contents":"How a call of CYFR's did not succeed."}},{"name":null,"kind":{"tuple":{"types":["string","string"]}},"owner":null},{"name":null,"kind":{"list":4},"owner":null},{"name":"webhook-request","kind":{"record":{"fields":[{"name":"headers","type":5,"docs":{"contents":"The request's headers CYFR passes on, lower-case names, in the\norder received. Every signature header is removed."}},{"name":"body","type":"string","docs":{"contents":"The body as received, as text."}},{"name":"body-json","type":1,"docs":{"contents":"The body again when it is a JSON document, none otherwise."}},{"name":"webhook-slug","type":"string","docs":{"contents":"The webhook's slug, from its address."}},{"name":"webhook-name","type":"string","docs":{"contents":"The webhook's name."}},{"name":"received-at","type":"string","docs":{"contents":"When CYFR received the delivery, as an ISO 8601 time in UTC."}},{"name":"request-id","type":"string","docs":{"contents":"CYFR's id for the delivery's request."}}]}},"owner":{"interface":0},"docs":{"contents":"A webhook's delivery, handed to a function that declares a\nparameter `webhook` of this type."}},{"name":"error","kind":{"type":3},"owner":{"interface":1}},{"name":"method","kind":{"enum":{"cases":[{"name":"get"},{"name":"head"},{"name":"post"},{"name":"put"},{"name":"patch"},{"name":"delete"},{"name":"options"}]}},"owner":{"interface":1}},{"name":null,"kind":{"list":"u8"},"owner":null},{"name":null,"kind":{"option":"string"},"owner":null},{"name":"request","kind":{"record":{"fields":[{"name":"method","type":8},{"name":"url","type":"string"},{"name":"headers","type":5,"docs":{"contents":"Name and value pairs, in order; a name may repeat. A header\nthat carries a credential, frames the message or overrides\nits method or host is refused."}},{"name":"body","type":9},{"name":"connection","type":10,"docs":{"contents":"The name of the manifest need whose credential CYFR attaches.\nCYFR makes the request itself, and the reagent never holds the\nvalue."}}]}},"owner":{"interface":1}},{"name":null,"kind":{"stream":"u8"},"owner":null},{"name":null,"kind":{"result":{"ok":null,"err":7}},"owner":null},{"name":null,"kind":{"future":13},"owner":null},{"name":"response","kind":{"record":{"fields":[{"name":"status","type":"u16"},{"name":"headers","type":5},{"name":"body","type":12,"docs":{"contents":"The body, read as it arrives. Dropping it ends the request."}},{"name":"end","type":14,"docs":{"contents":"How the body ended: whole, or why not."}}]}},"owner":{"interface":1}},{"name":null,"kind":{"result":{"ok":15,"err":7}},"owner":null},{"name":"error","kind":{"type":3},"owner":{"interface":2}},{"name":null,"kind":{"result":{"ok":9,"err":17}},"owner":null},{"name":null,"kind":{"result":{"ok":"u64","err":17}},"owner":null},{"name":null,"kind":{"list":"string"},"owner":null},{"name":null,"kind":{"result":{"ok":20,"err":17}},"owner":null},{"name":null,"kind":{"result":{"ok":"bool","err":17}},"owner":null},{"name":"error","kind":{"type":3},"owner":{"interface":3}},{"name":null,"kind":{"result":{"ok":"string","err":23}},"owner":null},{"name":"json","kind":{"type":0},"owner":{"interface":4}},{"name":"error","kind":{"type":3},"owner":{"interface":4}},{"name":null,"kind":{"result":{"ok":null,"err":26}},"owner":null},{"name":"request","kind":{"record":{"fields":[{"name":"action","type":"string","docs":{"contents":"A name the reagent's manifest declares under `asks`."}},{"name":"summary","type":"string","docs":{"contents":"One line, at most 200 characters, that finishes the person's\ncard after \"and it will\", lower-case and with no full stop of\nits own: \"drop the table users in the project acme\". A control\nor format character refuses the request."}},{"name":"operation","type":"string","docs":{"contents":"The exact operation, shown whole. Line breaks and tabs are\nkept; any other control or format character refuses it."}}]}},"owner":{"interface":5}},{"name":"unanswered","kind":{"enum":{"cases":[{"name":"unattended","docs":{"contents":"Nobody can be asked for this run, and no permission covers it."}},{"name":"invalid","docs":{"contents":"The action is not declared, or the request is malformed."}},{"name":"unavailable","docs":{"contents":"CYFR could not ask or record just now."}}]}},"owner":{"interface":5}},{"name":"answer","kind":{"variant":{"cases":[{"name":"allowed","type":null,"docs":{"contents":"Allowed, by the person now or by a permission of theirs."}},{"name":"denied","type":null,"docs":{"contents":"Denied, by the person now or by a permission of theirs."}},{"name":"none","type":29}]}},"owner":{"interface":5}},{"name":"json","kind":{"type":0},"owner":{"interface":6}},{"name":"error","kind":{"type":3},"owner":{"interface":6}},{"name":"child","kind":{"record":{"fields":[{"name":"reference","type":"string","docs":{"contents":"The reagent, as the manifest's `dependencies` names it:\n`r:publisher.name:version`."}},{"name":"function","type":"string","docs":{"contents":"The function's canonical name: its interface, `#`, and the\nfunction, as `api#forecast` or `model:chat/chat@1.0.0#chat`."}},{"name":"args","type":31,"docs":{"contents":"The arguments, as a JSON object keyed by parameter name."}},{"name":"need","type":10,"docs":{"contents":"The need whose edge the child runs through, when the manifest\nnames one."}},{"name":"connection","type":10,"docs":{"contents":"The account the child's own edge binds, by name; none for the\nedge's default. No credential travels in `args`."}}]}},"owner":{"interface":6}},{"name":null,"kind":{"result":{"ok":31,"err":32}},"owner":null},{"name":"error","kind":{"type":3},"owner":{"interface":7}},{"name":null,"kind":{"result":{"ok":null,"err":35}},"owner":null},{"name":"failure","kind":{"variant":{"cases":[{"name":"refused","type":"string","docs":{"contents":"Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."}},{"name":"failed","type":"string","docs":{"contents":"Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."}},{"name":"too-large","type":"u64","docs":{"contents":"The answer would pass 256,000 bytes; narrow the request."}}]}},"owner":{"interface":8},"docs":{"contents":"Why an operation did not complete."}},{"name":"text","kind":{"record":{"fields":[{"name":"content","type":"string"},{"name":"size","type":"u64","docs":{"contents":"The file's size in bytes."}},{"name":"offset","type":"u64"},{"name":"length","type":"u64","docs":{"contents":"The bytes of `content`."}}]}},"owner":{"interface":8}},{"name":"lines","kind":{"record":{"fields":[{"name":"content","type":"string","docs":{"contents":"Each line numbered: its number, a tab, and the line."}},{"name":"start","type":"u32","docs":{"contents":"The first line shown, counting from 1."}},{"name":"end","type":"u32","docs":{"contents":"The last line shown."}},{"name":"total-lines","type":"u32"}]}},"owner":{"interface":8}},{"name":"written","kind":{"record":{"fields":[{"name":"bytes","type":"u64"},{"name":"lines","type":"u32"}]}},"owner":{"interface":8}},{"name":"edit-action","kind":{"enum":{"cases":[{"name":"replace"},{"name":"insert"},{"name":"delete"}]}},"owner":{"interface":8}},{"name":null,"kind":{"option":"u32"},"owner":null},{"name":null,"kind":{"option":"string"},"owner":null},{"name":"line-edit","kind":{"record":{"fields":[{"name":"action","type":41},{"name":"start","type":"u32"},{"name":"end","type":42,"docs":{"contents":"The last line replaced or deleted, inclusive; `start` when\nnone is given."}},{"name":"content","type":43,"docs":{"contents":"The new lines for a replace or an insert."}}]}},"owner":{"interface":8},"docs":{"contents":"One change to a file's lines, counting from 1."}},{"name":"edited","kind":{"record":{"fields":[{"name":"edits-applied","type":"u32"},{"name":"total-lines","type":"u32"}]}},"owner":{"interface":8}},{"name":"context-line","kind":{"record":{"fields":[{"name":"line","type":"u32"},{"name":"content","type":"string"}]}},"owner":{"interface":8}},{"name":null,"kind":{"list":46},"owner":null},{"name":"match","kind":{"record":{"fields":[{"name":"file","type":"string"},{"name":"line","type":"u32"},{"name":"content","type":"string","docs":{"contents":"The matching line, trimmed."}},{"name":"context","type":47,"docs":{"contents":"The lines around it."}}]}},"owner":{"interface":8}},{"name":null,"kind":{"list":48},"owner":null},{"name":"matches","kind":{"record":{"fields":[{"name":"matches","type":49},{"name":"truncated","type":"bool","docs":{"contents":"Whether `max-results` cut the list short."}}]}},"owner":{"interface":8}},{"name":"tree-view","kind":{"record":{"fields":[{"name":"tree","type":"string","docs":{"contents":"The directory drawn as a tree, one entry a line."}},{"name":"count","type":"u32","docs":{"contents":"The entries drawn."}}]}},"owner":{"interface":8}},{"name":null,"kind":{"result":{"ok":"string","err":37}},"owner":null},{"name":null,"kind":{"option":"u64"},"owner":null},{"name":null,"kind":{"result":{"ok":38,"err":37}},"owner":null},{"name":null,"kind":{"result":{"ok":39,"err":37}},"owner":null},{"name":null,"kind":{"result":{"ok":"u64","err":37}},"owner":null},{"name":null,"kind":{"result":{"ok":40,"err":37}},"owner":null},{"name":null,"kind":{"list":44},"owner":null},{"name":null,"kind":{"result":{"ok":45,"err":37}},"owner":null},{"name":null,"kind":{"list":"string"},"owner":null},{"name":null,"kind":{"result":{"ok":60,"err":37}},"owner":null},{"name":null,"kind":{"result":{"ok":"bool","err":37}},"owner":null},{"name":null,"kind":{"result":{"ok":50,"err":37}},"owner":null},{"name":null,"kind":{"result":{"ok":51,"err":37}},"owner":null}],"packages":[{"name":"cyfr:host@1.0.0","docs":{"contents":"SPDX-License-Identifier: Apache-2.0\nCopyright 2026 CYFR Works Inc.\nWhat CYFR offers a reagent: the one world a reagent's own world\nincludes (`include cyfr:host/reagent@1.0.0;`), beside the interfaces it\nexports, which are its own and which CYFR does not read.\n\nEvery import waits on CYFR, the relay or time, so every function is\nasync: a reagent awaits several at once with the Component Model's own\nasync calls. CYFR decides each call under the run's grant; a reagent\nthat is refused learns why from the call's `error`."},"interfaces":{"types":0,"http":1,"storage":2,"secrets":3,"events":4,"ask":5,"invoke":6,"clock":7},"worlds":{"reagent":0}},{"name":"local:files@1.0.0","docs":{"contents":"SPDX-License-Identifier: Apache-2.0\nCopyright 2026 CYFR Works Inc."},"interfaces":{},"worlds":{"reagent":1}}]},
-      "binary_json": {"worlds":[{"name":"root","imports":{"interface-0":{"interface":{"id":0}},"interface-1":{"interface":{"id":1}},"interface-2":{"interface":{"id":2}},"interface-3":{"interface":{"id":3}},"interface-4":{"interface":{"id":4}},"interface-5":{"interface":{"id":5}},"interface-6":{"interface":{"id":6}},"interface-7":{"interface":{"id":7}}},"exports":{"api":{"interface":{"id":8}}},"package":1}],"interfaces":[{"name":"types","types":{"json":0,"refusal":2,"error":3},"functions":{},"package":0},{"name":"http","types":{"method":4,"request":9,"error":10,"response":14},"functions":{"send":{"name":"send","kind":"async-freestanding","params":[{"name":"request","type":9}],"result":15}},"package":0},{"name":"storage","types":{"error":16},"functions":{"read":{"name":"read","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":18},"write":{"name":"write","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"contents","type":17}],"result":19},"append":{"name":"append","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"contents","type":17}],"result":19},"list":{"name":"list","kind":"async-freestanding","params":[{"name":"prefix","type":"string"}],"result":21},"delete":{"name":"delete","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":22},"exists":{"name":"exists","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":22}},"package":0},{"name":"secrets","types":{"error":23},"functions":{"get":{"name":"get","kind":"async-freestanding","params":[{"name":"name","type":"string"}],"result":24},"token":{"name":"token","kind":"async-freestanding","params":[{"name":"provider","type":"string"}],"result":24}},"package":0},{"name":"events","types":{"json":25,"error":26},"functions":{"emit":{"name":"emit","kind":"async-freestanding","params":[{"name":"event","type":25}],"result":27}},"package":0},{"name":"ask","types":{"request":28,"unanswered":29,"answer":30},"functions":{"ask":{"name":"ask","kind":"async-freestanding","params":[{"name":"request","type":28}],"result":30}},"package":0},{"name":"invoke","types":{"json":31,"child":33,"error":34},"functions":{"run":{"name":"run","kind":"async-freestanding","params":[{"name":"child","type":33}],"result":35},"tool":{"name":"tool","kind":"async-freestanding","params":[{"name":"name","type":"string"},{"name":"action","type":"string"},{"name":"args","type":31}],"result":35}},"package":0},{"name":"clock","types":{"error":36},"functions":{"sleep":{"name":"sleep","kind":"async-freestanding","params":[{"name":"milliseconds","type":"u64"}],"result":37}},"package":0},{"name":null,"types":{"failure":38,"text":39,"lines":40,"written":41,"edit-action":42,"line-edit":45,"edited":46,"context-line":47,"match":49,"matches":51,"tree-view":52},"functions":{"read":{"name":"read","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":53},"read-text":{"name":"read-text","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"offset","type":54},{"name":"limit","type":54}],"result":55},"read-lines":{"name":"read-lines","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"start-line","type":43},{"name":"end-line","type":43}],"result":56},"write":{"name":"write","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"content","type":"string"}],"result":57},"write-text":{"name":"write-text","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"content","type":"string"}],"result":58},"append":{"name":"append","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"content","type":"string"}],"result":57},"append-text":{"name":"append-text","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"content","type":"string"}],"result":57},"edit":{"name":"edit","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"edits","type":59}],"result":60},"list":{"name":"list","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":62},"delete":{"name":"delete","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":63},"exists":{"name":"exists","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":63},"search":{"name":"search","kind":"async-freestanding","params":[{"name":"pattern","type":44},{"name":"base-path","type":44}],"result":62},"grep":{"name":"grep","kind":"async-freestanding","params":[{"name":"pattern","type":"string"},{"name":"path","type":44},{"name":"include","type":44},{"name":"max-results","type":43},{"name":"context-lines","type":43}],"result":64},"tree":{"name":"tree","kind":"async-freestanding","params":[{"name":"path","type":44},{"name":"depth","type":43}],"result":65}},"package":1}],"types":[{"name":"json","kind":{"type":"string"},"owner":{"interface":0}},{"name":null,"kind":{"option":0},"owner":null},{"name":"refusal","kind":{"record":{"fields":[{"name":"kind","type":"string"},{"name":"message","type":"string"},{"name":"remediation","type":1}]}},"owner":{"interface":0}},{"name":"error","kind":{"variant":{"cases":[{"name":"refused","type":2},{"name":"failed","type":2},{"name":"uncertain","type":"string"}]}},"owner":{"interface":0}},{"name":"method","kind":{"enum":{"cases":[{"name":"get"},{"name":"head"},{"name":"post"},{"name":"put"},{"name":"patch"},{"name":"delete"},{"name":"options"}]}},"owner":{"interface":1}},{"name":null,"kind":{"tuple":{"types":["string","string"]}},"owner":null},{"name":null,"kind":{"list":5},"owner":null},{"name":null,"kind":{"list":"u8"},"owner":null},{"name":null,"kind":{"option":"string"},"owner":null},{"name":"request","kind":{"record":{"fields":[{"name":"method","type":4},{"name":"url","type":"string"},{"name":"headers","type":6},{"name":"body","type":7},{"name":"connection","type":8}]}},"owner":{"interface":1}},{"name":"error","kind":{"type":3},"owner":{"interface":1}},{"name":null,"kind":{"stream":"u8"},"owner":null},{"name":null,"kind":{"result":{"ok":null,"err":10}},"owner":null},{"name":null,"kind":{"future":12},"owner":null},{"name":"response","kind":{"record":{"fields":[{"name":"status","type":"u16"},{"name":"headers","type":6},{"name":"body","type":11},{"name":"end","type":13}]}},"owner":{"interface":1}},{"name":null,"kind":{"result":{"ok":14,"err":10}},"owner":null},{"name":"error","kind":{"type":3},"owner":{"interface":2}},{"name":null,"kind":{"list":"u8"},"owner":null},{"name":null,"kind":{"result":{"ok":17,"err":16}},"owner":null},{"name":null,"kind":{"result":{"ok":"u64","err":16}},"owner":null},{"name":null,"kind":{"list":"string"},"owner":null},{"name":null,"kind":{"result":{"ok":20,"err":16}},"owner":null},{"name":null,"kind":{"result":{"ok":"bool","err":16}},"owner":null},{"name":"error","kind":{"type":3},"owner":{"interface":3}},{"name":null,"kind":{"result":{"ok":"string","err":23}},"owner":null},{"name":"json","kind":{"type":0},"owner":{"interface":4}},{"name":"error","kind":{"type":3},"owner":{"interface":4}},{"name":null,"kind":{"result":{"ok":null,"err":26}},"owner":null},{"name":"request","kind":{"record":{"fields":[{"name":"action","type":"string"},{"name":"summary","type":"string"},{"name":"operation","type":"string"}]}},"owner":{"interface":5}},{"name":"unanswered","kind":{"enum":{"cases":[{"name":"unattended"},{"name":"invalid"},{"name":"unavailable"}]}},"owner":{"interface":5}},{"name":"answer","kind":{"variant":{"cases":[{"name":"allowed","type":null},{"name":"denied","type":null},{"name":"none","type":29}]}},"owner":{"interface":5}},{"name":"json","kind":{"type":0},"owner":{"interface":6}},{"name":null,"kind":{"option":"string"},"owner":null},{"name":"child","kind":{"record":{"fields":[{"name":"reference","type":"string"},{"name":"function","type":"string"},{"name":"args","type":31},{"name":"need","type":32},{"name":"connection","type":32}]}},"owner":{"interface":6}},{"name":"error","kind":{"type":3},"owner":{"interface":6}},{"name":null,"kind":{"result":{"ok":31,"err":34}},"owner":null},{"name":"error","kind":{"type":3},"owner":{"interface":7}},{"name":null,"kind":{"result":{"ok":null,"err":36}},"owner":null},{"name":"failure","kind":{"variant":{"cases":[{"name":"refused","type":"string"},{"name":"failed","type":"string"},{"name":"too-large","type":"u64"}]}},"owner":{"interface":8}},{"name":"text","kind":{"record":{"fields":[{"name":"content","type":"string"},{"name":"size","type":"u64"},{"name":"offset","type":"u64"},{"name":"length","type":"u64"}]}},"owner":{"interface":8}},{"name":"lines","kind":{"record":{"fields":[{"name":"content","type":"string"},{"name":"start","type":"u32"},{"name":"end","type":"u32"},{"name":"total-lines","type":"u32"}]}},"owner":{"interface":8}},{"name":"written","kind":{"record":{"fields":[{"name":"bytes","type":"u64"},{"name":"lines","type":"u32"}]}},"owner":{"interface":8}},{"name":"edit-action","kind":{"enum":{"cases":[{"name":"replace"},{"name":"insert"},{"name":"delete"}]}},"owner":{"interface":8}},{"name":null,"kind":{"option":"u32"},"owner":null},{"name":null,"kind":{"option":"string"},"owner":null},{"name":"line-edit","kind":{"record":{"fields":[{"name":"action","type":42},{"name":"start","type":"u32"},{"name":"end","type":43},{"name":"content","type":44}]}},"owner":{"interface":8}},{"name":"edited","kind":{"record":{"fields":[{"name":"edits-applied","type":"u32"},{"name":"total-lines","type":"u32"}]}},"owner":{"interface":8}},{"name":"context-line","kind":{"record":{"fields":[{"name":"line","type":"u32"},{"name":"content","type":"string"}]}},"owner":{"interface":8}},{"name":null,"kind":{"list":47},"owner":null},{"name":"match","kind":{"record":{"fields":[{"name":"file","type":"string"},{"name":"line","type":"u32"},{"name":"content","type":"string"},{"name":"context","type":48}]}},"owner":{"interface":8}},{"name":null,"kind":{"list":49},"owner":null},{"name":"matches","kind":{"record":{"fields":[{"name":"matches","type":50},{"name":"truncated","type":"bool"}]}},"owner":{"interface":8}},{"name":"tree-view","kind":{"record":{"fields":[{"name":"tree","type":"string"},{"name":"count","type":"u32"}]}},"owner":{"interface":8}},{"name":null,"kind":{"result":{"ok":"string","err":38}},"owner":null},{"name":null,"kind":{"option":"u64"},"owner":null},{"name":null,"kind":{"result":{"ok":39,"err":38}},"owner":null},{"name":null,"kind":{"result":{"ok":40,"err":38}},"owner":null},{"name":null,"kind":{"result":{"ok":"u64","err":38}},"owner":null},{"name":null,"kind":{"result":{"ok":41,"err":38}},"owner":null},{"name":null,"kind":{"list":45},"owner":null},{"name":null,"kind":{"result":{"ok":46,"err":38}},"owner":null},{"name":null,"kind":{"list":"string"},"owner":null},{"name":null,"kind":{"result":{"ok":61,"err":38}},"owner":null},{"name":null,"kind":{"result":{"ok":"bool","err":38}},"owner":null},{"name":null,"kind":{"result":{"ok":51,"err":38}},"owner":null},{"name":null,"kind":{"result":{"ok":52,"err":38}},"owner":null}],"packages":[{"name":"cyfr:host@1.0.0","interfaces":{"types":0,"http":1,"storage":2,"secrets":3,"events":4,"ask":5,"invoke":6,"clock":7},"worlds":{}},{"name":"root:component","interfaces":{},"worlds":{"root":0}}]},
+      "folder_json": {"worlds":[{"name":"reagent","imports":{"interface-0":{"interface":{"id":0}},"interface-1":{"interface":{"id":1}},"interface-2":{"interface":{"id":2}},"interface-3":{"interface":{"id":3}},"interface-4":{"interface":{"id":4}},"interface-5":{"interface":{"id":5}},"interface-6":{"interface":{"id":6}},"interface-7":{"interface":{"id":7}}},"exports":{},"package":0,"docs":{"contents":"Everything CYFR offers a reagent. A reagent includes it in its own\nworld; only the functions it uses become its imports."}},{"name":"reagent","imports":{"interface-0":{"interface":{"id":0}},"interface-1":{"interface":{"id":1}},"interface-2":{"interface":{"id":2}},"interface-3":{"interface":{"id":3}},"interface-4":{"interface":{"id":4}},"interface-5":{"interface":{"id":5}},"interface-6":{"interface":{"id":6}},"interface-7":{"interface":{"id":7}}},"exports":{"api":{"interface":{"id":8}}},"package":1}],"interfaces":[{"name":"types","types":{"json":0,"refusal":2,"error":3,"webhook-request":6},"functions":{},"docs":{"contents":"The types every interface shares."},"package":0},{"name":"http","types":{"error":7,"method":8,"request":11,"response":15},"functions":{"send":{"name":"send","kind":"async-freestanding","params":[{"name":"request","type":11}],"result":16,"docs":{"contents":"Send a request and answer once its head arrives. A redirect is\nanswered as it is; a request of the reagent's own to its\n`location` is checked as that redirect's next hop. A run keeps its\nlatest 8 redirects."}}},"docs":{"contents":"HTTP requests, made under the run's grant: its domains, methods and\nschemes, its rate, and its private-address policy. CYFR resolves every\nhost itself and connects only to the address it pinned."},"package":0},{"name":"storage","types":{"error":17},"functions":{"read":{"name":"read","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":18},"write":{"name":"write","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"contents","type":9}],"result":19,"docs":{"contents":"Replace the file's contents; answers the bytes written."}},"append":{"name":"append","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"contents","type":9}],"result":19,"docs":{"contents":"Add to the end of the file, creating it; answers the bytes written."}},"list":{"name":"list","kind":"async-freestanding","params":[{"name":"prefix","type":"string"}],"result":21,"docs":{"contents":"The paths directly under `prefix`."}},"delete":{"name":"delete","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":22,"docs":{"contents":"Whether there was a file to delete."}},"exists":{"name":"exists","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":22}},"docs":{"contents":"Files under the paths the run's grant names, in the athanor's storage.\nA directory's path ends in `/`."},"package":0},{"name":"secrets","types":{"error":23},"functions":{"get":{"name":"get","kind":"async-freestanding","params":[{"name":"name","type":"string"}],"result":24,"docs":{"contents":"A field of the bound credential. A field the grant does not\ndisclose is refused, and the refusal is recorded first."}},"token":{"name":"token","kind":"async-freestanding","params":[{"name":"provider","type":"string"}],"result":24,"docs":{"contents":"A current access token for `provider`, through the run's grant."}}},"docs":{"contents":"Credentials the run's grant discloses. A credential CYFR only attaches\nis never disclosed: name its need as a request's `connection` instead."},"package":0},{"name":"events","types":{"json":25,"error":26},"functions":{"emit":{"name":"emit","kind":"async-freestanding","params":[{"name":"event","type":25}],"result":27,"docs":{"contents":"Push one event, a JSON object, in call order. CYFR checks its size\nand the run's emit budget, masks every credential the run was\nhanded out of it, and numbers it. Success carries nothing: not the\nevent's number on the stream, and not whether masking held part of\nit back. An event is never sent twice: a lost answer is\n`uncertain`, and the event is then on the stream once or not at\nall."}}},"docs":{"contents":"The run's event stream, which its callers read while it runs."},"package":0},{"name":"ask","types":{"request":28,"unanswered":29,"answer":30},"functions":{"ask":{"name":"ask","kind":"async-freestanding","params":[{"name":"request","type":28}],"result":30}},"docs":{"contents":"Ask a person before an action that cannot be undone, and wait for the\nanswer. Only `allowed` lets the action go ahead. An ask has no\n`error`: an ask CYFR could not make or record, or whose answer was\nlost, is `none(unavailable)`."},"package":0},{"name":"invoke","types":{"json":31,"error":32,"child":33},"functions":{"run":{"name":"run","kind":"async-freestanding","params":[{"name":"child","type":33}],"result":34,"docs":{"contents":"Run a child and wait for its result, the JSON form of what its\nfunction returned, an `err` case included. `error` is CYFR's alone:\nthe child was refused, or its run broke. Dropping the call stops\nthe child."}},"tool":{"name":"tool","kind":"async-freestanding","params":[{"name":"name","type":"string"},{"name":"action","type":"string"},{"name":"args","type":31}],"result":34,"docs":{"contents":"Call a catalog tool the grant names, as `name` and `action`, with\n`args` a JSON object; answers the tool's result."}}},"docs":{"contents":"Other reagents and CYFR's catalog tools, under the run's grant. Each\nchild and tool call takes a place in the root run's budget until it\nends."},"package":0},{"name":"clock","types":{"error":35},"functions":{"sleep":{"name":"sleep","kind":"async-freestanding","params":[{"name":"milliseconds","type":"u64"}],"result":36,"docs":{"contents":"Wait so many milliseconds. A run has one sleep at a time: a second\nwhile one is pending is refused."}}},"docs":{"contents":"Time."},"package":0},{"name":null,"types":{"problem":37,"failure":38,"text":39,"lines":40,"written":41,"edit-action":42,"line-edit":46,"edited":47,"context-line":48,"match":50,"matches":52,"tree-view":53},"functions":{"read":{"name":"read","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":54,"docs":{"contents":"A file's bytes, as padded base64 text."}},"read-text":{"name":"read-text","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"offset","type":55},{"name":"limit","type":55}],"result":56,"docs":{"contents":"A file as UTF-8 text, from `offset` (0 when none is given), at\nmost `limit` bytes."}},"read-lines":{"name":"read-lines","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"start-line","type":44},{"name":"end-line","type":44}],"result":57,"docs":{"contents":"A file's lines, numbered, from `start-line` to `end-line`\ninclusive, counting from 1; the whole file when neither is\ngiven. When no line is shown (an empty file, or a start past\nits end), `end` is `start` - 1."}},"write":{"name":"write","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"content","type":"string"}],"result":58,"docs":{"contents":"Replace a file with bytes given as padded base64 text; answers\nthe bytes written. Bytes that are not UTF-8 for a file whose\nextension names text are refused, reason `invalid_utf8`."}},"write-text":{"name":"write-text","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"content","type":"string"}],"result":59,"docs":{"contents":"Replace a file with text. Content that is not UTF-8 for a file\nwhose extension names text is refused, reason `invalid_utf8`."}},"append":{"name":"append","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"content","type":"string"}],"result":58,"docs":{"contents":"Add bytes given as padded base64 text to a file's end, creating\nit; answers the bytes appended."}},"append-text":{"name":"append-text","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"content","type":"string"}],"result":58,"docs":{"contents":"Add text to a file's end, creating it; answers the bytes\nappended."}},"edit":{"name":"edit","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"edits","type":60}],"result":61,"docs":{"contents":"Apply edits to a file's lines. Every edit's lines are the\noriginal file's: edits apply from the highest start line down,\nand edits with the same start apply in the order given."}},"list":{"name":"list","kind":"async-freestanding","params":[{"name":"path","type":45}],"result":63,"docs":{"contents":"The paths directly under a directory; the storage's root when\nno path is given."}},"delete":{"name":"delete","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":64,"docs":{"contents":"Delete a file; whether there was one."}},"exists":{"name":"exists","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":64},"search":{"name":"search","kind":"async-freestanding","params":[{"name":"pattern","type":45},{"name":"base-path","type":45}],"result":63,"docs":{"contents":"The paths under `base-path` (the whole storage when none is\ngiven) that match a glob, `**/*` when none is given."}},"grep":{"name":"grep","kind":"async-freestanding","params":[{"name":"pattern","type":"string"},{"name":"path","type":45},{"name":"include","type":45},{"name":"max-results","type":44},{"name":"context-lines","type":44}],"result":65,"docs":{"contents":"The lines under `path` that contain `pattern`, its case\nignored, in files whose own names match `include` when given, at most `max-results` (50 when\nnone is given), each with `context-lines` around it (2 when none\nis given). Binary files are skipped."}},"tree":{"name":"tree","kind":"async-freestanding","params":[{"name":"path","type":45},{"name":"depth","type":44}],"result":66,"docs":{"contents":"A directory drawn as a tree, `depth` levels deep (3 when none is\ngiven); the whole storage when no path is given."}}},"docs":{"contents":"Files in the athanor's storage, under the paths the grant names:\ntext read whole, by bytes or by lines, written, appended and edited;\nbytes as base64 text; listing, globbing, searching and a tree. A\ndirectory's path ends in `/`."},"package":1}],"types":[{"name":"json","kind":{"type":"string"},"owner":{"interface":0},"docs":{"contents":"A JSON document as text. Its schema is that of whoever reads it: a\nchild reagent's function, a catalog tool, or the run's stream."}},{"name":null,"kind":{"option":0},"owner":null},{"name":"refusal","kind":{"record":{"fields":[{"name":"kind","type":"string"},{"name":"message","type":"string"},{"name":"remediation","type":1}]}},"owner":{"interface":0},"docs":{"contents":"CYFR's account of a call that did not succeed: a name from CYFR's\nerror reference, a sentence for a person, and, where CYFR knows\none, what would let the call succeed."}},{"name":"error","kind":{"variant":{"cases":[{"name":"refused","type":2,"docs":{"contents":"Refused before anything was done."}},{"name":"failed","type":2,"docs":{"contents":"Done or begun, and failed: an upstream's answer, a timeout, a\nbound."}},{"name":"uncertain","type":"string","docs":{"contents":"It may have had its effect; CYFR's answer was lost. The\noperation names what was asked."}}]}},"owner":{"interface":0},"docs":{"contents":"How a call of CYFR's did not succeed."}},{"name":null,"kind":{"tuple":{"types":["string","string"]}},"owner":null},{"name":null,"kind":{"list":4},"owner":null},{"name":"webhook-request","kind":{"record":{"fields":[{"name":"headers","type":5,"docs":{"contents":"The request's headers CYFR passes on, lower-case names, in the\norder received: only `content-type`, `user-agent`,\n`x-github-event`, `x-github-delivery`, `x-gitlab-event` and\n`x-request-id`. No signature header is passed on."}},{"name":"body","type":"string","docs":{"contents":"The body as received. A delivery whose body is not UTF-8 text\nis refused before any reagent runs."}},{"name":"body-json","type":1,"docs":{"contents":"The body again when it is a JSON document, none otherwise."}},{"name":"webhook-slug","type":"string","docs":{"contents":"The webhook's slug, from its address."}},{"name":"webhook-name","type":"string","docs":{"contents":"The webhook's name."}},{"name":"received-at","type":"string","docs":{"contents":"When CYFR received the delivery, as an ISO 8601 time in UTC."}},{"name":"request-id","type":"string","docs":{"contents":"CYFR's id for the delivery's request."}}]}},"owner":{"interface":0},"docs":{"contents":"A webhook's delivery, handed to a function that declares a\nparameter `webhook` of this type."}},{"name":"error","kind":{"type":3},"owner":{"interface":1}},{"name":"method","kind":{"enum":{"cases":[{"name":"get"},{"name":"head"},{"name":"post"},{"name":"put"},{"name":"patch"},{"name":"delete"},{"name":"options"}]}},"owner":{"interface":1}},{"name":null,"kind":{"list":"u8"},"owner":null},{"name":null,"kind":{"option":"string"},"owner":null},{"name":"request","kind":{"record":{"fields":[{"name":"method","type":8},{"name":"url","type":"string"},{"name":"headers","type":5,"docs":{"contents":"Name and value pairs, in order; a name may repeat. A header\nthat frames the message, routes it or overrides its method is\nrefused. On a request that names a `connection`, so is one\nthat carries a credential: CYFR attaches the credential\nitself. A request without one may carry a header the reagent\nbuilt from a credential disclosed to it."}},{"name":"body","type":9},{"name":"connection","type":10,"docs":{"contents":"The name of the manifest need whose credential CYFR attaches.\nCYFR makes the request itself, and the reagent never holds the\nvalue."}}]}},"owner":{"interface":1}},{"name":null,"kind":{"stream":"u8"},"owner":null},{"name":null,"kind":{"result":{"ok":null,"err":7}},"owner":null},{"name":null,"kind":{"future":13},"owner":null},{"name":"response","kind":{"record":{"fields":[{"name":"status","type":"u16"},{"name":"headers","type":5},{"name":"body","type":12,"docs":{"contents":"The body, read as it arrives. Dropping it ends the reagent's\nreading; the request may still drain, and it keeps its place\namong the run's four fetches until it ends."}},{"name":"end","type":14,"docs":{"contents":"How the body ended: whole, or why not."}}]}},"owner":{"interface":1}},{"name":null,"kind":{"result":{"ok":15,"err":7}},"owner":null},{"name":"error","kind":{"type":3},"owner":{"interface":2}},{"name":null,"kind":{"result":{"ok":9,"err":17}},"owner":null},{"name":null,"kind":{"result":{"ok":"u64","err":17}},"owner":null},{"name":null,"kind":{"list":"string"},"owner":null},{"name":null,"kind":{"result":{"ok":20,"err":17}},"owner":null},{"name":null,"kind":{"result":{"ok":"bool","err":17}},"owner":null},{"name":"error","kind":{"type":3},"owner":{"interface":3}},{"name":null,"kind":{"result":{"ok":"string","err":23}},"owner":null},{"name":"json","kind":{"type":0},"owner":{"interface":4}},{"name":"error","kind":{"type":3},"owner":{"interface":4}},{"name":null,"kind":{"result":{"ok":null,"err":26}},"owner":null},{"name":"request","kind":{"record":{"fields":[{"name":"action","type":"string","docs":{"contents":"A name the reagent's manifest declares under `asks`."}},{"name":"summary","type":"string","docs":{"contents":"One line, at most 200 characters, that finishes the person's\ncard after \"and it will\", lower-case and with no full stop of\nits own: \"drop the table users in the project acme\". A control\nor format character refuses the request."}},{"name":"operation","type":"string","docs":{"contents":"The exact operation, shown whole. Line breaks and tabs are\nkept; any other control or format character refuses it."}}]}},"owner":{"interface":5}},{"name":"unanswered","kind":{"enum":{"cases":[{"name":"unattended","docs":{"contents":"Nobody can be asked for this run, and no permission covers it."}},{"name":"invalid","docs":{"contents":"The action is not declared, or the request is malformed."}},{"name":"unavailable","docs":{"contents":"CYFR could not ask or record just now."}}]}},"owner":{"interface":5}},{"name":"answer","kind":{"variant":{"cases":[{"name":"allowed","type":null,"docs":{"contents":"Allowed, by the person now or by a permission of theirs."}},{"name":"denied","type":null,"docs":{"contents":"Denied, by the person now or by a permission of theirs."}},{"name":"none","type":29}]}},"owner":{"interface":5}},{"name":"json","kind":{"type":0},"owner":{"interface":6}},{"name":"error","kind":{"type":3},"owner":{"interface":6}},{"name":"child","kind":{"record":{"fields":[{"name":"reference","type":"string","docs":{"contents":"The reagent, as the manifest's `dependencies` names it:\n`r:publisher.name:version`."}},{"name":"function","type":"string","docs":{"contents":"The function's canonical name: its interface, `#`, and the\nfunction, as `api#forecast` or `model:chat/chat@1.0.0#chat`."}},{"name":"args","type":31,"docs":{"contents":"The arguments, as a JSON object keyed by parameter name."}},{"name":"need","type":10,"docs":{"contents":"The need whose edge the child runs through, when the manifest\nnames one."}},{"name":"connection","type":10,"docs":{"contents":"The account the child's own edge binds, by name; none for the\nedge's default. No credential travels in `args`."}}]}},"owner":{"interface":6}},{"name":null,"kind":{"result":{"ok":31,"err":32}},"owner":null},{"name":"error","kind":{"type":3},"owner":{"interface":7}},{"name":null,"kind":{"result":{"ok":null,"err":35}},"owner":null},{"name":"problem","kind":{"record":{"fields":[{"name":"reason","type":"string"},{"name":"message","type":"string"}]}},"owner":{"interface":8},"docs":{"contents":"Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence."}},{"name":"failure","kind":{"variant":{"cases":[{"name":"refused","type":37,"docs":{"contents":"Refused before anything was done: by the run's grant, or as\nmalformed."}},{"name":"failed","type":37,"docs":{"contents":"Begun, and failed."}},{"name":"uncertain","type":"string","docs":{"contents":"It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."}},{"name":"too-large","type":"u64","docs":{"contents":"A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."}}]}},"owner":{"interface":8},"docs":{"contents":"Why an operation did not complete."}},{"name":"text","kind":{"record":{"fields":[{"name":"content","type":"string"},{"name":"size","type":"u64","docs":{"contents":"The file's size in bytes."}},{"name":"offset","type":"u64"},{"name":"length","type":"u64","docs":{"contents":"The bytes of `content`."}}]}},"owner":{"interface":8}},{"name":"lines","kind":{"record":{"fields":[{"name":"content","type":"string","docs":{"contents":"Each line numbered: its number, a tab, and the line."}},{"name":"start","type":"u32","docs":{"contents":"The first line shown, counting from 1."}},{"name":"end","type":"u32","docs":{"contents":"The last line shown."}},{"name":"total-lines","type":"u32"}]}},"owner":{"interface":8}},{"name":"written","kind":{"record":{"fields":[{"name":"bytes","type":"u64"},{"name":"lines","type":"u32"}]}},"owner":{"interface":8}},{"name":"edit-action","kind":{"enum":{"cases":[{"name":"replace"},{"name":"insert"},{"name":"delete"}]}},"owner":{"interface":8}},{"name":null,"kind":{"option":42},"owner":null},{"name":null,"kind":{"option":"u32"},"owner":null},{"name":null,"kind":{"option":"string"},"owner":null},{"name":"line-edit","kind":{"record":{"fields":[{"name":"action","type":43,"docs":{"contents":"`replace` when none is given."}},{"name":"start","type":44,"docs":{"contents":"1 when none is given."}},{"name":"end","type":44,"docs":{"contents":"The last line replaced or deleted, inclusive; `start` when\nnone is given."}},{"name":"content","type":45,"docs":{"contents":"The new lines for a replace or an insert. An insert puts\nthem after line `start`; `start` 0 puts them before the\nfirst line."}}]}},"owner":{"interface":8},"docs":{"contents":"One change to a file's lines, counting from 1."}},{"name":"edited","kind":{"record":{"fields":[{"name":"edits-applied","type":"u32"},{"name":"total-lines","type":"u32"}]}},"owner":{"interface":8}},{"name":"context-line","kind":{"record":{"fields":[{"name":"line","type":"u32"},{"name":"content","type":"string"}]}},"owner":{"interface":8}},{"name":null,"kind":{"list":48},"owner":null},{"name":"match","kind":{"record":{"fields":[{"name":"file","type":"string"},{"name":"line","type":"u32"},{"name":"content","type":"string","docs":{"contents":"The matching line, trimmed."}},{"name":"context","type":49,"docs":{"contents":"The lines around it."}}]}},"owner":{"interface":8}},{"name":null,"kind":{"list":50},"owner":null},{"name":"matches","kind":{"record":{"fields":[{"name":"matches","type":51},{"name":"truncated","type":"bool","docs":{"contents":"Whether `max-results` cut the list short."}}]}},"owner":{"interface":8}},{"name":"tree-view","kind":{"record":{"fields":[{"name":"tree","type":"string","docs":{"contents":"The directory drawn as a tree, one entry a line."}},{"name":"count","type":"u32","docs":{"contents":"The entries drawn."}}]}},"owner":{"interface":8}},{"name":null,"kind":{"result":{"ok":"string","err":38}},"owner":null},{"name":null,"kind":{"option":"u64"},"owner":null},{"name":null,"kind":{"result":{"ok":39,"err":38}},"owner":null},{"name":null,"kind":{"result":{"ok":40,"err":38}},"owner":null},{"name":null,"kind":{"result":{"ok":"u64","err":38}},"owner":null},{"name":null,"kind":{"result":{"ok":41,"err":38}},"owner":null},{"name":null,"kind":{"list":46},"owner":null},{"name":null,"kind":{"result":{"ok":47,"err":38}},"owner":null},{"name":null,"kind":{"list":"string"},"owner":null},{"name":null,"kind":{"result":{"ok":62,"err":38}},"owner":null},{"name":null,"kind":{"result":{"ok":"bool","err":38}},"owner":null},{"name":null,"kind":{"result":{"ok":52,"err":38}},"owner":null},{"name":null,"kind":{"result":{"ok":53,"err":38}},"owner":null}],"packages":[{"name":"cyfr:host@1.0.0","docs":{"contents":"SPDX-License-Identifier: Apache-2.0\nCopyright 2026 CYFR Works Inc.\nWhat CYFR offers a reagent: the one world a reagent's own world\nincludes (`include cyfr:host/reagent@1.0.0;`), beside the interfaces it\nexports, which are its own and which CYFR does not read.\n\nEvery import waits on CYFR, the relay or time, so every function is\nasync: a reagent awaits several at once with the Component Model's own\nasync calls. CYFR decides each call under the run's grant; a reagent\nthat is refused learns why from the call's `error`, except an `ask`,\nwhose answer says why it went unanswered."},"interfaces":{"types":0,"http":1,"storage":2,"secrets":3,"events":4,"ask":5,"invoke":6,"clock":7},"worlds":{"reagent":0}},{"name":"local:files@1.0.0","docs":{"contents":"SPDX-License-Identifier: Apache-2.0\nCopyright 2026 CYFR Works Inc."},"interfaces":{},"worlds":{"reagent":1}}]},
+      "binary_json": {"worlds":[{"name":"root","imports":{"interface-0":{"interface":{"id":0}},"interface-1":{"interface":{"id":1}},"interface-2":{"interface":{"id":2}},"interface-3":{"interface":{"id":3}},"interface-4":{"interface":{"id":4}},"interface-5":{"interface":{"id":5}},"interface-6":{"interface":{"id":6}},"interface-7":{"interface":{"id":7}}},"exports":{"api":{"interface":{"id":8}}},"package":1}],"interfaces":[{"name":"types","types":{"json":0,"refusal":2,"error":3},"functions":{},"package":0},{"name":"http","types":{"method":4,"request":9,"error":10,"response":14},"functions":{"send":{"name":"send","kind":"async-freestanding","params":[{"name":"request","type":9}],"result":15}},"package":0},{"name":"storage","types":{"error":16},"functions":{"read":{"name":"read","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":18},"write":{"name":"write","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"contents","type":17}],"result":19},"append":{"name":"append","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"contents","type":17}],"result":19},"list":{"name":"list","kind":"async-freestanding","params":[{"name":"prefix","type":"string"}],"result":21},"delete":{"name":"delete","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":22},"exists":{"name":"exists","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":22}},"package":0},{"name":"secrets","types":{"error":23},"functions":{"get":{"name":"get","kind":"async-freestanding","params":[{"name":"name","type":"string"}],"result":24},"token":{"name":"token","kind":"async-freestanding","params":[{"name":"provider","type":"string"}],"result":24}},"package":0},{"name":"events","types":{"json":25,"error":26},"functions":{"emit":{"name":"emit","kind":"async-freestanding","params":[{"name":"event","type":25}],"result":27}},"package":0},{"name":"ask","types":{"request":28,"unanswered":29,"answer":30},"functions":{"ask":{"name":"ask","kind":"async-freestanding","params":[{"name":"request","type":28}],"result":30}},"package":0},{"name":"invoke","types":{"json":31,"child":33,"error":34},"functions":{"run":{"name":"run","kind":"async-freestanding","params":[{"name":"child","type":33}],"result":35},"tool":{"name":"tool","kind":"async-freestanding","params":[{"name":"name","type":"string"},{"name":"action","type":"string"},{"name":"args","type":31}],"result":35}},"package":0},{"name":"clock","types":{"error":36},"functions":{"sleep":{"name":"sleep","kind":"async-freestanding","params":[{"name":"milliseconds","type":"u64"}],"result":37}},"package":0},{"name":null,"types":{"problem":38,"failure":39,"text":40,"lines":41,"written":42,"edit-action":43,"line-edit":47,"edited":48,"context-line":49,"match":51,"matches":53,"tree-view":54},"functions":{"read":{"name":"read","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":55},"read-text":{"name":"read-text","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"offset","type":56},{"name":"limit","type":56}],"result":57},"read-lines":{"name":"read-lines","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"start-line","type":45},{"name":"end-line","type":45}],"result":58},"write":{"name":"write","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"content","type":"string"}],"result":59},"write-text":{"name":"write-text","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"content","type":"string"}],"result":60},"append":{"name":"append","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"content","type":"string"}],"result":59},"append-text":{"name":"append-text","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"content","type":"string"}],"result":59},"edit":{"name":"edit","kind":"async-freestanding","params":[{"name":"path","type":"string"},{"name":"edits","type":61}],"result":62},"list":{"name":"list","kind":"async-freestanding","params":[{"name":"path","type":46}],"result":64},"delete":{"name":"delete","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":65},"exists":{"name":"exists","kind":"async-freestanding","params":[{"name":"path","type":"string"}],"result":65},"search":{"name":"search","kind":"async-freestanding","params":[{"name":"pattern","type":46},{"name":"base-path","type":46}],"result":64},"grep":{"name":"grep","kind":"async-freestanding","params":[{"name":"pattern","type":"string"},{"name":"path","type":46},{"name":"include","type":46},{"name":"max-results","type":45},{"name":"context-lines","type":45}],"result":66},"tree":{"name":"tree","kind":"async-freestanding","params":[{"name":"path","type":46},{"name":"depth","type":45}],"result":67}},"package":1}],"types":[{"name":"json","kind":{"type":"string"},"owner":{"interface":0}},{"name":null,"kind":{"option":0},"owner":null},{"name":"refusal","kind":{"record":{"fields":[{"name":"kind","type":"string"},{"name":"message","type":"string"},{"name":"remediation","type":1}]}},"owner":{"interface":0}},{"name":"error","kind":{"variant":{"cases":[{"name":"refused","type":2},{"name":"failed","type":2},{"name":"uncertain","type":"string"}]}},"owner":{"interface":0}},{"name":"method","kind":{"enum":{"cases":[{"name":"get"},{"name":"head"},{"name":"post"},{"name":"put"},{"name":"patch"},{"name":"delete"},{"name":"options"}]}},"owner":{"interface":1}},{"name":null,"kind":{"tuple":{"types":["string","string"]}},"owner":null},{"name":null,"kind":{"list":5},"owner":null},{"name":null,"kind":{"list":"u8"},"owner":null},{"name":null,"kind":{"option":"string"},"owner":null},{"name":"request","kind":{"record":{"fields":[{"name":"method","type":4},{"name":"url","type":"string"},{"name":"headers","type":6},{"name":"body","type":7},{"name":"connection","type":8}]}},"owner":{"interface":1}},{"name":"error","kind":{"type":3},"owner":{"interface":1}},{"name":null,"kind":{"stream":"u8"},"owner":null},{"name":null,"kind":{"result":{"ok":null,"err":10}},"owner":null},{"name":null,"kind":{"future":12},"owner":null},{"name":"response","kind":{"record":{"fields":[{"name":"status","type":"u16"},{"name":"headers","type":6},{"name":"body","type":11},{"name":"end","type":13}]}},"owner":{"interface":1}},{"name":null,"kind":{"result":{"ok":14,"err":10}},"owner":null},{"name":"error","kind":{"type":3},"owner":{"interface":2}},{"name":null,"kind":{"list":"u8"},"owner":null},{"name":null,"kind":{"result":{"ok":17,"err":16}},"owner":null},{"name":null,"kind":{"result":{"ok":"u64","err":16}},"owner":null},{"name":null,"kind":{"list":"string"},"owner":null},{"name":null,"kind":{"result":{"ok":20,"err":16}},"owner":null},{"name":null,"kind":{"result":{"ok":"bool","err":16}},"owner":null},{"name":"error","kind":{"type":3},"owner":{"interface":3}},{"name":null,"kind":{"result":{"ok":"string","err":23}},"owner":null},{"name":"json","kind":{"type":0},"owner":{"interface":4}},{"name":"error","kind":{"type":3},"owner":{"interface":4}},{"name":null,"kind":{"result":{"ok":null,"err":26}},"owner":null},{"name":"request","kind":{"record":{"fields":[{"name":"action","type":"string"},{"name":"summary","type":"string"},{"name":"operation","type":"string"}]}},"owner":{"interface":5}},{"name":"unanswered","kind":{"enum":{"cases":[{"name":"unattended"},{"name":"invalid"},{"name":"unavailable"}]}},"owner":{"interface":5}},{"name":"answer","kind":{"variant":{"cases":[{"name":"allowed","type":null},{"name":"denied","type":null},{"name":"none","type":29}]}},"owner":{"interface":5}},{"name":"json","kind":{"type":0},"owner":{"interface":6}},{"name":null,"kind":{"option":"string"},"owner":null},{"name":"child","kind":{"record":{"fields":[{"name":"reference","type":"string"},{"name":"function","type":"string"},{"name":"args","type":31},{"name":"need","type":32},{"name":"connection","type":32}]}},"owner":{"interface":6}},{"name":"error","kind":{"type":3},"owner":{"interface":6}},{"name":null,"kind":{"result":{"ok":31,"err":34}},"owner":null},{"name":"error","kind":{"type":3},"owner":{"interface":7}},{"name":null,"kind":{"result":{"ok":null,"err":36}},"owner":null},{"name":"problem","kind":{"record":{"fields":[{"name":"reason","type":"string"},{"name":"message","type":"string"}]}},"owner":{"interface":8}},{"name":"failure","kind":{"variant":{"cases":[{"name":"refused","type":38},{"name":"failed","type":38},{"name":"uncertain","type":"string"},{"name":"too-large","type":"u64"}]}},"owner":{"interface":8}},{"name":"text","kind":{"record":{"fields":[{"name":"content","type":"string"},{"name":"size","type":"u64"},{"name":"offset","type":"u64"},{"name":"length","type":"u64"}]}},"owner":{"interface":8}},{"name":"lines","kind":{"record":{"fields":[{"name":"content","type":"string"},{"name":"start","type":"u32"},{"name":"end","type":"u32"},{"name":"total-lines","type":"u32"}]}},"owner":{"interface":8}},{"name":"written","kind":{"record":{"fields":[{"name":"bytes","type":"u64"},{"name":"lines","type":"u32"}]}},"owner":{"interface":8}},{"name":"edit-action","kind":{"enum":{"cases":[{"name":"replace"},{"name":"insert"},{"name":"delete"}]}},"owner":{"interface":8}},{"name":null,"kind":{"option":43},"owner":null},{"name":null,"kind":{"option":"u32"},"owner":null},{"name":null,"kind":{"option":"string"},"owner":null},{"name":"line-edit","kind":{"record":{"fields":[{"name":"action","type":44},{"name":"start","type":45},{"name":"end","type":45},{"name":"content","type":46}]}},"owner":{"interface":8}},{"name":"edited","kind":{"record":{"fields":[{"name":"edits-applied","type":"u32"},{"name":"total-lines","type":"u32"}]}},"owner":{"interface":8}},{"name":"context-line","kind":{"record":{"fields":[{"name":"line","type":"u32"},{"name":"content","type":"string"}]}},"owner":{"interface":8}},{"name":null,"kind":{"list":49},"owner":null},{"name":"match","kind":{"record":{"fields":[{"name":"file","type":"string"},{"name":"line","type":"u32"},{"name":"content","type":"string"},{"name":"context","type":50}]}},"owner":{"interface":8}},{"name":null,"kind":{"list":51},"owner":null},{"name":"matches","kind":{"record":{"fields":[{"name":"matches","type":52},{"name":"truncated","type":"bool"}]}},"owner":{"interface":8}},{"name":"tree-view","kind":{"record":{"fields":[{"name":"tree","type":"string"},{"name":"count","type":"u32"}]}},"owner":{"interface":8}},{"name":null,"kind":{"result":{"ok":"string","err":39}},"owner":null},{"name":null,"kind":{"option":"u64"},"owner":null},{"name":null,"kind":{"result":{"ok":40,"err":39}},"owner":null},{"name":null,"kind":{"result":{"ok":41,"err":39}},"owner":null},{"name":null,"kind":{"result":{"ok":"u64","err":39}},"owner":null},{"name":null,"kind":{"result":{"ok":42,"err":39}},"owner":null},{"name":null,"kind":{"list":47},"owner":null},{"name":null,"kind":{"result":{"ok":48,"err":39}},"owner":null},{"name":null,"kind":{"list":"string"},"owner":null},{"name":null,"kind":{"result":{"ok":63,"err":39}},"owner":null},{"name":null,"kind":{"result":{"ok":"bool","err":39}},"owner":null},{"name":null,"kind":{"result":{"ok":53,"err":39}},"owner":null},{"name":null,"kind":{"result":{"ok":54,"err":39}},"owner":null}],"packages":[{"name":"cyfr:host@1.0.0","interfaces":{"types":0,"http":1,"storage":2,"secrets":3,"events":4,"ask":5,"invoke":6,"clock":7},"worlds":{}},{"name":"root:component","interfaces":{},"worlds":{"root":0}}]},
       "functions": [
         {
           "name": "api#append",
@@ -401,18 +1589,41 @@
                   "cases": [
                     {
                       "name": "refused",
-                      "type": "string",
-                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed."
                     },
                     {
                       "name": "failed",
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Begun, and failed."
+                    },
+                    {
+                      "name": "uncertain",
                       "type": "string",
-                      "docs": "Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."
+                      "docs": "It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."
                     },
                     {
                       "name": "too-large",
                       "type": "u64",
-                      "docs": "The answer would pass 256,000 bytes; narrow the request."
+                      "docs": "A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."
                     }
                   ]
                 }
@@ -435,18 +1646,41 @@
                   "cases": [
                     {
                       "name": "refused",
-                      "type": "string",
-                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed."
                     },
                     {
                       "name": "failed",
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Begun, and failed."
+                    },
+                    {
+                      "name": "uncertain",
                       "type": "string",
-                      "docs": "Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."
+                      "docs": "It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."
                     },
                     {
                       "name": "too-large",
                       "type": "u64",
-                      "docs": "The answer would pass 256,000 bytes; narrow the request."
+                      "docs": "A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."
                     }
                   ]
                 }
@@ -469,18 +1703,41 @@
                   "cases": [
                     {
                       "name": "refused",
-                      "type": "string",
-                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed."
                     },
                     {
                       "name": "failed",
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Begun, and failed."
+                    },
+                    {
+                      "name": "uncertain",
                       "type": "string",
-                      "docs": "Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."
+                      "docs": "It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."
                     },
                     {
                       "name": "too-large",
                       "type": "u64",
-                      "docs": "The answer would pass 256,000 bytes; narrow the request."
+                      "docs": "A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."
                     }
                   ]
                 }
@@ -491,7 +1748,7 @@
         },
         {
           "name": "api#edit",
-          "docs": "Apply edits to a file's lines, in order.",
+          "docs": "Apply edits to a file's lines. Every edit's lines are the\noriginal file's: edits apply from the highest start line down,\nand edits with the same start apply in the order given.",
           "params": [
             {"name": "path", "type": "string"},
             {
@@ -505,19 +1762,21 @@
                       {
                         "name": "action",
                         "type": {
-                          "enum": {
-                            "name": "edit-action",
-                            "docs": "",
-                            "cases": [
-                              {"name": "replace", "docs": ""},
-                              {"name": "insert", "docs": ""},
-                              {"name": "delete", "docs": ""}
-                            ]
+                          "option": {
+                            "enum": {
+                              "name": "edit-action",
+                              "docs": "",
+                              "cases": [
+                                {"name": "replace", "docs": ""},
+                                {"name": "insert", "docs": ""},
+                                {"name": "delete", "docs": ""}
+                              ]
+                            }
                           }
                         },
-                        "docs": ""
+                        "docs": "`replace` when none is given."
                       },
-                      {"name": "start", "type": "u32", "docs": ""},
+                      {"name": "start", "type": {"option": "u32"}, "docs": "1 when none is given."},
                       {
                         "name": "end",
                         "type": {"option": "u32"},
@@ -526,7 +1785,7 @@
                       {
                         "name": "content",
                         "type": {"option": "string"},
-                        "docs": "The new lines for a replace or an insert."
+                        "docs": "The new lines for a replace or an insert. An insert puts\nthem after line `start`; `start` 0 puts them before the\nfirst line."
                       }
                     ]
                   }
@@ -553,18 +1812,41 @@
                   "cases": [
                     {
                       "name": "refused",
-                      "type": "string",
-                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed."
                     },
                     {
                       "name": "failed",
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Begun, and failed."
+                    },
+                    {
+                      "name": "uncertain",
                       "type": "string",
-                      "docs": "Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."
+                      "docs": "It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."
                     },
                     {
                       "name": "too-large",
                       "type": "u64",
-                      "docs": "The answer would pass 256,000 bytes; narrow the request."
+                      "docs": "A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."
                     }
                   ]
                 }
@@ -587,18 +1869,41 @@
                   "cases": [
                     {
                       "name": "refused",
-                      "type": "string",
-                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed."
                     },
                     {
                       "name": "failed",
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Begun, and failed."
+                    },
+                    {
+                      "name": "uncertain",
                       "type": "string",
-                      "docs": "Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."
+                      "docs": "It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."
                     },
                     {
                       "name": "too-large",
                       "type": "u64",
-                      "docs": "The answer would pass 256,000 bytes; narrow the request."
+                      "docs": "A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."
                     }
                   ]
                 }
@@ -609,7 +1914,7 @@
         },
         {
           "name": "api#grep",
-          "docs": "The lines under `path` that contain `pattern`, in files whose\nnames match `include` when given, at most `max-results` (50 when\nnone is given), each with `context-lines` around it (2 when none\nis given). Binary files are skipped.",
+          "docs": "The lines under `path` that contain `pattern`, its case\nignored, in files whose own names match `include` when given, at most `max-results` (50 when\nnone is given), each with `context-lines` around it (2 when none\nis given). Binary files are skipped.",
           "params": [
             {"name": "pattern", "type": "string"},
             {"name": "path", "type": {"option": "string"}},
@@ -668,18 +1973,41 @@
                   "cases": [
                     {
                       "name": "refused",
-                      "type": "string",
-                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed."
                     },
                     {
                       "name": "failed",
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Begun, and failed."
+                    },
+                    {
+                      "name": "uncertain",
                       "type": "string",
-                      "docs": "Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."
+                      "docs": "It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."
                     },
                     {
                       "name": "too-large",
                       "type": "u64",
-                      "docs": "The answer would pass 256,000 bytes; narrow the request."
+                      "docs": "A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."
                     }
                   ]
                 }
@@ -690,8 +2018,8 @@
         },
         {
           "name": "api#list",
-          "docs": "The paths directly under a directory.",
-          "params": [{"name": "path", "type": "string"}],
+          "docs": "The paths directly under a directory; the storage's root when\nno path is given.",
+          "params": [{"name": "path", "type": {"option": "string"}}],
           "result": {
             "result": {
               "ok": {"list": "string"},
@@ -702,18 +2030,41 @@
                   "cases": [
                     {
                       "name": "refused",
-                      "type": "string",
-                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed."
                     },
                     {
                       "name": "failed",
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Begun, and failed."
+                    },
+                    {
+                      "name": "uncertain",
                       "type": "string",
-                      "docs": "Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."
+                      "docs": "It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."
                     },
                     {
                       "name": "too-large",
                       "type": "u64",
-                      "docs": "The answer would pass 256,000 bytes; narrow the request."
+                      "docs": "A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."
                     }
                   ]
                 }
@@ -736,18 +2087,41 @@
                   "cases": [
                     {
                       "name": "refused",
-                      "type": "string",
-                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed."
                     },
                     {
                       "name": "failed",
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Begun, and failed."
+                    },
+                    {
+                      "name": "uncertain",
                       "type": "string",
-                      "docs": "Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."
+                      "docs": "It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."
                     },
                     {
                       "name": "too-large",
                       "type": "u64",
-                      "docs": "The answer would pass 256,000 bytes; narrow the request."
+                      "docs": "A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."
                     }
                   ]
                 }
@@ -758,7 +2132,7 @@
         },
         {
           "name": "api#read-lines",
-          "docs": "A file's lines, numbered, from `start-line` to `end-line`\ninclusive, counting from 1; the whole file when neither is\ngiven.",
+          "docs": "A file's lines, numbered, from `start-line` to `end-line`\ninclusive, counting from 1; the whole file when neither is\ngiven. When no line is shown (an empty file, or a start past\nits end), `end` is `start` - 1.",
           "params": [
             {"name": "path", "type": "string"},
             {"name": "start-line", "type": {"option": "u32"}},
@@ -789,18 +2163,41 @@
                   "cases": [
                     {
                       "name": "refused",
-                      "type": "string",
-                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed."
                     },
                     {
                       "name": "failed",
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Begun, and failed."
+                    },
+                    {
+                      "name": "uncertain",
                       "type": "string",
-                      "docs": "Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."
+                      "docs": "It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."
                     },
                     {
                       "name": "too-large",
                       "type": "u64",
-                      "docs": "The answer would pass 256,000 bytes; narrow the request."
+                      "docs": "A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."
                     }
                   ]
                 }
@@ -838,18 +2235,41 @@
                   "cases": [
                     {
                       "name": "refused",
-                      "type": "string",
-                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed."
                     },
                     {
                       "name": "failed",
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Begun, and failed."
+                    },
+                    {
+                      "name": "uncertain",
                       "type": "string",
-                      "docs": "Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."
+                      "docs": "It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."
                     },
                     {
                       "name": "too-large",
                       "type": "u64",
-                      "docs": "The answer would pass 256,000 bytes; narrow the request."
+                      "docs": "A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."
                     }
                   ]
                 }
@@ -875,18 +2295,41 @@
                   "cases": [
                     {
                       "name": "refused",
-                      "type": "string",
-                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed."
                     },
                     {
                       "name": "failed",
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Begun, and failed."
+                    },
+                    {
+                      "name": "uncertain",
                       "type": "string",
-                      "docs": "Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."
+                      "docs": "It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."
                     },
                     {
                       "name": "too-large",
                       "type": "u64",
-                      "docs": "The answer would pass 256,000 bytes; narrow the request."
+                      "docs": "A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."
                     }
                   ]
                 }
@@ -922,18 +2365,41 @@
                   "cases": [
                     {
                       "name": "refused",
-                      "type": "string",
-                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed."
                     },
                     {
                       "name": "failed",
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Begun, and failed."
+                    },
+                    {
+                      "name": "uncertain",
                       "type": "string",
-                      "docs": "Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."
+                      "docs": "It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."
                     },
                     {
                       "name": "too-large",
                       "type": "u64",
-                      "docs": "The answer would pass 256,000 bytes; narrow the request."
+                      "docs": "A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."
                     }
                   ]
                 }
@@ -944,7 +2410,7 @@
         },
         {
           "name": "api#write",
-          "docs": "Replace a file with bytes given as padded base64 text; answers\nthe bytes written.",
+          "docs": "Replace a file with bytes given as padded base64 text; answers\nthe bytes written. Bytes that are not UTF-8 for a file whose\nextension names text are refused, reason `invalid_utf8`.",
           "params": [{"name": "path", "type": "string"}, {"name": "content", "type": "string"}],
           "result": {
             "result": {
@@ -956,18 +2422,41 @@
                   "cases": [
                     {
                       "name": "refused",
-                      "type": "string",
-                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed."
                     },
                     {
                       "name": "failed",
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Begun, and failed."
+                    },
+                    {
+                      "name": "uncertain",
                       "type": "string",
-                      "docs": "Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."
+                      "docs": "It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."
                     },
                     {
                       "name": "too-large",
                       "type": "u64",
-                      "docs": "The answer would pass 256,000 bytes; narrow the request."
+                      "docs": "A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."
                     }
                   ]
                 }
@@ -978,7 +2467,7 @@
         },
         {
           "name": "api#write-text",
-          "docs": "Replace a file with text.",
+          "docs": "Replace a file with text. Content that is not UTF-8 for a file\nwhose extension names text is refused, reason `invalid_utf8`.",
           "params": [{"name": "path", "type": "string"}, {"name": "content", "type": "string"}],
           "result": {
             "result": {
@@ -996,18 +2485,41 @@
                   "cases": [
                     {
                       "name": "refused",
-                      "type": "string",
-                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Refused before anything was done: by the run's grant, or as\nmalformed."
                     },
                     {
                       "name": "failed",
+                      "type": {
+                        "record": {
+                          "name": "problem",
+                          "docs": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence.",
+                          "fields": [
+                            {"name": "reason", "type": "string", "docs": ""},
+                            {"name": "message", "type": "string", "docs": ""}
+                          ]
+                        }
+                      },
+                      "docs": "Begun, and failed."
+                    },
+                    {
+                      "name": "uncertain",
                       "type": "string",
-                      "docs": "Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."
+                      "docs": "It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."
                     },
                     {
                       "name": "too-large",
                       "type": "u64",
-                      "docs": "The answer would pass 256,000 bytes; narrow the request."
+                      "docs": "A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."
                     }
                   ]
                 }
@@ -1220,24 +2732,47 @@
                   "oneOf": [
                     {
                       "type": "object",
-                      "properties": {"refused": {"type": "string"}},
+                      "properties": {
+                        "refused": {
+                          "type": "object",
+                          "properties": {"reason": {"type": "string"}, "message": {"type": "string"}},
+                          "required": ["reason", "message"],
+                          "additionalProperties": false,
+                          "description": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence."
+                        }
+                      },
                       "required": ["refused"],
                       "additionalProperties": false,
-                      "description": "Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."
+                      "description": "Refused before anything was done: by the run's grant, or as\nmalformed."
                     },
                     {
                       "type": "object",
-                      "properties": {"failed": {"type": "string"}},
+                      "properties": {
+                        "failed": {
+                          "type": "object",
+                          "properties": {"reason": {"type": "string"}, "message": {"type": "string"}},
+                          "required": ["reason", "message"],
+                          "additionalProperties": false,
+                          "description": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence."
+                        }
+                      },
                       "required": ["failed"],
                       "additionalProperties": false,
-                      "description": "Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."
+                      "description": "Begun, and failed."
+                    },
+                    {
+                      "type": "object",
+                      "properties": {"uncertain": {"type": "string"}},
+                      "required": ["uncertain"],
+                      "additionalProperties": false,
+                      "description": "It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."
                     },
                     {
                       "type": "object",
                       "properties": {"too-large": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615}},
                       "required": ["too-large"],
                       "additionalProperties": false,
-                      "description": "The answer would pass 256,000 bytes; narrow the request."
+                      "description": "A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."
                     }
                   ],
                   "description": "Why an operation did not complete."
@@ -1274,18 +2809,24 @@
               "items": {
                 "type": "object",
                 "properties": {
-                  "action": {"enum": ["replace", "insert", "delete"]},
-                  "start": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+                  "action": {
+                    "anyOf": [{"type": "null"}, {"enum": ["replace", "insert", "delete"]}],
+                    "description": "`replace` when none is given."
+                  },
+                  "start": {
+                    "anyOf": [{"type": "null"}, {"type": "integer", "minimum": 0, "maximum": 4294967295}],
+                    "description": "1 when none is given."
+                  },
                   "end": {
                     "anyOf": [{"type": "null"}, {"type": "integer", "minimum": 0, "maximum": 4294967295}],
                     "description": "The last line replaced or deleted, inclusive; `start` when\nnone is given."
                   },
                   "content": {
                     "anyOf": [{"type": "null"}, {"type": "string"}],
-                    "description": "The new lines for a replace or an insert."
+                    "description": "The new lines for a replace or an insert. An insert puts\nthem after line `start`; `start` 0 puts them before the\nfirst line."
                   }
                 },
-                "required": ["action", "start"],
+                "required": [],
                 "additionalProperties": false,
                 "description": "One change to a file's lines, counting from 1."
               }
@@ -1293,7 +2834,7 @@
           },
           "required": ["path", "edits"],
           "additionalProperties": false,
-          "description": "Apply edits to a file's lines, in order."
+          "description": "Apply edits to a file's lines. Every edit's lines are the\noriginal file's: edits apply from the highest start line down,\nand edits with the same start apply in the order given."
         },
         "result": {
           "oneOf": [
@@ -1320,24 +2861,47 @@
                   "oneOf": [
                     {
                       "type": "object",
-                      "properties": {"refused": {"type": "string"}},
+                      "properties": {
+                        "refused": {
+                          "type": "object",
+                          "properties": {"reason": {"type": "string"}, "message": {"type": "string"}},
+                          "required": ["reason", "message"],
+                          "additionalProperties": false,
+                          "description": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence."
+                        }
+                      },
                       "required": ["refused"],
                       "additionalProperties": false,
-                      "description": "Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."
+                      "description": "Refused before anything was done: by the run's grant, or as\nmalformed."
                     },
                     {
                       "type": "object",
-                      "properties": {"failed": {"type": "string"}},
+                      "properties": {
+                        "failed": {
+                          "type": "object",
+                          "properties": {"reason": {"type": "string"}, "message": {"type": "string"}},
+                          "required": ["reason", "message"],
+                          "additionalProperties": false,
+                          "description": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence."
+                        }
+                      },
                       "required": ["failed"],
                       "additionalProperties": false,
-                      "description": "Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."
+                      "description": "Begun, and failed."
+                    },
+                    {
+                      "type": "object",
+                      "properties": {"uncertain": {"type": "string"}},
+                      "required": ["uncertain"],
+                      "additionalProperties": false,
+                      "description": "It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."
                     },
                     {
                       "type": "object",
                       "properties": {"too-large": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615}},
                       "required": ["too-large"],
                       "additionalProperties": false,
-                      "description": "The answer would pass 256,000 bytes; narrow the request."
+                      "description": "A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."
                     }
                   ],
                   "description": "Why an operation did not complete."
@@ -1370,7 +2934,7 @@
           },
           "required": ["pattern"],
           "additionalProperties": false,
-          "description": "The lines under `path` that contain `pattern`, in files whose\nnames match `include` when given, at most `max-results` (50 when\nnone is given), each with `context-lines` around it (2 when none\nis given). Binary files are skipped."
+          "description": "The lines under `path` that contain `pattern`, its case\nignored, in files whose own names match `include` when given, at most `max-results` (50 when\nnone is given), each with `context-lines` around it (2 when none\nis given). Binary files are skipped."
         },
         "result": {
           "oneOf": [
@@ -1422,24 +2986,47 @@
                   "oneOf": [
                     {
                       "type": "object",
-                      "properties": {"refused": {"type": "string"}},
+                      "properties": {
+                        "refused": {
+                          "type": "object",
+                          "properties": {"reason": {"type": "string"}, "message": {"type": "string"}},
+                          "required": ["reason", "message"],
+                          "additionalProperties": false,
+                          "description": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence."
+                        }
+                      },
                       "required": ["refused"],
                       "additionalProperties": false,
-                      "description": "Refused before anything was done: by the run's grant, or as\nmalformed. The sentence says why."
+                      "description": "Refused before anything was done: by the run's grant, or as\nmalformed."
                     },
                     {
                       "type": "object",
-                      "properties": {"failed": {"type": "string"}},
+                      "properties": {
+                        "failed": {
+                          "type": "object",
+                          "properties": {"reason": {"type": "string"}, "message": {"type": "string"}},
+                          "required": ["reason", "message"],
+                          "additionalProperties": false,
+                          "description": "Why an operation went wrong: a reason's name, as CYFR's\nrefusal names it (`not_found`, `storage_denied`) or the\nreagent's own (`invalid_request`), and a sentence."
+                        }
+                      },
                       "required": ["failed"],
                       "additionalProperties": false,
-                      "description": "Begun, and failed, or perhaps done and its answer lost. The\nsentence says why."
+                      "description": "Begun, and failed."
+                    },
+                    {
+                      "type": "object",
+                      "properties": {"uncertain": {"type": "string"}},
+                      "required": ["uncertain"],
+                      "additionalProperties": false,
+                      "description": "It may have been done; CYFR's answer was lost. Read before\nwriting or appending again."
                     },
                     {
                       "type": "object",
                       "properties": {"too-large": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615}},
                       "required": ["too-large"],
                       "additionalProperties": false,
-                      "description": "The answer would pass 256,000 bytes; narrow the request."
+                      "description": "A `search`, `grep` or `tree` answer would pass this many\nbytes, more than 256,000; narrow the request."
                     }
                   ],
                   "description": "Why an operation did not complete."
