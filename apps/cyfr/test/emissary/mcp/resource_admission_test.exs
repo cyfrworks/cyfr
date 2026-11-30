@@ -235,7 +235,7 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
     test "in a chain, a payload read under the actor keeps the own-execution and attempt rules",
          %{ctx: ctx} do
       authority = granting(["record.payload"])
-      lineage = caller!(ctx)
+      lineage = caller!(ctx, authority)
       parent = lineage.parent_execution_id
 
       {:ok, _} =
@@ -487,8 +487,11 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
   defp description({:ok, %{"contents" => [%{"text" => text}]}}),
     do: Jason.decode!(text)["description"]
 
-  defp caller!(ctx),
-    do: ctx |> Cyfr.Test.AttemptFixtures.lineage!() |> Map.take([:parent_execution_id, :attempt])
+  defp caller!(ctx, authority \\ nil),
+    do:
+      ctx
+      |> Cyfr.Test.AttemptFixtures.lineage!(%{authority: authority})
+      |> Map.take([:parent_execution_id, :attempt])
 
   defp granting(tools) do
     source = AuthorityFixtures.formula_ref()

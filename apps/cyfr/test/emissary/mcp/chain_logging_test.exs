@@ -114,12 +114,11 @@ defmodule Emissary.MCP.ChainLoggingTest do
       # flipped — same request id, and the root's call id, which its
       # execution row records.
       guest = Context.enter_guest(%{ctx | call_id: root_call_id})
-      lineage = Cyfr.Test.AttemptFixtures.lineage!(guest)
+      auth = authority_granting(["typed_probe.empty"])
+      lineage = Cyfr.Test.AttemptFixtures.lineage!(guest, %{authority: auth})
 
       assert %{call_id: ^root_call_id} =
                Arca.Execution.get_tenant(Context.actor(ctx), lineage.parent_execution_id)
-
-      auth = authority_granting(["typed_probe.empty"])
 
       {:ok, _} =
         Sanctum.Gate.call_in_chain("typed_probe", guest, %{"action" => "empty"}, auth,
@@ -171,7 +170,7 @@ defmodule Emissary.MCP.ChainLoggingTest do
                    "parent_call_id" => "call_forged"
                  },
                  auth,
-                 lineage: Cyfr.Test.AttemptFixtures.lineage!(guest)
+                 lineage: Cyfr.Test.AttemptFixtures.lineage!(guest, %{authority: auth})
                )
 
       refute Map.has_key?(echoed, "call_id")

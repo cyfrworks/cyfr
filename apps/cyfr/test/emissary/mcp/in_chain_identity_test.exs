@@ -95,7 +95,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
       for {tool, action} <- pairs,
           result =
             Sanctum.Gate.call_in_chain(tool, ctx, %{"action" => action}, auth,
-              lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx)
+              lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: auth})
             ),
           match?({:error, msg} when is_binary(msg), result),
           {:error, msg} = result,
@@ -127,7 +127,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
     args = %{"action" => "get", "publisher" => "local", "name" => "no-such-tincture"}
 
     case Sanctum.Gate.call_in_chain("tincture_visibility", ctx, args, auth,
-           lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx)
+           lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: auth})
          ) do
       {:ok, _result} ->
         :ok
@@ -167,7 +167,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
 
     assert {:error, %Prima.Refusal{stage: :admission, message: msg}} =
              Sanctum.Gate.call_in_chain("component", ctx, %{"action" => "search"}, auth,
-               lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx)
+               lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: auth})
              )
 
     assert msg =~ "Denied by chain authority"
@@ -193,7 +193,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
                ctx,
                %{"action" => "status"},
                auth,
-               lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx)
+               lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: auth})
              )
 
     assert msg =~ "not reachable from a running chain"
@@ -231,7 +231,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
     for {tool, action} <- verbs do
       assert {:error, %Prima.Refusal{stage: :admission, message: msg}} =
                Sanctum.Gate.call_in_chain(tool, ctx, %{"action" => action, "name" => "x"}, auth,
-                 lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx)
+                 lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: auth})
                )
 
       assert msg =~ "not reachable from a running chain", "#{tool}.#{action}: #{msg}"
@@ -253,7 +253,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
 
     assert {:error, %Prima.Refusal{stage: :admission, message: msg}} =
              Sanctum.Gate.call_in_chain("github:create_issue", ctx, %{}, auth,
-               lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx)
+               lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: auth})
              )
 
     assert msg =~ "Denied by chain authority"

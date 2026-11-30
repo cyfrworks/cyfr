@@ -321,7 +321,9 @@ defmodule Sanctum.Gate.ProviderContractTest do
 
   defp chain(name, ctx, authority) do
     lineage =
-      ctx |> Cyfr.Test.AttemptFixtures.lineage!() |> Map.take([:parent_execution_id, :attempt])
+      ctx
+      |> Cyfr.Test.AttemptFixtures.lineage!(%{authority: authority})
+      |> Map.take([:parent_execution_id, :attempt])
 
     Sanctum.Gate.call_in_chain(
       name,

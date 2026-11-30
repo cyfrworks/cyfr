@@ -8,7 +8,7 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
   alias Prima.Authority.Transition
   alias Sanctum.Test.AuthorityGen, as: Gen
 
-  # Depth caps apply at the configured level; all spawns share one root invoke budget.
+  # Depth caps apply at the configured level; all work shares one root invoke budget.
 
   property "any chain denies at exactly the depth cap" do
     check all({graph, meta} <- Gen.graph(), max_runs: 30) do
@@ -46,7 +46,7 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
       cap = min(generated, 3)
       assert Sanctum.TestContext.invoke_budget(auth).cap == cap
 
-      # Descend for free via synchronous calls…
+      # Descend through the decision alone, which charges nothing…
       bottom =
         if levels == 0 do
           auth

@@ -109,7 +109,7 @@ defmodule Sanctum.AuthorityTest do
       assert Authority.limits(child).timeout == "30s"
       # Root-keyed budget: same atomics ref, not a copy.
       assert child.budget == auth.budget
-      assert Sanctum.Authority.try_acquire_invoke(child) == :ok
+      assert Sanctum.Authority.guarded_acquire_invoke(child) == :ok
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
     end
   end
@@ -123,13 +123,13 @@ defmodule Sanctum.AuthorityTest do
       ceiling = %{max_concurrent_tasks: 2}
       {:ok, auth} = Authority.root(profile(), blob(), ceiling: ceiling)
 
-      assert Sanctum.Authority.try_acquire_invoke(auth) == :ok
-      assert Sanctum.Authority.try_acquire_invoke(auth) == :ok
-      assert Sanctum.Authority.try_acquire_invoke(auth) == {:error, :invoke_budget_exhausted}
+      assert Sanctum.Authority.guarded_acquire_invoke(auth) == :ok
+      assert Sanctum.Authority.guarded_acquire_invoke(auth) == :ok
+      assert Sanctum.Authority.guarded_acquire_invoke(auth) == {:error, :invoke_budget_exhausted}
       assert Sanctum.TestContext.invoke_budget(auth) == %{in_flight: 2, cap: 2}
 
       assert Sanctum.Authority.release_invoke(auth) == :ok
-      assert Sanctum.Authority.try_acquire_invoke(auth) == :ok
+      assert Sanctum.Authority.guarded_acquire_invoke(auth) == :ok
     end
   end
 end
