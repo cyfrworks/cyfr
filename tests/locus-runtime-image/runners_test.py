@@ -53,6 +53,39 @@ class Dial(unittest.TestCase):
         with self.assertRaises(SystemExit):
             dialled(6, TRYING + "* Could not resolve host")
 
+    def test_words_of_a_result_from_a_dial_that_never_tried_are_no_result(self):
+        with self.assertRaises(SystemExit):
+            dialled(125, "docker: Error response from daemon: failed to set up its network: Network is unreachable")
+
+
+class NoRoute(unittest.TestCase):
+    """The private-route proof whole, on the second review's stand-in: the role's dial must have run, and the
+    runners' are dialled only from runners listed."""
+
+    def proof(self, role_status, role_said, listed):
+        def run(*args, **_kw):
+            if args[1] == "exec":
+                return subprocess.CompletedProcess(args, 0, "", "")
+            if args[args.index("-t") + 1] == "41":
+                return subprocess.CompletedProcess(args, role_status, "", role_said)
+            return subprocess.CompletedProcess(args, 7, "", TRYING + "* Immediate connect fail: Network is unreachable")
+        stack = types.SimpleNamespace(project="fake", container="fake", image="fake", host_gateway=lambda: "127.0.0.1",
+                                      service_pid=lambda: 41, processes=lambda: [], runner_processes=lambda: listed)
+        with mock.patch.object(runners, "run", run), mock.patch.object(runners, "run_name", lambda _n: []):
+            runners.test_runner_has_no_route(stack, types.SimpleNamespace(host="test", port=1))
+
+    def test_a_route_from_the_role_and_none_from_its_runners_passes(self):
+        self.proof(7, TRYING + "* connect to 127.0.0.1 port 9 failed: Connection refused", [{"pid": 42, "uid": 31001}])
+
+    def test_an_observer_that_did_not_enter_the_roles_namespace_fails(self):
+        with self.assertRaises(SystemExit):
+            self.proof(1, "nsenter: failed to enter namespace", [{"pid": 42, "uid": 31001}])
+
+    def test_no_runner_listed_fails(self):
+        with self.assertRaises(SystemExit) as failed:
+            self.proof(7, TRYING + "* connect to 127.0.0.1 port 9 failed: Connection refused", [])
+        self.assertIn("a runner is listed", str(failed.exception.code))
+
 
 if __name__ == "__main__":
     unittest.main()
