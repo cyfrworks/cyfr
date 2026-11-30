@@ -15,9 +15,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/directchild"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -73,7 +73,7 @@ func (d *DirectLauncher) Spawn(req protocol.Request) (Spawn, error) {
 // exit, the release last.
 type directSpawn struct {
 	id    string
-	pid   int
+	child *directchild.Child
 	home  string
 	stdin *os.File
 
@@ -128,23 +128,22 @@ func startDirect(id, root string, argv []string, env map[string]string) (*direct
 	}
 	cmd.Dir = home
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdinChild, stdoutChild, stderrChild
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-	err = cmd.Start()
+	child, err := directchild.Start(cmd)
 	closeAll(stdinChild, stdoutChild, stderrChild)
 	if err != nil {
 		closeAll(stdin, stdout, stderr)
 		os.RemoveAll(home)
 		return nil, err
 	}
-	s := &directSpawn{id: id, pid: cmd.Process.Pid, home: home, stdin: stdin}
+	s := &directSpawn{id: id, child: child, home: home, stdin: stdin}
 	s.cond = sync.NewCond(&s.mu)
-	s.push(keeperclient.Event{Kind: keeperclient.EventSpawned, SpawnID: id, PID: s.pid})
+	s.push(keeperclient.Event{Kind: keeperclient.EventSpawned, SpawnID: id, PID: child.Pid()})
 	s.push(keeperclient.Event{Kind: keeperclient.EventAttached, SpawnID: id})
 	var readers sync.WaitGroup
 	readers.Add(2)
-	go s.read(&readers, stdout, frame.StreamStdout)
-	go s.read(&readers, stderr, frame.StreamStderr)
-	go s.wait(cmd, &readers)
+	go s.read(&readers, stdout, child.Stream(stdout), frame.StreamStdout)
+	go s.read(&readers, stderr, child.Stream(stderr), frame.StreamStderr)
+	go s.wait(&readers)
 	return s, nil
 }
 
@@ -154,11 +153,12 @@ func closeAll(files ...*os.File) {
 	}
 }
 
-// read hands what r carries as data events of stream, one read at a time,
-// each read again only once its owner took every event it owes.
-func (s *directSpawn) read(readers *sync.WaitGroup, r io.ReadCloser, stream byte) {
+// read hands what r, f read under the build's end, carries as data events
+// of stream, one read at a time, each read again only once its owner took
+// every event it owes, and closes f at its end.
+func (s *directSpawn) read(readers *sync.WaitGroup, f *os.File, r io.Reader, stream byte) {
 	defer readers.Done()
-	defer r.Close()
+	defer f.Close()
 	buf := make([]byte, frame.MaxPayload)
 	for {
 		n, err := r.Read(buf)
@@ -178,16 +178,15 @@ func (s *directSpawn) read(readers *sync.WaitGroup, r io.ReadCloser, stream byte
 	}
 }
 
-// wait hears the build's end: what is left of its group is killed, the
-// exit is told once its streams have been read to their ends, and the
-// release follows, its home removed, as the keeper retires a leader that
-// exited without a request.
-func (s *directSpawn) wait(cmd *exec.Cmd, readers *sync.WaitGroup) {
-	_ = cmd.Wait()
-	s.killGroup(syscall.SIGKILL)
+// wait hears the build's end: once it is reaped, what was left of its group
+// killed, its exit is told after its streams have been read to their ends
+// or given up (directchild.PipeBound), and the release follows, its home
+// removed, as the keeper retires a leader that exited without a request.
+func (s *directSpawn) wait(readers *sync.WaitGroup) {
+	<-s.child.Done()
 	readers.Wait()
 	s.stdin.Close()
-	exit := exitOf(s.id, cmd.ProcessState)
+	exit := s.child.Exit(s.id)
 	os.RemoveAll(s.home)
 	s.mu.Lock()
 	s.exited = true
@@ -197,41 +196,6 @@ func (s *directSpawn) wait(cmd *exec.Cmd, readers *sync.WaitGroup) {
 	s.done = true
 	s.cond.Broadcast()
 	s.mu.Unlock()
-}
-
-// killGroup signals the build's process group. A pid below 2 names no
-// group of the build's: kill(0) is this process's own group and kill(-1)
-// every process this user may signal, so neither is ever sent.
-func (s *directSpawn) killGroup(sig syscall.Signal) {
-	if s.pid < 2 {
-		return
-	}
-	_ = syscall.Kill(-s.pid, sig)
-}
-
-// exitOf is the keeper's `exited` of a process's state: its code, or the
-// signal that ended it.
-func exitOf(id string, state *os.ProcessState) protocol.Exited {
-	if ws, ok := state.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-		name := signalName(ws.Signal())
-		return protocol.NewExited(id, nil, &name, nil)
-	}
-	code := state.ExitCode()
-	return protocol.NewExited(id, &code, nil, nil)
-}
-
-// signalName is a signal's name as the keeper spells it.
-func signalName(sig syscall.Signal) string {
-	names := map[syscall.Signal]string{
-		syscall.SIGKILL: "SIGKILL", syscall.SIGTERM: "SIGTERM", syscall.SIGSEGV: "SIGSEGV",
-		syscall.SIGABRT: "SIGABRT", syscall.SIGINT: "SIGINT", syscall.SIGBUS: "SIGBUS",
-		syscall.SIGILL: "SIGILL", syscall.SIGHUP: "SIGHUP", syscall.SIGPIPE: "SIGPIPE",
-		syscall.SIGSYS: "SIGSYS", syscall.SIGTRAP: "SIGTRAP", syscall.SIGFPE: "SIGFPE",
-	}
-	if name, ok := names[sig]; ok {
-		return name
-	}
-	return "SIG" + strconv.Itoa(int(sig))
 }
 
 func (s *directSpawn) push(e keeperclient.Event) {
@@ -326,21 +290,13 @@ func (s *directSpawn) EndStdin(ctx context.Context) error {
 
 // Release ends the build: a term signal to its group, then the kill once
 // graceMs pass, or the kill at once; its release is told once it has
-// exited.
+// exited. Nothing is signalled once the build is reaped (directchild).
 func (s *directSpawn) Release(graceMs int64) {
-	s.mu.Lock()
-	exited := s.exited
-	s.mu.Unlock()
-	// An exited build's group is gone, and its pid may name another's.
-	if exited {
-		return
-	}
 	if graceMs <= 0 {
-		s.killGroup(syscall.SIGKILL)
+		s.child.Kill()
 		return
 	}
-	s.killGroup(syscall.SIGTERM)
-	time.AfterFunc(time.Duration(graceMs)*time.Millisecond, func() { s.killGroup(syscall.SIGKILL) })
+	s.child.Term(time.Duration(graceMs) * time.Millisecond)
 }
 
 // Cut is false: no connection is closed under a direct build's reader.
