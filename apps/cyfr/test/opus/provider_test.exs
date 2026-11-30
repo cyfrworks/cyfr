@@ -57,8 +57,8 @@ defmodule Opus.ProviderTest do
       Arca.Test.UnitFixtures.ship_bytes!(ctx, wasm_bytes, %{
         name: "test-math",
         version: "0.1.0",
-        type: "reagent",
-        description: "Test math reagent"
+        description: "Test math reagent",
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       })
 
     {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
