@@ -25,7 +25,7 @@ defmodule Prima.Authority.TransitionTotalityTest do
   test "every combination steps to an outcome in the closed union" do
     representatives = %{
       invoke:
-        Fixtures.invoke("catalyst:supabase.com.database",
+        Fixtures.invoke("r:supabase.com.database",
           need: "source",
           declared_needs: ["source", "dest"]
         ),
@@ -41,7 +41,7 @@ defmodule Prima.Authority.TransitionTotalityTest do
     # An invoke naming an account is the same target tag: the relation
     # decides it in the same cells.
     named =
-      Fixtures.invoke("catalyst:supabase.com.database",
+      Fixtures.invoke("r:supabase.com.database",
         need: "source",
         declared_needs: ["source", "dest"],
         connection: "Archive"

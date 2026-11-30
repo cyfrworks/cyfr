@@ -5,9 +5,9 @@ defmodule Prima.ToolPattern do
   @moduledoc """
   The one tool-pattern grammar: `"*"` | exact name | `"prefix.*"`.
 
-  A `prefix.*` pattern matches on a dot boundary — `"component.*"` matches
-  `"component.get"`, never `"component"` itself and never
-  `"componentx.get"`. A bare `prefix*` (no dot) is not a pattern: substring
+  A `prefix.*` pattern matches on a dot boundary — `"entry.*"` matches
+  `"entry.get"`, never `"entry"` itself and never
+  `"entryx.get"`. A bare `prefix*` (no dot) is not a pattern: substring
   matching would let a grant like `read*` cover a hostile upstream server's
   `readwrite_danger`, so anything with a `*` placed other than as the whole
   pattern or a trailing `.*` is invalid.

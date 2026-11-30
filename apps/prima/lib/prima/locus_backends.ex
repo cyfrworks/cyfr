@@ -15,8 +15,8 @@ defmodule Prima.LocusBackends do
   The wire carries processes and their bytes, never what they mean. A
   session is opened in one of two modes. In mode `run` a program is a
   process whose lines go to and from one owner, which speaks whatever
-  protocol it speaks over them (Emissary MCP to an `mcp` program, a
-  catalyst a harness's protocol to a `driven` one). In mode `terminal` it
+  protocol it speaks over them (Emissary MCP to an `mcp` program, the
+  brain wire, `Opus.Brain.Wire`, to a `driven` one). In mode `terminal` it
   is a process on a pseudo-terminal of a size the owner sets, whose raw
   bytes go both ways, for a person at a terminal.
 
@@ -24,7 +24,7 @@ defmodule Prima.LocusBackends do
 
   | Operation | Route | Body | Answer |
   |---|---|---|---|
-  | `:health` | `/locus/v1/backends/health` | `{"version": 8}` | unauthenticated |
+  | `:health` | `/locus/v1/backends/health` | `{"version": 9}` | unauthenticated |
   | `:control` | `/locus/v1/backends/control` | a control message | its answer, or a refusal |
   | `:session` | `/locus/v1/backends/session` | a session message | its answer, or a refusal |
   | `:close` | `/locus/v1/backends/close` | a close | `status` `closed`, or a refusal |
@@ -51,6 +51,7 @@ defmodule Prima.LocusBackends do
   | `status` | `owners[{athanor, server}]` | `owners[{athanor, server, g, e, state, lease_ms_left, programs[]}]` |
   | `home` | `op`, `athanor`, `home_id` | `home_id`, `state` |
   | `homes` | none | `homes[]` |
+  | `remove_disk` | `athanor` | `athanor`, `state` |
 
   A sync's program is `{name, command, env_names, home, home_max_bytes?,
   hosts?, packs?}`: a `name` of lowercase letters, digits and
@@ -112,10 +113,22 @@ defmodule Prima.LocusBackends do
   itself, and answers a refused `reset` to its caller as refused and
   forgets it.
 
-  A `home` and a `homes` are applied in the order of their sequence like
-  every control message, but their work runs beside the messages after
-  them and each is answered when it is done, so a removal that takes
-  minutes holds no renewal. A message overtaken on its way is refused
+  A `remove_disk` message removes the athanor's disk whole: every kept
+  home on it, its `/work`, the keeper's copy of the person's packs, and
+  its uid. The box ends every session of the athanor's owners first, and
+  the keeper ends what is left of the person's work, a VM of theirs among
+  it, before anything is removed. It is answered `state` `removed` once
+  that is done or there was no disk, and `removing` where the person's
+  work, their VM among it, had not ended within its bound, which the
+  keeper finishes by itself.
+  It is refused `conflict` while an `open` of that athanor, a change of
+  one of its homes or another removal of its disk is under way, and
+  `unavailable` where the keeper keeps no homes or refused it.
+
+  A `home`, a `remove_disk` and a `homes` are applied in the order of
+  their sequence like every control message, but their work runs beside
+  the messages after them and each is answered when it is done, so a
+  removal that takes minutes holds no renewal. A message overtaken on its way is refused
   `stale_control` and nothing of it is applied.
 
   An owner's `athanor` and `server` are signed field text
@@ -276,7 +289,7 @@ defmodule Prima.LocusBackends do
   ## Refusals
 
   A refusal is answered at its code's HTTP status (`status/1`) as
-  `{"version": 8, "error": <code>}` (`encode_refusal/1`), and a session's
+  `{"version": 9, "error": <code>}` (`encode_refusal/1`), and a session's
   `capacity` for room with `held` beside them.
 
   ## Authentication
@@ -322,7 +335,7 @@ defmodule Prima.LocusBackends do
 
   alias Prima.{KeeperProtocol, MacEnvelope, VaultRef}
 
-  @version 8
+  @version 9
   @domain MacEnvelope.domain()
   @service MacEnvelope.service(:backends)
   @label MacEnvelope.label(:backends)
@@ -435,7 +448,17 @@ defmodule Prima.LocusBackends do
   }
   @classes Map.keys(@statuses) |> Enum.sort()
 
-  @control_types [:hello, :reconcile, :sync, :renew, :release, :status, :home, :homes]
+  @control_types [
+    :hello,
+    :reconcile,
+    :sync,
+    :renew,
+    :release,
+    :status,
+    :home,
+    :homes,
+    :remove_disk
+  ]
   @session_types [:open, :send, :recv, :input, :output, :resize, :packs_hold, :packs_put]
   @run_types [:send, :recv]
   @terminal_types [:input, :output, :resize]
@@ -445,6 +468,7 @@ defmodule Prima.LocusBackends do
   @modes [:run, :terminal]
   @home_ops [:reset, :retire]
   @home_states [:empty, :absent]
+  @disk_states [:removed, :removing]
 
   @control_fields %{
     hello: ~w(version type g cyfr_boot),
@@ -454,7 +478,8 @@ defmodule Prima.LocusBackends do
     release: ~w(version type owners),
     status: ~w(version type owners),
     home: ~w(version type op athanor home_id),
-    homes: ~w(version type)
+    homes: ~w(version type),
+    remove_disk: ~w(version type athanor)
   }
   @control_optional %{sync: ~w(athanor_memory_bytes)}
   @answer_fields %{
@@ -465,7 +490,8 @@ defmodule Prima.LocusBackends do
     release: ~w(version released),
     status: ~w(version owners),
     home: ~w(version home_id state),
-    homes: ~w(version homes)
+    homes: ~w(version homes),
+    remove_disk: ~w(version athanor state)
   }
   @session_fields %{
     open: ~w(version type owner e program key mode lifetime argv),
@@ -546,7 +572,15 @@ defmodule Prima.LocusBackends do
   @type operation :: :health | :control | :session | :close
   @type kind :: :invoke | :control
   @type control_type ::
-          :hello | :reconcile | :sync | :renew | :release | :status | :home | :homes
+          :hello
+          | :reconcile
+          | :sync
+          | :renew
+          | :release
+          | :status
+          | :home
+          | :homes
+          | :remove_disk
   @type session_type ::
           :open | :send | :recv | :input | :output | :resize | :packs_hold | :packs_put
   @type owner_state :: :running | :draining
@@ -554,6 +588,7 @@ defmodule Prima.LocusBackends do
   @type home :: :scratch | :kept
   @type mode :: :run | :terminal
   @type home_op :: :reset | :retire
+  @type disk_state :: :removed | :removing
   @type session_status :: :running | :ended
 
   @typedoc "What ended a session's process for memory (moduledoc, \"Session messages\")."
@@ -632,6 +667,7 @@ defmodule Prima.LocusBackends do
           | %{type: :status, owners: [owner_ref()]}
           | %{type: :home, op: home_op(), athanor: String.t(), home_id: String.t()}
           | %{type: :homes}
+          | %{type: :remove_disk, athanor: String.t()}
 
   @typedoc "A program as a status answer reports it."
   @type program_report :: %{
@@ -675,6 +711,7 @@ defmodule Prima.LocusBackends do
           | %{owners: [owner_report()]}
           | %{home_id: String.t(), state: home_state()}
           | %{homes: [String.t()]}
+          | %{athanor: String.t(), state: disk_state()}
 
   @typedoc "A session message by its `type`."
   @type session_message ::
@@ -1423,6 +1460,11 @@ defmodule Prima.LocusBackends do
     end
   end
 
+  defp read_control_typed(:remove_disk, wire) do
+    with {:ok, athanor} <- field_text(wire, "athanor", ""),
+         do: {:ok, %{type: :remove_disk, athanor: athanor}}
+  end
+
   defp home_id_member(wire, name, at) do
     value = wire[name]
     if home_id?(value), do: {:ok, value}, else: {:error, {:invalid_field, at <> name}}
@@ -1647,6 +1689,13 @@ defmodule Prima.LocusBackends do
     with {:ok, home_id} <- home_id_member(wire, "home_id", ""),
          {:ok, state} <- roster(wire, "state", @home_states, "") do
       {:ok, %{home_id: home_id, state: state}}
+    end
+  end
+
+  defp read_answer_typed(:remove_disk, wire) do
+    with {:ok, athanor} <- field_text(wire, "athanor", ""),
+         {:ok, state} <- roster(wire, "state", @disk_states, "") do
+      {:ok, %{athanor: athanor, state: state}}
     end
   end
 

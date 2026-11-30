@@ -149,11 +149,16 @@ defmodule Prima.ManifestCapsTest do
   end
 
   describe "a feed write in the ask" do
-    defp asking_tools(type, tools),
-      do: %{"type" => type, "caps" => %{"tools" => tools}}
+    # A manifest's kind is its blocks' (`Prima.Manifest.kind/1`).
+    defp asking_tools(kind, tools),
+      do: Map.put(kind_blocks(kind), "caps", %{"tools" => tools})
 
-    test "is refused at declaration for every type but an agent, by its exact name" do
-      for type <- ["formula", "catalyst", "reagent", "tincture", nil],
+    defp kind_blocks("reagent"), do: %{}
+    defp kind_blocks("tincture"), do: %{"tincture" => %{}}
+    defp kind_blocks("agent"), do: %{"agent" => %{}}
+
+    test "is refused at declaration for every kind but an agent, by its exact name" do
+      for type <- ["reagent", "tincture"],
           tool <- ["feed.bind", "feed.remove"] do
         manifest = asking_tools(type, ["execution.run", tool])
 
@@ -176,15 +181,15 @@ defmodule Prima.ManifestCapsTest do
 
       # A pattern grants neither at expansion, whoever asks; the grammar
       # admits it.
-      for type <- ["formula", "agent"], tools <- [["feed.*"], ["*"], ["feed.list"]] do
+      for type <- ["reagent", "agent"], tools <- [["feed.*"], ["*"], ["feed.list"]] do
         assert :ok = Caps.validate(asking_tools(type, tools), &guest_path?/1), inspect(tools)
       end
     end
   end
 
   describe "the layout's write in the ask" do
-    test "is refused at declaration for a catalyst, a reagent, a formula and every other type" do
-      for type <- ["catalyst", "reagent", "formula", "tincture", nil] do
+    test "is refused at declaration for a reagent and every other kind but an agent" do
+      for type <- ["reagent", "tincture"] do
         manifest = asking_tools(type, ["execution.run", "layout.edit"])
 
         assert Caps.validate(manifest, &guest_path?/1) ==
@@ -202,7 +207,7 @@ defmodule Prima.ManifestCapsTest do
     test "is an agent's to name; reading the layout and a pattern are not refused here" do
       assert :ok = Caps.validate(asking_tools("agent", ["layout.edit"]), &guest_path?/1)
 
-      for type <- ["catalyst", "reagent", "formula", "agent"],
+      for type <- ["reagent", "agent"],
           tools <- [["layout.get"], ["layout.*"], ["*"]] do
         assert :ok = Caps.validate(asking_tools(type, tools), &guest_path?/1),
                "#{type} #{inspect(tools)}"
@@ -211,8 +216,8 @@ defmodule Prima.ManifestCapsTest do
   end
 
   describe "a schedule write in the ask" do
-    test "is refused at declaration for every type but an agent, by its exact name" do
-      for type <- ["catalyst", "reagent", "formula", "tincture", nil],
+    test "is refused at declaration for every kind but an agent, by its exact name" do
+      for type <- ["reagent", "tincture"],
           tool <- ["schedule.create", "schedule.update"] do
         manifest = asking_tools(type, ["execution.run", tool])
 
@@ -234,7 +239,7 @@ defmodule Prima.ManifestCapsTest do
                  &guest_path?/1
                )
 
-      for type <- ["catalyst", "reagent", "formula", "agent"],
+      for type <- ["reagent", "agent"],
           tools <- [["schedule.list"], ["schedule.delete"], ["schedule.*"], ["*"]] do
         assert :ok = Caps.validate(asking_tools(type, tools), &guest_path?/1),
                "#{type} #{inspect(tools)}"
@@ -250,7 +255,6 @@ defmodule Prima.ManifestCapsTest do
   describe "flows" do
     test "are no key of caps: a manifest that declares them is refused at every write" do
       manifest = %{
-        "type" => "catalyst",
         "caps" => %{
           "egress" => %{"domains" => ["api.example.com"]},
           "flows" => [%{"from" => "filed", "to" => "api.example.com"}]

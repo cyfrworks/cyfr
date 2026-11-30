@@ -4,7 +4,7 @@
 defmodule Arca.Schemas.Athanor do
   @moduledoc """
   An athanor: the furnace one person runs in. It owns vault entries,
-  components, consents, executions, schedules and keys; it is the
+  entries, consents, executions, schedules and keys; it is the
   isolation unit and the outbound principal. `owner_user_id` names its
   person, one athanor each.
 

@@ -64,8 +64,8 @@ defmodule Arca.UnitSuccessorMembersTest do
   alias Arca.Storage.UnitLocator
   alias Arca.StorageUnits
 
-  @unit ["components", "catalysts", "local", "astra-crossmember", "1.0.0"]
-  @wasm @unit ++ ["catalyst.wasm"]
+  @unit ["entries", "local", "r", "astra-crossmember", "1.0.0"]
+  @wasm @unit ++ ["reagent.wasm"]
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -97,8 +97,8 @@ defmodule Arca.UnitSuccessorMembersTest do
 
   defp files(version),
     do: [
-      {["catalyst.wasm"], "V#{version}"},
-      {["cyfr-manifest.json"], ~s({"type":"catalyst","v":#{version}})}
+      {["reagent.wasm"], "V#{version}"},
+      {["cyfr-manifest.json"], ~s({"v":#{version}})}
     ]
 
   defp commit(actor, version) do

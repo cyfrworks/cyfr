@@ -62,11 +62,13 @@ world reagent {
 
         /// A file's lines, numbered, from `start-line` to `end-line`
         /// inclusive, counting from 1; the whole file when neither is
-        /// given.
+        /// given. When no line is shown (an empty file, or a start past
+        /// its end), `end` is `start` - 1.
         read-lines: async func(path: string, start-line: option<u32>, end-line: option<u32>) -> result<lines, failure>;
 
         /// Replace a file with bytes given as padded base64 text; answers
-        /// the bytes written.
+        /// the bytes written. Bytes that are not UTF-8 for a file whose
+        /// extension names text are refused, reason `invalid_utf8`.
         write: async func(path: string, content: string) -> result<u64, failure>;
 
         record written {
@@ -74,7 +76,8 @@ world reagent {
             lines: u32,
         }
 
-        /// Replace a file with text.
+        /// Replace a file with text. Content that is not UTF-8 for a file
+        /// whose extension names text is refused, reason `invalid_utf8`.
         write-text: async func(path: string, content: string) -> result<written, failure>;
 
         /// Add bytes given as padded base64 text to a file's end, creating
@@ -96,7 +99,9 @@ world reagent {
             /// The last line replaced or deleted, inclusive; `start` when
             /// none is given.
             end: option<u32>,
-            /// The new lines for a replace or an insert.
+            /// The new lines for a replace or an insert. An insert puts
+            /// them after line `start`; `start` 0 puts them before the
+            /// first line.
             content: option<string>,
         }
 
@@ -143,8 +148,8 @@ world reagent {
             truncated: bool,
         }
 
-        /// The lines under `path` that contain `pattern`, in files whose
-        /// names match `include` when given, at most `max-results` (50 when
+        /// The lines under `path` that contain `pattern`, its case
+        /// ignored, in files whose own names match `include` when given, at most `max-results` (50 when
         /// none is given), each with `context-lines` around it (2 when none
         /// is given). Binary files are skipped.
         grep: async func(pattern: string, path: option<string>, %include: option<string>, max-results: option<u32>, context-lines: option<u32>) -> result<matches, failure>;

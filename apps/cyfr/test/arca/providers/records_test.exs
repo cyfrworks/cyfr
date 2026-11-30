@@ -194,7 +194,7 @@ defmodule Arca.Providers.RecordsTest do
             root_execution_id: exec,
             athanor_id: ctx.athanor_id,
             user_id: ctx.user_id,
-            reference: "reagent:local.pay:0.1.0",
+            reference: "r:local.pay:0.1.0",
             status: "completed",
             started_at: now
           }
@@ -239,7 +239,7 @@ defmodule Arca.Providers.RecordsTest do
             root_execution_id: exec,
             athanor_id: ctx.athanor_id,
             user_id: ctx.user_id,
-            reference: "formula:local.pay:0.1.0",
+            reference: "r:local.pay:0.1.0",
             status: "running",
             started_at: DateTime.utc_now(),
             current_attempt: "att_1"
@@ -517,10 +517,10 @@ defmodule Arca.Providers.RecordsTest do
       {:ok, _} =
         Arca.Test.Writers.record_start(%{
           id: exec_id,
-          reference: "reagent:local.test:0.1.0",
+          reference: "r:local.test:0.1.0",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           started_at: DateTime.utc_now(),
           status: "running",
           input: "{}"
@@ -565,10 +565,10 @@ defmodule Arca.Providers.RecordsTest do
       {:ok, _} =
         Arca.Test.Writers.record_start(%{
           id: exec_id,
-          reference: "reagent:local.test:0.1.0",
+          reference: "r:local.test:0.1.0",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           started_at: DateTime.utc_now(),
           status: "running",
           input: "{}"
@@ -722,10 +722,10 @@ defmodule Arca.Providers.RecordsTest do
       {:ok, _} =
         Arca.Test.Writers.record_start(%{
           id: exec_id,
-          reference: "reagent:local.test:0.1.0",
+          reference: "r:local.test:0.1.0",
           user_id: ctx_a.user_id,
           athanor_id: ctx_a.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           started_at: DateTime.utc_now(),
           status: "running",
           input: "{}"
@@ -771,10 +771,10 @@ defmodule Arca.Providers.RecordsTest do
       {:ok, _} =
         Arca.Test.Writers.record_start(%{
           id: exec_id,
-          reference: "reagent:local.test:0.1.0",
+          reference: "r:local.test:0.1.0",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           started_at: DateTime.utc_now(),
           status: "running",
           input: "{}"

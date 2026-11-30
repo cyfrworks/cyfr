@@ -4,7 +4,7 @@
   "attempt": "att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42",
   "max_body_bytes": 5242880,
   "max_frame_bytes": 8388608,
-  "initial_credit": 5242880,
+  "initial_credit": 1048576,
   "max_headers": 128,
   "max_header_name_bytes": 256,
   "max_header_value_bytes": 8192,
@@ -278,15 +278,15 @@
       "json": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":1,\"kind\":\"fetch_chunk\",\"re\":1,\"status\":200,\"headers\":[[\"content-type\",\"application/json\"]],\"body\":\"eyJpdGVtcyI6WzE=\"}"
     },
     {
-      "why": "fetch_chunk: a chunk spending the rest of the initial credit (5242869 bytes of 'a')",
+      "why": "fetch_chunk: a chunk spending the rest of the initial credit (1048565 bytes of 'a')",
       "from": "service",
       "json_fill": {
         "prefix": "{\"v\":1,\"attempt\":\"att_01a09fee-0a31-7a2b-8f0c-3d1e5b7c9a42\",\"seq\":2,\"kind\":\"fetch_chunk\",\"re\":1,\"status\":null,\"headers\":null,\"body\":\"",
         "repeat": "YWFh",
-        "times": 1747623,
-        "suffix": "\"}"
+        "times": 349521,
+        "suffix": "YWE=\"}"
       },
-      "encoded_sha256": "cd476ab7e93953d48d8a0787987a9e09dee1f839e72ed987bde57bcf7db65a2b"
+      "encoded_sha256": "8816dbceb73fe4b717e91e087c2f00872f0798867d99c5a888f93153e19ad523"
     },
     {
       "why": "credit: the runner grants 1024 more bytes",
@@ -1917,7 +1917,7 @@
         "relay": true,
         "op": "take_rate",
         "args": {
-          "bucket": "http:reagent:local.vector:0.1.0"
+          "bucket": "http:r:local.vector:0.1.0"
         },
         "reason": "take_rate"
       },
@@ -1926,7 +1926,7 @@
         "relay": true,
         "op": "take_rate",
         "args": {
-          "bucket": "http:reagent:local.vector:0.1.0"
+          "bucket": "http:r:local.vector:0.1.0"
         },
         "unanswered": 64,
         "reason": "take_rate"

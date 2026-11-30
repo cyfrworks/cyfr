@@ -51,8 +51,8 @@ defmodule Arca.UnitHolderKilledTest do
   alias Arca.Storage.UnitLocator
   alias Arca.StorageUnits
 
-  @unit ["components", "catalysts", "local", "killed-fence", "1.0.0"]
-  @wasm @unit ++ ["catalyst.wasm"]
+  @unit ["entries", "local", "r", "killed-fence", "1.0.0"]
+  @wasm @unit ++ ["reagent.wasm"]
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -220,8 +220,7 @@ defmodule Arca.UnitHolderKilledTest do
     Arca.Overlay.commit_unit(
       actor,
       @unit,
-      {:files,
-       [{["cyfr-manifest.json"], ~s({"type":"catalyst","v":1})}, {["catalyst.wasm"], "V1"}]},
+      {:files, [{["cyfr-manifest.json"], ~s({"v":1})}, {["reagent.wasm"], "V1"}]},
       cap: :exempt
     )
   end

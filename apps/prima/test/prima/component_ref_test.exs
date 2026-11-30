@@ -6,314 +6,154 @@ defmodule Prima.ComponentRefTest do
 
   alias Prima.ComponentRef
 
-  # ============================================================================
-  # parse/1 — requires type prefix
-  # ============================================================================
+  doctest Prima.ComponentRef
 
-  describe "parse/1 rejects untyped refs" do
-    test "rejects bare name" do
-      assert {:error, msg} = ComponentRef.parse("my-tool")
-      assert msg =~ "type prefix"
-    end
+  @fixture Path.expand("../../../../tests/fixtures/component_refs.json", __DIR__)
 
-    test "rejects namespace.name:version without type" do
-      assert {:error, msg} = ComponentRef.parse("local.my-tool:1.0.0")
-      assert msg =~ "type prefix"
-    end
+  describe "the shared vector" do
+    test "every case reaches its verdict, and a valid one its parts" do
+      for case_ <- Jason.decode!(File.read!(@fixture))["cases"] do
+        ref = case_["ref"]
 
-    test "rejects name:version without type" do
-      assert {:error, msg} = ComponentRef.parse("my-tool:1.0.0")
-      assert msg =~ "type prefix"
-    end
+        if case_["valid"] do
+          assert {:ok, parsed} = ComponentRef.normalize_flexible(ref), ref
 
-    test "rejects colon-separated local:name:version without type" do
-      assert {:error, msg} = ComponentRef.parse("local:my-tool:1.0.0")
-      assert msg =~ "type prefix"
-    end
+          assert %ComponentRef{
+                   kind: case_["kind"],
+                   namespace: case_["namespace"],
+                   name: case_["name"],
+                   version: case_["version"]
+                 } == parsed,
+                 ref
 
-    test "rejects namespace.name without type" do
-      assert {:error, msg} = ComponentRef.parse("cyfr.stripe")
-      assert msg =~ "type prefix"
-    end
-
-    test "returns error for empty string" do
-      assert {:error, "component ref cannot be empty"} = ComponentRef.parse("")
-    end
-
-    test "returns error for whitespace-only" do
-      assert {:error, "component ref cannot be empty"} = ComponentRef.parse("   ")
-    end
-
-    test "returns error for non-string input" do
-      assert {:error, "component ref must be a string"} = ComponentRef.parse(123)
+          assert ComponentRef.to_string(parsed) == ref
+          if case_["version"], do: assert(:ok == ComponentRef.validate(ref), ref)
+        else
+          assert {:error, _} = ComponentRef.normalize_flexible(ref), ref
+          assert {:error, _} = ComponentRef.validate(ref), ref
+        end
+      end
     end
   end
 
-  # ============================================================================
-  # parse/1 — typed refs
-  # ============================================================================
-
-  describe "parse/1 typed" do
-    test "parses typed canonical: catalyst:namespace.name:version" do
-      assert {:ok,
-              %ComponentRef{
-                type: "catalyst",
-                namespace: "local",
-                name: "claude",
-                version: "0.1.0"
-              }} =
-               ComponentRef.parse("catalyst:local.claude:0.1.0")
+  describe "the kind" do
+    test "is one letter, r or t" do
+      assert ComponentRef.kinds() == ["r", "t"]
+      assert {:ok, %ComponentRef{kind: "r"}} = ComponentRef.parse("r:local.files:1.0.0")
+      assert {:ok, %ComponentRef{kind: "t"}} = ComponentRef.parse("t:local.canvas")
     end
 
-    test "parses typed canonical: reagent:namespace.name:version" do
-      assert {:ok,
-              %ComponentRef{
-                type: "reagent",
-                namespace: "cyfr",
-                name: "sentiment",
-                version: "1.0.0"
-              }} =
-               ComponentRef.parse("reagent:cyfr.sentiment:1.0.0")
+    test "a long form is refused with the one-letter spelling" do
+      for long <- ~w(reagent tincture catalyst formula component) do
+        assert {:error, message} = ComponentRef.parse("#{long}:local.x:1.0.0")
+        assert message =~ "#{long} is not a kind"
+        assert message =~ "(r:local.x:1.0.0)"
+      end
     end
 
-    test "parses typed canonical: formula:namespace.name:version" do
-      assert {:ok,
-              %ComponentRef{
-                type: "formula",
-                namespace: "local",
-                name: "list-models",
-                version: "0.1.0"
-              }} =
-               ComponentRef.parse("formula:local.list-models:0.1.0")
+    test "the old shorthands are refused" do
+      for gone <- ~w(c f R T) do
+        assert {:error, message} = ComponentRef.parse("#{gone}:local.x:1.0.0")
+        assert message =~ "#{gone} is not a kind"
+      end
     end
 
-    test "parses shorthand c: as catalyst" do
-      assert {:ok,
-              %ComponentRef{
-                type: "catalyst",
-                namespace: "local",
-                name: "claude",
-                version: "0.1.0"
-              }} =
-               ComponentRef.parse("c:local.claude:0.1.0")
+    test "s: is reserved for scrolls" do
+      assert {:error, message} = ComponentRef.parse("s:local.notes")
+      assert message =~ "reserved for scrolls"
+      assert {:error, _} = ComponentRef.validate("s:local.notes:1.0.0")
     end
 
-    test "parses shorthand r: as reagent" do
-      assert {:ok,
-              %ComponentRef{type: "reagent", namespace: "local", name: "parser", version: "1.0.0"}} =
-               ComponentRef.parse("r:local.parser:1.0.0")
+    test "a reference without its kind is refused" do
+      for kindless <- ["local.x:1.0.0", "local.x", "x", "x:1.0.0"] do
+        assert {:error, message} = ComponentRef.parse(kindless), kindless
+        assert message =~ "begins with", kindless
+      end
     end
 
-    test "parses shorthand f: as formula" do
-      assert {:ok,
-              %ComponentRef{
-                type: "formula",
-                namespace: "local",
-                name: "list-models",
-                version: "0.1.0"
-              }} =
-               ComponentRef.parse("f:local.list-models:0.1.0")
+    test "an empty reference and a non-string are refused" do
+      assert {:error, "a reference cannot be empty"} = ComponentRef.parse("")
+      assert {:error, "a reference cannot be empty"} = ComponentRef.parse("   ")
+      assert {:error, "a reference must be a string"} = ComponentRef.parse(nil)
+      assert {:error, "a reference must be a string"} = ComponentRef.validate(42)
     end
 
-    test "parses typed versionless ref" do
-      assert {:ok,
-              %ComponentRef{type: "catalyst", namespace: "local", name: "claude", version: nil}} =
-               ComponentRef.parse("c:local.claude")
+    test "validate_kind/1 takes the letter alone" do
+      assert :ok = ComponentRef.validate_kind("r")
+      assert :ok = ComponentRef.validate_kind("t")
+
+      for other <- ["reagent", "s", "agent", "", nil, :r] do
+        assert {:error, _} = ComponentRef.validate_kind(other), inspect(other)
+      end
     end
 
-    test "parses semver with prerelease" do
-      assert {:ok,
-              %ComponentRef{
-                type: "catalyst",
-                namespace: "local",
-                name: "my-tool",
-                version: "1.0.0-beta.1"
-              }} =
-               ComponentRef.parse("c:local.my-tool:1.0.0-beta.1")
-    end
-
-    test "parses semver with build metadata" do
-      assert {:ok,
-              %ComponentRef{
-                type: "catalyst",
-                namespace: "local",
-                name: "my-tool",
-                version: "1.0.0+build.123"
-              }} =
-               ComponentRef.parse("c:local.my-tool:1.0.0+build.123")
-    end
-
-    test "trims whitespace on typed ref" do
-      assert {:ok,
-              %ComponentRef{
-                type: "catalyst",
-                namespace: "local",
-                name: "claude",
-                version: "0.1.0"
-              }} =
-               ComponentRef.parse("  c:local.claude:0.1.0  ")
+    test "a reagent and a tincture may share a name" do
+      {:ok, reagent} = ComponentRef.parse("r:alice.weather")
+      {:ok, tincture} = ComponentRef.parse("t:alice.weather")
+      assert {reagent.namespace, reagent.name} == {tincture.namespace, tincture.name}
+      refute ComponentRef.to_name_ref(reagent) == ComponentRef.to_name_ref(tincture)
     end
   end
 
-  # ============================================================================
-  # to_string/1
-  # ============================================================================
+  describe "a grant source" do
+    test "an agent ref parses at a name, and is no entry" do
+      assert {:ok, %ComponentRef{kind: "agent", namespace: "local", name: "aqua", version: nil}} =
+               ComponentRef.normalize_flexible("agent:local.aqua")
 
-  describe "to_string/1" do
-    test "formats typed canonical string" do
-      ref = %ComponentRef{type: "catalyst", namespace: "local", name: "claude", version: "0.1.0"}
-      assert "catalyst:local.claude:0.1.0" = ComponentRef.to_string(ref)
+      assert ComponentRef.source_kinds() == ["agent"]
+      assert ComponentRef.kind_prefix?("agent")
+      assert {:error, _} = ComponentRef.validate("agent:local.aqua:1.0.0")
+      assert {:error, _} = ComponentRef.normalize_flexible("agent:local.aqua:1.0.0")
     end
 
-    test "String.Chars protocol works typed" do
-      ref = %ComponentRef{type: "reagent", namespace: "cyfr", name: "sentiment", version: "1.0.0"}
-      assert "reagent:cyfr.sentiment:1.0.0" = "#{ref}"
-    end
-
-    test "typed ref with nil version omits version" do
-      ref = %ComponentRef{type: "catalyst", namespace: "local", name: "claude", version: nil}
-      assert "catalyst:local.claude" = ComponentRef.to_string(ref)
-    end
-
-    test "String.Chars protocol with nil version" do
-      ref = %ComponentRef{type: "catalyst", namespace: "local", name: "claude", version: nil}
-      assert "catalyst:local.claude" = "#{ref}"
+    test "kind_prefix?/1 knows the entry kinds and the source kind, nothing else" do
+      assert ComponentRef.kind_prefix?("r")
+      assert ComponentRef.kind_prefix?("t")
+      refute ComponentRef.kind_prefix?("s")
+      refute ComponentRef.kind_prefix?("reagent")
+      refute ComponentRef.kind_prefix?(nil)
     end
   end
 
-  # ============================================================================
-  # validate/1
-  # ============================================================================
-
-  describe "validate/1" do
-    test "rejects untyped refs" do
-      assert {:error, msg} = ComponentRef.validate("local.my-tool:1.0.0")
-      assert msg =~ "type prefix"
+  describe "to_string/1, build/4 and to_name_ref/1" do
+    test "write the canonical text" do
+      ref = %ComponentRef{kind: "r", namespace: "local", name: "files", version: "1.0.0"}
+      assert ComponentRef.to_string(ref) == "r:local.files:1.0.0"
+      assert "#{ref}" == "r:local.files:1.0.0"
+      assert ComponentRef.to_string(%{ref | version: nil}) == "r:local.files"
+      assert ComponentRef.build("t", "stripe.com", "widget") == "t:stripe.com.widget"
+      assert ComponentRef.build("r", "local", "files", "1.0.0") == "r:local.files:1.0.0"
+      assert ComponentRef.to_name_ref(ref) == "r:local.files"
+      assert {:ok, "t:local.canvas"} = ComponentRef.to_name_ref("t:local.canvas:0.7.0")
+      assert {:error, _} = ComponentRef.to_name_ref("local.canvas:0.7.0")
     end
 
-    test "valid typed ref" do
-      assert :ok = ComponentRef.validate("catalyst:local.my-tool:1.0.0")
-    end
-
-    test "valid typed shorthand ref" do
-      assert :ok = ComponentRef.validate("c:local.my-tool:1.0.0")
-    end
-
-    test "rejects bare name" do
-      assert {:error, _} = ComponentRef.validate("my-tool")
-    end
-
-    test "rejects empty" do
-      assert {:error, _} = ComponentRef.validate("")
-    end
-
-    test "rejects invalid name starting with hyphen" do
-      assert {:error, _} = ComponentRef.validate("c:local.-invalid:1.0.0")
-    end
-
-    test "rejects name that is too long" do
-      long_name = String.duplicate("a", 65)
-      assert {:error, msg} = ComponentRef.validate("c:local.#{long_name}:1.0.0")
-      assert msg =~ "name must be at most 64 characters"
-    end
-
-    test "rejects invalid version" do
-      assert {:error, msg} = ComponentRef.validate("c:local.my-tool:not-semver")
-      assert msg =~ "version must be valid semver"
-    end
-
-    test "rejects a literal 'latest' version token" do
-      assert {:error, msg} = ComponentRef.validate("c:local.my-tool:latest")
-      assert msg =~ "'latest' is not a version"
-    end
-
-    test "rejects non-string input" do
-      assert {:error, _} = ComponentRef.validate(nil)
-    end
-
-    test "rejects invalid type" do
-      assert {:error, msg} = ComponentRef.validate_type("invalid")
-      assert msg =~ "invalid component type"
+    test "parse and to_string round-trip, trimming" do
+      for ref <- ~w(r:local.a:1.0.0 t:stripe.com.api:0.1.0-beta.1 r:alice.b t:a.b:1.0.0+build.1) do
+        assert {:ok, parsed} = ComponentRef.parse("  #{ref}\n")
+        assert ComponentRef.to_string(parsed) == ref
+      end
     end
   end
 
-  # ============================================================================
-  # validate_type/1
-  # ============================================================================
-
-  describe "validate_type/1" do
-    test "rejects nil" do
-      assert {:error, msg} = ComponentRef.validate_type(nil)
-      assert msg =~ "component type is required"
+  describe "the version segment" do
+    test "'latest' is not a version: the segment is left out instead" do
+      assert {:error, message} = ComponentRef.parse("r:local.x:latest")
+      assert message =~ "leave the version out"
     end
 
-    test "accepts catalyst" do
-      assert :ok = ComponentRef.validate_type("catalyst")
+    test "a pinned reference must be strict semver" do
+      assert :ok = ComponentRef.validate("r:local.x:1.0.0-rc.1+build.7")
+      assert {:error, _} = ComponentRef.validate("r:local.x:v1.0.0")
+      assert {:error, _} = ComponentRef.validate("r:local.x:01.0.0")
+      assert {:error, _} = ComponentRef.validate("r:local.x")
     end
 
-    test "accepts reagent" do
-      assert :ok = ComponentRef.validate_type("reagent")
-    end
-
-    test "accepts formula" do
-      assert :ok = ComponentRef.validate_type("formula")
-    end
-
-    test "rejects unknown type" do
-      assert {:error, _} = ComponentRef.validate_type("widget")
+    test "normalize_flexible/1 checks the name and namespace of a reference at a name" do
+      assert {:error, _} = ComponentRef.normalize_flexible("r:local.-x")
+      assert {:error, _} = ComponentRef.normalize_flexible("r:@alice.x")
     end
   end
-
-  # ============================================================================
-  # type_prefix?/1 and expand_type_shorthand/1
-  # ============================================================================
-
-  describe "type helpers" do
-    test "type_prefix? recognizes full names" do
-      assert ComponentRef.type_prefix?("catalyst")
-      assert ComponentRef.type_prefix?("reagent")
-      assert ComponentRef.type_prefix?("formula")
-    end
-
-    test "type_prefix? recognizes shorthands" do
-      assert ComponentRef.type_prefix?("c")
-      assert ComponentRef.type_prefix?("r")
-      assert ComponentRef.type_prefix?("f")
-    end
-
-    test "an agent ref parses as a source that is no component type" do
-      assert ComponentRef.type_prefix?("agent")
-      assert ComponentRef.source_types() == ["agent"]
-
-      assert {:ok, %ComponentRef{type: "agent", namespace: "local", name: "aqua", version: nil}} =
-               ComponentRef.parse("agent:local.aqua")
-
-      assert ComponentRef.to_name_ref("agent:local.artisan") == {:ok, "agent:local.artisan"}
-      refute "agent" in ComponentRef.valid_types()
-      refute "agent" in ComponentRef.executable_types()
-      assert {:error, _} = ComponentRef.validate_type("agent")
-    end
-
-    test "type_prefix? rejects non-types" do
-      refute ComponentRef.type_prefix?("local")
-      refute ComponentRef.type_prefix?("my-tool")
-    end
-
-    test "expand_type_shorthand expands shorthands" do
-      assert "catalyst" = ComponentRef.expand_type_shorthand("c")
-      assert "reagent" = ComponentRef.expand_type_shorthand("r")
-      assert "formula" = ComponentRef.expand_type_shorthand("f")
-    end
-
-    test "expand_type_shorthand passes through full names" do
-      assert "catalyst" = ComponentRef.expand_type_shorthand("catalyst")
-      assert "reagent" = ComponentRef.expand_type_shorthand("reagent")
-    end
-  end
-
-  # ============================================================================
-  # validate_name/1
-  # ============================================================================
 
   describe "validate_name/1" do
     test "accepts valid names" do
@@ -408,110 +248,6 @@ defmodule Prima.ComponentRefTest do
   # ============================================================================
   # Round-trip
   # ============================================================================
-
-  describe "round-trip" do
-    test "typed ref round-trip" do
-      original = "catalyst:local.claude:0.1.0"
-      {:ok, parsed} = ComponentRef.parse(original)
-      canonical = ComponentRef.to_string(parsed)
-      assert canonical == original
-      {:ok, reparsed} = ComponentRef.parse(canonical)
-      assert reparsed == parsed
-    end
-
-    test "typed shorthand normalizes through round-trip" do
-      {:ok, parsed} = ComponentRef.parse("c:local.claude:0.1.0")
-      canonical = ComponentRef.to_string(parsed)
-      assert canonical == "catalyst:local.claude:0.1.0"
-      {:ok, reparsed} = ComponentRef.parse(canonical)
-      assert reparsed == parsed
-    end
-
-    test "version-less round-trip" do
-      {:ok, parsed} = ComponentRef.parse("catalyst:local.claude")
-      assert parsed.version == nil
-      canonical = ComponentRef.to_string(parsed)
-      assert canonical == "catalyst:local.claude"
-      {:ok, reparsed} = ComponentRef.parse(canonical)
-      assert reparsed == parsed
-    end
-  end
-
-  # ============================================================================
-  # normalize_flexible/1
-  # ============================================================================
-
-  describe "normalize_flexible/1" do
-    test "allows typed ref with version" do
-      assert {:ok,
-              %ComponentRef{
-                type: "catalyst",
-                namespace: "local",
-                name: "claude",
-                version: "0.1.0"
-              }} =
-               ComponentRef.normalize_flexible("c:local.claude:0.1.0")
-    end
-
-    test "allows typed ref without version (nil)" do
-      assert {:ok,
-              %ComponentRef{type: "catalyst", namespace: "local", name: "claude", version: nil}} =
-               ComponentRef.normalize_flexible("c:local.claude")
-    end
-
-    test "expands type shorthand" do
-      assert {:ok, %ComponentRef{type: "reagent"}} =
-               ComponentRef.normalize_flexible("r:local.sentiment")
-
-      assert {:ok, %ComponentRef{type: "formula"}} =
-               ComponentRef.normalize_flexible("f:local.pipeline")
-    end
-
-    test "rejects untyped refs" do
-      assert {:error, msg} = ComponentRef.normalize_flexible("local.claude:0.1.0")
-      assert msg =~ "type prefix"
-    end
-
-    test "rejects bare names" do
-      assert {:error, msg} = ComponentRef.normalize_flexible("claude")
-      assert msg =~ "type prefix"
-    end
-
-    test "validates name and namespace" do
-      assert {:error, _} = ComponentRef.normalize_flexible("c:AB.claude")
-      assert {:error, _} = ComponentRef.normalize_flexible("c:local.AB-CAPS")
-    end
-  end
-
-  describe "the version segment has one spelling" do
-    test "'latest' is not a version token — omit the segment instead" do
-      assert {:error, _} = ComponentRef.parse("c:local.claude:latest")
-    end
-  end
-
-  # ============================================================================
-  # to_name_ref/1
-  # ============================================================================
-
-  describe "to_name_ref/1" do
-    test "strips version from struct" do
-      ref = %ComponentRef{type: "catalyst", namespace: "local", name: "claude", version: "0.1.0"}
-      assert "catalyst:local.claude" = ComponentRef.to_name_ref(ref)
-    end
-
-    test "strips version from string" do
-      assert {:ok, "catalyst:local.claude"} =
-               ComponentRef.to_name_ref("catalyst:local.claude:0.1.0")
-    end
-
-    test "strips version from shorthand string" do
-      assert {:ok, "catalyst:local.claude"} = ComponentRef.to_name_ref("c:local.claude:0.1.0")
-    end
-
-    test "returns error for invalid ref" do
-      assert {:error, _} = ComponentRef.to_name_ref("")
-    end
-  end
 
   describe "validate_namespace/1 — personal shape" do
     test "accepts GitHub-style bare slugs" do
@@ -625,30 +361,30 @@ defmodule Prima.ComponentRefTest do
   end
 
   describe "parse/1 — three-shape namespaces round-trip" do
-    test "personal: c:alice.foo:0.1.0" do
+    test "personal: r:alice.foo:0.1.0" do
       assert {:ok, %ComponentRef{namespace: "alice", name: "foo", version: "0.1.0"}} =
-               ComponentRef.parse("c:alice.foo:0.1.0")
+               ComponentRef.parse("r:alice.foo:0.1.0")
     end
 
-    test "publisher: c:stripe.com.api:0.1.0 — last-dot split separates namespace and name" do
+    test "publisher: r:stripe.com.api:0.1.0 — last-dot split separates namespace and name" do
       assert {:ok, %ComponentRef{namespace: "stripe.com", name: "api", version: "0.1.0"}} =
-               ComponentRef.parse("c:stripe.com.api:0.1.0")
+               ComponentRef.parse("r:stripe.com.api:0.1.0")
     end
 
-    test "publisher multi-label: c:api.stripe.com.widget:1.0.0" do
+    test "publisher multi-label: r:api.stripe.com.widget:1.0.0" do
       assert {:ok, %ComponentRef{namespace: "api.stripe.com", name: "widget", version: "1.0.0"}} =
-               ComponentRef.parse("c:api.stripe.com.widget:1.0.0")
+               ComponentRef.parse("r:api.stripe.com.widget:1.0.0")
     end
 
-    test "reserved: c:local.foo:0.1.0" do
+    test "reserved: r:local.foo:0.1.0" do
       assert {:ok, %ComponentRef{namespace: "local", name: "foo", version: "0.1.0"}} =
-               ComponentRef.parse("c:local.foo:0.1.0")
+               ComponentRef.parse("r:local.foo:0.1.0")
     end
 
     test "rejects @ in ref" do
       # `@alice.foo` is a personal namespace `@alice` which is invalid.
       # After parse, namespace="@alice" fails validate_namespace.
-      assert {:ok, parsed} = ComponentRef.parse("c:@alice.foo:0.1.0")
+      assert {:ok, parsed} = ComponentRef.parse("r:@alice.foo:0.1.0")
       assert {:error, msg} = ComponentRef.validate(ComponentRef.to_string(parsed))
       assert msg =~ "@"
     end
@@ -656,7 +392,7 @@ defmodule Prima.ComponentRefTest do
     test "version-first-colon does not leak — publisher.name:version parses correctly" do
       # Split on the last colon to preserve the version segment.
       assert {:ok, %ComponentRef{version: "0.1.0-beta.1"}} =
-               ComponentRef.parse("c:stripe.com.api:0.1.0-beta.1")
+               ComponentRef.parse("r:stripe.com.api:0.1.0-beta.1")
     end
   end
 

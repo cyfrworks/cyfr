@@ -3,15 +3,14 @@
 
 defmodule Prima.WitResponseVectorsTest do
   @moduledoc """
-  The guest error envelope and a refusal's guest sentence reproduce the
-  shared vectors (`tests/fixtures/guest_error.json`, which
-  `Cyfr.DocsDriftTest` checks component-guide.md against and Locus's
-  formula handler test plays): every `encode_error` and `safe_encode` case
-  answers its envelope, a value that cannot be encoded answers the
-  fallback's exact text, every setup or consent refusal analyzes to its
-  case's remediation, and every `render` case renders its sentence, or
-  nothing for a term the vocabulary does not know. Every case is matched
-  whole, so a case of another shape fails rather than going unread.
+  A `push_deltas` reply and a refusal's guest sentence reproduce the
+  shared vectors (`tests/fixtures/guest_error.json`): every `encode_error`
+  and `safe_encode` case answers its reply, a value that cannot be encoded
+  answers the fallback's exact text, every setup or consent refusal
+  analyzes to its case's remediation, and every `render` case renders its
+  sentence, or nothing for a term the vocabulary does not know. Every case
+  is matched whole, so a case of another shape fails rather than going
+  unread.
   """
 
   use ExUnit.Case, async: true
@@ -25,13 +24,12 @@ defmodule Prima.WitResponseVectorsTest do
   # Every atom the vectors name, a term's or an encode_error type's: a
   # vector naming another fails until this roster names it too.
   @atoms Map.new(
-           ~w(busy cancelled consent_required control_plane_lost enospc error failed
+           ~w(busy cancelled consent_required control_plane_lost error failed
               guest_error invalid_objects lost message_too_long
               no_grant not_found not_member not_set_up ok oops revoked setup_required shape_moved
               some_internal_state
               stale_revision timeout type unavailable
-              dispatch_error domain_blocked http_error request_failed
-              resource_limit storage_error storage_unavailable stream_error unknown)a,
+              dispatch_error invalid_request resource_limit)a,
            &{Atom.to_string(&1), &1}
          )
 
@@ -80,19 +78,18 @@ defmodule Prima.WitResponseVectorsTest do
   end
 
   test "the envelope and the fallback agree with each other" do
-    %{"member" => member, "fields" => fields, "setup_member" => setup_member} =
-      @vectors["envelope"]
+    assert %{"member" => member, "fields" => fields} = envelope = @vectors["envelope"]
+    assert map_size(envelope) == 2
 
     %{"json" => json, "answer" => answer} = @vectors["fallback"]
 
     assert Jason.decode!(json) == answer
     assert [^member] = Map.keys(answer)
     assert Enum.sort(Map.keys(answer[member])) == Enum.sort(fields)
-    refute setup_member in fields
   end
 
   test "encode_error answers every case's envelope, for a type given as a string or an atom" do
-    for vector <- cases!("encode_error", 10, ~w(why type message answer)) do
+    for vector <- cases!("encode_error", 7, ~w(why type message answer)) do
       %{"why" => why, "type" => type, "message" => message, "answer" => answer} = vector
 
       for type <- [type, atom!(type)] do
@@ -104,7 +101,7 @@ defmodule Prima.WitResponseVectorsTest do
   test "every encode_error answer is the envelope and nothing else" do
     %{"member" => member, "fields" => fields} = @vectors["envelope"]
 
-    for vector <- cases!("encode_error", 10, ~w(why type message answer)) do
+    for vector <- cases!("encode_error", 7, ~w(why type message answer)) do
       %{"why" => why, "answer" => answer} = vector
       %{^member => error} = envelope = expected(answer)
       assert Map.keys(envelope) == [member], why
@@ -114,7 +111,7 @@ defmodule Prima.WitResponseVectorsTest do
   end
 
   test "safe_encode answers every case's JSON, or the fallback when it cannot encode" do
-    cases = cases!("safe_encode", 4, ~w(why data answer))
+    cases = cases!("safe_encode", 3, ~w(why data answer))
     assert Enum.any?(cases, &(&1["answer"] == "fallback"))
     assert Enum.any?(cases, &(&1["answer"] != "fallback"))
 
@@ -124,29 +121,13 @@ defmodule Prima.WitResponseVectorsTest do
     end
   end
 
-  test "a setup or consent refusal analyzes to its case's remediation, the setup envelope's third member" do
-    %{"member" => member, "fields" => fields, "setup_member" => setup_member} =
-      @vectors["envelope"]
-
-    for vector <- cases!("setup_required", 2, ~w(why reason remediation message answer)) do
-      %{
-        "why" => why,
-        "reason" => reason,
-        "remediation" => remediation,
-        "message" => message,
-        "answer" => answer
-      } = vector
+  test "a setup or consent refusal analyzes to its case's remediation, beside its sentence" do
+    for vector <- cases!("setup_required", 2, ~w(why reason remediation message)) do
+      %{"why" => why, "reason" => reason, "remediation" => remediation, "message" => message} =
+        vector
 
       assert Remediation.analyze(term(reason)) == {:setup_required, remediation}, why
-
-      assert answer == %{
-               member => %{
-                 Enum.at(fields, 0) => "setup_required",
-                 Enum.at(fields, 1) => message,
-                 setup_member => remediation
-               }
-             },
-             why
+      assert is_binary(message) and message != "", why
     end
   end
 

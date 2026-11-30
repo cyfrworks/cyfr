@@ -5,7 +5,7 @@ defmodule Arca.Storage.UnitLocator do
   @moduledoc """
   How an overlaid root's shadow units are shaped — answered from the path
   grammar alone, by the domain module that owns the root's spelling
-  (`Compendium.ComponentPath` for `components/`, `Compendium.AquaPath` for
+  (`Compendium.ComponentPath` for `entries/`, `Compendium.AquaPath` for
   `aqua/`), so `Arca` never gains a compile edge on Compendium.
 
   The locators are one installed registry, a map from each overlaid root
@@ -21,7 +21,7 @@ defmodule Arca.Storage.UnitLocator do
     * `{:file, unit}` — the path is at or below a file-shaped unit (the
       unit IS one file — an aqua agent);
     * `{:dir, unit, sentinel}` — the path is at or below a directory
-      unit whose named sentinel file marks a completed copy (a component
+      unit whose named sentinel file marks a completed copy (an entry's
       version directory, an aqua skill).
 
   Pure — no I/O, no context. The shape must be answerable before any file

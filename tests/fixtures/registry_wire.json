@@ -260,15 +260,15 @@
       "status": 404
     }
   ],
-  "comment": "The vectors pinning Prima.RegistryRequest (cyfr-registry-request/v2) and Prima.HandleAnswer (cyfr-handle/v1), read by CYFR and by the registry at cyfr.run. Every side derives each Ed25519 public key from its seed and each P-256 point from its private scalar; walks the identity entries (cyfr-identity/v2, as identity.json pins them) to each head, reproducing its identifier, directory, head, seq, keys and recovery set; re-signs every request whose signer is an Ed25519 key and reproduces its sig byte for byte, and its bytes as the JCS form of the request (a passkey's assertion is randomised and is verified, never re-signed); verifies each verify case's bytes (the named request's JCS bytes, padded with trailing spaces to pad_with_spaces_to when present) as the registry named (its host and the directory it is configured with, which every identity it accepts names) at now_ms (Unix milliseconds) under the named head, reaching the result or the refusal; does the same with each refusal's input (request, sent as its JSON, or raw, sent as those exact bytes; a request whose signer is null was altered after signing or is not signed at all); holds each handle and publisher spelling under slugs to the grammar of a handle.claim or publisher.claim body; and parses each answer's bytes for the handle and registry asked, reaching its result, which encodes back to those bytes, or its refusal. Refusals are checked in the order: size, JSON, exact keys and their types; protocol; registry; operation and body; expiry; the head's identifier; the head's directory; signature. The signature step refuses bad_signature for a signer the head does not list (a kid, or recovery:<kid> for a recovery key), a sig of the other algorithm's shape (Ed25519: unpadded base64url of 64 bytes over the JCS bytes without sig; a passkey: {authenticator_data, client_data, signature} whose challenge is SHA-256 of those bytes, at the directory's origin and host, user presence and verification set), or a signature that does not verify. A request expires at expires_at and may expire at most 360000 ms after the clock. JCS has no null, and a null anywhere is refused. Under codes, every refusal of the protocol and of the handle answer: CYFR's name, the code the registry writes in its error envelope {\"errors\":[{\"code\",\"message\"}]} and the HTTP status; every refusal named under verify, refusals, envelopes and answers is one of them. Each envelope's bytes read back to the refusal named, or are refused as malformed_answer; an answer's bytes that are an envelope read back to its refusal. An envelope's first error carries a string message, and a null anywhere in an envelope is refused. A request is at most 16384 bytes as sent; one whose escaped content passes that bound is refused by its signer as by the registry. Under components, the component API between CYFR's registry client and cyfr.run's /v1/components and /v1/abuse-reports routes, a case each: call names the client's function and args its arguments after the context and before the bearer (null for a case only the registry is sent); request is what goes on the wire (method, path, the query pairs in order, the namespace whose push token it carries or null for none, and the JSON body or null); answer is the status and JSON body the registry writes for it, each listing entry and component the row its store holds; result is what the call returns, a listing's entries reduced to the fields CYFR keeps with publisher beside namespace_slug, or {error, message}: the refusal's reason, and the registry's own sentence where CYFR carries it. These refusals are the registry's REST codes, not codes'. A case proves that the registry's router and handlers write its status and body from its rows and ask the store with the request's values, and each listing row carries every filter its request names; which rows a database selects is left to the registry's store tests.",
-  "components": [
+  "comment": "The vectors pinning Prima.RegistryRequest (cyfr-registry-request/v2) and Prima.HandleAnswer (cyfr-handle/v1), read by CYFR and by the registry at cyfr.run. Every side derives each Ed25519 public key from its seed and each P-256 point from its private scalar; walks the identity entries (cyfr-identity/v2, as identity.json pins them) to each head, reproducing its identifier, directory, head, seq, keys and recovery set; re-signs every request whose signer is an Ed25519 key and reproduces its sig byte for byte, and its bytes as the JCS form of the request (a passkey's assertion is randomised and is verified, never re-signed); verifies each verify case's bytes (the named request's JCS bytes, padded with trailing spaces to pad_with_spaces_to when present) as the registry named (its host and the directory it is configured with, which every identity it accepts names) at now_ms (Unix milliseconds) under the named head, reaching the result or the refusal; does the same with each refusal's input (request, sent as its JSON, or raw, sent as those exact bytes; a request whose signer is null was altered after signing or is not signed at all); holds each handle and publisher spelling under slugs to the grammar of a handle.claim or publisher.claim body; and parses each answer's bytes for the handle and registry asked, reaching its result, which encodes back to those bytes, or its refusal. Refusals are checked in the order: size, JSON, exact keys and their types; protocol; registry; operation and body; expiry; the head's identifier; the head's directory; signature. The signature step refuses bad_signature for a signer the head does not list (a kid, or recovery:<kid> for a recovery key), a sig of the other algorithm's shape (Ed25519: unpadded base64url of 64 bytes over the JCS bytes without sig; a passkey: {authenticator_data, client_data, signature} whose challenge is SHA-256 of those bytes, at the directory's origin and host, user presence and verification set), or a signature that does not verify. A request expires at expires_at and may expire at most 360000 ms after the clock. JCS has no null, and a null anywhere is refused. Under codes, every refusal of the protocol and of the handle answer: CYFR's name, the code the registry writes in its error envelope {\"errors\":[{\"code\",\"message\"}]} and the HTTP status; every refusal named under verify, refusals, envelopes and answers is one of them. Each envelope's bytes read back to the refusal named, or are refused as malformed_answer; an answer's bytes that are an envelope read back to its refusal. An envelope's first error carries a string message, and a null anywhere in an envelope is refused. A request is at most 16384 bytes as sent; one whose escaped content passes that bound is refused by its signer as by the registry. Under entries, the entry API between CYFR's registry client and cyfr.run's /v1/entries and /v1/abuse-reports routes (one segment order, /v1/entries/{namespace}/{kind}/{name}[/{version}[/deprecate]], the kind a letter, r or t), a case each: call names the client's function and args its arguments after the context and before the bearer (null for a case only the registry is sent); request is what goes on the wire (method, path, the query pairs in order, the namespace whose push token it carries or null for none, and the JSON body or null); answer is the status and JSON body the registry writes for it, each listing entry and entry the row its store holds; result is what the call returns, a listing's entries reduced to the fields CYFR keeps with publisher beside namespace_slug, or {error, message}: the refusal's reason, and the registry's own sentence where CYFR carries it. These refusals are the registry's REST codes, not codes'. A case proves that the registry's router and handlers write its status and body from its rows and ask the store with the request's values, and each listing row carries every filter its request names; which rows a database selects is left to the registry's store tests.",
+  "entries": [
     {
       "answer": {
         "body": {
-          "components": [
+          "entries": [
             {
               "category": "utilities",
-              "component_type": "reagent",
+              "kind": "r",
               "description": "Greets a city by name",
               "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
               "downloads": 3,
@@ -288,7 +288,7 @@
             },
             {
               "category": "utilities",
-              "component_type": "reagent",
+              "kind": "r",
               "description": "Greets a city by name",
               "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
               "downloads": 3,
@@ -315,32 +315,32 @@
       "args": [
         {
           "namespace": "uj-saskia",
-          "type": "reagent"
+          "kind": "r"
         }
       ],
       "call": "discover",
-      "name": "a listing by namespace and type",
+      "name": "a listing by namespace and kind",
       "request": {
         "body": null,
         "method": "GET",
-        "path": "/v1/components",
+        "path": "/v1/entries",
         "query": [
           [
             "namespace",
             "uj-saskia"
           ],
           [
-            "type",
-            "reagent"
+            "kind",
+            "r"
           ]
         ],
         "token_namespace": null
       },
       "result": {
-        "components": [
+        "entries": [
           {
             "category": "utilities",
-            "component_type": "reagent",
+            "kind": "r",
             "description": "Greets a city by name",
             "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
             "id": "0b9d6c1e-1f4a-4c55-8a71-3e2f9c0d1a02",
@@ -358,7 +358,7 @@
           },
           {
             "category": "utilities",
-            "component_type": "reagent",
+            "kind": "r",
             "description": "Greets a city by name",
             "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
             "id": "0b9d6c1e-1f4a-4c55-8a71-3e2f9c0d1a01",
@@ -382,7 +382,7 @@
     {
       "answer": {
         "body": {
-          "components": [],
+          "entries": [],
           "total": 0
         },
         "status": 200
@@ -390,7 +390,7 @@
       "args": [
         {
           "namespace": "uj-wren",
-          "type": "reagent"
+          "kind": "r"
         }
       ],
       "call": "discover",
@@ -398,31 +398,31 @@
       "request": {
         "body": null,
         "method": "GET",
-        "path": "/v1/components",
+        "path": "/v1/entries",
         "query": [
           [
             "namespace",
             "uj-wren"
           ],
           [
-            "type",
-            "reagent"
+            "kind",
+            "r"
           ]
         ],
         "token_namespace": null
       },
       "result": {
-        "components": [],
+        "entries": [],
         "total": 0
       }
     },
     {
       "answer": {
         "body": {
-          "components": [
+          "entries": [
             {
               "category": "utilities",
-              "component_type": "reagent",
+              "kind": "r",
               "description": "Greets a city by name",
               "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
               "downloads": 3,
@@ -456,7 +456,7 @@
             "greeting",
             "city"
           ],
-          "type": "reagent"
+          "kind": "r"
         }
       ],
       "call": "search",
@@ -464,15 +464,15 @@
       "request": {
         "body": null,
         "method": "GET",
-        "path": "/v1/components",
+        "path": "/v1/entries",
         "query": [
           [
             "q",
             "greeting"
           ],
           [
-            "type",
-            "reagent"
+            "kind",
+            "r"
           ],
           [
             "category",
@@ -502,10 +502,10 @@
         "token_namespace": null
       },
       "result": {
-        "components": [
+        "entries": [
           {
             "category": "utilities",
-            "component_type": "reagent",
+            "kind": "r",
             "description": "Greets a city by name",
             "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
             "id": "0b9d6c1e-1f4a-4c55-8a71-3e2f9c0d1a02",
@@ -542,7 +542,7 @@
       "request": {
         "body": null,
         "method": "GET",
-        "path": "/v1/components",
+        "path": "/v1/entries",
         "query": [
           [
             "publisher",
@@ -560,7 +560,7 @@
       "answer": {
         "body": {
           "category": "utilities",
-          "component_type": "reagent",
+          "kind": "r",
           "description": "Greets a city by name",
           "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
           "downloads": 3,
@@ -584,23 +584,23 @@
         "status": 200
       },
       "args": [
-        "reagent",
+        "r",
         "uj-saskia",
         "city-greeting",
         "0.2.0"
       ],
       "call": "get_component",
-      "name": "a component's detail at a version",
+      "name": "an entry's detail at a version",
       "request": {
         "body": null,
         "method": "GET",
-        "path": "/v1/components/reagent/uj-saskia/city-greeting/0.2.0",
+        "path": "/v1/entries/uj-saskia/r/city-greeting/0.2.0",
         "query": [],
         "token_namespace": null
       },
       "result": {
         "category": "utilities",
-        "component_type": "reagent",
+        "kind": "r",
         "description": "Greets a city by name",
         "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
         "downloads": 3,
@@ -626,7 +626,7 @@
       "answer": {
         "body": {
           "category": "utilities",
-          "component_type": "reagent",
+          "kind": "r",
           "description": "Greets a city by name",
           "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
           "downloads": 3,
@@ -650,22 +650,22 @@
         "status": 200
       },
       "args": [
-        "reagent",
+        "r",
         "uj-saskia",
         "city-greeting"
       ],
       "call": "get_latest_component",
-      "name": "a component's latest release",
+      "name": "an entry's latest release",
       "request": {
         "body": null,
         "method": "GET",
-        "path": "/v1/components/reagent/uj-saskia/city-greeting",
+        "path": "/v1/entries/uj-saskia/r/city-greeting",
         "query": [],
         "token_namespace": null
       },
       "result": {
         "category": "utilities",
-        "component_type": "reagent",
+        "kind": "r",
         "description": "Greets a city by name",
         "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
         "downloads": 3,
@@ -692,15 +692,15 @@
         "body": {
           "errors": [
             {
-              "code": "COMPONENT_NOT_FOUND",
-              "message": "component not found"
+              "code": "ENTRY_NOT_FOUND",
+              "message": "entry not found"
             }
           ]
         },
         "status": 404
       },
       "args": [
-        "reagent",
+        "r",
         "uj-saskia",
         "city-greeting",
         "9.9.9"
@@ -710,7 +710,7 @@
       "request": {
         "body": null,
         "method": "GET",
-        "path": "/v1/components/reagent/uj-saskia/city-greeting/9.9.9",
+        "path": "/v1/entries/uj-saskia/r/city-greeting/9.9.9",
         "query": [],
         "token_namespace": null
       },
@@ -722,7 +722,7 @@
       "answer": {
         "body": {
           "category": "utilities",
-          "component_type": "reagent",
+          "kind": "r",
           "description": "Greets a city by name",
           "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
           "downloads": 3,
@@ -748,7 +748,7 @@
       },
       "args": [
         "uj-saskia",
-        "reagent",
+        "r",
         "city-greeting",
         "0.1.0",
         "use 0.2.0: speaks en, de, nl, pt"
@@ -760,13 +760,13 @@
           "reason": "use 0.2.0: speaks en, de, nl, pt"
         },
         "method": "POST",
-        "path": "/v1/components/uj-saskia/reagent/city-greeting/0.1.0/deprecate",
+        "path": "/v1/entries/uj-saskia/r/city-greeting/0.1.0/deprecate",
         "query": [],
         "token_namespace": "uj-saskia"
       },
       "result": {
         "category": "utilities",
-        "component_type": "reagent",
+        "kind": "r",
         "description": "Greets a city by name",
         "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
         "downloads": 3,
@@ -794,8 +794,8 @@
         "body": {
           "errors": [
             {
-              "code": "COMPONENT_NOT_FOUND",
-              "message": "component not found"
+              "code": "ENTRY_NOT_FOUND",
+              "message": "entry not found"
             }
           ]
         },
@@ -803,7 +803,7 @@
       },
       "args": [
         "uj-tobin",
-        "reagent",
+        "r",
         "city-greeting",
         "0.1.0",
         "use 0.2.0"
@@ -815,7 +815,7 @@
           "reason": "use 0.2.0"
         },
         "method": "POST",
-        "path": "/v1/components/uj-tobin/reagent/city-greeting/0.1.0/deprecate",
+        "path": "/v1/entries/uj-tobin/r/city-greeting/0.1.0/deprecate",
         "query": [],
         "token_namespace": "uj-tobin"
       },

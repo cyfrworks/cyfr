@@ -3,12 +3,15 @@
 
 defmodule Arca.Schemas.QuestionAnswer do
   @moduledoc """
-  A person's standing answer to one action of one component, named by its
-  publisher and name, for one caller's text (`Prima.Question.Caller`) or
-  `any`: `allow` or `deny`, until a time or, with no `until`, always. The
+  A person's standing answer to one action of one entry, named by its
+  publisher, kind and name, for one caller's text (`Prima.Question.Caller`)
+  or `any`: `allow` or `deny`, until a time or, with no `until`, always.
+  The kind is the entry's letter (`Prima.ComponentRef.kinds/0`), so an
+  answer given for `r:alice.x` never answers `t:alice.x`. The
   declaration's digest is the action's name and title it was given under,
   and `question_ref` the question it was given on, if any. The identity is
-  the athanor, person, publisher, name, action and caller (`Arca.Questions`).
+  the athanor, person, publisher, kind, name, action and caller
+  (`Arca.Questions`).
   """
 
   use Ecto.Schema
@@ -24,6 +27,7 @@ defmodule Arca.Schemas.QuestionAnswer do
     field :athanor_id, :string
     field :user_id, :string
     field :publisher, :string
+    field :kind, :string
     field :name, :string
     field :action, :string
     field :declaration_digest, :string
@@ -39,6 +43,7 @@ defmodule Arca.Schemas.QuestionAnswer do
     :athanor_id,
     :user_id,
     :publisher,
+    :kind,
     :name,
     :action,
     :declaration_digest,
@@ -55,14 +60,16 @@ defmodule Arca.Schemas.QuestionAnswer do
 
   @doc """
   The row a write holds: every column but `until` and `question_ref`
-  present, the effect in the vocabulary, the digest lowercase SHA-256
-  hexadecimal and the caller `any` or a caller's text.
+  present, the kind an entry's letter, the effect in the vocabulary, the
+  digest lowercase SHA-256 hexadecimal and the caller `any` or a caller's
+  text.
   """
   @spec changeset(map()) :: Ecto.Changeset.t()
   def changeset(attrs) do
     %__MODULE__{}
     |> cast(attrs, @fields, empty_values: [])
     |> validate_required(@fields -- [:until, :question_ref])
+    |> validate_inclusion(:kind, Prima.ComponentRef.kinds())
     |> validate_inclusion(:effect, @effects)
     |> validate_format(:declaration_digest, @digest)
     |> validate_change(:caller, fn :caller, caller ->

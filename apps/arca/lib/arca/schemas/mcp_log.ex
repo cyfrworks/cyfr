@@ -16,7 +16,7 @@ defmodule Arca.Schemas.McpLog do
 
   - `id` (PK) - This call: the decision's call id (`call_<uuid7>`).
   - `request_id` - The ingress request every call in one chain shares. Group by
-    this to see a formula's whole run: the `execution.run` that started it and
+    this to see a reagent's whole run: the `execution.run` that started it and
     each tool it reached from inside the sandbox.
   - `user_id` - User who made the request
   - `timestamp` - When the request was received

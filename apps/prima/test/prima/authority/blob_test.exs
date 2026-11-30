@@ -10,8 +10,8 @@ defmodule Prima.Authority.BlobTest do
   alias Prima.Limits
   alias Prima.Test.AuthorityFixtures, as: Fixtures
 
-  @formula "formula:local.daily-report"
-  @catalyst "catalyst:supabase.com.database"
+  @formula "r:local.daily-report"
+  @catalyst "r:supabase.com.database"
 
   defp limits_map(overrides \\ %{}) do
     Map.merge(
@@ -99,7 +99,7 @@ defmodule Prima.Authority.BlobTest do
       {:ok, blob} = golden() |> Jason.encode!() |> Blob.parse()
 
       assert blob.canonical == "jcs-1"
-      assert Map.keys(blob.nodes) |> Enum.sort() == [@catalyst, @formula]
+      assert Map.keys(blob.nodes) |> Enum.sort() == Enum.sort([@catalyst, @formula])
 
       {:ok, limits} = Blob.node_limits(blob, @formula)
       assert %Limits{timeout: "15m", max_concurrent_tasks: 30} = limits
@@ -118,8 +118,7 @@ defmodule Prima.Authority.BlobTest do
                  entry_id: "vault-1",
                  binding_digest: "sha256:aaa",
                  scope: "athanor",
-                 binding_key:
-                   "formula:local.daily-report|catalyst:supabase.com.database|source|default",
+                 binding_key: "r:local.daily-report|r:supabase.com.database|source|default",
                  destination: %Destination{hosts: ["prod.supabase.co"], scheme: "https"},
                  attach: %{in: "header", name: "Authorization", template: "Bearer {value}"},
                  projection: %{fields: %{"url" => "url", "anon_key" => "anon key"}, scopes: []}
@@ -226,10 +225,10 @@ defmodule Prima.Authority.BlobTest do
       assert {:error, :no_edge} = Blob.lookup_edge(blob, @catalyst, @formula, "")
 
       assert {:error, :no_edge} =
-               Blob.lookup_edge(blob, "formula:local.ghost", @catalyst, "source")
+               Blob.lookup_edge(blob, "r:local.ghost", @catalyst, "source")
 
       assert {:error, :missing_ingress} = Blob.ingress(blob, @catalyst)
-      assert {:error, :unknown_node} = Blob.node(blob, "formula:local.ghost")
+      assert {:error, :unknown_node} = Blob.node(blob, "r:local.ghost")
     end
   end
 
@@ -317,15 +316,15 @@ defmodule Prima.Authority.BlobTest do
       assert {:error, {:invalid_structure, "nodes", _}} =
                golden() |> Map.delete("nodes") |> Blob.parse()
 
-      assert {:error, {:invalid_structure, "nodes[formula:local.x]", _}} =
-               golden() |> put_in(["nodes", "formula:local.x"], "oops") |> Blob.parse()
+      assert {:error, {:invalid_structure, "nodes[r:local.x]", _}} =
+               golden() |> put_in(["nodes", "r:local.x"], "oops") |> Blob.parse()
     end
 
     test "node refs must parse and be name-level" do
       assert {:error, {:invalid_node_ref, "garbage"}} =
                golden() |> put_in(["nodes", "garbage"], node_stub()) |> Blob.parse()
 
-      pinned = "formula:local.daily-report:1.0.0"
+      pinned = "r:local.daily-report:1.0.0"
 
       assert {:error, {:invalid_node_ref, ^pinned}} =
                golden() |> put_in(["nodes", pinned], node_stub()) |> Blob.parse()
@@ -362,7 +361,7 @@ defmodule Prima.Authority.BlobTest do
     end
 
     test "edge targets must have node entries" do
-      dangling = "catalyst:local.ghost"
+      dangling = "r:local.ghost"
 
       assert {:error, {:dangling_edge, @formula, ^dangling}} =
                golden()

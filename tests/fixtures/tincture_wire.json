@@ -14,8 +14,8 @@
       },
       "body": {
         "v": 1,
-        "ref": "c:local.weather:1.0.0",
-        "operation": "run",
+        "ref": "r:local.weather:1.0.0",
+        "function": "api#forecast",
         "args": {
           "city": "Lisbon"
         }
@@ -40,8 +40,8 @@
     "headers": {},
     "body": {
       "v": 1,
-      "ref": "c:local.weather:1.0.0",
-      "operation": "run",
+      "ref": "r:local.weather:1.0.0",
+      "function": "api#forecast",
       "args": {
         "city": "Lisbon"
       },
@@ -567,7 +567,7 @@
           "kind": "started",
           "execution_id": "exec_vector_running",
           "parent_execution_id": null,
-          "reference": "catalyst:local.weather:1.0.0",
+          "reference": "r:local.weather:1.0.0",
           "component_type": "catalyst",
           "duration_ms": null,
           "started_at": "2026-11-09T10:00:00.000001Z",
@@ -585,7 +585,7 @@
           "kind": "failed",
           "execution_id": "exec_vector_failed",
           "parent_execution_id": null,
-          "reference": "catalyst:local.weather:1.0.0",
+          "reference": "r:local.weather:1.0.0",
           "component_type": "catalyst",
           "duration_ms": 1500,
           "started_at": "2026-11-09T10:00:00.000001Z",
@@ -608,7 +608,10 @@
           "kind": "shared",
           "id": "sth_vector_shared",
           "title": "Weekend plans",
-          "people": ["Ada", "Bob"],
+          "people": [
+            "Ada",
+            "Bob"
+          ],
           "last_activity": "2026-11-09T10:00:00.000001Z",
           "unread": 2,
           "waits_on_you": false,
@@ -623,7 +626,9 @@
           "kind": "daily",
           "id": "thread_vector_daily",
           "title": "2026-11-09",
-          "people": ["Ada"],
+          "people": [
+            "Ada"
+          ],
           "last_activity": "2026-11-09T09:30:00.000001Z",
           "unread": 1,
           "waits_on_you": true,
@@ -728,7 +733,7 @@
         "verb": "grant",
         "frame": "frm_01a09fee2e4f",
         "args": {
-          "ref": "catalyst:local.openai:1.4.3"
+          "ref": "r:local.openai:1.4.3"
         }
       }
     },
@@ -739,7 +744,7 @@
         "verb": "grant",
         "frame": "frm_01a09fee2e4f",
         "args": {
-          "ref": "c:local.openai"
+          "ref": "r:local.openai"
         }
       }
     },
@@ -851,7 +856,7 @@
           "args": {
             "name": "digest",
             "cron_expression": "0 8 * * *",
-            "reference": "formula:local.digest:0.2.0",
+            "reference": "r:local.digest:0.2.0",
             "profile_id": "prof-default",
             "input": {}
           },
@@ -868,7 +873,7 @@
         "args": {
           "operation": "grant",
           "args": {
-            "ref": "c:local.openai"
+            "ref": "r:local.openai"
           },
           "call": 5
         }
@@ -933,7 +938,7 @@
         "verb": "open",
         "frame": "frm_01a09fee2e4f",
         "args": {
-          "ref": "catalyst:local.markets",
+          "ref": "r:local.markets",
           "call": 34
         }
       }
@@ -957,7 +962,7 @@
         "verb": "open",
         "frame": "frm_01a09fee2e4f",
         "args": {
-          "ref": "tincture:local.vault",
+          "ref": "t:local.vault",
           "label": "Vault",
           "call": 36
         }
@@ -1073,7 +1078,7 @@
         "verb": "grant",
         "frame": "frm_01a09fee2e4f",
         "args": {
-          "ref": "catalyst:local.openai",
+          "ref": "r:local.openai",
           "reason": "runs failed"
         }
       }
@@ -1456,7 +1461,7 @@
         "args": {
           "operation": "grant",
           "args": {
-            "ref": "c:local.openai",
+            "ref": "r:local.openai",
             "label": "default"
           },
           "call": 7
@@ -4495,19 +4500,19 @@
             "args": {
               "tinctures": [
                 {
-                  "ref": "tincture:local.vault",
+                  "ref": "t:local.vault",
                   "name": "Vault",
                   "icon": "🔐",
                   "open": true
                 },
                 {
-                  "ref": "tincture:example.com.timer",
+                  "ref": "t:example.com.timer",
                   "name": "Kitchen timer ⏲",
                   "icon": null,
                   "open": false
                 },
                 {
-                  "ref": "tincture:local.pride",
+                  "ref": "t:local.pride",
                   "name": "Pride",
                   "icon": "🏳️‍🌈🏳️‍🌈🏳️‍🌈🏳️‍🌈",
                   "open": false
@@ -6190,7 +6195,7 @@
             "args": {
               "tinctures": [
                 {
-                  "ref": "tincture:local.vault",
+                  "ref": "t:local.vault",
                   "name": "",
                   "icon": null,
                   "open": false
@@ -6208,7 +6213,7 @@
             "args": {
               "tinctures": [
                 {
-                  "ref": "tincture:local.vault",
+                  "ref": "t:local.vault",
                   "name": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
                   "icon": null,
                   "open": false
@@ -6218,7 +6223,7 @@
           }
         },
         {
-          "why": "an installed entry naming a catalyst",
+          "why": "an installed entry naming a reagent",
           "message": {
             "v": 1,
             "verb": "installed",
@@ -6226,7 +6231,7 @@
             "args": {
               "tinctures": [
                 {
-                  "ref": "catalyst:local.markets",
+                  "ref": "r:local.markets",
                   "name": "Markets",
                   "icon": null,
                   "open": false
@@ -6244,7 +6249,7 @@
             "args": {
               "tinctures": [
                 {
-                  "ref": "tincture:local.vault",
+                  "ref": "t:local.vault",
                   "name": "Vault",
                   "icon": null,
                   "open": false,
@@ -6263,7 +6268,7 @@
             "args": {
               "tinctures": [
                 {
-                  "ref": "tincture:local.vault",
+                  "ref": "t:local.vault",
                   "name": "Vault",
                   "icon": null
                 }
@@ -6280,7 +6285,7 @@
             "args": {
               "tinctures": [
                 {
-                  "ref": "tincture:local.vault",
+                  "ref": "t:local.vault",
                   "name": "Vault",
                   "open": false
                 }
@@ -6297,7 +6302,7 @@
             "args": {
               "tinctures": [
                 {
-                  "ref": "tincture:local.vault",
+                  "ref": "t:local.vault",
                   "name": "Vault",
                   "icon": "🏳️‍🌈🏳️‍🌈🏳️‍🌈🏳️‍🌈✨",
                   "open": false
@@ -6315,7 +6320,7 @@
             "args": {
               "tinctures": [
                 {
-                  "ref": "tincture:local.vault",
+                  "ref": "t:local.vault",
                   "name": "Vault",
                   "icon": "",
                   "open": false
@@ -6333,7 +6338,7 @@
             "args": {
               "tinctures": [
                 {
-                  "ref": "tincture:local.vault",
+                  "ref": "t:local.vault",
                   "name": "Vault",
                   "icon": 7,
                   "open": false
@@ -6351,7 +6356,7 @@
             "args": {
               "tinctures": [
                 {
-                  "ref": "tincture:local.vault",
+                  "ref": "t:local.vault",
                   "name": "Vault",
                   "icon": null,
                   "open": "yes"
@@ -7173,6 +7178,34 @@
         }
       }
     ],
-    "ended_reasons": ["frame_suspended"]
+    "ended_reasons": [
+      "frame_suspended"
+    ]
+  },
+  "function_names": {
+    "comment": "A function's canonical name (Prima.TinctureWire.function_name?/1): an exported interface's name as the component gives it, plain or qualified, then #, then the function; or a world's own function alone. WIT's grammar, at most 512 bytes (CYFR's own ceiling). The SDK's and the CLI's copies read these too.",
+    "valid": [
+      "api#ema",
+      "api#read-text",
+      "model:chat/chat@1.0.0#chat",
+      "wasi:http/types@0.2.12#handle",
+      "local:files/api#read",
+      "API#GET-ALL",
+      "ema",
+      "api#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "invalid": [
+      "",
+      "api#",
+      "#ema",
+      "api#read_text",
+      "Api#ema",
+      "api#ema\n",
+      "model:chat/chat@1.0#chat",
+      "model/chat#chat",
+      "api ema",
+      "api#ema#x",
+      "api#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
   }
 }

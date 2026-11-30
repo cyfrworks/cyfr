@@ -9,11 +9,13 @@ defmodule Arca.Schemas.Execution do
 
   - `id` - Execution ID (exec_<uuid7>)
   - `request_id` - MCP request ID (req_<uuid7>) for cross-entity correlation
-  - `reference` - JSON-encoded component reference
+  - `reference` - the run's reference: a reagent's (`r:`), or the turn's
+    agent or tool server's
+  - `function` - the canonical name of the function a reagent's run calls
+    (`Prima.Call`); nil for a turn or a tool call
   - `input_hash` - SHA256 hash of input JSON (for deduplication)
   - `user_id` - User who initiated the execution
-  - `component_type` - catalyst, reagent, or formula
-  - `component_digest` - SHA256 digest of the WASM component
+  - `component_digest` - SHA256 digest of the reagent's WebAssembly binary
   - `started_at` - When execution started
   - `completed_at` - When execution finished (nil if running)
   - `duration_ms` - Execution duration in milliseconds
@@ -37,9 +39,9 @@ defmodule Arca.Schemas.Execution do
   # starts "running" and ends in exactly one of the terminal three.
   @statuses Prima.ExecutionState.statuses()
   @terminal_statuses Prima.ExecutionState.terminal_statuses()
-  # What a row is: a component run, a host loop's logical turn root, or an
+  # What a row is: a reagent's run, a host loop's logical turn root, or an
   # outbound tool call.
-  @kinds ~w(component turn tool_call)
+  @kinds ~w(reagent turn tool_call)
 
   @type t :: %__MODULE__{}
 
@@ -67,7 +69,7 @@ defmodule Arca.Schemas.Execution do
     field :user_id, :string
     field :athanor_id, :string
     field :request_id, :string
-    field :component_type, :string
+    field :function, :string
     field :component_digest, :string
     field :started_at, :utc_datetime_usec
     field :completed_at, :utc_datetime_usec
@@ -98,10 +100,10 @@ defmodule Arca.Schemas.Execution do
     # The consent revision the root's authority was loaded at, beside its
     # profile; nil for a child.
     field :consent_id, :string
-    # What the row is: a `component` run, the logical `turn` root a host
-    # loop holds without a guest, or an outbound `tool_call`. A turn root's
-    # `component_type` is `agent`.
-    field :kind, :string, default: "component"
+    # What the row is: a `reagent`'s run, the logical `turn` root a host
+    # loop holds without a guest, or an outbound `tool_call`. Only a
+    # reagent's run names a function.
+    field :kind, :string, default: "reagent"
     # The turn or schedule this execution belongs to.
     field :turn_id, :string
     field :schedule_id, :string
@@ -138,7 +140,7 @@ defmodule Arca.Schemas.Execution do
     :user_id,
     :athanor_id,
     :request_id,
-    :component_type,
+    :function,
     :component_digest,
     :started_at,
     :status,
@@ -179,13 +181,12 @@ defmodule Arca.Schemas.Execution do
       :athanor_id,
       :started_at,
       :status,
-      :component_type,
       :root_execution_id
     ])
     |> validate_inclusion(:status, @statuses)
     |> validate_inclusion(:kind, @kinds)
     |> validate_inclusion(:origin, Prima.Origin.spellings())
-    |> validate_component_type()
+    |> validate_function()
     |> validate_child_key()
     |> validate_caller(attrs)
   end
@@ -240,16 +241,24 @@ defmodule Arca.Schemas.Execution do
     end
   end
 
-  # Which component types exist is product vocabulary — sourced from the
-  # canonical list rather than re-declared in the persistence layer.
-  # Tinctures never execute server-side, hence executable_types. A turn
-  # root is an `agent` (a consent source, never a component) and an
-  # outbound tool call a `tool_server`; both are row-level types.
-  defp validate_component_type(changeset) do
+  # A reagent's run calls one function, named canonically
+  # (`Prima.TinctureWire.function_name?/1`, the grammar `Prima.Call`
+  # reads); a turn root and an outbound tool call call none.
+  defp validate_function(changeset) do
     case get_field(changeset, :kind) do
-      "turn" -> validate_inclusion(changeset, :component_type, ["agent"])
-      "tool_call" -> validate_inclusion(changeset, :component_type, ["tool_server"])
-      _ -> validate_inclusion(changeset, :component_type, Prima.ComponentRef.executable_types())
+      "reagent" ->
+        changeset
+        |> validate_required([:function])
+        |> validate_change(:function, fn :function, function ->
+          if Prima.TinctureWire.function_name?(function),
+            do: [],
+            else: [function: "is not a canonical function name"]
+        end)
+
+      _turn_or_tool_call ->
+        validate_change(changeset, :function, fn :function, _function ->
+          [function: "is named only by a reagent's run"]
+        end)
     end
   end
 

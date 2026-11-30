@@ -14,7 +14,7 @@ defmodule Prima.Manifest.ProvidesTest do
   alias Prima.Destination
   alias Prima.Manifest.Provides
 
-  @dependency "catalyst:local.supabase"
+  @dependency "r:local.supabase"
 
   defp manifest(provides, static \\ [@dependency]) do
     %{"dependencies" => %{"static" => static}, "provides" => provides}
@@ -58,8 +58,8 @@ defmodule Prima.Manifest.ProvidesTest do
   end
 
   test "a dependency the manifest lacks is refused" do
-    assert refused(manifest(%{"catalyst:local.other" => %{"database" => entry()}})) ==
-             {:undeclared_dependency, "catalyst:local.other"}
+    assert refused(manifest(%{"r:local.other" => %{"database" => entry()}})) ==
+             {:undeclared_dependency, "r:local.other"}
 
     assert refused(manifest(%{@dependency => %{"database" => entry()}}, [])) ==
              {:undeclared_dependency, @dependency}

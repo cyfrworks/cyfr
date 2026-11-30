@@ -3,7 +3,7 @@
 
 defmodule Arca.Overlay do
   @moduledoc """
-  The seeded roots the layout table marks `:overlay` — `components/` and
+  The seeded roots the layout table marks `:overlay` — `entries/` and
   `aqua/` — as the athanor's own tree, filled from the seed tree, the
   shipped default.
 
@@ -19,7 +19,7 @@ defmodule Arca.Overlay do
   ## Shadow units — the domain's grammar, not a depth
 
   Where a root's units sit and how they are shaped is the answer of its
-  `Arca.Storage.UnitLocator` (`Arca.Storage.locate/1`): a component
+  `Arca.Storage.UnitLocator` (`Arca.Storage.locate/1`): an entry's
   version directory is a directory unit sentinel'd by its manifest, an
   aqua agent a file unit, an aqua skill a directory unit sentinel'd by
   `SKILL.md`. The grammar is pure — shape is known before any file
@@ -378,8 +378,8 @@ defmodule Arca.Overlay do
   # of a unit its grammar lets a write create
   # (`Arca.Storage.UnitLocator.creates_by_write?/1`: a role, the soul, a
   # scroll), it is the unit's one-object commit, so the unit is created by
-  # writing its own file. Anywhere else, or for a unit its verbs create (a
-  # component), it is refused `{:error, :no_unit}`: nothing lands inside a
+  # writing its own file. Anywhere else, or for a unit its verbs create (an
+  # entry), it is refused `{:error, :no_unit}`: nothing lands inside a
   # unit before the unit exists. The facade accounted the written bytes
   # as a put's and the commit accounted its staged objects as a commit's,
   # so the counters are dropped to be walked true again.

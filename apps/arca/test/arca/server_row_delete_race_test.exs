@@ -215,7 +215,7 @@ defmodule Arca.ServerRowDeleteRaceTest do
         Writers.put_profile(%{
           id: profile,
           athanor_id: actor.athanor_id,
-          source_ref: "reagent:local.race-#{tag}",
+          source_ref: "r:local.race-#{tag}",
           kind: "owner",
           label: "default",
           status: "active"
@@ -264,7 +264,7 @@ defmodule Arca.ServerRowDeleteRaceTest do
     Jason.encode!(%{
       "canonical" => "jcs-1",
       "nodes" => %{
-        "reagent:local.race" => %{
+        "r:local.race" => %{
           "limits" => %{
             "timeout" => "1m",
             "max_memory_bytes" => 67_108_864,
