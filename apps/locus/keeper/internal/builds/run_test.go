@@ -710,13 +710,24 @@ func TestARelayFaultReleasesAndIsUnavailable(t *testing.T) {
 	})
 }
 
-// The keeper's channel lost mid-run answers unavailable (keeper_test.exs:513).
+// The keeper's channel lost mid-run, or as a build stopped at its deadline
+// settles, answers unavailable in the word Locus.Keeper tells a waiting run
+// (keeper_test.exs:513, keeper.ex's channel_closed).
 func TestTheChannelsLossIsUnavailable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := startRun(t, tincturePlan(t, 10), time.Minute, nil)
 		h.push(spawned(), attached(), keeperclient.Event{Kind: keeperclient.EventChannelLost})
 		_, err := h.answer()
-		refusalIs(t, err, builderprotocol.Unavailable("cyfr-locus could not run the build (keeper_down)"))
+		refusalIs(t, err, builderprotocol.Unavailable("cyfr-locus could not run the build (channel_lost)"))
+	})
+	synctest.Test(t, func(t *testing.T) {
+		h := startRun(t, tincturePlan(t, 10), time.Second, nil)
+		h.push(spawned(), attached())
+		time.Sleep(2 * time.Second) // sleep-ok: the bubble's clock passes the deadline, the build settling
+		synctest.Wait()
+		h.push(keeperclient.Event{Kind: keeperclient.EventChannelLost})
+		_, err := h.answer()
+		refusalIs(t, err, builderprotocol.Unavailable("cyfr-locus could not run the build (channel_lost)"))
 	})
 }
 

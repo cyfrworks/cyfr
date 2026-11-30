@@ -387,9 +387,7 @@ func (r *run) on(ev spawnEvent) bool {
 	case keeperclient.EventReleased:
 		return true
 	case keeperclient.EventChannelLost:
-		if r.failure == nil {
-			r.failure = unavailable("cyfr-locus could not run the build (keeper_down)")
-		}
+		r.failure = channelLost()
 		return true
 	}
 	return false
@@ -479,6 +477,12 @@ func (r *run) data(e keeperclient.Event) {
 
 var errHandLost = errors.New("builds: a line was not taken")
 
+// channelLost is the keeper's channel lost under a build, in the word
+// Locus.Keeper tells a waiting run.
+func channelLost() error {
+	return unavailable("cyfr-locus could not run the build (channel_lost)")
+}
+
 // stop ends the build there: its release is asked with no grace, and what
 // its relay still carries is taken and dropped until the keeper reports it
 // released.
@@ -514,7 +518,12 @@ func (r *run) settle() {
 				// The keeper's refusal is the build's answer, whatever the
 				// run was doing when it heard (Locus.Keeper's on_keeper).
 				r.refused(ev.e)
-			case keeperclient.EventReleased, keeperclient.EventChannelLost:
+			case keeperclient.EventChannelLost:
+				// So is the channel's loss, which every waiting run hears
+				// (Locus.Keeper's channel_closed).
+				r.failure = channelLost()
+				return
+			case keeperclient.EventReleased:
 				return
 			}
 		case err := <-r.fed:
