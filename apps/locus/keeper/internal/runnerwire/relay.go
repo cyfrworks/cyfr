@@ -58,11 +58,11 @@ const (
 	MaxFetches = 16
 	// MaxCallDepth is the deepest a host call's body nests, the body itself
 	// the first, that the service reads (Prima.RunnerRelay.max_call_depth/0):
-	// a guest's output, which the runner reads to one level under
-	// MaxInputDepth, sits three levels into complete's body, and no other
-	// part of a guest's document a call carries sits deeper. CYFR reads a
-	// body of any depth; the service closes the channel for one deeper
-	// (malformed_call), so no body recurses its reader without end.
+	// a guest's output sits three levels into complete's body, so it may nest
+	// to one level under MaxInputDepth, and no other part of a guest's
+	// document a call carries sits deeper. CYFR reads a body of any depth;
+	// the service closes the channel for one deeper (malformed_call), so no
+	// body recurses its reader without end.
 	MaxCallDepth = MaxInputDepth + 2
 	// EnvelopeBytes is the most bytes a frame takes beside its body's
 	// base64: the length, the members' names and values (an attempt id of

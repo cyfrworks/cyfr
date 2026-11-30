@@ -439,16 +439,19 @@ func sorted(s []string) []string {
 	return out
 }
 
-// A kill offered to every busy runner before a runner was assigned leaves
-// that runner's end as any other: its unclean completion is reported,
-// naming the child it started under the offered execution.
+// A kill of what no runner holds is offered to every busy runner, and one
+// offered before a runner was assigned leaves that runner's end as any
+// other: its unclean completion is reported, naming the child it started
+// under the offered execution.
 func TestAKillOfferedBeforeARunnerWasAssignedLeavesItsUncleanCompletionReported(t *testing.T) {
 	r := startService(t)
 	echo := component(t, "echo.wasm")
-	r.running(r.attempt(echo, func(o *runtimetest.AttemptOptions) { o.AthanorID = "ath_first" }))
+	first := r.running(r.attempt(echo, func(o *runtimetest.AttemptOptions) { o.AthanorID = "ath_first" }))
 	if status, answer := r.kill("exec_x"); status != 200 || answer != notFoundAnswer {
 		t.Fatalf("the kill was answered %d %s", status, answer)
 	}
+	r.waitUntil("the cancel offered", func() bool { return len(r.cancels(first)) == 1 })
+	equal(t, "the cancels offered to the busy runner", r.cancels(first), []string{"exec_x"})
 	later := r.attempt(echo, func(o *runtimetest.AttemptOptions) { o.AthanorID = "ath_later" })
 	h := r.running(later)
 	r.frame(h, runnerwire.Child{ExecutionID: "exec_x", Attempt: "att_x"})
