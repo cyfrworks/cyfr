@@ -1242,9 +1242,12 @@ pub enum Ended {
     /// The service ended it early with this code
     /// (`Prima.RunnerRelay.fetch_end_codes/0`, or a transport's own).
     Code(String),
-    /// CYFR answered it with a guest error of its own: its refusal of an
-    /// attached request, verified, or an attached answer's `error` frame.
-    Cyfr { kind: String, message: String },
+    /// CYFR refused the attached request before it made it: its refusal,
+    /// verified (`read_refusal`).
+    Refused { kind: String, message: String },
+    /// An attached answer's `error` frame: CYFR's failure of the request
+    /// it made.
+    Failed { kind: String, message: String },
     /// CYFR answered an attached request `lost`: what it did is unknown.
     Lost,
     /// An attached answer, or CYFR's refusal of it, that does not read, or
@@ -1881,7 +1884,7 @@ impl Serving {
                 self.arrived(re, frame.len(), None)
             }
             Some(Ok(crate::auth::AnswerFrame::Error { kind, message })) => {
-                self.ends(re, Ended::Cyfr { kind, message });
+                self.ends(re, Ended::Failed { kind, message });
                 self.arrived(re, frame.len(), None)
             }
             Some(Err(_unread)) => {
@@ -2020,7 +2023,7 @@ pub fn read_refusal(opener: &Opener, header: &str, body: &[u8]) -> Ended {
                     .map(str::to_owned)
             });
             if named.as_deref() == Some(opener.frames.call_id()) {
-                Ended::Cyfr {
+                Ended::Refused {
                     kind: kind.to_string(),
                     message: message.to_string(),
                 }
