@@ -1,364 +1,861 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Each import a catalyst sees, called as the engine calls it, over a real
-//! relay whose far end is the scripted service (`support`): what it
-//! answers its guest for each answer CYFR gives, and the host calls it
-//! makes.
+//! The imports `cyfr:host/storage`, `secrets`, `events`, `ask` and `clock`
+//! on the real binary: the test reagent (`tests/wasm/probe`) makes their
+//! calls, together or in turn, and the scripted service answers each host
+//! call as a test says. Each test reads what the guest was answered (the
+//! probe's result) beside the host calls the runner made.
 
 mod support;
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tokio::io::AsyncBufReadExt as _;
-use zeroize::Zeroizing;
 
-use cyfr_runner::attempt::Host;
-use cyfr_runner::authority::Limits;
-use cyfr_runner::control::Writer;
-use cyfr_runner::imports::catalyst::cyfr::emit::events::Host as _;
-use cyfr_runner::imports::catalyst::cyfr::oauth::token::Host as _;
-use cyfr_runner::imports::catalyst::cyfr::question::ask::{Answer, Host as _, Request, Unanswered};
-use cyfr_runner::imports::catalyst::cyfr::storage::files::Host as _;
-use cyfr_runner::imports::catalyst::cyfr::vault::read::Host as _;
-use cyfr_runner::imports::{Ended, Guest, Run};
-use cyfr_runner::relay::Relay;
-use cyfr_runner::wire::MAX_DEPTH;
 use cyfr_runner::words;
+use support::{Job, PROBE, Reply, Service, call, standard};
 
-use support::{Call, Job, Reply, Script, Service, TEST_WASM};
+const SOON: Duration = Duration::from_secs(60);
 
-/// A guest of a run whose host calls the script answers, the calls the
-/// script was sent, and the control lines the run's events were written to.
-struct Under {
-    guest: Guest,
-    calls: Arc<Mutex<Vec<Call>>>,
-    events: tokio::io::Lines<tokio::io::BufReader<tokio::io::DuplexStream>>,
+/// The probe's function `function` with `args`, on a node of its own.
+fn probe(function: &str, args: Value) -> Job {
+    bound(function, args, json!({}))
 }
 
-async fn under(
-    script: Script,
-    limits: Limits,
-    fields: &[(&str, &str)],
-    attached: &[&str],
-) -> Under {
-    let job = Job::new("catalyst", &format!("{TEST_WASM}/echo.wasm"), "{}");
-    let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("a socket pair");
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let recorded = calls.clone();
-    let served = job.clone();
-    std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
-        .spawn(move || support::relay(theirs, served, script, recorded))
-        .expect("the service end");
-    ours.set_nonblocking(true).expect("a nonblocking socket");
-    let (reader, writer) = tokio::net::UnixStream::from_std(ours)
-        .expect("a socket")
-        .into_split();
-    let relay = Relay::start(reader, writer);
-    relay
-        .bind(&job.attempt)
-        .await
-        .expect("the relay carries the attempt");
-    let (lines, written) = tokio::io::duplex(1 << 20);
-    let control = Writer::start(written);
-    let host = Arc::new(Host::new(
-        support::caller(&job),
-        relay.clone(),
-        control.clone(),
-    ));
-    let runner = cyfr_runner::attempt::Runner {
-        engine: cyfr_runner::engine::Engine::new().expect("an engine"),
-        relay,
-        control,
-        runner_id: support::RUNNER.to_owned(),
-        boot: support::BOOT.to_owned(),
-        tree: cyfr_runner::subtree::Tree::unserved(support::ATHANOR, &job.execution_id),
-    };
-    let run = Run {
-        host,
-        component_ref: job.reference.clone(),
-        limits,
-        fields: fields
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), Zeroizing::new((*value).to_owned())))
-            .collect::<BTreeMap<_, _>>(),
-        attached: attached
-            .iter()
-            .map(|name| (*name).to_owned())
-            .collect::<BTreeSet<_>>(),
-        runner,
-        intercepted: Vec::new(),
-    };
-    Under {
-        guest: Guest::new(Arc::new(run)),
-        calls,
-        events: tokio::io::BufReader::new(lines).lines(),
+/// The probe's function `function` with `args`, on a node of its own whose
+/// limits are the zero limits with `limits` in their place.
+fn bound(function: &str, args: Value, limits: Value) -> Job {
+    Job::new(
+        PROBE,
+        &call(&format!("test:probe/api@0.1.0#{function}"), args),
+    )
+    .bound(limits)
+}
+
+/// The control lines the runner writes up to its subtree's end: the
+/// events, and the line that ended them.
+fn lines(service: &Service, job: &Job) -> (Vec<Value>, Value) {
+    let wait = SOON.max(Duration::from_millis(job.timeout_ms));
+    let mut events = Vec::new();
+    loop {
+        let line = service.line(wait);
+        if line["type"] != "event" {
+            return (events, line);
+        }
+        events.push(line);
     }
 }
 
-impl Under {
-    fn calls(&self) -> Vec<Call> {
-        self.calls.lock().expect("the calls").clone()
-    }
-
-    async fn event(&mut self) -> Value {
-        let line =
-            tokio::time::timeout(std::time::Duration::from_secs(10), self.events.next_line())
-                .await
-                .expect("an event within 10 s")
-                .expect("a line")
-                .expect("an event");
-        serde_json::from_str(&line).expect("a JSON line")
-    }
+/// The run's output once the runner reports the subtree complete, and the
+/// events it wrote before.
+fn closed(service: &Service, job: &Job) -> (Value, Vec<Value>) {
+    let (events, complete) = lines(service, job);
+    assert_eq!(complete["type"], "complete", "{complete}");
+    let close = service.calls_of("complete");
+    assert_eq!(
+        close.len(),
+        1,
+        "{:?}; {:?}; stderr: {}",
+        service.ops(),
+        service
+            .calls_of("fail")
+            .first()
+            .map(|fail| fail.args.clone()),
+        service.errors()
+    );
+    (close[0].args["outcome"]["output"].clone(), events)
 }
 
-/// Run `test` on a current-thread runtime on the stack the runner's own
-/// runtime has, which a document read at the depth bound needs.
-fn run<F: std::future::Future<Output = ()> + 'static>(test: impl FnOnce() -> F + Send + 'static) {
-    std::thread::Builder::new()
-        .stack_size(cyfr_runner::wire::STACK_BYTES)
-        .spawn(move || {
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("a runtime")
-                .block_on(test());
+/// The run's output: what it was answered, op by op.
+fn results(service: &Service, job: &Job) -> Vec<Value> {
+    let (output, _events) = closed(service, job);
+    output["results"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the probe's results: {output}"))
+        .clone()
+}
+
+/// The run's sentence, when it failed, and the events it wrote before.
+fn failure(service: &Service, job: &Job) -> (String, Vec<Value>) {
+    let (events, complete) = lines(service, job);
+    assert_eq!(complete["type"], "complete", "{complete}");
+    let fail = service.calls_of("fail");
+    assert_eq!(fail.len(), 1, "{:?}", service.ops());
+    let sentence = fail[0].args["outcome"]["error"]
+        .as_str()
+        .expect("a sentence")
+        .to_owned();
+    (sentence, events)
+}
+
+/// An op's result: CYFR's refusal of `kind`, before anything was done.
+fn refused(kind: &str, message: &str) -> Value {
+    json!({"err": {"refused": {"kind": kind, "message": message, "remediation": null}}})
+}
+
+/// An op's result: CYFR's failure of `kind`, once the call was made.
+fn failed(kind: &str, message: &str) -> Value {
+    json!({"err": {"failed": {"kind": kind, "message": message, "remediation": null}}})
+}
+
+/// An op's result: a call of `op` whose answer was lost.
+fn uncertain(op: &str) -> Value {
+    json!({"err": {"uncertain": op}})
+}
+
+/// The args of each call of `op` the service was sent, in order.
+fn args_of(service: &Service, op: &str) -> Vec<Value> {
+    service
+        .calls_of(op)
+        .into_iter()
+        .map(|call| call.args)
+        .collect()
+}
+
+/// The ops of the calls the service was sent, in order, of those `kept`.
+fn ops_among(service: &Service, kept: &[&str]) -> Vec<String> {
+    service
+        .ops()
+        .into_iter()
+        .filter(|op| kept.contains(&op.as_str()))
+        .collect()
+}
+
+/// A script that answers each call of `op` with the next of `replies`, and
+/// any other call as CYFR answers a job that runs and closes.
+fn in_order(op: &'static str, replies: Vec<Reply>) -> support::Script {
+    let mut replies = replies.into_iter();
+    Box::new(move |call, job| {
+        if call.op == op {
+            replies.next().unwrap_or(Reply::Silent)
+        } else {
+            standard(call, job)
+        }
+    })
+}
+
+// ============================================================================
+// cyfr:host/storage
+// ============================================================================
+
+/// The `storage.call` events among `events`: each one's action and status.
+fn storage_events(events: &[Value], job: &Job) -> Vec<(String, String)> {
+    events
+        .iter()
+        .filter(|event| event["name"] == "storage.call")
+        .map(|event| {
+            assert_eq!(event["metadata"]["component_ref"], json!(job.reference));
+            assert!(event["measurements"]["duration_ms"].is_u64(), "{event}");
+            (
+                event["metadata"]["action"]
+                    .as_str()
+                    .expect("an action")
+                    .to_owned(),
+                event["metadata"]["status"]
+                    .as_str()
+                    .expect("a status")
+                    .to_owned(),
+            )
         })
-        .expect("a test thread")
-        .join()
-        .expect("the test passes");
+        .collect()
 }
 
-fn answering(reply: impl Fn(&Call) -> Reply + Send + 'static) -> Script {
-    Box::new(move |call, _job| reply(call))
+fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+        .collect()
 }
 
-fn error(kind: &str, message: &str) -> String {
-    json!({"error": {"type": kind, "message": message}}).to_string()
+#[test]
+fn storage_runs_each_operation_and_answers_the_members_cyfr_answers() {
+    // A read's base64 content crosses as its bytes, a write's or an
+    // append's size as its size, a list's files as its paths, a delete's
+    // deleted and an exists' exists as a flag. The guest's contents go to
+    // CYFR as base64, and each call is a storage.call event.
+    let mut service = Service::start();
+    let ops = json!([
+        {"read": "notes/a.txt"},
+        {"write": ["notes/a.txt", "aGVsbG8="]},
+        {"append": ["notes/a.txt", "IHdvcmxk"]},
+        {"list": "notes/"},
+        {"delete": "notes/a.txt"},
+        {"exists": "notes/b.txt"},
+    ]);
+    let job = probe("in-turn", json!({"ops": ops}));
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.args["action"].as_str() {
+            Some("read") => Reply::Ok(json!({"path": "notes/a.txt", "content": "aGk=", "size": 2})),
+            Some("write") => Reply::Ok(json!({"path": "notes/a.txt", "written": true, "size": 5})),
+            Some("append") => {
+                Reply::Ok(json!({"path": "notes/a.txt", "appended": true, "size": 11}))
+            }
+            Some("list") => Reply::Ok(json!({"files": ["notes/a.txt", "notes/old/"]})),
+            Some("delete") => Reply::Ok(json!({"path": "notes/a.txt", "deleted": true})),
+            Some("exists") => Reply::Ok(json!({"path": "notes/b.txt", "exists": false})),
+            _ => standard(call, job),
+        }),
+    );
+    let (output, events) = closed(&service, &job);
+    assert_eq!(
+        output["results"],
+        json!([
+            {"ok": {"bytes": "aGk="}},
+            {"ok": {"size": 5}},
+            {"ok": {"size": 11}},
+            {"ok": {"paths": ["notes/a.txt", "notes/old/"]}},
+            {"ok": {"flag": true}},
+            {"ok": {"flag": false}},
+        ]),
+        "{output}"
+    );
+    assert_eq!(
+        args_of(&service, "storage"),
+        [
+            json!({"action": "read", "path": "notes/a.txt"}),
+            json!({"action": "write", "path": "notes/a.txt", "content": "aGVsbG8="}),
+            json!({"action": "append", "path": "notes/a.txt", "content": "IHdvcmxk"}),
+            json!({"action": "list", "path": "notes/"}),
+            json!({"action": "delete", "path": "notes/a.txt"}),
+            json!({"action": "exists", "path": "notes/b.txt"}),
+        ]
+    );
+    assert_eq!(
+        storage_events(&events, &job),
+        pairs(&[
+            ("read", "ok"),
+            ("write", "ok"),
+            ("append", "ok"),
+            ("list", "ok"),
+            ("delete", "ok"),
+            ("exists", "ok"),
+        ])
+    );
+}
+
+#[test]
+fn storage_answers_an_answer_without_the_member_its_operation_reads_as_a_storage_error() {
+    // A read with no content or content that is not base64, a write with
+    // no size, a list whose files are not all paths, a delete or an exists
+    // with no flag, and an answer that is no object: none is an answer the
+    // guest is handed, and each is asked once.
+    let mut service = Service::start();
+    let ops = json!([
+        {"read": "a.txt"},
+        {"read": "a.txt"},
+        {"write": ["a.txt", "aGk="]},
+        {"list": ""},
+        {"delete": "a.txt"},
+        {"exists": "a.txt"},
+        {"append": ["a.txt", "aGk="]},
+    ]);
+    let job = probe("in-turn", json!({"ops": ops}));
+    service.assign(
+        &job,
+        in_order(
+            "storage",
+            vec![
+                Reply::Ok(json!({"path": "a.txt", "size": 2})),
+                Reply::Ok(json!({"path": "a.txt", "content": "not base64!", "size": 2})),
+                Reply::Ok(json!({"path": "a.txt", "written": true})),
+                Reply::Ok(json!({"files": ["a.txt", 7]})),
+                Reply::Ok(json!({"path": "a.txt", "deleted": "yes"})),
+                Reply::Ok(json!({"path": "a.txt"})),
+                Reply::Ok(json!("appended")),
+            ],
+        ),
+    );
+    let (output, _events) = closed(&service, &job);
+    let not_current = failed(words::STORAGE_KIND, words::STORAGE_NOT_CURRENT);
+    assert_eq!(output["results"], json!(vec![not_current; 7]), "{output}");
+    assert_eq!(service.calls_of("storage").len(), 7);
+}
+
+#[test]
+fn a_storage_call_whose_guest_is_answered_an_error_is_an_error_event() {
+    // A storage.call event's status is what the guest was answered: a read
+    // CYFR answered with no content is a storage_error to the guest, and
+    // an error event.
+    let mut service = Service::start();
+    let job = probe("in-turn", json!({"ops": [{"read": "a.txt"}]}));
+    service.assign(
+        &job,
+        in_order(
+            "storage",
+            vec![Reply::Ok(json!({"path": "a.txt", "size": 2}))],
+        ),
+    );
+    let (output, events) = closed(&service, &job);
+    assert_eq!(
+        output["results"],
+        json!([failed(words::STORAGE_KIND, words::STORAGE_NOT_CURRENT)]),
+        "{output}"
+    );
+    assert_eq!(storage_events(&events, &job), pairs(&[("read", "error")]));
+}
+
+#[test]
+fn storage_hands_on_cyfrs_refusal_and_answers_its_own_failures_asking_each_call_once() {
+    // CYFR's guest error crosses as its kind, message and remediation (as
+    // JSON text); a store that cannot answer and an attempt that is not
+    // current are storage_error; a lost answer is uncertain, since a write
+    // may be at the path. storage is never asked again.
+    let mut service = Service::start();
+    let write = json!({"write": ["notes/a.txt", "aGk="]});
+    let job = probe("in-turn", json!({"ops": vec![write; 5]}));
+    service.assign(
+        &job,
+        in_order(
+            "storage",
+            vec![
+                Reply::Error(
+                    "guest_error",
+                    json!({"type": "storage_path_denied", "message": "No.",
+                           "remediation": {"grant": "notes/"}}),
+                ),
+                Reply::Error(
+                    "guest_error",
+                    json!({"type": "storage_unavailable",
+                           "message": "Storage usage could not be read — nothing was written."}),
+                ),
+                Reply::Error("unavailable", json!({})),
+                Reply::Error("lost", json!({})),
+                Reply::Dropped,
+            ],
+        ),
+    );
+    let (output, events) = closed(&service, &job);
+    assert_eq!(
+        output["results"],
+        json!([
+            {"err": {"refused": {"kind": "storage_path_denied", "message": "No.",
+                                 "remediation": r#"{"grant":"notes/"}"#}}},
+            refused(
+                "storage_unavailable",
+                "Storage usage could not be read — nothing was written."
+            ),
+            failed(words::STORAGE_KIND, words::STORAGE_UNAVAILABLE),
+            failed(words::STORAGE_KIND, words::STORAGE_NOT_CURRENT),
+            uncertain("storage"),
+        ]),
+        "{output}"
+    );
+    assert_eq!(service.calls_of("storage").len(), 5, "{:?}", service.ops());
+    assert_eq!(
+        storage_events(&events, &job),
+        pairs(&[("write", "error"); 5])
+    );
+}
+
+#[test]
+fn storage_sends_contents_at_max_request_size_and_refuses_one_byte_more_unasked() {
+    // Whatever the host call's bound (tests/posts.rs), contents past the
+    // node's max_request_size are refused in the call's first poll; the
+    // refused call is a storage.call event all the same.
+    let mut service = Service::start();
+    let seventeen = cyfr_runner::wire::encode_base64(&[7u8; 17]);
+    let ops = json!([
+        {"write-filled": ["a.bin", 16]},
+        {"write-filled": ["a.bin", 17]},
+        {"append": ["a.bin", seventeen]},
+    ]);
+    let job = bound(
+        "in-turn",
+        json!({"ops": ops}),
+        json!({"max_request_size": 16}),
+    );
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "storage" => Reply::Ok(json!({"path": "a.bin", "written": true, "size": 16})),
+            _ => standard(call, job),
+        }),
+    );
+    let (output, events) = closed(&service, &job);
+    let too_large = refused(words::TOO_LARGE_KIND, &words::storage_too_large(16));
+    assert_eq!(
+        output["results"],
+        json!([{"ok": {"size": 16}}, too_large, too_large]),
+        "{output}"
+    );
+    assert_eq!(service.calls_of("storage").len(), 1);
+    assert_eq!(
+        storage_events(&events, &job),
+        pairs(&[("write", "ok"), ("write", "error"), ("append", "error")])
+    );
+}
+
+#[test]
+fn a_storage_answer_nested_past_the_depth_bound_ends_the_run() {
+    let deep = format!(
+        r#"{{"v":3,"ok":{}}}"#,
+        support::nested(cyfr_runner::wire::MAX_DEPTH)
+    );
+    let mut service = Service::start();
+    let job = probe("in-turn", json!({"ops": [{"list": "notes/"}]}));
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "storage" => Reply::Plain(deep.clone().into_bytes()),
+            _ => standard(call, job),
+        }),
+    );
+    let (sentence, events) = failure(&service, &job);
+    assert_eq!(sentence, words::answer_too_deep("storage"));
+    assert_eq!(service.calls_of("storage").len(), 1, "never asked again");
+    // Its call's event is sent all the same, an error.
+    assert_eq!(storage_events(&events, &job), pairs(&[("list", "error")]));
 }
 
 // ============================================================================
-// cyfr:storage/files
+// cyfr:host/secrets
 // ============================================================================
 
-#[test]
-fn storage_runs_the_guests_operation_and_answers_cyfrs_members() {
-    run(|| async {
-        let mut under = under(
-            answering(|_call| Reply::Ok(json!({"path": "a.txt", "content": "aGk=", "size": 2}))),
-            Limits::zero(),
-            &[],
-            &[],
-        )
-        .await;
-        let answer = under
-            .guest
-            .call(r#"{"action":"read","path":"a.txt"}"#.to_owned())
-            .await
-            .expect("an answer");
-        assert_eq!(
-            serde_json::from_str::<Value>(&answer).expect("JSON"),
-            json!({"status": "ok", "path": "a.txt", "content": "aGk=", "size": 2})
-        );
-        assert_eq!(
-            under.calls()[0].args,
-            json!({"action": "read", "path": "a.txt"})
-        );
-        let event = under.event().await;
-        assert_eq!(event["name"], "storage.call");
-        assert_eq!(event["metadata"]["action"], "read");
-        assert_eq!(event["metadata"]["status"], "ok");
-    });
+/// The reference every test job's reagent has.
+const REFERENCE: &str = "r:local.test:0.1.0";
+
+/// `job` bound to an edge whose vault binds an entry projecting `attached`,
+/// fields CYFR attaches to requests and never hands over.
+fn attaching(mut job: Job, attached: &[&str]) -> Job {
+    let fields: serde_json::Map<String, Value> = attached
+        .iter()
+        .map(|name| ((*name).to_owned(), json!("api_key")))
+        .collect();
+    job.authority["resources"] =
+        json!({"vault": {"entry_id": "ent_test", "projection": {"fields": fields}}});
+    job
 }
 
 #[test]
-fn storage_writes_and_appends_carry_the_guests_content_to_cyfr_as_it_wrote_it() {
-    run(|| async {
-        let mut under = under(
-            answering(|call| {
-                Reply::Ok(json!({"path": call.args["path"], "written": true, "size": 5}))
-            }),
-            Limits::zero(),
-            &[],
-            &[],
+fn secrets_get_answers_attachs_fields_and_refuses_each_other_name_after_recording_it() {
+    // A field attach answered is handed over; an attached field is refused
+    // disclosure_refused and any other secret_denied, each recorded through
+    // record_denial before the guest is answered: the next call is made
+    // only once the report was answered.
+    let mut service = Service::start();
+    let ops = json!([
+        {"secret": "KEY"},
+        {"secret": "ATTACHED"},
+        {"secret": "OTHER"},
+        {"exists": "after"},
+    ]);
+    let job = attaching(probe("in-turn", json!({"ops": ops})), &["ATTACHED"]);
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "attach" => Reply::Ok(json!({"KEY": "the-value"})),
+            "record_denial" => Reply::Later(Duration::from_millis(200), json!(true)),
+            "storage" => Reply::Ok(json!({"path": "after", "exists": true})),
+            _ => standard(call, job),
+        }),
+    );
+    let results = results(&service, &job);
+    assert_eq!(
+        results,
+        [
+            json!({"ok": {"text": "the-value"}}),
+            refused(
+                "disclosure_refused",
+                &format!(
+                    "disclosure_refused: ATTACHED is attached to requests by CYFR and never \
+                     handed to {REFERENCE}"
+                )
+            ),
+            refused(
+                "secret_denied",
+                &format!("access-denied: OTHER not granted to {REFERENCE}")
+            ),
+            json!({"ok": {"flag": true}}),
+        ]
+    );
+    assert_eq!(
+        args_of(&service, "record_denial"),
+        [
+            json!({"message": "ATTACHED", "type": "disclosure_refused"}),
+            json!({"message": "OTHER", "type": "secret_denied"}),
+        ]
+    );
+    assert_eq!(
+        ops_among(
+            &service,
+            &["record_denial", "answered:record_denial", "storage"]
+        ),
+        [
+            "record_denial",
+            "answered:record_denial",
+            "record_denial",
+            "answered:record_denial",
+            "storage"
+        ]
+    );
+}
+
+#[test]
+fn a_denial_whose_report_goes_unanswered_is_refused_all_the_same_and_reported_once() {
+    // The guest's answer does not depend on the report's outcome, and a
+    // report is never asked again.
+    let mut service = Service::start();
+    let ops = json!([{"secret": "ONE"}, {"secret": "TWO"}]);
+    let job = probe("in-turn", json!({"ops": ops}));
+    service.assign(
+        &job,
+        in_order(
+            "record_denial",
+            vec![Reply::Error("unavailable", json!({})), Reply::Dropped],
+        ),
+    );
+    assert_eq!(
+        results(&service, &job),
+        [
+            refused(
+                "secret_denied",
+                &format!("access-denied: ONE not granted to {REFERENCE}")
+            ),
+            refused(
+                "secret_denied",
+                &format!("access-denied: TWO not granted to {REFERENCE}")
+            ),
+        ]
+    );
+    assert_eq!(
+        args_of(&service, "record_denial"),
+        [
+            json!({"message": "ONE", "type": "secret_denied"}),
+            json!({"message": "TWO", "type": "secret_denied"}),
+        ]
+    );
+}
+
+#[test]
+fn a_secret_name_the_contract_bounds_out_is_refused_unreported_and_never_logged() {
+    // Prima.HostAPI.valid_field_name?/1: 1 to 256 bytes with no control
+    // character. An empty name, one of 257 bytes and one with a control
+    // character are refused unreported; one of 256 bytes is reported. No
+    // log line carries a guest's name.
+    let longest = format!("N{}", "a".repeat(255));
+    let past = format!("{longest}a");
+    let control = "BAD\u{7}NAME".to_owned();
+    let mut service = Service::start();
+    let ops = json!([
+        {"secret": ""},
+        {"secret": past},
+        {"secret": control},
+        {"secret": longest},
+    ]);
+    let job = probe("in-turn", json!({"ops": ops}));
+    service.assign(&job, Box::new(standard));
+    let denied = |name: &str| {
+        refused(
+            "secret_denied",
+            &format!("access-denied: {name} not granted to {REFERENCE}"),
         )
-        .await;
-        // The content is the guest's base64, sent as written, never decoded
-        // or spelled again: CYFR reads it.
-        for (action, content) in [("write", "aGVsbG8="), ("append", "IHdvcmxk")] {
-            let request = json!({"action": action, "path": "data/a.txt", "content": content});
-            let answer = under
-                .guest
-                .call(request.to_string())
-                .await
-                .expect("an answer");
-            assert_eq!(
-                serde_json::from_str::<Value>(&answer).expect("JSON"),
-                json!({"status": "ok", "path": "data/a.txt", "written": true, "size": 5}),
-                "{action}"
-            );
-            assert_eq!(under.event().await["metadata"]["action"], action);
-        }
-        let sent: Vec<Value> = under.calls().into_iter().map(|call| call.args).collect();
+    };
+    assert_eq!(
+        results(&service, &job),
+        [
+            denied(""),
+            denied(&past),
+            denied(&control),
+            denied(&longest)
+        ]
+    );
+    assert_eq!(
+        args_of(&service, "record_denial"),
+        [json!({"message": longest, "type": "secret_denied"})]
+    );
+    assert_eq!(service.exit_after_close(SOON).code(), Some(0));
+    let log = service.errors();
+    for name in [&longest, &control] {
+        assert!(!log.contains(name.as_str()), "{log}");
+    }
+    assert!(!log.contains("BAD"), "{log}");
+}
+
+#[test]
+fn secrets_token_answers_cyfrs_token_or_hands_on_its_refusal_and_a_lost_answer_is_uncertain() {
+    // A provider's name is 1 to 256 bytes, refused unasked otherwise;
+    // oauth_token is never asked again.
+    let mut service = Service::start();
+    let github = json!({"token": "github"});
+    let ops = json!([
+        github,
+        github,
+        github,
+        github,
+        {"token": ""},
+        {"token": "p".repeat(257)},
+    ]);
+    let job = probe("in-turn", json!({"ops": ops}));
+    service.assign(
+        &job,
+        in_order(
+            "oauth_token",
+            vec![
+                Reply::Ok(json!("gho_token")),
+                Reply::Error(
+                    "guest_error",
+                    json!({"type": "authorization_required", "message": "Consent first.",
+                           "remediation": {"consent": "github"}}),
+                ),
+                Reply::Dropped,
+                Reply::Error("unavailable", json!({})),
+            ],
+        ),
+    );
+    assert_eq!(
+        results(&service, &job),
+        [
+            json!({"ok": {"text": "gho_token"}}),
+            json!({"err": {"refused": {"kind": "authorization_required",
+                                       "message": "Consent first.",
+                                       "remediation": r#"{"consent":"github"}"#}}}),
+            uncertain("oauth_token"),
+            failed(words::CREDENTIALS_KIND, words::CREDENTIALS_UNAVAILABLE),
+            refused(words::INVALID_KIND, words::PROVIDER_NAME),
+            refused(words::INVALID_KIND, words::PROVIDER_NAME),
+        ]
+    );
+    assert_eq!(
+        args_of(&service, "oauth_token"),
+        vec![json!({"provider": "github"}); 4]
+    );
+}
+
+// ============================================================================
+// cyfr:host/events
+// ============================================================================
+
+/// CYFR's reply to each delta of a `push_deltas` call: acknowledged.
+fn acknowledged(call: &support::Call) -> Value {
+    let deltas = call.args["deltas"].as_array().map_or(0, Vec::len);
+    json!(vec![r#"{"ok":true,"sequence":"3.0"}"#; deltas])
+}
+
+/// The events of each `push_deltas` call the service was sent, in order.
+fn batches(service: &Service) -> Vec<Vec<Value>> {
+    service
+        .calls_of("push_deltas")
+        .iter()
+        .map(|call| {
+            call.args["deltas"]
+                .as_array()
+                .expect("the deltas")
+                .iter()
+                .map(|delta| delta["event"].clone())
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn emit_pushes_its_event_as_a_delta_and_answers_cyfrs_reply_to_it() {
+    // An acknowledged event is ok; CYFR's refusal of the event crosses as
+    // it is; a call CYFR refuses, or answers with a reply for some other
+    // number of events, is a dispatch_error.
+    let mut service = Service::start();
+    let ops: Vec<Value> = (1..=4)
+        .map(|n| json!({"emit": format!(r#"{{"n":{n}}}"#)}))
+        .collect();
+    let job = probe("in-turn", json!({"ops": ops}));
+    service.assign(
+        &job,
+        in_order(
+            "push_deltas",
+            vec![
+                Reply::Ok(json!([r#"{"ok":true,"sequence":"3.0"}"#])),
+                Reply::Ok(json!([
+                    r#"{"error":{"type":"emit_budget","message":"The run's emit budget is spent."}}"#
+                ])),
+                Reply::Error("lost", json!({})),
+                Reply::Ok(json!([r#"{"ok":true}"#, r#"{"ok":true}"#])),
+            ],
+        ),
+    );
+    assert_eq!(
+        results(&service, &job),
+        [
+            json!({"ok": "nothing"}),
+            refused("emit_budget", "The run's emit budget is spent."),
+            failed(words::DISPATCH_KIND, words::EMIT_FAILED),
+            failed(words::DISPATCH_KIND, words::EMIT_FAILED),
+        ]
+    );
+    let sent = service.calls_of("push_deltas");
+    assert_eq!(sent.len(), 4);
+    for (n, call) in (1..=4).zip(&sent) {
         assert_eq!(
-            sent,
-            [
-                json!({"action": "write", "path": "data/a.txt", "content": "aGVsbG8="}),
-                json!({"action": "append", "path": "data/a.txt", "content": "IHdvcmxk"}),
-            ]
+            call.args,
+            json!({"deltas": [{"attempt": job.attempt, "event": format!(r#"{{"n":{n}}}"#),
+                               "execution_id": job.execution_id, "fence": 2}]})
         );
-    });
+    }
 }
 
 #[test]
-fn storage_reads_a_request_of_exactly_its_envelope_and_refuses_one_byte_more() {
-    // Twice the node's limit and 4,096 bytes; under a zero limit, the
-    // 4,096 bytes of framing alone.
-    run(|| async {
-        let padded = |bytes: usize| {
-            let (head, tail) = (r#"{"action":"list","pad":""#, r#""}"#);
-            format!(
-                "{head}{}{tail}",
-                "a".repeat(bytes - head.len() - tail.len())
-            )
-        };
-        for max in [Limits::zero().max_request_size, 0] {
-            let mut limits = Limits::zero();
-            limits.max_request_size = max;
-            let mut under = under(
-                answering(|_call| Reply::Ok(json!({"files": []}))),
-                limits,
-                &[],
-                &[],
-            )
-            .await;
-            let envelope = usize::try_from(2 * max + 4096).expect("a size");
-            let answer = under.guest.call(padded(envelope)).await.expect("an answer");
-            assert_eq!(
-                serde_json::from_str::<Value>(&answer).expect("JSON"),
-                json!({"files": [], "status": "ok"}),
-                "{max}"
-            );
-            assert_eq!(
-                under
-                    .guest
-                    .call(padded(envelope + 1))
-                    .await
-                    .expect("an answer"),
-                error(
-                    "request_too_large",
-                    "Request exceeds the consented max_request_size for this component."
-                ),
-                "{max}"
-            );
-            assert_eq!(under.calls().len(), 1, "{max}");
-        }
-    });
+fn emits_made_together_while_a_batch_is_in_flight_go_in_one_batch_in_call_order() {
+    // The first event's batch is answered two seconds after it is posted;
+    // the probe drops its emit after 300 ms, the batch long taken, and
+    // makes three more together. One batch is in flight at a time: the
+    // three wait, and go as one push_deltas, in the order they were made,
+    // once the first is answered.
+    let mut service = Service::start();
+    let then: Vec<Value> = ["a", "b", "c"]
+        .iter()
+        .map(|name| json!({"emit": format!(r#"{{"e":"{name}"}}"#)}))
+        .collect();
+    let job = probe(
+        "dropping",
+        json!({"ops": [{"emit": r#"{"e":"first"}"#}], "after": 300, "then": then}),
+    );
+    let mut pushed = 0;
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "push_deltas" => {
+                pushed += 1;
+                if pushed == 1 {
+                    Reply::Later(Duration::from_millis(2_000), acknowledged(call))
+                } else {
+                    Reply::Ok(acknowledged(call))
+                }
+            }
+            _ => standard(call, job),
+        }),
+    );
+    assert_eq!(results(&service, &job), vec![json!({"ok": "nothing"}); 3]);
+    assert_eq!(
+        batches(&service),
+        [
+            vec![json!(r#"{"e":"first"}"#)],
+            vec![
+                json!(r#"{"e":"a"}"#),
+                json!(r#"{"e":"b"}"#),
+                json!(r#"{"e":"c"}"#)
+            ],
+        ]
+    );
+    assert_eq!(
+        ops_among(&service, &["push_deltas", "answered:push_deltas"]),
+        ["push_deltas", "answered:push_deltas", "push_deltas"]
+    );
 }
 
 #[test]
-fn storage_refuses_what_does_not_read_before_any_call() {
-    run(|| async {
-        let mut under = under(
-            answering(|_call| Reply::Ok(json!({}))),
-            Limits::zero(),
-            &[],
-            &[],
-        )
-        .await;
-        let deep = format!(
-            r#"{{"action":"read","path":{}}}"#,
-            support::nested(MAX_DEPTH)
-        );
-        let bound = Limits::zero().max_request_size as usize;
-        for (request, answer) in [
-            (
-                "x".repeat(bound * 2 + 4096 + 1),
-                error(
-                    "request_too_large",
-                    "Request exceeds the consented max_request_size for this component.",
-                ),
-            ),
-            (
-                "{".to_owned(),
-                error("invalid_json", "Invalid JSON request"),
-            ),
-            (
-                deep,
-                error(
-                    "invalid_json",
-                    &format!("Request is nested deeper than {MAX_DEPTH} levels"),
-                ),
-            ),
-            (
-                "[]".to_owned(),
-                error("invalid_request", "Request must include 'action' (string)"),
-            ),
-            (
-                r#"{"action":"move"}"#.to_owned(),
-                error(
-                    "unknown_action",
-                    "Unknown storage action: move. Use: read, write, append, list, delete, or exists",
-                ),
-            ),
-            (
-                r#"{"action":"read"}"#.to_owned(),
-                error(
-                    "invalid_request",
-                    "Request must include 'path' (string) for action 'read'",
-                ),
-            ),
-            (
-                r#"{"action":"write","path":"a","content":1}"#.to_owned(),
-                error("invalid_request", "'content' must be a base64 string."),
-            ),
-        ] {
-            let answered = under.guest.call(request.clone()).await.expect("an answer");
-            assert_eq!(answered, answer, "{}", &request[..request.len().min(60)]);
-            assert_eq!(under.event().await["metadata"]["status"], "error");
-        }
-        assert!(under.calls().is_empty());
-    });
+fn a_batch_whose_answer_is_lost_is_uncertain_to_each_of_its_emits_and_never_posted_again() {
+    // The first batch is in flight as three emits are made together, as
+    // above; the batch they then go in is lost. CYFR may have pushed and
+    // charged its events: each is then on the stream once or not at all.
+    let mut service = Service::start();
+    let then: Vec<Value> = ["a", "b", "c"]
+        .iter()
+        .map(|name| json!({"emit": format!(r#"{{"e":"{name}"}}"#)}))
+        .collect();
+    let job = probe(
+        "dropping",
+        json!({"ops": [{"emit": r#"{"e":"first"}"#}], "after": 300, "then": then}),
+    );
+    let mut pushed = 0;
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "push_deltas" => {
+                pushed += 1;
+                if pushed == 1 {
+                    Reply::Later(Duration::from_millis(2_000), acknowledged(call))
+                } else {
+                    Reply::Dropped
+                }
+            }
+            _ => standard(call, job),
+        }),
+    );
+    assert_eq!(results(&service, &job), vec![uncertain("push_deltas"); 3]);
+    let batches = batches(&service);
+    assert_eq!(batches.len(), 2, "never posted again: {batches:?}");
+    assert_eq!(batches[1].len(), 3, "{batches:?}");
 }
 
 #[test]
-fn storage_refuses_a_request_with_an_integer_past_cyfrs_bound_as_no_json_unasked() {
-    // CYFR reads an integer of at most `max_integer_chars` characters
-    // (`tests/fixtures/wire_json.json`), and so does the runner a guest's
-    // storage request: one longer is no JSON, whatever member carries it.
-    run(|| async {
-        let longest = cyfr_runner::wire::MAX_INTEGER_CHARS;
-        let mut under = under(
-            answering(|_call| Reply::Ok(json!({}))),
-            Limits::zero(),
-            &[],
-            &[],
-        )
-        .await;
-        let request = |digits: usize| {
-            format!(
-                r#"{{"action":"write","path":"a.txt","content":"aGk=","n":{}}}"#,
-                "9".repeat(digits)
-            )
-        };
-        let answered = under
-            .guest
-            .call(request(longest + 1))
-            .await
-            .expect("an answer");
-        assert_eq!(answered, error("invalid_json", words::REQUEST_NOT_JSON));
-        assert_eq!(under.event().await["metadata"]["status"], "error");
-        assert!(under.calls().is_empty());
-        under.guest.call(request(longest)).await.expect("an answer");
-        assert_eq!(
-            under.calls()[0].args,
-            json!({"action": "write", "path": "a.txt", "content": "aGk="})
-        );
-    });
+fn an_event_past_max_request_size_is_refused_unqueued_and_one_at_it_is_pushed() {
+    let mut service = Service::start();
+    let ops = json!([
+        {"emit": r#"{"n":12345}"#},
+        {"emit": r#"{"n":123}"#},
+        {"emit": r#"{"n":12}"#},
+    ]);
+    let job = bound(
+        "in-turn",
+        json!({"ops": ops}),
+        json!({"max_request_size": 8}),
+    );
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "push_deltas" => Reply::Ok(acknowledged(call)),
+            _ => standard(call, job),
+        }),
+    );
+    let too_large = refused(words::TOO_LARGE_KIND, words::EVENT_TOO_LARGE);
+    assert_eq!(
+        results(&service, &job),
+        [too_large.clone(), too_large, json!({"ok": "nothing"})]
+    );
+    assert_eq!(batches(&service), [vec![json!(r#"{"n":12}"#)]]);
+}
+
+#[test]
+fn the_run_closes_only_once_its_last_batch_of_events_is_answered() {
+    // The probe drops its emit after 300 ms, its batch long taken, and
+    // returns; the batch is answered two seconds after it was posted, and
+    // only then is the attempt closed.
+    let mut service = Service::start();
+    let job = probe(
+        "dropping",
+        json!({"ops": [{"emit": r#"{"e":"last"}"#}], "after": 300, "then": []}),
+    );
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "push_deltas" => Reply::Later(Duration::from_millis(2_000), acknowledged(call)),
+            _ => standard(call, job),
+        }),
+    );
+    let (output, _events) = closed(&service, &job);
+    assert_eq!(output["results"], json!([]), "{output}");
+    let millis = output["millis"].as_u64().expect("its time");
+    assert!(millis < 2_000, "the probe returned after {millis} ms");
+    assert_eq!(
+        ops_among(
+            &service,
+            &["push_deltas", "answered:push_deltas", "complete"]
+        ),
+        ["push_deltas", "answered:push_deltas", "complete"]
+    );
+}
+
+// ============================================================================
+// cyfr:host/ask
+// ============================================================================
+
+/// An ask op of the probe's.
+fn ask(action: &str, summary: &str, operation: &str) -> Value {
+    json!({"ask": {"action": action, "summary": summary, "operation": operation}})
+}
+
+fn drop_users() -> Value {
+    ask("delete_table", "drop the table users", "DROP TABLE users;")
+}
+
+/// An op's result: the answer `answer` in its JSON form.
+fn answered(answer: Value) -> Value {
+    json!({"ok": {"answered": answer}})
+}
+
+fn unanswered(why: &str) -> Value {
+    answered(json!({"none": why}))
 }
 
 #[test]
@@ -369,666 +866,344 @@ fn the_question_cases_are_answered_to_the_guest_as_the_vector_says() {
     // as each case's answer says. A case's keyed replay and a changed
     // request under an ask's number are CYFR's to answer: the runner sends
     // each ask once under its own number, again only on a lost answer.
-    run(|| async {
-        let v = support::fixture("host_api.json");
-        let cases: Vec<Value> = v["question_cases"]["cases"]
-            .as_array()
-            .expect("the question cases")
-            .clone();
-        let case = |name: &str| -> Value {
-            cases
-                .iter()
-                .find(|case| case["name"] == name)
-                .unwrap_or_else(|| panic!("no case {name}"))
-                .clone()
-        };
-        let args = |case: &Value| -> Value {
-            serde_json::from_str::<Value>(case["body"].as_str().expect("a body"))
-                .expect("JSON")["args"]
-                .clone()
-        };
-        let ok = |case: &Value| -> Value {
-            serde_json::from_str::<Value>(case["answer"].as_str().expect("an answer"))
-                .expect("JSON")["ok"]
-                .clone()
-        };
-        let request = |case: &Value| {
-            let args = args(case);
-            Request {
-                action: args["action"].as_str().expect("an action").to_owned(),
-                summary: args["summary"].as_str().expect("a summary").to_owned(),
-                operation: args["operation"].as_str().expect("an operation").to_owned(),
+    let v = support::fixture("host_api.json");
+    let cases: Vec<Value> = v["question_cases"]["cases"]
+        .as_array()
+        .expect("the question cases")
+        .clone();
+    let case = |name: &str| -> Value {
+        cases
+            .iter()
+            .find(|case| case["name"] == name)
+            .unwrap_or_else(|| panic!("no case {name}"))
+            .clone()
+    };
+    let args = |case: &Value| -> Value {
+        serde_json::from_str::<Value>(case["body"].as_str().expect("a body")).expect("JSON")["args"]
+            .clone()
+    };
+    let ok = |case: &Value| -> Value {
+        serde_json::from_str::<Value>(case["answer"].as_str().expect("an answer"))
+            .expect("JSON")["ok"]
+            .clone()
+    };
+    let request = |case: &Value| {
+        let args = args(case);
+        ask(
+            args["action"].as_str().expect("an action"),
+            args["summary"].as_str().expect("a summary"),
+            args["operation"].as_str().expect("an operation"),
+        )
+    };
+    // Each ask the guest makes, the cases its calls are answered by in
+    // turn, and the answer the guest is handed.
+    let asks: Vec<(Vec<Value>, Value)> = vec![
+        (
+            vec![case("opened"), case("wait_timed_out"), case("allowed")],
+            answered(json!("allowed")),
+        ),
+        (
+            vec![case("paced"), case("paced_admitted")],
+            answered(json!("allowed")),
+        ),
+        (vec![case("unattended")], unanswered("unattended")),
+        (vec![case("invalid")], unanswered("invalid")),
+    ];
+    let scripted: Vec<Reply> = asks
+        .iter()
+        .flat_map(|(cases, _)| cases.iter().map(|case| Reply::Ok(ok(case))))
+        .collect();
+    let mut service = Service::start();
+    let ops: Vec<Value> = asks.iter().map(|(cases, _)| request(&cases[0])).collect();
+    let job = probe("in-turn", json!({"ops": ops}));
+    let mut scripted = scripted.into_iter();
+    service.assign(
+        &job,
+        Box::new(move |call, job| {
+            if call.op.starts_with("question_") {
+                scripted.next().unwrap_or(Reply::Silent)
+            } else {
+                standard(call, job)
             }
-        };
-        // Each ask the guest makes, the cases its calls are answered by in
-        // turn, and the answer the guest is handed.
-        let asks: Vec<(Vec<Value>, Answer)> = vec![
+        }),
+    );
+    let expected: Vec<Value> = asks.iter().map(|(_, answer)| answer.clone()).collect();
+    assert_eq!(results(&service, &job), expected);
+    let sent: Vec<(String, Value)> = service
+        .calls
+        .lock()
+        .expect("the calls")
+        .iter()
+        .filter(|call| call.op.starts_with("question_"))
+        .map(|call| (call.op.clone(), call.args.clone()))
+        .collect();
+    let cased: Vec<(String, Value)> = asks
+        .iter()
+        .flat_map(|(cases, _)| cases.iter())
+        .map(|case| {
             (
-                vec![case("opened"), case("wait_timed_out"), case("allowed")],
-                Answer::Allowed,
-            ),
-            (vec![case("paced"), case("paced_admitted")], Answer::Allowed),
-            (
-                vec![case("unattended")],
-                Answer::None(Unanswered::Unattended),
-            ),
-            (vec![case("invalid")], Answer::None(Unanswered::Invalid)),
-        ];
-        let answers: Vec<Value> = asks
-            .iter()
-            .flat_map(|(cases, _)| cases.iter().map(ok))
-            .collect();
-        let mut scripted = answers.into_iter();
-        let mut asking = under(
-            Box::new(move |_call, _job| Reply::Ok(scripted.next().expect("a scripted answer"))),
-            Limits::zero(),
-            &[],
-            &[],
-        )
-        .await;
-        for (cases, answer) in &asks {
-            assert_eq!(
-                said(
-                    &asking
-                        .guest
-                        .ask(request(&cases[0]))
-                        .await
-                        .expect("an answer")
-                ),
-                said(answer),
-                "{}",
-                cases[0]["name"]
-            );
-        }
-        let sent: Vec<(String, Value)> = asking
-            .calls()
-            .into_iter()
-            .map(|call| (call.op, call.args))
-            .collect();
-        let expected: Vec<(String, Value)> = asks
-            .iter()
-            .flat_map(|(cases, _)| cases.iter())
-            .map(|case| {
-                (
-                    case["callback"].as_str().expect("a callback").to_owned(),
-                    args(case),
-                )
-            })
-            .collect();
-        assert_eq!(sent, expected);
-        // A denied and an unavailable wait answer the guest so.
-        for (name, answer) in [
-            ("denied", Answer::Denied),
-            ("unavailable", Answer::None(Unanswered::Unavailable)),
-        ] {
-            let pending = ok(&case("opened"));
-            let decided = ok(&case(name));
-            let mut answers = vec![pending, decided].into_iter();
-            let mut waited = under(
-                Box::new(move |_call, _job| Reply::Ok(answers.next().expect("a scripted answer"))),
-                Limits::zero(),
-                &[],
-                &[],
+                case["callback"].as_str().expect("a callback").to_owned(),
+                args(case),
             )
-            .await;
-            assert_eq!(
-                said(
-                    &waited
-                        .guest
-                        .ask(request(&case("opened")))
-                        .await
-                        .expect("an answer")
-                ),
-                said(&answer),
-                "{name}"
-            );
-            assert_eq!(waited.calls()[1].args, args(&case(name)), "{name}");
-        }
-    });
-}
-
-#[test]
-fn storage_reads_a_request_at_the_depth_bound() {
-    run(|| async {
-        let under_bound = format!(
-            r#"{{"action":"list","x":{}}}"#,
-            support::nested(MAX_DEPTH - 1)
-        );
-        let mut under = under(
-            answering(|_call| Reply::Ok(json!({"files": []}))),
-            Limits::zero(),
-            &[],
-            &[],
-        )
-        .await;
-        let answer = under.guest.call(under_bound).await.expect("an answer");
-        assert_eq!(
-            serde_json::from_str::<Value>(&answer).expect("JSON"),
-            json!({"files": [], "status": "ok"})
-        );
-        assert_eq!(under.calls()[0].args, json!({"action": "list", "path": ""}));
-    });
-}
-
-#[test]
-fn storage_answers_each_refusal_cyfr_gives_in_its_own_words() {
-    run(|| async {
-        for (reply, answer) in [
-            (
-                Reply::Error(
-                    "guest_error",
-                    json!({"type": "storage_path_denied", "message": "No."}),
-                ),
-                error("storage_path_denied", "No."),
-            ),
-            (
-                Reply::Error("unavailable", json!({})),
-                error(
-                    "storage_error",
-                    "Storage refused: the execution store is unavailable.",
-                ),
-            ),
-            (
-                Reply::Error("lost", json!({})),
-                error(
-                    "storage_error",
-                    "Storage refused: the execution attempt is not current.",
-                ),
-            ),
-            (
-                Reply::Dropped,
-                error(
-                    "storage_uncertain",
-                    "The call's answer was lost and its effect is unknown — read the path back before writing it again.",
-                ),
-            ),
-        ] {
-            let reply = Mutex::new(Some(reply));
-            let mut under = under(
-                answering(move |_call| {
-                    reply
-                        .lock()
-                        .expect("a reply")
-                        .take()
-                        .unwrap_or(Reply::Silent)
-                }),
-                Limits::zero(),
-                &[],
-                &[],
-            )
-            .await;
-            let answered = under
-                .guest
-                .call(r#"{"action":"write","path":"a","content":"aGk="}"#.to_owned())
-                .await
-                .expect("an answer");
-            assert_eq!(answered, answer);
-            // storage is never asked again.
-            assert_eq!(under.calls().len(), 1);
-        }
-    });
-}
-
-// The guest error vectors' envelopes (tests/fixtures/guest_error.json's
-// `encode_error`) of a storage type whose message is text: CYFR refuses a
-// storage call so, and the guest is answered exactly the case's envelope.
-#[test]
-fn storage_answers_every_vector_cases_envelope_of_a_storage_type() {
-    run(|| async {
-        let vectors = support::fixture("guest_error.json");
-        let storage: Vec<&Value> = vectors["encode_error"]
-            .as_array()
-            .expect("encode_error")
-            .iter()
-            .filter(|case| {
-                case["type"]
-                    .as_str()
-                    .is_some_and(|kind| kind.starts_with("storage_"))
-                    && case["message"].is_string()
-            })
-            .collect();
-        assert!(!storage.is_empty());
-        for case in storage {
-            let refusal = json!({"type": case["type"], "message": case["message"]});
-            let reply = Mutex::new(Some(Reply::Error("guest_error", refusal)));
-            let mut under = under(
-                answering(move |_call| {
-                    reply
-                        .lock()
-                        .expect("a reply")
-                        .take()
-                        .unwrap_or(Reply::Silent)
-                }),
-                Limits::zero(),
-                &[],
-                &[],
-            )
-            .await;
-            let answered = under
-                .guest
-                .call(r#"{"action":"read","path":"a.txt"}"#.to_owned())
-                .await
-                .expect("an answer");
-            assert_eq!(
-                serde_json::from_str::<Value>(&answered).expect("JSON"),
-                case["answer"],
-                "{}",
-                case["why"]
-            );
-        }
-    });
-}
-
-#[test]
-fn an_answer_nested_past_the_depth_bound_ends_the_run() {
-    run(|| async {
-        let deep = format!(r#"{{"v":3,"ok":{}}}"#, support::nested(MAX_DEPTH));
-        let mut under = under(
-            Box::new(move |_call, _job| Reply::Plain(deep.clone().into_bytes())),
-            Limits::zero(),
-            &[],
-            &[],
-        )
-        .await;
-        let ended = under
-            .guest
-            .call(r#"{"action":"list"}"#.to_owned())
-            .await
-            .expect_err("the run ends");
-        assert_eq!(
-            ended.downcast_ref::<Ended>().map(|ended| ended.0.as_str()),
-            Some(format!("Execution error: CYFR's answer to storage is nested deeper than {MAX_DEPTH} levels").as_str())
-        );
-        assert_eq!(under.calls().len(), 1, "never asked again");
-        // Its call's event is sent all the same, an error.
-        let event = under.event().await;
-        assert_eq!(event["name"], "storage.call");
-        assert_eq!(event["metadata"]["status"], "error");
-    });
-}
-
-// ============================================================================
-// cyfr:emit/events, cyfr:oauth/token, cyfr:vault/read
-// ============================================================================
-
-#[test]
-fn emit_pushes_one_delta_and_answers_cyfrs_reply() {
-    run(|| async {
-        let mut under = under(
-            answering(|_call| Reply::Ok(json!([r#"{"ok":true,"sequence":"3.0"}"#]))),
-            Limits::zero(),
-            &[],
-            &[],
-        )
-        .await;
-        let reply = under
-            .guest
-            .emit(r#"{"type":"progress"}"#.to_owned())
-            .await
-            .expect("an answer");
-        assert_eq!(reply, r#"{"ok":true,"sequence":"3.0"}"#);
-        let call = &under.calls()[0];
-        assert_eq!(call.op, "push_deltas");
-        assert_eq!(call.args["deltas"][0]["event"], r#"{"type":"progress"}"#);
-        assert_eq!(call.args["deltas"][0]["fence"], 2);
-    });
-}
-
-#[test]
-fn emit_refuses_an_event_past_the_request_bound_and_answers_a_lost_call_as_a_dispatch_error() {
-    run(|| async {
-        let mut limits = Limits::zero();
-        limits.max_request_size = 8;
-        let mut under = under(
-            answering(|_call| Reply::Error("lost", json!({}))),
-            limits,
-            &[],
-            &[],
-        )
-        .await;
-        assert_eq!(
-            under
-                .guest
-                .emit(r#"{"n":12345}"#.to_owned())
-                .await
-                .expect("an answer"),
-            error(
-                "resource_limit",
-                "Event exceeds the consented max_request_size for this component."
-            )
-        );
-        assert!(under.calls().is_empty());
-        assert_eq!(
-            under.guest.emit("{}".to_owned()).await.expect("an answer"),
-            error("dispatch_error", "The emit call failed.")
-        );
-    });
-}
-
-// CYFR may have pushed and charged the event whose answer was lost: it is
-// never posted again, so it is on the stream once or not at all.
-#[test]
-fn emit_whose_answer_is_lost_is_uncertain_and_never_posted_again() {
-    run(|| async {
-        let replies = Mutex::new(vec![
-            Reply::Ok(json!([r#"{"ok":true,"sequence":"3.0"}"#])),
-            Reply::Dropped,
-        ]);
-        let mut under = under(
-            answering(move |_call| {
-                replies
-                    .lock()
-                    .expect("the replies")
-                    .pop()
-                    .unwrap_or(Reply::Silent)
+        })
+        .collect();
+    assert_eq!(sent, cased);
+    // A denied and an unavailable wait answer the guest so.
+    for (name, answer) in [
+        ("denied", answered(json!("denied"))),
+        ("unavailable", unanswered("unavailable")),
+    ] {
+        let mut service = Service::start();
+        let job = probe("in-turn", json!({"ops": [request(&case("opened"))]}));
+        let mut scripted =
+            vec![Reply::Ok(ok(&case("opened"))), Reply::Ok(ok(&case(name)))].into_iter();
+        service.assign(
+            &job,
+            Box::new(move |call, job| {
+                if call.op.starts_with("question_") {
+                    scripted.next().unwrap_or(Reply::Silent)
+                } else {
+                    standard(call, job)
+                }
             }),
-            Limits::zero(),
-            &[],
-            &[],
-        )
-        .await;
-        assert_eq!(
-            under
-                .guest
-                .emit(r#"{"type":"progress"}"#.to_owned())
-                .await
-                .expect("an answer"),
-            error(
-                "uncertain",
-                "The call's answer was lost and its effect is unknown"
-            )
         );
-        assert_eq!(under.calls().len(), 1, "never posted again");
-    });
-}
-
-#[test]
-fn oauth_answers_a_token_or_a_sentence_never_the_material() {
-    run(|| async {
-        for (reply, answer) in [
-            (Reply::Ok(json!("gho_token")), Ok("gho_token".to_owned())),
-            (
-                Reply::Error(
-                    "guest_error",
-                    json!({"type": "authorization_required", "message": "Consent first."}),
-                ),
-                Err("Consent first.".to_owned()),
-            ),
-            (
-                Reply::Dropped,
-                Err("The call's answer was lost and its effect is unknown".to_owned()),
-            ),
-            (
-                Reply::Error("unavailable", json!({})),
-                Err("the credential store is unavailable".to_owned()),
-            ),
-        ] {
-            let reply = Mutex::new(Some(reply));
-            let mut under = under(
-                answering(move |_call| {
-                    reply
-                        .lock()
-                        .expect("a reply")
-                        .take()
-                        .unwrap_or(Reply::Silent)
-                }),
-                Limits::zero(),
-                &[],
-                &[],
-            )
-            .await;
-            assert_eq!(
-                under
-                    .guest
-                    .get_access_token("github".to_owned())
-                    .await
-                    .expect("an answer"),
-                answer
-            );
-            assert_eq!(under.calls()[0].args, json!({"provider": "github"}));
-        }
-    });
-}
-
-#[test]
-fn vault_hands_over_what_attach_answered_and_reports_what_it_refuses() {
-    run(|| async {
-        let mut under = under(
-            answering(|_call| Reply::Ok(json!(true))),
-            Limits::zero(),
-            &[("KEY", "the-value")],
-            &["ATTACHED"],
-        )
-        .await;
+        assert_eq!(results(&service, &job), [answer], "{name}");
         assert_eq!(
-            under.guest.get("KEY".to_owned()).await.expect("an answer"),
-            Ok("the-value".to_owned())
+            args_of(&service, "question_wait"),
+            [args(&case(name))],
+            "{name}"
         );
-        let reference = "catalyst:local.test:0.1.0";
-        assert_eq!(
-            under
-                .guest
-                .get("ATTACHED".to_owned())
-                .await
-                .expect("an answer"),
-            Err(format!(
-                "disclosure_refused: ATTACHED is attached to requests by CYFR and never handed to {reference}"
-            ))
-        );
-        assert_eq!(
-            under
-                .guest
-                .get("OTHER".to_owned())
-                .await
-                .expect("an answer"),
-            Err(format!("access-denied: OTHER not granted to {reference}"))
-        );
-        let reports: Vec<Value> = under.calls().into_iter().map(|call| call.args).collect();
-        assert_eq!(
-            reports,
-            [
-                json!({"message": "ATTACHED", "type": "disclosure_refused"}),
-                json!({"message": "OTHER", "type": "secret_denied"}),
-            ]
-        );
-    });
-}
-
-// ============================================================================
-// cyfr:question/ask
-// ============================================================================
-
-/// An answer as the guest is handed it.
-fn said(answer: &Answer) -> String {
-    format!("{answer:?}")
-}
-
-fn request() -> Request {
-    Request {
-        action: "delete_table".to_owned(),
-        summary: "drop the table users".to_owned(),
-        operation: "DROP TABLE users;".to_owned(),
     }
 }
 
 #[test]
-fn an_ask_waits_out_its_allowance_and_then_its_open_question() {
-    run(|| async {
-        let mut asked = 0;
-        let mut waited = 0;
-        let mut under = under(
-            Box::new(move |call, _job| match call.op.as_str() {
-                "question_ask" => {
-                    asked += 1;
-                    if asked == 1 {
-                        Reply::Ok(json!({"retry_after_ms": 5}))
-                    } else {
-                        Reply::Ok(json!({"pending": true}))
-                    }
+fn an_ask_waits_out_its_allowance_and_then_its_open_question_and_the_next_takes_the_next_number() {
+    let mut service = Service::start();
+    let job = probe("in-turn", json!({"ops": [drop_users(), drop_users()]}));
+    let (mut asked, mut waited) = (0, 0);
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "question_ask" => {
+                asked += 1;
+                if asked == 1 {
+                    Reply::Ok(json!({"retry_after_ms": 5}))
+                } else {
+                    Reply::Ok(json!({"pending": true}))
                 }
-                _ => {
-                    waited += 1;
-                    if waited == 1 {
-                        Reply::Ok(json!({"pending": true}))
-                    } else {
-                        Reply::Ok(json!({"answer": "allowed"}))
-                    }
+            }
+            "question_wait" => {
+                waited += 1;
+                if waited == 1 {
+                    Reply::Ok(json!({"pending": true}))
+                } else {
+                    Reply::Ok(json!({"answer": "allowed"}))
                 }
-            }),
-            Limits::zero(),
-            &[],
-            &[],
-        )
-        .await;
-        assert_eq!(
-            said(&under.guest.ask(request()).await.expect("an answer")),
-            said(&Answer::Allowed)
-        );
-        let calls = under.calls();
-        let ops: Vec<&str> = calls.iter().map(|call| call.op.as_str()).collect();
-        assert_eq!(
-            ops,
-            [
-                "question_ask",
-                "question_ask",
-                "question_wait",
-                "question_wait"
-            ]
-        );
-        assert_eq!(
-            calls[0].args,
-            json!({"action": "delete_table", "ask_no": 1, "operation": "DROP TABLE users;",
-                   "summary": "drop the table users"})
-        );
-        assert_eq!(calls[2].args, json!({"ask_no": 1, "max_wait_ms": 20000}));
-        // The next ask takes the next number.
-        let _ = under.guest.ask(request()).await;
-        assert_eq!(under.calls()[4].args["ask_no"], 2);
-    });
+            }
+            _ => standard(call, job),
+        }),
+    );
+    assert_eq!(results(&service, &job), vec![answered(json!("allowed")); 2]);
+    assert_eq!(
+        ops_among(&service, &["question_ask", "question_wait"]),
+        [
+            "question_ask",
+            "question_ask",
+            "question_wait",
+            "question_wait",
+            "question_ask",
+            "question_wait"
+        ]
+    );
+    let asks = args_of(&service, "question_ask");
+    assert_eq!(
+        asks[0],
+        json!({"action": "delete_table", "ask_no": 1, "operation": "DROP TABLE users;",
+               "summary": "drop the table users"})
+    );
+    assert_eq!(asks[1], asks[0]);
+    assert_eq!(asks[2]["ask_no"], 2);
+    let waits = args_of(&service, "question_wait");
+    assert_eq!(waits[0], json!({"ask_no": 1, "max_wait_ms": 20000}));
+    assert_eq!(waits[2], json!({"ask_no": 2, "max_wait_ms": 20000}));
 }
 
 #[test]
 fn a_paced_ask_waits_as_long_as_cyfr_says_before_it_is_sent_again_signed_afresh() {
-    run(|| async {
-        let asked: Arc<Mutex<Vec<std::time::Instant>>> = Arc::new(Mutex::new(Vec::new()));
-        let at = asked.clone();
-        let mut under = under(
-            Box::new(move |_call, _job| {
+    let mut service = Service::start();
+    let job = probe("in-turn", json!({"ops": [drop_users()]}));
+    let asked: Arc<Mutex<Vec<Instant>>> = Arc::new(Mutex::new(Vec::new()));
+    let at = asked.clone();
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "question_ask" => {
                 let mut at = at.lock().expect("the asks");
-                at.push(std::time::Instant::now());
+                at.push(Instant::now());
                 if at.len() == 1 {
                     Reply::Ok(json!({"retry_after_ms": 300}))
                 } else {
                     Reply::Ok(json!({"answer": "allowed"}))
                 }
-            }),
-            Limits::zero(),
-            &[],
-            &[],
-        )
-        .await;
-        assert_eq!(
-            said(&under.guest.ask(request()).await.expect("an answer")),
-            said(&Answer::Allowed)
-        );
-        let asked = asked.lock().expect("the asks").clone();
-        assert_eq!(asked.len(), 2);
-        let waited = asked[1] - asked[0];
-        assert!(
-            waited >= Duration::from_millis(300),
-            "asked again after {waited:?}"
-        );
-        let calls = under.calls();
-        assert_eq!(calls[0].op, "question_ask");
-        assert_eq!(calls[0].args, calls[1].args);
-        assert_eq!(calls[0].args["ask_no"], 1);
-        assert_ne!(calls[0].header, calls[1].header);
-    });
+            }
+            _ => standard(call, job),
+        }),
+    );
+    assert_eq!(results(&service, &job), [answered(json!("allowed"))]);
+    let asked = asked.lock().expect("the asks").clone();
+    assert_eq!(asked.len(), 2);
+    let waited = asked[1] - asked[0];
+    assert!(
+        waited >= Duration::from_millis(300),
+        "asked again after {waited:?}"
+    );
+    let calls = service.calls_of("question_ask");
+    assert_eq!(calls[0].args, calls[1].args);
+    assert_eq!(calls[0].args["ask_no"], 1);
+    assert_ne!(calls[0].header, calls[1].header);
+}
+
+#[test]
+fn asks_made_together_take_numbers_apart_and_each_keeps_its_own_when_sent_again() {
+    // Each ask takes its number once, in its first poll: three made at once
+    // are 1, 2 and 3, and each, paced, is sent again under its own.
+    let mut service = Service::start();
+    let ops: Vec<Value> = ["a", "b", "c"]
+        .iter()
+        .map(|table| {
+            ask(
+                "delete_table",
+                &format!("drop the table {table}"),
+                &format!("DROP TABLE {table};"),
+            )
+        })
+        .collect();
+    let job = probe("together", json!({"ops": ops}));
+    let mut seen: Vec<Value> = Vec::new();
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "question_ask" => {
+                let number = call.args["ask_no"].clone();
+                if seen.contains(&number) {
+                    Reply::Ok(json!({"answer": "allowed"}))
+                } else {
+                    seen.push(number);
+                    Reply::Ok(json!({"retry_after_ms": 50}))
+                }
+            }
+            _ => standard(call, job),
+        }),
+    );
+    assert_eq!(results(&service, &job), vec![answered(json!("allowed")); 3]);
+    let calls = service.calls_of("question_ask");
+    let mut numbers: Vec<u64> = calls
+        .iter()
+        .map(|call| call.args["ask_no"].as_u64().expect("a number"))
+        .collect();
+    numbers.sort_unstable();
+    assert_eq!(numbers, [1, 1, 2, 2, 3, 3]);
+    for number in 1..=3 {
+        let sent: Vec<&support::Call> = calls
+            .iter()
+            .filter(|call| call.args["ask_no"] == number)
+            .collect();
+        assert_eq!(sent[0].args, sent[1].args, "{number}");
+        assert_ne!(sent[0].header, sent[1].header, "{number}");
+    }
+    let tables: std::collections::BTreeSet<&str> = calls
+        .iter()
+        .map(|call| call.args["operation"].as_str().expect("an operation"))
+        .collect();
+    assert_eq!(tables.len(), 3, "each number is one ask's: {calls:?}");
 }
 
 #[test]
 fn an_ask_nobody_answers_is_unavailable_and_one_past_the_bound_invalid() {
-    run(|| async {
-        let mut lost = under(
-            answering(|_call| Reply::Error("lost", json!({}))),
-            Limits::zero(),
-            &[],
-            &[],
-        )
-        .await;
-        assert_eq!(
-            said(&lost.guest.ask(request()).await.expect("an answer")),
-            said(&Answer::None(Unanswered::Unavailable))
-        );
-        let mut unattended = under(
-            answering(|_call| Reply::Ok(json!({"answer": {"none": "unattended"}}))),
-            Limits::zero(),
-            &[],
-            &[],
-        )
-        .await;
-        assert_eq!(
-            said(&unattended.guest.ask(request()).await.expect("an answer")),
-            said(&Answer::None(Unanswered::Unattended))
-        );
-        let mut big = request();
-        big.operation = "x".repeat(cyfr_runner::host::MAX_BODY_BYTES);
-        let mut too_large = under(
-            answering(|_call| Reply::Ok(json!({}))),
-            Limits::zero(),
-            &[],
-            &[],
-        )
-        .await;
-        assert_eq!(
-            said(&too_large.guest.ask(big).await.expect("an answer")),
-            said(&Answer::None(Unanswered::Invalid))
-        );
-        assert!(
-            too_large.calls().is_empty(),
-            "too large before it is posted"
-        );
-    });
+    // An answer lost twice (question_ask is asked again once, keyed) and a
+    // refusal are unavailable; a request whose call is past the host's
+    // bound is invalid, never posted.
+    let mut service = Service::start();
+    let big = ask(
+        "delete_table",
+        "drop the table users",
+        &"x".repeat(cyfr_runner::host::MAX_BODY_BYTES),
+    );
+    let job = probe(
+        "in-turn",
+        json!({"ops": [drop_users(), drop_users(), drop_users(), big]}),
+    );
+    service.assign(
+        &job,
+        in_order(
+            "question_ask",
+            vec![
+                Reply::Dropped,
+                Reply::Dropped,
+                Reply::Error("lost", json!({})),
+                Reply::Ok(json!({"answer": {"none": "unattended"}})),
+            ],
+        ),
+    );
+    assert_eq!(
+        results(&service, &job),
+        [
+            unanswered("unavailable"),
+            unanswered("unavailable"),
+            unanswered("unattended"),
+            unanswered("invalid"),
+        ]
+    );
+    let numbers: Vec<Value> = args_of(&service, "question_ask")
+        .iter()
+        .map(|args| args["ask_no"].clone())
+        .collect();
+    assert_eq!(numbers, [json!(1), json!(1), json!(2), json!(3)]);
 }
 
 #[test]
 fn an_ask_answered_in_no_shape_the_wire_knows_is_unavailable_and_asked_no_more() {
-    run(|| async {
-        for shape in [
-            json!({"answer": "maybe"}),
-            json!({"answer": {"none": "bored"}}),
-            json!({"pending": true, "answer": "allowed"}),
-            json!({"retry_after_ms": 0}),
-        ] {
-            let answer = shape.clone();
-            let mut under = under(
-                answering(move |_call| Reply::Ok(answer.clone())),
-                Limits::zero(),
-                &[],
-                &[],
-            )
-            .await;
-            assert_eq!(
-                said(&under.guest.ask(request()).await.expect("an answer")),
-                said(&Answer::None(Unanswered::Unavailable)),
-                "{shape}"
-            );
-            let ops: Vec<String> = under.calls().into_iter().map(|call| call.op).collect();
-            assert_eq!(ops, ["question_ask"], "{shape}");
-        }
-    });
+    let shapes = [
+        json!({"answer": "maybe"}),
+        json!({"answer": {"none": "bored"}}),
+        json!({"pending": true, "answer": "allowed"}),
+        json!({"retry_after_ms": 0}),
+        json!("allowed"),
+    ];
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": vec![drop_users(); shapes.len() + 1]}),
+    );
+    let mut asked = shapes.into_iter();
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            // The last ask's question opens, and its wait is answered in no
+            // shape either.
+            "question_ask" => Reply::Ok(asked.next().unwrap_or(json!({"pending": true}))),
+            "question_wait" => Reply::Ok(json!({"answer": "maybe"})),
+            _ => standard(call, job),
+        }),
+    );
+    assert_eq!(results(&service, &job), vec![unanswered("unavailable"); 6]);
+    let mut asked = vec!["question_ask"; 6];
+    asked.push("question_wait");
+    assert_eq!(
+        ops_among(&service, &["question_ask", "question_wait"]),
+        asked
+    );
 }
 
-const QUESTION_PROBE: &str = "tests/wasm/question_probe/question_probe.wasm";
-
-/// The runner's own binary, as its budget stops a catalyst waiting on an
-/// open question: the stop is the attempt's, not the import's.
 #[test]
 fn a_guest_stopped_while_it_waits_on_an_ask_waits_no_more_after_its_close() {
+    // The run's budget stops the probe as it waits on an open question: the
+    // stop is the attempt's, not the import's.
     let mut service = Service::start();
-    let input = json!({"operation": "run", "params": {"statements": ["DROP TABLE users"]}});
-    let mut job = Job::new("catalyst", QUESTION_PROBE, &input.to_string());
-    job.timeout_ms = 3_000;
+    let mut job = probe("together", json!({"ops": [drop_users()]}));
+    // The budget holds the probe's compile too, which takes seconds on a
+    // loaded host: the probe asks within it, and waits out the rest.
+    job.timeout_ms = 15_000;
     service.assign(
         &job,
         Box::new(|call, job| match call.op.as_str() {
@@ -1036,12 +1211,11 @@ fn a_guest_stopped_while_it_waits_on_an_ask_waits_no_more_after_its_close() {
             // The question stays open: each wait is answered so 20 ms after
             // it is asked, and the probe waits as long as it lives.
             "question_wait" => Reply::Later(Duration::from_millis(20), json!({"pending": true})),
-            _ => support::standard(call, job),
+            _ => standard(call, job),
         }),
     );
-    let within = Duration::from_secs(60);
     assert_eq!(
-        service.frame(within),
+        service.frame(SOON),
         json!({"v": 1, "type": "complete", "execution_id": job.execution_id, "clean": false})
     );
     // A guest left running past its close would wait again every 20 ms or
@@ -1055,71 +1229,58 @@ fn a_guest_stopped_while_it_waits_on_an_ask_waits_no_more_after_its_close() {
     let waits: Vec<usize> = (0..ops.len())
         .filter(|at| ops[*at] == "question_wait")
         .collect();
-    assert!(!waits.is_empty(), "it waited on its question: {ops:?}");
+    assert!(
+        !waits.is_empty(),
+        "it waited on its question: {ops:?}; {:?}",
+        service.calls_of("fail")[0].args["outcome"]
+    );
     assert!(
         waits.iter().all(|at| *at < closed),
         "a question_wait after the close: {ops:?}"
     );
     assert_eq!(
         service.calls_of("fail")[0].args["outcome"]["error"],
-        words::timeout(3_000)
+        words::timeout(15_000)
     );
-    assert_eq!(service.exit_after_close(within).code(), Some(0));
+    assert_eq!(service.exit_after_close(SOON).code(), Some(0));
+}
+
+// ============================================================================
+// cyfr:host/clock
+// ============================================================================
+
+#[test]
+fn a_second_sleep_while_one_is_pending_is_refused_at_once() {
+    let mut service = Service::start();
+    let job = probe(
+        "together",
+        json!({"ops": [{"sleep": 300}, {"sleep": 10}, {"sleep": 10}]}),
+    );
+    service.assign(&job, Box::new(standard));
+    let (output, _events) = closed(&service, &job);
+    let pending = refused(words::SLEEP_KIND, words::SLEEP_PENDING);
+    assert_eq!(
+        output["results"],
+        json!([{"ok": "nothing"}, pending, pending]),
+        "{output}"
+    );
+    let millis = output["millis"].as_u64().expect("its time");
+    assert!(millis >= 300, "the first sleep slept {millis} ms");
 }
 
 #[test]
-fn storage_lists_and_checks_the_scope_for_a_null_path_as_for_an_omitted_one() {
-    run(|| async {
-        let mut under = under(
-            answering(|_call| Reply::Ok(json!({"files": []}))),
-            Limits::zero(),
-            &[],
-            &[],
-        )
-        .await;
-        for request in [
-            r#"{"action":"list","path":null}"#,
-            r#"{"action":"exists","path":null}"#,
-        ] {
-            under
-                .guest
-                .call(request.to_owned())
-                .await
-                .expect("an answer");
-        }
-        let paths: Vec<Value> = under.calls().into_iter().map(|call| call.args).collect();
-        assert_eq!(
-            paths,
-            [
-                json!({"action": "list", "path": ""}),
-                json!({"action": "exists", "path": ""})
-            ]
-        );
-    });
-}
-
-#[test]
-fn storage_bounds_a_request_under_any_limit_without_overflow() {
-    // The envelope bound is twice the limit and its slack, which saturates:
-    // under the largest limit every request is within it.
-    run(|| async {
-        let mut limits = Limits::zero();
-        limits.max_request_size = u64::MAX;
-        let mut under = under(
-            answering(|_call| Reply::Ok(json!({"files": []}))),
-            limits,
-            &[],
-            &[],
-        )
-        .await;
-        let answer = under
-            .guest
-            .call(r#"{"action":"list"}"#.to_owned())
-            .await
-            .expect("an answer");
-        assert_eq!(
-            serde_json::from_str::<Value>(&answer).expect("JSON"),
-            json!({"files": [], "status": "ok"})
-        );
-    });
+fn a_sleep_ended_by_its_calls_drop_lets_the_next_one_go() {
+    // The probe sleeps ten seconds, and its own timer, a second sleep, is
+    // refused at once: it drops the pending sleep then, and sleeps again.
+    // A dropped sleep that stayed pending would refuse the next.
+    let mut service = Service::start();
+    let job = probe(
+        "dropping",
+        json!({"ops": [{"sleep": 10_000}], "after": 100, "then": [{"sleep": 10}]}),
+    );
+    service.assign(&job, Box::new(standard));
+    let (output, _events) = closed(&service, &job);
+    assert_eq!(output["results"], json!([{"ok": "nothing"}]), "{output}");
+    let millis = output["millis"].as_u64().expect("its time");
+    assert!(millis < 5_000, "the dropped sleep held the run {millis} ms");
 }

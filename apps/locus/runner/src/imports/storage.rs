@@ -42,8 +42,7 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
         path: String,
     ) -> wasmtime::Result<Result<Vec<u8>, Error>> {
         let run = run_of(accessor);
-        let answer = operate(&run, "read", path, None).await?;
-        Ok(answer.and_then(|stored| stored.content()))
+        operate(&run, "read", path, None, Stored::content).await
     }
 
     async fn write(
@@ -52,8 +51,10 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
         contents: Vec<u8>,
     ) -> wasmtime::Result<Result<u64, Error>> {
         let run = run_of(accessor);
-        let answer = operate(&run, "write", path, Some(contents)).await?;
-        Ok(answer.and_then(|stored| stored.small("size", Value::as_u64)))
+        operate(&run, "write", path, Some(contents), |stored| {
+            stored.small("size", Value::as_u64)
+        })
+        .await
     }
 
     async fn append(
@@ -62,8 +63,10 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
         contents: Vec<u8>,
     ) -> wasmtime::Result<Result<u64, Error>> {
         let run = run_of(accessor);
-        let answer = operate(&run, "append", path, Some(contents)).await?;
-        Ok(answer.and_then(|stored| stored.small("size", Value::as_u64)))
+        operate(&run, "append", path, Some(contents), |stored| {
+            stored.small("size", Value::as_u64)
+        })
+        .await
     }
 
     async fn list(
@@ -71,8 +74,7 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
         prefix: String,
     ) -> wasmtime::Result<Result<Vec<String>, Error>> {
         let run = run_of(accessor);
-        let answer = operate(&run, "list", prefix, None).await?;
-        Ok(answer.and_then(|stored| stored.files()))
+        operate(&run, "list", prefix, None, Stored::files).await
     }
 
     async fn delete(
@@ -80,8 +82,10 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
         path: String,
     ) -> wasmtime::Result<Result<bool, Error>> {
         let run = run_of(accessor);
-        let answer = operate(&run, "delete", path, None).await?;
-        Ok(answer.and_then(|stored| stored.small("deleted", Value::as_bool)))
+        operate(&run, "delete", path, None, |stored| {
+            stored.small("deleted", Value::as_bool)
+        })
+        .await
     }
 
     async fn exists(
@@ -89,8 +93,10 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
         path: String,
     ) -> wasmtime::Result<Result<bool, Error>> {
         let run = run_of(accessor);
-        let answer = operate(&run, "exists", path, None).await?;
-        Ok(answer.and_then(|stored| stored.small("exists", Value::as_bool)))
+        operate(&run, "exists", path, None, |stored| {
+            stored.small("exists", Value::as_bool)
+        })
+        .await
     }
 }
 
@@ -165,17 +171,20 @@ fn answer_room(action: &str) -> u64 {
 /// Run `action` on `path`, with `contents` for a write or an append: CYFR's
 /// answer's members, or the guest's refusal. An `Err` of the outer result
 /// ends the run.
-async fn operate(
+async fn operate<T>(
     run: &Run,
     action: &'static str,
     path: String,
     contents: Option<Vec<u8>>,
-) -> wasmtime::Result<Result<Stored, Error>> {
+    typed: impl FnOnce(&Stored) -> Result<T, Error>,
+) -> wasmtime::Result<Result<T, Error>> {
     let started = Instant::now();
     let answer = match first_poll(run, action, path, contents) {
         Err(refusal) => Ok(Err(refusal)),
         Ok((call, ticket)) => asked(run, action, call, ticket).await,
     };
+    // The event's status is the guest's answer's, its typed value made.
+    let answer = answer.map(|stored| stored.and_then(|stored| typed(&stored)));
     let status = if matches!(answer, Ok(Ok(_))) {
         "ok"
     } else {

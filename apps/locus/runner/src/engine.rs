@@ -9,7 +9,8 @@
 //! with the concurrency support it needs), and every other part of the
 //! component model's async and its newer features off by name: stackful
 //! async, the further async builtins, threading, error contexts, GC, maps,
-//! 64-bit memories, fixed-length lists and the name annotations. Epoch
+//! 64-bit memories, fixed-length lists and the name annotations; and
+//! compact imports. Epoch
 //! interruption and wide arithmetic are on; GC, threads and memory64 are
 //! off by name. Threads stay off whatever is built in: a runner gives a
 //! guest no second thread, and a wait on a shared memory parks the thread
@@ -88,7 +89,7 @@ const COMPILE_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// The features a reagent may not use, by wasmparser's names
 /// (`Prima.ComponentFeatures.refused/0`).
-pub const REFUSED: [(&str, WasmFeatures); 10] = [
+pub const REFUSED: [(&str, WasmFeatures); 13] = [
     ("cm-async-stackful", WasmFeatures::CM_ASYNC_STACKFUL),
     (
         "cm-more-async-builtins",
@@ -102,6 +103,9 @@ pub const REFUSED: [(&str, WasmFeatures); 10] = [
     ("legacy-exceptions", WasmFeatures::LEGACY_EXCEPTIONS),
     ("threads", WasmFeatures::THREADS),
     ("memory64", WasmFeatures::MEMORY64),
+    ("cm-map", WasmFeatures::CM_MAP),
+    ("cm-implements", WasmFeatures::CM_IMPLEMENTS),
+    ("compact-imports", WasmFeatures::COMPACT_IMPORTS),
 ];
 
 /// The most bytes a result's JSON text may take: a close's room, which the
@@ -387,6 +391,7 @@ pub fn config() -> Config {
         .wasm_component_model_implements(false)
         .wasm_component_model_canonical_names(false)
         .wasm_component_model_accessors(false)
+        .wasm_compact_imports(false)
         .epoch_interruption(true)
         .wasm_wide_arithmetic(true)
         .wasm_gc(false)
