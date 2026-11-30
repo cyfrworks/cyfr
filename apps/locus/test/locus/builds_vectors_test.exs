@@ -148,7 +148,8 @@ defmodule Locus.BuildsVectorsTest do
         %{"answer" => answer} ->
           assert bytes == answer <> "\n", name
           line = Jason.decode!(bytes)
-          assert {line["class"], line["reason"]} == {vector["class"], vector["reason"]}, name
+          # Strictly: 3.0 is not 3, so a reason's number is the answer's.
+          assert {line["class"], line["reason"]} === {vector["class"], vector["reason"]}, name
 
         %{"unknown" => unknown} ->
           assert {:ok, {:refusal, {:malformed, sentence}}} =
@@ -170,7 +171,7 @@ defmodule Locus.BuildsVectorsTest do
       assert {status, bytes} == {vector["status"], vector["answer"] <> "\n"}, vector["name"]
       line = Jason.decode!(bytes)
 
-      assert {line["class"], line["reason"]} == {vector["class"], vector["reason"]},
+      assert {line["class"], line["reason"]} === {vector["class"], vector["reason"]},
              vector["name"]
     end
   end
@@ -202,6 +203,12 @@ defmodule Locus.BuildsVectorsTest do
     port: port
   } do
     assert {200, [{:health, health}]} = post(port, "health", @vectors["health_request"]["body"])
+
+    assert [_ | _] = also = @vectors["health_request"]["also_read"]
+
+    for body <- also do
+      assert {200, [{:health, ^health}]} = post(port, "health", body)
+    end
 
     vector = @vectors["lines"]["health"]
     assert Map.keys(health) == [:toolchains]

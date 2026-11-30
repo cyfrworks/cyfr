@@ -59,7 +59,8 @@ type vectors struct {
 		Header    string `json:"header"`
 	} `json:"request"`
 	HealthRequest struct {
-		Body string `json:"body"`
+		Body     string   `json:"body"`
+		AlsoRead []string `json:"also_read"`
 	} `json:"health_request"`
 	Lines        lines `json:"lines"`
 	AuthRejected []struct {
@@ -469,8 +470,13 @@ func TestTheVectorsRequestVerifiesAndReads(t *testing.T) {
 	}
 	compareRead(t, "request", got, r.Fields)
 
-	if err := ReadHealthRequest([]byte(v.HealthRequest.Body)); err != nil {
-		t.Errorf("the health request does not read: %+v", err)
+	if len(v.HealthRequest.AlsoRead) == 0 {
+		t.Fatal("no further health bodies")
+	}
+	for _, body := range append([]string{v.HealthRequest.Body}, v.HealthRequest.AlsoRead...) {
+		if err := ReadHealthRequest([]byte(body)); err != nil {
+			t.Errorf("the health request %s does not read: %+v", body, err)
+		}
 	}
 }
 
@@ -644,10 +650,20 @@ func refused(t *testing.T, c invalidRequest, err *ReadError) {
 	}
 }
 
-// sameJSON is whether a and b are one JSON value, whatever their spacing.
+// sameJSON is whether a and b are one JSON value, whatever their spacing:
+// a number by its literal, never through a float, so 3.0 is not 3 and
+// 10^30 + 1 is not 10^30.
 func sameJSON(a, b json.RawMessage) bool {
-	var x, y any
-	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+	x, okA := exactJSON(a)
+	y, okB := exactJSON(b)
+	return okA && okB && reflect.DeepEqual(x, y)
+}
+
+func exactJSON(raw json.RawMessage) (any, bool) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var v any
+	return v, d.Decode(&v) == nil
 }
 
 func TestEveryInvalidRequestIsRefused(t *testing.T) {

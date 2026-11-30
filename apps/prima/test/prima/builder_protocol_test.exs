@@ -80,7 +80,8 @@ defmodule Prima.BuilderProtocolTest do
   # one answer, never two that disagree.
   defp assert_one_answer(%{"name" => name, "answer" => answer} = v) do
     line = Jason.decode!(answer)
-    assert {line["class"], line["reason"]} == {v["class"], v["reason"]}, name
+    # Strictly: 3.0 is not 3, so a reason's number is the answer's.
+    assert {line["class"], line["reason"]} === {v["class"], v["reason"]}, name
   end
 
   defp body(%{"body" => body}), do: body
@@ -224,6 +225,9 @@ defmodule Prima.BuilderProtocolTest do
 
       assert BuilderProtocol.encode_health_request() == body
       assert :ok = BuilderProtocol.read_health_request(body)
+
+      assert [_ | _] = also = @vectors["health_request"]["also_read"]
+      for body <- also, do: assert(BuilderProtocol.read_health_request(body) == :ok, body)
       assert {:error, {:version, nil}} = BuilderProtocol.read_health_request("{}")
 
       assert {:error, {:unknown_field, "op"}} =
@@ -276,7 +280,7 @@ defmodule Prima.BuilderProtocolTest do
             @vectors["lines"]["refusals"] do
         assert {:ok, {:refusal, refusal}} = BuilderProtocol.read_line(body), class
         assert Atom.to_string(elem(refusal, 0)) == class
-        assert Jason.decode!(body)["reason"] == reason
+        assert Jason.decode!(body)["reason"] === reason
         refute Map.has_key?(Jason.decode!(body), "diagnostics")
         assert {:ok, ^body} = BuilderProtocol.encode_refusal(refusal)
         assert BuilderProtocol.describe_refusal(refusal) == v["sentence"]
@@ -450,7 +454,7 @@ defmodule Prima.BuilderProtocolTest do
 
           {{:refused, refusal, kept}, %{"refusal" => expected}} ->
             assert Atom.to_string(elem(refusal, 0)) == expected["class"], name
-            assert Jason.decode!(List.last(lines))["reason"] == expected["reason"], name
+            assert Jason.decode!(List.last(lines))["reason"] === expected["reason"], name
             assert kept == %{}, "#{name}: a refused stream keeps nothing"
 
           {{:error, err}, %{"error" => error}} ->
