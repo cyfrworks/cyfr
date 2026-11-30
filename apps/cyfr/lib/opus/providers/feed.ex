@@ -349,7 +349,13 @@ defmodule Opus.Providers.Feed do
         "execution_id" => %{"type" => "string"},
         "parent_execution_id" => %{"type" => "string", "nullable" => true},
         "reference" => %{"type" => "string"},
-        "function" => %{"type" => "string", "nullable" => true},
+        # A canonical function name is ASCII, so its ceiling in bytes is
+        # its bound in code points.
+        "function" => %{
+          "type" => "string",
+          "max" => Prima.TinctureWire.max_function_name_bytes(),
+          "nullable" => true
+        },
         "duration_ms" => %{"type" => "integer", "nullable" => true},
         "started_at" => %{"type" => "time"},
         "ended_at" => %{"type" => "time", "nullable" => true},
