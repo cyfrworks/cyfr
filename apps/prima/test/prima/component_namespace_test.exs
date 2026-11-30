@@ -20,7 +20,7 @@ defmodule Prima.ComponentNamespaceTest do
 
   test "the refusal names the publisher and the fork path" do
     assert ComponentNamespace.message(:not_local_namespace, "acme") ==
-             "Components under 'acme/' are pulled from the registry and " <>
+             "Entries under 'acme/' are pulled from the registry and " <>
                "never modified in place — fork into local/ to make changes."
   end
 end

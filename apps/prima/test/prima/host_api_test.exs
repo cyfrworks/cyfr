@@ -9,7 +9,9 @@ defmodule Prima.HostAPITest do
 
   Every host call of `tests/fixtures/host_api.json` reproduces from its
   fields and the vector keys: its sealed body, its header over the sealed
-  bytes and its sealed answer, and it verifies at the vector standing. Each
+  bytes and its sealed answer, and it verifies at the vector standing; a
+  call that may be refused `lost` may be refused `ended`, sealed for
+  `complete` and `fail` as their answers are. Each
   header a listener refuses before the body is refused with its error, in
   `Prima.WorkerAuth`'s order; the report verifies under its service's
   dispatch key and names its member, and carries the memory limit its
@@ -168,8 +170,29 @@ defmodule Prima.HostAPITest do
         for %{"answer" => refused, "why" => why} <- call["refusals"] do
           assert {:error, name, _fields} = WorkerWire.read_answer(Jason.decode!(refused))
           assert is_binary(why) and why != ""
-          assert name in ["lost", "unavailable"] or refusal_of?(call["callback"], name), why
+
+          assert name in ["lost", "ended", "unavailable"] or refusal_of?(call["callback"], name),
+                 why
         end
+      end
+    end
+
+    test "refuse a call on an attempt another write already ended as ended, " <>
+           "complete's and fail's sealed as their answers are" do
+      for call <- @vectors["calls"] do
+        names = Enum.map(call["refusals"], &(&1["answer"] |> Jason.decode!() |> Map.get("error")))
+        assert "ended" in names == "lost" in names, call["callback"]
+      end
+
+      for callback <- ~w(complete fail) do
+        [call] = Enum.filter(@vectors["calls"], &(&1["callback"] == callback))
+        assert [ended] = Enum.filter(call["refusals"], &Map.has_key?(&1, "answer_sealed"))
+
+        {fields, _args, _answer} = reproduces(call)
+        opened = sealed_answer(ended, keys!(fields), fields)
+
+        assert opened == Jason.encode!(WorkerWire.error(:ended))
+        assert {:error, "ended", %{}} = opened |> Jason.decode!() |> WorkerWire.read_answer()
       end
     end
 

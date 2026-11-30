@@ -4,12 +4,12 @@
 defmodule Prima.Manifest.NeedsTest do
   @moduledoc """
   A credential need names how its value is attached (`attach`), where it
-  is sent (`hosts`, `paths`) and whether the component reads it itself
+  is sent (`hosts`, `paths`) and whether the reagent reads it itself
   (`disclose`). A credential need names its hosts; a need without
   `attach` is disclose-only, OAuth included; an OAuth need whose rule
   names no template takes the bearer header; a rule's template holds
-  `{value}` once and its header name is a token; a component-typed need
-  takes none of the four. `fit/2` reads whether an entry's destination
+  `{value}` once and its header name is a token; a `reagent` need takes
+  none of the four. `fit/2` reads whether an entry's destination
   covers what a need declares. A `login` need is no need type.
   """
 
@@ -247,12 +247,12 @@ defmodule Prima.Manifest.NeedsTest do
         assert Needs.from_manifest(manifest(entry)) == nil
       end
 
-      # A component-typed need still takes no hosts.
-      component = %{"type" => "r:local.files", "reason" => "r"}
-      assert [%{hosts: []}] = Needs.from_manifest(manifest(component))
+      # A `reagent` need still takes no hosts.
+      reagent = %{"type" => "reagent:local.files", "reason" => "r"}
+      assert [%{hosts: []}] = Needs.from_manifest(manifest(reagent))
 
       assert {:not_a_credential, "api_key", ["hosts"]} =
-               refused(Map.put(component, "hosts", ["api.openai.com"]))
+               refused(Map.put(reagent, "hosts", ["api.openai.com"]))
     end
 
     test "a host or a path outside the destination grammar is refused" do
@@ -332,10 +332,14 @@ defmodule Prima.Manifest.NeedsTest do
       assert Prima.Destination.max_entries() == 32
     end
 
-    test "a component-typed need takes none of the credential members" do
+    test "a reagent need takes none of the credential members, and no other kind names one" do
       for key <- ["attach", "hosts", "paths", "disclose"] do
-        entry = %{"type" => "r:local.files", "reason" => "r", key => nil}
+        entry = %{"type" => "reagent:local.files", "reason" => "r", key => nil}
         assert {:not_a_credential, "api_key", [^key]} = refused(entry)
+      end
+
+      for type <- ~w(catalyst:local.files formula:local.files tincture:local.files r:local.files) do
+        assert {:invalid_type, "api_key", ^type} = refused(%{"type" => type, "reason" => "r"})
       end
     end
   end

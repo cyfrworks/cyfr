@@ -31,7 +31,7 @@
     "duplicate": "a value repeated where values are distinct",
     "depth": "a shape deeper than its limit",
     "text": "a label outside its code-point range or with a control character",
-    "reference": "not a canonically spelt, versionless reference to a WebAssembly component",
+    "reference": "not a canonically spelt, versionless reference to a reagent",
     "size": "JSON text longer than its bound",
     "json": "a value Prima.Json.encode/1 cannot write as JSON text"
   },
@@ -110,8 +110,8 @@
         "reason": "text"
       },
       {
-        "why": "a shorthand reference",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
+        "why": "a long-form reference",
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "reagent:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
         "path": "/reference",
         "reason": "reference"
       },
