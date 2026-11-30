@@ -635,9 +635,9 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       {:ok, _entry} =
         Compendium.Registry.publish_bytes(
           source,
-          Cyfr.Test.Guests.wasm(),
+          Cyfr.Test.Guests.wasm(:reagent),
           %{name: name, version: @version},
-          unit_files: Cyfr.Test.Guests.unit_files()
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
 
       {1, _} =
