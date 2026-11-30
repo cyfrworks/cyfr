@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/frame"
-	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 )
@@ -319,10 +318,11 @@ func TestABuildThatExitsBeforeItsStdinIsAllWrittenIsAnsweredByItsExit(t *testing
 }
 
 // heldStdinFault is a keeper whose spawn's stdin write past its bound is
-// told to the run only once the run has heard the keeper's release.
+// told to the run only as the run ends its feeder: once it is answering,
+// the exit and the release heard.
 type heldStdinFault struct {
 	Keeper
-	timedOut, released chan struct{}
+	timedOut chan struct{}
 }
 
 type heldStdinSpawn struct {
@@ -342,27 +342,16 @@ func (s heldStdinSpawn) Write(ctx context.Context, stream byte, data []byte) err
 	err := s.Spawn.Write(ctx, stream, data)
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		close(s.k.timedOut)
-		select {
-		case <-s.k.released:
-		case <-ctx.Done():
-		}
+		<-ctx.Done()
 	}
 	return err
-}
-
-func (s heldStdinSpawn) Next(ctx context.Context) (keeperclient.Event, error) {
-	e, err := s.Spawn.Next(ctx)
-	if err == nil && e.Kind == keeperclient.EventReleased {
-		close(s.k.released)
-	}
-	return e, err
 }
 
 // A stdin frame the relay does not take within its bound ends the build
 // stdin_timeout however late the run hears it: here only after the build's
 // exit 0 and its release, its whole archive read.
 func TestAStdinFramePastItsBoundIsTheAnswerThoughTheExitAndReleaseCameFirst(t *testing.T) {
-	k := &heldStdinFault{timedOut: make(chan struct{}), released: make(chan struct{})}
+	k := &heldStdinFault{timedOut: make(chan struct{})}
 	r := startRelayRunOn(t, func(c Keeper) Keeper { k.Keeper = c; return k }, tincturePlan(t, 900<<10), time.Now().Add(time.Minute), false, nil)
 	if _, err := r.relay.Write(framesOf(t, [2]any{frame.StreamStdout, tarOf(true, hdr{name: "dist/a", data: []byte("a")})})); err != nil {
 		t.Fatal(err)
