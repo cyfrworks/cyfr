@@ -105,13 +105,13 @@ A canvas's own calls, and what `installed` tells it of each tincture:
 | `cyfr.on("installed", handler)` | the shell's port, `installed`: each tincture's `icon`, `name`, `open`, `ref` |
 <!-- /tincture:canvas -->
 
-- `cyfr.invoke(ref, function, args)` calls a function of a reagent declared in `dependencies.static`, by its canonical name (`api#list`), with `args` its arguments by name, and resolves with `{status, output, execution_id, duration_ms}`, `output` the function's result.
+- `cyfr.invoke(ref, function, args)` calls a function of a reagent declared in `dependencies.static`, by its canonical name (`api#list`), with `args` its arguments by name, and resolves with the function's result itself, in its JSON form: an `err` case is a result too, so the page reads it as the function's answer, never as a failure. When CYFR refuses or the run breaks, it rejects with a `CyfrError` carrying `message`, `code` and, for a refusal by the server, `stage`.
 - `cyfr.action(name, args)` runs a system action the declaration's `actions` lists.
 - `cyfr.stream(name, subject, onEvent)` opens a declared stream over the frame's one stream connection and resolves with a handle (`close()`, `closed`); the returned promise's own `close()` cancels an open still waiting; `onEvent` gets `{id, event, data}`.
 - A frame never asks for a secret: `cyfr.credential(name)` has the shell prompt the person and store the value in the vault as `name`, for a tincture that declares `vault.create`, and resolves with `{saved}` alone.
 - A frame never raises itself: no verb places, sizes or raises a frame.
 - A frame never performs the person's own acts (a grant, a schedule, a feed binding, the layout, an operation that asks for their confirmation): `cyfr.request(operation, args)` asks the person in CYFR's own prompt, which shows what would run, and resolves with their decision (`approved`, `refused` or `cancelled`); the tincture guide's Requests section says what it answers.
-- A refusal rejects with a `CyfrError` whose `code` is its class (`forbidden`, `rate_limited`, `consent_required`, `unauthenticated`, …).
+- A refusal rejects with a `CyfrError` whose `code` is its class (`forbidden`, `rate_limited`, `consent_required`, `unauthenticated`, …), with its `message` and, when the server refused it, its `stage`.
 - A public tincture's page at its address calls the same SDK with no credential, under its public profile. No page in Prism, the CYFR app or the command line makes a tincture public yet.
 
 The SDK talks only to these routes, with the frame's credential as a bearer, and over its stream connection, the credential in each subscription:
@@ -216,7 +216,7 @@ A version serves only these file types; publishing one that serves another is re
 1. Declare the backend **reagents** in `dependencies.static` in the manifest
 2. The tincture calls `cyfr.invoke("r:local.my-api", "api#list", { filter: "open" })`
 3. The reagent checks its arguments, enforces the logic, and calls what it depends on
-4. JavaScript receives `{status, output, execution_id, duration_ms}` and renders
+4. JavaScript receives the function's result itself (an `err` case included) and renders it; a `CyfrError` means CYFR refused or the run broke
 
 **Security rule**: anyone holding the frame can call every function of every
 reagent in `dependencies.static` directly, bypassing the tincture's

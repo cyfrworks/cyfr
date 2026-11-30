@@ -25,7 +25,7 @@ The first time you name an entry to the person, say what it is in this sentence:
 - **reagent** (`r:`) — a program that runs in a sealed sandbox and exports typed functions: an API connector, a model, a data transform, a step that calls other reagents. Use one when the task needs to call an external service, process data, or chain several steps.
 - **tincture** (`t:`) — a page in its own sealed frame (HTML/JS/CSS/React). Use one when the user wants a dashboard, viewer, game, or visualization; it is the `cyfr:artisan` scroll's.
 
-**Tincture data flow**: a tincture calls a reagent's function with `cyfr.invoke(ref, function, args)`. The reagent runs server-side (secrets attached, policy enforced) and its result comes back. A tincture declares the reagents it calls in `dependencies.static` in its manifest. The invoke endpoint is a trust boundary: any client holding the frame can call a declared reagent's functions directly, bypassing the page, so declare only a reagent whose functions check their own input and enforce the logic themselves.
+**Tincture data flow**: a tincture calls a reagent's function with `cyfr.invoke(ref, function, args)`. The reagent runs server-side (secrets attached, policy enforced) and the call resolves with the function's result itself, an `err` case included; only CYFR's own refusal or a broken run rejects, with a `CyfrError`. A tincture declares the reagents it calls in `dependencies.static` in its manifest. The invoke endpoint is a trust boundary: any client holding the frame can call a declared reagent's functions directly, bypassing the page, so declare only a reagent whose functions check their own input and enforce the logic themselves.
 
 ### Reference Format
 

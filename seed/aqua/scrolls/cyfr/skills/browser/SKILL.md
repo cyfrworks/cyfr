@@ -44,7 +44,7 @@ with no grant does not run. A tincture calls only what its
 declaration names, as it does on the person's screen; a page you wrote
 has none and calls what you may. A reagent the page calls while you
 are still answering waits until your answer is done; its actions run at
-once. A no, or any refusal, rejects the call with a `CyfrError`. There
+once. A reagent's `cyfr.invoke` resolves with its function's result itself, an `err` case included. A no, or any refusal, rejects the call with a `CyfrError`. There
 is no shell there: `cyfr.stream` and `cyfr.credential` reject
 `no_frame`, `cyfr.open` and `cyfr.request` resolve `cancelled`, and
 `ready`, `title` and `close` do nothing.
