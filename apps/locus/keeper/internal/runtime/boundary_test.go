@@ -244,7 +244,7 @@ func TestAnOwnCallMeetingAnotherVersionIsLogged(t *testing.T) {
 	up := serveUpstream(t, reached)
 	r := newFetchRig(t)
 	pin := r.pin(up.url("/x"), "fetch", "")
-	r.host.Answer("take_rate", runtimetest.Status(400, []byte(`{"error":"unknown_version","v":4}`)))
+	r.host.Answer("take_rate", runtimetest.Status(400, []byte(`{"error":"unknown_version","v":5}`)))
 	if got := r.read(r.fetch(pin, "GET", "/x", nil, nil), true); got.end != "rate_limited" {
 		t.Fatalf("ended %q", got.end)
 	}

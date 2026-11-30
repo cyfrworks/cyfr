@@ -306,7 +306,7 @@ func TestAStartTheKeeperFindsNoRoomForIsRefusedNoMemoryWithWhatHoldsIt(t *testin
 	}
 	held := &protocol.Held{Need: 41943040, Free: 0, Mine: []protocol.Holding{}, Others: 2147483648}
 	r.keeper.answerPlace(place, &keeperclient.Refusal{Code: protocol.CodeNoMemory, Held: held})
-	want := `{"v":3,"error":"no_memory","held":{"free":0,"mine":[],"need":41943040,"others_bytes":2147483648}}`
+	want := `{"v":4,"error":"no_memory","held":{"free":0,"mine":[],"need":41943040,"others_bytes":2147483648}}`
 	if a := <-answered; a != [2]string{"503", want} {
 		t.Fatalf("the start was answered %v", a)
 	}
@@ -624,7 +624,7 @@ func TestAStartFindingEveryUidHeldByRunnersAtWorkIsNeverAcceptedForARunnerWithNo
 		r.waitUntil("its report", func() bool { return len(r.reports()) > 0 })
 	}
 	r.awaitReports()
-	capacity := `{"v":3,"error":"unavailable","message":"cyfr-locus refused to start a runner (capacity)"}`
+	capacity := `{"v":4,"error":"unavailable","message":"cyfr-locus refused to start a runner (capacity)","reason":"capacity"}`
 	if status != 503 || answer != capacity || spawns != 2 || len(r.reports()) > 0 {
 		t.Fatalf("the start was answered %d %s, the keeper was asked %d spawns on 2 uids, and the host saw %v",
 			status, answer, spawns, r.reports())

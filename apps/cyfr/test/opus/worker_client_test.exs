@@ -8,8 +8,9 @@ defmodule Opus.WorkerClientTest do
   answers. A lost answer is retried once for `kill` and `status` and never
   for `start`; a worker service that cannot be reached, or whose configured
   id no key derives over, is unavailable and nothing is sent. A start the
-  service refuses `503` `unavailable` with a refusal's sentence is that
-  refusal, carrying the sentence; any other `503` is a lost answer.
+  service refuses `503` `unavailable` with the keeper's refusal, its
+  reason and its sentence as a status carries them, is that refusal; any
+  other `503` is a lost answer.
 
   Every request of `tests/fixtures/worker_api.json` is written as the
   vector writes it, and every answer and refusal it lists is read as the
@@ -248,24 +249,25 @@ defmodule Opus.WorkerClientTest do
     assert {:error, :lost} = WorkerClient.status(endpoint)
   end
 
-  test "a start the service refuses 503 with its sentence is its refusal, answered once" do
+  test "a start the service refuses 503 with its refusal is that refusal, answered once" do
     sentence =
       "cyfr-locus cannot bound a runner's memory and CPU in this container, so it starts " <>
         "none: start the locus service with the security option writable-cgroups=true " <>
         "(Docker Engine 28 or later on a cgroup v2 host whose memory and cpu controllers " <>
         "reach the container)"
 
+    refused =
+      {503,
+       WorkerWire.error(:unavailable, %{"reason" => "memory_unavailable", "message" => sentence})}
+
     endpoint =
       serve!(%{
-        WorkerWire.worker_route(:start) =>
-          {503, WorkerWire.error(:unavailable, %{"message" => sentence})},
-        WorkerWire.worker_route(:kill) =>
-          {503, WorkerWire.error(:unavailable, %{"message" => sentence})},
-        WorkerWire.worker_route(:status) =>
-          {503, WorkerWire.error(:unavailable, %{"message" => sentence})}
+        WorkerWire.worker_route(:start) => refused,
+        WorkerWire.worker_route(:kill) => refused,
+        WorkerWire.worker_route(:status) => refused
       })
 
-    assert {:error, {:unavailable, ^sentence}} =
+    assert {:error, {:unavailable, %{reason: "memory_unavailable", message: ^sentence}}} =
              WorkerClient.start(endpoint, "token", "{}", "sealed")
 
     assert_receive {:request, "/worker/v1/start", {:ok, _}, _}
@@ -288,27 +290,37 @@ defmodule Opus.WorkerClientTest do
       endpoint =
         serve!(%{
           WorkerWire.worker_route(:start) =>
-            {503, WorkerWire.error(:unavailable, %{"message" => sentence})}
+            {503,
+             WorkerWire.error(:unavailable, %{"reason" => "capacity", "message" => sentence})}
         })
 
       expected =
         if WorkerAPI.valid_refusal_message?(sentence),
-          do: {:error, {:unavailable, sentence}},
+          do: {:error, {:unavailable, %{reason: "capacity", message: sentence}}},
           else: {:error, :lost}
 
       assert WorkerClient.start(endpoint, "token", "{}", "sealed") == expected, inspect(sentence)
     end
   end
 
-  test "a 503 without a refusal's sentence is a lost start" do
+  test "a 503 without a refusal, its reason and its sentence and nothing more, is a lost start" do
+    refusal = fn fields -> {503, WorkerWire.error(:unavailable, fields)} end
+
     for answer <- [
           {503, WorkerWire.error(:unavailable)},
-          {503, WorkerWire.error(:malformed, %{"message" => "a sentence"})},
-          {503, WorkerWire.error(:unavailable, %{"message" => ""})},
-          {503, WorkerWire.error(:unavailable, %{"message" => "line\nbreak"})},
-          {503, WorkerWire.error(:unavailable, %{"message" => String.duplicate("x", 1025)})},
-          {503, WorkerWire.error(:unavailable, %{"message" => 42})},
-          {502, WorkerWire.error(:unavailable, %{"message" => "a sentence"})},
+          {503,
+           WorkerWire.error(:malformed, %{"reason" => "capacity", "message" => "a sentence"})},
+          refusal.(%{"message" => "a sentence"}),
+          refusal.(%{"reason" => "capacity"}),
+          refusal.(%{"reason" => "Capacity", "message" => "a sentence"}),
+          refusal.(%{"reason" => 1, "message" => "a sentence"}),
+          refusal.(%{"reason" => "capacity", "message" => "a sentence", "x" => 1}),
+          refusal.(%{"reason" => "capacity", "message" => ""}),
+          refusal.(%{"reason" => "capacity", "message" => "line\nbreak"}),
+          refusal.(%{"reason" => "capacity", "message" => String.duplicate("x", 1025)}),
+          refusal.(%{"reason" => "capacity", "message" => 42}),
+          {502,
+           WorkerWire.error(:unavailable, %{"reason" => "capacity", "message" => "a sentence"})},
           :lost
         ] do
       endpoint = serve!(%{WorkerWire.worker_route(:start) => answer})
@@ -326,7 +338,7 @@ defmodule Opus.WorkerClientTest do
       for vector <- requests do
         callback = String.to_existing_atom(vector["callback"])
         route = WorkerWire.worker_route(callback)
-        %{"v" => 3, "op" => op, "args" => args} = Jason.decode!(vector["body"])
+        %{"v" => 4, "op" => op, "args" => args} = Jason.decode!(vector["body"])
         assert op == vector["callback"]
 
         answers =
@@ -361,12 +373,12 @@ defmodule Opus.WorkerClientTest do
 
       for answer <- [
             ~s({"ok":true}),
-            ~s({"v":4,"ok":true}),
+            ~s({"v":5,"ok":true}),
             ~s({"v":"2","ok":true}),
-            ~s({"v":3,"ok":true,"extra":1}),
+            ~s({"v":4,"ok":true,"extra":1}),
             ~s({"error":"not_found"}),
-            ~s({"v":4,"error":"not_found"}),
-            ~s({"v":3,"error":"unknown_version"})
+            ~s({"v":5,"error":"not_found"}),
+            ~s({"v":4,"error":"unknown_version"})
           ] do
         endpoint = serve!(routes({:raw, 200, answer}))
 
@@ -385,8 +397,17 @@ defmodule Opus.WorkerClientTest do
 
       # A start's refusal is one only at this version.
       for answer <- [
-            Jason.encode!(%{"error" => "unavailable", "message" => sentence}),
-            Jason.encode!(%{"v" => 4, "error" => "unavailable", "message" => sentence})
+            Jason.encode!(%{
+              "error" => "unavailable",
+              "reason" => "capacity",
+              "message" => sentence
+            }),
+            Jason.encode!(%{
+              "v" => 5,
+              "error" => "unavailable",
+              "reason" => "capacity",
+              "message" => sentence
+            })
           ] do
         endpoint = serve!(%{WorkerWire.worker_route(:start) => {:raw, 503, answer}})
         assert {:error, :lost} = WorkerClient.start(endpoint, "token", "{}", "sealed"), answer
@@ -416,6 +437,25 @@ defmodule Opus.WorkerClientTest do
              |> Enum.map(&map_size/1)
              |> Enum.sort() == [3, 4]
     end
+
+    test "a start refused for each of the keeper's refusals reads as that refusal" do
+      for c <- @vectors["keeper_refusals"] do
+        endpoint = serve!(%{WorkerWire.worker_route(:start) => {:raw, 503, c["answer"]}})
+
+        expected =
+          case c do
+            %{"held" => wire} ->
+              {:ok, held} = Prima.LocusPool.read_held(wire)
+              {:no_memory, held}
+
+            %{"reason" => reason, "message" => message} ->
+              {:unavailable, %{reason: reason, message: message}}
+          end
+
+        assert WorkerClient.start(endpoint, "token", "{}", "sealed") == {:error, expected},
+               c["why"]
+      end
+    end
   end
 
   # The request of `callback` the vector's args make, as the client's own
@@ -429,7 +469,8 @@ defmodule Opus.WorkerClientTest do
   # What the client answers for `answer` at `status`, as its contract reads
   # it: a `200` is the callback's answer or its refusal by name (a worker
   # service at another version, `unknown_version`, is lost); a start's `503`
-  # naming a refusal's sentence is that refusal; anything else is lost.
+  # carrying a refusal as a status does is that refusal; anything else is
+  # lost.
   defp expected(callback, 200, answer, vector) do
     case WorkerWire.read_answer(Jason.decode!(answer)) do
       {:ok, true} when callback in [:start, :kill] ->
@@ -449,10 +490,11 @@ defmodule Opus.WorkerClientTest do
 
   defp expected(:start, 503, answer, _vector) do
     case WorkerWire.read_answer(Jason.decode!(answer)) do
-      {:error, "unavailable", %{"message" => sentence}} ->
-        if WorkerAPI.valid_refusal_message?(sentence),
-          do: {:error, {:unavailable, sentence}},
-          else: {:error, :lost}
+      {:error, "unavailable", fields} ->
+        case WorkerAPI.read_refusal(fields) do
+          {:ok, refusal} -> {:error, {:unavailable, refusal}}
+          :error -> {:error, :lost}
+        end
 
       {:error, "no_memory", %{"held" => wire} = fields} when map_size(fields) == 1 ->
         {:ok, held} = Prima.LocusPool.read_held(wire)

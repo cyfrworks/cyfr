@@ -169,7 +169,7 @@ func TestEveryPoolListenerCaseIsAnsweredAsItSays(t *testing.T) {
 		if c.Answer != nil {
 			want = *c.Answer
 		} else {
-			want = `{"v":3,"error":"` + *c.Error + `"}`
+			want = `{"v":4,"error":"` + *c.Error + `"}`
 		}
 		if a.status != c.Status || a.body != want || a.close != c.Closed {
 			t.Errorf("%s: answered %d %s (closes %v); want %d %s (closes %v)", c.Why, a.status, a.body, a.close, c.Status, want, c.Closed)

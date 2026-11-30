@@ -582,7 +582,7 @@ defmodule Cyfr.TwoWorkersTest do
   defp report(worker_key, service, boot, runner, attempts) do
     body =
       Jason.encode!(%{
-        "v" => 3,
+        "v" => 4,
         "op" => "runner_exited",
         "args" => %{
           "member" => Opus.Keys.member(),

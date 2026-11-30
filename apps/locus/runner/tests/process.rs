@@ -837,7 +837,7 @@ fn a_component_using_threads_is_refused_in_prima_s_sentence() {
 #[test]
 fn a_host_answer_at_the_depth_bound_is_read_and_one_past_it_ends_the_attempt() {
     // An answer nested past the bound ends its attempt in a sentence, and
-    // the runner goes on: its fetch's answer here, `{"v":3,"ok":[...]}`.
+    // the runner goes on: its fetch's answer here, `{"v":4,"ok":[...]}`.
     for (depth, error) in [
         (
             MAX_DEPTH,
@@ -852,7 +852,7 @@ fn a_host_answer_at_the_depth_bound_is_read_and_one_past_it_ends_the_attempt() {
     ] {
         let mut service = Service::start();
         let job = Job::new("reagent", &format!("{TEST_WASM}/echo.wasm"), "{}");
-        let answer = format!(r#"{{"v":3,"ok":{}}}"#, support::nested(depth - 1));
+        let answer = format!(r#"{{"v":4,"ok":{}}}"#, support::nested(depth - 1));
         service.assign(
             &job,
             Box::new(move |call, job| match call.op.as_str() {

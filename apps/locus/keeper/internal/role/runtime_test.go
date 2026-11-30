@@ -57,7 +57,7 @@ func TestTheRuntimeRoleServesOnceTheKeeperAnswersItsPool(t *testing.T) {
 	role := start(t, roleEnv(t, name, nil), "runtime", theirs)
 	p := port(t, role.ready)
 	key := runtimetest.ServiceKeyOf(t, "wrk_local", strings.Repeat("ab", 32))
-	body := []byte(`{"args":{},"op":"status","v":3}`)
+	body := []byte(`{"args":{},"op":"status","v":4}`)
 	req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+p+workerwire.WorkerRoute("status"), bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)

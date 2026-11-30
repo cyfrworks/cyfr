@@ -34,9 +34,9 @@ defmodule Cyfr.Test.ScriptedWorkerListener do
   crosses as the runtime's does: `200` with `Prima.WorkerWire.ok/1` for a
   start or a kill done, or the status as `Prima.WorkerAPI.status_to_wire/1`
   writes it; `200` with the error for a start refused `malformed` and a
-  kill that finds nothing; `503` `unavailable` (with its `message`, when
-  the refusal names one) for a start no runner can take, or a module that
-  exits; `400` `malformed` for any other refusal. A route that is no
+  kill that finds nothing; `503` `unavailable` (with the refusal's
+  `reason` and `message`, `Prima.WorkerAPI.refusal_to_wire/1`, when it
+  names one) for a start no runner can take, or a module that exits; `400` `malformed` for any other refusal. A route that is no
   worker route is `404`.
 
   The nonces a listener has seen are kept in a table owned by the process
@@ -212,8 +212,8 @@ defmodule Cyfr.Test.ScriptedWorkerListener do
 
   defp answer(conn, {:error, :unavailable}, _callback), do: refuse(conn, 503, :unavailable)
 
-  defp answer(conn, {:error, {:unavailable, message}}, _callback),
-    do: send_answer(conn, 503, WorkerWire.error(:unavailable, %{"message" => message}))
+  defp answer(conn, {:error, {:unavailable, refusal}}, _callback),
+    do: send_answer(conn, 503, WorkerWire.error(:unavailable, WorkerAPI.refusal_to_wire(refusal)))
 
   defp answer(conn, {:error, _malformed}, _callback), do: refuse(conn, 400, :malformed)
 
