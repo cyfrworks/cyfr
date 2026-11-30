@@ -8,7 +8,9 @@ package builds
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -258,5 +260,60 @@ impl Guest for MyReagent {
 		!strings.HasPrefix(files["component.wasm"], "\x00asm\x0d\x00\x01\x00") ||
 		!strings.Contains(files["Cargo.lock"], "name = \"wit-bindgen\"\nversion = \"0.63.0\"\n") {
 		t.Fatalf("built %v, a component of %d bytes", paths, len(files["component.wasm"]))
+	}
+}
+
+// The environment a launched build received is the keeper's five names and
+// the build's three of the role's, nothing else of the role's: a stub
+// cargo, the first program the real component script runs after it has
+// extracted its sources, says what it was given (builder_env_test.exs:69).
+func TestALaunchedBuildReceivesTheThreeNamesAndNoOther(t *testing.T) {
+	stubs := t.TempDir()
+	libdir := t.TempDir()
+	for name, body := range map[string]string{"cargo": "env >&2\nexit 1\n", "rustc": "echo " + libdir + "\n"} {
+		if err := os.WriteFile(filepath.Join(stubs, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", stubs+":/usr/bin:/bin")
+	t.Setenv("RUSTUP_HOME", "/opt/rustup")
+	t.Setenv("LANG", "C.UTF-8")
+	t.Setenv("LC_ALL", "C.UTF-8")
+	t.Setenv("LC_CTYPE", "C.UTF-8")
+	t.Setenv("HTTP_PROXY", "http://proxy.invalid")
+	t.Setenv("LOCUS_BUILDS_KEY", "a-builds-key")
+	plan, err := Prepare(request("rust", "reagent", false, "src/lib.rs", "pub fn f() {}"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	_, err = Run(context.Background(), NewDirectLauncher(t.TempDir()), plan, RunOptions{Place: "build-direct",
+		Deadline: time.Now().Add(time.Minute), BudgetMs: 60_000, Cap: 2, Log: &testLog{},
+		Hand: func(line []byte) error {
+			var p struct {
+				Stage   string `json:"stage"`
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(line, &p) == nil && p.Stage == "output" {
+				said = append(said, p.Message)
+			}
+			return nil
+		}})
+	refusalIs(t, err, builderprotocol.FailedStatus(1))
+	got := map[string]string{}
+	for _, line := range said {
+		if name, value, ok := strings.Cut(line, "="); ok {
+			got[name] = value
+		}
+	}
+	for _, name := range []string{"PWD", "SHLVL", "_", "OLDPWD"} {
+		delete(got, name)
+	}
+	names := slices.Sorted(maps.Keys(got))
+	// HOME, TMPDIR, USER, LOGNAME and PATH are the keeper's; CARGO_HOME
+	// and npm_config_cache the script's own; the three are the role's.
+	want := []string{"CARGO_HOME", "HOME", "LANG", "LC_ALL", "LOGNAME", "PATH", "RUSTUP_HOME", "TMPDIR", "USER", "npm_config_cache"}
+	if !slices.Equal(names, want) || got["RUSTUP_HOME"] != "/opt/rustup" || got["LANG"] != "C.UTF-8" {
+		t.Fatalf("the build received %v", got)
 	}
 }
