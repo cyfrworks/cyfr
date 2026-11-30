@@ -10,8 +10,9 @@ frame-facts experiment's and the containment proof's to decide:
 - **Built from source.** `game/` is a Vite-template tincture — Three.js, Rapier's
   WebAssembly module stepping in an inline (`blob:`) worker at a fixed timestep,
   GPU particles, a fixed set of lights, one sound decoded once, `pointer_lock`,
-  `fullscreen` and `audio_autoplay` declared, and one save through a declared
-  seeded catalyst. `package-lock.json` pins every package; `build.py` builds it
+  `fullscreen` and `audio_autoplay` declared, and one save through the
+  declared shipped files reagent (`r:local.files`, its `api#write-text`).
+  `package-lock.json` pins every package; `build.py` builds it
   with `npm ci && npm run build` in the Locus builds image over the build wire.
 - **Published through the publish check.** The version (source, lockfile and
   the build's `dist/`) is registered private (`Compendium.Registry`, which runs
@@ -48,7 +49,6 @@ frame-facts experiment's and the containment proof's to decide:
 - **The completed save.** The save is admitted past the frame's checks and
   dispatched by the gate; with no runtime in the harness it ends
   `unavailable` at `execution`. A save that completes needs the worker
-  beside the release and a seeded catalyst that reads the invoke input
-  `{"operation", "params"}`, which no seeded catalyst does.
+  beside the release.
 - **Built by Aqua from the guideline.** The harness runs no model and
   configures no provider key, so the game is built once, from source.

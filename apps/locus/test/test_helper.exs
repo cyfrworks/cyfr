@@ -10,8 +10,8 @@
 # one the four restores put back.
 Logger.configure(level: :warning)
 
-# The build tests shell out to a real toolchain: Cargo for Rust
-# components, `npm`/`node` for tinctures and for every test that needs a
+# The build tests shell out to a real toolchain: Cargo for
+# reagents, `npm`/`node` for tinctures and for every test that needs a
 # build to run at all. Tagged tests are excluded where a prerequisite is
 # missing, so a machine without the Rust or Node toolchain runs the rest of
 # the suite instead of failing tests that were never about the code under

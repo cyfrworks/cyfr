@@ -171,7 +171,7 @@ defmodule Cyfr.Platform.Settings.Roster do
      "The address the host API binds for the workers' host calls and exit reports (default `127.0.0.1` for a bare server; compose binds the server's own address on the locus network, so the host API is reachable from that network alone)."},
     {"CYFR_HOST_API_PORT", "The host API's port (default 4300)."},
     {"CYFR_HOST_API_URL",
-     "The address a worker service reaches this server's host API at, carried by every assignment the server issues; unset, a worker uses its own `LOCUS_RUNTIME_HOST_API_URL`, and a cluster refuses to boot without it."},
+     "The address a worker service reaches this server's host API at, carried by every assignment the server issues: an http or https URL with a host name or IPv4 address and no path, since a worker calls CYFR over IPv4 alone (an IPv6 literal refuses the boot); unset, a worker uses its own `LOCUS_RUNTIME_HOST_API_URL`, and a cluster refuses to boot without it."},
     {"CYFR_LINK",
      "Whether CYFR's link is on: `on` (`cyfr init` writes it) starts the link service, through which the CYFR app on the installations this CYFR's device list allows reaches it from any network with no browser address, over a relay; `off`, or unset, starts none. `cyfr access link on|off` writes it, and any other value refuses the boot."},
     {"CYFR_LINK_PUBLIC",

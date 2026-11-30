@@ -244,7 +244,7 @@ export const rowCopies = (table, rows) => {
   return copies;
 };
 
-// What the component's attached request carried, whole (`fixture.exs`
+// What the tincture's attached request carried, whole (`fixture.exs`
 // `attach`): admitted under `consent`, and either the owner's key in the
 // rule's header, or `refusal` with nothing attached.
 export const attachHeld = (answer, { consent, header, refusal }) =>

@@ -185,6 +185,30 @@ defmodule Prima.WorkerWire do
 
   def base_url(_text), do: :error
 
+  # The authority of the address CYFR is called at (`host_url/1`).
+  @host_authority ~r/\A@?[A-Za-z0-9._-]+(:[0-9]+)?\z/
+
+  @doc """
+  The base URL `text` spells as the address CYFR's host API is called at,
+  or `:error`: a `base_url/1` whose authority is at most an empty user
+  information, then a host name or an IPv4 address (letters, digits, `.`,
+  `_` and `-`), then a port of digits after its one colon where it names
+  one. A worker calls CYFR over IPv4 alone, so an IPv6 address is never an
+  address it calls, in any spelling: bracketed, bare, with a zone or
+  percent-encoded, each holds a colon, a bracket or a percent sign in its
+  host.
+  """
+  @spec host_url(term()) :: {:ok, String.t()} | :error
+  def host_url(text) do
+    with {:ok, base} <- base_url(text),
+         [_scheme, authority] <- String.split(base, "//", parts: 2),
+         true <- Regex.match?(@host_authority, authority) do
+      {:ok, base}
+    else
+      _ -> :error
+    end
+  end
+
   @doc "The route a host call of `callback` is posted to on CYFR."
   @spec host_route(callback()) :: String.t()
   def host_route(callback) when is_map_key(@host_routes, callback),

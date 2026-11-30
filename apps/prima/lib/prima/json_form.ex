@@ -43,7 +43,10 @@ defmodule Prima.JsonForm do
   functions exist, the exports of its one world. The folder supplies the
   docs: its world whose exports have the binary's names is compared
   function by function, parameters and result, docs ignored, and the first
-  difference by canonical name is a mismatch (`t:mismatch/0`).
+  difference by canonical name is a mismatch (`t:mismatch/0`). A world of
+  `cyfr:host`'s own package is never the reagent's: it exports nothing, so
+  a component that exports nothing beside a folder of no world of its own
+  is a mismatch, not an empty document.
 
   ## The JSON form of a type
 
@@ -68,7 +71,8 @@ defmodule Prima.JsonForm do
   function's canonical name, then `: ` and `not in the WIT folder`, `not
   in the binary`, `params[i]: not in …`, `params[i].name`,
   `params[i].type` or `result`; or `exports: no world of the WIT folder
-  exports exactly <names>` when no world has the binary's exports.
+  exports exactly <names>` (`nothing` for none) when no world but
+  `cyfr:host`'s has the binary's exports.
   """
   @type mismatch :: {:wit_mismatch, String.t()}
 
@@ -95,13 +99,15 @@ defmodule Prima.JsonForm do
     names = shipped |> Map.keys() |> Enum.sort()
 
     folder["worlds"]
+    |> Enum.reject(&host_world?(&1, folder))
     |> Enum.map(&exported(&1, folder))
     |> Enum.find(&(&1 |> Map.keys() |> Enum.sort() == names))
     |> case do
       nil ->
         {:error,
          {:wit_mismatch,
-          "exports: no world of the WIT folder exports exactly " <> Enum.join(names, ", ")}}
+          "exports: no world of the WIT folder exports exactly " <>
+            if(names == [], do: "nothing", else: Enum.join(names, ", "))}}
 
       described ->
         described = Enum.reduce(Map.values(described), %{}, &Map.merge/2)
@@ -113,6 +119,16 @@ defmodule Prima.JsonForm do
         end
     end
   end
+
+  # A world of CYFR's own host package, `cyfr:host`, at any version.
+  defp host_world?(%{"package" => index}, %{"packages" => packages}) when is_integer(index) do
+    case Enum.at(packages, index) do
+      %{"name" => name} when is_binary(name) -> hd(String.split(name, "@")) == "cyfr:host"
+      _ -> false
+    end
+  end
+
+  defp host_world?(_world, _folder), do: false
 
   @doc """
   The JSON Schemas of one function's arguments and result (`nil` when it

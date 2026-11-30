@@ -23,9 +23,9 @@ defmodule PrismWeb.ShellSetupGrantTest do
     on_exit(fn -> File.rm_rf(dir) end)
 
     seed = Path.join(dir, "seed")
-    canvas = Path.join([seed, "components", "tinctures", "local", "canvas"])
+    canvas = Path.join([seed, "entries", "local", "t", "canvas"])
     File.mkdir_p!(Path.dirname(canvas))
-    File.cp_r!(Path.join([@seed, "components", "tinctures", "local", "canvas"]), canvas)
+    File.cp_r!(Path.join([@seed, "entries", "local", "t", "canvas"]), canvas)
     File.cp_r!(Path.join(@seed, "aqua"), Path.join(seed, "aqua"))
 
     # A shipped catalyst whose required dependency only a registry serves,
@@ -81,7 +81,7 @@ defmodule PrismWeb.ShellSetupGrantTest do
     ctx = Sanctum.Provisioning.person_ctx(user.user_id, athanor.id)
 
     assert {:ok, %{profile: %{id: profile_id, kind: :owner}, revision: 1}} =
-             Sanctum.Consent.TinctureGrant.fetch(ctx, "tincture:local.canvas:#{version}")
+             Sanctum.Consent.TinctureGrant.fetch(ctx, "t:local.canvas:#{version}")
 
     # Minted by the fill, attributed to the person whose sign-in caused it.
     assert {:ok, %{granted_via: "bootstrap", granted_by: granted_by}, _refs} =

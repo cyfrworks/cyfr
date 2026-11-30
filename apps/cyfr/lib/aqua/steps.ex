@@ -15,11 +15,11 @@ defmodule Aqua.Steps do
   a step reads the same while it runs and after.
 
   An operation the table does not name is worded by what kind of call it
-  was: a component's run, a step that shows something, or a call of a
+  was: a reagent's run, a step that shows something, or a call of a
   tool.
 
   A step a page in Aqua's browser called (purpose `page`,
-  `Aqua.PageCalls`) is worded as the page's: "The page ran an app".
+  `Aqua.PageCalls`) is worded as the page's: "The page ran a reagent".
 
   Who is at work in a workspace thread (`at_work/2`) is read from the
   same steps, one row an agent, as it stands: no agent has a status of
@@ -60,7 +60,7 @@ defmodule Aqua.Steps do
     {"http", "read"} => "Read a page on the web",
     {"http", "links"} => "Read a page's links",
     {"http", "metadata"} => "Read a page's title",
-    {"execution", "run"} => "Ran an app",
+    {"execution", "run"} => "Ran a reagent",
     {"crew", "ask"} => "Asked the crew for help",
     {"crew", "list"} => "Looked at who is in the crew",
     {"thread", "post"} => "Posted in the thread",

@@ -25,10 +25,10 @@ defmodule Aqua.Providers.Notes do
   names the turn's thread, writes only while the turn the lineage names
   holds its fence, asked again where the write commits; a turn that ended,
   was superseded or is not found writes nothing. Only the person's own
-  call at the door, and a `keep` from a component's chain, which names no
+  call at the door, and a `keep` from a reagent's chain, which names no
   thread, write with no turn. The consent class keeps its surface half
   there — only a `:session` chain gets through — so the same
-  formula started by a key or a schedule is refused exactly as at the
+  reagent started by a key or a schedule is refused exactly as at the
   door.
 
   ## Where a note lands
@@ -238,7 +238,7 @@ defmodule Aqua.Providers.Notes do
   # ---------------------------------------------------------------------------
 
   # A note a turn keeps is written only while that turn holds its fence;
-  # one a component's chain keeps, whose lineage names no turn, as before.
+  # one a reagent's chain keeps, whose lineage names no turn, as before.
   defp dispatch(
          %Context{plane: :guest} = ctx,
          %{"action" => "keep", "name" => name, "content" => content} = args
@@ -341,7 +341,7 @@ defmodule Aqua.Providers.Notes do
   end
 
   # A keep's: a turn's chain, which the gate stamps with the turn's thread
-  # (`Aqua.Loop.Binding`), as a pin's; a component's chain, whose lineage
+  # (`Aqua.Loop.Binding`), as a pin's; a reagent's chain, whose lineage
   # names no thread, keeps with no turn's hold.
   defp keep_hold(ctx, %{"thread_id" => thread_id} = args) when is_binary(thread_id),
     do: turn_hold(ctx, args)
@@ -366,7 +366,7 @@ defmodule Aqua.Providers.Notes do
   # `execution` is ignored, never recorded. At the door a person says what
   # they choose to.
   # What a turn writes — a kept note, the pinned page or a workspace
-  # thread's notes — is kept by Aqua; a note a component's chain keeps,
+  # thread's notes — is kept by Aqua; a note a reagent's chain keeps,
   # whose lineage names no thread, by the person it runs for.
   defp provenance(args, %Context{plane: :guest}) do
     [

@@ -7,11 +7,12 @@
 #
 # Each recipe's build.sh --check builds its fixtures afresh and compares
 # them byte for byte with the checked-in binaries: Locus's math, echo and
-# spin, the hostile guests, CYFR's guests, the runtime image suite's hog,
-# and the Rust fixtures. Every checked-in .wasm outside seed/ is one of a
-# recipe's, or the check fails naming it. --wat-only skips
-# building the Rust fixtures, for a host without their toolchain, and names
-# them.
+# spin, the hostile guests, CYFR's guests, the JSON boundary's components
+# (made with the pinned wasm-tools from tests/fixtures/json_form.json), and
+# the Rust fixtures, the runner's probe among them. Every checked-in .wasm
+# outside seed/ is one of a recipe's, or the check fails naming it.
+# --wat-only skips building the Rust fixtures, for a host without their
+# toolchain, and names them.
 #
 # Every recipe runs even after one fails. Exit 0 when every fixture
 # checked is its source's build; 1 naming each recipe a binary of which is
@@ -34,16 +35,16 @@ cd "$root" || exit 1
 
 shared=tests/wasm
 cyfr=apps/cyfr/test/support/test_wasm
-wat="$shared $shared/hostile $cyfr/guests tests/locus-runtime-image"
-rust="$cyfr/chat_fixture $cyfr/step_stub $shared/formula_probe $shared/question_probe apps/cyfr/test/integration/runtime/support/test_wasm/nested_probe"
+wat="$shared $shared/hostile $cyfr/guests $shared/json_form"
+rust="$cyfr/chat_fixture $cyfr/step_stub $shared/probe $shared/question_probe apps/cyfr/test/integration/runtime/support/test_wasm/nested_probe"
 
 differs=()
 refused=()
 
 # Every checked-in binary a recipe builds. Locus's two recipes and CYFR's
 # guests' refuse a binary in their directory that is none of their own.
-built="tests/locus-runtime-image/hog.wasm"
-for dir in "$shared" "$shared/hostile" "$cyfr/guests"; do
+built=""
+for dir in "$shared" "$shared/hostile" "$cyfr/guests" "$shared/json_form"; do
   for wasm in "$dir"/*.wasm; do built="$built $wasm"; done
 done
 for dir in $rust; do built="$built $dir/$(basename "$dir").wasm"; done

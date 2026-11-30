@@ -23,7 +23,7 @@
 #       comparing it with the digest PAYLOAD_DIGESTS_JSON names for the
 #       entry's id (`sealed_payload` below); every row of `shares` and of
 #       `share_usage`; once Ana has signed in, every profile of
-#       catalyst:local.openai in her athanor, every consent of those
+#       r:local.openai in her athanor, every consent of those
 #       profiles, every binding row of those consents and the shares offered
 #       to her (`Sanctum.Shares.offered/1`); once Bea has signed in, her row
 #       (`users`) and the shares offered to her under the context she held
@@ -60,19 +60,19 @@
 #
 #   derived_head SESSION_TOKEN SHARE_ID PROVIDER FIELD DESTINATION_JSON
 #       What the first sign-in's bootstrap derives for the person's head of
-#       catalyst:local.openai when it binds the administrator's share
+#       r:local.openai when it binds the administrator's share
 #       SHARE_ID of a key with PROVIDER, the one field FIELD and
 #       DESTINATION_JSON: the policy blob's text, its digest, the
 #       activation's text, the shape digest and the commit digest, each
 #       built by the owner's own public builders from the installed
-#       catalyst and the request alone (as `Sanctum.Consent.Bootstrap`
+#       reagent and the request alone (as `Sanctum.Consent.Bootstrap`
 #       builds them), never read from the stored head.
 #
 #   admit SESSION_TOKEN
-#       The real loader's answer for a run of catalyst:local.openai under
+#       The real loader's answer for a run of r:local.openai under
 #       the person's context (`Opus.authority_for/3`'s path), with no
 #       run started: the profile and consent it roots on and the node and
-#       activation digest it verified for the catalyst, or the refusal.
+#       activation digest it verified for the reagent, or the refusal.
 #       The loader is asked once the person's athanor is filled, as a turn
 #       is admitted only then (`Sanctum.Provisioning.ready/1`): a sign-in
 #       answers before the fill that follows it, and that fill mints the
@@ -116,7 +116,7 @@ require Ecto.Query
 # established at the proxy listener.
 fn args ->
   answer = fn map -> "SHARE=" <> Jason.encode!(map) end
-  openai = "catalyst:local.openai"
+  openai = "r:local.openai"
 
   # The person as their session establishes them, focused where it is.
   person_ctx = fn token ->
@@ -131,7 +131,7 @@ fn args ->
     other -> Prima.LoggerContext.shape(other)
   end
 
-  # The person's active owner profile of catalyst:local.openai and its
+  # The person's active owner profile of r:local.openai and its
   # head, once the fill that follows a first sign-in has minted it.
   head = fn ctx ->
     deadline = System.monotonic_time(:millisecond) + 180_000
@@ -195,7 +195,7 @@ fn args ->
     |> Enum.find(&(&1 != :ok))
   end
 
-  # The root the loader admits for catalyst:local.openai once the athanor
+  # The root the loader admits for r:local.openai once the athanor
   # is filled, and the running node's facts as an attempt holds them: its
   # reference and the digest the loader verified for it.
   admitted = fn ctx ->
@@ -443,11 +443,11 @@ fn args ->
           attach_only: true
         })
 
-      {:ok, component} = Sanctum.Consent.Components.get_latest(ctx, "openai", "local", "catalyst")
-      {:ok, activation} = Sanctum.Consent.Components.resolve(ctx, component)
-      {:ok, manifest} = Prima.Manifest.decode_strict(Map.get(component, :manifest))
+      {:ok, reagent} = Sanctum.Consent.Components.get_latest(ctx, "openai", "local", "r")
+      {:ok, activation} = Sanctum.Consent.Components.resolve(ctx, reagent)
+      {:ok, manifest} = Prima.Manifest.decode_strict(Map.get(reagent, :manifest))
 
-      # The catalyst's one attach-only credential need, as the bootstrap
+      # The reagent's one attach-only credential need, as the bootstrap
       # picks it.
       [need] =
         manifest
@@ -480,7 +480,7 @@ fn args ->
 
       {:ok, nodes} =
         Sanctum.Consent.BlobBuilder.build(ctx, activation.graph, openai, vault_fn,
-          source_row: component
+          source_row: reagent
         )
 
       {:ok, blob_json} = Sanctum.Consent.BlobBuilder.encode(nodes)

@@ -738,10 +738,16 @@ fn split_authority(authority: &str) -> (Option<&str>, Option<&str>, Option<&str>
     ((!userinfo.is_empty()).then_some(userinfo), host, port)
 }
 
-/// Whether `text` is a base URL a route is appended to as it is
-/// (`Prima.WorkerWire.base_url/1`): an `http` or `https` URL with a host,
-/// and nothing after its authority.
-pub fn is_base_url(text: &str) -> bool {
+/// Whether `text` is the address CYFR's host API is called at, as a
+/// route is appended to it (`Prima.WorkerWire.host_url/1`): an `http` or
+/// `https` URL with a host and nothing after its authority, whose
+/// authority is at most an empty user information, then a host name or an
+/// IPv4 address (letters, digits, `.`, `_` and `-`), then a port of digits
+/// after its one colon where it names one. A worker calls CYFR over IPv4
+/// alone, so an IPv6 address is never an address it calls, in any
+/// spelling: bracketed, bare, with a zone or percent-encoded, each holds a
+/// colon, a bracket or a percent sign in its host.
+pub fn is_host_url(text: &str) -> bool {
     let uri = parse_uri(text);
     matches!(uri.scheme.as_deref(), Some("http" | "https"))
         && uri.host.is_some_and(|host| !host.is_empty())
@@ -750,6 +756,23 @@ pub fn is_base_url(text: &str) -> bool {
         && uri.fragment.is_none()
         && uri.userinfo.is_none()
         && !text.ends_with('/')
+        && text
+            .split_once("//")
+            .is_some_and(|(_, authority)| host_authority(authority))
+}
+
+// The authority of the address CYFR is called at (`is_host_url`).
+fn host_authority(authority: &str) -> bool {
+    let authority = authority.strip_prefix('@').unwrap_or(authority);
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    !host.is_empty()
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && port.is_none_or(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Whether `text` is a URL a guest's request may name

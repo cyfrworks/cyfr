@@ -32,8 +32,11 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import e2e  # noqa: E402
+import egress  # noqa: E402
 import harness  # noqa: E402
 import isolation  # noqa: E402
+import residue  # noqa: E402
+import vm  # noqa: E402
 import imagesuite  # noqa: E402
 
 CONTAINER = "cyfr-locus-1"
@@ -103,6 +106,147 @@ class Processes(Stub):
         self.assertEqual(self.container(stdout=PROCESS_LINE).processes(), [{
             "pid": 4242, "sid": 4000, "uids": [1001] * 4, "cap_eff": "00000000000000e0", "cap_prm": "00000000000000e0",
             "cap_bnd": "00000000000000e0", "no_new_privs": False, "cmd": "beam.smp -- backend"}])
+
+
+    def test_a_process_whose_session_did_not_read_fails_the_listing(self):
+        with self.assertRaises(SystemExit) as failed:
+            self.container(stdout=PROCESS_LINE.replace("4242|4000|", "4242||")).processes()
+        self.assertIn("the session of process 4242 was not read", str(failed.exception.code))
+
+
+class Outside(Stub):
+    """The process of a space, found by the observer's scan of pid namespaces beside the listing."""
+
+    def observed(self, scan):
+        def fake(*args, check=True, **_kw):
+            if "--privileged" in args:
+                return scan
+            return subprocess.CompletedProcess(args, 0, PROCESS_LINE, "")
+        for module in (harness, imagesuite):
+            patch = mock.patch.object(module, "run", fake)
+            patch.start()
+            self.addCleanup(patch.stop)
+        observed = harness.Stack.__new__(harness.Stack)
+        observed.container = CONTAINER
+        return observed
+
+    def test_a_failed_scan_fails_and_is_not_read_as_no_process(self):
+        with self.assertRaises(SystemExit) as failed:
+            self.observed(subprocess.CompletedProcess([], 1, "", OTHER)).outside({"pidns": "pid:[4026531836]"})
+        self.assertIn("the scan for the space's pid namespace", str(failed.exception.code))
+
+    def test_the_process_the_scan_found_is_the_control(self):
+        found = self.observed(subprocess.CompletedProcess([], 0, "4242\n", "")).outside({"pidns": "pid:[4026531836]"})
+        self.assertEqual(found["pid"], 4242)
+
+
+class Scans(unittest.TestCase):
+    """The scans of /proc that declare an absence: an entry gone or a zombie is dropped, a live one that does not
+    read fails the scan. Each scan's own script runs here by sh over this machine's /proc, with one command failing."""
+
+    def shell(self, failing):
+        return lambda script: subprocess.run(["sh", "-c", f"{failing}() {{ return 1; }}\n{script}"], capture_output=True,
+                                             text=True)
+
+    def live(self, path):
+        return subprocess.run(["sh", "-c", f'{harness.LIVE}\nlive "$1"', "sh", path]).returncode == 0
+
+    def test_a_live_process_is_live_and_one_gone_or_a_zombie_is_not(self):
+        self.assertTrue(self.live(f"/proc/{os.getpid()}"))
+        zombie = subprocess.Popen(["true"])
+        self.addCleanup(zombie.wait)
+        harness.eventually(lambda: open(f"/proc/{zombie.pid}/stat").read().rsplit(") ", 1)[1].startswith("Z"),
+                           "the child to end unreaped", timeout_s=10)
+        self.assertFalse(self.live(f"/proc/{zombie.pid}"))
+        zombie.wait()
+        self.assertFalse(self.live(f"/proc/{zombie.pid}"))
+
+    def test_a_live_process_whose_namespace_does_not_read_fails_the_space_scan(self):
+        observed = harness.Stack.__new__(harness.Stack)
+        observed.container = CONTAINER
+        scan = self.shell("readlink")
+        with mock.patch.object(harness, "run", lambda *args, **_kw: scan(args[-1])), \
+                self.assertRaises(SystemExit) as failed:
+            observed.outside({"pidns": "pid:[4026531836]"})
+        self.assertIn("the scan for the space's pid namespace", str(failed.exception.code))
+
+    def test_a_live_descriptor_that_does_not_read_fails_the_holders_scan(self):
+        with self.assertRaises(SystemExit) as failed:
+            residue.namespace_holders(mock.Mock(observe=self.shell("readlink")), "ipc:[4026531839]")
+        self.assertIn("the holders of ipc:[4026531839]", str(failed.exception.code))
+
+    def test_a_live_status_that_does_not_read_fails_the_machine_scan(self):
+        scan = self.shell("awk")
+        with mock.patch.object(vm, "run", lambda *args, **_kw: scan(args[-1])), self.assertRaises(SystemExit) as failed:
+            vm.processes(CONTAINER)
+        self.assertIn(f"the processes of {CONTAINER}", str(failed.exception.code))
+
+    def test_every_scan_reads_this_machines_own_processes(self):
+        # The control: with nothing failing, each scan reads this machine's /proc where it can, its own process found.
+        own = subprocess.run(["sh", "-c", 'readlink /proc/$$/ns/ipc'], capture_output=True, text=True).stdout.strip()
+        scan = residue.namespace_holders(mock.Mock(observe=lambda script: subprocess.run(
+            ["sh", "-c", script.replace("/proc/[0-9]*", f"/proc/{os.getpid()}")], capture_output=True, text=True)), own)
+        self.assertEqual(scan, [str(os.getpid())])
+        listed = mock.patch.object(vm, "run", lambda *args, **_kw: subprocess.run(
+            ["sh", "-c", args[-1].replace("/proc/[0-9]*", f"/proc/{os.getpid()}")], capture_output=True, text=True))
+        with listed:
+            self.assertEqual([pid for pid, *_ in vm.processes(CONTAINER)], [str(os.getpid())])
+
+
+class GuardReads(unittest.TestCase):
+    """The egress suite's reads of the guard: its routes, its connection table and a space's own address."""
+
+    def guard(self, status, stdout):
+        return mock.Mock(guard_exec=lambda _script: subprocess.CompletedProcess([], status, stdout, "daemon error"))
+
+    def test_a_failed_read_of_the_routes_fails_them(self):
+        with self.assertRaises(SystemExit):
+            egress.routes(self.guard(1, ""))
+
+    def test_the_routes_that_were_read_are_the_control(self):
+        self.assertEqual(egress.routes(self.guard(0, "== sp3\n-A CYFR_GUARD_R3 -j REJECT\n")),
+                         {"sp3": ["-A CYFR_GUARD_R3 -j REJECT"]})
+
+    def routes_read(self, cat):
+        """egress.routes's own script run by sh over a folder of two routes, sp3 and sp4, with `cat` defined first."""
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        for slot in (3, 4):
+            with open(os.path.join(folder, f"sp{slot}"), "w") as route:
+                route.write(f"-A CYFR_GUARD_R{slot} -j REJECT\n")
+        shell = mock.Mock(guard_exec=lambda script: subprocess.run(["sh", "-c", f"{cat}\n{script}"], capture_output=True,
+                                                                   text=True))
+        with mock.patch.object(egress, "ROUTES", folder):
+            return egress.routes(shell)
+
+    def test_a_route_that_is_there_and_does_not_read_fails_the_routes(self):
+        with self.assertRaises(SystemExit):
+            self.routes_read('cat() { case "$1" in */sp3) return 1;; esac; command cat "$1"; }')
+
+    def test_a_route_withdrawn_before_its_read_is_no_route(self):
+        self.assertEqual(self.routes_read('cat() { case "$1" in */sp3) rm -f "$1"; return 1;; esac; command cat "$1"; }'),
+                         {"sp4": ["-A CYFR_GUARD_R4 -j REJECT"]})
+        self.assertEqual(self.routes_read(""), {"sp3": ["-A CYFR_GUARD_R3 -j REJECT"], "sp4": ["-A CYFR_GUARD_R4 -j REJECT"]})
+
+    def test_a_failed_read_of_the_connection_table_is_no_kernel_without_one(self):
+        with self.assertRaises(SystemExit):
+            egress.connections_of(self.guard(1, ""), "10.200.0.2")
+        with self.assertRaises(SystemExit):
+            egress.connections_of(self.guard(0, ""), "10.200.0.2")
+
+    def test_the_connection_table_that_was_read_is_the_control(self):
+        self.assertIsNone(egress.connections_of(self.guard(0, "absent\n"), "10.200.0.2"))
+        entry = "ipv4 2 udp 17 29 src=10.200.0.2 dst=1.1.1.1 sport=40000 dport=53"
+        self.assertEqual(egress.connections_of(self.guard(0, f"present\n{entry}\n"), "10.200.0.2"), [entry])
+        self.assertEqual(egress.connections_of(self.guard(0, "present\n"), "10.200.0.2"), [])
+
+    def test_an_address_the_space_did_not_print_fails(self):
+        for printed in ("", "\n", "undefined\n"):
+            with self.subTest(printed=printed), mock.patch.object(egress, "run_in", lambda *_a, **_kw: {"stdout": printed}):
+                with self.assertRaises(SystemExit):
+                    egress.inner_address(None, egress.OPEN)
+        with mock.patch.object(egress, "run_in", lambda *_a, **_kw: {"stdout": "10.200.0.2\n"}):
+            self.assertEqual(egress.inner_address(None, egress.OPEN), "10.200.0.2")
 
 
 class HomeProbe(Stub):

@@ -47,9 +47,7 @@ defmodule Opus.Schedules.StreamsTest do
         type: "reagent"
       })
 
-    Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "reagent:local.test",
-      profile_id: "prof-cron"
-    )
+    Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.test", profile_id: "prof-cron")
 
     actor = Context.actor(ctx)
     :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.schedules(actor))
@@ -108,7 +106,7 @@ defmodule Opus.Schedules.StreamsTest do
     test "create, update, pause, resume and re-resolve each announce the row as it committed",
          %{ctx: ctx} do
       {:ok, %{schedule_id: id}} =
-        call(ctx, Map.put(create_args("nightly"), "input", %{"secret" => @private_input}))
+        call(ctx, Map.put(create_args("nightly"), "input", private_call()))
 
       assert %{"kind" => "changed", "name" => "nightly", "status" => "active", "run_count" => 0} =
                heard(id)
@@ -124,7 +122,7 @@ defmodule Opus.Schedules.StreamsTest do
       assert {:ok, _, 0} = DateTime.from_iso8601(next)
 
       {:ok, _} = call(ctx, %{"action" => "re_resolve", "schedule_id" => id})
-      assert %{"name" => "nightlier", "reference" => "reagent:local.test:1.0.0"} = heard(id)
+      assert %{"name" => "nightlier", "reference" => "r:local.test:1.0.0"} = heard(id)
       refute_receive %Schedules{}, 200
     end
 
@@ -176,7 +174,7 @@ defmodule Opus.Schedules.StreamsTest do
         call(
           ctx,
           create_args("private")
-          |> Map.put("input", %{"secret" => @private_input})
+          |> Map.put("input", private_call())
           |> Map.put("metadata", %{"note" => @private_note})
         )
 
@@ -329,13 +327,13 @@ defmodule Opus.Schedules.StreamsTest do
 
     test "a cascade that listed the live row before a delete announces no second removal",
          %{ctx: ctx, actor: actor} do
-      row = stored!(actor, "raced-cascade", "reagent:local.review:1.0.0")
+      row = stored!(actor, "raced-cascade", "r:local.review:1.0.0")
 
       {late, worker} =
         held_after_first_read(fn ->
           Compendium.Cascade.name_removed(ctx, %{
             name: "review",
-            component_type: "reagent",
+            kind: "r",
             publisher: "local"
           })
         end)
@@ -352,7 +350,7 @@ defmodule Opus.Schedules.StreamsTest do
     for via <- [:tool, :cascade] do
       test "a removal by the #{via} carries the status the row held when its delete locked it",
            %{ctx: ctx, actor: actor} do
-        row = stored!(actor, "raced-status-#{unquote(via)}", "reagent:local.review:1.0.0")
+        row = stored!(actor, "raced-status-#{unquote(via)}", "r:local.review:1.0.0")
 
         {deleting, worker} =
           held_after_first_read(fn ->
@@ -363,7 +361,7 @@ defmodule Opus.Schedules.StreamsTest do
               :cascade ->
                 Compendium.Cascade.name_removed(ctx, %{
                   name: "review",
-                  component_type: "reagent",
+                  kind: "r",
                   publisher: "local"
                 })
             end
@@ -530,9 +528,15 @@ defmodule Opus.Schedules.StreamsTest do
       "profile_id" => "prof-cron",
       "name" => name,
       "cron_expression" => "0 * * * *",
-      "reference" => "reagent:local.test:1.0.0"
+      "reference" => "r:local.test:1.0.0",
+      "input" => %{"function" => "api#run", "args" => %{}}
     }
   end
+
+  # A reagent's call whose arguments carry the private marker: the
+  # schedule's input, which no stream may carry.
+  defp private_call,
+    do: %{"function" => "api#run", "args" => %{"secret" => @private_input}}
 
   # The next announcement of `id`, as a canvas reads it.
   defp heard(id) do
@@ -561,7 +565,7 @@ defmodule Opus.Schedules.StreamsTest do
     data
   end
 
-  defp stored!(actor, name, reference \\ "reagent:local.test:1.0.0") do
+  defp stored!(actor, name, reference \\ "r:local.test:1.0.0") do
     {:ok, row} =
       Arca.CronSchedule.create(actor, %{
         user_id: actor.user_id,
@@ -602,8 +606,8 @@ defmodule Opus.Schedules.StreamsTest do
       Prima.Feed.Binding.validate(%{
         "name" => name,
         "label" => "Feed #{name}",
-        "reference" => "catalyst:local.markets",
-        "operation" => "quote",
+        "reference" => "r:local.markets",
+        "function" => "api#quote",
         "args" => %{},
         "interval_minutes" => 5,
         "result_shape" => %{"type" => "json"},
@@ -612,7 +616,7 @@ defmodule Opus.Schedules.StreamsTest do
 
     Arca.CronSchedule.create_feed(Context.actor(ctx), %{
       binding: binding,
-      resolved_reference: "catalyst:local.markets:1.0.0",
+      resolved_reference: "r:local.markets:1.0.0",
       profile_id: "prof-cron",
       cap: 1_000
     })

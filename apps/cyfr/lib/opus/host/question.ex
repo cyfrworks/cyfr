@@ -3,7 +3,7 @@
 
 defmodule Opus.Host.Question do
   @moduledoc """
-  The host's side of a catalyst's ask (`cyfr:question/ask`):
+  The host's side of a reagent's ask (`cyfr:host/ask`):
   `question_ask` and `question_wait` (`Prima.HostAPI`), decided by
   `Sanctum.Questions`.
 
@@ -130,7 +130,7 @@ defmodule Opus.Host.Question do
           execution_id: run.execution_id,
           attempt_id: run.attempt,
           root_execution_id: run.root_execution_id,
-          component_ref: run.component_ref,
+          reagent_ref: run.component_ref,
           release_digest: run.release_digest,
           caller: caller,
           deadline: run.deadline

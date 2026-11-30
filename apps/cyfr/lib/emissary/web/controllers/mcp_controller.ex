@@ -94,7 +94,7 @@ defmodule Emissary.Web.MCPController do
   def handle(conn, params) do
     # The request's identity was minted at the pipeline's head
     # (`CyfrWeb.Plugs.CallIdentity`) and stamped on the context by
-    # `Authenticate`: nested component calls retain the root request's
+    # `Authenticate`: nested reagent calls retain the root request's
     # correlation id, and the gate takes the call id as its own.
     request_id = conn.assigns.request_id
     start_time = System.monotonic_time()

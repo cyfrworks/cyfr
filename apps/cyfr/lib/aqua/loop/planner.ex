@@ -3,7 +3,7 @@
 
 defmodule Aqua.Loop.Planner do
   @moduledoc """
-  One context planner for the loop, fed by what the catalyst reports
+  One context planner for the loop, fed by what the brain reports
   (`Aqua.Models.capabilities/5`) and what the last response cost
   (`usage.input_tokens`).
 

@@ -6,7 +6,7 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
   An MCP `resources/read` is admitted by the one declared operation that
   owns the URI's scheme, through the catalog's gate, once:
 
-    * `compendium://` — `component.read_resource`, `:component_read`;
+    * `compendium://` — `entry.read_resource`, `:entry_read`;
     * `opus://` — `execution.read_resource`, `:storage_read`;
     * `arca://` — `resource.read`, `:storage_read`, reading only the roots
       the admitted context reaches;
@@ -28,12 +28,12 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
   alias Sanctum.Resources
   alias Sanctum.Context
 
-  @valid_wasm Cyfr.Test.Guests.wasm(:reagent)
+  @valid_wasm Cyfr.Test.Guests.wasm()
 
   # {tool, action, permission, auth, scheme, a URI it reads}
   @declarations [
-    {"component", "read_resource", :component_read, :required, "compendium",
-     "compendium://components/r:local.none:1.0.0"},
+    {"entry", "read_resource", :entry_read, :required, "compendium",
+     "compendium://entries/r:local.none:1.0.0"},
     {"execution", "read_resource", :storage_read, :required, "opus",
      "opus://executions/exec_none"},
     {"resource", "read", :storage_read, :required, "arca", "arca://files/data/none.txt"},
@@ -101,25 +101,25 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
       {:ok, ctx: ctx}
     end
 
-    test "component_read and storage_read each open their own schemes and not the other's" do
-      component_key = key([:component_read])
+    test "entry_read and storage_read each open their own schemes and not the other's" do
+      entry_key = key([:entry_read])
       storage_key = key([:storage_read])
 
       # Refused at the gate, before any read, for the permission it lacks.
       for uri <- ["arca://files/data/reach.txt", "opus://executions/exec_none"] do
-        assert {:error, :insufficient_permissions, message} = read(component_key, uri)
+        assert {:error, :insufficient_permissions, message} = read(entry_key, uri)
         assert message =~ "missing required permission 'storage_read'"
       end
 
       assert {:error, :insufficient_permissions, message} =
-               read(storage_key, "compendium://components/r:local.none:1.0.0")
+               read(storage_key, "compendium://entries/r:local.none:1.0.0")
 
-      assert message =~ "missing required permission 'component_read'"
+      assert message =~ "missing required permission 'entry_read'"
 
       # Admitted, and the domain answers what is there — by the class of its
-      # refusal: a component the registry does not hold is not found.
-      assert {:error, :resource_not_found, "Component not found: r:local.none:1.0.0"} =
-               read(component_key, "compendium://components/r:local.none:1.0.0")
+      # refusal: an entry the registry does not hold is not found.
+      assert {:error, :resource_not_found, "Entry not found: r:local.none:1.0.0"} =
+               read(entry_key, "compendium://entries/r:local.none:1.0.0")
 
       assert {:ok, %{"contents" => [%{"blob" => blob}]}} =
                read(storage_key, "arca://files/data/reach.txt")
@@ -132,7 +132,7 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
       assert message =~ "not found"
 
       # The self-description needs neither.
-      for ctx <- [component_key, storage_key, key([])] do
+      for ctx <- [entry_key, storage_key, key([])] do
         assert {:ok, %{"contents" => [%{"text" => _}]}} = read(ctx, "sanctum://identity")
       end
     end
@@ -206,7 +206,7 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
                  Sanctum.Gate.call_external(tool, guest, %{"action" => action, "uri" => uri})
 
         assert {:error, :insufficient_permissions, message} = read(guest, uri)
-        assert message =~ "a call from inside a running component cannot call"
+        assert message =~ "a call from inside a running reagent cannot call"
       end
     end
 
@@ -269,7 +269,7 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
     test "a stale index is never read: a write is what the next resource read answers", %{
       ctx: ctx
     } do
-      unit = "components/reagents/local/fresh/0.1.0"
+      unit = "entries/local/r/fresh/0.1.0"
 
       put =
         &Sanctum.Gate.call_external("file", ctx, %{
@@ -279,10 +279,10 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
         })
 
       manifest = fn description ->
-        Jason.encode!(%{"type" => "reagent", "version" => "0.1.0", "description" => description})
+        Jason.encode!(%{"name" => "fresh", "version" => "0.1.0", "description" => description})
       end
 
-      # A component is created by its own verbs: a write into one no
+      # An entry is created by its own verbs: a write into one no
       # committed row names is refused, typed.
       assert {:error, :no_unit} =
                Sanctum.Gate.call_external("file", ctx, %{
@@ -292,20 +292,26 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
                  "encoding" => "base64"
                })
 
-      Arca.Test.UnitFixtures.lay_unit!(ctx, String.split(unit, "/"), [
-        {"reagent.wasm", @valid_wasm},
-        {"cyfr-manifest.json", manifest.("first")}
-      ])
+      # The guest's WIT folder beside it, from which registration derives
+      # its functions.
+      wit =
+        for {segments, bytes} <- Cyfr.Test.Guests.unit_files(), do: {Path.join(segments), bytes}
+
+      Arca.Test.UnitFixtures.lay_unit!(
+        ctx,
+        String.split(unit, "/"),
+        [{"reagent.wasm", @valid_wasm}, {"cyfr-manifest.json", manifest.("first")} | wit]
+      )
 
       {:ok, _} =
         Compendium.Registry.register_from_arca(ctx, String.split(unit, "/"))
 
-      assert description(read(ctx, "compendium://components/r:local.fresh:0.1.0")) == "first"
+      assert description(read(ctx, "compendium://entries/r:local.fresh:0.1.0")) == "first"
 
       # No notification is waited for: the read passes the projection
       # barrier, so it answers the write or refuses as unavailable.
       assert {:ok, _} = put.(unit <> "/cyfr-manifest.json", manifest.("second"))
-      assert description(read(ctx, "compendium://components/r:local.fresh:0.1.0")) == "second"
+      assert description(read(ctx, "compendium://entries/r:local.fresh:0.1.0")) == "second"
     end
 
     test "a member that lost its control-plane slot admits no resource read", %{ctx: ctx} do

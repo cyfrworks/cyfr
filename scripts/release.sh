@@ -72,7 +72,7 @@ fi
 # every offending path on stderr.
 LAST_TAG="$(git describe --tags --abbrev=0 2>/dev/null || true)"
 if [ -n "$LAST_TAG" ] && ! scripts/ci/seed-guard.sh "$LAST_TAG"; then
-  echo "Error: files changed inside seed/components version directories shipped by $LAST_TAG (named above)."
+  echo "Error: files changed inside seed/entries version directories shipped by $LAST_TAG (named above)."
   echo "Ship a new version directory instead."
   exit 1
 fi

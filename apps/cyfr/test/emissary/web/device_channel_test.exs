@@ -1019,7 +1019,7 @@ defmodule Emissary.Web.DeviceChannelTest do
     test "a stream that declares a refresh answers its current state after the grant, at every open",
          %{session_ctx: session_ctx} do
       interactive = %{session_ctx | origin: :interactive}
-      record = Opus.Record.new(interactive, "reagent:local.test:0.1.0", %{})
+      record = Opus.Record.new(interactive, "r:local.test:0.1.0", %{}, function: "api#run")
       :ok = Opus.Record.write_started(interactive, record)
       device = pair!(session_ctx)
 

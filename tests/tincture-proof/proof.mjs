@@ -12,8 +12,9 @@
 //   2. the game runs: Rapier steps in its inline worker, the scene renders
 //      (or the browser has no WebGL, which is recorded), the sound decodes
 //      once, and the game says it is ready;
-//   3. one save: `cyfr.invoke` of the seeded catalyst the game declares,
-//      admitted past the frame's own checks and answered by the gate;
+//   3. one save: `cyfr.invoke` of the files reagent's `api#write-text`, which
+//      the game declares, admitted past the frame's own checks and
+//      answered by the gate;
 //   4. the second open is served from the browser's cache: none of its
 //      assets reaches the network unless as a conditional request;
 //   5. frame-open and asset-fetch latencies over OPENS warm opens (one
@@ -116,7 +117,7 @@ async function run(name, base, proxy, segment, cookie, opens) {
     check(g.audio && g.audio.decoded, `${name}: the sound decoded once`, g.audio);
     record.first = { openMs: first.openMs, renderer: g.renderer, engine: g.engine, audio: g.audio, errors: g.errors };
 
-    // The save: one invocation of the declared catalyst.
+    // The save: one call of the declared files reagent's `api#write-text`.
     const saved = await first.frame.evaluate(() => window.__game.save());
     const frameRefusal = !saved.ok && (saved.code === "unauthenticated" || /frame|declare/i.test(saved.message || ""));
     check(saved.ok || (saved.code && !frameRefusal),

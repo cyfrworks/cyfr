@@ -87,14 +87,14 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       damage = unquote(damage)
       route = unquote(route)
       name = "lost-#{damage}-#{route}"
-      ref = "tincture:local.#{name}"
+      ref = "t:local.#{name}"
 
       digest =
         tincture!(
           source,
           name,
           %{"connect" => ["api.beyond.example"], "actions" => ["system.status"]},
-          [%{"ref" => "reagent:local.echo", "reason" => "echo"}]
+          [%{"ref" => "r:local.echo", "reason" => "echo"}]
         )
 
       frame = frame!(source, name, digest)
@@ -146,7 +146,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     do:
       data(
         :invoke,
-        TinctureWire.request(:invoke, %{ref: "r:local.echo:1.0.0", operation: "run", args: %{}}),
+        TinctureWire.request(:invoke, %{ref: "r:local.echo:1.0.0", function: "api#run", args: %{}}),
         bearer: bearer
       )
 
@@ -160,7 +160,6 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   defp tincture!(ctx, name, block, deps) do
     put_version!(ctx, name, %{
       "name" => name,
-      "type" => "tincture",
       "version" => @version,
       "publisher" => "local",
       "tincture" => Map.merge(%{"entry" => "index.html"}, block),
@@ -175,7 +174,6 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   defp canvas!(ctx, name, desktop) do
     put_version!(ctx, name, %{
       "name" => name,
-      "type" => "tincture",
       "version" => @version,
       "publisher" => "local",
       "tincture" => %{
@@ -188,17 +186,16 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   # The reagent the fixtures' tinctures name as their static dependency,
   # installed so a tincture's closure resolves as an installed one does.
   defp echo!(ctx) do
-    put_row!(ctx, "reagent", "echo", %{
+    put_row!(ctx, "r", "echo", %{
       "name" => "echo",
-      "type" => "reagent",
       "version" => @version,
       "publisher" => "local"
     })
   end
 
-  defp put_version!(ctx, name, manifest), do: put_row!(ctx, "tincture", name, manifest)
+  defp put_version!(ctx, name, manifest), do: put_row!(ctx, "t", name, manifest)
 
-  defp put_row!(ctx, type, name, manifest) do
+  defp put_row!(ctx, kind, name, manifest) do
     digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, name), case: :lower)
     {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
@@ -208,7 +205,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: Map.get(manifest, "version", @version),
-        component_type: type,
+        kind: kind,
         description: name,
         tags: "[]",
         digest: digest,
@@ -232,7 +229,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       ctx,
       name,
       %{"actions" => ["system.status"], "streams" => [%{"name" => "mcp_servers.changes"}]},
-      [%{"ref" => "reagent:local.echo", "reason" => "echo"}]
+      [%{"ref" => "r:local.echo", "reason" => "echo"}]
     )
   end
 
@@ -260,12 +257,12 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   end
 
   defp standing_revision!(source, name) do
-    case Sanctum.Consent.tincture_grant(source, "tincture:local.#{name}:#{@version}") do
+    case Sanctum.Consent.tincture_grant(source, "t:local.#{name}:#{@version}") do
       {:ok, %{revision: revision}} ->
         revision
 
       {:error, :ungranted} ->
-        Sanctum.Test.ConsentFixtures.grant_tincture!(source, "tincture:local.#{name}")
+        Sanctum.Test.ConsentFixtures.grant_tincture!(source, "t:local.#{name}")
         1
     end
   end
@@ -433,14 +430,13 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
       put_version!(source, "more-dash", %{
         "name" => "more-dash",
-        "type" => "tincture",
         "version" => "1.0.1",
         "publisher" => "local",
         "tincture" => %{"entry" => "index.html", "actions" => ["system.status"]},
-        "dependencies" => %{"static" => [%{"ref" => "reagent:local.echo", "reason" => "echo"}]}
+        "dependencies" => %{"static" => [%{"ref" => "r:local.echo", "reason" => "echo"}]}
       })
 
-      Sanctum.Test.ConsentFixtures.grant_tincture!(source, "tincture:local.more-dash")
+      Sanctum.Test.ConsentFixtures.grant_tincture!(source, "t:local.more-dash")
       frame = frame!(source, "more-dash", older, 1)
 
       conn = action(frame.bearer, "system.status")
@@ -457,7 +453,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
           %{
             id: "prof_grant_dash",
             kind: :owner,
-            source_ref: "tincture:local.grant-dash",
+            source_ref: "t:local.grant-dash",
             label: "owner",
             status: :active
           },
@@ -469,9 +465,8 @@ defmodule Emissary.Web.TinctureDataControllerTest do
             invoke_mode: :open_inert,
             shape_digest: :live,
             commit_digest: "sha256:commit",
-            resolved_policy:
-              Sanctum.Test.ConsentFixtures.empty_policy("tincture:local.grant-dash"),
-            activation: %{"tincture:local.grant-dash" => "sha256:act"}
+            resolved_policy: Sanctum.Test.ConsentFixtures.empty_policy("t:local.grant-dash"),
+            activation: %{"t:local.grant-dash" => "sha256:act"}
           }
         )
 
@@ -569,14 +564,14 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       end
     end
 
-    test "a declared component is invoked through the tincture operation with operation and params",
+    test "a declared reagent's function is invoked through the tincture operation with its function and args",
          %{source: source} do
       frame = frame!(source, "inv-dash", declared!(source, "inv-dash"))
 
       body =
         TinctureWire.request(:invoke, %{
           ref: "r:local.echo:1.0.0",
-          operation: "run",
+          function: "api#run",
           args: %{"x" => 1}
         })
 
@@ -590,18 +585,22 @@ defmodule Emissary.Web.TinctureDataControllerTest do
                "publisher" => "local",
                "tincture_name" => "inv-dash",
                "reference" => "r:local.echo:1.0.0",
-               "input" => %{"operation" => "run", "params" => %{"x" => 1}}
+               "function" => "api#run",
+               "args" => %{"x" => 1}
              } = Jason.decode!(row.input)
     end
 
-    test "a component outside it is refused before dispatch", %{source: source} do
+    test "a reagent outside it is refused before dispatch", %{source: source} do
       frame = frame!(source, "inv-narrow", declared!(source, "inv-narrow"))
-      body = TinctureWire.request(:invoke, %{ref: "c:local.stripe", operation: "run", args: %{}})
+
+      body =
+        TinctureWire.request(:invoke, %{ref: "r:local.stripe", function: "api#run", args: %{}})
+
       conn = data(:invoke, body, bearer: frame.bearer)
 
       assert conn.status == 403
       assert %{class: "forbidden", message: message} = refused(conn, :invoke)
-      assert message =~ "does not declare that component"
+      assert message =~ "does not declare that reagent"
       refute Enum.any?(decisions("tincture"), &(&1.action == "invoke_protected"))
     end
 
@@ -622,6 +621,114 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   # A public tincture's page
   # ---------------------------------------------------------------------------
 
+  describe "a page's call reaches its function" do
+    # A reagent the page declares, published from the suite's guest, whose
+    # functions document names one qualified function; a scripted worker
+    # service runs it, so what its runner receives is the call document
+    # as dispatched.
+    @qualified "model:chat/chat@1.0.0#chat"
+
+    defp chat_dep!(source) do
+      name = "qualified-dep"
+      reference = "r:local.#{name}:#{@version}"
+
+      {:ok, _entry} =
+        Compendium.Registry.publish_bytes(
+          source,
+          Cyfr.Test.Guests.wasm(),
+          %{name: name, version: @version},
+          unit_files: Cyfr.Test.Guests.unit_files()
+        )
+
+      {1, _} =
+        from(e in Arca.Schemas.Component, where: e.name == ^name and e.kind == "r")
+        |> Arca.Repo.update_all(
+          set: [
+            functions:
+              Jason.encode!([
+                %{
+                  "name" => @qualified,
+                  "docs" => "",
+                  "params" => [%{"name" => "request", "type" => "string"}],
+                  "result" => "string",
+                  "json" => true
+                }
+              ])
+          ]
+        )
+
+      previous = Application.get_env(:cyfr, :locus_runtime_workers)
+      on_exit(fn -> Application.put_env(:cyfr, :locus_runtime_workers, previous) end)
+
+      Application.put_env(
+        :cyfr,
+        :locus_runtime_workers,
+        Cyfr.Test.ScriptedWorker.workers(reference, previous)
+      )
+
+      start_supervised!({Cyfr.Test.ScriptedWorker, ref: reference, script: [%{"ran" => true}]})
+      Cyfr.Test.ScriptedWorker.fresh_limits!(source, [reference])
+      Cyfr.Test.Sandbox.stop_work_on_exit()
+      reference
+    end
+
+    # The tincture's owner profile, its head activating the tincture and
+    # the reagent and granting the edge between them.
+    defp owner_profile!(source, node, dep) do
+      {:ok, component, _ref} = Compendium.Component.resolve_component(source, node)
+      {:ok, %{graph: activation}} = Compendium.Activation.resolve_verified(source, component)
+      limits = Prima.Test.AuthorityFixtures.limits_map(%{})
+
+      :ok =
+        Sanctum.Test.ConsentFixtures.seed_head!(
+          source,
+          %{
+            id: "prof_qualified",
+            kind: :owner,
+            source_ref: node,
+            label: "owner",
+            status: :active
+          },
+          %{
+            id: "consent_prof_qualified",
+            revision: 1,
+            scope: :versionless,
+            pinned_version: "",
+            invoke_mode: :open_inert,
+            shape_digest: "sha256:shape-qualified",
+            commit_digest: "sha256:commit-qualified",
+            resolved_policy:
+              Jason.encode!(%{
+                "canonical" => "jcs-1",
+                "nodes" => %{
+                  node => %{"limits" => limits, "edges" => %{"@ingress" => %{}, dep => %{}}},
+                  dep => %{"limits" => limits, "edges" => %{}}
+                }
+              }),
+            activation: activation,
+            vault_refs: []
+          }
+        )
+    end
+
+    test "a qualified function name a frame sends is the call its reagent's run receives, as written",
+         %{source: source} do
+      reference = chat_dep!(source)
+      dep = "r:local.qualified-dep"
+      node = "t:local.qualified-dash"
+      digest = tincture!(source, "qualified-dash", %{}, [%{"ref" => dep, "reason" => "chat"}])
+      owner_profile!(source, node, dep)
+      frame = frame!(source, "qualified-dash", digest, 1)
+
+      args = %{"request" => "hello"}
+      body = TinctureWire.request(:invoke, %{ref: reference, function: @qualified, args: args})
+
+      assert data(:invoke, body, bearer: frame.bearer).status == 200
+      assert [%{input: input}] = Cyfr.Test.ScriptedWorker.calls()
+      assert input == %{"function" => @qualified, "args" => args}
+    end
+  end
+
   describe "a public tincture's page" do
     setup %{source: source} do
       declared!(source, "pub-data")
@@ -630,7 +737,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
         Arca.Test.Writers.put_profile(%{
           id: "prof_pub_data_#{System.unique_integer([:positive])}",
           athanor_id: source.athanor_id,
-          source_ref: "tincture:local.pub-data",
+          source_ref: "t:local.pub-data",
           kind: "public",
           label: "public",
           status: "active"
@@ -644,8 +751,8 @@ defmodule Emissary.Web.TinctureDataControllerTest do
          %{address: address} do
       body =
         TinctureWire.request(:invoke, %{
-          ref: "reagent:local.echo:1.0.0",
-          operation: "run",
+          ref: "r:local.echo:1.0.0",
+          function: "api#run",
           args: %{},
           public: public(address, "pub-data")
         })
@@ -696,7 +803,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       test "a registry that cannot answer for it is refused unavailable at admission: #{kind}",
            %{address: address} do
         # The athanor and the public profile resolve; the version cannot.
-        Arca.Repo.query!("ALTER TABLE components RENAME TO components_unavailable")
+        Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
 
         conn = data(unquote(kind), public_request(unquote(kind), address, "pub-data"))
         assert conn.status == 503
@@ -724,8 +831,8 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   defp public_request(:invoke, address, name),
     do:
       TinctureWire.request(:invoke, %{
-        ref: "reagent:local.echo:1.0.0",
-        operation: "run",
+        ref: "r:local.echo:1.0.0",
+        function: "api#run",
         args: %{},
         public: public(address, name)
       })
@@ -803,7 +910,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   describe "a frame that connects beyond its endpoint" do
     # Under the grant the person gives by default, whose ingress edge holds
     # nothing. The action is the probe's.
-    test "reads an action and invokes a component under the grant it opened with",
+    test "reads an action and invokes a reagent under the grant it opened with",
          %{source: source} do
       Sanctum.Catalog.with_providers([ReadProbe], fn ->
         Process.register(self(), :tincture_read_probe)
@@ -814,7 +921,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
             source,
             name,
             %{"connect" => ["api.beyond.example"], "actions" => ["read_probe.read"]},
-            [%{"ref" => "reagent:local.echo", "reason" => "echo"}]
+            [%{"ref" => "r:local.echo", "reason" => "echo"}]
           )
 
         frame = frame!(source, name, digest)
@@ -827,7 +934,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
         body =
           TinctureWire.request(:invoke, %{
             ref: "r:local.echo:1.0.0",
-            operation: "run",
+            function: "api#run",
             args: %{"x" => 1}
           })
 
@@ -842,7 +949,8 @@ defmodule Emissary.Web.TinctureDataControllerTest do
                  "publisher" => "local",
                  "tincture_name" => "beyond-dash",
                  "reference" => "r:local.echo:1.0.0",
-                 "input" => %{"operation" => "run", "params" => %{"x" => 1}}
+                 "function" => "api#run",
+                 "args" => %{"x" => 1}
                } = Jason.decode!(row.input)
       end)
     end
@@ -852,10 +960,10 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     # read before the invoke is handed to the gate.
     test "a public page's invoke runs on its public profile's grant", %{source: source} do
       name = "beyond-pub"
-      node = "tincture:local.#{name}"
+      node = "t:local.#{name}"
 
       tincture!(source, name, %{"connect" => ["api.beyond.example"]}, [
-        %{"ref" => "reagent:local.echo", "reason" => "echo"}
+        %{"ref" => "r:local.echo", "reason" => "echo"}
       ])
 
       :ok =
@@ -886,7 +994,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       body =
         TinctureWire.request(:invoke, %{
           ref: "r:local.echo:1.0.0",
-          operation: "run",
+          function: "api#run",
           args: %{"x" => 1},
           public: public(address, name)
         })
@@ -900,7 +1008,8 @@ defmodule Emissary.Web.TinctureDataControllerTest do
                "athanor" => ^address,
                "tincture_name" => "beyond-pub",
                "reference" => "r:local.echo:1.0.0",
-               "input" => %{"operation" => "run", "params" => %{"x" => 1}}
+               "function" => "api#run",
+               "args" => %{"x" => 1}
              } = Jason.decode!(row.input)
     end
   end
@@ -944,8 +1053,8 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       requests = [
         invoke:
           TinctureWire.request(:invoke, %{
-            ref: "reagent:local.echo:1.0.0",
-            operation: "run",
+            ref: "r:local.echo:1.0.0",
+            function: "api#run",
             args: %{}
           }),
         action: TinctureWire.request(:action, %{operation: "system.status", args: %{}})
@@ -985,8 +1094,8 @@ defmodule Emissary.Web.TinctureDataControllerTest do
       requests = [
         {"invoke",
          TinctureWire.request(:invoke, %{
-           ref: "reagent:local.echo:1.0.0",
-           operation: "run",
+           ref: "r:local.echo:1.0.0",
+           function: "api#run",
            args: %{}
          })},
         {"action", TinctureWire.request(:action, %{operation: "system.status", args: %{}})}

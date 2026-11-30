@@ -428,7 +428,8 @@ def cyfr_controller(image):
         # program that runs now is a new process.
         eventually(programs, "cyfr woke the program under a new process", timeout_s=60)
         failed = console("e2e-probe:fail", {"name": "PROBE_SECRET"})
-        expect(canary not in text_of(failed), "a tool's error through cyfr carries no canary", failed)
+        expect("[REDACTED]" in text_of(failed) and canary not in text_of(failed),
+               "a tool's error through cyfr carries the masked value and no canary", failed)
         ran = console("e2e-probe:run", {"argv": ["/bin/sh", "-c", 'echo "$PROBE_SECRET"; echo "$PROBE_SECRET" >&2']})
         expect("ok" in ran and canary not in text_of(ran), "a command's output through cyfr carries no canary", ran)
         # And the person's own client over /mcp: the server's definition, read back.
@@ -503,7 +504,8 @@ def cyfr_controller(image):
                "nothing is served under the dead controller's owner once released", answer)
         time.sleep(LEASE_MS / 1000)
         status, answer = served()
-        expect(status != 200 and "session" not in (answer or {}),
+        expect(isinstance(answer, dict) and answer.get("error") in ("lapsed", "unknown_owner")
+               and status == STATUSES[answer["error"]] and answer == {"version": VERSION, "error": answer["error"]},
                "nor a lease later", answer)
         expect(canary not in stack.logs(), "the canary is not in Locus's log after the release")
     finally:

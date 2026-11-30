@@ -6,8 +6,10 @@
 Starts the image with the locus service's own settings and the builds key
 alone (docker-compose.yml, layered with tests/builder-image/compose.builds.yml
 for the image and a loopback port), then drives the build wire (`Prima.BuilderProtocol`, signed by
-tests/builder-image/stack.py) through a component's life: a Rust build
-that streams its progress and resolves its Cargo.lock, a dependency added
+tests/builder-image/stack.py) through a reagent's life: a Rust build
+of a crate with its own WIT and the release's cyfr:host that streams its
+progress, answers reagent.wasm with the WIT it was built against and
+resolves its Cargo.lock, a dependency added
 without re-resolving (refused by `--locked`), a re-resolve, a locked
 rebuild, a compiler error that reports its diagnostics, and a tincture
 build from its lockfile through npm and Vite; no process of a build uid may be left running
@@ -34,22 +36,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "builder-image"))
 
 from stack import (  # noqa: E402
-    RELEASE_USER, VERSION, Stack, brief, diagnostics, expect, output_bytes, output_file, release_eval, tincture,
+    REAGENT, REAGENT_LIB_RS, RELEASE_USER, VERSION, Stack, brief, diagnostics, expect, output_bytes, output_file,
+    release_eval, tincture,
 )
-
-LIB_RS = """wit_bindgen::generate!({ path: "wit", world: "reagent" });
-
-use exports::cyfr::reagent::compute::Guest;
-
-struct Smoke;
-export!(Smoke);
-
-impl Guest for Smoke {
-    fn compute(input: String) -> String {
-        input
-    }
-}
-"""
 
 # The lockfile `npm install --package-lock-only` writes for TINCTURE's
 # package.json, one package a line: a tincture builds only from its
@@ -125,6 +114,21 @@ def cargo_toml(stack):
     return out.split("<<<", 1)[1].split(">>>", 1)[0]
 
 
+def host_wit(stack):
+    """The release's own cyfr:host WIT, by its path in a reagent's crate (`Prima.WIT`), as the builder lays it out."""
+    result = stack.exec(
+        release_eval('IO.puts("<<<" <> Jason.encode!(Map.new(Prima.WIT.files(), fn {path, text} -> '
+                     '{Path.join(["wit" | Prima.WIT.deps_dir()] ++ path), text} end)) <> ">>>")'),
+        user=RELEASE_USER,
+    )
+    out = result.stdout
+    expect("<<<" in out and ">>>" in out, "the release prints its cyfr:host WIT", result.stdout + result.stderr)
+    files = json.loads(out.split("<<<", 1)[1].split(">>>", 1)[0])
+    expect(files and all(path.startswith("wit/deps/cyfr-host/") and path.endswith(".wit") for path in files),
+           "the release's cyfr:host WIT lies under wit/deps/cyfr-host/", sorted(files))
+    return files
+
+
 def main(image):
     empty = tempfile.mkdtemp(prefix=os.environ.get("PROOF_RUN_PREFIX", "") + "builds-smoke-")
     stack = Stack("builds-smoke", image, empty)
@@ -134,10 +138,15 @@ def main(image):
                "the service answers the wire's health operation with both toolchains available", stack.health)
         manifest = cargo_toml(stack)
 
-        sources = {"src/lib.rs": LIB_RS, "Cargo.toml": manifest}
+        sources = {**REAGENT, "Cargo.toml": manifest}
+        wit = {path: text for path, text in {**REAGENT, **host_wit(stack)}.items() if path.startswith("wit/")}
         http_status, progress, answer = stack.build_lines(sources, "rust", "reagent")
-        expect(http_status == 200 and answer["type"] == "result" and (output_bytes(answer, "component.wasm") or b"").startswith(b"\0asm"),
+        expect(http_status == 200 and answer["type"] == "result" and (output_bytes(answer, "reagent.wasm") or b"").startswith(b"\0asm"),
                "a Rust reagent builds in the image", brief(answer))
+        outputs = sorted((answer.get("files") or {}).keys())
+        expect(outputs == sorted(["reagent.wasm", "Cargo.lock", *wit]) and all(output_file(answer, path) == text for path, text in wit.items()),
+               "its outputs are reagent.wasm, its Cargo.lock and the WIT it was built against: its own and the release's cyfr:host",
+               outputs)
         stages = [line.get("stage") for line in progress]
         expect(all(line.get("type") == "progress" and line.get("version") == VERSION for line in progress)
                and stages[:2] == ["preparing", "compiling"] and "output" in stages and "validating" in stages,
@@ -157,7 +166,7 @@ def main(image):
         status, answer = stack.build({**sources, "Cargo.toml": widened, "Cargo.lock": resolved}, "rust", "reagent")
         expect(status == 200 and output_file(answer, "Cargo.lock") == resolved, "a locked rebuild keeps its lock", brief(answer))
 
-        broken = {**sources, "src/lib.rs": LIB_RS.replace("input\n", "input +\n")}
+        broken = {**sources, "src/lib.rs": REAGENT_LIB_RS.replace("input\n", "input +\n")}
         status, answer = stack.build(broken, "rust", "reagent")
         expect(status == 422 and answer.get("class") == "failed" and "error" in diagnostics(answer).lower() and "lib.rs" in diagnostics(answer),
                "a compiler error reports its diagnostics", brief(answer))
