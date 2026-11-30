@@ -145,7 +145,7 @@ import memory  # noqa: E402
 import worker_auth as auth  # noqa: E402
 from control_plane import DROP, RESERVED_HEADERS, ZERO_AUTHORITY, ControlPlane, Raw  # noqa: E402
 from stack import (  # noqa: E402
-    KEEPER_CAPS, POOL_FIRST, POOL_LAST, RELEASE, ROLE, ROOT, SERVICE, SERVICE_UID, SERVICE_USER, Stack, StatusSampler, expect, run,
+    KEEPER_CAPS, POOL_FIRST, POOL_LAST, ROLE, ROOT, SERVICE, SERVICE_UID, SERVICE_USER, Stack, StatusSampler, expect, run,
     runtime_role, wait_until,
 )
 from imagesuite import FLOOR_RUNNERS, kill_role, read_output, required, run_name  # noqa: E402
@@ -235,19 +235,14 @@ STUB_KEY = {"STUB_API_KEY": "sk-locus-runtime-image-test"}
 STUB_EVENTS = ["text.delta"] * 4 + ["usage", "stop"]
 # A runner's first attach, bounded for a loaded host.
 BOOT_S = 60
-# The runtime role's own memory and the release's shared figures
-# (Prima.LocusRoles): the count of what the service holds of its runners'
-# answers and fetches, and what it holds beside it.
-MEMORY, SHARED = ROLE["memory"], RELEASE["memory"]
+# The runtime role's own memory (Prima.LocusRoles), as the Go service reads
+# it: the count of what it holds of its runners' answers, and its fetch's
+# reads.
+MEMORY = ROLE["memory"]
 SERVICE_BOUND = MEMORY["answering"]
-# The role table's slack for freed memory the service keeps for reuse
-# (`freed_segments_bytes`), beside the factor's share of the held bytes.
-# Its figure was measured on the Elixir service, ten freed segments of its
-# allocator, each at most the base64 of the largest answer's frame (under
-# this burst its group rose 42 to 58 MiB, then 63 MiB, over idle with the
-# count); the Go role is held to the same figures until they are measured
-# on it.
-SERVICE_SLACK = MEMORY["freed_segments_bytes"]
+# The Go service sets no GOGC and no memory limit, so its heap may grow to
+# twice what is live before a collection (Go's default, GOGC=100).
+GO_HEAP_GROWTH = 2
 # The service-bound case's burst: the children of one formula, in its
 # runner, each answered at once for its artifact with REFUSAL_BYTES, most
 # of the largest a host call's answer may be (Prima.HostAPI.max_answer_bytes/0).
@@ -265,18 +260,16 @@ WASM = {}
 def service_allowance():
     """What the service-bound case may raise the service's group by, over its most before the release.
 
-    The factor of resident bytes to a byte held times what the service
-    counts, the keeper read each of the pool's runners holds at most its
-    copies at once, the piece each of the children's posters and the page's
-    fetch reads ahead of the count, and the page's head as the HTTP client
-    read it; beside them the kernel's queue of each runner's relay and the
-    freed memory the service keeps. The runners' own frames, their calls and
-    credit, are small: the case fills no frame's assembly or keeper write
-    past a few KiB.
+    What a working count lets the service hold at once is its bound and, beside it, the fetches: a read of each of
+    the children's posters and the page's, the page's read ahead and its head. Its heap may grow to GO_HEAP_GROWTH
+    times that before a collection, and once the answers are given back a count's worth of freed heap stays resident
+    until Go's scavenger returns it. About 52 MB: with the count admitting everything, the burst's 36 MB held at
+    once, doubled, pass it. The runners' own frames, their calls and credit, and their relays' queues are small
+    beside it, and the same at any count of runners.
     """
-    held = (SERVICE_BOUND + RUNNERS * SHARED["keeper_read_bytes"] * SHARED["keeper_read_copies"]
-            + (BURST_CHILDREN + 1) * MEMORY["fetch_read_bytes"] + MEMORY["fetch_head_bytes"])
-    return int(SHARED["byte_cost"] * held) + RUNNERS * SHARED["relay_queue_bytes"] + SERVICE_SLACK
+    held = (SERVICE_BOUND + (BURST_CHILDREN + 1) * MEMORY["fetch_read_bytes"]
+            + MEMORY["fetch_read_ahead_bytes"] + MEMORY["fetch_head_bytes"])
+    return GO_HEAP_GROWTH * held + SERVICE_BOUND
 
 
 def prerequisites(image):
@@ -946,8 +939,8 @@ def test_service_bound(stack, plane):
     allowed = service_allowance()
     print(f"service bound: the service's group held {memory.mib(idle)} ({idle} bytes) at its most before the release and "
           f"{memory.mib(peak)} ({peak} bytes) at its most after it: {peak - idle} bytes more, of the {allowed} allowed "
-          f"({SHARED['byte_cost']} x what it counts and holds beside the count, the relays' queues and "
-          f"{SERVICE_SLACK} of freed segments)", flush=True)
+          f"({GO_HEAP_GROWTH} x the count's {SERVICE_BOUND} and the fetches' reads, and a count's worth freed)",
+          flush=True)
     expect(all(closes[c["execution_id"]]["op"] == "complete" for c in [formula, web] + children),
            "every child, the formula awaiting them all and the page's reader completed",
            {k: [v["op"], str((v["args"].get("outcome") or {}).get("error"))[:300],
