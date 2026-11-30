@@ -86,10 +86,16 @@ func (d *DirectLauncher) Drop(string) {}
 // Close ends every runner still running, killed now through its process
 // handle even when a release's grace was running, as the role ends, and
 // returns once each has been reaped and its group signalled by its waiter:
-// no runner of its writes anything after it. The wait
-// has no timer of its own: a killed runner is reaped by its own Wait, which
-// a kill ends; the test binary's timeout is the last bound. No shipped
-// binary compiles this (the directlaunch tag).
+// no runner of its writes anything after it.
+//
+// The wait has no timer of its own, and needs none: the kill goes to the
+// runner's own process, which no change of group escapes, and its waiter
+// tells it reaped once its Wait returns, which is at the reaping, since the
+// runner's standard streams and channels are files Wait copies nothing
+// from; the waiter's one-second bound on reading the streams to their ends
+// comes after that, so Close never waits on a pipe another process holds.
+// A runner stuck in the kernel, which no kill ends, is the one case left.
+// No shipped binary compiles this (the directlaunch tag).
 func (d *DirectLauncher) Close() {
 	d.mu.Lock()
 	d.ended = true

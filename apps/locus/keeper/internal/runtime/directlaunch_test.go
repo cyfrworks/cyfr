@@ -6,9 +6,14 @@
 package runtime
 
 import (
+	"context"
+	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/frame"
+	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 )
 
@@ -62,5 +67,50 @@ func TestAStartInFlightWhenTheLauncherClosesLeavesNoRunner(t *testing.T) {
 	case <-s.reaped:
 	default:
 		t.Fatalf("runner %s outlived the launcher's Close and its start's answer", s.id)
+	}
+}
+
+// A runner that moves itself out of its own process group, where a signal to
+// that group misses it, is still ended by Close, which returns with it
+// reaped.
+func TestARunnerThatLeavesItsGroupIsEndedByClose(t *testing.T) {
+	d := NewDirectLauncher(runnerPath)
+	t.Cleanup(d.Close)
+	// It joins this test's own group, which is in its session, and says so.
+	script := "import os, sys, time\nos.setpgid(0, int(sys.argv[1]))\nos.write(3, b'moved\\n')\ntime.sleep(60)\n"
+	sp, err := d.Spawn(protocol.Request{Argv: []string{"python3", "-c", script, strconv.Itoa(syscall.Getpgrp())}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := sp.(*directSpawn)
+	// Ended by its handle, which the runtime refuses once it is reaped, if
+	// the launcher left it running.
+	t.Cleanup(func() { _ = s.proc.Kill() })
+	ctx, cancel := context.WithTimeout(context.Background(), bounded)
+	defer cancel()
+	for moved := false; !moved; {
+		e, err := s.Next(ctx)
+		if err != nil {
+			t.Fatalf("the runner did not say it moved: %v", err)
+		}
+		if e.Kind == keeperclient.EventData {
+			moved = e.Stream == frame.StreamControl && string(e.Data) == "moved\n"
+			s.Taken()
+		}
+	}
+	if pgid, err := syscall.Getpgid(s.pid); err != nil || pgid != syscall.Getpgrp() {
+		t.Fatalf("the runner's group is %d (%v); this test's is %d", pgid, err, syscall.Getpgrp())
+	}
+	closed := make(chan struct{})
+	go func() { d.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(bounded):
+		t.Fatalf("Close did not return within %v with a runner out of its group", bounded)
+	}
+	select {
+	case <-s.reaped:
+	default:
+		t.Fatal("Close returned with the runner out of its group unreaped")
 	}
 }
