@@ -206,7 +206,7 @@ func (r *serviceRig) play(t *testing.T, k *conn, c listenerCase) {
 			t.Fatalf("%s: answered %d %s", c.Name, a.status, a.body)
 		}
 	} else if c.Answer == nil || a.status != c.Status || a.body != *c.Answer {
-		t.Fatalf("%s: answered %d %s; want %d %v", c.Name, a.status, a.body, c.Status, c.Answer)
+		t.Fatalf("%s: answered %d %s; want %d %s", c.Name, a.status, a.body, c.Status, answerText(c.Answer))
 	}
 	if a.close != c.Closes {
 		t.Fatalf("%s: the answer says the connection closes: %v", c.Name, a.close)
@@ -256,6 +256,14 @@ func TestEveryListenerCaseOfTheVectorsIsAnsweredAsItSays(t *testing.T) {
 			}
 		})
 	}
+}
+
+// answerText is a case's answer as its text, or none.
+func answerText(answer *string) string {
+	if answer == nil {
+		return "none"
+	}
+	return *answer
 }
 
 // Every start of worker_api.json, posted at its path under its header, is
@@ -326,7 +334,7 @@ func TestEveryStartOfTheVectorsIsAnsweredAsItSaysAndOnlyTheAcceptedOneRuns(t *te
 		}
 		status, answer := r.post(c.Path, r.sign(body), body)
 		if c.Answer == nil || status != c.Status || answer != *c.Answer {
-			t.Errorf("%s: answered %d %s; want %d %v", c.Name, status, answer, c.Status, c.Answer)
+			t.Errorf("%s: answered %d %s; want %d %s", c.Name, status, answer, c.Status, answerText(c.Answer))
 		}
 		if answer == okAnswer {
 			oks++
