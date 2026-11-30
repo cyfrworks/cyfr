@@ -7,11 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/cyfr/locus/keeper/internal/count"
 	goruntime "runtime"
 	"sync"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/wire/assignment"

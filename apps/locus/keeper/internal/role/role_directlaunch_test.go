@@ -11,7 +11,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 	"io"
 	"net/http"
 	"os"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/runtime"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
+	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
 )
 

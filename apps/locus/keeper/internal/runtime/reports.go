@@ -7,10 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/cyfr/locus/keeper/internal/count"
 	"io"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 	"github.com/cyfr/locus/keeper/internal/wire/locuspool"

@@ -7,13 +7,13 @@ import (
 	"bufio"
 	"context"
 	"fmt"
-	"github.com/cyfr/locus/keeper/internal/count"
 	"net"
 	"os"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 )

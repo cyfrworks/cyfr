@@ -5,13 +5,13 @@ package runtime
 
 import (
 	"errors"
-	"github.com/cyfr/locus/keeper/internal/listener"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"

@@ -8,8 +8,6 @@ package serve
 import (
 	"bytes"
 	"context"
-	"github.com/cyfr/locus/keeper/internal/count"
-	"github.com/cyfr/locus/keeper/internal/listener"
 	"io"
 	stdlog "log"
 	"net"
@@ -19,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/count"
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/runtime"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"

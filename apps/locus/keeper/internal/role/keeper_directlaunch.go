@@ -8,12 +8,12 @@ package role
 import (
 	"errors"
 	"fmt"
-	"github.com/cyfr/locus/keeper/internal/builds"
 	"io"
 	"net/netip"
 	"os"
 	"path/filepath"
 
+	"github.com/cyfr/locus/keeper/internal/builds"
 	"github.com/cyfr/locus/keeper/internal/runtime"
 )
 

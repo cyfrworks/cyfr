@@ -8,7 +8,6 @@ package serve
 import (
 	"context"
 	"fmt"
-	"github.com/cyfr/locus/keeper/internal/count"
 	"os"
 	"slices"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/admission"
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/pool"
 	"github.com/cyfr/locus/keeper/internal/protocol"

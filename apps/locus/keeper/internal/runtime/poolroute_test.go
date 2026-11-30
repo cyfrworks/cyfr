@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"context"
 	"fmt"
-	"github.com/cyfr/locus/keeper/internal/listener"
 	"io"
 	stdlog "log"
 	"net"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"

@@ -5,12 +5,12 @@ package runtime
 
 import (
 	"context"
-	"github.com/cyfr/locus/keeper/internal/count"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"

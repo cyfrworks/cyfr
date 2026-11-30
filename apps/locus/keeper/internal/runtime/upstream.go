@@ -9,7 +9,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"github.com/cyfr/locus/keeper/internal/count"
 	"io"
 	"net"
 	"net/http"
@@ -25,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cyfr/locus/keeper/guard"
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 	"github.com/cyfr/locus/keeper/internal/wire/network"

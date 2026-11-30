@@ -40,10 +40,6 @@ package role
 import (
 	"context"
 	"fmt"
-	"github.com/cyfr/locus/keeper/internal/builds"
-	"github.com/cyfr/locus/keeper/internal/count"
-	"github.com/cyfr/locus/keeper/internal/listener"
-	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 	"io"
 	stdlog "log"
 	"net"
@@ -53,7 +49,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/builds"
+	"github.com/cyfr/locus/keeper/internal/count"
+	"github.com/cyfr/locus/keeper/internal/listener"
 	"github.com/cyfr/locus/keeper/internal/runtime"
+	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/workerauth"
 )

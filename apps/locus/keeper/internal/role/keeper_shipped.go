@@ -6,9 +6,9 @@
 package role
 
 import (
-	"github.com/cyfr/locus/keeper/internal/builds"
 	"io"
 
+	"github.com/cyfr/locus/keeper/internal/builds"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/runtime"
 )

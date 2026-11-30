@@ -8,7 +8,6 @@ package runtime
 import (
 	"context"
 	"fmt"
-	"github.com/cyfr/locus/keeper/internal/count"
 	"math/rand/v2"
 	goruntime "runtime"
 	"slices"
@@ -18,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
