@@ -18,9 +18,11 @@ defmodule Prima.LocusRoles do
   fixed address `host_api_address` on it, where its host API binds and
   where the guard lets the runtime's role process reach it. cyfr-locus
   runs as the container's root and starts one role process for each role
-  whose key is set, running `bin`; the role's spawns' homes lie under
-  `home_root`, the role's folder of it, and `run_dir`, a tmpfs of
-  `run_size` owned by root, holds each role's run folder.
+  whose key is set: the runtime's runs cyfr-locus's own executable as
+  `cyfr-locus role runtime`, and every other role's runs `bin`; the role's
+  spawns' homes lie under `home_root`, the role's folder of it, and
+  `run_dir`, a tmpfs of `run_size` owned by root, holds each role's run
+  folder.
 
   The release's endpoint, which cyfr serves, binds its loopback listener
   to one fixed address under compose: `endpoint_address`, on the network
