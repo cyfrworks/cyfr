@@ -936,8 +936,24 @@ defmodule PrismWeb.ShellCanvasTest do
 
       assert html =~ ~r/data-canvas-place="full".*role="toolbar" aria-label="Tincture controls"/s
       assert html =~ ~s(aria-label="Close tincture")
-      # The tincture is named app-dash: a label may hold its name.
-      refute html =~ ~r/aria-label="[^"]*\b[Aa]pps?\b(?!-dash\b)/
+      # The tincture is named app-dash: a label may hold exactly that name,
+      # and no other app word.
+      says_app? = fn text ->
+        ~r/aria-label="([^"]*)"/
+        |> Regex.scan(text, capture: :all_but_first)
+        |> List.flatten()
+        |> Enum.any?(
+          &(&1
+            |> String.replace(~r/\bapp-dash\b/, "")
+            |> String.match?(~r/\b[Aa]pps?\b/))
+        )
+      end
+
+      for label <- ["Apps-dash", "Apps", "Close app", "app-other"],
+          do: assert(says_app?.(~s(aria-label="#{label}")), label)
+
+      refute says_app?.(~s(aria-label="app-dash"))
+      refute says_app?.(html)
     end
 
     test "a layout published by another session of the same person is read again here; another person's is not",
