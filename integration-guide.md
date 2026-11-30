@@ -571,7 +571,7 @@ CI/CD compiles and runs reagents, which need `execute`: give it a key made from 
 # GitHub Actions example
 jobs:
   deploy-reagent:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted   # a runner with a fixed address, the one the key's allowlist names
     steps:
       - uses: actions/checkout@v4
 
@@ -589,7 +589,7 @@ jobs:
 # GitHub Actions example
 jobs:
   deploy-reagent:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted   # a runner with a fixed address, the one the key's allowlist names
     steps:
       - uses: actions/checkout@v4
 
@@ -919,11 +919,11 @@ Its manifest names both in `dependencies.static`; granting it on the Compendium 
 api#create(email: string, name: string) -> result<json, failure>
 
 1. invoke.run({reference: "r:local.user-validator:0.1.0", function: "api#validate-create",
-               args: "{\"email\": …, \"name\": …}", need: none, connection: none})
+               args: "{\"email\": \"alice@example.com\", \"name\": \"Alice\"}", need: none, connection: none})
    → {"err": errors}: return err(invalid(errors))
 
 2. invoke.run({reference: "r:local.supabase:0.2.0", function: "api#insert",
-               args: "{\"table\": \"users\", \"row\": \"{\\\"email\\\": …, \\\"name\\\": …}\"}",
+               args: "{\"table\": \"users\", \"row\": \"{\\\"email\\\": \\\"alice@example.com\\\", \\\"name\\\": \\\"Alice\\\"}\"}",
                need: none, connection: none})
    → {"err": message}: return err(database(message))
 
