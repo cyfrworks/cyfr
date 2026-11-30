@@ -1019,7 +1019,6 @@ What `run` and `tool` are refused or failed with, as the refusal's `kind`:
 
 | `kind` | Cause |
 |------------|-------|
-| `invalid_json` | The arguments are not valid JSON |
 | `invalid_request` | The call is malformed: no such function, arguments that do not fit its types (with the path), a reference that does not parse |
 | `request_too_large` | The call is past what the run's `max_request_size` allows |
 | `setup_required` | A need with no live vault entry bound — includes `remediation` field |
@@ -1028,10 +1027,8 @@ What `run` and `tool` are refused or failed with, as the refusal's `kind`:
 | `dispatch_error` | The dispatched call itself failed (a bad reference, refused by the host) |
 | `child_failed` | The child's run broke: a trap, a timeout, a bound, a refusal by CYFR. Its sentence is the child's error |
 | `resource_limit` | The root run's `max_concurrent_tasks` children and tool calls are all live, or the emit size or rate was exceeded |
-| `timeout` | The call outlasted the run's time |
 | `tool_denied` | The tool is not covered by the granted tool patterns |
 | `encoding_error` | A tool's result could not be encoded as JSON |
-| `unknown` | The host produced a result in an unexpected shape |
 
 | Case | Cause |
 |------------|-------|
