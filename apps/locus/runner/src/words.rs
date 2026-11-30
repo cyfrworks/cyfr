@@ -35,6 +35,11 @@ pub const CANCELLED: &str = "Execution cancelled before it completed";
 /// runner could not run to its close.
 pub const ENDED: &str = "Execution attempt ended before it closed";
 
+/// What a waiter is answered of an attempt whose row another's write
+/// ended before its close was recorded: a cancel, a lapse or its parent's
+/// close.
+pub const ENDED_ELSEWHERE: &str = "Execution attempt was ended by CYFR before its close";
+
 /// The uncertain end of a call never asked again.
 pub const UNCERTAIN: &str = "The call's answer was lost and its effect is unknown";
 

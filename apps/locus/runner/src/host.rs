@@ -85,8 +85,11 @@ const GUEST_CALLS: [&str; 9] = [
     "question_wait",
 ];
 
-/// The refusals by name any callback's answer may be.
-pub const REFUSALS: [&str; 7] = [
+/// The refusals by name any callback's answer may be. `ended` is CYFR's
+/// word for a call on an attempt whose row another's write already ended
+/// (a cancel, a lapse, its parent's close): final, the row's end recorded
+/// by that write.
+pub const REFUSALS: [&str; 8] = [
     "lost",
     "unavailable",
     "replayed",
@@ -94,6 +97,7 @@ pub const REFUSALS: [&str; 7] = [
     "bad_mac",
     "claim_expired",
     "not_found",
+    "ended",
 ];
 
 /// The refusals by name only an `egress_pin` answer may be

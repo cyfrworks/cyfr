@@ -698,6 +698,7 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
     } else {
         op
     };
+    let ended_elsewhere = matches!(answer, Outcome::Answered(Reading::Refused("ended")));
     // A complete CYFR answers with the output as recorded, or with a
     // failure it recorded instead; a fail with the failure as recorded. A
     // run the runner stopped is answered as one whose effect is not known.
@@ -715,6 +716,17 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
         },
         _ => None,
     };
+    // A close CYFR refuses because another's write already ended the row
+    // (its cancel, a lapse, its parent's close) is closed by that write:
+    // the attempt is fenced, as a cancelled child is, and its subtree goes
+    // on, whichever of the refusal and the keeper's cancel arrives first.
+    if recorded.is_none() && ended_elsewhere {
+        let ended = Ended {
+            closed: true,
+            unclean: true,
+        };
+        return (ended, Answer::failed(words::ENDED_ELSEWHERE));
+    }
     if recorded.is_none() {
         crate::log_line!(
             "cyfr-runner: {}'s {op} was refused or not answered",
