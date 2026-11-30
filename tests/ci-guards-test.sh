@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Regression cases for scripts/ci/seed-guard.sh, scripts/ci/config-seam.sh,
+# Regression cases for scripts/ci/seed-guard.sh, scripts/build-seed-guest.sh's
+# stamp check, scripts/ci/config-seam.sh,
 # scripts/ci/retry.sh, scripts/ci/world-checks.sh,
 # scripts/ci/self-test-scope.sh, scripts/ci/storage-diagrams.py,
 # scripts/ci/cluster-cell.sh,
@@ -80,8 +81,8 @@ check() { if "$@"; then pass "$label"; else fail "$label"; fi; }
 
 # --- scripts/ci/seed-guard.sh ---
 
-v1=seed/components/catalysts/local/demo/1.0.0
-v2=seed/components/catalysts/local/demo/1.0.1
+v1=seed/entries/local/r/demo/1.0.0
+v2=seed/entries/local/r/demo/1.0.1
 
 # Two shipped versions of one component, the base of every seed case.
 seed_repo() {
@@ -159,7 +160,7 @@ check refused "$v1/caf$(printf '\303\251').txt"
 # be in effect first: there a bracket expression does not match the byte.
 label="seed-guard refuses a deletion and an addition in a version whose directory name is not valid UTF-8 under C.UTF-8"
 new_repo
-v8=seed/components/catalysts/local/caf$(printf '\351')/1.0.0
+v8=seed/entries/local/r/caf$(printf '\351')/1.0.0
 mkdir -p "$v8"
 printf 'one\n' > "$v8/a.txt"
 printf 'two\n' > "$v8/b.txt"
@@ -180,8 +181,8 @@ fi
 
 label="seed-guard accepts a whole new version directory"
 seed_repo
-mkdir -p seed/components/catalysts/local/demo/1.0.2
-printf 'three\n' > seed/components/catalysts/local/demo/1.0.2/a.txt
+mkdir -p seed/entries/local/r/demo/1.0.2
+printf 'three\n' > seed/entries/local/r/demo/1.0.2/a.txt
 commit "new version"
 run "$seed_guard" "$base"
 check accepted
@@ -197,7 +198,7 @@ check accepted
 # reads as a change inside a shipped version.
 label="seed-guard accepts retiring a version while shipping a new one with the same content"
 seed_repo
-git mv "$v1" seed/components/catalysts/local/demo/1.0.2
+git mv "$v1" seed/entries/local/r/demo/1.0.2
 commit "retire 1.0.0, ship 1.0.2"
 run "$seed_guard" "$base"
 check accepted
@@ -220,7 +221,7 @@ new_repo
 printf 'x\n' > README.md
 commit base
 run "$seed_guard" HEAD
-check refused "seed/components holds no tracked file"
+check refused "seed/entries holds no tracked file"
 
 usage_case() {
   if [ "$code" -eq 64 ] && has_err "usage: " && [ ! -s "$scratch/out" ]; then pass "$label"; else fail "$label"; fi
@@ -244,6 +245,102 @@ usage_case
 label="seed-guard exits 64 with usage only when given -h"
 run "$seed_guard" -h
 if ! has_err "is not a commit"; then usage_case; else fail "$label"; fi
+
+# --- scripts/build-seed-guest.sh --check ---
+
+# The stamp check reads files only, so its cases need no toolchain: each
+# stamp is written here as the build writes it, over a stand-in source
+# tree and binary.
+stamp_check="$root/scripts/build-seed-guest.sh"
+ra=seed/entries/local/r/model/2.0.0
+rb=seed/entries/local/r/other/2.0.0
+tree_digest() {
+  (
+    cd "$1" && find src wit Cargo.toml Cargo.lock -type f | LC_ALL=C sort | while IFS= read -r f; do
+      printf '%s  %s\n' "$(shasum -a 256 "$f" | cut -d' ' -f1)" "$f"
+    done | shasum -a 256 | cut -d' ' -f1
+  )
+}
+# A reagent with a crate declaring two features, built with the first,
+# and a second reagent built from the first one's source with the second.
+stamp_repo() {
+  new_repo
+  mkdir -p "$ra/src/src" "$ra/src/wit" "$rb/src"
+  printf '[package]\nname = "model"\nversion = "2.0.0"\n\n[features]\none = []\ntwo = []\n\n[dependencies]\n' > "$ra/src/Cargo.toml"
+  printf 'lock\n' > "$ra/src/Cargo.lock"
+  printf 'fn a() {}\n' > "$ra/src/src/lib.rs"
+  printf 'package model:chat;\n' > "$ra/src/wit/chat.wit"
+  printf 'one\n' > "$ra/reagent.wasm"
+  printf 'two\n' > "$rb/reagent.wasm"
+  local source
+  source=$(tree_digest "$ra/src")
+  printf 'feature one\nsource %s\nwasm %s\nrustc 1.100.0\n' "$source" "$(shasum -a 256 "$ra/reagent.wasm" | cut -d' ' -f1)" > "$ra/src/build.stamp"
+  printf 'from %s\nfeature two\nsource %s\nwasm %s\nrustc 1.100.0\n' "$ra" "$source" "$(shasum -a 256 "$rb/reagent.wasm" | cut -d' ' -f1)" > "$rb/src/build.stamp"
+}
+stamp_ok() { [ "$code" -eq 0 ] && grep -qF "reagent.wasm is the reviewed source's build" "$scratch/out" && [ ! -s "$scratch/err" ]; }
+
+label="the stamp check accepts a stamp with its feature, and one naming another version's source and feature"
+stamp_repo
+run "$stamp_check" "$ra" --check
+if stamp_ok; then
+  run "$stamp_check" "$rb" --check
+  if stamp_ok && grep -qF "from $ra with two" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+else
+  fail "$label"
+fi
+
+label="the stamp check accepts a plain stamp: its own source, no feature"
+new_repo
+mkdir -p "$ra/src/src" "$ra/src/wit"
+printf 'package cyfr:host;\n' > "$ra/src/wit/host.wit"
+printf '[package]\nname = "plain"\nversion = "2.0.0"\n' > "$ra/src/Cargo.toml"
+printf 'lock\n' > "$ra/src/Cargo.lock"
+printf 'fn a() {}\n' > "$ra/src/src/lib.rs"
+printf 'plain\n' > "$ra/reagent.wasm"
+printf 'source %s\nwasm %s\nrustc 1.100.0\n' "$(tree_digest "$ra/src")" "$(shasum -a 256 "$ra/reagent.wasm" | cut -d' ' -f1)" > "$ra/src/build.stamp"
+run "$stamp_check" "$ra" --check
+check stamp_ok
+
+label="the stamp check refuses a stamp naming a missing source"
+stamp_repo
+sed -i.bak 's#^from .*#from seed/entries/local/r/gone/2.0.0#' "$rb/src/build.stamp" && rm "$rb/src/build.stamp.bak"
+run "$stamp_check" "$rb" --check
+check refused "names the source seed/entries/local/r/gone/2.0.0, and no crate is there"
+
+label="the stamp check refuses a source outside the seed's reagent versions"
+stamp_repo
+sed -i.bak 's#^from .*#from seed/entries/local/r/model/2.0.0/../2.0.0#' "$rb/src/build.stamp" && rm "$rb/src/build.stamp.bak"
+run "$stamp_check" "$rb" --check
+check refused "which is not a reagent version directory"
+
+label="the stamp check refuses a feature the source does not declare"
+stamp_repo
+sed -i.bak 's#^feature .*#feature three#' "$rb/src/build.stamp" && rm "$rb/src/build.stamp.bak"
+run "$stamp_check" "$rb" --check
+check refused "turns on the feature three, which $ra does not declare"
+
+label="the stamp check refuses both stamps after an edit to their shared source"
+stamp_repo
+printf 'fn b() {}\n' >> "$ra/src/src/lib.rs"
+run "$stamp_check" "$ra" --check
+if refused "the source of model 2.0.0 changed"; then
+  run "$stamp_check" "$rb" --check
+  check refused "the source of other 2.0.0 changed"
+else
+  fail "$label"
+fi
+
+label="the stamp check refuses a version built from another's source that carries a source of its own"
+stamp_repo
+printf 'fn c() {}\n' > "$rb/src/lib.rs"
+run "$stamp_check" "$rb" --check
+check refused "carries a source of its own in src/"
+
+label="the stamp check refuses a binary the build did not write"
+stamp_repo
+printf 'patched\n' > "$rb/reagent.wasm"
+run "$stamp_check" "$rb" --check
+check refused "is not the binary the build script wrote"
 
 # --- scripts/ci/config-seam.sh ---
 
@@ -505,13 +602,27 @@ diagram_layout storage.ex
 run_diagrams --layout storage.ex --roster
 if [ "$code" -eq 0 ] && [ "$(tr '\n' ' ' < "$scratch/out")" = 'aqua payloads data ' ]; then pass "$label"; else fail "$label"; fi
 
+label="storage-diagrams follows a root spelled by an attribute bound to another module's function"
+new_repo
+diagram_layout storage.ex
+sed -i.bak 's|^  @layout \[$|  @entries_root hd(Prima.ComponentPath.base_prefix())\n  @layout [\n    {@entries_root, :tenant, @entries_root, :overlay, :shaped},|' storage.ex && rm storage.ex.bak
+mkdir -p apps/prima/lib/prima
+printf 'defmodule Prima.ComponentPath do\n  @entries_root "entries"\n  def base_prefix, do: [@entries_root]\nend\n' > apps/prima/lib/prima/component_path.ex
+run_diagrams --layout storage.ex --roster
+if [ "$code" -eq 0 ] && [ "$(tr '\n' ' ' < "$scratch/out")" = 'entries aqua payloads data ' ]; then pass "$label"; else fail "$label"; fi
+
+label="storage-diagrams refuses a root it cannot follow, rather than dropping it"
+rm apps/prima/lib/prima/component_path.ex
+run_diagrams --layout storage.ex --roster
+if [ "$code" -eq 1 ] && out_has 'the @layout row rooted at @entries_root names no root this reader can follow'; then pass "$label"; else fail "$label"; fi
+
 label="storage-diagrams reads Arca.Storage's own roster"
 cd "$root" || exit 1
 run_diagrams --roster
-if [ "$code" -eq 0 ] && grep -qx data "$scratch/out" && grep -qx components "$scratch/out" && ! grep -qx cache "$scratch/out"; then pass "$label"; else fail "$label"; fi
+if [ "$code" -eq 0 ] && grep -qx data "$scratch/out" && grep -qx entries "$scratch/out" && ! grep -qx cache "$scratch/out"; then pass "$label"; else fail "$label"; fi
 
 label="storage-diagrams passes the guides"
-run_diagrams README.md component-guide.md configuration-guide.md integration-guide.md tincture-guide.md identity-guide.md devices-guide.md
+run_diagrams README.md reagent-guide.md configuration-guide.md integration-guide.md tincture-guide.md identity-guide.md devices-guide.md
 if [ "$code" -eq 0 ]; then pass "$label"; else fail "$label"; fi
 
 label="storage-diagrams passes a tree of tenant roots, with anything nested under them"
@@ -680,7 +791,7 @@ while IFS='|' read -r changed want; do
   if skipped "$want"; then pass "$label"; else fail "$label"; fi
 done <<'CASES'
 src/app.ex README.md apps/arca/lib/arca.ex apps/cyfr/assets/js/app.js|host=false partitions=false
-apps/codex/go.mod seed/components/x/1.0.0/a.txt apps/arca/test/stored_test.exs|host=false partitions=false
+apps/codex/go.mod seed/entries/local/r/x/1.0.0/a.txt apps/arca/test/stored_test.exs|host=false partitions=false
 scripts/lib/contain.sh|
 -scripts/lib/contain.sh|
 .github/workflows/test.yml|
@@ -1425,7 +1536,7 @@ CASES
 
 # npm_audit SCRIPT TREE: security.yml's audit step, its script SCRIPT run
 # in TREE with a stand-in for scripts/security-scan.sh, audits every
-# package-lock.json under TREE/seed/components outside node_modules once,
+# package-lock.json under TREE/seed/entries outside node_modules once,
 # each with an audit level no laxer than high, and fails when one audit
 # fails; with no lockfile it fails. Each error is a line.
 NPM_STEP='Audit every shipped lockfile'
@@ -1440,7 +1551,7 @@ npm_audit() {
   local script=$1 tree=$2 ws="$scratch/npm-ws" want got status
   rm -rf "$ws" && mkdir -p "$ws/scripts"
   printf '#!/usr/bin/env bash\necho "$PWD|$*" >> "%s/calls"\n[ "${NPM_FAIL:-}" != "$PWD" ]\n' "$ws" > "$ws/scripts/security-scan.sh"
-  want=$(cd "$tree" && find seed/components -name package-lock.json -not -path '*/node_modules/*' | sort | sed "s|^|$tree/|; s|/package-lock.json$||")
+  want=$(cd "$tree" && find seed/entries -name package-lock.json -not -path '*/node_modules/*' | sort | sed "s|^|$tree/|; s|/package-lock.json$||")
   [ -n "$want" ] || { echo "$tree holds no shipped lockfile"; return 0; }
   status=0; (cd "$tree" && GITHUB_WORKSPACE="$ws" bash -c "$script") >/dev/null 2>&1 || status=$?
   [ "$status" = 0 ] || echo "the audit step exited $status with every audit passing"
@@ -1457,7 +1568,7 @@ npm_audit() {
   rm -f "$ws/calls"
   status=0; (cd "$tree" && NPM_FAIL="$(printf '%s\n' "$want" | head -n 1)" GITHUB_WORKSPACE="$ws" bash -c "$script") >/dev/null 2>&1 || status=$?
   [ "$status" != 0 ] || echo "the audit step passed with an audit failing"
-  mkdir -p "$scratch/npm-empty/seed/components"
+  mkdir -p "$scratch/npm-empty/seed/entries"
   status=0; (cd "$scratch/npm-empty" && GITHUB_WORKSPACE="$ws" bash -c "$script") >/dev/null 2>&1 || status=$?
   [ "$status" != 0 ] || echo "the audit step passed with no lockfile to read"
 }
@@ -1468,9 +1579,9 @@ code=$?
 if [ "$code" -eq 0 ] && quiet; then pass "$label"; else fail "$label"; fi
 # A tree of two shipped lockfiles and one under node_modules, and the
 # step's script with a protection taken out.
-mkdir -p "$scratch/npm-tree/seed/components/a/1.0.0" "$scratch/npm-tree/seed/components/b/2.0.0/x" \
-  "$scratch/npm-tree/seed/components/b/2.0.0/node_modules/dep"
-for d in a/1.0.0 b/2.0.0/x b/2.0.0/node_modules/dep; do echo '{}' > "$scratch/npm-tree/seed/components/$d/package-lock.json"; done
+mkdir -p "$scratch/npm-tree/seed/entries/a/1.0.0" "$scratch/npm-tree/seed/entries/b/2.0.0/x" \
+  "$scratch/npm-tree/seed/entries/b/2.0.0/node_modules/dep"
+for d in a/1.0.0 b/2.0.0/x b/2.0.0/node_modules/dep; do echo '{}' > "$scratch/npm-tree/seed/entries/$d/package-lock.json"; done
 while IFS='#' read -r kind old new want; do
   label="security.yml: the npm audit check refuses $kind ($want)"
   python3 -I - "$scratch/npm-step.sh" "$old" "$new" > "$scratch/npm-planted.sh" <<'PY'

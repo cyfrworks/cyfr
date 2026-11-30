@@ -15,7 +15,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
   alias Prima.Authority.Blob
   alias Sanctum.Context
 
-  @node "formula:local.charge-row"
+  @node "r:local.charge-row"
   @athanor "ath_test"
   @user "charge_row_user"
 
@@ -64,7 +64,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
           reference: "#{@node}:1.0.0",
           user_id: @user,
           athanor_id: @athanor,
-          component_type: "formula",
+          function: "api#run",
           origin: :programmatic
         },
         reservation: %{budget_id: auth.budget.id, cap: 1},

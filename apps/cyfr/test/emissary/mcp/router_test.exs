@@ -247,7 +247,7 @@ defmodule Emissary.MCP.RouterTest do
       anonymous = %{ctx | authenticated: false}
 
       assert {:error, :auth_required, _message} =
-               call(anonymous, "component", %{"action" => "list", "extra" => 1})
+               call(anonymous, "entry", %{"action" => "list", "extra" => 1})
 
       no_admin = %{ctx | permissions: MapSet.new([:execute])}
 
@@ -526,7 +526,7 @@ defmodule Emissary.MCP.RouterTest do
       outside_server(ctx, "greeter", url, %{"console" => true})
 
       for {name, tools} <- [
-            {"component-only", ["c:local.ship"]},
+            {"reagent-only", ["r:local.ship"]},
             {"other-outside", ["greeter:goodbye"]}
           ] do
         key = narrowed_key!(ctx, name, tools)
@@ -582,22 +582,20 @@ defmodule Emissary.MCP.RouterTest do
     # name's: an outside tool whose name reads like a component matches no
     # component entry, and no outside entry can name a server called like
     # a component type, so a narrowed key is refused it.
-    test "a key narrowed to a component is refused, and not shown, an outside tool spelled like it",
+    test "a key narrowed to a reagent is refused, and not shown, an outside tool spelled like it",
          %{context: ctx} do
-      outside_server(ctx, "c", stub_listing(["local.ship", "local.ship:1.0.0"]), %{
+      outside_server(ctx, "r", stub_listing(["local.ship", "local.ship:1.0.0"]), %{
         "console" => true
       })
 
-      outside_server(ctx, "catalyst", stub_listing(["local.ship"]), %{"console" => true})
-      key = narrowed_key!(ctx, "ship-only", ["c:local.ship"])
+      key = narrowed_key!(ctx, "ship-only", ["r:local.ship"])
 
-      # The person sees all three; the key sees none.
-      assert Enum.sort(outside_names(ctx)) ==
-               ["c:local.ship", "c:local.ship:1.0.0", "catalyst:local.ship"]
+      # The person sees both; the key sees none.
+      assert Enum.sort(outside_names(ctx)) == ["r:local.ship", "r:local.ship:1.0.0"]
 
       assert {tools_tool_outside_names(key), outside_names(key)} == {[], []}
 
-      for name <- ["c:local.ship", "catalyst:local.ship", "c:local.ship:1.0.0"] do
+      for name <- ["r:local.ship", "r:local.ship:1.0.0"] do
         assert {name, call(key, name, %{})} ==
                  {name,
                   {:error, :insufficient_permissions,
@@ -607,9 +605,9 @@ defmodule Emissary.MCP.RouterTest do
 
       refute_received {:tools_call, _}
 
-      # The component it names is still the key's to run.
-      assert Sanctum.ApiKey.admit_tool(key, {:component, "catalyst:local.ship:1.0.0"}) == :ok
-      assert Sanctum.ApiKey.admit_tool(key, {:component, "c:local.ship"}) == :ok
+      # The reagent it names is still the key's to run.
+      assert Sanctum.ApiKey.admit_tool(key, {:component, "r:local.ship:1.0.0"}) == :ok
+      assert Sanctum.ApiKey.admit_tool(key, {:component, "r:local.ship"}) == :ok
     end
 
     test "a key with execute and no tool list is shown and admitted as before",

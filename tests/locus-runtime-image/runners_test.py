@@ -87,5 +87,42 @@ class NoRoute(unittest.TestCase):
         self.assertIn("a runner is listed", str(failed.exception.code))
 
 
+
+class Since(unittest.TestCase):
+    """What reached the control plane for an execution after a time: its own calls and every refusal the header alone
+    decided, which names no execution."""
+
+    def plane(self, *requests):
+        return types.SimpleNamespace(seen=lambda op=None, execution_id=None: list(requests))
+
+    def test_a_refusal_of_no_execution_after_the_time_is_seen(self):
+        refused = {"t": 2, "op": "fetch_artifact", "refused": "bad_mac"}
+        self.assertEqual(runners.since(STACK, self.plane(refused), "exec_1", 1), [refused])
+
+    def test_the_executions_own_calls_after_the_time_and_no_others(self):
+        own = {"t": 2, "op": "fetch_artifact", "execution_id": "exec_1"}
+        self.assertEqual(runners.since(STACK, self.plane(
+            {"t": 0, "op": "fetch_artifact", "refused": "bad_mac"}, own,
+            {"t": 2, "op": "fetch_artifact", "execution_id": "exec_2"},
+            {"t": 2, "op": "fetch_artifact", "refused": "unsealable", "execution_id": "exec_2"},
+            {"t": 2, "op": "report_events", "report": {}}), "exec_1", 1), [own])
+
+class RunnerWorkers(unittest.TestCase):
+    """A runner's workers counted from its threads' names, read here by sh from this process's own threads."""
+
+    def counted(self, prefix=""):
+        shell = lambda script: subprocess.run(["sh", "-c", f"{prefix}\n{script}"], capture_output=True, text=True)
+        return runners.runner_workers(types.SimpleNamespace(observe=shell), os.getpid())
+
+    def test_a_thread_whose_name_does_not_read_fails_the_count(self):
+        with self.assertRaises(SystemExit) as failed:
+            self.counted("cat() { return 1; }")
+        self.assertIn(f"the threads of runner pid {os.getpid()}", str(failed.exception.code))
+
+    def test_the_names_that_were_read_are_the_control(self):
+        self.assertEqual(self.counted(), 0)
+        self.assertEqual(self.counted("cat() { echo runner-worker; }"), len(os.listdir(f"/proc/{os.getpid()}/task")))
+
+
 if __name__ == "__main__":
     unittest.main()

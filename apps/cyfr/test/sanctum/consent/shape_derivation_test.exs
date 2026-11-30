@@ -91,9 +91,9 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
     publish!(ctx, "shape-pin", "1.0.0")
     {:ok, _} = Bootstrap.run(ctx)
 
-    {_profile, consent} = head!(ctx, "reagent:local.shape-pin")
+    {_profile, consent} = head!(ctx, "r:local.shape-pin")
 
-    assert ShapeDerivation.live_digest(ctx, "reagent:local.shape-pin") ==
+    assert ShapeDerivation.live_digest(ctx, "r:local.shape-pin") ==
              {:ok, consent.shape_digest}
   end
 
@@ -102,7 +102,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
          %{ctx: ctx} do
       publish!(ctx, "shape-work", "1.0.0")
       publish!(ctx, "shape-work", "1.0.1", %{manifest: roll_manifest("newer")})
-      ref = "reagent:local.shape-work"
+      ref = "r:local.shape-work"
 
       {:ok, before} = ShapeDerivation.version_digest(ctx, ref, "1.0.0")
       {:ok, input} = ShapeDerivation.shape_input(ctx, ref, "1.0.0")
@@ -147,12 +147,12 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
   test "an unreadable dependency closure has no shape, even when the source row was read",
        %{ctx: ctx} do
     row = publish!(ctx, "shape-unreadable", "1.0.0")
-    ref = "reagent:local.shape-unreadable"
+    ref = "r:local.shape-unreadable"
     real = Components.impl!()
     on_exit(fn -> Components.install!(real) end)
     Sanctum.TestContext.uninstall_port(Components)
 
-    refusal = {:error, {:unavailable, "Components"}}
+    refusal = {:error, {:unavailable, "The Compendium"}}
     assert ShapeDerivation.dependency_releases(ctx, row, ref) == refusal
     assert ShapeDerivation.shape_input(ctx, ref) == refusal
     assert ShapeDerivation.manifest_blocks(ctx, ref) == refusal
@@ -164,22 +164,22 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
     row =
       publish!(ctx, "shape-incomplete", "1.0.0", %{
         manifest: %{
-          "dependencies" => %{"static" => [%{"ref" => "reagent:local.shape-missing"}]}
+          "dependencies" => %{"static" => [%{"ref" => "r:local.shape-missing"}]}
         }
       })
 
     assert {:error, {:incomplete, _}} = Components.resolve(ctx, row)
 
-    assert ShapeDerivation.dependency_releases(ctx, row, "reagent:local.shape-incomplete") ==
+    assert ShapeDerivation.dependency_releases(ctx, row, "r:local.shape-incomplete") ==
              {:ok, []}
 
-    assert ShapeDerivation.shape_input(ctx, "reagent:local.shape-missing") == {:error, :not_found}
+    assert ShapeDerivation.shape_input(ctx, "r:local.shape-missing") == {:error, :not_found}
   end
 
   test "a new release with an unchanged shape allows and records", %{ctx: ctx} do
     publish!(ctx, "shape-roll", "1.0.0", %{manifest: Jason.encode!(roll_manifest("original"))})
     {:ok, _} = Bootstrap.run(ctx)
-    {profile, consent} = head!(ctx, "reagent:local.shape-roll")
+    {profile, consent} = head!(ctx, "r:local.shape-roll")
 
     # A release whose security-relevant manifest changed: the reworded need
     # reason moves the release digest (needs is digest-covered) and with it
@@ -190,7 +190,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
     live = live!(ctx, "shape-roll")
     refute live.graph == consent.activation
 
-    {:ok, digest} = ShapeDerivation.live_digest(ctx, "reagent:local.shape-roll")
+    {:ok, digest} = ShapeDerivation.live_digest(ctx, "r:local.shape-roll")
 
     assert {:ok, _authority, stamp} =
              Loader.load_root(ctx, profile,
@@ -221,7 +221,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
         manifest:
           Jason.encode!(%{
             "dependencies" => %{
-              "static" => [%{"ref" => "reagent:local.#{dep_name}"}]
+              "static" => [%{"ref" => "r:local.#{dep_name}"}]
             }
           })
       })
@@ -236,7 +236,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
     test "a dependency re-released with different code demands fresh consent", %{ctx: ctx} do
       with_dep!(ctx, "dep-root", "dep-leaf", "1.0.0", "original")
       {:ok, _} = Bootstrap.run(ctx)
-      {profile, _consent} = formula_head!(ctx, "formula:local.dep-root")
+      {profile, _consent} = formula_head!(ctx, "r:local.dep-root")
 
       # The dependency's release digest moves; the ROOT's manifest is
       # untouched. Before the closure entered the shape this was
@@ -248,7 +248,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
 
       {:ok, root} = Compendium.Registry.get_latest(ctx, "dep-root", "local", "formula")
       {:ok, live} = Compendium.Activation.resolve_verified(ctx, root)
-      {:ok, digest} = ShapeDerivation.live_digest(ctx, "formula:local.dep-root")
+      {:ok, digest} = ShapeDerivation.live_digest(ctx, "r:local.dep-root")
 
       assert {:error, {:consent_required, payload}} =
                Loader.load_root(ctx, profile,
@@ -262,7 +262,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
     test "re-releasing the source itself still rides the consent", %{ctx: ctx} do
       with_dep!(ctx, "src-root", "src-leaf", "1.0.0", "original")
       {:ok, _} = Bootstrap.run(ctx)
-      {profile, _consent} = formula_head!(ctx, "formula:local.src-root")
+      {profile, _consent} = formula_head!(ctx, "r:local.src-root")
 
       # Same dependency, new root release. The activation digest moves and
       # the shape does not, so this is the `{:allow_record, …}` arm — the
@@ -274,14 +274,14 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
           Jason.encode!(%{
             "description" => "reworded",
             "dependencies" => %{
-              "static" => [%{"ref" => "reagent:local.src-leaf"}]
+              "static" => [%{"ref" => "r:local.src-leaf"}]
             }
           })
       })
 
       {:ok, root} = Compendium.Registry.get_latest(ctx, "src-root", "local", "formula")
       {:ok, live} = Compendium.Activation.resolve_verified(ctx, root)
-      {:ok, digest} = ShapeDerivation.live_digest(ctx, "formula:local.src-root")
+      {:ok, digest} = ShapeDerivation.live_digest(ctx, "r:local.src-root")
 
       assert {:ok, _authority, stamp} =
                Loader.load_root(ctx, profile,
@@ -296,7 +296,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
   test "without a live shape the same drift fails closed to consent_required", %{ctx: ctx} do
     publish!(ctx, "shape-dark", "1.0.0", %{manifest: Jason.encode!(roll_manifest("original"))})
     {:ok, _} = Bootstrap.run(ctx)
-    {profile, _consent} = head!(ctx, "shape-dark" |> then(&"reagent:local.#{&1}"))
+    {profile, _consent} = head!(ctx, "shape-dark" |> then(&"r:local.#{&1}"))
 
     publish!(ctx, "shape-dark", "1.0.1", %{manifest: Jason.encode!(roll_manifest("reworded"))})
 
@@ -309,7 +309,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
   test "a changed shape under the same drift requires re-consent", %{ctx: ctx} do
     publish!(ctx, "shape-chg", "1.0.0")
     {:ok, _} = Bootstrap.run(ctx)
-    {profile, consent} = head!(ctx, "reagent:local.shape-chg")
+    {profile, consent} = head!(ctx, "r:local.shape-chg")
 
     # The new release declares more: its caps block asks for a tool the
     # empty-ask revision never carried, so the live shape moves away from
@@ -318,7 +318,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       manifest: Jason.encode!(%{"caps" => %{"tools" => ["component.search"]}})
     })
 
-    {:ok, live_digest} = ShapeDerivation.live_digest(ctx, "reagent:local.shape-chg")
+    {:ok, live_digest} = ShapeDerivation.live_digest(ctx, "r:local.shape-chg")
     refute live_digest == consent.shape_digest
 
     assert {:error, {:consent_required, %{current_revision: 1}}} =
@@ -364,7 +364,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       # publish held a manifest's type would keep it.
       stored = %{"type" => "agent", "caps" => %{"tools" => ["layout.edit", "layout.get"]}}
 
-      for node <- ~w(catalyst:local.arranger reagent:local.arranger formula:local.arranger) do
+      for node <- ~w(r:local.arranger r:local.arranger r:local.arranger) do
         assert {:ok, %{tools: ["layout.get"]}} = ShapeDerivation.declared_caps(stored, node),
                node
 
@@ -380,7 +380,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
                Sanctum.Consent.BlobBuilder.node_grant("agent:local.arranger", stored)
 
       for {node, type} <- [
-            {"formula:local.arranger", "formula"},
+            {"r:local.arranger", "formula"},
             {"agent:local.arranger", "agent"}
           ],
           tools <- [["*"], ["layout.*"]] do
@@ -428,7 +428,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       }
 
       for node <-
-            ~w(catalyst:local.timer reagent:local.timer formula:local.timer tincture:local.timer) do
+            ~w(r:local.timer r:local.timer r:local.timer t:local.timer) do
         assert {:ok, %{tools: ["schedule.list"]}} = ShapeDerivation.declared_caps(stored, node),
                node
       end
@@ -436,7 +436,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       assert {:ok, %{tools: tools}} = ShapeDerivation.declared_caps(stored, "agent:local.timer")
       assert Enum.sort(tools) == ["schedule.create", "schedule.list", "schedule.update"]
 
-      for {node, type} <- [{"formula:local.timer", "formula"}, {"agent:local.timer", "agent"}],
+      for {node, type} <- [{"r:local.timer", "formula"}, {"agent:local.timer", "agent"}],
           tools <- [["*"], ["schedule.*"]] do
         manifest = %{"type" => type, "caps" => %{"tools" => tools}}
 
@@ -501,7 +501,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
                  id: Ecto.UUID.generate(),
                  name: "spoof",
                  version: "1.0.0",
-                 component_type: "formula",
+                 kind: "r",
                  description: "A formula stored with an agent's manifest",
                  tags: "[]",
                  category: "test",
@@ -526,13 +526,13 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       assert stored["type"] == "agent"
 
       assert {:ok, %{"tools" => ["feed.list"]}, _limits} =
-               Sanctum.Consent.BlobBuilder.node_grant("formula:local.spoof", stored)
+               Sanctum.Consent.BlobBuilder.node_grant("r:local.spoof", stored)
 
       assert {:ok, %{tools: ["feed.list"]}} =
-               ShapeDerivation.declared_caps(stored, "formula:local.spoof")
+               ShapeDerivation.declared_caps(stored, "r:local.spoof")
 
       assert {:ok, %{tool_actions: ["feed.list"]}} =
-               ShapeDerivation.shape_input(ctx, "formula:local.spoof")
+               ShapeDerivation.shape_input(ctx, "r:local.spoof")
 
       # The same block on an agent's node keeps both.
       assert {:ok, %{tools: ["feed.bind", "feed.list", "feed.remove"]}} =
@@ -540,7 +540,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
     end
 
     test "is in no component's grant from a pattern, an agent's included" do
-      for {node, type} <- [{"formula:local.feeder", "formula"}, {"agent:local.feeder", "agent"}],
+      for {node, type} <- [{"r:local.feeder", "formula"}, {"agent:local.feeder", "agent"}],
           tools <- [["*"], ["feed.*"]] do
         manifest = %{"type" => type, "caps" => %{"tools" => tools}}
         assert :ok = Prima.Manifest.Caps.validate(manifest, &Arca.Storage.valid_guest_path?/1)
@@ -580,7 +580,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
     test "a needs/caps manifest sources the shape from its declarations", %{ctx: ctx} do
       publish!(ctx, "shape-caps", "1.0.0", %{manifest: Jason.encode!(@needs_caps_manifest)})
 
-      {:ok, input} = ShapeDerivation.shape_input(ctx, "reagent:local.shape-caps")
+      {:ok, input} = ShapeDerivation.shape_input(ctx, "r:local.shape-caps")
 
       assert input.slots == ["api_key"]
       assert [%{name: "api_key", type: "api_key:anthropic.com"}] = input.needs
@@ -595,7 +595,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
     test "a manifest with neither block derives the empty ask", %{ctx: ctx} do
       publish!(ctx, "shape-empty", "1.0.0")
 
-      {:ok, input} = ShapeDerivation.shape_input(ctx, "reagent:local.shape-empty")
+      {:ok, input} = ShapeDerivation.shape_input(ctx, "r:local.shape-empty")
 
       assert input.needs == []
       # Connect origins are named even when none are declared.
@@ -608,7 +608,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
         manifest: Jason.encode!(%{"needs" => %{}, "caps" => %{}})
       })
 
-      {:ok, explicit} = ShapeDerivation.shape_input(ctx, "reagent:local.shape-empty-blocks")
+      {:ok, explicit} = ShapeDerivation.shape_input(ctx, "r:local.shape-empty-blocks")
       assert Map.delete(input, :source_ref) == Map.delete(explicit, :source_ref)
     end
 
@@ -618,7 +618,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
         manifest: Jason.encode!(%{"caps" => %{"storage" => %{"paths" => ["data/secrets/"]}}})
       })
 
-      ref = "reagent:local.shape-respelled"
+      ref = "r:local.shape-respelled"
 
       assert {:ok, %{caps: %{"storage.paths" => ["data/secrets/"]}}} =
                ShapeDerivation.shape_input(ctx, ref)
@@ -645,13 +645,13 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
 
     test "the reason text is not shape — editing it keeps the digest", %{ctx: ctx} do
       publish!(ctx, "shape-prose", "1.0.0", %{manifest: Jason.encode!(@needs_caps_manifest)})
-      {:ok, before_digest} = ShapeDerivation.live_digest(ctx, "reagent:local.shape-prose")
+      {:ok, before_digest} = ShapeDerivation.live_digest(ctx, "r:local.shape-prose")
 
       reworded =
         put_in(@needs_caps_manifest, ["needs", "api_key", "reason"], "reworded entirely")
 
       publish!(ctx, "shape-prose", "1.1.0", %{manifest: Jason.encode!(reworded)})
-      {:ok, after_digest} = ShapeDerivation.live_digest(ctx, "reagent:local.shape-prose")
+      {:ok, after_digest} = ShapeDerivation.live_digest(ctx, "r:local.shape-prose")
 
       assert before_digest == after_digest
     end
@@ -682,7 +682,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       publish!(ctx, "shape-pinned", "1.0.0", %{manifest: Jason.encode!(@pinned_manifest)})
 
       assert {:ok, "sha256:499655ff5e0f68dae995bd802d00f4b71828008fdb87cf601aa592ac53f85657"} =
-               ShapeDerivation.live_digest(ctx, "reagent:local.shape-pinned")
+               ShapeDerivation.live_digest(ctx, "r:local.shape-pinned")
     end
 
     test "a need's attach rule, hosts, paths and disclosure, and the provides block, each " <>
@@ -705,7 +705,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
 
       with_dep =
         Map.put(@pinned_manifest, "dependencies", %{
-          "static" => [%{"ref" => "reagent:local.shape-attach-dep"}]
+          "static" => [%{"ref" => "r:local.shape-attach-dep"}]
         })
 
       need = ["needs", "api_key"]
@@ -721,7 +721,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
         put_in(with_dep, need ++ ["paths"], ["/v1/"]),
         put_in(with_dep, need ++ ["disclose"], true),
         Map.put(with_dep, "provides", %{
-          "reagent:local.shape-attach-dep" => %{
+          "r:local.shape-attach-dep" => %{
             "database" => %{
               "destination" => %{"hosts" => ["abc.supabase.co"]},
               "values" => %{"anon_key" => "eyJ-public"}
@@ -729,7 +729,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
           }
         }),
         Map.put(with_dep, "provides", %{
-          "reagent:local.shape-attach-dep" => %{
+          "r:local.shape-attach-dep" => %{
             "database" => %{
               "destination" => %{"hosts" => ["xyz.supabase.co"]},
               "values" => %{"anon_key" => "eyJ-public"}
@@ -742,7 +742,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
         for {manifest, index} <- Enum.with_index(versions) do
           publish!(ctx, "shape-attach", "1.0.#{index}", %{manifest: manifest})
           Arca.Cache.delete_match(:_)
-          {:ok, digest} = ShapeDerivation.live_digest(ctx, "reagent:local.shape-attach")
+          {:ok, digest} = ShapeDerivation.live_digest(ctx, "r:local.shape-attach")
           digest
         end
 
@@ -755,15 +755,15 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       })
 
       Arca.Cache.delete_match(:_)
-      assert {:ok, hd(digests)} == ShapeDerivation.live_digest(ctx, "reagent:local.shape-attach")
+      assert {:ok, hd(digests)} == ShapeDerivation.live_digest(ctx, "r:local.shape-attach")
     end
 
     test "a caps edit moves the digest; bootstrap and live agree", %{ctx: ctx} do
       publish!(ctx, "shape-caps-drift", "1.0.0", %{manifest: Jason.encode!(@needs_caps_manifest)})
       {:ok, _} = Bootstrap.run(ctx)
 
-      {_profile, consent} = head!(ctx, "reagent:local.shape-caps-drift")
-      {:ok, live_digest} = ShapeDerivation.live_digest(ctx, "reagent:local.shape-caps-drift")
+      {_profile, consent} = head!(ctx, "r:local.shape-caps-drift")
+      {:ok, live_digest} = ShapeDerivation.live_digest(ctx, "r:local.shape-caps-drift")
       assert consent.shape_digest == live_digest
 
       widened =
@@ -774,7 +774,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
         )
 
       publish!(ctx, "shape-caps-drift", "1.1.0", %{manifest: Jason.encode!(widened)})
-      {:ok, drifted} = ShapeDerivation.live_digest(ctx, "reagent:local.shape-caps-drift")
+      {:ok, drifted} = ShapeDerivation.live_digest(ctx, "r:local.shape-caps-drift")
       assert drifted != live_digest
     end
 
@@ -782,9 +782,9 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       publish!(ctx, "shape-caps-load", "1.0.0", %{manifest: Jason.encode!(@needs_caps_manifest)})
       {:ok, _} = Bootstrap.run(ctx)
 
-      {profile, _consent} = head!(ctx, "reagent:local.shape-caps-load")
+      {profile, _consent} = head!(ctx, "r:local.shape-caps-load")
 
-      {:ok, live_shape} = ShapeDerivation.live_digest(ctx, "reagent:local.shape-caps-load")
+      {:ok, live_shape} = ShapeDerivation.live_digest(ctx, "r:local.shape-caps-load")
 
       assert {:ok, authority, _stamp} =
                Loader.load_root(ctx, profile,
@@ -825,7 +825,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
           files: [{"index.html", "<html></html>"}]
         )
 
-      "tincture:local.#{name}"
+      "t:local.#{name}"
     end
 
     test "a declaration's digest joins the shape as tincture_digest", %{ctx: ctx} do
@@ -909,7 +909,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       assert {:error, {:invalid_shape, :tincture_digest, _}} =
                Sanctum.Consent.ShapeDigest.compute(%{
                  scope: :versionless,
-                 source_ref: "tincture:local.x",
+                 source_ref: "t:local.x",
                  tincture_digest: "md5:abc"
                })
     end
@@ -947,7 +947,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
         manifest: %{"caps" => %{"egress" => %{"domains" => ["api.example.test"]}}}
       })
 
-      {:ok, input} = ShapeDerivation.shape_input(ctx, "reagent:local.shape-originless")
+      {:ok, input} = ShapeDerivation.shape_input(ctx, "r:local.shape-originless")
       assert input.caps == %{"egress.domains" => ["api.example.test"], "tincture.connect" => []}
 
       # The same shape without the key digests differently, so a consent to
@@ -991,7 +991,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
             {"shape-bundle-nofields", fieldless("bundle:example.com", [])}
           ] do
         publish!(ctx, name, "1.0.0", %{manifest: Jason.encode!(manifest)})
-        ref = "reagent:local.#{name}"
+        ref = "r:local.#{name}"
 
         assert {:error, {:invalid_argument, message} = reason} =
                  ShapeDerivation.shape_input(ctx, ref)
@@ -1013,7 +1013,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
         manifest: Jason.encode!(fieldless("api_key:example.com", :absent))
       })
 
-      ref = "reagent:local.shape-nofields-mint"
+      ref = "r:local.shape-nofields-mint"
 
       assert {:error, {:invalid_argument, _message}} =
                Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
@@ -1027,7 +1027,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
         put_in(fieldless("oauth:google", :absent), ["needs", "api_key", "scopes"], ["b", "a"])
 
       publish!(ctx, "shape-oauth-scopes", "1.0.0", %{manifest: Jason.encode!(manifest)})
-      {:ok, input} = ShapeDerivation.shape_input(ctx, "reagent:local.shape-oauth-scopes")
+      {:ok, input} = ShapeDerivation.shape_input(ctx, "r:local.shape-oauth-scopes")
 
       assert [%{name: "api_key", fields: [], scopes: ["a", "b"]}] = input.needs
     end
@@ -1046,7 +1046,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       }
 
       publish!(ctx, "shape-fields", "1.0.0", %{manifest: Jason.encode!(manifest)})
-      {:ok, input} = ShapeDerivation.shape_input(ctx, "reagent:local.shape-fields")
+      {:ok, input} = ShapeDerivation.shape_input(ctx, "r:local.shape-fields")
 
       assert [%{name: "api_key", fields: ["KEY", "ORG"]}] = input.needs
     end
@@ -1068,7 +1068,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       publish!(ctx, "shape-corrupt", "1.0.0", %{manifest: Jason.encode!(@needs_caps_manifest)})
       corrupt_manifest!("shape-corrupt")
 
-      ref = "reagent:local.shape-corrupt"
+      ref = "r:local.shape-corrupt"
       refusal = {:error, {:corrupt, {:manifest, ref}}}
 
       assert ShapeDerivation.shape_input(ctx, ref) == refusal
@@ -1086,7 +1086,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       publish!(ctx, "shape-corrupt-status", "1.0.0")
       corrupt_manifest!("shape-corrupt-status")
 
-      assert Aqua.ConsentStatus.state(ctx, "reagent:local.shape-corrupt-status") ==
+      assert Aqua.ConsentStatus.state(ctx, "r:local.shape-corrupt-status") ==
                {:error, :corrupt}
     end
 

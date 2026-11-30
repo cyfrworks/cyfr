@@ -141,7 +141,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
     test_dir = Path.join(System.tmp_dir!(), "cyfr_deadline_#{System.unique_integer([:positive])}")
     seed_dir = Path.join(test_dir, "seed")
-    write_bundle!(Path.join(seed_dir, "components"))
+    write_bundle!(Path.join(seed_dir, "entries"))
     File.cp_r!(Path.join(@repo_root, "seed/aqua"), Path.join(seed_dir, "aqua"))
 
     stall = start_supervised!({Agent, fn -> nil end})
@@ -277,7 +277,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
     {:ok, next} = Provisioning.take_claim(athanor.id, "first_need")
     assert next.fence > held.fence
-    unit = ["components", "catalysts", "someone", "elsewhere", "1.0.0"]
+    unit = ["entries", "someone", "r", "elsewhere", "1.0.0"]
 
     assert {:ok, _} =
              Arca.Overlay.commit_unit(
@@ -343,7 +343,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     {:ok, original} = Arca.ControlPlane.take(node, node <> "#old", 60_000)
     Agent.update(stall, fn _ -> "someone/catalysts/elsewhere" end)
     actor = Sanctum.Context.actor(ctx)
-    unit = ["components", "catalysts", "someone", "elsewhere", "1.0.0"]
+    unit = ["entries", "someone", "r", "elsewhere", "1.0.0"]
     {root, key} = Arca.Storage.UnitLocator.unit_key(unit)
     observer = self()
     handler = {__MODULE__, make_ref()}
@@ -354,7 +354,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         handler,
         Arca.StorageProjectionChanges.event(),
         fn _, _, metadata, _ ->
-          if metadata.athanor_id == athanor.id and metadata.root == "components" and
+          if metadata.athanor_id == athanor.id and metadata.root == "entries" and
                metadata.ready and
                match?({:ok, _}, Arca.StorageUnits.current(actor, root, key)) do
             send(observer, {:published_before_row, self()})
@@ -478,7 +478,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     {:ok, original} = Arca.ControlPlane.take(node, node <> "#old", 60_000)
     {:ok, held} = Provisioning.take_claim(athanor.id, "first_need")
     actor = Sanctum.Context.actor(ctx)
-    unit = ["components", "catalysts", "someone", "cleanup", "1.0.0"]
+    unit = ["entries", "someone", "r", "cleanup", "1.0.0"]
     {root, key} = Arca.Storage.UnitLocator.unit_key(unit)
     observer = self()
     handler = {__MODULE__, make_ref()}
@@ -493,7 +493,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         handler,
         Arca.StorageProjectionChanges.event(),
         fn _, _, metadata, _ ->
-          if metadata.athanor_id == athanor.id and metadata.root == "components" and
+          if metadata.athanor_id == athanor.id and metadata.root == "entries" and
                metadata.ready and self() != observer and
                match?({:ok, _}, Arca.StorageUnits.current(actor, root, key)) do
             :telemetry.detach(handler)
@@ -645,7 +645,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     # `below`; the pull moves that shape, and a revision admits only nodes
     # the seed ships, so the fill's last walk could not mint it.
     opt =
-      Path.join([Application.get_env(:arca, :seed_path), "components", "catalysts", "local"])
+      Path.join([Application.get_env(:arca, :seed_path), "entries", "local", "r"])
       |> Path.join("opt/1.0.0")
 
     File.mkdir_p!(opt)
@@ -659,7 +659,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         "type" => "catalyst",
         "caps" => %{"egress" => %{"domains" => []}},
         "dependencies" => %{
-          "static" => [%{"ref" => "catalyst:someone.below", "optional" => true}]
+          "static" => [%{"ref" => "r:someone.below", "optional" => true}]
         }
       })
     )
@@ -671,7 +671,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     assert %DateTime{} = filled.provisioned_at, inspect(Athanors.provisioning_failure(filled))
 
     actor = Sanctum.Context.actor(ctx)
-    {:ok, [profile]} = Arca.ProfileStorage.list_for_source(actor, "catalyst:local.opt")
+    {:ok, [profile]} = Arca.ProfileStorage.list_for_source(actor, "r:local.opt")
     {:ok, head, _refs} = Arca.ConsentStorage.get_head(actor, profile.id)
     assert {head.revision, head.granted_via} == {1, "bootstrap"}
 
@@ -680,7 +680,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
            |> Map.fetch!("nodes")
            |> Map.keys()
            |> Enum.sort() ==
-             ["catalyst:local.opt", "catalyst:someone.below"]
+             ["r:local.opt", "r:someone.below"]
   end
 
   test "the seed sync heals a dependency an earlier attempt lost", %{ctx: ctx, athanor: athanor} do
@@ -794,7 +794,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
                Sanctum.Providers.Athanor.handle(ctx, %{"action" => "provision"})
 
       assert {:error, :provisioning_busy} =
-               Filler.install_shipped(ctx, "catalyst:local.foo")
+               Filler.install_shipped(ctx, "r:local.foo")
 
       assert System.monotonic_time(:millisecond) - started < 2_000
 
@@ -886,7 +886,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
       assert {:ok, []} =
                Arca.ProfileStorage.list_for_source(
                  Prima.Actor.in_athanor(athanor.id),
-                 "catalyst:local.foo"
+                 "r:local.foo"
                )
 
       # The athanor is free: the next claim is a new attempt at the next
@@ -923,9 +923,9 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
   # ---- fixtures ---------------------------------------------------------------
 
-  # The bundle: one local catalyst that requires `catalyst:someone.elsewhere`.
+  # The bundle: one local catalyst that requires `r:someone.elsewhere`.
   defp write_bundle!(bundle_dir) do
-    src = Path.join([bundle_dir, "catalysts", "local", "foo", "1.0.0"])
+    src = Path.join([bundle_dir, "local", "r", "foo", "1.0.0"])
     File.mkdir_p!(src)
     File.write!(Path.join(src, "catalyst.wasm"), @wasm)
 
@@ -935,7 +935,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
       "type" => "catalyst",
       "caps" => %{"egress" => %{"domains" => []}},
       "dependencies" => %{
-        "static" => [%{"ref" => "catalyst:someone.elsewhere", "optional" => false}]
+        "static" => [%{"ref" => "r:someone.elsewhere", "optional" => false}]
       }
     }
 
@@ -947,7 +947,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     Map.new(["elsewhere", "below"], fn name ->
       static =
         if name == "elsewhere",
-          do: [%{"ref" => "catalyst:someone.below", "optional" => false}],
+          do: [%{"ref" => "r:someone.below", "optional" => false}],
           else: []
 
       config =

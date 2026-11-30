@@ -10,12 +10,12 @@
 # and cells.sh). In Chromium (proof.mjs) one person makes her account at
 # the account service's pages and sets home.test
 # up by signing in with it, then grants the tincture approval-probe on the
-# Components page: a
-# dependency's need its publisher provides takes no key, two entries of one
-# provider are chosen per edge, each binding is committed with its own
-# lifetime, a once binding is used up and an until binding expires, a
-# grant opened for a named account is committed, and a revocation refuses
-# the next use.
+# Compendium page: a dependency's need its publisher provides takes no key,
+# two entries of one provider are chosen per edge, each binding is committed
+# with its own lifetime, a once binding is used up and an until binding
+# expires, a grant opened for a named account is committed, a revocation
+# refuses the next use, and an entry made with no label is offered to the
+# seeded OpenRouter reagent's need by its destination.
 #
 # The proof asks the server for its part through the output directory
 # (`ask-N.json`), and this script answers each (`answer-N.json`): the
@@ -74,7 +74,7 @@ source "$ROOT/tests/identity-proof/cells.sh"
 OUT="${PROOF_OUT:-$WORK/out}"
 PROOF_PID=""
 NAME=approval-probe
-APP="tincture:local.$NAME"
+TINCTURE="t:local.$NAME"
 
 # The scratch directory holds the run's authority key, the cells' keys
 # and their databases, the setup token and the person's session token, so
@@ -174,18 +174,18 @@ answer_ask() {
       ;;
     clock) ANSWER="$(approval_fixture clock)" ;;
     publish) ANSWER="$(publish "$ask")" ;;
-    state) ANSWER="$(approval_fixture state "$token" "$APP" "$ask")" ;;
+    state) ANSWER="$(approval_fixture state "$token" "$TINCTURE" "$ask")" ;;
     requested) ANSWER="$(approval_fixture requested "$token" "$ask")" ;;
     derived) ANSWER="$(approval_fixture derived "$token" "$ask")" ;;
-    admit) ANSWER="$(approval_fixture admit "$token" "$APP")" ;;
-    use) ANSWER="$(approval_fixture use "$token" "$APP" "$ask")" ;;
+    admit) ANSWER="$(approval_fixture admit "$token" "$TINCTURE")" ;;
+    use) ANSWER="$(approval_fixture use "$token" "$TINCTURE" "$ask")" ;;
     thread) ANSWER="$(approval_fixture thread "$token")" ;;
     say) ANSWER="$(approval_fixture say "$token" "$(asked "$ask" thread_id)" "$(asked "$ask" text)")" ;;
     announce)
-      ANSWER="$(approval_fixture announce "$token" "$APP" "$(asked "$ask" thread_id)" "$(asked "$ask" name)" \
+      ANSWER="$(approval_fixture announce "$token" "$TINCTURE" "$(asked "$ask" thread_id)" "$(asked "$ask" name)" \
         "$(asked "$ask" message_id)")"
       ;;
-    account) ANSWER="$(approval_fixture account "$token" "$APP" "$(asked "$ask" name)")" ;;
+    account) ANSWER="$(approval_fixture account "$token" "$TINCTURE" "$(asked "$ask" name)")" ;;
     *) fail "the proof asked for '$op', which this script does not do" ;;
   esac
 }

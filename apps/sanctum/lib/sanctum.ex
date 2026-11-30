@@ -457,7 +457,7 @@ defmodule Sanctum do
   @doc """
   Build the scoped execution context for a tincture invocation.
 
-  This is the *invoke* path (the tincture's catalyst runs with `:execute`). For
+  This is the *invoke* path (the reagent a tincture calls runs with `:execute`). For
   serving a tincture's static assets / looking it up without executing anything,
   use `Sanctum.TinctureAccess.public_context/1` instead.
 

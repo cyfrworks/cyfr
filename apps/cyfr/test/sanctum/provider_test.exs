@@ -358,7 +358,7 @@ defmodule Sanctum.ProviderTest do
       assert %{
                api_key: "cyfr_sk_" <> _,
                name: "test-key",
-               scope: ["execute", "component_read", "storage_read"],
+               scope: ["execute", "entry_read", "storage_read"],
                tools: []
              } = result
 
@@ -459,27 +459,27 @@ defmodule Sanctum.ProviderTest do
     end
 
     test "a key's tools are named without a version, and kept as named", %{ctx: ctx} do
-      for tool <- ["c:local.ship:1.0.0", "ship", "agent:local.aqua"] do
+      for tool <- ["r:local.ship:1.0.0", "ship", "agent:local.aqua"] do
         assert {:error,
                 %Prima.Refusal{
                   class: :invalid_argument,
                   reason: :invalid_tool,
                   message:
                     "Name each tool as its type, namespace and name without a version, " <>
-                      "such as c:local.my-tool, or an outside server's tool as server:tool"
+                      "such as r:local.my-tool, or an outside server's tool as server:tool"
                 }} =
                  key_tool(ctx, %{"action" => "create", "name" => "narrow", "tools" => [tool]})
       end
 
-      assert {:ok, %{scope: ["admin"], tools: ["catalyst:local.ship", "formula:local.flow"]}} =
+      assert {:ok, %{scope: ["admin"], tools: ["r:local.ship", "r:local.flow"]}} =
                key_tool(ctx, %{
                  "action" => "create",
                  "name" => "narrow",
                  "scope" => ["admin"],
-                 "tools" => ["c:local.ship", "formula:local.flow", "catalyst:local.ship"]
+                 "tools" => ["r:local.ship", "r:local.flow", "r:local.ship"]
                })
 
-      assert {:ok, %{scope: ["admin"], tools: ["catalyst:local.ship", "formula:local.flow"]}} =
+      assert {:ok, %{scope: ["admin"], tools: ["r:local.ship", "r:local.flow"]}} =
                key_tool(ctx, %{"action" => "get", "name" => "narrow"})
     end
 
@@ -609,7 +609,7 @@ defmodule Sanctum.ProviderTest do
         Arca.Test.Writers.put_profile(%{
           id: "prof_vis_dmg",
           athanor_id: ctx.athanor_id,
-          source_ref: "tincture:local.vis-dmg",
+          source_ref: "t:local.vis-dmg",
           kind: "owner",
           label: "default",
           status: "active"
@@ -673,7 +673,7 @@ defmodule Sanctum.ProviderTest do
         Arca.Test.Writers.put_profile(%{
           id: "prof_vis_owner_#{System.unique_integer([:positive])}",
           athanor_id: ctx.athanor_id,
-          source_ref: "tincture:local.vis-owner",
+          source_ref: "t:local.vis-owner",
           kind: "owner",
           label: "default",
           status: "active"
@@ -699,7 +699,7 @@ defmodule Sanctum.ProviderTest do
         Arca.Test.Writers.put_profile(%{
           id: "prof_vis_#{:rand.uniform(1_000_000)}",
           athanor_id: ctx.athanor_id,
-          source_ref: "tincture:local.vis-test",
+          source_ref: "t:local.vis-test",
           kind: "public",
           label: "public",
           status: "active"
@@ -733,8 +733,8 @@ defmodule Sanctum.ProviderTest do
     # so an MCP client receives a JSON-RPC error of its class in
     # `Sanctum.Unauthorized`'s sentence, and the call's decision records
     # that class, with nothing logged as a reason no table knows.
-    @plan_dep "reagent:local.mcp-plan-dep"
-    @plan_app "reagent:local.mcp-plan-app"
+    @plan_dep "r:local.mcp-plan-dep"
+    @plan_app "r:local.mcp-plan-app"
 
     setup %{ctx: ctx} do
       Arca.Cache.init()

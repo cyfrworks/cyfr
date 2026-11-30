@@ -25,7 +25,7 @@ defmodule Aqua.Prelude do
 
   Intent kinds:
 
-  - `ui.navigate` `{"path": "/activities" | "/executions" | "/components" | …}`
+  - `ui.navigate` `{"path": "/activities" | "/executions" | "/compendium" | …}`
   - `ui.overlay.open` `{"state"?: "half" | "full"}`
   - `ui.overlay.close`
   - `ui.overlay.focus_input`
@@ -33,7 +33,7 @@ defmodule Aqua.Prelude do
   - `ui.activity.focus` `{"id": "req_..."}`
   - `ui.execution.focus` `{"id": "exec_..."}`
   - `ui.schedule.focus` `{"id": "sched_..."}`
-  - `ui.component.focus` `{"ref": "publisher.name@version"}`
+  - `ui.entry.focus` `{"ref": "r:publisher.name:version"}`
   - `ui.tincture.focus` `{"publisher": "...", "name": "..."}`
   - `ui.mcp_server.focus` `{"name": "..."}`
   """

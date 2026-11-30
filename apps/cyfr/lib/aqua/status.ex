@@ -24,7 +24,7 @@ defmodule Aqua.Status do
   One process per server, holding the athanors whose status a refresh
   read (`watch/2`): for each, the latest opening context, an expiry the
   stream's deadline bound after that opening, and the status last told.
-  It hears the athanor's vault entries and components, which move a
+  It hears the athanor's vault entries and its entries, which move a
   brain's readiness, and reads the status again a second after a burst of
   them settles; it reads every watched athanor's status again on a
   minute's tick, after the kept context is established again

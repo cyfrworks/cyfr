@@ -11,12 +11,12 @@ defmodule Sanctum.Policy.EnforcementTest do
     {:ok, ctx: Sanctum.TestContext.local()}
   end
 
-  defp rows_for(ctx, component_ref) do
+  defp rows_for(ctx, entry_ref) do
     ctx.athanor_id
     |> Prima.Actor.in_athanor()
     |> Arca.PolicyLog.list(limit: 50)
     |> then(fn {:ok, rows} -> rows end)
-    |> Enum.filter(&(&1.component_ref == component_ref))
+    |> Enum.filter(&(&1.entry_ref == entry_ref))
   end
 
   describe "record/1" do
@@ -24,17 +24,16 @@ defmodule Sanctum.Policy.EnforcementTest do
       assert :ok =
                Enforcement.record(%{
                  ctx: ctx,
-                 component_ref: "catalyst:local.demo",
-                 component_type: :catalyst,
+                 entry_ref: "r:local.demo",
                  event_type: :domain_blocked,
                  decision: :denied,
                  decision_reason: "domain evil.com not in allowed_domains"
                })
 
-      assert [row] = rows_for(ctx, "catalyst:local.demo")
+      assert [row] = rows_for(ctx, "r:local.demo")
       assert row.event_type == "domain_blocked"
       assert row.decision == "denied"
-      assert row.component_type == "catalyst"
+      assert row.entry_ref == "r:local.demo"
       assert row.decision_reason =~ "evil.com"
       assert String.starts_with?(row.id, "polog")
     end
@@ -55,7 +54,7 @@ defmodule Sanctum.Policy.EnforcementTest do
       assert :ok =
                Enforcement.record(%{
                  ctx: ctx,
-                 component_ref: "catalyst:local.snap",
+                 entry_ref: "r:local.snap",
                  event_type: :policy_consultation,
                  decision: :allowed,
                  execution_id: "exec_test123",
@@ -65,16 +64,16 @@ defmodule Sanctum.Policy.EnforcementTest do
       assert_received {:decision, %{system_time: _},
                        %{event_type: "policy_consultation", decision: "allowed"}}
 
-      assert [row] = rows_for(ctx, "catalyst:local.snap")
+      assert [row] = rows_for(ctx, "r:local.snap")
       assert row.execution_id == "exec_test123"
       assert row.host_policy_snapshot =~ "api.example.com"
     end
 
     test "missing ctx is swallowed and inserts nothing", %{ctx: ctx} do
       assert :ok =
-               Enforcement.record(%{component_ref: "catalyst:local.noctx", event_type: :denied})
+               Enforcement.record(%{entry_ref: "r:local.noctx", event_type: :denied})
 
-      assert rows_for(ctx, "catalyst:local.noctx") == []
+      assert rows_for(ctx, "r:local.noctx") == []
     end
   end
 
@@ -83,7 +82,7 @@ defmodule Sanctum.Policy.EnforcementTest do
       assert :ok =
                Enforcement.record(%{
                  ctx: ctx,
-                 component_ref: "catalyst:local.old",
+                 entry_ref: "r:local.old",
                  event_type: :rate_limit,
                  decision: :denied
                })
@@ -91,7 +90,7 @@ defmodule Sanctum.Policy.EnforcementTest do
       # Backdate the row past the retention window.
       old_ts = DateTime.utc_now() |> DateTime.add(-90 * 86_400, :second)
 
-      [row] = rows_for(ctx, "catalyst:local.old")
+      [row] = rows_for(ctx, "r:local.old")
 
       import Ecto.Query
 
@@ -103,7 +102,7 @@ defmodule Sanctum.Policy.EnforcementTest do
       actor = Sanctum.Context.actor(ctx)
       assert {:ok, 1} = Arca.Retention.cleanup(actor, "policy_log_days", dry_run: true)
       assert {:ok, 1} = Arca.Retention.cleanup(actor, "policy_log_days")
-      assert rows_for(ctx, "catalyst:local.old") == []
+      assert rows_for(ctx, "r:local.old") == []
     end
   end
 end

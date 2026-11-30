@@ -28,7 +28,7 @@ use zeroize::Zeroizing;
 
 use crate::wire::{
     Integer, Json, MAX_INTEGER, bounded, decode_base64url, encode_base64url_into, integer,
-    is_base_url, is_digest, is_id, parse,
+    is_digest, is_host_url, is_id, parse,
 };
 
 /// The version an assignment carries as `v`.
@@ -176,7 +176,7 @@ fn decode(wire: &Map<String, Value>) -> Option<Assignment> {
         host_url: optional(get("host_url"), |value| {
             value
                 .as_str()
-                .filter(|text| is_base_url(text))
+                .filter(|text| is_host_url(text))
                 .map(str::to_owned)
         })?,
         issued_at: time(get("issued_at")?)?,

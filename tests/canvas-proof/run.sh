@@ -162,8 +162,8 @@ segment="$(field "$person" segment)"
 TOKEN="$(field "$person" token)"
 cookie="$(browser_cookie "$CELL" "$TOKEN")"
 
-# The proof's tinctures: the full-frame app and the two canvases the proof
-# publishes as pages. The written canvases (markets, measure) go through
+# The proof's tinctures: the full-frame tincture and the two canvases the
+# proof publishes as pages. The written canvases (markets, measure) go through
 # canvas.write below.
 for published in \
   "$HERE/tinctures/canvas-full canvas-full" \
@@ -171,39 +171,40 @@ for published in \
   "$HERE/tinctures/canvas-probe canvas-probe"; do
   read -r dir name <<<"$published"
   answer="$(server_fixture "$CELL" tincture "$user_id" "$dir" "$name" private)"
-  printf '%s' "$answer" | grep -q '"component":"' || fail "$name was not published: $answer"
+  printf '%s' "$answer" | grep -q '"entry":"' || fail "$name was not published: $answer"
   # A tincture's frame, a canvas's among them, opens only under the
   # person's grant.
   server_fixture "$CELL" grant "$TOKEN" "$name" >/dev/null
 done
 
 # The shipped canvas is installed by the seed; its page reads four bus
-# streams, so the person grants it (version 0.6.5) before the proof shows
+# streams, so the person grants it (version 0.7.0) before the proof shows
 # it, as they grant every canvas.
-server_fixture "$CELL" grant "$TOKEN" canvas 0.6.5 >/dev/null
+server_fixture "$CELL" grant "$TOKEN" canvas 0.7.0 >/dev/null
 
 source_answer="$(canvas_fixture source "$TOKEN" candles)"
 [ -n "$source_answer" ] || fail "the feed's source was not published"
 SOURCE="$(field "$source_answer" reference)"
 PROFILE="$(field "$source_answer" profile_id)"
 
-# A component installed and not granted, which the markets canvas's grant
+# A reagent installed and not granted, which the markets canvas's grant
 # control asks the person's grant for (grant_control).
 [ -n "$(canvas_fixture ungranted "$TOKEN" grant-target)" ] ||
-  fail "the component the grant control asks for was not published"
+  fail "the reagent the grant control asks for was not published"
 
 # The person's feeds, by name: name -> binding id. Binding ids name no
 # credential; the proof names a feed by its name, or a binding the fixture
 # answered it.
 declare -A FEEDS=()
 
-# Bind feed `$1` of the source at interval `$2` with args `$3` and actions
-# `$4`, through the console. Answers the console's answer.
+# Bind feed `$1` of the source's function `api#run` at interval `$2` with
+# args `$3` and actions `$4`, through the console. Answers the console's
+# answer.
 bind_feed() {
-  console feed/bind "{\"name\":\"$1\",\"label\":\"$5\",\"reference\":\"$SOURCE\",\"profile_id\":\"$PROFILE\",\"operation\":\"quote\",\"args\":$3,\"interval_minutes\":$2,\"actions\":$4}"
+  console feed/bind "{\"name\":\"$1\",\"label\":\"$5\",\"reference\":\"$SOURCE\",\"profile_id\":\"$PROFILE\",\"function\":\"api#run\",\"args\":$3,\"interval_minutes\":$2,\"actions\":$4}"
 }
 
-CANDLE_ACTIONS='[{"name":"buy","label":"Buy","kind":"run","operation":"order","args":{"side":"buy"}},{"name":"refresh","label":"Refresh","kind":"refresh"}]'
+CANDLE_ACTIONS='[{"name":"buy","label":"Buy","kind":"run","function":"api#run","args":{"trap":false}},{"name":"refresh","label":"Refresh","kind":"refresh"}]'
 
 bound() {
   local answer="$1" name="$2"
@@ -255,7 +256,7 @@ done
 
 # The person's layout, version 3, published through the console at the
 # revision the layout holds now, read just before: the shell writes the
-# layout too, once a canvas opens an app, so no count kept here could
+# layout too, once a canvas opens a tincture, so no count kept here could
 # know it. The console's answer is left in LAYOUT_ANSWER. The proof
 # chooses each layout.
 LAYOUT_ANSWER=""

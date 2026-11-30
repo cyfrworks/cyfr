@@ -1,0 +1,94 @@
+{
+  "name": "openrouter",
+  "version": "2.0.0",
+  "publisher": "local",
+  "description": "OpenRouter's models through the interface model:chat/chat@1.0.0: chat, answered whole and streamed on the run's events; describe, what this reagent can do and a model's limits; and models, the models your key reaches",
+  "needs": {
+    "api_key": {
+      "type": "api_key:openrouter.ai",
+      "reason": "to call the OpenRouter API with your key (openrouter.ai/settings/keys)",
+      "required": true,
+      "fields": [
+        "OPENROUTER_API_KEY"
+      ],
+      "attach": {
+        "in": "header",
+        "name": "Authorization",
+        "template": "Bearer {value}"
+      },
+      "hosts": [
+        "openrouter.ai"
+      ]
+    }
+  },
+  "caps": {
+    "egress": {
+      "domains": [
+        "openrouter.ai"
+      ],
+      "methods": [
+        "GET",
+        "POST"
+      ]
+    },
+    "limits": {
+      "timeout": "3m",
+      "max_memory_bytes": 67108864,
+      "max_request_size": 1048576,
+      "max_response_size": 5242880,
+      "rate_limit": {
+        "requests": 100,
+        "window": "1m"
+      }
+    }
+  },
+  "defaults": {
+    "base_url": "https://openrouter.ai/api/v1"
+  },
+  "examples": {
+    "model:chat/chat@1.0.0#chat": [
+      {
+        "name": "Chat",
+        "description": "One turn: the answer streams on the run's events and returns whole",
+        "args": {
+          "request": {
+            "model": "openai/gpt-5.2",
+            "system": "Answer in one sentence.",
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "text": "What is a reagent?"
+                  }
+                ]
+              }
+            ],
+            "max-tokens": 1024
+          }
+        }
+      }
+    ],
+    "model:chat/chat@1.0.0#describe": [
+      {
+        "name": "Describe",
+        "description": "What this reagent can do, answered without a key",
+        "args": {}
+      },
+      {
+        "name": "Describe a model",
+        "description": "One model's context window and output ceiling, from OpenRouter's model listing, which takes the key",
+        "args": {
+          "model": "openai/gpt-5.2"
+        }
+      }
+    ],
+    "model:chat/chat@1.0.0#models": [
+      {
+        "name": "Models",
+        "description": "The models the bound key reaches",
+        "args": {}
+      }
+    ]
+  }
+}

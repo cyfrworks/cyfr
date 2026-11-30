@@ -24,7 +24,7 @@ defmodule Sanctum.ProvisioningClosureTest do
 
     test_dir = Path.join(System.tmp_dir!(), "cyfr_closure_#{System.unique_integer([:positive])}")
     seed_dir = Path.join(test_dir, "seed")
-    copy_bundle!(Path.join(seed_dir, "components"))
+    copy_bundle!(Path.join(seed_dir, "entries"))
     File.cp_r!(Path.join(@repo_root, "seed/aqua"), Path.join(seed_dir, "aqua"))
 
     keys = [arca: :base_path, arca: :seed_path]

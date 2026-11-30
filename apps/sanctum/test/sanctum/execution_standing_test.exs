@@ -47,10 +47,10 @@ defmodule Sanctum.ExecutionStandingTest do
       Arca.Execution.admit(
         %{
           id: Prima.UUID7.execution_id(),
-          reference: "reagent:local.standing:0.1.0",
+          reference: "r:local.standing:0.1.0",
           user_id: "usr_standing",
           athanor_id: athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           origin: :programmatic
         },
         grant: grant,

@@ -325,7 +325,6 @@ defmodule Opus.TurnRoot do
   defp build_record(ctx, agent_ref, authority, stamp, opts) do
     record =
       Record.new(ctx, agent_ref, Keyword.get(opts, :envelope, %{}),
-        component_type: :agent,
         kind: "turn",
         turn_id: Keyword.get(opts, :turn_id),
         profile_id: authority.profile_id,

@@ -779,9 +779,9 @@ defmodule Prima.Refusal do
        "The turn that made this call has ended, so it can no longer make or change a schedule"}
 
   # A schedule is made or changed from a chain only by a turn's own call
-  # (`Opus.Schedules.Provider`): a component a turn or a key started is
+  # (`Opus.Schedules.Provider`): a reagent a turn or a key started is
   # not Aqua or a crew member.
-  defp row(:schedule_by_component),
+  defp row(:schedule_by_reagent),
     do:
       {:forbidden,
        "A reagent cannot make or change a schedule; Aqua or one of its members does, in its own turn"}
@@ -1128,11 +1128,6 @@ defmodule Prima.Refusal do
   defp row({:provider_mismatch, _provider}), do: Map.fetch!(@credential, :provider_mismatch)
   defp row({:connection_cap, _reset_at}), do: Map.fetch!(@credential, :connection_cap)
 
-  # A component whose registry row carries no type: registering it again
-  # writes one.
-  defp row({:setup_required, :registry_binding}),
-    do: {:setup_required, "The entry has no registry binding; register it again."}
-
   # A component's stored bytes that do not hash to the digest its registry
   # row records: never run, and only registering it again repairs it.
   defp row({:corrupt, {:artifact, digest}}) when is_binary(digest),
@@ -1168,6 +1163,29 @@ defmodule Prima.Refusal do
   defp row({:component_invalid, digest}) when is_binary(digest) do
     if component_digest?(digest),
       do: {:invalid_argument, "The reagent #{digest} is not valid WebAssembly."}
+  end
+
+  # A reagent whose WIT folder does not describe its component
+  # (`Prima.JsonForm.functions/2`), refused where it is registered: the
+  # first difference, in WIT's own names, cut when long.
+  defp row({:wit_mismatch, path}) when is_binary(path) do
+    detail = if String.length(path) > 200, do: String.slice(path, 0, 200) <> "…", else: path
+
+    {:invalid_argument, "The reagent's WIT folder does not describe its component: #{detail}."}
+  end
+
+  # A WIT folder, or a component's WIT, the validator does not read
+  # (`Prima.ComponentFeatures.wit/1`).
+  defp row(:wit_invalid),
+    do: {:invalid_argument, "The reagent's WIT could not be read; check its wit/ folder."}
+
+  # A component whose imports' or exports' names do not read whole
+  # (`Prima.Wasm.validate/1`'s complete), refused where it is registered.
+  defp row({:component_unreadable, digest}) when is_binary(digest) do
+    if component_digest?(digest),
+      do:
+        {:invalid_argument,
+         "The reagent #{digest} names its imports or exports in a form that cannot be read."}
   end
 
   # The validator could not answer (not installed, not started, killed at

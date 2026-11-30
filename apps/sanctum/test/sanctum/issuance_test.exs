@@ -749,7 +749,8 @@ defmodule Sanctum.IssuanceTest do
       Arca.WebhookStorage.create_webhook(%{
         name: name,
         slug: "wh_" <> name <> "_#{System.unique_integer([:positive])}",
-        target_ref: "reagent:local.hook-target:1.0.0",
+        target_ref: "r:local.hook-target:1.0.0",
+        function: "api#on-push",
         secret_encrypted: sealed,
         athanor_id: ctx.athanor_id,
         profile_id: "prof_fixture",

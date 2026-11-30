@@ -83,7 +83,7 @@ defmodule Emissary.MCP.Router do
 
   # How long a client may treat a cacheable result as fresh, and who may hold it.
   #
-  # The tool and resource catalogues change only when a component is registered
+  # The tool and resource catalogues change only when an entry is registered
   # or removed, so a few minutes of staleness costs a client one out-of-date
   # listing and saves the server a poll per turn. They are `private` rather than
   # `public` because `ToolVisibility` filters the list by the caller's
@@ -145,10 +145,10 @@ defmodule Emissary.MCP.Router do
          "supportedVersions" => Protocol.supported(),
          "capabilities" => @server_capabilities,
          "instructions" =>
-           "CYFR runs sandboxed WebAssembly components. A run stands on the grant its person " <>
-             "gave the component it starts from, and every component it calls is held to that grant. " <>
-             "Call tools/list for the catalogue; `execution.run` executes a component, " <>
-             "`component.search` and `component.inspect` describe what is installed."
+           "CYFR runs reagents, small programs each in a sealed sandbox. A run stands on the " <>
+             "grant its person gave the reagent it starts from, and every reagent it calls is " <>
+             "held to that grant. Call tools/list for the catalogue; `execution.run` calls a " <>
+             "reagent's function, `entry.search` and `entry.inspect` describe what is installed."
        },
        @discover_ttl_ms,
        @discover_scope
@@ -503,7 +503,7 @@ defmodule Emissary.MCP.Router do
   end
 
   # `tools/list` takes `cursor` alone, as the specification defines it. A
-  # running component discovers what it may call through the `tools` tool
+  # running reagent discovers what it may call through the `tools` tool
   # (`Sanctum.Providers.System`), which answers the in-chain view of the
   # catalogue.
 end

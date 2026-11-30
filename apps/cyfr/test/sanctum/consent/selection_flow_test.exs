@@ -24,10 +24,10 @@ defmodule Sanctum.Consent.SelectionFlowTest do
   alias Prima.Test.AuthorityFixtures, as: Fixtures
 
   @wasm Cyfr.Test.Guests.wasm(:reagent)
-  @dep "reagent:local.sel-dep"
-  @role_a "reagent:local.sel-role-a"
-  @role_b "reagent:local.sel-role-b"
-  @root "reagent:local.sel-root"
+  @dep "r:local.sel-dep"
+  @role_a "r:local.sel-role-a"
+  @role_b "r:local.sel-role-b"
+  @root "r:local.sel-root"
 
   setup tags do
     Arca.Cache.init()
@@ -158,10 +158,10 @@ defmodule Sanctum.Consent.SelectionFlowTest do
 
   test "the plan offers the dependency's bound profiles as lenders", %{ctx: ctx} do
     lenders = lenders!(ctx)
-    {:ok, plan} = Plan.plan(ctx, %{ref: "reagent:local.sel-source"})
+    {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.sel-source"})
 
     assert [
-             %{from: "reagent:local.sel-source", dep: @dep, needs: [need], candidates: candidates}
+             %{from: "r:local.sel-source", dep: @dep, needs: [need], candidates: candidates}
            ] = plan.dependency_needs
 
     assert need.need == "api_key" and need.reason =~ "example API"
@@ -188,8 +188,8 @@ defmodule Sanctum.Consent.SelectionFlowTest do
            ]
   end
 
-  @shared_dep "reagent:local.sel-shared-dep"
-  @shared_source "reagent:local.sel-shared-source"
+  @shared_dep "r:local.sel-shared-dep"
+  @shared_source "r:local.sel-shared-source"
 
   # A dependency whose need attaches an openai.com key, so a key shared
   # with the person can meet it, and a source that depends on it, both in
@@ -276,8 +276,8 @@ defmodule Sanctum.Consent.SelectionFlowTest do
              })
   end
 
-  @oauth_dep "reagent:local.sel-oauth-dep"
-  @oauth_source "reagent:local.sel-oauth-source"
+  @oauth_dep "r:local.sel-oauth-dep"
+  @oauth_source "r:local.sel-oauth-source"
 
   # A dependency whose one need attaches a Google token of exactly
   # `gmail.readonly`, and a source that depends on it.
@@ -364,18 +364,18 @@ defmodule Sanctum.Consent.SelectionFlowTest do
     lenders = lenders!(ctx)
 
     {{:ok, %{profile_id: _}}, preview} =
-      walk!(ctx, "reagent:local.sel-source", %{
+      walk!(ctx, "r:local.sel-source", %{
         selections: [%{dep: @dep, label: "default"}]
       })
 
     # The lent key is a typed row on the source, on the edge into the
     # dependency, naming the entry, its fields and the lending label.
-    borrower_key = "reagent:local.sel-source|#{@dep}|default"
+    borrower_key = "r:local.sel-source|#{@dep}|default"
 
     assert [
              %{
                "kind" => "credential",
-               "node" => "reagent:local.sel-source",
+               "node" => "r:local.sel-source",
                "narrowed" => false,
                "values" => %{
                  "name" => "home key",
@@ -396,7 +396,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
            ] = Enum.filter(preview.rows, &(&1["kind"] == "credential"))
 
     {{:ok, _}, _} =
-      walk!(ctx, "reagent:local.sel-source-two", %{
+      walk!(ctx, "r:local.sel-source-two", %{
         selections: [%{dep: @dep, label: "work"}]
       })
 
@@ -413,7 +413,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
              binding_key: ^borrower_key,
              lender: %{binding_key: lender_key}
            } =
-             edge_vault(ctx, "reagent:local.sel-source")
+             edge_vault(ctx, "r:local.sel-source")
 
     # Both identities: the borrower's binding where it sits, the lender's
     # on the dependency's own ingress.
@@ -422,21 +422,21 @@ defmodule Sanctum.Consent.SelectionFlowTest do
     work_map = @work_map
 
     assert %{entry_id: ^work_id, projection: %{fields: ^work_map, scopes: []}} =
-             work_vault = edge_vault(ctx, "reagent:local.sel-source-two")
+             work_vault = edge_vault(ctx, "r:local.sel-source-two")
 
     # The borrower reads the dependency's own field names, each answered
     # from the entry field the lender's map names.
     assert Sanctum.VaultReader.fetch(
              ctx,
              work_vault,
-             edge_use(ctx, "reagent:local.sel-source-two")
+             edge_use(ctx, "r:local.sel-source-two")
            ) == {:ok, %{"KEY" => "k-work", "ORG" => "o-work"}}
 
     # The stored blob carries the selection, pinned, and references no entry
     # of its own: its row is the borrower's binding, naming the label it
     # borrows and the digest it pinned.
     {:ok, [profile]} =
-      Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "reagent:local.sel-source")
+      Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.sel-source")
 
     {:ok, head} = Arca.ConsentStorage.head_consent(Sanctum.Context.actor(ctx), profile.id)
 
@@ -452,23 +452,23 @@ defmodule Sanctum.Consent.SelectionFlowTest do
            ] = head.vault_refs
 
     {:ok, blob} = Blob.parse(head.resolved_policy)
-    {:ok, edge} = Blob.lookup_edge(blob, "reagent:local.sel-source", @dep, "")
+    {:ok, edge} = Blob.lookup_edge(blob, "r:local.sel-source", @dep, "")
     assert %{via: %{label: "default", binding_digest: ^home_digest}} = edge.vault
   end
 
   test "the commit digest covers the selection", %{ctx: ctx} do
     _lenders = lenders!(ctx)
-    {:ok, plain} = Commit.preview(ctx, %{ref: "reagent:local.sel-source"})
+    {:ok, plain} = Commit.preview(ctx, %{ref: "r:local.sel-source"})
 
     {:ok, selected} =
       Commit.preview(ctx, %{
-        ref: "reagent:local.sel-source",
+        ref: "r:local.sel-source",
         selections: [%{dep: @dep, label: "default"}]
       })
 
     {:ok, other} =
       Commit.preview(ctx, %{
-        ref: "reagent:local.sel-source",
+        ref: "r:local.sel-source",
         selections: [%{dep: @dep, label: "work"}]
       })
 
@@ -480,12 +480,12 @@ defmodule Sanctum.Consent.SelectionFlowTest do
          "and no field map of its own",
        %{ctx: ctx} do
     lenders = lenders!(ctx)
-    ref = "reagent:local.sel-source"
+    ref = "r:local.sel-source"
 
-    assert {:error, {:selection_target_unknown, "reagent:local.nope"}} =
+    assert {:error, {:selection_target_unknown, "r:local.nope"}} =
              Commit.preview(ctx, %{
                ref: ref,
-               selections: [%{dep: "reagent:local.nope", label: "default"}]
+               selections: [%{dep: "r:local.nope", label: "default"}]
              })
 
     assert {:error, {:selection_profile_unavailable, @dep, "nope"}} =
@@ -523,7 +523,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
 
   test "a grant keeps the head's selections, and a revoked lender stops lending", %{ctx: ctx} do
     lenders = lenders!(ctx)
-    ref = "reagent:local.sel-source"
+    ref = "r:local.sel-source"
 
     {{:ok, %{profile_id: profile_id}}, _} =
       walk!(ctx, ref, %{selections: [%{dep: @dep, label: "default"}]})
@@ -553,7 +553,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
     # what the run reads, and reads the refusal as a person reads it.
     setup %{ctx: ctx} do
       lenders = lenders!(ctx)
-      ref = "reagent:local.sel-source"
+      ref = "r:local.sel-source"
 
       {{:ok, %{profile_id: borrower}}, _} =
         walk!(ctx, ref, %{selections: [%{dep: @dep, label: "default"}]})
@@ -711,7 +711,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
     # before and after.
     setup %{ctx: ctx} do
       lenders = lenders!(ctx)
-      ref = "reagent:local.sel-source"
+      ref = "r:local.sel-source"
       {{:ok, %{profile_id: borrower}}, _} = walk!(ctx, ref, %{})
       {:ok, lenders: lenders, lender: lenders.default, ref: ref, borrower: borrower}
     end
@@ -906,7 +906,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
     # source's grant is compared whole, before and after.
     setup %{ctx: ctx} do
       lenders = lenders!(ctx)
-      ref = "reagent:local.sel-source"
+      ref = "r:local.sel-source"
 
       {{:ok, %{profile_id: borrower}}, _} =
         walk!(ctx, ref, %{selections: [%{dep: @dep, label: "default"}]})
@@ -965,7 +965,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
       assert {new_head, [{^head, 1}, {new_head, 2}]} = grant_state(ctx, borrower)
 
       home_id = lenders.home_entry.id
-      assert %{entry_id: ^home_id} = edge_vault(ctx, "reagent:local.sel-source")
+      assert %{entry_id: ^home_id} = edge_vault(ctx, "r:local.sel-source")
     end
   end
 
@@ -1132,8 +1132,8 @@ defmodule Sanctum.Consent.SelectionFlowTest do
     {{:ok, %{profile_id: work_lender}}, _} =
       walk!(ctx, @dep, %{label: "work", bindings: [%{need: "api_key", entry_id: work.id}]})
 
-    rebound_ref = "reagent:local.sel-source"
-    revoked_ref = "reagent:local.sel-source-two"
+    rebound_ref = "r:local.sel-source"
+    revoked_ref = "r:local.sel-source-two"
 
     {{:ok, %{profile_id: rebound_borrower}}, _} =
       walk!(ctx, rebound_ref, %{selections: [%{dep: @dep, label: "default"}]})
@@ -1187,7 +1187,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
 
   test "the profile tool decodes selections on the wire", %{ctx: ctx} do
     _lenders = lenders!(ctx)
-    ref = "reagent:local.sel-source"
+    ref = "r:local.sel-source"
     {:ok, plan} = Profile.handle(ctx, %{"action" => "plan", "ref" => ref})
 
     decisions = %{"ref" => ref, "selections" => [%{"dep" => @dep}]}
@@ -1249,7 +1249,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
          "the edge itself, its lifetime on its row",
        %{ctx: ctx} do
     lenders = lenders!(ctx)
-    ref = "reagent:local.sel-source"
+    ref = "r:local.sel-source"
 
     {:ok, plan} = Profile.handle(ctx, %{"action" => "plan", "ref" => ref})
     [%{needs: [need]}] = plan.dependency_needs
@@ -1315,7 +1315,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
 
     assert [
              %{
-               binding_key: "reagent:local.sel-source|reagent:local.sel-dep|default",
+               binding_key: "r:local.sel-source|r:local.sel-dep|default",
                vault_entry_id: ^work_id,
                via_label: nil,
                lifetime_kind: "once"
@@ -1335,7 +1335,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
        %{ctx: ctx} do
     home = entry!(ctx, "home key", %{"KEY" => "k-home", "ORG" => "o-home"})
     work = entry!(ctx, "work key", %{"KEY" => "k-work", "ORG" => "o-work"})
-    ref = "reagent:local.sel-source"
+    ref = "r:local.sel-source"
 
     {{:ok, %{profile_id: profile_id}}, preview} =
       walk!(ctx, ref, %{
@@ -1356,12 +1356,12 @@ defmodule Sanctum.Consent.SelectionFlowTest do
 
     assert [
              %{
-               binding_key: "reagent:local.sel-source|reagent:local.sel-dep|default",
+               binding_key: "r:local.sel-source|r:local.sel-dep|default",
                vault_entry_id: ^home_id,
                lifetime_kind: "standing"
              },
              %{
-               binding_key: "reagent:local.sel-source|reagent:local.sel-dep|name:Work",
+               binding_key: "r:local.sel-source|r:local.sel-dep|name:Work",
                vault_entry_id: ^work_id,
                lifetime_kind: "once"
              }
@@ -1376,7 +1376,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
     assert %{entry_id: ^home_id, named: %{"Work" => %{entry_id: ^work_id}}} = edge.vault
 
     assert {:ok, %{entry_id: ^work_id, binding_key: work_key}} = Blob.vault_for(edge, "Work")
-    assert work_key == "reagent:local.sel-source|reagent:local.sel-dep|name:Work"
+    assert work_key == "r:local.sel-source|r:local.sel-dep|name:Work"
     assert {:ok, %{entry_id: ^home_id} = default} = Blob.vault_for(edge, nil)
     refute Map.has_key?(default, :named)
     assert Blob.vault_for(edge, "Home") == {:error, :connection_not_granted}
@@ -1486,7 +1486,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
 
   test "one entry lent on two edges of one node is two rows, one per edge", %{ctx: ctx} do
     lenders = lenders!(ctx)
-    dep_two = "reagent:local.sel-dep-two"
+    dep_two = "r:local.sel-dep-two"
 
     publish!(ctx, "sel-dep-two", %{
       "needs" => %{
@@ -1519,7 +1519,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
     # The same key, lent by one node into two dependencies under two
     # projections: each edge is its own row, neither hidden nor refused.
     {{:ok, _}, preview} =
-      walk!(ctx, "reagent:local.sel-source-both", %{
+      walk!(ctx, "r:local.sel-source-both", %{
         selections: [
           %{dep: @dep, label: "default"},
           %{dep: dep_two, label: "default"}
@@ -1527,7 +1527,7 @@ defmodule Sanctum.Consent.SelectionFlowTest do
       })
 
     credentials =
-      for %{"kind" => "credential", "node" => "reagent:local.sel-source-both"} = row <-
+      for %{"kind" => "credential", "node" => "r:local.sel-source-both"} = row <-
             preview.rows,
           do: row["values"]
 
@@ -1549,8 +1549,8 @@ defmodule Sanctum.Consent.SelectionFlowTest do
     # A closure with a cycle: the source depends on a component that
     # depends on the source back, so the edge into the source from it
     # carries the source's own bound key.
-    source = "reagent:local.sel-cycle-source"
-    back = "reagent:local.sel-cycle-back"
+    source = "r:local.sel-cycle-source"
+    back = "r:local.sel-cycle-back"
     publish!(ctx, "sel-cycle-source", %{"dependencies" => %{"static" => [%{"ref" => back}]}})
     publish!(ctx, "sel-cycle-back", %{"dependencies" => %{"static" => [%{"ref" => source}]}})
     key = entry!(ctx, "cycle key", %{"KEY" => "k-cycle"})

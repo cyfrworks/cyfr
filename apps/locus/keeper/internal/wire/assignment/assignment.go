@@ -12,8 +12,8 @@
 // none and never null. Read refuses unknown_version for another integer v
 // and malformed for anything else it refuses.
 //
-// It refuses what Prima refuses in every member it reads, the component's
-// type and canonical reference among them, and in the parts of the
+// It refuses what Prima refuses in every member it reads, the reagent's
+// canonical reference among them, and in the parts of the
 // authority it reads (package authority). The actor, and the rest of the
 // authority, it holds as a JSON object, read no further and passes on:
 // CYFR's own rules for them are CYFR's at attach. So a start whose actor,
@@ -37,8 +37,7 @@ import (
 // Version is the version an assignment carries as v.
 const Version = 1
 
-// MaxList is the most intercepted names and declared needs an assignment
-// carries.
+// MaxList is the most declared needs an assignment carries.
 const MaxList = 256
 
 var (
@@ -52,11 +51,12 @@ type Step struct {
 	Generation uint64
 }
 
-// Component is the component an assignment runs.
+// Component is the reagent an assignment runs: its reference, which names
+// its kind, the digest of its artifact, and the needs its manifest declares.
 type Component struct {
-	Ref, Type, Digest string
-	DeclaredNeeds     []string
-	ActivationDigest  string // empty for none
+	Ref, Digest      string
+	DeclaredNeeds    []string
+	ActivationDigest string // empty for none
 }
 
 // Assignment is an assignment as its token carries it; times are Unix
@@ -84,7 +84,6 @@ type Assignment struct {
 	TimeoutMs         uint64
 	Deadline          uint64
 	LeaseUntil        uint64
-	Intercepted       []string
 }
 
 var members = map[string]bool{
@@ -92,15 +91,14 @@ var members = map[string]bool{
 	"issued_at": true, "claim_by": true, "execution_id": true, "attempt": true, "fence": true,
 	"parent_execution_id": true, "root_execution_id": true, "step": true, "athanor_id": true,
 	"actor": true, "authority": true, "component": true, "input_digest": true, "timeout_ms": true,
-	"deadline": true, "lease_until": true, "intercepted": true,
+	"deadline": true, "lease_until": true,
 }
 
-var componentMembers = map[string]bool{"ref": true, "type": true, "digest": true, "declared_needs": true, "activation_digest": true}
+var componentMembers = map[string]bool{"ref": true, "digest": true, "declared_needs": true, "activation_digest": true}
 
 var (
-	digest     = regexp.MustCompile(`\Asha256:[0-9a-f]{64}\z`)
-	need       = regexp.MustCompile(`\A[a-z][a-z0-9_-]{0,31}\z`)
-	toolAction = regexp.MustCompile(`\A[a-z0-9_-]+\.[a-z0-9_-]+\z`)
+	digest = regexp.MustCompile(`\Asha256:[0-9a-f]{64}\z`)
+	need   = regexp.MustCompile(`\A[a-z][a-z0-9_-]{0,31}\z`)
 )
 
 // split is a token's payload: two base64url parts, the second 32 bytes,
@@ -203,7 +201,7 @@ func decode(wire map[string]any) (Assignment, bool) {
 	}
 	if r.present("host_url") {
 		url, isText := wire["host_url"].(string)
-		if base, ok := workerwire.BaseURL(url); !isText || !ok || base != url {
+		if base, ok := workerwire.HostURL(url); !isText || !ok || base != url {
 			return Assignment{}, false
 		}
 		a.HostURL = url
@@ -236,17 +234,6 @@ func decode(wire map[string]any) (Assignment, bool) {
 		return Assignment{}, false
 	}
 	a.Component = component
-	names, isList := wire["intercepted"].([]any)
-	if !isList || len(names) > MaxList {
-		return Assignment{}, false
-	}
-	for _, n := range names {
-		s, isText := n.(string)
-		if !isText || len(s) < 3 || len(s) > 256 || !toolAction.MatchString(s) {
-			return Assignment{}, false
-		}
-		a.Intercepted = append(a.Intercepted, s)
-	}
 	return a, r.ok
 }
 
@@ -262,12 +249,11 @@ func readComponent(v any) (Component, bool) {
 	}
 	ref, okRef := o["ref"].(string)
 	needs, okNeeds := o["declared_needs"].([]any)
-	kind, okType := o["type"].(string)
-	if !okRef || !okNeeds || len(needs) > MaxList || !okType || !validType(kind) || !canonicalRef(ref, kind) {
+	if !okRef || !okNeeds || len(needs) > MaxList || !canonicalRef(ref) {
 		return Component{}, false
 	}
 	r := &reader{ok: true}
-	c := Component{Ref: ref, Type: kind, Digest: r.digest(o["digest"])}
+	c := Component{Ref: ref, Digest: r.digest(o["digest"])}
 	for _, n := range needs {
 		s, isText := n.(string)
 		if !isText || !need.MatchString(s) {
@@ -281,56 +267,30 @@ func readComponent(v any) (Component, bool) {
 	return c, r.ok
 }
 
-// The component types an assignment names (Prima.ComponentRef.valid_types/0),
-// and the shorthands and the source type a reference's prefix may spell.
-var (
-	types       = []string{"catalyst", "reagent", "formula", "tincture"}
-	shorthands  = map[string]string{"c": "catalyst", "r": "reagent", "f": "formula", "t": "tincture"}
-	sourceTypes = []string{"agent"}
-	semver      = regexp.MustCompile(`\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?\z`)
-)
+// semver is a reference's version, strict semver as Prima.ComponentRef
+// reads it.
+var semver = regexp.MustCompile(`\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?\z`)
 
-func validType(t string) bool {
-	for _, v := range types {
-		if v == t {
-			return true
-		}
-	}
-	return false
-}
-
-// canonicalRef is whether ref names its component once, as
-// Prima.ComponentRef spells it, of type kind: an identifier that parses,
-// typed, as kind, and writes back as itself.
-func canonicalRef(ref, kind string) bool {
+// canonicalRef is whether ref names a reagent once, as Prima.ComponentRef
+// spells it: its kind the one letter r, a namespace and a name split at
+// the last dot, and a version, when it has one, in strict semver. An
+// assignment runs a reagent, never a tincture or a grant source, and a
+// reference has no other spelling.
+func canonicalRef(ref string) bool {
 	if !macenvelope.Text(ref) {
 		return false
 	}
-	prefix, rest, typed := strings.Cut(ref, ":")
-	if !typed || strings.Contains(prefix, ".") {
+	rest, isReagent := strings.CutPrefix(ref, "r:")
+	if !isReagent {
 		return false
-	}
-	expanded, short := shorthands[prefix]
-	if !short {
-		expanded = prefix
-		if !validType(prefix) && prefix != sourceTypes[0] {
-			return false
-		}
 	}
 	nsName, version := rest, ""
 	if i := strings.LastIndex(rest, ":"); i >= 0 {
 		nsName, version = rest[:i], rest[i+1:]
-	}
-	if version == "latest" || (version != "" && !semver.MatchString(version)) {
-		return false
+		if !semver.MatchString(version) {
+			return false
+		}
 	}
 	i := strings.LastIndex(nsName, ".")
-	if i <= 0 || i == len(nsName)-1 {
-		return false
-	}
-	written := expanded + ":" + nsName
-	if version != "" {
-		written += ":" + version
-	}
-	return expanded == kind && written == ref
+	return i > 0 && i < len(nsName)-1
 }

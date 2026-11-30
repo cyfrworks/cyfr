@@ -33,8 +33,8 @@ defmodule Sanctum.Atoms do
     :execute,
     :storage_read,
     :storage_write,
-    :component_read,
-    :component_manage
+    :entry_read,
+    :entry_manage
   ]
   @by_name Map.new(@permissions, &{Atom.to_string(&1), &1})
   @known_permissions Enum.map(@permissions, &Atom.to_string/1)

@@ -30,7 +30,7 @@ _tools/
 Dockerfile*
 docker-compose*.yml
 *.md
-!component-guide.md
+!reagent-guide.md
 !tincture-guide.md
 !integration-guide.md
 !FAIR_SOURCE.md
@@ -38,6 +38,6 @@ docker-compose*.yml
 **/tmp/
 .env
 .env.*
-seed/components/**/target/
+seed/entries/**/target/
 aqua/
 apps/*/test/

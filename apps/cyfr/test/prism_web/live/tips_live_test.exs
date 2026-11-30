@@ -45,6 +45,18 @@ defmodule PrismWeb.TipsLiveTest do
     end
   end
 
+  test "the modes tip names the Compendium with its plain sentence", %{conn: conn} do
+    {view, _html} = conn |> log_in_user(test_user()) |> mount_athanor("/tips")
+
+    assert has_element?(view, "#tip-modes", "Executions, the Compendium, Builds")
+
+    assert has_element?(
+             view,
+             ~s(#tip-modes [data-glossary="compendium"]),
+             Prima.Glossary.sentence(:compendium)
+           )
+  end
+
   # Pressed as a person in lite, who sees no dev menu, and as the
   # administrator, who starts in dev: each lands on the page it names.
   for {who, admin?} <- [{"a person in lite", false}, {"the administrator in dev", true}] do

@@ -17,7 +17,7 @@ defmodule PrismWeb.ShellTinctureUrlTest do
   alias Sanctum.Test.ConsentFixtures
 
   @tincture "url-dash"
-  @source "tincture:local.url-dash"
+  @source "t:local.url-dash"
   @window_id "iframe_url-dash"
 
   setup %{conn: conn} do
@@ -32,13 +32,12 @@ defmodule PrismWeb.ShellTinctureUrlTest do
 
     manifest = %{
       "name" => @tincture,
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => %{"entry" => "index.html", "media" => %{"icon" => "icon.svg"}}
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", @tincture, "1.0.0",
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", @tincture, "1.0.0",
       manifest: manifest,
       files: [
         {"index.html", "<html><body>url</body></html>"},
@@ -77,7 +76,7 @@ defmodule PrismWeb.ShellTinctureUrlTest do
         id: "cmp_#{@tincture}_#{System.unique_integer([:positive])}",
         name: @tincture,
         version: "1.0.0",
-        component_type: "tincture",
+        kind: "t",
         description: @tincture,
         tags: "[]",
         digest: digest,

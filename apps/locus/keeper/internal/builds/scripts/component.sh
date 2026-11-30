@@ -12,4 +12,8 @@ out=target/wasm32-wasip2/release
 set --
 if [ -f "$out/$wasm" ]; then set -- -C "$out" "$wasm"; fi
 if [ -f Cargo.lock ]; then set -- "$@" -C "$HOME/src" Cargo.lock; fi
+# The crate's WIT folder as the build compiled against it: its .wit files
+# that are regular files, in byte order, never a link or a folder's entry.
+find wit -type f -name '*.wit' -print0 2>/dev/null | LC_ALL=C sort -z >"$HOME/wit-files"
+if [ -s "$HOME/wit-files" ]; then set -- "$@" -C "$HOME/src" --null -T "$HOME/wit-files"; fi
 if [ "$#" -gt 0 ]; then exec tar --format=ustar -cf - "$@"; fi
