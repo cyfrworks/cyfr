@@ -18,7 +18,7 @@ defmodule Compendium.Builds.ClientTest do
   alias Prima.BuilderProtocol
   alias Cyfr.Test.ScriptedBuilder
 
-  @wasm Cyfr.Test.Guests.wasm(:reagent)
+  @wasm Cyfr.Test.Guests.wasm()
   @fixture ScriptedBuilder.fixture()
   @athanor "ath_01a09fee-045b-770b-b745-a62792bb8798"
   @sources %{"Cargo.toml" => "[package]\n", "src/lib.rs" => "// a reagent\n"}
@@ -41,11 +41,11 @@ defmodule Compendium.Builds.ClientTest do
 
   defp now, do: System.system_time(:millisecond)
 
-  defp component(outputs \\ %{}, diagnostics \\ []) do
+  defp reagent(outputs \\ %{}, diagnostics \\ []) do
     %{
       language: :rust,
       target_type: :reagent,
-      outputs: Map.merge(%{"component.wasm" => @wasm}, outputs),
+      outputs: Map.merge(%{"reagent.wasm" => @wasm}, outputs),
       diagnostics: diagnostics
     }
   end
@@ -98,7 +98,7 @@ defmodule Compendium.Builds.ClientTest do
 
   describe "the request" do
     test "is signed under the service's key and carries the build as the protocol reads it" do
-      ScriptedBuilder.script([{:stream, [{:result, component()}]}])
+      ScriptedBuilder.script([{:stream, [{:result, reagent()}]}])
       deadline = now() + 60_000
 
       assert {:ok, _built} =
@@ -121,7 +121,7 @@ defmodule Compendium.Builds.ClientTest do
       vector = @fixture["request"]
       fields = vector["fields"]
       sources = Map.new(fields["sources"], fn {path, b64} -> {path, Base.decode64!(b64)} end)
-      ScriptedBuilder.script([{:stream, [{:result, component()}]}])
+      ScriptedBuilder.script([{:stream, [{:result, reagent()}]}])
 
       # The vector's deadline is long past, which the builder here does not
       # hold a build to; the grace keeps the request open for its answer.
@@ -171,7 +171,7 @@ defmodule Compendium.Builds.ClientTest do
       lock = "version = 4\n"
 
       ScriptedBuilder.script([
-        {:stream, [{:result, component(%{"Cargo.lock" => lock}, ["output: Finished"])}]}
+        {:stream, [{:result, reagent(%{"Cargo.lock" => lock}, ["output: Finished"])}]}
       ])
 
       assert {:ok, built} = build()
@@ -185,9 +185,25 @@ defmodule Compendium.Builds.ClientTest do
       assert built.diagnostics == ["output: Finished"]
     end
 
-    test "of a component build that left no lock keeps none" do
-      ScriptedBuilder.script([{:stream, [{:result, component()}]}])
-      assert {:ok, %{lockfile: nil}} = build()
+    test "of a reagent build that left no lock keeps none, and no WIT when it carried none" do
+      ScriptedBuilder.script([{:stream, [{:result, reagent()}]}])
+      assert {:ok, %{lockfile: nil, wit_files: wit}} = build()
+      assert wit == %{}
+    end
+
+    # The WIT the crate was built against is handed on by its paths under
+    # `wit/`, for registration to compare with the bytes.
+    test "of a reagent build carries its crate's WIT files, by their paths under wit/" do
+      world = "package local:reagent;\n"
+      host = "package cyfr:host@1.0.0;\n"
+
+      ScriptedBuilder.script([
+        {:stream,
+         [{:result, reagent(%{"wit/world.wit" => world, "wit/deps/cyfr-host/host.wit" => host})}]}
+      ])
+
+      assert {:ok, built} = build()
+      assert built.wit_files == %{"world.wit" => world, "deps/cyfr-host/host.wit" => host}
     end
 
     test "of a tincture is its files, digested as the file set registration digests" do
@@ -204,7 +220,7 @@ defmodule Compendium.Builds.ClientTest do
     test "the vectors' streams are read as the builds they spell, or refused with their error" do
       for %{"name" => name} = vector <- @fixture["lines"]["streams"], vector["lines"] do
         type =
-          if Enum.any?(vector["lines"], &(&1 =~ "component.wasm")), do: :reagent, else: :tincture
+          if Enum.any?(vector["lines"], &(&1 =~ "reagent.wasm")), do: :reagent, else: :tincture
 
         ScriptedBuilder.script([{:stream, Enum.map(vector["lines"], &{:line, &1})}])
         answered = build(request(%{target_type: type}))
@@ -217,8 +233,12 @@ defmodule Compendium.Builds.ClientTest do
 
             case type do
               :reagent ->
-                assert built.wasm_bytes == outputs["component.wasm"], name
+                assert built.wasm_bytes == outputs["reagent.wasm"], name
                 assert built.lockfile == outputs["Cargo.lock"], name
+
+                assert built.wit_files ==
+                         for({"wit/" <> path, bytes} <- outputs, into: %{}, do: {path, bytes}),
+                       name
 
               :tincture ->
                 assert built.output_files == outputs, name
@@ -255,7 +275,7 @@ defmodule Compendium.Builds.ClientTest do
     end
 
     test "a person reads the build's log as its terminal line carried it before: its progress lines, in order" do
-      %{"lines" => lines} = Enum.find(@fixture["lines"]["streams"], &(&1["name"] == "component"))
+      %{"lines" => lines} = Enum.find(@fixture["lines"]["streams"], &(&1["name"] == "reagent"))
       ScriptedBuilder.script([{:stream, Enum.map(lines, &{:line, &1})}])
 
       assert {:ok, built} = build()
@@ -287,7 +307,7 @@ defmodule Compendium.Builds.ClientTest do
 
     test "whose bytes are not a component is refused" do
       ScriptedBuilder.script([
-        {:stream, [{:result, component(%{"component.wasm" => "not wasm"})}]}
+        {:stream, [{:result, reagent(%{"reagent.wasm" => "not wasm"})}]}
       ])
 
       assert {:error, {:malformed, {:invalid_wasm, _reason}}} = build()
@@ -295,7 +315,7 @@ defmodule Compendium.Builds.ClientTest do
 
     test "whose lock is past what a build's sources may carry is refused" do
       lock = String.duplicate("x", BuilderProtocol.max_source_bytes() + 1)
-      ScriptedBuilder.script([{:stream, [{:result, component(%{"Cargo.lock" => lock})}]}])
+      ScriptedBuilder.script([{:stream, [{:result, reagent(%{"Cargo.lock" => lock})}]}])
 
       assert {:error, {:malformed, {:lockfile_too_large, _size, _max}}} = build()
     end
@@ -303,11 +323,11 @@ defmodule Compendium.Builds.ClientTest do
     test "of another language or type than the one asked for is refused" do
       ScriptedBuilder.script([
         {:stream, [{:result, tincture(%{"index.html" => "<p>hi</p>"})}]},
-        {:stream, [{:result, %{component() | target_type: :catalyst}}]}
+        {:stream, [{:result, %{reagent() | target_type: :tincture}}]}
       ])
 
       assert {:error, {:malformed, {:another_build, :javascript, :tincture}}} = build()
-      assert {:error, {:malformed, {:another_build, :rust, :catalyst}}} = build()
+      assert {:error, {:malformed, {:another_build, :rust, :tincture}}} = build()
     end
 
     test "whose path escapes, is named twice, or names other outputs, or whose outputs pass a bound, is refused" do
@@ -317,7 +337,9 @@ defmodule Compendium.Builds.ClientTest do
             {"result_unsafe_path", :unsafe_path},
             {"result_duplicate_path", :duplicate_path},
             {"output_unsafe_path", :unsafe_path},
-            {"component_with_extra_output", :invalid_field}
+            {"reagent_with_extra_output", :invalid_field},
+            {"reagent_with_another_file_under_wit", :invalid_field},
+            {"reagent_with_a_wit_file_outside_wit", :invalid_field}
           ] do
         ScriptedBuilder.script([{:stream, [{:line, vectors[name]["body"]}]}])
         assert {:error, {:malformed, reason}} = build(request(%{target_type: :tincture}))
@@ -387,7 +409,7 @@ defmodule Compendium.Builds.ClientTest do
   describe "the builder's key" do
     test "another key than the service's is refused by the builder as unauthorized" do
       ScriptedBuilder.configure!(ScriptedBuilder.url(), :crypto.strong_rand_bytes(32))
-      ScriptedBuilder.script([{:stream, [{:result, component()}]}])
+      ScriptedBuilder.script([{:stream, [{:result, reagent()}]}])
 
       assert {:error, {:refused, {:unauthorized, :bad_mac}, []}} = build()
       # Refused on its header: the builder read no request.
@@ -420,7 +442,7 @@ defmodule Compendium.Builds.ClientTest do
 
       ScriptedBuilder.script([
         {:respond, 409, refused["body"]},
-        {:stream, [{:line, Jason.encode!(progress)}, {:result, component()}]}
+        {:stream, [{:line, Jason.encode!(progress)}, {:result, reagent()}]}
       ])
 
       assert {:error, {:protocol_mismatch, ^builder, ^client}} = build()
@@ -442,9 +464,9 @@ defmodule Compendium.Builds.ClientTest do
 
     test "a terminal line after garbage is not believed" do
       ScriptedBuilder.script([
-        {:stream, [{:line, "<html>502 Bad Gateway</html>"}, {:result, component()}]},
-        {:stream, [{:line, ~s({"type":"progress"})}, {:result, component()}]},
-        {:stream, [{:line, ""}, {:result, component()}]}
+        {:stream, [{:line, "<html>502 Bad Gateway</html>"}, {:result, reagent()}]},
+        {:stream, [{:line, ~s({"type":"progress"})}, {:result, reagent()}]},
+        {:stream, [{:line, ""}, {:result, reagent()}]}
       ])
 
       assert {:error, {:malformed, :not_json}} = build()
@@ -478,7 +500,7 @@ defmodule Compendium.Builds.ClientTest do
           "message" => message
         })
 
-      ScriptedBuilder.script([{:stream, [{:line, line}, {:result, component()}]}])
+      ScriptedBuilder.script([{:stream, [{:line, line}, {:result, reagent()}]}])
       max = BuilderProtocol.max_line_bytes()
       assert {:error, {:malformed, {:too_large, :line, _bytes, ^max}}} = build()
     end
@@ -486,7 +508,7 @@ defmodule Compendium.Builds.ClientTest do
     test "a line past the bound of any line is ended there" do
       mebibyte = :binary.copy("x", 1_048_576)
       times = div(BuilderProtocol.max_line_size(), 1_048_576) + 2
-      ScriptedBuilder.script([{:stream, [{:repeat, mebibyte, times}, {:result, component()}]}])
+      ScriptedBuilder.script([{:stream, [{:repeat, mebibyte, times}, {:result, reagent()}]}])
 
       max = BuilderProtocol.max_line_size()
       assert {:error, {:malformed, {:response_too_large, seen, ^max}}} = build()
@@ -498,8 +520,8 @@ defmodule Compendium.Builds.ClientTest do
       {:ok, one_more} = BuilderProtocol.encode_progress(:output, "a")
 
       ScriptedBuilder.script([
-        {:stream, progress ++ [{:result, component()}]},
-        {:stream, progress ++ [{:line, one_more}, {:result, component()}]}
+        {:stream, progress ++ [{:result, reagent()}]},
+        {:stream, progress ++ [{:line, one_more}, {:result, reagent()}]}
       ])
 
       assert {:ok, built} = build()
@@ -561,7 +583,7 @@ defmodule Compendium.Builds.ClientTest do
            {:progress, :compiling, "Compiling reagent (rust)..."},
            {:progress, :output, "   Compiling vector v0.1.0"},
            {:progress, :validating, "Validating WASM binary..."},
-           {:result, component()}
+           {:result, reagent()}
          ]}
       ])
 

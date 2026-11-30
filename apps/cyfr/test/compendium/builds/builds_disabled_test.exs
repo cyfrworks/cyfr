@@ -47,10 +47,10 @@ defmodule Compendium.BuildsDisabledTest do
       refute Cyfr.RuntimeConfig.builds_enabled?(), what
 
       for args <- [
-            %{"action" => "compile", "reference" => "catalyst:local.never-built"},
+            %{"action" => "compile", "reference" => "r:local.never-built"},
             %{
               "action" => "compile",
-              "reference" => "catalyst:local.never-built",
+              "reference" => "r:local.never-built",
               "async" => true,
               "build_id" => "build_disabled"
             }
@@ -80,7 +80,7 @@ defmodule Compendium.BuildsDisabledTest do
       assert Enum.all?(toolchains, fn {_language, toolchain} -> toolchain.available == false end)
     end
 
-    wasm = Cyfr.Test.Guests.wasm(:reagent)
+    wasm = Cyfr.Test.Guests.wasm()
 
     assert {:ok, %{valid: true}} =
              Provider.handle("build", ctx, %{

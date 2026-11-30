@@ -16,8 +16,8 @@ defmodule Compendium.Builds.BuildRefusalsTest do
   alias Compendium.Builds.Provider
   alias Cyfr.Test.ScriptedBuilder
 
-  @wasm Cyfr.Test.Guests.wasm(:reagent)
-  @reference "reagent:local.refused:0.1.0"
+  @wasm Cyfr.Test.Guests.wasm()
+  @reference "r:local.refused:0.1.0"
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -49,7 +49,7 @@ defmodule Compendium.Builds.BuildRefusalsTest do
   # is one the builder is asked for.
   defp scaffolded(ctx) do
     :ok = Arca.ensure_roots(Sanctum.Context.actor(ctx))
-    {:ok, _} = Compendium.Scaffold.create(ctx, "refused", "reagent", "0.1.0")
+    {:ok, _} = Compendium.Scaffold.create(ctx, "refused", "r", "0.1.0")
     ctx
   end
 
@@ -58,7 +58,14 @@ defmodule Compendium.Builds.BuildRefusalsTest do
      %{
        language: :rust,
        target_type: :reagent,
-       outputs: %{"component.wasm" => @wasm},
+       outputs:
+         Map.new(
+           [{"reagent.wasm", @wasm}] ++
+             for(
+               {["wit" | _] = path, bytes} <- Cyfr.Test.Guests.files(),
+               do: {Path.join(path), bytes}
+             )
+         ),
        diagnostics: []
      }}
   end
