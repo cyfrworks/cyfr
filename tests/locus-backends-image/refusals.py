@@ -38,6 +38,7 @@ from harness import (  # noqa: E402
     AUTH_HEADER, POOL_FIRST, ROUTES, STATUSES, VERSION, WINDOW_MS, Controller, Stack, control_header, eventually, expect,
     health, now_ms, owner_key, owner_of, probe, raw_head, require_docker, run,
 )
+import imagesuite  # noqa: E402
 
 POOL = [POOL_FIRST, POOL_FIRST + 1, POOL_FIRST + 2]
 MAIN = owner_of("main", e=2)
@@ -169,8 +170,10 @@ def main():
         run("docker", "restart", stack.container)
         base = stack.published()
         status, answer, new_boot, _ = c.resend(captured, base)
-        expect((status, answer) == refusal("stale_boot") and new_boot is not None and old_boot is not None
-               and new_boot != old_boot,
+        # Each boot in the shape the role mints it (Locus.Backends.Owners' mint_boot): an empty header is no boot.
+        boots = [imagesuite.required(boot, r"bb_[0-9a-f]{32}", f"the {which} boot header").group(0)
+                 for which, boot in (("captured", old_boot), ("restarted role's", new_boot))]
+        expect((status, answer) == refusal("stale_boot") and boots[0] != boots[1],
                "a captured session message sent again after the restart is stale_boot", answer)
         signed_at = int(captured.headers[AUTH_HEADER].split(" ts=")[1].split(" ")[0])
         expect(now_ms() - signed_at < WINDOW_MS, "the resend fell inside the window, so its refusal is the lifetime's")
