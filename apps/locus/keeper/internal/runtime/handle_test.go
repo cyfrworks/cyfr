@@ -104,9 +104,7 @@ func TestARunnersDeathIsToldOnceAfterItsLastFrames(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { return len(r.host.Requests("fetch_artifact")) == 1 })
-	if err := syscall.Kill(h.Info().PID, syscall.SIGKILL); err != nil {
-		t.Fatal(err)
-	}
+	signalRunner(t, h, syscall.SIGKILL)
 	r.until(h, RunnerClosed)
 	exited := r.until(h, RunnerExited)
 	if exited.Exit.Signal == nil || *exited.Exit.Signal != "SIGKILL" {
@@ -465,9 +463,7 @@ func TestAnExitToldBeforeTheControlChannelClosesIsHeldForIt(t *testing.T) {
 	h = r.start(fakeRunner("exec sleep 60"))
 	r.until(h, RunnerReady)
 	r.keeper.last().inject(early)
-	if err := syscall.Kill(h.Info().PID, syscall.SIGKILL); err != nil {
-		t.Fatal(err)
-	}
+	signalRunner(t, h, syscall.SIGKILL)
 	r.until(h, RunnerClosed)
 	r.until(h, RunnerExited)
 	// The runner's own exit, the keeper's second word here, may follow.
@@ -795,4 +791,45 @@ func opsOf(requests []runtimetest.Request) []string {
 		out[i] = r.Op
 	}
 	return out
+}
+
+// signalRunner sends h's runner sig, and fails the test, sending nothing,
+// where its handle answers no pid for it: Info answers 0 at its timeout
+// and once the handle has ended, and syscall.Kill with 0 signals this test
+// binary's whole process group.
+func signalRunner(t *testing.T, h *Handle, sig syscall.Signal) {
+	t.Helper()
+	if err := signalPID(h.Info(), sig, syscall.Kill); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// signalPID sends info's runner sig by kill, which it never calls with a
+// pid that is not positive.
+func signalPID(info HandleInfo, sig syscall.Signal, kill func(int, syscall.Signal) error) error {
+	if info.PID <= 0 {
+		return fmt.Errorf("runner %s has no pid to signal: its handle answered %d", info.ID, info.PID)
+	}
+	return kill(info.PID, sig)
+}
+
+// A runner whose handle answers no pid is not signalled, and the test is
+// told which; one with its pid is signalled by it alone. The kill is a
+// recorded stand-in: no pid here is a process.
+func TestARunnerIsSignalledOnlyByAPositivePid(t *testing.T) {
+	var sent []string
+	record := func(pid int, sig syscall.Signal) error {
+		sent = append(sent, fmt.Sprintf("%d %d", pid, sig))
+		return nil
+	}
+	for _, pid := range []int{0, -1} {
+		err := signalPID(HandleInfo{ID: "runner_x", PID: pid}, syscall.SIGKILL, record)
+		if err == nil || err.Error() != fmt.Sprintf("runner runner_x has no pid to signal: its handle answered %d", pid) {
+			t.Fatalf("pid %d: %v; sent %v", pid, err, sent)
+		}
+	}
+	if err := signalPID(HandleInfo{ID: "runner_x", PID: 4242}, syscall.SIGKILL, record); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "what was sent", sent, []string{fmt.Sprintf("4242 %d", syscall.SIGKILL)})
 }

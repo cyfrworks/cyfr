@@ -431,19 +431,8 @@ defmodule Locus.Runtime.WorkerServiceWireTest do
   # The runner's process dies as a crashed or OOM-killed one does: killed
   # outright, with nothing written on its channel.
   defp kill_runner_process!(runner) do
-    %{pid: os_pid} = Enum.find(RuntimeService.runners(), &(&1.id == runner))
-    {_, 0} = signal("KILL", os_pid)
+    RuntimeService.signal_runner!(runner, "KILL")
     :ok
-  end
-
-  defp signal(name, os_pid) do
-    # `kill` reads nothing from the environment, so it inherits none of it.
-    unset_all = Enum.map(System.get_env(), fn {variable, _value} -> {variable, nil} end)
-
-    System.cmd("kill", ["-" <> name, Integer.to_string(os_pid)],
-      env: unset_all,
-      stderr_to_stdout: true
-    )
   end
 
   # The runner the pool handed the run to, whether or not it took it.
@@ -454,20 +443,17 @@ defmodule Locus.Runtime.WorkerServiceWireTest do
   # when the test ends: its id to its OS process.
   defp stop_waiting_runners! do
     wait_until(
-      fn -> Enum.any?(RuntimeService.runners(), &(&1.state == :fresh and &1.pid > 0)) end,
+      fn -> Enum.any?(RuntimeService.runners(), &(&1.state == :fresh and is_integer(&1.pid))) end,
       60_000,
       "a runner waiting for a subtree"
     )
 
-    stopped =
+    waiting =
       for %{id: id, pid: os_pid, state: state} <- RuntimeService.runners(),
-          state in [:fresh, :idle] and os_pid > 0,
-          into: %{},
-          do: {id, os_pid}
+          state in [:fresh, :idle] and is_integer(os_pid),
+          do: id
 
-    on_exit(fn -> for {_id, os_pid} <- stopped, do: signal("CONT", os_pid) end)
-    for {_id, os_pid} <- stopped, do: {_, 0} = signal("STOP", os_pid)
-    stopped
+    for id <- waiting, into: %{}, do: {id, RuntimeService.stop_runner!(id)}
   end
 
   defp input(fixture), do: Jason.encode!(fixture.input)
