@@ -765,7 +765,8 @@ defmodule Arca.CredentialIssuanceTest do
     %{
       name: "glass-hook-#{n}",
       slug: "wh_glass_#{n}",
-      target_ref: "reagent:local.hook-target:1.0.0",
+      target_ref: "r:local.hook-target:1.0.0",
+      function: "api#handle",
       secret_encrypted: "sealed-secret-#{n}",
       athanor_id: athanor_id,
       profile_id: "prof_fixture",

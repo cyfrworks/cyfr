@@ -29,10 +29,10 @@ defmodule Arca.ExecutionAttemptsClaimTest do
         Map.merge(
           %{
             id: "exec_claim_#{System.unique_integer([:positive])}",
-            reference: "catalyst:local.claim:0.1.0",
+            reference: "r:local.claim:0.1.0",
             user_id: actor.user_id,
             athanor_id: actor.athanor_id,
-            component_type: "catalyst",
+            function: "api#run",
             input: "{}",
             origin: :programmatic
           },
@@ -369,7 +369,7 @@ defmodule Arca.ExecutionAttemptsClaimTest do
   end
 
   test "a turn root's attempt is never claimed, so no runner holds it", %{actor: actor} do
-    {_execution, attempt} = admit!(actor, %{kind: "turn", component_type: "agent"})
+    {_execution, attempt} = admit!(actor, %{kind: "turn", function: nil})
 
     assert claimed_by(attempt.attempt) == nil
     refute ExecutionAttempts.held?(actor, attempt.attempt, 1, Prima.Boot.id())

@@ -1989,8 +1989,8 @@ defmodule Arca.TurnStorage do
   attempt, budget and pins (`:root_execution_id`, `:attempt`,
   `:budget_id`, `:profile_id`, `:consent_id`, `:agent_revision_digest`,
   `:agent_capability_digest`), its recovery limit (`:recovery_limit`, a
-  positive count, required), the brain it runs on when it asks a catalyst
-  brain's model (`:catalyst_ref`, `:brain_profile_id` and
+  positive count, required), the brain it runs on when it asks a
+  reagent brain's model (`:brain_ref`, `:brain_profile_id` and
   `:brain_consent_id`, all three or none: the release and the brain's own
   grant, written here and nowhere else), and the consumption boundary set
   to the highest seq the turn may read now.
@@ -2058,14 +2058,14 @@ defmodule Arca.TurnStorage do
 
   def start(%Prima.Actor{}, _turn_id, _attrs), do: {:error, :no_athanor}
 
-  # The brain a turn pins with its start: a catalyst release with the
+  # The brain a turn pins with its start: a reagent release with the
   # brain's own grant, all three or none.
-  defp brain_pin!(%{catalyst_ref: ref, brain_profile_id: profile, brain_consent_id: consent})
+  defp brain_pin!(%{brain_ref: ref, brain_profile_id: profile, brain_consent_id: consent})
        when is_binary(ref) and is_binary(profile) and is_binary(consent),
-       do: [catalyst_ref: ref, brain_profile_id: profile, brain_consent_id: consent]
+       do: [brain_ref: ref, brain_profile_id: profile, brain_consent_id: consent]
 
   defp brain_pin!(attrs) do
-    if Enum.any?([:catalyst_ref, :brain_profile_id, :brain_consent_id], &Map.has_key?(attrs, &1)),
+    if Enum.any?([:brain_ref, :brain_profile_id, :brain_consent_id], &Map.has_key?(attrs, &1)),
       do: Arca.Repo.rollback(:illegal_transition),
       else: []
   end

@@ -109,7 +109,7 @@ defmodule Arca.StorageGCTest do
     prev_seed = Application.fetch_env!(:arca, :seed_path)
     prev_adapter = Application.get_env(:arca, :storage_adapter)
 
-    File.mkdir_p!(Path.join(base, "seed/components"))
+    File.mkdir_p!(Path.join(base, "seed/entries"))
     Application.put_env(:arca, :base_path, Path.join(base, "data"))
     Application.put_env(:arca, :seed_path, Path.join(base, "seed"))
     Application.put_env(:arca, :storage_adapter, Adapter)
@@ -128,7 +128,7 @@ defmodule Arca.StorageGCTest do
     actor = Arca.Test.Actor.local()
     name = "gc-#{System.unique_integer([:positive])}"
 
-    {:ok, actor: actor, unit: ["components", "catalysts", "local", name, "1.0.0"]}
+    {:ok, actor: actor, unit: ["entries", "local", "r", name, "1.0.0"]}
   end
 
   # ---------------------------------------------------------------------------

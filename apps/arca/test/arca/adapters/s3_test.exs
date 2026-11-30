@@ -94,44 +94,44 @@ defmodule Arca.Adapters.S3Test do
       assert auth =~ "AKIATEST"
     end
 
-    test "component paths key inside the athanor's components subtree", %{actor: actor} do
+    test "entry paths key inside the athanor's entries subtree", %{actor: actor} do
       assert :ok =
                S3.put(
                  actor,
-                 ["components", "catalysts", "x.wasm"],
+                 ["entries", "local", "r", "x.wasm"],
                  "wasm-bytes"
                )
 
       assert_received {:req, "PUT", path, _headers, _body}
-      assert path == "/test-bucket/athanors/ath_test/components/catalysts/x.wasm"
+      assert path == "/test-bucket/athanors/ath_test/entries/local/r/x.wasm"
     end
 
     test "an athanor named after a reserved root keys under athanors/, not the root", %{
       actor: actor
     } do
-      # An athanor id literally "components" must not collide with a global
+      # An athanor id literally "entries" must not collide with a global
       # root: every tenant key lives under the disjoint athanors/ root.
-      odd_actor = %{actor | athanor_id: "components"}
+      odd_actor = %{actor | athanor_id: "entries"}
       assert :ok = S3.put(odd_actor, ["data", "b.json"], "{}")
 
       assert_received {:req, "PUT", path, _headers, _body}
-      assert path == "/test-bucket/athanors/components/data/b.json"
+      assert path == "/test-bucket/athanors/entries/data/b.json"
     end
 
     test "seed media never reaches the bucket", %{actor: actor} do
       assert_raise ArgumentError, ~r/seed media/, fn ->
         S3.put(
           actor,
-          ["seed", "components", "catalysts", "x.wasm"],
+          ["seed", "entries", "local", "r", "x.wasm"],
           "wasm-bytes"
         )
       end
     end
 
-    test "the bare components root is the actor's athanor's subtree", %{actor: actor} do
-      # No raise — the root maps under athanors/{actor}/components like any
+    test "the bare entries root is the actor's athanor's subtree", %{actor: actor} do
+      # No raise — the root maps under athanors/{actor}/entries like any
       # other tenant path (this stub's listing answer is irrelevant here).
-      _ = S3.list_recursive(actor, ["components"])
+      _ = S3.list_recursive(actor, ["entries"])
       assert_received {:req, "GET", _path, _headers, _body}
     end
 
@@ -589,12 +589,12 @@ defmodule Arca.Adapters.S3Test do
     test "seed media never reaches the bucket", %{actor: actor} do
       for call <- [
             fn ->
-              S3.put_if_none_match(actor, ["seed", "components", "x"], "x")
+              S3.put_if_none_match(actor, ["seed", "entries", "x"], "x")
             end,
             fn ->
               S3.put_if_match(
                 actor,
-                ["seed", "components", "x"],
+                ["seed", "entries", "x"],
                 "x",
                 ~s("e")
               )
@@ -857,7 +857,7 @@ defmodule Arca.Adapters.S3Test do
   end
 
   describe "component-prefix walks" do
-    test "list_recursive returns logical leaves for an athanor's components subtree", %{
+    test "list_recursive returns logical leaves for an athanor's entries subtree", %{
       actor: actor
     } do
       # The roster-driven tincture scan and the auto-indexer walk exactly
@@ -868,8 +868,8 @@ defmodule Arca.Adapters.S3Test do
       <?xml version="1.0" encoding="UTF-8"?>
       <ListBucketResult>
         <IsTruncated>false</IsTruncated>
-        <Contents><Key>athanors/ath_test/components/tinctures/local/dash/1.0.0/cyfr-manifest.json</Key></Contents>
-        <Contents><Key>athanors/ath_test/components/tinctures/local/dash/1.0.0/index.html</Key></Contents>
+        <Contents><Key>athanors/ath_test/entries/local/t/dash/1.0.0/cyfr-manifest.json</Key></Contents>
+        <Contents><Key>athanors/ath_test/entries/local/t/dash/1.0.0/index.html</Key></Contents>
       </ListBucketResult>
       """
 
@@ -879,26 +879,26 @@ defmodule Arca.Adapters.S3Test do
       end)
 
       assert {:ok, leaves} =
-               S3.list_recursive(actor, ["components", "tinctures"])
+               S3.list_recursive(actor, ["entries", "local", "t"])
 
       assert Enum.sort(leaves) == [
-               ["components", "tinctures", "local", "dash", "1.0.0", "cyfr-manifest.json"],
-               ["components", "tinctures", "local", "dash", "1.0.0", "index.html"]
+               ["entries", "local", "t", "dash", "1.0.0", "cyfr-manifest.json"],
+               ["entries", "local", "t", "dash", "1.0.0", "index.html"]
              ]
 
       assert_received {:req, "GET", _, query}
-      assert URI.decode_query(query)["prefix"] =~ "athanors/ath_test/components/tinctures"
+      assert URI.decode_query(query)["prefix"] =~ "athanors/ath_test/entries/local/t"
     end
 
-    test "usage sums sizes under the athanor's components subtree", %{actor: actor} do
+    test "usage sums sizes under the athanor's entries subtree", %{actor: actor} do
       parent = self()
 
       listing = """
       <?xml version="1.0" encoding="UTF-8"?>
       <ListBucketResult>
         <IsTruncated>false</IsTruncated>
-        <Contents><Key>athanors/ath_test/components/catalysts/local/x/1.0.0/catalyst.wasm</Key><Size>7</Size></Contents>
-        <Contents><Key>athanors/ath_test/components/catalysts/local/x/1.0.0/cyfr-manifest.json</Key><Size>5</Size></Contents>
+        <Contents><Key>athanors/ath_test/entries/local/r/x/1.0.0/reagent.wasm</Key><Size>7</Size></Contents>
+        <Contents><Key>athanors/ath_test/entries/local/r/x/1.0.0/cyfr-manifest.json</Key><Size>5</Size></Contents>
       </ListBucketResult>
       """
 
@@ -907,10 +907,10 @@ defmodule Arca.Adapters.S3Test do
         Plug.Conn.send_resp(conn, 200, listing)
       end)
 
-      assert {:ok, %{files: 2, bytes: 12}} = S3.usage(actor, ["components"])
+      assert {:ok, %{files: 2, bytes: 12}} = S3.usage(actor, ["entries"])
 
       assert_received {:req, "GET", _, query}
-      assert URI.decode_query(query)["prefix"] =~ "athanors/ath_test/components"
+      assert URI.decode_query(query)["prefix"] =~ "athanors/ath_test/entries"
     end
   end
 

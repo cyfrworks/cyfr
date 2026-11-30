@@ -3,7 +3,12 @@
 
 defmodule Arca.Schemas.Component do
   @moduledoc """
-  Ecto schema for the `components` table (backs `Arca.ComponentStorage`).
+  Ecto schema for the `entries` table (backs `Arca.ComponentStorage`):
+  one entry of the Compendium, keyed by its publisher, kind, name and
+  version. `kind` is the kind's letter (`Prima.ComponentRef.kinds/0`).
+  `functions` and `imports` are a reagent's JSON functions document
+  (`Prima.JsonForm`) and the JSON list of its top-level import names
+  (`Prima.Wasm`), each null for a tincture.
 
   `inserted_at` and `updated_at` use `:utc_datetime_usec`, returning
   `DateTime` values on both adapters.
@@ -15,10 +20,10 @@ defmodule Arca.Schemas.Component do
 
   @type t :: %__MODULE__{}
 
-  schema "components" do
+  schema "entries" do
     field :name, :string
     field :version, :string
-    field :component_type, :string
+    field :kind, :string
     field :description, :string
     field :tags, :string
     field :category, :string
@@ -27,6 +32,8 @@ defmodule Arca.Schemas.Component do
     field :release_digest, :string
     field :size, :integer
     field :exports, :string
+    field :functions, :string
+    field :imports, :string
     field :manifest, :string
     field :publisher, :string
     field :publisher_id, :string

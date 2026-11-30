@@ -36,8 +36,8 @@ defmodule Arca.ExpiredRemoverTest do
   alias Arca.Storage.UnitLocator
   alias Arca.StorageUnits
 
-  @unit ["components", "catalysts", "local", "expired-remover", "1.0.0"]
-  @wasm @unit ++ ["catalyst.wasm"]
+  @unit ["entries", "local", "r", "expired-remover", "1.0.0"]
+  @wasm @unit ++ ["reagent.wasm"]
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -66,8 +66,8 @@ defmodule Arca.ExpiredRemoverTest do
       @unit,
       {:files,
        [
-         {["cyfr-manifest.json"], ~s({"type":"catalyst","v":#{version}})},
-         {["catalyst.wasm"], "V#{version}"}
+         {["cyfr-manifest.json"], ~s({"v":#{version}})},
+         {["reagent.wasm"], "V#{version}"}
        ]},
       [cap: :exempt] ++ opts
     )

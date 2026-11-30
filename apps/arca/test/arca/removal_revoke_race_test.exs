@@ -26,7 +26,7 @@ defmodule Arca.RemovalRevokeRaceTest do
 
   setup do
     actor = Arca.Test.Actor.local()
-    source = "reagent:local.removal-race-#{System.unique_integer([:positive])}"
+    source = "r:local.removal-race-#{System.unique_integer([:positive])}"
 
     {:ok, profile} =
       unboxed(fn ->

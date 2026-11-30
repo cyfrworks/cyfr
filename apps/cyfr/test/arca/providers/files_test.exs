@@ -201,7 +201,7 @@ defmodule Arca.Providers.FilesTest do
     assert {:ok, %{entries: folders}} =
              Sanctum.Gate.call_external("file", ctx, %{"action" => "list"})
 
-    assert Enum.map(folders, & &1.name) == ~w(data aqua components threads notes)
+    assert Enum.map(folders, & &1.name) == ~w(data aqua entries threads notes)
 
     assert {:ok, %{written: "data/hello.txt", size: 5}} =
              Sanctum.Gate.call_external("file", ctx, %{
@@ -417,7 +417,7 @@ defmodule Arca.Providers.FilesTest do
   # An owner authority whose ingress edge names `tools`, under the platform
   # ceiling: everything a chain could be granted.
   defp granting_authority(tools) do
-    node = "formula:local.files-test"
+    node = "r:local.files-test"
 
     graph = %{
       "canonical" => "jcs-1",
@@ -732,7 +732,7 @@ defmodule Arca.Providers.FilesTest do
 
       assert message =~ "You share no thread with #{stranger.id}"
 
-      for outside <- ["notes/n.md", "components/reagents/local/x/0.1.0/x.wasm"] do
+      for outside <- ["notes/n.md", "entries/local/r/x/0.1.0/x.wasm"] do
         assert {:error, {:invalid_argument, message}} = offer(sender, [outside], recipient.id)
 
         assert message ==
@@ -744,15 +744,15 @@ defmodule Arca.Providers.FilesTest do
 
       assert {:ok, %{offer_id: offer_id}} = offer(sender, ["data/docs/a.txt"], recipient.id)
 
-      # Into components/: refused, the offer still open.
+      # Into entries/: refused, the offer still open.
       assert {:error, {:invalid_argument, message}} =
                call(recipient, %{
                  "action" => "accept",
                  "offer_id" => offer_id,
-                 "folder" => "components/reagents"
+                 "folder" => "entries/local"
                })
 
-      assert message =~ "'components/reagents' is not a folder under data/"
+      assert message =~ "'entries/local' is not a folder under data/"
 
       # The sender declines nothing: withdrawing is theirs. The recipient
       # withdraws nothing: declining is theirs.

@@ -40,7 +40,7 @@ defmodule Arca.ExecutionPayloadsTest do
           root_execution_id: id,
           athanor_id: actor.athanor_id,
           user_id: actor.user_id,
-          reference: "reagent:local.pay:0.1.0",
+          reference: "r:local.pay:0.1.0",
           status: "completed",
           started_at: now,
           current_attempt: "att_#{id}"

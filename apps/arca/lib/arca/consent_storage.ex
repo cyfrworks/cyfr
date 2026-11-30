@@ -1303,7 +1303,7 @@ defmodule Arca.ConsentStorage do
   @doc """
   Whether any default owner profile of the name-level `source_ref` in the
   actor's athanor was ever revoked by its person. Once a person has said
-  no to a component's default grant, only that person's own consent grants
+  no to an entry's default grant, only that person's own consent grants
   it again; CYFR never does it for them, however many removals and
   installs follow. A source whose default profiles were revoked only by
   removals is not. No order is read: the answer is whether such a row
@@ -1334,7 +1334,7 @@ defmodule Arca.ConsentStorage do
   of it stands, whatever its status or label and however many (several
   are an ambiguity, never an absence); else the cause of the owner
   profile that ended last, `:person` when its person revoked it and
-  `:removal` when a removal of its component took it; `:never` when none
+  `:removal` when a removal of its entry took it; `:never` when none
   was ever granted. "Last" is the latest revocation written, the row's
   `updated_at`, then its id. This is the present absence's cause alone:
   whether its person ever refused a default grant of it, which decides

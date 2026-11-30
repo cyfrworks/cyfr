@@ -61,7 +61,6 @@ defmodule Arca.TurnTransitionContractTest do
             reference: "agent:local.aqua",
             user_id: actor.user_id,
             athanor_id: actor.athanor_id,
-            component_type: "agent",
             kind: "turn",
             turn_id: turn_id,
             profile_id: "prof_root",
@@ -269,10 +268,18 @@ defmodule Arca.TurnTransitionContractTest do
                TurnStorage.start(
                  actor,
                  turn.id,
-                 start_attrs(turn, root, %{catalyst_ref: "cat@1", brain_profile_id: "prof_brain"})
+                 start_attrs(turn, root, %{
+                   brain_ref: "r:local.openai:2.0.0",
+                   brain_profile_id: "prof_brain"
+                 })
                )
 
-      pin = %{catalyst_ref: "cat@1", brain_profile_id: "prof_brain", brain_consent_id: "con_one"}
+      pin = %{
+        brain_ref: "r:local.openai:2.0.0",
+        brain_profile_id: "prof_brain",
+        brain_consent_id: "con_one"
+      }
+
       {:ok, started} = TurnStorage.start(actor, turn.id, start_attrs(turn, root, pin))
       assert Map.take(started, Map.keys(pin)) == pin
 
@@ -760,10 +767,10 @@ defmodule Arca.TurnTransitionContractTest do
       {:ok, row} =
         Arca.Test.Writers.record_start(%{
           id: "exec_writer_#{System.unique_integer([:positive])}",
-          reference: "reagent:local.test:1.0.0",
+          reference: "r:local.test:1.0.0",
           user_id: actor.user_id,
           athanor_id: actor.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           started_at: DateTime.utc_now(),
           status: "running"
         })
@@ -797,10 +804,10 @@ defmodule Arca.TurnTransitionContractTest do
         Arca.Execution.admit(
           %{
             id: "exec_child_#{System.unique_integer([:positive])}",
-            reference: "reagent:local.test:1.0.0",
+            reference: "r:local.test:1.0.0",
             user_id: actor.user_id,
             athanor_id: actor.athanor_id,
-            component_type: "reagent",
+            function: "api#run",
             parent_execution_id: root.execution.id,
             root_execution_id: root.execution.id
           },
@@ -825,10 +832,10 @@ defmodule Arca.TurnTransitionContractTest do
                Arca.Execution.admit(
                  %{
                    id: "exec_sched_#{System.unique_integer([:positive])}",
-                   reference: "reagent:local.test:1.0.0",
+                   reference: "r:local.test:1.0.0",
                    user_id: actor.user_id,
                    athanor_id: actor.athanor_id,
-                   component_type: "reagent",
+                   function: "api#run",
                    schedule_id: "sched_x",
                    origin: :schedule
                  },

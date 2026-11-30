@@ -26,32 +26,45 @@ defmodule Arca.ExecutionTest do
         athanor_id: @athanor,
         started_at: DateTime.utc_now(),
         status: "running",
-        component_type: "reagent"
+        function: "api#run"
       }
 
       changeset = Row.start_changeset(attrs)
       assert changeset.valid?
     end
 
-    test "requires an explicit component_type and rejects non-executable types" do
+    test "a reagent's run names the function it calls, canonically, and a turn or a tool call names none" do
       base = %{
-        id: "exec_type_check",
-        root_execution_id: "exec_type_check",
-        reference: ~s({"local": "./test.wasm"}),
+        id: "exec_function_check",
+        root_execution_id: "exec_function_check",
+        reference: "r:local.test:1.0.0",
         user_id: "user_abc",
         athanor_id: @athanor,
         started_at: DateTime.utc_now(),
         status: "running"
       }
 
-      # No silent "reagent" default — the writer must state the type.
+      # A row is a reagent's run unless it says otherwise, and that run
+      # must name its function.
       refute Row.start_changeset(base).valid?
+      assert {"can't be blank", _} = Row.start_changeset(base).errors[:function]
 
-      # Tinctures are browser-side and never execute through the runtime.
-      refute Row.start_changeset(Map.put(base, :component_type, "tincture")).valid?
+      for function <- ["api#run", "model:chat/chat@1.0.0#chat", "run"] do
+        assert Row.start_changeset(Map.put(base, :function, function)).valid?, function
+      end
 
-      for type <- Prima.ComponentRef.executable_types() do
-        assert Row.start_changeset(Map.put(base, :component_type, type)).valid?
+      for function <- ["api#read_text", "api#", "#run", "api run"] do
+        changeset = Row.start_changeset(Map.put(base, :function, function))
+        refute changeset.valid?, function
+        assert {"is not a canonical function name", _} = changeset.errors[:function]
+      end
+
+      for kind <- ["turn", "tool_call"] do
+        assert Row.start_changeset(Map.put(base, :kind, kind)).valid?, kind
+
+        changeset = Row.start_changeset(Map.merge(base, %{kind: kind, function: "api#run"}))
+        refute changeset.valid?, kind
+        assert {"is named only by a reagent's run", _} = changeset.errors[:function]
       end
     end
 
@@ -59,12 +72,12 @@ defmodule Arca.ExecutionTest do
       attrs = %{
         id: "exec_caller",
         root_execution_id: "exec_caller",
-        reference: "catalyst:local.test:1.0.0",
+        reference: "r:local.test:1.0.0",
         user_id: "user_abc",
         athanor_id: @athanor,
         started_at: DateTime.utc_now(),
         status: "running",
-        component_type: "catalyst"
+        function: "api#run"
       }
 
       for absent <- [attrs, Map.put(attrs, :caller, nil)] do
@@ -100,7 +113,8 @@ defmodule Arca.ExecutionTest do
         user_id: "user_abc",
         athanor_id: @athanor,
         started_at: DateTime.utc_now(),
-        status: "running"
+        status: "running",
+        function: "api#run"
       }
 
       changeset = Row.start_changeset(attrs)
@@ -116,7 +130,7 @@ defmodule Arca.ExecutionTest do
         athanor_id: @athanor,
         started_at: DateTime.utc_now(),
         status: "running",
-        component_type: "reagent"
+        function: "api#run"
       }
 
       changeset = Row.start_changeset(attrs)
@@ -131,7 +145,8 @@ defmodule Arca.ExecutionTest do
         user_id: "user_abc",
         athanor_id: @athanor,
         started_at: DateTime.utc_now(),
-        status: "running"
+        status: "running",
+        function: "api#run"
       }
 
       changeset = Row.start_changeset(attrs)
@@ -147,7 +162,8 @@ defmodule Arca.ExecutionTest do
         user_id: "user_abc",
         athanor_id: @athanor,
         started_at: DateTime.utc_now(),
-        status: "invalid_status"
+        status: "invalid_status",
+        function: "api#run"
       }
 
       changeset = Row.start_changeset(attrs)
@@ -155,7 +171,7 @@ defmodule Arca.ExecutionTest do
       assert {:status, _} = hd(changeset.errors)
     end
 
-    test "validates component_type inclusion" do
+    test "validates kind inclusion" do
       attrs = %{
         id: "exec_test123",
         root_execution_id: "exec_test123",
@@ -164,12 +180,12 @@ defmodule Arca.ExecutionTest do
         athanor_id: @athanor,
         started_at: DateTime.utc_now(),
         status: "running",
-        component_type: "invalid_type"
+        kind: "component"
       }
 
       changeset = Row.start_changeset(attrs)
       refute changeset.valid?
-      assert {:component_type, _} = hd(changeset.errors)
+      assert [kind: _] = changeset.errors
     end
 
     test "accepts optional fields" do
@@ -181,14 +197,14 @@ defmodule Arca.ExecutionTest do
         athanor_id: @athanor,
         started_at: DateTime.utc_now(),
         status: "running",
-        component_type: "catalyst",
+        function: "api#run",
         component_digest: "sha256:abc123",
         input_hash: "def456"
       }
 
       changeset = Row.start_changeset(attrs)
       assert changeset.valid?
-      assert Ecto.Changeset.get_field(changeset, :component_type) == "catalyst"
+      assert Ecto.Changeset.get_field(changeset, :function) == "api#run"
       assert Ecto.Changeset.get_field(changeset, :component_digest) == "sha256:abc123"
     end
   end
@@ -202,12 +218,12 @@ defmodule Arca.ExecutionTest do
       {:ok, _row} =
         Arca.Test.Writers.record_start(%{
           id: id,
-          reference: "catalyst:local.call:1.0.0",
+          reference: "r:local.call:1.0.0",
           user_id: "user_test",
           athanor_id: @athanor,
           started_at: DateTime.utc_now(),
           status: "running",
-          component_type: "catalyst",
+          function: "api#run",
           call_id: "call_admitting"
         })
 
@@ -222,10 +238,10 @@ defmodule Arca.ExecutionTest do
         Map.merge(
           %{
             id: "exec_origin_#{System.unique_integer([:positive])}",
-            reference: "catalyst:local.test:1.0.0",
+            reference: "r:local.test:1.0.0",
             user_id: "user_test",
             athanor_id: @athanor,
-            component_type: "catalyst"
+            function: "api#run"
           },
           attrs
         )
@@ -389,12 +405,12 @@ defmodule Arca.ExecutionTest do
         Arca.Test.Writers.record_start(
           Map.merge(
             %{
-              reference: "catalyst:local.child:1.0.0",
+              reference: "r:local.child:1.0.0",
               user_id: "user_test",
               athanor_id: @athanor,
               started_at: DateTime.utc_now(),
               status: "running",
-              component_type: "catalyst"
+              function: "api#run"
             },
             attrs
           )
@@ -469,10 +485,10 @@ defmodule Arca.ExecutionTest do
                Execution.admit(
                  %{
                    id: orphan,
-                   reference: "catalyst:local.child:1.0.0",
+                   reference: "r:local.child:1.0.0",
                    user_id: "user_test",
                    athanor_id: @athanor,
-                   component_type: "catalyst",
+                   function: "api#run",
                    parent_execution_id: parent.id,
                    child_key: "ck_rootless"
                  },
@@ -514,10 +530,10 @@ defmodule Arca.ExecutionTest do
       Execution.admit(
         Map.merge(
           %{
-            reference: "catalyst:local.child:1.0.0",
+            reference: "r:local.child:1.0.0",
             user_id: "user_test",
             athanor_id: @athanor,
-            component_type: "catalyst"
+            function: "api#run"
           },
           attrs
         )
@@ -550,10 +566,10 @@ defmodule Arca.ExecutionTest do
       Execution.admit(
         Map.merge(
           %{
-            reference: "formula:local.tree:1.0.0",
+            reference: "r:local.tree:1.0.0",
             user_id: "user_test",
             athanor_id: @athanor,
-            component_type: "formula"
+            function: "api#run"
           },
           attrs
         ),
@@ -819,12 +835,12 @@ defmodule Arca.ExecutionTest do
       {:ok, _} =
         Arca.Test.Writers.record_start(%{
           id: foreign,
-          reference: "catalyst:local.child:1.0.0",
+          reference: "r:local.child:1.0.0",
           user_id: "user_test",
           athanor_id: "ath_other",
           started_at: DateTime.utc_now(),
           status: "running",
-          component_type: "catalyst",
+          function: "api#run",
           parent_execution_id: tree.root.id
         })
 
@@ -939,11 +955,11 @@ defmodule Arca.ExecutionTest do
           %{
             id: id,
             root_execution_id: id,
-            reference: "catalyst:local.test:1.0.0",
+            reference: "r:local.test:1.0.0",
             user_id: "user_test",
             athanor_id: @athanor,
             started_at: now,
-            component_type: "catalyst",
+            function: "api#run",
             origin: :programmatic
           },
           Arca.Test.Actor.standing(@athanor)
@@ -973,12 +989,12 @@ defmodule Arca.ExecutionTest do
       {:ok, _} =
         Arca.Test.Writers.record_start(%{
           id: id,
-          reference: "catalyst:local.test:1.0.0",
+          reference: "r:local.test:1.0.0",
           user_id: "user_test",
           athanor_id: @athanor,
           started_at: now,
           status: "running",
-          component_type: "catalyst"
+          function: "api#run"
         })
 
       # Complete it first
@@ -1026,10 +1042,10 @@ defmodule Arca.ExecutionTest do
           %{
             id: id,
             root_execution_id: id,
-            reference: "catalyst:local.test:1.0.0",
+            reference: "r:local.test:1.0.0",
             user_id: "user_test",
             athanor_id: @athanor,
-            component_type: "catalyst",
+            function: "api#run",
             origin: :programmatic
           },
           attempt: Keyword.get(opts, :attempt),
@@ -1175,12 +1191,12 @@ defmodule Arca.ExecutionTest do
         Arca.Test.Writers.record_start(%{
           id: id,
           root_execution_id: id,
-          reference: "catalyst:local.rooted:1.0.0",
+          reference: "r:local.rooted:1.0.0",
           user_id: "user_test",
           athanor_id: @athanor,
           started_at: DateTime.utc_now(),
           status: "running",
-          component_type: "catalyst",
+          function: "api#run",
           profile_id: "prof_rooted",
           consent_id: "consent-rooted-1"
         })
@@ -1205,12 +1221,12 @@ defmodule Arca.ExecutionTest do
             %{
               id: id,
               root_execution_id: id,
-              reference: "catalyst:local.usage:1.0.0",
+              reference: "r:local.usage:1.0.0",
               user_id: "user_test",
               athanor_id: @athanor,
               started_at: DateTime.utc_now(),
               status: "running",
-              component_type: "catalyst"
+              function: "api#run"
             },
             attrs
           )
@@ -1243,7 +1259,7 @@ defmodule Arca.ExecutionTest do
 
       assert %{id: id, root_execution_id: id, origin: "schedule", schedule_id: "sch_1"} = newest
       assert id == second.id
-      assert %{id: id, origin: "interactive", kind: "component", status: "running"} = oldest
+      assert %{id: id, origin: "interactive", kind: "reagent", status: "running"} = oldest
       assert id == first.id
       assert DateTime.compare(oldest.started_at, earlier) == :eq
       assert is_nil(oldest.completed_at)
@@ -1320,8 +1336,8 @@ defmodule Arca.ExecutionTest do
           athanor_id: @athanor,
           name: "start-claimant-#{System.unique_integer([:positive])}",
           cron_expression: "0 * * * *",
-          reference: "reagent:local.test:1.0.0",
-          resolved_reference: "reagent:local.test:1.0.0",
+          reference: "r:local.test:1.0.0",
+          resolved_reference: "r:local.test:1.0.0",
           profile_id: "prof_test",
           cap: 1_000
         })
@@ -1359,10 +1375,10 @@ defmodule Arca.ExecutionTest do
                  %{
                    id: execution_id,
                    root_execution_id: execution_id,
-                   reference: "reagent:local.test:1.0.0",
+                   reference: "r:local.test:1.0.0",
                    user_id: actor.user_id,
                    athanor_id: @athanor,
-                   component_type: "reagent",
+                   function: "api#run",
                    schedule_id: schedule.id,
                    origin: :schedule
                  },
@@ -1530,10 +1546,10 @@ defmodule Arca.ExecutionTakeoverTest do
           %{
             id: execution_id,
             root_execution_id: execution_id,
-            reference: "catalyst:local.markets:1.0.0",
+            reference: "r:local.markets:1.0.0",
             user_id: actor.user_id,
             athanor_id: athanor,
-            component_type: "catalyst",
+            function: "api#run",
             schedule_id: feed.id,
             origin: :schedule
           },
@@ -1568,8 +1584,8 @@ defmodule Arca.ExecutionTakeoverTest do
       Prima.Feed.Binding.validate(%{
         "name" => "feed-#{System.unique_integer([:positive])}",
         "label" => "A feed",
-        "reference" => "catalyst:local.markets",
-        "operation" => "quote",
+        "reference" => "r:local.markets",
+        "function" => "api#quote",
         "args" => %{},
         "interval_minutes" => 5,
         "result_shape" => %{"type" => "json"},
@@ -1579,7 +1595,7 @@ defmodule Arca.ExecutionTakeoverTest do
     {:ok, feed} =
       CronSchedule.create_feed(actor, %{
         binding: binding,
-        resolved_reference: "catalyst:local.markets:1.0.0",
+        resolved_reference: "r:local.markets:1.0.0",
         profile_id: "prof_test",
         cap: 10
       })
@@ -1839,10 +1855,10 @@ defmodule Arca.ExecutionSeedLockOrderTest do
       Map.merge(
         %{
           id: id,
-          reference: "catalyst:local.seed:1.0.0",
+          reference: "r:local.seed:1.0.0",
           user_id: "user_test",
           athanor_id: athanor,
-          component_type: "catalyst",
+          function: "api#run",
           origin: :programmatic
         },
         lineage

@@ -457,14 +457,14 @@ defmodule Arca.Adapters.LocalTest do
             fn ->
               Local.put_if_none_match(
                 actor,
-                ["seed", "components", "x.txt"],
+                ["seed", "entries", "x.txt"],
                 "x"
               )
             end,
             fn ->
               Local.put_if_match(
                 actor,
-                ["seed", "components", "x.txt"],
+                ["seed", "entries", "x.txt"],
                 "x",
                 "p"
               )
@@ -699,12 +699,12 @@ defmodule Arca.Adapters.LocalTest do
   describe "seed writes" do
     test "every mutating callback refuses seed paths outright", %{actor: actor} do
       for call <- [
-            fn -> Local.put(actor, ["seed", "components", "x.txt"], "x") end,
+            fn -> Local.put(actor, ["seed", "entries", "x.txt"], "x") end,
             fn ->
-              Local.append(actor, ["seed", "components", "x.txt"], "x")
+              Local.append(actor, ["seed", "entries", "x.txt"], "x")
             end,
-            fn -> Local.delete(actor, ["seed", "components", "x.txt"]) end,
-            fn -> Local.delete_tree(actor, ["seed", "components"]) end
+            fn -> Local.delete(actor, ["seed", "entries", "x.txt"]) end,
+            fn -> Local.delete_tree(actor, ["seed", "entries"]) end
           ] do
         assert_raise ArgumentError, ~r/seed media is read-only/, call
       end
@@ -848,14 +848,14 @@ defmodule Arca.Adapters.LocalTest do
                ])
     end
 
-    test "component paths go under the actor's athanors/{athanor_id}/components", %{
+    test "entry paths go under the actor's athanors/{athanor_id}/entries", %{
       actor: actor
     } do
       path =
         Local.build_path(actor, [
-          "components",
-          "catalysts",
+          "entries",
           "local",
+          "r",
           "t",
           "1.0.0"
         ])
@@ -865,9 +865,9 @@ defmodule Arca.Adapters.LocalTest do
                  @test_base_path,
                  "athanors",
                  actor.athanor_id,
-                 "components",
-                 "catalysts",
+                 "entries",
                  "local",
+                 "r",
                  "t",
                  "1.0.0"
                ])
@@ -875,23 +875,23 @@ defmodule Arca.Adapters.LocalTest do
 
     test "the seed bundle resolves under :seed_path, never the storage root", %{actor: actor} do
       path =
-        Local.build_path(actor, ["seed", "components", "catalysts", "local"])
+        Local.build_path(actor, ["seed", "entries", "local", "r"])
 
       bundle =
-        Application.fetch_env!(:arca, :seed_path) |> Path.expand() |> Path.join("components")
+        Application.fetch_env!(:arca, :seed_path) |> Path.expand() |> Path.join("entries")
 
-      assert path == Path.join([bundle, "catalysts", "local"])
+      assert path == Path.join([bundle, "local", "r"])
       refute String.starts_with?(path, @test_base_path)
     end
 
-    test "the bare components root is the athanor's own components subtree", %{actor: actor} do
-      assert Local.build_path(actor, ["components"]) ==
-               Path.join([@test_base_path, "athanors", actor.athanor_id, "components"])
+    test "the bare entries root is the athanor's own entries subtree", %{actor: actor} do
+      assert Local.build_path(actor, ["entries"]) ==
+               Path.join([@test_base_path, "athanors", actor.athanor_id, "entries"])
     end
   end
 
   describe "usage/2" do
-    test "the empty-path walk counts the whole athanor, components included", %{actor: actor} do
+    test "the empty-path walk counts the whole athanor, entries included", %{actor: actor} do
       # The storage cap's one walk: a cap that bounds one subtree is not a
       # cap on the athanor.
       :ok = Local.put(actor, ["data", "a.txt"], "12345")
@@ -899,14 +899,14 @@ defmodule Arca.Adapters.LocalTest do
       :ok =
         Local.put(
           actor,
-          ["components", "reagents", "local", "x", "1.0.0", "reagent.wasm"],
+          ["entries", "local", "r", "x", "1.0.0", "reagent.wasm"],
           "123"
         )
 
       assert {:ok, %{files: 2, bytes: 8}} = Local.usage(actor, [])
 
       assert {:ok, %{files: 1, bytes: 3}} =
-               Local.usage(actor, ["components"])
+               Local.usage(actor, ["entries"])
     end
 
     test "a missing prefix is empty usage", %{actor: actor} do

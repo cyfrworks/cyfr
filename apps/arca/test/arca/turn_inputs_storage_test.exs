@@ -60,7 +60,6 @@ defmodule Arca.TurnInputsStorageTest do
           reference: "agent:local.aqua",
           user_id: actor.user_id,
           athanor_id: actor.athanor_id,
-          component_type: "agent",
           kind: "turn",
           turn_id: turn.id,
           origin: :interactive

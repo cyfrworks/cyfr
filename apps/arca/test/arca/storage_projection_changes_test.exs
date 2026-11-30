@@ -18,7 +18,7 @@ defmodule Arca.StorageProjectionChangesTest do
   alias Arca.Schemas.StorageProjectionChange
   alias Arca.{StorageProjectionChanges, StorageProjectionRoots, StorageUnits}
 
-  @root "components"
+  @root "entries"
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
@@ -35,7 +35,7 @@ defmodule Arca.StorageProjectionChangesTest do
     end)
 
     athanor = "ath_changes_#{System.unique_integer([:positive])}"
-    key = "catalysts/local/unit-#{System.unique_integer([:positive])}/1.0.0"
+    key = "local/r/unit-#{System.unique_integer([:positive])}/1.0.0"
     {:ok, actor: %Prima.Actor{athanor_id: athanor, user_id: "usr_changes"}, key: key}
   end
 
@@ -126,7 +126,7 @@ defmodule Arca.StorageProjectionChangesTest do
       actor: actor,
       key: key
     } do
-      ready_key = "catalysts/local/other-#{System.unique_integer([:positive])}/1.0.0"
+      ready_key = "local/r/other-#{System.unique_integer([:positive])}/1.0.0"
       ready = commit!(actor, ready_key, "rev_ready")
       :ok = StorageProjectionChanges.mark_ready(actor, @root, ready_key, ready, "rev_ready")
       pending = commit!(actor, key, "rev_pending")
@@ -279,7 +279,7 @@ defmodule Arca.StorageProjectionChangesTest do
       actor: actor,
       key: key
     } do
-      fresh_key = "catalysts/local/fresh-#{System.unique_integer([:positive])}/1.0.0"
+      fresh_key = "local/r/fresh-#{System.unique_integer([:positive])}/1.0.0"
       {:ok, stale} = StorageProjectionChanges.begin_edit(actor, @root, key)
 
       Arca.Repo.update_all(from(c in StorageProjectionChange, where: c.unit_key == ^key),
@@ -337,7 +337,7 @@ defmodule Arca.StorageProjectionChangesTest do
 
     test "prune_acknowledged_tombstones/3 takes only consumed deletion evidence, and the epoch stays",
          %{actor: actor, key: key} do
-      other = "catalysts/local/kept-#{System.unique_integer([:positive])}/1.0.0"
+      other = "local/r/kept-#{System.unique_integer([:positive])}/1.0.0"
       gone = retire!(actor, key)
       :ok = StorageProjectionChanges.mark_ready(actor, @root, key, gone, nil)
       _unconsumed = retire!(actor, other)
@@ -363,7 +363,7 @@ defmodule Arca.StorageProjectionChangesTest do
 
     test "prune_acknowledged_tombstones/3 on a dry run counts what it would take, and takes nothing",
          %{actor: actor, key: key} do
-      other = "catalysts/local/kept-#{System.unique_integer([:positive])}/1.0.0"
+      other = "local/r/kept-#{System.unique_integer([:positive])}/1.0.0"
       gone = retire!(actor, key)
       :ok = StorageProjectionChanges.mark_ready(actor, @root, key, gone, nil)
       _unconsumed = retire!(actor, other)
