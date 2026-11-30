@@ -1223,6 +1223,15 @@ class Stack(imagesuite.Stack):
         and its spaces keep the shipped settings."""
         return run("docker", "exec", "--privileged", "-u", "0", self.container, "sh", "-c", script, check=False)
 
+    def present(self, path):
+        """Whether `path` is in the container, as the observer finds it: it searches what no role's user may, a
+        person's 0700 disk and the keeper's records among it. The word its probe prints is a required reading
+        (imagesuite.required), so an observer that failed, or printed anything else, fails the proof and answers
+        neither presence nor absence."""
+        found = imagesuite.required(self.observe(f"test -e {path} && echo present || echo absent"), "present|absent",
+                                    f"the probe of {path}")
+        return found.group(0) == "present"
+
     def processes(self, target=None):
         """Every process in the container: pid, session, uids, capability sets, no_new_privs and command line."""
         script = r"""

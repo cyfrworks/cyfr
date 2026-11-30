@@ -43,7 +43,9 @@ requests signed as CYFR signs them (harness.py):
   first, a detached process among them, and then nothing of their uid
   runs; their disk and its record are gone, asked again it answers the
   same, and a new person's disk is drawn their uid. Another person's
-  program runs on through it, on their disk and record as they were.
+  session, opened after that restart, is the same session after the
+  removal, its program not initialized again, on their disk and record
+  as they were.
 - A terminal runs the program's command with the open's argv (a sign-in's
   words, `login`) on a pseudo-terminal of the open's size in its kept home,
   told the wire's terminal type in `TERM`: a run message to it is refused,
@@ -95,6 +97,8 @@ PROGRAMS = [
     probe("capped", home="kept", home_max_bytes=CAP),
     {"name": "signin", "command": SIGN_IN, "env": {}, "home": "kept"},
 ]
+# The neighbour's: a scratch program and a kept one.
+NEIGHBOUR_PROGRAMS = [probe(), probe("kept", home="kept")]
 
 
 def kept_mounts(c, owner, program, key, home_id, home):
@@ -112,13 +116,6 @@ def kept_mounts(c, owner, program, key, home_id, home):
 
 def refusal(code):
     return STATUSES[code], {"version": VERSION, "error": code}
-
-
-def home_gone(stack, home):
-    """Whether `home` is gone, from the word the observer prints: a home is inside its person's disk, 0700, which no
-    process of the container but its uid's searches."""
-    probe_home = f"test -e {home} && echo present || echo absent"
-    return imagesuite.read_word(stack.observe(probe_home), ("present", "absent"), f"the probe of {home}") == "absent"
 
 
 def sh(c, owner, script, program="probe", key="mcp", home_id=None):
@@ -150,7 +147,7 @@ def main():
         expect(c.hello()[0] == 200, "the service is greeted")
         status, answer, _ = c.sync(OWNER, PROGRAMS)
         expect(status == 200, "an owner of three kept programs is synced", answer)
-        status, answer, _ = c.sync(NEIGHBOUR, [probe(), probe("kept", home="kept")])
+        status, answer, _ = c.sync(NEIGHBOUR, NEIGHBOUR_PROGRAMS)
         expect(status == 200, "a neighbour with a scratch program and a kept one is synced", answer)
         pool = c.hello()[1]["pool"]
 
@@ -179,7 +176,7 @@ def main():
                "closing one session leaves the other running under the shared uid")
         c.close(OWNER, c.mcp(OWNER, "probe", key="b", home_id=SHARED).session)
         eventually(lambda: not stack.under_uid(a["uid"]), f"no process of uid {a['uid']} once both are closed")
-        expect(not home_gone(stack, a["home"]), "the home is still there with no process of its uid")
+        expect(stack.present(a["home"]), "the home is still there with no process of its uid")
 
         again = whoami(c, OWNER, key="a", home_id=SHARED)
         kept = sh(c, OWNER, 'cat "$HOME/kept.txt"', key="a", home_id=SHARED)
@@ -350,13 +347,13 @@ def main():
                "a retire answers the home absent", retired)
         eventually(lambda: not any("sleep 100000" in p["cmd"] for p in stack.processes()),
                    "the retired program's processes to end, a detached one included")
-        expect(home_gone(stack, retiring["home"]), "the retired home's folder is gone")
+        expect(not stack.present(retiring["home"]), "the retired home's folder is gone")
         status, answer = c.recv(OWNER, client.session, client.after, 0)
         expect(status == 200 and answer["running"] is False, "the retired home's session answers running: false",
                answer)
         survivor = whoami(c, OWNER, key="a", home_id=SHARED)
         kept = sh(c, OWNER, 'cat "$HOME/kept.txt"; their-tool', key="a", home_id=SHARED)
-        expect(survivor["pid"] == again["pid"] and survivor["uid"] == a["uid"] and not home_gone(stack, a["home"])
+        expect(survivor["pid"] == again["pid"] and survivor["uid"] == a["uid"] and stack.present(a["home"])
                and kept["stdout"] == "kept-value\nshared-tool\n",
                "retiring one row's home leaves the person's other program running, with its home, /work and the uid",
                [survivor, kept])
@@ -376,6 +373,8 @@ def main():
         expect(c.hello()[0] == 200, "the service is greeted after its restart")
         status, answer, _ = c.sync(OWNER, PROGRAMS)
         expect(status == 200, "the owner is synced again", answer)
+        status, answer, _ = c.sync(NEIGHBOUR, NEIGHBOUR_PROGRAMS)
+        expect(status == 200, "the neighbour is synced again", answer)
         back = whoami(c, OWNER, key="back", home_id=BACK)
         tool = sh(c, OWNER, "their-tool", key="back", home_id=BACK)
         expect(back["uid"] == a["uid"] and back["home"] == home_of(OWNER, BACK) and tool["stdout"] == "shared-tool\n",
@@ -383,7 +382,11 @@ def main():
                "finds the tool they installed", [back, tool])
 
         # ————— an administrator's removal of the person's disk —————
+        # The restart ended every session: the neighbour's is opened again here, and the client opens a replacement
+        # silently when a send finds it ended, so its session and its handshakes say it is the same one after.
         theirs_now = whoami(c, NEIGHBOUR, "kept", key="t", home_id=THEIRS)
+        neighbour = c.mcp(NEIGHBOUR, "kept", key="t", home_id=THEIRS)
+        opened = (neighbour.session, neighbour.initializations)
         record_of = lambda owner: f"{KEPT_ROOT}/.disks/{disk_of(owner).rsplit('/', 1)[1]}.json"  # noqa: E731
         neighbours = imagesuite.read_output(stack.observe(f"cat {record_of(NEIGHBOUR)}"), "the neighbour's record")
         sh(c, OWNER, '(trap "" TERM; exec sleep 100000) >/dev/null 2>&1 &', key="back", home_id=BACK)
@@ -394,12 +397,15 @@ def main():
         expect(not stack.under_uid(a["uid"]),
                f"no process of uid {a['uid']} outlives the removal's answer, a detached one included",
                stack.under_uid(a["uid"]))
-        left = stack.observe(f"for p in {disk_of(OWNER)} {record_of(OWNER)}; do test -e $p && echo $p; done; echo end")
-        expect(left.stdout == "end\n", "the person's disk and its record are gone", left.stdout)
-        expect(whoami(c, NEIGHBOUR, "kept", key="t", home_id=THEIRS)["pid"] == theirs_now["pid"]
+        left = [path for path in (disk_of(OWNER), record_of(OWNER)) if stack.present(path)]
+        expect(left == [], "the person's disk and its record are gone", left)
+        theirs_after = whoami(c, NEIGHBOUR, "kept", key="t", home_id=THEIRS)
+        held = (neighbour.session, neighbour.initializations)
+        expect(held == opened and theirs_after["pid"] == theirs_now["pid"]
                and imagesuite.read_output(stack.observe(f"cat {record_of(NEIGHBOUR)}"), "the neighbour's record")
-               == neighbours and not home_gone(stack, theirs_now["home"]),
-               "another person's program runs on through the removal, on their disk and record as they were")
+               == neighbours and stack.present(theirs_now["home"]),
+               "another person's session, opened after the restart, is the same session after the removal, its "
+               "program not initialized again, on their disk and record as they were", [opened, held])
         status, again, _ = c.remove_disk(OWNER["athanor"])
         expect((status, again) == (200, removed), "asked again, the removal answers the same", again)
         newcomer = owner_of("after-removal")

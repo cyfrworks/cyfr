@@ -109,9 +109,10 @@ which hold nothing of the container's /probe mount.
   charge.
 - A removal: an administrator's removal of a person's disk kills their
   VM, which stood, before anything else, its group gone, then their image
-  and record go; another person's VM, session, image and record are as
-  they were, and the pool holds that VM's reading alone. Asked again, it
-  answers the same.
+  and record go; another person's session is the same session after it,
+  its program not initialized again, in the same VM, on their image and
+  record as they were, and the pool holds that VM's reading alone. Asked
+  again, it answers the same.
 - Losses on the host's side: the VMM killed with two sessions running ends
   both, each told it ended by a signal with no exit status and no memory
   cause, the program's status naming SIGKILL; the VM is released, and the
@@ -1241,13 +1242,18 @@ def folders_in_vm(image):
 
 def removal_in_vm(image):
     """An administrator's removal of a person's disk ends their VM, which stood, before their image and record go, and
-    another person's VM, session, image, record and charge are as they were."""
+    another person's VM, session, image, record and charge are as they were: their session is the same one, which a
+    boot identity alone, shared by every session of their VM, does not say."""
     stack = wall_stack("removal", image)
     owner, other = owner_of("vm-removed"), owner_of("vm-other")
     try:
         up_wall(stack)
         c = synced(stack, [(owner, [vm_probe()]), (other, [vm_probe()])])
         theirs = boot_id(c, other)
+        # The client opens a replacement silently when a send finds its session ended: its session and its handshakes
+        # say the other person's is the same one after the removal.
+        neighbour = c.mcp(other, "probe", key="k", home_id=row_of(other))
+        opened = (neighbour.session, neighbour.initializations)
         mine = boot_id(c, owner)
         record, their_record = disk_record(stack, owner), disk_record(stack, other)
         their_image, _ = image_stat(stack, other)
@@ -1259,16 +1265,18 @@ def removal_in_vm(image):
                "an administrator's removal of the person's disk answers it removed", removed)
         expect(list(vmms(stack).values()) == [their_record["uid"]] and group_gone(stack, record["uid"]),
                "the person's VMM is gone with its group before the answer, another person's runs", vmms(stack))
-        left = stack.observe(f"for p in {image_of(owner)} {disk_of(owner)} {KEPT_ROOT}/.disks/{person_of(owner)}.json; "
-                             "do test -e $p && echo $p; done; echo end")
-        expect(left.stdout == "end\n", "the person's image and record are gone, and no disk folder stands",
-               left.stdout)
+        left = [path for path in (image_of(owner), disk_of(owner), f"{KEPT_ROOT}/.disks/{person_of(owner)}.json")
+                if stack.present(path)]
+        expect(left == [], "the person's image and record are gone, and no disk folder stands", left)
         after, _ = image_stat(stack, other)
-        expect(boot_id(c, other) == theirs and disk_record(stack, other) == their_record
+        theirs_after = boot_id(c, other)
+        held = (neighbour.session, neighbour.initializations)
+        expect(held == opened and theirs_after == theirs and disk_record(stack, other) == their_record
                and (after["inode"], after["uid"], after["mode"]) == (their_image["inode"], their_image["uid"],
                                                                       their_image["mode"]),
-               "another person's session runs on in its VM, on their image and record as they were",
-               [after, their_image])
+               "another person's session is the same session after the removal, its program not initialized again, "
+               "in its VM, on their image and record as they were", [opened, held, theirs, theirs_after, after,
+                                                                     their_image])
         charged_at_reading(stack, their_record["uid"], "the pool to hold another person's VM's reading alone")
         status, again, _ = c.remove_disk(owner["athanor"])
         expect((status, again) == (200, removed), "asked again, the removal answers the same", again)
