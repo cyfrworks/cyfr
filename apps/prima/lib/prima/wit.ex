@@ -44,34 +44,6 @@ defmodule Prima.WIT do
     @external_resource file
   end
 
-  # An edited file recompiles this module through its @external_resource,
-  # but a file added under wit/ is none yet. Every directory under each
-  # type's folder is a resource too: adding a file, or a directory, changes
-  # the mtime of the directory it lands in, so Mix recompiles the module and
-  # neither the release nor what is generated from it (`mix
-  # cyfr.gen.builder_sources`) keeps an embed without the new file.
-  # arca:bypass-ok=C — compile-time listing of the tracked wit/ tree.
-  @watched for(
-             type <- Prima.ComponentRef.executable_types(),
-             dir <- [
-               Path.join(@wit_root, type) | Path.wildcard(Path.join([@wit_root, type, "**"]))
-             ],
-             # arca:bypass-ok=C — compile-time listing of the tracked wit/ tree.
-             File.dir?(dir),
-             do: dir
-           )
-           |> Enum.uniq()
-           |> Enum.sort()
-
-  for dir <- @watched do
-    @external_resource dir
-  end
-
-  @doc false
-  # The directories this module recompiles on, as its body listed them.
-  @spec watched() :: [Path.t()]
-  def watched, do: @watched
-
   @wit_files Map.new(wit_entries, fn {type, type_dir, files} ->
                {type,
                 Enum.map(files, fn file ->
