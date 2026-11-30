@@ -270,6 +270,13 @@ defmodule PrismWeb.SystemLayerRestoreTest do
                profile.source_ref
              )
 
+      # What runs is what the grant was given to, never the grant.
+      assert has_element?(
+               view,
+               ~s([aria-labelledby$="-profiles"] p),
+               "Each grant asks for your consent again before what it was given to runs."
+             )
+
       consent =
         PrismWeb.Focus.path(
           athanor,

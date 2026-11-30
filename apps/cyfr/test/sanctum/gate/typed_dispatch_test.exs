@@ -44,7 +44,7 @@ defmodule Sanctum.Gate.TypedDispatchTest do
   # An in-chain call comes from a real execution's attempt, which the host
   # names in its lineage.
   defp chain(ctx, args, authority, opts \\ []) do
-    opts = Keyword.put_new_lazy(opts, :lineage, fn -> caller!(ctx) end)
+    opts = Keyword.put_new_lazy(opts, :lineage, fn -> caller!(ctx, authority) end)
 
     Sanctum.Gate.call_in_chain(
       "typed_probe",
@@ -55,8 +55,11 @@ defmodule Sanctum.Gate.TypedDispatchTest do
     )
   end
 
-  defp caller!(ctx),
-    do: ctx |> Cyfr.Test.AttemptFixtures.lineage!() |> Map.take([:parent_execution_id, :attempt])
+  defp caller!(ctx, authority),
+    do:
+      ctx
+      |> Cyfr.Test.AttemptFixtures.lineage!(%{authority: authority})
+      |> Map.take([:parent_execution_id, :attempt])
 
   test "console, wire and in-chain calls refuse the same invalid values", %{
     ctx: ctx,
@@ -180,7 +183,11 @@ defmodule Sanctum.Gate.TypedDispatchTest do
     Catalog.with_providers([Probe.Typed], fn ->
       args = %{"action" => "empty", "parent_execution_id" => "forged", "attempt" => "forged"}
 
-      lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx, %{root_execution_id: "host-root"})
+      lineage =
+        Cyfr.Test.AttemptFixtures.lineage!(ctx, %{
+          root_execution_id: "host-root",
+          authority: authority
+        })
 
       assert {:ok, result} = chain(ctx, args, authority, lineage: lineage)
       assert result["parent_execution_id"] == lineage.parent_execution_id

@@ -34,7 +34,7 @@ var buildCompileCmd = &cobra.Command{
 	Long: `Compile a scaffolded component's source code, save the output,
 and auto-register it. The component must already exist (use 'cyfr new' to scaffold).
 
-WASM types (catalyst, reagent, formula) compile Rust to WASM via cargo-component.
+WASM types (catalyst, reagent, formula) compile Rust to WASM with plain Cargo.
 Tinctures with a React scaffold compile via npm + Vite to static HTML/JS/CSS.
 
 A Rust component's first build resolves its crates and keeps the Cargo.lock

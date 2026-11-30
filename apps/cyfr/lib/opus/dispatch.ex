@@ -63,7 +63,7 @@ defmodule Opus.Dispatch do
   (`Opus.Attempt.hand_over/1`), so nothing on CYFR waits for it,
   and the runner closes it as it closes its own.
 
-  A spawned child's caller holds the invoke-budget slot it charged under
+  A child's caller, called or spawned, holds the invoke-budget slot it charged under
   the guard (`opts[:held_invoke]`, with `opts[:charge]` naming its charge
   row); the run's attempt takes it over, and gives it back when it stops.
   A run refused before its attempt opens gives it back here.

@@ -106,6 +106,34 @@ defmodule Aqua.ChildReadThreadsTest do
       assert read_threads!(actor, step!(ctx, turn, "f1")) == Enum.sort([@read, work.id])
     end
 
+    test "the capability probe, held open, holds one slot and one row of its turn root, " <>
+           "and gives both back",
+         %{ctx: ctx, thread: thread, actor: actor} do
+      script!([reply("done")], describe: {:hold, self()})
+      turn = accept!(ctx, thread, "@aqua hello")
+      task = Task.async(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
+      assert_receive {:scripted_probe, runner, probe}, 30_000
+
+      started = turn_row(ctx, turn)
+      assert {:ok, %{parent_execution_id: parent}} = row(actor, probe)
+      assert parent == started.root_execution_id
+
+      # The probe is a live child of the turn's root: charged to the root's
+      # reservation under the turn's attempt, its row and its slot.
+      budget = %Prima.Authority.Budget{id: started.budget_id, cap: 0}
+
+      assert {:ok, [%{holder_execution_id: ^probe, attempt: attempt}]} =
+               Arca.BudgetReservations.charges(actor, started.budget_id)
+
+      assert attempt == started.attempt
+      assert Sanctum.TestContext.invoke_budget(budget).in_flight == 1
+
+      send(runner, :continue)
+      assert :completed = Task.await(task, 60_000)
+      assert {:ok, []} = Arca.BudgetReservations.charges(actor, started.budget_id)
+      assert Sanctum.TestContext.invoke_budget(budget).in_flight == 0
+    end
+
     test "the capability probe, under no step, is seeded with every turn on the root",
          %{ctx: ctx, thread: thread, actor: actor} do
       # The second read's child dies before it answers: the turn stops on

@@ -139,6 +139,10 @@ defmodule Prima.ComponentFeatures do
     end
   end
 
+  @doc "Whether `install!/0` would hold the configured validator, without installing it."
+  @spec validator_available?() :: boolean()
+  def validator_available?, do: executable(Application.get_env(:prima, :wasm_tools)) == :ok
+
   defp executable(path) when is_binary(path) do
     # arca:bypass-ok=D — the validator binary, an OS tool of the deployment.
     with :absolute <- Path.type(path),

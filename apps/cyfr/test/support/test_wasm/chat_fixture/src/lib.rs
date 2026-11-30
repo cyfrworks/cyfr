@@ -7,13 +7,12 @@
 // may make on its connection are all the script's. See ../README.md for the
 // script and the rebuild.
 
-#[allow(warnings)]
-mod bindings;
+wit_bindgen::generate!({ path: "wit", world: "catalyst", generate_all });
 
-use bindings::cyfr::emit::events;
-use bindings::cyfr::http::fetch;
-use bindings::cyfr::vault::read;
-use bindings::exports::cyfr::catalyst::run::Guest;
+use cyfr::emit::events;
+use cyfr::http::fetch;
+use cyfr::vault::read;
+use exports::cyfr::catalyst::run::Guest;
 
 use serde_json::{json, Map, Value};
 
@@ -45,7 +44,7 @@ impl Guest for Component {
     }
 }
 
-bindings::export!(Component with_types_in bindings);
+export!(Component);
 
 fn describe(params: &Value) -> String {
     let mut data = json!({

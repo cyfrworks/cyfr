@@ -655,7 +655,8 @@ defmodule Aqua.Loop.Turn do
 
   # The catalyst's own answers about itself, run as a child of the turn
   # in a worker: the calling process holds the root, and a child slot
-  # taken on it would displace the root's.
+  # taken on it would displace the root's. A live child, it is charged to
+  # the turn's root under the turn's attempt, slot and row.
   defp capability_probe(ctx, authority, catalyst, turn) do
     guest = Context.enter_guest(ctx)
 
@@ -666,6 +667,7 @@ defmodule Aqua.Loop.Turn do
             ctx: guest,
             parent_execution_id: turn.root_execution_id,
             root_execution_id: turn.root_execution_id,
+            attempt: turn.attempt,
             declared_needs: [],
             retention_class: "chat_step",
             envelope: true

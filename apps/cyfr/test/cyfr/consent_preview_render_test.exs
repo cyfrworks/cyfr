@@ -69,7 +69,7 @@ defmodule Cyfr.ConsentPreviewRenderTest do
       "reagent:local.weather: a market.example account, sent only to " <>
       "https://api.market.example, methods GET, paths /v1/. " <>
       "CYFR attaches the value and the component never holds it.",
-    "reagent:local.maps uses maps public key, provided by local, the app's public " <>
+    "reagent:local.maps uses maps public key, provided by local as public " <>
       "configuration, from reagent:local.weather for its geocode need: sent only to " <>
       "https://geo.maps.example, paths /geocode. The component reads the value itself."
   ]
@@ -246,7 +246,7 @@ defmodule Cyfr.ConsentPreviewRenderTest do
 
   defp expected(row, "source", "provided") do
     {:ok, %{namespace: publisher}} = Prima.ComponentRef.parse(row["node"])
-    ["provided by #{publisher}, the app's public configuration"]
+    ["provided by #{publisher} as public configuration"]
   end
 
   defp expected(_row, "label", label), do: ["through its '#{label}' profile"]

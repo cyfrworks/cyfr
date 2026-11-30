@@ -43,7 +43,7 @@ defmodule Opus.Host.Children do
   checked against the formula's roster
   (`Opus.Delegation.input/4`), then the child is admitted for the
   calling runner under that key (`Opus.admit_child/5`): the
-  formula's authority is stepped, a spawn's charge is taken, the child's
+  formula's authority is stepped, the child's charge is taken, the child's
   limits, rates, policy and attestation are applied, its row is admitted
   under the formula attempt's barrier carrying the key, and its attempt is
   claimed for the calling runner, and what its vault edge discloses is

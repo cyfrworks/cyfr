@@ -3529,6 +3529,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert pane |> element(card(row, "name")) |> render() =~ "mine:fern-care"
       assert pane |> element(card(row, "description")) |> render() =~ "How the fern is kept"
 
+      # The card meets the word with its plain sentence.
+      assert has_element?(
+               pane,
+               ~s([id$="-proposal-#{row.id}"] [data-glossary="scroll"]),
+               Prima.Glossary.sentence(:scroll)
+             )
+
       assert pane |> element(card(row, "content")) |> render() =~
                "Water it weekly.\nTurn it monthly."
 

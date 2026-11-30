@@ -117,7 +117,7 @@ defmodule Aqua.Providers.NotesTest do
   # An in-chain call comes from a real execution's attempt, which the host
   # names in its lineage; a lineage a case gives is stamped over it.
   defp in_chain(ctx, args, auth, opts \\ []) do
-    caller = caller!(ctx)
+    caller = caller!(ctx, auth)
     opts = Keyword.update(opts, :lineage, caller, &Map.merge(caller, &1))
     Sanctum.Gate.call_in_chain("notes", Context.enter_guest(ctx), args, auth, opts)
   end
@@ -127,8 +127,11 @@ defmodule Aqua.Providers.NotesTest do
     Ecto.Query.from(t in Arca.Schemas.Turn, where: t.athanor_id == ^athanor_id and t.id == ^id)
   end
 
-  defp caller!(ctx),
-    do: ctx |> Cyfr.Test.AttemptFixtures.lineage!() |> Map.take([:parent_execution_id, :attempt])
+  defp caller!(ctx, auth),
+    do:
+      ctx
+      |> Cyfr.Test.AttemptFixtures.lineage!(%{authority: auth})
+      |> Map.take([:parent_execution_id, :attempt])
 
   test "a note lands in the athanor you are working in, and nowhere else", %{
     ctx: ctx,

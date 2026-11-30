@@ -95,9 +95,10 @@ defmodule Emissary.MCP.ActionCoverageTest do
       Sanctum.Gate.call_external(operation.tool, external_context(operation), args)
     else
       ctx = chain_context(operation)
+      authority = granting(operation)
 
-      Sanctum.Gate.call_in_chain(operation.tool, ctx, args, granting(operation),
-        lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx)
+      Sanctum.Gate.call_in_chain(operation.tool, ctx, args, authority,
+        lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: authority})
       )
     end
   end

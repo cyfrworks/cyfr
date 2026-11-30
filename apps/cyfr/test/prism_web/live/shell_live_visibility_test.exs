@@ -22,7 +22,8 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
   @tincture "visibility-dash"
 
   setup %{conn: conn} do
-    conn = log_in_user(conn, test_user())
+    user = test_user()
+    conn = log_in_user(conn, user)
     athanor = seated_athanor()
     ctx = %{Sanctum.TestContext.local() | athanor_id: athanor.id}
 
@@ -49,7 +50,7 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
       reload_registry(athanor.id)
     end)
 
-    {:ok, conn: conn, ctx: ctx}
+    {:ok, conn: conn, ctx: ctx, user: user}
   end
 
   defp public_profile!(ctx, status \\ :active, publisher \\ "local") do
@@ -75,6 +76,32 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
           commit_digest: "sha256:commit",
           blob_digest: Prima.Digest.sha256(policy),
           resolved_policy: policy,
+          activation: %{}
+        }
+      )
+  end
+
+  defp needs_consent!(ctx) do
+    :ok =
+      ConsentFixtures.seed_head!(
+        ctx,
+        %{
+          id: "prof_vis_owner",
+          kind: :owner,
+          source_ref: "tincture:local.#{@tincture}",
+          label: "owner",
+          status: :needs_consent
+        },
+        %{
+          id: "cons_vis_owner",
+          revision: 1,
+          scope: :versionless,
+          pinned_version: "",
+          invoke_mode: :open_inert,
+          shape_digest: "sha256:shape",
+          commit_digest: "sha256:commit",
+          blob_digest: Prima.Digest.sha256("{}"),
+          resolved_policy: "{}",
           activation: %{}
         }
       )
@@ -141,8 +168,14 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
     assert visibility(html) == "unavailable"
   end
 
-  # What a person reads of an app on the desktop says app, never tincture.
-  test "the desktop's picker and its notices say app", %{conn: conn, ctx: ctx} do
+  # What a person reads of a tincture on the desktop says tincture, in lite
+  # as in dev, with the word's plain sentence where they first meet it: the
+  # picker, and a tincture's grant.
+  test "in lite the desktop's picker, its notices and a tincture's sheet say tincture, with its sentence",
+       %{conn: conn, ctx: ctx, user: user} do
+    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
+    {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "lite"})
+
     Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", "visibility-two", "1.0.0",
       manifest: %{
         "name" => "visibility-two",
@@ -158,31 +191,51 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
 
     {view, html} = mount_desktop(conn)
 
-    assert html =~ ~s(title="Refresh apps")
-    assert html =~ ~s(aria-label="Refresh apps")
-    assert html =~ "Previous app (←)"
-    assert html =~ "Next app (→)"
-    assert html =~ ~s(aria-label="App 1 of 2")
+    assert html =~ ~s(title="Refresh tinctures")
+    assert html =~ ~s(aria-label="Refresh tinctures")
+    assert html =~ "Previous tincture (←)"
+    assert html =~ "Next tincture (→)"
+    assert html =~ ~s(aria-label="Tincture 1 of 2")
+
+    assert has_element?(
+             view,
+             ~s(#shell-picker [data-glossary="tincture"]),
+             Prima.Glossary.sentence(:tincture)
+           )
 
     refute html =~
-             ~r/[Tt]incture( \d| not|s installed|s registered)|this tincture|Refresh tinctures|(Previous|Next) tincture/
+             ~r/[Aa]pp( \d| not|s installed|s registered)|this app|Refresh apps|(Previous|Next) app/
 
     flash = render_click(view, "open_report", %{"tincture" => "iframe_none"})
-    assert flash =~ "App not found; refresh and try again."
+    assert flash =~ "Tincture not found; refresh and try again."
 
-    assert render_click(view, "refresh_tinctures", %{}) =~ "Refreshing apps…"
+    assert render_click(view, "refresh_tinctures", %{}) =~ "Refreshing tinctures…"
 
     wait_until(
-      fn -> render(view) =~ "Apps registered and refreshed" end,
+      fn -> render(view) =~ "Tinctures registered and refreshed" end,
       10_000,
       "the refresh"
     )
+
+    # A tincture whose grant is owed asks for it at its Launch.
+    needs_consent!(ctx)
+    render_click(view, "select_tincture", %{"tincture" => "iframe_#{@tincture}"})
+    sheet = "#system-layer-desktop-dialog .consent-sheet"
+    assert has_element?(view, "#{sheet} .consent-sheet__header h3", "Grant this tincture")
+
+    assert has_element?(
+             view,
+             ~s(#{sheet} [data-glossary="tincture"]),
+             Prima.Glossary.sentence(:tincture)
+           )
+
+    refute render(view) =~ ~r/[Tt]his app\b/
   end
 
   # `config/test.exs` configures a registry that is not cyfr.run.
   test "a tincture's report goes to the registry's moderators, never cyfr.run's", %{conn: conn} do
     {view, html} = mount_desktop(conn)
-    assert html =~ "Report this app to the registry&#39;s moderators"
+    assert html =~ "Report this tincture to the registry&#39;s moderators"
 
     render_click(view, "open_report", %{"tincture" => "iframe_#{@tincture}"})
     html = render(view)

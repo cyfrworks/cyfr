@@ -144,10 +144,11 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
     {:ok, conn: conn, ctx: ctx, user: user}
   end
 
-  test "a desktop with no app installed says so", %{conn: conn} do
+  test "a desktop with no tincture installed says so, with the word's sentence", %{conn: conn} do
     {_view, html} = mount_desktop(conn)
-    assert html =~ "No apps installed"
-    refute html =~ "No tinctures installed"
+    assert html =~ "No tinctures installed"
+    assert html =~ Prima.Glossary.sentence(:tincture)
+    refute html =~ "No apps installed"
   end
 
   # A tincture version in the athanor's tree and its component row,

@@ -6,24 +6,17 @@ defmodule Prima.CargoToml do
   The canonical Cargo.toml a Rust component project builds with: one
   template for the component scaffold (`Compendium.Scaffold`) and the
   build sandbox (`Locus.Builder`).
+
+  It is plain Cargo for `wasm32-wasip2`, whatever the component's type:
+  the crate's `src/lib.rs` names its world in `wit_bindgen::generate!`,
+  which reads the world and its `deps/` from the crate's `wit/` folder, so
+  the manifest names neither. wit-bindgen is pinned exactly, so a build
+  that resolves its lock resolves this release of it.
   """
 
-  @doc """
-  The Cargo.toml template for a component type: `:reagent`, `:catalyst` or
-  `:formula`.
-
-  ## Options
-
-    * `:include_oauth_wit` — whether the catalyst template binds the
-      `cyfr:oauth` WIT dependency (default `true`). The build path passes
-      `false`: it materializes only the WIT worlds every catalyst needs,
-      and a user project that uses oauth declares it in its own Cargo.toml,
-      which the builder treats as authoritative for WIT deps.
-  """
-  @spec template(:reagent | :catalyst | :formula, keyword()) :: String.t()
-  def template(type, opts \\ [])
-
-  def template(:reagent, _opts) do
+  @doc "The Cargo.toml template every Rust component starts from."
+  @spec template() :: String.t()
+  def template do
     """
     [package]
     name = "cyfr-component"
@@ -34,88 +27,8 @@ defmodule Prima.CargoToml do
     crate-type = ["cdylib"]
 
     [dependencies]
-    wit-bindgen-rt = "0.25"
+    wit-bindgen = { version = "=0.63.0", default-features = false, features = ["macros", "realloc", "std"] }
     serde_json = "1.0"
-
-    [package.metadata.component]
-    package = "cyfr:reagent"
-
-    [package.metadata.component.target]
-    world = "reagent"
-    path = "wit"
-
-    [profile.release]
-    opt-level = "s"
-    lto = true
-    codegen-units = 1
-    strip = true
-    """
-  end
-
-  def template(:catalyst, opts) do
-    wit_deps =
-      [
-        ~s("cyfr:vault" = { path = "wit/deps/cyfr-vault" }),
-        ~s("cyfr:http" = { path = "wit/deps/cyfr-http" }),
-        ~s("cyfr:storage" = { path = "wit/deps/cyfr-storage" }),
-        ~s("cyfr:emit" = { path = "wit/deps/cyfr-emit" }),
-        ~s("cyfr:question" = { path = "wit/deps/cyfr-question" })
-      ] ++
-        if Keyword.get(opts, :include_oauth_wit, true),
-          do: [~s("cyfr:oauth" = { path = "wit/deps/cyfr-oauth" })],
-          else: []
-
-    """
-    [package]
-    name = "cyfr-component"
-    version = "0.1.0"
-    edition = "2021"
-
-    [lib]
-    crate-type = ["cdylib"]
-
-    [dependencies]
-    wit-bindgen-rt = "0.25"
-    serde_json = "1.0"
-
-    [package.metadata.component]
-    package = "cyfr:catalyst"
-
-    [package.metadata.component.target]
-    world = "catalyst"
-    path = "wit"
-
-    [package.metadata.component.target.dependencies]
-    #{Enum.join(wit_deps, "\n")}
-
-    [profile.release]
-    opt-level = "s"
-    lto = true
-    codegen-units = 1
-    strip = true
-    """
-  end
-
-  def template(:formula, _opts) do
-    """
-    [package]
-    name = "cyfr-component"
-    version = "0.1.0"
-    edition = "2021"
-
-    [lib]
-    crate-type = ["cdylib"]
-
-    [dependencies]
-    wit-bindgen-rt = "0.25"
-    serde_json = "1.0"
-
-    [package.metadata.component]
-    package = "cyfr:formula"
-
-    [package.metadata.component.target]
-    world = "formula"
-    path = "wit"
 
     [profile.release]
     opt-level = "s"

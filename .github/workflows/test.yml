@@ -181,41 +181,19 @@ jobs:
             printf '%s' "$value"
           }
           rustc="$(pin rustc_version '[0-9]+\.[0-9]+\.[0-9]+')"
-          component="$(pin cargo_component_version '[0-9]+\.[0-9]+\.[0-9]+')"
           target="$(pin target 'wasm32-[a-z0-9]+')"
           {
             echo "rustc=$rustc"
-            echo "cargo-component=$component"
             echo "target=$target"
           } >> "$GITHUB_OUTPUT"
-      - name: Cache cargo-component
-        id: cargo-component-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/cargo-component
-          key: ${{ runner.os }}-cargo-component-${{ steps.rust-pin.outputs.cargo-component }}
-      # scripts/check-test-wasm.sh builds the Rust fixtures with it. The
-      # runner ships rustup; only the wasm targets and the tool are added.
-      - name: Install cargo-component
-        env:
-          CARGO_COMPONENT_VERSION: ${{ steps.rust-pin.outputs.cargo-component }}
-          CACHE_HIT: ${{ steps.cargo-component-cache.outputs.cache-hit }}
-        run: |
-          set -euo pipefail
-          rustup target add wasm32-wasip1 wasm32-wasip2
-          if [ "$CACHE_HIT" != "true" ]; then
-            cargo install cargo-component --version "$CARGO_COMPONENT_VERSION" --locked
-          fi
-          cargo-component --version
-      # The fixtures build with the pinned rustc and its target, beside
-      # wasm32-wasip1, which cargo-component builds through and would
-      # otherwise install itself during the check. The runner's default
-      # toolchain stays the one the catalysts test on.
+      # scripts/check-test-wasm.sh builds the Rust fixtures with plain Cargo
+      # on the pinned rustc and its target. The runner ships rustup, and
+      # its default toolchain stays the one the catalysts test on.
       - name: Install the Rust fixtures' toolchain
         env:
           RUSTC_VERSION: ${{ steps.rust-pin.outputs.rustc }}
           TARGET: ${{ steps.rust-pin.outputs.target }}
-        run: rustup toolchain install "$RUSTC_VERSION" --profile minimal --target "$TARGET" --target wasm32-wasip1
+        run: rustup toolchain install "$RUSTC_VERSION" --profile minimal --target "$TARGET"
       # Each model catalyst's `model/chat@1` mapping runs on the host
       # target; the shipped binaries are not rebuilt here.
       - name: Test the model catalysts
@@ -337,7 +315,7 @@ jobs:
           fi
       # Every checked-in test WASM fixture is its source's build: the WAT
       # fixtures with the pinned wasm-tools, the Rust ones with the pinned
-      # rustc and cargo-component, which refuse any other.
+      # rustc, which refuses any other.
       - name: Every test WASM fixture is its source's build
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.rust-pin.outputs.rustc }}
@@ -652,50 +630,19 @@ jobs:
       - uses: ./.github/actions/locus-bins
         with:
           arch: amd64
-      # The cargo-component version the Rust fixtures' build script pins,
-      # read as the static job reads it.
-      - name: Read the Rust fixtures' toolchain pin
-        id: rust-pin
-        run: |
-          set -euo pipefail
-          pins=apps/cyfr/test/support/test_wasm/build-fixture.sh
-          pin() {
-            local value
-            value="$(sed -n "s/^$1=//p" "$pins")"
-            if ! [[ "$value" =~ ^$2$ ]]; then
-              echo "::error::$pins pins no single $1 of the form $2" >&2
-              exit 1
-            fi
-            printf '%s' "$value"
-          }
-          rustc="$(pin rustc_version '[0-9]+\.[0-9]+\.[0-9]+')"
-          component="$(pin cargo_component_version '[0-9]+\.[0-9]+\.[0-9]+')"
-          target="$(pin target 'wasm32-[a-z0-9]+')"
-          {
-            echo "rustc=$rustc"
-            echo "cargo-component=$component"
-            echo "target=$target"
-          } >> "$GITHUB_OUTPUT"
-      - name: Cache cargo-component
-        id: cargo-component-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/cargo-component
-          key: ${{ runner.os }}-cargo-component-${{ steps.rust-pin.outputs.cargo-component }}
-      # The compile-path tests — Locus's own and the control plane's build
-      # over the wire to the real builds service (test/integration/locus) —
-      # are tagged :requires_cargo_component and excluded when the binary is
-      # absent; install it so they actually run. The runner ships rustup. A
+      # The compile-path tests, Locus's own and the control plane's build
+      # over the wire to the real builds service (test/integration/locus),
+      # build real components with plain Cargo: they are tagged
+      # :requires_rust and excluded where rustup's default toolchain lacks
+      # the wasm target (Locus.Builder), so it is installed here and
+      # they actually run. The runner ships rustup. A
       # build runs in a home of its own outside this checkout, so it takes
       # rustup's default toolchain, never the one rust-toolchain.toml makes
       # active here: the release that file names becomes the default, with
-      # the wasm targets, as the cyfr-locus image installs it
+      # the wasm target, as the cyfr-locus image installs it
       # (Dockerfile.locus), and the check from outside the checkout is the
       # one a build sees.
-      - name: Install cargo-component
-        env:
-          CARGO_COMPONENT_VERSION: ${{ steps.rust-pin.outputs.cargo-component }}
-          CACHE_HIT: ${{ steps.cargo-component-cache.outputs.cache-hit }}
+      - name: Install the Rust toolchain builds use
         run: |
           set -euo pipefail
           channel="$(sed -n 's/^channel = "\([0-9][0-9.]*\)"$/\1/p' rust-toolchain.toml)"
@@ -703,19 +650,14 @@ jobs:
             echo "::error::rust-toolchain.toml names no channel" >&2
             exit 1
           fi
-          rustup toolchain install "$channel" --profile minimal --target wasm32-wasip1 --target wasm32-wasip2
+          rustup toolchain install "$channel" --profile minimal --target wasm32-wasip2
           rustup default "$channel"
           (
             cd "$RUNNER_TEMP"
             [ "$(rustc --version | cut -d' ' -f2)" = "$channel" ]
             installed="$(rustup target list --installed)"
-            grep -qx wasm32-wasip1 <<<"$installed"
             grep -qx wasm32-wasip2 <<<"$installed"
           )
-          if [ "$CACHE_HIT" != "true" ]; then
-            cargo install cargo-component --version "$CARGO_COMPONENT_VERSION" --locked
-          fi
-          cargo-component --version
       - name: Install dependencies
         run: |
           scripts/ci/retry.sh mix deps.get

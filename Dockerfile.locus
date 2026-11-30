@@ -308,7 +308,6 @@ ENV RUSTUP_HOME=/usr/local/rustup \
 ARG RUSTUP_VERSION
 ARG RUSTUP_SHA_AMD64
 ARG RUSTUP_SHA_ARM64
-ARG CARGO_COMPONENT_VERSION=0.21.1
 COPY rust-toolchain.toml /tmp/rust-toolchain.toml
 RUN ARCH=$(dpkg --print-architecture) \
     && RUST_TOOLCHAIN=$(sed -n 's/^channel = "\([0-9][0-9.]*\)"$/\1/p' /tmp/rust-toolchain.toml) \
@@ -326,8 +325,7 @@ RUN ARCH=$(dpkg --print-architecture) \
     && /tmp/rustup-init -y --profile minimal --default-toolchain "$RUST_TOOLCHAIN" \
     && rm /tmp/rustup-init /tmp/rust-toolchain.toml \
     && [ "$(rustc --version | cut -d' ' -f2)" = "$RUST_TOOLCHAIN" ] \
-    && rustup target add wasm32-wasip1 wasm32-wasip2 \
-    && cargo install --locked cargo-component@${CARGO_COMPONENT_VERSION} \
+    && rustup target add wasm32-wasip2 \
     && rm -rf /usr/local/cargo/registry /usr/local/cargo/git \
     && mkdir -p /usr/local/cargo/registry /usr/local/cargo/git
 
@@ -466,22 +464,17 @@ COPY LICENSES/ /app/LICENSES/
 
 # The crates every scaffolded Rust component depends on, fetched once into
 # a root-owned Cargo home; each build copies its registry cache into the
-# build's own Cargo home (`LOCUS_BUILDS_CARGO_SEED`). The manifests are the
-# release's own templates, so the seed follows the scaffold. The release
+# build's own Cargo home (`LOCUS_BUILDS_CARGO_SEED`). The manifest is the
+# release's own template, so the seed follows the scaffold. The release
 # boots nothing without a builds key, this one-off command included, so it
 # is given one made here and kept nowhere.
 ENV LOCUS_BUILDS_CARGO_SEED=/opt/cyfr/cargo-seed
 RUN LOCUS_BUILDS_KEY="$(head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n')" \
     /app/bin/locus eval ' \
-      for type <- [:reagent, :catalyst, :formula] do \
-        dir = Path.join("/tmp/cargo-seed", Atom.to_string(type)); \
-        File.mkdir_p!(Path.join(dir, "src")); \
-        File.write!(Path.join(dir, "src/lib.rs"), ""); \
-        File.write!(Path.join(dir, "Cargo.toml"), Locus.Builder.cargo_toml_for(type)) \
-      end' \
-    && for manifest in /tmp/cargo-seed/*/Cargo.toml; do \
-         CARGO_HOME="$LOCUS_BUILDS_CARGO_SEED" cargo fetch --manifest-path "$manifest" || exit 1; \
-       done \
+      File.mkdir_p!("/tmp/cargo-seed/src"); \
+      File.write!("/tmp/cargo-seed/src/lib.rs", ""); \
+      File.write!("/tmp/cargo-seed/Cargo.toml", Prima.CargoToml.template())' \
+    && CARGO_HOME="$LOCUS_BUILDS_CARGO_SEED" cargo fetch --manifest-path /tmp/cargo-seed/Cargo.toml \
     && rm -rf /tmp/cargo-seed
 
 # The image's identity, last of every file: a digest of its root, every

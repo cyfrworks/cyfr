@@ -568,10 +568,10 @@ defmodule Prima.HostAPI do
   Admit a child the caller's guest starts with `guest_fn` on `ref`, through
   the edge named `need`, with `input`. CYFR steps the authority it holds
   for the caller's attempt, checks the delegation roster its admitted input
-  carries, charges the root budget for a spawn, applies limits, rates,
-  policy and attestation, writes the child's row under the caller's
-  attempt, claims the child for the caller's runner and unseals its
-  secrets. The child runs in the caller's runner, which closes its attempt;
+  carries, charges the root budget for the child, called or spawned,
+  applies limits, rates, policy and attestation, writes the child's row
+  under the caller's attempt, claims the child for the caller's runner and
+  unseals its secrets. The child runs in the caller's runner, which closes its attempt;
   what the child holds goes back at its terminal write. The caller's
   attempt must be live: no cancel asked of it and its execution running.
 

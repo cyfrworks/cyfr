@@ -214,17 +214,17 @@ defmodule PrismWeb.TopbarLiveTest do
     )
 
     :sys.get_state(bar.pid)
-    assert attribute(bar, "tinctures", "aria-label") == ["Apps run recently: 1"]
+    assert attribute(bar, "tinctures", "aria-label") == ["Tinctures run recently: 1"]
     render_click(bar, "toggle_popover", %{"name" => "tinctures"})
     html = render(bar)
-    assert html =~ "Recent app calls"
+    assert html =~ "Recent tincture calls"
     refute html =~ "Recent tincture invokes"
     # The row names the app as a person does, never by its reference.
     assert html =~ ~r/<span[^>]*>\s*maps\s*<\/span>/
     refute html =~ "tincture:local.maps"
   end
 
-  test "an app's request in flight is badged as an app's", %{conn: conn} do
+  test "a tincture's request in flight is badged as a tincture's", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
     {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
@@ -265,8 +265,8 @@ defmodule PrismWeb.TopbarLiveTest do
     )
 
     html = render(bar)
-    assert html =~ ~r/<span[^>]*>\s*App\s*<\/span>/
-    refute html =~ ~r/>\s*Tincture\s*</
+    assert html =~ ~r/<span[^>]*>\s*Tincture\s*<\/span>/
+    refute html =~ ~r/>\s*App\s*</
   end
 
   test "Running follows Aqua's turn, whose root announces no execution", %{conn: conn} do

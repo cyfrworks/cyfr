@@ -241,6 +241,26 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
     assert {:ok, _} = Compendium.skill(ctx, "cyfr:research")
   end
 
+  test "the closed group meets the word with its plain sentence beside its title",
+       %{conn: conn} do
+    {view, _html} = mount_athanor(conn, "/aqua")
+
+    # Closed, the group shows its summary alone: the sentence is there,
+    # beside the title, and nowhere in the body it hides.
+    refute has_element?(view, "details#aqua-scrolls[open]")
+    assert has_element?(view, "details#aqua-scrolls > summary", "Scrolls")
+
+    assert has_element?(
+             view,
+             "details#aqua-scrolls > summary [data-glossary-summary]",
+             Prima.Glossary.sentence(:scroll)
+           )
+
+    refute view
+           |> element("details#aqua-scrolls > div")
+           |> render() =~ Prima.Glossary.sentence(:scroll)
+  end
+
   test "at narrow width the cards are one column, each card's actions in one menu, and Download is offered on every card",
        %{conn: conn, athanor: athanor, actor: actor} do
     {:ok, _} =

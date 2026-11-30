@@ -31,9 +31,9 @@ defmodule Opus do
   dispatched run answers `{:error, :execution_unavailable}`. `available?/0`
   asks only whether any worker service answers.
 
-  A spawn-shaped child's invoke-budget slot is charged by its step and
-  held under the guard by the process that dispatches it, with its charge
-  row; the child's attempt takes both over and gives them back at its
+  A child's invoke-budget slot, called or spawned, is charged by its step
+  and held under the guard by the process that dispatches it, with its
+  charge row; the child's attempt takes both over and gives them back at its
   terminal write or when it stops, and a child refused before its attempt
   opens gives them back at once.
 
@@ -231,6 +231,8 @@ defmodule Opus do
     with :ok <- Sanctum.ApiKey.admit_tool(ctx, {:component, source_ref}),
          {:ok, %{root: root, decision: decision}} <-
            Admission.root_edge(ctx, source_ref, reference, opts) do
+      # The dependency runs as the root: its decision holds no slot of its
+      # own budget (`Opus.Admission.root_edge/4`).
       dispatch_child(
         decision,
         input,
@@ -375,10 +377,9 @@ defmodule Opus do
   its guest asked for, and admit the child for the runner that runs the
   formula, which runs it (`Opus.Dispatch.claim/4`).
 
-  A spawn-shaped child (`:guest_fn` `:spawn`, a spawned or streamed child)
-  charges the root invoke budget and takes its charge row, both held by the
-  child's attempt until its terminal write; a synchronous one charges
-  nothing. A refusal charges nothing and admits nothing.
+  A child, called or spawned, charges the root invoke budget and takes its
+  charge row, both held by the child's attempt until its terminal write. A
+  refusal charges nothing and admits nothing.
 
   `:child_key` (required) is the key the runner minted for this child
   (`t:Prima.HostAPI.child_key/0`), which the child's row carries under its
@@ -526,20 +527,20 @@ defmodule Opus do
   defp admitted_connection(_caller, _child), do: nil
 
   # A stepped invocation (`Opus.Admission.step_invoke/4`) run
-  # under its child authority by `dispatch`. A spawn-shaped step takes its
-  # charge row and holds its invoke-budget slot under the guard until the
-  # child's attempt takes both over.
+  # under its child authority by `dispatch`. A decision whose step took a
+  # slot (`charged?`) takes its charge row and holds the slot under the
+  # guard until the child's attempt takes both over; a root edge's took
+  # none, so it holds and releases nothing.
   #
   # A bound target that no longer resolves is `setup_required`: the consent
   # names a dependency the installed world cannot satisfy. An unresolvable
   # unbound target proceeds to admission and is refused there.
   defp dispatch_child(decision, input, opts, dispatch) do
     ctx = Keyword.fetch!(opts, :ctx)
-    spawned? = Keyword.get(opts, :guest_fn) == :spawn
 
-    with :ok <- take_charge(decision, opts, spawned?) do
+    with :ok <- take_charge(decision, opts) do
       if decision.bound? and is_nil(decision.component) do
-        if spawned? do
+        if decision.charged? do
           Sanctum.Authority.release_invoke(decision.authority)
           Charge.give_back(decision.authority, opts)
         end
@@ -553,20 +554,17 @@ defmodule Opus do
             reason: :unresolvable_target
           }}}
       else
-        dispatch.(ctx, decision.reference, input, dispatch_opts(decision, opts, spawned?))
+        dispatch.(ctx, decision.reference, input, dispatch_opts(decision, opts))
       end
     end
   end
 
-  defp take_charge(_decision, _opts, false), do: :ok
+  # The step took the slot guarded, so this process holds it from that
+  # instant (`Sanctum.Authority.step/4`).
+  defp take_charge(%{charged?: false}, _opts), do: :ok
+  defp take_charge(%{charged?: true} = decision, opts), do: Charge.take(decision.authority, opts)
 
-  defp take_charge(decision, opts, true) do
-    with :ok <- Charge.take(decision.authority, opts) do
-      Sanctum.Authority.guard_invoke(decision.authority)
-    end
-  end
-
-  defp dispatch_opts(decision, opts, spawned?) do
+  defp dispatch_opts(decision, opts) do
     [authority: decision.authority]
     |> put(:parent_execution_id, Keyword.get(opts, :parent_execution_id))
     |> put(:root_execution_id, Keyword.get(opts, :root_execution_id))
@@ -591,7 +589,7 @@ defmodule Opus do
     |> put(:step, step_of(opts))
     |> put(:step_spans, Keyword.get(opts, :step_spans))
     |> put(:envelope, Keyword.get(opts, :envelope) == true || nil)
-    |> put(:held_invoke, spawned? || nil)
+    |> put(:held_invoke, decision.charged? || nil)
     |> put(:runner, Keyword.get(opts, :runner))
     |> put(:parent_deadline, Keyword.get(opts, :parent_deadline))
     |> put(:service_id, Keyword.get(opts, :service_id))

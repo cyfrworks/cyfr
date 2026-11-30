@@ -97,14 +97,15 @@ defmodule Sanctum.Gate.BulkContentRefusalLogTest do
     {:ok, {_provider, definition}} = Sanctum.Catalog.lookup("source")
     assert {:ok, ^args} = Prima.Operation.cast(definition, args)
     call_id = Prima.UUID7.generate_id("call")
-    lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx)
+    authority = source_authority()
+    lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: authority})
 
     assert {:error, {:invalid_argument, message}} =
              Sanctum.Gate.call_in_chain(
                "source",
                Sanctum.Context.enter_guest(ctx),
                args,
-               source_authority(),
+               authority,
                call_id: call_id,
                lineage: lineage
              )
