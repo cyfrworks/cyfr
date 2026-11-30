@@ -72,10 +72,12 @@ const (
 	MaxLineBytes = 65_536
 	MaxLogBytes  = 2_000_000
 
-	// ComponentWasm and ComponentLockfile are the paths of a component
-	// build's outputs.
-	ComponentWasm     = "component.wasm"
-	ComponentLockfile = "Cargo.lock"
+	// ReagentWasm and ReagentLockfile are the paths of a reagent build's
+	// WASM and lockfile among its outputs, and ReagentWit the folder its
+	// crate's WIT files leave under, as it was built against them.
+	ReagentWasm     = "reagent.wasm"
+	ReagentLockfile = "Cargo.lock"
+	ReagentWit      = "wit"
 
 	// maxSeq is the largest seq an answer reaches, one line a byte.
 	maxSeq = MaxOutputBytes
@@ -513,6 +515,14 @@ func OutputPath(path string) *ReadError {
 	return err
 }
 
+// ReagentOutput is whether path may be among a reagent build's outputs
+// (Prima.BuilderProtocol.reagent_output?/1): its WASM, its lockfile, or a
+// WIT file under ReagentWit, a path that begins wit/ and ends .wit.
+func ReagentOutput(path string) bool {
+	return path == ReagentWasm || path == ReagentLockfile ||
+		strings.HasPrefix(path, ReagentWit+"/") && strings.HasSuffix(path, ".wit")
+}
+
 // EncodeOutput is the seq'th output line of an answer, a chunk of the
 // file at path of 1 to MaxChunkBytes bytes, without its newline.
 func EncodeOutput(path string, seq uint64, chunk []byte) ([]byte, *ReadError) {
@@ -544,7 +554,8 @@ var digest = regexp.MustCompile(`\Asha256:[0-9a-f]{64}\z`)
 // EncodeResult is the terminal line of a finished build, without its
 // newline: its language and type paired, and 1 to MaxOutputFiles
 // outputs, each path once, their sizes within MaxOutputBytes together; a
-// component's are its WASM and, at most, its lockfile.
+// reagent's are its WASM, at most its lockfile, and its WIT files
+// (ReagentOutput).
 func EncodeResult(language, targetType string, outputs []Output) ([]byte, *ReadError) {
 	language, targetType, err := pairing(map[string]any{"language": language, "target_type": targetType})
 	if err != nil {
@@ -585,11 +596,11 @@ func EncodeResult(language, targetType string, outputs []Output) ([]byte, *ReadE
 	if language == "rust" {
 		others := 0
 		for path := range seen {
-			if path != ComponentWasm && path != ComponentLockfile {
+			if !ReagentOutput(path) {
 				others++
 			}
 		}
-		if !seen[ComponentWasm] || others > 0 {
+		if !seen[ReagentWasm] || others > 0 {
 			return nil, field("invalid_field", "outputs")
 		}
 	}

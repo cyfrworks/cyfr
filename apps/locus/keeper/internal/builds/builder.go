@@ -444,15 +444,18 @@ func (o *outputs) send(chunk []byte, hand func(line []byte) error) error {
 	return nil
 }
 
-// outputPath is the path an archive entry is sent under: a component's
-// WASM and lockfile, a tincture's dist/ files; false for any other entry.
+// outputPath is the path an archive entry is sent under: a reagent's
+// WASM, its lockfile and its crate's WIT files under wit/, a tincture's
+// dist/ files; false for any other entry.
 func (o *outputs) outputPath(name string) (string, bool) {
 	if o.plan.language == "rust" {
-		switch name {
-		case o.plan.wasm:
-			return builderprotocol.ComponentWasm, true
-		case "Cargo.lock":
-			return builderprotocol.ComponentLockfile, true
+		switch {
+		case name == o.plan.wasm:
+			return builderprotocol.ReagentWasm, true
+		case name == "Cargo.lock":
+			return builderprotocol.ReagentLockfile, true
+		case strings.HasPrefix(name, builderprotocol.ReagentWit+"/") && builderprotocol.ReagentOutput(name):
+			return name, true
 		}
 		return "", false
 	}
@@ -464,14 +467,14 @@ func (o *outputs) outputPath(name string) (string, bool) {
 
 // end answers the outputs, in the order the archive held them, once the
 // build's standard output has ended: the archive must have ended whole, a
-// component must have its WASM and a tincture's dist/ must hold a file.
+// reagent must have its WASM and a tincture's dist/ must hold a file.
 func (o *outputs) end() ([]builderprotocol.Output, error) {
 	if !o.archive.ended() {
 		return nil, &refusedOutput{stage: "compiling", message: refusalSentence(&archiveRefusal{kind: unreadable})}
 	}
 	if o.plan.language == "rust" {
 		for _, s := range o.sent {
-			if s.Path == builderprotocol.ComponentWasm {
+			if s.Path == builderprotocol.ReagentWasm {
 				return o.sent, nil
 			}
 		}
