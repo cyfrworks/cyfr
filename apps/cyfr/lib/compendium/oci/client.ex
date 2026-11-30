@@ -24,7 +24,7 @@ defmodule Compendium.OCI.Client do
 
   Flow:
   1. Parse OCI ref (its repository `<namespace>/<kind>/<name>`) → GET
-     manifest → read its entry layers (`Compendium.OCI.Manifest.entry_layers/1`),
+     manifest → read its entry layers (`Compendium.OCI.Manifest.entry_layers/2`),
      whose content layer's kind must be the repository's letter
   2. Check cache (skip download if all blobs cached and digest matches)
   3. Download the config blob (cyfr-manifest.json), the content layer
@@ -62,8 +62,7 @@ defmodule Compendium.OCI.Client do
          :ok <- refuse_local_namespace(component_ref),
          {:ok, manifest_json, manifest_digest, manifest_opts} <- fetch_manifest(ctx, ref),
          {:ok, parsed} <- Manifest.parse(manifest_json),
-         {:ok, layers} <- Manifest.entry_layers(parsed),
-         :ok <- same_kind(component_ref, layers.kind),
+         {:ok, layers} <- Manifest.entry_layers(parsed, component_ref.kind),
          {:ok, config_bytes} <- fetch_blob(ctx, ref, parsed.config["digest"]),
          {:ok, content_bytes} <- fetch_blob(ctx, ref, layers.content["digest"]),
          {:ok, wit_bytes} <- fetch_wit(ctx, ref, layers.wit),
@@ -91,7 +90,6 @@ defmodule Compendium.OCI.Client do
              component_ref,
              cyfr_manifest,
              content_bytes,
-             parsed,
              config_bytes,
              sig_meta,
              unit_files
@@ -156,20 +154,6 @@ defmodule Compendium.OCI.Client do
   # through.
   defp refuse_local_namespace(%Prima.ComponentRef{namespace: namespace}),
     do: Compendium.NamespacePolicy.refuse_remote_ingress(namespace)
-
-  # The manifest's content layer is the entry's kind, and the repository
-  # it was pulled from names one too: a tincture's bundle under `/r/`, or
-  # a reagent's component under `/t/`, is refused before a blob is read.
-  defp same_kind(%Prima.ComponentRef{kind: kind}, kind), do: :ok
-
-  defp same_kind(%Prima.ComponentRef{kind: kind}, content_kind) do
-    {:error,
-     "the manifest's content is a #{kind_word(content_kind)}'s, and its repository " <>
-       "names a #{kind_word(kind)} (#{kind}/)"}
-  end
-
-  defp kind_word("r"), do: "reagent"
-  defp kind_word("t"), do: "tincture"
 
   # ============================================================================
   # Push
@@ -287,7 +271,10 @@ defmodule Compendium.OCI.Client do
   end
 
   # A reagent's functions document and WIT folder, the two layers that
-  # describe it; a tincture has neither.
+  # describe it; a tincture has neither. A reagent whose version holds no
+  # WIT folder, or one no archive can be written from, is the person's to
+  # mend: refused `:wit_invalid`, an invalid argument, before anything is
+  # sent.
   defp described_layers(_ctx, %{kind: "t"}), do: {:ok, []}
 
   defp described_layers(ctx, %{kind: "r"} = component) do
@@ -297,12 +284,12 @@ defmodule Compendium.OCI.Client do
     with {:ok, functions} <- Jason.encode(component.functions) do
       case collect_arca_files(ctx, wit_dir, wit_dir) do
         [] ->
-          {:error, "#{component.name}@#{component.version} has no WIT folder to publish"}
+          {:error, :wit_invalid}
 
         files ->
           case Compendium.Archive.create_tar_gz(tar_entries(files)) do
             {:ok, wit} -> {:ok, [functions_bytes: functions, wit_bytes: wit]}
-            :none -> {:error, "Failed to create the WIT folder's archive"}
+            :none -> {:error, :wit_invalid}
           end
       end
     end
@@ -651,7 +638,6 @@ defmodule Compendium.OCI.Client do
          component_ref,
          cyfr_manifest,
          content_bytes,
-         parsed,
          config_bytes,
          sig_meta,
          unit_files
@@ -876,7 +862,7 @@ defmodule Compendium.OCI.Client do
   # ============================================================================
 
   # Fetch an optional layer (a README, a source tree) when the manifest
-  # carries one (`Compendium.OCI.Manifest.entry_layers/1`'s descriptor).
+  # carries one (`Compendium.OCI.Manifest.entry_layers/2`'s descriptor).
   #
   # Only an absent layer is `{:ok, nil}`: none in the manifest, or the
   # registry's 404 for its blob once the caller's entitlement stands. A

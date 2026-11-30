@@ -25,8 +25,10 @@ defmodule Compendium.OCI.Manifest do
 
   A reader tells a reagent from a tincture by its content layer's media
   type, which the repository's letter (`Compendium.OCI.Reference`) and
-  the config's blocks must agree with; `entry_layers/1` refuses a
-  manifest of any other shape.
+  the config's blocks must agree with; `entry_layers/2` refuses a
+  manifest of any other shape, or of the other kind than its repository's
+  letter. `tests/fixtures/registry_wire.json`'s `oci` section is this
+  layout's vector, shared with cyfr.run's gateway and indexer.
   """
 
   @manifest_media_type "application/vnd.oci.image.manifest.v1+json"
@@ -224,16 +226,18 @@ defmodule Compendium.OCI.Manifest do
   end
 
   @doc """
-  An entry's layers from a parsed manifest, and its kind: `{:ok, layers}`
-  with `:kind` (the content layer's), `:content`, and `:functions` and
-  `:wit` (a reagent's, `nil` for a tincture), `:readme` and `:source`
-  (each a descriptor or `nil`). Refused, as a sentence, when the manifest
-  is not an entry's: no content layer or two, a reagent without its
-  functions or WIT layer, a tincture with either, or two of an optional
-  layer. A layer of any other type is not an entry's and is left alone.
+  An entry's layers from a parsed manifest pulled from the repository of
+  kind `repository_kind` (its letter), and its kind: `{:ok, layers}` with
+  `:kind` (the content layer's), `:content`, and `:functions` and `:wit`
+  (a reagent's, `nil` for a tincture), `:readme` and `:source` (each a
+  descriptor or `nil`). Refused, as a sentence, in this order: no
+  content layer or two, a reagent without its functions or WIT layer, a
+  tincture with either, two of an optional layer, and content of the
+  other kind than the repository's letter. A layer of any other type is
+  not an entry's and is left alone.
   """
-  @spec entry_layers(map()) :: {:ok, map()} | {:error, String.t()}
-  def entry_layers(%{layers: layers}) do
+  @spec entry_layers(map(), String.t()) :: {:ok, map()} | {:error, String.t()}
+  def entry_layers(%{layers: layers}, repository_kind) do
     by_type = Enum.group_by(layers, &(&1["mediaType"] || ""))
 
     with {:ok, content, kind} <- content_layer(layers),
@@ -241,7 +245,8 @@ defmodule Compendium.OCI.Manifest do
          {:ok, wit} <- at_most_one(by_type, @wit_media_type),
          :ok <- described(kind, functions, wit),
          {:ok, readme} <- at_most_one(by_type, @readme_media_type),
-         {:ok, source} <- at_most_one(by_type, @source_media_type) do
+         {:ok, source} <- at_most_one(by_type, @source_media_type),
+         :ok <- repository_kind(kind, repository_kind) do
       {:ok,
        %{
          kind: kind,
@@ -279,6 +284,20 @@ defmodule Compendium.OCI.Manifest do
 
   defp described("t", _functions, _wit),
     do: {:error, "a tincture's manifest carries a reagent's layer"}
+
+  # The repository a manifest was pulled from names a kind too: a
+  # tincture's tree under `/r/`, or a reagent's component under `/t/`, is
+  # refused before a blob is read.
+  defp repository_kind(kind, kind), do: :ok
+
+  defp repository_kind(content_kind, kind) do
+    {:error,
+     "the manifest's content is a #{kind_word(content_kind)}'s, and its repository " <>
+       "names a #{kind_word(kind)} (#{kind}/)"}
+  end
+
+  defp kind_word("r"), do: "reagent"
+  defp kind_word("t"), do: "tincture"
 
   @doc """
   The annotations an entry's manifest carries: OCI's own, from the
