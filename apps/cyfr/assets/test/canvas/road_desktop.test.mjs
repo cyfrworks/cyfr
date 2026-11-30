@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The road desktop (seed/components/tinctures/local/road): its own page files, run here as the
+// The road desktop (seed/entries/local/t/road): its own page files, run here as the
 // page runs them, in a context of their own with a stand-in for window.cyfr, the few DOM calls
-// the page makes and a 2D context that draws nothing. What it opens, what its Plan offers, and
-// from 0.2.0 how it holds what its streams say, what it offers to run again and where it opens.
+// the page makes and a 2D context that draws nothing. What it opens, what its Plan offers, how it
+// holds what its streams say, what it offers to run again and where it opens.
 
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {describe, test} from "node:test"
 import vm from "node:vm"
 
-const ROAD = new URL("../../../../../seed/components/tinctures/local/road/", import.meta.url)
+const VERSION = "0.4.0"
+const ROAD = new URL("../../../../../seed/entries/local/t/road/", import.meta.url)
 const SCRIPTS = ["font.js", "art.js", "model.js", "list.js", "scene.js", "boot.js"]
-const PARTS = ["Visitors", "Post boxes", "Crew house", "Market", "Tower and road", "Strongroom", "Windmill", "Tram line"]
-const WIDGETS = ["attention", "threads", "activity", "components", "schedules", "vault", "weather", "vpn"]
 
 // A 2D context that accepts every call and every setting, and draws nothing.
 function context2d() {
@@ -86,7 +85,7 @@ class Element {
 // the codes its next opens are refused with, and `scale` speeds the page's timers. Answers the
 // context, the streams the page opened (each open's handler and handle in `subs`), what it
 // asked the shell (`calls`) and a pump that runs the page's queued frames.
-function page({version = "0.1.0", width = 1024, height = 600, protocol = "http/1.1", document: prefs = {}, scripts = SCRIPTS, installed = null, refuse = {}, scale = 1} = {}) {
+function page({version = VERSION, width = 1024, height = 600, protocol = "http/1.1", document: prefs = {}, scripts = SCRIPTS, installed = null, refuse = {}, scale = 1} = {}) {
   const ids = Object.fromEntries(["stage", "village", "hits", "live", "road", "lists", "fallback"].map((id) => [id, new Element(id === "village" ? "canvas" : "div")]))
   ids.stage.clientWidth = width
   ids.stage.clientHeight = height
@@ -192,76 +191,16 @@ const tap = (p, start) => {
   p.pump()
 }
 
-describe("the road desktop", () => {
-  for (const protocol of ["http/1.1", "h2", "h3", ""]) {
-    test(`road_stream_budget_is_five_on_every_protocol (${protocol || "unknown"})`, async () => {
-      const every = {widgets: Object.fromEntries(WIDGETS.map((w) => [w, {on: true}]))}
-      const p = page({protocol, document: every, scripts: ["model.js"]})
-      p.win.Road.start()
-      await settle()
-      assert.equal(p.opened.length, 5, `opened ${p.opened.join(", ")}`)
-      assert.equal(p.win.Road.BUDGET, 5)
-    })
-  }
-
-  for (const [width, height] of [
-    [390, 844],
-    [390, 744],
-    [1024, 600],
-    [1440, 800],
-    [1440, 900],
-  ]) {
-    test(`road_plan_keeps_all_parts_reachable_at_phone_and_desk_sizes (${width}x${height})`, async () => {
-      const p = page({width, height})
-      await settle()
-      p.pump()
-      tap(p, "Plan the village")
-      const reached = new Set()
-      for (let page = 0; page < PARTS.length; page++) {
-        for (const h of hits(p)) {
-          const m = /^Turn (?:on|off) (.+)$/.exec(h.label)
-          if (!m) continue
-          assert.ok(h.left >= 0 && h.top >= 0 && h.left + h.width <= width && h.top + h.height <= height, `${h.label} stands outside the page`)
-          reached.add(m[1])
-        }
-        if (reached.size === PARTS.length) break
-        const more = hits(p).find((h) => /^More parts/.test(h.label))
-        if (!more) break
-        more.element.dispatch("click")
-        p.pump()
-      }
-      assert.deepEqual([...reached].sort(), [...PARTS].sort())
-    })
-  }
-
-  test("a part turned on from a later page of the Plan is written and opens its stream", async () => {
-    const p = page({width: 390, height: 844, protocol: "http/1.1"})
-    await settle()
-    p.pump()
-    tap(p, "Plan the village")
-    tap(p, "Turn off Visitors")
-    await settle()
-    p.pump()
-    for (let i = 0; i < PARTS.length && !hits(p).some((h) => h.label === "Turn on Tram line"); i++) tap(p, "More parts")
-    tap(p, "Turn on Tram line")
-    await settle()
-    assert.ok(p.opened.includes("feed:vpn"), `opened ${p.opened.join(", ")}`)
-  })
-})
-
-// ---- 0.2.0 -------------------------------------------------------------------------------------
-
-const V2 = "0.2.0"
-const MANIFEST = JSON.parse(readFileSync(new URL(`${V2}/cyfr-manifest.json`, ROAD), "utf8")).tincture.desktop
+const MANIFEST = JSON.parse(readFileSync(new URL(`${VERSION}/cyfr-manifest.json`, ROAD), "utf8")).tincture.desktop
 const DECLARED = [...MANIFEST.data, ...MANIFEST.feeds.map((feed) => `feed:${feed}`)].sort()
-const WIDGETS_2 = Object.keys(MANIFEST.prefs.widgets)
-const PARTS_2 = [...PARTS.slice(0, 6), "Silo", "Archive", "Windmill", "Tram line"]
+const WIDGETS = Object.keys(MANIFEST.prefs.widgets)
+const PARTS = ["Visitors", "Post boxes", "Crew house", "Market", "Tower and road", "Strongroom", "Silo", "Archive", "Windmill", "Tram line"]
 const iso = (minutes) => new Date(Date.now() + minutes * 60000).toISOString()
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-// A started 0.2.0 page with every stream opened; `hold` hands each stream its picture.
+// A started page with every stream opened; `hold` hands each stream its picture.
 async function road(options = {}, hold = {}) {
-  const p = page({version: V2, ...options})
+  const p = page(options)
   await settle()
   for (const [key, items] of Object.entries(hold)) picture(p, key, items)
   p.pump()
@@ -286,10 +225,10 @@ async function said(p) {
   return p.ids.live.textContent
 }
 
-const failedRun = (id, ref, parent = null) => ({kind: "failed", execution_id: id, parent_execution_id: parent, reference: ref, component_type: "formula", started_at: iso(-30), ended_at: iso(-29), error: {class: "timeout", cause: "timed_out"}})
+const failedRun = (id, ref, parent = null) => ({kind: "failed", execution_id: id, parent_execution_id: parent, reference: ref, function: "api#run", started_at: iso(-30), ended_at: iso(-29), error: {class: "timeout", cause: "timed_out"}})
 const failedItem = (id, label, ref) => ({kind: "failed_run", id, label, since: iso(-29), destination: {kind: "page", page: "executions", ref}})
 
-describe("the road desktop 0.2.0", () => {
+describe("the road desktop", () => {
   test("the manifest declares retry-run exactly as the contract writes it", () => {
     assert.deepEqual(
       MANIFEST.controls.find((c) => c.id === "retry-run"),
@@ -300,7 +239,7 @@ describe("the road desktop 0.2.0", () => {
   for (const protocol of ["http/1.1", "h2", "h3", ""]) {
     for (const on of [true, false]) {
       test(`every declared stream opens once at start, nothing else, every part ${on ? "on" : "off"} (${protocol || "unknown"})`, async () => {
-        const p = await road({protocol, document: {widgets: Object.fromEntries(WIDGETS_2.map((w) => [w, {on}]))}})
+        const p = await road({protocol, document: {widgets: Object.fromEntries(WIDGETS.map((w) => [w, {on}]))}})
         assert.deepEqual([...p.opened].sort(), DECLARED)
         const buildings = ["Post boxes", "Crew house", "Market", "Bell tower", "Strongroom", "Silo", "Archive"].filter((b) => labels(p).some((l) => l.startsWith(b)))
         assert.deepEqual(buildings, on ? ["Post boxes", "Crew house", "Market", "Bell tower", "Strongroom", "Silo", "Archive"] : [])
@@ -319,25 +258,25 @@ describe("the road desktop 0.2.0", () => {
     [1024, 600],
     [1440, 900],
   ]) {
-    test(`every part of 0.2.0 is reachable in the Plan (${width}x${height})`, async () => {
+    test(`every part is reachable in the Plan (${width}x${height})`, async () => {
       const p = await road({width, height})
       tap(p, "Plan the village")
       const reached = new Set()
-      for (let n = 0; n < PARTS_2.length && reached.size < PARTS_2.length; n++) {
+      for (let n = 0; n < PARTS.length && reached.size < PARTS.length; n++) {
         for (const l of labels(p)) {
           const m = /^Turn (?:on|off) (.+)$/.exec(l)
           if (m) reached.add(m[1])
         }
-        if (reached.size < PARTS_2.length) tap(p, "More parts")
+        if (reached.size < PARTS.length) tap(p, "More parts")
       }
-      assert.deepEqual([...reached].sort(), [...PARTS_2].sort())
+      assert.deepEqual([...reached].sort(), [...PARTS].sort())
     })
   }
 
   test("a failed root run's attention item offers Retry, and the tap presses retry-run with its run", async () => {
     const p = await road({}, {
-      "runs.changes": [failedRun("e1", "formula:local.digest:1.0.0")],
-      "attention.changes": [failedItem("a1", "formula:local.digest:1.0.0", "e1")],
+      "runs.changes": [failedRun("e1", "r:local.digest:1.0.0")],
+      "attention.changes": [failedItem("a1", "r:local.digest:1.0.0", "e1")],
     })
     tap(p, "digest failed")
     tap(p, "Retry run")
@@ -350,7 +289,7 @@ describe("the road desktop 0.2.0", () => {
     const p = await road({}, {
       "schedules.changes": [{kind: "changed", schedule_id: "s1", name: "Morning digest", status: "active", cron_expression: "0 9 * * *", next_run_at: iso(600)}],
       "schedule_runs.changes": [{kind: "failed", occurrence_id: "o1", schedule_id: "s1", execution_id: "e1", scheduled_for: iso(-2), reason: {class: "timeout", cause: "timed_out"}}],
-      "runs.changes": [{...failedRun("e1", "formula:local.digest:1.0.0"), started_at: iso(-2)}],
+      "runs.changes": [{...failedRun("e1", "r:local.digest:1.0.0"), started_at: iso(-2)}],
     })
     p.ids.road.dispatch("keydown", {key: "Enter"})
     p.pump()
@@ -361,7 +300,7 @@ describe("the road desktop 0.2.0", () => {
   })
 
   test("Retry waits for its answer, one press per tap", async () => {
-    const p = await road({}, {"runs.changes": [failedRun("e1", "formula:local.digest")], "attention.changes": [failedItem("a1", "formula:local.digest", "e1")]})
+    const p = await road({}, {"runs.changes": [failedRun("e1", "r:local.digest")], "attention.changes": [failedItem("a1", "r:local.digest", "e1")]})
     let answer
     p.answers.press = new Promise((resolve) => (answer = resolve))
     tap(p, "digest failed")
@@ -387,7 +326,7 @@ describe("the road desktop 0.2.0", () => {
     ["internal", "It could not be run again."],
   ]) {
     test(`a Retry refused ${reason} says so in the village's words`, async () => {
-      const p = await road({}, {"runs.changes": [failedRun("e1", "formula:local.digest")], "attention.changes": [failedItem("a1", "formula:local.digest", "e1")]})
+      const p = await road({}, {"runs.changes": [failedRun("e1", "r:local.digest")], "attention.changes": [failedItem("a1", "r:local.digest", "e1")]})
       p.answers.press = {outcome: "refused", reason}
       tap(p, "digest failed")
       tap(p, "Retry run")
@@ -400,7 +339,7 @@ describe("the road desktop 0.2.0", () => {
     [{outcome: "cancelled"}, "Nothing ran."],
   ]) {
     test(`a Retry answered ${answer.reason || "cancelled"} says ${words}`, async () => {
-      const p = await road({}, {"runs.changes": [failedRun("e1", "formula:local.digest")], "attention.changes": [failedItem("a1", "formula:local.digest", "e1")]})
+      const p = await road({}, {"runs.changes": [failedRun("e1", "r:local.digest")], "attention.changes": [failedItem("a1", "r:local.digest", "e1")]})
       p.answers.press = answer
       tap(p, "digest failed")
       tap(p, "Retry run")
@@ -410,8 +349,8 @@ describe("the road desktop 0.2.0", () => {
 
   test("a completed run, a child run and a run no longer held offer no Retry", async () => {
     const p = await road({}, {
-      "runs.changes": [{...failedRun("e2", "formula:local.two"), kind: "completed", error: null}, failedRun("e3", "formula:local.three", "e0")],
-      "attention.changes": [failedItem("a2", "formula:local.two", "e2"), failedItem("a3", "formula:local.three", "e3"), failedItem("a4", "formula:local.four", "e4")],
+      "runs.changes": [{...failedRun("e2", "r:local.two"), kind: "completed", error: null}, failedRun("e3", "r:local.three", "e0")],
+      "attention.changes": [failedItem("a2", "r:local.two", "e2"), failedItem("a3", "r:local.three", "e3"), failedItem("a4", "r:local.four", "e4")],
     })
     for (const start of ["two failed", "three failed", "four failed"]) {
       tap(p, start)
@@ -422,15 +361,15 @@ describe("the road desktop 0.2.0", () => {
   })
 
   test("a resync followed by a picture without an item removes it", async () => {
-    const p = await road({}, {"attention.changes": [failedItem("a1", "formula:local.one", "e1"), failedItem("a2", "formula:local.two", "e2")]})
+    const p = await road({}, {"attention.changes": [failedItem("a1", "r:local.one", "e1"), failedItem("a2", "r:local.two", "e2")]})
     assert.ok(label(p, "2 waiting at your house"))
-    push(p, "attention.changes", {event: "resync"}, {event: "attention.changes", data: {...failedItem("a1", "formula:local.one", "e1"), refresh: true, revision: 1}, revision: 1}, {event: "snapshot", at: iso(0)})
+    push(p, "attention.changes", {event: "resync"}, {event: "attention.changes", data: {...failedItem("a1", "r:local.one", "e1"), refresh: true, revision: 1}, revision: 1}, {event: "snapshot", at: iso(0)})
     assert.ok(label(p, "1 waiting at your house"), labels(p).join(" | "))
     assert.ok(!labels(p).some((l) => l.startsWith("two failed")))
   })
 
   test("a lower revision after a higher one changes nothing", async () => {
-    const thread = {kind: "own", id: "t1", title: "New plan", people: [], last_activity: iso(-5), waits_on_you: false, unread: null}
+    const thread = {kind: "workspace", id: "t1", title: "New plan", people: [], last_activity: iso(-5), waits_on_you: false, unread: null}
     const p = await road({}, {"threads.changes": [{...thread, revision: 5}]})
     change(p, "threads.changes", {...thread, title: "Old plan"}, 3)
     change(p, "threads.changes", {...thread, title: "Same revision"}, 5)
@@ -467,14 +406,14 @@ describe("the road desktop 0.2.0", () => {
     assert.equal(await said(p), "Threads. No longer granted. No threads yet.")
   })
 
-  test("components.changes denied takes away the porters, not the visitors or their state", async () => {
-    const installed = [{ref: "tincture:local.photos", name: "Photos", icon: null, open: false}]
+  test("entries.changes denied takes away the porters, not the visitors or their state", async () => {
+    const installed = [{ref: "t:local.photos", name: "Photos", icon: null, open: false}]
     const p = await road({installed}, {
-      "attention.changes": [failedItem("a1", "formula:local.digest", "e1")],
-      "components.changes": [{kind: "installed", ref: "tincture:local.photos", type: "tincture", name: "photos", version: "1.0.0", update_available: false, grant_current: false}],
+      "attention.changes": [failedItem("a1", "r:local.digest", "e1")],
+      "entries.changes": [{kind: "installed", ref: "t:local.photos", name: "photos", version: "1.0.0", update_available: false, grant_current: false}],
     })
     assert.ok(label(p, "Photos waits for your grant"))
-    push(p, "components.changes", {event: "denied", data: {class: "forbidden", message: "The grant ended.", stage: "admission"}})
+    push(p, "entries.changes", {event: "denied", data: {class: "forbidden", message: "The grant ended.", stage: "admission"}})
     assert.equal(label(p, "1 waiting at your house"), "1 waiting at your house. Open the list.")
     assert.ok(label(p, "digest failed"))
     assert.equal(label(p, "Photos waits for your grant"), "")
@@ -485,7 +424,7 @@ describe("the road desktop 0.2.0", () => {
     const schedule = (id, name) => ({kind: "changed", schedule_id: id, name, status: "active", cron_expression: "0 9 * * *", next_run_at: iso(600), run_count: 1, error_count: 0})
     const thread = (id, title) => ({kind: "shared", id, title, people: ["a"], last_activity: iso(-5), waits_on_you: false, unread: 0})
     const p = await road({scale: 0.01}, {
-      "attention.changes": [failedItem("a1", "formula:local.one", "e1"), failedItem("a2", "formula:local.two", "e2")],
+      "attention.changes": [failedItem("a1", "r:local.one", "e1"), failedItem("a2", "r:local.two", "e2")],
       "schedules.changes": [schedule("s1", "Morning digest"), schedule("s2", "Backup")],
       "threads.changes": [thread("t1", "Trip"), thread("t2", "Notes")],
     })
@@ -500,7 +439,7 @@ describe("the road desktop 0.2.0", () => {
     p.handlers.state("live")
     for (const sub of Object.values(p.subs)) sub.handle.state = "live"
     for (const [key, items] of [
-      ["attention.changes", [failedItem("a1", "formula:local.uno", "e1")]],
+      ["attention.changes", [failedItem("a1", "r:local.uno", "e1")]],
       ["schedules.changes", [schedule("s1", "Morning news")]],
       ["threads.changes", [thread("t1", "Trip to Porto")]],
     ]) {
@@ -543,14 +482,13 @@ describe("the road desktop 0.2.0", () => {
     const p = await road({}, {
       "attention.changes": [
         {kind: "approval", id: "a1", label: "Trip", since: iso(-9), destination: {kind: "page", page: "aqua", ref: "th1"}},
-        failedItem("a2", "formula:local.digest", "e9"),
+        failedItem("a2", "r:local.digest", "e9"),
         {kind: "failed_schedule", id: "a3", label: "Backup", since: iso(-8), destination: {kind: "page", page: "schedules", ref: "s1"}},
         {kind: "file_offer", id: "a4", label: "report.pdf", since: iso(-7), destination: {kind: "page", page: "files", ref: "o1"}},
         {kind: "confirmation", id: "a5", label: "Send mail", since: iso(-6), destination: {kind: "ref", page: null, ref: "c1"}},
       ],
     })
-    // The 0.2.0 desktop cannot change and wrote the name in capitals, so it is matched without regard to case.
-    for (const [visitor, choice] of [["Approval in Trip", /^Open Aqua/i], ["digest failed", "Open runs"], ["Backup failed", "Open schedules"], ["report.pdf offered", "Open files"]]) {
+    for (const [visitor, choice] of [["Approval in Trip", /^Open Aqua/], ["digest failed", "Open runs"], ["Backup failed", "Open schedules"], ["report.pdf offered", "Open files"]]) {
       tap(p, visitor)
       tap(p, choice)
       tap(p, "Close")
@@ -560,36 +498,34 @@ describe("the road desktop 0.2.0", () => {
     assert.ok(!labels(p).some((l) => l.startsWith("Open")), labels(p).join(" | "))
   })
 
-  test("a shared thread opens the chat and an own thread Aqua's panel", async () => {
+  test("a shared thread opens the chat and a workspace thread Aqua's panel", async () => {
     const p = await road({}, {
       "threads.changes": [
         {kind: "shared", id: "t1", title: "Trip", people: ["a", "b"], last_activity: iso(-5), waits_on_you: false, unread: 3},
-        {kind: "own", id: "t2", title: "Notes", people: [], last_activity: iso(-9), waits_on_you: false, unread: null},
+        {kind: "workspace", id: "t2", title: "Notes", people: [], last_activity: iso(-9), waits_on_you: false, unread: null},
       ],
     })
     tap(p, "Post boxes")
     tap(p, "Trip, 3 unread")
-    // The 0.2.0 desktop cannot change and wrote the name in capitals, so it is matched without regard to case.
-    tap(p, /^Notes, with Aqua/i)
+    tap(p, /^Notes, with Aqua/)
     assert.deepEqual(p.calls.settings, [["chat", "t1"], ["aqua", "t2"]])
   })
 
   test("a visitor opens its destination at its ref, and a post box its thread", async () => {
     const p = await road({}, {
-      "attention.changes": [{kind: "approval", id: "a1", label: "Trip", since: iso(-9), destination: {kind: "page", page: "aqua", ref: "th1"}}, failedItem("a2", "formula:local.digest", "e9")],
+      "attention.changes": [{kind: "approval", id: "a1", label: "Trip", since: iso(-9), destination: {kind: "page", page: "aqua", ref: "th1"}}, failedItem("a2", "r:local.digest", "e9")],
       "threads.changes": [
         {kind: "shared", id: "t1", title: "Trip", people: ["a", "b"], last_activity: iso(-5), waits_on_you: false, unread: 0},
-        {kind: "own", id: "t2", title: "Notes", people: [], last_activity: iso(-9), waits_on_you: false, unread: null},
+        {kind: "workspace", id: "t2", title: "Notes", people: [], last_activity: iso(-9), waits_on_you: false, unread: null},
       ],
     })
     tap(p, "Approval in Trip")
-    // The 0.2.0 desktop cannot change and wrote the name in capitals, so it is matched without regard to case.
-    tap(p, /^Open Aqua/i)
+    tap(p, /^Open Aqua/)
     tap(p, "digest failed")
     tap(p, "Open runs")
     tap(p, "Post boxes")
     tap(p, "Trip, 2 people")
-    tap(p, /^Notes, with Aqua/i)
+    tap(p, /^Notes, with Aqua/)
     assert.deepEqual(p.calls.settings, [["aqua", "th1"], ["executions", "e9"], ["chat", "t1"], ["aqua", "t2"]])
   })
 
@@ -616,39 +552,39 @@ describe("the road desktop 0.2.0", () => {
     assert.match(label(p, "Crew house"), /, 2 of 3 ready$/)
   })
 
-  test("an app with an update shows it in the market; one whose grant is not current waits at the house", async () => {
-    const installed = [{ref: "tincture:local.maps", name: "Maps", icon: null, open: false}, {ref: "tincture:local.photos", name: "Photos", icon: null, open: false}]
+  test("a tincture with an update shows it in the market; one whose grant is not current waits at the house", async () => {
+    const installed = [{ref: "t:local.maps", name: "Maps", icon: null, open: false}, {ref: "t:local.photos", name: "Photos", icon: null, open: false}]
     const p = await road({installed}, {
-      "components.changes": [
-        {kind: "installed", ref: "tincture:local.maps", type: "tincture", name: "maps", version: "1.0.0", update_available: true, grant_current: true},
-        {kind: "installed", ref: "tincture:local.photos", type: "tincture", name: "photos", version: "1.0.0", update_available: false, grant_current: false},
+      "entries.changes": [
+        {kind: "installed", ref: "t:local.maps", name: "maps", version: "1.0.0", update_available: true, grant_current: true},
+        {kind: "installed", ref: "t:local.photos", name: "photos", version: "1.0.0", update_available: false, grant_current: false},
       ],
     })
     // a live reread kind says only that a fresh picture follows
-    change(p, "components.changes", {kind: "installed", ref: "tincture:local.maps", type: "tincture", name: "maps", version: "1.1.0", update_available: null, grant_current: null}, 9)
-    assert.equal(label(p, "Market"), "Market: 2 apps, 1 with an update")
+    change(p, "entries.changes", {kind: "installed", ref: "t:local.maps", name: "maps", version: "1.1.0", update_available: null, grant_current: null}, 9)
+    assert.equal(label(p, "Market"), "Market: 2 tinctures, 1 with an update")
     tap(p, "Photos waits for your grant")
     tap(p, "Review grant")
-    assert.deepEqual(p.calls.grant, ["tincture:local.photos"])
+    assert.deepEqual(p.calls.grant, ["t:local.photos"])
   })
 })
 
-describe("the road desktop 0.2.0 draws", () => {
+describe("the road desktop draws", () => {
   const everything = {
-    "attention.changes": [failedItem("a1", "formula:local.digest", "e1"), {kind: "approval", id: "a2", label: "Trip", since: iso(-300), destination: {kind: "page", page: "aqua", ref: "th1"}}],
+    "attention.changes": [failedItem("a1", "r:local.digest", "e1"), {kind: "approval", id: "a2", label: "Trip", since: iso(-300), destination: {kind: "page", page: "aqua", ref: "th1"}}],
     "schedules.changes": [{kind: "changed", schedule_id: "s1", name: "Morning digest", status: "active", cron_expression: "*/30 * * * *", next_run_at: iso(20), run_count: 3, error_count: 1}, {kind: "changed", schedule_id: "s2", name: "Backup", status: "paused", cron_expression: "0 2 * * *", next_run_at: null}],
     "schedule_runs.changes": [{kind: "failed", occurrence_id: "o1", schedule_id: "s1", execution_id: "e1", scheduled_for: iso(-30), reason: {class: "timeout", cause: "timed_out"}}, {kind: "fired", occurrence_id: "o2", schedule_id: "s1", execution_id: "e5", scheduled_for: iso(-60)}],
-    "runs.changes": [failedRun("e1", "formula:local.digest"), {...failedRun("e2", "formula:local.notes"), kind: "started", ended_at: null, error: null, started_at: iso(-3)}, {...failedRun("e3", "formula:local.mail"), kind: "completed", error: null, started_at: iso(-90)}],
-    "threads.changes": [{kind: "shared", id: "t1", title: "Trip", people: ["a", "b"], last_activity: iso(-5), waits_on_you: true, unread: 3}, {kind: "own", id: "t2", title: "Notes", people: [], last_activity: iso(-50), waits_on_you: false, unread: null}],
+    "runs.changes": [failedRun("e1", "r:local.digest"), {...failedRun("e2", "r:local.notes"), kind: "started", ended_at: null, error: null, started_at: iso(-3)}, {...failedRun("e3", "r:local.mail"), kind: "completed", error: null, started_at: iso(-90)}],
+    "threads.changes": [{kind: "shared", id: "t1", title: "Trip", people: ["a", "b"], last_activity: iso(-5), waits_on_you: true, unread: 3}, {kind: "workspace", id: "t2", title: "Notes", people: [], last_activity: iso(-50), waits_on_you: false, unread: null}],
     "activity.changes": [{kind: "started", id: "j1", member: "explorer", asked_by: "Noor", title: "Compare ferry times", since: iso(-8), status: "running"}],
-    "components.changes": [{kind: "installed", ref: "tincture:local.maps", type: "tincture", name: "maps", version: "1.0.0", update_available: true, grant_current: false}],
+    "entries.changes": [{kind: "installed", ref: "t:local.maps", name: "maps", version: "1.0.0", update_available: true, grant_current: false}],
     "vault.changes": [{kind: "changed", name: "dropbox", type: "oauth", status: "needs_reauthorisation"}],
     "files.changes": [{kind: "file", id: "data/a.png", name: "a.png", type: "image/png", changed_at: iso(-4), from: null}, {kind: "offer", id: "o1", name: "b.pdf", type: "application/pdf", changed_at: null, from: "Sam"}],
     "system.changes": [{health: "low_storage", storage_used: 92e9, storage_cap: 100e9, model_connected: true, crew_ready: 1, crew_total: 6, version: "0.6.0", update_available: true}],
     "feed:weather": [{binding: "b1", feed: "weather", label: "Weather", result: {temp_c: 21, place: "Lisbon", sky: "clear", wind_kmh: 14, next_hours: [20, 19]}, actions: [{name: "refresh", label: "Refresh"}]}],
     "feed:vpn": [{binding: "b2", feed: "vpn", label: "VPN", result: {state: "connected", server: "lis-2", down_mbps: 84}, actions: []}],
   }
-  const installed = [{ref: "tincture:local.maps", name: "Maps", icon: null, open: true}]
+  const installed = [{ref: "t:local.maps", name: "Maps", icon: null, open: true}]
 
   for (const [width, height] of [
     [390, 844],
@@ -677,17 +613,16 @@ describe("the road desktop 0.2.0 draws", () => {
     [1024, 600],
     [390, 844],
   ]) {
-    test(`the controls 0.2.0 adds are at least 44 by 44 CSS pixels (${width}x${height})`, async () => {
+    test(`the controls are at least 44 by 44 CSS pixels (${width}x${height})`, async () => {
       const p = await road({width, height, installed, document: {widgets: {files: {on: true}}}})
       for (const [key, items] of Object.entries(everything)) picture(p, key, items)
       const big = (start) => {
         const h = hits(p).find((x) => starts(x.label, start))
         assert.ok(h && h.width >= 44 && h.height >= 44, `${start}: ${h && `${h.width}x${h.height}`}`)
       }
-      // The 0.2.0 desktop cannot change and wrote the name in capitals, so it is matched without regard to case.
-      for (const [card, choices] of [
+        for (const [card, choices] of [
         ["digest failed", ["Retry run", "Open runs"]],
-        ["Approval in Trip", [/^Open Aqua/i]],
+        ["Approval in Trip", [/^Open Aqua/]],
         ["Maps waits for your grant", ["Review grant"]],
         ["Silo", ["Open settings"]],
         ["Archive", ["Open files"]],
@@ -719,18 +654,16 @@ describe("the road desktop 0.2.0 draws", () => {
   })
 })
 
-// ---- 0.3.4 -------------------------------------------------------------------------------------
-
 // A daily thread's title: the ISO date `n` days from today, in UTC, the stand-in's person's zone.
 const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10)
 
-describe("the road desktop 0.3.4", () => {
-  const MAPS = {ref: "tincture:local.maps", name: "Maps", icon: null, open: false}
+describe("the road desktop: feeds, threads and opening tinctures", () => {
+  const MAPS = {ref: "t:local.maps", name: "Maps", icon: null, open: false}
   const WORDS = /Tap again in a moment|It is no longer installed|No answer yet|Not opened: tap again|Opening/
   // The page on the test's clock, the market holding Maps, recording what the scene draws.
   async function market(t) {
     t.mock.timers.enable({apis: ["setTimeout", "Date"], now: Date.now()})
-    const p = page({version: "0.3.4", installed: [MAPS]})
+    const p = page({installed: [MAPS]})
     await settle()
     p.pump()
     const drawn = []
@@ -749,7 +682,7 @@ describe("the road desktop 0.3.4", () => {
     return p
   }
 
-  test("a tap on an app in the market that opens nothing says why on the ticker, the shipped canvas's words, for four seconds from the last answer; nothing says it opens before the answer", async (t) => {
+  test("a tap on a tincture in the market that opens nothing says why on the ticker, the shipped canvas's words, for four seconds from the last answer; nothing says it opens before the answer", async (t) => {
     const p = await market(t)
     const answer = async (a) => {
       const before = p.ticker()
@@ -788,12 +721,12 @@ describe("the road desktop 0.3.4", () => {
     assert.equal(p.ticker(), null)
   })
 
-  test("a tap on an app's Open in the plain list that opens nothing says why in the list's line, for four seconds from the last answer", async (t) => {
+  test("a tap on a tincture's Open in the plain list that opens nothing says why in the list's line, for four seconds from the last answer", async (t) => {
     const p = await market(t)
     p.win.RoadList.show()
     const line = () => p.ids.lists.children[0].textContent
     const open = () => {
-      const apps = p.ids.lists.children.find((c) => c.tagName === "SECTION" && c.children[0].textContent === "Apps")
+      const apps = p.ids.lists.children.find((c) => c.tagName === "SECTION" && c.children[0].textContent === "Tinctures")
       const li = apps.children[1].children.find((c) => c.textContent.startsWith("Maps"))
       return li.children.find((c) => c.textContent === "Open")
     }
@@ -825,7 +758,7 @@ describe("the road desktop 0.3.4", () => {
   const sentence = (name) => `No reading from the ${name} feed yet. To bind one, ask Aqua for a feed named ${name}.`
 
   test("the windmill and the tram line with no reading name their feed and say to ask Aqua for one, until a reading comes", async () => {
-    const p = page({version: "0.3.4"})
+    const p = page()
     await settle()
     p.pump()
     assert.equal(label(p, "Windmill"), `Windmill: ${sentence("weather")}`)
@@ -843,7 +776,7 @@ describe("the road desktop 0.3.4", () => {
   })
 
   test("today's daily thread is a post box read Today that opens Aqua, an earlier day's is none, a workspace thread opens Aqua and a shared one the chat", async () => {
-    const p = page({version: "0.3.4"})
+    const p = page()
     await settle()
     picture(p, "threads.changes", [
       {kind: "daily", id: "t_today", title: day(0), people: ["Noor"], last_activity: iso(-5), waits_on_you: false, unread: 2},
@@ -867,7 +800,7 @@ describe("the road desktop 0.3.4", () => {
   test("the newest daily thread's post box reads Yesterday a day back, and its date further back", async () => {
     const date = new Intl.DateTimeFormat("en", {timeZone: "UTC", day: "numeric", month: "short"}).format(Date.parse(day(-3)))
     for (const [n, words] of [[-1, "Yesterday"], [-3, date]]) {
-      const p = page({version: "0.3.4"})
+      const p = page()
       await settle()
       picture(p, "threads.changes", [{kind: "daily", id: "t1", title: day(n), people: ["Noor"], last_activity: iso(-5), waits_on_you: false, unread: 0}])
       tap(p, "Post boxes")
@@ -878,7 +811,7 @@ describe("the road desktop 0.3.4", () => {
   test("an approval in a daily thread is named by its day as the thread is, and one in a crew thread by its title as given", async () => {
     const date = new Intl.DateTimeFormat("en", {timeZone: "UTC", day: "numeric", month: "short"}).format(Date.parse(day(-3)))
     const named = ["Today", "Yesterday", date, "builder"]
-    const p = page({version: "0.3.4"})
+    const p = page()
     await settle()
     picture(p, "attention.changes", [[day(0), day(0), "t0"], [day(-1), day(-1), "t1"], [day(-3), day(-3), "t3"], ["builder", null, "tc"]].map(([label, d, ref], i) =>
       ({kind: "approval", id: `a${i}`, label, day: d, since: iso(i - 20), destination: {kind: "page", page: "aqua", ref}})))
@@ -893,7 +826,7 @@ describe("the road desktop 0.3.4", () => {
   })
 
   test("a crew member named like a date keeps its name: only an item's day is worded as a day", async () => {
-    const p = page({version: "0.3.4"})
+    const p = page()
     await settle()
     picture(p, "attention.changes", [{kind: "approval", id: "a_crew", label: "2026-11-15", day: null, since: iso(-20), destination: {kind: "page", page: "aqua", ref: "tc"}}])
     assert.deepEqual(labels(p).filter((l) => l.startsWith("Approval in ")).map((l) => l.split(", since")[0]), ["Approval in 2026-11-15"])
@@ -920,7 +853,7 @@ describe("the road desktop 0.3.4", () => {
   const archived = (p) => hits(p).find((h) => h.label === "Archived")
   const flip = (p) => tap(p, "Archived")
   async function posted(threads) {
-    const p = page({version: "0.3.4"})
+    const p = page()
     await settle()
     picture(p, "threads.changes", threads)
     tap(p, "Post boxes")
@@ -977,4 +910,31 @@ describe("the road desktop 0.3.4", () => {
     flip(p)
     assert.deepEqual(listed(p), ["Old tracker", "Today"])
   })
+})
+
+// The reference grammar: a kind's one letter, r: a reagent or t: a
+// tincture, then the publisher, split from the name at the last dot, and an
+// optional version. Anything else is no reference.
+const REFS = [
+  ["r:local.x:1.0.0", {kind: "r", publisher: "local", name: "x", version: "1.0.0"}, "r:local.x", "x"],
+  ["t:local.x", {kind: "t", publisher: "local", name: "x", version: null}, "t:local.x", "x"],
+  ["r:stripe.com.payments:2.0.0-rc.1", {kind: "r", publisher: "stripe.com", name: "payments", version: "2.0.0-rc.1"}, "r:stripe.com.payments", "payments"]
+]
+const REFUSED = ["catalyst:local.x", "formula:local.x:1.0.0", "reagent:local.x:1.0.0", "tincture:local.x", "c:local.x", "f:local.x", "s:local.x", "R:local.x", "local.x", "local.x:1.0.0"]
+function readsReferences({parseRef, entryRef, entryName}) {
+  for (const [ref, parsed, versionless, name] of REFS) {
+    assert.deepEqual(JSON.parse(JSON.stringify(parseRef(ref))), parsed, ref)
+    assert.equal(entryRef(ref), versionless, ref)
+    assert.equal(entryName(ref), name, ref)
+  }
+  for (const ref of REFUSED) {
+    assert.equal(parseRef(ref), null, ref)
+    assert.equal(entryRef(ref), null, ref)
+    assert.equal(entryName(ref), "", ref)
+  }
+}
+
+test("the road desktop reads r: and t: references with any publisher, and refuses every other form", () => {
+  const p = page({scripts: ["model.js"]})
+  readsReferences(p.win.Road)
 })

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The street desktop (seed/components/tinctures/local/street): its page run here as the page runs it,
+// The street desktop (seed/entries/local/t/street): its page run here as the page runs it,
 // in a context of its own with a stand-in for window.cyfr, a small reading of the HTML the page writes
 // and a 2D context that draws nothing. What it opens, how it holds what its streams tell it, and what
 // it offers on the board.
@@ -11,7 +11,8 @@ import {readFileSync} from "node:fs"
 import {describe, test} from "node:test"
 import vm from "node:vm"
 
-const STREET = new URL("../../../../../seed/components/tinctures/local/street/", import.meta.url)
+const VERSION = "0.4.0"
+const STREET = new URL("../../../../../seed/entries/local/t/street/", import.meta.url)
 const PROTOCOLS = ["http/1.1", "h2", "h3", ""]
 
 // A 2D context that accepts every call and every setting, and draws nothing.
@@ -147,7 +148,7 @@ function matches(e, selector) {
 // the streams it opened (each a stand-in handle the test pushes events into), the presses and pages
 // it asked for, its opens of apps, each waiting until the test answers it (`openings`), and a pump
 // that runs the page's queued frames.
-async function street({version = "0.2.0", width = 1024, height = 600, protocol = "http/1.1", document: prefs = {}, refuse = {}, installed = null, clock = false} = {}) {
+async function street({version = VERSION, width = 1024, height = 600, protocol = "http/1.1", document: prefs = {}, refuse = {}, installed = null, clock = false} = {}) {
   const dir = new URL(`${version}/`, STREET)
   const html = readFileSync(new URL("index.html", dir), "utf8")
   const body = new Element("body")
@@ -260,20 +261,11 @@ const press = async (p, label) => {
 
 const weather = {binding: "bnd_w", feed: "weather", label: "weather", result: {place: "Lisbon", temp_c: 21, sky: "clear", wind_kmh: 14, next_hours: [21, 20, 19, 18]}, actions: [{name: "refresh", label: "Refresh"}]}
 const vpn = {binding: "bnd_v", feed: "vpn", label: "vpn", result: {state: "connected", server: "lis-2", servers: ["lis-1", "lis-2", "ams-1"], down_mbps: 84}, actions: [{name: "disconnect", label: "Disconnect"}]}
-const run = (id, kind, extra = {}) => ({kind, execution_id: id, parent_execution_id: null, reference: "formula:local.digest:0.4.0", component_type: "formula", duration_ms: 1200, started_at: at(-30), ended_at: kind === "started" ? null : at(-29), error: kind === "failed" ? {class: "timeout", cause: "timed_out"} : null, ...extra})
+const run = (id, kind, extra = {}) => ({kind, execution_id: id, parent_execution_id: null, reference: "r:local.digest:0.4.0", function: "api#run", duration_ms: 1200, started_at: at(-30), ended_at: kind === "started" ? null : at(-29), error: kind === "failed" ? {class: "timeout", cause: "timed_out"} : null, ...extra})
 const waiting = (id, kind, destination, extra = {}) => ({kind, id, label: "Morning digest", since: at(-25), destination, outcome: null, ...extra})
 
-describe("the street desktop 0.1.0", () => {
-  test("it opens at most five streams with every part on", async () => {
-    const p = await street({version: "0.1.0"})
-    const names = p.opened.map((s) => s.name)
-    assert.ok(names.length <= 5, `opened ${names.join(", ")}`)
-    assert.equal(new Set(names).size, names.length)
-  })
-})
-
-describe("the street desktop 0.2.0", () => {
-  const MANIFEST = JSON.parse(readFileSync(new URL("0.2.0/cyfr-manifest.json", STREET), "utf8"))
+describe("the street desktop", () => {
+  const MANIFEST = JSON.parse(readFileSync(new URL(`${VERSION}/cyfr-manifest.json`, STREET), "utf8"))
   const DESK = MANIFEST.tincture.desktop
   const DECLARED = [...DESK.data, ...DESK.feeds.map((f) => `feed:${f}`)].sort()
   const PARTS = Object.keys(DESK.prefs.widgets)
@@ -317,7 +309,7 @@ describe("the street desktop 0.2.0", () => {
   test("a failed_run item whose run is held offers Retry with that run's id, and none once the run leaves the picture", async () => {
     const p = await street()
     picture(p.stream("runs.changes"), [run("ex-1", "failed")])
-    picture(p.stream("attention.changes"), [waiting("formula:local.digest:0.4.0", "failed_run", {kind: "page", page: "executions", ref: "ex-1"})])
+    picture(p.stream("attention.changes"), [waiting("r:local.digest:0.4.0", "failed_run", {kind: "page", page: "executions", ref: "ex-1"})])
     p.pump()
     tap(p, "Waiting on you: a failed run")
     await press(p, "Retry")
@@ -390,7 +382,7 @@ describe("the street desktop 0.2.0", () => {
   test("a lower revision after a higher one changes nothing", async () => {
     const p = await street()
     const threads = p.stream("threads.changes")
-    const thread = (title) => ({kind: "own", id: "th-1", title, people: ["Noor"], last_activity: at(-40), waits_on_you: false, unread: null})
+    const thread = (title) => ({kind: "workspace", id: "th-1", title, people: ["Noor"], last_activity: at(-40), waits_on_you: false, unread: null})
     picture(threads, [])
     threads.push("threads.changes", thread("Newer"), {revision: 9})
     threads.push("threads.changes", thread("Older"), {revision: 8})
@@ -419,7 +411,7 @@ describe("the street desktop 0.2.0", () => {
   test("stale shows the tired picture, and the next snapshot clears it", async () => {
     const p = await street()
     const threads = p.stream("threads.changes")
-    picture(threads, [{kind: "own", id: "th-1", title: "Tax notes", people: ["Noor"], last_activity: at(-40), waits_on_you: false, unread: null}])
+    picture(threads, [{kind: "workspace", id: "th-1", title: "Tax notes", people: ["Noor"], last_activity: at(-40), waits_on_you: false, unread: null}])
     p.pump()
     const as = at(-12)
     threads.push("stale", null, {at: as})
@@ -446,7 +438,7 @@ describe("the street desktop 0.2.0", () => {
   test("denied ends the part and says so", async () => {
     const p = await street()
     const schedules = p.stream("schedules.changes")
-    picture(schedules, [{kind: "changed", schedule_id: "sch-1", name: "Weather every 10 min", reference: "catalyst:local.weather", cron_expression: "*/10 * * * *", status: "active", next_run_at: at(10), last_run_at: at(-1), run_count: 3, error_count: 0}])
+    picture(schedules, [{kind: "changed", schedule_id: "sch-1", name: "Weather every 10 min", reference: "r:local.weather", cron_expression: "*/10 * * * *", status: "active", next_run_at: at(10), last_run_at: at(-1), run_count: 3, error_count: 0}])
     p.pump()
     assert.ok(labelled(p, "Schedule Weather"))
     schedules.push("denied", {class: "forbidden", message: "not shown to a person", stage: "admission"})
@@ -467,28 +459,27 @@ describe("the street desktop 0.2.0", () => {
     assert.equal(p.opened.filter((s) => s.name === "files.changes").length, 2)
   })
 
-  test("an approval opens Aqua, a shared thread the chat and an own thread Aqua, and each page destination its page", async () => {
+  test("an approval opens Aqua, a shared thread the chat and a workspace thread Aqua, and each page destination its page", async () => {
     const p = await street()
     picture(p.stream("runs.changes"), [])
     picture(p.stream("attention.changes"), [
       waiting("ap-1", "approval", {kind: "page", page: "aqua", ref: "th-1"}, {label: "Trip planning", since: at(-200)}),
-      waiting("formula:local.digest", "failed_run", {kind: "page", page: "executions", ref: "ex-9"}, {since: at(-150)}),
+      waiting("r:local.digest", "failed_run", {kind: "page", page: "executions", ref: "ex-9"}, {since: at(-150)}),
       waiting("sch-1", "failed_schedule", {kind: "page", page: "schedules", ref: "sch-1"}, {label: "Backup", since: at(-100)}),
       waiting("of-1", "file_offer", {kind: "page", page: "files", ref: "of-1"}, {label: "budget.xlsx", since: at(-50)}),
     ])
     picture(p.stream("threads.changes"), [
       {kind: "shared", id: "th-2", title: "Family", people: ["Noor", "Sam", "Ana"], last_activity: at(-60), waits_on_you: false, unread: 2},
-      {kind: "own", id: "th-3", title: "Tax notes", people: ["Noor"], last_activity: at(-130), waits_on_you: false, unread: null},
+      {kind: "workspace", id: "th-3", title: "Tax notes", people: ["Noor"], last_activity: at(-130), waits_on_you: false, unread: null},
     ])
     p.pump()
-    // The 0.2.0 desktop cannot change and wrote the name in capitals, so it is matched without regard to case.
     for (const [target, label, page] of [
-      ["Waiting on you: an approval", /^Open Aqua$/i, ["aqua", "th-1"]],
+      ["Waiting on you: an approval", /^Open Aqua$/, ["aqua", "th-1"]],
       ["Waiting on you: a failed run", "Open runs", ["executions", "ex-9"]],
       ["Waiting on you: a failed schedule", "Open schedules", ["schedules", "sch-1"]],
       ["Waiting on you: a file offered", "Open files", ["files", "of-1"]],
       ["Thread Family", "Open the chat", ["chat", "th-2"]],
-      ["Thread Tax notes", /^Open Aqua$/i, ["aqua", "th-3"]],
+      ["Thread Tax notes", /^Open Aqua$/, ["aqua", "th-3"]],
     ]) {
       tap(p, target)
       await press(p, label)
@@ -505,20 +496,19 @@ describe("the street desktop 0.2.0", () => {
     picture(p.stream("attention.changes"), [
       waiting("ap-1", "approval", {kind: "page", page: "aqua", ref: "th-1"}, {label: "Trip planning", since: at(-200)}),
       waiting("ap-2", "approval", {kind: "page", page: "aqua", ref: null}, {label: "Book club", since: at(-180)}),
-      waiting("formula:local.digest", "failed_run", {kind: "page", page: "executions", ref: "ex-9"}, {since: at(-150)}),
+      waiting("r:local.digest", "failed_run", {kind: "page", page: "executions", ref: "ex-9"}, {since: at(-150)}),
     ])
     picture(p.stream("threads.changes"), [
       {kind: "shared", id: "th-2", title: "Family", people: ["Noor", "Sam", "Ana"], last_activity: at(-60), waits_on_you: false, unread: 0},
-      {kind: "own", id: "th-3", title: "Tax notes", people: ["Noor"], last_activity: at(-130), waits_on_you: false, unread: null},
+      {kind: "workspace", id: "th-3", title: "Tax notes", people: ["Noor"], last_activity: at(-130), waits_on_you: false, unread: null},
     ])
     p.pump()
-    // The 0.2.0 desktop cannot change and wrote the name in capitals, so it is matched without regard to case.
     for (const [target, label] of [
-      ["Waiting on you: an approval, Approve in Trip planning", /^Open Aqua$/i],
-      ["Waiting on you: an approval, Approve in Book club", /^Open Aqua$/i],
+      ["Waiting on you: an approval, Approve in Trip planning", /^Open Aqua$/],
+      ["Waiting on you: an approval, Approve in Book club", /^Open Aqua$/],
       ["Waiting on you: a failed run", "Open runs"],
       ["Thread Family", "Open the chat"],
-      ["Thread Tax notes", /^Open Aqua$/i],
+      ["Thread Tax notes", /^Open Aqua$/],
     ]) {
       tap(p, target)
       await press(p, label)
@@ -581,13 +571,13 @@ describe("the street desktop 0.2.0", () => {
   for (const [width, height] of [[390, 844], [1024, 600], [1440, 900]]) {
     test(`the whole street draws at ${width}x${height} without falling back`, async () => {
       const p = await street({width, height})
-      picture(p.stream("runs.changes"), [run("ex-1", "failed"), run("ex-2", "started", {started_at: at(-3), reference: "catalyst:local.weather:1.1.0"})])
+      picture(p.stream("runs.changes"), [run("ex-1", "failed"), run("ex-2", "started", {started_at: at(-3), reference: "r:local.weather:1.1.0"})])
       picture(p.stream("attention.changes"), [waiting("ap-1", "approval", {kind: "page", page: "aqua", ref: "th-1"}), waiting("cf-1", "confirmation", {kind: "ref", page: null, ref: "cf-1"})])
       picture(p.stream("threads.changes"), [{kind: "shared", id: "th-2", title: "Family", people: ["Noor", "Sam", "Ana"], last_activity: at(-60), waits_on_you: true, unread: 2}])
       picture(p.stream("activity.changes"), [{kind: "started", id: "job-1", member: "explorer", asked_by: "Noor", title: "Compare ferry times", since: at(-8), status: "running"}])
-      picture(p.stream("schedules.changes"), [{kind: "changed", schedule_id: "sch-1", name: "Backup", reference: "catalyst:local.backup", cron_expression: "0 2 * * *", status: "paused", next_run_at: null, last_run_at: at(-2000), run_count: 9, error_count: 0}])
+      picture(p.stream("schedules.changes"), [{kind: "changed", schedule_id: "sch-1", name: "Backup", reference: "r:local.backup", cron_expression: "0 2 * * *", status: "paused", next_run_at: null, last_run_at: at(-2000), run_count: 9, error_count: 0}])
       picture(p.stream("files.changes"), [{kind: "file", id: "data/notes.pdf", name: "notes.pdf", type: "application/pdf", changed_at: at(-1500), from: null}])
-      picture(p.stream("components.changes"), [{kind: "installed", ref: "catalyst:local.weather", type: "catalyst", name: "weather", icon: null, version: "1.1.0", update_available: true, grant_current: null}])
+      picture(p.stream("entries.changes"), [{kind: "installed", ref: "r:local.weather", name: "weather", icon: null, version: "1.1.0", update_available: true, grant_current: null}])
       picture(p.stream("vault.changes"), [{kind: "changed", name: "Dropbox", type: "account", status: "needs_reauthorisation"}])
       picture(p.stream("system.changes"), [{kind: "changed", health: "low_storage", storage_used: 95e9, storage_cap: 100e9, model_connected: false, crew_ready: 1, crew_total: 2, version: "0.6.0", update_available: false}])
       picture(p.stream("feed:weather"), [{...weather, at: at(-5)}])
@@ -595,7 +585,7 @@ describe("the street desktop 0.2.0", () => {
       p.pump(5)
       assert.ok(!p.plain())
       assert.ok(labelled(p, "CYFR 0.6.0, low on storage") && labelled(p, "The vault, 1 to see") && labelled(p, "VPN connected to lis-2"))
-      assert.equal(labelled(p, "catalyst weather, update available"), width >= 768)
+      assert.equal(labelled(p, "reagent weather, update available"), width >= 768)
     })
   }
 
@@ -634,23 +624,23 @@ describe("the street desktop 0.2.0", () => {
 // A daily thread's title: the ISO date `n` days from today, in UTC, the stand-in's person's zone.
 const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10)
 
-describe("the street desktop 0.3.4", () => {
+describe("the street desktop: boards, threads and opening tinctures", () => {
   // An answer belongs to the board that asked: never another board, even
   // the same app's opened again, and never the scrub view.
   test("an open's answer shows only on the board that asked it, while it is the board shown and not scrubbed", async (t) => {
     // The page's timers on the test's clock, which does not move here: every
     // answer is inside its four seconds.
     t.mock.timers.enable({apis: ["setTimeout", "Date"], now: Date.now()})
-    const MAPS = {ref: "tincture:local.maps", name: "Maps", icon: null, open: false}
-    const p = await street({version: "0.3.4", installed: [MAPS], clock: true})
+    const MAPS = {ref: "t:local.maps", name: "Maps", icon: null, open: false}
+    const p = await street({installed: [MAPS], clock: true})
     const said = () => p.board().querySelector(".said")?.textContent ?? null
     const tram = () => p.hits().find((h) => (h.getAttribute("aria-label") || "").startsWith("Now,"))
 
     // Asked, then the board closed and the same app's board opened again.
-    tap(p, "App Maps")
+    tap(p, "Tincture Maps")
     await press(p, "Open Maps")
-    tap(p, "App Maps")
-    tap(p, "App Maps")
+    tap(p, "Tincture Maps")
+    tap(p, "Tincture Maps")
     assert.ok(button(p, "Open Maps"))
     p.openings.at(-1).answer({outcome: "refused", reason: "uncertain"})
     await p.settle()
@@ -687,11 +677,11 @@ describe("the street desktop 0.3.4", () => {
     assert.equal(p.openings.length, 3)
   })
 
-  test("a tap on Open on an app's board that opens nothing says why on the board, the shipped canvas's words, for four seconds from the last answer; an open says nothing", async (t) => {
+  test("a tap on Open on a tincture's board that opens nothing says why on the board, the shipped canvas's words, for four seconds from the last answer; an open says nothing", async (t) => {
     t.mock.timers.enable({apis: ["setTimeout", "Date"], now: Date.now()})
-    const MAPS = {ref: "tincture:local.maps", name: "Maps", icon: null, open: false}
-    const p = await street({version: "0.3.4", installed: [MAPS], clock: true})
-    tap(p, "App Maps")
+    const MAPS = {ref: "t:local.maps", name: "Maps", icon: null, open: false}
+    const p = await street({installed: [MAPS], clock: true})
+    tap(p, "Tincture Maps")
     const said = () => p.board().querySelector(".said")?.textContent ?? null
     const answer = async (a) => {
       const before = said()
@@ -728,7 +718,7 @@ describe("the street desktop 0.3.4", () => {
   const sentence = (name) => `No reading from the ${name} feed yet. To bind one, ask Aqua for a feed named ${name}.`
 
   test("the sky and the ferry with no reading name their feed and say to ask Aqua for one, until a reading comes", async () => {
-    const p = await street({version: "0.3.4"})
+    const p = await street()
     assert.ok(labelled(p, sentence("weather")), p.hits().map((h) => h.getAttribute("aria-label")).join(" | "))
     assert.ok(labelled(p, sentence("vpn")))
     // Their plates say it where the sun and the ferry stand, and their board when tapped.
@@ -747,14 +737,14 @@ describe("the street desktop 0.3.4", () => {
   })
 
   test("on a phone the board's cards say the same of a feed with no reading", async () => {
-    const p = await street({version: "0.3.4", width: 390, height: 844})
+    const p = await street({width: 390, height: 844})
     assert.equal(p.plain(), false)
     assert.match(p.board().textContent, /No reading from the weather feed yet ?To bind one, ask Aqua for a feed named weather/)
     assert.match(p.board().textContent, /No reading from the vpn feed yet ?To bind one, ask Aqua for a feed named vpn/)
   })
 
   test("today's daily thread is a house read Today that opens Aqua, an earlier day's stands nowhere, a workspace thread opens Aqua and a shared one the chat", async () => {
-    const p = await street({version: "0.3.4"})
+    const p = await street()
     picture(p.stream("runs.changes"), [])
     picture(p.stream("threads.changes"), [
       {kind: "daily", id: "th-today", title: day(0), people: ["Noor"], last_activity: at(-30), waits_on_you: false, unread: 2},
@@ -785,7 +775,7 @@ describe("the street desktop 0.3.4", () => {
   test("the newest daily thread's house reads Yesterday a day back, and its date further back", async () => {
     const date = new Intl.DateTimeFormat("en", {timeZone: "UTC", day: "numeric", month: "short"}).format(Date.parse(day(-3)))
     for (const [n, words] of [[-1, "Yesterday"], [-3, date]]) {
-      const p = await street({version: "0.3.4"})
+      const p = await street()
       picture(p.stream("threads.changes"), [{kind: "daily", id: "th-1", title: day(n), people: ["Noor"], last_activity: at(-30), waits_on_you: false, unread: 0}])
       p.pump(5)
       assert.ok(labelled(p, `Thread ${words}, with Aqua`), p.hits().map((h) => h.getAttribute("aria-label")).join(" | "))
@@ -795,7 +785,7 @@ describe("the street desktop 0.3.4", () => {
   test("an approval in a daily thread is named by its day as the thread is, and one in a crew thread by its title as given", async () => {
     const date = new Intl.DateTimeFormat("en", {timeZone: "UTC", day: "numeric", month: "short"}).format(Date.parse(day(-3)))
     const named = ["Today", "Yesterday", date, "builder"]
-    const p = await street({version: "0.3.4"})
+    const p = await street()
     picture(p.stream("attention.changes"), [[day(0), day(0), "th-0"], [day(-1), day(-1), "th-1"], [day(-3), day(-3), "th-3"], ["builder", null, "th-crew"]].map(([label, d, ref], i) =>
       waiting(`ap-${i}`, "approval", {kind: "page", page: "aqua", ref}, {label, day: d, since: at(i * 10 - 60)})))
     p.pump(5)
@@ -807,7 +797,7 @@ describe("the street desktop 0.3.4", () => {
   })
 
   test("a crew member named like a date keeps its name: only an item's day is worded as a day", async () => {
-    const p = await street({version: "0.3.4"})
+    const p = await street()
     picture(p.stream("attention.changes"), [waiting("ap-crew", "approval", {kind: "page", page: "aqua", ref: "th-crew"}, {label: "2026-11-15", day: null, since: at(-30)})])
     p.pump(5)
     const asks = p.hits().map((h) => h.getAttribute("aria-label") || "").filter((l) => l.startsWith("Waiting on you: an approval"))
@@ -832,7 +822,7 @@ describe("the street desktop 0.3.4", () => {
   const houses = (p) => p.hits().map((h) => h.getAttribute("aria-label") || "").filter((l) => l.startsWith("Thread ")).map((l) => l.slice(7).split(", ")[0]).sort()
   const flip = (p) => (button(p, "Archived").dispatch("click"), p.pump())
   async function built(threads) {
-    const p = await street({version: "0.3.4"})
+    const p = await street()
     picture(p.stream("runs.changes"), [])
     picture(p.stream("threads.changes"), threads)
     p.pump(5)
@@ -895,8 +885,31 @@ describe("the street desktop 0.3.4", () => {
   })
 
   test("the Archived key stands on the board only while the thread houses are on", async () => {
-    const p = await street({version: "0.3.4", document: {widgets: {houses: {on: false}}}})
+    const p = await street({document: {widgets: {houses: {on: false}}}})
     assert.ok(button(p, "Arrange"))
     assert.equal(button(p, "Archived"), undefined)
   })
+})
+
+// A reference begins with its kind's letter, r: a reagent or t: a tincture,
+// its publisher split from its name at the last dot; anything else is no
+// reference and reads as its own text.
+test("the street desktop reads r: and t: references with any publisher, and nothing else; only a reagent is a workshop", async () => {
+  const p = await street({width: 1440, height: 900})
+  picture(p.stream("runs.changes"), [
+    run("ex-1", "failed", {reference: "r:stripe.com.payments:2.0.0-rc.1", started_at: at(-30)}),
+    run("ex-2", "failed", {reference: "catalyst:local.old:1.0.0", started_at: at(-90)})
+  ])
+  picture(p.stream("entries.changes"), [
+    {kind: "installed", ref: "r:example.com.weather", name: "weather", icon: null, version: "1.1.0", update_available: false, grant_current: null},
+    {kind: "installed", ref: "catalyst:local.old", name: "old", icon: null, version: "1.0.0", update_available: false, grant_current: null},
+    {kind: "installed", ref: "t:local.maps", name: "maps", icon: null, version: "1.0.0", update_available: false, grant_current: null}
+  ])
+  p.pump(5)
+  const labels = [...p.hits()].map((h) => h.getAttribute("aria-label") || "")
+  assert.ok(labels.some((l) => /^Runs at .* payments failed/.test(l)), labels.join(" | "))
+  assert.ok(labels.some((l) => /^Runs at .* catalyst:local\.old:1\.0\.0 failed/.test(l)), labels.join(" | "))
+  assert.ok(labelled(p, "reagent weather"))
+  assert.ok(!labelled(p, "reagent old"))
+  assert.ok(!labelled(p, "reagent maps"))
 })

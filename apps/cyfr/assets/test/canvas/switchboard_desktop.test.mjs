@@ -1,93 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-// The switchboard desktop (seed/components/tinctures/local/switchboard): its
+// The switchboard desktop (seed/entries/local/t/switchboard): its
 // pages, run here as the page runs them, in a context of their own with a
-// stand-in for window.cyfr. For 0.1.0, how many stream requests its model
-// has in flight when the person's preferences turn parts off while their
-// streams are opening; for 0.2.0, what the board opens, holds and shows, and
-// what each tap asks of the shell.
+// stand-in for window.cyfr: how its model folds the wire's events, what
+// the board opens, holds and shows, and what each tap asks of the shell.
 
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {describe, test} from "node:test"
 import vm from "node:vm"
 
-const MODEL = readFileSync(
-  new URL("../../../../../seed/components/tinctures/local/switchboard/0.1.0/model.js", import.meta.url),
-  "utf8"
-)
-
-// Preferences that turn off the parts four of the first five streams serve,
-// and turn on two parts that wait in the spares.
-const MOVED = {
-  threads: {on: false},
-  apps: {on: false},
-  components: {on: false},
-  runs: {on: false},
-  vault: {on: true},
-  crew: {on: true}
-}
-
-// The model started on a stand-in SDK whose opens answer after `answerMs`
-// (never, when null), then handed MOVED; answers what it sent and the most
-// requests that were ever in flight at once.
-async function moved(answerMs) {
-  const handlers = {}
-  const sent = []
-  let inFlight = 0
-  let most = 0
-  const sdk = {
-    desktop: null,
-    on(event, handler) {
-      handlers[event] = handler
-    },
-    stream(name, subject) {
-      sent.push(subject ? `feed:${subject}` : name)
-      inFlight += 1
-      most = Math.max(most, inFlight)
-      if (answerMs === null) return new Promise(() => {})
-      return new Promise((resolve) =>
-        setTimeout(() => {
-          resolve({
-            close() {
-              inFlight -= 1
-            },
-            closed: new Promise(() => {})
-          })
-        }, answerMs)
-      )
-    }
-  }
-
-  const page = {Map, Set, Object, Array, String, Number, Math, Promise, setTimeout, clearTimeout, requestAnimationFrame() {}}
-  page.window = page
-  vm.createContext(page)
-  vm.runInContext(MODEL, page)
-  page.SB.start(sdk, () => {})
-  handlers.desktop({prefs: {document: {widgets: MOVED, desktop: {}}, revision: 1}})
-  await new Promise((resolve) => setTimeout(resolve, 300))
-  return {sent, inFlight, most, SB: page.SB}
-}
-
-test("a part turned off while its stream is opening keeps the requests in flight within five", async () => {
-  const {sent, inFlight, most} = await moved(null)
-  assert.equal(most, 5, `requests in flight at once: ${sent.join(", ")}`)
-  assert.equal(inFlight, 5)
-  assert.deepEqual(sent, ["attention.changes", "threads.changes", "components.changes", "runs.changes", "schedules.changes"])
-})
-
-test("once the stopped opens have their answers, the parts turned on open theirs, within five", async () => {
-  const {inFlight, most, SB} = await moved(50)
-  assert.equal(most, 5)
-  assert.equal(inFlight, 4)
-  for (const key of ["attention.changes", "schedules.changes", "vault.changes", "activity.changes"]) {
-    assert.ok(SB.reading(key), key)
-  }
-  for (const key of ["threads.changes", "components.changes", "runs.changes"]) {
-    assert.ok(!SB.reading(key), key)
-  }
-})
+const VERSION = new URL("../../../../../seed/entries/local/t/switchboard/0.4.0/", import.meta.url)
+const MODEL = readFileSync(new URL("model.js", VERSION), "utf8")
 
 // The canvas wire's vectors: `stream_events["threads.changes"]`, a shared
 // thread and a daily thread, each with its unread count.
@@ -121,18 +46,19 @@ test("folds the wire's thread events, a shared thread's and a daily thread's unr
   await new Promise((resolve) => setTimeout(resolve, 50))
 
   assert.ok(delivered["threads.changes"], "the model reads threads.changes")
-  for (const data of events) delivered["threads.changes"]({data})
+  for (const data of events) delivered["threads.changes"]({event: "threads.changes", data})
+  // The picture is whole at its snapshot.
+  delivered["threads.changes"]({event: "snapshot"})
 
   assert.deepEqual(JSON.parse(JSON.stringify(page.SB.threads())), events)
 })
 
 // ---------------------------------------------------------------------------
-// 0.2.0: the board itself, its four page scripts run in order (cords.js, the
+// The board itself, its four page scripts run in order (cords.js, the
 // canvas ropes, stands in as a stub), on a document as small as they need.
 // ---------------------------------------------------------------------------
 
-const V2 = new URL("../../../../../seed/components/tinctures/local/switchboard/0.2.0/", import.meta.url)
-const MANIFEST = JSON.parse(readFileSync(new URL("cyfr-manifest.json", V2), "utf8"))
+const MANIFEST = JSON.parse(readFileSync(new URL("cyfr-manifest.json", VERSION), "utf8"))
 const DECLARED = [...MANIFEST.tincture.desktop.data, ...MANIFEST.tincture.desktop.feeds.map((name) => `feed:${name}`)]
 const WIDGETS = Object.keys(MANIFEST.tincture.desktop.prefs.widgets)
 
@@ -331,7 +257,7 @@ const rope = () => ({hold: false, dead: false, patch() {}, retract() { this.dead
 // that class, or with what its function answers), and each call the page
 // makes of the shell; `press` answers a control's press. `tell` sends the
 // page a value of the shell's (`state`, …); `ropes` are the cords it lifted.
-function board({prefs = {}, protocol = "http/1.1", refuse = {}, press = async () => ({outcome: "accepted"}), version = V2} = {}) {
+function board({prefs = {}, protocol = "http/1.1", refuse = {}, press = async () => ({outcome: "accepted"}), version = VERSION} = {}) {
   const html = new Node("html")
   const body = html.appendChild(new Node("body"))
   const ids = Object.fromEntries(["console", "cords", "plain"].map((id) => [id, body.appendChild(new Node("div"))]))
@@ -447,8 +373,8 @@ const RUN = (id, kind, extra = {}) => ({
   kind,
   execution_id: id,
   parent_execution_id: null,
-  reference: "formula:local.digest:0.4.0",
-  component_type: "formula",
+  reference: "r:local.digest:0.4.0",
+  function: "api#run",
   duration_ms: 30000,
   started_at: ago(30),
   ...(kind === "started" ? {} : {ended_at: ago(29)}),
@@ -456,7 +382,7 @@ const RUN = (id, kind, extra = {}) => ({
   ...extra
 })
 
-describe("the switchboard desktop 0.2.0", () => {
+describe("the switchboard desktop", () => {
   test("its manifest declares Retry exactly, picked from the runs it reads", () => {
     const retry = MANIFEST.tincture.desktop.controls.find((c) => c.id === "retry-run")
     assert.deepEqual(retry, {
@@ -532,18 +458,18 @@ describe("the switchboard desktop 0.2.0", () => {
   }
 
   test("a failed-run call whose run is held offers its ticket's Retry; one whose run is gone offers none", async () => {
-    const digest = {kind: "installed", ref: "formula:local.digest", type: "formula", name: "digest", version: "0.4.0"}
-    const call = (ref) => ({kind: "failed_run", id: "formula:local.digest:0.4.0", label: "formula:local.digest:0.4.0", since: ago(29), destination: {kind: "page", page: "executions", ref}})
+    const digest = {kind: "installed", ref: "r:local.digest", name: "digest", version: "0.4.0"}
+    const call = (ref) => ({kind: "failed_run", id: "r:local.digest:0.4.0", label: "r:local.digest:0.4.0", since: ago(29), destination: {kind: "page", page: "executions", ref}})
     // The call's run is older than the six tickets the paper once printed.
     const newer = Array.from({length: 8}, (_, i) => RUN(`ex_ok_${i}`, "completed", {started_at: ago(i + 1)}))
     const b = await started({}, {
-      "components.changes": [digest],
+      "entries.changes": [digest],
       "runs.changes": [...newer, RUN("ex_digest", "failed")],
       "attention.changes": [call("ex_digest")]
     })
     const key = b.$('[data-retry="ex_digest"]')
     assert.ok(key, "the call's run offers Retry on its ticket")
-    line(b, "components", "digest").click()
+    line(b, "reagents", "digest").click()
     b.pump()
     assert.match(b.readout(), /or Retry its ticket$/)
     assert.ok(key.classList.contains("beckon"))
@@ -551,12 +477,12 @@ describe("the switchboard desktop 0.2.0", () => {
     assert.deepEqual(b.shell.press, [["retry-run", "ex_digest"]])
 
     const gone = await started({}, {
-      "components.changes": [digest],
+      "entries.changes": [digest],
       "runs.changes": newer,
       "attention.changes": [call("ex_gone")]
     })
     assert.equal(gone.$('[data-retry="ex_gone"]'), null)
-    line(gone, "components", "digest").click()
+    line(gone, "reagents", "digest").click()
     gone.pump()
     assert.doesNotMatch(gone.readout(), /Retry/)
   })
@@ -564,7 +490,7 @@ describe("the switchboard desktop 0.2.0", () => {
   test("an approval patched through opens Aqua's panel, and a shared thread the chat", async () => {
     const b = await started({}, {
       "threads.changes": [
-        {kind: "own", id: "th_trip", title: "Trip planning", people: ["Noor"], last_activity: ago(60), waits_on_you: true, unread: null},
+        {kind: "workspace", id: "th_trip", title: "Trip planning", people: ["Noor"], last_activity: ago(60), waits_on_you: true, unread: null},
         {kind: "shared", id: "sth_fam", title: "Family", people: ["Ada", "Bob"], last_activity: ago(10), waits_on_you: false, unread: 2}
       ],
       "attention.changes": [{kind: "approval", id: "ap_1", label: "Trip planning", since: ago(60), destination: {kind: "page", page: "aqua", ref: "th_trip"}}]
@@ -588,7 +514,7 @@ describe("the switchboard desktop 0.2.0", () => {
       "attention.changes": [
         page("off_1", "file_offer", "budget.xlsx", "files"),
         page("sch_1", "failed_schedule", "Morning digest", "schedules"),
-        page("catalyst:local.backup:1.0.0", "failed_run", "backup", "executions"),
+        page("r:local.backup:1.0.0", "failed_run", "backup", "executions"),
         page("th_gone", "approval", "Old thread", "aqua"),
         {kind: "confirmation", id: "cf_1", label: "vault.delete", since: ago(1), destination: {kind: "ref", page: null, ref: "cf_1"}}
       ]
@@ -596,7 +522,7 @@ describe("the switchboard desktop 0.2.0", () => {
     for (const [name, dest] of [["budget.xlsx", "settings"], ["Morning digest", "settings"], ["backup", "settings"], ["Old thread", "aqua"]]) {
       patch(b, line(b, "calls", name), dest)
     }
-    assert.deepEqual(b.shell.settings, [["files", "off_1"], ["schedules", "sch_1"], ["executions", "catalyst:local.backup:1.0.0"], ["aqua", "th_gone"]])
+    assert.deepEqual(b.shell.settings, [["files", "off_1"], ["schedules", "sch_1"], ["executions", "r:local.backup:1.0.0"], ["aqua", "th_gone"]])
 
     line(b, "calls", "vault.delete").click()
     b.pump()
@@ -605,24 +531,24 @@ describe("the switchboard desktop 0.2.0", () => {
   })
 
   test("a patch opens its destination at its ref: an approval at its thread, a thread at itself, a failed run at the run", async () => {
-    const digest = {kind: "installed", ref: "formula:local.digest", type: "formula", name: "digest", version: "0.4.0"}
+    const digest = {kind: "installed", ref: "r:local.digest", name: "digest", version: "0.4.0"}
     const b = await started({}, {
-      "components.changes": [digest],
+      "entries.changes": [digest],
       "runs.changes": [RUN("ex_digest", "failed")],
       "threads.changes": [
-        {kind: "own", id: "th_trip", title: "Trip planning", people: ["Noor"], last_activity: ago(60), waits_on_you: true, unread: null},
-        {kind: "own", id: "th_notes", title: "Notes", people: ["Noor"], last_activity: ago(30), waits_on_you: false, unread: null},
+        {kind: "workspace", id: "th_trip", title: "Trip planning", people: ["Noor"], last_activity: ago(60), waits_on_you: true, unread: null},
+        {kind: "workspace", id: "th_notes", title: "Notes", people: ["Noor"], last_activity: ago(30), waits_on_you: false, unread: null},
         {kind: "shared", id: "sth_fam", title: "Family", people: ["Ada", "Bob"], last_activity: ago(10), waits_on_you: false, unread: 0}
       ],
       "attention.changes": [
         {kind: "approval", id: "ap_1", label: "Trip planning", since: ago(60), destination: {kind: "page", page: "aqua", ref: "th_trip"}},
-        {kind: "failed_run", id: "formula:local.digest:0.4.0", label: "digest", since: ago(29), destination: {kind: "page", page: "executions", ref: "ex_digest"}}
+        {kind: "failed_run", id: "r:local.digest:0.4.0", label: "digest", since: ago(29), destination: {kind: "page", page: "executions", ref: "ex_digest"}}
       ]
     })
     patch(b, line(b, "threads", "Trip planning"), "aqua")
     patch(b, line(b, "threads", "Family"), "chat")
     patch(b, line(b, "threads", "Notes"), "aqua")
-    patch(b, line(b, "components", "digest"), "settings")
+    patch(b, line(b, "reagents", "digest"), "settings")
     assert.deepEqual(b.shell.settings, [["aqua", "th_trip"], ["chat", "sth_fam"], ["aqua", "th_notes"], ["executions", "ex_digest"]])
     // The Aqua jack of a shared thread still asks Aqua about the part.
     patch(b, line(b, "threads", "Family"), "aqua")
@@ -661,7 +587,7 @@ describe("the switchboard desktop 0.2.0", () => {
 
   test("a lower revision after a higher one changes nothing, and a removed item stays gone", async () => {
     const b = await started()
-    const thread = (title, revision) => ({kind: "own", id: "a", title, people: [], last_activity: ago(1), waits_on_you: false, unread: null, revision})
+    const thread = (title, revision) => ({kind: "workspace", id: "a", title, people: [], last_activity: ago(1), waits_on_you: false, unread: null, revision})
     change(b, "threads.changes", thread("New", 10))
     change(b, "threads.changes", thread("Old", 5))
     change(b, "threads.changes", thread("Old", 10))
@@ -697,7 +623,7 @@ describe("the switchboard desktop 0.2.0", () => {
   test("denied ends the part and says it is no longer granted", async () => {
     const b = await started({}, {
       "vault.changes": [{kind: "changed", name: "OpenAI key", type: "api_key", status: "fine"}],
-      "threads.changes": [{kind: "own", id: "a", title: "Alpha", people: [], last_activity: ago(1), waits_on_you: false, unread: null}]
+      "threads.changes": [{kind: "workspace", id: "a", title: "Alpha", people: [], last_activity: ago(1), waits_on_you: false, unread: null}]
     })
     assert.equal(b.$$(".vault-annun .win").length, 1)
     hear(b, "vault.changes", {event: "denied", data: {class: "forbidden", message: "not covered", stage: "grant"}})
@@ -807,43 +733,36 @@ describe("the switchboard desktop 0.2.0", () => {
   })
 })
 
-// ---------------------------------------------------------------------------
-// 0.3.4: a meter with no reading names its feed and how to bind one, the
-// threads are Aqua's daily and workspace threads and shared ones, and the
-// threads strip's Archived key lists the archived ones instead.
-// ---------------------------------------------------------------------------
-
-const V3 = new URL("../../../../../seed/components/tinctures/local/switchboard/0.3.4/", import.meta.url)
 // A daily thread's title: the ISO date `n` days from today, in UTC, the
 // board's time zone here.
 const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10)
 
-describe("the switchboard 0.3.4", () => {
-  test("a cord patched to an app's jack that opens nothing says why on the readout, the shipped canvas's words, for four seconds from the last answer; it names the app only once it opened", async (t) => {
+describe("the switchboard desktop: meters, threads and opening tinctures", () => {
+  test("a cord patched to a tincture's jack that opens nothing says why on the readout, the shipped canvas's words, for four seconds from the last answer; it names the tincture only once it opened", async (t) => {
     t.mock.timers.enable({apis: ["setTimeout", "Date"], now: Date.now()})
-    const b = board({version: V3})
+    const b = board()
     await settle()
-    b.tell("installed", [{ref: "tincture:local.maps", name: "Maps", icon: null, open: false}])
+    b.tell("installed", [{ref: "t:local.maps", name: "Maps", icon: null, open: false}])
     const answer = async (a) => {
-      patch(b, line(b, "apps", "Maps"), "app")
+      patch(b, line(b, "tinctures", "Maps"), "app")
       // The patch claims nothing before the shell answers: the readout still
       // asks where the lifted cord goes.
-      assert.equal(b.readout(), "Maps · patch to App, Settings, Aqua")
+      assert.equal(b.readout(), "Maps · patch to Tincture, Settings, Aqua")
       b.openings.at(-1).answer(a)
       await settle()
       b.pump()
       return b.readout()
     }
     assert.equal(await answer({outcome: "cancelled", reason: "too_soon"}), "Maps · Tap again in a moment")
-    assert.equal(await answer({outcome: "opened"}), "Maps → app")
+    assert.equal(await answer({outcome: "opened"}), "Maps → tincture")
     assert.equal(await answer({outcome: "refused", reason: "not_found"}), "Maps · It is no longer installed")
     // Opened inside the four seconds after a refusal: its words go at once.
-    assert.equal(await answer({outcome: "opened"}), "Maps → app")
+    assert.equal(await answer({outcome: "opened"}), "Maps → tincture")
     // An open never answered may have opened: it says only that no answer came.
     assert.equal(await answer({outcome: "refused", reason: "uncertain"}), "Maps · No answer yet")
     assert.equal(await answer({outcome: "cancelled"}), "Maps · Not opened: tap again")
     assert.equal(await answer({outcome: "refused", reason: "invalid_argument"}), "Maps · Not opened: tap again")
-    assert.deepEqual(b.openings.map((o) => o.ref), Array(7).fill("tincture:local.maps"))
+    assert.deepEqual(b.openings.map((o) => o.ref), Array(7).fill("t:local.maps"))
 
     // The same answer again three seconds on restarts the four seconds.
     t.mock.timers.tick(3000)
@@ -857,7 +776,7 @@ describe("the switchboard 0.3.4", () => {
   const sentence = (name) => `No reading from the ${name} feed yet. To bind one, ask Aqua for a feed named ${name}.`
 
   test("the weather and VPN meters with no reading name their feed and say to ask Aqua for one, until a reading comes", async () => {
-    const b = board({version: V3})
+    const b = board()
     await settle()
     b.pump()
     assert.equal(b.$(".wx-at").textContent, sentence("weather"))
@@ -870,7 +789,7 @@ describe("the switchboard 0.3.4", () => {
   })
 
   test("today's daily thread is a line read Today that patches to Aqua, an earlier day's has none, a workspace thread patches to Aqua and a shared one to the chat", async () => {
-    const b = await started({version: V3}, {
+    const b = await started({}, {
       "threads.changes": [
         {kind: "daily", id: "th_today", title: day(0), people: ["Noor"], last_activity: ago(10), waits_on_you: false, unread: 2},
         {kind: "daily", id: "th_before", title: day(-1), people: ["Noor"], last_activity: ago(20), waits_on_you: false, unread: 1},
@@ -895,14 +814,14 @@ describe("the switchboard 0.3.4", () => {
   test("the newest daily thread's line reads Yesterday a day back, and its date further back", async () => {
     const date = new Intl.DateTimeFormat("en-GB", {timeZone: "UTC", day: "numeric", month: "short"}).format(Date.parse(day(-3)))
     for (const [n, words] of [[-1, "Yesterday"], [-3, date]]) {
-      const b = await started({version: V3}, {"threads.changes": [{kind: "daily", id: "th_1", title: day(n), people: ["Noor"], last_activity: ago(10), waits_on_you: false, unread: 0}]})
+      const b = await started({}, {"threads.changes": [{kind: "daily", id: "th_1", title: day(n), people: ["Noor"], last_activity: ago(10), waits_on_you: false, unread: 0}]})
       assert.deepEqual(lines(b, "threads"), [words])
     }
   })
 
   test("an approval in a daily thread is named by its day as the thread is, and one in a crew thread by its title as given", async () => {
     const date = new Intl.DateTimeFormat("en-GB", {timeZone: "UTC", day: "numeric", month: "short"}).format(Date.parse(day(-3)))
-    const b = await started({version: V3}, {
+    const b = await started({}, {
       "attention.changes": [[day(0), day(0), "th_0"], [day(-1), day(-1), "th_1"], [day(-3), day(-3), "th_3"], ["builder", null, "th_crew"]].map(([label, d, ref], i) =>
         ({kind: "approval", id: `ap_${i}`, label, day: d, since: ago(40 - i), destination: {kind: "page", page: "aqua", ref}}))
     })
@@ -912,7 +831,7 @@ describe("the switchboard 0.3.4", () => {
   })
 
   test("a crew member named like a date keeps its name: only an item's day is worded as a day", async () => {
-    const b = await started({version: V3}, {
+    const b = await started({}, {
       "attention.changes": [{kind: "approval", id: "ap_crew", label: "2026-11-15", day: null, since: ago(30), destination: {kind: "page", page: "aqua", ref: "th_crew"}}]
     })
     assert.deepEqual(lines(b, "calls"), ["2026-11-15"])
@@ -933,7 +852,7 @@ describe("the switchboard 0.3.4", () => {
   const flip = (b) => (archivedKey(b).click(), b.pump())
 
   test("the threads strip lists the threads not archived; its Archived key lists only the archived ones, each drawn and opened as before, the newest daily thread of each list standing for its days", async () => {
-    const b = await started({version: V3}, {"threads.changes": THREADS})
+    const b = await started({}, {"threads.changes": THREADS})
     assert.equal(archivedKey(b).textContent, "Archived")
     assert.equal(archivedKey(b).getAttribute("aria-pressed"), "false")
     assert.deepEqual(lines(b, "threads"), ["Today", "Ferry tracker", "Family"])
@@ -954,7 +873,7 @@ describe("the switchboard 0.3.4", () => {
   })
 
   test("a live item that archives a thread moves it to the archived list, one that takes it out moves it back, and a removed item leaves both lists", async () => {
-    const b = await started({version: V3}, {"threads.changes": THREADS})
+    const b = await started({}, {"threads.changes": THREADS})
     const work = THREADS.find((t) => t.id === "th_work")
     change(b, "threads.changes", {...work, revision: 2, archived: true})
     assert.deepEqual(lines(b, "threads"), ["Today", "Family"])
@@ -974,7 +893,7 @@ describe("the switchboard 0.3.4", () => {
   })
 
   test("a daily thread archived live hands its days to the newest one left in the list, and the archived list's newest is the one it shows", async () => {
-    const b = await started({version: V3}, {"threads.changes": THREADS})
+    const b = await started({}, {"threads.changes": THREADS})
     const today = THREADS.find((t) => t.id === "th_today")
     change(b, "threads.changes", {...today, revision: 2, archived: true})
     const date = new Intl.DateTimeFormat("en-GB", {timeZone: "UTC", day: "numeric", month: "short"}).format(Date.parse(day(-2)))
@@ -982,4 +901,35 @@ describe("the switchboard 0.3.4", () => {
     flip(b)
     assert.deepEqual(lines(b, "threads"), ["Today", "Old tracker"])
   })
+})
+
+// The reference grammar: a kind's one letter, r: a reagent or t: a
+// tincture, then the publisher, split from the name at the last dot, and an
+// optional version. Anything else is no reference.
+const REFS = [
+  ["r:local.x:1.0.0", {kind: "r", publisher: "local", name: "x", version: "1.0.0"}, "r:local.x", "x"],
+  ["t:local.x", {kind: "t", publisher: "local", name: "x", version: null}, "t:local.x", "x"],
+  ["r:stripe.com.payments:2.0.0-rc.1", {kind: "r", publisher: "stripe.com", name: "payments", version: "2.0.0-rc.1"}, "r:stripe.com.payments", "payments"]
+]
+const REFUSED = ["catalyst:local.x", "formula:local.x:1.0.0", "reagent:local.x:1.0.0", "tincture:local.x", "c:local.x", "f:local.x", "s:local.x", "R:local.x", "local.x", "local.x:1.0.0"]
+function readsReferences({parseRef, entryRef, entryName}) {
+  for (const [ref, parsed, versionless, name] of REFS) {
+    assert.deepEqual(JSON.parse(JSON.stringify(parseRef(ref))), parsed, ref)
+    assert.equal(entryRef(ref), versionless, ref)
+    assert.equal(entryName(ref), name, ref)
+  }
+  for (const ref of REFUSED) {
+    assert.equal(parseRef(ref), null, ref)
+    assert.equal(entryRef(ref), null, ref)
+    assert.equal(entryName(ref), "", ref)
+  }
+}
+
+test("the switchboard desktop reads r: and t: references with any publisher, and refuses every other form", () => {
+  const page = {Map, Set, Object, Array, String, Number, Math, Promise, setTimeout, clearTimeout, requestAnimationFrame() {}}
+  page.window = page
+  vm.createContext(page)
+  vm.runInContext(MODEL, page)
+  readsReferences(page.SB)
+  assert.equal(page.SB.refName("catalyst:local.x"), "catalyst:local.x")
 })
