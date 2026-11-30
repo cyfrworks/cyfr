@@ -35,8 +35,10 @@
 //! head still does not fit, the head is refused at once, and its argument
 //! given back. A guest that drops a waiting call removes it, freeing its
 //! argument and permit. So each waiter proceeds or is refused within the
-//! time the posts ahead of it take to retire, and each of those is bounded
-//! by its own timeout.
+//! time the posts ahead of it take to retire, each bounded by its own
+//! timeout, and within the time the emits taken after it take: an emit
+//! takes its room whole at its call, outside the line, so emits that keep
+//! arriving can delay a waiter as far as the run's timeout.
 //!
 //! **Openings.** An answer that arrives at its import waits for the run's
 //! one opening (`crate::attempt`'s lock, held from its arrival until its

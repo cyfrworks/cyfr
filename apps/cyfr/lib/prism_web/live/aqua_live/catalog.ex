@@ -28,8 +28,9 @@ defmodule PrismWeb.AquaLive.Catalog do
   pairs the user can toggle. native_search is included as a bare key
   (no actions enum) since Aqua's turn treats it specially.
 
-  Only actions a turn can run are offered (`Aqua.turn_reachable?/2`): a
-  launch, which Aqua runs itself, or an action a running chain reaches.
+  Only actions a turn can run are offered (`Aqua.turn_reachable?/2`):
+  `execution.run`, which Aqua's loop launches itself, or an action a
+  running chain reaches.
   The agent's allowlist is what it may do *during a turn*, and an action
   no turn can run could be ticked and then refused at the call. Those live
   on their own pages, where the person does them as themselves.

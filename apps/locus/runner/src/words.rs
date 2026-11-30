@@ -185,7 +185,7 @@ pub const SLEEP_PENDING: &str = "A sleep is pending: a run has one sleep at a ti
 /// A request past its node's `max_request_size`, or the relay's bound, or
 /// the worker service's check.
 pub const REQUEST_TOO_LARGE: &str =
-    "Request exceeds the consented max_request_size for this component.";
+    "Request exceeds the consented max_request_size for this reagent.";
 
 /// A request's head past the relay's bounds.
 pub const URL_TOO_LONG: &str = "Request refused: its URL is longer than 8192 bytes";
@@ -338,7 +338,7 @@ pub const CALL_FAILED: &str = "The call failed.";
 
 /// A child's or a tool's arguments past their room.
 pub const INVOKE_TOO_LARGE: &str =
-    "Request exceeds the consented max_request_size for this component.";
+    "Request exceeds the consented max_request_size for this reagent.";
 
 /// A child that names no reagent.
 pub const NO_REFERENCE: &str = "A child names its reagent's reference";

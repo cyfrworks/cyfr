@@ -64,15 +64,13 @@ defmodule Opus.GuestStorage do
   write a delete fenced is `storage_conflict` and wrote nothing.
 
   A read or listing answers at most the node's `max_response_size` bytes,
-  and no more than its answer carries back to the runner: the answer, as
-  the host call answers it (`Prima.WorkerWire.ok/1`), crosses sealed
-  (`Prima.WorkerAuth.sealed_bytes/1`) within the bound every host answer
-  has on its way, CYFR's (`Prima.HostAPI.max_answer_bytes/0`) and the
-  relay frame's (`Prima.RunnerRelay.max_answer_body_bytes/0`). A read
-  past that room, about 2.8 MiB of content at the default bounds, is
-  refused here as `response_too_large`, whatever `max_response_size`
-  says, and never fails in transport. The athanor's byte cap is `Arca`'s
-  own write gate.
+  and no more than its answer carries back to the runner: the answer's
+  text, as the host call answers it (`Prima.WorkerWire.ok/1`), is held to
+  `Prima.HostAPI.max_answer_text_bytes/0`, the bound every host answer's
+  text has on its way. A read past that room, about 2.8 MiB of content at
+  the default bounds, is refused here as `response_too_large`, whatever
+  `max_response_size` says, and never fails in transport. The athanor's
+  byte cap is `Arca`'s own write gate.
 
   ## Holding the attempt
 
