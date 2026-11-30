@@ -14,9 +14,12 @@ scrubbed, the container's CPU flat).
 - A spinning reagent assigned with a short deadline is stopped at the
   bound: the runner closes its attempt, the service retires the runner,
   its process gone within the watch's and the release's grace, and CPU
-  stays flat afterwards.
+  stays flat afterwards. The runner stopped the guest, so its completion
+  is unclean, and the service reports it once, as it reports every
+  unclean completion, naming the attempt the runner had already closed.
 - A sibling subtree in another runner completes while the first is
-  killed, and its runner survives.
+  killed, and its runner survives; its clean completion is reported to
+  no one.
 - A runner has the processors the keeper gives each
   (`LOCUS_RUNTIME_RUNNER_PROCESSORS`): at the default of one and with the
   service recreated at two, a run's two spinning children run in one
@@ -39,7 +42,8 @@ scrubbed, the container's CPU flat).
 - An abandoned stream (the control plane stops answering `push_deltas`)
   posts each emit once and never again, since CYFR may have pushed it,
   and the runner answers each uncertain; the runner is tainted and ended
-  after the attempt closes.
+  after the attempt closes, and its completion, unclean for the calls
+  that ended uncertain, is reported once, naming the closed attempt.
 - A tainted runner is counted, never reassigned, and its process is gone
   before the next assignment for its athanor takes a fresh one.
 - Taking a fresh runner from the pool is quick: its queue age, from the
@@ -1082,10 +1086,20 @@ def test_spinning_guest_killed_at_bound(stack, plane):
     wait_until(lambda: stack.runners()["busy"] == 0 and stack.runners()["tainted"] == 0, 10, "the pool to hold no busy or tainted runner")
 
     # Durable settlement: the close the control plane recorded is the one
-    # failure, answered; nothing else closed or reported the attempt.
+    # failure, answered, and nothing completed the attempt. The runner sends
+    # its completion once that failure was answered, unclean since it
+    # stopped the guest, and the service reports every unclean completion
+    # once (apps/locus/keeper/internal/runtime/service.go, PoolComplete):
+    # one report, naming the attempt the runner had already closed.
+    exit_reports(plane, attempt, 10)
+    time.sleep(0.5)
+    exited = [r for r in plane.seen("runner_exited") if attempt["attempt"] in r["attempts"]]
     expect(fail["answered"] == "ok" and plane.seen("complete", attempt["execution_id"]) == []
-           and [r for r in plane.seen("runner_exited") if attempt["attempt"] in r["attempts"]] == [],
-           "settlement: the attempt closed failed once, and no exit report names it", plane.seen(None, attempt["execution_id"]))
+           and len(exited) == 1 and exited[0]["attempts"] == [attempt["attempt"]]
+           and exited[0]["args"]["runner"] == runner["runner"] and exited[0]["answered"] == "ok"
+           and exited[0]["t"] > fail["answered_t"],
+           "settlement: the attempt closed failed once, and its runner's unclean completion was reported once, naming it, "
+           "after its failure was answered", {"calls": plane.seen(None, attempt["execution_id"]), "reports": plane.seen("runner_exited")})
     expect(stack.attempts() == [], "settlement: the service holds no attempt", stack.attempts())
 
     # OS cleanup: the process, its uid, its home and its CPU.
@@ -1115,7 +1129,15 @@ def test_sibling_survives(stack, plane):
     expect(stack.runner_process(echo_runner["runner"]) is not None and not uid_gone(stack, echo_runner["uid"]),
            "cleanup: the sibling's runner survives the spinner's end", stack.runner_processes())
     wait_until(lambda: stack.runners()["idle"] >= 1, 10, "the sibling's runner to be idle for its athanor")
-    expect(plane.seen("runner_exited") == [], "settlement: no exit report was needed for either", plane.seen("runner_exited"))
+    # The spinner's runner stopped its guest, so its completion is unclean
+    # and reported once; the sibling's is clean and reported to no one.
+    exit_reports(plane, spinner, 10)
+    time.sleep(0.5)
+    exited = plane.seen("runner_exited")
+    expect(len(exited) == 1 and exited[0]["attempts"] == [spinner["attempt"]]
+           and exited[0]["args"]["runner"] == spin_runner["runner"] and exited[0]["t"] > fail["answered_t"],
+           "settlement: the spinner's unclean completion was reported once, naming its closed attempt, and nothing "
+           "reported the sibling", exited)
     os_cleanup(stack, spin_runner, "cleanup")
 
 
@@ -1393,8 +1415,16 @@ def test_abandoned_stream(stack, plane):
            samples[-5:])
     expect(complete["answered"] == "ok" and complete["args"]["outcome"]["output"] == STUB_ANSWER,
            "settlement: the attempt closed completed with the stub's answer, its stream lost", complete)
-    expect([r for r in plane.seen("runner_exited") if attempt["attempt"] in r["attempts"]] == [] and stack.attempts() == [],
-           "settlement: no exit report names the attempt, and the service holds none", plane.seen("runner_exited"))
+    # Its emits ended uncertain, so the runner's completion is unclean, sent
+    # once its close was answered, and the service reports it once.
+    exit_reports(plane, attempt, 10)
+    time.sleep(0.5)
+    exited = [r for r in plane.seen("runner_exited") if attempt["attempt"] in r["attempts"]]
+    expect(len(exited) == 1 and exited[0]["attempts"] == [attempt["attempt"]]
+           and exited[0]["args"]["runner"] == runner["runner"] and exited[0]["t"] > complete["answered_t"]
+           and stack.attempts() == [],
+           "settlement: the runner's unclean completion was reported once, naming the closed attempt, after its close "
+           "was answered, and the service holds none", plane.seen("runner_exited"))
     os_cleanup(stack, runner, "cleanup")
 
     plane.unscript("push_deltas", attempt["execution_id"])
