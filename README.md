@@ -324,8 +324,9 @@ cyfr tincture visibility get local stock-dashboard
 **SDK.** The `cyfr` SDK is injected into every tincture's entry page — no script tag needed. The shell hands each frame a credential of its own; the SDK sends it to the endpoint as a bearer, and reaches only what the manifest declares:
 
 ```javascript
-// Call a declared reagent's function with its arguments
-const { status, output } = await cyfr.invoke("r:local.my-api", "api#quote", { symbol: "AAPL" });
+// Call a declared reagent's function with its arguments: it resolves with the
+// function's result, an err case included; CYFR's own refusal rejects
+const quote = await cyfr.invoke("r:local.my-api", "api#quote", { symbol: "AAPL" });
 
 // A declared system action, and a declared stream (close() ends it)
 await cyfr.action("tool.action", {});

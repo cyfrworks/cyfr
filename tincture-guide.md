@@ -1,6 +1,6 @@
 # Tincture Reference
 
-Build, test, and deploy tinctures for CYFR. A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it. Underneath, it is a browser frontend — HTML, JavaScript, CSS and whatever assets it ships, WebAssembly and audio included — that the Prism shell opens in a sandboxed frame. It reaches the server only through the Cyfr SDK (`window.cyfr`): it invokes the components it declares, runs the system actions it declares and opens the streams it declares, and CYFR resolves credentials, consent and execution server-side. A canvas is the tincture beneath the others: your desktop page. Its only data requests open the streams it declares ([The Canvas](#the-canvas)). A tincture never holds an API key, a session or a secret.
+Build, test, and deploy tinctures for CYFR. A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it. Underneath, it is a browser frontend — HTML, JavaScript, CSS and whatever assets it ships, WebAssembly and audio included — that the Prism shell opens in a sandboxed frame. It reaches the server only through the Cyfr SDK (`window.cyfr`): it calls the reagents it declares, runs the system actions it declares and opens the streams it declares, and CYFR resolves credentials, consent and execution server-side. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it. The Compendium is the catalogue of everything you can run or open here. An entry is anything in the Compendium: a reagent or a tincture. An entry's name begins with its kind: r: for a reagent, t: for a tincture. A canvas is the tincture beneath the others: your desktop page. Its only data requests open the streams it declares ([The Canvas](#the-canvas)). A tincture never holds an API key, a session or a secret.
 
 The lists in this guide — served types, frame capabilities, templates, the declaration grammar, the wire's routes and the SDK's calls — are the frame's rules (`Compendium.Tincture.Rules`) and the wire (`Prima.TinctureWire`) as they stand; the docs-drift test fails when one of them differs.
 
@@ -36,7 +36,7 @@ A tincture is private unless it has an active public consent profile. The `profi
 
 ## Tincture or Canvas
 
-A tincture opens over a canvas, or is one, and its manifest says which: the `tincture.desktop` block makes it a canvas, the person's desktop page, and a tincture without the block opens over one. A tincture without a desktop block opens over a canvas as a window, a tile or full, and reaches what its grant names: components, system actions, streams without a shape and origins of its own. A canvas is the person's own page beneath the other tinctures: it fills the screen, reads the canvas-readable streams and feeds its block names, offers the controls its block declares, and reaches nothing of its own. Make a tincture without a desktop block for a tool that does something, and a canvas for a page that shows what is happening, with a few controls on it. `canvas.catalog` lists what a canvas may read; a canvas's block names only what its page opens.
+A tincture opens over a canvas, or is one, and its manifest says which: the `tincture.desktop` block makes it a canvas, the person's desktop page, and a tincture without the block opens over one. A tincture without a desktop block opens over a canvas as a window, a tile or full, and reaches what its grant names: reagents, system actions, streams without a shape and origins of its own. A canvas is the person's own page beneath the other tinctures: it fills the screen, reads the canvas-readable streams and feeds its block names, offers the controls its block declares, and reaches nothing of its own. Make a tincture without a desktop block for a tool that does something, and a canvas for a page that shows what is happening, with a few controls on it. `canvas.catalog` lists what a canvas may read; a canvas's block names only what its page opens.
 
 | Field | Tincture without a desktop block | Canvas | What it does | Bounds |
 |---|---|---|---|---|
@@ -49,8 +49,8 @@ A tincture opens over a canvas, or is one, and its manifest says which: the `tin
 | `tincture.actions` | yes | no | the system actions the tincture may run | at most 64 operation names; never the person's ([The declaration](#the-declaration)) |
 | `tincture.connect` | yes | no | origins the page may connect to | bare domains |
 | `caps.egress` | yes | no | where the tincture's runs may reach ([Integration Guide](integration-guide.md)) | its grammar |
-| `dependencies` | yes | no | the components the tincture may invoke | its grammar |
-| `tincture.subjects` | yes | no | the kinds of subject the tincture is opened with | each of `run`, `thread`, `schedule`, `component`, `file`, once |
+| `dependencies` | yes | no | the reagents the tincture may call | its grammar |
+| `tincture.subjects` | yes | no | the kinds of subject the tincture is opened with | each of `run`, `thread`, `schedule`, `entry`, `file`, once |
 | `tincture.desktop.data` | no | yes | the canvas-readable streams the page reads | at most 32 names `canvas.catalog` lists, each once |
 | `tincture.desktop.feeds` | no | yes | the bound feeds the page reads, by name | at most 32 feed names, each once |
 | `tincture.desktop.controls` | no | yes | controls the shell runs as the person on the person's tap | at most 32; `feed.press`, `execution.retry` or a direct write ([The canvas declaration](#the-canvas-declaration)) |
@@ -62,12 +62,12 @@ Every key of the desktop block is optional. The grant of a tincture without a de
 The smallest tincture without a desktop block and the smallest canvas that reads something:
 
 ```json
-{"type": "tincture", "name": "viewer", "version": "0.1.0",
+{"name": "viewer", "version": "0.1.0",
  "tincture": {"entry": "index.html", "frame": {"size": {"tile": "right"}}, "subjects": ["file"]}}
 ```
 
 ```json
-{"type": "tincture", "name": "markets", "version": "0.1.0",
+{"name": "markets", "version": "0.1.0",
  "tincture": {"entry": "index.html", "desktop": {"data": ["runs.changes"], "feeds": ["btc"]}}}
 ```
 
@@ -77,7 +77,7 @@ The smallest tincture without a desktop block and the smallest canvas that reads
 
 The shell — the **Canvas** mode on the top bar, at `/a/<athanor>/canvas` — shows the person's canvases and the tinctures opened over them. A **canvas** is a tincture whose manifest carries the `tincture.desktop` block ([Tincture or Canvas](#tincture-or-canvas)): the person's own page, written in HTML, CSS and JavaScript like any tincture, that shows what it reads.
 
-The person's **layout** (`layout.get`, `layout.edit`) is a version-3 document: their canvases in order, at most eight, each with an `id`, the canvas tincture it runs (each canvas its own) and, per posture — `hand` under 768 CSS pixels wide, `desk` otherwise — the tinctures placed over it. A person has one layout in each athanor. A posture a canvas does not name places nothing. The layout names tinctures and where each stands and nothing else, so editing it can only arrange, and no canvas edits it. A person who never arranged one has the shipped layout: one canvas, `main`, running the shipped `tincture:local.canvas`, which shows their day in one sentence, what needs their attention grouped by cause (with a grant where one fixes it), their recent runs, their tinctures and their schedules with the week ahead. A layout is published only through the `layout` tool's `edit`. The CLI, the API and a device paired with the person call it for the person, and so does the assistant: the shipped Aqua is offered it. No tincture declares `layout.edit`, and no component but an agent that names it exactly is granted it. The shell calls it too, as the person, once their gestures on a tincture settle ([Sizes and placements](#sizes-and-placements)), writing the whole layout over the revision it last read; when a newer one was published meanwhile, it reads that one and makes on it each gesture that still applies. Every shell the person has open reads the layout again when an edit is announced, or on its next posture change or reconnect when the announcement does not go out.
+The person's **layout** (`layout.get`, `layout.edit`) is a version-3 document: their canvases in order, at most eight, each with an `id`, the canvas tincture it runs (each canvas its own) and, per posture — `hand` under 768 CSS pixels wide, `desk` otherwise — the tinctures placed over it. A person has one layout in each athanor. A posture a canvas does not name places nothing. The layout names tinctures and where each stands and nothing else, so editing it can only arrange, and no canvas edits it. A person who never arranged one has the shipped layout: one canvas, `main`, running the shipped `t:local.canvas`, which shows their day in one sentence, what needs their attention grouped by cause (with a grant where one fixes it), their recent runs, their tinctures and their schedules with the week ahead. A layout is published only through the `layout` tool's `edit`. The CLI, the API and a device paired with the person call it for the person, and so does the assistant: the shipped Aqua is offered it. No tincture declares `layout.edit`, and nothing but an agent that names it exactly is granted it. The shell calls it too, as the person, once their gestures on a tincture settle ([Sizes and placements](#sizes-and-placements)), writing the whole layout over the revision it last read; when a newer one was published meanwhile, it reads that one and makes on it each gesture that still applies. Every shell the person has open reads the layout again when an edit is announced, or on its next posture change or reconnect when the announcement does not go out.
 
 The canvas the browser shows is the **visible canvas**, the layout's first when the shell opens. The shelf the shell keeps along the bottom holds, from the left, its own chips, a dot per canvas, the visible canvas's open tinctures and, at its right end, CYFR's own controls: Desktops, which opens the chooser of the installed desktops, the gear, which opens the settings over the desktop, the chat with its unread count, and Aqua; no canvas draws or reaches any of them. With more than one canvas, the person moves between them with the dots on the shelf, with `Ctrl+Alt+1` to `Ctrl+Alt+8`, with `Ctrl+Alt+ArrowLeft` and `Ctrl+Alt+ArrowRight` while no tincture is active, or with a horizontal swipe on the shelf; nothing wraps at either end. Switching is the shell's alone: no canvas has a verb for it, so a broken canvas cannot hold the screen. Only the visible canvas reads and acts — a switch freezes the canvas it leaves, whatever it declares, with its tinctures unless they hold the background grant — and a tincture belongs to the canvas it was opened on. A layout with no canvas or a canvas whose tincture is not installed runs no canvas, and the shell draws its picker instead; launching a tincture from the picker opens it full. When the shell cannot read the layout, it says so on the screen: as it opens, it runs no canvas and draws its picker until a read succeeds, and later it keeps what it shows, the canvas, its refusal or the fallback, and applies a published change only once a read succeeds.
 
@@ -97,10 +97,10 @@ A tincture may say how it would like to stand with a size hint, `frame.size`, wh
 
 ### The canvas declaration
 
-A tincture is a canvas when its manifest carries the `tincture.desktop` block. Every key of the block is optional: `"desktop": {}` is a canvas that reads nothing, offers no control, keeps no preferences and wears Prism's default chrome, and a canvas adds only the keys it uses. It names its page as `tincture.entry`, on one of two templates: `vanilla`, `index.html` with no build, or `react`, `dist/index.html` built by `vite`, with `package-lock.json` beside `package.json`; its npm packages are bundled at build and never loaded from another origin. A canvas reaches nothing of its own, so it declares no `tincture.connect` origin, `caps.egress`, component dependency (static or dynamic), frame capability, `frame.background`, `frame.size`, action or `tincture.subjects`, and no `tincture.streams`: its block's `data` and `feeds` are its streams. Its entry is among the version's files, and of its `.html` files only the entry is ever a page. A manifest that names `frame.placement` is refused: the block is what makes a canvas.
+A tincture is a canvas when its manifest carries the `tincture.desktop` block. Every key of the block is optional: `"desktop": {}` is a canvas that reads nothing, offers no control, keeps no preferences and wears Prism's default chrome, and a canvas adds only the keys it uses. It names its page as `tincture.entry`, on one of two templates: `vanilla`, `index.html` with no build, or `react`, `dist/index.html` built by `vite`, with `package-lock.json` beside `package.json`; its npm packages are bundled at build and never loaded from another origin. A canvas reaches nothing of its own, so it declares no `tincture.connect` origin, `caps.egress`, reagent dependency (static or dynamic), frame capability, `frame.background`, `frame.size`, action or `tincture.subjects`, and no `tincture.streams`: its block's `data` and `feeds` are its streams. Its entry is among the version's files, and of its `.html` files only the entry is ever a page. A manifest that names `frame.placement` is refused: the block is what makes a canvas.
 
 - `data` names the streams the page reads, each one `canvas.catalog` lists (a stream that declares a shape) and that takes no subject; `feeds` names each bound feed it reads, whose results it reads from `feed.results` with the feed's name ([Streams and feeds](#streams-and-feeds)). At most 32 of each, each once.
-- `controls` are what the shell runs as the person on the person's tap: each an `id` (lowercase letters, digits, `_` and `-`, unique in the block), a `label` of 1 to 32 code points, an `operation` (`tool.action`), its fixed `args` (an object), and at most one `pick`, the one argument the person chooses: from a stream the canvas reads (`stream`, a name in `data`, or `feed.results` with a `subject` in `feeds`), at an RFC 6901 pointer `field` into that stream's shape that is a string, a list of strings or an enum, filling the operation's argument `arg`: the choices are the strings the stream publishes there across its current state, so a control that pauses one of the person's schedules picks from `schedules.changes` at `/schedule_id`. A `feed.press` control fills its `pick` argument, which a feed's `run` action that names a `pick` passes to its operation as the argument it names ([Integration Guide](integration-guide.md)). A feed's `result` is the feed's own value, whose shape publish does not know, so a pick from `feed.results` takes a pointer beneath `/result/` (such as `/result/servers`), admitted by its form, and is refused at any other; each press checks the value against the feed's current result. On any other stream, a pointer that reaches a `json` value, or anything beneath one, is refused, since the stream's shape declares nothing there to choose from. A control runs in one of two ways, read from its operation's declaration and never from its label. It runs directly on the person's tap when its operation is `feed.press`, `execution.retry` or a write the person makes directly. `execution.retry` is the one other execute that runs directly, by that exact name: it runs again a run a schedule or a feed started that is known to have failed (never one whose outcome is uncertain), with the component, input and grant revision that run had, so it composes nothing the person has not already run; its press is accepted once the new run has started, and the new run's outcome arrives on `runs.changes` as any run's does; a control that retries picks the run from `runs.changes` at `/execution_id` (`{"id": "retry", "label": "Retry", "operation": "execution.retry", "args": {}, "pick": {"stream": "runs.changes", "field": "/execution_id", "arg": "execution_id"}}`). It asks the person first, as a request ([Requests](#requests)), when its operation is any other execute, a destructive or an external operation, or one of the person's own acts (`schedule.create`, `schedule.update`, `feed.bind`, `feed.remove`, `layout.edit`, and every operation that asks for the person's confirmation): the tap opens CYFR's request prompt, and the operation runs only once the person approves it there. Publish refuses, naming which, an operation no provider declares; a step of a grant's consent walk (the `profile` tool's operations, and every operation whose consent is staging: a canvas asks for a grant with `cyfr.grant` or a request); an administrator's; one that runs only inside a run; and every read. The shell runs a control when the canvas presses it ([What a canvas may do](#what-a-canvas-may-do)), and holds it to these rules again then.
+- `controls` are what the shell runs as the person on the person's tap: each an `id` (lowercase letters, digits, `_` and `-`, unique in the block), a `label` of 1 to 32 code points, an `operation` (`tool.action`), its fixed `args` (an object), and at most one `pick`, the one argument the person chooses: from a stream the canvas reads (`stream`, a name in `data`, or `feed.results` with a `subject` in `feeds`), at an RFC 6901 pointer `field` into that stream's shape that is a string, a list of strings or an enum, filling the operation's argument `arg`: the choices are the strings the stream publishes there across its current state, so a control that pauses one of the person's schedules picks from `schedules.changes` at `/schedule_id`. A `feed.press` control fills its `pick` argument, which a feed's `run` action that names a `pick` passes to its operation as the argument it names ([Integration Guide](integration-guide.md)). A feed's `result` is the feed's own value, whose shape publish does not know, so a pick from `feed.results` takes a pointer beneath `/result/` (such as `/result/servers`), admitted by its form, and is refused at any other; each press checks the value against the feed's current result. On any other stream, a pointer that reaches a `json` value, or anything beneath one, is refused, since the stream's shape declares nothing there to choose from. A control runs in one of two ways, read from its operation's declaration and never from its label. It runs directly on the person's tap when its operation is `feed.press`, `execution.retry` or a write the person makes directly. `execution.retry` is the one other execute that runs directly, by that exact name: it runs again a run a schedule or a feed started that is known to have failed (never one whose outcome is uncertain), with the reagent, input and grant revision that run had, so it composes nothing the person has not already run; its press is accepted once the new run has started, and the new run's outcome arrives on `runs.changes` as any run's does; a control that retries picks the run from `runs.changes` at `/execution_id` (`{"id": "retry", "label": "Retry", "operation": "execution.retry", "args": {}, "pick": {"stream": "runs.changes", "field": "/execution_id", "arg": "execution_id"}}`). It asks the person first, as a request ([Requests](#requests)), when its operation is any other execute, a destructive or an external operation, or one of the person's own acts (`schedule.create`, `schedule.update`, `feed.bind`, `feed.remove`, `layout.edit`, and every operation that asks for the person's confirmation): the tap opens CYFR's request prompt, and the operation runs only once the person approves it there. Publish refuses, naming which, an operation no provider declares; a step of a grant's consent walk (the `profile` tool's operations, and every operation whose consent is staging: a canvas asks for a grant with `cyfr.grant` or a request); an administrator's; one that runs only inside a run; and every read. The shell runs a control when the canvas presses it ([What a canvas may do](#what-a-canvas-may-do)), and holds it to these rules again then.
 - `prefs` is the schema of the canvas's preferences document: `widgets`, at most 32 widget ids (lowercase letters, digits, `_` and `-`), each with up to 16 typed `fields`, and `desktop`, the canvas's own fields under the same grammar. A field's `type` is `boolean`, `integer`, `string` (with `max`, 1 to 256, default 256) or `enum` (with 1 to 64 distinct `values` of 1 to 256 code points). Every widget also carries the fields `on` (a boolean) and `rect` (`x`, `y`, `w` and `h` in hundredths of a percent, as the layout spells geometry: `x` and `y` from 0, `w` and `h` from 1, each to 10000), which its schema does not declare. Prism keeps one document per person and canvas, written only by the canvas's `cyfr.prefs` within the person's input and handed to the canvas when it opens ([The preferences document](#the-preferences-document)).
 - `chrome` is the path of the canvas's chrome declaration among the version's files ([The chrome declaration](#the-chrome-declaration)).
 
@@ -108,7 +108,6 @@ What the canvas reads and runs, its `data`, `feeds` and `controls`, is in its gr
 
 ```json
 {
-  "type": "tincture",
   "name": "markets",
   "version": "0.1.0",
   "tincture": {
@@ -193,7 +192,7 @@ On a canvas's page the SDK carries these calls:
 - **`cyfr.prefs(document)`** writes the person's preferences for the canvas ([The preferences document](#the-preferences-document)).
 - **`cyfr.ask(widget)`** opens Aqua's panel with a sentence CYFR writes naming the widget (one the canvas's `prefs` declares) and the canvas, after any draft the person has; it attaches nothing and sends nothing.
 - **`cyfr.settings(page)`** opens one of CYFR's own pages by its key, such as `schedules`, `vault` or `settings`, from the list the Dashboard's menu holds, as the settings overlay over the desktop: the canvas keeps running under it, and the page's × brings the person back. Three names open CYFR's own overlays in place instead: `aqua` opens Aqua's panel, `chat` the chat of the person's shared threads, and `desktops` the chooser of desktops, where the person picks the desktop this canvas runs. `aqua_setup` opens Aqua's setup as the settings overlay. With a `ref`, each opens at that thread, read under the person's own seat: `cyfr.settings("aqua", ref)` at a thread of their own with Aqua (Aqua's panel stays where it was for any other id), and `cyfr.settings("chat", ref)` at a shared thread they sit in (one they do not opens the chat saying it cannot be opened), so an attention item's destination, `cyfr.settings(destination.page, destination.ref)`, opens where its record is. A Dashboard page opens at its top whatever `ref` names.
-- **`cyfr.grant(ref)`** asks the person to grant an installed component, named by its reference: CYFR's own grant prompt opens, and the person confirms it there or not. It is a request for a grant that answers nothing; `cyfr.request("grant", {ref})` asks the same and hears the decision.
+- **`cyfr.grant(ref)`** asks the person to grant an installed entry, named by its reference: CYFR's own grant prompt opens, and the person confirms it there or not. It is a request for a grant that answers nothing; `cyfr.request("grant", {ref})` asks the same and hears the decision.
 - **`cyfr.request(operation, args)`** asks the person for one of their own acts ([Requests](#requests)).
 - **`cyfr.desktop`** is what the canvas's open told it: `prefs` (its preferences and their `revision`), `appearance` (`mode`, `light` or `dark`; `accent`, Prism's accent colour; the person's `locale`, `time_zone` and `safe_areas`, the screen's insets in CSS pixels) and `person` (`name`, the person's display name, or null; never an email, a handle or an id). `cyfr.on("desktop", handler)` hears it at the open and after each answered write.
 - **`cyfr.ready()`** tells the shell the canvas has drawn.
@@ -209,7 +208,7 @@ On a canvas's page the SDK carries these calls:
 | `cyfr.on("installed", handler)` | the shell's port, `installed`: each tincture's `icon`, `name`, `open`, `ref` |
 <!-- /tincture:canvas -->
 
-The shell drops a canvas's `close`, `title` and `credential`, and the shared routes refuse its credential, so `cyfr.invoke` and `cyfr.action` reject: a canvas writes nothing and invokes no component.
+The shell drops a canvas's `close`, `title` and `credential`, and the shared routes refuse its credential, so `cyfr.invoke` and `cyfr.action` reject: a canvas writes nothing and calls no reagent.
 
 The shell honours a canvas's `open`, `press`, `grant`, `prefs`, `ask`, `settings` and `request`, and a tincture's `request`, only for an input of the person's, never from a script on its own, and one input carries one of them. The shell's page sees no input made inside a frame; it sees the activation an input gives the page for a few seconds, and every input in CYFR's own chrome. So a call goes only when the page holds activation that neither an input in the chrome, the canvas's own opening nor the canvas's last call has spent, with the canvas focused, shown and live; a call sent within a few seconds of such a spend is dropped at once, never held. A press in the chrome followed by the canvas focusing itself therefore passes nothing, nor does a canvas that opens on a tap and focuses itself, two calls from one tap pass one, and a tap within a few seconds of a press in the chrome or of the canvas's last call passes nothing, for the person to tap again. A dropped open, press of a control, write or request is answered `cancelled`, naming `too_soon` when it came within those seconds of a spend.
 
@@ -221,12 +220,13 @@ A canvas holds a window, so what it reads can leave the browser like any tinctur
 
 ### Requests
 
-Some acts are the person's alone: granting a component, creating or changing a schedule, binding or removing a feed, rearranging the screen, and every operation that asks for the person's confirmation. No frame performs one, canvas or not. It asks: **`cyfr.request(operation, args)`** names the operation (`tool.action`, or `grant`) and its arguments (for a grant, `{ref}`, an installed component), and CYFR asks the person in its own prompt, above every frame, on the preview CYFR builds of exactly the call that runs, naming the frame that asked. The page draws none of it and runs nothing: the call runs as the person, through the gate and held to the operation's own rules, only once they approve it, and a call that needs a fresh confirmation asks for that next.
+Some acts are the person's alone: granting an entry, creating or changing a schedule, binding or removing a feed, rearranging the screen, and every operation that asks for the person's confirmation. No frame performs one, canvas or not. It asks: **`cyfr.request(operation, args)`** names the operation (`tool.action`, or `grant`) and its arguments (for a grant, `{ref}`, an installed entry), and CYFR asks the person in its own prompt, above every frame, on the preview CYFR builds of exactly the call that runs, naming the frame that asked. The page draws none of it and runs nothing: the call runs as the person, through the gate and held to the operation's own rules, only once they approve it, and a call that needs a fresh confirmation asks for that next.
 
 ```javascript
 const asked = cyfr.request("schedule.create", {
   name: "morning-digest", cron_expression: "0 8 * * *",
-  reference: "formula:local.digest", profile_id: profileId
+  reference: "r:local.digest", profile_id: profileId,
+  input: {function: "api#morning", args: {}}
 })
 asked.requested.then((id) => showWaiting(id))   // the request's id, or null if no one was asked
 const {outcome, reason} = await asked            // approved, refused or cancelled
@@ -242,13 +242,13 @@ A canvas reads only the streams its block declares, its `data` and its `feeds`, 
 
 | Stream | Subject | What a canvas reads |
 |---|---|---|
-| `runs.changes` | — | each run's `kind`, `execution_id`, `parent_execution_id`, `reference`, `component_type`, `duration_ms`, `started_at`, `ended_at` (ISO 8601 UTC; no `ended_at` while it runs), `error` (its `class` and `cause`, never a sentence, the same after a reopen as live), `origin` (who started it: `interactive`, `programmatic`, `schedule` or `webhook`; null for a run another run started) and `retryable` (whether `execution.retry` runs it again: a failed run a schedule or a feed started, known to have failed), after the athanor's 20 newest runs |
+| `runs.changes` | — | each run's `kind`, `execution_id`, `parent_execution_id`, `reference`, `function`, `duration_ms`, `started_at`, `ended_at` (ISO 8601 UTC; no `ended_at` while it runs), `error` (its `class` and `cause`, never a sentence, the same after a reopen as live), `origin` (who started it: `interactive`, `programmatic`, `schedule` or `webhook`; null for a run another run started) and `retryable` (whether `execution.retry` runs it again: a failed run a schedule or a feed started, known to have failed), after the athanor's 20 newest runs |
 | `schedules.changes` | — | each schedule's `kind` (`changed` or `removed`), `schedule_id`, `name`, `reference`, `cron_expression`, `status`, `next_run_at`, `last_run_at`, `run_count` and `error_count`, after every live schedule of the athanor as `changed` |
 | `schedule_runs.changes` | — | each run of a schedule as its `kind` (`fired` or `failed`), `schedule_id`, `occurrence_id`, `execution_id`, `scheduled_for` and `reason` (its `class` and `cause`), after the athanor's 20 newest occurrences of schedules; a failure before any occurrence names none, a notice no item holds; a feed's fire is not a schedule run |
 | `feed.results` | a feed's name | each accepted result of that feed as its `binding` id, `feed`, `revision`, `at`, `result`, `label` and `actions`, after its last accepted result |
 | `activity.changes` | — | each crew job as its `kind` (`started` or `ended`), `id` (its key: one member may hold several jobs), `member`, `asked_by`, `title` (or null), `since` and `status`, after every open job of the athanor's crew |
-| `attention.changes` | the holder's own user id | what waits for the person, each as its `kind` (`grant_request`, `confirmation`, `question`, `failed_run`, `failed_schedule`, `file_offer`, or `removed`), `id`, `label`, `since`, `destination` and `outcome` (`resolved`, `expired` or `withdrawn` on `removed`, else null), after everything waiting now. A `destination` of kind `page` opens with `cyfr.settings(page, ref)`, at its record where the page takes one; one of kind `ref`, a confirmation, a question (a component asking before an action, labelled by the component's name and the action, as "tables wants to delete a table") or a request (`grant_request`, a frame's request waiting in the prompt CYFR shows above every frame, labelled by the operation it asks for), is already in front of the person in the system layer |
-| `components.changes` | — | each installed component as its `kind` (`installed`, `removed`, `pushed`, `changed`), versionless `ref`, `type`, `name`, `icon`, `version`, `update_available` and `grant_current`, after every installed version; a live `installed`, `pushed` or `changed` comes as a fresh picture |
+| `attention.changes` | the holder's own user id | what waits for the person, each as its `kind` (`grant_request`, `confirmation`, `question`, `failed_run`, `failed_schedule`, `file_offer`, or `removed`), `id`, `label`, `since`, `destination` and `outcome` (`resolved`, `expired` or `withdrawn` on `removed`, else null), after everything waiting now. A `destination` of kind `page` opens with `cyfr.settings(page, ref)`, at its record where the page takes one; one of kind `ref`, a confirmation, a question (a reagent asking before an action, labelled by the reagent's name and the action, as "tables wants to delete a table") or a request (`grant_request`, a frame's request waiting in the prompt CYFR shows above every frame, labelled by the operation it asks for), is already in front of the person in the system layer |
+| `entries.changes` | — | each installed entry as its `kind` (`installed`, `removed`, `pushed`, `changed`), versionless `ref` (its kind the reference's letter), `name`, `icon`, `version`, `update_available` and `grant_current`, after every installed version; a live `installed`, `pushed` or `changed` comes as a fresh picture |
 | `vault.changes` | — | each standing vault entry as its `kind` (`changed` or `removed`), `name`, `type` and `status` (`fine` or `needs_reauthorisation`), after every standing entry; never a value |
 | `threads.changes` | the holder's own user id | each thread of the person's list as its `kind` (`daily` or `workspace`, a thread with Aqua, `shared`, or `removed`), `id`, `title` (a daily thread's is its date), `people`, `last_activity`, `waits_on_you`, `unread` and `archived` (true for a thread the person archived, which a desktop shows behind an Archived filter; null for a shared thread), after the whole list |
 | `files.changes` | — | each recent file under `data/` and each offer waiting for the person as its `kind` (`file`, `offer`, or `removed`), `id` (a file's path or an offer's id), `name`, `type` (the file's media type), `changed_at` and `from` (an offer's sender by name), after the 20 newest files and every waiting offer; a `removed` comes as a fresh picture, since a folder takes every file under it; never a file's contents or a link to it |
@@ -272,9 +272,9 @@ Falling back shows the shipped canvas in its place, in this browser, with no val
 
 ### Secrets
 
-A frame never asks for a secret and never holds one. **`cyfr.credential(name)`** asks the shell to prompt the person for a value to store in the vault as the entry `name`; the shell honours it only for a live, visible frame whose declaration lists `vault.create`, and drops it otherwise. The shell's own prompt asks for the value, the hosts it may be sent to and whether components may read it; nothing is prefilled, and unless the person discloses it the entry is attach-only: CYFR attaches its value to requests bound for its destination, its value is never handed to a component, and a component asking for it is refused. The value goes to the vault; the frame is told only that the prompt closed and whether an entry was saved (`{saved: true | false}`), never the value and never why nothing was saved. A frame cannot change or remove a vault entry: renaming, rotating, rebinding, revoking, deleting and OAuth authorization need an interactive session, and are the console's vault page's. The shipped vault tincture lists entries through `vault.status` and adds them through `cyfr.credential`.
+A frame never asks for a secret and never holds one. **`cyfr.credential(name)`** asks the shell to prompt the person for a value to store in the vault as the entry `name`; the shell honours it only for a live, visible frame whose declaration lists `vault.create`, and drops it otherwise. The shell's own prompt asks for the value, the hosts it may be sent to and whether reagents may read it; nothing is prefilled, and unless the person discloses it the entry is attach-only: CYFR attaches its value to requests bound for its destination, its value is never handed to a reagent, and a reagent asking for it is refused. The value goes to the vault; the frame is told only that the prompt closed and whether an entry was saved (`{saved: true | false}`), never the value and never why nothing was saved. A frame cannot change or remove a vault entry: renaming, rotating, rebinding, revoking, deleting and OAuth authorization need an interactive session, and are the console's vault page's. The shipped vault tincture lists entries through `vault.status` and adds them through `cyfr.credential`.
 
-A tincture may satisfy a backing component's need with public configuration
+A tincture may satisfy a backing reagent's need with public configuration
 in its manifest's `provides`: the exact dependency reference from
 `dependencies.static`, then the need name, then a `destination` and
 string `values` map. The dependency must declare a credential need with
@@ -325,8 +325,8 @@ A vanilla tincture is served as it is written. A built tincture (one whose manif
 A built tincture's layout:
 
 ```
-data/athanors/{athanor_id}/components/tinctures/local/my-game/0.1.0/
-├── cyfr-manifest.json    ← type: "tincture", tincture.build.tool: "vite", tincture.entry: "dist/index.html"
+data/athanors/{athanor_id}/entries/local/t/my-game/0.1.0/
+├── cyfr-manifest.json    ← tincture.build.tool: "vite", tincture.entry: "dist/index.html"
 ├── package.json
 ├── package-lock.json     ← required beside package.json
 ├── vite.config.js        ← base: "./", build.outDir: "dist"
@@ -350,7 +350,6 @@ data/athanors/{athanor_id}/components/tinctures/local/my-game/0.1.0/
 ```json
 {
   "name": "my-game",
-  "type": "tincture",
   "version": "0.1.0",
   "publisher": "local",
   "description": "A physics toy",
@@ -365,7 +364,7 @@ data/athanors/{athanor_id}/components/tinctures/local/my-game/0.1.0/
   },
   "dependencies": {
     "static": [
-      {"ref": "c:local.save-slot", "reason": "Saves the player's progress"}
+      {"ref": "r:local.save-slot", "reason": "Saves the player's progress"}
     ]
   }
 }
@@ -385,7 +384,7 @@ data/athanors/{athanor_id}/components/tinctures/local/my-game/0.1.0/
 | `frame` | object | — | The frame's capabilities, background flag and size hint (below) |
 | `streams` | object[] | `[]` | The streams a tincture may open (below) |
 | `actions` | string[] | `[]` | The system actions a tincture may run, as `tool.action` |
-| `subjects` | string[] | `[]` | The kinds of subject a tincture is opened with: `run`, `thread`, `schedule`, `component`, `file` |
+| `subjects` | string[] | `[]` | The kinds of subject a tincture is opened with: `run`, `thread`, `schedule`, `entry`, `file` |
 | `desktop` | object | — | Makes the tincture a desktop, a canvas, every key optional ([The canvas declaration](#the-canvas-declaration)) |
 
 ### The declaration
@@ -399,7 +398,7 @@ data/athanors/{athanor_id}/components/tinctures/local/my-game/0.1.0/
 | `frame.size` | `aspect`, `min`, `preferred`, `tile`: `min` and `preferred` each `w` and `h`, 100 to 4000 CSS pixels; `aspect` `w` and `h`, whole numbers 1 to 100; `tile` one of `left`, `right` |
 | `streams[]` | `name`, `subject` |
 | `actions[]` | an operation name, `tool.action` |
-| `subjects[]` | one of `run`, `thread`, `schedule`, `component`, `file` |
+| `subjects[]` | one of `run`, `thread`, `schedule`, `entry`, `file` |
 | `desktop` | `chrome`, `controls`, `data`, `feeds`, `prefs`, each optional |
 | `desktop.data[]`, `desktop.feeds[]` | at most 32 each: a stream's name, a feed's name |
 | `desktop.controls[]` | `args`, `id`, `label`, `operation`, `pick`: at most 32; `label` 1 to 32 code points |
@@ -430,11 +429,11 @@ A capability that is not in this table is refused at publish, and the shell refu
 
 ### `dependencies.static`
 
-The components the tincture may invoke. `cyfr.invoke` to a component that is not listed here is refused.
+The reagents the tincture may call. `cyfr.invoke` to a reagent that is not listed here is refused.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `ref` | string | Component reference, versionless preferred (`f:local.stock-analysis`); pin `type:ns.name:version` only for reproducibility |
+| `ref` | string | A reagent's reference, versionless preferred (`r:local.stock-analysis`); pin `r:ns.name:version` only for reproducibility |
 | `optional` | boolean | `false` = required for deployment |
 | `reason` | string | Why the tincture needs it |
 
@@ -496,7 +495,7 @@ The SDK is injected into the entry page's `<head>` under the page's nonce (on a 
 | Call | Carried by |
 |---|---|
 | `cyfr.action(name, args)` | `POST /_f/v1/action` |
-| `cyfr.invoke(ref, operation, args)` | `POST /_f/v1/invoke` |
+| `cyfr.invoke(ref, function, args)` | `POST /_f/v1/invoke` |
 | `cyfr.stream(name, subject, onEvent)` | the stream connection, `GET /_f/v1/socket` |
 | `cyfr.open(ref, subject)` | the shell's port, `open` |
 | `cyfr.close()` | the shell's port, `close` |
@@ -506,7 +505,7 @@ The SDK is injected into the entry page's `<head>` under the page's nonce (on a 
 | `cyfr.request(operation, args)` | the shell's port, `request` |
 <!-- /tincture:sdk -->
 
-- **`cyfr.invoke(ref, operation, args)`** runs a component the tincture declares in `dependencies.static`. The component runs with the input `{"operation": …, "params": …}` — `operation` the name given, `params` the `args` object — and the promise resolves with `{status, output, execution_id, duration_ms}`.
+- **`cyfr.invoke(ref, function, args)`** calls one function of a reagent the tincture declares in `dependencies.static`: `ref` its reference (`r:local.weather:1.0.0`), `function` the function's canonical name (`api#forecast`, or `model:chat/chat@1.0.0#chat` for a published interface's), and `args` its arguments by name in their JSON form. The promise resolves with the reagent's result, whatever its type says, an `err` case included; CYFR's own refusal rejects.
 - **`cyfr.action(name, args)`** runs a system action the declaration's `actions` lists (`"tool.action"`), with `args`, and resolves with its result.
 - **`cyfr.stream(name, subject, onEvent)`** opens a stream the declaration's `streams` lists, with a literal subject or `null` for one that takes none. Every stream a frame opens rides one stream connection, a WebSocket the SDK opens with the first and opens again after it closes, so a frame reads as many streams at once as it declares, up to 32, whatever the browser's limit on connections to one host. It returns a promise that resolves, once the stream is open, with a handle: `handle.close()` ends it, freeing its place at once, and `handle.closed` settles when it ends, whether the grant's deadline passed, the endpoint closed it or `close()` was called, and rejects when the connection broke. The promise carries the same `close()`, so a stream still waiting for its answer is cancelled through it, and rejects `cancelled`. `onEvent` is called with `{id, event, data}` per event: `id` the sequence number where the topic carries one, `event` the stream's name, `data` the payload projected to the grant's fields. A stream the endpoint closes for a reason the frame should know ends with an event named `refusal`. A reconnect is a new `cyfr.stream` call, admitted again.
 - **`cyfr.open(ref, subject)`** asks the shell to open another tincture it lists, optionally on a subject of a kind that tincture declares, and answers what came of it as a canvas's open does; a tincture opened on one reads it as **`cyfr.subject`** (`{kind, id}`, or null), and a tincture opened again on another is told it: `cyfr.subject` changes and **`cyfr.on("subject", handler)`** hears it. **`cyfr.close()`** closes this frame; **`cyfr.title(title)`** sets its title (at most 120 characters); **`cyfr.ready()`** tells the shell the tincture has loaded. No verb places, sizes or raises a frame: which frame is shown is the shell's and the person's. Shell verbs made before the handshake wait for it; outside a frame they do nothing.
@@ -519,14 +518,14 @@ A refusal rejects with a `CyfrError`: `message` is the sentence, `code` the refu
 
 **Public mode.** A public tincture's page opened at its address, outside any frame, has no shell and no credential: the SDK names the tincture from the page's path as `public: {athanor, publisher, name}` in each request and sends no bearer. The endpoint admits such a request only for a tincture that is public, under its public profile; it opens no stream, and `cyfr.stream` rejects `no_frame`. Any other top-level page — a private `/_s/` page among them — answers `no_frame`.
 
-**In Aqua's browser.** A `local` tincture Aqua puts into its browser (`browser.page` with the version's reference; a canvas is not put) loads in that thread's window at its public address on a reserved origin that resolves nowhere, `https://cyfr.invalid/t/@<namespace>/local/<name>`, its files handed to the browser as the endpoint serves them and none fetched from CYFR. It is a public page with no frame, so the SDK is in its public mode whether or not the tincture is public, and the names its requests carry decide nothing; no sandbox or frame policy holds it there, so it is a close test of the tincture, not the same one. Its `cyfr.invoke` and `cyfr.action` are Aqua's own calls in that thread, with no frame credential and no grant of the tincture's: held first to the declaration, as in a frame, then decided as Aqua's calls are, in the turn of Aqua or the crew member the call joins or opens, a component running on its grant, so a component whose grant does not let it send on what the page holds is refused that send. Nothing else of the SDK reaches CYFR there: `cyfr.stream` and `cyfr.credential` reject `no_frame`; `cyfr.open`, `cyfr.request`, `cyfr.prefs` and a control's `cyfr.press` resolve `cancelled`; `cyfr.close`, `title`, `ready`, `ask`, `settings`, `grant` and a feed action's `press` do nothing; `cyfr.on` hears nothing; `cyfr.frame`, `cyfr.desktop` and `cyfr.subject` read `null`; and `cyfr.public` reads the page's own names.
+**In Aqua's browser.** A `local` tincture Aqua puts into its browser (`browser.page` with the version's reference; a canvas is not put) loads in that thread's window at its public address on a reserved origin that resolves nowhere, `https://cyfr.invalid/t/@<namespace>/local/<name>`, its files handed to the browser as the endpoint serves them and none fetched from CYFR. It is a public page with no frame, so the SDK is in its public mode whether or not the tincture is public, and the names its requests carry decide nothing; no sandbox or frame policy holds it there, so it is a close test of the tincture, not the same one. Its `cyfr.invoke` and `cyfr.action` are Aqua's own calls in that thread, with no frame credential and no grant of the tincture's: held first to the declaration, as in a frame, then decided as Aqua's calls are, in the turn of Aqua or the crew member the call joins or opens, a reagent running on its grant, so a reagent whose grant does not let it send on what the page holds is refused that send. Nothing else of the SDK reaches CYFR there: `cyfr.stream` and `cyfr.credential` reject `no_frame`; `cyfr.open`, `cyfr.request`, `cyfr.prefs` and a control's `cyfr.press` resolve `cancelled`; `cyfr.close`, `title`, `ready`, `ask`, `settings`, `grant` and a feed action's `press` do nothing; `cyfr.on` hears nothing; `cyfr.frame`, `cyfr.desktop` and `cyfr.subject` read `null`; and `cyfr.public` reads the page's own names.
 
 ```javascript
 // src/main.js
 cyfr.ready();
 
-const saved = await cyfr.invoke("c:local.save-slot", "save", { level: 3, score: 1200 });
-console.log(saved.status, saved.output);
+const saved = await cyfr.invoke("r:local.save-slot", "api#save", { level: 3, score: 1200 });
+console.log(saved);   // the function's result, e.g. {"ok": 3} or {"err": "full"}
 
 const feed = await cyfr.stream("mcp_servers.changes", null, ({ event, data }) => render(event, data));
 // …later
@@ -578,7 +577,7 @@ A game is a tincture like any other; these patterns keep one smooth inside a fra
 - **Physics off the main thread.** Step a WebAssembly physics engine (Rapier, Box2D) in a worker — an inline `blob:` worker is allowed — and post transforms back.
 - **Textures compressed.** Ship KTX2 (`.ktx2`) textures and glTF/GLB models; they are served types.
 - **Audio decoded once.** Decode each sound into an `AudioBuffer` at load and play buffers; declare `audio_autoplay` if sound starts before a gesture.
-- **Refused:** `eval` and `new Function`; imports from a remote URL (bundle every dependency, pinned by the lockfile); secrets of any kind in the frame; persistence outside components (save through a component the tincture declares); an invocation per frame — invoke on an event such as a save or a level's end, never from the render loop.
+- **Refused:** `eval` and `new Function`; imports from a remote URL (bundle every dependency, pinned by the lockfile); secrets of any kind in the frame; persistence outside reagents (save through a reagent the tincture declares); an invocation per frame — invoke on an event such as a save or a level's end, never from the render loop.
 
 Declare `pointer_lock`, `fullscreen`, `gamepad` and `audio_autoplay` only as the game uses them; request fullscreen and pointer lock from a click or key press inside the frame. A frame that holds the pointer when a consent prompt opens may keep it: the prompt stays operable from the keyboard, Escape frees the pointer, and the frame cannot act on the prompt.
 
@@ -603,20 +602,20 @@ Each setting is a platform setting (see the [Configuration Guide](configuration-
 
 ## Security Model
 
-- **The grant names the declaration.** A frame opens, and each of its requests is admitted, only under a grant whose shape names what its version declares. It reaches only the components in `dependencies.static`, the actions in `actions` and the streams in `streams`; everything else is refused before dispatch, and every request is recorded as the gate's decision.
+- **The grant names the declaration.** A frame opens, and each of its requests is admitted, only under a grant whose shape names what its version declares. It reaches only the reagents in `dependencies.static`, the actions in `actions` and the streams in `streams`; everything else is refused before dispatch, and every request is recorded as the gate's decision.
 - **One credential per open.** The frame credential is minted for one frame of one person, held to that person's session or key at every request, suspended with its frame, resumed under a new bearer with a deadline of its own when the frame is shown again, and revoked when it closes. A copy of it carries exactly the frame's authority for its remaining life and nothing wider.
 - **Files by path.** A private version's files open only under an asset credential that names that version's digest; a credential leaked in a URL opens that version's bytes for its window and nothing more.
-- **No secrets in the frame.** Component credentials are resolved server-side and outputs are secret-masked before they reach the browser.
-- **Invoke formulas, not raw catalysts.** Anyone holding the frame can call any component the tincture declares, bypassing its interface; declare a formula that validates input and enforces the business rules, and let it call the catalyst.
+- **No secrets in the frame.** A reagent's credentials are resolved server-side and outputs are secret-masked before they reach the browser.
+- **Call a reagent that guards, not the one that charges.** Anyone holding the frame can call any function of any reagent the tincture declares, bypassing its interface; declare a reagent that validates input and enforces the business rules, and let it call the one that reaches the service.
 
 ```
 AVOID:
-  Tincture → cyfr.invoke("c:local.stripe-charge", "charge", input)
+  Tincture → cyfr.invoke("r:local.stripe-charge", "api#charge", input)
 
 RECOMMENDED:
-  Tincture → cyfr.invoke("f:local.purchase-flow", "buy", input)
+  Tincture → cyfr.invoke("r:local.purchase-flow", "api#buy", input)
                               ↓
-                  the formula validates, then calls c:local.stripe-charge
+                  the reagent validates, then calls r:local.stripe-charge
 ```
 
 ---
@@ -628,10 +627,10 @@ RECOMMENDED:
 | `no_frame` | the page is not a frame the shell opened, or the handshake never came | open the tincture from the shell |
 | `forbidden` (`frame_suspended`) | the frame is hidden and does not declare `frame.background` | act when shown, or declare `background` |
 | `forbidden` (`frame_moved`) | the version or its owner profile's grant changed since the frame opened | open the tincture again |
-| `forbidden` (undeclared) | the component, action or stream is not in the declaration | declare it and publish a new version |
+| `forbidden` (undeclared) | the reagent, action or stream is not in the declaration | declare it and publish a new version |
 | `consent_required` | the tincture has no grant for the route that names what its version declares: none at all, one waiting for the person, or one made before the version declared more | grant it when the shell asks |
 | `rate_limited` | the frame's request rate or open streams are over their bound | wait the seconds it names; invoke on events, not per frame |
-| `invalid_argument` | a request that does not match the wire | pass a reference, an operation name and an object |
+| `invalid_argument` | a request that does not match the wire | pass a reagent's reference, a function's canonical name and an object |
 | `unavailable` | the server could not answer | retry |
 | Blank page | an inline `<script>` blocked by the policy | move the script to a file |
 | 404 on a file | a type that is not served, a reserved file, or another version's path | ship a served type under the version |
@@ -640,7 +639,7 @@ RECOMMENDED:
 
 ## Before Committing
 
-- [ ] `cyfr-manifest.json` has `type: "tincture"` and its declaration names every capability, component, action and stream the tincture uses — and nothing more
+- [ ] `cyfr-manifest.json` has its `tincture` block, and its declaration names every capability, reagent, action and stream the tincture uses — and nothing more
 - [ ] Every served file is a served type; no inline `<script>` of your own
 - [ ] `cyfr.ready()` is called from the tincture's script
 - [ ] A `package.json` ships with its `package-lock.json`, regenerated after every dependency change
