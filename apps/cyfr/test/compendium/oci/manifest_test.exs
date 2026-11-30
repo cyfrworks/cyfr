@@ -5,6 +5,7 @@ defmodule Compendium.OCI.ManifestTest do
   use ExUnit.Case, async: true
 
   alias Compendium.OCI.Manifest
+  alias Compendium.OCI.Reference
 
   @reagent_type "application/vnd.cyfr.reagent.v1+wasm"
   @tincture_type "application/vnd.cyfr.tincture.v1.tar+gzip"
@@ -226,14 +227,15 @@ defmodule Compendium.OCI.ManifestTest do
     end
   end
 
-  describe "entry_layers/1" do
+  describe "entry_layers/2" do
     defp layer(media_type, label),
       do: %{"mediaType" => media_type, "digest" => "sha256:" <> label, "size" => 1}
 
     defp reagent_layers,
       do: [layer(@reagent_type, "wasm"), layer(@functions_type, "fns"), layer(@wit_type, "wit")]
 
-    defp entry_layers(layers), do: Manifest.entry_layers(%{layers: layers})
+    defp entry_layers(layers, repository_kind \\ "r"),
+      do: Manifest.entry_layers(%{layers: layers}, repository_kind)
 
     test "reads a reagent's layers and its kind" do
       [content, functions, wit] = reagent_layers()
@@ -253,7 +255,7 @@ defmodule Compendium.OCI.ManifestTest do
     test "reads a tincture's layers and its kind" do
       content = layer(@tincture_type, "tree")
 
-      assert entry_layers([content]) ==
+      assert entry_layers([content], "t") ==
                {:ok,
                 %{kind: "t", content: content, functions: nil, wit: nil, readme: nil, source: nil}}
     end
@@ -267,7 +269,7 @@ defmodule Compendium.OCI.ManifestTest do
                entry_layers(other ++ reagent_layers() ++ [readme, source])
 
       assert {:ok, %{kind: "t", readme: ^readme, source: ^source}} =
-               entry_layers([layer(@tincture_type, "tree"), readme | other] ++ [source])
+               entry_layers([layer(@tincture_type, "tree"), readme | other] ++ [source], "t")
     end
 
     test "refuses a manifest with no content layer" do
@@ -304,7 +306,7 @@ defmodule Compendium.OCI.ManifestTest do
             [layer(@wit_type, "wit")],
             [layer(@functions_type, "fns"), layer(@wit_type, "wit")]
           ] do
-        assert entry_layers([content | described]) ==
+        assert entry_layers([content | described], "t") ==
                  {:error, "a tincture's manifest carries a reagent's layer"}
       end
     end
@@ -356,17 +358,6 @@ defmodule Compendium.OCI.ManifestTest do
   end
 
   describe "content_media_type/1" do
-    test "is the entry's kind: a reagent's component or a tincture's tree" do
-      assert Manifest.content_media_type("r") == @reagent_type
-      assert Manifest.content_media_type("t") == @tincture_type
-    end
-
-    test "names a media type for every entry kind" do
-      for kind <- Prima.ComponentRef.kinds() do
-        assert is_binary(Manifest.content_media_type(kind))
-      end
-    end
-
     test "an unknown kind raises instead of silently tagging as a reagent" do
       for kind <- ["s", "reagent", "gadget"] do
         assert_raise KeyError, fn -> Manifest.content_media_type(kind) end
@@ -374,18 +365,182 @@ defmodule Compendium.OCI.ManifestTest do
     end
   end
 
-  describe "media type constants" do
-    test "readme_media_type returns expected string" do
-      assert Manifest.readme_media_type() == "application/vnd.cyfr.readme.v1+markdown"
+  # The entry's OCI layout is one definition with cyfr.run's gateway and
+  # indexer: registry_wire.json's oci section, played whole here, the
+  # pusher's side and the puller's.
+  describe "registry_wire.json's oci section" do
+    @wire Path.expand("../../../../../tests/fixtures/registry_wire.json", __DIR__)
+
+    # CYFR's reader refuses with a sentence: each refusal the vector names
+    # is one of these, and no sentence is two refusals'.
+    @refusals %{
+      "no_content_layer" => ["the manifest carries no entry's content layer"],
+      "two_content_layers" => ["the manifest carries more than one content layer"],
+      "reagent_layer_missing" => ["a reagent's manifest lacks its functions or WIT layer"],
+      "tincture_with_reagent_layer" => ["a tincture's manifest carries a reagent's layer"],
+      "two_optional_layers" => [
+        "the manifest carries more than one application/vnd.cyfr.readme.v1+markdown layer",
+        "the manifest carries more than one application/vnd.cyfr.source.v1.tar+gzip layer"
+      ],
+      "kind_not_the_paths" => [
+        "the manifest's content is a tincture's, and its repository names a reagent (r/)",
+        "the manifest's content is a reagent's, and its repository names a tincture (t/)"
+      ]
+    }
+
+    @roles ~w(content functions wit readme source)a
+
+    # Each blob of a built manifest is filled with its own byte, so a layer
+    # carrying another role's digest shows.
+    @fills %{config: "c", content: "n", functions: "f", wit: "w", readme: "r", source: "s"}
+
+    defp oci, do: Jason.decode!(File.read!(@wire))["oci"]
+
+    defp repository_kind(repository) do
+      ref = %Reference{registry: "registry.example", repository: repository, tag: "0.1.0"}
+      {:ok, %Prima.ComponentRef{kind: kind}} = Reference.to_component_ref(ref)
+      kind
     end
 
-    test "source_media_type returns expected string" do
-      assert Manifest.source_media_type() == "application/vnd.cyfr.source.v1.tar+gzip"
+    # A layer's role, by its media type.
+    defp role(oci, media_type) do
+      if media_type in Map.values(oci["content_media_types"]) do
+        :content
+      else
+        Enum.find(@roles, &(oci["#{&1}_media_type"] == media_type))
+      end
     end
 
-    test "a reagent's functions and WIT folder media types" do
-      assert Manifest.functions_media_type() == @functions_type
-      assert Manifest.wit_media_type() == @wit_type
+    test "the layout's media types and annotations are the vector's" do
+      oci = oci()
+
+      assert Manifest.manifest_media_type() == oci["manifest_media_type"]
+      assert Manifest.artifact_type() == oci["artifact_type"]
+      assert Manifest.config_media_type() == oci["config_media_type"]
+
+      assert Map.new(Prima.ComponentRef.kinds(), &{&1, Manifest.content_media_type(&1)}) ==
+               oci["content_media_types"]
+
+      assert Manifest.functions_media_type() == oci["functions_media_type"]
+      assert Manifest.wit_media_type() == oci["wit_media_type"]
+      assert Manifest.readme_media_type() == oci["readme_media_type"]
+      assert Manifest.source_media_type() == oci["source_media_type"]
+
+      every =
+        Manifest.build_annotations(%{
+          name: "city-greeting",
+          version: "0.2.0",
+          description: "Greets a city",
+          license: "MIT"
+        })
+
+      assert Enum.sort(Map.keys(every)) == Enum.sort(oci["annotations"])
+    end
+
+    test "an entry's repository is <namespace>/<kind>/<name>, and every other repository is refused" do
+      %{"valid" => valid, "invalid" => invalid} = oci()["repositories"]
+      assert valid != [] and invalid != []
+
+      for %{"repository" => repository} = entry <- valid do
+        ref = %Reference{registry: "registry.example", repository: repository, tag: "0.1.0"}
+
+        cref = %Prima.ComponentRef{
+          kind: entry["kind"],
+          namespace: entry["namespace"],
+          name: entry["name"],
+          version: "0.1.0"
+        }
+
+        assert Reference.to_component_ref(ref) == {:ok, cref}
+        assert Reference.from_component_ref(cref, "registry.example") == {:ok, ref}
+      end
+
+      for %{"why" => why, "repository" => repository} <- invalid do
+        ref = %Reference{registry: "registry.example", repository: repository, tag: "0.1.0"}
+
+        assert {:error, sentence} = Reference.to_component_ref(ref), why
+        assert sentence =~ "names no entry", why
+      end
+    end
+
+    test "each valid manifest reads to its kind and its layers' digests by role, under its repository" do
+      valid = oci()["manifests"]["valid"]
+      assert valid != []
+
+      for %{"why" => why, "repository" => repository, "manifest" => manifest} = entry <- valid do
+        assert {:ok, parsed} = Manifest.parse(Jason.encode!(manifest)), why
+        assert {:ok, layers} = Manifest.entry_layers(parsed, repository_kind(repository)), why
+
+        read = %{
+          "kind" => layers.kind,
+          "layers" => Map.new(@roles, &{Atom.to_string(&1), layers[&1] && layers[&1]["digest"]})
+        }
+
+        assert read == Map.take(entry, ["kind", "layers"]), why
+      end
+    end
+
+    test "each refused manifest is refused with the refusal it names, under its repository" do
+      invalid = oci()["manifests"]["invalid"]
+
+      assert invalid |> Enum.map(& &1["refusal"]) |> Enum.uniq() |> Enum.sort() ==
+               @refusals |> Map.keys() |> Enum.sort()
+
+      for %{"why" => why, "repository" => repository, "manifest" => manifest} = entry <- invalid do
+        assert {:ok, parsed} = Manifest.parse(Jason.encode!(manifest)), why
+
+        assert {:error, sentence} = Manifest.entry_layers(parsed, repository_kind(repository)),
+               why
+
+        assert sentence in Map.fetch!(@refusals, entry["refusal"]), "#{why}: #{sentence}"
+      end
+    end
+
+    test "the pusher builds each valid manifest whole, from blobs of its sizes" do
+      oci = oci()
+
+      for %{"why" => why, "kind" => kind, "manifest" => manifest} <- oci["manifests"]["valid"] do
+        blob = fn %{"size" => size}, role -> String.duplicate(@fills[role], size) end
+        config = blob.(manifest["config"], :config)
+
+        blobs =
+          Map.new(manifest["layers"], fn layer ->
+            role = role(oci, layer["mediaType"])
+            {role, blob.(layer, role)}
+          end)
+
+        opts =
+          for {role, key} <- [
+                functions: :functions_bytes,
+                wit: :wit_bytes,
+                readme: :readme_bytes,
+                source: :source_bytes
+              ],
+              Map.has_key?(blobs, role),
+              do: {key, blobs[role]}
+
+        annotations =
+          Manifest.build_annotations(%{
+            name: manifest["annotations"]["org.opencontainers.image.title"],
+            version: manifest["annotations"]["org.opencontainers.image.version"]
+          })
+
+        assert {:ok, json, _config_digest, _content_digest} =
+                 Manifest.build(config, blobs.content, kind, annotations, opts)
+
+        digest = fn descriptor, bytes ->
+          %{descriptor | "digest" => Prima.Digest.sha256(bytes)}
+        end
+
+        built =
+          manifest
+          |> Map.update!("config", &digest.(&1, config))
+          |> Map.update!("layers", fn layers ->
+            Enum.map(layers, &digest.(&1, blobs[role(oci, &1["mediaType"])]))
+          end)
+
+        assert Jason.decode!(json) == built, why
+      end
     end
   end
 
@@ -423,7 +578,7 @@ defmodule Compendium.OCI.ManifestTest do
       {:ok, parsed} = Manifest.parse(json)
 
       assert parsed.config["digest"] == config_digest
-      assert {:ok, layers} = Manifest.entry_layers(parsed)
+      assert {:ok, layers} = Manifest.entry_layers(parsed, "r")
       assert layers.kind == "r"
       assert layers.content["digest"] == wasm_digest
       assert layers.functions["digest"] == Prima.Digest.sha256(@functions)
@@ -438,7 +593,7 @@ defmodule Compendium.OCI.ManifestTest do
       {:ok, parsed} = Manifest.parse(json)
 
       assert {:ok, %{kind: "t", content: %{"digest" => ^tree_digest}, functions: nil, wit: nil}} =
-               Manifest.entry_layers(parsed)
+               Manifest.entry_layers(parsed, "t")
     end
   end
 end

@@ -268,7 +268,6 @@ defmodule Compendium.ManifestNeedsCapsTest do
         Jason.encode!(%{
           "name" => "bad-needs",
           "version" => "1.0.0",
-          "type" => "reagent",
           "needs" => %{
             "@ingress" => %{"type" => "api_key:x.com", "reason" => "r", "hosts" => ["x.com"]}
           }
@@ -278,7 +277,6 @@ defmodule Compendium.ManifestNeedsCapsTest do
                Compendium.Registry.publish_bytes(ctx, wasm, %{
                  name: "bad-needs",
                  version: "1.0.0",
-                 type: "reagent",
                  manifest: manifest
                })
     end
@@ -289,7 +287,6 @@ defmodule Compendium.ManifestNeedsCapsTest do
         Jason.encode!(%{
           "name" => "caps-flows",
           "version" => "1.0.0",
-          "type" => "reagent",
           "caps" => %{"flows" => %{"outside" => ["api.example.com"]}}
         })
 
@@ -297,7 +294,6 @@ defmodule Compendium.ManifestNeedsCapsTest do
                Compendium.Registry.publish_bytes(ctx, wasm, %{
                  name: "caps-flows",
                  version: "1.0.0",
-                 type: "reagent",
                  manifest: manifest
                })
 
@@ -314,7 +310,6 @@ defmodule Compendium.ManifestNeedsCapsTest do
         Jason.encode!(%{
           "name" => "unknown-key",
           "version" => "1.0.0",
-          "type" => "reagent",
           "setup" => %{"policy" => %{"allowed_domains" => ["a.example"]}}
         })
 
@@ -322,7 +317,6 @@ defmodule Compendium.ManifestNeedsCapsTest do
                Compendium.Registry.publish_bytes(ctx, wasm, %{
                  name: "unknown-key",
                  version: "1.0.0",
-                 type: "reagent",
                  manifest: manifest
                })
 
@@ -333,18 +327,18 @@ defmodule Compendium.ManifestNeedsCapsTest do
       manifest =
         Jason.encode!(
           Map.merge(
-            %{"name" => "good-blocks", "version" => "1.0.0", "type" => "reagent"},
+            %{"name" => "good-blocks", "version" => "1.0.0"},
             Map.merge(@good_needs, @good_caps)
           )
         )
 
       assert {:ok, component} =
-               Compendium.Registry.publish_bytes(ctx, wasm, %{
-                 name: "good-blocks",
-                 version: "1.0.0",
-                 type: "reagent",
-                 manifest: manifest
-               })
+               Compendium.Registry.publish_bytes(
+                 ctx,
+                 wasm,
+                 %{name: "good-blocks", version: "1.0.0", manifest: manifest},
+                 unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+               )
 
       assert is_binary(component.release_digest)
     end

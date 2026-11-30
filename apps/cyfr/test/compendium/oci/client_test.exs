@@ -65,6 +65,37 @@ defmodule Compendium.OCI.ClientTest do
     end
   end
 
+  # A person's reagent whose version no longer holds its WIT folder cannot
+  # be described to the registry: the push is the person's to mend, refused
+  # as an invalid argument before anything is sent, never an internal error.
+  describe "a push of a reagent without its WIT folder" do
+    setup :start_registry
+
+    test "is refused wit_invalid, an invalid argument, and sends nothing", ctx do
+      %{registry: registry, a: a, agent: agent} = ctx
+
+      assert {:ok, _} =
+               Compendium.Registry.publish_bytes(
+                 a,
+                 ctx.wasm,
+                 %{name: "bare-tool", version: "1.0.0", publisher: "alice"},
+                 unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+               )
+
+      wit_dir = Compendium.ComponentPath.wit_dir("alice", "bare-tool", "1.0.0")
+      :ok = Arca.delete_tree(Sanctum.Context.actor(a), wit_dir)
+
+      assert {:error, reason} = Client.push(a, "r:alice.bare-tool:1.0.0", registry)
+      assert reason == :wit_invalid
+      assert requests(agent) == []
+
+      assert %Prima.Refusal{
+               class: :invalid_argument,
+               message: "The reagent's WIT could not be read; check its wit/ folder."
+             } = Sanctum.Refusals.classify(reason)
+    end
+  end
+
   # ============================================================================
   # Digest-Pinned Manifest Verification
   # ============================================================================
