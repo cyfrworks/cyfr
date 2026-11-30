@@ -26,10 +26,10 @@ defmodule Compendium.ForkTest do
   end
 
   # ============================================================================
-  # Helpers — create a fake "published" component at a non-local namespace
+  # Helpers — create a fake "published" entry at a non-local namespace
   # ============================================================================
 
-  defp create_source_component(type, publisher, name, version, opts \\ []) do
+  defp create_source_component(kind, publisher, name, version, opts \\ []) do
     files =
       if(Keyword.get(opts, :with_source, true),
         do: [
@@ -45,16 +45,15 @@ defmodule Compendium.ForkTest do
 
     Arca.Test.UnitFixtures.tenant_component!(
       Sanctum.TestContext.local(),
-      type,
+      kind,
       publisher,
       name,
       version,
       manifest: %{
         "name" => name,
-        "type" => type,
         "version" => version,
         "publisher" => publisher,
-        "description" => "A test component"
+        "description" => "A test reagent"
       },
       wasm: if(Keyword.get(opts, :with_wasm, false), do: "fake-wasm-binary", else: false),
       files: files
@@ -75,13 +74,12 @@ defmodule Compendium.ForkTest do
 
     Arca.Test.UnitFixtures.tenant_component!(
       Sanctum.TestContext.local(),
-      "tincture",
+      "t",
       publisher,
       name,
       version,
       manifest: %{
         "name" => name,
-        "type" => "tincture",
         "version" => version,
         "publisher" => publisher,
         "description" => "A test tincture",
@@ -101,38 +99,32 @@ defmodule Compendium.ForkTest do
   # ============================================================================
 
   describe "fork happy path (WASM)" do
-    test "forks a catalyst to local namespace", %{ctx: ctx} do
-      create_source_component("catalyst", "acme", "my-tool", "1.0.0",
+    test "forks a reagent to local namespace", %{ctx: ctx} do
+      create_source_component("r", "acme", "my-tool", "1.0.0",
         with_wasm: true,
         with_readme: true
       )
 
-      source_ref = parse_ref!("c:acme.my-tool:1.0.0")
+      source_ref = parse_ref!("r:acme.my-tool:1.0.0")
       assert {:ok, result} = Fork.fork(ctx, source_ref)
 
       assert result.status == "forked"
-      assert result.reference == "catalyst:local.my-tool:1.0.0"
-      assert result.forked_from == "catalyst:acme.my-tool:1.0.0"
+      assert result.reference == "r:local.my-tool:1.0.0"
+      assert result.forked_from == "r:acme.my-tool:1.0.0"
       assert is_list(result.files)
 
       assert result.next_steps == [
-               "The files are under components/catalysts/local/my-tool/1.0.0/ in the " <>
+               "The files are under entries/local/r/my-tool/1.0.0/ in the " <>
                  "athanor's storage: edit them through Files, the console's Files page or " <>
                  "the files tool",
-               "Edit src/src/lib.rs to modify the catalyst logic",
-               "Compile: cyfr build compile catalyst:local.my-tool:1.0.0, or the build tool's " <>
-                 "compile action with reference 'catalyst:local.my-tool:1.0.0'; a compile " <>
+               "Edit src/src/lib.rs to change what the reagent does, and src/wit/ for what it exports",
+               "Compile: cyfr build compile r:local.my-tool:1.0.0, or the build tool's " <>
+                 "compile action with reference 'r:local.my-tool:1.0.0'; a compile " <>
                  "registers what it built"
              ]
 
       # Verify files at target path
-      target_base = [
-        "components",
-        "catalysts",
-        "local",
-        "my-tool",
-        "1.0.0"
-      ]
+      target_base = ["entries", "local", "r", "my-tool", "1.0.0"]
 
       assert Arca.Test.UnitFixtures.unit_exists?(
                Sanctum.TestContext.local(),
@@ -143,7 +135,7 @@ defmodule Compendium.ForkTest do
       assert Arca.Test.UnitFixtures.unit_exists?(
                Sanctum.TestContext.local(),
                target_base,
-               "catalyst.wasm"
+               "reagent.wasm"
              )
 
       assert Arca.Test.UnitFixtures.unit_exists?(
@@ -176,15 +168,15 @@ defmodule Compendium.ForkTest do
       assert manifest["publisher"] == "local"
       assert manifest["name"] == "my-tool"
       assert manifest["version"] == "1.0.0"
-      assert manifest["forked_from"] == "catalyst:acme.my-tool:1.0.0"
+      assert manifest["forked_from"] == "r:acme.my-tool:1.0.0"
     end
 
     test "the stamped lineage is queryable end to end", %{ctx: ctx} do
       # Fork → register → the row's manifest carries the stamp and the
       # provenance surface reports the upstream line.
-      valid_wasm = Cyfr.Test.Guests.wasm(:reagent)
+      valid_wasm = Cyfr.Test.Guests.wasm()
 
-      # Pulled components carry rows; upstream_status reads what this
+      # Pulled entries carry rows; upstream_status reads what this
       # install KNOWS, so the upstream line must be registered. The
       # publish commits the unit wholesale, so the fixture's src/ tree is
       # laid AFTER it — as a pull's unit files would ride the commit.
@@ -193,30 +185,29 @@ defmodule Compendium.ForkTest do
           Compendium.Registry.publish_bytes(ctx, valid_wasm, %{
             name: "lineage-tool",
             version: version,
-            type: "reagent",
             publisher: "acme"
           })
       end
 
-      create_source_component("reagent", "acme", "lineage-tool", "1.0.0", with_wasm: true)
-      create_source_component("reagent", "acme", "lineage-tool", "1.1.0", with_wasm: true)
+      create_source_component("r", "acme", "lineage-tool", "1.0.0", with_wasm: true)
+      create_source_component("r", "acme", "lineage-tool", "1.1.0", with_wasm: true)
 
       source_ref = parse_ref!("r:acme.lineage-tool:1.0.0")
       assert {:ok, _} = Fork.fork(ctx, source_ref, name: "my-lineage")
 
       # The member rebuilds the fork; the fixture's source wasm is fake.
-      target_dir = ["components", "reagents", "local", "my-lineage", "1.0.0"]
+      target_dir = ["entries", "local", "r", "my-lineage", "1.0.0"]
       :ok = Arca.put(Sanctum.Context.actor(ctx), target_dir ++ ["reagent.wasm"], valid_wasm)
       {:ok, row} = Compendium.Registry.register_from_arca(ctx, target_dir)
 
       assert %{
-               forked_from: "reagent:acme.lineage-tool:1.0.0",
+               forked_from: "r:acme.lineage-tool:1.0.0",
                upstream_superseded: true
              } = Compendium.Provenance.upstream_status(ctx, row)
 
       {:ok, [entry]} = Compendium.Provenance.annotate(ctx, [row])
       assert entry.provenance == :user
-      assert entry.forked_from == "reagent:acme.lineage-tool:1.0.0"
+      assert entry.forked_from == "r:acme.lineage-tool:1.0.0"
       assert entry.upstream_superseded
     end
   end
@@ -229,15 +220,9 @@ defmodule Compendium.ForkTest do
       assert {:ok, result} = Fork.fork(ctx, source_ref)
 
       assert result.status == "forked"
-      assert result.reference == "tincture:local.my-dash:1.0.0"
+      assert result.reference == "t:local.my-dash:1.0.0"
 
-      target_base = [
-        "components",
-        "tinctures",
-        "local",
-        "my-dash",
-        "1.0.0"
-      ]
+      target_base = ["entries", "local", "t", "my-dash", "1.0.0"]
 
       assert Arca.Test.UnitFixtures.unit_exists?(
                Sanctum.TestContext.local(),
@@ -270,14 +255,14 @@ defmodule Compendium.ForkTest do
   # ============================================================================
 
   describe "no source error" do
-    test "errors when component has no src/ directory", %{ctx: ctx} do
-      create_source_component("catalyst", "acme", "no-src", "1.0.0", with_source: false)
+    test "errors when the entry has no src/ directory", %{ctx: ctx} do
+      create_source_component("r", "acme", "no-src", "1.0.0", with_source: false)
 
-      source_ref = parse_ref!("c:acme.no-src:1.0.0")
+      source_ref = parse_ref!("r:acme.no-src:1.0.0")
 
       assert Fork.fork(ctx, source_ref) ==
                {:error,
-                "No source code available for catalyst:acme.no-src:1.0.0: it was published without " <>
+                "No source code available for r:acme.no-src:1.0.0: it was published without " <>
                   "a src/ folder, which is the source a fork copies and the only source a " <>
                   "push publishes."}
     end
@@ -286,21 +271,21 @@ defmodule Compendium.ForkTest do
   describe "unparseable source manifest" do
     # Reject malformed manifests; a fork must record its own identity and forked_from.
     test "refuses rather than copying the source's identity", %{ctx: ctx} do
-      create_source_component("catalyst", "acme", "bad-manifest", "1.0.0")
+      create_source_component("r", "acme", "bad-manifest", "1.0.0")
 
       Arca.Test.UnitFixtures.unit_write!(
         ctx,
-        Compendium.ComponentPath.version_dir("catalyst", "acme", "bad-manifest", "1.0.0"),
+        Compendium.ComponentPath.version_dir("r", "acme", "bad-manifest", "1.0.0"),
         Compendium.ComponentPath.manifest_name(),
         "{not json"
       )
 
-      source_ref = parse_ref!("c:acme.bad-manifest:1.0.0")
+      source_ref = parse_ref!("r:acme.bad-manifest:1.0.0")
       assert {:error, reason} = Fork.fork(ctx, source_ref)
       assert inspect(reason) =~ "not a JSON object"
 
       # And nothing was written under the target's name.
-      target = Compendium.ComponentPath.version_dir("catalyst", "local", "bad-manifest", "1.0.0")
+      target = Compendium.ComponentPath.version_dir("r", "local", "bad-manifest", "1.0.0")
 
       refute Arca.exists?(
                Sanctum.Context.actor(ctx),
@@ -309,9 +294,9 @@ defmodule Compendium.ForkTest do
     end
   end
 
-  describe "component not found" do
-    test "errors when component is not pulled locally", %{ctx: ctx} do
-      source_ref = parse_ref!("c:acme.nonexistent:1.0.0")
+  describe "entry not found" do
+    test "errors when the entry is not pulled locally", %{ctx: ctx} do
+      source_ref = parse_ref!("r:acme.nonexistent:1.0.0")
       assert {:error, msg} = Fork.fork(ctx, source_ref)
       assert msg =~ "not found locally"
       assert msg =~ "Pull it first"
@@ -319,12 +304,12 @@ defmodule Compendium.ForkTest do
   end
 
   describe "target already exists" do
-    test "errors when target component already exists", %{ctx: ctx} do
-      create_source_component("catalyst", "acme", "my-tool", "1.0.0")
+    test "errors when the target entry already exists", %{ctx: ctx} do
+      create_source_component("r", "acme", "my-tool", "1.0.0")
       # Create the target too
-      create_source_component("catalyst", "local", "my-tool", "1.0.0")
+      create_source_component("r", "local", "my-tool", "1.0.0")
 
-      source_ref = parse_ref!("c:acme.my-tool:1.0.0")
+      source_ref = parse_ref!("r:acme.my-tool:1.0.0")
       assert {:error, msg} = Fork.fork(ctx, source_ref)
       assert msg =~ "already exists"
     end
@@ -336,21 +321,15 @@ defmodule Compendium.ForkTest do
 
   describe "custom name" do
     test "forks with a different name", %{ctx: ctx} do
-      create_source_component("reagent", "acme", "original", "1.0.0")
+      create_source_component("r", "acme", "original", "1.0.0")
 
       source_ref = parse_ref!("r:acme.original:1.0.0")
       assert {:ok, result} = Fork.fork(ctx, source_ref, name: "my-fork")
 
-      assert result.reference == "reagent:local.my-fork:1.0.0"
-      assert result.forked_from == "reagent:acme.original:1.0.0"
+      assert result.reference == "r:local.my-fork:1.0.0"
+      assert result.forked_from == "r:acme.original:1.0.0"
 
-      target_base = [
-        "components",
-        "reagents",
-        "local",
-        "my-fork",
-        "1.0.0"
-      ]
+      target_base = ["entries", "local", "r", "my-fork", "1.0.0"]
 
       manifest_json =
         Arca.Test.UnitFixtures.unit_file!(
@@ -367,20 +346,14 @@ defmodule Compendium.ForkTest do
 
   describe "custom version" do
     test "forks with a different version", %{ctx: ctx} do
-      create_source_component("formula", "acme", "my-flow", "2.0.0")
+      create_source_component("r", "acme", "my-flow", "2.0.0")
 
-      source_ref = parse_ref!("f:acme.my-flow:2.0.0")
+      source_ref = parse_ref!("r:acme.my-flow:2.0.0")
       assert {:ok, result} = Fork.fork(ctx, source_ref, version: "0.1.0")
 
-      assert result.reference == "formula:local.my-flow:0.1.0"
+      assert result.reference == "r:local.my-flow:0.1.0"
 
-      target_base = [
-        "components",
-        "formulas",
-        "local",
-        "my-flow",
-        "0.1.0"
-      ]
+      target_base = ["entries", "local", "r", "my-flow", "0.1.0"]
 
       manifest_json =
         Arca.Test.UnitFixtures.unit_file!(
@@ -400,13 +373,7 @@ defmodule Compendium.ForkTest do
         files: [{"data.db", "fake-sqlite-db"}]
       )
 
-      source_base = [
-        "components",
-        "tinctures",
-        "acme",
-        "db-dash",
-        "1.0.0"
-      ]
+      source_base = ["entries", "acme", "t", "db-dash", "1.0.0"]
 
       assert Arca.Test.UnitFixtures.unit_exists?(
                Sanctum.TestContext.local(),
@@ -417,13 +384,7 @@ defmodule Compendium.ForkTest do
       source_ref = parse_ref!("t:acme.db-dash:1.0.0")
       assert {:ok, _result} = Fork.fork(ctx, source_ref)
 
-      target_base = [
-        "components",
-        "tinctures",
-        "local",
-        "db-dash",
-        "1.0.0"
-      ]
+      target_base = ["entries", "local", "t", "db-dash", "1.0.0"]
 
       assert Arca.Test.UnitFixtures.unit_exists?(
                Sanctum.TestContext.local(),
@@ -454,17 +415,17 @@ defmodule Compendium.ForkTest do
     test "a fork refused for ownership answers the ownership refusal and lands nothing", %{
       ctx: ctx
     } do
-      create_source_component("catalyst", "acme", "unowned-tool", "1.0.0", with_wasm: true)
+      create_source_component("r", "acme", "unowned-tool", "1.0.0", with_wasm: true)
       on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
       Arca.ControlPlane.record(:lost)
 
-      assert {:error, :not_owner} = Fork.fork(ctx, parse_ref!("c:acme.unowned-tool:1.0.0"))
+      assert {:error, :not_owner} = Fork.fork(ctx, parse_ref!("r:acme.unowned-tool:1.0.0"))
 
       Arca.ControlPlane.record(:unclaimed)
 
       refute Arca.Test.UnitFixtures.unit_exists?(
                Sanctum.TestContext.local(),
-               ["components", "catalysts", "local", "unowned-tool", "1.0.0"],
+               ["entries", "local", "r", "unowned-tool", "1.0.0"],
                "cyfr-manifest.json"
              )
     end
@@ -474,7 +435,7 @@ defmodule Compendium.ForkTest do
     test "fork validates version is present" do
       # ComponentRef with nil version would be caught by MCP handler,
       # but Fork.fork also validates via ComponentRef.validate_version
-      cref = %ComponentRef{type: "catalyst", namespace: "acme", name: "tool", version: nil}
+      cref = %ComponentRef{kind: "r", namespace: "acme", name: "tool", version: nil}
       ctx = Sanctum.TestContext.local()
       assert {:error, msg} = Fork.fork(ctx, cref)
       assert msg =~ "version"

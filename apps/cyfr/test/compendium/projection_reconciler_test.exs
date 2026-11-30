@@ -54,8 +54,6 @@ defmodule Compendium.ProjectionReconcilerTest do
   alias Compendium.{AgentIndex, ProjectionReconciler, Registry}
   alias Compendium.ProjectionReconcilerTest.Adapter
 
-  @valid_wasm Cyfr.Test.Guests.wasm(:reagent)
-
   @moduletag :capture_log
 
   setup tags do
@@ -83,16 +81,21 @@ defmodule Compendium.ProjectionReconcilerTest do
     {:ok, ctx: ctx, actor: Sanctum.Context.actor(ctx), name: name}
   end
 
-  defp unit(name), do: ["components", "reagents", "local", name, "1.0.0"]
+  defp unit(name), do: ["entries", "local", "r", name, "1.0.0"]
 
   defp manifest(description),
-    do: Jason.encode!(%{"type" => "reagent", "version" => "1.0.0", "description" => description})
+    do: Jason.encode!(%{"version" => "1.0.0", "description" => description})
+
+  # The reagent's files, its binary and WIT folder, with its manifest.
+  defp files(description),
+    do: Cyfr.Test.Guests.files() ++ [{["cyfr-manifest.json"], manifest(description)}]
 
   # A unit landed the one way a unit lands, by its commit; its row is
   # committed and its generation not yet consumed.
   defp lay!(actor, name, description) do
-    files = [{["reagent.wasm"], @valid_wasm}, {["cyfr-manifest.json"], manifest(description)}]
-    {:ok, _written} = Arca.Overlay.commit_unit(actor, unit(name), {:files, files}, cap: :exempt)
+    {:ok, _written} =
+      Arca.Overlay.commit_unit(actor, unit(name), {:files, files(description)}, cap: :exempt)
+
     :ok
   end
 
@@ -108,7 +111,7 @@ defmodule Compendium.ProjectionReconcilerTest do
     standing
   end
 
-  defp caught_up?(actor, root \\ "components") do
+  defp caught_up?(actor, root \\ "entries") do
     %{epoch: epoch, acknowledged_epoch: acknowledged} = standing(actor, root)
     epoch == acknowledged
   end
@@ -133,23 +136,23 @@ defmodule Compendium.ProjectionReconcilerTest do
       refute caught_up?(actor)
 
       assert {:ok, %{description: "first", source: "filesystem"}} =
-               Registry.get(ctx, name, "1.0.0")
+               Registry.get(ctx, name, "1.0.0", "local", "r")
 
       assert caught_up?(actor)
 
       :ok = Arca.put(actor, unit(name) ++ ["cyfr-manifest.json"], manifest("second"))
-      assert {:ok, %{description: "second"}} = Registry.get(ctx, name, "1.0.0")
+      assert {:ok, %{description: "second"}} = Registry.get(ctx, name, "1.0.0", "local", "r")
 
-      assert {:ok, %{components: [%{description: "second"}]}} =
+      assert {:ok, %{entries: [%{description: "second"}]}} =
                Registry.search(ctx, %{query: name})
     end
 
     test "of a deleted unit observes the row gone", %{ctx: ctx, actor: actor, name: name} do
       lay!(actor, name, "doomed")
-      assert {:ok, _} = Registry.get(ctx, name, "1.0.0")
+      assert {:ok, _} = Registry.get(ctx, name, "1.0.0", "local", "r")
 
       :ok = Arca.delete_tree(actor, unit(name))
-      assert {:error, :not_found} = Registry.get(ctx, name, "1.0.0")
+      assert {:error, :not_found} = Registry.get(ctx, name, "1.0.0", "local", "r")
       assert stored(actor, name) == nil
     end
 
@@ -159,13 +162,13 @@ defmodule Compendium.ProjectionReconcilerTest do
       name: name
     } do
       lay!(actor, name, "valid")
-      assert {:ok, %{description: "valid"}} = Registry.get(ctx, name, "1.0.0")
+      assert {:ok, %{description: "valid"}} = Registry.get(ctx, name, "1.0.0", "local", "r")
 
       # Its identity now disagrees with its directory: no row derives.
-      broken = Jason.encode!(%{"type" => "reagent", "version" => "9.9.9"})
+      broken = Jason.encode!(%{"version" => "9.9.9"})
       :ok = Arca.put(actor, unit(name) ++ ["cyfr-manifest.json"], broken)
 
-      assert {:ok, %{description: "valid"}} = Registry.get(ctx, name, "1.0.0")
+      assert {:ok, %{description: "valid"}} = Registry.get(ctx, name, "1.0.0", "local", "r")
       assert caught_up?(actor)
     end
 
@@ -217,7 +220,7 @@ defmodule Compendium.ProjectionReconcilerTest do
           nil
         )
 
-      files = [{["reagent.wasm"], @valid_wasm}, {["cyfr-manifest.json"], manifest("promoted")}]
+      files = files("promoted")
 
       {pid, ref} =
         spawn_monitor(fn ->
@@ -250,12 +253,12 @@ defmodule Compendium.ProjectionReconcilerTest do
     } do
       interrupted!(actor, name)
 
-      assert {:error, :projection_unavailable} = Registry.get(ctx, name, "1.0.0")
+      assert {:error, :projection_unavailable} = Registry.get(ctx, name, "1.0.0", "local", "r")
       assert {:error, :projection_unavailable} = Registry.search(ctx, %{})
 
       # The component reads above the registry pass the refusal on as
       # itself.
-      reference = "reagent:local.#{name}:1.0.0"
+      reference = "r:local.#{name}:1.0.0"
 
       assert {:error, :projection_unavailable} =
                Compendium.Component.resolve_component(ctx, reference)
@@ -275,9 +278,9 @@ defmodule Compendium.ProjectionReconcilerTest do
       interrupted!(actor, name)
       backdate_changes!()
 
-      assert :ok = ProjectionReconciler.await(ctx, "components")
+      assert :ok = ProjectionReconciler.await(ctx, "entries")
       assert caught_up?(actor)
-      assert {:ok, %{description: "promoted"}} = Registry.get(ctx, name, "1.0.0")
+      assert {:ok, %{description: "promoted"}} = Registry.get(ctx, name, "1.0.0", "local", "r")
     end
   end
 
@@ -288,7 +291,7 @@ defmodule Compendium.ProjectionReconcilerTest do
       name: name
     } do
       lay!(actor, name, "old")
-      assert {:ok, %{description: "old"}} = Registry.get(ctx, name, "1.0.0")
+      assert {:ok, %{description: "old"}} = Registry.get(ctx, name, "1.0.0", "local", "r")
       :ok = Arca.put(actor, unit(name) ++ ["cyfr-manifest.json"], manifest("new"))
 
       # Every derivation reads the manifest — under the committed revision's
@@ -302,15 +305,15 @@ defmodule Compendium.ProjectionReconcilerTest do
         if op == :get and List.starts_with?(path, staging) and
              List.last(path) == "cyfr-manifest.json" do
           send(test, :derived)
-          key = "reagents/local/bystander/#{System.unique_integer([:positive])}"
-          {:ok, pending} = StorageProjectionChanges.begin_edit(actor, "components", key)
-          {:ok, _} = StorageProjectionChanges.finish_edit(actor, "components", key, pending)
+          key = "local/r/bystander/#{System.unique_integer([:positive])}"
+          {:ok, pending} = StorageProjectionChanges.begin_edit(actor, "entries", key)
+          {:ok, _} = StorageProjectionChanges.finish_edit(actor, "entries", key, pending)
         end
 
         :pass
       end)
 
-      assert {:error, :projection_unavailable} = Registry.get(ctx, name, "1.0.0")
+      assert {:error, :projection_unavailable} = Registry.get(ctx, name, "1.0.0", "local", "r")
       assert_received :derived
       assert_received :derived
       assert_received :derived
@@ -320,7 +323,7 @@ defmodule Compendium.ProjectionReconcilerTest do
       refute caught_up?(actor)
 
       Adapter.clear()
-      assert {:ok, %{description: "new"}} = Registry.get(ctx, name, "1.0.0")
+      assert {:ok, %{description: "new"}} = Registry.get(ctx, name, "1.0.0", "local", "r")
       assert caught_up?(actor)
     end
   end
@@ -429,7 +432,10 @@ defmodule Compendium.ProjectionReconcilerTest do
       refute Process.alive?(pid)
 
       lay!(actor, name, "after the crash")
-      assert {:ok, %{description: "after the crash"}} = Registry.get(ctx, name, "1.0.0")
+
+      assert {:ok, %{description: "after the crash"}} =
+               Registry.get(ctx, name, "1.0.0", "local", "r")
+
       assert caught_up?(actor)
     end
   end

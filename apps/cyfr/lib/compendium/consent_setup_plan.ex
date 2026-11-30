@@ -34,7 +34,7 @@ defmodule Compendium.ConsentSetupPlan do
 
   `Compendium.Component.setup_plan/2` embeds this as the `consent` section
   of its response and derives the top-level `ready` from it — the consent
-  state is the only thing that answers "is this component set up".
+  state is the only thing that answers "is this entry set up".
   """
 
   alias Sanctum.Context
@@ -85,10 +85,10 @@ defmodule Compendium.ConsentSetupPlan do
   defp ungranted(ctx, name_ref) do
     case Sanctum.Consent.ungranted(ctx, name_ref) do
       {:ok, :no_grant} ->
-        unset("missing", "this component has not been granted yet — grant it to run it")
+        unset("missing", "this entry has not been granted yet — grant it to run it")
 
       {:ok, :revoked} ->
-        unset("revoked", "this component's grant was revoked — grant it again to run it")
+        unset("revoked", "this entry's grant was revoked — grant it again to run it")
 
       {:error, _unanswered} ->
         not_ready(nil, :unavailable)
@@ -144,7 +144,7 @@ defmodule Compendium.ConsentSetupPlan do
          "revoke profile #{profile_id} and grant it again"}
 
   defp unread_profile(:unavailable, _profile_id),
-    do: {"unavailable", "this component's consent cannot be read right now — try again"}
+    do: {"unavailable", "this entry's consent cannot be read right now — try again"}
 
   defp name_ref(ref) do
     case Prima.ComponentRef.to_name_ref(ref) do
@@ -173,7 +173,7 @@ defmodule Compendium.ConsentSetupPlan do
       {:error, {:ambiguous, ids}} ->
         unset(
           "ambiguous",
-          "this component has several active grants (#{Enum.join(ids, ", ")}) — " <>
+          "this entry has several active grants (#{Enum.join(ids, ", ")}) — " <>
             "name one to run it, or revoke the others"
         )
     end
@@ -249,14 +249,14 @@ defmodule Compendium.ConsentSetupPlan do
   end
 
   defp unstood({:consent_required, _ask}, _profile),
-    do: "this component asks for more than its grant holds — grant it again to run it"
+    do: "this entry asks for more than its grant holds — grant it again to run it"
 
   defp unstood({unread, _target}, _profile)
        when unread in [:lender_unavailable, :head_unavailable],
        do: "this profile's consent cannot be read right now — try again"
 
   defp unstood({:setup_required, _need}, _profile),
-    do: "this component's release is not ready to run — install it again"
+    do: "this entry's release is not ready to run — install it again"
 
   defp unstood(_damaged_or_unread, profile),
     do:
@@ -340,11 +340,11 @@ defmodule Compendium.ConsentSetupPlan do
     with {:ok, {node, edge_key, _slot}} <- Prima.Authority.Blob.parse_binding_key(binding_key),
          target = edge_component(node, edge_key),
          {:ok, cref} <- Prima.ComponentRef.parse(target),
-         {:ok, row} <- Compendium.Registry.get_latest(ctx, cref.name, cref.namespace, cref.type),
+         {:ok, row} <- Compendium.Registry.get_latest(ctx, cref.name, cref.namespace, cref.kind),
          {:ok, version} when is_binary(version) <- Compendium.ConsentFacts.newer_shipped(ctx, row) do
       "update #{target} to version #{version}, which attaches it, or disclose the entry"
     else
-      _ -> "update the component to a version that attaches it, or disclose the entry"
+      _ -> "update the reagent to a version that attaches it, or disclose the entry"
     end
   end
 
@@ -421,7 +421,7 @@ defmodule Compendium.ConsentSetupPlan do
     case VaultReader.usable(ctx.athanor_id, entry_id, digest) do
       {:ok, %{attach_only: true}} when is_binary(read_itself) ->
         {entry_id, false,
-         "the component reads this value itself and its entry is attach-only — " <>
+         "the reagent reads this value itself and its entry is attach-only — " <>
            remedy(ctx, read_itself)}
 
       {:ok, entry} ->

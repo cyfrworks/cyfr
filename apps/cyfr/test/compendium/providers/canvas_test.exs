@@ -165,7 +165,7 @@ defmodule Compendium.Providers.CanvasTest do
                  {name, subject, filter, {key, removal, reread, stale_after}} <- [
                    {"activity.changes", nil, nil, {"id", "ended", [], 900}},
                    {"attention.changes", person, nil, {"id", "removed", [], 300}},
-                   {"components.changes", nil, nil,
+                   {"entries.changes", nil, nil,
                     {"ref", "removed", ~w(installed pushed changed), 900}},
                    {"feed.results", feed, "feed", {"binding", nil, [], 900}},
                    {"files.changes", nil, nil, {"id", "removed", ["removed"], 900}},
@@ -197,8 +197,7 @@ defmodule Compendium.Providers.CanvasTest do
     end
 
     test "write, versions and restore answer through the tool", %{ctx: ctx} do
-      assert {:ok,
-              %{canvas: "markets", version: "0.1.0", reference: "tincture:local.markets:0.1.0"}} =
+      assert {:ok, %{canvas: "markets", version: "0.1.0", reference: "t:local.markets:0.1.0"}} =
                call(ctx, "write", write_args())
 
       assert {:ok, %{canvas: "markets", document: %{allocated: "0.1.0"}, revision: 1}} =

@@ -3,22 +3,23 @@
 
 defmodule Compendium do
   @moduledoc """
-  Component registry and lifecycle: publishing, resolution and activation of
-  the four component kinds (catalyst, reagent, formula, tincture), local and
-  OCI storage, manifests, dependency resolution, and the registry client for
-  cyfr.run. Component references are parsed by `Prima.ComponentRef`.
+  The Compendium, the catalogue of everything a person can run or open
+  here: its entries, the reagent (`r:`) and the tincture (`t:`), named by
+  `Prima.ComponentRef`. It registers, resolves and activates them, keeps
+  them in local and OCI storage, reads their manifests and dependencies,
+  and talks to the registry at cyfr.run.
 
   The functions below are the domain's door for callers outside it: the
   tincture rules (`Compendium.Tincture` and the frame's,
   `Compendium.Tincture.Rules`) and the grant revision a frame opens
   under; a canvas's versions and what a canvas may read
-  (`Compendium.Canvas`); component inspection,
-  resolution, activation and blobs for the execution domain; the
-  component facts the assistant reads — its model catalysts, its agents,
-  skills and agent sources and the athanor's own formulas — with the path
-  grammars of those trees. Every fact is read under the caller's context
-  and names nothing it did not read; running a catalyst is not here.
-  """
+  (`Compendium.Canvas`); entry inspection, resolution, activation and
+  blobs for the execution domain; the facts the assistant reads — its
+  agents, skills and agent sources and the athanor's own entries — with
+  the path grammars of those trees. Every fact is read under the caller's
+  context and names nothing it did not read. Nothing here runs a reagent,
+  and nothing here knows a model or a reagent's own interface: the
+  Compendium lists what an entry exports, and its callers choose.
 
   use Boundary,
     deps: [Cyfr, Sanctum, Arca],
@@ -41,29 +42,11 @@ defmodule Compendium do
     Component,
     ComponentPath,
     Packs,
-    Registry,
     Tincture
   }
 
   alias Compendium.Tincture.Rules
   alias Sanctum.Context
-
-  # The most rows one listing of the athanor's catalysts reads.
-  @catalyst_limit 1000
-
-  @typedoc """
-  One installed catalyst release: its name-level `node_key`, its full
-  `ref`, its `publisher`, `name` and `version` as the row holds them, and
-  the `contracts` its manifest declares.
-  """
-  @type catalyst :: %{
-          node_key: String.t(),
-          ref: String.t(),
-          publisher: String.t() | nil,
-          name: String.t(),
-          version: String.t() | nil,
-          contracts: [String.t()]
-        }
 
   @typedoc "One agent source: its ref, its name, and whether it is the soul."
   @type agent_source :: %{ref: String.t(), name: String.t(), soul?: boolean()}
@@ -85,7 +68,7 @@ defmodule Compendium do
   @spec tincture_served_type([String.t()]) :: {:ok, String.t()} | :error
   defdelegate tincture_served_type(file), to: Tincture, as: :served_type
 
-  @doc """
+  @doc \"""
   A tincture version's files as the endpoint reads them, admitted as
   `source` admits a path and held to a bound before they are read
   (`Compendium.Tincture.files/3`).
@@ -222,7 +205,7 @@ defmodule Compendium do
   The grant revision a tincture version's frame opens under: the head
   revision of the tincture's one active owner profile, the consent the
   shell's invocations root on, held to the version `reference` names
-  (`tincture:<publisher>.<name>:<version>`) by the decision a run is held
+  (`t:<publisher>.<name>:<version>`) by the decision a run is held
   to (`Sanctum.Consent.tincture_grant/2`).
 
   `{:error, :ungranted}` while the person has to consent: the owner
@@ -335,12 +318,13 @@ defmodule Compendium do
     as: :put_prefs
 
   @doc """
-  The versions this install's seed bundle ships for the local component
-  `name` of `type`, newest first (`Compendium.Provenance.shipped_versions/2`):
-  what the fallback's shipped canvas is read from.
+  The versions this install's seed bundle ships for the local entry
+  `name` of `kind` (its letter), newest first
+  (`Compendium.Provenance.shipped_versions/2`): what the fallback's
+  shipped canvas is read from.
   """
   @spec shipped_versions(String.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
-  defdelegate shipped_versions(type, name), to: Compendium.Provenance
+  defdelegate shipped_versions(kind, name), to: Compendium.Provenance
 
   # ---------------------------------------------------------------------------
   # The layout (`Compendium.Providers.Layout`)
@@ -352,7 +336,8 @@ defmodule Compendium do
   true`, when the person never arranged one or their stored document
   names a version this code does not read) and
   `posture`'s arrangement, every canvas in the document's order as
-  `%{id, tincture, apps}`, its apps by order, then reference.
+  `%{id, tincture, apps}`, the tinctures open over it by order, then
+  reference.
   Read under the caller's context for the person it names; an edit is
   never made here, only through the gate's `layout.edit`. Refusals are
   the `layout` tool's.
@@ -371,63 +356,6 @@ defmodule Compendium do
     with {:ok, layout} <- Compendium.Providers.Layout.read(ctx),
          {:ok, arrangement} <- Compendium.Providers.Layout.arrangement(layout.document, posture) do
       {:ok, Map.put(layout, :arrangement, arrangement)}
-    end
-  end
-
-  @doc """
-  Every installed catalyst release in the caller's athanor, each with the
-  contracts its manifest declares — what the assistant's model listing
-  chooses from. Nothing is run.
-
-  The caller is an authenticated context focused on an athanor that may
-  read its components (`:component_read`); anything else is
-  `{:error, :forbidden}`. A component index behind its tree, or a store
-  that cannot answer, is `{:error, :unavailable}`. An athanor nobody has
-  opened starts filling here, as the component listing does, and answers
-  the rows that exist.
-  """
-  @spec model_catalysts(Context.t()) :: {:ok, [catalyst()]} | {:error, :forbidden | :unavailable}
-  def model_catalysts(%Context{} = ctx) do
-    with :ok <- component_reader(ctx) do
-      Sanctum.Provisioning.start_provisioning(ctx)
-
-      case Registry.search(ctx, %{type: "catalyst", limit: @catalyst_limit}) do
-        {:ok, %{components: rows}} -> {:ok, Enum.flat_map(rows, &catalyst/1)}
-        {:error, _behind_or_unreadable} -> {:error, :unavailable}
-      end
-    end
-  end
-
-  defp component_reader(
-         %Context{authenticated: true, scope: :athanor, athanor_id: athanor_id} = ctx
-       )
-       when is_binary(athanor_id) and athanor_id != "" do
-    case Context.require_permission(ctx, :component_read) do
-      :ok -> :ok
-      {:error, _} -> {:error, :forbidden}
-    end
-  end
-
-  defp component_reader(%Context{}), do: {:error, :forbidden}
-
-  # A release whose stored manifest does not decode is damage, and is not
-  # offered as a model.
-  defp catalyst(row) do
-    case Prima.Manifest.decode_strict(row.manifest) do
-      {:ok, manifest} ->
-        [
-          %{
-            node_key: Prima.ComponentRow.node_key(row),
-            ref: row.component_ref,
-            publisher: row.publisher,
-            name: row.name,
-            version: row.version,
-            contracts: Prima.Manifest.contracts(manifest)
-          }
-        ]
-
-      {:error, :malformed_manifest} ->
-        []
     end
   end
 
@@ -460,16 +388,16 @@ defmodule Compendium do
   end
 
   @doc """
-  The athanor's own components that a consent status reports on,
-  whatever their kind, as the name-level refs a fill consents:
-  `{:ok, ["formula:local.<name>", "reagent:local.<name>"]}`, sorted. Such
-  a component declares `dependencies`, a closure an install can widen
-  and whose parts a grant can leave out, or `caps.tools`, its own actions
-  a grant can leave out (`Aqua.ConsentStatus`). A name is read at its
+  The athanor's own entries that a consent status reports on, whatever
+  their kind, as the name-level refs a fill consents:
+  `{:ok, ["r:local.<name>", "t:local.<name>"]}`, sorted. Such an entry
+  declares `dependencies`, a closure an install can widen and whose parts
+  a grant can leave out, or `caps.tools`, its own actions a grant can
+  leave out (`Aqua.ConsentStatus`). A name is read at its
   latest version, the one its consent is judged against
   (`Sanctum.Consent.ShapeDerivation.manifest_blocks/2`). A stored
   manifest whose blocks do not read is listed, so its damage is reported
-  where the consent is read, never taken for a component that declares
+  where the consent is read, never taken for an entry that declares
   neither. A store that cannot answer is `{:error, :unavailable}`; a
   context that names no athanor is `{:error, :forbidden}`.
   """
@@ -483,7 +411,7 @@ defmodule Compendium do
       {:ok, rows} ->
         {:ok,
          rows
-         |> Enum.group_by(&{&1.component_type, &1.name})
+         |> Enum.group_by(&{&1.kind, &1.name})
          |> Enum.map(fn {_name, versions} -> Prima.ComponentRow.latest_of(versions) end)
          |> Enum.filter(&reaches?/1)
          |> Enum.map(&Prima.ComponentRow.node_key/1)
@@ -516,10 +444,13 @@ defmodule Compendium do
   defp declared_caps(_none), do: Prima.Manifest.Caps.empty()
 
   # ---------------------------------------------------------------------------
-  # Components: inspection, resolution, activation and blobs
+  # Entries: inspection, resolution, activation and blobs
   # ---------------------------------------------------------------------------
 
-  @doc "A component's manifest and metadata by reference (`Compendium.Component.inspect_component/2`)."
+  @doc """
+  An entry's row by reference, with its functions and their schemas
+  (`Compendium.Component.inspect_component/2`).
+  """
   @spec inspect_component(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   defdelegate inspect_component(ctx, reference), to: Component
 
@@ -533,12 +464,12 @@ defmodule Compendium do
           {:ok, String.t()} | {:error, Activation.error()}
   defdelegate encode_activation_graph(graph), to: Activation, as: :encode_graph
 
-  @doc "A component's activation over the current projection (`Compendium.Activation.resolve/2`)."
+  @doc "An entry's activation over the current projection (`Compendium.Activation.resolve/2`)."
   @spec resolve_activation(Context.t(), map()) ::
           {:ok, Activation.t()} | {:error, Activation.error()}
   defdelegate resolve_activation(ctx, component), to: Activation, as: :resolve
 
-  @doc "A component's activation with every node's integrity verified (`Compendium.Activation.resolve_verified/2`)."
+  @doc "An entry's activation with every node's integrity verified (`Compendium.Activation.resolve_verified/2`)."
   @spec resolve_verified_activation(Context.t(), map()) ::
           {:ok,
            %{
@@ -549,15 +480,15 @@ defmodule Compendium do
           | {:error, Activation.error()}
   defdelegate resolve_verified_activation(ctx, component), to: Activation, as: :resolve_verified
 
-  @doc "A component blob's raw bytes by digest (`Compendium.Component.get_blob/2`)."
+  @doc "A reagent's raw bytes by digest (`Compendium.Component.get_blob/2`)."
   @spec get_blob(Context.t(), String.t()) :: {:ok, binary()} | {:error, :blob_not_found | term()}
   defdelegate get_blob(ctx, digest), to: Component
 
-  @doc "Every manifest path a component tree holds (`Compendium.AutoIndexer.discover/1`)."
+  @doc "Every manifest path the entry tree holds (`Compendium.AutoIndexer.discover/1`)."
   @spec discover_components(Context.t()) :: {:ok, [[String.t()]]} | {:error, term()}
   defdelegate discover_components(ctx), to: Compendium.AutoIndexer, as: :discover
 
-  @doc "Merged-search rows grouped one entry per component (`Compendium.Catalogue.group_search_results/1`)."
+  @doc "Merged-search rows grouped one per entry (`Compendium.Catalogue.group_search_results/1`)."
   @spec group_search_results([map()]) :: [map()]
   defdelegate group_search_results(rows), to: Catalogue
 
@@ -565,11 +496,11 @@ defmodule Compendium do
   @spec group_by_component([map()]) :: [map()]
   defdelegate group_by_component(rows), to: Catalogue
 
-  @doc "The component a storage path names, or `:error` (`Compendium.ComponentPath.parse/1`)."
+  @doc "The entry a storage path names, or `:error` (`Compendium.ComponentPath.parse/1`)."
   @spec parse_component_path([String.t()]) ::
           {:ok,
            %{
-             type: String.t(),
+             kind: String.t(),
              publisher: String.t(),
              name: String.t(),
              version: String.t(),
@@ -592,7 +523,7 @@ defmodule Compendium do
     to: Compendium.ProjectionReconciler,
     as: :acknowledged_epoch
 
-  @doc "Refresh every filled athanor's seeded components (`Compendium.Provisioning.sync_seeds/0`)."
+  @doc "Refresh every filled athanor's seeded entries (`Compendium.Provisioning.sync_seeds/0`)."
   @spec sync_seeds() :: :ok
   defdelegate sync_seeds(), to: Compendium.Provisioning
 

@@ -147,7 +147,7 @@ defmodule Compendium.Tincture.Rules do
 
   # The one `execute` a desktop's control runs directly besides a feed's
   # press, by its exact name: a retry runs again a run the person already
-  # ran, with its component, input and the grant revision it ran under
+  # ran, with its reagent, input and the grant revision it ran under
   # (`Opus.Provider`), so it composes nothing the person has not approved.
   # Every other `execute` asks the person first.
   @execution_retry "execution.retry"
@@ -497,7 +497,7 @@ defmodule Compendium.Tincture.Rules do
   `tincture.build`, or `dist/index.html` with `tincture.build.tool`
   `vite`, whose version ships its lockfile (`lockfile_required?/1`). It
   reaches nothing of its own, and hidden it reads and acts on nothing: no
-  `tincture.connect` origin, no `caps.egress`, no component dependency,
+  `tincture.connect` origin, no `caps.egress`, no dependency on an entry,
   static or dynamic, no frame capability, no background and no system
   action; it fills the screen, so it declares no size; and it is never
   opened with a subject, so it declares no `tincture.subjects`. Each
@@ -520,16 +520,15 @@ defmodule Compendium.Tincture.Rules do
   end
 
   @doc """
-  Whether the tincture `manifest` may invoke the component `ref`: one
-  among its `dependencies.static`, by type, publisher and name, and by
-  version where both name one. The one rule a frame's invoke is admitted
-  by.
+  Whether the tincture `manifest` may invoke the reagent `ref`: one among
+  its `dependencies.static`, by kind, publisher and name, and by version
+  where both name one. The one rule a frame's invoke is admitted by.
   """
   @spec invokes?(term(), term()) :: boolean()
   def invokes?(manifest, ref) when is_binary(ref) do
     case Prima.ComponentRef.normalize_flexible(ref) do
       {:ok, wanted} ->
-        manifest |> static_dependencies() |> Enum.any?(&same_component?(&1, wanted))
+        manifest |> static_dependencies() |> Enum.any?(&same_entry?(&1, wanted))
 
       {:error, _} ->
         false
@@ -561,9 +560,9 @@ defmodule Compendium.Tincture.Rules do
   defp dependency_ref(%{"ref" => ref}), do: ref
   defp dependency_ref(_entry), do: nil
 
-  defp same_component?(declared, wanted) do
-    {declared.type, declared.namespace, declared.name} ==
-      {wanted.type, wanted.namespace, wanted.name} and
+  defp same_entry?(declared, wanted) do
+    {declared.kind, declared.namespace, declared.name} ==
+      {wanted.kind, wanted.namespace, wanted.name} and
       (is_nil(declared.version) or is_nil(wanted.version) or declared.version == wanted.version)
   end
 
@@ -1135,7 +1134,7 @@ defmodule Compendium.Tincture.Rules do
 
       present?(Map.get(dependencies, "static")) or
           not is_nil(Map.get(dependencies, "dynamic")) ->
-        desktop_refuse("a desktop declares no component dependency, static or dynamic")
+        desktop_refuse("a desktop declares no dependency on an entry, static or dynamic")
 
       declaration.frame.capabilities != [] ->
         desktop_refuse("a desktop declares no frame capability")

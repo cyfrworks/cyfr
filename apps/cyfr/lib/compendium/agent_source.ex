@@ -8,12 +8,12 @@ defmodule Compendium.AgentSource do
   Every turn of the crew, Aqua's and each crew member's, runs under the
   one grant whose source is Aqua (`Prima.AgentRef.soul_ref/0`): toward
   CYFR the crew is one caller, and a crew member holds no consent of its
-  own. `agent:local.aqua` is a source ref like any component's: it plans,
+  own. `agent:local.aqua` is a source ref like any entry's: it plans,
   consents, activates and loads through the same machinery, which reads
-  every node as a row (`component_type`, `publisher`, `name`, `manifest`,
-  `digest`, `release_digest`). This module projects that row from Aqua's
-  file (`Compendium.AquaAgent`), so nothing downstream needs a second
-  path.
+  every node as a row (`kind`, `publisher`, `name`, `manifest`, `digest`,
+  `release_digest`), its kind `agent` (`Prima.AgentRef.type/0`). This
+  module projects that row from Aqua's file (`Compendium.AquaAgent`), so
+  nothing downstream needs a second path.
 
   What the projection carries, and what it leaves out:
 
@@ -28,7 +28,7 @@ defmodule Compendium.AgentSource do
       grant's tool servers, with exactly the tools the list names of it
       (`Sanctum.Consent.Plan.declared_tool_servers/2`), never a server
       the person picks.
-    * `dependencies.static` are the catalysts behind the tool families
+    * `dependencies.static` are the reagents behind the tool families
       Aqua's tools name, its hands. No brain is one: a turn's model call
       runs under the brain's own grant (its key, network and limits),
       which the turn loads and pins beside this one (`Aqua.Loop`), as a
@@ -50,10 +50,10 @@ defmodule Compendium.AgentSource do
   alias Compendium.AquaAgent
   alias Sanctum.Context
 
-  # The ref vocabulary — the type segment, the publisher and the soul's
+  # The ref vocabulary — the kind segment, the publisher and the soul's
   # reserved name — is `Prima.AgentRef`, where the identity domain reads it
   # too: consent has to recognise an agent source it never mints.
-  @type_name Prima.AgentRef.type()
+  @kind Prima.AgentRef.type()
   @publisher "local"
 
   @doc """
@@ -107,7 +107,6 @@ defmodule Compendium.AgentSource do
 
     %{
       "name" => name,
-      "type" => @type_name,
       "version" => "",
       "publisher" => @publisher,
       "description" => soul.description || "",
@@ -125,7 +124,7 @@ defmodule Compendium.AgentSource do
 
     %{
       id: Prima.AgentRef.ref(soul.name),
-      component_type: @type_name,
+      kind: @kind,
       publisher: @publisher,
       name: soul.name,
       version: "",

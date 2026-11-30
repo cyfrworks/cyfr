@@ -32,16 +32,14 @@ defmodule Compendium.ActivationCacheTest do
 
   defp publish!(ctx, name, opts \\ []) do
     manifest = Keyword.get(opts, :manifest)
-    type = Keyword.get(opts, :type, "reagent")
 
     {:ok, component} =
       Registry.publish_bytes(
         ctx,
-        Cyfr.Test.Guests.wasm(type),
+        Cyfr.Test.Guests.wasm(),
         %{
           name: name,
           version: "1.0.0",
-          type: type,
           manifest: manifest && Jason.encode!(manifest)
         },
         allow_overwrite: true
@@ -55,12 +53,11 @@ defmodule Compendium.ActivationCacheTest do
     publish!(ctx, "dep-b")
 
     publish!(ctx, "root",
-      type: "formula",
       manifest: %{
         "dependencies" => %{
           "static" => [
-            %{"ref" => "reagent:local.dep-a:1.0.0"},
-            %{"ref" => "reagent:local.dep-b:1.0.0"}
+            %{"ref" => "r:local.dep-a:1.0.0"},
+            %{"ref" => "r:local.dep-b:1.0.0"}
           ]
         }
       }

@@ -4,7 +4,7 @@
 defmodule Compendium.GuideProtocolDriftTest do
   @moduledoc """
   The guides are not just documentation — `integration-guide.md`,
-  `component-guide.md` and `tincture-guide.md` are compiled into
+  `reagent-guide.md` and `tincture-guide.md` are compiled into
   `Compendium.Providers.Aqua` as `@external_resource` and served to the Aqua agent
   as its reference material.
 
@@ -17,7 +17,7 @@ defmodule Compendium.GuideProtocolDriftTest do
   alias Prima.MCP.Protocol
 
   @project_root Path.expand("../../../..", __DIR__)
-  @guides ~w(integration-guide.md component-guide.md tincture-guide.md)
+  @guides ~w(integration-guide.md reagent-guide.md tincture-guide.md)
 
   # Methods this protocol revision does not define: a sample calling one
   # is answered with a protocol error.
@@ -123,15 +123,15 @@ defmodule Compendium.GuideProtocolDriftTest do
   end
 
   # The invoke error-type table is the same class of authority: the agent
-  # writes formulas that branch on these, so a type the guide names and no
+  # writes reagents that branch on these, so a type the guide names and no
   # code produces, or one it omits, leaves generated error handling matching
   # nothing.
-  # A formula's invoke errors are rendered in two places: the runner's
-  # formula import (its `Kind`, each spelled `Name => "type"`), and CYFR's
+  # A reagent's invoke errors are rendered in two places: the runner's
+  # invoke import (its `Kind`, each spelled `Name => "type"`), and CYFR's
   # answer to a child or catalog tool call it refuses (`Opus.Host.Children`),
   # which the runner hands on. The guide's table is the vectors' types, and
   # exactly what the two produce: no type documented that nothing produces.
-  test "component-guide's invoke error table matches the invoke error vocabulary" do
+  test "reagent-guide's invoke error table matches the invoke error vocabulary" do
     handler = File.read!(Path.join(@project_root, "apps/cyfr/lib/opus/host/children.ex"))
 
     runner =
@@ -153,7 +153,7 @@ defmodule Compendium.GuideProtocolDriftTest do
       |> Enum.uniq()
       |> Enum.sort()
 
-    guide = guide("component-guide.md")
+    guide = guide("reagent-guide.md")
 
     [_, table] = String.split(guide, "### Invoke Error Types", parts: 2)
     [table, _] = String.split(table, "\n\n`setup_required`", parts: 2)
@@ -169,15 +169,15 @@ defmodule Compendium.GuideProtocolDriftTest do
       |> Jason.decode!()
 
     assert documented == Enum.sort(vectors["invoke_types"]),
-           "component-guide.md's invoke error table drifted from guest_error.json's invoke_types"
+           "reagent-guide.md's invoke error table drifted from guest_error.json's invoke_types"
 
     refute produced == [], "no invoke error found in CYFR's answer: the scan has drifted"
 
     refute runner == [],
-           "no invoke error found in the runner's formula import: the scan has drifted"
+           "no invoke error found in the runner's invoke import: the scan has drifted"
 
     assert documented == Enum.sort(Enum.uniq(produced ++ runner)),
-           "component-guide.md's invoke error table drifted from what CYFR and the runner " <>
+           "reagent-guide.md's invoke error table drifted from what CYFR and the runner " <>
              "produce: documented #{inspect(documented)}, produced " <>
              inspect(Enum.sort(Enum.uniq(produced ++ runner)))
   end
