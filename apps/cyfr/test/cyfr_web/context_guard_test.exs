@@ -678,7 +678,7 @@ defmodule CyfrWeb.ContextGuardTest do
          %{conn: conn} do
       bound!(2_000)
       {conn, token, _hash} = signed_in(conn, test_user())
-      {view, _html} = mount_athanor(conn, "/components")
+      {view, _html} = mount_athanor(conn, "/compendium")
       observer = self()
       reference = "r:local.review-result:1.0.0"
 
@@ -728,7 +728,7 @@ defmodule CyfrWeb.ContextGuardTest do
 
     test "a page drops a task's answer computed for another focus", %{conn: conn} do
       {conn, _token, _hash} = signed_in(conn, test_user())
-      {view, _html} = mount_athanor(conn, "/components")
+      {view, _html} = mount_athanor(conn, "/compendium")
 
       pulled = fn -> :sys.get_state(view.pid).socket.assigns.pull_results end
 

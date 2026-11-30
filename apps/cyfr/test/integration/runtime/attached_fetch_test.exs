@@ -412,14 +412,14 @@ defmodule Cyfr.AttachedFetchTest do
     output
   end
 
-  # The probe's one request refused, as `how`: `refused` when the runner
-  # refused it before sending it, `failed` when it was refused on its way.
-  # The refusal is the reagent's answer, and its run completes with it.
-  # Answers the refusal's sentence.
-  defp refused!(played, how, type) do
+  # The probe's one request refused before anything was sent, which reaches
+  # the guest as `refused` whoever refused it: the runner, CYFR or the
+  # relay. The refusal is the reagent's answer, and its run completes with
+  # it. Answers the refusal's sentence.
+  defp refused!(played, type) do
     assert {:ok, %{status: :completed, output: output}} = played.result
 
-    assert %{"results" => [%{"err" => %{^how => %{"kind" => ^type, "message" => message}}}]} =
+    assert %{"results" => [%{"err" => %{"refused" => %{"kind" => ^type, "message" => message}}}]} =
              output
 
     assert answer!(played) == output
@@ -530,7 +530,7 @@ defmodule Cyfr.AttachedFetchTest do
         ] do
       played = run!(ctx, probe, input)
 
-      assert refused!(played, "failed", "destination_mismatch") ==
+      assert refused!(played, "destination_mismatch") ==
                Prima.Refusal.message(:destination_mismatch)
     end
 
@@ -539,7 +539,7 @@ defmodule Cyfr.AttachedFetchTest do
     played =
       run!(ctx, probe, request(port, "/hello", %{"url" => "http://upstream.test:#{port}/hello"}))
 
-    assert refused!(played, "failed", "domain_blocked") =~ "upstream.test"
+    assert refused!(played, "domain_blocked") =~ "upstream.test"
     assert TwoServices.calls(:attached_fetch, played.id) == []
     assert [%{args: %{"type" => "domain_blocked"}}] = TwoServices.calls(:record_denial, played.id)
 
@@ -551,7 +551,7 @@ defmodule Cyfr.AttachedFetchTest do
         request(port, "/hello", %{"headers" => [["Authorization", "Bearer guest"]]})
       )
 
-    assert refused!(played, "refused", "credential_header_refused") ==
+    assert refused!(played, "credential_header_refused") ==
              Prima.Refusal.message(:credential_header_refused)
 
     assert TwoServices.calls(:attached_fetch, played.id) == []
@@ -609,7 +609,7 @@ defmodule Cyfr.AttachedFetchTest do
         ] do
       played = run!(alice.ctx, probe, input)
 
-      assert refused!(played, "failed", "destination_mismatch") ==
+      assert refused!(played, "destination_mismatch") ==
                Prima.Refusal.message(:destination_mismatch)
     end
 
@@ -623,7 +623,7 @@ defmodule Cyfr.AttachedFetchTest do
         request(port, "/hello", %{"url" => "http://upstream.test:#{port}/hello"})
       )
 
-    assert refused!(played, "failed", "domain_blocked") =~ "upstream.test"
+    assert refused!(played, "domain_blocked") =~ "upstream.test"
 
     refute_received {:upstream, _request}
     assert share_used(terry, share) == %{alice.user.id => 2}
@@ -927,7 +927,7 @@ defmodule Cyfr.AttachedFetchTest do
     assert %{"status" => 200} = fetched!(run!(ctx, probe, request(port, "/once")))
     assert upstream!().path == "/once"
 
-    assert refused!(run!(ctx, probe, request(port, "/once-again")), "failed", "grant_expired") ==
+    assert refused!(run!(ctx, probe, request(port, "/once-again")), "grant_expired") ==
              Prima.Refusal.message(:grant_expired)
 
     refute_received {:upstream, _request}
@@ -954,7 +954,7 @@ defmodule Cyfr.AttachedFetchTest do
       "the binding's instant to pass"
     )
 
-    assert refused!(run!(ctx, probe, request(port, "/after")), "failed", "grant_expired") ==
+    assert refused!(run!(ctx, probe, request(port, "/after")), "grant_expired") ==
              Prima.Refusal.message(:grant_expired)
 
     refute_received {:upstream, _request}

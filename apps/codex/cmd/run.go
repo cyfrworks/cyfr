@@ -15,81 +15,36 @@ import (
 
 	"github.com/cyfr/codex/internal/output"
 	"github.com/cyfr/codex/internal/prompt"
-	"github.com/cyfr/codex/internal/ref"
 
 	"github.com/spf13/cobra"
 )
-
-// joinTypeShorthand checks if the first CLI arg is a known type shorthand
-// (c, r, f, catalyst, reagent, formula) and the second arg exists.
-// If so, it joins them as "type:ref" and returns a modified args slice.
-// This enables: "cyfr run c local.claude:0.1.0" → "cyfr run c:local.claude:0.1.0"
-func joinTypeShorthand(args []string) []string {
-	if len(args) >= 2 && ref.IsTypePrefix(args[0]) {
-		joined := args[0] + ":" + args[1]
-		return append([]string{joined}, args[2:]...)
-	}
-	return args
-}
-
-// parseReference converts a CLI reference string into the canonical
-// string format expected by the runtime's executor.
-//
-// The CLI does minimal input normalization only — full parsing and validation
-// is handled server-side by Prima.ComponentRef.
-//
-// Normalizations performed:
-//   - --type flag injection when ref has no type prefix
-//   - Everything else passes through as-is
-//
-// Refs containing '@' are passed through unchanged — ref.ParseRef + Validate
-// reject them (personal slugs are bare; '@' is invalid anywhere in a ref).
-func parseReference(rawRef string, compType string) string {
-	// If --type flag given and ref has no type prefix, prepend it
-	if compType != "" {
-		if colonIdx := strings.Index(rawRef, ":"); colonIdx >= 0 {
-			firstPart := rawRef[:colonIdx]
-			if !strings.Contains(firstPart, ".") && ref.IsTypePrefix(firstPart) {
-				// Already has a type prefix, pass through
-				return rawRef
-			}
-		}
-		rawRef = compType + ":" + rawRef
-	}
-
-	return rawRef
-}
 
 func init() {
 	runCmd.Flags().Bool("list", false, "List running executions")
 	runCmd.Flags().String("logs", "", "View execution logs")
 	runCmd.Flags().String("cancel", "", "Cancel a running execution")
-	runCmd.Flags().String("input", "", "JSON input for execution")
-	runCmd.Flags().String("type", "", "Component type: catalyst, reagent, or formula")
+	runCmd.Flags().String("args", "", "The function's arguments, a JSON object by parameter name")
 	runCmd.Flags().String("profile", "", "Profile (id or label) whose consent this runs under")
 	rootCmd.AddCommand(runCmd)
 }
 
 var runCmd = &cobra.Command{
-	Use:     "run [type] [reference]",
-	Short:   "Execute a component [interactive]",
-	GroupID: "component",
+	Use:     "run [reference] [function]",
+	Short:   "Run one function of a reagent [interactive]",
+	GroupID: "entries",
 	Args:    cobra.RangeArgs(0, 2),
-	Long: `Execute a component by reference. The type can be specified as a prefix
-(catalyst:, c:, reagent:, r:, formula:, f:) or as a separate first argument.
+	Long: `Run one function of a reagent, named by the reagent's reference
+(r:publisher.name[:version]) and the function's name (api#read); cyfr inspect
+lists a reagent's functions with their arguments. Pass the arguments with
+--args as a JSON object by parameter name; without --args the function is
+called with none. Use --list to see running runs, --logs to read a run's
+record, and --cancel to stop one. Ctrl-C stops waiting; the run goes on until
+it ends or is cancelled.
 
-Pass --input to supply a JSON object as execution input. Use --list to see
-running executions, --logs to read a run's record, and --cancel to abort.
-Ctrl-C stops waiting; the run goes on until it ends or is cancelled.
-
-Run without arguments for interactive selection.`,
-	Example: `  cyfr run c:local.openai
-  cyfr run c:local.openai:0.1.0
-  cyfr run c local.openai
-  cyfr run catalyst:local.openai
-  cyfr run local.openai --type catalyst
-  cyfr run cyfr.sentiment:1.0.0
-  cyfr run c:local.openai --input '{"text":"hello"}'
+Run without arguments to pick the reagent and its function.`,
+	Example: `  cyfr run r:local.http api#read --args '{"url": "https://example.com"}'
+  cyfr run r:local.http:2.0.0 api#metadata --args '{"url": "https://example.com"}'
+  cyfr run r:local.openai model:chat/chat@1.0.0#models
   cyfr run --list
   cyfr run --logs exec_abc123
   cyfr run --cancel exec_abc123`,
@@ -132,13 +87,13 @@ var errNothingStarted = errors.New("Interrupted; nothing was started.")
 // runWork is cyfr run's work, noting in reached what it has asked for
 // that an interruption leaves standing.
 func runWork(cmd *cobra.Command, args []string, reached *runReached) error {
-	// The input is read before anything is asked of the server, whatever
-	// else the line names, so a malformed one sends nothing.
-	var execInput map[string]any
-	inputStr, _ := cmd.Flags().GetString("input")
-	if inputStr != "" {
+	// The arguments are read before anything is asked of the server,
+	// whatever else the line names, so malformed ones send nothing.
+	var callArgs map[string]any
+	argsStr, _ := cmd.Flags().GetString("args")
+	if argsStr != "" {
 		var err error
-		if execInput, err = runInput(inputStr); err != nil {
+		if callArgs, err = runArgs(argsStr); err != nil {
 			return err
 		}
 	}
@@ -185,50 +140,60 @@ func runWork(cmd *cobra.Command, args []string, reached *runReached) error {
 		return nil
 	}
 
-	// CLI shorthand: "cyfr run c local.claude:0.1.0" → join as "c:local.claude:0.1.0"
-	args = joinTypeShorthand(args)
-	compType, _ := cmd.Flags().GetString("type")
 	refString, err := pickTarget(cmd.Context(), args, selector{
-		Title: "Select a component to run",
-		Empty: "No components found. Register one first.",
+		Title: "Select a reagent to run",
+		Empty: "No reagents installed. Register or pull one first.",
 		Usage: "Usage: cyfr run <reference>",
 		Fetch: func(ctx context.Context) ([]prompt.Option, error) {
-			return prompt.FetchComponents(ctx, client)
+			return prompt.FetchEntries(ctx, client, "r")
 		},
 		Normalize: func(ctx context.Context, arg string) (string, error) {
-			// Inject --type, then resolve a missing version for
-			// registry refs.
-			withType := parseReference(arg, compType)
-			return resolveComponentRef(ctx, client, withType)
+			return resolveRef(ctx, client, arg)
 		},
 	})
 	if err != nil {
 		return err
 	}
 
-	if len(args) == 0 && inputStr == "" {
-		// The ref came from the picker — offer to collect input the
-		// same way.
-		supplyInput, err := prompt.Confirm(cmd.Context(), "Supply JSON input?")
+	var rest []string
+	if len(args) > 1 {
+		rest = args[1:]
+	}
+	function, err := pickTarget(cmd.Context(), rest, selector{
+		Title: "Select the function to run",
+		Empty: refString + " has no function a JSON call reaches.",
+		Usage: "Name the function to run: cyfr run <reference> <function> --args <json> (cyfr inspect " + refString + " lists them)",
+		Fetch: func(ctx context.Context) ([]prompt.Option, error) {
+			return prompt.FetchFunctions(ctx, client, refString)
+		},
+	})
+	if err != nil {
+		return err
+	}
+
+	if len(rest) == 0 && argsStr == "" {
+		// The function came from the picker — offer to collect its
+		// arguments the same way.
+		supplyArgs, err := prompt.Confirm(cmd.Context(), "Supply its arguments?")
 		if err != nil {
 			return fmt.Errorf("Prompt failed: %w", err)
 		}
-		if supplyInput {
-			typed, err := prompt.InputText(cmd.Context(), "JSON input", `{"key":"value"}`)
+		if supplyArgs {
+			typed, err := prompt.InputText(cmd.Context(), "Arguments (a JSON object)", `{"name":"value"}`)
 			if err != nil {
 				return fmt.Errorf("Prompt failed: %w", err)
 			}
 			if typed != "" {
-				if execInput, err = runInput(typed); err != nil {
+				if callArgs, err = runArgs(typed); err != nil {
 					return err
 				}
 			}
 		}
 	}
 
-	toolArgs := ops.ExecutionRunArgs{Reference: refString}
-	if execInput != nil {
-		toolArgs.Input = ops.Value(execInput)
+	toolArgs := ops.ExecutionRunArgs{Reference: refString, Function: function}
+	if callArgs != nil {
+		toolArgs.Args = ops.Value(callArgs)
 	}
 	// Which profile's consent this runs under. With several profiles
 	// and no selector the server refuses rather than guessing.
@@ -270,11 +235,20 @@ func runRows(result map[string]any) []map[string]string {
 	return rows
 }
 
-// runInput is a run's --input: a JSON object, the one shape a run's input
-// takes. It is read strictly (strictValue): a member repeated in any object
-// is refused, and every number is kept as written, so an integer past 2^53
-// reaches CYFR exactly.
-func runInput(text string) (map[string]any, error) {
+// runArgs is a run's --args: a JSON object of the function's arguments by
+// parameter name (jsonObject).
+func runArgs(text string) (map[string]any, error) {
+	object, err := jsonObject(text)
+	if err != nil {
+		return nil, fmt.Errorf("Invalid --args: %w", err)
+	}
+	return object, nil
+}
+
+// jsonObject reads a JSON object a person typed, strictly (strictValue): a
+// member repeated in any object is refused, and every number is kept as
+// written, so an integer past 2^53 reaches CYFR exactly.
+func jsonObject(text string) (map[string]any, error) {
 	dec := json.NewDecoder(strings.NewReader(text))
 	dec.UseNumber()
 	value, err := strictValue(dec, "")
@@ -284,11 +258,11 @@ func runInput(text string) (map[string]any, error) {
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("Invalid JSON input: %w", err)
+		return nil, err
 	}
 	object, ok := value.(map[string]any)
 	if !ok {
-		return nil, errors.New(`The input must be a JSON object, such as '{"text":"hello"}'.`)
+		return nil, errors.New("it must be a JSON object")
 	}
 	return object, nil
 }

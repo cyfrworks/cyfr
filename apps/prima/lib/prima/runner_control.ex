@@ -201,8 +201,6 @@ defmodule Prima.RunnerControl do
      ]},
     {"storage.call", [duration_ms: :integer],
      [entry_ref: :string, action: :string, status: {:one_of, ~w(ok error)}]},
-    {"mcp_tool.call", [duration_ms: :integer],
-     [execution_id: :string, tool_action: :string, status: {:one_of, ~w(ok error)}]},
     {"invoke.run", [duration_ms: :integer], [parent_execution_id: :string]},
     {"invoke.tool", [duration_ms: :integer], [parent_execution_id: :string]}
   ]

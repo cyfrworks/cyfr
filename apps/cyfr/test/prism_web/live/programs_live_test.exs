@@ -1908,7 +1908,7 @@ defmodule PrismWeb.ProgramsLiveTest do
   test "Delete on a tool server names the grants of its tools, which ask again once it is gone",
        %{conn: conn, athanor: athanor, user: user} do
     tool_server!(user, athanor)
-    source = "reagent:local.relay-user"
+    source = "r:local.relay-user"
     granted = Sanctum.Context.internal(athanor_id: athanor.id, scope: :athanor)
 
     :ok =

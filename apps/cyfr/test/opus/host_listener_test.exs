@@ -584,17 +584,12 @@ defmodule Opus.HostListenerTest do
       test_path =
         Path.join(System.tmp_dir!(), "host_listener_ended_#{System.unique_integer([:positive])}")
 
-      previous = Application.get_env(:arca, :base_path)
-      Application.put_env(:arca, :base_path, test_path)
+      Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
       ctx = Sanctum.TestContext.local(:api)
 
       on_exit(fn ->
         Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
         File.rm_rf!(test_path)
-
-        if previous,
-          do: Application.put_env(:arca, :base_path, previous),
-          else: Application.delete_env(:arca, :base_path)
       end)
 
       {:ok, _entry} =

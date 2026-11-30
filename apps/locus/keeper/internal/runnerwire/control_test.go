@@ -497,7 +497,7 @@ func orderedMembers(t *testing.T, raw json.RawMessage) []EventMember {
 func TestTheRosterIsTheVectorsEventByEventAndMemberByMemberInWireOrder(t *testing.T) {
 	v := loadControl(t)
 	var want []EventEntry
-	for _, raw := range wiretest.Cases(t, v.Events.Roster, 6) {
+	for _, raw := range wiretest.Cases(t, v.Events.Roster, 5) {
 		var e struct {
 			Name         string          `json:"name"`
 			Measurements json.RawMessage `json:"measurements"`

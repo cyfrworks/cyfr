@@ -737,7 +737,7 @@ defmodule Arca.FilesTest do
     actor: actor
   } do
     {:ok, _} = Compendium.Registry.register_from_arca(ctx, @shipped)
-    {:ok, before} = Compendium.Registry.get(ctx, "shelf", "1.0.0")
+    {:ok, before} = Compendium.Registry.get(ctx, "shelf", "1.0.0", "local", "r")
     assert before.description == "shipped"
 
     manifest = ~s({"version":"1.0.0","description":"edited here"})
@@ -749,7 +749,7 @@ defmodule Arca.FilesTest do
                manifest
              )
 
-    {:ok, row} = Compendium.Registry.get(ctx, "shelf", "1.0.0")
+    {:ok, row} = Compendium.Registry.get(ctx, "shelf", "1.0.0", "local", "r")
     assert row.description == "edited here"
   end
 

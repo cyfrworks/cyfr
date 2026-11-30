@@ -31,11 +31,12 @@ defmodule Opus.StepSpans do
 
   ## Metadata
 
-  Identifiers only, the same four on every event, taken from the call:
+  Identifiers only, the same five on every event, taken from the call:
   `execution_id` (the child's id when the caller names one, else nil),
-  `root_execution_id`, `athanor_id` (the calling context's) and
-  `component` (the reference asked for). No input, output, header or
-  credential ever rides an event.
+  `root_execution_id`, `athanor_id` (the calling context's),
+  `reference` (the reference asked for) and `function` (the call's
+  function), as a run's lifecycle events name them (`Opus.Telemetry`).
+  No input, output, header or credential ever rides an event.
   """
 
   @admission [:cyfr, :execution, :child, :admission]
@@ -66,15 +67,16 @@ defmodule Opus.StepSpans do
           execution_id: String.t() | nil,
           root_execution_id: String.t() | nil,
           athanor_id: String.t() | nil,
-          component: String.t()
+          reference: String.t(),
+          function: String.t() | nil
         }
 
   @doc """
-  Start the clock for a call of `reference` with `run_child/5`'s `opts`
-  (`:execution_id`, `:root_execution_id`, `:ctx`).
+  Start the clock for a call of `function` at `reference` with
+  `run_child/5`'s `opts` (`:execution_id`, `:root_execution_id`, `:ctx`).
   """
-  @spec start(String.t(), keyword()) :: t()
-  def start(reference, opts) when is_binary(reference) and is_list(opts) do
+  @spec start(String.t(), String.t() | nil, keyword()) :: t()
+  def start(reference, function, opts) when is_binary(reference) and is_list(opts) do
     %__MODULE__{
       called_at: System.monotonic_time(),
       cells: :atomics.new(3, signed: true),
@@ -82,7 +84,8 @@ defmodule Opus.StepSpans do
         execution_id: Keyword.get(opts, :execution_id),
         root_execution_id: Keyword.get(opts, :root_execution_id),
         athanor_id: athanor_of(Keyword.get(opts, :ctx)),
-        component: reference
+        reference: reference,
+        function: function
       }
     }
   end

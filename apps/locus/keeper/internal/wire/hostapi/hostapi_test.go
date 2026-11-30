@@ -25,6 +25,7 @@ type hostSections struct {
 	MaxBodyBytes    int               `json:"max_body_bytes"`
 	MaxAnswerBytes  int               `json:"max_answer_bytes"`
 	MaxReportEvents int               `json:"max_report_events"`
+	UncertainOps    []string          `json:"uncertain_ops"`
 	Keys            map[string]string `json:"keys"`
 	// A call's members this test reads are its fields; the rest are
 	// Prima's and the relay's.
@@ -68,6 +69,72 @@ func TestEveryCallbacksRouteRetryAndTimeoutAreTheVectors(t *testing.T) {
 	Retries()["renew"] = "never"
 	if Retries()["renew"] != retries["renew"] {
 		t.Error("a caller changed the retry classes")
+	}
+}
+
+// What a close may name uncertain is a fetch, then each operation a
+// runner can post as a host call and never asks again: each of the
+// relay's ops (runner_relay.json) in its order, of the never class, that
+// is none of the relay's close codes (take_rate, the service's own). Each
+// complete's and fail's body carries the member, naming only those.
+func TestTheUncertainOpsAreTheNeverCallsARunnerCanPost(t *testing.T) {
+	top := load(t)
+	type code struct {
+		Code string `json:"code"`
+		Why  string `json:"why"`
+	}
+	var relay struct {
+		Ops   []string `json:"ops"`
+		Codes struct {
+			FetchEnd []code `json:"fetch_end"`
+			Close    []code `json:"close"`
+		} `json:"codes"`
+	}
+	wiretest.Load(t, "runner_relay.json", &relay)
+	closes := map[string]bool{}
+	for _, c := range relay.Codes.Close {
+		closes[c.Code] = true
+	}
+	want := []string{"fetch"}
+	for _, op := range relay.Ops {
+		if Retries()[op] == "never" && !closes[op] {
+			want = append(want, op)
+		}
+	}
+	if !reflect.DeepEqual(top.UncertainOps, want) {
+		t.Fatalf("the vector's uncertain_ops %v, the never calls a runner can post %v", top.UncertainOps, want)
+	}
+	roster := map[string]bool{}
+	for _, op := range want {
+		roster[op] = true
+	}
+	closesRead := 0
+	for _, raw := range top.Calls {
+		var callback, body string
+		wiretest.Value(t, raw["callback"], &callback)
+		if callback != "complete" && callback != "fail" {
+			continue
+		}
+		wiretest.Value(t, raw["body"], &body)
+		var call struct {
+			Args struct {
+				Outcome struct {
+					Uncertain *[]map[string]string `json:"uncertain"`
+				} `json:"outcome"`
+			} `json:"args"`
+		}
+		if err := json.Unmarshal([]byte(body), &call); err != nil || call.Args.Outcome.Uncertain == nil {
+			t.Fatalf("%s's outcome carries no uncertain: %v", callback, err)
+		}
+		for _, post := range *call.Args.Outcome.Uncertain {
+			if len(post) != 2 || !roster[post["op"]] || post["key"] == "" {
+				t.Errorf("%s names %v", callback, post)
+			}
+		}
+		closesRead++
+	}
+	if closesRead != 2 {
+		t.Errorf("read %d closes, not complete's and fail's", closesRead)
 	}
 }
 

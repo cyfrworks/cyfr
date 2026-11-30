@@ -1793,7 +1793,7 @@
     }
   },
   "oci": {
-    "comment": "The entry's OCI layout, one definition for CYFR's pusher and puller (Compendium.OCI.Manifest and Compendium.OCI.Reference, read by apps/cyfr/test/compendium/oci/manifest_test.exs) and for cyfr.run's gateway and indexer. An entry's repository is <namespace>/<kind>/<name>, the kind its letter, r or t, every part in the reference grammar's shape, and its tag the version; any other repository names no entry and is refused before anything is fetched or proxied (repositories). An image manifest of media type manifest_media_type, schemaVersion 2 and artifact_type carries the config (config_media_type: the entry's cyfr-manifest.json, which names no kind, its blocks declaring one) and its layers in this order: exactly one content layer, whose media type (content_media_types) is the entry's kind and must be its path's letter; for a reagent alone, exactly one functions layer (Prima.JsonForm's functions document as JSON text) and one WIT layer (the version's wit/ folder as tar+gzip, paths relative to wit/, .wit files only); for either kind, at most one readme and one source layer. A reader tells the kind from the content layer's media type. Its annotations are OCI's own four (annotations), written from the config for OCI tools and read by nothing; no dev.cyfr annotation is written or read. manifests: valid ones each read to its kind and its layers' digests by role (content, functions, wit, readme, source, null where absent), under the repository named; refused ones each with the refusal it names: no_content_layer, two_content_layers, reagent_layer_missing (a reagent without its functions or WIT layer), tincture_with_reagent_layer, two_optional_layers (a second readme or source), kind_not_the_paths (a content layer of the other kind than the repository's letter). A reader that names its refusal names it as the case does; the order a reader checks in is the list's.",
+    "comment": "The entry's OCI layout, one definition for CYFR's pusher and puller (Compendium.OCI.Manifest and Compendium.OCI.Reference, read by apps/cyfr/test/compendium/oci/manifest_test.exs) and for cyfr.run's gateway and indexer. An entry's repository is <namespace>/<kind>/<name>, the kind its letter, r or t, every part in the reference grammar's shape, and its tag the version; any other repository names no entry and is refused before anything is fetched or proxied (repositories). An image manifest of media type manifest_media_type, schemaVersion 2 and artifact_type carries the config (config_media_type: the entry's cyfr-manifest.json, which names no kind, its blocks declaring one) and its layers in this order: exactly one content layer, whose media type (content_media_types) is the entry's kind and must be its path's letter; for a reagent alone, exactly one functions layer (Prima.JsonForm's functions document as JSON text) and one WIT layer (the version's wit/ folder as tar+gzip, paths relative to wit/, .wit files only); for either kind, at most one readme and one source layer. A reader tells the kind from the content layer's media type. Its annotations are OCI's own four (annotations), written from the config for OCI tools and read by nothing; no dev.cyfr annotation is written or read. manifests: valid ones each read to its kind and its layers' digests by role (content, functions, wit, readme, source, null where absent), under the repository named; refused ones each with the refusal it names: schema_version_not_2 (a manifest of another schemaVersion), no_content_layer, two_content_layers, two_reagent_layers (a second functions or WIT layer), reagent_layer_missing (a reagent without its functions or WIT layer), tincture_with_reagent_layer, two_optional_layers (a second readme or source), kind_not_the_paths (a content layer of the other kind than the repository's letter). A reader that names its refusal names it as the case does; the order a reader checks in is the list's.",
     "manifest_media_type": "application/vnd.oci.image.manifest.v1+json",
     "artifact_type": "application/vnd.cyfr.entry.v1",
     "config_media_type": "application/vnd.cyfr.manifest.v1+json",
@@ -1991,6 +1991,42 @@
       ],
       "invalid": [
         {
+          "why": "a manifest of schemaVersion 1",
+          "repository": "uj-saskia/r/city-greeting",
+          "manifest": {
+            "annotations": {
+              "org.opencontainers.image.title": "city-greeting",
+              "org.opencontainers.image.version": "0.2.0"
+            },
+            "artifactType": "application/vnd.cyfr.entry.v1",
+            "config": {
+              "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "mediaType": "application/vnd.cyfr.manifest.v1+json",
+              "size": 412
+            },
+            "layers": [
+              {
+                "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "mediaType": "application/vnd.cyfr.reagent.v1+wasm",
+                "size": 2048
+              },
+              {
+                "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                "mediaType": "application/vnd.cyfr.functions.v1+json",
+                "size": 640
+              },
+              {
+                "digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+                "mediaType": "application/vnd.cyfr.wit.v1.tar+gzip",
+                "size": 512
+              }
+            ],
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "schemaVersion": 1
+          },
+          "refusal": "schema_version_not_2"
+        },
+        {
           "why": "no content layer",
           "repository": "uj-saskia/r/city-greeting",
           "manifest": {
@@ -2061,6 +2097,88 @@
             "schemaVersion": 2
           },
           "refusal": "two_content_layers"
+        },
+        {
+          "why": "a reagent with two functions layers",
+          "repository": "uj-saskia/r/city-greeting",
+          "manifest": {
+            "annotations": {
+              "org.opencontainers.image.title": "city-greeting",
+              "org.opencontainers.image.version": "0.2.0"
+            },
+            "artifactType": "application/vnd.cyfr.entry.v1",
+            "config": {
+              "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "mediaType": "application/vnd.cyfr.manifest.v1+json",
+              "size": 412
+            },
+            "layers": [
+              {
+                "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "mediaType": "application/vnd.cyfr.reagent.v1+wasm",
+                "size": 2048
+              },
+              {
+                "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                "mediaType": "application/vnd.cyfr.functions.v1+json",
+                "size": 640
+              },
+              {
+                "digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+                "mediaType": "application/vnd.cyfr.functions.v1+json",
+                "size": 640
+              },
+              {
+                "digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+                "mediaType": "application/vnd.cyfr.wit.v1.tar+gzip",
+                "size": 512
+              }
+            ],
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "schemaVersion": 2
+          },
+          "refusal": "two_reagent_layers"
+        },
+        {
+          "why": "a reagent with two WIT layers",
+          "repository": "uj-saskia/r/city-greeting",
+          "manifest": {
+            "annotations": {
+              "org.opencontainers.image.title": "city-greeting",
+              "org.opencontainers.image.version": "0.2.0"
+            },
+            "artifactType": "application/vnd.cyfr.entry.v1",
+            "config": {
+              "digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "mediaType": "application/vnd.cyfr.manifest.v1+json",
+              "size": 412
+            },
+            "layers": [
+              {
+                "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "mediaType": "application/vnd.cyfr.reagent.v1+wasm",
+                "size": 2048
+              },
+              {
+                "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                "mediaType": "application/vnd.cyfr.functions.v1+json",
+                "size": 640
+              },
+              {
+                "digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+                "mediaType": "application/vnd.cyfr.wit.v1.tar+gzip",
+                "size": 512
+              },
+              {
+                "digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+                "mediaType": "application/vnd.cyfr.wit.v1.tar+gzip",
+                "size": 512
+              }
+            ],
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "schemaVersion": 2
+          },
+          "refusal": "two_reagent_layers"
         },
         {
           "why": "a reagent without its WIT layer",

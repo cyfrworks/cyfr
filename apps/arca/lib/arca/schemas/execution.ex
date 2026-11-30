@@ -30,6 +30,10 @@ defmodule Arca.Schemas.Execution do
   - `caller` - Who started the root, as `Prima.Question.Caller`'s text;
     nil on a child, which reads its root's, and a root with none reads as
     `unknown`
+  - `uncertain_posts` - The posts the runner's close named as uncertain,
+    whose effect it cannot know (`Prima.Outcome`), a JSON list of
+    `{"op", "key"}` written by the terminal write; nil for an end no
+    runner reported
   """
 
   use Ecto.Schema
@@ -129,6 +133,9 @@ defmodule Arca.Schemas.Execution do
     field :read_threads, :string, default: "[]"
     # Who started the root (`Prima.Question.Caller`'s text); nil on a child.
     field :caller, :string
+    # The posts the runner's close named as uncertain, written with the
+    # terminal row.
+    field :uncertain_posts, :string
   end
 
   # Every column a start writes — the write path's half of the row shape,
@@ -267,7 +274,15 @@ defmodule Arca.Schemas.Execution do
   """
   def complete_changeset(execution, attrs) do
     execution
-    |> cast(attrs, [:completed_at, :duration_ms, :status, :error_message, :error_class, :output])
+    |> cast(attrs, [
+      :completed_at,
+      :duration_ms,
+      :status,
+      :error_message,
+      :error_class,
+      :output,
+      :uncertain_posts
+    ])
     |> validate_required([:completed_at, :duration_ms, :status])
     |> validate_inclusion(:status, @terminal_statuses)
     |> validate_inclusion(:error_class, error_classes())
