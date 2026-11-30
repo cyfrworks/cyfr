@@ -166,17 +166,19 @@ defmodule Prima.WorkerWire do
   end
 
   # The authority of a base URL (`base_url/1`).
-  @base_authority ~r/\A@?(\[[0-9A-Fa-f.]*:[0-9A-Fa-f.:]*(%25[A-Za-z0-9._~-]+)?\]|[A-Za-z0-9._-]+)(:[0-9]+)?\z/
+  @base_authority ~r/\A@?(\[[0-9A-Fa-f.]*:[0-9A-Fa-f.:]*\]|[A-Za-z0-9._-]+)(:[0-9]+)?\z/
 
   @doc """
   The base URL `text` spells, with no trailing slash, or `:error`: an
   `http` or `https` URL with no path, query or fragment, since a route is
   appended to it as it is, whose authority is at most an empty user
-  information, then an IPv6 address in brackets (`%25` and a zone after it
-  where it names one) or a host name or an IPv4 address (letters, digits,
-  `.`, `_` and `-`), then a port of digits after its colon where it names
-  one. An IPv6 address written without brackets is refused: a URL parser
-  reads its first group as a host name and the rest as a port.
+  information, then an IPv6 address in brackets (hexadecimal digits, `.`
+  and at least one `:`) or a host name or an IPv4 address (letters,
+  digits, `.`, `_` and `-`), then a port of digits after its colon where it
+  names one. Every base URL is dialed at the host and port written in it:
+  an IPv6 address written without brackets, or one with a zone, is
+  refused, since `URI.parse/1` reads its first group as a host name and the
+  rest as a port.
   """
   @spec base_url(term()) :: {:ok, String.t()} | :error
   def base_url(text) when is_binary(text) do

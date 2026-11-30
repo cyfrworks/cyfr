@@ -81,12 +81,13 @@ var MaxReportAttempts = func() int {
 // (Prima.WorkerWire.base_url/1): an http or https URL with a host, and no
 // user information, path, query or fragment, its parts read as Elixir's
 // URI.parse/1 reads them (network.ParseURI), whose authority is at most an
-// empty user information, then an IPv6 address in brackets ("%25" and a
-// zone after it where it names one) or a host name or an IPv4 address
+// empty user information, then an IPv6 address in brackets (hexadecimal
+// digits, '.' and at least one ':') or a host name or an IPv4 address
 // (letters, digits, '.', '_' and '-'), then a port of digits after its
-// colon where it names one (baseAuthority). An IPv6 address written
-// without brackets is refused: a URL parser reads its first group as a
-// host name and the rest as a port.
+// colon where it names one (baseAuthority). Every base URL is dialed at
+// the host and port written in it: an IPv6 address written without
+// brackets, or one with a zone, is refused, since URI.parse/1 reads its
+// first group as a host name and the rest as a port.
 func BaseURL(text string) (string, bool) {
 	u := network.ParseURI(text)
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == nil || *u.Host == "" ||
@@ -102,7 +103,7 @@ func BaseURL(text string) (string, bool) {
 }
 
 // baseAuthority is the authority of a base URL.
-var baseAuthority = regexp.MustCompile(`^@?(\[[0-9A-Fa-f.]*:[0-9A-Fa-f.:]*(%25[A-Za-z0-9._~-]+)?\]|[A-Za-z0-9._-]+)(:[0-9]+)?$`)
+var baseAuthority = regexp.MustCompile(`^@?(\[[0-9A-Fa-f.]*:[0-9A-Fa-f.:]*\]|[A-Za-z0-9._-]+)(:[0-9]+)?$`)
 
 // HostURL is the base URL text spells as the address CYFR's host API is
 // called at (Prima.WorkerWire.host_url/1): a BaseURL whose authority is
