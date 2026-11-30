@@ -632,9 +632,9 @@ func TestATakeNamingNoAthanorIsRefused(t *testing.T) {
 }
 
 // Two takes that find every uid held, the one runner being ended waited on
-// by the first: the second never takes the first's wait, and each is
-// answered. (Round one of the review, its M4: without the guard the first
-// is never answered.)
+// by the first: the second never takes the first's wait, and is refused for
+// want of a uid at once; each is answered. (Round one of the review, its
+// M4: without the guard the first is never answered.)
 func TestASecondTakeWaitingForAUidLeavesTheFirstsWaitAndBothAreAnswered(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.uids = 2
@@ -650,7 +650,11 @@ func TestASecondTakeWaitingForAUidLeavesTheFirstsWaitAndBothAreAnswered(t *testi
 		first := p.ask("ath_c", "exec_c", time.Now().Add(time.Second))
 		p.waitUntil("the first take's wait", func() bool { return p.waiting("exec_c") })
 		second := p.ask("ath_d", "exec_d", time.Now().Add(time.Second))
-		_, _ = p.answer(second)
+		h, err := p.answer(second)
+		var refused *KeeperRefused
+		if h != nil || !errors.As(err, &refused) || refused.Refusal.Reason != protocol.CodeCapacity {
+			t.Fatalf("the second take was answered %v (%v)", h, err)
+		}
 		_, _ = p.answer(first)
 	})
 }
