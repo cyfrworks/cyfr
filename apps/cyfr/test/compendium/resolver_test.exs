@@ -25,61 +25,82 @@ defmodule Compendium.ResolverTest do
     {:ok, test_dir: test_dir, ctx: ctx}
   end
 
-  defp register_component(ctx, name, version, type \\ "catalyst") do
-    Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(type), %{
-      name: name,
-      version: version,
-      type: type,
-      description: "Test component"
-    })
+  # A reagent of the test guest, its WIT folder under `wit/`.
+  defp register_reagent(ctx, name, version) do
+    {:ok, row} =
+      Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: name, version: version, description: "Test reagent"},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
+
+    row
   end
 
   describe "resolve/2 with already-pinned ref" do
     test "passes through exact version refs", %{ctx: ctx} do
-      register_component(ctx, "claude", "0.1.0")
+      register_reagent(ctx, "claude", "0.1.0")
 
-      assert {:ok, "catalyst:local.claude:0.1.0", metadata} =
-               Resolver.resolve(ctx, "c:local.claude:0.1.0")
+      assert {:ok, "r:local.claude:0.1.0", metadata} =
+               Resolver.resolve(ctx, "r:local.claude:0.1.0")
 
       assert metadata.was_resolved == false
-      assert metadata.resolved_from == "c:local.claude:0.1.0"
-      assert metadata.resolved_to == "catalyst:local.claude:0.1.0"
+      assert metadata.resolved_from == "r:local.claude:0.1.0"
+      assert metadata.resolved_to == "r:local.claude:0.1.0"
     end
   end
 
   describe "resolve/2 with version-less ref" do
     test "resolves to latest version", %{ctx: ctx} do
-      register_component(ctx, "claude", "0.1.0")
+      register_reagent(ctx, "claude", "0.1.0")
 
-      assert {:ok, resolved, metadata} = Resolver.resolve(ctx, "c:local.claude")
-      assert resolved == "catalyst:local.claude:0.1.0"
+      assert {:ok, resolved, metadata} = Resolver.resolve(ctx, "r:local.claude")
+      assert resolved == "r:local.claude:0.1.0"
       assert metadata.was_resolved == true
-      assert metadata.resolved_from == "c:local.claude"
-      assert metadata.resolved_to == "catalyst:local.claude:0.1.0"
+      assert metadata.resolved_from == "r:local.claude"
+      assert metadata.resolved_to == "r:local.claude:0.1.0"
       assert %DateTime{} = metadata.resolved_at
     end
 
     test "resolves to latest among multiple versions", %{ctx: ctx} do
-      register_component(ctx, "claude", "0.1.0")
-      register_component(ctx, "claude", "0.2.0")
+      register_reagent(ctx, "claude", "0.1.0")
+      register_reagent(ctx, "claude", "0.2.0")
 
-      assert {:ok, resolved, _metadata} = Resolver.resolve(ctx, "c:local.claude")
+      assert {:ok, resolved, _metadata} = Resolver.resolve(ctx, "r:local.claude")
       # get_latest returns the highest semver version, which should be 0.2.0
-      assert resolved == "catalyst:local.claude:0.2.0"
+      assert resolved == "r:local.claude:0.2.0"
+    end
+
+    test "resolves within the reference's kind: a reagent's name is no tincture", %{ctx: ctx} do
+      register_reagent(ctx, "claude", "0.1.0")
+
+      assert {:error, {:not_found, {:component, "t:local.claude"}}} =
+               Resolver.resolve(ctx, "t:local.claude")
     end
   end
 
   describe "resolve/2 error cases" do
-    test "errors when type prefix is missing", %{ctx: ctx} do
+    test "errors when the kind's letter is missing", %{ctx: ctx} do
       assert {:error, msg} = Resolver.resolve(ctx, "local.claude")
-      assert msg =~ "type prefix"
+      assert msg =~ "begins with its kind"
     end
 
-    test "errors when component not found", %{ctx: ctx} do
-      assert {:error, {:not_found, {:component, "c:local.nonexistent"}} = reason} =
-               Resolver.resolve(ctx, "c:local.nonexistent")
+    test "refuses a word or a reserved letter in place of the kind's letter", %{ctx: ctx} do
+      for ref <- ["reagent:local.claude:0.1.0", "c:local.claude"] do
+        assert {:error, msg} = Resolver.resolve(ctx, ref)
+        assert msg =~ "is not a kind"
+      end
 
-      assert Prima.Refusal.message(reason) =~ "Component not found"
+      assert {:error, msg} = Resolver.resolve(ctx, "s:local.claude")
+      assert msg =~ "reserved for scrolls"
+    end
+
+    test "errors when the entry is not found", %{ctx: ctx} do
+      assert {:error, {:not_found, {:component, "r:local.nonexistent"}} = reason} =
+               Resolver.resolve(ctx, "r:local.nonexistent")
+
+      assert Prima.Refusal.message(reason) =~ "Entry not found"
     end
 
     test "errors on empty ref", %{ctx: ctx} do

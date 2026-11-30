@@ -14,13 +14,13 @@ defmodule Compendium.OCI.ClientTest do
 
   describe "OCI reference detection in pull routing" do
     test "oci_ref? detects OCI-style references" do
-      assert Reference.oci_ref?("ghcr.io/cyfr/reagents/test:1.0.0")
+      assert Reference.oci_ref?("ghcr.io/cyfr/r/test:1.0.0")
       assert Reference.oci_ref?("docker.io/library/nginx:latest")
       assert Reference.oci_ref?("localhost:5000/repo/name:v1")
     end
 
     test "oci_ref? rejects non-OCI references" do
-      refute Reference.oci_ref?("catalyst:local.claude:0.1.0")
+      refute Reference.oci_ref?("r:local.claude:0.1.0")
       refute Reference.oci_ref?("local.claude:0.1.0")
       refute Reference.oci_ref?("./components/test.wasm")
       refute Reference.oci_ref?("/absolute/path.wasm")
@@ -32,7 +32,7 @@ defmodule Compendium.OCI.ClientTest do
       {:error, msg} =
         Client.pull(
           %Sanctum.Context{user_id: "test", athanor_id: "ath_test"},
-          "ghcr.io/alice/reagents/data-processor:1.0.0"
+          "ghcr.io/alice/r/data-processor:1.0.0"
         )
 
       assert msg =~ "only supports #{Compendium.RegistryHost.canonical_host()}"
@@ -56,7 +56,7 @@ defmodule Compendium.OCI.ClientTest do
       {:error, msg} =
         Client.push(
           %Sanctum.Context{user_id: "test", athanor_id: "ath_test"},
-          "local.my-tool:1.0.0",
+          "r:local.my-tool:1.0.0",
           "ghcr.io"
         )
 
@@ -86,13 +86,13 @@ defmodule Compendium.OCI.ClientTest do
       end)
 
       # A caller holding no push token: every request it makes is anonymous.
-      {:ok, caller: caller("oci_pin")}
+      {:ok, caller: caller("oci_pin"), wit: wit_layer()}
     end
 
     test "refuses a pinned manifest whose body does not hash to the pin, even when the header vouches for it",
-         %{caller: caller} do
+         %{caller: caller, wit: wit} do
       wasm = wasm_module("under-test")
-      {manifest_json, wasm_digest} = manifest_fixture(wasm)
+      {manifest_json, wasm_digest} = manifest_fixture(wasm, wit)
       pin = Prima.Digest.sha256("entirely different content")
 
       # The registry lies: body doesn't match the pin but the header claims it does.
@@ -102,16 +102,16 @@ defmodule Compendium.OCI.ClientTest do
 
       # Seed the blob cache so that, were the manifest accepted, the pull
       # would fully succeed — the only thing standing in the way is the pin.
-      :ok = put_blobs(wasm_digest, wasm)
+      :ok = put_blobs(wasm_digest, wasm, wit)
 
-      assert {:error, msg} = Client.pull(caller, "#{registry}/alice/reagents/pinned@#{pin}")
+      assert {:error, msg} = Client.pull(caller, "#{registry}/alice/r/pinned@#{pin}")
       assert msg =~ "Digest mismatch"
     end
 
     test "serves a pinned manifest that hashes to the pin, preferring the computed digest over a lying header",
-         %{caller: caller} do
+         %{caller: caller, wit: wit} do
       wasm = wasm_module("under-test")
-      {manifest_json, wasm_digest} = manifest_fixture(wasm)
+      {manifest_json, wasm_digest} = manifest_fixture(wasm, wit)
       pin = Prima.Digest.sha256(manifest_json)
 
       bogus_header = "sha256:" <> String.duplicate("0", 64)
@@ -119,18 +119,18 @@ defmodule Compendium.OCI.ClientTest do
       registry = "localhost:#{port}"
       Application.put_env(:cyfr, :oci_registry_url, registry)
 
-      :ok = put_blobs(wasm_digest, wasm)
+      :ok = put_blobs(wasm_digest, wasm, wit)
 
       assert {:ok, %{digest: ^wasm_digest, manifest_digest: ^pin}} =
-               Client.pull(caller, "#{registry}/alice/reagents/pinned@#{pin}")
+               Client.pull(caller, "#{registry}/alice/r/pinned@#{pin}")
     end
 
     test "a poisoned cache entry under a digest key is discarded and refetched",
-         %{caller: caller} do
+         %{caller: caller, wit: wit} do
       good_wasm = wasm_module("good")
       evil_wasm = wasm_module("evil")
-      {good_json, good_digest} = manifest_fixture(good_wasm)
-      {evil_json, evil_digest} = manifest_fixture(evil_wasm)
+      {good_json, good_digest} = manifest_fixture(good_wasm, wit)
+      {evil_json, evil_digest} = manifest_fixture(evil_wasm, wit)
       pin = Prima.Digest.sha256(good_json)
 
       port = start_canned_server(good_json, [])
@@ -140,30 +140,30 @@ defmodule Compendium.OCI.ClientTest do
       # Poisoned entry: recorded under the pin, claims the pin, but the body
       # is a different manifest. Both blobs are cached, so were the poisoned
       # manifest served, the pull would succeed with the evil bytes.
-      :ok = Cache.put_manifest(registry, "alice/reagents/pinned", pin, evil_json, pin)
-      :ok = put_blobs(evil_digest, evil_wasm)
-      :ok = put_blobs(good_digest, good_wasm)
+      :ok = Cache.put_manifest(registry, "alice/r/pinned", pin, evil_json, pin)
+      :ok = put_blobs(evil_digest, evil_wasm, wit)
+      :ok = put_blobs(good_digest, good_wasm, wit)
 
       assert {:ok, %{digest: ^good_digest}} =
-               Client.pull(caller, "#{registry}/alice/reagents/pinned@#{pin}")
+               Client.pull(caller, "#{registry}/alice/r/pinned@#{pin}")
     end
 
     test "a verified pinned manifest is served from cache without touching the network while the entitlement stands",
-         %{caller: caller} do
+         %{caller: caller, wit: wit} do
       wasm = wasm_module("under-test")
-      {manifest_json, wasm_digest} = manifest_fixture(wasm)
+      {manifest_json, wasm_digest} = manifest_fixture(wasm, wit)
       pin = Prima.Digest.sha256(manifest_json)
 
       # Nothing listens on port 1 — the cache must satisfy the pull.
       registry = "localhost:1"
       Application.put_env(:cyfr, :oci_registry_url, registry)
 
-      :ok = Cache.put_manifest(registry, "alice/reagents/pinned", pin, manifest_json, pin)
-      :ok = put_blobs(wasm_digest, wasm)
-      :ok = Cache.entitle("anonymous", registry, "alice/reagents/pinned")
+      :ok = Cache.put_manifest(registry, "alice/r/pinned", pin, manifest_json, pin)
+      :ok = put_blobs(wasm_digest, wasm, wit)
+      :ok = Cache.entitle("anonymous", registry, "alice/r/pinned")
 
       assert {:ok, %{digest: ^wasm_digest}} =
-               Client.pull(caller, "#{registry}/alice/reagents/pinned@#{pin}")
+               Client.pull(caller, "#{registry}/alice/r/pinned@#{pin}")
     end
   end
 
@@ -200,26 +200,26 @@ defmodule Compendium.OCI.ClientTest do
       case conn.path_info do
         # The OCI store's tag list keeps every published tag, a yanked
         # release's among them.
-        ["v2", "alice", "reagents", "pinned", "tags", "list"] ->
+        ["v2", "alice", "r", "pinned", "tags", "list"] ->
           conn
           |> Plug.Conn.put_resp_content_type("application/json")
           |> Plug.Conn.send_resp(
             200,
             Jason.encode!(%{
-              "name" => "alice/reagents/pinned",
+              "name" => "alice/r/pinned",
               "tags" => ["1.0.0" | Map.keys(state.manifests)]
             })
           )
 
-        # The registry's answer for the component with no version: the
-        # newest release it holds eligible, or 404 when none is.
-        ["v1", "components", "reagent", "alice", "pinned"] when is_binary(state.latest) ->
+        # The registry's answer for the entry with no version: the newest
+        # release it holds eligible, or 404 when none is.
+        ["v1", "entries", "alice", "r", "pinned"] when is_binary(state.latest) ->
           conn
           |> Plug.Conn.put_resp_content_type("application/json")
           |> Plug.Conn.send_resp(
             200,
             Jason.encode!(%{
-              "component_type" => "reagent",
+              "kind" => "r",
               "namespace_slug" => "alice",
               "name" => "pinned",
               "version" => state.latest,
@@ -227,7 +227,7 @@ defmodule Compendium.OCI.ClientTest do
             })
           )
 
-        ["v2", "alice", "reagents", "pinned", "manifests", ref]
+        ["v2", "alice", "r", "pinned", "manifests", ref]
         when state.manifest_status == 200 ->
           manifest = Map.get(state.manifests, ref, state.manifest)
 
@@ -235,10 +235,10 @@ defmodule Compendium.OCI.ClientTest do
           |> Plug.Conn.put_resp_header("docker-content-digest", Prima.Digest.sha256(manifest))
           |> Plug.Conn.send_resp(200, manifest)
 
-        ["v2", "alice", "reagents", "pinned", "manifests", _ref] ->
+        ["v2", "alice", "r", "pinned", "manifests", _ref] ->
           Plug.Conn.send_resp(conn, state.manifest_status, "")
 
-        ["v2", "alice", "reagents", "pinned", "blobs", digest] ->
+        ["v2", "alice", "r", "pinned", "blobs", digest] ->
           case Map.get(state.blobs, digest) do
             nil -> Plug.Conn.send_resp(conn, 404, "")
             {:status, status} -> Plug.Conn.send_resp(conn, status, "")
@@ -255,7 +255,7 @@ defmodule Compendium.OCI.ClientTest do
   # caller is served cached bytes only once the registry has answered its
   # own credential for the repository.
   describe "cache authorization" do
-    @repo "alice/reagents/pinned"
+    @repo "alice/r/pinned"
 
     setup :start_registry
 
@@ -374,12 +374,16 @@ defmodule Compendium.OCI.ClientTest do
     end
   end
 
+  # A pull reads the manifest's entry layers before it fetches a blob: a
+  # content layer of another kind than the repository's letter, or a
+  # reagent without its WIT layer, refuses the pull and stores nothing.
+  #
   # A pull's README and src/ layers ride the unit it stores: the README at
   # the version's root, each source file under src/ at its own path. Its
   # src/ layer inflates under the version's ceiling: a small blob that
   # expands past it refuses the pull before anything is stored.
-  describe "a pull's source layer" do
-    @repo "alice/reagents/pinned"
+  describe "a pull's layers" do
+    @repo "alice/r/pinned"
 
     setup :start_registry
 
@@ -408,7 +412,7 @@ defmodule Compendium.OCI.ClientTest do
 
       assert {:ok, %{status: "pulled"}} = Client.pull(a, "#{registry}/#{@repo}:1.0.0")
 
-      version = Compendium.ComponentPath.version_dir("reagent", "alice", "pinned", "1.0.0")
+      version = Compendium.ComponentPath.version_dir("r", "alice", "pinned", "1.0.0")
       actor = Sanctum.Context.actor(a)
 
       assert {:ok, ^readme} = Arca.get(actor, version ++ ["README.md"])
@@ -426,15 +430,19 @@ defmodule Compendium.OCI.ClientTest do
       %{registry: registry, a: a} = ctx
       allow(ctx.agent, ["Bearer tok_a"])
 
+      # The reagent's WIT layer inflates under the same ceiling, first: the
+      # ceiling admits it.
+      ceiling = byte_size(:zlib.gunzip(ctx.wit)) + 1024
       original = Application.get_env(:cyfr, :tincture_max_decompressed_bytes)
-      Application.put_env(:cyfr, :tincture_max_decompressed_bytes, 4096)
+      Application.put_env(:cyfr, :tincture_max_decompressed_bytes, ceiling)
       on_exit(fn -> restore_env(:tincture_max_decompressed_bytes, original) end)
 
-      # A few hundred bytes on the wire that inflate to a tar of 64 KiB.
+      # A few hundred bytes on the wire that inflate to a tar four times
+      # the ceiling.
       {:ok, layer} =
-        Compendium.Archive.create_tar_gz([{~c"bundle.js", :binary.copy(<<0>>, 65_536)}])
+        Compendium.Archive.create_tar_gz([{~c"bundle.js", :binary.copy(<<0>>, ceiling * 4)}])
 
-      assert byte_size(layer) < 4096
+      assert byte_size(layer) < ceiling
       with_source(ctx.agent, layer)
 
       result = Client.pull(a, "#{registry}/#{@repo}:1.0.0")
@@ -443,18 +451,61 @@ defmodule Compendium.OCI.ClientTest do
              "pulled with its source layer inflated past the ceiling: #{inspect(result)}"
 
       assert {:error, {:invalid_argument, message}} = result
-      assert message =~ "Source layer decompresses beyond the allowed limit (4096 bytes)"
+
+      assert message =~
+               "Source layer decompresses beyond the allowed limit (#{ceiling} bytes)"
 
       assert {:error, :not_found} =
-               Compendium.Registry.get(a, "pinned", "1.0.0", "alice", "reagent")
+               Compendium.Registry.get(a, "pinned", "1.0.0", "alice", "r")
+    end
+
+    @tag :capture_log
+    test "a tincture's content pulled from a reagent's repository is refused before any blob is fetched",
+         ctx do
+      %{registry: registry, a: a} = ctx
+      allow(ctx.agent, ["Bearer tok_a"])
+
+      serve_layers(ctx.agent, fn _reagent_layers ->
+        [descriptor("application/vnd.cyfr.tincture.v1.tar+gzip", "a tincture's tree")]
+      end)
+
+      assert Client.pull(a, "#{registry}/#{@repo}:1.0.0") ==
+               {:error,
+                "the manifest's content is a tincture's, and its repository names a reagent (r/)"}
+
+      assert requests(ctx.agent) == [{"GET", "/v2/#{@repo}/manifests/1.0.0", "Bearer tok_a"}]
+
+      for kind <- ["r", "t"] do
+        assert {:error, :not_found} =
+                 Compendium.Registry.get(a, "pinned", "1.0.0", "alice", kind)
+      end
+    end
+
+    @tag :capture_log
+    test "a reagent's manifest without its WIT layer is refused before any blob is fetched",
+         ctx do
+      %{registry: registry, a: a} = ctx
+      allow(ctx.agent, ["Bearer tok_a"])
+
+      serve_layers(ctx.agent, fn layers ->
+        Enum.reject(layers, &(&1["mediaType"] == "application/vnd.cyfr.wit.v1.tar+gzip"))
+      end)
+
+      assert Client.pull(a, "#{registry}/#{@repo}:1.0.0") ==
+               {:error, "a reagent's manifest lacks its functions or WIT layer"}
+
+      assert requests(ctx.agent) == [{"GET", "/v2/#{@repo}/manifests/1.0.0", "Bearer tok_a"}]
+
+      assert {:error, :not_found} =
+               Compendium.Registry.get(a, "pinned", "1.0.0", "alice", "r")
     end
   end
 
   # A caller with no registry credential pulls anonymously, and the
-  # component tool adds the sign-in note to whatever refused the pull, a
+  # entry tool adds the sign-in note to whatever refused the pull, a
   # typed refusal that `Client.pull/2` answers as itself included.
-  describe "an anonymous pull through the component tool" do
-    @repo "alice/reagents/pinned"
+  describe "an anonymous pull through the entry tool" do
+    @repo "alice/r/pinned"
 
     setup :start_registry
 
@@ -469,7 +520,7 @@ defmodule Compendium.OCI.ClientTest do
       Arca.Usage.invalidate(Sanctum.Context.actor(anonymous))
 
       assert {:error, message} =
-               Compendium.Provider.handle("component", anonymous, %{
+               Compendium.Provider.handle("entry", anonymous, %{
                  "action" => "pull",
                  "reference" => "#{ctx.registry}/#{@repo}:1.0.0"
                })
@@ -485,7 +536,7 @@ defmodule Compendium.OCI.ClientTest do
   # yanked one: the registry's REST answer names it, served here by the
   # same stub as the OCI store.
   describe "a pull that names no version" do
-    @repo "alice/reagents/pinned"
+    @repo "alice/r/pinned"
 
     setup :start_registry
 
@@ -498,22 +549,22 @@ defmodule Compendium.OCI.ClientTest do
     defp port_of(ctx), do: ctx.registry |> String.split(":") |> List.last()
 
     defp pull_ref(ctx, reference) do
-      Compendium.Provider.handle("component", ctx, %{
+      Compendium.Provider.handle("entry", ctx, %{
         "action" => "pull",
         "reference" => reference
       })
     end
 
     # The answer a pull of `version` gives an anonymous caller: the
-    # fixture's own WASM layer and the manifest served under that tag.
+    # fixture's own component and the manifest served under that tag.
     defp pulled(ctx, version) do
       %{
         status: "pulled",
-        component_ref: "reagent:alice.pinned:#{version}",
+        entry_ref: "r:alice.pinned:#{version}",
         digest: ctx.wasm_digest,
         manifest_digest: Prima.Digest.sha256(manifest_of(ctx.agent, version)),
         size: byte_size(ctx.wasm),
-        type: "reagent",
+        kind: "r",
         source: Compendium.Source.oci(),
         auth_note:
           "You are pulling anonymously from #{ctx.registry}. Private components will not " <>
@@ -526,17 +577,17 @@ defmodule Compendium.OCI.ClientTest do
       allow(ctx.agent, [:anonymous])
       anonymous = caller("oci_newest")
 
-      assert pull_ref(anonymous, "reagent:alice.pinned:1.0.0") == {:ok, pulled(ctx, "1.0.0")}
+      assert pull_ref(anonymous, "r:alice.pinned:1.0.0") == {:ok, pulled(ctx, "1.0.0")}
 
       publish(ctx.agent, "1.1.0")
       newest_eligible(ctx.agent, "1.1.0")
       _ = requests(ctx.agent)
 
-      assert pull_ref(anonymous, "reagent:alice.pinned") == {:ok, pulled(ctx, "1.1.0")}
+      assert pull_ref(anonymous, "r:alice.pinned") == {:ok, pulled(ctx, "1.1.0")}
 
       assert [
-               {"GET", "/v1/components/reagent/alice/pinned", nil},
-               {"GET", "/v2/alice/reagents/pinned/manifests/1.1.0", nil} | _
+               {"GET", "/v1/entries/alice/r/pinned", nil},
+               {"GET", "/v2/alice/r/pinned/manifests/1.1.0", nil} | _
              ] = requests(ctx.agent)
     end
 
@@ -549,7 +600,7 @@ defmodule Compendium.OCI.ClientTest do
       publish(ctx.agent, "1.1.0")
       newest_eligible(ctx.agent, "1.0.0")
 
-      assert pull_ref(anonymous, "reagent:alice.pinned") == {:ok, pulled(ctx, "1.0.0")}
+      assert pull_ref(anonymous, "r:alice.pinned") == {:ok, pulled(ctx, "1.0.0")}
 
       refute Enum.any?(requests(ctx.agent), fn {_method, path, _auth} ->
                String.ends_with?(path, "/manifests/1.1.0")
@@ -569,12 +620,12 @@ defmodule Compendium.OCI.ClientTest do
       allow(ctx.agent, ["Bearer tok_alice"])
       newest_eligible(ctx.agent, "1.0.0")
 
-      assert pull_ref(member, "reagent:alice.pinned") ==
+      assert pull_ref(member, "r:alice.pinned") ==
                {:ok, Map.delete(pulled(ctx, "1.0.0"), :auth_note)}
 
       assert [
-               {"GET", "/v1/components/reagent/alice/pinned", "Bearer tok_alice"},
-               {"GET", "/v2/alice/reagents/pinned/manifests/1.0.0", "Bearer tok_alice"} | _
+               {"GET", "/v1/entries/alice/r/pinned", "Bearer tok_alice"},
+               {"GET", "/v2/alice/r/pinned/manifests/1.0.0", "Bearer tok_alice"} | _
              ] = requests(ctx.agent)
     end
 
@@ -584,7 +635,7 @@ defmodule Compendium.OCI.ClientTest do
       for named <- ["latest", "1.2.3.4"] do
         newest_eligible(ctx.agent, named)
 
-        assert {:error, refusal} = pull_ref(caller("oci_not_a_version"), "reagent:alice.pinned")
+        assert {:error, refusal} = pull_ref(caller("oci_not_a_version"), "r:alice.pinned")
 
         assert refusal == %Prima.Refusal{
                  class: :unavailable,
@@ -595,22 +646,22 @@ defmodule Compendium.OCI.ClientTest do
                      "mismatch. Check for updates."
                }
 
-        assert [{"GET", "/v1/components/reagent/alice/pinned", nil}] = requests(ctx.agent)
+        assert [{"GET", "/v1/entries/alice/r/pinned", nil}] = requests(ctx.agent)
       end
     end
 
-    test "a component with no eligible release pulls nothing", ctx do
+    test "an entry with no eligible release pulls nothing", ctx do
       allow(ctx.agent, [:anonymous])
 
-      assert {:error, reason} = pull_ref(caller("oci_none"), "reagent:alice.pinned")
+      assert {:error, reason} = pull_ref(caller("oci_none"), "r:alice.pinned")
 
       assert Prima.Refusal.classify(reason) == %Prima.Refusal{
                class: :not_found,
-               reason: {:not_found, "Release", "reagent:alice.pinned"},
-               message: "Release not found: reagent:alice.pinned"
+               reason: {:not_found, "Release", "r:alice.pinned"},
+               message: "Release not found: r:alice.pinned"
              }
 
-      assert [{"GET", "/v1/components/reagent/alice/pinned", nil}] = requests(ctx.agent)
+      assert [{"GET", "/v1/entries/alice/r/pinned", nil}] = requests(ctx.agent)
     end
   end
 
@@ -618,7 +669,7 @@ defmodule Compendium.OCI.ClientTest do
   # Signed pulls
   # ============================================================================
 
-  # With signed pulls required, a pull stores a component only when cosign
+  # With signed pulls required, a pull stores an entry only when cosign
   # verified the manifest the pull fetched: cosign is asked about
   # `<registry>/<repository>@<digest>` with the digest the pull stores, and
   # its answer must name that digest. A keyless verification records no
@@ -626,7 +677,7 @@ defmodule Compendium.OCI.ClientTest do
   # stand-in cosign is a script under the test's own directory, named by the
   # sigstore config.
   describe "signed pulls" do
-    @repo "alice/reagents/pinned"
+    @repo "alice/r/pinned"
 
     setup :start_registry
 
@@ -656,7 +707,7 @@ defmodule Compendium.OCI.ClientTest do
       assert pin == ctx.pin
       assert asked(ctx) == ["#{ctx.registry}/#{@repo}@#{ctx.pin}"]
 
-      assert {:ok, component} = Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice")
+      assert {:ok, component} = Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice", "r")
       assert component.signature_verified == true
       # The answer's annotations claim a subject and issuer; a keyless
       # verification records neither.
@@ -680,7 +731,7 @@ defmodule Compendium.OCI.ClientTest do
       assert asked(ctx) == ["#{ctx.registry}/#{@repo}@#{ctx.pin}"]
 
       fingerprint = :sha256 |> :crypto.hash(File.read!(key)) |> Base.encode16(case: :lower)
-      assert {:ok, component} = Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice")
+      assert {:ok, component} = Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice", "r")
       assert component.signature_verified == true
       assert component.signer_identity == "key:sha256:" <> fingerprint
       assert component.signer_issuer == "key"
@@ -735,7 +786,9 @@ defmodule Compendium.OCI.ClientTest do
 
       assert {:error, message} = Client.pull(ctx.a, ctx.tag_ref)
       assert message =~ "different manifest digest"
-      assert {:error, :not_found} = Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice")
+
+      assert {:error, :not_found} =
+               Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice", "r")
     end
 
     @tag :capture_log
@@ -767,18 +820,18 @@ defmodule Compendium.OCI.ClientTest do
     end
   end
 
-  # What a run of a pulled component is answered at admission
+  # What a run of a pulled reagent is answered at admission
   # (`Opus.Admission`), entered as a client's `/mcp` tool call is
   # (`Sanctum.Gate.call_external/3`), from the row the pull recorded: with
   # signed pulls required, a row that records no verified signature is
   # refused, whenever it was pulled; a pinned signer must be the one the
   # row records, and a keyless verification records none.
   describe "signed pulls at admission" do
-    @repo "alice/reagents/pinned"
-    @run_ref "reagent:alice.pinned:1.0.0"
-    @refused "Execution failed: The component's signature could not be verified; " <>
+    @repo "alice/r/pinned"
+    @run_ref "r:alice.pinned:1.0.0"
+    @refused "Execution failed: The entry's signature could not be verified; " <>
                "signed pulls are required."
-    @pin_refused "Execution failed: The component's signer is not the one this run pins."
+    @pin_refused "Execution failed: The entry's signer is not the one this run pins."
 
     setup :start_registry
 
@@ -797,7 +850,7 @@ defmodule Compendium.OCI.ClientTest do
       {:ok, cosign_dir: dir, tag_ref: "#{ctx.registry}/#{@repo}:1.0.0"}
     end
 
-    # The person's grant to the pulled component through the consent walk,
+    # The person's grant to the pulled reagent through the consent walk,
     # as they make it, admitting runs over `/mcp`.
     defp consent!(ctx) do
       person = Sanctum.TestContext.via(ctx.a, :prism)
@@ -845,15 +898,15 @@ defmodule Compendium.OCI.ClientTest do
     defp completed?(_answer), do: false
 
     @tag :capture_log
-    test "a component pulled unsigned before signed pulls were required is refused", ctx do
+    test "a reagent pulled unsigned before signed pulls were required is refused", ctx do
       # cosign finds no signature over the pulled manifest; with the
-      # setting off the pull stores the component unverified.
+      # setting off the pull stores the reagent unverified.
       cosign(ctx, signs: "sha256:" <> String.duplicate("1", 64))
       assert {:ok, _} = Client.pull(ctx.a, ctx.tag_ref)
       consent!(ctx)
 
       assert {:ok, %{source: "oci", signature_verified: false}} =
-               Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice")
+               Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice", "r")
 
       assert completed?(run(ctx))
 
@@ -893,7 +946,7 @@ defmodule Compendium.OCI.ClientTest do
     end
 
     @tag :capture_log
-    test "a component whose signature did not verify is refused", ctx do
+    test "a reagent whose signature did not verify is refused", ctx do
       # A signature over another manifest: cosign's answer names a digest
       # the pull did not fetch.
       cosign(ctx, answers: "sha256:" <> String.duplicate("0", 64))
@@ -901,7 +954,7 @@ defmodule Compendium.OCI.ClientTest do
       consent!(ctx)
 
       assert {:ok, %{source: "oci", signature_verified: false}} =
-               Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice")
+               Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice", "r")
 
       assert completed?(run(ctx))
 
@@ -931,13 +984,13 @@ defmodule Compendium.OCI.ClientTest do
     end
 
     @tag :capture_log
-    test "a keyless-verified component runs unpinned and refuses any pin", ctx do
+    test "a keyless-verified reagent runs unpinned and refuses any pin", ctx do
       cosign(ctx, signs: ctx.pin)
       assert {:ok, _} = Client.pull(ctx.a, ctx.tag_ref)
       consent!(ctx)
 
       assert {:ok, %{signature_verified: true, signer_identity: nil}} =
-               Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice")
+               Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice", "r")
 
       for required <- [false, true] do
         Prima.Test.Env.put_app_env(:cyfr, :require_signed_pulls, required)
@@ -960,14 +1013,18 @@ defmodule Compendium.OCI.ClientTest do
 
     Application.put_env(:arca, :base_path, test_dir)
 
-    # The reagent guest: a pull that gets as far as storing it stores it.
+    # The guest reagent and its WIT folder: a pull that gets as far as
+    # storing it stores it.
     wasm = Cyfr.Test.Guests.wasm(:reagent)
-    {manifest_json, wasm_digest} = manifest_fixture(wasm)
+    wit = wit_layer()
+    {manifest_json, wasm_digest} = manifest_fixture(wasm, wit)
     pin = Prima.Digest.sha256(manifest_json)
 
     blobs = %{
       Prima.Digest.sha256(config_fixture()) => config_fixture(),
-      wasm_digest => wasm
+      wasm_digest => wasm,
+      Prima.Digest.sha256(functions_fixture()) => functions_fixture(),
+      Prima.Digest.sha256(wit) => wit
     }
 
     agent = start_supervised!({Agent, fn -> registry_state(manifest_json, blobs) end})
@@ -1002,6 +1059,7 @@ defmodule Compendium.OCI.ClientTest do
      anonymous: caller("oci_entitle_anonymous"),
      wasm: wasm,
      wasm_digest: wasm_digest,
+     wit: wit,
      manifest: manifest_json,
      pin: pin,
      ref: %Reference{registry: registry, repository: @repo, tag: "1.0.0"}}
@@ -1187,10 +1245,10 @@ defmodule Compendium.OCI.ClientTest do
   end
 
   defp config_fixture(version \\ "1.0.0"),
-    do: Jason.encode!(%{"name" => "pinned", "version" => version, "type" => "reagent"})
+    do: Jason.encode!(%{"name" => "pinned", "version" => version})
 
   # Publishes `version` beside 1.0.0: its own manifest under its tag and
-  # the same WASM layer under its own config. The OCI store keeps the tag
+  # the same reagent layers under its own config. The OCI store keeps the tag
   # whatever the registry later says of the release.
   defp publish(agent, version) do
     config = config_fixture(version)
@@ -1222,45 +1280,75 @@ defmodule Compendium.OCI.ClientTest do
   defp manifest_of(agent, tag),
     do: Agent.get(agent, &Map.get(&1.manifests, tag, &1.manifest))
 
-  # The reagent guest, told apart from another by a custom section named
+  # The guest reagent, told apart from another by a custom section named
   # `tag` after its last section.
   defp wasm_module(tag) do
     Cyfr.Test.Guests.wasm(:reagent) <> <<0, byte_size(tag) + 1, byte_size(tag)>> <> tag
   end
 
-  # The component's config blob and its WASM layer, in the blob cache.
-  defp put_blobs(wasm_digest, wasm) do
+  # The guest's WIT folder as a reagent's WIT layer. Its tar records when
+  # it was made, so a test makes it once and serves those bytes.
+  defp wit_layer do
+    {:ok, layer} =
+      Compendium.Archive.create_tar_gz(
+        for {["wit" | segments], bytes} <- Cyfr.Test.Guests.unit_files(:reagent),
+            do: {String.to_charlist(Path.join(segments)), bytes}
+      )
+
+    layer
+  end
+
+  # A reagent's functions layer. A pull does not read it: registration
+  # derives the functions from the component and its WIT folder.
+  defp functions_fixture, do: ~s([{"name":"api#run"}])
+
+  # The reagent's config blob, its component and its WIT layer, in the
+  # blob cache.
+  defp put_blobs(wasm_digest, wasm, wit) do
     :ok = Cache.put_blob(Prima.Digest.sha256(config_fixture()), config_fixture())
+    :ok = Cache.put_blob(Prima.Digest.sha256(wit), wit)
     Cache.put_blob(wasm_digest, wasm)
   end
 
-  # Minimal OCI image manifest wrapping the given bytes as a reagent WASM
-  # layer. Returns {manifest_json, wasm_layer_digest}.
-  defp manifest_fixture(wasm_bytes) do
-    config = config_fixture()
-    wasm_digest = Prima.Digest.sha256(wasm_bytes)
-
+  # A reagent's OCI image manifest: the given component, the functions
+  # fixture and the given WIT layer. Returns {manifest_json,
+  # wasm_layer_digest}.
+  defp manifest_fixture(wasm_bytes, wit_bytes) do
     manifest =
       Jason.encode!(%{
         "schemaVersion" => 2,
         "mediaType" => "application/vnd.oci.image.manifest.v1+json",
-        "artifactType" => "application/vnd.cyfr.component.v1",
-        "config" => %{
-          "mediaType" => "application/vnd.cyfr.manifest.v1+json",
-          "size" => byte_size(config),
-          "digest" => Prima.Digest.sha256(config)
-        },
+        "artifactType" => "application/vnd.cyfr.entry.v1",
+        "config" => descriptor("application/vnd.cyfr.manifest.v1+json", config_fixture()),
         "layers" => [
-          %{
-            "mediaType" => "application/vnd.cyfr.reagent.v1+wasm",
-            "size" => byte_size(wasm_bytes),
-            "digest" => wasm_digest
-          }
+          descriptor("application/vnd.cyfr.reagent.v1+wasm", wasm_bytes),
+          descriptor("application/vnd.cyfr.functions.v1+json", functions_fixture()),
+          descriptor("application/vnd.cyfr.wit.v1.tar+gzip", wit_bytes)
         ],
         "annotations" => %{}
       })
 
-    {manifest, wasm_digest}
+    {manifest, Prima.Digest.sha256(wasm_bytes)}
+  end
+
+  defp descriptor(media_type, bytes),
+    do: %{
+      "mediaType" => media_type,
+      "size" => byte_size(bytes),
+      "digest" => Prima.Digest.sha256(bytes)
+    }
+
+  # Serves the manifest with its layers replaced by `fun`'s answer.
+  defp serve_layers(agent, fun) do
+    Agent.update(agent, fn state ->
+      manifest =
+        state.manifest
+        |> Jason.decode!()
+        |> Map.update!("layers", fun)
+        |> Jason.encode!()
+
+      %{state | manifest: manifest}
+    end)
   end
 
   # Tiny HTTP responder: answers every request on the listen socket with a

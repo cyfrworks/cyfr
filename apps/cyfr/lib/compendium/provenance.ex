@@ -258,18 +258,28 @@ defmodule Compendium.Provenance do
   A seed tree that cannot be listed answers `{:error, term}`, never an
   empty catalog — "ships nothing" during an outage would read as
   `superseded: false` on every row and misroute scaffold's shipped-name
-  refusal.
+  refusal. A kind that is not an entry kind's letter is refused
+  `{:error, {:invalid_kind, sentence}}`: it names no seed directory, and an
+  empty catalog would read as "ships nothing".
   """
   @spec shipped_versions(String.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
   def shipped_versions(kind, name) when is_binary(kind) and is_binary(name) do
     prefix = seed_path(ComponentPath.name_dir(kind, ComponentPath.default_publisher(), name))
 
-    with {:ok, entries} <- Arca.list_typed(Prima.Actor.system(), prefix) do
+    with :ok <- valid_kind(kind),
+         {:ok, entries} <- Arca.list_typed(Prima.Actor.system(), prefix) do
       {:ok, sort_versions_desc(for {version, :dir} <- entries, do: version)}
     end
   end
 
   defp sort_versions_desc(versions), do: Compendium.Semver.sort_desc(versions)
+
+  defp valid_kind(kind) do
+    case Prima.ComponentRef.validate_kind(kind) do
+      :ok -> :ok
+      {:error, sentence} -> {:error, {:invalid_kind, sentence}}
+    end
+  end
 
   @doc """
   The release digest of the reagent the seed ships at this atom-keyed

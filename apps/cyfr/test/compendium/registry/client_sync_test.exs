@@ -421,8 +421,11 @@ defmodule Compendium.Registry.ClientSyncTest do
 
       # The test guest and its WIT folder: a pull that gets as far as
       # storing it registers it.
-      wasm = Cyfr.Test.Guests.wasm()
-      {:ok, wit} = Compendium.Archive.create_tar_gz(wit_entries(Cyfr.Test.Guests.wit_files()))
+      wasm = Cyfr.Test.Guests.wasm(:reagent)
+
+      {:ok, wit} =
+        Compendium.Archive.create_tar_gz(wit_entries(Cyfr.Test.Guests.unit_files(:reagent)))
+
       functions = Jason.encode!([])
       config = Jason.encode!(%{"name" => name, "version" => "1.0.0"})
       manifest = manifest_json(config, wasm, functions, wit)
@@ -551,8 +554,13 @@ defmodule Compendium.Registry.ClientSyncTest do
     })
   end
 
+  # A WIT layer's entries: the folder's files, relative to `wit/`.
   defp wit_entries(files),
-    do: for({segments, bytes} <- files, do: {String.to_charlist(Path.join(segments)), bytes})
+    do:
+      for(
+        {["wit" | segments], bytes} <- files,
+        do: {String.to_charlist(Path.join(segments)), bytes}
+      )
 
   describe "a refusal names the configured registry" do
     setup :point_at_stub

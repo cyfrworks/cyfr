@@ -28,13 +28,14 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     {:ok, ctx: Sanctum.TestContext.local(:api)}
   end
 
+  # A local reagent `name` at `version`: the test guest and its WIT folder.
   defp publish!(ctx, name, version) do
+    wit = Cyfr.Test.Guests.unit_files(:reagent)
+
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: name,
-        version: version,
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(ctx, @wasm, %{name: name, version: version},
+        unit_files: wit
+      )
 
     component
   end
@@ -76,7 +77,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
   test "removing the last version revokes profiles and keeps consent history",
        %{ctx: ctx} do
     publish!(ctx, "cascade-target", "1.0.0")
-    name_ref = "reagent:local.cascade-target"
+    name_ref = "r:local.cascade-target"
     {profile_id, consent} = seed_profile!(ctx, name_ref)
 
     {:ok, entry} =
@@ -87,7 +88,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
         destination: %{"hosts" => ["api.example.com"]}
       })
 
-    {:ok, _} = Compendium.Registry.delete(ctx, "cascade-target", "1.0.0", "local")
+    {:ok, _} = Compendium.Registry.delete(ctx, "cascade-target", "1.0.0", "local", "r")
 
     {:ok, profile} = Arca.ProfileStorage.get(Sanctum.Context.actor(ctx), profile_id)
     assert profile.status == "revoked"
@@ -96,33 +97,32 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     # Consents are insert-only history — the revoked status is the gate.
     assert Arca.Repo.get(Arca.Schemas.Consent, consent.id)
 
-    # Vault entries are the operator's and outlive the component.
+    # Vault entries are the operator's and outlive the reagent.
     assert {:ok, %{status: "active"}} =
              Arca.VaultStorage.get(Sanctum.Context.actor(ctx), entry.id)
   end
 
-  test "a webhook pointed at the removed component is disabled", %{ctx: ctx} do
+  test "a webhook pointed at the removed reagent is disabled", %{ctx: ctx} do
     publish!(ctx, "cascade-hooked", "1.0.0")
 
-    profile =
-      Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "reagent:local.cascade-hooked:1.0.0")
+    profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.cascade-hooked:1.0.0")
 
     {:ok, _} =
       Sanctum.TestContext.create_webhook(ctx, %{
         name: "cascade-hook",
         replay_protection: "none",
-        target_ref: "reagent:local.cascade-hooked:1.0.0",
+        target_ref: "r:local.cascade-hooked:1.0.0",
         profile_id: profile
       })
 
-    {:ok, _} = Compendium.Registry.delete(ctx, "cascade-hooked", "1.0.0", "local")
+    {:ok, _} = Compendium.Registry.delete(ctx, "cascade-hooked", "1.0.0", "local", "r")
 
     {:ok, live} = Arca.WebhookStorage.list_webhooks(Sanctum.Context.actor(ctx))
 
     refute Enum.any?(live, &(&1.name == "cascade-hook"))
   end
 
-  test "a schedule of the removed component is removed and announced as removed, once",
+  test "a schedule of the removed reagent is removed and announced as removed, once",
        %{ctx: ctx} do
     publish!(ctx, "cascade-timed", "1.0.0")
     actor = Sanctum.Context.actor(ctx)
@@ -133,8 +133,8 @@ defmodule Compendium.RegistryRemoveCascadeTest do
         athanor_id: ctx.athanor_id,
         name: "cascade-nightly",
         cron_expression: "0 3 * * *",
-        reference: "reagent:local.cascade-timed",
-        resolved_reference: "reagent:local.cascade-timed:1.0.0",
+        reference: "r:local.cascade-timed",
+        resolved_reference: "r:local.cascade-timed:1.0.0",
         profile_id: "prof-cascade-timed",
         next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
         cap: 0
@@ -143,7 +143,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     id = schedule.id
     :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.schedules(actor))
 
-    {:ok, _} = Compendium.Registry.delete(ctx, "cascade-timed", "1.0.0", "local")
+    {:ok, _} = Compendium.Registry.delete(ctx, "cascade-timed", "1.0.0", "local", "r")
 
     assert {:ok, %{status: "deleted"}} = Arca.CronSchedule.get(actor, id)
 
@@ -168,15 +168,15 @@ defmodule Compendium.RegistryRemoveCascadeTest do
   test "removing one of several versions cascades nothing", %{ctx: ctx} do
     publish!(ctx, "cascade-multi", "1.0.0")
     publish!(ctx, "cascade-multi", "1.0.1")
-    {profile_id, _} = seed_profile!(ctx, "reagent:local.cascade-multi")
+    {profile_id, _} = seed_profile!(ctx, "r:local.cascade-multi")
 
-    {:ok, _} = Compendium.Registry.delete(ctx, "cascade-multi", "1.0.0", "local")
+    {:ok, _} = Compendium.Registry.delete(ctx, "cascade-multi", "1.0.0", "local", "r")
 
     {:ok, profile} = Arca.ProfileStorage.get(Sanctum.Context.actor(ctx), profile_id)
     assert profile.status == "active"
   end
 
-  describe "a feed of the removed component" do
+  describe "a feed of the removed reagent" do
     @keys [
       {Arca.ControlPlane, :standing},
       {Arca.ControlPlane, :generation},
@@ -184,15 +184,10 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     ]
 
     test "is removed with it", %{ctx: ctx} do
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-          name: "cascade-feed",
-          version: "1.0.0",
-          type: "catalyst"
-        })
+      publish!(ctx, "cascade-feed", "1.0.0")
 
       feed = feed!(ctx, "cascade-feed")
-      {:ok, _} = Compendium.Registry.delete(ctx, "cascade-feed", "1.0.0", "local")
+      {:ok, _} = Compendium.Registry.delete(ctx, "cascade-feed", "1.0.0", "local", "r")
 
       assert {:error, :not_found} =
                Arca.CronSchedule.get_feed(Sanctum.Context.actor(ctx), feed.id)
@@ -200,12 +195,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
 
     test "whose removal is refused is logged by its id and reason, and the uninstall completes",
          %{ctx: ctx} do
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-          name: "cascade-fenced",
-          version: "1.0.0",
-          type: "catalyst"
-        })
+      publish!(ctx, "cascade-fenced", "1.0.0")
 
       slot = claimant!()
       feed = feed!(ctx, "cascade-fenced")
@@ -218,15 +208,16 @@ defmodule Compendium.RegistryRemoveCascadeTest do
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
-          assert {:ok, _} = Compendium.Registry.delete(ctx, "cascade-fenced", "1.0.0", "local")
+          assert {:ok, _} =
+                   Compendium.Registry.delete(ctx, "cascade-fenced", "1.0.0", "local", "r")
         end)
 
       assert log =~ "registration #{feed.id} was not removed: not_owner"
       refute log =~ "cascade-secret-arg"
       refute log =~ "Cascade feed label"
 
-      # The component is gone; the feed outlives it, and is said.
-      assert {:error, _} = Compendium.Registry.get(ctx, "cascade-fenced", "1.0.0", "local")
+      # The reagent is gone; the feed outlives it, and is said.
+      assert {:error, _} = Compendium.Registry.get(ctx, "cascade-fenced", "1.0.0", "local", "r")
 
       assert {:ok, %{status: "active"}} =
                Arca.CronSchedule.get_feed(Sanctum.Context.actor(ctx), feed.id)
@@ -238,8 +229,8 @@ defmodule Compendium.RegistryRemoveCascadeTest do
       Prima.Feed.Binding.validate(%{
         "name" => name,
         "label" => "Cascade feed label",
-        "reference" => "catalyst:local.#{name}",
-        "operation" => "quote",
+        "reference" => "r:local.#{name}",
+        "function" => "api#run",
         "args" => %{"key" => "cascade-secret-arg"},
         "interval_minutes" => 60,
         "result_shape" => %{"type" => "json"},
@@ -249,7 +240,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     {:ok, feed} =
       Arca.CronSchedule.create_feed(Sanctum.Context.actor(ctx), %{
         binding: binding,
-        resolved_reference: "catalyst:local.#{name}:1.0.0",
+        resolved_reference: "r:local.#{name}:1.0.0",
         profile_id: "prof_cascade",
         cap: 1_000
       })
@@ -282,9 +273,9 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     slot
   end
 
-  # The slot taken over the moment the component's row is deleted, in the
+  # The slot taken over the moment the reagent's row is deleted, in the
   # deleting process: after the version's bytes are removed, before the
-  # removal reaches the component's registrations.
+  # removal reaches the reagent's registrations.
   defp take_over_at_row_delete!(slot) do
     test = self()
     handler = "cascade-takeover-#{System.unique_integer([:positive])}"
@@ -294,7 +285,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
       handler,
       [:arca, :repo, :query],
       fn _event, _measurements, meta, _config ->
-        if self() == test and meta[:source] == "components" and is_binary(meta[:query]) and
+        if self() == test and meta[:source] == "entries" and is_binary(meta[:query]) and
              String.starts_with?(meta[:query], "DELETE") do
           :telemetry.detach(handler)
           take_over!(slot)
@@ -314,14 +305,36 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     :ok
   end
 
-  test "an unrelated component's profile is untouched", %{ctx: ctx} do
+  test "an unrelated reagent's profile is untouched", %{ctx: ctx} do
     publish!(ctx, "cascade-a", "1.0.0")
     publish!(ctx, "cascade-b", "1.0.0")
-    {other_id, _} = seed_profile!(ctx, "reagent:local.cascade-b")
+    {other_id, _} = seed_profile!(ctx, "r:local.cascade-b")
 
-    {:ok, _} = Compendium.Registry.delete(ctx, "cascade-a", "1.0.0", "local")
+    {:ok, _} = Compendium.Registry.delete(ctx, "cascade-a", "1.0.0", "local", "r")
 
     {:ok, profile} = Arca.ProfileStorage.get(Sanctum.Context.actor(ctx), other_id)
     assert profile.status == "active"
+  end
+
+  test "deleting a reagent leaves the tincture of its name and version", %{ctx: ctx} do
+    publish!(ctx, "cascade-twin", "1.0.0")
+
+    tincture =
+      Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "cascade-twin", "1.0.0",
+        manifest: %{"name" => "cascade-twin", "version" => "1.0.0", "tincture" => %{}},
+        files: [{"index.html", "<p>twin</p>"}]
+      )
+
+    {:ok, _} = Compendium.Registry.register_from_arca(ctx, tincture)
+
+    {:ok, _} = Compendium.Registry.delete(ctx, "cascade-twin", "1.0.0", "local", "r")
+
+    assert {:error, :not_found} =
+             Compendium.Registry.get(ctx, "cascade-twin", "1.0.0", "local", "r")
+
+    assert {:ok, %{kind: "t"}} =
+             Compendium.Registry.get(ctx, "cascade-twin", "1.0.0", "local", "t")
+
+    assert Arca.Test.UnitFixtures.unit_exists?(ctx, tincture, "index.html")
   end
 end
