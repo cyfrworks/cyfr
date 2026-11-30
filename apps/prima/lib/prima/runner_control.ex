@@ -194,13 +194,13 @@ defmodule Prima.RunnerControl do
     {"engine.authority_entered", [], [execution_id: :string, reference: :string]},
     {"http.request", [duration_ms: :integer, system_time: :integer],
      [
-       component_ref: :string,
+       entry_ref: :string,
        method: :string,
        hostname: :string,
        status: {:one_of, ~w(response_too_large timeout error), :http_status}
      ]},
     {"storage.call", [duration_ms: :integer],
-     [component_ref: :string, action: :string, status: {:one_of, ~w(ok error)}]},
+     [entry_ref: :string, action: :string, status: {:one_of, ~w(ok error)}]},
     {"mcp_tool.call", [duration_ms: :integer],
      [execution_id: :string, tool_action: :string, status: {:one_of, ~w(ok error)}]},
     {"invoke.run", [duration_ms: :integer], [parent_execution_id: :string]},
