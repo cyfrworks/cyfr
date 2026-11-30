@@ -61,14 +61,15 @@ defmodule Sanctum.TenantScopeSSOTTest do
     end
 
     test "Webhook create/get/list work", %{ctx: ctx} do
-      Sanctum.Test.ComponentHelpers.register_test_component("h", "1.0.0", "formula", %{}, ctx)
-      profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "f:local.h")
+      Sanctum.Test.ComponentHelpers.register_test_component("h", "1.0.0", "r", %{}, ctx)
+      profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.h")
 
       {:ok, %{name: "h1"}} =
         Sanctum.TestContext.create_webhook(ctx, %{
           name: "h1",
           replay_protection: "none",
-          target_ref: "f:local.h",
+          target_ref: "r:local.h",
+          function: "api#on-push",
           profile_id: profile
         })
 

@@ -120,7 +120,7 @@ defmodule Emissary.Web.CanvasController do
   defp canvas_version(ctx, %{publisher: publisher, name: name, version: version}, digest) do
     with :ok <- Prima.ComponentRef.validate_ref_parts(publisher, name),
          :ok <- Prima.ComponentRef.validate_version(version) do
-      reference = Prima.ComponentRef.build("tincture", publisher, name, version)
+      reference = Prima.ComponentRef.build("t", publisher, name, version)
 
       case Compendium.inspect_component(ctx, reference) do
         {:ok, %{"release_digest" => ^digest} = row} ->
@@ -131,7 +131,7 @@ defmodule Emissary.Web.CanvasController do
             {:ok,
              %{
                reference: [publisher, name, version],
-               segments: Prima.ComponentPath.version_dir("tincture", publisher, name, version),
+               segments: Prima.ComponentPath.version_dir("t", publisher, name, version),
                manifest: manifest,
                entry: entry
              }}

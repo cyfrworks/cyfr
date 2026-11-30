@@ -4,14 +4,14 @@
 defmodule Sanctum.Consent.ShapeDiff do
   @moduledoc """
   What changed between the consent an operator approved and what the
-  component now asks for — the `shape_diff` a `consent_required` carries
+  source now asks for — the `shape_diff` a `consent_required` carries
   so the delta sheet can show a difference instead of a whole sheet.
 
   Granted capabilities come from the head consent's blob (the source
   node's `@ingress` edge, and for a dependency an edge into it — what the
   operator actually approved, after any narrowing they chose), live ones
-  from the component's ask today. Every node of the closure is compared,
-  each entry naming its `node`: the source's ref for the app's own, a
+  from the source's ask today. Every node of the closure is compared,
+  each entry naming its `node`: the source's ref for the source's own, a
   dependency's ref for that dependency's. A dependency the head never held
   is one entry per field it asks for, `new: true`, `added` holding all it
   asks and `removed` empty; one a release dropped is one entry per field
@@ -25,10 +25,10 @@ defmodule Sanctum.Consent.ShapeDiff do
   (`Prima.ComponentPath.path_granted?/2`), such as a sub-folder the person
   picked inside a folder still asked for, or a host a still-asked domain
   pattern admits (`Prima.Network.domain_allowed?/2`), is not among them.
-  `added` is not only what the component newly asks for: a value the
+  `added` is not only what the source newly asks for: a value the
   person narrowed away is in it too, since the head does not grant it, so
   a renderer words it as "asks for what your grant does not give", never
-  as the component widening. Egress reaches nothing but a domain
+  as the source widening. Egress reaches nothing but a domain
   (a request is admitted by its host first), so on a node
   whose ask names no domain a method, scheme or private range the head
   does not grant is no value it leaves out, and is not in `added`: the ask
@@ -43,11 +43,11 @@ defmodule Sanctum.Consent.ShapeDiff do
   (`destination <scheme>://<hosts><paths>`) and value names (`value
   <name>`) the live block and the head's edge hold, never a value, and
   `need` names the need the live block provides for that dependency when
-  it names exactly one (the head's blob names none). It is the app's own
-  configuration, read from the app's manifest and the app's edges, so its
+  it names exactly one (the head's blob names none). It is the source's own
+  configuration, read from the source's manifest and the source's edges, so its
   `node` is the source's.
 
-  The app's own entries come first, then each dependency's by its ref.
+  The source's own entries come first, then each dependency's by its ref.
 
   Explains the loader's decision without changing it. A derivation failure
   returns an empty diff; a closure that cannot be resolved compares the
@@ -333,7 +333,7 @@ defmodule Sanctum.Consent.ShapeDiff do
   # Whether the live ask still covers a value the head grants, as the
   # value's enforcement point reads the ask: a path a picker chose inside a
   # folder the ask still names, or a host inside a domain pattern it still
-  # names, is no value the component stopped asking for.
+  # names, is no value the node stopped asking for.
   defp covered?("storage.paths", path, live), do: Prima.ComponentPath.path_granted?(path, live)
   defp covered?("egress.domains", host, live), do: Prima.Network.domain_allowed?(host, live)
   defp covered?(_capability, _value, _live), do: false

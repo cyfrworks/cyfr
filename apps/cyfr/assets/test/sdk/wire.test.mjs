@@ -18,6 +18,7 @@ import {
   VERBS,
   CANVAS_VERBS,
   VERSION,
+  SUBJECT_KINDS,
   bearer,
   dataPath,
   decodeAnswer,
@@ -25,6 +26,10 @@ import {
   decodeConnectionMessage,
   decodeShellMessage,
   decodeToFrame,
+  isFunctionName,
+  isReagentRef,
+  isRequest,
+  isSubject,
   publicIdentity,
   request,
   shellMessage,
@@ -37,10 +42,12 @@ import {
 // too: its shell, shell_invalid and canvas sections are held here.
 import {credentialOf, fixture} from "./support.mjs"
 
-// The tincture URL grammar `Prima.TinctureWire`'s test reads too.
-const tinctureUrls = JSON.parse(
+// The reference grammar and the tincture URL grammar, which Prima's and the
+// CLI's tests read too.
+const references = JSON.parse(
   readFileSync(new URL("../../../../../tests/fixtures/component_refs.json", import.meta.url), "utf8")
-).tincture_urls
+)
+const tinctureUrls = references.tincture_urls
 
 describe("the wire agrees with the fixture", () => {
   test("version, bearer header and routes", () => {
@@ -55,7 +62,7 @@ describe("the wire agrees with the fixture", () => {
   test("every request body is the one the SDK builds, under the fixture's bearer", () => {
     for (const {kind, headers, body} of fixture.requests) {
       const fields =
-        kind === "invoke" ? {ref: body.ref, operation: body.operation, args: body.args} : {operation: body.operation, args: body.args}
+        kind === "invoke" ? {ref: body.ref, function: body.function, args: body.args} : {operation: body.operation, args: body.args}
 
       assert.deepEqual(request(kind, fields), body, kind)
       assert.equal(bearer(credentialOf(headers.authorization)), headers.authorization)
@@ -86,11 +93,58 @@ describe("the wire agrees with the fixture", () => {
   })
 })
 
+describe("an entry's reference and a function's name", () => {
+  const [{message: openMessage}] = fixture.shell.filter(({verb}) => verb === "open")
+  const opens = (ref) => decodeShellMessage({...openMessage, args: {...openMessage.args, ref}}).ok
+  const grants = (ref) => isRequest("grant", {ref})
+
+  test("one pattern reads the kind's letter: invoke takes r, open takes t, a grant either", () => {
+    assert.equal(isReagentRef("r:local.x:1.0.0"), true)
+    for (const ref of ["c:local.x", "tincture:local.x", "reagent:local.x:1.0.0", "t:local.x", "local.x"]) {
+      assert.equal(isReagentRef(ref), false, ref)
+    }
+    assert.equal(opens("t:local.x"), true)
+    for (const ref of ["tincture:local.x", "r:local.x", "c:local.x"]) assert.equal(opens(ref), false, ref)
+  })
+
+  test("every valid reference of component_refs.json is taken by its kind, and none that leads with another kind", () => {
+    const valid = references.cases.filter((c) => c.valid)
+    assert.ok(valid.some((c) => c.kind === "r") && valid.some((c) => c.kind === "t"))
+    for (const {ref, kind} of valid) {
+      assert.equal(isReagentRef(ref), kind === "r", ref)
+      assert.equal(opens(ref), kind === "t", ref)
+      assert.equal(grants(ref), true, ref)
+    }
+    // What the server reads past the letter is its own; a reference that
+    // does not lead with r: or t: is refused here already.
+    const otherKinds = references.cases.filter((c) => !c.valid && !/^[rt]:/.test(c.ref))
+    assert.ok(otherKinds.some(({ref}) => ref.startsWith("c:")) && otherKinds.some(({ref}) => ref.startsWith("tincture:")))
+    for (const {ref} of otherKinds) {
+      assert.equal(isReagentRef(ref), false, ref)
+      assert.equal(opens(ref), false, ref)
+      assert.equal(grants(ref), false, ref)
+    }
+  })
+
+  test("a function's name is the canonical one tincture_wire.json pins", () => {
+    const {valid, invalid} = fixture.function_names
+    for (const name of valid) assert.equal(isFunctionName(name), true, name)
+    for (const name of invalid) assert.equal(isFunctionName(name), false, JSON.stringify(name))
+    assert.equal(isFunctionName(null), false)
+  })
+
+  test("a subject's kinds are the manifest's", () => {
+    assert.deepEqual([...SUBJECT_KINDS], ["run", "thread", "schedule", "entry", "file"])
+    assert.equal(isSubject({kind: "entry", id: "r:local.weather:1.0.0"}), true)
+    assert.equal(isSubject({kind: "component", id: "r:local.weather:1.0.0"}), false)
+  })
+})
+
 describe("the stream connection agrees with the fixture", () => {
   const connection = fixture.connection
 
-  test("an app's path, and the classes that leave a subscription unanswered", () => {
-    assert.equal(SOCKET_PATH, connection.paths.app)
+  test("a tincture's path, and the classes that leave a subscription unanswered", () => {
+    assert.equal(SOCKET_PATH, connection.paths.tincture)
     assert.deepEqual([...NO_ANSWER_CLASSES], fixture.stream_rejections.no_answer_classes)
     assert.ok(Object.isFrozen(NO_ANSWER_CLASSES))
   })
@@ -368,7 +422,7 @@ describe("a public page's identity", () => {
     const [invoke] = fixture.requests
 
     assert.deepEqual(
-      request("invoke", {ref: invoke.body.ref, operation: invoke.body.operation, args: invoke.body.args}, identity),
+      request("invoke", {ref: invoke.body.ref, function: invoke.body.function, args: invoke.body.args}, identity),
       {...invoke.body, public: identity}
     )
   })

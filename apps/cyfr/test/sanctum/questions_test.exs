@@ -3,12 +3,12 @@
 
 defmodule Sanctum.QuestionsTest do
   @moduledoc """
-  A component's questions decided and answered, called directly with no
+  A reagent's questions decided and answered, called directly with no
   runner (`Sanctum.Questions`) and through the gate (`question.*`): every
   exit and refusal of an ask, the answer door and who may use it, the
   match of a standing answer, the fresh confirmation the widest answer
   takes, the announcements after each winning write, and a removed
-  catalyst's answers.
+  reagent's answers.
   """
 
   use ExUnit.Case, async: false
@@ -25,7 +25,7 @@ defmodule Sanctum.QuestionsTest do
     [:cyfr, :sanctum, :question, :expired],
     [:cyfr, :sanctum, :question, :withdrawn]
   ]
-  @component "catalyst:local.tables:1.0.0"
+  @component "r:local.tables:1.0.0"
   @asks [
     %{"name" => "delete_table", "title" => "delete a table"},
     %{"name" => "delete_rows", "title" => "delete rows from a table"}
@@ -50,7 +50,7 @@ defmodule Sanctum.QuestionsTest do
     Sanctum.Test.Newcomers.directory!()
 
     person = person!("questions")
-    component = ship!(person.ctx, "catalyst", "tables", "1.0.0", @asks)
+    component = ship!(person.ctx, "tables", "1.0.0", @asks)
     pid = self()
 
     :telemetry.attach_many(
@@ -115,21 +115,19 @@ defmodule Sanctum.QuestionsTest do
     {ctx, session.token}
   end
 
-  defp ship!(ctx, type, name, version, asks) do
-    manifest =
-      %{"name" => name, "type" => type, "version" => version, "publisher" => "local"}
-      |> then(&if(type == "catalyst", do: Map.put(&1, "asks", asks), else: &1))
+  defp ship!(ctx, name, version, asks) do
+    manifest = %{"name" => name, "version" => version, "publisher" => "local", "asks" => asks}
 
     {:ok, component} =
-      Arca.Test.UnitFixtures.ship_and_register!(ctx, type, "local", name, version,
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, version,
         manifest: manifest,
-        wasm: Cyfr.Test.Guests.wasm(type)
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
     component
   end
 
-  # A running root of the catalyst in the person's athanor, with its
+  # A running root of the reagent in the person's athanor, with its
   # current attempt, as the host hands it to an ask.
   defp run!(%{ctx: ctx, release: release}, opts \\ []) do
     id = Prima.UUID7.execution_id()
@@ -147,7 +145,7 @@ defmodule Sanctum.QuestionsTest do
           reference: Keyword.get(opts, :reference, @component),
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "catalyst",
+          function: "api#run",
           origin: :interactive
         },
         boot_id: "node@test",
@@ -160,7 +158,7 @@ defmodule Sanctum.QuestionsTest do
       execution_id: id,
       attempt_id: attempt.attempt,
       root_execution_id: id,
-      component_ref: Keyword.get(opts, :reference, @component),
+      reagent_ref: Keyword.get(opts, :reference, @component),
       release_digest: Keyword.get(opts, :release, release),
       caller: Keyword.get(opts, :caller, "person"),
       deadline: Keyword.get(opts, :deadline, DateTime.add(DateTime.utc_now(), 600, :second))
@@ -220,7 +218,7 @@ defmodule Sanctum.QuestionsTest do
     rows
   end
 
-  # The digest of an action's words as the fixture's catalyst declares
+  # The digest of an action's words as the fixture's reagent declares
   # them: what a page that rendered them sends.
   defp shown(action) do
     title = Enum.find_value(@asks, "drop a database", &(&1["name"] == action && &1["title"]))
@@ -383,7 +381,7 @@ defmodule Sanctum.QuestionsTest do
       assert {:answer, {:none, :invalid}} =
                Questions.ask(
                  asking(person.ctx),
-                 %{run | component_ref: "reagent:local.tables:1.0.0"},
+                 %{run | reagent_ref: "t:local.tables:1.0.0"},
                  3,
                  request()
                )
@@ -454,7 +452,7 @@ defmodule Sanctum.QuestionsTest do
           "tables",
           "1.0.0",
           "local",
-          "catalyst"
+          "r"
         )
 
       assert {:pending, ^ref} = Questions.ask(asking(person.ctx), run, 1, asked)
@@ -935,7 +933,7 @@ defmodule Sanctum.QuestionsTest do
 
       # A newer version rewords the action meanwhile: the words shown are
       # still an installed version's, and they are what is kept.
-      ship!(person.ctx, "catalyst", "tables", "1.1.0", [
+      ship!(person.ctx, "tables", "1.1.0", [
         %{"name" => "delete_table", "title" => "remove a table"}
       ])
 
@@ -1015,7 +1013,7 @@ defmodule Sanctum.QuestionsTest do
 
     test "bind the words the person was shown, never another version's", person do
       v2 =
-        ship!(person.ctx, "catalyst", "tables", "2.0.0", [
+        ship!(person.ctx, "tables", "2.0.0", [
           %{"name" => "delete_table", "title" => "delete every table"}
         ])
 
@@ -1035,7 +1033,7 @@ defmodule Sanctum.QuestionsTest do
       assert {:answer, :allowed} = Questions.ask(asking(person.ctx), run!(person), 1, request())
 
       v2_run =
-        run!(person, reference: "catalyst:local.tables:2.0.0", release: v2.release_digest)
+        run!(person, reference: "r:local.tables:2.0.0", release: v2.release_digest)
 
       assert {:pending, _ref} = Questions.ask(asking(person.ctx), v2_run, 1, request())
     end
@@ -1044,7 +1042,7 @@ defmodule Sanctum.QuestionsTest do
          person do
       title = "delete the warehouse"
 
-      ship!(person.ctx, "catalyst", "warehouse", "1.0.0", [
+      ship!(person.ctx, "warehouse", "1.0.0", [
         %{"name" => "delete_table", "title" => title}
       ])
 
@@ -1072,7 +1070,7 @@ defmodule Sanctum.QuestionsTest do
       # this one call; restored as it was however the test ends.
       Prima.Test.Env.without_persistent_term({port, :impl}, fn ->
         assert {:error, :component_facts_unavailable} =
-                 port.get_latest(person.ctx, "tables", "local", "catalyst")
+                 port.get_latest(person.ctx, "tables", "local", "r")
 
         assert {:error, :unavailable} =
                  set(person.ctx, "delete_table", %{
@@ -1097,7 +1095,7 @@ defmodule Sanctum.QuestionsTest do
           handler,
           [:arca, :repo, :query],
           fn _event, _measurements, meta, _config ->
-            if self() == test and meta[:source] == "components" do
+            if self() == test and meta[:source] == "entries" do
               :telemetry.detach(handler)
 
               :ok =
@@ -1106,7 +1104,7 @@ defmodule Sanctum.QuestionsTest do
                   "tables",
                   "1.0.0",
                   "local",
-                  "catalyst"
+                  "r"
                 )
 
               send(test, :removed)
@@ -1150,7 +1148,7 @@ defmodule Sanctum.QuestionsTest do
 
       # The version that was shown is replaced by one that rewords the
       # action between the page's rendering and its submitting.
-      ship!(person.ctx, "catalyst", "tables", "2.0.0", [
+      ship!(person.ctx, "tables", "2.0.0", [
         %{"name" => "delete_table", "title" => "delete every table"}
       ])
 
@@ -1160,7 +1158,7 @@ defmodule Sanctum.QuestionsTest do
           "tables",
           "1.0.0",
           "local",
-          "catalyst"
+          "r"
         )
 
       assert {:error, %Prima.Refusal{reason: :undeclared}} =
@@ -1188,7 +1186,7 @@ defmodule Sanctum.QuestionsTest do
       assert {:error, {:invalid_argument, _}} =
                set(person.ctx, "delete_table", %{"effect" => "allow", "caller" => "nobody"})
 
-      assert {:error, {:not_found, "component", _}} =
+      assert {:error, {:not_found, "reagent", _}} =
                call(person.ctx, "set", %{
                  "publisher" => "local",
                  "name" => "absent",
@@ -1234,34 +1232,37 @@ defmodule Sanctum.QuestionsTest do
   # ---------------------------------------------------------------------------
 
   describe "the declaration a permission rests on" do
-    # A catalyst `local.archive` at 1.0.0 declaring `delete_table` titled
+    # A reagent `local.archive` at 1.0.0 declaring `delete_table` titled
     # `title`, published through the registry: its row as the port reads it.
     defp publish_archive!(ctx, title) do
       manifest = %{
         "name" => "archive",
         "publisher" => "local",
         "version" => "1.0.0",
-        "type" => "catalyst",
         "asks" => [%{"name" => "delete_table", "title" => title}]
       }
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm("catalyst"), %{
-          type: "catalyst",
-          name: "archive",
-          publisher: "local",
-          version: "1.0.0",
-          manifest: Jason.encode!(manifest)
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: "archive",
+            publisher: "local",
+            version: "1.0.0",
+            manifest: Jason.encode!(manifest)
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
-      {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, "archive", "local", "catalyst")
+      {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, "archive", "local", "r")
       row
     end
 
     defp archive_run!(person, release),
       do:
         run!(person,
-          reference: "catalyst:local.archive:1.0.0",
+          reference: "r:local.archive:1.0.0",
           release: release.release_digest
         )
 
@@ -1281,7 +1282,8 @@ defmodule Sanctum.QuestionsTest do
 
       assert_receive {:question, :opened, %{ref: ^ref}, false}
 
-      assert {:ok, :deleted} = Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local")
+      assert {:ok, :deleted} =
+               Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local", "r")
 
       assert {:error, %Prima.Refusal{reason: :removed, message: message}} =
                call(person.ctx, "answer", %{"ref" => ref, "answer" => for_an_hour("allow")})
@@ -1325,7 +1327,7 @@ defmodule Sanctum.QuestionsTest do
               self() != test ->
                 :ok
 
-              String.starts_with?(meta.query, ~s(DELETE FROM "components")) ->
+              String.starts_with?(meta.query, ~s(DELETE FROM "entries")) ->
                 Process.put(handler, :deleted)
 
               Process.get(handler) == :deleted and not Arca.Repo.in_transaction?() ->
@@ -1339,7 +1341,9 @@ defmodule Sanctum.QuestionsTest do
           nil
         )
 
-      assert {:ok, :deleted} = Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local")
+      assert {:ok, :deleted} =
+               Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local", "r")
+
       assert_received {:reinstalled, release}
       assert standing(person.ctx, "local", "archive") == []
 
@@ -1354,7 +1358,8 @@ defmodule Sanctum.QuestionsTest do
       assert {:pending, ref} =
                Questions.ask(asking(person.ctx), archive_run!(person, release), 1, request())
 
-      assert {:ok, :deleted} = Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local")
+      assert {:ok, :deleted} =
+               Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local", "r")
 
       assert {:ok, %{state: "allowed"}} =
                call(person.ctx, "answer", %{
@@ -1379,11 +1384,11 @@ defmodule Sanctum.QuestionsTest do
           handler,
           [:arca, :repo, :query],
           fn _event, _measurements, meta, _config ->
-            if self() == test and meta[:source] == "components" do
+            if self() == test and meta[:source] == "entries" do
               :telemetry.detach(handler)
 
               {:ok, :deleted} =
-                Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local")
+                Compendium.Registry.delete(person.ctx, "archive", "1.0.0", "local", "r")
 
               send(test, {:republished, publish_archive!(person.ctx, "delete every table")})
             end
@@ -1470,82 +1475,100 @@ defmodule Sanctum.QuestionsTest do
   end
 
   describe "a removal" do
-    # `local.archive` of `type` at `version`, published through the
-    # registry into `ctx`'s athanor; a catalyst declares the fixture's
-    # actions.
-    defp publish!(ctx, type, version) do
+    # The reagent `local.archive` at `version`, declaring the fixture's
+    # actions, published through the registry into `ctx`'s athanor.
+    defp publish!(ctx, version) do
       manifest =
-        %{"name" => "archive", "publisher" => "local", "version" => version, "type" => type}
-        |> then(&if(type == "catalyst", do: Map.put(&1, "asks", @asks), else: &1))
+        %{"name" => "archive", "publisher" => "local", "version" => version, "asks" => @asks}
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(type), %{
-          type: type,
-          name: "archive",
-          publisher: "local",
-          version: version,
-          manifest: Jason.encode!(manifest)
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: "archive",
+            publisher: "local",
+            version: version,
+            manifest: Jason.encode!(manifest)
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       :ok
     end
 
     defp delete!(ctx, version),
-      do: assert({:ok, :deleted} = Compendium.Registry.delete(ctx, "archive", version, "local"))
+      do:
+        assert(
+          {:ok, :deleted} = Compendium.Registry.delete(ctx, "archive", version, "local", "r")
+        )
 
     defp answers(ctx), do: standing(ctx, "local", "archive")
 
     defp archive_answer!(ctx, attrs \\ %{}), do: put!(ctx, Map.put(attrs, :name, "archive"))
 
-    defp unit(type, version),
-      do: Compendium.ComponentPath.version_dir(type, "local", "archive", version)
+    defp unit(version),
+      do: Compendium.ComponentPath.version_dir("r", "local", "archive", version)
 
-    # The catalyst `local.archive` at `version` committed into the tree as
+    # The reagent `local.archive` at `version` committed into the tree as
     # a unit lands, with `description`; the registry derives its row.
     defp lay!(actor, version, description) do
       manifest = %{
         "name" => "archive",
         "publisher" => "local",
         "version" => version,
-        "type" => "catalyst",
         "description" => description,
         "asks" => @asks
       }
 
-      files = [
-        {[Compendium.ComponentPath.wasm_name("catalyst")], Cyfr.Test.Guests.wasm("catalyst")},
-        {[Compendium.ComponentPath.manifest_name()], Jason.encode!(manifest)}
-      ]
+      files =
+        [
+          {[Compendium.ComponentPath.wasm_name()], Cyfr.Test.Guests.wasm(:reagent)},
+          {[Compendium.ComponentPath.manifest_name()], Jason.encode!(manifest)}
+        ] ++ Cyfr.Test.Guests.unit_files(:reagent)
 
       {:ok, _written} =
-        Arca.Overlay.commit_unit(actor, unit("catalyst", version), {:files, files}, cap: :exempt)
+        Arca.Overlay.commit_unit(actor, unit(version), {:files, files}, cap: :exempt)
 
       :ok
     end
 
-    test "of the last catalyst release deletes its answers, though a reagent of its name remains",
+    test "of the last reagent release deletes its answers, though a tincture of its name remains",
          person do
-      publish!(person.ctx, "reagent", "2.0.0")
-      publish!(person.ctx, "catalyst", "1.0.0")
+      actor = Context.actor(person.ctx)
+
+      {:ok, _tincture} =
+        Arca.ComponentStorage.put_component(actor, %{
+          id: "test_archive_page",
+          name: "archive",
+          version: "2.0.0",
+          kind: "t",
+          description: "The archive's page",
+          tags: "[]",
+          digest: "sha256:archive-page",
+          release_digest: "sha256:archive-page",
+          size: 1,
+          manifest: Jason.encode!(%{"name" => "archive", "tincture" => %{}}),
+          publisher: "local",
+          publisher_id: person.ctx.user_id,
+          source: Compendium.Source.filesystem(),
+          signature_verified: false
+        })
+
+      publish!(person.ctx, "1.0.0")
       archive_answer!(person.ctx)
       archive_answer!(person.ctx, %{action: "delete_rows", effect: "deny"})
 
       delete!(person.ctx, "1.0.0")
       assert answers(person.ctx) == []
 
-      assert {:ok, _reagent} =
-               Arca.ComponentStorage.get_component(
-                 Context.actor(person.ctx),
-                 "archive",
-                 "2.0.0",
-                 "local",
-                 "reagent"
-               )
+      assert {:ok, _tincture} =
+               Arca.ComponentStorage.get_component(actor, "archive", "2.0.0", "local", "t")
     end
 
-    test "of one of two catalyst releases keeps them, and of the second deletes them", person do
-      publish!(person.ctx, "catalyst", "1.0.0")
-      publish!(person.ctx, "catalyst", "1.1.0")
+    test "of one of two releases keeps them, and of the second deletes them", person do
+      publish!(person.ctx, "1.0.0")
+      publish!(person.ctx, "1.1.0")
       archive_answer!(person.ctx)
 
       delete!(person.ctx, "1.0.0")
@@ -1555,10 +1578,10 @@ defmodule Sanctum.QuestionsTest do
       assert answers(person.ctx) == []
     end
 
-    test "of a reagent version while another remains revokes nothing, as before", person do
-      publish!(person.ctx, "reagent", "1.0.0")
-      publish!(person.ctx, "reagent", "1.1.0")
-      publish!(person.ctx, "catalyst", "2.0.0")
+    test "of a version while another remains revokes nothing, as before", person do
+      publish!(person.ctx, "1.0.0")
+      publish!(person.ctx, "1.1.0")
+      publish!(person.ctx, "2.0.0")
       archive_answer!(person.ctx)
       events = [[:cyfr, :sanctum, :consent, :changed]]
       pid = self()
@@ -1578,13 +1601,13 @@ defmodule Sanctum.QuestionsTest do
     end
 
     test "of the last release by the projection's reconcile deletes its answers", person do
-      publish!(person.ctx, "catalyst", "1.0.0")
+      publish!(person.ctx, "1.0.0")
       archive_answer!(person.ctx)
 
-      :ok = Arca.delete_tree(Context.actor(person.ctx), unit("catalyst", "1.0.0"))
+      :ok = Arca.delete_tree(Context.actor(person.ctx), unit("1.0.0"))
 
       assert {:error, :not_found} =
-               Compendium.Registry.get(person.ctx, "archive", "1.0.0", "local")
+               Compendium.Registry.get(person.ctx, "archive", "1.0.0", "local", "r")
 
       assert answers(person.ctx) == []
     end
@@ -1598,7 +1621,7 @@ defmodule Sanctum.QuestionsTest do
       laid.("first")
 
       assert {:ok, %{description: "first"}} =
-               Compendium.Registry.get(person.ctx, "archive", "1.0.0", "local")
+               Compendium.Registry.get(person.ctx, "archive", "1.0.0", "local", "r")
 
       archive_answer!(person.ctx)
 
@@ -1607,13 +1630,13 @@ defmodule Sanctum.QuestionsTest do
       laid.("rewritten")
 
       assert {:ok, %{description: "rewritten"}} =
-               Compendium.Registry.get(person.ctx, "archive", "1.0.0", "local")
+               Compendium.Registry.get(person.ctx, "archive", "1.0.0", "local", "r")
 
       assert [_kept] = answers(person.ctx)
     end
 
     test "rolled back keeps the answers it deleted", person do
-      publish!(person.ctx, "catalyst", "1.0.0")
+      publish!(person.ctx, "1.0.0")
       archive_answer!(person.ctx)
       actor = Context.actor(person.ctx)
 
@@ -1625,7 +1648,7 @@ defmodule Sanctum.QuestionsTest do
                      "archive",
                      "1.0.0",
                      "local",
-                     "catalyst"
+                     "r"
                    )
 
                  assert answers(person.ctx) == []
@@ -1635,13 +1658,13 @@ defmodule Sanctum.QuestionsTest do
       assert [_kept] = answers(person.ctx)
 
       assert {:ok, _release} =
-               Arca.ComponentStorage.get_component(actor, "archive", "1.0.0", "local", "catalyst")
+               Arca.ComponentStorage.get_component(actor, "archive", "1.0.0", "local", "r")
     end
 
     test "in one athanor leaves another's answers for the same component", person do
       other = person!("other-athanor")
-      publish!(person.ctx, "catalyst", "1.0.0")
-      publish!(other.ctx, "catalyst", "1.0.0")
+      publish!(person.ctx, "1.0.0")
+      publish!(other.ctx, "1.0.0")
       archive_answer!(person.ctx)
       archive_answer!(other.ctx)
 
@@ -1689,7 +1712,7 @@ defmodule Sanctum.QuestionsTest do
     end
 
     defp granting_authority do
-      node = "formula:local.question-matrix"
+      node = "r:local.question-matrix"
 
       tools =
         Enum.map(Sanctum.Providers.Question.definition().operations, &"question.#{&1.action}")
@@ -1801,7 +1824,7 @@ defmodule Sanctum.QuestionsTest do
         person.ctx
         | auth_method: :tincture,
           session_token_hash: nil,
-          frame: %{id: "fcr_questions", tincture: "tincture:local.board:1.0.0"}
+          frame: %{id: "fcr_questions", tincture: "t:local.board:1.0.0"}
       }
 
       for {action, args} <- operations(fixture) do
@@ -1964,7 +1987,7 @@ defmodule Sanctum.QuestionsTest do
 
     test "the same person in another athanor reaches none of their rows here", person do
       other = person!("questions-other-athanor")
-      ship!(other.ctx, "catalyst", "tables", "1.0.0", @asks)
+      ship!(other.ctx, "tables", "1.0.0", @asks)
       elsewhere = %{person.ctx | athanor_id: other.ctx.athanor_id}
       refused_every_door!(person, elsewhere)
 
@@ -2017,7 +2040,7 @@ defmodule Sanctum.QuestionsTest do
       athanor = Sanctum.Test.People.athanor!(user)
       account = TestContext.account!(user.id, device: pub)
       {ctx, token} = session!(user, athanor)
-      component = ship!(ctx, "catalyst", "tables", "1.0.0", @asks)
+      component = ship!(ctx, "tables", "1.0.0", @asks)
 
       {:ok, device_key} = Prima.Identity.Key.new(alg: :ed25519, kind: :device, pub: pub)
       client_id = Prima.UUID7.generate_id("pcl")
@@ -2090,7 +2113,7 @@ defmodule Sanctum.QuestionsTest do
 
     test "a proof one person made is no proof for another", person do
       other = person!("questions-other-proof")
-      ship!(other.ctx, "catalyst", "tables", "1.0.0", @asks)
+      ship!(other.ctx, "tables", "1.0.0", @asks)
 
       assert {:error, {:confirmation_required, %{id: id}}} = call(person.ctx, "set", @widest_set)
       proven!(person.ctx, id)

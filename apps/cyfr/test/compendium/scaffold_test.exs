@@ -32,57 +32,61 @@ defmodule Compendium.ScaffoldTest do
 
   describe "name validation" do
     test "rejects invalid names", %{ctx: ctx} do
-      assert {:error, msg} = Scaffold.create(ctx, "My-Api", "catalyst", "0.1.0")
-      assert msg =~ "Invalid component name"
+      assert {:error, msg} = Scaffold.create(ctx, "My-Api", "r", "0.1.0")
+      assert msg =~ "Invalid entry name"
 
-      assert {:error, msg} = Scaffold.create(ctx, "-bad", "catalyst", "0.1.0")
-      assert msg =~ "Invalid component name"
+      assert {:error, msg} = Scaffold.create(ctx, "-bad", "r", "0.1.0")
+      assert msg =~ "Invalid entry name"
 
-      assert {:error, msg} = Scaffold.create(ctx, "bad-", "catalyst", "0.1.0")
-      assert msg =~ "Invalid component name"
+      assert {:error, msg} = Scaffold.create(ctx, "bad-", "r", "0.1.0")
+      assert msg =~ "Invalid entry name"
 
-      assert {:error, msg} = Scaffold.create(ctx, "has space", "catalyst", "0.1.0")
-      assert msg =~ "Invalid component name"
+      assert {:error, msg} = Scaffold.create(ctx, "has space", "r", "0.1.0")
+      assert msg =~ "Invalid entry name"
 
-      assert {:error, msg} = Scaffold.create(ctx, nil, "catalyst", "0.1.0")
+      assert {:error, msg} = Scaffold.create(ctx, nil, "r", "0.1.0")
       assert msg =~ "name"
     end
 
     test "accepts valid names", %{ctx: ctx} do
-      assert {:ok, _} = Scaffold.create(ctx, "my-api", "catalyst", "0.1.0")
-      assert {:ok, _} = Scaffold.create(ctx, "a", "reagent", "0.1.0")
-      assert {:ok, _} = Scaffold.create(ctx, "my-api-v2", "formula", "0.1.0")
+      assert {:ok, _} = Scaffold.create(ctx, "my-api", "r", "0.1.0")
+      assert {:ok, _} = Scaffold.create(ctx, "a", "r", "0.1.0")
+      assert {:ok, _} = Scaffold.create(ctx, "my-api-v2", "r", "0.1.0")
     end
   end
 
-  describe "type validation" do
-    test "rejects invalid types", %{ctx: ctx} do
-      assert {:error, msg} = Scaffold.create(ctx, "test", "plugin", "0.1.0")
-      assert msg =~ "Invalid component type"
+  describe "kind validation" do
+    test "refuses anything but an entry's kind letter", %{ctx: ctx} do
+      for kind <- ["plugin", "reagent", "tincture", "catalyst", "s", "R"] do
+        assert {:error, msg} = Scaffold.create(ctx, "test", kind, "0.1.0")
+        assert msg == "an entry's kind is r for a reagent or t for a tincture, not #{kind}"
+      end
 
-      assert {:error, msg} = Scaffold.create(ctx, "test", nil, "0.1.0")
-      assert msg =~ "type"
+      assert {:error, "Missing required argument: kind"} =
+               Scaffold.create(ctx, "test", nil, "0.1.0")
     end
 
-    test "accepts valid types", %{ctx: ctx} do
-      assert {:ok, _} = Scaffold.create(ctx, "test-r", "reagent", "0.1.0")
-      assert {:ok, _} = Scaffold.create(ctx, "test-c", "catalyst", "0.1.0")
-      assert {:ok, _} = Scaffold.create(ctx, "test-f", "formula", "0.1.0")
+    test "scaffolds a reagent and a tincture", %{ctx: ctx} do
+      assert {:ok, %{reference: "r:local.test-r:0.1.0"}} =
+               Scaffold.create(ctx, "test-r", "r", "0.1.0")
+
+      assert {:ok, %{reference: "t:local.test-t:0.1.0"}} =
+               Scaffold.create(ctx, "test-t", "t", "0.1.0")
     end
   end
 
   describe "version validation" do
     test "rejects invalid versions", %{ctx: ctx} do
-      assert {:error, msg} = Scaffold.create(ctx, "test", "reagent", "not-a-version")
+      assert {:error, msg} = Scaffold.create(ctx, "test", "r", "not-a-version")
       assert msg =~ "Invalid version"
 
-      assert {:error, msg} = Scaffold.create(ctx, "test", "reagent", nil)
+      assert {:error, msg} = Scaffold.create(ctx, "test", "r", nil)
       assert msg =~ "version"
     end
 
     test "accepts valid semver", %{ctx: ctx} do
-      assert {:ok, _} = Scaffold.create(ctx, "test", "reagent", "0.1.0")
-      assert {:ok, _} = Scaffold.create(ctx, "test2", "reagent", "1.2.3")
+      assert {:ok, _} = Scaffold.create(ctx, "test", "r", "0.1.0")
+      assert {:ok, _} = Scaffold.create(ctx, "test2", "r", "1.2.3")
     end
   end
 
@@ -91,27 +95,28 @@ defmodule Compendium.ScaffoldTest do
   # ============================================================================
 
   describe "duplicate prevention" do
-    test "rejects scaffold when component already exists", %{ctx: ctx} do
-      assert {:ok, _} = Scaffold.create(ctx, "existing", "catalyst", "0.1.0")
-      assert {:error, msg} = Scaffold.create(ctx, "existing", "catalyst", "0.1.0")
+    test "rejects scaffold when the entry already exists", %{ctx: ctx} do
+      assert {:ok, _} = Scaffold.create(ctx, "existing", "r", "0.1.0")
+      assert {:error, msg} = Scaffold.create(ctx, "existing", "r", "0.1.0")
       assert msg =~ "already exists"
     end
 
     test "allows same name with different version", %{ctx: ctx} do
-      assert {:ok, _} = Scaffold.create(ctx, "my-comp", "catalyst", "0.1.0")
-      assert {:ok, _} = Scaffold.create(ctx, "my-comp", "catalyst", "0.2.0")
+      assert {:ok, _} = Scaffold.create(ctx, "my-comp", "r", "0.1.0")
+      assert {:ok, _} = Scaffold.create(ctx, "my-comp", "r", "0.2.0")
     end
 
-    test "allows same name with different type", %{ctx: ctx} do
-      assert {:ok, _} = Scaffold.create(ctx, "my-comp2", "catalyst", "0.1.0")
-      assert {:ok, _} = Scaffold.create(ctx, "my-comp2", "reagent", "0.1.0")
+    # A reagent and a tincture may share a name: the kind is part of the key.
+    test "allows the same name and version of the other kind", %{ctx: ctx} do
+      assert {:ok, _} = Scaffold.create(ctx, "my-comp2", "r", "0.1.0")
+      assert {:ok, _} = Scaffold.create(ctx, "my-comp2", "t", "0.1.0")
     end
 
     test "a version the seed ships refuses with the bundled explanation", %{ctx: ctx} do
       seed = Path.join(System.tmp_dir!(), "scaffold_seed_#{System.unique_integer([:positive])}")
-      shipped = Path.join(seed, "components/catalysts/local/shipped-tool/1.0.0")
+      shipped = Path.join(seed, "entries/local/r/shipped-tool/1.0.0")
       File.mkdir_p!(shipped)
-      File.write!(Path.join(shipped, "cyfr-manifest.json"), ~s({"type":"catalyst"}))
+      File.write!(Path.join(shipped, "cyfr-manifest.json"), ~s({"version":"1.0.0"}))
 
       prev_seed = Application.fetch_env!(:arca, :seed_path)
       Application.put_env(:arca, :seed_path, seed)
@@ -121,15 +126,15 @@ defmodule Compendium.ScaffoldTest do
         File.rm_rf!(seed)
       end)
 
-      assert {:error, msg} = Scaffold.create(ctx, "shipped-tool", "catalyst", "1.0.0")
+      assert {:error, msg} = Scaffold.create(ctx, "shipped-tool", "r", "1.0.0")
       assert msg =~ "bundled with the server"
 
       # A version the seed does not ship scaffolds normally.
-      assert {:ok, _} = Scaffold.create(ctx, "shipped-tool", "catalyst", "2.0.0")
+      assert {:ok, _} = Scaffold.create(ctx, "shipped-tool", "r", "2.0.0")
     end
 
     test "the manifest lands last, so a crashed scaffold never reads complete", %{ctx: ctx} do
-      assert {:ok, %{files: files}} = Scaffold.create(ctx, "ordered", "catalyst", "0.1.0")
+      assert {:ok, %{files: files}} = Scaffold.create(ctx, "ordered", "r", "0.1.0")
       assert List.last(files) |> Path.basename() == Compendium.ComponentPath.manifest_name()
     end
 
@@ -137,11 +142,11 @@ defmodule Compendium.ScaffoldTest do
       # The `public/media/` convention has one spelling
       # (Compendium.Tincture); the scaffolder's placeholders must land
       # exactly where discovery probes.
-      assert {:ok, _} = Scaffold.create(ctx, "branded", "tincture", "0.1.0")
+      assert {:ok, _} = Scaffold.create(ctx, "branded", "t", "0.1.0")
 
       version_segs =
         Compendium.ComponentPath.version_dir(
-          "tincture",
+          "t",
           Compendium.ComponentPath.default_publisher(),
           "branded",
           "0.1.0"
@@ -156,39 +161,68 @@ defmodule Compendium.ScaffoldTest do
   # Scaffold Output
   # ============================================================================
 
-  describe "scaffold for catalyst" do
-    test "creates all expected files", %{ctx: ctx} do
-      assert {:ok, result} = Scaffold.create(ctx, "weather-api", "catalyst", "0.1.0")
+  describe "scaffold for a reagent" do
+    test "creates the one reagent template", %{ctx: ctx} do
+      assert {:ok, result} = Scaffold.create(ctx, "weather-api", "r", "0.1.0")
       assert result.status == "created"
-      assert result.reference == "catalyst:local.weather-api:0.1.0"
+      assert result.reference == "r:local.weather-api:0.1.0"
       assert is_list(result.files)
       assert Enum.any?(result.next_steps, &(&1 =~ "cyfr-manifest.json through Files"))
       refute Enum.any?(result.next_steps, &(&1 =~ "Edit cyfr-manifest.json"))
 
-      base = ["components", "catalysts", "local", "weather-api", "0.1.0"]
+      base = ["entries", "local", "r", "weather-api", "0.1.0"]
 
-      assert Arca.Test.UnitFixtures.unit_exists?(ctx, base, "cyfr-manifest.json")
-      assert Arca.Test.UnitFixtures.unit_exists?(ctx, base, "src/Cargo.toml")
-      assert Arca.Test.UnitFixtures.unit_exists?(ctx, base, "src/src/lib.rs")
-      assert Arca.Test.UnitFixtures.unit_exists?(ctx, base, "src/wit/world.wit")
+      host_wit =
+        for {segments, _content} <- Prima.WIT.files(),
+            do: Path.join(["src", "wit" | Prima.WIT.deps_dir()] ++ segments)
 
-      # Verify manifest content
+      assert Enum.sort(result.files) ==
+               Enum.sort(
+                 for rel <-
+                       [
+                         "cyfr-manifest.json",
+                         "src/Cargo.toml",
+                         "src/wit/world.wit",
+                         "src/src/lib.rs"
+                       ] ++ host_wit,
+                     do: Path.join(base ++ [rel])
+               )
+
+      # The manifest: what the reagent is, and nothing it reaches yet.
       manifest_json = Arca.Test.UnitFixtures.unit_file!(ctx, base, "cyfr-manifest.json")
-      {:ok, manifest} = Jason.decode(manifest_json)
-      assert manifest["name"] == "weather-api"
-      assert manifest["type"] == "catalyst"
-      assert manifest["version"] == "0.1.0"
-      assert manifest["publisher"] == "local"
-      assert is_map(manifest["caps"]["egress"])
-      assert manifest["caps"]["egress"]["domains"] == []
-      refute Map.has_key?(manifest, "needs")
-      refute Map.has_key?(manifest, "setup")
-      refute Map.has_key?(manifest, "wasi")
 
-      # Verify lib.rs contains catalyst pattern
+      assert Jason.decode!(manifest_json) == %{
+               "name" => "weather-api",
+               "version" => "0.1.0",
+               "publisher" => "local",
+               "description" => "TODO: Describe your reagent",
+               "dependencies" => %{"static" => []}
+             }
+
+      assert {:ok, "r"} = Prima.Manifest.kind(Jason.decode!(manifest_json))
+
+      # The one Cargo.toml, CYFR's WIT as the crate's dependency, and a
+      # world of its own that includes CYFR's and exports a plain-named
+      # interface.
+      cargo = Arca.Test.UnitFixtures.unit_file!(ctx, base, "src/Cargo.toml")
+      assert cargo == Prima.CargoToml.template()
+
+      for {segments, content} <- Prima.WIT.files() do
+        path = Path.join(["src", "wit" | Prima.WIT.deps_dir()] ++ segments)
+        assert Arca.Test.UnitFixtures.unit_file!(ctx, base, path) == content
+      end
+
+      world = Arca.Test.UnitFixtures.unit_file!(ctx, base, "src/wit/world.wit")
+      assert world =~ "world reagent {"
+      assert world =~ "include #{Prima.WIT.world()};"
+      assert world =~ "export api: interface {"
+      assert world =~ "greet: func(name: string) -> string;"
+
       lib_rs = Arca.Test.UnitFixtures.unit_file!(ctx, base, "src/src/lib.rs")
-      assert lib_rs =~ "cyfr::catalyst::run::Guest"
-      assert lib_rs =~ "fn run"
+      assert lib_rs =~ ~s(world: "reagent")
+      assert lib_rs =~ "use exports::api::Guest;"
+      assert lib_rs =~ "fn greet(name: String) -> String"
+      refute lib_rs =~ "serde_json::from_str"
       refute lib_rs =~ "vault::read"
       refute lib_rs =~ "Authorization"
 
@@ -200,7 +234,7 @@ defmodule Compendium.ScaffoldTest do
            "hosts",
            "attach",
            "connection",
-           "cyfr:http/fetch",
+           "cyfr:host/http",
            "control plane"
          ]},
         {Enum.join(result.next_steps, "\n"),
@@ -210,7 +244,7 @@ defmodule Compendium.ScaffoldTest do
            "hosts",
            "attach",
            "connection",
-           "cyfr:http/fetch",
+           "cyfr:host/http",
            "control plane"
          ]}
       ]
@@ -221,75 +255,27 @@ defmodule Compendium.ScaffoldTest do
             not String.contains?(text, term),
             do: {output, term}
 
-      assert missing == [], "the catalyst's public scaffold lacks attachment guidance"
-
-      # Every type's Cargo.toml is the one template; lib.rs names the world.
-      cargo = Arca.Test.UnitFixtures.unit_file!(ctx, base, "src/Cargo.toml")
-      assert cargo == Prima.CargoToml.template()
-      assert lib_rs =~ ~s(world: "catalyst")
-    end
-  end
-
-  describe "scaffold for formula" do
-    test "creates all expected files", %{ctx: ctx} do
-      assert {:ok, result} = Scaffold.create(ctx, "my-workflow", "formula", "0.1.0")
-      assert result.reference == "formula:local.my-workflow:0.1.0"
-
-      base = ["components", "formulas", "local", "my-workflow", "0.1.0"]
-
-      assert Arca.Test.UnitFixtures.unit_exists?(ctx, base, "cyfr-manifest.json")
-      assert Arca.Test.UnitFixtures.unit_exists?(ctx, base, "src/src/lib.rs")
-
-      # Verify manifest has formula-specific fields
-      manifest_json = Arca.Test.UnitFixtures.unit_file!(ctx, base, "cyfr-manifest.json")
-      {:ok, manifest} = Jason.decode(manifest_json)
-      assert manifest["type"] == "formula"
-      assert is_list(manifest["caps"]["tools"])
-      assert is_map(manifest["dependencies"])
-
-      # Verify lib.rs contains formula pattern
-      lib_rs = Arca.Test.UnitFixtures.unit_file!(ctx, base, "src/src/lib.rs")
-      assert lib_rs =~ "cyfr::formula::run::Guest"
-      assert lib_rs =~ "invoke"
-    end
-  end
-
-  describe "scaffold for reagent" do
-    test "creates all expected files", %{ctx: ctx} do
-      assert {:ok, result} = Scaffold.create(ctx, "my-transform", "reagent", "0.1.0")
-      assert result.reference == "reagent:local.my-transform:0.1.0"
-
-      base = ["components", "reagents", "local", "my-transform", "0.1.0"]
-
-      assert Arca.Test.UnitFixtures.unit_exists?(ctx, base, "cyfr-manifest.json")
-      assert Arca.Test.UnitFixtures.unit_exists?(ctx, base, "src/src/lib.rs")
-
-      # Verify manifest is minimal for reagent
-      manifest_json = Arca.Test.UnitFixtures.unit_file!(ctx, base, "cyfr-manifest.json")
-      {:ok, manifest} = Jason.decode(manifest_json)
-      assert manifest["type"] == "reagent"
-      refute Map.has_key?(manifest, "setup")
-
-      # Verify lib.rs contains reagent pattern
-      lib_rs = Arca.Test.UnitFixtures.unit_file!(ctx, base, "src/src/lib.rs")
-      assert lib_rs =~ "cyfr::reagent::compute::Guest"
-      assert lib_rs =~ "fn compute"
+      assert missing == [], "the reagent's scaffold lacks attachment guidance"
     end
 
     # Each step names where the files are and a command and a tool call
     # that exist; a compile registers, so no register step follows it.
     test "the next steps name where to edit and the real compile", %{ctx: ctx} do
-      assert {:ok, result} = Scaffold.create(ctx, "steps-transform", "reagent", "0.1.0")
+      assert {:ok, result} = Scaffold.create(ctx, "steps-transform", "r", "0.1.0")
 
-      assert result.next_steps == [
-               "The files are under components/reagents/local/steps-transform/0.1.0/ in the " <>
+      assert [
+               "The files are under entries/local/r/steps-transform/0.1.0/ in the " <>
                  "athanor's storage: edit them through Files, the console's Files page or " <>
                  "the files tool",
-               "Edit src/src/lib.rs to implement your compute logic",
-               "Compile: cyfr build compile reagent:local.steps-transform:0.1.0, or the build " <>
-                 "tool's compile action with reference 'reagent:local.steps-transform:0.1.0'; " <>
+               "Describe what the reagent exports in src/wit/world.wit — each function's doc " <>
+                 "comment is the description its callers read — and implement it in " <>
+                 "src/src/lib.rs",
+               _manifest,
+               _attach,
+               "Compile: cyfr build compile r:local.steps-transform:0.1.0, or the build " <>
+                 "tool's compile action with reference 'r:local.steps-transform:0.1.0'; " <>
                  "a compile registers what it built"
-             ]
+             ] = result.next_steps
     end
   end
 
@@ -300,12 +286,12 @@ defmodule Compendium.ScaffoldTest do
   describe "scaffold for tincture with react template" do
     test "creates React project files", %{ctx: ctx} do
       assert {:ok, result} =
-               Scaffold.create(ctx, "test-dash", "tincture", "0.1.0", template: "react")
+               Scaffold.create(ctx, "test-dash", "t", "0.1.0", template: "react")
 
       assert result.status == "created"
-      assert result.reference == "tincture:local.test-dash:0.1.0"
+      assert result.reference == "t:local.test-dash:0.1.0"
 
-      base = ["components", "tinctures", "local", "test-dash", "0.1.0"]
+      base = ["entries", "local", "t", "test-dash", "0.1.0"]
 
       assert Arca.Test.UnitFixtures.unit_exists?(ctx, base, "cyfr-manifest.json")
       assert Arca.Test.UnitFixtures.unit_exists?(ctx, base, "package.json")
@@ -326,22 +312,23 @@ defmodule Compendium.ScaffoldTest do
 
     test "react manifest includes build field", %{ctx: ctx} do
       assert {:ok, _} =
-               Scaffold.create(ctx, "build-dash", "tincture", "0.1.0", template: "react")
+               Scaffold.create(ctx, "build-dash", "t", "0.1.0", template: "react")
 
-      base = ["components", "tinctures", "local", "build-dash", "0.1.0"]
+      base = ["entries", "local", "t", "build-dash", "0.1.0"]
 
       raw = Arca.Test.UnitFixtures.unit_file!(ctx, base, "cyfr-manifest.json")
       {:ok, manifest} = Jason.decode(raw)
 
-      assert manifest["type"] == "tincture"
+      refute Map.has_key?(manifest, "type")
+      assert {:ok, "t"} = Prima.Manifest.kind(manifest)
       assert get_in(manifest, ["tincture", "build", "tool"]) == "vite"
       assert get_in(manifest, ["tincture", "entry"]) == "dist/index.html"
     end
 
     test "a tincture's manifest describes it in a person's words, with nothing left to fill in",
          %{ctx: ctx} do
-      assert {:ok, _} = Scaffold.create(ctx, "said-dash", "tincture", "0.1.0")
-      base = ["components", "tinctures", "local", "said-dash", "0.1.0"]
+      assert {:ok, _} = Scaffold.create(ctx, "said-dash", "t", "0.1.0")
+      base = ["entries", "local", "t", "said-dash", "0.1.0"]
 
       manifest =
         Jason.decode!(Arca.Test.UnitFixtures.unit_file!(ctx, base, "cyfr-manifest.json"))
@@ -350,8 +337,8 @@ defmodule Compendium.ScaffoldTest do
     end
 
     test "a vanilla tincture's first page speaks of a tincture", %{ctx: ctx} do
-      assert {:ok, _} = Scaffold.create(ctx, "said-page", "tincture", "0.1.0")
-      base = ["components", "tinctures", "local", "said-page", "0.1.0"]
+      assert {:ok, _} = Scaffold.create(ctx, "said-page", "t", "0.1.0")
+      base = ["entries", "local", "t", "said-page", "0.1.0"]
       page = Arca.Test.UnitFixtures.unit_file!(ctx, base, "index.html")
 
       assert page =~ "Edit this tincture to build your page."
@@ -367,9 +354,9 @@ defmodule Compendium.ScaffoldTest do
 
     test "a tincture's manifest declares no window hints, and holds", %{ctx: ctx} do
       for {name, template} <- [{"plain-dash", "vanilla"}, {"hinted-dash", "react"}] do
-        assert {:ok, _} = Scaffold.create(ctx, name, "tincture", "0.1.0", template: template)
+        assert {:ok, _} = Scaffold.create(ctx, name, "t", "0.1.0", template: template)
 
-        base = ["components", "tinctures", "local", name, "0.1.0"]
+        base = ["entries", "local", "t", name, "0.1.0"]
 
         manifest =
           Jason.decode!(Arca.Test.UnitFixtures.unit_file!(ctx, base, "cyfr-manifest.json"))
@@ -382,9 +369,9 @@ defmodule Compendium.ScaffoldTest do
 
     test "package.json has correct dependencies", %{ctx: ctx} do
       assert {:ok, _} =
-               Scaffold.create(ctx, "pkg-dash", "tincture", "0.1.0", template: "react")
+               Scaffold.create(ctx, "pkg-dash", "t", "0.1.0", template: "react")
 
-      base = ["components", "tinctures", "local", "pkg-dash", "0.1.0"]
+      base = ["entries", "local", "t", "pkg-dash", "0.1.0"]
 
       raw = Arca.Test.UnitFixtures.unit_file!(ctx, base, "package.json")
       {:ok, pkg} = Jason.decode(raw)
@@ -403,7 +390,7 @@ defmodule Compendium.ScaffoldTest do
     test "the TypeScript configuration type-checks and emits nothing beside the sources", %{
       ctx: ctx
     } do
-      assert {:ok, _} = Scaffold.create(ctx, "ts-dash", "tincture", "0.1.0", template: "react")
+      assert {:ok, _} = Scaffold.create(ctx, "ts-dash", "t", "0.1.0", template: "react")
       tsconfig = read_json(ctx, tincture_base(ctx, "ts-dash"), "tsconfig.json")
 
       assert %{"noEmit" => true, "tsBuildInfoFile" => "./node_modules/.tmp/" <> _} =
@@ -416,7 +403,7 @@ defmodule Compendium.ScaffoldTest do
     end
 
     test "the template's own files are the ones every React scaffold ships", %{ctx: ctx} do
-      assert {:ok, _} = Scaffold.create(ctx, "own-dash", "tincture", "0.1.0", template: "react")
+      assert {:ok, _} = Scaffold.create(ctx, "own-dash", "t", "0.1.0", template: "react")
       own = Scaffold.react_template_files("own-dash")
 
       assert Enum.sort(Map.keys(own)) ==
@@ -431,9 +418,9 @@ defmodule Compendium.ScaffoldTest do
 
     test "vite config uses relative base path", %{ctx: ctx} do
       assert {:ok, _} =
-               Scaffold.create(ctx, "vite-dash", "tincture", "0.1.0", template: "react")
+               Scaffold.create(ctx, "vite-dash", "t", "0.1.0", template: "react")
 
-      base = ["components", "tinctures", "local", "vite-dash", "0.1.0"]
+      base = ["entries", "local", "t", "vite-dash", "0.1.0"]
 
       config = Arca.Test.UnitFixtures.unit_file!(ctx, base, "vite.config.ts")
       assert config =~ ~s(base: "./")
@@ -441,9 +428,9 @@ defmodule Compendium.ScaffoldTest do
 
     test "next steps reference build.compile", %{ctx: ctx} do
       assert {:ok, result} =
-               Scaffold.create(ctx, "steps-dash", "tincture", "0.1.0", template: "react")
+               Scaffold.create(ctx, "steps-dash", "t", "0.1.0", template: "react")
 
-      assert Enum.any?(result.next_steps, &(&1 =~ "cyfr build compile tincture:local.steps-dash"))
+      assert Enum.any?(result.next_steps, &(&1 =~ "cyfr build compile t:local.steps-dash"))
       assert Enum.any?(result.next_steps, &(&1 =~ "src/App.tsx"))
     end
   end
@@ -452,7 +439,7 @@ defmodule Compendium.ScaffoldTest do
   # Vite Tincture Scaffold, and the lockfiles of the built templates
   # ============================================================================
 
-  defp tincture_base(_ctx, name), do: ["components", "tinctures", "local", name, "0.1.0"]
+  defp tincture_base(_ctx, name), do: ["entries", "local", "t", name, "0.1.0"]
 
   defp read_json(ctx, base, file),
     do: Arca.Test.UnitFixtures.unit_file!(ctx, base, file) |> Jason.decode!()
@@ -460,7 +447,7 @@ defmodule Compendium.ScaffoldTest do
   describe "scaffold for tincture with vite template" do
     test "creates a Vite project that builds into dist/", %{ctx: ctx} do
       assert {:ok, result} =
-               Scaffold.create(ctx, "vite-app", "tincture", "0.1.0", template: "vite")
+               Scaffold.create(ctx, "vite-app", "t", "0.1.0", template: "vite")
 
       base = tincture_base(ctx, "vite-app")
 
@@ -477,7 +464,7 @@ defmodule Compendium.ScaffoldTest do
       assert get_in(manifest, ["tincture", "entry"]) == "dist/index.html"
 
       assert Arca.Test.UnitFixtures.unit_file!(ctx, base, "vite.config.js") =~ ~s(base: "./")
-      assert Enum.any?(result.next_steps, &(&1 =~ "cyfr build compile tincture:local."))
+      assert Enum.any?(result.next_steps, &(&1 =~ "cyfr build compile t:local."))
       assert Enum.any?(result.next_steps, &(&1 =~ "package-lock.json"))
     end
 
@@ -485,7 +472,7 @@ defmodule Compendium.ScaffoldTest do
          %{ctx: ctx} do
       for template <- Compendium.tincture_templates() do
         name = "every-" <> template.name
-        assert {:ok, _} = Scaffold.create(ctx, name, "tincture", "0.1.0", template: template.name)
+        assert {:ok, _} = Scaffold.create(ctx, name, "t", "0.1.0", template: template.name)
 
         tincture = read_json(ctx, tincture_base(ctx, name), "cyfr-manifest.json")["tincture"]
         assert tincture["entry"] == template.entry
@@ -495,7 +482,7 @@ defmodule Compendium.ScaffoldTest do
 
     test "a template the rules do not list is refused, naming the ones they do", %{ctx: ctx} do
       assert {:error, message} =
-               Scaffold.create(ctx, "odd", "tincture", "0.1.0", template: "svelte")
+               Scaffold.create(ctx, "odd", "t", "0.1.0", template: "svelte")
 
       assert message =~ "svelte"
       for template <- Compendium.tincture_templates(), do: assert(message =~ template.name)
@@ -510,7 +497,7 @@ defmodule Compendium.ScaffoldTest do
          %{ctx: ctx} do
       for template <- ~w(vite react) do
         name = "lock-" <> template
-        assert {:ok, _} = Scaffold.create(ctx, name, "tincture", "0.1.0", template: template)
+        assert {:ok, _} = Scaffold.create(ctx, name, "t", "0.1.0", template: template)
         base = tincture_base(ctx, name)
 
         package = read_json(ctx, base, "package.json")
@@ -547,8 +534,8 @@ defmodule Compendium.ScaffoldTest do
     test "the Vite lockfile holds Vite's closure alone, the React one React's beside it", %{
       ctx: ctx
     } do
-      assert {:ok, _} = Scaffold.create(ctx, "only-vite", "tincture", "0.1.0", template: "vite")
-      assert {:ok, _} = Scaffold.create(ctx, "with-react", "tincture", "0.1.0", template: "react")
+      assert {:ok, _} = Scaffold.create(ctx, "only-vite", "t", "0.1.0", template: "vite")
+      assert {:ok, _} = Scaffold.create(ctx, "with-react", "t", "0.1.0", template: "react")
 
       vite = read_json(ctx, tincture_base(ctx, "only-vite"), "package-lock.json")["packages"]
       react = read_json(ctx, tincture_base(ctx, "with-react"), "package-lock.json")["packages"]
@@ -577,10 +564,10 @@ defmodule Compendium.ScaffoldTest do
 
   describe "scaffold for vanilla tincture (no template)" do
     test "unchanged - creates vanilla files", %{ctx: ctx} do
-      assert {:ok, result} = Scaffold.create(ctx, "vanilla", "tincture", "0.1.0")
+      assert {:ok, result} = Scaffold.create(ctx, "vanilla", "t", "0.1.0")
       assert result.status == "created"
 
-      base = ["components", "tinctures", "local", "vanilla", "0.1.0"]
+      base = ["entries", "local", "t", "vanilla", "0.1.0"]
 
       assert Arca.Test.UnitFixtures.unit_exists?(ctx, base, "app.js")
       assert Arca.Test.UnitFixtures.unit_exists?(ctx, base, "style.css")
@@ -603,8 +590,8 @@ defmodule Compendium.ScaffoldTest do
       # Nothing to compile: it is registered by the scan, which takes no
       # reference.
       assert List.last(result.next_steps) ==
-               "Register: cyfr register, or the component tool's register action, which " <>
-                 "registers every local component"
+               "Register: cyfr register, or the entry tool's register action, which " <>
+                 "registers every local entry"
     end
   end
 
@@ -612,10 +599,10 @@ defmodule Compendium.ScaffoldTest do
     test "creates scaffold under the context's athanor", %{ctx: ctx} do
       ctx_other = %{ctx | athanor_id: "ath_scaffold"}
 
-      assert {:ok, result} = Scaffold.create(ctx_other, "other-tool", "catalyst", "0.1.0")
+      assert {:ok, result} = Scaffold.create(ctx_other, "other-tool", "r", "0.1.0")
       assert result.status == "created"
 
-      base = ["components", "catalysts", "local", "other-tool", "0.1.0"]
+      base = ["entries", "local", "r", "other-tool", "0.1.0"]
 
       assert Arca.Test.UnitFixtures.unit_exists?(ctx_other, base, "cyfr-manifest.json")
       assert Arca.Test.UnitFixtures.unit_exists?(ctx_other, base, "src/Cargo.toml")
@@ -625,9 +612,9 @@ defmodule Compendium.ScaffoldTest do
     test "the test context scaffolds under its own athanor", %{ctx: ctx} do
       assert ctx.athanor_id == Sanctum.TestContext.athanor_id()
 
-      assert {:ok, _} = Scaffold.create(ctx, "flat-tool", "reagent", "0.1.0")
+      assert {:ok, _} = Scaffold.create(ctx, "flat-tool", "r", "0.1.0")
 
-      base = ["components", "reagents", "local", "flat-tool", "0.1.0"]
+      base = ["entries", "local", "r", "flat-tool", "0.1.0"]
 
       assert Arca.Test.UnitFixtures.unit_exists?(ctx, base, "cyfr-manifest.json")
     end
@@ -635,8 +622,8 @@ defmodule Compendium.ScaffoldTest do
     test "detects duplicate within an athanor", %{ctx: ctx} do
       ctx_other = %{ctx | athanor_id: "ath_dup"}
 
-      assert {:ok, _} = Scaffold.create(ctx_other, "dup-check", "catalyst", "0.1.0")
-      assert {:error, msg} = Scaffold.create(ctx_other, "dup-check", "catalyst", "0.1.0")
+      assert {:ok, _} = Scaffold.create(ctx_other, "dup-check", "r", "0.1.0")
+      assert {:error, msg} = Scaffold.create(ctx_other, "dup-check", "r", "0.1.0")
       assert msg =~ "already exists"
     end
   end
@@ -646,11 +633,11 @@ defmodule Compendium.ScaffoldTest do
       for {template, file} <- [{nil, "app.js"}, {"vite", "src/main.js"}, {"react", "src/App.tsx"}] do
         name = "sdk-#{template || "vanilla"}"
         opts = if template, do: [template: template], else: []
-        assert {:ok, _} = Scaffold.create(ctx, name, "tincture", "0.1.0", opts)
+        assert {:ok, _} = Scaffold.create(ctx, name, "t", "0.1.0", opts)
 
         source = Arca.Test.UnitFixtures.unit_file!(ctx, tincture_base(ctx, name), file)
 
-        assert source =~ ~s{cyfr.invoke("c:local.my-component", "run", }, file
+        assert source =~ ~s{cyfr.invoke("r:local.my-reagent", "api#greet", }, file
         assert source =~ "cyfr.ready()", file
       end
 

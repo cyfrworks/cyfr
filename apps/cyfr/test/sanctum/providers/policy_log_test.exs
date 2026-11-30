@@ -261,8 +261,7 @@ defmodule Sanctum.Providers.PolicyLogTest do
           user_id: "user_policy",
           timestamp: DateTime.utc_now(),
           event_type: "policy_consultation",
-          component_ref: "formula:local.policy",
-          component_type: "formula",
+          entry_ref: "r:local.policy",
           decision: "allowed",
           decision_reason: "default policy"
         },

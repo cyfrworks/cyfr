@@ -62,7 +62,7 @@ defmodule Sanctum.Gate.ErrorRenderersTest do
       assert Refusal.message(:stale_revision) =~ "landed first"
     end
 
-    # `component.create`, `component.fork` and the scroll writes are
+    # `entry.create`, `entry.fork` and the scroll writes are
     # in-chain, so a guest receives these too. The guest view renders
     # `Prima.GuestError`, a second vocabulary that restates the sentences;
     # this case is what holds the two together.
@@ -239,9 +239,9 @@ defmodule Sanctum.Gate.ErrorRenderersTest do
     "{:authorization_required, String.t()}" => [{:authorization_required, "grant expired"}],
     "{:head_unavailable, String.t()}" => [{:head_unavailable, "prof_app"}],
     "{:head_corrupt, String.t()}" => [{:head_corrupt, "prof_app"}],
-    "{:lender_unavailable, String.t()}" => [{:lender_unavailable, "reagent:local.dep"}],
+    "{:lender_unavailable, String.t()}" => [{:lender_unavailable, "r:local.dep"}],
     "{:lender_corrupt, String.t(), String.t()}" => [
-      {:lender_corrupt, "reagent:local.dep", "prof_lender"}
+      {:lender_corrupt, "r:local.dep", "prof_lender"}
     ]
   }
 

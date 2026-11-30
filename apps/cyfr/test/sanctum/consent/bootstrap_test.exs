@@ -31,35 +31,34 @@ defmodule Sanctum.Consent.BootstrapTest do
     {:ok, ctx: Sanctum.TestContext.local(:prism)}
   end
 
-  defp ship!(ctx, name, type, manifest \\ %{}) do
+  defp ship!(ctx, name, manifest \\ %{}) do
     {:ok, component} =
-      Arca.Test.UnitFixtures.ship_and_register!(ctx, type, "local", name, "1.0.0",
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, "1.0.0",
         manifest:
           Map.merge(
             %{
               "name" => name,
-              "type" => type,
               "version" => "1.0.0",
               "publisher" => "local",
               "description" => "bootstrap test"
             },
             manifest
           ),
-        wasm: Cyfr.Test.Guests.wasm(type)
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
     component
   end
 
   test "mints a loadable consent whose blob mirrors effective policy", %{ctx: ctx} do
-    ship!(ctx, "boot-plain", "reagent")
+    ship!(ctx, "boot-plain")
 
     assert {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-    assert "reagent:local.boot-plain" in minted
+    assert "r:local.boot-plain" in minted
 
     # The minted rows load through the real DB source into an Authority.
     {:ok, [profile]} =
-      Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "reagent:local.boot-plain")
+      Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.boot-plain")
 
     assert profile.kind == :owner
     assert profile.status == :active
@@ -71,24 +70,24 @@ defmodule Sanctum.Consent.BootstrapTest do
     # The blob round-trips the frozen grammar.
     assert {:ok, %Blob{}} = Blob.parse(consent.resolved_policy)
 
-    {:ok, component} = Compendium.Registry.get_latest(ctx, "boot-plain", "local", "reagent")
+    {:ok, component} = Compendium.Registry.get_latest(ctx, "boot-plain", "local", "r")
     {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
 
     assert {:ok, %Authority{} = auth, _stamp} =
              Loader.load_root(ctx, profile, live: {:ok, live})
 
-    assert auth.cursor == {:bound, "reagent:local.boot-plain"}
+    assert auth.cursor == {:bound, "r:local.boot-plain"}
   end
 
   test "a second run skips what the first minted", %{ctx: ctx} do
-    ship!(ctx, "boot-idem", "reagent")
+    ship!(ctx, "boot-idem")
 
     assert {:ok, %{minted: first}} = Bootstrap.run(ctx)
-    assert "reagent:local.boot-idem" in first
+    assert "r:local.boot-idem" in first
 
     assert {:ok, %{minted: second, skipped: skipped}} = Bootstrap.run(ctx)
-    refute "reagent:local.boot-idem" in second
-    assert {"reagent:local.boot-idem", :already_bootstrapped} in skipped
+    refute "r:local.boot-idem" in second
+    assert {"r:local.boot-idem", :already_bootstrapped} in skipped
   end
 
   test "every local component is considered, past the default listing page", %{ctx: ctx} do
@@ -105,7 +104,7 @@ defmodule Sanctum.Consent.BootstrapTest do
           id: Ecto.UUID.generate(),
           name: "bulk-#{i}",
           version: "1.0.0",
-          component_type: "reagent",
+          kind: "r",
           description: "bulk",
           tags: "[]",
           category: "test",
@@ -131,22 +130,21 @@ defmodule Sanctum.Consent.BootstrapTest do
   end
 
   describe "the administrator's key at first sign-in" do
-    @model "catalyst:local.boot-model"
+    @model "r:local.boot-model"
     @inference ~s({"hosts":["api.openai.com"],"methods":["POST"],"paths":["/v1/"],"scheme":"https"})
     @anthropic_inference ~s({"hosts":["api.anthropic.com"],"methods":["POST"],"paths":["/v1/"],"scheme":"https"})
 
     # What a mint or a revision that could not read a store skips.
     @shares_unavailable {:unavailable, "Shares"}
 
-    # A shipped catalyst whose one need attaches an openai.com key calling
+    # A shipped reagent whose one need attaches an openai.com key calling
     # `hosts`, api.openai.com unless a release says otherwise, which its
     # caps reach.
     defp ship_model!(ctx, version \\ "1.0.0", caps \\ %{}, hosts \\ ["api.openai.com"]) do
       {:ok, component} =
-        Arca.Test.UnitFixtures.ship_and_register!(ctx, "catalyst", "local", "boot-model", version,
+        Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "boot-model", version,
           manifest: %{
             "name" => "boot-model",
-            "type" => "catalyst",
             "version" => version,
             "publisher" => "local",
             "needs" => %{
@@ -164,7 +162,7 @@ defmodule Sanctum.Consent.BootstrapTest do
             },
             "caps" => Map.put(caps, "egress", %{"domains" => hosts})
           },
-          wasm: Cyfr.Test.Guests.wasm(:catalyst)
+          wasm: Cyfr.Test.Guests.wasm(:reagent)
         )
 
       component
@@ -278,7 +276,7 @@ defmodule Sanctum.Consent.BootstrapTest do
       Arca.Cache.delete_match(:_)
     end
 
-    # The catalyst's head and its binding rows, as stored.
+    # The reagent's head and its binding rows, as stored.
     defp head_rows!(ctx) do
       {:ok, head, refs} =
         Arca.ConsentStorage.get_head(Sanctum.Context.actor(ctx), head_profile_id(ctx))
@@ -286,7 +284,7 @@ defmodule Sanctum.Consent.BootstrapTest do
       {head, refs}
     end
 
-    # The catalyst's head at `revision`, minted or revised by the
+    # The reagent's head at `revision`, minted or revised by the
     # bootstrap, binds the share `share_id` at `digest` in the ingress's
     # default slot, standing: its one binding row, whole.
     defp assert_bound!(ctx, share_id, digest, revision) do
@@ -374,13 +372,12 @@ defmodule Sanctum.Consent.BootstrapTest do
     test "a shipped component of any kind whose one need CYFR attaches binds the " <>
            "administrator's share",
          %{ana: ana, admin: admin} do
-      flow = "formula:local.boot-flow"
+      flow = "r:local.boot-flow"
 
       {:ok, _component} =
-        Arca.Test.UnitFixtures.ship_and_register!(ana, "formula", "local", "boot-flow", "1.0.0",
+        Arca.Test.UnitFixtures.ship_and_register!(ana, "r", "local", "boot-flow", "1.0.0",
           manifest: %{
             "name" => "boot-flow",
-            "type" => "formula",
             "version" => "1.0.0",
             "publisher" => "local",
             "needs" => %{
@@ -398,7 +395,7 @@ defmodule Sanctum.Consent.BootstrapTest do
             },
             "caps" => %{"egress" => %{"domains" => ["api.openai.com"]}}
           },
-          wasm: Cyfr.Test.Guests.wasm(:formula)
+          wasm: Cyfr.Test.Guests.wasm(:reagent)
         )
 
       shared = share!(admin)
@@ -425,7 +422,7 @@ defmodule Sanctum.Consent.BootstrapTest do
       assert_shared!(ana, newest)
     end
 
-    test "with no share of the administrator's that fits, the catalyst is minted without one, " <>
+    test "with no share of the administrator's that fits, the reagent is minted without one, " <>
            "and nothing is skipped",
          %{ana: ana, admin: admin} do
       ship_model!(ana)
@@ -445,7 +442,7 @@ defmodule Sanctum.Consent.BootstrapTest do
     end
 
     # A share is bound only in a person's own athanor.
-    test "a first sign-in to an athanor not the person's own binds no share, and mints the catalyst",
+    test "a first sign-in to an athanor not the person's own binds no share, and mints the reagent",
          %{person: person, admin: admin} do
       ship_model!(person)
       share!(admin)
@@ -456,10 +453,10 @@ defmodule Sanctum.Consent.BootstrapTest do
 
     # The first mint is the only one that binds the share, so a read of
     # the administrator's shares that could not answer is never nothing
-    # offered: minted without the share, the catalyst's person would have
+    # offered: minted without the share, the reagent's person would have
     # to connect a key over one that is there for them.
     @tag :capture_log
-    test "an outage reading the administrator's shares mints nothing for the catalyst, and a " <>
+    test "an outage reading the administrator's shares mints nothing for the reagent, and a " <>
            "run once the store answers mints it bound",
          %{ana: ana, admin: admin} do
       ship_model!(ana)
@@ -481,9 +478,9 @@ defmodule Sanctum.Consent.BootstrapTest do
 
     # The share is read once; a revoke landing after that read meets the
     # mint's lock, which refuses the share, so nothing is minted, and the
-    # next run, no longer offered it, mints the catalyst without it.
+    # next run, no longer offered it, mints the reagent without it.
     test "a share revoked after the walk read it is refused under the mint's lock, nothing is " <>
-           "minted, and the next run mints the catalyst without it",
+           "minted, and the next run mints the reagent without it",
          %{ana: ana, admin: admin} do
       ship_model!(ana)
       shared = share!(admin)
@@ -508,10 +505,10 @@ defmodule Sanctum.Consent.BootstrapTest do
 
     # A narrowing landing after that read leaves the person outside the
     # share's audience: the mint's lock holds the share to the audience the
-    # walk read it at and refuses it, and the walk mints the catalyst
+    # walk read it at and refuses it, and the walk mints the reagent
     # without it in the same run, as when no share fits.
     test "a share narrowed after the walk read it, to a thread the person is not in, is " <>
-           "refused under the mint's lock, and the catalyst is minted without it",
+           "refused under the mint's lock, and the reagent is minted without it",
          %{ana: ana, admin: admin} do
       ship_model!(ana)
       shared = share!(admin)
@@ -533,8 +530,8 @@ defmodule Sanctum.Consent.BootstrapTest do
 
     # A context that is not the server's but names no person has nothing
     # offered to it, as `Sanctum.Consent.Plan` reads the same refusal: the
-    # read answered, and the catalyst is minted without a share.
-    test "a context with no person is offered nothing, and the catalyst is minted without a " <>
+    # read answered, and the reagent is minted without a share.
+    test "a context with no person is offered nothing, and the reagent is minted without a " <>
            "binding",
          %{ana: ana, admin: admin} do
       ship_model!(ana)
@@ -546,7 +543,7 @@ defmodule Sanctum.Consent.BootstrapTest do
       assert_unbound!(ana)
     end
 
-    test "an anonymous context is offered nothing, and the catalyst is minted without a binding",
+    test "an anonymous context is offered nothing, and the reagent is minted without a binding",
          %{ana: ana, admin: admin} do
       ship_model!(ana)
       share!(admin)
@@ -577,7 +574,7 @@ defmodule Sanctum.Consent.BootstrapTest do
     # is told the manifest is damaged, and nothing is minted without the
     # share there is for them.
     @tag :capture_log
-    test "a catalyst whose stored manifest does not decode is skipped as damaged, and nothing " <>
+    test "a reagent whose stored manifest does not decode is skipped as damaged, and nothing " <>
            "is minted",
          %{ana: ana, admin: admin} do
       component = ship_model!(ana)
@@ -603,7 +600,7 @@ defmodule Sanctum.Consent.BootstrapTest do
       component = ship_model!(ana)
       shared = share!(admin)
       set_manifest!(component, "{not json")
-      after_read!("components", fn -> set_manifest!(component, component.manifest) end)
+      after_read!("entries", fn -> set_manifest!(component, component.manifest) end)
 
       assert Bootstrap.run(ana) ==
                {:ok,
@@ -1025,7 +1022,7 @@ defmodule Sanctum.Consent.BootstrapTest do
 
         component = ship_model!(ana, "1.1.0", %{"limits" => %{"timeout" => "2m"}})
         set_manifest!(component, "{not json")
-        after_read!("components", fn -> set_manifest!(component, component.manifest) end)
+        after_read!("entries", fn -> set_manifest!(component, component.manifest) end)
         revision_ctx = if mode == :person, do: ana, else: seed(ana)
 
         assert Bootstrap.run(revision_ctx) ==
@@ -1049,101 +1046,97 @@ defmodule Sanctum.Consent.BootstrapTest do
     # The automatic field map
     # -------------------------------------------------------------------------
 
-    @grok "catalyst:local.grok"
-    @grok_unit Path.expand("../../../../../seed/components/catalysts/local/grok", __DIR__)
-    @xai ~s({"hosts":["api.x.ai"],"methods":["POST"],"paths":["/v1/"],"scheme":"https"})
+    @openrouter "r:local.openrouter"
+    @openrouter_api ~s({"hosts":["openrouter.ai"],"methods":["POST"],"paths":["/api/v1/"],"scheme":"https"})
 
-    # The newest Grok catalyst the seed ships: its need and its caps,
+    # The newest OpenRouter reagent the seed ships: its need and its caps,
     # released at `version` with `limits` over its own.
-    defp ship_grok!(ctx, version \\ nil, limits \\ %{}) do
-      newest = @grok_unit |> File.ls!() |> Compendium.Semver.sort_desc() |> hd()
-
-      shipped =
-        Path.join([@grok_unit, newest, "cyfr-manifest.json"]) |> File.read!() |> Jason.decode!()
-
+    defp ship_openrouter!(ctx, version \\ nil, limits \\ %{}) do
+      %{version: newest, manifest: shipped} = Cyfr.Test.SeedBundle.local_unit!("r", "openrouter")
       version = version || newest
 
       {:ok, component} =
-        Arca.Test.UnitFixtures.ship_and_register!(ctx, "catalyst", "local", "grok", version,
+        Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "openrouter", version,
           manifest:
             shipped
-            |> Map.take(~w(name type publisher description needs caps))
+            |> Map.take(~w(name publisher description needs caps))
             |> Map.put("version", version)
             |> update_in(["caps", "limits"], &Map.merge(&1, limits)),
-          wasm: Cyfr.Test.Guests.wasm(:catalyst)
+          wasm: Cyfr.Test.Guests.wasm(:reagent)
         )
 
       {component, shipped}
     end
 
     # A key of the administrator's with no label shared with everyone,
-    # holding `field_names` and admitting POST under /v1/ on api.x.ai.
-    defp share_xai!(admin, field_names) do
+    # holding `field_names` and admitting POST under /api/v1/ on
+    # openrouter.ai.
+    defp share_openrouter!(admin, field_names) do
       share!(admin, %{
         provider_hint: "",
         field_names: Jason.encode!(field_names),
-        destination: @xai
+        destination: @openrouter_api
       })
     end
 
     test "provisioning binds the administrator's share at first sign-in with the automatic " <>
            "map, and a boot's revision to a new release keeps it",
          %{ana: ana, admin: admin} do
-      {first_release, shipped} = ship_grok!(ana)
-      assert %{"api_key" => %{"fields" => ["GROK_API_KEY"]}} = shipped["needs"]
-      shared = share_xai!(admin, ["API key"])
+      {first_release, shipped} = ship_openrouter!(ana)
+      assert %{"api_key" => %{"fields" => ["OPENROUTER_API_KEY"]}} = shipped["needs"]
+      shared = share_openrouter!(admin, ["API key"])
 
       # The need's one field and the source's one field: the automatic map.
       assert {:ok, %{minted: minted}} = Bootstrap.run(ana)
-      assert @grok in minted
-      {first, bound} = model_head!(ana, @grok)
+      assert @openrouter in minted
+      {first, bound} = model_head!(ana, @openrouter)
       assert first.revision == 1
       assert {bound.scope, bound.entry_id} == {"share", shared.share.id}
-      assert bound.projection == %{fields: %{"GROK_API_KEY" => "API key"}, scopes: []}
+      assert bound.projection == %{fields: %{"OPENROUTER_API_KEY" => "API key"}, scopes: []}
 
       # A new release whose limits differ moves the shape, so a boot's seed
       # sync, with no person, revises the bootstrap-only head rather than
       # skipping it as already bootstrapped.
       refute shipped["caps"]["limits"]["timeout"] == "7m"
       new_version = Version.parse!(first_release.version) |> Map.update!(:patch, &(&1 + 1))
-      ship_grok!(ana, to_string(new_version), %{"timeout" => "7m"})
+      ship_openrouter!(ana, to_string(new_version), %{"timeout" => "7m"})
 
-      assert {:ok, %{revised: [@grok]}} = Bootstrap.run(seed(ana))
-      {revised, kept} = model_head!(ana, @grok)
+      assert {:ok, %{revised: [@openrouter]}} = Bootstrap.run(seed(ana))
+      {revised, kept} = model_head!(ana, @openrouter)
       assert revised.revision == 2
       refute revised.shape_digest == first.shape_digest
 
       assert {kept.entry_id, kept.binding_digest} ==
                {shared.share.id, shared.entry.binding_digest}
 
-      assert kept.projection == %{fields: %{"GROK_API_KEY" => "API key"}, scopes: []}
+      assert kept.projection == %{fields: %{"OPENROUTER_API_KEY" => "API key"}, scopes: []}
     end
 
     test "provisioning binds nothing where the share's fields leave the need unmapped, and " <>
            "still mints the consent",
          %{ana: ana, admin: admin} do
-      ship_grok!(ana)
-      share_xai!(admin, ["key id", "secret"])
+      ship_openrouter!(ana)
+      share_openrouter!(admin, ["key id", "secret"])
 
       {answer, log} = with_log(fn -> Bootstrap.run(ana) end)
 
       assert {:ok, %{minted: minted, skipped: []}} = answer
-      assert @grok in minted
-      assert log =~ ~s(no key bound for #{@grok}: {:fields_unmapped, "api_key"})
-      {head, vault} = model_head!(ana, @grok)
+      assert @openrouter in minted
+      assert log =~ ~s(no key bound for #{@openrouter}: {:fields_unmapped, "api_key"})
+      {head, vault} = model_head!(ana, @openrouter)
       assert head.revision == 1
       assert vault == nil and head.vault_refs == []
     end
 
     test "an older share whose fields the need maps binds where the newest's leave it unmapped",
          %{ana: ana, admin: admin} do
-      ship_grok!(ana)
-      mapped = share_xai!(admin, ["API key"])
-      _newest = share_xai!(admin, ["key id", "secret"])
+      ship_openrouter!(ana)
+      mapped = share_openrouter!(admin, ["API key"])
+      _newest = share_openrouter!(admin, ["key id", "secret"])
 
       assert {:ok, %{minted: minted}} = Bootstrap.run(ana)
-      assert @grok in minted
-      {_head, bound} = model_head!(ana, @grok)
+      assert @openrouter in minted
+      {_head, bound} = model_head!(ana, @openrouter)
       assert {bound.scope, bound.entry_id} == {"share", mapped.share.id}
     end
 
@@ -1162,11 +1155,11 @@ defmodule Sanctum.Consent.BootstrapTest do
   end
 
   test "the head pointer only advances by compare-and-swap", %{ctx: ctx} do
-    ship!(ctx, "boot-cas", "reagent")
+    ship!(ctx, "boot-cas")
     {:ok, _} = Bootstrap.run(ctx)
 
     {:ok, [profile]} =
-      Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "reagent:local.boot-cas")
+      Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.boot-cas")
 
     {:ok, consent} = Arca.ConsentStorage.head_consent(Sanctum.Context.actor(ctx), profile.id)
 

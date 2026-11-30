@@ -25,7 +25,7 @@ defmodule Aqua.WorkspaceStopTest do
   alias Arca.TurnStorage
   alias Cyfr.Test.ScriptedWorker
 
-  @model "catalyst:local.claude"
+  @model "r:local.openai"
 
   setup tags do
     Arca.Cache.init()
@@ -53,12 +53,12 @@ defmodule Aqua.WorkspaceStopTest do
 
     # The shipped brains, in a seed of this test's own; the suite's own
     # carries none. The runners stop before the tree is removed.
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     {:ok, %{provisioned_at: %DateTime{}}} = Sanctum.Provisioning.provision(athanor, ctx)
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
-    ScriptedWorker.fresh_limits!(ctx, [@model, "catalyst:local.files", "catalyst:local.http"])
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
     member!(ctx, "planner")
 
     {:ok, daily} = Arca.Test.Days.thread(actor(ctx))
@@ -79,7 +79,7 @@ defmodule Aqua.WorkspaceStopTest do
         actor(ctx),
         Compendium.AquaPath.crew_file(name),
         "---\ntitle: #{name}\ndescription: Plans.\navoid: Building.\n" <>
-          "catalyst_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
+          "brain_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
       )
 
     {:ok, _} = Compendium.AgentIndex.sync(ctx)

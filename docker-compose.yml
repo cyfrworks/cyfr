@@ -101,7 +101,7 @@ services:
       - link-socket:/run/cyfr-link
       # The seed bundle is baked into the image. To serve a custom bundle,
       # mount one over the image's copy:
-      #   - ./my-bundle:/app/seed/components:ro
+      #   - ./my-bundle:/app/seed/entries:ro
     env_file:
       - .env
     # Every access setting (CYFR_BROWSER, CYFR_HOST, CYFR_PUBLIC_URL,

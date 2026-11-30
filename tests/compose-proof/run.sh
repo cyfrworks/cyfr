@@ -153,7 +153,7 @@
 #          docker-compose.yml are the person's.
 #
 #   runtime
-#          a component run on the shipped cyfr by the real runtime: the
+#          a reagent run on the shipped cyfr by the real runtime: the
 #          project's locus service and its guard started from the Locus
 #          image built from the tree, with every setting the shipped file
 #          gives them and the keys `cyfr init` wrote (the root in cyfr's .env, the
@@ -170,10 +170,11 @@
 #          space for want of /dev/kvm (predicates.sh keeper_wall_holds). Locus runs under the keeper's seccomp
 #          profile and its guard under the container profile, held as the
 #          bind case holds cyfr. A signed-in person grants the seed's
-#          catalyst:local.files through the consent walk (plan, preview,
-#          commit) and runs it through the console twice, writing a mark
-#          to their athanor's files and reading it back, so both runs reach
-#          the host API; each run completes with the catalyst's answer.
+#          r:local.files through the consent walk (plan, preview, commit)
+#          and calls it through the console twice, writing a mark to their
+#          athanor's files with api#write-text and reading it back with
+#          api#read-text, so both runs reach the host API; each run
+#          completes with the reagent's ok result.
 #          The app image's cosign, the one `Compendium.Cosign` finds on
 #          PATH, run in the cyfr service as `docker compose run` runs it
 #          (its entrypoint, its user, the shipped file's environment), is
@@ -2873,19 +2874,19 @@ env = json.load(sys.stdin)["services"][sys.argv[2]].get("environment") or {}
 print(env.get(sys.argv[1]) or "")' "$2" "$3"
 }
 
-# The console's run of catalyst:local.files with the input `$2` (JSON), for
-# the person whose session is `$1`: the session established as a request
-# establishes it, with the interactive origin the console's admission path
-# gives it (`CyfrWeb.ContextGuard`), then the console's adapter onto the
-# operation catalog. Answers the catalyst's answer as JSON, or the case
-# fails.
+# The console's call of r:local.files's function api#`$2` with the
+# arguments `$3` (JSON), for the person whose session is `$1`: the session
+# established as a request establishes it, with the interactive origin the
+# console's admission path gives it (`CyfrWeb.ContextGuard`), then the
+# console's adapter onto the operation catalog. Answers the function's ok
+# value as JSON, or the case fails, an err result included.
 files_run() {
   local answer
   answer="$(cyfr_rpc "{:ok, console} = Sanctum.Caller.establish({:session, \"$1\"}, entry: :loopback)
-    input = Jason.decode!(~S($2))
+    args = Jason.decode!(~S($3))
     answer =
       case PrismWeb.Ops.call_tool(%{console | origin: :interactive}, \"execution/run\",
-             %{\"reference\" => \"catalyst:local.files:0.5.2\", \"input\" => input}) do
+             %{\"reference\" => \"r:local.files:1.0.0\", \"function\" => \"api#$2\", \"args\" => args}) do
         {:ok, ran} -> %{ok: ran}
         {:error, reason} -> %{error: inspect(reason)}
       end
@@ -2895,8 +2896,10 @@ import json, sys
 ran = json.load(sys.stdin)["ok"]
 assert ran["status"] == "completed", ran
 result = ran["result"]
-print(json.dumps(json.loads(result) if isinstance(result, str) else result))' ||
-    fail "the run of catalyst:local.files did not complete: ${answer:0:800}"
+result = json.loads(result) if isinstance(result, str) else result
+assert isinstance(result, dict) and "ok" in result, result
+print(json.dumps(result["ok"]))' ||
+    fail "the call of r:local.files api#$2 did not complete with an ok result: ${answer:0:800}"
 }
 
 runtime_case() {
@@ -2961,28 +2964,27 @@ runtime_case() {
   [ "$fill" = ready ] || fail "the person's athanor reads '${fill:-nothing}', not ready, within 120 s of the sign-in"
   ok "the athanor reads ready"
 
-  step "the person grants catalyst:local.files, as the console's consent walk does"
+  step "the person grants r:local.files, as the console's consent walk does"
   # The plan, its preview and the commit (Sanctum.Consent), for the
-  # person's interactive origin: the grant every run of the catalyst is
+  # person's interactive origin: the grant every run of the reagent is
   # admitted under.
   granted="$(cyfr_rpc "{:ok, console} = Sanctum.Caller.establish({:session, \"$token\"}, entry: :loopback)
     ctx = %{console | origin: :interactive}
-    decisions = %{ref: \"catalyst:local.files\", origins: [:interactive]}
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: \"catalyst:local.files\"})
+    decisions = %{ref: \"r:local.files\", origins: [:interactive]}
+    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: \"r:local.files\"})
     {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
     {:ok, %{revision: revision}} = Sanctum.Consent.Commit.commit(ctx, %{decisions: decisions,
       plan_token: plan.plan_token, proof: preview.proof, commit_digest: preview.commit_digest,
       expected_consent_revision: plan.expected_consent_revision})
     IO.puts(\"GRANTED=#{revision}\")" | sed -n 's/^GRANTED=//p')"
-  [ -n "$granted" ] || fail "the consent walk for catalyst:local.files committed nothing"
-  ok "catalyst:local.files is granted at consent revision $granted"
+  [ -n "$granted" ] || fail "the consent walk for r:local.files committed nothing"
+  ok "r:local.files is granted at consent revision $granted"
 
-  step "the person runs catalyst:local.files on the runtime: a mark written, then read back"
+  step "the person calls r:local.files on the runtime: a mark written, then read back"
   mark="$(mark)"
-  written="$(files_run "$token" "{\"action\": \"write_text\", \"path\": \"data/compose-proof.txt\", \"content\": \"$mark\"}")"
-  [ "$(jget "$written" status)" = ok ] && [ "$(jget "$written" bytes_written)" = "${#mark}" ] ||
-    fail "the write answered $written"
-  read_back="$(files_run "$token" '{"action": "read_text", "path": "data/compose-proof.txt"}')"
+  written="$(files_run "$token" write-text "{\"path\": \"data/compose-proof.txt\", \"content\": \"$mark\"}")"
+  [ "$(jget "$written" bytes)" = "${#mark}" ] || fail "the write answered $written"
+  read_back="$(files_run "$token" read-text '{"path": "data/compose-proof.txt"}')"
   [ "$(jget "$read_back" content)" = "$mark" ] || fail "the read answered $read_back, not the mark $mark"
   ok "the runtime ran both: wrote ${#mark} bytes and read $mark back"
 

@@ -4,14 +4,17 @@
 defmodule Compendium.Cascade do
   @moduledoc """
   Revokes profiles and disables webhook and cron registrations (schedules
-  and feeds) when the last version of a component name is removed. The
-  revocation is recorded as the removal's, so the component installed
-  again is granted again (`Sanctum.Consent.Bootstrap`); a grant its person
-  had already revoked keeps their mark and stays revoked. Consent history
-  and vault entries remain. A registration whose removal
-  is refused is logged by its id and the reason, and the uninstall still
-  completes. Called by registry deletion and pruning; the registry owns
-  removal of the component's bytes and row.
+  and feeds) when the last version of an entry's name is removed: its
+  kind, publisher and name, so removing `t:alice.weather` leaves
+  `r:alice.weather`'s registrations alone. A webhook targets a reagent
+  (`r:`), so a tincture's removal disables none. The revocation is
+  recorded as the removal's, so the entry installed again is granted
+  again (`Sanctum.Consent.Bootstrap`); a grant its person had already
+  revoked keeps their mark and stays revoked. Consent history and vault
+  entries remain. A registration whose removal is refused is logged by
+  its id and the reason, and the uninstall still completes. Called by
+  registry deletion and pruning; the registry owns removal of the entry's
+  bytes and row.
   """
 
   require Logger
@@ -21,8 +24,8 @@ defmodule Compendium.Cascade do
   alias Sanctum.Context
 
   @doc """
-  Run the name-level cascade for a just-deleted component row: a no-op
-  while other versions of the name remain; when none do, revoke the
+  Run the name-level cascade for a just-deleted entry row: a no-op
+  while other versions of its kind and name remain; when none do, revoke the
   name's profiles and disable its registrations.
   """
   @spec name_removed(Context.t(), map()) :: :ok
@@ -32,10 +35,10 @@ defmodule Compendium.Cascade do
     unless Arca.ComponentStorage.has_remaining_versions?(
              Sanctum.Context.actor(ctx),
              comp.name,
-             publisher
+             publisher,
+             comp.kind
            ) do
-      component_type = Map.get(comp, :component_type, "")
-      name_ref = Prima.ComponentRef.build(component_type, publisher, comp.name)
+      name_ref = Prima.ComponentRef.build(comp.kind, publisher, comp.name)
 
       revoke_profiles(ctx, name_ref)
       disable_registrations(ctx, name_ref)
@@ -102,7 +105,7 @@ defmodule Compendium.Cascade do
       :ok
   end
 
-  # A schedule or feed of the removed component. A refused removal (a feed's
+  # A schedule or feed of the removed entry. A refused removal (a feed's
   # on a member that lost its slot answers `:not_owner`) leaves the row
   # behind, so it is said by the row's id and the reason, never its
   # content, and the uninstall goes on.
@@ -156,7 +159,7 @@ defmodule Compendium.Cascade do
   defp refusal_word(reason) when is_atom(reason), do: Atom.to_string(reason)
 
   # Registrations may name a versioned or a name-level ref; both point at
-  # the component that just went away.
+  # the entry that just went away, its kind included.
   defp targets?(nil, _name_ref), do: false
 
   defp targets?(target_ref, name_ref) when is_binary(target_ref) do

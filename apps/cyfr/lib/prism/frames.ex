@@ -361,10 +361,10 @@ defmodule Prism.Frames do
 
   def declares?(_frame, _operation), do: false
 
-  @doc "The versionless reference of a listed card: `tincture:<publisher>.<name>`."
+  @doc "The versionless reference of a listed card: `t:<publisher>.<name>`."
   @spec ref_of(card()) :: ref()
   def ref_of(%{publisher: publisher, name: name}),
-    do: Prima.ComponentRef.build("tincture", publisher, name)
+    do: Prima.ComponentRef.build("t", publisher, name)
 
   @doc """
   The reference pinned to the version a card, or a frame's `reference`,
@@ -378,7 +378,7 @@ defmodule Prism.Frames do
           optional(atom()) => term()
         }) :: String.t()
   def version_ref(%{publisher: publisher, name: name, version: version}),
-    do: Prima.ComponentRef.build("tincture", publisher, name, version)
+    do: Prima.ComponentRef.build("t", publisher, name, version)
 
   # ============================================================================
   # Pure: the declaration and the layout
@@ -428,7 +428,7 @@ defmodule Prism.Frames do
   @spec resolve(ref(), [card()]) :: card() | nil
   def resolve(ref, cards) when is_binary(ref) and is_list(cards) do
     case Prima.ComponentRef.parse(ref) do
-      {:ok, %Prima.ComponentRef{type: "tincture", namespace: publisher, name: name}} ->
+      {:ok, %Prima.ComponentRef{kind: "t", namespace: publisher, name: name}} ->
         Enum.find(cards, &(&1.publisher == publisher and &1.name == name))
 
       _ ->

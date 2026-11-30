@@ -11,8 +11,8 @@ defmodule Sanctum.Consent.RegistrationBinding do
   which a wildcard key would satisfy. Three checks, fail-closed:
 
   1. the profile exists in the caller's tenant **and** belongs to the
-     registration's target component — a conduit cannot aim one
-     component's authority at another;
+     registration's target reagent — a conduit cannot aim one
+     reagent's authority at another;
   2. the profile has a live head consent;
   3. the caller passes `Sanctum.Consent.Authz` bound to that head's
      commit digest — interactive by default, guest-planed contexts and
@@ -39,10 +39,10 @@ defmodule Sanctum.Consent.RegistrationBinding do
 
   The target's profile list the store could not answer is
   `{:profiles_unavailable, name_ref}`, `name_ref` the target's name-level
-  ref, never a profile of another component; a tenant refusal
+  ref, never a profile of another reagent; a tenant refusal
   (`:no_athanor`, `:missing_tenant`) keeps its own answer. A profile of
   the target whose row is stored outside the closed vocabulary is
-  `{:profile_corrupt, profile_id}`, never a profile of another component.
+  `{:profile_corrupt, profile_id}`, never a profile of another reagent.
   The profile's head is read three ways, never one: a profile with no
   head is `{:no_head_consent, profile_id}`, a head stored outside the
   closed vocabulary is `{:head_corrupt, profile_id}`, and one the store
@@ -76,9 +76,9 @@ defmodule Sanctum.Consent.RegistrationBinding do
   def message({:invalid_target, _reason}), do: "the target reference is not valid"
 
   def message({:profiles_unavailable, _name_ref}),
-    do: "the component's profiles cannot be read right now — try again"
+    do: "the reagent's profiles cannot be read right now — try again"
 
-  def message(:profile_not_for_target), do: "the profile belongs to another component"
+  def message(:profile_not_for_target), do: "the profile belongs to another reagent"
 
   def message({:profile_corrupt, profile_id}),
     do:
@@ -144,7 +144,7 @@ defmodule Sanctum.Consent.RegistrationBinding do
   # The target's profiles as the store answers them. A tenant refusal is
   # the caller's own; any other is a store that could not answer, which a
   # registration is told to retry, never that the profile belongs to
-  # another component.
+  # another reagent.
   defp target_profiles(actor, name_ref) do
     case Arca.ConsentStorage.profile_entries(actor, name_ref) do
       {:ok, candidates} -> {:ok, candidates}
@@ -154,7 +154,7 @@ defmodule Sanctum.Consent.RegistrationBinding do
   end
 
   # The target's own profiles, a damaged row kept: a profile of this
-  # target whose row does not decode is damaged, not another component's.
+  # target whose row does not decode is damaged, not another reagent's.
   defp check_profile_for_target(candidates, profile_id) do
     case Enum.find(candidates, &(&1.id == profile_id)) do
       %{status: :corrupt} -> {:error, {:profile_corrupt, profile_id}}

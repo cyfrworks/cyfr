@@ -16,9 +16,7 @@ defmodule PrismWeb.ComponentsLive.Editor do
 
   def format_push_error(reason), do: "Push failed: " <> PrismWeb.Ops.error_message(reason)
 
-  def type_sort_order("catalyst"), do: 0
-  def type_sort_order("reagent"), do: 1
-  def type_sort_order("formula"), do: 2
-  def type_sort_order("tincture"), do: 3
-  def type_sort_order(_), do: 4
+  # Reagents are listed before tinctures.
+  def kind_sort_order("r"), do: 0
+  def kind_sort_order("t"), do: 1
 end

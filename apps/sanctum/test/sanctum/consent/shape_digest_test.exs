@@ -7,7 +7,7 @@ defmodule Sanctum.Consent.ShapeDigestTest do
 
   doctest Sanctum.Consent.ShapeDigest
 
-  @base %{scope: :versionless, source_ref: "formula:local.daily-report"}
+  @base %{scope: :versionless, source_ref: "r:local.daily-report"}
 
   defp digest!(shape) do
     {:ok, digest} = ShapeDigest.compute(shape)
@@ -22,8 +22,8 @@ defmodule Sanctum.Consent.ShapeDigestTest do
     test "every shape field changes the digest" do
       variants = [
         %{scope: :pinned, release_identity: "sha256:act"},
-        %{source_ref: "formula:local.other"},
-        %{needs: [%{name: "source", type: "catalyst:supabase.com.database"}]},
+        %{source_ref: "r:local.other"},
+        %{needs: [%{name: "source", type: "reagent:supabase.com.database"}]},
         %{caps: %{"allowed_domains" => ["a.example"]}},
         %{tool_actions: ["storage.read"]},
         %{slots: ["source"]}
@@ -46,7 +46,7 @@ defmodule Sanctum.Consent.ShapeDigestTest do
       assert digest!(a) == digest!(b)
 
       # Nor does the prose shown to the operator.
-      with_reason = %{name: "source", type: "catalyst:local.db", reason: "to read orders"}
+      with_reason = %{name: "source", type: "reagent:local.db", reason: "to read orders"}
 
       assert {:error, {:invalid_shape, :unknown_field, _}} =
                ShapeDigest.compute(Map.put(@base, :needs, [with_reason]))
@@ -135,7 +135,7 @@ defmodule Sanctum.Consent.ShapeDigestTest do
                ShapeDigest.compute(Map.put(@base, :scope, :forever))
 
       assert {:error, {:invalid_shape, :source_ref, message}} =
-               ShapeDigest.compute(Map.put(@base, :source_ref, "formula:local.x:1.0.0"))
+               ShapeDigest.compute(Map.put(@base, :source_ref, "r:local.x:1.0.0"))
 
       assert message =~ "name-level"
 
@@ -168,7 +168,7 @@ defmodule Sanctum.Consent.ShapeDigestTest do
 
     test "needs require a name and a type" do
       assert {:error, {:invalid_shape, :name, _}} =
-               ShapeDigest.compute(Map.put(@base, :needs, [%{type: "catalyst:local.db"}]))
+               ShapeDigest.compute(Map.put(@base, :needs, [%{type: "reagent:local.db"}]))
 
       assert {:error, {:invalid_shape, :type, _}} =
                ShapeDigest.compute(Map.put(@base, :needs, [%{name: "source"}]))
@@ -184,7 +184,7 @@ defmodule Sanctum.Consent.ShapeDigestTest do
     }
     @attach %{"in" => "header", "name" => "Authorization", "template" => "Bearer {value}"}
     @provided %{
-      "catalyst:local.supabase" => %{
+      "r:local.supabase" => %{
         "database" => %{
           "destination" => %{"hosts" => ["abc.supabase.co"], "scheme" => "https"},
           "values" => %{"anon_key" => "eyJ-public"}
@@ -203,13 +203,13 @@ defmodule Sanctum.Consent.ShapeDigestTest do
         %{provides: @provided},
         %{
           provides:
-            put_in(@provided, ["catalyst:local.supabase", "database", "destination", "hosts"], [
+            put_in(@provided, ["r:local.supabase", "database", "destination", "hosts"], [
               "xyz.supabase.co"
             ])
         },
         %{
           provides:
-            put_in(@provided, ["catalyst:local.supabase", "database", "values"], %{
+            put_in(@provided, ["r:local.supabase", "database", "values"], %{
               "anon_key" => "eyJ-other"
             })
         }
@@ -280,7 +280,7 @@ defmodule Sanctum.Consent.ShapeDigestTest do
                "#{inspect(need)} was accepted"
       end
 
-      component = %{name: "source", type: "catalyst:local.db"}
+      component = %{name: "source", type: "reagent:local.db"}
       {:ok, canonical} = ShapeDigest.normalize(Map.put(@base, :needs, [component]))
       assert [need] = canonical["needs"]
       refute Map.has_key?(need, "hosts")
@@ -300,10 +300,10 @@ defmodule Sanctum.Consent.ShapeDigestTest do
 
       for provides <- [
             ["not", "a", "map"],
-            %{"catalyst:local.supabase" => %{}},
-            put_in(@provided, ["catalyst:local.supabase", "database", "values"], %{"k" => 1}),
-            put_in(@provided, ["catalyst:local.supabase", "database", "destination"], %{}),
-            put_in(@provided, ["catalyst:local.supabase", "database", "extra"], "x")
+            %{"r:local.supabase" => %{}},
+            put_in(@provided, ["r:local.supabase", "database", "values"], %{"k" => 1}),
+            put_in(@provided, ["r:local.supabase", "database", "destination"], %{}),
+            put_in(@provided, ["r:local.supabase", "database", "extra"], "x")
           ] do
         assert {:error, {:invalid_shape, _key, _why}} =
                  ShapeDigest.compute(Map.put(@base, :provides, provides)),

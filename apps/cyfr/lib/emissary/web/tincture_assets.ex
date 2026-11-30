@@ -10,7 +10,7 @@ defmodule Emissary.Web.TinctureAssets do
   Every read goes through `Arca` under the actor the authorized context
   projects, so the Local FS adapter and any configured object-store
   adapter produce identical observable behaviour. Which files may be
-  served and with which type are the component domain's rules
+  served and with which type are the Compendium's rules
   (`Compendium.tincture_served_type/1`), a document's Content Security
   Policy with its `sandbox` directive is derived whole from the version's
   declaration by the frame's rules (`Compendium.tincture_frame_policy/2`),

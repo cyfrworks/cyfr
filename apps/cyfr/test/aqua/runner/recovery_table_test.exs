@@ -38,7 +38,6 @@ defmodule Aqua.Runner.RecoveryTableTest do
           reference: "agent:local.aqua",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "agent",
           kind: "turn",
           turn_id: turn.id,
           origin: :interactive
@@ -85,8 +84,9 @@ defmodule Aqua.Runner.RecoveryTableTest do
                    "tool" => "execution",
                    "action" => "run",
                    "arguments" => %{
-                     "reference" => "formula:local.nowhere:1.0.0",
-                     "input" => %{}
+                     "reference" => "r:local.nowhere:1.0.0",
+                     "function" => "api#run",
+                     "args" => %{}
                    },
                    "kind" => "execute",
                    "step_id" => model.id

@@ -60,7 +60,7 @@ defmodule PrismWeb.FilesLiveTest do
   test "the root lists the folders in their tiers and nothing of the server's", %{conn: conn} do
     {_view, html} = mount_athanor(conn, "/files")
 
-    for folder <- ~w(data aqua components threads notes) do
+    for folder <- ~w(data aqua entries threads notes) do
       assert html =~ "#{folder}/"
     end
 
@@ -315,15 +315,15 @@ defmodule PrismWeb.FilesLiveTest do
   end
 
   test "a shaped folder says so, and a shipped unit refuses to go in words", %{conn: conn} do
-    {view, html} = mount_athanor(conn, "/files?p=components")
+    {view, html} = mount_athanor(conn, "/files?p=entries")
     assert html =~ ~r/>\s*shaped\s*</
 
     # The page it sends a person to is a link: the lite view's menu and
-    # Search leave Components out.
+    # Search leave the Compendium out.
     assert has_element?(
              view,
-             ~s(a[data-test="files-components-page"][href$="/components"]),
-             "the Components page"
+             ~s(a[data-test="files-compendium-page"][href$="/compendium"]),
+             "the Compendium"
            )
 
     {view, html} = mount_athanor(conn, "/files?p=aqua")

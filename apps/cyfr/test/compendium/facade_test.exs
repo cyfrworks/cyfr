@@ -3,13 +3,14 @@
 
 defmodule Compendium.FacadeTest do
   @moduledoc """
-  The component domain's door for callers outside it: an exact roster, so
-  an entry added without a roster change fails here; each group of
-  delegating entries answers what the internal it names answers; and the
-  component facts the assistant reads — the athanor's model catalysts, its
-  agent sources and its own formulas — each refused for a caller that may
-  not read them and answered `:unavailable`, never empty, when the index
-  or the store cannot answer.
+  The Compendium's door for callers outside it: an exact roster, so a
+  function added without a roster change fails here, and none lists
+  brains or reads a model (the brain listing went with the registry's
+  knowledge of models); each group of delegating functions answers what
+  the internal it names answers; and the facts the assistant reads — the
+  athanor's agent sources and its own entries — each refused for a caller
+  that may not read them and answered `:unavailable`, never empty, when
+  the index or the store cannot answer.
   """
 
   use ExUnit.Case, async: false
@@ -49,7 +50,7 @@ defmodule Compendium.FacadeTest do
     {:ok, ctx: ctx}
   end
 
-  defp put_component!(ctx, type, name, version, manifest) do
+  defp put_component!(ctx, kind, name, version, manifest) do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
     digest = "sha256:#{name}-#{version}"
     {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
@@ -59,7 +60,7 @@ defmodule Compendium.FacadeTest do
         id: "facade_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: version,
-        component_type: type,
+        kind: kind,
         description: name,
         tags: "[]",
         digest: digest,
@@ -125,7 +126,6 @@ defmodule Compendium.FacadeTest do
     layout: 2,
     local_source_refs: 1,
     manifest_leaves: 1,
-    model_catalysts: 1,
     pack_archive_bound: 0,
     pack_digest: 2,
     pack_dir: 1,
@@ -197,14 +197,14 @@ defmodule Compendium.FacadeTest do
                Compendium.agent_tools_check(["docs:read", "docs:ns:read"])
     end
 
-    test "components: blobs, resolution and activation answer as their internals", %{ctx: ctx} do
+    test "entries: blobs, resolution and activation answer as their internals", %{ctx: ctx} do
       assert Compendium.get_blob(ctx, "sha256:absent") ==
                Compendium.Component.get_blob(ctx, "sha256:absent")
 
-      assert Compendium.resolve(ctx, "catalyst:local.absent") ==
-               Compendium.Resolver.resolve(ctx, "catalyst:local.absent")
+      assert Compendium.resolve(ctx, "r:local.absent") ==
+               Compendium.Resolver.resolve(ctx, "r:local.absent")
 
-      graph = %{"catalyst:local.b" => "catalyst:local.b:1.0.0"}
+      graph = %{"r:local.b" => "r:local.b:1.0.0"}
 
       assert Compendium.encode_activation_graph(graph) ==
                Compendium.Activation.encode_graph(graph)
@@ -229,17 +229,16 @@ defmodule Compendium.FacadeTest do
     end
 
     test "path grammars answer as Compendium.ComponentPath and Compendium.AquaPath" do
-      segments = ["components", "catalysts", "local", "claude", "1.0.0", "cyfr-manifest.json"]
+      segments = ["entries", "local", "r", "openai", "2.0.0", "cyfr-manifest.json"]
 
       assert Compendium.parse_component_path(segments) ==
                Compendium.ComponentPath.parse(segments)
 
-      assert {:ok, %{type: "catalyst", name: "claude"}} =
-               Compendium.parse_component_path(segments)
+      assert {:ok, %{kind: "r", name: "openai"}} = Compendium.parse_component_path(segments)
 
       assert Compendium.parse_component_path(["elsewhere"]) == :error
 
-      leaves = [segments, ["components", "catalysts", "local", "claude", "1.0.0", "x.wasm"]]
+      leaves = [segments, ["entries", "local", "r", "openai", "2.0.0", "reagent.wasm"]]
 
       assert Compendium.manifest_leaves(leaves) ==
                Compendium.ComponentPath.manifest_leaves(leaves)
@@ -268,63 +267,6 @@ defmodule Compendium.FacadeTest do
     end
   end
 
-  describe "model_catalysts/1" do
-    test "every installed catalyst release, with the contracts its manifest declares", %{
-      ctx: ctx
-    } do
-      chat = %{"contracts" => ["model/chat@1"]}
-      :ok = put_component!(ctx, "catalyst", "claude", "1.2.0", chat)
-      :ok = put_component!(ctx, "catalyst", "claude", "1.10.0", chat)
-      :ok = put_component!(ctx, "catalyst", "files", "0.3.0", %{})
-      :ok = put_component!(ctx, "formula", "not-a-catalyst", "1.0.0", chat)
-
-      assert {:ok, rows} = Compendium.model_catalysts(ctx)
-
-      assert rows |> Enum.map(&{&1.ref, &1.contracts}) |> Enum.sort() == [
-               {"catalyst:local.claude:1.10.0", ["model/chat@1"]},
-               {"catalyst:local.claude:1.2.0", ["model/chat@1"]},
-               {"catalyst:local.files:0.3.0", []}
-             ]
-
-      for row <- rows do
-        assert Map.keys(row) |> Enum.sort() ==
-                 [:contracts, :name, :node_key, :publisher, :ref, :version]
-
-        assert row.node_key == "catalyst:local.#{row.name}"
-      end
-    end
-
-    test "refuses a caller that is not an authenticated reader focused on an athanor", %{
-      ctx: ctx
-    } do
-      assert {:error, :forbidden} = Compendium.model_catalysts(%{ctx | authenticated: false})
-
-      assert {:error, :forbidden} =
-               Compendium.model_catalysts(%{ctx | athanor_id: nil, scope: :platform})
-
-      assert {:error, :forbidden} = Compendium.model_catalysts(%{ctx | scope: :platform})
-
-      assert {:error, :forbidden} =
-               Compendium.model_catalysts(%{ctx | permissions: MapSet.new([:execute])})
-
-      assert {:error, :forbidden} = Compendium.model_catalysts(Context.enter_guest(ctx))
-    end
-
-    test "an index behind its tree is unavailable, not an empty athanor", %{ctx: ctx} do
-      :ok = put_component!(ctx, "catalyst", "claude", "1.0.0", %{"contracts" => ["model/chat@1"]})
-      assert {:ok, [_]} = Compendium.model_catalysts(ctx)
-
-      {:ok, _pending} =
-        Arca.StorageProjectionChanges.begin_edit(
-          Context.actor(ctx),
-          "components",
-          "catalysts/local/claude/1.0.0"
-        )
-
-      assert {:error, :unavailable} = Compendium.model_catalysts(ctx)
-    end
-  end
-
   describe "agent_source_refs/1" do
     test "an athanor that names no athanor is forbidden", %{ctx: ctx} do
       assert {:error, :forbidden} = Compendium.agent_source_refs(%{ctx | athanor_id: nil})
@@ -342,39 +284,39 @@ defmodule Compendium.FacadeTest do
   end
 
   describe "local_source_refs/1" do
-    test "the athanor's own components that declare dependencies or tools, of any kind, " <>
+    test "the athanor's own entries that declare dependencies or tools, of either kind, " <>
            "once each",
          %{ctx: ctx} do
-      deps = %{"dependencies" => %{"static" => ["catalyst:local.http"]}}
+      deps = %{"dependencies" => %{"static" => ["r:local.http"]}}
       tools = %{"caps" => %{"tools" => ["notes.keep"]}}
 
-      :ok = put_component!(ctx, "formula", "report", "1.0.0", deps)
-      :ok = put_component!(ctx, "formula", "report", "1.1.0", deps)
-      :ok = put_component!(ctx, "reagent", "digest", "1.0.0", deps)
-      :ok = put_component!(ctx, "catalyst", "relay", "1.0.0", deps)
-      :ok = put_component!(ctx, "tincture", "notebook", "1.0.0", tools)
-      :ok = put_component!(ctx, "catalyst", "claude", "1.0.0", %{})
+      :ok = put_component!(ctx, "r", "report", "1.0.0", deps)
+      :ok = put_component!(ctx, "r", "report", "1.1.0", deps)
+      :ok = put_component!(ctx, "r", "digest", "1.0.0", deps)
+      :ok = put_component!(ctx, "t", "notebook", "1.0.0", tools)
+      :ok = put_component!(ctx, "r", "openai", "1.0.0", %{})
+      # A reagent and a tincture share a name: each is its own entry, and
+      # only the one that declares is listed.
+      :ok = put_component!(ctx, "t", "digest", "1.0.0", %{})
       # Its latest release no longer declares any: its consent is judged
       # against that one.
-      :ok = put_component!(ctx, "formula", "dropped", "1.0.0", deps)
-      :ok = put_component!(ctx, "formula", "dropped", "2.0.0", %{})
+      :ok = put_component!(ctx, "r", "dropped", "1.0.0", deps)
+      :ok = put_component!(ctx, "r", "dropped", "2.0.0", %{})
 
       assert {:ok,
               [
-                "catalyst:local.relay",
-                "formula:local.report",
-                "reagent:local.digest",
-                "tincture:local.notebook"
+                "r:local.digest",
+                "r:local.report",
+                "t:local.notebook"
               ]} = Compendium.local_source_refs(ctx)
     end
 
-    test "a component whose blocks cannot be read is listed, never read as declaring neither",
+    test "an entry whose blocks cannot be read is listed, never read as declaring neither",
          %{ctx: ctx} do
-      :ok = put_component!(ctx, "reagent", "torn", "1.0.0", %{"dependencies" => "nothing"})
-      :ok = put_component!(ctx, "catalyst", "frayed", "1.0.0", %{"caps" => %{"tools" => 7}})
+      :ok = put_component!(ctx, "r", "torn", "1.0.0", %{"dependencies" => "nothing"})
+      :ok = put_component!(ctx, "t", "frayed", "1.0.0", %{"caps" => %{"tools" => 7}})
 
-      assert {:ok, ["catalyst:local.frayed", "reagent:local.torn"]} =
-               Compendium.local_source_refs(ctx)
+      assert {:ok, ["r:local.torn", "t:local.frayed"]} = Compendium.local_source_refs(ctx)
     end
 
     test "an athanor that names no athanor is forbidden", %{ctx: ctx} do

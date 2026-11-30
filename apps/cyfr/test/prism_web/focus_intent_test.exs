@@ -31,7 +31,7 @@ defmodule PrismWeb.FocusIntentTest do
     %{kind: "ui.activity.focus", args: %{"id" => "req_abc123"}},
     %{kind: "ui.execution.focus", args: %{"id" => "exec_abc123"}},
     %{kind: "ui.schedule.focus", args: %{"id" => "sched_abc123"}},
-    %{kind: "ui.component.focus", args: %{"ref" => "tincture:acme/widget@1.0.0"}},
+    %{kind: "ui.entry.focus", args: %{"ref" => "r:acme.widget:1.0.0"}},
     %{kind: "ui.tincture.focus", args: %{"publisher" => "acme", "name" => "widget"}},
     %{kind: "ui.mcp_server.focus", args: %{"name" => "filesystem"}}
   ]
@@ -137,7 +137,7 @@ defmodule PrismWeb.FocusIntentTest do
 
       source = root() |> Path.join(reader) |> Prima.Test.SourceTree.read()
 
-      # A path-segment intent (`/components/:ref`) needs no query key: the
+      # A path-segment intent (`/compendium/:ref`) needs no query key: the
       # route itself carries the resource and Phoenix hands it over.
       for {key, _value} <- URI.decode_query(uri.query || "") do
         assert source =~ read.(key),

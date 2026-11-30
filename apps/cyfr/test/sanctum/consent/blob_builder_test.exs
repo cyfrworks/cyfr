@@ -20,8 +20,8 @@ defmodule Sanctum.Consent.BlobBuilderTest do
   alias Sanctum.Consent.Plan
 
   @wasm Cyfr.Test.Guests.wasm(:reagent)
-  @ref "reagent:local.narrow-source"
-  @dep "reagent:local.narrow-dep"
+  @ref "r:local.narrow-source"
+  @dep "r:local.narrow-dep"
 
   @ask %{
     "egress" => %{
@@ -66,15 +66,19 @@ defmodule Sanctum.Consent.BlobBuilderTest do
   end
 
   defp publish!(ctx, name, manifest) do
-    manifest = Map.merge(manifest, %{"name" => name, "version" => "1.0.0", "type" => "reagent"})
+    manifest = Map.merge(manifest, %{"name" => name, "version" => "1.0.0"})
 
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: name,
+          version: "1.0.0",
+          manifest: Jason.encode!(manifest)
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     component
   end
@@ -321,7 +325,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
 
   describe "a node whose stored manifest does not decode" do
     test "refuses its ask as that damage, never asking for nothing" do
-      ref = "reagent:local.ask-damaged"
+      ref = "r:local.ask-damaged"
       rows = %{ref => %{manifest: ~s({"name": "ask-damaged",)}}
 
       assert {:error, {:corrupt, {:manifest, ^ref}}} = BlobBuilder.ask_rows(rows)
@@ -331,7 +335,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
   describe "an ask that names every tool" do
     setup %{ctx: ctx} do
       publish!(ctx, "narrow-every", %{"caps" => %{"tools" => ["*"]}})
-      {:ok, ref: "reagent:local.narrow-every"}
+      {:ok, ref: "r:local.narrow-every"}
     end
 
     test "is one wildcard row as the grant states it, in the plan and the preview",
@@ -375,9 +379,9 @@ defmodule Sanctum.Consent.BlobBuilderTest do
 
     test "and a node outside the consent graph is refused", %{ctx: ctx} do
       assert {:error, {:invalid_argument, why}} =
-               preview(ctx, %{"reagent:local.elsewhere" => %{"tools" => []}})
+               preview(ctx, %{"r:local.elsewhere" => %{"tools" => []}})
 
-      assert why =~ "not a component of this grant's consent graph"
+      assert why =~ "not a node of this grant's consent graph"
     end
   end
 
@@ -388,7 +392,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
       })
 
       publish!(ctx, "narrow-root", %{"dependencies" => %{"static" => [%{"ref" => @dep}]}})
-      root = "reagent:local.narrow-root"
+      root = "r:local.narrow-root"
       subset = %{@dep => %{"egress" => %{"domains" => ["a.dep.example"]}}}
 
       {:ok, preview} = preview(ctx, subset, root)
@@ -443,7 +447,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
          %{ctx: ctx} do
       publish!(ctx, "narrow-dep", %{})
       publish!(ctx, "narrow-root", %{"dependencies" => %{"static" => [%{"ref" => @dep}]}})
-      root = "reagent:local.narrow-root"
+      root = "r:local.narrow-root"
 
       bound = %{
         "entry_id" => "vlt_1",
@@ -483,7 +487,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
          %{ctx: ctx} do
       publish!(ctx, "narrow-dep", %{})
       publish!(ctx, "narrow-root", %{"dependencies" => %{"static" => [%{"ref" => @dep}]}})
-      root = "reagent:local.narrow-root"
+      root = "r:local.narrow-root"
 
       bound = %{
         "entry_id" => "vlt_1",
@@ -549,7 +553,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
          %{ctx: ctx} do
       publish!(ctx, "narrow-dep", %{})
       publish!(ctx, "narrow-root", %{"dependencies" => %{"static" => [%{"ref" => @dep}]}})
-      root = "reagent:local.narrow-root"
+      root = "r:local.narrow-root"
       until = ~U[2026-10-05 10:00:00Z]
 
       binding = fn entry_id, over ->
@@ -681,9 +685,9 @@ defmodule Sanctum.Consent.BlobBuilderTest do
       entry = %{"destination" => %{"hosts" => ["abc.supabase.co"]}, "values" => %{"k" => "v"}}
 
       app = %{
-        "dependencies" => %{"static" => ["reagent:local.db:1.0.0"]},
+        "dependencies" => %{"static" => ["r:local.db:1.0.0"]},
         "provides" => %{
-          "reagent:local.db:1.0.0" => %{
+          "r:local.db:1.0.0" => %{
             "database" => entry,
             "signing" => entry,
             "absent" => entry
@@ -692,7 +696,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
       }
 
       assert %{covered: [{"database", resource}], unprovidable: unprovidable} =
-               BlobBuilder.provided(app, "reagent:local.db", @dep_needs)
+               BlobBuilder.provided(app, "r:local.db", @dep_needs)
 
       assert unprovidable == [{"absent", :undeclared}, {"signing", :no_attach}]
 
@@ -706,7 +710,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
 
       # Another dependency's block covers nothing here.
       assert %{covered: [], unprovidable: []} =
-               BlobBuilder.provided(app, "reagent:local.other", @dep_needs)
+               BlobBuilder.provided(app, "r:local.other", @dep_needs)
     end
   end
 
@@ -734,9 +738,9 @@ defmodule Sanctum.Consent.BlobBuilderTest do
   describe "an edge, as encode/1 writes it" do
     test "a provided configuration fills its need" do
       app = %{
-        "dependencies" => %{"static" => ["reagent:local.db:1.0.0"]},
+        "dependencies" => %{"static" => ["r:local.db:1.0.0"]},
         "provides" => %{
-          "reagent:local.db:1.0.0" => %{
+          "r:local.db:1.0.0" => %{
             "database" => %{
               "destination" => %{"hosts" => ["abc.supabase.co"]},
               "values" => %{"k" => "v"}
@@ -746,7 +750,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
       }
 
       %{covered: [{"database", resource}]} =
-        BlobBuilder.provided(app, "reagent:local.db", @dep_needs)
+        BlobBuilder.provided(app, "r:local.db", @dep_needs)
 
       {:ok, encoded} =
         BlobBuilder.encode(%{
@@ -767,7 +771,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
   # resolved.
   defp graph!(ctx, root) do
     {:ok, ref} = Prima.ComponentRef.parse(root)
-    {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, ref.name, ref.namespace, ref.type)
+    {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, ref.name, ref.namespace, ref.kind)
     {:ok, %{graph: graph}} = Sanctum.Consent.Components.resolve(ctx, row)
     graph
   end

@@ -55,6 +55,7 @@ from harness import (  # noqa: E402
     CONNECT_PROBE, KEPT_FIRST, KEPT_LAST, POOL_FIRST, POOL_LAST, REFUSED, SERVICE, STATUSES, VERSION, Stack,
     eventually, expect, owner_of, probe, require_docker, run,
 )
+import imagesuite  # noqa: E402
 from imagesuite import read_output  # noqa: E402
 
 LISTED, OPEN, KEPT, NOWHERE, REUSE = (owner_of(name) for name in ("listed", "open", "kept", "nowhere", "reuse"))
@@ -91,6 +92,7 @@ socket.bind(Number(port), () => {
 });
 """
 REUSE_PORT = "45000"
+ROUTES = "/run/cyfr-guard/routes"
 
 
 def fields(text):
@@ -119,9 +121,13 @@ def connect(c, owner, targets, **session):
 
 def routes(stack):
     """The guard's record of every route it holds: its guard's end, sp<slot>, to the rules recorded for it."""
-    listed = stack.guard_exec('for f in /run/cyfr-guard/routes/sp*; do [ -f "$f" ] && printf "== %s\\n" "${f##*/}" && cat "$f"; done; true')
+    # Each route is read before its header is printed, and a route still there that does not read fails the
+    # reading; one withdrawn between the listing and its read is no route.
+    listed = stack.guard_exec(f'for f in {ROUTES}/sp*; do [ -f "$f" ] || continue; '
+                              'if r=$(cat "$f"); then printf "== %s\\n" "${f##*/}"; if [ -n "$r" ]; then printf "%s\\n" "$r"; fi; '
+                              'elif [ -e "$f" ]; then exit 1; fi; done')
     out, iface = {}, None
-    for line in listed.stdout.splitlines():
+    for line in read_output(listed, "the guard's routes").splitlines():
         if line.startswith("== "):
             iface = line[3:]
             out[iface] = []
@@ -130,9 +136,16 @@ def routes(stack):
     return out
 
 
+def inner_address(c, owner, **session):
+    """The IPv4 address of `owner`'s session's own interface, required in its shape: an empty one matches every rule
+    and every connection."""
+    printed = run_in(c, owner, ["node", "-e", INNER], **session)["stdout"]
+    return imagesuite.required(printed, r"[0-9]{1,3}(\.[0-9]{1,3}){3}", f"{owner['athanor']}'s session's address").group(0)
+
+
 def route_of(stack, c, owner, **session):
     """`owner`'s session's route: (its guard's end, its slot, its recorded rules), found by the space's own address."""
-    inner = run_in(c, owner, ["node", "-e", INNER], **session)["stdout"].strip()
+    inner = inner_address(c, owner, **session)
     found = [(iface, rules) for iface, rules in routes(stack).items() if any(f"! -s {inner}/32 -j DROP" in r for r in rules)]
     expect(len(found) == 1, f"{owner['athanor']}'s session, at {inner}, has one route at the guard", [inner, routes(stack)])
     iface, rules = found[0]
@@ -175,11 +188,14 @@ def held_to_list(stack, c, owner, offline, **session):
 
 def connections_of(stack, inner):
     """The guard's connection-table entries whose original source is `inner`, from /proc/net/nf_conntrack, or None
-    where the kernel keeps no such file."""
-    listed = stack.guard_exec("cat /proc/net/nf_conntrack")
-    if listed.returncode != 0:
+    where the kernel keeps no such file: its presence is a required word and its table a read that ran to its end,
+    so no failed read is taken for a kernel that keeps none, or for a table with no entry."""
+    listed = read_output(stack.guard_exec("if [ -e /proc/net/nf_conntrack ]; then echo present; "
+                                          "cat /proc/net/nf_conntrack; else echo absent; fi"), "the guard's connection table")
+    word, _, table = listed.partition("\n")
+    if imagesuite.required(word, "present|absent", "whether the guard keeps a connection table").group(0) == "absent":
         return None
-    return [line for line in listed.stdout.splitlines() if re.search(rf"\bsrc={re.escape(inner)}\b", line.split("dst=")[0] + " ")]
+    return [line for line in table.splitlines() if re.search(rf"\bsrc={re.escape(inner)}\b", line.split("dst=")[0] + " ")]
 
 
 def route_mark(rules, slot):
@@ -200,7 +216,7 @@ def tuple_reuse(stack, c, open_slot, offline):
         print("skip: a tracked UDP exchange to 1.1.1.1:53 needs the public network: CYFR_TEST_OFFLINE=1", flush=True)
         c.release([OPEN])
         return
-    inner = run_in(c, OPEN, ["node", "-e", INNER])["stdout"].strip()
+    inner = inner_address(c, OPEN)
     first = run_in(c, OPEN, ["node", "-e", UDP_REUSE_PROBE, "reuse", REUSE_PORT, "1.1.1.1", "53"])
     expect(first["stdout"].strip() == "reply=yes",
            "the open program's query to 1.1.1.1:53 from its chosen port is answered", first)

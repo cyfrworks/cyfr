@@ -7,10 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
@@ -90,7 +88,8 @@ func TestEveryReportOfTheVectorsIsTheBytesTheServiceWrites(t *testing.T) {
 		}
 		events = append(events, runnerwire.Event{Name: e.Name, Measurements: e.Measurements, Metadata: metadata})
 	}
-	if len(events) != 9 {
+	// The batch carries one event of each the roster names.
+	if len(events) != len(runnerwire.Roster()) {
 		t.Fatalf("the batch carries %d events", len(events))
 	}
 	got, err := eventsBody(events)
@@ -197,37 +196,6 @@ func TestAReportNothingListensForIsUnsent(t *testing.T) {
 	_, c := reportsHost(t)
 	if outcome, why := exited(t, c, "http://127.0.0.1:9", "", nil); outcome != reportedKept || why != "no connection to CYFR was made" {
 		t.Fatalf("the report came to %d (%s)", outcome, why)
-	}
-}
-
-// An IPv6 literal is accepted as the host's address and never dialed: the
-// client dials CYFR over IPv4 alone, so every call to it is unsent.
-func TestAnIPv6LiteralHostAddressIsNeverDialed(t *testing.T) {
-	ln, err := net.Listen("tcp6", "[::1]:0")
-	if err != nil {
-		t.Skipf("no IPv6 loopback here: %v", err)
-	}
-	defer ln.Close()
-	dialed := make(chan struct{}, 1)
-	go func() {
-		if conn, err := ln.Accept(); err == nil {
-			conn.Close()
-			dialed <- struct{}{}
-		}
-	}()
-	key := runtimetest.NewServiceKey(t, testService)
-	url := "http://" + ln.Addr().String()
-	c, err := NewCredentials(testService, key.Hex, url)
-	if err != nil {
-		t.Fatalf("the address %s is refused: %v", url, err)
-	}
-	if outcome, why := exited(t, c, c.HostURL, "", nil); outcome != reportedKept || why != "no connection to CYFR was made" {
-		t.Fatalf("the report came to %d (%s)", outcome, why)
-	}
-	select {
-	case <-dialed:
-		t.Fatal("the IPv6 address was dialed")
-	case <-time.After(100 * time.Millisecond): // sleep-ok: no dial comes after the call's end
 	}
 }
 

@@ -31,7 +31,8 @@ defmodule Aqua.RunnerRecoveryTest do
   alias Sanctum.Consent.Bootstrap
 
   @soul "agent:local.aqua"
-  @model "catalyst:local.claude"
+  @model "r:local.openai"
+  @chat Aqua.ModelChat.functions().chat
   @orphaned "the page's request ended with the runner that held it"
 
   setup do
@@ -53,7 +54,7 @@ defmodule Aqua.RunnerRecoveryTest do
     end)
 
     Application.put_env(:arca, :base_path, test_path)
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
 
     # The runners run under the paths restored above.
     Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -67,9 +68,9 @@ defmodule Aqua.RunnerRecoveryTest do
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
     assert @soul in minted
 
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
 
-    ScriptedWorker.fresh_limits!(ctx, [@model, "catalyst:local.files", "catalyst:local.http"])
+    ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     :ok = Runner.subscribe(thread.id, ctx.athanor_id)
@@ -232,7 +233,7 @@ defmodule Aqua.RunnerRecoveryTest do
     assert {:ok, %{status: "completed"}} = Tape.turn(ctx, turn_id)
     assert is_pid(Runner.whereis(thread.id))
     assert %{active: 1} = DynamicSupervisor.count_children(Aqua.RunnerSupervisor)
-    assert Enum.count(ScriptedWorker.calls(), &(&1.input["operation"] == "chat")) == 1
+    assert Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == @chat)) == 1
   end
 
   test "a scan that never answers is retried after 1, 4 and 16 seconds, then abandoned aloud",
@@ -418,7 +419,7 @@ defmodule Aqua.RunnerRecoveryTest do
 
       assert turn_id == opened.id
       assert {:error, _} = Aqua.Notes.read(ctx, "from-page")
-      assert Enum.count(ScriptedWorker.calls(), &(&1.input["operation"] == "chat")) == 1
+      assert Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == @chat)) == 1
     end
 
     test "a turn opened on a page's call that never ran is cancelled, and the turn behind it runs",
@@ -429,7 +430,7 @@ defmodule Aqua.RunnerRecoveryTest do
 
       # A runner that is gone opened a turn on a page's call, and a person's
       # turn waits behind it.
-      call = page_call(ctx, nil, "component.list", %{})
+      call = page_call(ctx, nil, "entry.list", %{})
 
       {:ok, %{turn: opened}} =
         Tape.accept(ctx, ws.id, %{
@@ -462,7 +463,7 @@ defmodule Aqua.RunnerRecoveryTest do
                |> Enum.filter(&(&1.kind in ["page_call", "page_result"]))
 
       assert request == call.request
-      assert Enum.count(ScriptedWorker.calls(), &(&1.input["operation"] == "chat")) == 1
+      assert Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == @chat)) == 1
     end
   end
 end

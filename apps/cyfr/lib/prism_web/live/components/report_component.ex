@@ -11,7 +11,7 @@ defmodule PrismWeb.ReportComponent do
   4096 cap the other named, and one ended its error path in `inspect/1`.
 
   A parent's own "Report" button resolves the target (it owns what is on
-  screen) and calls `open/2` for a component or `open_namespace/2` for a
+  screen) and calls `open/2` for an entry or `open_namespace/2` for a
   whole namespace; everything after that is this component's.
   On success the parent receives `{:report_component, :submitted}` and
   flashes — a LiveComponent has no flash of its own.
@@ -60,9 +60,9 @@ defmodule PrismWeb.ReportComponent do
     {"identified", "I have identified the copyrighted work and the material that infringes it."}
   ]
 
-  @doc "Open the report modal for `target_ref` (a full component ref string)."
+  @doc "Open the report modal for `target_ref` (an entry's full reference)."
   def open(id, target_ref) when is_binary(target_ref),
-    do: open_on(id, {:component, target_ref})
+    do: open_on(id, {:entry, target_ref})
 
   @doc "Open the report modal for the namespace `slug`."
   def open_namespace(id, slug) when is_binary(slug), do: open_on(id, {:namespace, slug})
@@ -141,7 +141,7 @@ defmodule PrismWeb.ReportComponent do
     for {key, _sentence} <- @acknowledgements, ticked[key] == "true", into: MapSet.new(), do: key
   end
 
-  defp target(args, {:component, ref}), do: Map.put(args, "target_component_ref", ref)
+  defp target(args, {:entry, ref}), do: Map.put(args, "target_entry_ref", ref)
   defp target(args, {:namespace, slug}), do: Map.put(args, "target_namespace", slug)
 
   defp statement(args, @copyright, acknowledged),
@@ -202,7 +202,7 @@ defmodule PrismWeb.ReportComponent do
             <h3 class="text-base font-semibold text-white">
               {if elem(@target, 0) == :namespace,
                 do: "Report this namespace",
-                else: "Report this component"}
+                else: "Report this entry"}
             </h3>
             <p class="text-sm text-gray-400 mt-1">
               <span class="font-mono text-gray-300">{elem(@target, 1)}</span>

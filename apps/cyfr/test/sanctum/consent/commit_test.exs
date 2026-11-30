@@ -99,15 +99,19 @@ defmodule Sanctum.Consent.CommitTest do
 
   defp publish!(ctx, name, version \\ "1.0.0", manifest \\ %{"caps" => @caps}) do
     manifest =
-      Map.merge(manifest, %{"name" => name, "version" => version, "type" => "reagent"})
+      Map.merge(manifest, %{"name" => name, "version" => version})
 
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: name,
-        version: version,
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: name,
+          version: version,
+          manifest: Jason.encode!(manifest)
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     component
   end
@@ -128,7 +132,6 @@ defmodule Sanctum.Consent.CommitTest do
   defp tincture_row!(ctx, name, tincture) do
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => tincture
@@ -143,7 +146,7 @@ defmodule Sanctum.Consent.CommitTest do
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",
-        component_type: "tincture",
+        kind: "t",
         description: name,
         tags: "[]",
         digest: digest,
@@ -159,7 +162,7 @@ defmodule Sanctum.Consent.CommitTest do
         updated_at: now
       })
 
-    "tincture:local.#{name}"
+    "t:local.#{name}"
   end
 
   # An entry of the athanor: disclosed unless `over` says otherwise, since
@@ -284,7 +287,7 @@ defmodule Sanctum.Consent.CommitTest do
         "caps" => @caps
       }
 
-      ref = "reagent:local.commit-binding"
+      ref = "r:local.commit-binding"
       publish!(ctx, "commit-binding", "1.0.0", manifest)
 
       entry =
@@ -337,7 +340,7 @@ defmodule Sanctum.Consent.CommitTest do
     test "for a disclose-only need attaches nothing", %{ctx: ctx} do
       publish!(ctx, "commit-disclose")
       entry = entry!(ctx)
-      ref = "reagent:local.commit-disclose"
+      ref = "r:local.commit-disclose"
 
       assert {:ok, %{revision: 1}} =
                walk!(ctx, ref, %{bindings: [%{need: "@ingress", entry_id: entry.id}]})
@@ -374,7 +377,7 @@ defmodule Sanctum.Consent.CommitTest do
           destination: %{"hosts" => ["api.openai.com"]}
         })
 
-      {"reagent:local.#{name}", entry}
+      {"r:local.#{name}", entry}
     end
 
     defp bound_projection(ctx, profile_id, ref) do
@@ -390,7 +393,7 @@ defmodule Sanctum.Consent.CommitTest do
            "automatic map",
          %{ctx: ctx} do
       publish!(ctx, "commit-map-single", "1.0.0", keyed_manifest())
-      ref = "reagent:local.commit-map-single"
+      ref = "r:local.commit-map-single"
       entry = key!(ctx, %{fields: %{"API key" => "sk-single"}})
       decisions = %{ref: ref, bindings: [%{need: "api_key", entry_id: entry.id}]}
 
@@ -424,7 +427,7 @@ defmodule Sanctum.Consent.CommitTest do
 
       assert {:error, {:fields_unmapped, "api_key"}} =
                Commit.preview(ctx, %{
-                 ref: "reagent:local.commit-map-one-of-two",
+                 ref: "r:local.commit-map-one-of-two",
                  bindings: [binding]
                })
 
@@ -495,7 +498,7 @@ defmodule Sanctum.Consent.CommitTest do
       # The slot of a manifest declaring no needs reads the entry's own
       # fields, so its map's keys are the entry's names.
       publish!(ctx, "commit-map-ingress")
-      ingress = "reagent:local.commit-map-ingress"
+      ingress = "r:local.commit-map-ingress"
       slot = entry!(ctx)
 
       assert {:error, {:invalid_field_map, "@ingress"}} =
@@ -574,7 +577,7 @@ defmodule Sanctum.Consent.CommitTest do
     test "answers a ConsentPreview with the commit digest, and no summary", %{ctx: ctx} do
       publish!(ctx, "commit-preview")
       entry = entry!(ctx)
-      ref = "reagent:local.commit-preview"
+      ref = "r:local.commit-preview"
 
       {:ok, preview} =
         Commit.preview(ctx, %{
@@ -636,9 +639,9 @@ defmodule Sanctum.Consent.CommitTest do
       publish!(ctx, "commit-same")
 
       decisions = %{
-        ref: "reagent:local.commit-same",
+        ref: "r:local.commit-same",
         subset: %{
-          "reagent:local.commit-same" => %{"egress" => %{"domains" => ["api.one.example"]}}
+          "r:local.commit-same" => %{"egress" => %{"domains" => ["api.one.example"]}}
         }
       }
 
@@ -664,7 +667,7 @@ defmodule Sanctum.Consent.CommitTest do
         }
       end
 
-      ref = "reagent:local.commit-reason"
+      ref = "r:local.commit-reason"
       publish!(ctx, "commit-reason", "1.0.0", needs.("to call the example API"))
 
       entry =
@@ -686,7 +689,7 @@ defmodule Sanctum.Consent.CommitTest do
 
     test "the narrowing moves the digest", %{ctx: ctx} do
       publish!(ctx, "commit-moves")
-      ref = "reagent:local.commit-moves"
+      ref = "r:local.commit-moves"
 
       {:ok, plain} = Commit.preview(ctx, %{ref: ref})
 
@@ -724,7 +727,7 @@ defmodule Sanctum.Consent.CommitTest do
     test "the provider carries a narrowing to the walk, and the preview names no origins",
          %{ctx: ctx} do
       publish!(ctx, "commit-wire")
-      ref = "reagent:local.commit-wire"
+      ref = "r:local.commit-wire"
 
       assert {:ok, preview} =
                Profile.handle(ctx, %{
@@ -748,7 +751,7 @@ defmodule Sanctum.Consent.CommitTest do
   describe "the simple grant" do
     test "re-issues the head's narrowing with the new binding", %{ctx: ctx} do
       publish!(ctx, "commit-grant")
-      ref = "reagent:local.commit-grant"
+      ref = "r:local.commit-grant"
       entry = entry!(ctx)
 
       assert {:ok, %{profile_id: profile_id, revision: 1}} =
@@ -785,7 +788,7 @@ defmodule Sanctum.Consent.CommitTest do
       # How many catalog reads one walk of a grant takes: a head no
       # narrowing touched is walked once.
       publish!(ctx, "commit-grant-twin")
-      {:ok, %{profile_id: twin}} = walk!(ctx, "reagent:local.commit-grant-twin")
+      {:ok, %{profile_id: twin}} = walk!(ctx, "r:local.commit-grant-twin")
 
       assert {{:ok, _}, one_walk, false} =
                counting_reads(nil, fn ->
@@ -799,7 +802,7 @@ defmodule Sanctum.Consent.CommitTest do
       assert one_walk > 0
 
       publish!(ctx, "commit-grant-race")
-      ref = "reagent:local.commit-grant-race"
+      ref = "r:local.commit-grant-race"
 
       {:ok, %{profile_id: profile_id, revision: 1}} =
         walk!(ctx, ref, %{
@@ -854,7 +857,7 @@ defmodule Sanctum.Consent.CommitTest do
         }
       })
 
-      ref = "reagent:local.commit-grant-agree"
+      ref = "r:local.commit-grant-agree"
       entry = entry!(ctx)
       binding = [%{need: "@ingress", entry_id: entry.id}]
 
@@ -917,7 +920,7 @@ defmodule Sanctum.Consent.CommitTest do
 
     test "a head no narrowing touched is re-issued whole", %{ctx: ctx} do
       publish!(ctx, "commit-grant-whole")
-      ref = "reagent:local.commit-grant-whole"
+      ref = "r:local.commit-grant-whole"
       entry = entry!(ctx)
 
       {:ok, %{profile_id: profile_id}} = walk!(ctx, ref)
@@ -970,7 +973,7 @@ defmodule Sanctum.Consent.CommitTest do
 
     test "a consent narrowing an OAuth entry's scopes is refused at commit",
          %{ctx: ctx} do
-      ref = "reagent:local.commit-narrow"
+      ref = "r:local.commit-narrow"
       publish!(ctx, "commit-narrow", "1.0.0", @mail_needs)
       entry = oauth_entry!(ctx, ["gmail.readonly", "gmail.send"])
 
@@ -1033,7 +1036,7 @@ defmodule Sanctum.Consent.CommitTest do
 
     test "a projection naming a scope the entry lacks is refused as the reader refuses it",
          %{ctx: ctx} do
-      ref = "reagent:local.commit-lacks"
+      ref = "r:local.commit-lacks"
       publish!(ctx, "commit-lacks", "1.0.0", @mail_needs)
       entry = oauth_entry!(ctx, ["gmail.send"])
 
@@ -1042,7 +1045,7 @@ defmodule Sanctum.Consent.CommitTest do
     end
 
     test "a projection naming exactly the entry's scopes is granted", %{ctx: ctx} do
-      ref = "reagent:local.commit-exact"
+      ref = "r:local.commit-exact"
       publish!(ctx, "commit-exact", "1.0.0", @mail_needs)
       entry = oauth_entry!(ctx, ["gmail.readonly"])
 
@@ -1054,7 +1057,7 @@ defmodule Sanctum.Consent.CommitTest do
   describe "a public profile's staging" do
     test "answers what it would grant as rows", %{ctx: ctx} do
       publish!(ctx, "commit-publish")
-      {:ok, %{profile_id: owner}} = walk!(ctx, "reagent:local.commit-publish")
+      {:ok, %{profile_id: owner}} = walk!(ctx, "r:local.commit-publish")
 
       assert {:ok, staged} = Commit.stage_publish(ctx, %{profile_id: owner})
       refute Map.has_key?(staged, :origins)
@@ -1067,7 +1070,7 @@ defmodule Sanctum.Consent.CommitTest do
 
     test "keeps a standing binding of the athanor's entry, and refuses what it cannot carry",
          %{ctx: ctx} do
-      ref = "reagent:local.commit-public"
+      ref = "r:local.commit-public"
       publish!(ctx, "commit-public", "1.0.0", keyed_manifest())
 
       bind = fn bindings ->
@@ -1169,7 +1172,7 @@ defmodule Sanctum.Consent.CommitTest do
       Components.install!(PlacementUnavailable)
 
       try do
-        assert {:error, {:unavailable, "Components"}} =
+        assert {:error, {:unavailable, "The Compendium"}} =
                  Commit.stage_publish(ctx, %{profile_id: owner})
       after
         Components.install!(real)
@@ -1267,20 +1270,20 @@ defmodule Sanctum.Consent.CommitTest do
     publish!(ctx, "commit-two", "1.0.0", %{
       "dependencies" => %{
         "static" => [
-          %{"ref" => "reagent:local.commit-dep-a"},
-          %{"ref" => "reagent:local.commit-dep-b"}
+          %{"ref" => "r:local.commit-dep-a"},
+          %{"ref" => "r:local.commit-dep-b"}
         ]
       }
     })
 
-    "reagent:local.commit-two"
+    "r:local.commit-two"
   end
 
   describe "a public profile's one entry" do
     test "public decisions without publish_from are refused before anything is prepared",
          %{ctx: ctx} do
       publish!(ctx, "commit-direct-public")
-      ref = "reagent:local.commit-direct-public"
+      ref = "r:local.commit-direct-public"
 
       sentence =
         "A public profile is published from an owner profile (profile.publish), never committed directly."
@@ -1331,7 +1334,7 @@ defmodule Sanctum.Consent.CommitTest do
 
   describe "matching and lifetimes" do
     test "an entry of another label whose destination fits commits", %{ctx: ctx} do
-      ref = "reagent:local.commit-relabelled"
+      ref = "r:local.commit-relabelled"
       publish!(ctx, "commit-relabelled", "1.0.0", keyed_manifest())
       unlabelled = key!(ctx, %{provider_hint: ""})
       other_label = key!(ctx, %{provider_hint: "anthropic.com"})
@@ -1355,7 +1358,7 @@ defmodule Sanctum.Consent.CommitTest do
 
     test "matching and binding lifetimes are committed per edge without implicit disclosure",
          %{ctx: ctx} do
-      ref = "reagent:local.commit-matched"
+      ref = "r:local.commit-matched"
       publish!(ctx, "commit-matched", "1.0.0", keyed_manifest())
       default = key!(ctx)
       first = key!(ctx)
@@ -1430,9 +1433,9 @@ defmodule Sanctum.Consent.CommitTest do
       {:ok, %{profile_id: two_id}} =
         walk!(ctx, two, %{
           selections: [
-            %{dep: "reagent:local.commit-dep-a", entry_id: default.id, lifetime: %{kind: "once"}},
+            %{dep: "r:local.commit-dep-a", entry_id: default.id, lifetime: %{kind: "once"}},
             %{
-              dep: "reagent:local.commit-dep-b",
+              dep: "r:local.commit-dep-b",
               entry_id: default.id,
               lifetime: %{kind: "until", until: until}
             }
@@ -1442,10 +1445,10 @@ defmodule Sanctum.Consent.CommitTest do
       two_rows = rows_by_key(ctx, two_id)
 
       assert %{lifetime_kind: "once", vault_entry_id: a} =
-               two_rows["#{two}|reagent:local.commit-dep-a|default"]
+               two_rows["#{two}|r:local.commit-dep-a|default"]
 
       assert %{lifetime_kind: "until", vault_entry_id: b} =
-               two_rows["#{two}|reagent:local.commit-dep-b|default"]
+               two_rows["#{two}|r:local.commit-dep-b|default"]
 
       assert a == default.id and b == default.id
 
@@ -1465,7 +1468,7 @@ defmodule Sanctum.Consent.CommitTest do
 
       assert {:error, {:disclosure_refused, "api_key"}} =
                Commit.preview(ctx, %{
-                 ref: "reagent:local.commit-reads",
+                 ref: "r:local.commit-reads",
                  bindings: [%{need: "api_key", entry_id: default.id}]
                })
 
@@ -1475,7 +1478,7 @@ defmodule Sanctum.Consent.CommitTest do
 
     test "a disclose: true need takes a disclosed entry alone", %{ctx: ctx} do
       publish!(ctx, "commit-discloses", "1.0.0", keyed_manifest(%{"disclose" => true}))
-      ref = "reagent:local.commit-discloses"
+      ref = "r:local.commit-discloses"
 
       assert {:error, {:disclosure_refused, "api_key"}} =
                Commit.preview(ctx, %{
@@ -1495,7 +1498,7 @@ defmodule Sanctum.Consent.CommitTest do
     test "one need's default and named accounts: two defaults, a repeated name, an account " <>
            "beside no default and a second need are refused",
          %{ctx: ctx} do
-      ref = "reagent:local.commit-slots"
+      ref = "r:local.commit-slots"
       publish!(ctx, "commit-slots", "1.0.0", keyed_manifest())
       [a, b] = [key!(ctx), key!(ctx)]
 
@@ -1530,7 +1533,7 @@ defmodule Sanctum.Consent.CommitTest do
 
     test "a lifetime is standing, until within a day, or once; anything else is refused",
          %{ctx: ctx} do
-      ref = "reagent:local.commit-lifetime"
+      ref = "r:local.commit-lifetime"
       publish!(ctx, "commit-lifetime", "1.0.0", keyed_manifest())
       key = key!(ctx)
       binding = fn lifetime -> [%{need: "api_key", entry_id: key.id, lifetime: lifetime}] end
@@ -1568,7 +1571,7 @@ defmodule Sanctum.Consent.CommitTest do
     end
 
     test "an until that passes between preview and commit is refused at commit", %{ctx: ctx} do
-      ref = "reagent:local.commit-passing"
+      ref = "r:local.commit-passing"
       publish!(ctx, "commit-passing", "1.0.0", keyed_manifest())
       key = key!(ctx)
 
@@ -1608,7 +1611,7 @@ defmodule Sanctum.Consent.CommitTest do
     test "a once account is consumed apart from its neighbours, carried across a revision " <>
            "and renewed only when the decision says so",
          %{ctx: ctx} do
-      ref = "reagent:local.commit-once"
+      ref = "r:local.commit-once"
       publish!(ctx, "commit-once", "1.0.0", keyed_manifest())
       [default, one, two, three] = for _ <- 1..4, do: key!(ctx)
       actor = Sanctum.Context.actor(ctx)
@@ -1682,14 +1685,14 @@ defmodule Sanctum.Consent.CommitTest do
     end
 
     test "a root pinned to a superseded revision is no longer intact", %{ctx: ctx} do
-      ref = "reagent:local.commit-pinned"
+      ref = "r:local.commit-pinned"
       publish!(ctx, "commit-pinned", "1.0.0", keyed_manifest())
       once = key!(ctx)
       bindings = [%{need: "api_key", entry_id: once.id, lifetime: %{kind: "once"}}]
       {:ok, %{profile_id: profile_id}} = walk!(ctx, ref, %{bindings: bindings})
 
       {:ok, [profile]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), ref)
-      {:ok, component} = Compendium.Registry.get_latest(ctx, "commit-pinned", "local", "reagent")
+      {:ok, component} = Compendium.Registry.get_latest(ctx, "commit-pinned", "local", "r")
       {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
       {:ok, authority, _} = Sanctum.Consent.Loader.load_root(ctx, profile, live: {:ok, live})
 
@@ -1711,7 +1714,7 @@ defmodule Sanctum.Consent.CommitTest do
     end
 
     test "a commit differing from its preview only by renew fails the digest check", %{ctx: ctx} do
-      ref = "reagent:local.commit-renew"
+      ref = "r:local.commit-renew"
       publish!(ctx, "commit-renew", "1.0.0", keyed_manifest())
       key = key!(ctx)
       binding = %{need: "api_key", entry_id: key.id, lifetime: %{kind: "once"}}
@@ -1751,7 +1754,7 @@ defmodule Sanctum.Consent.CommitTest do
       |> put_in(["caps", "egress", "domains"], ["api.anthropic.com", "api.openai.com"])
 
     publish!(ctx, name, "1.0.0", manifest)
-    "reagent:local.#{name}"
+    "r:local.#{name}"
   end
 
   defp anthropic_key!(ctx) do
@@ -1813,10 +1816,10 @@ defmodule Sanctum.Consent.CommitTest do
 
       assert {:error,
               {:invalid_argument,
-               "reagent:local.commit-probe-three's own calls carry one need's credentials: " <>
+               "r:local.commit-probe-three's own calls carry one need's credentials: " <>
                  "bind one of api_key, other_key or third_key"}} =
                Commit.preview(ctx, %{
-                 ref: "reagent:local.commit-probe-three",
+                 ref: "r:local.commit-probe-three",
                  bindings: [
                    %{need: "third_key", entry_id: a.id},
                    %{need: "api_key", entry_id: c.id},
@@ -2077,21 +2080,24 @@ defmodule Sanctum.Consent.CommitTest do
     # A component of the person's own: the install media does not ship it.
     defp custom!(ctx, name) do
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, @wasm, %{
-          name: name,
-          version: "1.0.0",
-          type: "reagent",
-          manifest:
-            Jason.encode!(
-              Map.merge(keyed_manifest(), %{
-                "name" => name,
-                "type" => "reagent",
-                "version" => "1.0.0"
-              })
-            )
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @wasm,
+          %{
+            name: name,
+            version: "1.0.0",
+            manifest:
+              Jason.encode!(
+                Map.merge(keyed_manifest(), %{
+                  "name" => name,
+                  "version" => "1.0.0"
+                })
+              )
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
-      "reagent:local.#{name}"
+      "r:local.#{name}"
     end
 
     defp bind_share(person, ref, share),
@@ -2294,7 +2300,7 @@ defmodule Sanctum.Consent.CommitTest do
       publish!(alice.ctx, "commit-share-reads", "1.0.0", keyed_manifest(%{"disclose" => true}))
 
       assert {:error, {:disclosure_refused, "api_key"}} =
-               bind_share(alice, "reagent:local.commit-share-reads", share)
+               bind_share(alice, "r:local.commit-share-reads", share)
 
       assert {:ok, _preview} = bind_share(alice, ref, share)
 
@@ -2308,8 +2314,8 @@ defmodule Sanctum.Consent.CommitTest do
            "the share",
          %{alice: alice, share: share} do
       two = two_deps!(alice.ctx)
-      dep_a = "reagent:local.commit-dep-a"
-      dep_b = "reagent:local.commit-dep-b"
+      dep_a = "r:local.commit-dep-a"
+      dep_b = "r:local.commit-dep-b"
 
       # The dependency's own profile binds the share; its label lends it.
       {:ok, _} = walk!(alice.ctx, dep_b, %{bindings: [%{need: "api_key", share_id: share.id}]})
@@ -2474,7 +2480,7 @@ defmodule Sanctum.Consent.CommitTest do
                  ref: two,
                  selections: [
                    %{
-                     dep: "reagent:local.commit-dep-a",
+                     dep: "r:local.commit-dep-a",
                      entry_id: key!(ctx, %{destination: %{"hosts" => ["api.anthropic.com"]}}).id
                    }
                  ]
@@ -2484,7 +2490,7 @@ defmodule Sanctum.Consent.CommitTest do
                Commit.preview(ctx, %{
                  ref: two,
                  selections: [
-                   %{dep: "reagent:local.commit-dep-a", entry_id: key!(ctx).id, need: "other"}
+                   %{dep: "r:local.commit-dep-a", entry_id: key!(ctx).id, need: "other"}
                  ]
                })
 
@@ -2492,7 +2498,7 @@ defmodule Sanctum.Consent.CommitTest do
                Commit.preview(ctx, %{
                  ref: two,
                  selections: [
-                   %{dep: "reagent:local.commit-dep-a", entry_id: key!(ctx).id, label: "default"}
+                   %{dep: "r:local.commit-dep-a", entry_id: key!(ctx).id, label: "default"}
                  ]
                })
 
@@ -2500,12 +2506,12 @@ defmodule Sanctum.Consent.CommitTest do
       key = key!(ctx)
 
       {:ok, %{profile_id: profile_id}} =
-        walk!(ctx, two, %{selections: [%{dep: "reagent:local.commit-dep-a", entry_id: key.id}]})
+        walk!(ctx, two, %{selections: [%{dep: "r:local.commit-dep-a", entry_id: key.id}]})
 
       {:ok, blob} = Prima.Authority.Blob.parse(head!(ctx, profile_id).resolved_policy)
 
       {:ok, edge} =
-        Prima.Authority.Blob.lookup_edge(blob, two, "reagent:local.commit-dep-a", "")
+        Prima.Authority.Blob.lookup_edge(blob, two, "r:local.commit-dep-a", "")
 
       assert %{
                entry_id: id,
@@ -2526,11 +2532,11 @@ defmodule Sanctum.Consent.CommitTest do
       {:ok, %{profile_id: profile_id}} =
         walk!(ctx, two, %{
           selections: [
-            %{dep: "reagent:local.commit-dep-a", entry_id: key.id, lifetime: %{kind: "once"}}
+            %{dep: "r:local.commit-dep-a", entry_id: key.id, lifetime: %{kind: "once"}}
           ]
         })
 
-      key_a = "#{two}|reagent:local.commit-dep-a|default"
+      key_a = "#{two}|r:local.commit-dep-a|default"
       head = head!(ctx, profile_id)
 
       :ok =
@@ -2587,11 +2593,11 @@ defmodule Sanctum.Consent.CommitTest do
 
       app = fn name, needs ->
         publish!(ctx, name, "1.0.0", %{
-          "dependencies" => %{"static" => [%{"ref" => "reagent:local.commit-db"}]},
-          "provides" => %{"reagent:local.commit-db" => needs}
+          "dependencies" => %{"static" => [%{"ref" => "r:local.commit-db"}]},
+          "provides" => %{"r:local.commit-db" => needs}
         })
 
-        "reagent:local.#{name}"
+        "r:local.#{name}"
       end
 
       ref = app.("commit-app", %{"database" => provided})
@@ -2601,12 +2607,12 @@ defmodule Sanctum.Consent.CommitTest do
                Commit.preview(ctx, %{
                  ref: ref,
                  selections: [
-                   %{dep: "reagent:local.commit-db", entry_id: supabase.id, need: "database"}
+                   %{dep: "r:local.commit-db", entry_id: supabase.id, need: "database"}
                  ]
                })
 
       assert why ==
-               "reagent:local.commit-db's need database is provided by #{ref}; it takes no selection"
+               "r:local.commit-db's need database is provided by #{ref}; it takes no selection"
 
       # Two credentials on one edge: one the person selects beside what the
       # component provides, and two the component provides itself, each
@@ -2615,7 +2621,7 @@ defmodule Sanctum.Consent.CommitTest do
                Commit.preview(ctx, %{
                  ref: ref,
                  selections: [
-                   %{dep: "reagent:local.commit-db", entry_id: supabase.id, need: "admin"}
+                   %{dep: "r:local.commit-db", entry_id: supabase.id, need: "admin"}
                  ]
                })
 
@@ -2623,9 +2629,9 @@ defmodule Sanctum.Consent.CommitTest do
       assert {:error, {:invalid_argument, provided_twice}} = Commit.preview(ctx, %{ref: twice})
 
       assert [selected, provided_twice] == [
-               "reagent:local.commit-db takes one credential on its edge, and #{ref} already " <>
+               "r:local.commit-db takes one credential on its edge, and #{ref} already " <>
                  "provides database there; your selection for admin would be a second",
-               "reagent:local.commit-db takes one credential on its edge, and #{twice} " <>
+               "r:local.commit-db takes one credential on its edge, and #{twice} " <>
                  "provides two: admin and database"
              ]
 
@@ -2638,7 +2644,7 @@ defmodule Sanctum.Consent.CommitTest do
 
       assert values == %{
                "name" => "database",
-               "edge" => "reagent:local.commit-db",
+               "edge" => "r:local.commit-db",
                "fields" => %{"anon_key" => "anon_key"},
                "scopes" => [],
                "destination" => %{"hosts" => ["abc.supabase.co"], "scheme" => "https"},
@@ -2646,7 +2652,7 @@ defmodule Sanctum.Consent.CommitTest do
                "disclosed" => true,
                "suggested" => false,
                "choice_required" => false,
-               "binding_key" => "#{ref}|reagent:local.commit-db|default",
+               "binding_key" => "#{ref}|r:local.commit-db|default",
                "lifetime" => %{"kind" => "standing", "until" => nil}
              }
 
@@ -2658,27 +2664,27 @@ defmodule Sanctum.Consent.CommitTest do
            "another path reaches its component",
          %{ctx: ctx} do
       publish!(ctx, "opt-c", "1.0.0", %{"caps" => @caps})
-      publish!(ctx, "opt-b", "1.0.0", %{"dependencies" => %{"static" => ["reagent:local.opt-c"]}})
+      publish!(ctx, "opt-b", "1.0.0", %{"dependencies" => %{"static" => ["r:local.opt-c"]}})
 
       publish!(ctx, "opt-s", "1.0.0", %{
         "dependencies" => %{
           "static" => [
-            %{"ref" => "reagent:local.opt-c:9.9.9", "optional" => true},
-            %{"ref" => "reagent:local.opt-b"}
+            %{"ref" => "r:local.opt-c:9.9.9", "optional" => true},
+            %{"ref" => "r:local.opt-b"}
           ]
         }
       })
 
-      assert {:ok, %{unresolved: nil}} = Plan.plan(ctx, %{ref: "reagent:local.opt-s"})
-      assert {:ok, _preview} = Commit.preview(ctx, %{ref: "reagent:local.opt-s"})
+      assert {:ok, %{unresolved: nil}} = Plan.plan(ctx, %{ref: "r:local.opt-s"})
+      assert {:ok, _preview} = Commit.preview(ctx, %{ref: "r:local.opt-s"})
     end
 
     test "a public twin of an owner whose grant names a node the source's release no longer " <>
            "runs is refused in words, and granted again it publishes",
          %{ctx: ctx} do
       publish!(ctx, "tw-d", "1.0.0", %{"caps" => @caps})
-      publish!(ctx, "tw-s", "1.0.0", %{"dependencies" => %{"static" => ["reagent:local.tw-d"]}})
-      {:ok, %{profile_id: owner}} = walk!(ctx, "reagent:local.tw-s")
+      publish!(ctx, "tw-s", "1.0.0", %{"dependencies" => %{"static" => ["r:local.tw-d"]}})
+      {:ok, %{profile_id: owner}} = walk!(ctx, "r:local.tw-s")
 
       publish!(ctx, "tw-s", "2.0.0", %{"caps" => @caps})
 
@@ -2686,10 +2692,10 @@ defmodule Sanctum.Consent.CommitTest do
                Commit.stage_publish(ctx, %{profile_id: owner})
 
       assert why ==
-               "The owner profile's grant names reagent:local.tw-d, which this release of " <>
-                 "reagent:local.tw-s no longer runs; grant the owner profile again, then publish"
+               "The owner profile's grant names r:local.tw-d, which this release of " <>
+                 "r:local.tw-s no longer runs; grant the owner profile again, then publish"
 
-      {:ok, %{profile_id: ^owner}} = walk!(ctx, "reagent:local.tw-s")
+      {:ok, %{profile_id: ^owner}} = walk!(ctx, "r:local.tw-s")
       assert {:ok, _staged} = Commit.stage_publish(ctx, %{profile_id: owner})
     end
 
@@ -2705,11 +2711,11 @@ defmodule Sanctum.Consent.CommitTest do
       })
 
       publish!(ctx, "pin-caps-app", "1.0.0", %{
-        "dependencies" => %{"static" => [%{"ref" => "reagent:local.pin-caps:1.0.0"}]}
+        "dependencies" => %{"static" => [%{"ref" => "r:local.pin-caps:1.0.0"}]}
       })
 
-      ref = "reagent:local.pin-caps-app"
-      dep = "reagent:local.pin-caps"
+      ref = "r:local.pin-caps-app"
+      dep = "r:local.pin-caps"
 
       egress = fn rows ->
         for %{"node" => ^dep, "kind" => "egress"} = row <- rows, do: row["values"]["domains"]
@@ -2759,15 +2765,15 @@ defmodule Sanctum.Consent.CommitTest do
       }
 
       publish!(ctx, "pin-app", "1.0.0", %{
-        "dependencies" => %{"static" => [%{"ref" => "reagent:local.pin-db:1.0.0"}]},
-        "provides" => %{"reagent:local.pin-db:1.0.0" => %{"database" => provided}}
+        "dependencies" => %{"static" => [%{"ref" => "r:local.pin-db:1.0.0"}]},
+        "provides" => %{"r:local.pin-db:1.0.0" => %{"database" => provided}}
       })
 
-      ref = "reagent:local.pin-app"
+      ref = "r:local.pin-app"
 
       {:ok, plan} = Plan.plan(ctx, %{ref: ref})
 
-      assert [%{dep: "reagent:local.pin-db", needs: [need]}] = plan.dependency_needs
+      assert [%{dep: "r:local.pin-db", needs: [need]}] = plan.dependency_needs
       assert %{need: "database", source: "provided"} = need
 
       {:ok, preview} = Commit.preview(ctx, %{ref: ref})
@@ -2778,7 +2784,7 @@ defmodule Sanctum.Consent.CommitTest do
       # The edge attaches the pinned release's rule, never the newest's.
       {:ok, %{profile_id: profile_id}} = walk!(ctx, ref)
       {:ok, blob} = Prima.Authority.Blob.parse(head!(ctx, profile_id).resolved_policy)
-      {:ok, edge} = Prima.Authority.Blob.lookup_edge(blob, ref, "reagent:local.pin-db", "")
+      {:ok, edge} = Prima.Authority.Blob.lookup_edge(blob, ref, "r:local.pin-db", "")
       assert %{provided: %{attach: %{name: "apikey"}}} = edge.vault
 
       # A newer release that declares no such need: the pinned one still
@@ -2799,14 +2805,14 @@ defmodule Sanctum.Consent.CommitTest do
       publish!(ctx, "pin-gone", "2.0.0", %{})
 
       publish!(ctx, "pin-gone-app", "1.0.0", %{
-        "dependencies" => %{"static" => [%{"ref" => "reagent:local.pin-gone:1.0.0"}]},
-        "provides" => %{"reagent:local.pin-gone:1.0.0" => %{"database" => provided}}
+        "dependencies" => %{"static" => [%{"ref" => "r:local.pin-gone:1.0.0"}]},
+        "provides" => %{"r:local.pin-gone:1.0.0" => %{"database" => provided}}
       })
 
-      gone_app = "reagent:local.pin-gone-app"
+      gone_app = "r:local.pin-gone-app"
       {:ok, plan} = Plan.plan(ctx, %{ref: gone_app})
 
-      assert [%{dep: "reagent:local.pin-gone", needs: [%{need: "database", source: "provided"}]}] =
+      assert [%{dep: "r:local.pin-gone", needs: [%{need: "database", source: "provided"}]}] =
                plan.dependency_needs
 
       refute Enum.any?(plan.warnings, &(&1 =~ "declares no such need"))
@@ -2823,7 +2829,7 @@ defmodule Sanctum.Consent.CommitTest do
   # ===========================================================================
 
   describe "named accounts on a dependency's edge" do
-    @dep_a "reagent:local.commit-dep-a"
+    @dep_a "r:local.commit-dep-a"
 
     # A source whose dependency declares two credential needs, each
     # attaching a supabase.co key by its own header.
@@ -2849,10 +2855,10 @@ defmodule Sanctum.Consent.CommitTest do
       })
 
       publish!(ctx, "commit-named-app", "1.0.0", %{
-        "dependencies" => %{"static" => [%{"ref" => "reagent:local.commit-named-db"}]}
+        "dependencies" => %{"static" => [%{"ref" => "r:local.commit-named-db"}]}
       })
 
-      {"reagent:local.commit-named-app", "reagent:local.commit-named-db"}
+      {"r:local.commit-named-app", "r:local.commit-named-db"}
     end
 
     defp supabase!(ctx, field),
@@ -3013,7 +3019,7 @@ defmodule Sanctum.Consent.CommitTest do
         "caps" => %{"egress" => %{"domains" => ["abc.supabase.co"]}}
       })
 
-      db = "reagent:local.commit-named-provided-db"
+      db = "r:local.commit-named-provided-db"
 
       publish!(ctx, "commit-named-provided", "1.0.0", %{
         "dependencies" => %{"static" => [%{"ref" => db}]},
@@ -3029,14 +3035,14 @@ defmodule Sanctum.Consent.CommitTest do
 
       assert {:error, {:invalid_argument, why}} =
                Commit.preview(ctx, %{
-                 ref: "reagent:local.commit-named-provided",
+                 ref: "r:local.commit-named-provided",
                  selections: [
                    %{dep: db, entry_id: supabase!(ctx, "anon_key").id, name: "Work"}
                  ]
                })
 
       assert why ==
-               "#{db}'s need database is provided by reagent:local.commit-named-provided; " <>
+               "#{db}'s need database is provided by r:local.commit-named-provided; " <>
                  "it takes no selection"
 
       two = two_deps!(ctx)
@@ -3253,7 +3259,6 @@ defmodule Sanctum.Consent.CommitRebindRaceTest do
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
-      "type" => "reagent",
       "needs" => %{
         "api_key" => %{
           "type" => "api_key:openai.com",
@@ -3267,14 +3272,18 @@ defmodule Sanctum.Consent.CommitRebindRaceTest do
     }
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: name,
+          version: "1.0.0",
+          manifest: Jason.encode!(manifest)
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
-    "reagent:local.#{name}"
+    "r:local.#{name}"
   end
 
   # An attach-only openai.com key of the athanor's, at the digest its

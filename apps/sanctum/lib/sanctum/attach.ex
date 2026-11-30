@@ -2,7 +2,7 @@
 # Copyright 2026 CYFR Works Inc.
 defmodule Sanctum.Attach do
   @moduledoc """
-  Decide the value CYFR attaches to one request a component names a
+  Decide the value CYFR attaches to one request a reagent names a
   connection on, and hand it to the control plane's transport
   (`Opus.Host.AttachedFetch`), which alone holds it.
 
@@ -177,7 +177,7 @@ defmodule Sanctum.Attach do
 
   defp share(_ctx, _vault, _take, _request), do: {:error, :binding_went_stale}
 
-  # The entry field the map names, refused by the component's own name.
+  # The entry field the map names, refused by the reagent's own name.
   defp field_value(%{"fields" => fields}, {:field, need_field, entry_field}) do
     case Map.fetch(fields, entry_field) do
       {:ok, value} when is_binary(value) and value != "" -> {:ok, value}

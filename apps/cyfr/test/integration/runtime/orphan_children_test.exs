@@ -33,7 +33,7 @@ defmodule Cyfr.OrphanChildrenTest do
   import Prima.Test.Wait
   import Ecto.Query, only: [from: 2]
 
-  alias Cyfr.Test.TwoServices
+  alias Cyfr.Test.{RuntimeService, TwoServices}
   alias Cyfr.Test.FormulaHost
   alias Cyfr.Test.NestedExecution, as: Probe
   alias Sanctum.Consent.{Bootstrap}
@@ -44,6 +44,7 @@ defmodule Cyfr.OrphanChildrenTest do
   @probe_node "formula:local.nested-probe"
   @brief "formula:local.brief-probe:0.1.0"
   @trapping "reagent:local.trapping-child:1.0.0"
+  @terminal Arca.ExecutionEvents.terminal_types()
 
   setup tags do
     Arca.Cache.init()
@@ -89,7 +90,7 @@ defmodule Cyfr.OrphanChildrenTest do
     Sanctum.TestContext.ready!(ctx.athanor_id)
     assert @probe_node in minted
 
-    {:ok, ctx: ctx}
+    {:ok, ctx: ctx, child_slots: Prima.Slots.status(Opus.Slots).child_active}
   end
 
   describe "a formula that is no longer running" do
@@ -207,13 +208,24 @@ defmodule Cyfr.OrphanChildrenTest do
   end
 
   # The runtime killed the child at its budget, then a cancel ended its row
-  # before the report of that kill landed: the close is refused, and the
+  # before the report of that kill landed: the close is refused, the
   # formula still reads what the runtime knows, that the child's work may
-  # have happened.
-  for op <- ["call", "spawn_await"] do
+  # have happened, and goes on to complete in the runner it shares with
+  # the child. The cancel itself tells that runner: the child's attempt
+  # is held from before the cancel until the formula has answered, so
+  # neither its notice of the cancel nor its own check can, and the
+  # runner hears the refused close of a child it was not told of
+  # otherwise, which ends every attempt it runs.
+  for {op, rest, task} <- [
+        {"call", %{"op" => "call"}, %{}},
+        {"spawn_await", %{"op" => "spawn_await", "task_id" => "task_1"},
+         %{"status" => "error", "task_id" => "task_1"}}
+      ] do
     @op op
+    @rest rest
+    @task task
     test "a child killed at its budget and then cancelled is answered uncertain (#{op})",
-         %{ctx: ctx} do
+         %{ctx: ctx, child_slots: child_slots} do
       root_id = Prima.UUID7.execution_id()
       hold_children!(root_id)
 
@@ -230,17 +242,80 @@ defmodule Cyfr.OrphanChildrenTest do
       start_root(ctx, root_id, %{"op" => @op, "request" => request("run", @brief)})
       assert_receive {:held, child_id, _tool}, 30_000
       assert_receive {:held, ^child_id, failure}, 30_000
+      authority = TwoServices.entered(root_id)
 
       # The runtime has already killed the child at its one-second budget.
+      attempt = Opus.Attempt.whereis(child_id)
+      :ok = :sys.suspend(attempt)
       assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, child_id)
       TwoServices.release!(failure)
 
-      assert_receive {:root, {:ok, %{output: output}}}, 30_000
+      assert_receive {:root, root}, 30_000
+      :ok = :sys.resume(attempt)
 
-      assert %{"error" => %{"type" => "uncertain", "message" => message}} =
-               raw(output, "result_raw")
-
+      assert {:ok, %{output: %{"result_raw" => result_raw}}} = root
+      answer = Jason.decode!(result_raw)
+      message = get_in(answer, ["error", "message"])
       assert message =~ ~r/^Execution timeout after \d+ms$/
+      assert answer == Map.put(@task, "error", %{"type" => "uncertain", "message" => message})
+
+      # The caller's whole answer: the output, and the metadata the
+      # completed row holds.
+      row = Arca.Repo.get!(Arca.Schemas.Execution, root_id)
+
+      assert root ==
+               {:ok,
+                %{
+                  status: :completed,
+                  output: Map.put(@rest, "result_raw", result_raw),
+                  read_threads: [],
+                  metadata: %{
+                    execution_id: root_id,
+                    duration_ms: row.duration_ms,
+                    component_type: String.to_existing_atom(row.component_type),
+                    component_digest: row.component_digest,
+                    user_id: ctx.user_id,
+                    reference: row.reference,
+                    policy_applied: atomized(Jason.decode!(row.host_policy)),
+                    signature_verified: false
+                  }
+                }}
+
+      # Once the child's attempt has heard of its cancel and its runner's
+      # end, the tree holds nothing: the formula completed, the child is
+      # cancelled, and the root's budget is whole again.
+      wait_until(fn -> Opus.Attempt.whereis(child_id) == nil end, 30_000)
+      assert tree(root_id) == Enum.sort([root_id, child_id])
+
+      assert ended(ctx, root_id) == %{
+               status: "completed",
+               error: nil,
+               attempt: {"completed", "ok"},
+               terminal: ["execution.completed"]
+             }
+
+      assert ended(ctx, child_id) == %{
+               status: "cancelled",
+               error: nil,
+               attempt: {"cancelled", "cancelled"},
+               terminal: ["execution.cancelled"]
+             }
+
+      wait_until(fn -> budget(ctx, authority).child_slots == child_slots end, 30_000)
+
+      # The child was asked killed twice, by the cancel and by its attempt:
+      # the kill is counted against the athanor once, and the worker
+      # service holds nothing of the tree.
+      assert budget(ctx, authority) == %{
+               in_flight: 0,
+               charged: 0,
+               charges: [],
+               child_slots: child_slots,
+               unreaped: 1
+             }
+
+      attempts = for id <- [root_id, child_id], do: current_attempt(id)
+      wait_until(fn -> Enum.all?(attempts, &(&1 not in RuntimeService.status().attempts)) end)
     end
   end
 
@@ -307,6 +382,54 @@ defmodule Cyfr.OrphanChildrenTest do
     assert Sanctum.TestContext.invoke_budget(authority).in_flight == 0
     assert charges(Sanctum.TestContext.local(:api), authority) == []
   end
+
+  # What an end leaves of `id`: its row's status and error, its attempt's
+  # state and outcome, and its terminal events.
+  defp ended(ctx, id) do
+    row = Arca.Repo.get!(Arca.Schemas.Execution, id)
+    attempt = Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), id)
+    {:ok, events} = Arca.ExecutionEvents.since(Sanctum.Context.actor(ctx), id, 0)
+
+    %{
+      status: row.status,
+      error: row.error_message,
+      attempt: {attempt.state, attempt.outcome},
+      terminal: for(%{type: type} <- events, type in @terminal, do: type)
+    }
+  end
+
+  # Every execution of the tree under `root_id`, the root's own row among
+  # them.
+  defp tree(root_id) do
+    from(e in Arca.Schemas.Execution, where: e.root_execution_id == ^root_id, select: e.id)
+    |> Arca.Repo.all()
+    |> Enum.sort()
+  end
+
+  # What the root's budget holds: slots on this node, its reservation's
+  # charge and charge rows, the children's execution slots, and the
+  # athanor's live unreaped-kill notes.
+  defp budget(ctx, authority) do
+    actor = Sanctum.Context.actor(ctx)
+    {:ok, charges} = Arca.BudgetReservations.charges(actor, authority.budget.id)
+
+    %{
+      in_flight: Sanctum.TestContext.invoke_budget(authority).in_flight,
+      charged: Arca.BudgetReservations.lookup(actor, authority.budget.id).charged,
+      charges: Enum.map(charges, & &1.holder_execution_id),
+      child_slots: Prima.Slots.status(Opus.Slots).child_active,
+      unreaped: Map.get(Prima.Slots.status(Opus.Slots).unreaped, ctx.athanor_id, 0)
+    }
+  end
+
+  # A JSON object read back with the atom keys the answer carries.
+  defp atomized(map) when is_map(map),
+    do: Map.new(map, fn {key, value} -> {String.to_existing_atom(key), atomized(value)} end)
+
+  defp atomized(list) when is_list(list), do: Enum.map(list, &atomized/1)
+  defp atomized(value), do: value
+
+  defp current_attempt(id), do: Arca.Repo.get!(Arca.Schemas.Execution, id).current_attempt
 
   defp brief_limits do
     %{

@@ -24,7 +24,7 @@ defmodule Sanctum.Vault do
   material may go, its hosts, scheme and port and, optionally, methods
   and paths. It is required when the entry is created and never
   defaulted. An entry is **attach-only** unless it is created or rebound
-  with `disclose: true`: its material is never handed to a component, and
+  with `disclose: true`: its material is never handed to a reagent, and
   only a disclosed entry's fields can be read by one
   (`Sanctum.VaultReader`). Both join the
   binding digest. An external MCP server definition is held to both
@@ -100,7 +100,7 @@ defmodule Sanctum.Vault do
 
   @typedoc """
   One grant that binds an entry: the profile whose head revision binds it,
-  by id, the component it is for (`source_ref`) and its label.
+  by id, the source it is for (`source_ref`) and its label.
   """
   @type use_view :: %{profile_id: String.t(), source_ref: String.t(), label: String.t()}
 
@@ -312,7 +312,7 @@ defmodule Sanctum.Vault do
       `Prima.Destination` map (string or atom keys); absent is
       `:destination_required` and one outside the grammar
       `{:invalid_destination, reason}`, both before anything is asked
-    * `:disclose` — `true` to let a component read the fields; `false`
+    * `:disclose` — `true` to let a reagent read the fields; `false`
       when absent, so the entry is attach-only unless it says otherwise
 
   An `oauth` entry names its provider (`:provider_required`), and its
@@ -469,7 +469,7 @@ defmodule Sanctum.Vault do
   @doc """
   Change the binding fields: `:field_names`, the material's field schema;
   `:destination`, where the material may go (held to the grammar as at
-  `create/2`); and `:disclose`, whether a component may read the fields.
+  `create/2`); and `:disclose`, whether a reagent may read the fields.
   `provider_hint` cannot change — it lives in the AAD — and neither can
   an entry's OAuth endpoints or scopes, each refused before the entry is
   read: a params map naming `:oauth_endpoints` is refused
@@ -584,12 +584,12 @@ defmodule Sanctum.Vault do
   end
 
   # Whether moving a binding from `entry` to `rebound` lets its material go
-  # where it could not, or lets a component read what it could not: a
+  # where it could not, or lets a reagent read what it could not: a
   # destination not within the stored one (a stored one that does not read
   # admitted nothing), disclosure turned on, or a disclosed field the entry
   # did not disclose. Fields are compared as sets of names, so a name
   # repeated is no new field. An attach-only entry's fields are read by no
-  # component, so its field schema widens nothing.
+  # reagent, so its field schema widens nothing.
   defp rebind_widens?(entry, rebound) do
     not destination_within?(rebound.destination, entry.destination) or
       (rebound.attach_only == false and

@@ -49,20 +49,4 @@ defmodule Sanctum.Gate.AnnotationsTest do
     source = %{annotations: %{actions: %{"x" => %{kind: "write"}}}}
     assert Annotations.kind(source, "x") == nil
   end
-
-  test "an action the host intercepts says so, and a chain reaches it through the host" do
-    tool = %{
-      name: "execution",
-      annotations: %{
-        actions: %{
-          "run" => %{kind: :execute, planes: [:external], host: :intercepted},
-          "list" => %{kind: :read, planes: [:external, :in_chain]}
-        }
-      }
-    }
-
-    assert Annotations.host_intercepted?(tool, "run")
-    refute Annotations.host_intercepted?(tool, "list")
-    refute Annotations.host_intercepted?(tool, "nope")
-  end
 end

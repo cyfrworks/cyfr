@@ -37,8 +37,8 @@ defmodule Compendium.DesktopTest do
         athanor_id: ctx.athanor_id,
         name: name,
         cron_expression: "0 3 * * *",
-        reference: "reagent:local.#{name}",
-        resolved_reference: "reagent:local.#{name}:1.0.0",
+        reference: "r:local.#{name}",
+        resolved_reference: "r:local.#{name}:1.0.0",
         profile_id: "prof-#{name}",
         next_run_at: DateTime.add(DateTime.utc_now(), 3_600, :second),
         cap: 0
@@ -119,7 +119,7 @@ defmodule Compendium.DesktopTest do
           "args" => %{
             "name" => "nightly",
             "cron_expression" => "0 3 * * *",
-            "reference" => "reagent:local.nightly",
+            "reference" => "r:local.nightly",
             "profile_id" => "prof-default"
           }
         },
@@ -136,7 +136,7 @@ defmodule Compendium.DesktopTest do
     assert details == %{
              "name" => "nightly",
              "cron_expression" => "0 3 * * *",
-             "reference" => "reagent:local.nightly",
+             "reference" => "r:local.nightly",
              "profile_id" => "prof-default"
            }
 
@@ -152,8 +152,8 @@ defmodule Compendium.DesktopTest do
 
   describe "a frame's request" do
     test "names a grant of an installed component, versionless", %{ctx: ctx} do
-      assert {:error, {:not_found, "Component", "c:local.nothing-here"}} =
-               Compendium.desktop_request(ctx, "grant", %{"ref" => "c:local.nothing-here"})
+      assert {:error, {:not_found, "Component", "r:local.nothing-here"}} =
+               Compendium.desktop_request(ctx, "grant", %{"ref" => "r:local.nothing-here"})
     end
 
     test "names a person-only act with arguments its declaration takes, previewed as it runs",
@@ -161,7 +161,7 @@ defmodule Compendium.DesktopTest do
       args = %{
         "name" => "digest",
         "cron_expression" => "0 8 * * *",
-        "reference" => "formula:local.digest",
+        "reference" => "r:local.digest",
         "profile_id" => "prof-default",
         "input" => %{"b" => [1, 2], "a" => "x"}
       }

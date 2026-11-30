@@ -241,12 +241,12 @@ defmodule Aqua.AquaToolEditsTest do
              })
   end
 
-  # A brain is a catalyst or a program, by its row's name: the tool writes
+  # A brain is a reagent or a program, by its row's name: the tool writes
   # either, lists and gets what it wrote, indexes it, and refuses a member
   # that would name both, whether the call names both or one beside the
   # file's other. A name the athanor has no row of is configuration all
   # the same.
-  test "a member's brain is a program by name through the tool, never a catalyst too", %{ctx: ctx} do
+  test "a member's brain is a program by name through the tool, never a reagent too", %{ctx: ctx} do
     actor = Sanctum.Context.actor(ctx)
     assert {:error, :not_found} = Arca.McpServerStorage.get(actor, "claude")
 
@@ -258,19 +258,19 @@ defmodule Aqua.AquaToolEditsTest do
                "model" => "opus"
              })
 
-    assert {:ok, %{"program" => "claude", "catalyst_ref" => nil, "model" => "opus"}} =
+    assert {:ok, %{"program" => "claude", "brain_ref" => nil, "model" => "opus"}} =
              call(ctx, %{"action" => "get", "name" => "coder"})
 
     {:ok, %{"guides" => guides}} = call(ctx, %{"action" => "list", "detail" => true})
 
-    assert %{"program" => "claude", "catalyst_ref" => nil} =
+    assert %{"program" => "claude", "brain_ref" => nil} =
              Enum.find(guides, &(&1["name"] == "coder"))
 
     assert %{"program" => nil} = Enum.find(guides, &(&1["name"] == "scout"))
 
     {:ok, rows} = Compendium.AgentIndex.list(ctx)
     coder = Enum.find(rows, &(&1.name == "coder"))
-    assert %{program: "claude", catalyst_ref: nil} = coder
+    assert %{program: "claude", brain_ref: nil} = coder
     assert %{program: nil} = Enum.find(rows, &(&1.name == "scout"))
 
     # Another name is another capability.
@@ -285,17 +285,17 @@ defmodule Aqua.AquaToolEditsTest do
     {:ok, file} = Arca.get(actor, AquaPath.crew_file("coder"))
 
     both =
-      "An agent's brain is a catalyst or a program, never both — " <>
-        "give catalyst_ref or program, and clear the other"
+      "An agent's brain is a reagent or a program, never both — " <>
+        "give brain_ref or program, and clear the other"
 
-    # Both named by the call, and a catalyst named beside the file's program.
+    # Both named by the call, and a reagent named beside the file's program.
     refused =
       for args <- [
             %{"action" => "create", "name" => "both", "program" => "claude"},
             %{"action" => "update", "name" => "coder", "program" => "claude"},
             %{"action" => "update", "name" => "coder"}
           ],
-          do: call(ctx, Map.put(args, "catalyst_ref", "catalyst:local.claude"))
+          do: call(ctx, Map.put(args, "brain_ref", "r:local.openai"))
 
     assert refused == List.duplicate({:error, {:invalid_argument, both}}, 3)
 
@@ -303,16 +303,16 @@ defmodule Aqua.AquaToolEditsTest do
     assert {:ok, ^file} = Arca.get(actor, AquaPath.crew_file("coder"))
 
     # The program cleared in the same write, the brain moves to the
-    # catalyst.
+    # reagent.
     assert {:ok, _} =
              call(ctx, %{
                "action" => "update",
                "name" => "coder",
-               "catalyst_ref" => "catalyst:local.claude",
+               "brain_ref" => "r:local.openai",
                "program" => nil
              })
 
-    assert {:ok, %{"program" => nil, "catalyst_ref" => "catalyst:local.claude"}} =
+    assert {:ok, %{"program" => nil, "brain_ref" => "r:local.openai"}} =
              call(ctx, %{"action" => "get", "name" => "coder"})
 
     # Nothing of it made a program row.

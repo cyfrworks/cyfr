@@ -32,9 +32,10 @@ defmodule Aqua.ChildReadThreadsTest do
   alias Sanctum.Consent.Bootstrap
 
   @soul "agent:local.aqua"
-  @model "catalyst:local.claude"
-  @http "catalyst:local.http"
-  @files "catalyst:local.files"
+  @model "r:local.openai"
+  @http "r:local.http"
+  @files "r:local.files"
+  @describe Aqua.ModelChat.functions().describe
   @url "https://news.example/today"
   @window 40_000
   @full 21_000
@@ -52,7 +53,7 @@ defmodule Aqua.ChildReadThreadsTest do
     tree = Path.join([Application.fetch_env!(:arca, :base_path) | segments])
     refute File.exists?(tree), "#{ctx.athanor_id}'s tree is left from another test"
     on_exit(fn -> File.rm_rf!(tree) end)
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
 
     # The loops' work stops before the tree is removed and the seed tree restored.
     Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -62,7 +63,7 @@ defmodule Aqua.ChildReadThreadsTest do
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
     assert @soul in minted
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, @http, @files])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
@@ -84,9 +85,9 @@ defmodule Aqua.ChildReadThreadsTest do
       script!([
         calls([get("g1")]),
         {:probe, self()},
-        %{"body" => "Fares rise"},
+        {:ok, fetched("Fares rise")},
         calls([read("f1")]),
-        %{"lines" => ["a line"]},
+        {:ok, lines("a line")},
         reply("done")
       ])
 
@@ -141,7 +142,7 @@ defmodule Aqua.ChildReadThreadsTest do
       script!([
         calls([get("g1")]),
         {:probe, self()},
-        %{"body" => "Fares rise"},
+        {:ok, fetched("Fares rise")},
         calls([get("g2")]),
         {:crash, :before_response},
         reply("done")
@@ -159,7 +160,7 @@ defmodule Aqua.ChildReadThreadsTest do
 
       %{execution_id: probe} =
         ScriptedWorker.calls()
-        |> Enum.filter(&(&1.input["operation"] == "describe"))
+        |> Enum.filter(&(&1.input["function"] == @describe))
         |> List.last()
 
       assert {:ok, %{parent_execution_id: root}} = row(actor, probe)
@@ -183,13 +184,13 @@ defmodule Aqua.ChildReadThreadsTest do
       assert read_threads(ctx, turn) == [@read]
     end
 
-    test "a failed step's, from its row, and a refused one's, by its result",
+    test "a failed step's, from its row, and a declined one's, by its result",
          %{ctx: ctx, thread: thread} do
       script!([
         {:probe, self()},
         {:error, "the model failed on what it read"},
         {:probe, self()},
-        {:refuse, %{"type" => "invalid_request", "message" => "refused on what it read"}}
+        {:declined, %{"kind" => "invalid-request", "message" => "refused on what it read"}}
       ])
 
       failed = accept!(ctx, thread, "@aqua hello")
@@ -212,7 +213,7 @@ defmodule Aqua.ChildReadThreadsTest do
       script!(
         [
           response([get("g1")], nil, @full),
-          %{"body" => "Fares rise"},
+          {:ok, fetched("Fares rise")},
           reply("nothing to keep", @full),
           {:probe, self()},
           reply("the story so far"),
@@ -234,7 +235,7 @@ defmodule Aqua.ChildReadThreadsTest do
       script!(
         [
           response([read("f1")], nil, @full),
-          %{"lines" => ["a line"]},
+          {:ok, lines("a line")},
           {:probe, self()},
           response([keep("n1", "plan", "remember the line")], nil, @full),
           reply("the story so far"),
@@ -259,7 +260,7 @@ defmodule Aqua.ChildReadThreadsTest do
       script!([
         calls([get("g1")]),
         {:probe, self()},
-        %{"body" => "Fares rise"},
+        {:ok, fetched("Fares rise")},
         reply("read it"),
         calls([get("g2")]),
         {:probe, self()},
@@ -354,7 +355,7 @@ defmodule Aqua.ChildReadThreadsTest do
         calls([read("dead-waiter")]),
         {:probe, self()},
         {:crash, :after_persist},
-        %{"lines" => ["READ-DERIVED-SENTINEL"]},
+        {:ok, lines("READ-DERIVED-SENTINEL")},
         reply("done")
       ])
 
@@ -582,6 +583,22 @@ defmodule Aqua.ChildReadThreadsTest do
 
   defp get(id), do: {id, "http", %{"action" => "get", "url" => @url}}
   defp read(id), do: {id, "files", %{"action" => "read", "path" => "data/x"}}
+
+  # The http reagent's `fetch` answer, as its result's `ok` value: `body`
+  # as padded base64.
+  defp fetched(body),
+    do: %{
+      "status" => 200,
+      "content-type" => "text/plain",
+      "headers" => [],
+      "body" => Base.encode64(body),
+      "truncated" => false
+    }
+
+  # The files reagent's `read-lines` answer of one line, as its result's
+  # `ok` value.
+  defp lines(line),
+    do: %{"content" => "1\t" <> line, "start" => 1, "end" => 1, "total-lines" => 1}
 
   defp keep(id, name, content),
     do: {id, "notes", %{"action" => "keep", "name" => name, "content" => content}}

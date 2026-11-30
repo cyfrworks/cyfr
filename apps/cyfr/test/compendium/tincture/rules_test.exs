@@ -38,7 +38,7 @@ defmodule Compendium.Tincture.RulesTest do
     allow-forms
   )
 
-  @runs "reagent:local.runs"
+  @runs "r:local.runs"
 
   # The tincture block of an app, or of a desktop on the vanilla template.
   defp app_or_desktop(tincture, false), do: tincture
@@ -48,7 +48,6 @@ defmodule Compendium.Tincture.RulesTest do
 
   defp manifest(tincture),
     do: %{
-      "type" => "tincture",
       "tincture" => tincture,
       "dependencies" => %{"static" => [%{"ref" => @runs, "reason" => "the runs it counts"}]}
     }
@@ -338,7 +337,7 @@ defmodule Compendium.Tincture.RulesTest do
         for desktop? <- [false, true] do
           tincture = app_or_desktop(%{"actions" => ["execution.list", action]}, desktop?)
 
-          assert Rules.validate_declaration(%{"type" => "tincture", "tincture" => tincture}) ==
+          assert Rules.validate_declaration(%{"tincture" => tincture}) ==
                    {:error, {:invalid_tincture, sentence}},
                  inspect(desktop?)
         end
@@ -356,7 +355,7 @@ defmodule Compendium.Tincture.RulesTest do
 
       for desktop? <- [false, true] do
         tincture = app_or_desktop(%{"actions" => ["execution.list", "layout.edit"]}, desktop?)
-        manifest = %{"type" => "tincture", "tincture" => tincture}
+        manifest = %{"tincture" => tincture}
 
         assert Rules.validate_declaration(manifest) == {:error, {:invalid_tincture, sentence}},
                inspect(desktop?)
@@ -381,7 +380,7 @@ defmodule Compendium.Tincture.RulesTest do
 
         for desktop? <- [false, true] do
           tincture = app_or_desktop(%{"actions" => ["execution.list", action]}, desktop?)
-          manifest = %{"type" => "tincture", "tincture" => tincture}
+          manifest = %{"tincture" => tincture}
 
           assert Rules.validate_declaration(manifest) == {:error, {:invalid_tincture, sentence}},
                  inspect(desktop?)
@@ -413,19 +412,19 @@ defmodule Compendium.Tincture.RulesTest do
     test "a frame may invoke a component its dependencies.static names, and no other" do
       declared = manifest(@declared)
 
-      refute Rules.invokes?(declared, "reagent:local.stripe")
-      assert Rules.invokes?(declared, "reagent:local.runs:1.0.0")
+      refute Rules.invokes?(declared, "r:local.stripe")
+      assert Rules.invokes?(declared, "r:local.runs:1.0.0")
       assert Rules.invokes?(declared, "r:local.runs")
-      refute Rules.invokes?(declared, "reagent:local.runs-two")
+      refute Rules.invokes?(declared, "r:local.runs-two")
       refute Rules.invokes?(declared, nil)
       assert Compendium.tincture_invokes?(declared, @runs)
 
       pinned = %{
-        "dependencies" => %{"static" => ["reagent:local.runs:1.0.0"]}
+        "dependencies" => %{"static" => ["r:local.runs:1.0.0"]}
       }
 
-      refute Rules.invokes?(pinned, "reagent:local.runs:2.0.0")
-      assert Rules.invokes?(pinned, "reagent:local.runs")
+      refute Rules.invokes?(pinned, "r:local.runs:2.0.0")
+      assert Rules.invokes?(pinned, "r:local.runs")
     end
 
     test "a tincture that is no canvas keeps its origins and dependencies" do
@@ -636,7 +635,6 @@ defmodule Compendium.Tincture.RulesTest do
 
     defp canvas(tincture \\ %{}, extra \\ %{}) do
       %{
-        "type" => "tincture",
         "tincture" => Map.merge(Map.put(@vanilla, "desktop", %{}), tincture)
       }
       |> Map.merge(extra)
@@ -735,10 +733,10 @@ defmodule Compendium.Tincture.RulesTest do
          "a desktop declares no tincture.connect origin"},
         {canvas(%{}, %{"caps" => %{"egress" => %{"domains" => ["api.example.com"]}}}),
          "a desktop declares no caps.egress"},
-        {canvas(%{}, %{"dependencies" => %{"static" => ["reagent:local.runs"]}}),
-         "a desktop declares no component dependency, static or dynamic"},
+        {canvas(%{}, %{"dependencies" => %{"static" => ["r:local.runs"]}}),
+         "a desktop declares no dependency on an entry, static or dynamic"},
         {canvas(%{}, %{"dependencies" => %{"dynamic" => %{"discover" => true}}}),
-         "a desktop declares no component dependency, static or dynamic"},
+         "a desktop declares no dependency on an entry, static or dynamic"},
         {canvas(%{"frame" => %{"capabilities" => ["fullscreen"]}}),
          "a desktop declares no frame capability"},
         {canvas(%{"actions" => ["execution.list"]}), "a desktop declares no system action"},
@@ -858,7 +856,6 @@ defmodule Compendium.Tincture.RulesTest do
     defp declared(frame, entries) do
       {:ok, declaration} =
         Rules.validate_declaration(%{
-          "type" => "tincture",
           "tincture" => %{"frame" => frame, "streams" => entries}
         })
 
@@ -942,7 +939,6 @@ defmodule Compendium.Tincture.RulesTest do
     defp controls_of(controls, block \\ %{}) do
       {:ok, declaration} =
         Rules.validate_declaration(%{
-          "type" => "tincture",
           "tincture" => %{
             "entry" => "index.html",
             "desktop" => Map.merge(%{"data" => ["runs.changes"], "controls" => controls}, block)
@@ -1192,7 +1188,6 @@ defmodule Compendium.Tincture.RulesTest do
 
       publish = fn block ->
         manifest = %{
-          "type" => "tincture",
           "tincture" => %{"entry" => "index.html", "desktop" => block}
         }
 
@@ -1256,7 +1251,6 @@ defmodule Compendium.Tincture.RulesTest do
       assert control_check(block["controls"], block) == :ok
 
       manifest = %{
-        "type" => "tincture",
         "tincture" => %{"entry" => "index.html", "desktop" => block}
       }
 
@@ -1302,7 +1296,6 @@ defmodule Compendium.Tincture.RulesTest do
       assert control_check(block["controls"], block) == :ok
 
       manifest = %{
-        "type" => "tincture",
         "tincture" => %{"entry" => "index.html", "desktop" => block}
       }
 
@@ -1328,7 +1321,6 @@ defmodule Compendium.Tincture.RulesTest do
     defp chrome_of(path) do
       {:ok, declaration} =
         Rules.validate_declaration(%{
-          "type" => "tincture",
           "tincture" => %{"entry" => "index.html", "desktop" => %{"chrome" => path}}
         })
 

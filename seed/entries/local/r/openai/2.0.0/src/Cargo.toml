@@ -1,0 +1,24 @@
+[package]
+name = "model-reagent"
+version = "2.0.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+# A build is one provider's reagent: openai (this entry) or openrouter
+# (seed/entries/local/r/openrouter/2.0.0, whose stamp names this source and
+# its feature). Exactly one is chosen.
+[features]
+openai = []
+openrouter = []
+
+[dependencies]
+wit-bindgen = { version = "=0.63.0", default-features = false, features = ["macros", "realloc", "async", "std"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

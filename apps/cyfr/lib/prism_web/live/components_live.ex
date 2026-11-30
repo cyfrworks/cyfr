@@ -25,13 +25,13 @@ defmodule PrismWeb.ComponentsLive do
 
     socket =
       socket
-      |> assign(:page_title, "Components")
-      |> assign(:active_nav, "components")
+      |> assign(:page_title, "Compendium")
+      |> assign(:active_nav, "compendium")
       # HEEx reads assigns, so expose the publisher as an assign.
       |> assign(:local_publisher, @local_publisher)
       |> assign(:components, [])
       |> assign(:grouped, %{})
-      |> assign(:type_filter, nil)
+      |> assign(:kind_filter, nil)
       |> assign(:loading, true)
       |> assign(:expanded_ref, nil)
       |> assign(:expanded_loading, false)
@@ -188,7 +188,7 @@ defmodule PrismWeb.ComponentsLive do
 
            result =
              try do
-               call_tool(ctx, "component/pull", %{
+               call_tool(ctx, "entry/pull", %{
                  "reference" => ref,
                  "progress_id" => progress_id
                })
@@ -211,14 +211,14 @@ defmodule PrismWeb.ComponentsLive do
     end
   end
 
-  # --- Installed component events ---
+  # --- Installed entry events ---
 
-  def handle_event("filter_type", %{"type" => type}, socket) do
-    type = if type == "", do: nil, else: type
+  def handle_event("filter_kind", %{"kind" => kind}, socket) do
+    kind = if kind == "", do: nil, else: kind
 
     {:noreply,
      socket
-     |> assign(:type_filter, type)
+     |> assign(:kind_filter, kind)
      |> fetch_components()}
   end
 
@@ -250,7 +250,7 @@ defmodule PrismWeb.ComponentsLive do
            Prima.LoggerContext.restore(logger_metadata)
 
            result =
-             call_tool(ctx, "component", %{
+             call_tool(ctx, "entry", %{
                "action" => "register",
                "register_id" => register_id
              })
@@ -332,7 +332,7 @@ defmodule PrismWeb.ComponentsLive do
 
            result =
              try do
-               call_tool(ctx, "component/push", %{
+               call_tool(ctx, "entry/push", %{
                  "reference" => ref,
                  "progress_id" => progress_id
                })
@@ -353,7 +353,7 @@ defmodule PrismWeb.ComponentsLive do
   end
 
   def handle_event("remove", %{"ref" => ref}, socket) do
-    case call_tool(socket, "component", %{"action" => "delete", "reference" => ref}) do
+    case call_tool(socket, "entry", %{"action" => "delete", "reference" => ref}) do
       {:ok, _} ->
         {:noreply,
          socket
@@ -367,7 +367,7 @@ defmodule PrismWeb.ComponentsLive do
   end
 
   def handle_event("reset", %{"ref" => ref}, socket) do
-    case call_tool(socket, "component", %{"action" => "reset", "reference" => ref}) do
+    case call_tool(socket, "entry", %{"action" => "reset", "reference" => ref}) do
       {:ok, _} ->
         {:noreply,
          socket
@@ -398,7 +398,7 @@ defmodule PrismWeb.ComponentsLive do
 
   # --- Bus handlers ---
 
-  # The grant this page asked for: granted, the expanded component's
+  # The grant this page asked for: granted, the expanded entry's
   # plan is read again; a refused commit leaves the prompt open; anything
   # else ended it.
   @impl PrismWeb.SystemLayer.Hook
@@ -435,12 +435,12 @@ defmodule PrismWeb.ComponentsLive do
     # A refused inspection (a dependency stored damaged among its reasons)
     # is shown in the detail's place, and the card offers no grant.
     {detail, detail_refusal} =
-      case call_tool(socket, "component/inspect", %{"reference" => latest_ref}) do
+      case call_tool(socket, "entry/inspect", %{"reference" => latest_ref}) do
         {:ok, result} ->
           {result, nil}
 
         {:error, reason} ->
-          Logger.warning("[ComponentsLive] component/inspect failed: #{inspect(reason)}")
+          Logger.warning("[ComponentsLive] entry/inspect failed: #{inspect(reason)}")
           {nil, reason}
       end
 
@@ -458,7 +458,7 @@ defmodule PrismWeb.ComponentsLive do
     end
   end
 
-  # A `changed` naming a component says its grant moved, which changes no
+  # A `changed` naming an entry says its grant moved, which changes no
   # row of the registry: the page reads a plan again on the grant it makes
   # itself, and a re-list here would collapse the row that grant was made
   # from.
@@ -484,7 +484,7 @@ defmodule PrismWeb.ComponentsLive do
 
     total = result[:total] || 0
     registered = result[:registered] || 0
-    refused = for %{status: "error"} = component <- result[:components] || [], do: component
+    refused = for %{status: "error"} = entry <- result[:entries] || [], do: entry
 
     {:noreply,
      socket
@@ -595,12 +595,12 @@ defmodule PrismWeb.ComponentsLive do
   end
 
   def handle_info({:deep_link_setup, ref}, socket) do
-    # Find the component group matching the ref, auto-expand it, and ask
+    # Find the entry's group matching the ref, auto-expand it, and ask
     # for the grant so the operator can grant access straight away.
     socket = fetch_components(socket)
     groups = socket.assigns.component_groups
 
-    # The ref may be a name-level ref (e.g., "catalyst:local.stripe") or versioned
+    # The ref may be a name-level ref (e.g., "r:local.stripe") or versioned
     # Try to find a matching group by checking name_ref or latest ref
     group =
       Enum.find(groups, fn g ->
@@ -627,7 +627,7 @@ defmodule PrismWeb.ComponentsLive do
       {:noreply,
        socket
        |> assign(:loading, false)
-       |> put_flash(:warning, "Component #{named(ref)} not found")}
+       |> put_flash(:warning, "Entry #{named(ref)} not found")}
     end
   end
 
@@ -642,24 +642,24 @@ defmodule PrismWeb.ComponentsLive do
 
   # --- Private helpers ---
 
-  # A scan that refused a component keeps its log, one entry for each in
-  # its refusal's sentence, until the next scan; the flash only counts.
-  defp refused_entry(component) do
+  # A scan that refused an entry keeps its log, one line for each in its
+  # refusal's sentence, until the next scan; the flash only counts.
+  defp refused_entry(entry) do
     %{
       phase: :error,
-      message: "#{component.name} #{component.version} was not registered: #{component.error}",
+      message: "#{entry.name} #{entry.version} was not registered: #{entry.error}",
       at: DateTime.utc_now()
     }
   end
 
   defp put_registered(socket, registered, total, 0),
-    do: put_flash(socket, :info, "Registered #{registered}/#{total} components")
+    do: put_flash(socket, :info, "Registered #{registered}/#{total} entries")
 
   defp put_registered(socket, registered, total, refused) do
     put_flash(
       socket,
       :error,
-      "Registered #{registered}/#{total} components; #{refused} not registered, listed on this page"
+      "Registered #{registered}/#{total} entries; #{refused} not registered, listed on this page"
     )
   end
 
@@ -706,7 +706,7 @@ defmodule PrismWeb.ComponentsLive do
   end
 
   # The grant for `ref`, asked in the page's system layer, whose sheet
-  # binds the vault entries the component needs; a walk that cannot be
+  # binds the vault entries the entry needs; a walk that cannot be
   # read is said instead.
   defp ask_grant(socket, ref) do
     seq = socket.assigns.prompt_seq + 1
@@ -723,7 +723,7 @@ defmodule PrismWeb.ComponentsLive do
     end
   end
 
-  # Re-fetch the expanded component's setup plan after a grant so the
+  # Re-fetch the expanded entry's setup plan after a grant so the
   # needs list and readiness badge reflect the new consent. A refused read
   # says so in the plan's place, never the plan read before the grant.
   defp refresh_expanded_plan(socket) do
@@ -745,10 +745,10 @@ defmodule PrismWeb.ComponentsLive do
     end
   end
 
-  # The component's setup plan, or the refusal of the call: a plan that
-  # cannot be read is not a component with no plan.
+  # The entry's setup plan, or the refusal of the call: a plan that
+  # cannot be read is not an entry with no plan.
   defp setup_plan(socket, ref) do
-    case call_tool(socket, "component", %{"action" => "setup_plan", "reference" => ref}) do
+    case call_tool(socket, "entry", %{"action" => "setup_plan", "reference" => ref}) do
       {:ok, plan} ->
         {:ok, plan}
 
@@ -775,11 +775,11 @@ defmodule PrismWeb.ComponentsLive do
   defp do_registry_search(socket, query) do
     args = %{"action" => "search", "query" => query, "limit" => 30}
 
-    case call_tool(socket, "component", args) do
+    case call_tool(socket, "entry", args) do
       {:ok, result} ->
-        components = result[:components] || []
+        entries = result[:entries] || []
         note = result[:note]
-        grouped = group_search_results(components)
+        grouped = group_search_results(entries)
 
         socket
         |> assign(:search_results, grouped)
@@ -793,8 +793,8 @@ defmodule PrismWeb.ComponentsLive do
     end
   end
 
-  defp group_search_results(components),
-    do: Compendium.group_search_results(components)
+  defp group_search_results(entries),
+    do: Compendium.group_search_results(entries)
 
   # Small inline badge next to the publisher cell for deprecated / yanked /
   # taken_down versions. Returns `nil` for active (no badge rendered). Colors
@@ -824,15 +824,15 @@ defmodule PrismWeb.ComponentsLive do
   defp fetch_components(socket) do
     assigns = socket.assigns
     args = %{"action" => "list", "limit" => 1000}
-    args = if assigns.type_filter, do: Map.put(args, "type", assigns.type_filter), else: args
+    args = if assigns.kind_filter, do: Map.put(args, "kind", assigns.kind_filter), else: args
 
     all_components =
-      case call_tool(socket, "component", args) do
-        {:ok, %{components: list}} ->
+      case call_tool(socket, "entry", args) do
+        {:ok, %{entries: list}} ->
           list
 
         other ->
-          Logger.warning("[ComponentsLive] component list failed: #{inspect(other)}")
+          Logger.warning("[ComponentsLive] entry list failed: #{inspect(other)}")
           []
       end
 
@@ -874,7 +874,7 @@ defmodule PrismWeb.ComponentsLive do
 
             result =
               try do
-                call_tool(ctx, "component/setup_plan", %{"reference" => ref})
+                call_tool(ctx, "entry/setup_plan", %{"reference" => ref})
               rescue
                 e ->
                   Logger.warning(
@@ -917,7 +917,7 @@ defmodule PrismWeb.ComponentsLive do
 
     grouped =
       groups
-      |> Enum.group_by(fn g -> g.component_type end)
+      |> Enum.group_by(fn g -> g.kind end)
       |> Enum.into(%{})
 
     socket
@@ -955,23 +955,23 @@ defmodule PrismWeb.ComponentsLive do
   end
 
   defp build_search_ref(comp) do
-    ref = comp[:component_ref]
+    ref = comp[:entry_ref]
     if ref, do: ref, else: build_ref_from_fields(comp)
   end
 
   defp build_ref_from_fields(comp) do
-    type = comp_field(comp, :component_type)
+    kind = comp_field(comp, :kind)
     name = comp_field(comp, :name)
     publisher = comp_field(comp, :publisher) || comp_field(comp, :namespace_slug)
     version = comp_field(comp, :version)
 
     # The one ref constructor. The hand-built ref here once DROPPED the
-    # `local` namespace ("catalyst:files:0.5.2"), which the parser rightly
+    # `local` namespace ("r:files:0.5.2"), which the parser rightly
     # refuses — so every action on a merged remote-search row without a
     # stored ref failed.
-    if is_binary(type) and is_binary(name) do
+    if is_binary(kind) and is_binary(name) do
       Prima.ComponentRef.build(
-        type,
+        kind,
         Prima.ComponentPath.normalize_publisher(publisher),
         name,
         version
@@ -995,41 +995,46 @@ defmodule PrismWeb.ComponentsLive do
 
   # --- Display helpers ---
 
-  defp type_label("catalyst"), do: "Catalysts"
-  defp type_label("reagent"), do: "Reagents"
-  defp type_label("formula"), do: "Formulas"
-  defp type_label("tincture"), do: "Tinctures"
+  # Each kind's plural, the word its group is headed by, and its sentence.
+  defp kind_label("r"), do: "Reagents"
+  defp kind_label("t"), do: "Tinctures"
 
-  defp type_badge_color("catalyst"), do: "bg-purple-900 text-purple-300"
-  defp type_badge_color("reagent"), do: "bg-blue-900 text-blue-300"
-  defp type_badge_color("formula"), do: "bg-green-900 text-green-300"
-  defp type_badge_color("tincture"), do: "bg-amber-900 text-amber-300"
-  defp type_badge_color(_), do: "bg-gray-800 text-gray-400"
+  defp kind_sentence("r"), do: Prima.Glossary.sentence(:reagent)
+  defp kind_sentence("t"), do: Prima.Glossary.sentence(:tincture)
 
-  # Every row of `component.list` carries its versioned reference.
-  defp comp_ref(c), do: c.component_ref
+  defp kind_word("r"), do: "reagent"
+  defp kind_word("t"), do: "tincture"
 
-  # Strip type prefix from a ref: "catalyst:local.claude" -> "local.claude".
+  defp kind_badge_color("r"), do: "bg-blue-900 text-blue-300"
+  defp kind_badge_color("t"), do: "bg-amber-900 text-amber-300"
+
+  defp entries_count(1), do: "1 entry"
+  defp entries_count(count), do: "#{count} entries"
+
+  # Every row of `entry.list` carries its versioned reference.
+  defp comp_ref(c), do: c.entry_ref
+
+  # Strip the kind from a ref: "r:local.openai" -> "local.openai".
   #
   # Through the grammar's own parser, not by hand: `Prima.ComponentRef`
   # exists because the publisher/name split is the LAST dot, so a hand-rolled
   # split gets `stripe.com.api` wrong — and display is where a
   # multi-dot publisher is most likely to be seen.
-  defp strip_type(ref) when is_binary(ref) do
+  defp strip_kind(ref) when is_binary(ref) do
     case Prima.ComponentRef.parse(ref) do
       {:ok, %{namespace: ns, name: name}} -> "#{ns}.#{name}"
       {:error, _} -> ref
     end
   end
 
-  # Extract publisher from a component or ref
+  # Extract publisher from an entry or ref
   defp extract_publisher(comp) when is_map(comp) do
     Prima.ComponentPath.normalize_publisher(
       comp_field(comp, :publisher) || comp_field(comp, :namespace_slug)
     )
   end
 
-  # A component as a sentence names it for a person: its name, with its
+  # An entry as a sentence names it for a person: its name, with its
   # version when the reference names one, never its kind or publisher.
   # The reference stays the listing's and the controls' value.
   defp named(ref) when is_binary(ref) do
@@ -1041,12 +1046,12 @@ defmodule PrismWeb.ComponentsLive do
   end
 
   # Extract just the name (no namespace) from a ref:
-  # "catalyst:moonmoon69.supabase" -> "supabase". Same reason as above: the
+  # "r:moonmoon69.supabase" -> "supabase". Same reason as above: the
   # grammar owns where the publisher ends.
   defp extract_name(ref) when is_binary(ref) do
     case Prima.ComponentRef.parse(ref) do
       {:ok, %{name: name}} -> name
-      {:error, _} -> strip_type(ref)
+      {:error, _} -> strip_kind(ref)
     end
   end
 
@@ -1062,7 +1067,7 @@ defmodule PrismWeb.ComponentsLive do
 
   # Built-in tool results are atom-keyed (`PrismWeb.Ops`), and the
   # registry client atomizes remote search entries at its decode boundary.
-  # `component/inspect` is the exception: it answers string keys
+  # `entry/inspect` is the exception: it answers string keys
   # (`Compendium.Component.inspect_component/2`), so the expanded detail
   # is read by string.
   defp comp_field(c, key) when is_map(c), do: c[key]
@@ -1104,12 +1109,18 @@ defmodule PrismWeb.ComponentsLive do
   def render(assigns) do
     sorted_groups =
       assigns.grouped
-      |> Enum.sort_by(fn {type, _} -> Editor.type_sort_order(type) end)
+      |> Enum.sort_by(fn {kind, _} -> Editor.kind_sort_order(kind) end)
 
     assigns = assign(assigns, :sorted_groups, sorted_groups)
 
     ~H"""
     <div class="space-y-6">
+      <div class="space-y-1 text-sm text-gray-400" data-test="compendium-words">
+        <p data-glossary="compendium">{Prima.Glossary.sentence(:compendium)}</p>
+        <p data-glossary="entry">{Prima.Glossary.sentence(:entry)}</p>
+        <p data-glossary="reference">{Prima.Glossary.sentence(:reference)}</p>
+      </div>
+
       <!-- Registry Search -->
       <div>
         <div class="mb-3">
@@ -1119,7 +1130,7 @@ defmodule PrismWeb.ComponentsLive do
           <.input
             name="query"
             value={@search_query}
-            placeholder="Search for components... (e.g. claude, http, json)"
+            placeholder="Search for entries... (e.g. openai, http, json)"
             class="flex-1"
           />
           <.button type="submit" variant="primary" disabled={@search_searching}>
@@ -1173,7 +1184,7 @@ defmodule PrismWeb.ComponentsLive do
 
         <.card :if={@search_results != []}>
           <div class="px-4 py-3 border-b border-gray-800">
-            <span class="text-sm text-gray-400">{length(@search_results)} component(s)</span>
+            <span class="text-sm text-gray-400">{entries_count(length(@search_results))}</span>
           </div>
           <div class="overflow-x-auto">
             <table class="min-w-full divide-y divide-gray-800">
@@ -1316,27 +1327,27 @@ defmodule PrismWeb.ComponentsLive do
       <!-- Divider -->
       <div class="border-t border-gray-800"></div>
 
-      <!-- Installed Components -->
+      <!-- Installed entries -->
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-3">
           <button
-            phx-click="filter_type"
-            phx-value-type=""
-            class={"inline-flex items-center px-3 py-1.5 rounded-full text-sm font-medium transition-colors #{if is_nil(@type_filter), do: "bg-gray-700 text-white", else: "bg-gray-800 text-gray-400 hover:text-gray-300"}"}
+            phx-click="filter_kind"
+            phx-value-kind=""
+            class={"inline-flex items-center px-3 py-1.5 rounded-full text-sm font-medium transition-colors #{if is_nil(@kind_filter), do: "bg-gray-700 text-white", else: "bg-gray-800 text-gray-400 hover:text-gray-300"}"}
           >
             All
           </button>
           <button
-            :for={type <- Prima.ComponentRef.valid_types()}
-            phx-click="filter_type"
-            phx-value-type={type}
-            class={"inline-flex items-center px-3 py-1.5 rounded-full text-sm font-medium transition-colors #{if @type_filter == type, do: type_badge_color(type), else: "bg-gray-800 text-gray-400 hover:text-gray-300"}"}
+            :for={kind <- Prima.ComponentRef.kinds()}
+            phx-click="filter_kind"
+            phx-value-kind={kind}
+            class={"inline-flex items-center px-3 py-1.5 rounded-full text-sm font-medium transition-colors #{if @kind_filter == kind, do: kind_badge_color(kind), else: "bg-gray-800 text-gray-400 hover:text-gray-300"}"}
           >
-            {type_label(type)}
+            {kind_label(kind)}
           </button>
         </div>
         <.button variant="secondary" phx-click="register" disabled={@registering}>
-          {if @registering, do: "Registering...", else: "Register Components"}
+          {if @registering, do: "Registering...", else: "Register Entries"}
         </.button>
       </div>
 
@@ -1363,18 +1374,21 @@ defmodule PrismWeb.ComponentsLive do
       <div :if={@loading} class="text-center text-gray-500 py-12">Loading...</div>
 
       <div :if={!@loading && @components == []} class="py-8">
-        <.empty_state message="No components found" />
+        <.empty_state message="No entries found" />
       </div>
 
-      <!-- Grouped component tables -->
+      <!-- Grouped entry tables, one for each kind -->
       <div :if={!@loading && @components != []} class="space-y-6">
-        <section :for={{type, groups} <- @sorted_groups}>
-          <div class="flex items-center gap-2 mb-3">
-            <h3 class="text-sm font-semibold text-white">{type_label(type)}</h3>
-            <span class={"inline-flex items-center px-2 py-0.5 rounded text-xs font-medium #{type_badge_color(type)}"}>
+        <section :for={{kind, groups} <- @sorted_groups} data-kind={kind}>
+          <div class="flex items-center gap-2 mb-1">
+            <h3 class="text-sm font-semibold text-white">{kind_label(kind)}</h3>
+            <span class={"inline-flex items-center px-2 py-0.5 rounded text-xs font-medium #{kind_badge_color(kind)}"}>
               {length(groups)}
             </span>
           </div>
+          <p class="mb-3 text-sm text-gray-400" data-glossary={kind_word(kind)}>
+            {kind_sentence(kind)}
+          </p>
           <.card>
             <div class="overflow-x-auto">
               <table class="min-w-full divide-y divide-gray-800">
@@ -1438,11 +1452,11 @@ defmodule PrismWeb.ComponentsLive do
                         <.live_loading :if={@expanded_loading} message="Loading…" />
                         <div :if={@expanded_detail} class="space-y-4">
                           <.link
-                            :if={group.component_type != "tincture"}
+                            :if={group.kind == "r"}
                             navigate={
                               PrismWeb.Focus.path(
                                 @athanor_route,
-                                "/components/" <> URI.encode(comp_ref(group.latest))
+                                "/compendium/" <> URI.encode(comp_ref(group.latest))
                               )
                             }
                             data-test="run-page"
@@ -1678,7 +1692,7 @@ defmodule PrismWeb.ComponentsLive do
                               :if={!@expanded_plan && !@expanded_plan_refusal}
                               class="text-sm text-gray-500 p-4"
                             >
-                              No setup plan available for this component.
+                              No setup plan available for this entry.
                             </div>
 
                             <!-- Declared needs -->
@@ -1687,7 +1701,7 @@ defmodule PrismWeb.ComponentsLive do
                                 :if={(plan_field(@expanded_plan, :needs) || []) == []}
                                 class="text-sm text-gray-500"
                               >
-                                This component asks for no vault entries.
+                                It asks for no vault entries.
                               </p>
                               <dl
                                 :if={(plan_field(@expanded_plan, :needs) || []) != []}

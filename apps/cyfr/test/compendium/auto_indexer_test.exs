@@ -41,14 +41,13 @@ defmodule Compendium.AutoIndexerTest do
     {:ok, test_dir: test_dir, ctx: ctx}
   end
 
-  defp create_component(type, publisher, name, version, opts \\ []) do
+  defp create_component(kind, publisher, name, version, opts \\ []) do
     athanor = Keyword.get(opts, :athanor, Sanctum.TestContext.athanor_id())
 
     fixture_ctx =
       Sanctum.Context.build(user_id: "fixture", athanor_id: athanor, authenticated: true)
 
     manifest = %{
-      "type" => type,
       "version" => version,
       "description" => Keyword.get(opts, :description, "Test #{name}")
     }
@@ -60,9 +59,9 @@ defmodule Compendium.AutoIndexerTest do
         manifest
       end
 
-    Arca.Test.UnitFixtures.tenant_component!(fixture_ctx, type, publisher, name, version,
+    Arca.Test.UnitFixtures.tenant_component!(fixture_ctx, kind, publisher, name, version,
       manifest: manifest,
-      wasm: Cyfr.Test.Guests.wasm(type)
+      wasm: Cyfr.Test.Guests.wasm(:reagent)
     )
   end
 
@@ -70,15 +69,15 @@ defmodule Compendium.AutoIndexerTest do
     test "answers manifest-bearing local version dirs only — the build plane's roster", %{
       ctx: ctx
     } do
-      create_component("reagent", "local", "with-manifest", "1.0.0")
-      create_component("reagent", "acme", "foreign", "1.0.0")
+      create_component("r", "local", "with-manifest", "1.0.0")
+      create_component("r", "acme", "foreign", "1.0.0")
 
       # A version dir without a manifest was never buildable — a scaffold
       # always writes one — so it is not on the roster.
       bare =
         Arca.Adapters.Local.build_path(
           Sanctum.Context.actor(ctx),
-          ["components", "reagents", "local", "manifest-less", "1.0.0"]
+          ["entries", "local", "r", "manifest-less", "1.0.0"]
         )
 
       File.mkdir_p!(bare)
@@ -86,16 +85,16 @@ defmodule Compendium.AutoIndexerTest do
 
       {:ok, discovered} = Compendium.AutoIndexer.discover(ctx)
 
-      assert ["components", "reagents", "local", "with-manifest", "1.0.0"] in discovered
+      assert ["entries", "local", "r", "with-manifest", "1.0.0"] in discovered
       refute Enum.any?(discovered, fn segs -> "foreign" in segs end)
       refute Enum.any?(discovered, fn segs -> "manifest-less" in segs end)
     end
   end
 
   describe "scan/1" do
-    test "discovers and registers local components", %{ctx: ctx} do
-      create_component("catalyst", "local", "openai", "0.1.0")
-      create_component("reagent", "local", "json-tool", "1.0.0")
+    test "discovers and registers local entries", %{ctx: ctx} do
+      create_component("r", "local", "openai", "0.1.0")
+      create_component("r", "local", "json-tool", "1.0.0")
 
       {:ok, result} = AutoIndexer.scan(ctx: ctx)
 
@@ -104,15 +103,15 @@ defmodule Compendium.AutoIndexerTest do
 
       {:ok, search} = Registry.search(ctx, %{query: "openai"})
       assert search.total == 1
-      assert hd(search.components).name == "openai"
+      assert hd(search.entries).name == "openai"
 
       {:ok, search2} = Registry.search(ctx, %{query: "json-tool"})
       assert search2.total == 1
     end
 
     test "ignores non-local publisher directories", %{ctx: ctx} do
-      create_component("catalyst", "stripe", "payment", "1.0.0")
-      create_component("catalyst", "cyfr", "internal", "1.0.0")
+      create_component("r", "stripe", "payment", "1.0.0")
+      create_component("r", "cyfr", "internal", "1.0.0")
 
       {:ok, result} = AutoIndexer.scan(ctx: ctx)
 
@@ -122,8 +121,8 @@ defmodule Compendium.AutoIndexerTest do
       assert search.total == 0
     end
 
-    test "skips unchanged components on rescan", %{ctx: ctx} do
-      create_component("reagent", "local", "stable-tool", "1.0.0")
+    test "skips unchanged entries on rescan", %{ctx: ctx} do
+      create_component("r", "local", "stable-tool", "1.0.0")
 
       {:ok, result1} = AutoIndexer.scan(ctx: ctx)
       assert result1.registered == 1
@@ -134,7 +133,7 @@ defmodule Compendium.AutoIndexerTest do
     end
 
     test "prunes stale entries", %{ctx: ctx} do
-      dir = create_component("reagent", "local", "temp-tool", "0.1.0")
+      dir = create_component("r", "local", "temp-tool", "0.1.0")
 
       {:ok, result1} = AutoIndexer.scan(ctx: ctx)
       assert result1.registered == 1
@@ -142,7 +141,7 @@ defmodule Compendium.AutoIndexerTest do
       {:ok, search} = Registry.search(ctx, %{query: "temp-tool"})
       assert search.total == 1
 
-      # The component is dropped, unit and row
+      # The entry is dropped, unit and row
       :ok = Arca.delete_tree(Sanctum.Context.actor(ctx), dir)
 
       # Rescan should prune the stale entry
@@ -153,7 +152,7 @@ defmodule Compendium.AutoIndexerTest do
       assert search2.total == 0
     end
 
-    test "handles missing component directories gracefully", %{ctx: ctx} do
+    test "handles a missing entry tree gracefully", %{ctx: ctx} do
       # Point the storage root at a directory that doesn't exist.
       Application.put_env(:arca, :base_path, "/nonexistent/scan/path")
 
@@ -165,29 +164,35 @@ defmodule Compendium.AutoIndexerTest do
     end
 
     test "includes scanned_dirs in result", %{ctx: ctx} do
-      create_component("catalyst", "local", "test-tool", "0.1.0")
+      create_component("r", "local", "test-tool", "0.1.0")
 
       {:ok, result} = AutoIndexer.scan(ctx: ctx)
 
       # scanned_dirs speaks the logical vocabulary: tenant-relative, no
       # athanor in the path (the context carries it).
-      assert [%{path: "components/", via: "Arca.list_recursive"}] = result.scanned_dirs
+      assert [%{path: "entries/", via: "Arca.list_recursive"}] = result.scanned_dirs
     end
 
-    test "scans multiple component types", %{ctx: ctx} do
-      create_component("catalyst", "local", "api-tool", "0.1.0")
-      create_component("reagent", "local", "data-tool", "0.1.0")
-      create_component("formula", "local", "workflow", "0.1.0")
+    test "scans several entries, each named with its kind", %{ctx: ctx} do
+      create_component("r", "local", "api-tool", "0.1.0")
+      create_component("r", "local", "data-tool", "0.1.0")
+      create_component("r", "local", "workflow", "0.1.0")
 
       {:ok, result} = AutoIndexer.scan(ctx: ctx)
 
       assert result.registered == 3
       assert result.total == 3
+
+      assert result.entries |> Enum.map(&{&1.name, &1.kind, &1.status}) |> Enum.sort() == [
+               {"api-tool", "r", "registered"},
+               {"data-tool", "r", "registered"},
+               {"workflow", "r", "registered"}
+             ]
     end
 
-    test "discovers the components of the context's own athanor", %{ctx: ctx} do
+    test "discovers the entries of the context's own athanor", %{ctx: ctx} do
       ctx_other = %{ctx | athanor_id: "ath_other"}
-      create_component("catalyst", "local", "other-tool", "0.1.0", athanor: "ath_other")
+      create_component("r", "local", "other-tool", "0.1.0", athanor: "ath_other")
 
       {:ok, result} = AutoIndexer.scan(ctx: ctx_other)
 
@@ -196,7 +201,7 @@ defmodule Compendium.AutoIndexerTest do
     end
 
     test "never sees another athanor's tree", %{ctx: ctx} do
-      create_component("catalyst", "local", "other-only", "0.1.0", athanor: "ath_other")
+      create_component("r", "local", "other-only", "0.1.0", athanor: "ath_other")
 
       {:ok, result} = AutoIndexer.scan(ctx: ctx)
       assert result.registered == 0
@@ -213,21 +218,16 @@ defmodule Compendium.AutoIndexerTest do
       Application.put_env(:arca, :seed_path, seed_dir)
       on_exit(fn -> Application.put_env(:arca, :seed_path, prev_seed) end)
 
-      bundle_dir = Path.join([seed_dir, "components", "catalysts", "local", "bundled", "0.1.0"])
-      File.mkdir_p!(bundle_dir)
-
-      File.write!(
-        Path.join(bundle_dir, "cyfr-manifest.json"),
-        Jason.encode!(%{"type" => "catalyst", "version" => "0.1.0", "description" => "Bundled"})
+      Arca.Test.UnitFixtures.seed_component!("r", "local", "bundled", "0.1.0",
+        manifest: %{"version" => "0.1.0", "description" => "Bundled"},
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
-
-      File.write!(Path.join(bundle_dir, "catalyst.wasm"), Cyfr.Test.Guests.wasm(:catalyst))
 
       # Nothing in the athanor's tree yet: the walk sees only what the
       # athanor holds, so the shipped bundle registers once it is copied in.
       {:ok, %{registered: 0}} = AutoIndexer.scan(ctx: ctx)
 
-      {:ok, [_unit]} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "components")
+      {:ok, [_unit]} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "entries")
       {:ok, result} = AutoIndexer.scan(ctx: ctx)
       assert result.registered == 1
 
@@ -236,7 +236,7 @@ defmodule Compendium.AutoIndexerTest do
 
       assert Arca.exists?(
                Sanctum.Context.actor(ctx),
-               ["components", "catalysts", "local", "bundled", "0.1.0", "catalyst.wasm"]
+               ["entries", "local", "r", "bundled", "0.1.0", "reagent.wasm"]
              )
 
       # The rescan rediscovers it the same way — prune must keep the row,
@@ -251,7 +251,7 @@ defmodule Compendium.AutoIndexerTest do
 
   describe "dep-broken re-scan" do
     test "a re-scan of a manifest gone dep-broken keeps the existing row", %{ctx: ctx} do
-      dir = create_component("catalyst", "local", "dep-regress", "1.0.0")
+      dir = create_component("r", "local", "dep-regress", "1.0.0")
       {:ok, %{registered: 1}} = AutoIndexer.scan(ctx: ctx)
 
       {:ok, row} =
@@ -265,7 +265,6 @@ defmodule Compendium.AutoIndexerTest do
         dir,
         "cyfr-manifest.json",
         Jason.encode!(%{
-          "type" => "catalyst",
           "version" => "1.0.0",
           "dependencies" => %{"static" => [%{"ref" => "not a valid ref !!"}]}
         })
@@ -286,7 +285,7 @@ defmodule Compendium.AutoIndexerTest do
 
   describe "discovery outage" do
     test "a listing outage registers nothing and prunes nothing", %{ctx: ctx} do
-      create_component("catalyst", "local", "outage-survivor", "1.0.0")
+      create_component("r", "local", "outage-survivor", "1.0.0")
       assert {:ok, %{registered: 1}} = AutoIndexer.scan(ctx: ctx)
 
       prev = Application.get_env(:arca, :storage_adapter)

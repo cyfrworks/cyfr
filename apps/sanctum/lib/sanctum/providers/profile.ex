@@ -159,7 +159,7 @@ defmodule Sanctum.Providers.Profile do
            Arg.new("durable_storage", :boolean),
            Arg.new("subset", {:map, subset_node_arg()},
              description:
-               "Per consent-graph component, the part of the ask granted; a missing kind or field keeps its ask, an empty set grants none"
+               "Per consent-graph source, the part of the ask granted; a missing kind or field keeps its ask, an empty set grants none"
            )
          ]},
         required: true,
@@ -177,7 +177,7 @@ defmodule Sanctum.Providers.Profile do
           [
             Arg.new("ref", :string,
               required: true,
-              description: "Component reference to grant (name-level or versioned)"
+              description: "Source reference to grant (name-level or versioned)"
             ),
             Arg.new("kind", :string, enum: ["owner", "public"]),
             Arg.new("label", :string, description: "Profile label (default 'default')")
@@ -262,7 +262,7 @@ defmodule Sanctum.Providers.Profile do
           [
             Arg.new("ref", :string,
               required: true,
-              description: "Component reference to grant (name-level or versioned)"
+              description: "Source reference to grant (name-level or versioned)"
             )
           ],
           kind: :read,
@@ -687,7 +687,7 @@ defmodule Sanctum.Providers.Profile do
 
   # The edges of the head's load that carry the resource; none when the
   # load carries none. A lender that could not be read or does not decode
-  # refuses the read. The app's own head the loader cannot trust refuses
+  # refuses the read. The source's own head the loader cannot trust refuses
   # it as that damage, in the loader's one reading of it
   # (`Loader.damage?/1`, `damage_refusal/3`): read as reaching nothing, a
   # grant that exists would read as none.
@@ -710,9 +710,9 @@ defmodule Sanctum.Providers.Profile do
     end
   end
 
-  # The app's own head refused: its damage as the loader names it, and,
+  # The source's own head refused: its damage as the loader names it, and,
   # defensively, an answer the consent vocabulary classes unavailable as
-  # that head unanswered. `admitted_blob/3` reads no store for the app's
+  # that head unanswered. `admitted_blob/3` reads no store for the source's
   # own head (the heads and their references arrive read, and a
   # store that cannot answer them refuses the whole read first), so no
   # such answer reaches here; one that did would be an outage, never a
@@ -839,7 +839,7 @@ defmodule Sanctum.Providers.Profile do
         {:ok, subset}
 
       {:ok, _other} ->
-        {:error, {:invalid_argument, "subset must be a map of component references"}}
+        {:error, {:invalid_argument, "subset must be a map of source references"}}
     end
   end
 
@@ -978,8 +978,8 @@ defmodule Sanctum.Providers.Profile do
   # profile's own head that cannot be trusted, its row not decoding or its
   # stored policy failing its digest or not parsing, whose narrowing a
   # re-grant would keep (`Sanctum.Consent.Plan.head_narrowing/4`), the
-  # corrupt profile; a component the athanor no longer holds; a store the
-  # walk could not read (`{:unavailable, store}`: the components at every
+  # corrupt profile; a source the athanor no longer holds; a store the
+  # walk could not read (`{:unavailable, store}`: the Compendium at every
   # verb, as the source's row is read, `Sanctum.Consent.Plan.fetch_component/2`,
   # and as its closure is resolved and walked, and the plan's other
   # stores); and a stored manifest that does not decode, the source's or a
@@ -1026,10 +1026,10 @@ defmodule Sanctum.Providers.Profile do
        do: Sanctum.Consent.Authz.message(refusal)
 
   defp fmt({:unknown_need, need}),
-    do: "unknown_need: #{inspect(need)} — this component declares no such need"
+    do: "unknown_need: #{inspect(need)} — this source declares no such need"
 
   defp fmt({:selection_target_unknown, dep}),
-    do: "selection_target_unknown: #{inspect(dep)} is not a dependency of this component"
+    do: "selection_target_unknown: #{inspect(dep)} is not a dependency of this source"
 
   defp fmt({:selection_profile_unavailable, dep, label}),
     do:
@@ -1065,7 +1065,7 @@ defmodule Sanctum.Providers.Profile do
 
   defp fmt({:disclosure_refused, need}) when is_binary(need),
     do:
-      "disclosure_refused: the component reads #{inspect(need)} itself, so it takes a " <>
+      "disclosure_refused: the reagent reads #{inspect(need)} itself, so it takes a " <>
         "disclosed entry of the athanor"
 
   defp fmt({:share_not_offered, need}) when is_binary(need),
@@ -1083,7 +1083,7 @@ defmodule Sanctum.Providers.Profile do
 
   defp fmt(:shape_moved),
     do:
-      "shape_moved: the component's shape changed since this revision — plan, preview and commit again"
+      "shape_moved: the source's shape changed since this revision — plan, preview and commit again"
 
   defp fmt(:grant_requires_full_commit),
     do:
@@ -1113,12 +1113,12 @@ defmodule Sanctum.Providers.Profile do
 
   defp fmt({:activation_unresolvable, _reason}),
     do:
-      "activation_unresolvable: this component's dependencies cannot be resolved, " <>
+      "activation_unresolvable: this source's dependencies cannot be resolved, " <>
         "so nothing can be granted"
 
   defp fmt(:grant_requires_owner_profile), do: "grant_requires_owner_profile"
   defp fmt(:profile_revoked), do: "profile_revoked"
-  defp fmt({:component_not_found, _reason}), do: "component_not_found"
+  defp fmt({:component_not_found, _reason}), do: "entry_not_found"
   defp fmt({:invalid_ref, reason}), do: "invalid_ref: #{reason}"
 
   defp fmt(reason) do

@@ -12,11 +12,17 @@ defmodule PrismWeb.SchedulesLive do
   binding the schedule again, which the tool authorizes as at create. The
   save names the definition the form was opened with: a schedule changed
   since is refused, and the form shows it as it is now. A
-  change of kind, a component's schedule made a line for Aqua or back, is
+  change of kind, a reagent's schedule made a line for Aqua or back, is
   the same form's Runs choice. A refusal shows in the form in the tool's
   own words, and the form keeps what was typed.
 
-  A schedule runs its component under the profile it names, standing on
+  A reagent's schedule calls one of its functions: its input is the call
+  document (`Prima.Call`), the function the form names and its arguments,
+  a JSON object read strictly as the text first enters CYFR
+  (`PrismWeb.Ops.read_call/2`); a repeated member or anything but an
+  object is told in the form and saves nothing.
+
+  A schedule runs its reagent under the profile it names, standing on
   the person's grant: making it on this page is the person's decision that
   it runs, so no grant asks again who may start it. A run a schedule
   starts records the `schedule` origin.
@@ -34,7 +40,7 @@ defmodule PrismWeb.SchedulesLive do
   live schedule can be reached and stopped.
 
   Below the schedules, the athanor's feeds (`feed.list`): each feed's name,
-  binding id, component, operation, interval, the time of its last
+  binding id, reagent, function, interval, the time of its last
   accepted result and its actions' labels, removed through `feed.remove`.
   The page never shows a feed's arguments or a result's content. It reads
   them again when a result is published (`Cyfr.Bus.FeedPublished`) and
@@ -55,11 +61,12 @@ defmodule PrismWeb.SchedulesLive do
 
   @empty_form %{
     "name" => "",
-    "target" => "component",
+    "target" => "reagent",
     "line" => "",
     "reference" => "",
     "profile_id" => "",
-    "input" => "",
+    "function" => "",
+    "args" => "",
     "missed_runs" => "skip",
     "catch_up_limit" => ""
   }
@@ -108,7 +115,7 @@ defmodule PrismWeb.SchedulesLive do
       |> assign(:more?, false)
       |> assign(:rooms, %{})
       |> assign(:feeds, [])
-      |> assign(:components, [])
+      |> assign(:reagents, [])
       |> assign(:loading, true)
       |> assign(:show_create, false)
       |> assign(:cron_preset, "")
@@ -125,7 +132,7 @@ defmodule PrismWeb.SchedulesLive do
   def handle_event("toggle_create", _params, socket) do
     if socket.assigns.show_create,
       do: {:noreply, close_form(socket)},
-      else: {:noreply, socket |> fetch_components() |> assign(:show_create, true)}
+      else: {:noreply, socket |> fetch_reagents() |> assign(:show_create, true)}
   end
 
   # The next older schedules, after the ones shown.
@@ -139,7 +146,7 @@ defmodule PrismWeb.SchedulesLive do
         {:noreply, socket}
 
       sched ->
-        {:noreply, socket |> fetch_components() |> open_edit(sched)}
+        {:noreply, socket |> fetch_reagents() |> open_edit(sched)}
     end
   end
 
@@ -147,9 +154,9 @@ defmodule PrismWeb.SchedulesLive do
     {:noreply, assign(socket, :cron_preset, preset)}
   end
 
-  # What the schedule runs: a component, or a line for Aqua.
+  # What the schedule runs: a reagent, or a line for Aqua.
   def handle_event("target_change", %{"target" => target}, socket)
-      when target in ["component", "aqua"] do
+      when target in ["reagent", "aqua"] do
     form = Map.merge(socket.assigns.form.params, %{"target" => target})
     {:noreply, assign(socket, :form, to_form(form))}
   end
@@ -296,7 +303,7 @@ defmodule PrismWeb.SchedulesLive do
      socket
      |> fetch_schedules()
      |> fetch_feeds()
-     |> fetch_components()
+     |> fetch_reagents()
      |> assign(:loading, false)}
   end
 
@@ -318,9 +325,9 @@ defmodule PrismWeb.SchedulesLive do
 
   def handle_info(%Cyfr.Bus.Execution{}, socket), do: {:noreply, socket}
 
-  # Refresh the component dropdown when the registry changes, whatever changed it
+  # Refresh the reagent dropdown when the registry changes, whatever changed it
   def handle_info(%Cyfr.Bus.Components{}, socket) do
-    {:noreply, fetch_components(socket)}
+    {:noreply, fetch_reagents(socket)}
   end
 
   def handle_info(msg, socket) do
@@ -396,25 +403,39 @@ defmodule PrismWeb.SchedulesLive do
 
     Map.merge(@empty_form, %{
       "name" => f(sched, :name),
-      "target" => if(aqua?, do: "aqua", else: "component"),
+      "target" => if(aqua?, do: "aqua", else: "reagent"),
       "line" => line_of(sched),
       "reference" => if(aqua?, do: "", else: f(sched, :reference)),
       "profile_id" => f(sched, :profile_id) || "",
-      "input" => if(aqua?, do: "", else: input_text(f(sched, :input))),
+      "function" => if(aqua?, do: "", else: function_of(sched)),
+      "args" => if(aqua?, do: "", else: args_text(sched)),
       "missed_runs" => f(sched, :missed_runs) || "skip",
       "catch_up_limit" => to_string(f(sched, :catch_up_limit) || "")
     })
   end
 
-  defp input_text(input) when is_map(input), do: Jason.encode!(input)
-  defp input_text(_none), do: ""
+  # A reagent's schedule's call document, as its form shows it.
+  defp function_of(sched) do
+    case f(sched, :input) do
+      %{"function" => function} when is_binary(function) -> function
+      _none -> ""
+    end
+  end
+
+  defp args_text(sched) do
+    case f(sched, :input) do
+      %{"args" => args} when is_map(args) and map_size(args) > 0 -> Jason.encode!(args)
+      _none -> ""
+    end
+  end
 
   # `schedule.update`'s arguments for the form as submitted, against the
   # definition the form was opened with, which the store compares under
   # the row's lock. The name, the time, the missed-run policy and the input
   # or line are always sent; the reference and the profile only when they
   # changed, as naming them binds the schedule again (and resolves an
-  # unversioned reference anew). An emptied input clears the component's.
+  # unversioned reference anew). Emptied arguments call the function with
+  # none.
   defp update_args(sched, %{"target" => "aqua"} = params, cron) do
     with :ok <- if(cron == "", do: {:error, "Please select a schedule frequency"}, else: :ok),
          {:ok, missed_args} <- missed_input(params) do
@@ -451,12 +472,12 @@ defmodule PrismWeb.SchedulesLive do
   defp changed(args, _key, value, value), do: args
   defp changed(args, key, value, _was), do: Map.put(args, key, value)
 
-  # The components the form offers, with the one an edited schedule runs
+  # The reagents the form offers, with the one an edited schedule runs
   # though it is not listed (an unversioned or since-removed reference).
-  defp component_options(components, current) when is_binary(current) and current != "",
-    do: if(current in components, do: components, else: [current | components])
+  defp reagent_options(reagents, current) when is_binary(current) and current != "",
+    do: if(current in reagents, do: reagents, else: [current | reagents])
 
-  defp component_options(components, _current), do: components
+  defp reagent_options(reagents, _current), do: reagents
 
   defp cron_of(socket, params) do
     case socket.assigns.cron_preset do
@@ -481,7 +502,8 @@ defmodule PrismWeb.SchedulesLive do
         {:error, "Please enter the profile that authorizes this schedule"}
 
       true ->
-        decode_input(params["input"])
+        with {:ok, call} <- read_call(params["function"], params["args"] || ""),
+             do: {:ok, %{"input" => call}}
     end
   end
 
@@ -496,17 +518,6 @@ defmodule PrismWeb.SchedulesLive do
   end
 
   defp missed_input(_params), do: {:ok, %{"missed_runs" => "skip"}}
-
-  defp decode_input(input) when input in [nil, ""], do: {:ok, %{}}
-
-  defp decode_input(input) when is_binary(input) do
-    case Jason.decode(input) do
-      {:ok, value} when is_map(value) -> {:ok, %{"input" => value}}
-      _ -> {:error, "Input must be a valid JSON object"}
-    end
-  end
-
-  defp decode_input(_input), do: {:error, "Input must be a valid JSON object"}
 
   # The newest `shown` live schedules, and whether any older one waits
   # behind them: read one past them, in the tool's pages of at most
@@ -540,7 +551,7 @@ defmodule PrismWeb.SchedulesLive do
   end
 
   # The title of each workspace thread a shown line for Aqua fires in, by
-  # id; one that does not read is shown by its id. A component's schedule
+  # id; one that does not read is shown by its id. A reagent's schedule
   # fires in no thread, so none is read for it.
   defp rooms(socket, schedules) do
     actor = Sanctum.Context.actor(socket.assigns[:context])
@@ -566,7 +577,7 @@ defmodule PrismWeb.SchedulesLive do
     end
   end
 
-  # Where a line for Aqua fires; a component's schedule fires in no thread.
+  # Where a line for Aqua fires; a reagent's schedule fires in no thread.
   defp room_label(sched, rooms) do
     cond do
       f(sched, :reference) != @aqua_line -> nil
@@ -601,19 +612,19 @@ defmodule PrismWeb.SchedulesLive do
 
   defp action_labels(_actions), do: ""
 
-  defp fetch_components(socket) do
+  defp fetch_reagents(socket) do
     all =
-      case call_tool(socket, "component", %{"action" => "list", "limit" => 1000}) do
-        {:ok, %{components: list}} ->
+      case call_tool(socket, "entry", %{"action" => "list", "kind" => "r", "limit" => 1000}) do
+        {:ok, %{entries: list}} ->
           list
 
         other ->
-          Logger.warning("[SchedulesLive] component list failed: #{inspect(other)}")
+          Logger.warning("[SchedulesLive] entry list failed: #{inspect(other)}")
           []
       end
 
-    # Every row of `component.list` carries its versioned reference.
-    assign(socket, :components, Enum.map(all, & &1.component_ref))
+    # Every row of `entry.list` carries its versioned reference.
+    assign(socket, :reagents, Enum.map(all, & &1.entry_ref))
   end
 
   defp line_of(sched) do
@@ -707,8 +718,8 @@ defmodule PrismWeb.SchedulesLive do
                   data-test="schedule-target"
                   class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                 >
-                  <option value="component" selected={@form[:target].value != "aqua"}>
-                    A component
+                  <option value="reagent" selected={@form[:target].value != "aqua"}>
+                    A reagent
                   </option>
                   <option value="aqua" selected={@form[:target].value == "aqua"}>
                     A line for Aqua
@@ -730,17 +741,17 @@ defmodule PrismWeb.SchedulesLive do
                 </p>
               </div>
               <div :if={@form[:target].value != "aqua"}>
-                <label class="block text-xs font-medium text-gray-400 mb-1">Component</label>
-                <%= if @components != [] do %>
+                <label class="block text-xs font-medium text-gray-400 mb-1">Reagent</label>
+                <%= if @reagents != [] do %>
                   <select
                     name="reference"
                     required
                     class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
                   >
                     <option value="" disabled selected={@form[:reference].value == ""}>
-                      Select a component...
+                      Select a reagent...
                     </option>
-                    <%= for ref <- component_options(@components, @form[:reference].value) do %>
+                    <%= for ref <- reagent_options(@reagents, @form[:reference].value) do %>
                       <option value={ref} selected={@form[:reference].value == ref}>{ref}</option>
                     <% end %>
                   </select>
@@ -748,12 +759,12 @@ defmodule PrismWeb.SchedulesLive do
                   <.input
                     name="reference"
                     value={@form[:reference].value}
-                    placeholder="catalyst:local.component:1.0.0"
+                    placeholder="r:local.weather:1.0.0"
                     required
                     class="font-mono"
                   />
                   <p class="mt-1 text-xs text-gray-500">
-                    No registered components found. Enter a reference manually.
+                    No registered reagents found. Enter a reference manually.
                   </p>
                 <% end %>
               </div>
@@ -766,17 +777,27 @@ defmodule PrismWeb.SchedulesLive do
                   placeholder="profile id"
                 />
                 <p class="mt-1 text-xs text-gray-500">
-                  Enter a consented profile for this component. Its consent authorizes each run.
+                  Enter a consented profile for this reagent. Its consent authorizes each run.
                 </p>
               </div>
               <div :if={@form[:target].value != "aqua"}>
+                <label class="block text-xs font-medium text-gray-400 mb-1">Function</label>
+                <.input
+                  name="function"
+                  value={@form[:function].value}
+                  required
+                  placeholder="api#forecast"
+                  class="font-mono"
+                />
+              </div>
+              <div :if={@form[:target].value != "aqua"}>
                 <label class="block text-xs font-medium text-gray-400 mb-1">
-                  Input (JSON, optional)
+                  Arguments (a JSON object, optional)
                 </label>
                 <.input
-                  name="input"
-                  value={@form[:input].value}
-                  placeholder='{"key":"value"}'
+                  name="args"
+                  value={@form[:args].value}
+                  placeholder='{"city":"Lisbon"}'
                   class="font-mono"
                 />
               </div>
@@ -1042,10 +1063,10 @@ defmodule PrismWeb.SchedulesLive do
                     Binding
                   </th>
                   <th class="w-[18%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                    Component
+                    Reagent
                   </th>
                   <th class="w-[10%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
-                    Operation
+                    Function
                   </th>
                   <th class="w-[10%] px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
                     Interval
@@ -1072,7 +1093,7 @@ defmodule PrismWeb.SchedulesLive do
                     <td class="px-4 py-3 text-sm truncate max-w-0">
                       <span class="font-mono text-xs text-blue-400">{f(feed, :reference)}</span>
                     </td>
-                    <td class="px-4 py-3 text-sm text-gray-300 truncate">{f(feed, :operation)}</td>
+                    <td class="px-4 py-3 text-sm text-gray-300 truncate">{f(feed, :function)}</td>
                     <td class="px-4 py-3 text-sm text-gray-300 whitespace-nowrap">
                       {interval_label(f(feed, :interval_minutes))}
                     </td>

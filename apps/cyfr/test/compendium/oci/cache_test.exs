@@ -47,7 +47,7 @@ defmodule Compendium.OCI.CacheTest do
   describe "manifest operations" do
     test "put and get manifest" do
       registry = "ghcr.io"
-      repo = "cyfr/reagents/test"
+      repo = "cyfr/r/test"
       tag = "1.0.0"
       manifest = ~s({"schemaVersion":2})
       digest = "sha256:abc123"
@@ -67,28 +67,28 @@ defmodule Compendium.OCI.CacheTest do
     end
 
     test "is one credential's, for one repository", %{registry: registry} do
-      refute Cache.entitled?("cred_a", registry, "alice/reagents/x")
-      assert :ok = Cache.entitle("cred_a", registry, "alice/reagents/x")
-      assert Cache.entitled?("cred_a", registry, "alice/reagents/x")
+      refute Cache.entitled?("cred_a", registry, "alice/r/x")
+      assert :ok = Cache.entitle("cred_a", registry, "alice/r/x")
+      assert Cache.entitled?("cred_a", registry, "alice/r/x")
 
-      refute Cache.entitled?("cred_b", registry, "alice/reagents/x")
-      refute Cache.entitled?("anonymous", registry, "alice/reagents/x")
-      refute Cache.entitled?("cred_a", registry, "alice/reagents/y")
-      refute Cache.entitled?("cred_a", "other.example", "alice/reagents/x")
+      refute Cache.entitled?("cred_b", registry, "alice/r/x")
+      refute Cache.entitled?("anonymous", registry, "alice/r/x")
+      refute Cache.entitled?("cred_a", registry, "alice/r/y")
+      refute Cache.entitled?("cred_a", "other.example", "alice/r/x")
     end
 
     test "is forgotten when the registry refuses", %{registry: registry} do
-      :ok = Cache.entitle("cred_a", registry, "alice/reagents/x")
-      :ok = Cache.entitle("cred_b", registry, "alice/reagents/x")
-      assert :ok = Cache.forget_entitlement("cred_a", registry, "alice/reagents/x")
+      :ok = Cache.entitle("cred_a", registry, "alice/r/x")
+      :ok = Cache.entitle("cred_b", registry, "alice/r/x")
+      assert :ok = Cache.forget_entitlement("cred_a", registry, "alice/r/x")
 
-      refute Cache.entitled?("cred_a", registry, "alice/reagents/x")
-      assert Cache.entitled?("cred_b", registry, "alice/reagents/x")
+      refute Cache.entitled?("cred_a", registry, "alice/r/x")
+      assert Cache.entitled?("cred_b", registry, "alice/r/x")
     end
 
     test "stands for five minutes and is never written to storage", %{registry: registry} do
       before = System.monotonic_time(:millisecond)
-      :ok = Cache.entitle("cred_a", registry, "alice/reagents/x")
+      :ok = Cache.entitle("cred_a", registry, "alice/r/x")
       later = System.monotonic_time(:millisecond)
 
       assert [{_key, true, expires_at}] =

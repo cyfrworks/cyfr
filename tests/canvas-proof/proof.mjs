@@ -122,6 +122,11 @@ const BUDGET_MS = {
 // A sample with no `ready` within this long fails the run.
 const SAMPLE_MS = 10_000;
 
+// The shipped canvas the seed installs (seed/entries/local/t/canvas/), its
+// version and the heading of its launchers' section.
+const SHIPPED_CANVAS = "0.7.0";
+const LAUNCHERS = "Tinctures";
+
 // ---- the record ----------------------------------------------------------------
 
 const record = { steps: {}, browsers: {}, measurement: {} };
@@ -528,7 +533,7 @@ const posts = (frame) => frame.evaluate(() => [...(window.__posts || [])]);
 // ---- page readers ---------------------------------------------------------------
 
 // The shipped canvas's section headings (without the count each carries)
-// and its app launchers (`button.app` with the name in `.label`).
+// and its tincture launchers (`button.app` with the name in `.label`).
 const shippedDrawing = (frame) =>
   frame.evaluate(() => ({
     headings: [...document.querySelectorAll("h2")].map((h) => (h.firstChild ? h.firstChild.textContent.trim() : "")),
@@ -615,7 +620,7 @@ async function shownCanvasFrame(page) {
   return frame && frame.url() && frame.url() !== "about:blank" ? { ...facts, el, frame } : null;
 }
 
-// A canvas or app frame by its frame id, shown or not: its state,
+// A canvas or tincture frame by its frame id, shown or not: its state,
 // inertness, place and the Playwright frame.
 async function canvasFrame(page, id) {
   const el = await page.$(`iframe[data-frame-id="${id}"]`);
@@ -737,12 +742,12 @@ async function confirmRegrant(page, ref, { timeoutMs = 45_000, whileOpen = async
     const p = await prompt(page);
     return !p || p.kind !== "grant" ? true : null;
   }, { timeoutMs, what: `the grant prompt for ${ref} confirmed` });
-  return { title: asked.title, asked_for: asked.title === `Grant ${componentName(ref)}`, place, meanwhile };
+  return { title: asked.title, asked_for: asked.title === `Grant ${entryName(ref)}`, place, meanwhile };
 }
 
-// A component by its name, as the system layer titles its grant: the part of
-// `type:namespace.name[:version]` after the namespace.
-function componentName(ref) {
+// An entry by its name, as the system layer titles its grant: the part of
+// `kind:namespace.name[:version]` after the namespace.
+function entryName(ref) {
   const body = ref.split(":")[1];
   return body.slice(body.indexOf(".") + 1);
 }
@@ -771,28 +776,28 @@ async function diagnose(page) {
 
 // ---- layouts -------------------------------------------------------------------
 
-const posture = (apps = []) => ({ desk: { apps }, hand: { apps } });
+const posture = (tinctures = []) => ({ desk: { tinctures }, hand: { tinctures } });
 
 // canvas-full as a window over the right half of a canvas, on the desk.
-const windowApp = [{
-  tincture: "tincture:local.canvas-full", placement: "window", order: 0, minimised: false,
+const windowed = [{
+  tincture: "t:local.canvas-full", placement: "window", order: 0, minimised: false,
   geometry: { x: 5000, y: 0, w: 5000, h: 10000 },
 }];
 
 // The proof's layout: the shipped canvas `start` (canvas-full as its full
-// app, minimised, so it opens when the canvas asks for it), markets
+// tincture, minimised, so it opens when the canvas asks for it), markets
 // (canvas-full as a window on the desk, the sibling the activation step
-// records a click in; in the hand every app is full over the whole canvas,
-// so markets has none there), the probe (canvas-full as its full app,
-// minimised), canvas-broken, and any canvas a step adds or puts in
-// another's place.
+// records a click in; in the hand every tincture is full over the whole
+// canvas, so markets has none there), the probe (canvas-full as its full
+// tincture, minimised), canvas-broken, and any canvas a step adds or puts
+// in another's place.
 function layout(extra = [], { without = [] } = {}) {
-  const full = [{ tincture: "tincture:local.canvas-full", placement: "full", order: 0, minimised: true }];
+  const full = [{ tincture: "t:local.canvas-full", placement: "full", order: 0, minimised: true }];
   const base = [
-    { id: "start", tincture: "tincture:local.canvas", postures: posture(full) },
-    { id: "markets", tincture: "tincture:local.markets", postures: { desk: { apps: windowApp }, hand: { apps: [] } } },
-    { id: "probe", tincture: "tincture:local.canvas-probe", postures: posture(full) },
-    { id: "broken", tincture: "tincture:local.canvas-broken", postures: posture() },
+    { id: "start", tincture: "t:local.canvas", postures: posture(full) },
+    { id: "markets", tincture: "t:local.markets", postures: { desk: { tinctures: windowed }, hand: { tinctures: [] } } },
+    { id: "probe", tincture: "t:local.canvas-probe", postures: posture(full) },
+    { id: "broken", tincture: "t:local.canvas-broken", postures: posture() },
   ].filter((c) => !without.includes(c.id));
   return { version: 3, canvases: [...base, ...extra.map((e) => ({ id: e.id, tincture: e.tincture, postures: e.postures || posture() }))] };
 }
@@ -818,7 +823,7 @@ async function publish(page, document) {
 async function stepTwoCanvases(page, name, viewport) {
   const ids = await switcherIds(page);
   const start = await showCanvas(page, "start");
-  const startDrawn = await until(start.frame, shippedDrawing, (d) => d.headings.includes("Apps") && d.tiles.includes("canvas-full"), "the shipped canvas's launchers");
+  const startDrawn = await until(start.frame, shippedDrawing, (d) => d.headings.includes(LAUNCHERS) && d.tiles.includes("canvas-full"), "the shipped canvas's launchers");
   const startVersions = await versions("canvas");
 
   // A frame is "live" (shown) before its page calls ready(), so wait for the
@@ -839,19 +844,19 @@ async function stepTwoCanvases(page, name, viewport) {
   const startLeft = await canvasFrame(page, start.id);
 
   note("two_canvases", name,
-    ids.includes("start") && ids.includes("markets") && startVersions.working === "0.6.5" &&
+    ids.includes("start") && ids.includes("markets") && startVersions.working === SHIPPED_CANVAS &&
       marketsVersions.working === "0.1.0" && validationReady.length === 1 && marketsReady.length === 1 &&
       startLeft && startLeft.state === "frozen",
     {
-      shipped: { canvas: "start", tincture: "tincture:local.canvas", working: startVersions.working, draws: startDrawn.headings.slice(0, 3), launchers: startDrawn.tiles },
-      written: { canvas: "markets", tincture: "tincture:local.markets", working: marketsVersions.working, validation_readies: validationReady.length, live_readies: marketsReady.length },
+      shipped: { canvas: "start", tincture: "t:local.canvas", working: startVersions.working, draws: startDrawn.headings.slice(0, 3), launchers: startDrawn.tiles },
+      written: { canvas: "markets", tincture: "t:local.markets", working: marketsVersions.working, validation_readies: validationReady.length, live_readies: marketsReady.length },
       diag: { ready_frames: readies.map((r) => r.frame), shown_id: markets.id, start_id: start.id },
       switcher: ids,
       start_after_switch: startLeft && { state: startLeft.state, inert: startLeft.inert },
     });
 
   // switch: by the chord, back to start (the frame it held, resumed). On
-  // the desk markets carries a window, the active app, which
+  // the desk markets carries a window, the active tincture, which
   // Ctrl+Alt+ArrowLeft would tile, so the chord there is Ctrl+Alt+1, the
   // first canvas.
   const viaSwitcher = { from: "start", to: "markets", shown: markets.id !== start.id };
@@ -862,7 +867,7 @@ async function stepTwoCanvases(page, name, viewport) {
   }, { timeoutMs: 15_000, what: "the chord to show start" }).then(() => true).catch(() => false);
   const marketsLeft = await canvasFrame(page, markets.id);
 
-  // At the first canvas, which has no active app, the chord leftward does
+  // At the first canvas, which has no active tincture, the chord leftward does
   // nothing; rightward then shows markets, which a wrap to the last canvas
   // would not.
   await page.keyboard.press("Control+Alt+ArrowLeft");
@@ -928,7 +933,7 @@ async function stepWrittenCanvas(page, name) {
   const written = await ask({ op: "write", canvas, kind: "written", desktop: {} });
   if (!OK(written)) throw new Error(`canvas.write refused the canvas: ${JSON.stringify(written)}`);
   const before = await versions(canvas);
-  await publish(page, layout([{ id: canvas, tincture: `tincture:local.${canvas}` }]));
+  await publish(page, layout([{ id: canvas, tincture: `t:local.${canvas}` }]));
   const from = (await instrument(page)).receipts.length;
   const shown = await showCanvas(page, canvas);
   const text = await until(shown.frame, rootText, (t) => t === `written ${written.ok.version}`, "the written canvas drawn at its version");
@@ -1009,8 +1014,9 @@ async function stepAppOverCanvas(page, name) {
   }, { timeoutMs: 20_000, what: "canvas-full opened full" });
   const opened = receiptsOf(await instrument(page), from, start.id, "open").filter((r) => r.dropped === false).length;
   const startUnder = await canvasFrame(page, start.id);
-  // The full app fills the apps' area: from the top bar's bottom edge to
-  // the shelf's top edge, the area's whole width, its capsule inside it.
+  // The full tincture fills the frames' area: from the top bar's bottom
+  // edge to the shelf's top edge, the area's whole width, its capsule
+  // inside it.
   const place = '[data-canvas-place="full"][data-canvas-shown="true"]';
   const area = await boxesOn(page, {
     top_bar: "#chrome-top", frames: "#canvas-frames", shelf: "#canvas-shelf", full: place,
@@ -1028,7 +1034,7 @@ async function stepAppOverCanvas(page, name) {
   }, { timeoutMs: 15_000, what: "canvas-full frozen" });
   const startFrozen = await canvasFrame(page, start.id);
 
-  // Back to start: its full app is shown again, live, over it.
+  // Back to start: its full tincture is shown again, live, over it.
   await page.click('#canvas-switcher button[data-canvas="start"]');
   const fullAgain = await lib.waitFor(async () => {
     const f = await canvasFrame(page, full.id);
@@ -1093,7 +1099,7 @@ async function stepAppOverCanvas(page, name) {
 // once every injected run is drawn, since each arrives as a message of its
 // own and a section read between two would move by itself when the rest
 // arrive. On the desk the card moves to the other column and Recent runs,
-// Apps and Schedules stand exactly where they stood; in the hand every
+// Tinctures and Schedules stand exactly where they stood; in the hand every
 // section stands in one column. The answer is given on a page of its own, whose canvases' stream
 // connections pass through a route that answers their `runs.changes`
 // subscription and hands every other message to the endpoint; the page
@@ -1101,8 +1107,8 @@ async function stepAppOverCanvas(page, name) {
 const canvasSocket = (url) => /\/_f\/v1\/o\/[^/]+\/socket$/.test(url.pathname);
 
 const ATTENTION_RUNS = [
-  ...[0, 1, 2].map((i) => ({ kind: "failed", execution_id: `attention_${i}`, reference: "catalyst:local.claude:1.4.3", duration_ms: 100, error: { class: "setup_required", cause: "needs_setup" } })),
-  { kind: "failed", execution_id: "attention_other", reference: "catalyst:local.openai:1.4.3", duration_ms: 100, error: { class: "unavailable", cause: "unavailable" } },
+  ...[0, 1, 2].map((i) => ({ kind: "failed", execution_id: `attention_${i}`, reference: "r:local.openai:2.0.0", duration_ms: 100, error: { class: "setup_required", cause: "needs_setup" } })),
+  { kind: "failed", execution_id: "attention_other", reference: "r:local.openrouter:2.0.0", duration_ms: 100, error: { class: "unavailable", cause: "unavailable" } },
 ];
 
 function attentionFailures(ws) {
@@ -1134,8 +1140,8 @@ async function stepAttentionMoves(shell, name, viewport) {
     held.clear();
     const start = await showCanvas(page, "start");
     await until(start.frame, drawnRuns, (n) => n >= ATTENTION_RUNS.length, "every injected run drawn");
-    const before = await until(start.frame, sections, (s) => s["Needs attention"] && s["Recent runs"] && s.Apps && s.Schedules, "the shipped canvas's sections with Needs attention");
-    const others = ["Recent runs", "Apps", "Schedules"];
+    const before = await until(start.frame, sections, (s) => s["Needs attention"] && s["Recent runs"] && s[LAUNCHERS] && s.Schedules, "the shipped canvas's sections with Needs attention");
+    const others = ["Recent runs", LAUNCHERS, "Schedules"];
 
     if (viewport.posture === "hand") {
       const x = before["Needs attention"].x;
@@ -1159,14 +1165,14 @@ async function stepAttentionMoves(shell, name, viewport) {
 // ---- windows ---------------------------------------------------------------------
 
 // The layout as the layout tool reads it now: its revision, and markets's
-// desk apps.
+// desk tinctures.
 async function layoutRead() {
   const answer = await ask({ op: "layout_read" });
   if (!OK(answer)) throw new Error(`the layout could not be read: ${JSON.stringify(answer)}`);
   const doc = answer.ok.document || {};
   const markets = (doc.canvases || []).find((c) => c.id === "markets");
   const desk = markets && markets.postures && markets.postures.desk;
-  return { revision: answer.ok.revision, apps: (desk && desk.apps) || [] };
+  return { revision: answer.ok.revision, tinctures: (desk && desk.tinctures) || [] };
 }
 
 // An element's box in the page, or null.
@@ -1213,7 +1219,7 @@ const near = (a, b, slack = 2) => Math.abs(a - b) <= slack;
 // a newer revision, at the geometry the shell draws; the canvas is told the
 // window's rectangle and nothing else. Its tile control tiles it: the
 // canvas's frame narrows by the tile's width, and the canvas is told
-// nothing covers it. In the hand every app is full and markets places
+// nothing covers it. In the hand every tincture is full and markets places
 // none: no chrome is drawn and nothing is told covering the canvas.
 async function stepWindows(page, name, viewport) {
   const markets = await showCanvas(page, "markets");
@@ -1255,9 +1261,9 @@ async function stepWindows(page, name, viewport) {
   }, { timeoutMs: 15_000, what: "the window drawn where it was dropped" });
   const read = await lib.waitFor(async () => {
     const now = await layoutRead();
-    const app = now.apps.find((a) => a.tincture === "tincture:local.canvas-full");
-    const g = app && app.geometry;
-    return now.revision > before.revision && g && `${g.x} ${g.y} ${g.w} ${g.h}` === drawn ? { revision: now.revision, geometry: g, placement: app.placement } : null;
+    const placed = now.tinctures.find((a) => a.tincture === "t:local.canvas-full");
+    const g = placed && placed.geometry;
+    return now.revision > before.revision && g && `${g.x} ${g.y} ${g.w} ${g.h}` === drawn ? { revision: now.revision, geometry: g, placement: placed.placement } : null;
   }, { timeoutMs: 20_000, what: "the dragged window read back through the layout tool" }).catch(() => null);
 
   note("window_drag", name,
@@ -1307,17 +1313,17 @@ async function stepWindows(page, name, viewport) {
   // tiles it again afterwards.
   await lib.waitFor(async () => {
     const now = await layoutRead();
-    return now.apps.some((a) => a.tincture === "tincture:local.canvas-full" && a.placement === "tile") ? true : null;
+    return now.tinctures.some((a) => a.tincture === "t:local.canvas-full" && a.placement === "tile") ? true : null;
   }, { timeoutMs: 20_000, what: "the tile written to the layout" }).catch(() => null);
   await publish(page, layout());
 }
 
-// frame_kept: an app's frame is never moved or loaded again as the app is
+// frame_kept: a tincture's frame is never moved or loaded again as it is
 // raised, tiled, made full and made a window again. markets's window is
 // marked in the page, raised from the shelf, tiled and made full with its
 // controls and made a window again with Ctrl+Alt+ArrowDown; after each, its
 // iframe is the element marked, under the same frame id, and has loaded no
-// more than before. In the hand every app is full and markets places none.
+// more than before. In the hand every tincture is full and markets places none.
 async function stepFrameKept(page, name, viewport) {
   await showCanvas(page, "markets");
   if (viewport.posture === "hand") {
@@ -1330,7 +1336,7 @@ async function stepFrameKept(page, name, viewport) {
   await page.waitForSelector(wrapperSel, { timeout: 20_000 });
   const frame = await page.$eval(wrapperSel, (e) => e.getAttribute("data-canvas-frame"));
   const wrapper = `[data-canvas-frame="${frame}"]`;
-  const ref = "tincture:local.canvas-full";
+  const ref = "t:local.canvas-full";
   const loadsOf = async () => ((await instrument(page)) || { loads: [] }).loads.filter((l) => l.frame === frame).length;
   await lib.waitFor(async () => (await loadsOf()) >= 1 || null,
     { timeoutMs: 20_000, what: "the window's frame loaded" });
@@ -1344,7 +1350,7 @@ async function stepFrameKept(page, name, viewport) {
   // new load. A placement that never happens fails the step.
   const kept = async (gesture, place) => {
     await lib.waitFor(async () => (await page.$eval(wrapper, (e) => e.getAttribute("data-canvas-place")).catch(() => null)) === place || null,
-      { timeoutMs: 15_000, what: `the app standing as ${place} after ${gesture}` }).catch(() => null);
+      { timeoutMs: 15_000, what: `the tincture standing as ${place} after ${gesture}` }).catch(() => null);
     await page.waitForTimeout(500);
     const same = await page.$eval(`iframe[data-frame-id="${frame}"]`, (el, value) => el.__proofMark === value, mark).catch(() => false);
     const now = await loadsOf();
@@ -1367,7 +1373,7 @@ async function stepFrameKept(page, name, viewport) {
   // The shell's own writes land before the proof's layout replaces them.
   await lib.waitFor(async () => {
     const now = await layoutRead();
-    return now.apps.some((a) => a.tincture === ref && a.placement === "window") ? true : null;
+    return now.tinctures.some((a) => a.tincture === ref && a.placement === "window") ? true : null;
   }, { timeoutMs: 20_000, what: "the window written to the layout" }).catch(() => null);
   await publish(page, layout());
 }
@@ -1495,11 +1501,11 @@ async function stepValidationFailures(page, name) {
   for (const [id, kind, feed, outcome] of [["brk1", "broken-quiet", "broken-quiet", "not_ready"], ["brk2", "broken-die", "broken-die", "died"]]) {
     const written = await ask({ op: "write", canvas: "canvas-broken", kind, desktop: { feeds: [feed] } });
     if (!OK(written)) throw new Error(`canvas.write refused canvas-broken: ${JSON.stringify(written)}`);
-    await publish(page, layout([{ id, tincture: "tincture:local.canvas-broken" }], { without: ["broken"] }));
+    await publish(page, layout([{ id, tincture: "t:local.canvas-broken" }], { without: ["broken"] }));
     const from = (await instrument(page)).receipts.length;
     await lib.waitFor(async () => (await switcherIds(page)).includes(id), { timeoutMs: 30_000, what: `the switcher to list ${id}` });
     await page.click(`#canvas-switcher button[data-canvas="${id}"]`);
-    const regrant = await confirmRegrant(page, `tincture:local.canvas-broken:${start.working}`);
+    const regrant = await confirmRegrant(page, `t:local.canvas-broken:${start.working}`);
     const shown = await showCanvas(page, id);
     await until(shown.frame, rootText, (t) => t === `broken ${start.working}`, "the working version opened");
     const marks = await instrument(page);
@@ -1543,7 +1549,7 @@ async function stepCrashFallback(page, name, viewport) {
   if (!OK(written)) throw new Error(`canvas.write refused canvas-broken: ${JSON.stringify(written)}`);
   const before = await versions("canvas-broken");
   const desk = viewport.posture === "desk";
-  await publish(page, layout([{ id: "crash", tincture: "tincture:local.canvas-broken", postures: { desk: { apps: windowApp }, hand: { apps: [] } } }], { without: ["broken"] }));
+  await publish(page, layout([{ id: "crash", tincture: "t:local.canvas-broken", postures: { desk: { tinctures: windowed }, hand: { tinctures: [] } } }], { without: ["broken"] }));
   const start = await instrument(page);
   const from = start.receipts.length;
   const loadsFrom = start.loads.length;
@@ -1582,7 +1588,7 @@ async function stepCrashFallback(page, name, viewport) {
   const reloaded = loadsOf("canvas").filter((n) => n >= 2).length;
   const activated = await versions("canvas-broken");
   const inPlace = await showCanvas(page, "crash");
-  const drawn = await until(inPlace.frame, shippedDrawing, (d) => d.headings.includes("Apps"), "the shipped canvas in the crash canvas's place");
+  const drawn = await until(inPlace.frame, shippedDrawing, (d) => d.headings.includes(LAUNCHERS), "the shipped canvas in the crash canvas's place");
   const windowAfter = desk ? await shownWindow(page) : null;
   const aquaAfter = await aquaState(page);
   const kept = line.offers.find((o) => o.offer === "kept");
@@ -1590,7 +1596,7 @@ async function stepCrashFallback(page, name, viewport) {
   // restore waits for its own grant, and nothing is restored until the
   // person confirms it.
   await page.click('#system-layer-desktop-notice button[phx-value-offer="kept"]');
-  const regrant = await confirmRegrant(page, `tincture:local.canvas-broken:${before.working}`, {
+  const regrant = await confirmRegrant(page, `t:local.canvas-broken:${before.working}`, {
     whileOpen: () => versions("canvas-broken"),
   });
   await lib.waitFor(async () => ((await notice(page)) === null ? true : null), { timeoutMs: 20_000, what: "the fallback's notice gone" });
@@ -1607,7 +1613,7 @@ async function stepCrashFallback(page, name, viewport) {
       receiptsOf(marks, from, null, "failed").length === 0 &&
       line.text.startsWith("Your canvas stopped. Showing the standard one.") && inStrip &&
       !!kept && kept.label === "Restore the last working one" && line.offers.map((o) => o.offer).join(",") === "retry,kept" &&
-      drawn.headings.includes("Apps") && windowKept && JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) &&
+      drawn.headings.includes(LAUNCHERS) && windowKept && JSON.stringify(aquaAfter) === JSON.stringify(aquaBefore) &&
       regrant.asked_for && regrant.meanwhile.working === written.ok.version && regrant.meanwhile.kept === before.working &&
       restored.working === before.working && restored.kept === written.ok.version && text === `broken ${before.working}`,
     {
@@ -1768,13 +1774,13 @@ async function stepActivation(page, name) {
   await showCanvas(page, "start");
 }
 
-// grant_control: a canvas's request for a component's grant leaves it as
+// grant_control: a canvas's request for a reagent's grant leaves it as
 // a press does: the grant control clicked by the person sends one `grant`,
 // which the shell receives inside the click with its activation and the
 // canvas its active element, and forwards; the same request sent from a
 // timer with no input near it is dropped (the frame's `data-dropped`
 // moves). The forwarded request raises the shell's grant offer for
-// catalyst:local.grant-target, installed, not granted and with no frame
+// r:local.grant-target, installed, not granted and with no frame
 // (`fixture.exs` `ungranted`), in the system layer of
 // the shell's own page and nowhere in the canvas's document; it is
 // dismissed, and the timer's request raises no offer.
@@ -1791,13 +1797,13 @@ async function stepGrantControl(page, name) {
   await personClick(page, shown.id, centers.grant.x, centers.grant.y);
   const inside = classify(await handled(page, mark, shown.id, "grant", 1));
 
-  // The offer: the shell's system layer, for the component the canvas
+  // The offer: the shell's system layer, for the reagent the canvas
   // named, and nothing of it in the canvas's document.
   const offered = await lib.waitFor(async () => {
     const p = await prompt(page);
     return p && p.kind === "grant" ? p : null;
   }, { timeoutMs: 20_000, what: "the grant offer in the system layer" }).catch(() => null);
-  const names = offered !== null && /catalyst:local\.grant-target/.test(`${offered.title} ${offered.description} ${await page.$eval("#system-layer-desktop-dialog", (d) => d.textContent).catch(() => "")}`);
+  const names = offered !== null && /r:local\.grant-target/.test(`${offered.title} ${offered.description} ${await page.$eval("#system-layer-desktop-dialog", (d) => d.textContent).catch(() => "")}`);
   const inCanvas = await offerInCanvas(shown.frame);
   if (offered) {
     await page.click('#system-layer-desktop-dialog button[phx-click="dismiss"]');
@@ -1821,7 +1827,7 @@ async function stepGrantControl(page, name) {
     {
       inside_click: { forwarded: inside.forwarded, total: inside.total, active: inside.receipts[0] && inside.receipts[0].active, active_element_is_frame: inside.receipts[0] && inside.receipts[0].activeElementIsFrame },
       scripted_no_input: { received: noInput.total, forwarded: noInput.forwarded, dropped_delta: dropped1 - dropped0, ...noInputTiming },
-      offer: { in_system_layer: offered !== null, names_the_component: names, in_canvas: inCanvas, after_the_timer: offeredAfterTimer },
+      offer: { in_system_layer: offered !== null, names_the_reagent: names, in_canvas: inCanvas, after_the_timer: offeredAfterTimer },
     });
   await showCanvas(page, "start");
 }
@@ -2174,10 +2180,10 @@ async function stepPolicy(page, name, proxy, receiver, udp) {
   // shared invoke route is refused canvas_path_required; a credential of
   // another open on this canvas's data path is refused frame_path_mismatch;
   // the canvas's own data path has no invoke route.
-  const minted = await ask({ op: "bearer", reference: "tincture:local.canvas-probe:1.0.0" });
+  const minted = await ask({ op: "bearer", reference: "t:local.canvas-probe:1.0.0" });
   if (!minted || typeof minted.bearer !== "string" || !minted.bearer) throw new Error("the fixture minted no canvas credential");
   secrets.push(minted.bearer);
-  const sharedInvoke = await homeRequest({ path: "/_f/v1/invoke", bearer: minted.bearer, body: JSON.stringify({ v: 1, ref: "c:local.x:1.0.0", operation: "run", args: {} }) });
+  const sharedInvoke = await homeRequest({ path: "/_f/v1/invoke", bearer: minted.bearer, body: JSON.stringify({ v: 1, ref: "r:local.x:1.0.0", function: "api#run", args: {} }) });
   const mismatch = await homeSubscribe({ path: `/_f/v1/o/${probe.id}/socket`, bearer: minted.bearer, stream: "feed.results", subject: "candles" });
   const ownInvoke = await homeRequest({ path: `/_f/v1/o/${probe.id}/invoke`, bearer: minted.bearer, body: JSON.stringify({ v: 1 }) });
   const routes = {
@@ -2248,7 +2254,7 @@ async function stepDisconnect(page, name, proxy, viewport) {
     const s = await shownCanvasFrame(page);
     if (!s || s.state !== "live" || s.inert) return null;
     const d = await shippedDrawing(s.frame);
-    return d && d.headings.includes("Apps") ? s : null;
+    return d && d.headings.includes(LAUNCHERS) ? s : null;
   }, { timeoutMs: 45_000, stepMs: 100, what: "the canvas live again" }).catch(() => null);
   const acts = again ? await showCanvas(page, "markets").then(() => true).catch(() => false) : false;
   note("disconnect", name, !!down && !!inert && inert.inert && !!drawnWhileDown && !!up && !!again && acts,
@@ -2284,8 +2290,8 @@ async function stepFailedFire(page, name) {
 
 function measureLayout(id) {
   return { version: 3, canvases: [
-    { id: "start", tincture: "tincture:local.canvas", postures: {} },
-    { id, tincture: "tincture:local.measure", postures: {} },
+    { id: "start", tincture: "t:local.canvas", postures: {} },
+    { id, tincture: "t:local.measure", postures: {} },
   ] };
 }
 

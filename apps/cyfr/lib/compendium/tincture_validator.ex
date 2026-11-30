@@ -25,7 +25,9 @@ defmodule Compendium.TinctureValidator do
   Validate a tincture directory.
 
   Checks:
-  1. cyfr-manifest.json exists and type == "tincture"
+  1. cyfr-manifest.json exists and reads (that it declares a tincture,
+     its blocks' kind against the reference's letter, is the registry's
+     check at every ingress)
   2. Entry file exists (manifest tincture.entry or default index.html)
   3. The publish check (`Compendium.Tincture.check_version/2`): the
      declaration, the served types and the decompressed size; then a
@@ -41,7 +43,6 @@ defmodule Compendium.TinctureValidator do
 
     with {:ok, raw} <- read_file(manifest_path),
          {:ok, manifest} <- decode_json(raw),
-         :ok <- check_type(manifest),
          :ok <- check_entry(directory_path, manifest),
          :ok <- check_reserved_dirs(directory_path),
          :ok <- check_no_symlinks(directory_path, directory_path),
@@ -68,7 +69,6 @@ defmodule Compendium.TinctureValidator do
 
     with {:ok, raw} <- fetch_pair(files, Compendium.ComponentPath.manifest_name()),
          {:ok, manifest} <- decode_json(raw),
-         :ok <- check_type(manifest),
          :ok <- check_entry_in_pairs(files, manifest),
          :ok <- check_reserved_dirs_in_pairs(files),
          :ok <- check_version(manifest, Enum.map(files, fn {k, v} -> {k, byte_size(v)} end)),
@@ -150,10 +150,6 @@ defmodule Compendium.TinctureValidator do
       {:error, err} -> {:error, "invalid manifest JSON: #{Exception.message(err)}"}
     end
   end
-
-  defp check_type(%{"type" => "tincture"}), do: :ok
-  defp check_type(%{"type" => other}), do: {:error, "expected type 'tincture', got '#{other}'"}
-  defp check_type(_), do: {:error, "manifest missing 'type' field"}
 
   # arca:bypass-ok=D — operates on the tar-extract tmp dir (Group D); see
   # the module-level note above. The Arca-routed validator (used by the

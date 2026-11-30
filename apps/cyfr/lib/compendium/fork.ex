@@ -3,19 +3,19 @@
 
 defmodule Compendium.Fork do
   @moduledoc """
-  Fork a published component into the local namespace — how a remote
-  component becomes a user-owned local line.
+  Fork a published entry into the local namespace — how a remote entry
+  becomes a user-owned local line of the same kind.
 
   Copies the source code, manifest, compiled artifact, and README from a
-  published component into `components/{type}s/local/{name}/{version}/`,
-  making it fully editable, and stamps `forked_from` into the manifest so
+  published entry into `entries/local/{kind}/{name}/{version}/`, making
+  it fully editable, and stamps `forked_from` into the manifest so
   the fork's upstream line stays queryable
   (`Compendium.Provenance.upstream_status/2`).
 
   The first guard REFUSES a `local` source (`Compendium.NamespacePolicy`
-  — a local component has nothing to cross; use scaffold for a fresh
-  one). Requires source code (`src/` directory) to be present in the
-  source component's storage — components must be pulled locally first.
+  — a local entry has nothing to cross; use scaffold for a fresh one).
+  Requires source code (`src/` directory) to be present in the source
+  entry's storage — an entry must be pulled locally first.
   """
 
   alias Prima.ComponentRef
@@ -30,7 +30,7 @@ defmodule Compendium.Fork do
 
     source_base =
       ComponentPath.version_dir(
-        source_ref.type,
+        source_ref.kind,
         source_ref.namespace,
         source_ref.name,
         source_ref.version
@@ -38,7 +38,7 @@ defmodule Compendium.Fork do
 
     target_base =
       ComponentPath.version_dir(
-        source_ref.type,
+        source_ref.kind,
         ComponentPath.default_publisher(),
         target_name,
         target_version
@@ -48,7 +48,7 @@ defmodule Compendium.Fork do
 
     target_ref_str =
       ComponentRef.to_string(%ComponentRef{
-        type: source_ref.type,
+        kind: source_ref.kind,
         namespace: ComponentPath.default_publisher(),
         name: target_name,
         version: target_version
@@ -68,7 +68,7 @@ defmodule Compendium.Fork do
              reference: target_ref_str,
              forked_from: source_ref_str,
              files: files,
-             next_steps: next_steps(source_ref.type, target_base, target_ref_str, files)
+             next_steps: next_steps(source_ref.kind, target_base, target_ref_str, files)
            }}
 
         {:error, :not_owner} = refused ->
@@ -111,7 +111,7 @@ defmodule Compendium.Fork do
 
       {:error, _} ->
         {:error,
-         "Component not found locally: #{source_ref_str}. Pull it first: cyfr pull #{source_ref_str}"}
+         "Entry not found locally: #{source_ref_str}. Pull it first: cyfr pull #{source_ref_str}"}
     end
   end
 
@@ -124,7 +124,7 @@ defmodule Compendium.Fork do
         :ok
 
       # A storage fault must not read as "the target is free" — the fork
-      # would then commit over a component this check could not see. The
+      # would then commit over an entry this check could not see. The
       # check-then-act window that remains is closed by the commit: it
       # holds the unit's draft while it stages, and its pointer
       # compare-and-set refuses a revision another writer landed first.
@@ -206,7 +206,7 @@ defmodule Compendium.Fork do
   # A tincture's last step is the one Builds takes for its files: compile
   # one with a package manifest, register a vanilla one
   # (`Compendium.Builds.package_manifest/1`).
-  defp next_steps("tincture", base, reference, files) do
+  defp next_steps("t", base, reference, files) do
     last =
       if Path.join(Compendium.Builds.package_manifest(base)) in files,
         do: Compendium.Scaffold.compile_step(reference),
@@ -219,10 +219,10 @@ defmodule Compendium.Fork do
     ]
   end
 
-  defp next_steps(type, base, reference, _files) do
+  defp next_steps("r", base, reference, _files) do
     [
       Compendium.Scaffold.where_to_edit(base),
-      "Edit src/src/lib.rs to modify the #{type} logic",
+      "Edit src/src/lib.rs to change what the reagent does, and src/wit/ for what it exports",
       Compendium.Scaffold.compile_step(reference)
     ]
   end

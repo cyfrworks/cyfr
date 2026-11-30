@@ -37,7 +37,7 @@ defmodule Sanctum.Shares do
   Caps are the share's own, per person and in total per day: absent is
   no limit, `0` admits no use and `N` at most `N` that day
   (`Arca.Schemas.Share.max_cap/0`). There is no platform default, and no
-  component policy: any component the recipient grants may use the key,
+  reagent policy: any reagent the recipient grants may use the key,
   and the entry's destination is the one bound on where it goes.
 
   ## A person's use

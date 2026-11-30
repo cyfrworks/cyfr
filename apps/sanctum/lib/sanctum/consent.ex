@@ -2,7 +2,7 @@
 # Copyright 2026 CYFR Works Inc.
 defmodule Sanctum.Consent do
   @moduledoc """
-  Consent: the act by which an operator grants a component the authority it
+  Consent: the act by which an operator grants a source the authority it
   runs under, and the vocabulary that act is expressed in.
 
   This module holds the **contract** — the protocol shape, the error
@@ -63,7 +63,7 @@ defmodule Sanctum.Consent do
   resource kind); the commit digest binds the narrowing
   (`Sanctum.Consent.Commit`).
 
-  A grant says what a component may reach and use, never who may start
+  A grant says what a source may reach and use, never who may start
   it: every run of the person's, from a screen, a key, a schedule or a
   webhook, stands on the person's grant, and records how it started
   (`Prima.Origin`) for the record alone.
@@ -80,7 +80,7 @@ defmodule Sanctum.Consent do
       confirmation_required  {id, operation, expires_at}
 
   `consent_required`'s `cause` says why the run has no grant to stand on,
-  and `ref` names the component: `no_grant` when nobody granted it,
+  and `ref` names the source: `no_grant` when nobody granted it,
   `revoked` when its grant was revoked, and `shape_moved` when the release
   asks for something the head did not grant. Only `shape_moved` carries
   the head's `profile_id` and `current_revision`, and `shape_diff`, what
@@ -202,7 +202,7 @@ defmodule Sanctum.Consent do
   release a run would start, decided as a run's load decides it
   (`Sanctum.Consent.Loader.evaluate_head/4`, whose options it takes):
   `:ok`, or the refusal the run would meet. A reader that answers whether
-  a component is ready asks this, so it never says ready where a run is
+  an entry is ready asks this, so it never says ready where a run is
   refused.
   """
   @spec head_stands(Sanctum.Context.t(), map(), map(), keyword()) ::
@@ -398,8 +398,8 @@ defmodule Sanctum.Consent do
 
   @doc """
   Revoke every profile of a name-level `source_ref` in the caller's
-  athanor, in one transaction — what removing the last version of a
-  component does to the grants made for it, recorded as that removal's
+  athanor, in one transaction — what removing the last version of an
+  entry does to the grants made for it, recorded as that removal's
   (`Arca.ProfileStorage.revoke_for_source/2`); a grant its person had
   revoked keeps their mark. Consent history and vault entries remain.
   Answers the ids revoked.

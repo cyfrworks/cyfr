@@ -14,6 +14,7 @@ package workerwire
 
 import (
 	"errors"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -87,6 +88,29 @@ func BaseURL(text string) (string, bool) {
 	}
 	return strings.TrimRight(text, "/"), true
 }
+
+// HostURL is the base URL text spells as the address CYFR's host API is
+// called at (Prima.WorkerWire.host_url/1): a BaseURL whose authority is
+// at most an empty user information, then a host name or an IPv4 address,
+// letters, digits, '.', '_' and '-', then a port of digits after its one
+// colon where it names one (hostAuthority). A worker calls CYFR over IPv4
+// alone, so an IPv6 address is never an address it calls, in any
+// spelling: bracketed, bare, with a zone or percent-encoded, each holds a
+// colon, a bracket or a percent sign in its host.
+func HostURL(text string) (string, bool) {
+	base, ok := BaseURL(text)
+	if !ok {
+		return "", false
+	}
+	_, authority, _ := strings.Cut(base, "//")
+	if !hostAuthority.MatchString(authority) {
+		return "", false
+	}
+	return base, true
+}
+
+// hostAuthority is the authority of the address CYFR is called at.
+var hostAuthority = regexp.MustCompile(`^@?[A-Za-z0-9._-]+(:[0-9]+)?$`)
 
 // RequestBody is the request body for callback with args: v, then op,
 // then args, in that order as it is written.

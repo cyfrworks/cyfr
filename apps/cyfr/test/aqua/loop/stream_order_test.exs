@@ -4,17 +4,17 @@
 defmodule Aqua.Loop.StreamOrderTest do
   @moduledoc """
   A chat step's stream reaches the thread whole, in order and masked. Every
-  `text.delta` the catalyst emits during its `Opus.run_child/5`
+  `text.delta` the brain emits during its `Opus.run_child/5`
   is forwarded to the thread in sequence order, once, before the loop
   lands the step's row — the forwarder is closed only after the call
   returns, so a delta published after that is never forwarded. A
-  credential the catalyst was handed that is split across two deltas, with
+  credential the brain was handed that is split across two deltas, with
   a `tool_call.delta` between them, is never forwarded or streamed
   unmasked. Text held back when the stream ends without a `stop` still
   reaches the thread, before the step's row.
 
   The loop runs against the real root and a scripted worker service whose
-  runner pushes the catalyst's events through its attempt, which masks them
+  runner pushes the brain's events through its attempt, which masks them
   with the key it unsealed.
   """
 
@@ -26,7 +26,8 @@ defmodule Aqua.Loop.StreamOrderTest do
   alias Sanctum.Consent.{Bootstrap}
 
   @soul "agent:local.aqua"
-  @model "catalyst:local.claude"
+  @model "r:local.openai"
+  @chat Aqua.ModelChat.functions().chat
   @deltas 50
 
   setup do
@@ -37,7 +38,7 @@ defmodule Aqua.Loop.StreamOrderTest do
     keys = [arca: :base_path, cyfr: :locus_runtime_workers]
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
     Application.put_env(:arca, :base_path, test_path)
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
 
     on_exit(fn ->
       File.rm_rf!(test_path)
@@ -58,9 +59,9 @@ defmodule Aqua.Loop.StreamOrderTest do
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
     assert @soul in minted
-    # The model catalyst unseals its key when its runner attaches.
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
-    ScriptedWorker.fresh_limits!(ctx, [@model, "catalyst:local.files", "catalyst:local.http"])
+    # The brain unseals its key when its runner attaches.
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     :ok = Aqua.Runner.subscribe(thread.id, ctx.athanor_id)
@@ -105,7 +106,7 @@ defmodule Aqua.Loop.StreamOrderTest do
   test "a credential split across deltas with a tool call between never streams unmasked",
        %{ctx: ctx, thread: thread} do
     secret = "sk-live-0123456789"
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => secret})
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => secret})
 
     start_supervised!(
       {ScriptedWorker,
@@ -149,7 +150,7 @@ defmodule Aqua.Loop.StreamOrderTest do
   test "text held back when the stream ends without a stop reaches the thread before the step's row",
        %{ctx: ctx, thread: thread} do
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{
-      "ANTHROPIC_API_KEY" => "sk-live-0123456789"
+      "OPENAI_API_KEY" => "sk-live-0123456789"
     })
 
     start_supervised!(
@@ -195,7 +196,7 @@ defmodule Aqua.Loop.StreamOrderTest do
   defp run(ctx, turn), do: Task.async(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
 
   defp chat_calls do
-    for %{execution_id: id, input: %{"operation" => "chat"}} <- ScriptedWorker.calls(), do: id
+    for %{execution_id: id, input: %{"function" => @chat}} <- ScriptedWorker.calls(), do: id
   end
 
   # What a viewer of the thread heard, as `{kind, data}` pairs.

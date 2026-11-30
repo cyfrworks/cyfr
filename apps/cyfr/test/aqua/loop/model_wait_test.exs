@@ -4,7 +4,7 @@
 defmodule Aqua.Loop.ModelWaitTest do
   @moduledoc """
   The loop waits for a run it dispatched, a brain's answer or a hand's
-  tool step, until the run ends at the budget its catalyst's node is
+  tool step, until the run ends at the budget its reagent's node is
   consented, which the worker service enforces, and keeps no clock of its
   own. A run still running at its budget is stopped by the worker service
   and closed uncertain, its kill counted against the athanor once: a
@@ -25,8 +25,8 @@ defmodule Aqua.Loop.ModelWaitTest do
   alias Sanctum.Consent.Bootstrap
 
   @soul "agent:local.aqua"
-  @model "catalyst:local.claude"
-  @hand "catalyst:local.files"
+  @model "r:local.openai"
+  @hand "r:local.files"
   @consented_ms 5_000
 
   setup tags do
@@ -47,11 +47,11 @@ defmodule Aqua.Loop.ModelWaitTest do
 
     # A seed of this test's own, whose brain is consented the test's time
     # for one answer and whose files hand the test's time for one run: the
-    # shipped catalysts, with those limits changed before anything reads
+    # shipped reagents, with those limits changed before anything reads
     # them.
-    seed = Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    seed = Cyfr.Test.SeedBundle.lay!(~w(openai files http))
     consented = "#{div(@consented_ms, 1000)}s"
-    consent_timeout!(seed, "claude", Map.get(tags, :consent, consented))
+    consent_timeout!(seed, "openai", Map.get(tags, :consent, consented))
     consent_timeout!(seed, "files", Map.get(tags, :hand_consent, consented))
 
     # The loop's work stops before its tree is removed and the seed restored.
@@ -62,8 +62,8 @@ defmodule Aqua.Loop.ModelWaitTest do
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
     assert @soul in minted
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
-    ScriptedWorker.fresh_limits!(ctx, [@model, "catalyst:local.files", "catalyst:local.http"])
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     :ok = Aqua.Runner.subscribe(thread.id, ctx.athanor_id)
@@ -211,10 +211,10 @@ defmodule Aqua.Loop.ModelWaitTest do
     }
   end
 
-  defp consent_timeout!(seed, catalyst, timeout) do
+  defp consent_timeout!(seed, reagent, timeout) do
     [path] =
       Path.wildcard(
-        Path.join([seed, "components", "catalysts", "local", catalyst, "*", "cyfr-manifest.json"])
+        Path.join([seed, "entries", "local", "r", reagent, "*", "cyfr-manifest.json"])
       )
 
     manifest = path |> File.read!() |> Jason.decode!()

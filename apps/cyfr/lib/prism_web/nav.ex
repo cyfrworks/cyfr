@@ -71,11 +71,11 @@ defmodule PrismWeb.Nav do
       modes: @dev
     },
     %{
-      key: "components",
-      label: "Components",
-      path: "/components",
+      key: "compendium",
+      label: "Compendium",
+      path: "/compendium",
       icon: "cube",
-      section: :components,
+      section: :entries,
       modes: @dev
     },
     %{
@@ -83,7 +83,7 @@ defmodule PrismWeb.Nav do
       label: "Builds",
       path: "/builds",
       icon: "wrench",
-      section: :components,
+      section: :entries,
       modes: @dev
     },
     %{
@@ -91,7 +91,7 @@ defmodule PrismWeb.Nav do
       label: "Registry",
       path: "/registry",
       icon: "globe",
-      section: :components,
+      section: :entries,
       modes: @dev
     },
     %{
@@ -165,7 +165,7 @@ defmodule PrismWeb.Nav do
   @sections [
     {:top, nil},
     {:observability, "Observability"},
-    {:components, "Components"},
+    {:entries, "Entries"},
     {:configuration, "Configuration"},
     {:other, "Other"}
   ]

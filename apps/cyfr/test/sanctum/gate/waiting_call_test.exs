@@ -23,7 +23,7 @@ defmodule Sanctum.Gate.WaitingCallTest do
   alias Sanctum.Context
 
   @tool "waiting_probe"
-  @node "formula:local.waiting-probe"
+  @node "r:local.waiting-probe"
   @athanor "ath_test"
   @user "waiting_user"
   @window_ms 2_000
@@ -153,7 +153,7 @@ defmodule Sanctum.Gate.WaitingCallTest do
           reference: "#{@node}:1.0.0",
           user_id: @user,
           athanor_id: @athanor,
-          component_type: "formula",
+          function: "api#run",
           origin: :programmatic
         },
         reservation: %{budget_id: auth.budget.id, cap: 1},
@@ -182,7 +182,6 @@ defmodule Sanctum.Gate.WaitingCallTest do
     Task.async(fn ->
       Catalog.with_providers([Probe], fn ->
         Sanctum.Gate.call_in_chain(@tool, ctx, %{"action" => action}, auth,
-          guest_fn: :spawn,
           charge: charge,
           lineage: lineage,
           holder_window_ms: @window_ms
@@ -230,14 +229,13 @@ defmodule Sanctum.Gate.WaitingCallTest do
     )
   end
 
-  test "a formula's call, which no turn of a person's made, is refused a wait", setup do
+  test "a reagent's call, which no turn of a person's made, is refused a wait", setup do
     assert {:error, reason} =
              Sanctum.Gate.call_in_chain(
                "aqua",
                setup.ctx,
                %{"action" => "wait", "until" => "2000-01-01T00:00:00Z"},
                setup.auth,
-               guest_fn: :spawn,
                charge: setup.charge,
                lineage: setup.lineage
              )

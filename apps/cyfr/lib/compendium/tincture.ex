@@ -393,7 +393,7 @@ defmodule Compendium.Tincture do
 
   @doc """
   The files of the tincture version `reference` names
-  (`tincture:<publisher>.<name>:<version>`) as the endpoint reads them,
+  (`t:<publisher>.<name>:<version>`) as the endpoint reads them,
   under the caller's context: its entry as `entry/1` gives it, and every
   file of the version `served_type/1` passes, each with its type, in path
   order, its entry among them.
@@ -416,7 +416,7 @@ defmodule Compendium.Tincture do
   def files(%Context{} = ctx, reference, %{files: _, bytes: _} = bound)
       when is_binary(reference) do
     with {:ok, ref} <- version_ref(reference),
-         unit = Prima.ComponentPath.version_dir("tincture", ref.namespace, ref.name, ref.version),
+         unit = Prima.ComponentPath.version_dir("t", ref.namespace, ref.name, ref.version),
          {:ok, _segments, _parts} <- Compendium.Providers.Source.admit(Enum.join(unit, "/")),
          {:ok, manifest} <- manifest(ctx, reference),
          :ok <- holds_pages(manifest, reference),
@@ -429,15 +429,14 @@ defmodule Compendium.Tincture do
   end
 
   defp version_ref(reference) do
-    with {:ok, %Prima.ComponentRef{type: "tincture", version: version} = ref}
+    with {:ok, %Prima.ComponentRef{kind: "t", version: version} = ref}
          when is_binary(version) <- Prima.ComponentRef.parse(reference),
          :ok <- Prima.ComponentRef.validate_version(version) do
       {:ok, ref}
     else
       _other ->
         {:error,
-         {:invalid_argument,
-          "tincture names a tincture version as tincture:local.<name>:<version>"}}
+         {:invalid_argument, "tincture names a tincture version as t:local.<name>:<version>"}}
     end
   end
 

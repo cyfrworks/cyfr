@@ -689,7 +689,7 @@ defmodule Compendium.Providers.AquaConsentTest do
   # A chain authority granting exactly `tools`, the shape the consent blob
   # mints from a manifest's `caps.tools`.
   defp granting(tools) do
-    node = "formula:local.assistant"
+    node = "r:local.assistant"
 
     {:ok, blob} =
       Prima.Authority.Blob.parse(%{

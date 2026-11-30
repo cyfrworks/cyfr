@@ -8,12 +8,12 @@ defmodule Aqua.Loop do
   The loop decides and runs every call of a turn: each is decided
   (`Aqua.Loop.Policy`) and nothing is asked, a refusal is closed as its
   own result, reads run beside each other and everything else alone, each
-  in a worker of its own. A launch stands on its component's grant:
+  in a worker of its own. A launch stands on its reagent's grant:
   `Aqua.Launch` consumes it while the root is paused around it, so the
   application takes a root of its own, and holds it to what the decision
   read; the pause ends when the launch does, and a continuation resumes
-  the turn from the rows. A launch naming an account its app's own
-  profile does not bind ends the turn as setup required, naming the app
+  the turn from the rows. A launch naming an account its reagent's own
+  profile does not bind ends the turn as setup required, naming the reagent
   and the account: the person grants it there, and the retry is a new
   turn, since this one's authority never widens.
 
@@ -32,7 +32,7 @@ defmodule Aqua.Loop do
   ## A turn's harness
 
   Every turn but one a page's call opened is answered by its harness
-  (`Aqua.Harness`): the model's through its catalyst, or a program's. The
+  (`Aqua.Harness`): the model's through its brain reagent, or a program's. The
   loop opens it, through its own start when it asks for one, decided as
   any call is, holds its handle in this process's registration, says
   that the rows moved whenever the thread moves (`{:moved, turn_id}`, from
@@ -210,7 +210,7 @@ defmodule Aqua.Loop do
   # Why a root was not claimed, as the person can act on it. Every turn of
   # the crew claims under Aqua's grant, and Aqua's file that is refused has
   # no row to grant (`Compendium.AgentSource` projects only what parses),
-  # so the root of every turn is refused as an unknown component before a
+  # so the root of every turn is refused as an unknown entry before a
   # file is read: Aqua's own refusal is the reason then, and a file still
   # holding the retired `tool_policy`, or a `tools` entry that names no
   # one action, gets its line.
@@ -291,7 +291,7 @@ defmodule Aqua.Loop do
   # names a brain of its own, in the sentence that says what to change,
   # and Aqua whose crew member does not stand, or a program brain whose
   # row does not, in the sentence the Aqua page says.
-  defp say_unrun(ctx, turn, {:model_refused, _catalyst, %{"type" => @refused_key} = error}),
+  defp say_unrun(ctx, turn, {:model_refused, _release, %{"kind" => @refused_key} = error}),
     do: unrun_line(ctx, turn, Prima.Refusal.message({:model_key_refused, error["message"]}))
 
   defp say_unrun(ctx, turn, :tool_policy_retired),
@@ -1283,7 +1283,7 @@ defmodule Aqua.Loop do
 
   # The runnable steps in source order; a group of reads runs beside
   # itself, everything else alone; a steer that arrived skips what has
-  # not started. A launch naming an account its app's profile does not
+  # not started. A launch naming an account its reagent's profile does not
   # bind ends the turn as setup required, with nothing else of the
   # response started.
   defp dispatch(%State{} = state, items) do
@@ -1410,16 +1410,16 @@ defmodule Aqua.Loop do
     end
   end
 
-  # What a launch naming an account its app does not bind answers: the
-  # account and the app, never an entry.
-  defp not_granted(app, account),
+  # What a launch naming an account its reagent does not bind answers:
+  # the account and the reagent, never a vault entry.
+  defp not_granted(reagent, account),
     do:
-      "The account #{inspect(account)} is not granted to #{app}: a person grants it on the " <>
-        "app's profile, and the launch is asked again in a new turn"
+      "The account #{inspect(account)} is not granted to #{reagent}: a person grants it on " <>
+        "the reagent's profile, and the launch is asked again in a new turn"
 
-  # The turn ends on a launch naming an account its app's profile does not
+  # The turn ends on a launch naming an account its reagent's profile does not
   # bind: nothing else of the response starts, and the person is asked to
-  # grant that account on the app's own profile. The retry is a new turn.
+  # grant that account on the reagent's own profile. The retry is a new turn.
   defp end_for_account(%State{} = state, {app, need, account} = setup) do
     _ =
       Tape.skip_steps(
@@ -1769,13 +1769,13 @@ defmodule Aqua.Loop do
   # The setup form is the consent sheet for the ref, opened on the sender's
   # page as a launch that needs consent opens it.
   defp execute(%State{} = state, _step, %Call{kind: :ui, tool: "request_setup", args: args}) do
-    with ref when is_binary(ref) <- Map.get(args, "component_ref"),
+    with ref when is_binary(ref) <- Map.get(args, "entry_ref"),
          {:ok, _parsed} <- Prima.ComponentRef.parse(ref) do
       announce(state, :consent_required, %{ref: ref, user_id: ctx(state).user_id})
       {:ok, "The setup form for #{ref} is open for the person"}
     else
       _invalid ->
-        {:error, "request_setup.open: component_ref must be a component reference"}
+        {:error, "request_setup.open: entry_ref must be an entry's reference, as r:local.x"}
     end
   end
 
@@ -2037,17 +2037,12 @@ defmodule Aqua.Loop do
 
   defp proposed(_call, _result, payload), do: payload
 
-  defp page_value(%Call{kind: :hand}, {:ok, %{output: output}}),
-    do: {:ok, Aqua.PageCalls.data(output)}
-
-  defp page_value(%Call{kind: :hand}, {:ok, output}), do: {:ok, Aqua.PageCalls.data(output)}
+  # A page is handed a hand's result as a page's call of a reagent is
+  # handed it: the result itself (`Aqua.PageCalls.answer/3`).
+  defp page_value(%Call{kind: :hand}, {:ok, %{output: output}}), do: {:ok, output}
   defp page_value(_call, result), do: result
 
   defp render(nil, {:error, reason}), do: %{text: describe(reason), is_error: true}
-
-  defp render(%Call{kind: :launch} = call, result),
-    do: Binding.render(%{call | kind: :hand}, result)
-
   defp render(%Call{} = call, result), do: Binding.render(call, result)
 
   # A worker that died: a step it never dispatched is
@@ -2330,7 +2325,7 @@ defmodule Aqua.Loop do
     do: failed_launch(state, step, call, reason, read_threads(state, step.child_execution_id))
 
   # A launch that did not run is closed in its sentence, its reason kept
-  # for a page's answer. A page's call of a component that is not granted
+  # for a page's answer. A page's call of a reagent that is not granted
   # asks the person for the grant, as a model's asks with request_setup.
   defp failed_launch(state, step, call, reason, threads) do
     closed = close(state, step, call, {:error, {:launch, reason}}, threads)
@@ -2344,7 +2339,7 @@ defmodule Aqua.Loop do
     {closed, state}
   end
 
-  # What the launched component answered, which a page's call is handed
+  # What the launched reagent answered, which a page's call is handed
   # as the endpoint hands a frame's.
   defp output(%{result: output}), do: output
   defp output(result), do: result
@@ -2922,7 +2917,7 @@ defmodule Aqua.Loop do
 
   # A worker is waited for until it answers or dies, with no clock of the
   # loop's over it, since what it runs is bounded where it runs. A
-  # catalyst run, a hand's, a brain's or a launched root's, ends at the
+  # reagent's run, a hand's, a brain's or a launched root's, ends at the
   # deadline admission gave it (`Opus.Admission`), which the worker
   # service enforces and reports, so its expiry closes the run lost and
   # costs the athanor nothing (`Opus.Attempt`), where a waiter stopped by
@@ -2962,13 +2957,33 @@ defmodule Aqua.Loop do
   # What a reason reads as in the turn's error and its line, for the loop
   # and its harnesses.
   @spec describe(term()) :: String.t()
-  def describe({:model_refused, _catalyst, %{"message" => message}}) when is_binary(message),
+  def describe({:model_refused, _release, %{"message" => message}}) when is_binary(message),
     do: "The model could not be described: #{message}"
+
+  def describe({:not_a_brain, ref}) when is_binary(ref),
+    do:
+      "#{ref} is not one of Aqua's brains, so it cannot answer. On the Aqua page, choose " <>
+        Enum.join(Aqua.Models.brains(), " or ") <> "."
+
+  def describe({:not_a_brain, nil}), do: "The agent names no brain"
+
+  def describe({:brain_not_installed, ref}),
+    do: "#{ref} is not installed here, so it cannot answer"
+
+  def describe({:describe_failed, :misfit}),
+    do: "The brain's answer to describe was not model:chat's, so the model could not be described"
+
+  # A describe run that broke reads as CYFR's own sentence for it: a brain
+  # exporting no model:chat is refused by the runtime at the call's function.
+  def describe({:describe_failed, message}) when is_binary(message),
+    do: "The model could not be described: #{message}"
+
+  def describe(:misfit), do: "The brain's answer was not model:chat's, so it was not used"
 
   def describe({:setup_required, {app, _need, account}}),
     do: "setup_required: the account #{inspect(account)} is not granted to #{app}"
 
-  def describe({:unknown_model, model}), do: "#{model} is not a model its catalyst knows"
+  def describe({:unknown_model, model}), do: "#{model} is not a model its brain knows"
 
   def describe(:tool_policy_retired), do: Prima.AgentRef.tool_policy_retired()
 
@@ -2997,7 +3012,7 @@ defmodule Aqua.Loop do
   def describe(reason) when is_binary(reason), do: reason
 
   # A refusal for ownership (this server has not won its slot, or has lost
-  # it), or a component index still catching up with its files, reads as
+  # it), or an entry index still catching up with its files, reads as
   # its declared sentence, which says to retry: the turn did not run on,
   # and the message can be sent again.
   def describe(reason)

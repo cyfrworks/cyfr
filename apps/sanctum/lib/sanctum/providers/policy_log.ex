@@ -164,8 +164,7 @@ defmodule Sanctum.Providers.PolicyLog do
       user_id: log.user_id,
       timestamp: Prima.Time.iso8601(log.timestamp),
       event_type: log.event_type,
-      component_ref: log.component_ref,
-      component_type: log.component_type,
+      entry_ref: log.entry_ref,
       decision: log.decision,
       host_policy_snapshot: decode_json(log.host_policy_snapshot, "host_policy_snapshot"),
       decision_reason: log.decision_reason

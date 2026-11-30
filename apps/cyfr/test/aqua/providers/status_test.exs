@@ -23,7 +23,7 @@ defmodule Aqua.Providers.StatusTest do
   alias Sanctum.Test.ConsentFixtures
 
   @stream "system.changes"
-  @soul_brain "catalyst:local.claude"
+  @soul_brain "r:local.openai"
 
   setup tags do
     on_exit(fn -> Arca.StorageReserve.put(:ok) end)
@@ -38,12 +38,12 @@ defmodule Aqua.Providers.StatusTest do
 
     # The brains the soul and the crew run on, in a seed of this test's
     # own; the suite's own carries none. The seed ships no crew, so this
-    # one lays a member of its own on Gemini.
-    seed = Cyfr.Test.SeedBundle.lay!(~w(claude gemini files http))
+    # one lays a member of its own on openrouter.
+    seed = Cyfr.Test.SeedBundle.lay!(~w(openai openrouter files http))
 
     :ok =
       Cyfr.Test.SeedBundle.member!(seed, "explorer",
-        catalyst_ref: "catalyst:local.gemini",
+        brain_ref: "r:local.openrouter",
         model: "gemini-pro-latest"
       )
 
@@ -151,7 +151,7 @@ defmodule Aqua.Providers.StatusTest do
 
     test "reads the soul connected once its brain's key is bound, and a member ready once its is",
          %{ctx: ctx} do
-      ConsentFixtures.bind_key!(ctx, @soul_brain, %{"ANTHROPIC_API_KEY" => "sk-test"})
+      ConsentFixtures.bind_key!(ctx, @soul_brain, %{"OPENAI_API_KEY" => "sk-test"})
 
       # Aqua's brain is the brain of the crew member it runs on, which is
       # a ready worker too.
@@ -159,7 +159,7 @@ defmodule Aqua.Providers.StatusTest do
                refreshed(ctx)
 
       # The explorer's brain.
-      ConsentFixtures.bind_key!(ctx, "catalyst:local.gemini", %{"GEMINI_API_KEY" => "g-test"})
+      ConsentFixtures.bind_key!(ctx, "r:local.openrouter", %{"OPENROUTER_API_KEY" => "g-test"})
 
       assert [%{"model_connected" => true, "crew_ready" => 2, "crew_total" => 2}] =
                refreshed(ctx)

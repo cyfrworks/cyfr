@@ -47,10 +47,10 @@ defmodule Compendium.BuildsDisabledTest do
       refute Cyfr.RuntimeConfig.builds_enabled?(), what
 
       for args <- [
-            %{"action" => "compile", "reference" => "catalyst:local.never-built"},
+            %{"action" => "compile", "reference" => "r:local.never-built"},
             %{
               "action" => "compile",
-              "reference" => "catalyst:local.never-built",
+              "reference" => "r:local.never-built",
               "async" => true,
               "build_id" => "build_disabled"
             }

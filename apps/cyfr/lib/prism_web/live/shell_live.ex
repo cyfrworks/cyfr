@@ -64,7 +64,7 @@ defmodule PrismWeb.ShellLive do
 
   The shell shows one of the canvases the person's layout names for the
   posture (`Compendium.layout/2`; a person who never arranged one has the
-  shipped canvas, `main` on `tincture:local.canvas`): the visible canvas,
+  shipped canvas, `main` on `t:local.canvas`): the visible canvas,
   the layout's first at mount (`Prism.Frames.visible_canvas/1`). It opens
   that canvas's working version (`Compendium.canvas_versions/2`) as a frame
   keyed `{:canvas, id}`, and holds the apps the layout places over it,
@@ -257,7 +257,7 @@ defmodule PrismWeb.ShellLive do
 
   Falling back discards that canvas's frame, and a validation of it, with
   their credentials, withdraws a grant prompt it raised, and opens the
-  shipped canvas (`tincture:local.canvas`) in its place on this glass,
+  shipped canvas (`t:local.canvas`) in its place on this glass,
   with no validation and no write. Every app over it, every other canvas
   and the assistant's panel stay as they are, and the person goes on
   arranging. While the glass shows it, the system layer draws one line in
@@ -610,7 +610,7 @@ defmodule PrismWeb.ShellLive do
             # button — the scan writes registry rows, and the seam
             # (ToolSeamTest) holds every console mutation to the same
             # gates and audit row an agent's would get.
-            call_tool(ctx, "component", %{"action" => "register"})
+            call_tool(ctx, "entry", %{"action" => "register"})
             Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
           after
             Arca.Cache.delete_match(scan_key)
@@ -652,7 +652,7 @@ defmodule PrismWeb.ShellLive do
       tincture ->
         ref =
           Prima.ComponentRef.build(
-            "tincture",
+            "t",
             tincture.publisher,
             tincture.name,
             tincture.version
@@ -1068,7 +1068,7 @@ defmodule PrismWeb.ShellLive do
   # The listed tincture `ref` names, versionless or at the version listed.
   defp listed(socket, ref) do
     case Prima.ComponentRef.parse(ref) do
-      {:ok, %Prima.ComponentRef{type: "tincture"} = parsed} ->
+      {:ok, %Prima.ComponentRef{kind: "t"} = parsed} ->
         Enum.find(socket.assigns.tinctures, &lists?(&1, parsed))
 
       _ ->
@@ -1727,7 +1727,7 @@ defmodule PrismWeb.ShellLive do
   # grant missing a connection, and a plan that cannot be read are not, so
   # the offer's own plan decides them.
   defp granted_and_complete?(socket, component) do
-    case PrismWeb.Ops.call_tool(socket, "component", %{
+    case PrismWeb.Ops.call_tool(socket, "entry", %{
            "action" => "setup_plan",
            "reference" => component
          }) do
@@ -2286,7 +2286,7 @@ defmodule PrismWeb.ShellLive do
   end
 
   defp runs?(socket, %{reference: reference}, entry) do
-    running = Prima.ComponentRef.build("tincture", reference.publisher, reference.name)
+    running = Prima.ComponentRef.build("t", reference.publisher, reference.name)
 
     if Map.has_key?(socket.assigns.fallbacks, entry.id),
       do: running == Fallback.shipped_canvas(),
@@ -2566,7 +2566,7 @@ defmodule PrismWeb.ShellLive do
   defp card_at(_ctx, %{version: version} = card, version), do: {:ok, card}
 
   defp card_at(ctx, card, version) do
-    ref = Prima.ComponentRef.build("tincture", card.publisher, card.name, version)
+    ref = Prima.ComponentRef.build("t", card.publisher, card.name, version)
 
     with {:ok, %{"manifest" => stored}} <- Compendium.inspect_component(ctx, ref),
          {:ok, manifest} <- Prima.Manifest.decode_strict(stored) do
@@ -2597,7 +2597,7 @@ defmodule PrismWeb.ShellLive do
     ctx = socket.assigns.context
     name = shipped_name()
 
-    with {:ok, [version | _older]} <- Compendium.shipped_versions("tincture", name),
+    with {:ok, [version | _older]} <- Compendium.shipped_versions("t", name),
          {:ok, card} <- shipped_card(socket, name, version) do
       open_live(socket, entry, card, :ask)
     else
@@ -2751,7 +2751,7 @@ defmodule PrismWeb.ShellLive do
   # name and the version the registry lists, so two publishers' desktops
   # of one name are two choices.
   defp desktop_ref(card),
-    do: Prima.ComponentRef.build("tincture", card.publisher, card.name, card.version)
+    do: Prima.ComponentRef.build("t", card.publisher, card.name, card.version)
 
   # The canvas a chosen desktop goes on: the visible one, while the layout
   # is held and places it.
@@ -3242,7 +3242,7 @@ defmodule PrismWeb.ShellLive do
 
   # The card of a tincture the registry lists.
   defp card(ctx, t) do
-    ref = Prima.ComponentRef.build("tincture", t.publisher, t.name)
+    ref = Prima.ComponentRef.build("t", t.publisher, t.name)
 
     card = %{
       id: "iframe_#{t.name}",

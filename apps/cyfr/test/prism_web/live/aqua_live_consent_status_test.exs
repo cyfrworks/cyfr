@@ -48,26 +48,26 @@ defmodule PrismWeb.AquaLiveConsentStatusTest do
   # ways, reads as changed and cannot run; its Grant again names the grant
   # it compared.
   test "a stale source is a row saying what it uses changed, with its own Grant again" do
-    {html, sentence} = warning("formula:local.uses-remote", :stale, %{})
+    {html, sentence} = warning("r:local.uses-remote", :stale, %{})
 
     assert sentence == [
              "What uses-remote uses changed since this athanor consented — a capability, the " <>
-               "model it runs on or a component it calls — so it cannot run until you consent again."
+               "model it runs on or a reagent it calls — so it cannot run until you consent again."
            ]
 
     button =
-      ~s(button[phx-click="open_consent"][phx-value-ref="formula:local.uses-remote"]) <>
+      ~s(button[phx-click="open_consent"][phx-value-ref="r:local.uses-remote"]) <>
         ~s([phx-value-profile="prof-test"])
 
     assert texts(html, button) == ["Grant again"]
     refute html =~ "Consent status unavailable"
   end
 
-  # The status lists a local component that declares dependencies or tools
+  # The status lists a local entry that declares dependencies or tools
   # whatever its kind (`Compendium.local_source_refs/1`): each is named
   # by its name.
-  test "a stale local component of any kind is named by its name" do
-    for ref <- ["reagent:local.uses-remote", "catalyst:local.uses-remote"] do
+  test "a stale local entry of either kind is named by its name" do
+    for ref <- ["r:local.uses-remote", "t:local.uses-remote"] do
       {html, sentence} = warning(ref, :stale, %{})
 
       assert [~s(What uses-remote uses changed since this athanor consented) <> _] = sentence
@@ -96,10 +96,10 @@ defmodule PrismWeb.AquaLiveConsentStatusTest do
     refute html =~ "notes.keep"
   end
 
-  test "a narrowed grant past four actions names four, counts the rest, and names a formula " <>
+  test "a narrowed grant past four actions names four, counts the rest, and names a reagent " <>
          "by its name" do
     missing = ~w(notes.keep notes.pin notes.list notes.read notes.forget notes.search)
-    {_html, sentence} = warning("formula:local.keeper", :narrowed, %{actions: missing})
+    {_html, sentence} = warning("r:local.keeper", :narrowed, %{actions: missing})
 
     shown =
       missing
@@ -137,39 +137,39 @@ defmodule PrismWeb.AquaLiveConsentStatusTest do
            ]
   end
 
-  # A component the source runs on whose grant leaves out what it asks
+  # A reagent the source runs on whose grant leaves out what it asks
   # for is named beside the actions, or alone: its folders and actions are
   # boxes of their own on the sheet.
-  test "a narrowed grant names each component it runs on that its grant leaves part of out" do
+  test "a narrowed grant names each reagent it runs on that its grant leaves part of out" do
     {_html, beside} =
       warning("agent:local.aqua", :narrowed, %{
         actions: ["notes.keep"],
-        parts: ["catalyst:local.files"]
+        parts: ["r:local.files"]
       })
 
     assert beside == [
              "Your grant for Aqua leaves out one action it asks for " <>
                "(#{Aqua.action_title("notes", "keep")}), so a call to it is refused. It also " <>
-               "leaves out part of what its component files asks for, so a call that needs it " <>
+               "leaves out part of what its reagent files asks for, so a call that needs it " <>
                "is refused. To allow them, press Grant again and tick the boxes marked not in " <>
                "your grant."
            ]
 
-    {_html, one} = warning("agent:local.aqua", :narrowed, %{parts: ["catalyst:local.files"]})
+    {_html, one} = warning("agent:local.aqua", :narrowed, %{parts: ["r:local.files"]})
 
     assert one == [
-             "Your grant for Aqua leaves out part of what its component files asks for, so a " <>
+             "Your grant for Aqua leaves out part of what its reagent files asks for, so a " <>
                "call that needs it is refused. To allow it, press Grant again and tick the " <>
                "boxes marked not in your grant."
            ]
 
     {_html, two} =
-      warning("formula:local.fetcher", :narrowed, %{
-        parts: ["catalyst:local.files", "catalyst:local.http"]
+      warning("r:local.fetcher", :narrowed, %{
+        parts: ["r:local.files", "r:local.http"]
       })
 
     assert two == [
-             "Your grant for fetcher leaves out part of what its components files and http " <>
+             "Your grant for fetcher leaves out part of what its reagents files and http " <>
                "ask for, so a call that needs them is refused. To allow them, press Grant " <>
                "again and tick the boxes marked not in your grant."
            ]
@@ -225,7 +225,7 @@ defmodule PrismWeb.AquaLiveConsentStatusTest.GrantTest do
 
   # Seat the soul on a crew member of its own that names `ref`, and put
   # it back afterwards: Aqua runs on the brain of the member it names.
-  defp soul_names_catalyst!(ctx, ref) do
+  defp soul_names_brain!(ctx, ref) do
     {:ok, soul} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "get", "name" => "aqua"})
     was = soul["member"]
 
@@ -234,7 +234,7 @@ defmodule PrismWeb.AquaLiveConsentStatusTest.GrantTest do
         "action" => "create",
         "name" => "brain",
         "title" => "Brain",
-        "catalyst_ref" => ref
+        "brain_ref" => ref
       })
 
     {:ok, _} =
@@ -264,30 +264,35 @@ defmodule PrismWeb.AquaLiveConsentStatusTest.GrantTest do
 
   test "the page's consent opens with the model's key bound, and grants it",
        %{conn: conn, ctx: ctx} do
-    ref = "catalyst:local.status-keyed"
-    :ok = soul_names_catalyst!(ctx, ref)
+    ref = "r:local.openai"
+    :ok = soul_names_brain!(ctx, ref)
 
+    # A brain is one of Aqua's fixed list (`Aqua.Models.brains/0`): the
+    # chat fixture published under one of its names.
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-        name: "status-keyed",
-        version: "0.1.0",
-        type: "catalyst",
-        description: "A model catalyst",
-        manifest:
-          Jason.encode!(%{
-            "contracts" => [Prima.Model.chat_contract()],
-            "needs" => %{
-              "api_key" => %{
-                "type" => "api_key:status.test",
-                "reason" => "to call the model with your key",
-                "fields" => ["STATUS_API_KEY"],
-                "required" => true,
-                "hosts" => ["api.status.example"]
-              }
-            },
-            "caps" => %{"egress" => %{"domains" => ["api.status.example"]}}
-          })
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:chat_fixture),
+        %{
+          name: "openai",
+          version: "0.1.0",
+          description: "A model reagent",
+          manifest:
+            Jason.encode!(%{
+              "needs" => %{
+                "api_key" => %{
+                  "type" => "api_key:status.test",
+                  "reason" => "to call the model with your key",
+                  "fields" => ["STATUS_API_KEY"],
+                  "required" => true,
+                  "hosts" => ["api.status.example"]
+                }
+              },
+              "caps" => %{"egress" => %{"domains" => ["api.status.example"]}}
+            })
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:chat_fixture)
+      )
 
     # The model reads its key itself, so the entry is disclosed.
     {:ok, entry} =
@@ -302,8 +307,8 @@ defmodule PrismWeb.AquaLiveConsentStatusTest.GrantTest do
 
     {view, _html} = mount_athanor(conn, "/aqua?setup=1")
 
-    view |> element("#aqua-setup-brain-status-keyed input") |> render_click()
-    view |> element("#aqua-setup-step-status-keyed button", "Enter the key") |> render_click()
+    view |> element("#aqua-setup-brain-openai input") |> render_click()
+    view |> element("#aqua-setup-step-openai button", "Enter the key") |> render_click()
 
     # Nothing picked: the plan's suggestion is already the binding.
     assert has_element?(
@@ -315,7 +320,7 @@ defmodule PrismWeb.AquaLiveConsentStatusTest.GrantTest do
     view |> element(~s(#system-layer-dialog button[phx-click="confirm"])) |> render_click()
 
     Prima.Test.Wait.wait_until(
-      fn -> render(view) =~ "Asking status-keyed" end,
+      fn -> render(view) =~ "Asking openai" end,
       5_000,
       "the grant"
     )

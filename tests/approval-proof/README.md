@@ -1,15 +1,15 @@
 # The approval proof
 
-`run.sh` proves, on the browser harness (`tests/browser/`), that approving an
-app in Prism shows a dependency's provided configuration with no key
+`run.sh` proves, on the browser harness (`tests/browser/`), that approving a
+tincture in Prism shows a dependency's provided configuration with no key
 question, lets the person choose an entry per edge among two of one
 provider, commits each binding with its own lifetime, and that the home's
 decisions on those bindings hold: a `once` binding admits one root, an
 `until` binding stops at its instant, a GET-only grant holds GET alone, a
 grant opened for a named account binds it, and a revoked entry's next use
 is refused; and that an entry made with no label, under a field name of the
-person's own, is offered to a shipped catalyst's need by its destination
-and bound under the map from the need's field to hers. The home is a `cyfr` release on a SQLite cell, `home.test`,
+person's own, is offered alone to a shipped reagent's need by its
+destination and bound under the map from the need's field to hers. The home is a `cyfr` release on a SQLite cell, `home.test`,
 behind the harness's HTTPS front (`browser_home`), beside the account
 service `dir.test`, the cyfr.run stand-in (`tests/registry-stand-in/`),
 which serves this tree's account pages; `home.test` reads accounts there
@@ -29,22 +29,22 @@ calling the real paths and returning bounded facts. A question longer than
 its arguments is read by the fixture from its own file, by path, so none of
 it rides a command line.
 
-The app is the tincture `approval-probe`, which `proof.mjs` describes and
+The tincture is `approval-probe`, which `proof.mjs` describes and
 `run.sh` writes into the run's scratch directory and installs through the
 release's own path (`fixture.exs` `publish`, as `tests/grant-proof/`
 installs its tincture). It declares one need of its own, `openai`
 (`api_key:openai.com`, attached as `Authorization: Bearer {value}` for
 `api.openai.com`, a host its own network ask names, GET and POST, as the
-registry requires), and three shipped catalysts as dependencies:
-`catalyst:local.openai` (the same provider, its network ask GET and POST),
-`catalyst:local.claude` (`anthropic.com`) and `catalyst:local.grok`, whose
-need the app's `provides` block fills (`api.x.ai`, GET and POST, `/v1/`, one
-public value). Nothing of it is compiled.
+registry requires), and two shipped reagents as dependencies:
+`r:local.openai` (the same provider, its network ask GET and POST) and
+`r:local.openrouter`, whose need the tincture's `provides` block fills
+(`openrouter.ai`, GET and POST, `/api/v1/`, one public value). Nothing of it
+is compiled.
 
 The harness runs no execution engine and no model, so `run.sh` never starts
 a run, sends no request and runs no turn:
 
-- **An admission** is the loader's answer for a run of the app under her
+- **An admission** is the loader's answer for a run of the tincture under her
   context (`Opus.authority_for/3`'s path).
 - **A use** is the decision of the path an attached request takes
   (`Sanctum.Attach.resolve/5`), for a request of a method to a URL, under a
@@ -52,7 +52,7 @@ a run, sends no request and runs no turn:
   material it resolves is dropped inside the fixture. A use is not a
   dispatched request, and the record never calls it one.
 - **The named-account prompt** is the one Aqua's panel's thread pane opens when
-  a launch names an account its app does not bind. Only a turn ends that
+  a launch names an account its tincture does not bind. Only a turn ends that
   way, so the fixture stands in for the loop. It first reads the real
   resolution of the account (`Sanctum.Consent.Accounts.resolve/4`), which
   must answer `connection_not_granted`, the answer a turn ends on. On a
@@ -62,9 +62,9 @@ a run, sends no request and runs no turn:
   send's row is shown; a send writes that row through `Aqua.Tape.accept/3`
   with the turn it opens, and the fixture writes the row alone. It then
   announces on the thread exactly what `Aqua.Loop.end_for_account/2`
-  announces: `:consent_required` with the app, her id, the account and its
-  need (none, since the app declares one), and the id of that line as the
-  message of the turn that asked (`Aqua.Tape.announce/4`). No turn exists,
+  announces: `:consent_required` with the tincture, her id, the account and
+  its need (none, since the tincture declares one), and the id of that line
+  as the message of the turn that asked (`Aqua.Tape.announce/4`). No turn exists,
   before or after, and the state shows none.
 
 The actual requests, turns and scheduled or webhook execution are the
@@ -97,9 +97,9 @@ question carries digests of the keys she typed.
 
 **The screenshot.** The proof types a key in two places alone: the
 credential prompt's value field that "Paste your <provider> API key"
-opens (`#system-layer-secret`, a password field), for OpenAI Work and
-Anthropic; and the Vault page create form's fields (`textarea[name="fields"]`,
-`FIELD=<key>` in plain text), for OpenAI Home and My xAI key. It holds a flag from
+opens (`#system-layer-secret`, a password field), for OpenAI Work; and the
+Vault page create form's fields (`textarea[name="fields"]`, `FIELD=<key>` in
+plain text), for OpenAI Home and My OpenRouter key. It holds a flag from
 the moment it fills a key in until it has read, on the page, that no field's
 value and none of the page's text holds any key it typed; a step that made an entry
 holds only once each key is read gone. A run that fails while the flag is
@@ -127,7 +127,7 @@ order, and SQL answers a table's rows in none. The home's side is one read
 
 - every row of her athanor's vault entries (tombstoned ones too) and of its
   per-provider defaults;
-- every profile of `tincture:local.approval-probe` in her athanor, every
+- every profile of `t:local.approval-probe` in her athanor, every
   consent of those profiles and every binding row of those consents;
 - every turn and every execution of her athanor, of which there are none at
   any step.
@@ -144,12 +144,12 @@ authority:
 - **The thread** the announcement goes to. It holds her one line, which
   opens no turn, and no turn of it exists, which the state's turns and
   executions show.
-- **The component rows** of the tincture and the shipped catalysts. They
-  are the installed request the derivations read, never a row the
-  comparison checks.
+- **The entry rows** of the tincture and the shipped reagents. They are
+  the installed request the derivations read, never a row the comparison
+  checks.
 
-The Grok catalyst's own profile is not of the app, so it is outside the
-comparison too. The `destination_match` step reads it from the same `state`
+The OpenRouter reagent's own profile is not of the tincture, so it is
+outside the comparison too. The `destination_match` step reads it from the same `state`
 read, which answers beside the state each profile of a source the question
 names (`heads`) with its head: the head's revision and how it was granted,
 its binding rows' binding fields, and the vault its source node's ingress
@@ -161,7 +161,7 @@ identity it names, never a read of what it is compared with:
 
 - her user id and athanor, from her sign-in;
 - each entry's id, as the Vault page lists it under its name;
-- the profile and consent the loader roots the app on after each commit
+- the profile and consent the loader roots the tincture on after each commit
   (`fixture.exs` `admit`);
 - what each entry's request implies the owner stores (`requested`): the
   canonical text of the destination she sent, its map as a binding carries
@@ -169,7 +169,7 @@ identity it names, never a read of what it is compared with:
 - what a commit of her decisions writes on the consent row (`derived`): the
   policy blob, its digest, the activation and the shape and commit digests,
   and the source node's edges and activation digest, built by the owner's
-  own builders over the installed components from her decisions alone;
+  own builders over the installed entries from her decisions alone;
 - the database's time as the run starts (`clock`), and its time at the end
   of each `state` read: the window a stored time is held to;
 - the until the preview row showed her when she chose five minutes.
@@ -277,19 +277,19 @@ expects:
 offered entries, in the order the vault lists them (by name), and which is
 pressed; the controls it offers; each previewed credential row's binding,
 entry and lifetime, the lifetimes compared by each row's own binding key
-over every row shown, never by their place; the OpenAI catalyst's network
+over every row shown, never by their place; the OpenAI reagent's network
 row; and what the grant removes, which is nothing at
 every commit.
 
 | Step | What holds |
 |---|---|
-| `provided_preview` | her account, made at `dir.test`'s pages, sets `home.test` up through its setup link and signs her in; her first grant of the app, opened from its Components row, shows the Grok catalyst's need as the publisher's configuration, "Provided by local", naming its destination (`https://api.x.ai`, GET and POST, `/v1/`), with no entry offered, no "Change", no "Paste your … API key", no account to add and no credential prompt; she grants it with nothing else bound; the loader admits the root, whole, its Grok edge carrying exactly the provided configuration (the destination over https, the value, Grok's attach rule); the use path admits the provided value for a request inside that destination and refuses one outside it (`destination_mismatch`), sending nothing; the whole state is her profile and its revision 1, with no binding row and no entry |
-| `account_choices` | in a grant she makes "OpenAI Work" through "Paste your openai.com API key" on the app's own need and "Anthropic" through Connect on the Claude dependency's, each key typed in the credential prompt and confirmed with her passkey; on the Vault page she makes "OpenAI Home" through the form, kind "API key" and label "openai.com", confirmed the same way; each confirmation's tab closes itself; reopened, the grant presses OpenAI Work, the openai.com default, on both OpenAI needs with "Change" beside each, and the one Anthropic entry with no "Change" and no picker; she changes the OpenAI dependency's edge to OpenAI Home; the preview names OpenAI Work for the app's own calls, OpenAI Home for the OpenAI edge and Anthropic for the Claude edge, each until revoked, and removes nothing; the whole state is the three entries, each the one her request implies and holding what she typed, the first of each provider its default, and revision 2 with its three binding rows |
-| `commit_bindings` | the re-grant opens on the head's bindings, each until revoked; she makes the OpenAI edge "Once (one run)" and the Claude edge "5 minutes", whose until the preview shows five minutes from her click, and presses "GET only" on the OpenAI catalyst's network row, which then gives GET and not POST; revision 3 holds the three bindings standing, once and until that instant, its blob the narrowed grant |
-| `lifetime_decisions` | the use path admits the app's own calls, admits the once binding for root A and again for root A, refuses it for root B (`grant_expired`), and admits the five-minute binding; the once row is then consumed by root A and each entry used; after a real wait, bounded at 330 s, until the database's time is past the until, the five-minute binding is refused (`grant_expired`) and the standing one still admitted; the loaded OpenAI edge grants GET alone; nothing is sent |
-| `named_prompt` | on a thread of hers, opened in Aqua's panel on the desktop, her line "Draft the weekly summary from my Personal account." stands in the pane as a send of hers leaves it, and the fixture announces the setup a launch naming the account "Personal" ends on, for the turn of that line; the grant prompt opens on the app's own calls with a "Personal" row of that fixed name, both OpenAI entries offered and none pressed; the binding whose until passed opens with no lifetime pressed, the used once binding stays once with "Grant once again" not pressed, and the OpenAI catalyst's network row opens on the head's narrowing, GET given and POST not, "GET only" pressed; she binds OpenAI Home as "Personal" and grants Anthropic until revoked, and narrows nothing herself; the pane then offers her line again as a new turn: "The account is granted — send that message again, as a new turn?" with "Re-send" and "Dismiss", the flash "Granted — re-send to continue.", and not "Granted. The turn that asked has ended — send your message again to run it."; revision 4 holds the default, the account beside it, the once binding still consumed by root A, and Anthropic until revoked, its blob still GET only on the OpenAI edge; "Personal" now resolves to OpenAI Home; no turn and no execution exists |
-| `revocation` | she revokes OpenAI Work on the Vault page, which says one profile loses access at its next run; the loader still admits the root, whole; the next use of the app's own calls is refused (`entry_unavailable`, revoked) and the "Personal" account beside it is still admitted; the whole state holds OpenAI Work revoked |
-| `destination_match` | on the Vault page she makes "My xAI key", kind "API key", no label, the one field `API key=<key>`, destination `api.x.ai`, confirmed with her passkey, its tab closing itself; the whole state adds it, with no default; the seeded Grok catalyst's one profile is the owner's default, its head the bootstrap's revision 1 (`granted_via` `bootstrap`) binding nothing; its grant, opened from its Components row, is titled "Review this catalyst's grant" on the grant sheet, offers My xAI key alone, pressed, reads "You already have an entry for api.x.ai: My xAI key" and "GROK_API_KEY comes from API key", asks no map question, and previews one credential row binding it until revoked with "Fields: GROK_API_KEY from API key", removing nothing; she grants it; the profile's head is then revision 2, granted interactively, its one binding row the entry, standing, at the digest her request implies, and its ingress vault the entry over that destination, by Grok's attach rule, with the projection `{"fields": {"GROK_API_KEY": "API key"}, "scopes": []}`; the whole state is the model |
+| `provided_preview` | her account, made at `dir.test`'s pages, sets `home.test` up through its setup link and signs her in; her first grant of the tincture, opened from its Compendium row, shows the OpenRouter reagent's need as the publisher's configuration, "Provided by local", naming its destination (`https://openrouter.ai`, GET and POST, `/api/v1/`), with no entry offered, no "Change", no "Paste your … API key", no account to add and no credential prompt; she grants it with nothing else bound; the loader admits the root, whole, its OpenRouter edge carrying exactly the provided configuration (the destination over https, the value, OpenRouter's attach rule); the use path admits the provided value for a request inside that destination and refuses one outside it (`destination_mismatch`), sending nothing; the whole state is her profile and its revision 1, with no binding row and no entry |
+| `account_choices` | in a grant she makes "OpenAI Work" through "Paste your openai.com API key" on the tincture's own need, the key typed in the credential prompt and confirmed with her passkey; on the Vault page she makes "OpenAI Home" through the form, kind "API key" and label "openai.com", confirmed the same way; each confirmation's tab closes itself; reopened, the grant presses OpenAI Work, the openai.com default, on both OpenAI needs with "Change" beside each; she changes the OpenAI dependency's edge to OpenAI Home; the preview names OpenAI Work for the tincture's own calls and OpenAI Home for the OpenAI edge, beside the OpenRouter edge's provided row, each until revoked, and removes nothing; the whole state is the two entries, each the one her request implies and holding what she typed, the first the openai.com default, and revision 2 with its two binding rows |
+| `commit_bindings` | the re-grant opens on the head's bindings, each until revoked; she makes the OpenAI edge "Once (one run)" and the tincture's own calls "5 minutes", whose until the preview shows five minutes from her click, and presses "GET only" on the OpenAI reagent's network row, which then gives GET and not POST; revision 3 holds the two bindings, until that instant and once, its blob the narrowed grant |
+| `lifetime_decisions` | the use path admits the tincture's own calls, the five-minute binding, for root A, admits the once binding for root A and again for root A, and refuses it for root B (`grant_expired`); the once row is then consumed by root A and each entry used; after a real wait, bounded at 330 s, until the database's time is past the until, the five-minute binding is refused for root A (`grant_expired`) and the once binding, which no clock ends, still admitted for root A; the loaded OpenAI edge grants GET alone; nothing is sent |
+| `named_prompt` | on a thread of hers, opened in Aqua's panel on the desktop, her line "Draft the weekly summary from my Personal account." stands in the pane as a send of hers leaves it, and the fixture announces the setup a launch naming the account "Personal" ends on, for the turn of that line; the grant prompt opens on the tincture's own calls with a "Personal" row of that fixed name, both OpenAI entries offered and none pressed; the default binding, whose until passed, opens with no lifetime pressed, the used once binding stays once with "Grant once again" not pressed, and the OpenAI reagent's network row opens on the head's narrowing, GET given and POST not, "GET only" pressed; she binds OpenAI Home as "Personal" and grants the default OpenAI Work until revoked, and narrows nothing herself; the pane then offers her line again as a new turn: "The account is granted — send that message again, as a new turn?" with "Re-send" and "Dismiss", the flash "Granted — re-send to continue.", and not "Granted. The turn that asked has ended — send your message again to run it."; revision 4 holds the default until revoked, the account beside it and the once binding still consumed by root A, its blob still GET only on the OpenAI edge; "Personal" now resolves to OpenAI Home; no turn and no execution exists |
+| `revocation` | she revokes OpenAI Work on the Vault page, which says one profile loses access at its next run; the loader still admits the root, whole; the next use of the tincture's own calls is refused (`entry_unavailable`, revoked) and the "Personal" account beside it is still admitted; the whole state holds OpenAI Work revoked |
+| `destination_match` | on the Vault page she makes "My OpenRouter key", kind "API key", no label, the one field `API key=<key>`, destination `openrouter.ai`, confirmed with her passkey, its tab closing itself; the whole state adds it, with no default; the seeded OpenRouter reagent's one profile is the owner's default, its head the bootstrap's revision 1 (`granted_via` `bootstrap`) binding nothing; its grant, opened from its Compendium row, is titled "Review this reagent's grant" on the grant sheet, offers My OpenRouter key alone, pressed, with no "Change", reads "You already have an entry for openrouter.ai: My OpenRouter key" and "OPENROUTER_API_KEY comes from API key", asks no map question, and previews one credential row binding it until revoked with "Fields: OPENROUTER_API_KEY from API key", removing nothing; she grants it; the profile's head is then revision 2, granted interactively, its one binding row the entry, standing, at the digest her request implies, and its ingress vault the entry over that destination, by OpenRouter's attach rule, with the projection `{"fields": {"OPENROUTER_API_KEY": "API key"}, "scopes": []}`; the whole state is the model |
 
 ## Shown elsewhere
 
@@ -314,9 +314,9 @@ grant and the loaded edge alone.
 The unchanged shipped model artifact → production
 `Opus.Host.AttachedFetch` → local provider stand-in composition is
 **uncovered**. The shipped artifacts hard-code provider HTTPS origins
-(`BASE_URL` in `seed/components/catalysts/local/openai/1.4.4/src/src/lib.rs`
-and its peers); `Opus.Host.Egress.pin/3` has a resolver option which no
-caller in the host passes. The
+(`BASE_URL` in `seed/entries/local/r/openai/2.0.0/src/src/openai.rs` and
+`openrouter.rs` beside it); `Opus.Host.Egress.pin/3` has a resolver option
+which no caller in the host passes. The
 existing suites found in `seed_model_catalysts_test.exs`,
 `model_contract_test.exs`, `TwoServices`, `tests/locus-runtime-image/` and
 `Sanctum.Test.Resolver` do not provide an end-to-end local

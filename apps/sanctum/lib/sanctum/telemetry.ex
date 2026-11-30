@@ -75,7 +75,7 @@ defmodule Sanctum.Telemetry do
     expired: [:cyfr, :sanctum, :confirmation, :expired]
   }
 
-  # A component's question's life, one event per fact, from `opened` to
+  # A reagent's question's life, one event per fact, from `opened` to
   # how it stopped waiting (`Sanctum.Questions`).
   @question_events %{
     opened: [:cyfr, :sanctum, :question, :opened],
@@ -216,9 +216,9 @@ defmodule Sanctum.Telemetry do
   end
 
   @doc """
-  The grant of the component `source_ref` in `athanor_id` moved: a
+  The grant of the source `source_ref` in `athanor_id` moved: a
   consent revision committed (a grant or a re-consent), or a profile of it
-  was revoked, after the write committed. It carries the component's
+  was revoked, after the write committed. It carries the source's
   reference and nothing of the grant.
   """
   @spec consent_changed(String.t(), String.t()) :: :ok
@@ -334,17 +334,17 @@ defmodule Sanctum.Telemetry do
     })
   end
 
-  @typedoc "What happened to a component's question."
+  @typedoc "What happened to a reagent's question."
   @type question_stage :: :opened | :answered | :expired | :withdrawn
 
   @doc """
-  A component's question's announcement, once the write that moved it
+  A reagent's question's announcement, once the write that moved it
   committed (`Sanctum.Questions`): the question `ref` of `user_id` in
   `athanor_id` was opened for its person to answer, answered by them,
   expired with its run's deadline, or withdrawn when its run ended any
   other way. Emits `[:cyfr, :sanctum, :question, stage]` with the
   athanor, the person, the ref and `expires_at`, the run's deadline;
-  `opened` also carries `opened_at` and `label`, the component's name
+  `opened` also carries `opened_at` and `label`, the reagent's name
   and the action's title, which a person's attention lists. Never the
   summary or the operation, which a client reads under its own session.
   The host's bridge carries it to the person's own clients.

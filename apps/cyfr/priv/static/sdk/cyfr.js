@@ -45,7 +45,7 @@
   ]);
   var CANVAS_VERBS = Object.freeze(["press", "failed", "grant", "prefs", "ask", "settings"]);
   var PERSON_VERBS = Object.freeze(["open", "press", "grant", "prefs", "ask", "settings", "request"]);
-  var SUBJECT_KINDS = Object.freeze(["run", "thread", "schedule", "component", "file"]);
+  var SUBJECT_KINDS = Object.freeze(["run", "thread", "schedule", "entry", "file"]);
   var OPEN_OUTCOMES = Object.freeze(["opened", "refused", "cancelled"]);
   var PRESS_OUTCOMES = Object.freeze(["accepted", "refused", "cancelled"]);
   var PREFS_OUTCOMES = Object.freeze(["saved", "stale", "refused", "cancelled"]);
@@ -63,8 +63,7 @@
     return { ok: true, saved: data.saved };
   }
   var FRAME_ID = /^[A-Za-z0-9_-]{8,64}$/;
-  var TINCTURE_REF = /^(t|tincture):\S+$/;
-  var COMPONENT_REF = /^(c|catalyst|r|reagent|f|formula|t|tincture):\S+$/;
+  var ENTRY_REF = /^(r|t):\S+$/;
   var DESKTOP_ID = /^[a-z][a-z0-9_-]{0,62}$/;
   var SUBJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/;
   var OPERATION = /^[a-z][a-z0-9_-]{0,62}\.[a-z][a-z0-9_-]{0,62}$/;
@@ -89,7 +88,19 @@
     return present.length === wanted.length && present.every((key, i) => key === wanted[i]);
   };
   var isText = (value) => typeof value === "string" && !LONE_SURROGATE.test(value);
-  var isTinctureRef = (ref) => typeof ref === "string" && TINCTURE_REF.test(ref);
+  var kindOf = (ref) => {
+    const match = typeof ref === "string" && ENTRY_REF.exec(ref);
+    return match ? match[1] : null;
+  };
+  var isTinctureRef = (ref) => kindOf(ref) === "t";
+  var isReagentRef = (ref) => kindOf(ref) === "r";
+  var WIT_LABEL = "(?:[a-z][a-z0-9]*|[A-Z][A-Z0-9]*)(?:-(?:[a-z][a-z0-9]*|[A-Z][A-Z0-9]*))*";
+  var WIT_VERSION = "[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?";
+  var FUNCTION_NAME = new RegExp(
+    `^(?:(?:${WIT_LABEL}(?::${WIT_LABEL})+/${WIT_LABEL}(?:@${WIT_VERSION})?|${WIT_LABEL})#)?${WIT_LABEL}$`
+  );
+  var MAX_FUNCTION_NAME = 512;
+  var isFunctionName = (name) => typeof name === "string" && name.length <= MAX_FUNCTION_NAME && FUNCTION_NAME.test(name);
   var codePointCount = (value) => Array.from(value).length;
   var isControl = (character) => {
     const code = character.codePointAt(0);
@@ -99,7 +110,7 @@
   var isDesktopId = (id) => typeof id === "string" && DESKTOP_ID.test(id);
   var isPressValue = (value) => isBoundedText(value, MAX_PRESS_VALUE);
   var isCall = (call) => Number.isInteger(call) && call >= 1 && call <= MAX_CALL;
-  var isGrantArgs = (args) => isObject(args) && sameKeys(args, ["ref"]) && typeof args.ref === "string" && COMPONENT_REF.test(args.ref);
+  var isGrantArgs = (args) => isObject(args) && sameKeys(args, ["ref"]) && kindOf(args.ref) !== null;
   var isRequest = (operation, args) => operation === GRANT_OPERATION ? isGrantArgs(args) : typeof operation === "string" && OPERATION.test(operation) && isObject(args);
   var isSubject = (subject) => isObject(subject) && sameKeys(subject, ["kind", "id"]) && SUBJECT_KINDS.includes(subject.kind) && typeof subject.id === "string" && SUBJECT_ID.test(subject.id);
   function isFrameId(id) {
@@ -115,7 +126,7 @@
     let body;
     switch (kind) {
       case "invoke":
-        body = { v: VERSION, ref: fields.ref, operation: fields.operation, args: fields.args };
+        body = { v: VERSION, ref: fields.ref, function: fields.function, args: fields.args };
         break;
       case "action":
         body = { v: VERSION, operation: fields.operation, args: fields.args };
@@ -870,17 +881,19 @@
         return subject;
       },
       /**
-       * Run an operation of a component the tincture declares.
-       * @param {string} ref - a component reference, e.g. "c:local.weather:1.0.0"
-       * @param {string} operation - the operation's name
-       * @param {object} [args] - its arguments
-       * @returns {Promise<any>} the result; a refusal rejects with a CyfrError
+       * Call a function of a reagent the tincture declares.
+       * @param {string} ref - the reagent's reference, e.g. "r:local.weather:1.0.0"
+       * @param {string} fn - the function's canonical name, e.g. "api#forecast",
+       *   or "model:chat/chat@1.0.0#chat" for a qualified interface's
+       * @param {object} [args] - its arguments by name, in their JSON form
+       * @returns {Promise<any>} the reagent's result, whatever its type says,
+       *   an `err` case included; CYFR's own refusal rejects with a CyfrError
        */
-      invoke(ref, operation, args = {}) {
-        if (typeof ref !== "string" || ref === "") return invalid("ref must be a component reference");
-        if (typeof operation !== "string" || operation === "") return invalid("operation must be a name");
+      invoke(ref, fn, args = {}) {
+        if (!isReagentRef(ref)) return invalid("ref must be a reagent's reference");
+        if (!isFunctionName(fn)) return invalid("function must be a function's canonical name");
         if (!isPlainObject(args)) return invalid("args must be an object");
-        return call("invoke", { ref, operation, args });
+        return call("invoke", { ref, function: fn, args });
       },
       /**
        * Run a system action the tincture declares.
@@ -933,7 +946,7 @@
        * Ask the shell to open a tincture: a tincture reference, e.g.
        * "t:local.weather", and optionally what to open it on, `{kind, id}`,
        * a kind that tincture declares in `tincture.subjects` (run, thread,
-       * schedule, component or file). The tincture is handed the subject at its
+       * schedule, entry or file). The tincture is handed the subject at its
        * open (`cyfr.subject`); opening it does nothing more. From a canvas
        * the shell acts on it only for an input of the person's, never from a
        * script on its own. Answers what came of it: `{outcome: "opened"}`,
@@ -1019,8 +1032,8 @@
       },
       /**
        * Ask the person for an act only they may do: an operation by its
-       * name, "tool.action", with its arguments, or "grant" with `{ref}`, a
-       * component reference, e.g. "c:local.openai". The person decides in
+       * name, "tool.action", with its arguments, or "grant" with `{ref}`, an
+       * entry's reference, e.g. "r:local.openai". The person decides in
        * CYFR's own prompt, never in the frame, and the frame performs
        * nothing: CYFR runs what they approve. Which operations a frame may
        * ask for, and what the person is shown, are CYFR's. Only for an input
@@ -1049,11 +1062,11 @@
         return requestHandle(awaitAnswer("request", { operation, args }, heard2), requested);
       },
       /**
-       * On a canvas, ask the person to grant a component: a component
-       * reference, e.g. "c:local.openai". The person confirms in CYFR's own
-       * prompt, never in the canvas. The shell acts on it only within moments
-       * of the person's own input, never from a script on its own, and only
-       * for a component the athanor has installed.
+       * On a canvas, ask the person to grant an entry: its reference, e.g.
+       * "r:local.openai". The person confirms in CYFR's own prompt, never in
+       * the canvas. The shell acts on it only within moments of the person's
+       * own input, never from a script on its own, and only for an entry the
+       * athanor has installed.
        */
       grant(ref) {
         verb("grant", { ref });

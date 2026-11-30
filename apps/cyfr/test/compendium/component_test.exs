@@ -3,8 +3,8 @@
 
 defmodule Compendium.ComponentTest do
   @moduledoc """
-  Component resolution answers `{:not_found, {:component, ref}}` for a
-  component the registry does not hold and a human-readable
+  Entry resolution answers `{:not_found, {:component, ref}}` for an entry
+  the registry does not hold and a human-readable
   `{:error, binary}` for a malformed reference or a storage fault.
   """
 
@@ -26,11 +26,16 @@ defmodule Compendium.ComponentTest do
     assert {:error, "Reference must be a string"} = Component.resolve_component(ctx, 42)
   end
 
-  test "an unknown component answers not-found", %{ctx: ctx} do
-    assert {:error, {:not_found, {:component, "reagent:local.no-such-thing:9.9.9"}} = reason} =
-             Component.resolve_component(ctx, "reagent:local.no-such-thing:9.9.9")
+  test "an unknown entry answers not-found", %{ctx: ctx} do
+    assert {:error, {:not_found, {:component, "r:local.no-such-thing:9.9.9"}} = reason} =
+             Component.resolve_component(ctx, "r:local.no-such-thing:9.9.9")
 
-    assert Prima.Refusal.message(reason) ==
-             "Component not found: reagent:local.no-such-thing:9.9.9"
+    assert Prima.Refusal.message(reason) == "Entry not found: r:local.no-such-thing:9.9.9"
+  end
+
+  test "a reference without its kind's letter is refused by the grammar", %{ctx: ctx} do
+    for ref <- ["r:local.tool:1.0.0", "local.tool:1.0.0", "r:local.tool"] do
+      assert {:error, "Invalid reference format: " <> _} = Component.resolve_component(ctx, ref)
+    end
   end
 end

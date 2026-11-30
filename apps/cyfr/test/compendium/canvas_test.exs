@@ -3,7 +3,7 @@
 
 defmodule Compendium.CanvasTest do
   @moduledoc """
-  A person's canvases as components (`Compendium.Canvas`). A write holds
+  A person's canvases as entries (`Compendium.Canvas`). A write holds
   its files and declaration to their rules and builds a React canvas
   before anything is allocated, allocates one patch above every version
   allocated, installed or shipped, then creates that version whole in one
@@ -44,7 +44,7 @@ defmodule Compendium.CanvasTest do
   alias Sanctum.TinctureAuth
 
   @name "markets"
-  @reference "tincture:local.markets"
+  @reference "t:local.markets"
   @page ~S|<!DOCTYPE html><html><head><link rel="stylesheet" href="style.css"></head><body><ul id="runs"></ul><script src="app.js"></script></body></html>|
   @files %{
     "index.html" => @page,
@@ -67,7 +67,7 @@ defmodule Compendium.CanvasTest do
     prev_seed = Application.fetch_env!(:arca, :seed_path)
     Application.put_env(:arca, :base_path, Path.join(base, "data"))
     Application.put_env(:arca, :seed_path, Path.join(base, "seed"))
-    File.mkdir_p!(Path.join([base, "seed", "components"]))
+    File.mkdir_p!(Path.join([base, "seed", "entries"]))
 
     on_exit(fn ->
       Application.put_env(:arca, :base_path, prev_base)
@@ -125,7 +125,7 @@ defmodule Compendium.CanvasTest do
       assert {:ok, %{canvas: @name, version: "0.1.0", reference: reference}} =
                Canvas.write(ctx, write_args(data: data))
 
-      assert reference == "tincture:local.markets:0.1.0"
+      assert reference == "t:local.markets:0.1.0"
 
       # Exactly the files and the manifest, which is a vanilla canvas's
       # declaration, made by the write; one commit created the version.
@@ -133,7 +133,6 @@ defmodule Compendium.CanvasTest do
       assert files == @files
 
       assert Jason.decode!(manifest) == %{
-               "type" => "tincture",
                "name" => @name,
                "version" => "0.1.0",
                "tincture" => %{
@@ -162,7 +161,7 @@ defmodule Compendium.CanvasTest do
     end
 
     test "allocates one patch above every version allocated, installed or shipped", %{ctx: ctx} do
-      Arca.Test.UnitFixtures.seed_component!("tincture", "local", @name, "0.4.2",
+      Arca.Test.UnitFixtures.seed_component!("t", "local", @name, "0.4.2",
         manifest: canvas_manifest("0.4.2"),
         files: [{"index.html", "<html><head></head><body>shipped</body></html>"}]
       )
@@ -288,7 +287,7 @@ defmodule Compendium.CanvasTest do
       })
 
       assert {:error, {:conflict, sentence}} = Canvas.write(ctx, write_args(name: "notes"))
-      assert sentence =~ "tincture:local.notes"
+      assert sentence =~ "t:local.notes"
       assert {:error, :not_found} = CanvasVersions.get(actor(ctx), "notes")
       assert {:error, {:not_found, "Canvas", "notes"}} = Canvas.versions(ctx, "notes")
     end
@@ -344,7 +343,7 @@ defmodule Compendium.CanvasTest do
       assert commits!(ctx, "0.1.1") == [nil]
 
       {:ok, dirs} =
-        Arca.list_typed(actor(ctx), ComponentPath.name_dir("tincture", "local", @name))
+        Arca.list_typed(actor(ctx), ComponentPath.name_dir("t", "local", @name))
 
       assert Enum.sort(for {version, :dir} <- dirs, do: version) == ["0.1.0", "0.1.1"]
     end
@@ -924,7 +923,7 @@ defmodule Compendium.CanvasTest do
       {:ok, _} = activate(ctx, v1, trial!(ctx, v1, 1).frame)
       v2 = write!(ctx)
       {:ok, _} = activate(ctx, v2, trial!(ctx, v2, 1).frame)
-      {:ok, :deleted} = Compendium.Registry.delete(ctx, @name, v1, "local")
+      {:ok, :deleted} = Compendium.Registry.delete(ctx, @name, v1, "local", "t")
 
       %{document: before, revision: revision} = versions!(ctx)
       assert %{working: ^v2, kept: ^v1} = before
@@ -1017,7 +1016,7 @@ defmodule Compendium.CanvasTest do
       assert streams == Enum.sort_by(shaped, & &1.name)
 
       # A canvas reads exactly its crew's activity, what waits for its
-      # person, by their own id, the athanor's components, a feed's results,
+      # person, by their own id, the athanor's entries, a feed's results,
       # by the feed's name, the athanor's recent files and waiting offers,
       # its runs, its schedules and its schedules' runs, how its CYFR
       # stands, its person's own list of threads, by their own id, and the
@@ -1038,7 +1037,7 @@ defmodule Compendium.CanvasTest do
                  refresh: true
                },
                %{
-                 name: "components.changes",
+                 name: "entries.changes",
                  subject: nil,
                  shape: %{"type" => "object", "fields" => component_fields},
                  filter: nil,
@@ -1131,7 +1130,7 @@ defmodule Compendium.CanvasTest do
                ~w(at destination id kind label outcome revision since)
 
       assert Enum.sort(Map.keys(run_fields)) ==
-               ~w(at component_type duration_ms ended_at error execution_id kind origin parent_execution_id reference retryable revision started_at)
+               ~w(at duration_ms ended_at error execution_id kind origin parent_execution_id reference retryable revision started_at)
 
       assert length(Sanctum.Catalog.streams()) > length(streams)
     end
@@ -1143,7 +1142,7 @@ defmodule Compendium.CanvasTest do
 
   defp actor(ctx), do: Context.actor(ctx)
 
-  defp version_dir(version), do: ComponentPath.version_dir("tincture", "local", @name, version)
+  defp version_dir(version), do: ComponentPath.version_dir("t", "local", @name, version)
 
   defp write_args(overrides \\ []) do
     Map.merge(
@@ -1166,9 +1165,9 @@ defmodule Compendium.CanvasTest do
   # them, read back from the tincture it scaffolds.
   defp react_scaffold!(ctx) do
     {:ok, _} =
-      Compendium.Scaffold.create(ctx, "scaffolded", "tincture", "0.1.0", template: "react")
+      Compendium.Scaffold.create(ctx, "scaffolded", "t", "0.1.0", template: "react")
 
-    base = ComponentPath.version_dir("tincture", "local", "scaffolded", "0.1.0")
+    base = ComponentPath.version_dir("t", "local", "scaffolded", "0.1.0")
 
     for path <- ~w(index.html src/main.tsx src/App.tsx src/index.css), into: %{} do
       {:ok, bytes} = Arca.get(actor(ctx), base ++ String.split(path, "/"))
@@ -1227,7 +1226,6 @@ defmodule Compendium.CanvasTest do
 
   defp canvas_manifest(version) do
     %{
-      "type" => "tincture",
       "name" => @name,
       "version" => version,
       "tincture" => %{
@@ -1245,9 +1243,8 @@ defmodule Compendium.CanvasTest do
         do: [{"index.html", "<html><head></head><body>installed</body></html>"}],
         else: [{"index.html", "<html></html>"}]
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", name, version,
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, version,
       manifest: %{
-        "type" => "tincture",
         "name" => name,
         "version" => version,
         "tincture" => tincture
@@ -1258,7 +1255,7 @@ defmodule Compendium.CanvasTest do
     {:ok, _} =
       Compendium.Registry.register_from_arca(
         ctx,
-        ComponentPath.version_dir("tincture", "local", name, version)
+        ComponentPath.version_dir("t", "local", name, version)
       )
   end
 

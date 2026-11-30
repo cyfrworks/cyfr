@@ -34,7 +34,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
   through `PrismWeb.Ops.call_tool/3`, whose dialect is `tool/action` — a
   dot-spelled name silently misses the registry and every call fails with
   "Unknown tool" — and the layer commits the walk through the same
-  adapter. These tests render the component against the real registry so
+  adapter. These tests render the sheet against the real registry so
   a dialect drift (or a retired verb) fails here instead of in the
   operator's browser, and hold that no page draws it but the layer.
   """
@@ -42,6 +42,9 @@ defmodule PrismWeb.ConsentSheetComponentTest do
   # The plan walk hits the DB, including from tasks the dispatcher spawns —
   # PrismWeb.ConnCase checks the sandbox out in shared mode.
   use PrismWeb.ConnCase, async: false
+
+  # The test guest's WIT folder, as a publish carries it beside the binary.
+  @wit Cyfr.Test.Guests.unit_files(:reagent)
 
   import Ecto.Query, only: [from: 2]
 
@@ -68,18 +71,18 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       )
 
     # The plan fails on the nonexistent ref — that's expected. What must
-    # never appear is a registry miss: that means the component and the
+    # never appear is a registry miss: that means the sheet and the
     # helper disagree on the tool-name dialect again.
     refute html =~ "Unknown tool"
   end
 
   test "given the prompt's walk, the sheet draws it and reads nothing" do
     walk = %{
-      ref: "tincture:local.sheet-probe",
+      ref: "t:local.sheet-probe",
       plan: %{
         plan_token: "not-read",
         expected_consent_revision: 0,
-        source_ref: "tincture:local.sheet-probe",
+        source_ref: "t:local.sheet-probe",
         needs: [
           key_need("api_key", "to reach the service", [own("vlt_1", "Service key")],
             suggested: %{entry_id: "vlt_1"}
@@ -93,7 +96,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
         rows: [
           %{
             "kind" => "credential",
-            "node" => "tincture:local.sheet-probe",
+            "node" => "t:local.sheet-probe",
             "narrowed" => false,
             "values" => %{
               "name" => "Service key",
@@ -106,7 +109,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
               "disclosed" => false,
               "suggested" => false,
               "choice_required" => false,
-              "binding_key" => "tincture:local.sheet-probe|@ingress|default",
+              "binding_key" => "t:local.sheet-probe|@ingress|default",
               "lifetime" => %{"kind" => "standing", "until" => nil}
             }
           }
@@ -116,7 +119,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
         commit_digest: "d"
       },
       decisions: %{
-        "ref" => "tincture:local.sheet-probe",
+        "ref" => "t:local.sheet-probe",
         "bindings" => [%{"need" => "api_key", "entry_id" => "vlt_1"}]
       }
     }
@@ -133,19 +136,19 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     assert html =~ "to reach the service"
 
     # The binding in one sentence: who uses it, whose entry, the account,
-    # where it may go and that CYFR attaches the value and the component
+    # where it may go and that CYFR attaches the value and the reagent
     # never holds it; then that it stands until revoked.
     assert sentences(html) == [
-             "tincture:local.sheet-probe uses Service key, an entry of this athanor, for its " <>
+             "t:local.sheet-probe uses Service key, an entry of this athanor, for its " <>
                "own calls: a service.example account, sent only to " <>
-               "https://api.service.example. CYFR attaches the value and the component " <>
+               "https://api.service.example. CYFR attaches the value and the reagent " <>
                "never holds it."
            ]
 
     assert html =~ "Lifetime: until revoked"
     refute html =~ "Attached by CYFR"
     refute html =~ "Choose which entry to use"
-    assert html =~ "tincture:local.sheet-probe · in Home"
+    assert html =~ "t:local.sheet-probe · in Home"
     assert html =~ ~r/aria-pressed="true"[^>]*>\s*Service key/
 
     # One candidate: nothing to change to.
@@ -226,7 +229,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
   end
 
   defp sheet(plan, opts \\ []) do
-    ref = plan[:source_ref] || "tincture:local.sheet-needs"
+    ref = plan[:source_ref] || "t:local.sheet-needs"
 
     walk =
       Map.merge(
@@ -291,7 +294,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
   test "a required need opens on its suggestion, an optional one offers it a click away, " <>
          "and the candidates open unasked only where a choice is required" do
     plan = %{
-      source_ref: "tincture:local.sheet-needs",
+      source_ref: "t:local.sheet-needs",
       candidates: [],
       dependency_needs: [],
       needs: [
@@ -369,13 +372,13 @@ defmodule PrismWeb.ConsentSheetComponentTest do
   test "a dependency's need: its suggestion, a profile that lends, or the publisher's " <>
          "configuration, which takes no choice" do
     plan = %{
-      source_ref: "tincture:local.sheet-app",
+      source_ref: "t:local.sheet-app",
       candidates: [],
       needs: [],
       dependency_needs: [
         %{
-          from: "tincture:local.sheet-app",
-          dep: "catalyst:local.sheet-db",
+          from: "t:local.sheet-app",
+          dep: "r:local.sheet-db",
           needs: [
             key_need("db", "to reach the database", [own("vlt_db", "DB key")],
               suggested: %{entry_id: "vlt_db"}
@@ -394,8 +397,8 @@ defmodule PrismWeb.ConsentSheetComponentTest do
           ]
         },
         %{
-          from: "tincture:local.sheet-app",
-          dep: "catalyst:local.sheet-maps",
+          from: "t:local.sheet-app",
+          dep: "r:local.sheet-maps",
           needs: [
             key_need("tiles", "to draw the map", [],
               source: "provided",
@@ -409,11 +412,11 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     }
 
     choices = Prism.ConsentChoices.initial_choices(plan, DateTime.utc_now())
-    assert Map.keys(choices) == [{:dep, "tincture:local.sheet-app", "catalyst:local.sheet-db"}]
+    assert Map.keys(choices) == [{:dep, "t:local.sheet-app", "r:local.sheet-db"}]
 
     decisions =
       Prism.ConsentChoices.decisions(
-        "tincture:local.sheet-app",
+        "t:local.sheet-app",
         nil,
         %{},
         choices,
@@ -422,8 +425,8 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
     assert decisions["selections"] == [
              %{
-               "dep" => "catalyst:local.sheet-db",
-               "from" => "tincture:local.sheet-app",
+               "dep" => "r:local.sheet-db",
+               "from" => "t:local.sheet-app",
                "entry_id" => "vlt_db",
                "lifetime" => %{"kind" => "standing"}
              }
@@ -446,9 +449,9 @@ defmodule PrismWeb.ConsentSheetComponentTest do
   end
 
   test "a need nothing can meet: an API key is connected, another kind is added in the " <>
-         "vault, and a need the component reads itself says why and offers its update" do
+         "vault, and a need the reagent reads itself says why and offers its update" do
     plan = %{
-      source_ref: "catalyst:local.sheet-model",
+      source_ref: "r:local.sheet-model",
       dependency_needs: [],
       candidates: [],
       needs: [
@@ -483,8 +486,8 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     mixed =
       Map.put(pasted, :dependency_needs, [
         %{
-          from: "catalyst:local.sheet-model",
-          dep: "catalyst:local.sheet-mail",
+          from: "r:local.sheet-model",
+          dep: "r:local.sheet-mail",
           needs: [key_need("mail", "to read mail", [], kind: "oauth", provider: "google")],
           candidates: []
         }
@@ -514,16 +517,16 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       |> LazyHTML.query(~s(a[data-test="grant-update"]))
       |> Enum.to_list()
 
-    assert LazyHTML.text(update) =~ "Update catalyst:local.sheet-model to 1.4.0"
+    assert LazyHTML.text(update) =~ "Update r:local.sheet-model to 1.4.0"
 
     assert LazyHTML.attribute(update, "href") == [
-             "/a/home/components?" <>
-               URI.encode_query(%{"ref" => "catalyst:local.sheet-model", "setup" => "true"})
+             "/a/home/compendium?" <>
+               URI.encode_query(%{"ref" => "r:local.sheet-model", "setup" => "true"})
            ]
 
     # With no athanor to link at, the words say where the page is.
     assert texts(sheet(plan), ~s(span[data-test="grant-update"])) == [
-             "Update catalyst:local.sheet-model to 1.4.0 on the Components page, in the dev view (Settings, Preferences, Mode)"
+             "Update r:local.sheet-model to 1.4.0 in the Compendium, in the dev view (Settings, Preferences, Mode)"
            ]
   end
 
@@ -560,7 +563,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     grok = [hosts: ["api.x.ai"], fields: ["GROK_API_KEY"], provider: "x.ai"]
 
     plan = %{
-      source_ref: "catalyst:local.sheet-grok",
+      source_ref: "r:local.sheet-grok",
       candidates: [],
       dependency_needs: [],
       needs: [
@@ -639,7 +642,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
   test "a map whose names differ is shown pair by pair" do
     plan = %{
-      source_ref: "catalyst:local.sheet-pairs",
+      source_ref: "r:local.sheet-pairs",
       candidates: [],
       dependency_needs: [],
       needs: [
@@ -705,7 +708,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     }
 
     plan = %{
-      source_ref: "catalyst:local.sheet-wide",
+      source_ref: "r:local.sheet-wide",
       candidates: [],
       dependency_needs: [],
       needs: [
@@ -736,7 +739,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
   end
 
   describe "a tool server asked for again" do
-    @server_ref "catalyst:local.sheet-server"
+    @server_ref "r:local.sheet-server"
 
     defp server_row(digest, record) do
       %{
@@ -1005,28 +1008,32 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       local = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
       name = "sheet-map-#{System.unique_integer([:positive])}"
 
-      # A need the component reads itself, of two fields: the entry holds
+      # A need the reagent reads itself, of two fields: the entry holds
       # one by the same name, and the other under a name of its own.
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:catalyst), %{
-          name: name,
-          version: "0.1.0",
-          type: "catalyst",
-          description: "A component reading two fields",
-          manifest:
-            Jason.encode!(%{
-              "needs" => %{
-                "db" => %{
-                  "type" => "api_key:db.example",
-                  "reason" => "to reach the database",
-                  "fields" => ["DB_USER", "password"],
-                  "required" => true,
-                  "hosts" => ["db.sheet.example"]
-                }
-              },
-              "caps" => %{"egress" => %{"domains" => ["db.sheet.example"]}}
-            })
-        })
+        Compendium.Registry.publish_bytes(
+          local,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: name,
+            version: "0.1.0",
+            description: "A reagent reading two fields",
+            manifest:
+              Jason.encode!(%{
+                "needs" => %{
+                  "db" => %{
+                    "type" => "api_key:db.example",
+                    "reason" => "to reach the database",
+                    "fields" => ["DB_USER", "password"],
+                    "required" => true,
+                    "hosts" => ["db.sheet.example"]
+                  }
+                },
+                "caps" => %{"egress" => %{"domains" => ["db.sheet.example"]}}
+              })
+          },
+          unit_files: @wit
+        )
 
       params = %{
         name: "Database login",
@@ -1046,7 +1053,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       {:ok, entry} = Sanctum.Vault.create(entering, params)
 
       context = :sys.get_state(view.pid).socket.assigns.context
-      node = "catalyst:local.#{name}"
+      node = "r:local.#{name}"
       {:ok, grant} = PrismWeb.SystemLayer.grant_prompt(context, "g-map", node)
       send(view.pid, {:prompt, grant})
       render(view)
@@ -1078,7 +1085,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
         ~s([data-test="grant-map-question"][data-field="#{field}"])
       end
 
-      # One question per field the component reads, each over the entry's
+      # One question per field the reagent reads, each over the entry's
       # fields, the one of the same name preselected.
       assert has_element?(
                view,
@@ -1196,8 +1203,8 @@ defmodule PrismWeb.ConsentSheetComponentTest do
         needs: [undeclared],
         dependency_needs: [
           %{
-            from: "tincture:local.sheet-needs",
-            dep: "catalyst:local.sheet-db",
+            from: "t:local.sheet-needs",
+            dep: "r:local.sheet-db",
             needs: [key_need("db", "to reach the database", [])],
             candidates: []
           }
@@ -1238,7 +1245,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
   test "each binding offers five lifetimes, until revoked chosen and never once; this " <>
          "session names when it ends; a once the head used can be granted again" do
-    ref = "tincture:local.sheet-life"
+    ref = "t:local.sheet-life"
     now = DateTime.utc_now()
     session_end = now |> DateTime.add(3 * 3600) |> DateTime.truncate(:second)
 
@@ -1318,7 +1325,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
   # A re-grant
   # ---------------------------------------------------------------------------
 
-  @regrant "tincture:local.sheet-regrant"
+  @regrant "t:local.sheet-regrant"
 
   # A head row as the plan answers it (`Sanctum.Consent.Plan`): placed as
   # the commit reads its row, with the need the commit tells it was bound
@@ -1526,7 +1533,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
     assert Prism.ConsentChoices.initial_choices(plan, DateTime.utc_now()) == %{}
 
-    dep = "catalyst:local.sheet-regrant-db"
+    dep = "r:local.sheet-regrant-db"
 
     lender = %{
       profile_id: "prof_1",
@@ -1591,7 +1598,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
   test "a named head binding reopens as its own row, its name fixed and its entry pressed, on " <>
          "the app's own calls and on a dependency's edge; one whose until has passed is no " <>
          "decision until its lifetime is chosen" do
-    dep = "catalyst:local.sheet-named-db"
+    dep = "r:local.sheet-named-db"
     now = DateTime.utc_now()
     ahead = now |> DateTime.add(2 * 3600) |> DateTime.truncate(:second) |> DateTime.to_iso8601()
     passed = now |> DateTime.add(-3600) |> DateTime.truncate(:second) |> DateTime.to_iso8601()
@@ -1740,16 +1747,16 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     end
 
     rows = [
-      ask.("catalyst:local.sheet-mail", ["GET", "HEAD", "POST"]),
-      ask.("catalyst:local.sheet-feed", ["GET"]),
-      ask.("reagent:local.sheet-parse", ["GET", "PUT"]),
-      ask.("tincture:local.sheet-net", ["GET", "HEAD", "DELETE"])
+      ask.("r:local.sheet-mail", ["GET", "HEAD", "POST"]),
+      ask.("r:local.sheet-feed", ["GET"]),
+      ask.("r:local.sheet-parse", ["GET", "PUT"]),
+      ask.("t:local.sheet-net", ["GET", "HEAD", "DELETE"])
     ]
 
     html =
       sheet(
         %{
-          source_ref: "tincture:local.sheet-net",
+          source_ref: "t:local.sheet-net",
           candidates: [],
           needs: [],
           dependency_needs: [],
@@ -1771,9 +1778,9 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       |> Enum.map(&{LazyHTML.attribute(&1, "phx-value-node"), String.trim(LazyHTML.text(&1))})
 
     assert narrowings == [
-             {["catalyst:local.sheet-mail"], "GET and HEAD only"},
-             {["reagent:local.sheet-parse"], "GET only"},
-             {["tincture:local.sheet-net"], "GET and HEAD only"}
+             {["r:local.sheet-mail"], "GET and HEAD only"},
+             {["r:local.sheet-parse"], "GET only"},
+             {["t:local.sheet-net"], "GET and HEAD only"}
            ]
 
     refute String.downcase(html) =~ "read only"
@@ -1782,17 +1789,17 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
   test "a plan whose closure is unresolved names what is missing, and draws no rows" do
     walk = %{
-      ref: "tincture:local.sheet-orphan",
+      ref: "t:local.sheet-orphan",
       plan: %{
         plan_token: "not-read",
         expected_consent_revision: 0,
         needs: [],
         candidates: [],
-        rows: [%{"kind" => "limits", "node" => "tincture:local.sheet-orphan"}],
-        unresolved: %{reason: "unresolvable_dependency", missing: "reagent:local.absent"}
+        rows: [%{"kind" => "limits", "node" => "t:local.sheet-orphan"}],
+        unresolved: %{reason: "unresolvable_dependency", missing: "r:local.absent"}
       },
       preview: nil,
-      decisions: %{"ref" => "tincture:local.sheet-orphan", "bindings" => []}
+      decisions: %{"ref" => "t:local.sheet-orphan", "bindings" => []}
     }
 
     html =
@@ -1804,14 +1811,14 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       )
 
     assert html =~ ~s(data-test="grant-unresolved")
-    assert html =~ "reagent:local.absent is missing"
+    assert html =~ "r:local.absent is missing"
     refute html =~ ~s(data-test="grant-rows")
   end
 
   test "what the app and its dependencies declare they ask is listed as their developer's " <>
          "claim, the app's own first, a dependency's under its name; none draws no section" do
-    app = "formula:local.sheet-asks"
-    dep = "catalyst:local.sheet-db"
+    app = "r:local.sheet-asks"
+    dep = "r:local.sheet-db"
 
     walk = fn asks ->
       %{
@@ -1865,16 +1872,16 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
     assert groups == [
              {[app], "", ["send an email"]},
-             {[dep], "#{dep}, which this formula uses",
+             {[dep], "#{dep}, which this reagent uses",
               ["delete a table", "delete rows from a table"]}
            ]
 
     refute render.([]) =~ ~s(data-test="grant-asks")
   end
 
-  test "what changed is worded against the person's grant, never as the component widening" do
+  test "what changed is worded against the person's grant, never as the entry widening" do
     walk = %{
-      ref: "tincture:local.sheet-delta",
+      ref: "t:local.sheet-delta",
       plan: %{
         plan_token: "not-read",
         expected_consent_revision: 1,
@@ -1883,7 +1890,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
         rows: [],
         shape_diff: [
           %{
-            node: "tincture:local.sheet-delta",
+            node: "t:local.sheet-delta",
             capability: "egress.domains",
             change: :changed,
             added: ["b.example"],
@@ -1894,7 +1901,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
         ]
       },
       preview: %{v: 1, rows: [], proof: "p", commit_digest: "d"},
-      decisions: %{"ref" => "tincture:local.sheet-delta", "bindings" => []}
+      decisions: %{"ref" => "t:local.sheet-delta", "bindings" => []}
     }
 
     html =
@@ -1965,10 +1972,10 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
   test "what changed is grouped by node: the app's own first, then each dependency under its " <>
          "ref, a new one as a new dependency and a dropped one as no longer used" do
-    app = "reagent:local.sheet-delta-app"
-    held = "reagent:local.sheet-delta-held"
-    added = "reagent:local.sheet-delta-added"
-    gone = "reagent:local.sheet-delta-gone"
+    app = "r:local.sheet-delta-app"
+    held = "r:local.sheet-delta-held"
+    added = "r:local.sheet-delta-added"
+    gone = "r:local.sheet-delta-gone"
 
     entry = fn node, capability, {added_values, removed_values}, how ->
       %{
@@ -2055,7 +2062,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
   end
 
   test "a canvas's frame row says it is a canvas, which reads the streams listed here" do
-    lines = frame_row_lines("tincture:local.sheet-canvas", %{"placement" => "canvas"})
+    lines = frame_row_lines("t:local.sheet-canvas", %{"placement" => "canvas"})
 
     assert "Can be a canvas, which reads the streams listed here" in lines
     refute Enum.any?(lines, &String.starts_with?(&1, "Placed:"))
@@ -2067,7 +2074,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
           {nil, "Placed: where the shell places it"}
         ] do
       values = if placement, do: %{"placement" => placement}, else: %{}
-      lines = frame_row_lines("tincture:local.sheet-placed", values)
+      lines = frame_row_lines("t:local.sheet-placed", values)
 
       assert line in lines
       refute Enum.any?(lines, &(&1 =~ "canvas"))
@@ -2090,7 +2097,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
   end
 
   describe "a whole-number limit" do
-    # A component that asks for a memory bound: the limit the person lowers.
+    # A reagent that asks for a memory bound: the limit the person lowers.
     @ask 8_388_608
 
     setup %{conn: conn} do
@@ -2102,21 +2109,25 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       name = "sheet-cap-#{System.unique_integer([:positive])}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:catalyst), %{
-          name: name,
-          version: "0.1.0",
-          type: "catalyst",
-          description: "A component that asks for a memory bound",
-          manifest: Jason.encode!(%{"caps" => %{"limits" => %{"max_memory_bytes" => @ask}}})
-        })
+        Compendium.Registry.publish_bytes(
+          local,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: name,
+            version: "0.1.0",
+            description: "A reagent that asks for a memory bound",
+            manifest: Jason.encode!(%{"caps" => %{"limits" => %{"max_memory_bytes" => @ask}}})
+          },
+          unit_files: @wit
+        )
 
       context = :sys.get_state(view.pid).socket.assigns.context
-      {:ok, grant} = PrismWeb.SystemLayer.grant_prompt(context, "g-cap", "catalyst:local.#{name}")
+      {:ok, grant} = PrismWeb.SystemLayer.grant_prompt(context, "g-cap", "r:local.#{name}")
       send(view.pid, {:prompt, grant})
       render(view)
       render(view)
 
-      %{view: view, node: "catalyst:local.#{name}"}
+      %{view: view, node: "r:local.#{name}"}
     end
 
     defp lower(view, value) do
@@ -2190,14 +2201,18 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       {:ok, view, _html} = live_isolated(conn, PrismWeb.ConsentSheetComponentTest.Host)
       local = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
       name = "sheet-regrant-#{System.unique_integer([:positive])}"
-      ref = "reagent:local.#{name}"
+      ref = "r:local.#{name}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: name,
-          version: "0.1.0",
-          type: "reagent"
-        })
+        Compendium.Registry.publish_bytes(
+          local,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: name,
+            version: "0.1.0"
+          },
+          unit_files: @wit
+        )
 
       for name <- ["regrantsrv", "gonesrv"] do
         {:ok, _server} =
@@ -2318,7 +2333,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
     end
   end
 
-  describe "a component that names egress" do
+  describe "a reagent that names egress" do
     setup %{conn: conn} do
       user = test_user()
       conn = log_in_user(conn, user)
@@ -2329,16 +2344,20 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       caps = %{"egress" => %{"domains" => ["api.egress.example", "cdn.egress.example"]}}
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:catalyst), %{
-          name: name,
-          version: "0.1.0",
-          type: "catalyst",
-          description: "A component that names egress",
-          manifest: Jason.encode!(%{"caps" => caps})
-        })
+        Compendium.Registry.publish_bytes(
+          local,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: name,
+            version: "0.1.0",
+            description: "A reagent that names egress",
+            manifest: Jason.encode!(%{"caps" => caps})
+          },
+          unit_files: @wit
+        )
 
       context = :sys.get_state(view.pid).socket.assigns.context
-      node = "catalyst:local.#{name}"
+      node = "r:local.#{name}"
       {:ok, grant} = PrismWeb.SystemLayer.grant_prompt(context, "g-egress", node)
       send(view.pid, {:prompt, grant})
       render(view)
@@ -2361,7 +2380,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
   test "a grant for another need of the app's own calls lists the default and the account it " <>
          "removes, before the person confirms" do
-    ref = "tincture:local.sheet-other-need"
+    ref = "t:local.sheet-other-need"
     standing = %{"kind" => "standing", "until" => nil}
 
     row = fn name, slot ->
@@ -2459,7 +2478,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
   end
 
   describe "a key shared with the person" do
-    # Alice, signed in to her own athanor, grants a catalyst that has CYFR
+    # Alice, signed in to her own athanor, grants a reagent that has CYFR
     # attach an openai.com key; Terry, seated with her in Traders, shares
     # his with Traders, and it is the one key that can meet the need.
     setup %{conn: conn} do
@@ -2482,33 +2501,37 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       name = "sheet-shared-#{System.unique_integer([:positive])}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(local, Cyfr.Test.Guests.wasm(:catalyst), %{
-          name: name,
-          version: "0.1.0",
-          type: "catalyst",
-          description: "A catalyst calling the model with a key CYFR attaches",
-          manifest:
-            Jason.encode!(%{
-              "needs" => %{
-                "api_key" => %{
-                  "type" => "api_key:openai.com",
-                  "reason" => "to call the model",
-                  "fields" => ["OPENAI_API_KEY"],
-                  "required" => true,
-                  "hosts" => ["api.openai.com"],
-                  "attach" => %{
-                    "in" => "header",
-                    "name" => "Authorization",
-                    "template" => "Bearer {value}"
+        Compendium.Registry.publish_bytes(
+          local,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: name,
+            version: "0.1.0",
+            description: "A reagent calling the model with a key CYFR attaches",
+            manifest:
+              Jason.encode!(%{
+                "needs" => %{
+                  "api_key" => %{
+                    "type" => "api_key:openai.com",
+                    "reason" => "to call the model",
+                    "fields" => ["OPENAI_API_KEY"],
+                    "required" => true,
+                    "hosts" => ["api.openai.com"],
+                    "attach" => %{
+                      "in" => "header",
+                      "name" => "Authorization",
+                      "template" => "Bearer {value}"
+                    }
                   }
-                }
-              },
-              "caps" => %{"egress" => %{"domains" => ["api.openai.com"], "methods" => ["POST"]}}
-            })
-        })
+                },
+                "caps" => %{"egress" => %{"domains" => ["api.openai.com"], "methods" => ["POST"]}}
+              })
+          },
+          unit_files: @wit
+        )
 
       context = :sys.get_state(view.pid).socket.assigns.context
-      node = "catalyst:local.#{name}"
+      node = "r:local.#{name}"
       {:ok, grant} = PrismWeb.SystemLayer.grant_prompt(context, "g-shared", node)
       send(view.pid, {:prompt, grant})
       render(view)
@@ -2531,7 +2554,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
       assert ("#{node} uses Shared by Terry, a key shared with you, for its own calls: a " <>
                 "openai.com account, sent only to https://api.openai.com, methods POST, paths " <>
-                "/v1/. CYFR attaches the value and the component never holds it.") in sentences(
+                "/v1/. CYFR attaches the value and the reagent never holds it.") in sentences(
                html
              )
     end

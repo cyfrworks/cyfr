@@ -25,7 +25,7 @@
 //                    passkey; Shared by you reads both
 //   first_sign_in    Ana's first sign-in provisions her athanor: its
 //                    bootstrap binds Company AI's share on the openai
-//                    catalyst, the real loader admits the root with no run
+//                    reagent, the real loader admits the root with no run
 //                    started, a claim through the share is admitted and
 //                    counted, its row binding reads offered, and her vault's
 //                    Shared with you offers both, by the administrator's
@@ -101,10 +101,10 @@ const AI = {
   provider: "openai.com",
   hosts: "api.openai.com",
   methods: "POST GET",
-  paths: "/v1/chat/completions /v1/models",
+  paths: "/v1/responses /v1/models",
   person_daily: "3",
   key: `sk-company-ai-${randomBytes(12).toString("hex")}`,
-  url: "https://api.openai.com/v1/chat/completions",
+  url: "https://api.openai.com/v1/responses",
   method: "POST",
 };
 const MAIL = {
@@ -263,7 +263,7 @@ const ADMISSION = "the loader's admission of Ana's root named";
 const SIGN_IN = "the person's sign-in named";
 const ADMIN = "the administrator's sign-in named";
 const REQUESTED = "requested_digest, from the destination its form requested";
-const DERIVED = "derived_head, built by the owner's builders from the installed catalyst, the request and the share";
+const DERIVED = "derived_head, built by the owner's builders from the installed reagent, the request and the share";
 
 const FIELDS = {
   vault_entries: {
@@ -860,7 +860,7 @@ async function main() {
     // -----------------------------------------------------------------------
     // The administrator opens the door to newcomers, which admits Ana and
     // Bea when they are made; Ana's first sign-in binds the share of the
-    // key that fits the openai catalyst's need, Company AI's.
+    // key that fits the openai reagent's need, Company AI's.
     const allowed = [await door(admin, settings, "*", "allow")];
     ana = await ask({ op: "sign_in", name: "ana" });
     // The loader's decision on her root names the profile and consent it
@@ -881,10 +881,10 @@ async function main() {
     const shareBinding = await ask({ op: "row_binding", user_id: ana.user_id, share_id: ai.share });
     // The admission's whole answer: its profile and consent are the ids the
     // model takes; the node and activation digest it verified for the
-    // catalyst are the ones the bootstrap derives (the derived activation's
+    // reagent are the ones the bootstrap derives (the derived activation's
     // own text, never a stored one).
     const node = Object.entries(JSON.parse(derived.activation || "{}"))
-      .find(([ref]) => ref === "catalyst:local.openai" || ref.startsWith("catalyst:local.openai:")) || [];
+      .find(([ref]) => ref === "r:local.openai" || ref.startsWith("r:local.openai:")) || [];
     const admission = {
       admitted: true, profile_id: admitted.profile_id, consent_id: admitted.consent_id,
       node_ref: node[0], node_digest: node[1],
@@ -893,12 +893,12 @@ async function main() {
     await open(anaPage, pagePath(ana.segment, "/vault"));
     const shown = await sharedWithYou(anaPage);
     const anaHtml = await anaPage.content();
-    // Her first sign-in mints one profile of the catalyst, Ana's own owner
+    // Her first sign-in mints one profile of the reagent, Ana's own owner
     // default, active, headed by one consent: the bootstrap's first
     // revision, versionless, open and inert, made for Ana, with the policy
     // blob, its digest, the activation and the shape and commit digests the
     // bootstrap derives from the request, compared as stored text. The head holds one binding row, Company AI's
-    // share on the catalyst's own default slot, standing, at the digest
+    // share on the reagent's own default slot, standing, at the digest
     // Company AI's request implies; the share is used once by Ana, which
     // its entry's last use says; her vault offers both shares, each by the
     // administrator's name.
@@ -906,7 +906,7 @@ async function main() {
       profiles: [{
         id: admitted.profile_id,
         athanor_id: ana.athanor_id,
-        source_ref: "catalyst:local.openai",
+        source_ref: "r:local.openai",
         kind: "owner",
         label: "default",
         status: "active",
@@ -935,7 +935,7 @@ async function main() {
       rows: [{
         consent_id: admitted.consent_id,
         athanor_id: ana.athanor_id,
-        binding_key: "catalyst:local.openai|@ingress|default",
+        binding_key: "r:local.openai|@ingress|default",
         vault_entry_id: null,
         share_id: ai.share,
         via_label: null,

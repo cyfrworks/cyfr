@@ -3,11 +3,9 @@
 
 defmodule Compendium.Component do
   @moduledoc """
-  Public API for component operations.
-
-  Provides direct function calls for component inspection, blob retrieval,
-  and setup plan generation — eliminating the MCP dispatch overhead for
-  internal callers (e.g., the runtime's executor).
+  Public API for an entry: inspection, a reagent's bytes, and its setup
+  plan — direct calls for internal callers (the runtime's admission among
+  them) and the `entry` tool's inspect and setup_plan alike.
   """
 
   alias Sanctum.{Context, Refusals}
@@ -16,21 +14,27 @@ defmodule Compendium.Component do
   require Logger
 
   @doc """
-  Inspect a component by reference.
+  Inspect an entry by reference.
 
-  Resolves the reference, fetches component metadata, builds the canonical
-  component_ref, and enriches with dependency information.
+  Resolves the reference, reads the entry's row, names its canonical
+  reference, and adds its dependencies.
 
-  Returns `{:ok, component_map}` where the map includes:
-  - `"component_ref"` — canonical reference string
-  - `"type"` — component type
-  - `"resolved_from"` — original reference if it was resolved (e.g., versionless)
+  Returns `{:ok, entry}`, the row string-keyed, where the map includes:
+  - `"entry_ref"` — the canonical reference, its kind's letter first
+  - `"kind"` — the kind's letter (`Prima.ComponentRef.kinds/0`), or
+    `agent` for a grant source
+  - `"resolved_from"` — the reference asked for, when it was resolved
+    (e.g., versionless)
+  - `"functions"` — a reagent's functions document (`Prima.JsonForm`),
+    each function with its `"schema"`: the JSON Schemas of its arguments
+    and result (`%{"args" => schema, "result" => schema | nil}`), or nil
+    for a function whose types have no JSON form; nil for a tincture
   - dependency info when applicable
 
-  A stored manifest that does not decode, the component's own or an
-  installed dependency's, refuses the inspection as
-  `{:corrupt, {:manifest, ref}}`; a dependency the store cannot read
-  refuses it with the store's own error.
+  A stored manifest that does not decode, the entry's own or an installed
+  dependency's, refuses the inspection as `{:corrupt, {:manifest, ref}}`;
+  a dependency the store cannot read refuses it with the store's own
+  error.
   """
   @spec inspect_component(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   def inspect_component(%Context{} = ctx, reference) when is_binary(reference) do
@@ -45,8 +49,9 @@ defmodule Compendium.Component do
         result =
           component
           |> Map.new(fn {k, v} -> {to_string(k), v} end)
-          |> Map.put("component_ref", canonical)
-          |> Map.put("type", ref.type)
+          |> Map.put("entry_ref", canonical)
+          |> Map.put("kind", ref.kind)
+          |> Map.update("functions", nil, &with_schemas/1)
 
         result =
           if canonical != reference do
@@ -55,7 +60,7 @@ defmodule Compendium.Component do
             result
           end
 
-        if ref.type == Prima.AgentRef.type(),
+        if ref.kind == Prima.AgentRef.type(),
           do: {:ok, result},
           else: maybe_enrich_with_dependencies(ctx, component, result)
 
@@ -65,7 +70,7 @@ defmodule Compendium.Component do
   end
 
   @doc """
-  Get raw WASM bytes by content digest.
+  Get a reagent's raw WASM bytes by content digest.
 
   Returns raw binary bytes (no base64 encoding).
   """
@@ -78,10 +83,11 @@ defmodule Compendium.Component do
   end
 
   @doc """
-  Generate a setup plan for a component.
+  Generate a setup plan for an entry.
 
-  Returns the component's declared needs, its dependencies, the consent
-  section (when a profile exists), and overall readiness.
+  Returns `entry_ref`, the entry's `kind` and `description`, its declared
+  needs, its dependencies, the consent section (when a profile exists),
+  and overall readiness.
   """
   @spec setup_plan(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   def setup_plan(%Context{} = ctx, reference) when is_binary(reference) do
@@ -103,15 +109,15 @@ defmodule Compendium.Component do
 
     description = component.description || manifest["description"]
 
-    # A component answers "ready" from its consent, as a run would stand
+    # An entry answers "ready" from its consent, as a run would stand
     # on it (`Compendium.ConsentSetupPlan`).
     consent = Compendium.ConsentSetupPlan.section(ctx, canonical_ref, component)
 
     {:ok,
      %{
-       component_ref: canonical_ref,
+       entry_ref: canonical_ref,
        description: description,
-       type: ref.type,
+       kind: ref.kind,
        needs: needs,
        dependencies: deps,
        consent: consent,
@@ -120,15 +126,15 @@ defmodule Compendium.Component do
   end
 
   # ============================================================================
-  # Component Resolution — the one owner
+  # Entry Resolution — the one owner
   # ============================================================================
 
   @doc """
-  Resolve a component reference string into its registry row and a ref map
-  carrying the actually-resolved version — one registry lookup, whether
-  the ref is pinned (`Registry.get/5`) or versionless
-  (`Registry.get_latest/4`, whose row already carries the manifest).
-  A component the registry does not hold is
+  Resolve an entry's reference string into its registry row and a ref map
+  carrying the actually-resolved version — one registry lookup of the
+  reference's kind, whether the ref is pinned (`Registry.get/5`) or
+  versionless (`Registry.get_latest/4`, whose row already carries the
+  manifest). An entry the registry does not hold is
   `{:error, {:not_found, {:component, reference}}}`; a registry whose
   index has not caught up with its files is the declared refusal
   `{:error, :projection_unavailable}` (`Compendium.ProjectionReconciler`),
@@ -146,20 +152,20 @@ defmodule Compendium.Component do
              {:not_found, {:component, String.t()}} | :projection_unavailable | String.t()}
   def resolve_component(%Context{} = ctx, reference) do
     case parse_reference(reference) do
-      {:ok, namespace, name, version, type} ->
+      {:ok, namespace, name, version, kind} ->
         # One lookup either way: `get_latest/4` reads full rows (manifest
         # included), so a versionless ref needs no re-fetch.
         result =
           if version == nil do
-            Registry.get_latest(ctx, name, namespace, type)
+            Registry.get_latest(ctx, name, namespace, kind)
           else
-            Registry.get(ctx, name, version, namespace, type)
+            Registry.get(ctx, name, version, namespace, kind)
           end
 
         case result do
           {:ok, component} ->
             {:ok, component,
-             %{namespace: namespace, name: name, version: component.version, type: type}}
+             %{namespace: namespace, name: name, version: component.version, kind: kind}}
 
           {:error, :not_found} ->
             {:error, {:not_found, {:component, reference}}}
@@ -176,23 +182,22 @@ defmodule Compendium.Component do
     end
   end
 
-  # A component as a person names it: its name and the version asked for.
+  # An entry as a person names it: its name and the version asked for.
   defp named(name, nil), do: "#{name} (latest)"
   defp named(name, version), do: "#{name} #{version}"
 
-  # Parse a component reference — canonical (`type:namespace.name:version`)
-  # or the flexible short forms (`c:local.tool`) — into
-  # `{:ok, namespace, name, version, type}` for registry lookup. The one
-  # grammar for every resolver (`Prima.ComponentRef.normalize_flexible/1`,
-  # fields validated); the namespace doubles as the publisher filter, and
-  # version may be nil.
+  # Parse an entry's reference (`kind:namespace.name[:version]`, the kind
+  # its letter) into `{:ok, namespace, name, version, kind}` for registry
+  # lookup. The one grammar for every resolver
+  # (`Prima.ComponentRef.normalize_flexible/1`, fields validated); the
+  # namespace doubles as the publisher filter, and version may be nil.
   @spec parse_reference(term()) ::
           {:ok, String.t(), String.t(), String.t() | nil, String.t() | nil}
           | {:error, String.t()}
   defp parse_reference(reference) when is_binary(reference) do
     case Prima.ComponentRef.normalize_flexible(reference) do
-      {:ok, %Prima.ComponentRef{type: type, namespace: namespace, name: name, version: version}} ->
-        {:ok, namespace, name, version, type}
+      {:ok, %Prima.ComponentRef{kind: kind, namespace: namespace, name: name, version: version}} ->
+        {:ok, namespace, name, version, kind}
 
       {:error, reason} ->
         {:error, "Invalid reference format: #{reference}. #{reason}"}
@@ -205,19 +210,34 @@ defmodule Compendium.Component do
   # as "": its canonical ref is the versionless form.
   defp canonical_ref(ref) do
     Prima.ComponentRef.to_string(%Prima.ComponentRef{
-      type: ref.type,
+      kind: ref.kind,
       namespace: ref.namespace,
       name: ref.name,
       version: if(ref.version == "", do: nil, else: ref.version)
     })
   end
 
+  # Each function of a reagent's functions document with the JSON Schemas
+  # of its arguments and result (`Prima.JsonForm.schema/1`), nil for one
+  # whose types have no JSON form: a JSON caller cannot call it, a reagent
+  # that embeds it can. A tincture's row has no functions.
+  defp with_schemas(functions) when is_list(functions) do
+    Enum.map(functions, fn function ->
+      case Prima.JsonForm.schema(function) do
+        {:ok, schema} -> Map.put(function, "schema", schema)
+        {:error, :no_json_form} -> Map.put(function, "schema", nil)
+      end
+    end)
+  end
+
+  defp with_schemas(nil), do: nil
+
   # ============================================================================
   # Private — Dependency Enrichment
   # ============================================================================
 
   defp maybe_enrich_with_dependencies(ctx, component, result) do
-    with {:ok, manifest} <- decode_manifest(component.manifest, result["component_ref"]),
+    with {:ok, manifest} <- decode_manifest(component.manifest, result["entry_ref"]),
          do: enrich_with_dependencies(ctx, component.id, manifest, result)
   end
 
@@ -270,8 +290,8 @@ defmodule Compendium.Component do
   end
 
   # A stored manifest that does not decode is damage: the read refuses it
-  # rather than read a component that declares nothing. The line names the
-  # component, never the manifest's bytes.
+  # rather than read an entry that declares nothing. The line names the
+  # entry, never the manifest's bytes.
   defp decode_manifest(value, ref) do
     case Prima.Manifest.decode_strict(value) do
       {:ok, manifest} ->

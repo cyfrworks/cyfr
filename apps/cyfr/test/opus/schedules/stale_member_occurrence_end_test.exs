@@ -182,8 +182,8 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
         athanor_id: ctx.athanor_id,
         name: "end-fence-#{System.unique_integer([:positive])}",
         cron_expression: "30 * * * *",
-        reference: "reagent:local.test:1.0.0",
-        resolved_reference: "reagent:local.test:1.0.0",
+        reference: "r:local.test:1.0.0",
+        resolved_reference: "r:local.test:1.0.0",
         profile_id: "prof_test",
         next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
         cap: 1_000

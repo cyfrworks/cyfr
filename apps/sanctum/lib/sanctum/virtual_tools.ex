@@ -6,14 +6,14 @@ defmodule Sanctum.VirtualTools do
   The one declaration of the assistant's virtual tools — `files`,
   `storage`, `http` and `request_setup`.
 
-  A virtual tool is dispatched inside the formula, not through the
-  operation table, so its declaration lives here rather than in a
-  provider. Per family: its title, its description and the catalyst it
-  runs on (`nil` for `request_setup`, a UI event). Per action:
+  A virtual tool is dispatched by the assistant's hands (`Aqua.Hands`),
+  not through the operation table, so its declaration lives here rather
+  than in a provider. Per family: its title, its description and the
+  reagent it runs on (`nil` for `request_setup`, a UI event). Per action:
 
     * **kind** — `:read`, `:write`, `:execute`, `:destructive` or `:external`;
     * **planes** — always `[:in_chain]`: no ingress reaches a virtual
-      action from outside a running formula;
+      action from outside a running chain;
     * **recovery** — `:replay_safe` on a read reviewed as safe to
       re-dispatch after an uncertain recovery;
     * **resource** — on a `files` action, the argument naming the path it
@@ -49,14 +49,14 @@ defmodule Sanctum.VirtualTools do
           actions: %{String.t() => action()}
         }
 
-  @files_catalyst "catalyst:local.files"
-  @http_catalyst "catalyst:local.http"
+  @files_catalyst "r:local.files"
+  @http_catalyst "r:local.http"
   @files_path {"path", :storage_path}
 
   @table %{
     "files" => %{
       title: "Files",
-      description: "Athanor file ops. Wraps catalyst:local.files.",
+      description: "Athanor file ops. Wraps r:local.files.",
       catalyst: @files_catalyst,
       actions: %{
         "read" => %{
@@ -96,7 +96,7 @@ defmodule Sanctum.VirtualTools do
     },
     "storage" => %{
       title: "Storage",
-      description: "Persistent k/v under data/storage/. Wraps catalyst:local.files.",
+      description: "Persistent k/v under data/storage/. Wraps r:local.files.",
       catalyst: @files_catalyst,
       actions: %{
         "read" => %{kind: :read, planes: [:in_chain], recovery: :replay_safe},
@@ -107,7 +107,7 @@ defmodule Sanctum.VirtualTools do
     },
     "http" => %{
       title: "HTTP",
-      description: "Outbound HTTP. Wraps catalyst:local.http.",
+      description: "Outbound HTTP. Wraps r:local.http.",
       catalyst: @http_catalyst,
       actions: %{
         "read" => %{kind: :read, planes: [:in_chain]},
@@ -124,7 +124,7 @@ defmodule Sanctum.VirtualTools do
     },
     "request_setup" => %{
       title: "Setup form",
-      description: "Open the inline setup form for a component needing credentials.",
+      description: "Open the inline setup form for a reagent needing credentials.",
       catalyst: nil,
       actions: %{"open" => %{kind: :write, planes: [:in_chain]}}
     }
@@ -144,8 +144,8 @@ defmodule Sanctum.VirtualTools do
   def tool?(_tool), do: false
 
   @doc """
-  The catalyst a virtual tool family runs on (`"files"` and `"storage"`
-  on the files catalyst, `"http"` on the http catalyst), or nil for a
+  The reagent a virtual tool family runs on (`"files"` and `"storage"`
+  on the files reagent, `"http"` on the http reagent), or nil for a
   family that is not a virtual tool or runs on none.
   """
   @spec catalyst_for(term()) :: String.t() | nil
@@ -158,7 +158,7 @@ defmodule Sanctum.VirtualTools do
 
   def catalyst_for(_tool), do: nil
 
-  @doc "Every catalyst a virtual tool family runs on, name-level, sorted and once each."
+  @doc "Every reagent a virtual tool family runs on, name-level, sorted and once each."
   @spec catalysts() :: [String.t()]
   def catalysts do
     @table

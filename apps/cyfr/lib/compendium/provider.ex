@@ -3,7 +3,7 @@
 
 defmodule Compendium.Provider do
   @moduledoc """
-  The Compendium MCP tool provider: the `component`, `aqua` and `registry`
+  The Compendium MCP tool provider: the `entry`, `aqua` and `registry`
   tools, each with its actions declared by its tool module
   (`Compendium.Providers.Component`, `Compendium.Providers.Aqua`,
   `Compendium.Providers.Registry`, `definition/0`), and the
@@ -118,31 +118,31 @@ defmodule Compendium.Provider do
 
   @doc """
   Returns Compendium resource templates (RFC 6570 URI templates). A read
-  of either is the `component.read_resource` operation, admitted by the
-  gate under `:component_read`.
+  of either is the `entry.read_resource` operation, admitted by the
+  gate under `:entry_read`.
   """
   @impl true
   def resource_templates do
     [
       %{
-        uriTemplate: "compendium://components/{reference}",
-        name: "Component Metadata",
-        description: "Component metadata by OCI reference",
+        uriTemplate: "compendium://entries/{reference}",
+        name: "Entry Metadata",
+        description: "An entry's metadata by its reference (r: a reagent, t: a tincture)",
         mimeType: Prima.MediaType.json()
       },
       %{
         uriTemplate: "compendium://assets/{reference}/{path}",
-        name: "Component Assets",
-        description: "Static assets from components",
+        name: "Entry Assets",
+        description: "Static assets from entries",
         mimeType: Prima.MediaType.binary()
       }
     ]
   end
 
-  # The gate admitted the read (authenticated, `:component_read`, the
+  # The gate admitted the read (authenticated, `:entry_read`, the
   # external plane); what is left is the domain's own tenant and asset
   # semantics, answered under the caller's context.
-  defp read_resource(%Context{} = ctx, "compendium://components/" <> reference),
+  defp read_resource(%Context{} = ctx, "compendium://entries/" <> reference),
     do: read_component_metadata(ctx, reference)
 
   defp read_resource(%Context{} = ctx, "compendium://assets/" <> rest),
@@ -156,7 +156,7 @@ defmodule Compendium.Provider do
       {:ok, component, _ref} ->
         case Jason.encode(component) do
           {:ok, json} -> {:ok, %{content: json, mimeType: Prima.MediaType.json()}}
-          {:error, _} -> {:error, "Failed to encode component as JSON"}
+          {:error, _} -> {:error, "Failed to encode the entry as JSON"}
         end
 
       {:error, reason} ->
@@ -175,7 +175,7 @@ defmodule Compendium.Provider do
              {:ok, _component, ref} <- Compendium.Component.resolve_component(ctx, reference) do
           asset_path =
             Compendium.ComponentPath.version_dir(
-              ref.type,
+              ref.kind,
               ref.namespace,
               ref.name,
               ref.version
@@ -225,9 +225,9 @@ defmodule Compendium.Provider do
   end
 
   @doc """
-  The streams the component domain offers, each declared beside its
-  operations: the athanor's installed components as a canvas reads them
-  (`components.changes`).
+  The streams the Compendium offers, each declared beside its operations:
+  the athanor's installed entries as a canvas reads them
+  (`entries.changes`).
   """
   @impl true
   def streams, do: Compendium.Providers.Component.streams()
@@ -237,17 +237,17 @@ defmodule Compendium.Provider do
   # ============================================================================
 
   @impl true
-  def handle("component", ctx, %{"action" => "read_resource"} = args),
-    do: ctx |> read_resource(args["uri"]) |> index("Component index")
+  def handle("entry", ctx, %{"action" => "read_resource"} = args),
+    do: ctx |> read_resource(args["uri"]) |> index("Entry index")
 
-  def handle("component", ctx, args),
-    do: ctx |> Compendium.Providers.Component.handle(args) |> index("Component index")
+  def handle("entry", ctx, args),
+    do: ctx |> Compendium.Providers.Component.handle(args) |> index("Entry index")
 
   def handle("aqua", ctx, args),
     do: ctx |> Compendium.Providers.Aqua.handle(args) |> index("Agent index")
 
   def handle("registry", ctx, args),
-    do: ctx |> Compendium.Providers.Registry.handle(args) |> index("Component index")
+    do: ctx |> Compendium.Providers.Registry.handle(args) |> index("Entry index")
 
   # A projection the tree has moved past, answered by a facade the tool
   # reached without saying so itself: unavailable, in the surface's words.

@@ -115,7 +115,7 @@ defmodule Prima.TinctureWireTest do
 
     test "its path, bounds and close codes are the fixture's" do
       c = connection()
-      assert c["paths"]["app"] == TinctureWire.socket_path()
+      assert c["paths"]["tincture"] == TinctureWire.socket_path()
       assert c["max_subscriptions"] == TinctureWire.max_subscriptions()
       assert c["max_message_bytes"] == TinctureWire.max_message_bytes()
       assert c["idle_ms"] == TinctureWire.idle_ms()

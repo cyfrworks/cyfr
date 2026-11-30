@@ -86,13 +86,13 @@ defmodule Sanctum.Gate.ReplaySafeAuditTest do
              # browser setting, read again.
              "browser.read",
              "browser.status",
-             "component.inspect",
-             "component.list",
-             # The four declared resource reads: a resource read is always
-             # replay-safe (`Prima.Operation.validate!/1`).
-             "component.read_resource",
              # Who is in the crew, read again, changes nothing.
              "crew.list",
+             "entry.inspect",
+             "entry.list",
+             # The four declared resource reads: a resource read is always
+             # replay-safe (`Prima.Operation.validate!/1`).
+             "entry.read_resource",
              "execution.read_resource",
              "notes.list",
              "notes.read",
@@ -104,7 +104,7 @@ defmodule Sanctum.Gate.ReplaySafeAuditTest do
              "program.wait",
              "resource.read",
              "session.read_resource",
-             # A component's own source, read: re-reading it after an unknown
+             # An entry's own source, read: re-reading it after an unknown
              # outcome tells the model what is there now, and changes nothing.
              "source.grep",
              "source.read",
