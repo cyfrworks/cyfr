@@ -73,7 +73,7 @@ defmodule Compendium.OCI.ClientTest do
   # be described to the registry: the push is the person's to mend, refused
   # as an invalid argument before anything is sent, never an internal error.
   describe "a push of a reagent without its WIT folder" do
-    setup :start_registry
+    setup {RegistryStub, :start}
 
     test "is refused wit_invalid, an invalid argument, and sends nothing", ctx do
       %{registry: registry, a: a, agent: agent} = ctx
