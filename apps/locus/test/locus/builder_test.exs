@@ -117,14 +117,17 @@ defmodule Locus.BuilderTest do
   end
 
   # A stand-in toolchain on a PATH of its own: `cargo`, and a `rustc`
-  # that names `libdir` as the target's library directory.
+  # that names `libdir` as the target's library directory (or runs the
+  # body given for it).
   defp stub_rust!(libdir, tools \\ ~w(cargo rustc)) do
     dir = Path.join(System.tmp_dir!(), "stub-rust-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     on_exit(fn -> File.rm_rf!(dir) end)
 
+    rustc = if is_tuple(libdir), do: elem(libdir, 1), else: "echo #{libdir}"
+
     for tool <- tools do
-      body = if tool == "rustc", do: "echo #{libdir}", else: "exit 0"
+      body = if tool == "rustc", do: rustc, else: "exit 0"
       File.write!(Path.join(dir, tool), "#!/bin/sh\n#{body}\n")
       File.chmod!(Path.join(dir, tool), 0o755)
     end
@@ -166,6 +169,37 @@ defmodule Locus.BuilderTest do
       refute Builder.available_toolchains().rust.available
 
       stub_rust!(libdir, ~w(cargo))
+      refute Builder.available_toolchains().rust.available
+    end
+
+    test "rust's target is asked of the default toolchain, whatever directory holds TMPDIR" do
+      libdir = Path.join(System.tmp_dir!(), "stub-libdir-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(libdir)
+      on_exit(fn -> File.rm_rf!(libdir) end)
+
+      # A rustc as rustup answers: a rust-toolchain.toml in its working
+      # directory or an ancestor selects a toolchain with the target, and
+      # the default has none.
+      stub_rust!(
+        {:script,
+         """
+         d=$PWD
+         while :; do
+           if [ -f "$d/rust-toolchain.toml" ]; then echo #{libdir}; exit 0; fi
+           [ "$d" = / ] && break
+           d=${d%/*}
+           [ -n "$d" ] || d=/
+         done
+         echo /nonexistent/wasm32-wasip2/lib
+         """}
+      )
+
+      chosen = Path.join(System.tmp_dir!(), "chosen-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(Path.join(chosen, "tmp"))
+      on_exit(fn -> File.rm_rf!(chosen) end)
+      File.write!(Path.join(chosen, "rust-toolchain.toml"), "[toolchain]\nchannel = \"stub\"\n")
+      Prima.Test.Env.put_system_env("TMPDIR", Path.join(chosen, "tmp"))
+
       refute Builder.available_toolchains().rust.available
     end
 

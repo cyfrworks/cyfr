@@ -352,8 +352,10 @@ defmodule Locus.Builder do
   @doc """
   Whether a build of the language can run here. For Rust: `cargo` and
   `rustc` on PATH, and the `wasm32-wasip2` target in the toolchain a build
-  takes, rustup's default, which a build runs outside any checkout's
-  `rust-toolchain.toml` to and with no `RUSTUP_TOOLCHAIN` of this node's.
+  takes, rustup's default: a build's home is under no directory that
+  chooses its toolchain, and it gets no `RUSTUP_TOOLCHAIN` of this node's.
+  The target is asked for from `/`, where no `rust-toolchain.toml` of a
+  directory or its ancestors can choose another compiler.
   The suites' `:requires_rust` tests run where this answers true.
   """
   @spec toolchain_available?(atom()) :: boolean()
@@ -362,7 +364,7 @@ defmodule Locus.Builder do
          rustc when is_binary(rustc) <- System.find_executable("rustc"),
          {libdir, 0} <-
            System.cmd(rustc, ["--print", "target-libdir", "--target", "wasm32-wasip2"],
-             cd: System.tmp_dir!(),
+             cd: "/",
              env: [{"RUSTUP_TOOLCHAIN", nil} | Map.to_list(toolchain_env())]
            ) do
       File.dir?(String.trim(libdir))
