@@ -3,7 +3,7 @@
 
 defmodule Prima.Manifest.SeedManifestsTest do
   @moduledoc """
-  Every manifest CYFR ships under `seed/components/` parses under the one
+  Every manifest CYFR ships under `seed/entries/` parses under the one
   manifest grammar, attaching and disclosing included: a shipped version
   is immutable, so a need its manifest declares without `attach` is read
   as disclose-only by that same grammar, and no shipped manifest is
@@ -15,7 +15,7 @@ defmodule Prima.Manifest.SeedManifestsTest do
   alias Prima.Manifest
   alias Prima.Manifest.{Caps, Needs, Provides}
 
-  @seed Path.expand("../../../../../seed/components", __DIR__)
+  @seed Path.expand("../../../../../seed/entries", __DIR__)
   @manifests @seed |> Path.join("**/cyfr-manifest.json") |> Path.wildcard() |> Enum.sort()
 
   for path <- @manifests, do: @external_resource(path)
@@ -26,7 +26,7 @@ defmodule Prima.Manifest.SeedManifestsTest do
 
   test "the seed holds the shipped manifests" do
     assert length(@manifests) >= 13
-    assert Enum.any?(@manifests, &String.contains?(&1, "/catalysts/local/openai/"))
+    assert Enum.any?(@manifests, &String.contains?(&1, "/local/r/openai/"))
   end
 
   for path <- @manifests do
