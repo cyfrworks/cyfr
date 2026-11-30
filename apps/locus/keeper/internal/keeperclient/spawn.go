@@ -145,6 +145,7 @@ type Spawn struct {
 	exit           *Event
 	controlOpen    bool
 	relayOpen      bool
+	stdinEnded     bool // EndStdin's frame is queued: no stdin write follows it
 	pending        []*write
 	waiting        int
 	writes         chan *write
@@ -155,6 +156,7 @@ type write struct {
 	ctx    context.Context
 	stream byte
 	frames [][]byte
+	ends   bool       // the zero-length stdin frame, after which no stdin write is taken
 	done   chan error // nil for the client's own
 }
 
@@ -291,6 +293,25 @@ func (s *Spawn) Write(ctx context.Context, stream byte, data []byte) error {
 	}
 }
 
+// EndStdin ends the spawn's standard input with a zero-length stdin frame,
+// written after every write queued before it, and answered as Write is:
+// once its writer wrote it or the write failed, or when ctx ends. No stdin
+// write is taken after it.
+func (s *Spawn) EndStdin(ctx context.Context) error {
+	defer fatal("Spawn.EndStdin")
+	f, _ := frame.Append(nil, frame.StreamStdin, nil)
+	w := &write{ctx: ctx, stream: frame.StreamStdin, frames: [][]byte{f}, ends: true, done: make(chan error, 1)}
+	if err := s.queue(w); err != nil {
+		return err
+	}
+	select {
+	case err := <-w.done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // CloseRelay ends the relay stream with a zero-length frame: no relay
 // write is taken after it, and the relay's own end of the stream is not
 // heard.
@@ -318,6 +339,8 @@ func (s *Spawn) queue(w *write) error {
 		return closed
 	case w.stream == frame.StreamRelay && (s.conn == nil || !s.relayOpen):
 		return closed
+	case w.stream == frame.StreamStdin && s.stdinEnded:
+		return closed
 	case w.stream != frame.StreamStdin && w.stream != frame.StreamControl && w.stream != frame.StreamRelay:
 		return frame.ErrUnknownStream
 	case s.attachedOnce && s.conn == nil:
@@ -326,6 +349,9 @@ func (s *Spawn) queue(w *write) error {
 		return ErrBusy
 	}
 	s.waiting++
+	if w.ends {
+		s.stdinEnded = true
+	}
 	if s.conn == nil {
 		s.pending = append(s.pending, w)
 		return nil
@@ -590,7 +616,11 @@ func (s *Spawn) writeLoop(conn net.Conn, writes <-chan *write, stop <-chan struc
 			if err != nil && err != errNotWritten {
 				s.breakConn(conn)
 				if w.stream == frame.StreamStdin {
-					err = ErrStdinClosed
+					// The cause is kept under ErrStdinClosed: a frame the
+					// relay did not take within WriteBound is
+					// os.ErrDeadlineExceeded, which a relay that ended,
+					// its spawn gone, is not.
+					err = fmt.Errorf("%w: %w", ErrStdinClosed, err)
 				} else {
 					err = fmt.Errorf("keeperclient: a write to the spawn's relay failed: %w", err)
 				}
