@@ -28,8 +28,10 @@ struct Fixtures {
     vector: Json,
 }
 
-/// The vector, its numbers read as their text (`arbitrary_precision`),
-/// and the components compiled once.
+/// The vector, read by the runner's own reader so that its numbers keep
+/// their text (`arbitrary_precision`) and an object whose member is named
+/// as serde_json names a number stays an object, and the components
+/// compiled once.
 static FIXTURES: LazyLock<Fixtures> = LazyLock::new(|| {
     let dir = env!("CARGO_MANIFEST_DIR");
     let mut config = Config::new();
@@ -53,10 +55,17 @@ static FIXTURES: LazyLock<Fixtures> = LazyLock::new(|| {
         types: load("types"),
         files: load("files"),
         shapes: load("shapes"),
-        vector: serde_json::from_str(&text).expect("vector parses"),
+        vector: read_json(&text),
         engine,
     }
 });
+
+/// `text`'s JSON value as the runner reads a document.
+fn read_json(text: &str) -> Json {
+    cyfr_runner::wire::read(text.as_bytes())
+        .expect("the text is JSON")
+        .take_value()
+}
 
 fn find(component: &Component, name: &str) -> Result<Export, Fault> {
     boundary::find(&FIXTURES.engine, component, name)
@@ -197,7 +206,7 @@ fn every_types_case_reads_writes_and_refuses_as_the_vector_says() {
             assert!(same(&vals[0], value), "{wit} {args}: {:?}", vals[0]);
             let out = boundary::result(&export, &vals, usize::MAX).expect("writes");
             let expected = accept.get("out").unwrap_or(json);
-            let written: Json = serde_json::from_str(&out).expect("the result is JSON");
+            let written = read_json(&out);
             // Numbers compare by their text: 1000.0 is not 1000 or 1e3.
             assert_eq!(&written, expected, "{wit} {args} wrote {out}");
         }
@@ -499,7 +508,6 @@ fn the_call_document_is_two_members_each_once() {
         r#"{"function":"t0","args":null}"#,
         r#"{"function":"t0","args":1.5}"#,
         r#"{"function":"t0","args":"v"}"#,
-        r#"{"function":"t0","args":{"$serde_json::private::Number":"1"}}"#,
         r#"[]"#,
         r#"1.5"#,
         r#"null"#,
@@ -519,6 +527,16 @@ fn the_call_document_is_two_members_each_once() {
     assert_eq!(boundary::function_name(doc.as_bytes()).as_deref(), Ok("t0"));
     let vals = boundary::arguments(&bool_, doc.as_bytes(), u64::MAX).expect("builds");
     assert!(matches!(vals[..], [Val::Bool(false)]));
+    // A member named as the parser names a number is a member like any
+    // other: the call's function reads, and the member is no parameter.
+    let doc = r#"{"function":"t0","args":{"$serde_json::private::Number":"1"}}"#;
+    assert_eq!(boundary::function_name(doc.as_bytes()).as_deref(), Ok("t0"));
+    let fault = boundary::arguments(&bool_, doc.as_bytes(), u64::MAX).expect_err(doc);
+    assert_eq!(
+        (fault.kind, fault.path.as_str()),
+        (FaultKind::Invalid, "/$serde_json::private::Number"),
+        "{fault:?}"
+    );
 }
 
 #[test]

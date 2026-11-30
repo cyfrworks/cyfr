@@ -59,10 +59,24 @@
 use std::fmt::{self, Write as _};
 
 use base64::Engine as _;
+use base64::alphabet;
+use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use wasmtime::Engine;
 use wasmtime::component::types::{ComponentFunc, ComponentItem, Flags, OptionType, Tuple, Type};
 use wasmtime::component::{Component, ComponentExportIndex, Val};
+
+/// Standard base64 as the JSON form reads a `list<u8>`
+/// (`tests/fixtures/json_form.json`): its padding required and bits past
+/// the last byte refused, so only each byte string's canonical spelling
+/// reads. The control and relay wires' reader ignores those bits, as
+/// Prima's decoder of theirs does (`crate::wire::BASE64`).
+const BASE64: GeneralPurpose = GeneralPurpose::new(
+    &alphabet::STANDARD,
+    GeneralPurposeConfig::new()
+        .with_decode_padding_mode(DecodePaddingMode::RequireCanonical)
+        .with_decode_allow_trailing_bits(false),
+);
 
 /// The bytes a value's slot takes: `size_of::<Val>()`.
 pub const VAL_BYTES: u64 = 48;
@@ -85,11 +99,6 @@ const _: () = assert!(size_of::<u32>() as u64 == COUNT_BYTES);
 /// The member name under which the parser, keeping each number's text,
 /// hands a number over as a one-member map.
 const NUMBER: &str = "$serde_json::private::Number";
-
-/// Standard base64 with its padding, as every body crosses
-/// (`crate::wire`): the padding is required, and bits past the last byte
-/// are ignored.
-use crate::wire::BASE64;
 
 /// A function a component exports, found by its canonical name.
 #[derive(Clone, Debug)]
@@ -850,8 +859,12 @@ impl<'de> Visitor<'de> for SkipArgs<'_, '_> {
         let mut first = true;
         while let Some(key) = map.next_key_seed(KeySeed { find: &any })? {
             if first && matches!(key, Key::Number) {
-                map.next_value_seed(NumberText { cx: &mut *self.cx })?;
-                return Err(self.cx.refuse(ARGS));
+                // A number, or a caller's member of the marker's name.
+                if map.next_value_seed(NumberText)?.is_some() {
+                    return Err(self.cx.refuse(ARGS));
+                }
+                first = false;
+                continue;
             }
             first = false;
             map.next_value::<IgnoredAny>()?;
@@ -903,8 +916,11 @@ impl<'de> Visitor<'de> for Args<'_, '_, '_> {
         let (params, cx) = (self.params, self.cx);
         let find = |key: &str| params.iter().position(|(name, _)| *name == key);
         let first = map.next_key_seed(KeySeed { find: &find })?;
-        if let Some(Key::Number) = first {
-            map.next_value_seed(NumberText { cx: &mut *cx })?;
+        // A number, or a caller's member of the marker's name, which
+        // `members` refuses as no parameter's.
+        if let Some(Key::Number) = first
+            && map.next_value_seed(NumberText)?.is_some()
+        {
             return Err(cx.refuse(ARGS));
         }
         cx.hold(VAL_BYTES.saturating_mul(params.len() as u64))?;
@@ -964,46 +980,60 @@ impl<'de, F: Fn(&str) -> Option<usize>> Visitor<'de> for KeySeed<F> {
 }
 
 /// The value under the parser's number marker: the number's text, which
-/// the parser hands over as an owned `String`. Any other value is a
-/// caller's object with a member of that name, which no type takes.
-struct NumberText<'c, 'a> {
-    cx: &'c mut Cx<'a>,
-}
+/// the parser hands over as an owned `String`, or none for any other
+/// value: a caller's object with a member of that name, which is a member
+/// like any other (`json_form.json`), read past here so that its object
+/// is refused as its type refuses one.
+struct NumberText;
 
-const MARKER: &str = "an object may have no member named $serde_json::private::Number";
+impl<'de> DeserializeSeed<'de> for NumberText {
+    type Value = Option<String>;
 
-impl<'de> DeserializeSeed<'de> for NumberText<'_, '_> {
-    type Value = String;
-
-    fn deserialize<D: Deserializer<'de>>(self, parser: D) -> Result<String, D::Error> {
+    fn deserialize<D: Deserializer<'de>>(self, parser: D) -> Result<Option<String>, D::Error> {
         parser.deserialize_any(self)
     }
 }
 
-impl<'de> Visitor<'de> for NumberText<'_, '_> {
-    type Value = String;
+impl<'de> Visitor<'de> for NumberText {
+    type Value = Option<String>;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("a number's text")
     }
 
-    fn visit_string<E: de::Error>(self, text: String) -> Result<String, E> {
-        Ok(text)
+    fn visit_string<E: de::Error>(self, text: String) -> Result<Option<String>, E> {
+        Ok(Some(text))
     }
 
-    fn visit_str<E: de::Error>(self, _: &str) -> Result<String, E> {
-        Err(self.cx.refuse(MARKER))
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Option<String>, E> {
+        Ok(None)
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, _: A) -> Result<String, A::Error> {
-        Err(self.cx.refuse(MARKER))
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Option<String>, A::Error> {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(None)
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(self, _: A) -> Result<String, A::Error> {
-        Err(self.cx.refuse(MARKER))
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Option<String>, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(None)
     }
 
-    refuse_scalars!(MARKER);
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Option<String>, E> {
+        Ok(None)
+    }
+
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Option<String>, E> {
+        Ok(None)
+    }
+
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Option<String>, E> {
+        Ok(None)
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Option<String>, E> {
+        Ok(None)
+    }
 }
 
 /// Where values are put by their member's place: a parameter list or a
@@ -1283,8 +1313,11 @@ impl<'c, 'a> Value<'_, 'c, 'a> {
         let (ty, cx) = (self.ty, self.cx);
         let find = |key: &str| fields.iter().position(|(name, _)| *name == key);
         let first = map.next_key_seed(KeySeed { find: &find })?;
-        if let Some(Key::Number) = first {
-            map.next_value_seed(NumberText { cx: &mut *cx })?;
+        // A number, or a caller's member of the marker's name, which
+        // `members` refuses as no field's.
+        if let Some(Key::Number) = first
+            && map.next_value_seed(NumberText)?.is_some()
+        {
             return Err(cx.refuse(rule(ty)));
         }
         let names: u64 = fields.iter().map(|(name, _)| name.len() as u64).sum();
@@ -1314,11 +1347,10 @@ impl<'c, 'a> Value<'_, 'c, 'a> {
         let find = |key: &str| cases.iter().position(|(name, _)| *name == key);
         let index = match map.next_key_seed(KeySeed { find: &find })? {
             Some(Key::Known(index)) => index,
-            Some(Key::Number) => {
-                map.next_value_seed(NumberText { cx: &mut *cx })?;
+            Some(Key::Number) if map.next_value_seed(NumberText)?.is_some() => {
                 return Err(cx.refuse(rule(ty)));
             }
-            Some(Key::Other(_)) => {
+            Some(Key::Other(_) | Key::Number) => {
                 let what = if named { "the variant" } else { "a result" };
                 return Err(cx.refuse(format!("{what} has no such case; {}", rule(ty))));
             }
@@ -1368,10 +1400,10 @@ impl<'c, 'a> Value<'_, 'c, 'a> {
         };
         match map.next_key_seed(KeySeed { find: &find })? {
             Some(Key::Known(_)) => {}
-            Some(Key::Number) => {
-                map.next_value_seed(NumberText { cx: &mut *cx })?;
+            Some(Key::Number) if map.next_value_seed(NumberText)?.is_some() => {
                 return Err(cx.refuse(rule(ty)));
             }
+            Some(Key::Number) => return Err(other(cx, Key::Other(NUMBER.to_owned()))),
             Some(key @ Key::Other(_)) => return Err(other(cx, key)),
             None => {
                 cx.trail.push(Seg::Name("some".to_owned()));
@@ -1538,7 +1570,11 @@ impl<'de> Visitor<'de> for Value<'_, '_, '_> {
                 let Some(Key::Number) = map.next_key_seed(KeySeed { find: &none })? else {
                     return Err(cx.refuse(rule(ty)));
                 };
-                let text = map.next_value_seed(NumberText { cx: &mut *cx })?;
+                // A caller's object of the marker's name is an object, which
+                // the type takes none of.
+                let Some(text) = map.next_value_seed(NumberText)? else {
+                    return Err(cx.refuse(rule(ty)));
+                };
                 let text_bytes = text.capacity() as u64;
                 cx.hold_temp(text_bytes)?;
                 let value = Value { ty, cx: &mut *cx }.number(Num::Text(text));

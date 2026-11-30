@@ -1317,14 +1317,18 @@ fn a_renewal_answered_lost_for_a_child_stops_it_and_its_children_and_its_parent_
     let mut service = Service::start();
     let inner = json!({"ops": [{"sleep": 110_000}]});
     let middle_ops = json!({"ops": [run("in-turn", &inner)]});
+    // Each on a node whose timeout outlasts a lease tick, since a sleep
+    // waits at most its node's timeout.
+    let node = json!({"timeout": "2m"});
     let mut job = probe(
         "in-turn",
         json!({"ops": [run("in-turn", &middle_ops), {"sleep": 1}]}),
-    );
+    )
+    .bound(node.clone());
     job.timeout_ms = 120_000;
-    let mut middle = child(&job, "in-turn", middle_ops);
+    let mut middle = child(&job, "in-turn", middle_ops).bound(node.clone());
     middle.timeout_ms = 120_000;
-    let mut grandchild = child(&job, "in-turn", inner);
+    let mut grandchild = child(&job, "in-turn", inner).bound(node);
     grandchild.timeout_ms = 120_000;
     let lost = middle.attempt.clone();
     let mut admit = admitting(vec![middle.clone(), grandchild.clone()]);
