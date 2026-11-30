@@ -710,10 +710,14 @@ defmodule Sanctum.Webhook do
   @doc """
   Decode the stored JSON `args_template` to a map: the arguments a
   delivery's call carries, read by the webhook controller at dispatch.
+  A template naming the delivery's parameter is refused
+  `:delivery_param_in_template`, as creation refuses it, so a row written
+  past creation never has a template field stand in for the delivery.
   """
   @spec decode_args_template(String.t()) :: {:ok, map()} | {:error, atom()}
   def decode_args_template(json) when is_binary(json) do
     case Jason.decode(json) do
+      {:ok, %{@delivery_param => _}} -> {:error, :delivery_param_in_template}
       {:ok, %{} = map} -> {:ok, map}
       {:ok, _} -> {:error, :not_an_object}
       {:error, _} -> {:error, :invalid_json}

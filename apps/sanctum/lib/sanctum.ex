@@ -479,7 +479,11 @@ defmodule Sanctum do
   """
   @spec build_tincture_context(Context.t(), map()) :: Context.t()
   def build_tincture_context(%Context{} = caller_ctx, tincture) do
-    tincture_id = Prima.ComponentRef.build("t", tincture.publisher, tincture.name)
+    # A public run's identity is the tincture as its caller, in the one
+    # spelling `Prima.Question.Caller` stores (`tincture:<publisher>.<name>`),
+    # not the entry's reference.
+    tincture_id =
+      Prima.Question.Caller.encode({:tincture, tincture.publisher <> "." <> tincture.name})
 
     # Key on `authenticated` (the real signal), NOT on namespace presence — an
     # authenticated user may legitimately have a nil namespace (identity-only,
