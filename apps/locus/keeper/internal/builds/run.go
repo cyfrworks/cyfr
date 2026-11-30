@@ -501,14 +501,20 @@ func (r *run) settle() {
 	for {
 		select {
 		case ev := <-r.events:
-			if ev.err == nil && ev.e.Kind == keeperclient.EventData {
-				r.sp.Taken()
+			if ev.err != nil {
+				return
 			}
-			if ev.err == nil && ev.e.Kind == keeperclient.EventExited {
+			switch ev.e.Kind {
+			case keeperclient.EventData:
+				r.sp.Taken()
+			case keeperclient.EventExited:
 				exit := ev.e.Exit
 				r.exit = &exit
-			}
-			if ev.err != nil || ev.e.Kind == keeperclient.EventReleased || ev.e.Kind == keeperclient.EventChannelLost {
+			case keeperclient.EventRefused:
+				// The keeper's refusal is the build's answer, whatever the
+				// run was doing when it heard (Locus.Keeper's on_keeper).
+				r.refused(ev.e)
+			case keeperclient.EventReleased, keeperclient.EventChannelLost:
 				return
 			}
 		case err := <-r.fed:

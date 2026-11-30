@@ -680,6 +680,20 @@ func TestASpawnRefusedOnceMadeIsAnsweredAtItsReleased(t *testing.T) {
 	})
 }
 
+// The keeper's refusal of a spawn it made, heard as the build settles past
+// its deadline, is the build's answer, not the timeout (keeper.ex's
+// on_keeper, near 692).
+func TestARefusalHeardAsTheBuildSettlesIsItsAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := startRun(t, tincturePlan(t, 10), time.Second, nil)
+		time.Sleep(2 * time.Second) // sleep-ok: the bubble's clock passes the deadline before the keeper's reply
+		synctest.Wait()
+		h.push(keeperclient.Event{Kind: keeperclient.EventRefused, Code: "exec_failed", SpawnID: "sp-1"}, released())
+		_, err := h.answer()
+		refusalIs(t, err, builderprotocol.Unavailable("cyfr-locus could not run the build (exec_failed)"))
+	})
+}
+
 // A relay that breaks the codec ends the build: released with no grace,
 // unavailable (keeper_vectors_test.exs:331).
 func TestARelayFaultReleasesAndIsUnavailable(t *testing.T) {
