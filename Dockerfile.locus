@@ -26,7 +26,8 @@
 # locus-backends (10013), each with a run folder of its own under
 # /run/locus and an environment holding its own variables alone. It runs
 # every runner, build or backend under a pooled uid of its own — runners
-# as locus-runner01…locus-runner08 (30101-30108), builds as
+# as locus-runner01…locus-runner64 (30101-30164), the first
+# LOCUS_RUNTIME_RUNNERS of them (default 8), builds as
 # locus-build01…locus-build16 (30001-30016), backends as
 # locus-backend01…locus-backend32 (20001-20032) — with a 0700 home under
 # its role's folder of /var/lib/locus/homes, or a program's kept home
@@ -375,7 +376,7 @@ RUN groupadd -r -g 10001 locus \
          && install -d -m 0700 -o "$name" -g "$name" "/run/locus/${role%%:*}" \
          && install -d -m 1733 -o root -g root "/var/lib/locus/homes/${role%%:*}" || exit 1; \
        done \
-    && for i in $(seq 1 8); do \
+    && for i in $(seq 1 64); do \
          name="$(printf 'locus-runner%02d' "$i")"; uid=$((30100 + i)); \
          groupadd -r -g "$uid" "$name" \
          && useradd -r -u "$uid" -g "$name" -d /nonexistent -M -s /usr/sbin/nologin "$name" || exit 1; \
@@ -509,4 +510,4 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
 # person's disk's for its life, shared by all that person's homes and given
 # to no pool and to no other person's disk. The builds' and the backends'
 # run the release (the command after --).
-ENTRYPOINT ["cyfr-locus", "serve", "--role", "runtime:10011:4200:runner:private:floor", "--role", "builds:10012:4100:build", "--role", "backends:10013:4101:backends:kept", "--pool", "runner:30101-30108:relay", "--pool", "build:30001-30016:routed", "--pool", "backends:20001-20032:routed", "--home-root", "/var/lib/locus/homes", "--kept-homes", "/var/lib/locus/kept:40001-49999", "--guard", "/run/cyfr-guard-control/guard.sock", "--self-role", "runtime", "--", "/app/bin/locus", "start"]
+ENTRYPOINT ["cyfr-locus", "serve", "--role", "runtime:10011:4200:runner:private:floor", "--role", "builds:10012:4100:build", "--role", "backends:10013:4101:backends:kept", "--pool", "runner:30101-30164:relay", "--pool", "build:30001-30016:routed", "--pool", "backends:20001-20032:routed", "--home-root", "/var/lib/locus/homes", "--kept-homes", "/var/lib/locus/kept:40001-49999", "--guard", "/run/cyfr-guard-control/guard.sock", "--self-role", "runtime", "--", "/app/bin/locus", "start"]

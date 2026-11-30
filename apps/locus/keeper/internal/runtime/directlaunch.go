@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -33,7 +34,7 @@ import (
 // its standard error its log. A runner can read and signal this process and
 // reach its network. It applies no memory bound, places every runner at
 // once and answers every assign; it never asks a runner to give way. Its
-// runner pool is the image's (locusroles.Runtime's uids).
+// runner pool is a keeper's given no count of runners (Ask).
 //
 // It is compiled only with the directlaunch build tag: the shipped binary
 // has none of it. The runner program the service names (RunnerCommand) runs
@@ -64,8 +65,11 @@ func (d *DirectLauncher) Place(ctx context.Context, _ protocol.Request) (Placed,
 	return Placed{}, nil
 }
 
-// Ask answers an assign, and the size of its runner pool, the image's;
-// nothing else is the direct launcher's.
+// Ask answers an assign, and the size of its runner pool: the count a
+// keeper given no setting of it has (admission.DefaultRunners), or the
+// image's range where that holds fewer, so a suite on the direct launcher
+// runs as a person who sets nothing does and keeps no more idle runners
+// than they would; nothing else is the direct launcher's.
 func (d *DirectLauncher) Ask(ctx context.Context, req protocol.Request) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -74,7 +78,7 @@ func (d *DirectLauncher) Ask(ctx context.Context, req protocol.Request) (any, er
 	case req.Type == protocol.TypeAssign:
 		return protocol.NewAssigned(req.ID), nil
 	case req.Type == protocol.TypePool && req.Pool == RunnerPool:
-		size := locusroles.Runtime.LastUID - locusroles.Runtime.FirstUID + 1
+		size := min(admission.DefaultRunners, locusroles.Runtime.LastUID-locusroles.Runtime.FirstUID+1)
 		return protocol.NewPoolReply(req.ID, req.Pool, size, size, 0), nil
 	}
 	return nil, &keeperclient.Refusal{Code: protocol.CodeUnavailable}

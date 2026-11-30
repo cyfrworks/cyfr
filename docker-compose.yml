@@ -340,12 +340,15 @@ services:
       # its service and its work, neither lending to the other; the
       # backends' have no bound. Each runner's processors, of the runtime's
       # work, are the keeper's, whose default is one (Prima.LocusPool): it
-      # refuses more than the machine or that work holds.
+      # refuses more than the machine or that work holds. So is the count of
+      # runners, whose default is eight: it refuses more than the image's
+      # pooled uids, 64.
       - LOCUS_CORE_RESERVE_BYTES=${LOCUS_CORE_RESERVE_BYTES:-2415919104}
       - LOCUS_SERVICE_BYTES=${LOCUS_SERVICE_BYTES:-838860800}
       - LOCUS_RUNTIME_CPU_LIMIT=${LOCUS_RUNTIME_CPU_LIMIT:-4}
       - LOCUS_BUILDS_CPU_LIMIT=${LOCUS_BUILDS_CPU_LIMIT:-2}
       - LOCUS_RUNTIME_RUNNER_PROCESSORS=${LOCUS_RUNTIME_RUNNER_PROCESSORS:-}
+      - LOCUS_RUNTIME_RUNNERS=${LOCUS_RUNTIME_RUNNERS:-}
     # Only cyfr reaches Locus: it shares the network namespace of its
     # guard, which sits on the locus network, which cyfr also joins; caddy
     # and tailscale never see a role's port. Each role process listens in

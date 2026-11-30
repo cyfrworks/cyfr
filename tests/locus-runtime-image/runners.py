@@ -4,6 +4,9 @@
 """The Locus image ends its runners as the contract says, run as
 docker-compose.yml's locus-runtime service against a scripted control plane.
 
+The service runs with its count of runners (`LOCUS_RUNTIME_RUNNERS`) at
+the ceiling, the image's whole range of pooled uids.
+
 Each case is observed three ways, and each is asserted on its own: what
 the service detected and when (its status counts, its reports, the
 runner's own host calls), what the control plane recorded as settled (the
@@ -313,6 +316,9 @@ BURST_CHILDREN = 6
 REFUSAL_BYTES = 4_900_000
 # cyfr-locus gives every spawn a second when its client dies (lostGrace).
 LOST_GRACE_S = 1.0
+# The step runs with the count of runners (LOCUS_RUNTIME_RUNNERS) at its
+# ceiling, the image's whole range.
+RUNNERS = POOL_LAST - POOL_FIRST + 1
 
 WASM = {}
 
@@ -329,10 +335,9 @@ def service_allowance():
     credit, are small: the case fills no frame's assembly or keeper write
     past a few KiB.
     """
-    runners = POOL_LAST - POOL_FIRST + 1
-    held = (SERVICE_BOUND + runners * SHARED["keeper_read_bytes"] * SHARED["keeper_read_copies"]
+    held = (SERVICE_BOUND + RUNNERS * SHARED["keeper_read_bytes"] * SHARED["keeper_read_copies"]
             + (BURST_CHILDREN + 1) * MEMORY["fetch_read_bytes"] + MEMORY["fetch_head_bytes"])
-    return int(SHARED["byte_cost"] * held) + runners * SHARED["relay_queue_bytes"] + SERVICE_SLACK
+    return int(SHARED["byte_cost"] * held) + RUNNERS * SHARED["relay_queue_bytes"] + SERVICE_SLACK
 
 
 def prerequisites(image):
@@ -1510,7 +1515,7 @@ def measure_acquisition(stack, plane, count=12):
     """Queue age: from the start request to the runner's attach, with the
     pool's fresh runners booted, and with the athanor's own idle runner. The
     service is recreated with a short idle time, so each distinct athanor's
-    runner is retired before the next start and the eight uids are never
+    runner is retired before the next start and the pool's uids are never
     exhausted, yet long enough that the athanor's runner is still idle when
     its next start comes."""
     stack.idle_ttl_ms = 1_500
@@ -1552,9 +1557,10 @@ def main(image):
     prerequisites(image)
     plane = ControlPlane(secrets.token_bytes(32), SERVICE).serve()
     stack = Stack("cyfr-locus-runtime-runners", image, plane)
+    stack.runner_count = RUNNERS
     try:
         stack.up()
-        print(f"the service runs boot {stack.boot} with a warm floor of {FLOOR_RUNNERS}, watchdog grace {stack.watchdog_grace_ms} ms, release grace {stack.release_grace_ms} ms", flush=True)
+        print(f"the service runs boot {stack.boot} with {RUNNERS} runners and a warm floor of {FLOOR_RUNNERS}, watchdog grace {stack.watchdog_grace_ms} ms, release grace {stack.release_grace_ms} ms", flush=True)
         test_process_model(stack)
         memory.test_pool_report(stack, plane)
         test_runner_has_no_route(stack, plane)
