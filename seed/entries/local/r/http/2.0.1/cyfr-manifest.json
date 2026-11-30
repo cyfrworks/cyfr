@@ -1,7 +1,7 @@
 {
   "name": "http",
   "publisher": "local",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Read the web: a page as clean Markdown, a raw request, a page's links and its metadata. Public hosts only: private and link-local addresses are refused unless the grant allows them.",
   "caps": {
     "egress": {

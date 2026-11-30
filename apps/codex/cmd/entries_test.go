@@ -89,7 +89,7 @@ func TestNew_AsksForTheKindsLetter(t *testing.T) {
 // --kind narrows list and search to one kind, and each row reads its kind
 // as a word beside its reference.
 func TestListAndSearch_ByKind(t *testing.T) {
-	rows := `{"entries":[{"entry_ref":"r:local.http:2.0.0","kind":"r","description":"Fetch pages"}],"total":1}`
+	rows := `{"entries":[{"entry_ref":"r:local.http:2.0.1","kind":"r","description":"Fetch pages"}],"total":1}`
 
 	forgetFlags(t, "list")
 	srv := newCLIServer(t, "", rows)
@@ -101,7 +101,7 @@ func TestListAndSearch_ByKind(t *testing.T) {
 		t.Errorf("cyfr list --kind r asked %s %v", name, args)
 	}
 	if !strings.Contains(out, "REFERENCE") || !strings.Contains(out, "KIND") ||
-		!strings.Contains(out, "r:local.http:2.0.0  reagent  Fetch pages") {
+		!strings.Contains(out, "r:local.http:2.0.1  reagent  Fetch pages") {
 		t.Errorf("cyfr list printed:\n%s", out)
 	}
 

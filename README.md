@@ -227,7 +227,7 @@ cyfr run r:local.http api#read --args '{"url": "https://example.com"}'
 cyfr inspect t:local.weather-lookup:0.2.0
 
 # Pinned to a specific version
-cyfr run r:local.http:2.0.0 api#metadata --args '{"url": "https://example.com"}'
+cyfr run r:local.http:2.0.1 api#metadata --args '{"url": "https://example.com"}'
 
 # Search for available reagents and tinctures in the registry
 cyfr search <query>

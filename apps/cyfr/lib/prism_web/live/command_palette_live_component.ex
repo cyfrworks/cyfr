@@ -194,7 +194,7 @@ defmodule PrismWeb.CommandPaletteLiveComponent do
   end
 
   # The Compendium matches a name or a description. Text shaped as a
-  # reference, the label an entry is shown by (`r:local.http:2.0.0`) or
+  # reference, the label an entry is shown by (`r:local.http:2.0.1`) or
   # any start of one, asks it for the name part, narrowed to the kind when
   # one is named, and keeps the answers whose reference holds the text;
   # when none does, the text is searched as it was typed, so a name or a

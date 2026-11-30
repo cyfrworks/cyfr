@@ -16,7 +16,7 @@ import (
 
 // FetchEntries lists the installed entries of kind (r or t, "" for
 // both) as options for selection, each option's value its reference
-// (r:local.http:2.0.0). It asks the local list, which is fast, never the
+// (r:local.http:2.0.1). It asks the local list, which is fast, never the
 // search, which may reach the registry.
 func FetchEntries(ctx context.Context, client *mcp.Client, kind string) ([]Option, error) {
 	args := ops.EntryListArgs{}

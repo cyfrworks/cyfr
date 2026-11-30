@@ -43,7 +43,7 @@ it ends or is cancelled.
 
 Run without arguments to pick the reagent and its function.`,
 	Example: `  cyfr run r:local.http api#read --args '{"url": "https://example.com"}'
-  cyfr run r:local.http:2.0.0 api#metadata --args '{"url": "https://example.com"}'
+  cyfr run r:local.http:2.0.1 api#metadata --args '{"url": "https://example.com"}'
   cyfr run r:local.openai model:chat/chat@1.0.0#models
   cyfr run --list
   cyfr run --logs exec_abc123

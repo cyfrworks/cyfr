@@ -480,7 +480,7 @@ defmodule Opus.Provider do
   defp reference_arg do
     Arg.new("reference", :string,
       required: true,
-      description: "The reagent's reference (e.g. 'r:local.http:2.0.0')"
+      description: "The reagent's reference (e.g. 'r:local.http:2.0.1')"
     )
   end
 

@@ -3,7 +3,7 @@
 
 defmodule Aqua.HandsTest do
   # Each hand as its reagent's call, both ways: every virtual call builds
-  # the call of the files 1.0.0 or http 2.0.0 function the case names, and
+  # the call of the files 1.0.0 or http 2.0.1 function the case names, and
   # every such call is decided as the virtual actions it is (`canonical`),
   # a call no hand makes as none. What the model reads of an http body is
   # its text.
