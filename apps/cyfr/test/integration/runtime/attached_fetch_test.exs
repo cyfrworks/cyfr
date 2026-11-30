@@ -650,7 +650,6 @@ defmodule Cyfr.AttachedFetchTest do
 
     Arca.Test.UnitFixtures.seed_component!("r", "local", "restore-model", "1.0.0",
       wasm: Cyfr.Test.Guests.wasm(:reagent),
-      files: guest_wit(),
       manifest: %{
         "name" => "restore-model",
         "version" => "1.0.0",
@@ -975,12 +974,5 @@ defmodule Cyfr.AttachedFetchTest do
     assert {:error, {:setup_required, %{reason: "vault_entry_revoked"}}} = played.result
     assert TwoServices.calls(:attached_fetch, played.id) == []
     refute_received {:upstream, _request}
-  end
-
-  # The reagent guest's WIT folder as a unit's files: registration reads it
-  # beside the component.
-  defp guest_wit do
-    for {segments, bytes} <- Cyfr.Test.Guests.unit_files(:reagent),
-        do: {Enum.join(segments, "/"), bytes}
   end
 end

@@ -25,7 +25,7 @@ defmodule Cyfr.Test.AttemptFixtures do
 
   alias Prima.Authority
   alias Prima.Authority.Blob.Edge
-  alias Opus.{Assignments, Attempt, Close, Delegation, Keys, Record}
+  alias Opus.{Assignments, Attempt, Close, Keys, Record}
 
   @doc """
   Admit, open, sign and attach. Options:
@@ -59,8 +59,7 @@ defmodule Cyfr.Test.AttemptFixtures do
     and the attempt (default the digest of the reference's own bytes);
   - `:input` — the call document the row is admitted with (`Prima.Call`,
     default `%{"function" => "api#run", "args" => %{}}`), whose
-    `function` the row records; its delegation roster is what
-    `Opus.Delegation.roster/1` reads of it;
+    `function` the row records;
   - `:declared_needs` and `:activation_digest` — the resolver's transition
     inputs its guest's children are stepped with (default `[]` and none);
   - `:release_digest` — the release admission selected the artifact from,
@@ -119,7 +118,6 @@ defmodule Cyfr.Test.AttemptFixtures do
         stream_id: Keyword.get(opts, :stream_id, record.id),
         declared_needs: Keyword.get(opts, :declared_needs, []),
         activation_digest: Keyword.get(opts, :activation_digest),
-        roster: Delegation.roster(input),
         service_id: service_id,
         boot_id: boot_id,
         deadline: deadline,

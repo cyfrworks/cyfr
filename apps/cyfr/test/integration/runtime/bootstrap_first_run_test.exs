@@ -179,8 +179,7 @@ defmodule Cyfr.BootstrapFirstRunTest do
     {:ok, _} =
       Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "llm", "1.1.0",
         manifest: manifest,
-        wasm: Cyfr.Test.Guests.wasm(:reagent),
-        files: guest_wit()
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
@@ -226,12 +225,5 @@ defmodule Cyfr.BootstrapFirstRunTest do
 
     assert {:ok, secrets} = Sanctum.VaultReader.fetch(ctx, auth.resources.vault, use)
     assert secrets == %{"ANTHROPIC_API_KEY" => "sk-first-run"}
-  end
-
-  # The reagent guest's WIT folder as a unit's files: registration reads it
-  # beside the component.
-  defp guest_wit do
-    for {segments, bytes} <- Cyfr.Test.Guests.unit_files(:reagent),
-        do: {Enum.join(segments, "/"), bytes}
   end
 end
