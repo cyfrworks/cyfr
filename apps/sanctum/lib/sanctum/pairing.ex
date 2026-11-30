@@ -108,6 +108,10 @@ defmodule Sanctum.Pairing do
   their `/work` with it, decided by `Opus.Programs.remove_disk/2` and
   asked through `Sanctum.Consent.confirm_disk_removal/2`.
 
+  The platform administrator's rows (`administrators_only?/1`) stand only
+  while the person confirming still carries the mark, read again as the
+  confirmation is consumed, never from a mark a context carried in.
+
   `sensitive?/1` is what the deciding sites ask
   (`Sanctum.Consent.Authz.confirm/3`): the table's answer, so a sensitive
   change needs a pending confirmation that a key of the person's account
@@ -146,8 +150,8 @@ defmodule Sanctum.Pairing do
     restore_reenable: :fresh,
     program_definition: :fresh,
     question_always_any: :fresh,
-    platform_admin_marking: :fresh,
-    disk_removal: :fresh
+    platform_admin_marking: :administrators,
+    disk_removal: :administrators
   }
 
   @typedoc "An action the table names."
@@ -733,7 +737,18 @@ defmodule Sanctum.Pairing do
   fresh confirmation for every person, rather than the session alone.
   """
   @spec sensitive?(action()) :: boolean()
-  def sensitive?(action) when is_map_key(@table, action), do: Map.fetch!(@table, action) == :fresh
+  def sensitive?(action) when is_map_key(@table, action),
+    do: Map.fetch!(@table, action) in [:fresh, :administrators]
+
+  @doc """
+  Whether the table names `action` the platform administrator's: a fresh
+  confirmation that stands only while the person who gives it still
+  carries the mark, read again as it is consumed
+  (`Sanctum.Consent.Authz`).
+  """
+  @spec administrators_only?(action()) :: boolean()
+  def administrators_only?(action) when is_map_key(@table, action),
+    do: Map.fetch!(@table, action) == :administrators
 
   @doc """
   Whether the client behind `ctx` has a person behind it who can give a

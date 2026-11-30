@@ -182,6 +182,7 @@ defmodule Sanctum.Consent.Authz do
           | :identity_gone
           | :unavailable
           | :missing_tenant
+          | :platform_admin_required
           | {:conflict, String.t()}
 
   @doc """
@@ -642,12 +643,14 @@ defmodule Sanctum.Consent.Authz do
   end
 
   # The record the context names, for this exact change, after the
-  # caller's standing is read again. A record that does not answer is
-  # asked for again, except inside a caller's transaction.
-  defp named(ctx, asked, expected, id, mode) do
+  # caller's standing is read again, and for the platform administrator's
+  # actions their mark as that read finds it, never as the context
+  # carried it in. A record that does not answer is asked for again,
+  # except inside a caller's transaction.
+  defp named(ctx, {action, _change, _preview} = asked, expected, id, mode) do
     actor = Context.actor(ctx)
 
-    with :ok <- standing(ctx) do
+    with :ok <- standing(ctx, action) do
       case mode do
         :consume ->
           with :ok <- device_held(ctx), do: consume_named(actor, id, expected)
@@ -1031,6 +1034,19 @@ defmodule Sanctum.Consent.Authz do
       {:ok, _current} -> :ok
       {:error, reason} -> {:error, standing_refusal(reason)}
     end
+  end
+
+  defp standing(%Context{} = ctx, action) do
+    case Sanctum.Caller.revalidate_session(ctx) do
+      {:ok, current} -> administering(current, action)
+      {:error, reason} -> {:error, standing_refusal(reason)}
+    end
+  end
+
+  defp administering(%Context{platform_admin: admin?}, action) do
+    if Sanctum.Pairing.administrators_only?(action) and admin? != true,
+      do: {:error, :platform_admin_required},
+      else: :ok
   end
 
   @doc """

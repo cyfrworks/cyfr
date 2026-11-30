@@ -272,7 +272,9 @@ defmodule Opus.Programs do
   athanor, which must be archived: every kept home on it, its `/work`
   and the service's copy of the person's packs (`Prima.LocusBackends`,
   `remove_disk`). It is `mcp_servers.remove_disk`'s decision, in this
-  order: the person (a person's id, `usr_…`), their own athanor, read
+  order: the caller a platform administrator as their row reads now
+  (`Sanctum.Tenancy.revalidate/1`), the person (a person's id, `usr_…`),
+  their own athanor, read
   archived where a read that fails refuses and never reads as archived,
   and only then the administrator's fresh confirmation
   (`Sanctum.Consent.confirm_disk_removal/2`), bound to the person. The
@@ -310,9 +312,9 @@ defmodule Opus.Programs do
              threads: :forgotten | :unforgotten
            }}
           | {:error, term()}
-  def remove_disk(%Sanctum.Context{platform_admin: true} = ctx, person_id)
-      when is_binary(person_id) do
-    with {:ok, person} <- removal_person(person_id),
+  def remove_disk(%Sanctum.Context{} = ctx, person_id) when is_binary(person_id) do
+    with {:ok, ctx} <- administering(ctx),
+         {:ok, person} <- removal_person(person_id),
          {:ok, athanor_id} <- archived_athanor(person),
          :ok <- Sanctum.Consent.confirm_disk_removal(ctx, disk_removal(person)) do
       name = at_name(person)
@@ -335,7 +337,20 @@ defmodule Opus.Programs do
     end
   end
 
-  def remove_disk(%Sanctum.Context{}, _person_id), do: {:error, :platform_admin_required}
+  # The caller's standing as it is now, never a mark the context carried
+  # in: another administrator may have taken it away since.
+  defp administering(ctx) do
+    case Sanctum.Tenancy.revalidate(ctx) do
+      {:ok, %Sanctum.Context{authenticated: true, platform_admin: true} = current} ->
+        {:ok, current}
+
+      {:ok, _current} ->
+        {:error, :platform_admin_required}
+
+      {:error, _unanswered} ->
+        {:error, {:unavailable, "The people store"}}
+    end
+  end
 
   defp removal_person(person_id) do
     if Prima.PersonId.person?(person_id) do

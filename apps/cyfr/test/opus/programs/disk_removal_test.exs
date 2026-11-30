@@ -141,10 +141,47 @@ defmodule Opus.Programs.DiskRemovalTest do
                  "person" => mira.id
                })
 
-      assert Prima.Refusal.classify(refusal).class == :forbidden
+      # The gate refuses before the operation's handler runs.
+      assert %Prima.Refusal{class: :forbidden, stage: :admission} = refusal
       assert {:error, :platform_admin_required} = Opus.Programs.remove_disk(person, mira.id)
       assert asked_confirmations(nell) == []
       refute_receive {:control, "remove_disk", _message, _fields}, 300
+    end
+
+    test "to an administrator whose mark another administrator took away, read as it is now",
+         %{admin: admin, ops: ops, mira: mira, nell: nell} do
+      {:ok, _} = Sanctum.TestContext.ensure_platform(nell.id)
+      {:ok, ops_row} = Users.get(ops.id)
+      {:ok, _} = Users.clear_platform_admin(ops_row, nell.id)
+      deny!(mira)
+
+      # The context still carries the mark it was built with.
+      assert admin.platform_admin
+      assert {:error, :platform_admin_required} = remove(admin, mira.id)
+      assert asked_confirmations(ops) == []
+      refute_receive {:control, "remove_disk", _message, _fields}, 300
+    end
+
+    test "with a confirmation given while an administrator, consumed only while the mark stands",
+         %{admin: admin, ops: ops, mira: mira, nell: nell, who: who} do
+      deny!(mira)
+
+      change = %{
+        operation: "mcp_servers.remove_disk",
+        arguments: %{"person" => mira.id},
+        resource: who,
+        details: %{"name" => who}
+      }
+
+      confirmed = Sanctum.TestContext.confirmed(admin, :disk_removal, change)
+      assert is_binary(confirmed.confirmation_id)
+
+      {:ok, _} = Sanctum.TestContext.ensure_platform(nell.id)
+      {:ok, ops_row} = Users.get(ops.id)
+      {:ok, _} = Users.clear_platform_admin(ops_row, nell.id)
+
+      assert {:error, :platform_admin_required} =
+               Sanctum.Consent.confirm_disk_removal(confirmed, change)
     end
 
     test "for an open athanor, before any confirmation is asked",
