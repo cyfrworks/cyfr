@@ -209,7 +209,14 @@ pub(crate) async fn edit<S: Storage>(
 ) -> Result<Edited, Failure> {
     require(path)?;
     let text = read_utf8(s, path).await?;
-    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    // Each line keeps its own ending, so a line no edit touches is written
+    // back byte for byte. A written line takes the file's ending: that of
+    // its first line that has one, `\n` when none has.
+    let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
+    let eol = match lines.first().filter(|l| l.ends_with('\n')) {
+        Some(line) if line.ends_with("\r\n") => "\r\n",
+        _ => "\n",
+    };
 
     let mut planned: Vec<(usize, usize, EditAction, String)> = edits
         .into_iter()
@@ -231,7 +238,7 @@ pub(crate) async fn edit<S: Storage>(
 
     let mut applied = 0usize;
     for (start, end, action, content) in planned {
-        let new_lines = || content.lines().map(str::to_string);
+        let new_lines = || content.lines().map(|line| format!("{line}{eol}"));
         match action {
             EditAction::Replace => {
                 let s = start.saturating_sub(1);
@@ -259,14 +266,24 @@ pub(crate) async fn edit<S: Storage>(
         }
     }
 
-    let mut written = lines.join("\n");
-    if text.ends_with('\n') && !written.ends_with('\n') {
-        written.push('\n');
+    // Every line but the last ends; the last ends only when the file's
+    // last line did.
+    let total = lines.len();
+    for (i, line) in lines.iter_mut().enumerate() {
+        if i + 1 < total || text.ends_with('\n') {
+            if !line.ends_with('\n') {
+                line.push_str(eol);
+            }
+        } else if let Some(bare) = line.strip_suffix('\n') {
+            *line = bare.strip_suffix('\r').unwrap_or(bare).to_string();
+        }
     }
-    s.write(path, written.into_bytes()).await.map_err(failure)?;
+    s.write(path, lines.concat().into_bytes())
+        .await
+        .map_err(failure)?;
     Ok(Edited {
         edits_applied: n32(applied),
-        total_lines: n32(lines.len()),
+        total_lines: n32(total),
     })
 }
 

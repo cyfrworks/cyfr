@@ -315,6 +315,45 @@ fn edits_use_the_original_lines_from_the_bottom_up() {
 }
 
 #[test]
+fn an_edit_keeps_each_untouched_line_and_its_ending_byte_for_byte() {
+    // Windows endings: written lines take them, untouched ones keep them.
+    let mem = Mem::with(&[("w", "a\r\nb\r\nc\r\n")]);
+    let edits = vec![
+        edit(Some(EditAction::Replace), Some(2), None, Some("X\nY")),
+        edit(Some(EditAction::Insert), Some(3), None, Some("Z")),
+    ];
+    run(ops::edit(&mem, "w", edits)).unwrap();
+    assert_eq!(mem.files.borrow()["w"], b"a\r\nX\r\nY\r\nc\r\nZ\r\n");
+    // A mixed file: each untouched line keeps its own ending, and a written
+    // line takes the first line's.
+    let mem = Mem::with(&[("m", "a\nb\r\nc\n")]);
+    run(ops::edit(
+        &mem,
+        "m",
+        vec![edit(None, Some(3), None, Some("X"))],
+    ))
+    .unwrap();
+    assert_eq!(mem.files.borrow()["m"], b"a\nb\r\nX\n");
+    // A last line without an ending: the file still ends without one, and
+    // the line it was ends once another follows it.
+    let mem = Mem::with(&[("n", "a\r\nb")]);
+    run(ops::edit(
+        &mem,
+        "n",
+        vec![edit(Some(EditAction::Insert), Some(2), None, Some("c"))],
+    ))
+    .unwrap();
+    assert_eq!(mem.files.borrow()["n"], b"a\r\nb\r\nc");
+    run(ops::edit(
+        &mem,
+        "n",
+        vec![edit(Some(EditAction::Delete), Some(3), None, None)],
+    ))
+    .unwrap();
+    assert_eq!(mem.files.borrow()["n"], b"a\r\nb");
+}
+
+#[test]
 fn edits_with_one_start_apply_in_the_order_given() {
     let mem = Mem::with(&[("f", "A\nB")]);
     let edits = vec![
