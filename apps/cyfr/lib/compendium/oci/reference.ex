@@ -8,12 +8,12 @@ defmodule Compendium.OCI.Reference do
   An OCI reference has the form:
     `registry/repository:tag` or `registry/repository@sha256:digest`
 
-  CYFR components map to OCI repositories via the convention:
-    `<registry>/<publisher>/<type>s/<name>:<version>`
+  CYFR entries map to OCI repositories via the convention:
+    `<registry>/<namespace>/<kind>/<name>:<version>`, the kind its letter
 
   Examples:
-    - `registry.cyfr.run/alice/catalysts/claude:0.1.0` (default apex)
-    - `registry.acme.example/team/reagents/data-processor:1.2.0` (self-hosted)
+    - `registry.cyfr.run/alice/r/weather:0.1.0` (default apex)
+    - `registry.acme.example/team/t/dashboard:1.2.0` (self-hosted)
 
   Scope is single-registry: cyfr talks to the apex cyfr.run by default, or
   a self-deployed cyfr.run when a self-hosted-registry build is configured.
@@ -40,18 +40,18 @@ defmodule Compendium.OCI.Reference do
 
   ## Examples
 
-      iex> Compendium.OCI.Reference.parse("registry.cyfr.run/alice/catalysts/claude:0.1.0")
+      iex> Compendium.OCI.Reference.parse("registry.cyfr.run/alice/r/weather:0.1.0")
       {:ok, %Compendium.OCI.Reference{
         registry: "registry.cyfr.run",
-        repository: "alice/catalysts/claude",
+        repository: "alice/r/weather",
         tag: "0.1.0",
         digest: nil
       }}
 
-      iex> Compendium.OCI.Reference.parse("registry.acme.example/team/reagents/data-processor:1.2.0")
+      iex> Compendium.OCI.Reference.parse("registry.acme.example/team/t/dashboard:1.2.0")
       {:ok, %Compendium.OCI.Reference{
         registry: "registry.acme.example",
-        repository: "team/reagents/data-processor",
+        repository: "team/t/dashboard",
         tag: "1.2.0",
         digest: nil
       }}
@@ -74,9 +74,9 @@ defmodule Compendium.OCI.Reference do
 
   ## Examples
 
-      iex> ref = %Compendium.OCI.Reference{registry: "registry.cyfr.run", repository: "alice/catalysts/claude", tag: "0.1.0"}
+      iex> ref = %Compendium.OCI.Reference{registry: "registry.cyfr.run", repository: "alice/r/weather", tag: "0.1.0"}
       iex> Compendium.OCI.Reference.to_string(ref)
-      "registry.cyfr.run/alice/catalysts/claude:0.1.0"
+      "registry.cyfr.run/alice/r/weather:0.1.0"
   """
   @spec to_string(t()) :: String.t()
   def to_string(%__MODULE__{registry: reg, repository: repo, tag: nil, digest: digest})
@@ -91,67 +91,60 @@ defmodule Compendium.OCI.Reference do
   @doc """
   Build an OCI reference from a `Prima.ComponentRef` and a registry hostname.
 
-  Maps the CYFR convention: `<registry>/<publisher>/<type>s/<name>:<version>`
+  Maps the CYFR convention: `<registry>/<namespace>/<kind>/<name>:<version>`,
+  the kind its letter.
 
   ## Examples
 
-      iex> component_ref = %Prima.ComponentRef{type: "catalyst", namespace: "alice", name: "claude", version: "0.1.0"}
+      iex> component_ref = %Prima.ComponentRef{kind: "r", namespace: "alice", name: "weather", version: "0.1.0"}
       iex> Compendium.OCI.Reference.from_component_ref(component_ref, "registry.cyfr.run")
       {:ok, %Compendium.OCI.Reference{
         registry: "registry.cyfr.run",
-        repository: "alice/catalysts/claude",
+        repository: "alice/r/weather",
         tag: "0.1.0"
       }}
   """
   @spec from_component_ref(Prima.ComponentRef.t(), String.t()) ::
           {:ok, t()} | {:error, String.t()}
-  def from_component_ref(%Prima.ComponentRef{} = cref, registry) when is_binary(registry) do
-    repository =
-      "#{cref.namespace}/#{Compendium.ComponentPath.type_plural(cref.type)}/#{cref.name}"
-
-    {:ok,
-     %__MODULE__{
-       registry: registry,
-       repository: repository,
-       tag: cref.version
-     }}
+  def from_component_ref(%Prima.ComponentRef{kind: kind} = cref, registry)
+      when is_binary(registry) do
+    with :ok <- Prima.ComponentRef.validate_kind(kind) do
+      {:ok,
+       %__MODULE__{
+         registry: registry,
+         repository: "#{cref.namespace}/#{kind}/#{cref.name}",
+         tag: cref.version
+       }}
+    end
   end
 
   @doc """
   Convert an OCI reference back to a `Prima.ComponentRef`.
 
-  Expects the CYFR repository convention: `<publisher>/<type>s/<name>`
+  Expects the CYFR repository convention, `<namespace>/<kind>/<name>`, the
+  kind an entry kind's letter and every part in the reference grammar's
+  shape: any other repository names no entry and is refused, before
+  anything is fetched.
 
   ## Examples
 
-      iex> ref = %Compendium.OCI.Reference{registry: "registry.cyfr.run", repository: "alice/catalysts/claude", tag: "0.1.0"}
+      iex> ref = %Compendium.OCI.Reference{registry: "registry.cyfr.run", repository: "alice/t/weather", tag: "0.1.0"}
       iex> Compendium.OCI.Reference.to_component_ref(ref)
-      {:ok, %Prima.ComponentRef{type: "catalyst", namespace: "alice", name: "claude", version: "0.1.0"}}
+      {:ok, %Prima.ComponentRef{kind: "t", namespace: "alice", name: "weather", version: "0.1.0"}}
   """
   @spec to_component_ref(t()) :: {:ok, Prima.ComponentRef.t()} | {:error, String.t()}
   def to_component_ref(%__MODULE__{repository: repo, tag: tag, digest: digest}) do
-    version = tag || digest
-
-    case String.split(repo, "/") do
-      [publisher, type_plural, name] ->
-        type = Compendium.ComponentPath.singular(type_plural)
-
-        if type in Prima.ComponentRef.valid_types() do
-          {:ok,
-           %Prima.ComponentRef{
-             type: type,
-             namespace: publisher,
-             name: name,
-             version: version
-           }}
-        else
-          {:error,
-           "Unknown component type directory: #{type_plural}. Expected catalysts, reagents, formulas, or tinctures."}
-        end
-
+    with [namespace, kind, name] <- String.split(repo, "/"),
+         :ok <- Prima.ComponentRef.validate_kind(kind),
+         :ok <- Prima.ComponentRef.validate_namespace(namespace),
+         :ok <- Prima.ComponentRef.validate_name(name) do
+      {:ok,
+       %Prima.ComponentRef{kind: kind, namespace: namespace, name: name, version: tag || digest}}
+    else
       _ ->
         {:error,
-         "OCI repository '#{repo}' does not follow CYFR convention: <publisher>/<type>s/<name>"}
+         "OCI repository '#{repo}' names no entry: an entry's repository is " <>
+           "<namespace>/<kind>/<name>, its kind r for a reagent or t for a tincture"}
     end
   end
 
