@@ -561,7 +561,7 @@ func authorityOf(o AttemptOptions) map[string]any {
 	if o.MaxRequestSize == 0 && o.Limits == nil && o.Egress == nil {
 		return a
 	}
-	limits := map[string]any{"batch_timeout": "30s", "max_concurrent_tasks": 1, "max_memory_bytes": 67108864,
+	limits := map[string]any{"max_concurrent_tasks": 1, "max_memory_bytes": 67108864,
 		"max_request_size": 1048576, "max_response_size": 5242880,
 		"rate_limit": map[string]any{"requests": 100, "window": "1m"}, "timeout": "30s"}
 	if o.MaxRequestSize != 0 {

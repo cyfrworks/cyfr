@@ -132,8 +132,7 @@ defmodule Opus.RatesTest do
         max_request_size: 1_048_576,
         max_response_size: 5_242_880,
         rate_limit: %{requests: 5, window: "1m"},
-        max_concurrent_tasks: 10,
-        batch_timeout: "5m"
+        max_concurrent_tasks: 10
       }
 
       assert {:ok, 4} = Rates.check(actor, bucket, limits)

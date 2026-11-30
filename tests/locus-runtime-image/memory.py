@@ -16,7 +16,7 @@ runner starts.
 - `bound`: in a service whose pool's work is twice a runner's least
   (`WORK`, through the reserve compose reads), every runner runs in such a
   group, bounded at the least.
-  - The least holds what it is sized for (C4 of docs/plans/reagents.md).
+  - The least holds what it is sized for (Prima.LocusPool's least).
     The test reagent (tests/wasm/probe) fills its linear memory to the
     platform's ceiling (`Prima.Limits.Ceiling`'s `max_memory_bytes`, which
     its node consents), every page touched and one page more refused, and
@@ -861,7 +861,7 @@ def bound_authority(ref, tasks, memory_bytes=64 * MIB):
         "activation": {}, "budget": {"id": "bgt_AAAAAAAAAAHKmY6r"}, "chain": [], "cursor": {"bound": name}, "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {"canonical": "jcs-1", "nodes": {name: {"limits": {
-            "timeout": "5m", "batch_timeout": "5m", "max_memory_bytes": memory_bytes, "max_request_size": 1_048_576,
+            "timeout": "5m", "max_memory_bytes": memory_bytes, "max_request_size": 1_048_576,
             "max_response_size": 5_242_880, "max_concurrent_tasks": tasks, "rate_limit": {"requests": 100, "window": "1m"}},
             "edges": {}}}},
     }

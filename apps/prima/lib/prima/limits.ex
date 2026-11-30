@@ -4,14 +4,14 @@ defmodule Prima.Limits do
   @moduledoc """
   The resolved numeric limits for one node of a consented execution graph.
 
-  Carries exactly the seven fields `Prima.Limits.Ceiling` clamps — and
+  Carries exactly the six fields `Prima.Limits.Ceiling` clamps — and
   nothing else. Instances live inside a resolved policy blob (one per node)
   and are clamped against the platform ceiling once, when an Authority is
   built, never at use time. The field set is locked to
   `Prima.Limits.Ceiling.clamped_fields/0` by test so the two cannot drift.
 
   Durations are strings (`"30s"`, `"5m"`); parse on demand with
-  `timeout_ms/1` / `batch_timeout_ms/1` or `parse_duration/1`.
+  `timeout_ms/1` or `parse_duration/1`.
 
   ## Examples
 
@@ -21,8 +21,7 @@ defmodule Prima.Limits do
       ...>   "max_request_size" => 1_048_576,
       ...>   "max_response_size" => 5_242_880,
       ...>   "rate_limit" => %{"requests" => 100, "window" => "1m"},
-      ...>   "max_concurrent_tasks" => 1,
-      ...>   "batch_timeout" => "30s"
+      ...>   "max_concurrent_tasks" => 1
       ...> })
       iex> limits.timeout
       "30s"
@@ -30,7 +29,7 @@ defmodule Prima.Limits do
       %{requests: 100, window: "1m"}
 
       iex> Prima.Limits.new(%{"timeout" => "30s"})
-      {:error, {:invalid_limit, :batch_timeout, "is required"}}
+      {:error, {:invalid_limit, :max_concurrent_tasks, "is required"}}
 
   """
 
@@ -42,8 +41,7 @@ defmodule Prima.Limits do
           max_request_size: non_neg_integer(),
           max_response_size: non_neg_integer(),
           rate_limit: rate_limit(),
-          max_concurrent_tasks: non_neg_integer(),
-          batch_timeout: String.t()
+          max_concurrent_tasks: non_neg_integer()
         }
 
   defstruct [
@@ -52,8 +50,7 @@ defmodule Prima.Limits do
     :max_request_size,
     :max_response_size,
     :rate_limit,
-    :max_concurrent_tasks,
-    :batch_timeout
+    :max_concurrent_tasks
   ]
 
   @numeric_fields [
@@ -62,11 +59,11 @@ defmodule Prima.Limits do
     :max_response_size,
     :max_concurrent_tasks
   ]
-  @duration_fields [:timeout, :batch_timeout]
+  @duration_fields [:timeout]
   @fields Enum.sort(@numeric_fields ++ @duration_fields ++ [:rate_limit])
 
   @doc """
-  The seven limit field names, sorted.
+  The six limit field names, sorted.
 
   Locked to `Prima.Limits.Ceiling.clamped_fields/0` by test.
   """
@@ -78,7 +75,7 @@ defmodule Prima.Limits do
   # the two.
   @default_max_response_size 5_242_880
 
-  @doc "The default per-call read ceiling shared across component types."
+  @doc "The default per-call read ceiling."
   @spec default_max_response_size() :: pos_integer()
   def default_max_response_size, do: @default_max_response_size
 
@@ -100,55 +97,30 @@ defmodule Prima.Limits do
   @spec default_rate_limit() :: rate_limit()
   def default_rate_limit, do: @default_rate_limit
 
-  @type_defaults %{
-    reagent: %{
-      timeout: "1m",
-      max_memory_bytes: @default_max_memory_bytes,
-      max_request_size: @default_max_request_size,
-      max_response_size: @default_max_response_size,
-      rate_limit: @default_rate_limit,
-      max_concurrent_tasks: 10,
-      batch_timeout: "5m"
-    },
-    tincture: %{
-      timeout: "1m",
-      max_memory_bytes: @default_max_memory_bytes,
-      max_request_size: @default_max_request_size,
-      max_response_size: @default_max_response_size,
-      rate_limit: @default_rate_limit,
-      max_concurrent_tasks: 10,
-      batch_timeout: "5m"
-    },
-    # An agent is a consent source that runs on the host, not in WASM: its
-    # limits bound the turn's dispatch.
-    agent: %{
-      timeout: "5m",
-      max_memory_bytes: @default_max_memory_bytes,
-      max_request_size: @default_max_request_size,
-      max_response_size: @default_max_response_size,
-      rate_limit: @default_rate_limit,
-      max_concurrent_tasks: 10,
-      batch_timeout: "5m"
-    }
+  @defaults %{
+    timeout: "3m",
+    max_memory_bytes: @default_max_memory_bytes,
+    max_request_size: @default_max_request_size,
+    max_response_size: @default_max_response_size,
+    rate_limit: @default_rate_limit,
+    max_concurrent_tasks: 10
   }
 
   @doc """
-  The default limits for a component type — the base a manifest's
+  The default limits, the same for every node: the base a manifest's
   `caps.limits` merges over before the operator adjusts and the ceiling
   clamps.
 
   Deliberately literal: these literals are the only source, so nothing can
-  silently loosen them — the per-type values are pinned by test.
+  silently loosen them — the values are pinned by test.
   """
-  @spec defaults(atom()) :: t()
-  def defaults(component_type) when is_map_key(@type_defaults, component_type) do
-    struct(__MODULE__, Map.fetch!(@type_defaults, component_type))
-  end
+  @spec defaults() :: t()
+  def defaults, do: struct(__MODULE__, @defaults)
 
   @doc """
   Build a `%Prima.Limits{}` from an atom- or string-keyed map.
 
-  Fail-closed allowlist parsing: every one of the seven fields is required,
+  Fail-closed allowlist parsing: every one of the six fields is required,
   unknown keys are rejected, numerics must be integers from 0 to
   `Prima.JCS.max_safe_integer/0` (no floats — the canonical digest domain
   has none, nor a larger integer), durations must parse via
@@ -175,7 +147,6 @@ defmodule Prima.Limits do
   def to_map(%__MODULE__{} = limits) do
     %{
       "timeout" => limits.timeout,
-      "batch_timeout" => limits.batch_timeout,
       "max_memory_bytes" => limits.max_memory_bytes,
       "max_request_size" => limits.max_request_size,
       "max_response_size" => limits.max_response_size,
@@ -192,12 +163,6 @@ defmodule Prima.Limits do
   """
   @spec timeout_ms(t()) :: {:ok, non_neg_integer()} | {:error, String.t()}
   def timeout_ms(%__MODULE__{timeout: timeout}), do: parse_duration(timeout)
-
-  @doc """
-  Parsed `batch_timeout` in milliseconds.
-  """
-  @spec batch_timeout_ms(t()) :: {:ok, non_neg_integer()} | {:error, String.t()}
-  def batch_timeout_ms(%__MODULE__{batch_timeout: bt}), do: parse_duration(bt)
 
   @doc """
   Parse a duration string to milliseconds.

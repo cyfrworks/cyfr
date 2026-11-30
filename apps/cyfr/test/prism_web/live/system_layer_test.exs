@@ -6037,7 +6037,8 @@ defmodule PrismWeb.SystemLayerTest do
         "target_ref" => ref,
         "profile_id" => profile_id,
         "accept_replays" => "on",
-        "input_template" => "{}"
+        "function" => "api#run",
+        "args_template" => "{}"
       })
 
       render(view)

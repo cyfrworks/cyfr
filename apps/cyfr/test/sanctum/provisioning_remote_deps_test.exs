@@ -697,7 +697,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         "below",
         below.version,
         "someone",
-        nil
+        "r"
       )
 
     assert {:error, :not_found} =

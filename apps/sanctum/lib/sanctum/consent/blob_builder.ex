@@ -11,9 +11,9 @@ defmodule Sanctum.Consent.BlobBuilder do
 
   Every edge A → B carries B's own resources, and every node's grant is
   manifest-sourced: resources come from the declared caps (the ask,
-  granted whole at this grain) and limits from `Prima.Limits.defaults/1`
+  granted whole at this grain) and limits from `Prima.Limits.defaults/0`
   under `caps.limits`. A manifest with no `needs`/`caps` blocks grants the
-  empty ask — deny-all resources under type-default limits.
+  empty ask — deny-all resources under the default limits.
 
   The caller supplies a `vault_fn` deciding which vault resource (if any)
   rides each node, built by `vault_resource/1`: a bound entry (`entry_id`,
@@ -146,7 +146,7 @@ defmodule Sanctum.Consent.BlobBuilder do
   @limit_fields Map.new(Prima.Limits.fields(), &{Atom.to_string(&1), &1})
   @integer_limits ~w(max_memory_bytes max_request_size max_response_size max_concurrent_tasks)
   # Zero bounds nothing its enforcement point reads, or reads there as no
-  # bound at all, for these and for both durations: a narrowing names at
+  # bound at all, for these and for the timeout: a narrowing names at
   # least one. A zero `max_concurrent_tasks` is a bound (the node may not
   # spawn), and so are zero requests in a rate limit (none admitted).
   @positive_integer_limits ~w(max_memory_bytes max_request_size max_response_size)
@@ -725,7 +725,7 @@ defmodule Sanctum.Consent.BlobBuilder do
   # must show the same grant this builder would freeze.
   def node_grant(node_key, manifest) do
     with {:ok, caps} <- Sanctum.Consent.ShapeDerivation.declared_caps(manifest, node_key) do
-      {:ok, resource_map_from_caps(caps), limits_map_from_caps(node_key, caps)}
+      {:ok, resource_map_from_caps(caps), limits_map_from_caps(caps)}
     end
   end
 
@@ -932,7 +932,7 @@ defmodule Sanctum.Consent.BlobBuilder do
     end
   end
 
-  defp narrow_limit(field, value, asked) when field in ~w(timeout batch_timeout) do
+  defp narrow_limit("timeout", value, asked) do
     case {duration_ms(value), duration_ms(asked)} do
       {{:ok, 0}, _asked} ->
         {:error, "to zero, which bounds nothing there; name a positive duration"}
@@ -1242,14 +1242,9 @@ defmodule Sanctum.Consent.BlobBuilder do
   defp put_pick(shown, nil), do: shown
   defp put_pick(shown, pick), do: Map.put(shown, "pick", Map.take(pick, ~w(stream subject field)))
 
-  defp limits_map_from_caps(node_key, caps) do
-    defaults =
-      node_key
-      |> node_type()
-      |> Prima.Limits.defaults()
-      |> Map.from_struct()
-
-    defaults
+  defp limits_map_from_caps(caps) do
+    Prima.Limits.defaults()
+    |> Map.from_struct()
     |> Map.merge(caps.limits)
     |> Map.new(fn
       {:rate_limit, %{requests: requests, window: window}} ->
@@ -1258,15 +1253,6 @@ defmodule Sanctum.Consent.BlobBuilder do
       {key, value} ->
         {Atom.to_string(key), value}
     end)
-  end
-
-  # The defaults' kind, by the key's letter.
-  defp node_type(node_key) do
-    case Prima.ComponentRef.parse(node_key) do
-      {:ok, %{kind: "t"}} -> :tincture
-      {:ok, %{kind: "agent"}} -> :agent
-      _reagent -> :reagent
-    end
   end
 
   # A closure node's row, at the release the closure resolved.

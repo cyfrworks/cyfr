@@ -14,9 +14,7 @@ defmodule Aqua.Loop.ModelWaitTest do
   budget pauses its turn uncertain, since what it did is not known, rather
   than hand the model an error it may answer by running it again (the
   `:long` test consents its hand past the five minutes the loop once
-  kept over every tool step); and a turn on a brain consented thirty
-  minutes lasts at least that long, past
-  the five its agent is consented.
+  kept over every tool step).
   """
   use ExUnit.Case, async: false
 
@@ -92,11 +90,6 @@ defmodule Aqua.Loop.ModelWaitTest do
     # asked for no kill.
     assert ScriptedWorker.expired() == []
     assert ScriptedWorker.kills() == []
-
-    # The turn's own deadline covers the brain's consented time.
-    {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
-    {:ok, spec} = Aqua.Loop.Turn.build(ctx, failed, authority: authority, excerpt?: false)
-    assert spec.deadline_ms >= @consented_ms
   end
 
   test "a brain run abandoned at its budget is counted against the athanor once, and its next root is admitted",
@@ -134,24 +127,6 @@ defmodule Aqua.Loop.ModelWaitTest do
   test "a hand's tool step consented longer than five minutes is waited for to its budget",
        %{ctx: ctx, thread: thread} do
     hangs_to_its_deadline!(ctx, thread, @consented_long_ms)
-  end
-
-  @tag consent: "30m"
-  test "a turn on a brain consented longer than its agent lasts at least one answer of it",
-       %{ctx: ctx, thread: thread} do
-    turn = accept!(ctx, thread, "hello")
-    start_supervised!({ScriptedWorker, ref: @model, script: [reply("hi")]})
-    assert :completed = Task.await(run(ctx, turn), 30_000)
-
-    {:ok, pinned} = Tape.turn(ctx, turn.id)
-    {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
-    {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, authority: authority, excerpt?: false)
-
-    # The agent's own consented time is under the brain's, and the turn
-    # takes the brain's: one answer always fits.
-    {:ok, own} = Prima.Limits.timeout_ms(Prima.Authority.limits(authority))
-    assert own < 30 * 60_000
-    assert spec.deadline_ms == 30 * 60_000
   end
 
   # A files hand consented `consented_ms` hangs: the worker service stops

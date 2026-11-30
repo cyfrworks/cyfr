@@ -135,7 +135,6 @@ fn every_authority_reads_as_prima_reads_it() {
         let limits = &case["limits"];
         let expected = authority::Limits {
             timeout: text(&limits["timeout"]).to_owned(),
-            batch_timeout: text(&limits["batch_timeout"]).to_owned(),
             max_memory_bytes: limits["max_memory_bytes"].as_u64().expect("a count"),
             max_request_size: limits["max_request_size"].as_u64().expect("a count"),
             max_response_size: limits["max_response_size"].as_u64().expect("a count"),
