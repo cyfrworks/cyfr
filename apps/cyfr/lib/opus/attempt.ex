@@ -131,9 +131,9 @@ defmodule Opus.Attempt do
   held. The second reading leaves a living closer its usual time to tell
   the attempt; it is a delay, not an order, and a waiter the check answers
   first finds its run, and an Aqua worker its turn, already ended. One
-  path decides, however the
-  attempt hears. An attempt no runner attached to stops and gives back
-  what the run held, its place in the queue or its slot among it; its
+  path decides, however the attempt hears. An attempt no runner attached
+  to stops and gives back what the run held, its place in the queue or
+  its slot among it; its
   waiter answers the row and kills a runner its start may have reached,
   once that start has answered. One whose runner attached asks its worker
   service to kill what runs the run (`c:Prima.WorkerAPI.kill/1`), once,
