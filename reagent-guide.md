@@ -46,7 +46,7 @@ Each reagent version directory (note the double `src/` — Cargo's standard layo
 data/athanors/{athanor_id}/entries/local/r/my-api/0.1.0/
 ├── cyfr-manifest.json
 ├── reagent.wasm           # Built binary
-├── wit/                   # The WIT the build read, registered with the binary
+├── wit/                   # The WIT the build read, registered with the binary — build output: edit src/wit/
 │   ├── world.wit
 │   └── deps/cyfr-host/host.wit
 └── src/                   # Cargo project root
@@ -125,7 +125,25 @@ cyfr new tincture stock-dashboard                    # vanilla HTML/JS/CSS
 cyfr new tincture stock-dashboard --template react   # React + Vite (requires build step)
 ```
 
-This creates everything under `data/athanors/{athanor}/entries/local/{kind}/{name}/0.1.0/`. Use `--version` to override the default version. A reagent gets its crate; a vanilla tincture gets `index.html`, `app.js`, `style.css`; a React tincture gets `package.json`, `tsconfig.json`, `vite.config.ts`, `src/App.tsx`, and a manifest with a `build` field.
+This creates everything under `data/athanors/{athanor}/entries/local/{kind}/{name}/0.1.0/` (the `entry` tool's `create`, with `kind` `r` or `t`). Use `--version` to override the default version. A vanilla tincture gets `index.html`, `app.js`, `style.css`; a React tincture gets `package.json`, `tsconfig.json`, `vite.config.ts`, `src/App.tsx`, and a manifest with a `build` field. A reagent gets `cyfr-manifest.json` and its crate: `src/Cargo.toml`, `src/src/lib.rs`, CYFR's WIT under `src/wit/deps/cyfr-host/`, and `src/wit/world.wit`, whose world exports one plain-named interface with one example function, `api#greet`:
+
+```wit
+package local:reagent;
+
+world reagent {
+    include cyfr:host/reagent@1.0.0;
+
+    /// What this reagent does. Each function's doc comment is the
+    /// description its callers read, and its types are the arguments a
+    /// JSON caller sends.
+    export api: interface {
+        /// Greet `name`.
+        greet: func(name: string) -> string;
+    }
+}
+```
+
+It runs as built: `cyfr run r:local.my-api api#greet --args '{"name": "world"}'` answers `"Hello, world!"`.
 
 You can also set up the directory by hand — the sections below describe each file.
 
@@ -328,7 +346,7 @@ cyfr build compile --resolve r:local.my-api:0.1.0
 
 **Manual build**: `cargo build --release --target wasm32-wasip2` from the `src/` directory, then `cp target/wasm32-wasip2/release/*.wasm ../reagent.wasm`, copy `src/wit/` to `../wit/`, `cargo clean`, and `cyfr register`.
 
-**Registration** checks the binary and its WIT together. `wasm-tools component wit` reads both; the binary decides which functions exist, and the folder's world whose exports have the binary's names must match it function by function. A version with no `wit/` folder, or one whose world does not describe the component, is refused (`wit_mismatch`); a folder wasm-tools cannot read is refused (`wit_invalid`); a component whose names do not read whole is refused (`component_unreadable`).
+**Registration** checks the binary and its WIT together. `wasm-tools component wit` reads both; the binary decides which functions exist, and the folder's world whose exports have the binary's names must match it function by function. A version with no `wit/` folder, or one whose world does not describe the component, is refused (`wit_mismatch`); a folder wasm-tools cannot read is refused (`wit_invalid`); a component whose names do not read whole is refused (`component_unreadable`). The version's `wit/` is the build's output: a hand edit there is refused, so edit `src/wit/` and build again.
 
 ---
 
