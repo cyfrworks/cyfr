@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors of CYFR's chat grammar (Prima.Model) and of the calls Aqua makes of its brains. option_kinds, valid_describes, invalid_describes, valid_chat_requests and invalid_chat_requests pin what a caller sets per brain in Prima.Model's grammar: valid_describes are describe answers whose options read as they are (absent reads as none); invalid_describes are refused naming member, the first member that breaks the option shape (options[i] for the entry, options[i].<member> for one of its members, an unknown member by its own name); valid_chat_requests and invalid_chat_requests are requests checked against declared, the options a describe declared, a request's other members not checked there. Read by apps/prima/test/prima/model_test.exs. calls and results are JSON-form documents (tests/fixtures/json_form.json) of the shipped model reagents' own interface, model:chat/chat@1.0.0, whose WIT is seed/entries/local/r/openai/2.0.0/src/wit/chat.wit: calls are what Aqua sends, each a function's canonical name and its args, every one of which a model reagent's function must accept; results are what a model reagent answers and Aqua must read, each the JSON form of a function's result. Aqua's tests and the model crate's cargo test --lib read calls and results.",
+  "comment": "The vectors of CYFR's chat grammar (Prima.Model) and of the calls Aqua makes of its brains. option_kinds, valid_describes, invalid_describes, valid_chat_requests and invalid_chat_requests pin what a caller sets per brain in Prima.Model's grammar: valid_describes are describe answers whose options read as they are (absent reads as none); invalid_describes are refused naming member, the first member that breaks the option shape (options[i] for the entry, options[i].<member> for one of its members, an unknown member by its own name); valid_chat_requests and invalid_chat_requests are requests checked against declared, the options a describe declared, a request's other members not checked there. Read by apps/prima/test/prima/model_test.exs. calls and results are JSON-form documents (tests/fixtures/json_form.json) of the shipped model reagents' own interface, model:chat/chat@1.0.0, whose WIT is seed/entries/local/r/openai/2.0.0/src/wit/chat.wit: calls are what Aqua sends, each a function's canonical name and its args, every one of which a model reagent's function must accept; results are what a model reagent answers and Aqua must read, each the JSON form of a function's result. normalizations are how a message in Prima.Model's grammar is written in the interface's JSON form: the interface takes a message's content as blocks only, so text content is one text block, and a JSON value the grammar holds as an object (a tool call's arguments, its provider_data) is that object's JSON text. An integer option's value is an s64 there. Aqua normalizes before it calls; a model reagent reads one shape. Aqua's tests and the model crate's cargo test --lib read calls, results and normalizations.",
   "option_kinds": [
     "enum",
     "string",
@@ -702,7 +702,7 @@
       }
     },
     {
-      "why": "the least chat: one user message, the optional members left out",
+      "why": "the least chat: one user message, every optional member left out",
       "function": "model:chat/chat@1.0.0#chat",
       "args": {
         "request": {
@@ -716,15 +716,12 @@
                 }
               ]
             }
-          ],
-          "tools": [],
-          "provider-tools": [],
-          "options": []
+          ]
         }
       }
     },
     {
-      "why": "the optional members written as null",
+      "why": "every optional member written as null",
       "function": "model:chat/chat@1.0.0#chat",
       "args": {
         "request": {
@@ -740,11 +737,54 @@
               ]
             }
           ],
-          "tools": [],
-          "provider-tools": [],
+          "tools": null,
+          "provider-tools": null,
           "max-tokens": null,
           "temperature": null,
-          "options": []
+          "options": null
+        }
+      }
+    },
+    {
+      "why": "a tool result whose is-error is left out, which is false",
+      "function": "model:chat/chat@1.0.0#chat",
+      "args": {
+        "request": {
+          "model": "gpt-5.2",
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "text": "Read it."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "tool-call": {
+                    "id": "call_1",
+                    "name": "files.read",
+                    "arguments": "{}"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": [
+                {
+                  "tool-result": {
+                    "tool-call-id": "call_1",
+                    "name": "files.read",
+                    "content": "ok"
+                  }
+                }
+              ]
+            }
+          ]
         }
       }
     },
@@ -913,7 +953,7 @@
           ],
           "streaming": true,
           "default-max-tokens": null,
-          "options": [],
+          "options": null,
           "model": {
             "id": "anthropic/claude-opus-5",
             "context-window": 1000000,
@@ -950,6 +990,112 @@
             "name": "gpt-5.2-mini",
             "context-window": null,
             "max-output-tokens": null
+          }
+        ]
+      }
+    }
+  ],
+  "normalizations": [
+    {
+      "why": "text content is one text block",
+      "grammar": {
+        "role": "user",
+        "content": "hi"
+      },
+      "json_form": {
+        "role": "user",
+        "content": [
+          {
+            "text": "hi"
+          }
+        ]
+      }
+    },
+    {
+      "why": "blocks keep their order, each block's members spelt as WIT spells them",
+      "grammar": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Reading."
+          },
+          {
+            "type": "tool_call",
+            "id": "call_1",
+            "name": "files.read",
+            "arguments": {
+              "path": "a.md"
+            },
+            "provider_data": {
+              "item": "fc_1"
+            }
+          }
+        ]
+      },
+      "json_form": {
+        "role": "assistant",
+        "content": [
+          {
+            "text": "Reading."
+          },
+          {
+            "tool-call": {
+              "id": "call_1",
+              "name": "files.read",
+              "arguments": "{\"path\":\"a.md\"}",
+              "provider-data": "{\"item\":\"fc_1\"}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "why": "a tool result's is_error left out stays left out, which is false",
+      "grammar": {
+        "role": "tool",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_call_id": "call_1",
+            "name": "files.read",
+            "content": "ok"
+          }
+        ]
+      },
+      "json_form": {
+        "role": "tool",
+        "content": [
+          {
+            "tool-result": {
+              "tool-call-id": "call_1",
+              "name": "files.read",
+              "content": "ok"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "why": "an image block's data stays base64 text",
+      "grammar": {
+        "role": "user",
+        "content": [
+          {
+            "type": "image",
+            "media_type": "image/png",
+            "data": "iVBORw0KGgo="
+          }
+        ]
+      },
+      "json_form": {
+        "role": "user",
+        "content": [
+          {
+            "image": {
+              "media-type": "image/png",
+              "data": "iVBORw0KGgo="
+            }
           }
         ]
       }

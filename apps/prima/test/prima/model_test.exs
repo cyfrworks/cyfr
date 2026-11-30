@@ -20,7 +20,7 @@ defmodule Prima.ModelTest do
            |> File.read!()
            |> Jason.decode!()
 
-  @categories ~w(option_kinds valid_describes invalid_describes valid_chat_requests invalid_chat_requests calls results)
+  @categories ~w(option_kinds valid_describes invalid_describes valid_chat_requests invalid_chat_requests calls results normalizations)
 
   describe "the vectors" do
     test "carry exactly the categories this test reads, none empty" do
