@@ -161,18 +161,16 @@ defmodule Cyfr.OrphanChildrenTest do
     end
 
     # The parent's guest was answered each child's end, the called one's
-    # and the begun one's, as the timeout whose effect is not known: a
-    # child stopped at its budget may have done its work.
+    # and the begun one's, as uncertain: a child stopped at its budget may
+    # have done its work. The case names the operation asked; the timeout's
+    # sentence is the record's, above.
     assert_receive {:root, {:ok, %{output: output}}}, 30_000
 
     assert [
              %{"ok" => nil},
-             %{"err" => %{"uncertain" => called}},
-             %{"err" => %{"uncertain" => waited}}
+             %{"err" => %{"uncertain" => "admit_child"}},
+             %{"err" => %{"uncertain" => "admit_child"}}
            ] = output
-
-    assert called =~ ~r/^Execution timeout after \d+ms$/
-    assert waited =~ ~r/^Execution timeout after \d+ms$/
 
     wait_until(fn -> Sanctum.TestContext.invoke_budget(authority).in_flight == 0 end)
     assert charges(ctx, authority) == []
