@@ -270,6 +270,61 @@ fn two_storage_reads_are_answered_at_once_and_the_third_waits_for_one_to_retire(
 }
 
 #[test]
+fn a_guest_at_its_memory_ceiling_is_handed_two_reads_answered_at_their_ceiling_together() {
+    // The run tests/locus-runtime-image/memory.py measures, here for what
+    // it answers: the probe holds all the memory the node lets it have, one
+    // page more refused, and the two large reads the posts' share admits,
+    // answered together at a large answer's ceiling, reach it whole.
+    let ceiling: u64 = 256 * 1024 * 1024;
+    let content = largest_read();
+    let mut service = Service::start();
+    let job = Job::new(
+        PROBE,
+        &call(
+            "test:probe/api@0.1.0#sizes",
+            json!({"ops": [{"fill": 16 * 1024 * 1024}, {"read": "held/1"}, {"read": "held/2"}]}),
+        ),
+    )
+    .bound(json!({"max_memory_bytes": ceiling}));
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "storage" => Reply::Later(
+                Duration::from_millis(300),
+                json!({"content": cyfr_runner::wire::encode_base64(&vec![7; content])}),
+            ),
+            _ => standard(call, job),
+        }),
+    );
+    let output = completed(&service, &job);
+    assert_eq!(
+        output,
+        json!([{"ok": ceiling}, {"ok": content}, {"ok": content}])
+    );
+}
+
+/// The largest contents a read is answered in one host answer, whose
+/// sealed text is at most a large answer's ceiling: the answer's text, its
+/// IV and tag before it, sealed as unpadded base64url.
+fn largest_read() -> usize {
+    let plain = |length: usize| {
+        json!({"v": 3, "ok": {"content": ""}}).to_string().len() + length.div_ceil(3) * 4
+    };
+    let sealed = |length: usize| ((12 + 16 + plain(length)) * 4).div_ceil(3);
+    let ceiling = budget::LARGE_ANSWER_BYTES as usize;
+    let (mut low, mut high) = (0, ceiling);
+    while low < high {
+        let middle = (low + high).div_ceil(2);
+        if sealed(middle) <= ceiling {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    low
+}
+
+#[test]
 fn twelve_children_are_admitted_at_once_and_the_thirteenth_waits_for_one_to_retire() {
     // A child's room is a child's answer's ceiling: the posts' share holds
     // twelve, and the thirteenth's admission waits in the line until an

@@ -59,6 +59,12 @@ interface api {
         child(child),
         tool(tuple<string, string, string>),
         sleep(u64),
+        /// Grow the guest's linear memory to the engine's ceiling and keep
+        /// every page of it touched until the run ends, so many bytes of it
+        /// left free to the probe's allocator for the answers that follow;
+        /// answers the memory's size in bytes, once one page more was
+        /// refused.
+        fill(u64),
     }
 
     /// What one call answered.
@@ -86,6 +92,12 @@ interface api {
     /// Start `ops` together, drop every one still pending after `after`
     /// milliseconds, then make `then` together.
     dropping: async func(ops: list<op>, after: u64, then: list<op>) -> ran;
+
+    /// Make every call at once, and answer each answer's size in its
+    /// place: the bytes of a body read, a read, a text or the listed names
+    /// together, a size as it is, and 0 for anything else. For answers
+    /// larger than a run's result may carry.
+    sizes: async func(ops: list<op>) -> list<result<u64, error>>;
 
     /// Make one call `times` times, one after another, and answer how many
     /// were answered ok: a guest flooding an import.

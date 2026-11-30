@@ -48,6 +48,15 @@ impl Guest for Probe {
         ran(results, started)
     }
 
+    async fn sizes(ops: Vec<Op>) -> Vec<Result<u64, Error>> {
+        // Each answer is let go as soon as its size is read.
+        join_all(
+            ops.into_iter()
+                .map(|op| async { call(op).await.map(|done| size(&done)) }),
+        )
+        .await
+    }
+
     async fn repeat(op: Op, times: u64) -> u64 {
         let mut ok = 0;
         for _ in 0..times {
@@ -123,7 +132,58 @@ async fn call(op: Op) -> Result<Done, Error> {
             clock::sleep(milliseconds).await?;
             Done::Nothing
         }
+        Op::Fill(spare) => Done::Size(fill(spare as usize)),
     })
+}
+
+/// What `sizes` answers in an answer's place.
+fn size(done: &Done) -> u64 {
+    match done {
+        Done::Fetched(fetched) => fetched.length,
+        Done::Bytes(bytes) => bytes.len() as u64,
+        Done::Size(size) => *size,
+        Done::Paths(paths) => paths.iter().map(|path| path.len() as u64).sum(),
+        Done::Text(text) => text.len() as u64,
+        Done::Flag(_) | Done::Nothing | Done::Answered(_) => 0,
+    }
+}
+
+/// A page of linear memory.
+const PAGE: usize = 65_536;
+/// A page of the host's, the most a touch of one byte makes resident.
+const TOUCH: usize = 4_096;
+
+/// Grow the linear memory to the engine's ceiling, every page of it
+/// touched and kept: `spare` bytes first through the allocator, touched and
+/// given back, so they stay its own for the answers that follow; then the
+/// rest grown past it in steps that halve at each refusal, until one page
+/// more is refused. The memory's size in bytes.
+fn fill(spare: usize) -> u64 {
+    use core::arch::wasm32::{memory_grow, memory_size};
+    let mut room = Vec::<u8>::with_capacity(spare);
+    touch(room.as_mut_ptr(), spare);
+    drop(room);
+    // The most pages a 32-bit memory has.
+    let mut pages = 65_536;
+    while pages > 0 {
+        let end = memory_size(0) * PAGE;
+        if memory_grow(0, pages) == usize::MAX {
+            pages /= 2;
+        } else {
+            touch(end as *mut u8, pages * PAGE);
+        }
+    }
+    (memory_size(0) * PAGE) as u64
+}
+
+/// Write one byte of every host page of `length` bytes at `at`; volatile,
+/// so no write to memory freed after it is left out.
+fn touch(at: *mut u8, length: usize) {
+    for offset in (0..length).step_by(TOUCH) {
+        // SAFETY: `at` is the start of `length` bytes of this guest's own
+        // linear memory: an allocation's capacity, or pages just grown.
+        unsafe { at.add(offset).write_volatile(1) };
+    }
 }
 
 /// So many bytes, each its index's low byte.
