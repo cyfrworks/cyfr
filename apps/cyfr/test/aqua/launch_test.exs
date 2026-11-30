@@ -32,9 +32,9 @@ defmodule Aqua.LaunchTest do
   # The function a test reagent of the person's own is launched with: the
   # suite's guest's (`Cyfr.Test.Guests`).
   @function "api#run"
-  # The attached-request probe's function, its arguments the request it
-  # sends.
-  @probe_function "run"
+  # The runner's test reagent's function that makes the calls its `ops`
+  # name one after another (`tests/wasm/probe/wit/probe.wit`).
+  @probe_function "test:probe/api@0.1.0#in-turn"
 
   setup tags do
     Arca.Cache.init()
@@ -246,10 +246,7 @@ defmodule Aqua.LaunchTest do
   # A launch naming an account
   # ---------------------------------------------------------------------------
 
-  @probe Path.expand(
-           "../../../../tests/wasm/hostile/attached_header_probe.wasm",
-           __DIR__
-         )
+  @probe Path.expand("../../../../tests/wasm/probe", __DIR__)
   @default_secret "sk-launch-default-0c1d"
   @named_secret "sk-launch-supabase2-7e9a"
   @rule %{"in" => "header", "name" => "x-api-key", "template" => "{value}"}
@@ -295,9 +292,10 @@ defmodule Aqua.LaunchTest do
     port
   end
 
-  # The attached-request probe, published as a reagent of the person's own
-  # whose need `api_key` is attached by the rule: it sends its input as
-  # its one request and answers what it got.
+  # The runner's test reagent (`tests/wasm/probe`), published from its
+  # component and its WIT folder as a reagent of the person's own whose
+  # need `api_key` is attached by the rule: a fetch op naming the need as
+  # its connection is sent with the credential CYFR attaches.
   defp publish_probe!(ctx) do
     name = "launch-probe-#{System.unique_integer([:positive])}"
 
@@ -324,27 +322,41 @@ defmodule Aqua.LaunchTest do
     }
 
     {:ok, _entry} =
-      Compendium.Registry.publish_bytes(ctx, File.read!(@probe), %{
-        name: name,
-        version: "1.0.0",
-        manifest: Jason.encode!(manifest)
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        File.read!(Path.join(@probe, "probe.wasm")),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+        unit_files: probe_unit_files()
+      )
 
     "r:local." <> name
   end
 
-  # A launch of `probe` whose one request is a GET of the upstream's
-  # `/hello`, attached with its need's account.
+  # The probe's WIT folder as the unit files a registration takes.
+  defp probe_unit_files do
+    root = Path.join(@probe, "wit")
+
+    for path <- Enum.sort(Path.wildcard(Path.join(root, "**/*.wit"))),
+        do: {["wit" | Path.split(Path.relative_to(path, root))], File.read!(path)}
+  end
+
+  # A launch of `probe` whose one op is a GET of the upstream's `/hello`
+  # on the connection `api_key`, attached with its need's account.
   defp probe_args(probe, port) do
+    fetch = %{
+      "method" => "get",
+      "url" => "http://127.0.0.1:#{port}/hello",
+      "headers" => [["accept", "text/plain"]],
+      "body" => "",
+      "fill" => 0,
+      "connection" => "api_key",
+      "end" => true
+    }
+
     %{
       "reference" => probe <> ":1.0.0",
       "function" => @probe_function,
-      "args" => %{
-        "connection" => "api_key",
-        "method" => "GET",
-        "url" => "http://127.0.0.1:#{port}/hello",
-        "headers" => %{"accept" => "text/plain"}
-      }
+      "args" => %{"ops" => [%{"fetch" => fetch}]}
     }
   end
 
