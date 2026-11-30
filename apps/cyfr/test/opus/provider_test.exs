@@ -524,7 +524,7 @@ defmodule Opus.ProviderTest do
       failed_tool!(
         ctx,
         fn -> over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}}) end,
-        "The component graph this run needs is stored damaged and cannot be used.",
+        "The graph of reagents this run needs is stored damaged and cannot be used.",
         "corrupt"
       )
 
@@ -598,7 +598,7 @@ defmodule Opus.ProviderTest do
       )
     end
 
-    test "a component index the store cannot give right now is unavailable, never a setup to make",
+    test "an entry index the store cannot give right now is unavailable, never a setup to make",
          %{ctx: ctx, ref: ref} do
       # The component's registry row was read within its cache's minutes,
       # as by an earlier run; the cached row answers no run the index has
@@ -615,7 +615,25 @@ defmodule Opus.ProviderTest do
       failed_tool!(
         ctx,
         fn -> over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}}) end,
-        "The component index is catching up with its files — retry shortly",
+        "The entry index is catching up with its files — retry shortly",
+        "unavailable"
+      )
+    end
+
+    # The root's own row reads current from its cache, and its profiles
+    # answer; the index falls behind as they are read, so the graph the
+    # consent is judged against cannot be given. The outage keeps its
+    # class, whatever its subject's words, never an authority error.
+    test "a graph of reagents the store cannot give right now is unavailable, never a setup " <>
+           "to make",
+         %{ctx: ctx, ref: ref} do
+      assert {:ok, _ref, _entry} = Opus.Admission.inspect_component(ctx, ref)
+      behind_at_profiles!(ctx, "r:local.test-math", "local/r/test-math/0.1.0")
+
+      failed_tool!(
+        ctx,
+        fn -> over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}}) end,
+        "The graph of reagents this run needs is unavailable — retry shortly",
         "unavailable"
       )
     end
@@ -643,7 +661,7 @@ defmodule Opus.ProviderTest do
             fn ->
               over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}})
             end,
-            "The component graph this run needs is stored damaged and cannot be used.",
+            "The graph of reagents this run needs is stored damaged and cannot be used.",
             "corrupt"
           )
 
@@ -685,32 +703,35 @@ defmodule Opus.ProviderTest do
         })
 
       {:ok, _} = Sanctum.TestContext.mark_provisioned(athanor)
+      # The athanor's Aqua runs on the shipped openai, its key bound
+      # (`Cyfr.Test.SeedBundle`).
       ctx = PrismWeb.ConnCase.ready_athanor!(athanor.id, user)
       soul = Prima.AgentRef.soul_ref()
+      brain = Cyfr.Test.SeedBundle.local_unit!("r", "openai")
 
       agents = [
         %{
           "name" => "aqua",
           "type" => Compendium.agent_soul_type(),
-          "catalyst_ref" => "r:local.claude"
+          "brain_ref" => brain.ref
         }
       ]
 
       assert %{"aqua" => {:ready, resolved}} = Aqua.model_status(ctx, agents)
       assert {:ok, _authority} = Opus.authority_for(ctx, :default, soul)
 
-      # The component index falls behind once the model's own listing and
+      # The entry index falls behind once the model's own listing and
       # plan have read ready, as the assistant's load reads its profiles.
-      behind_at_profiles!(ctx, soul)
+      behind_at_profiles!(ctx, soul, brain.rel)
 
       assert Aqua.model_status(ctx, agents) == %{
                "aqua" => {:consent_unavailable, resolved}
              }
 
-      # The crew's grant names the hands its tools need as the component
-      # index holds them, so its graph is refused as any root's is while the
+      # The crew's grant names the hands its tools need as the entry index
+      # holds them, so its graph is refused as any root's is while the
       # index cannot catch up.
-      assert {:error, {:unavailable, "The component graph"}} =
+      assert {:error, {:unavailable, "The graph of reagents this run needs"}} =
                Opus.authority_for(ctx, :default, soul)
     end
   end
@@ -1318,10 +1339,11 @@ defmodule Opus.ProviderTest do
     on_exit(fn -> :telemetry.detach(handler) end)
   end
 
-  # The athanor's component index falls behind (`Arca.StorageProjectionChanges`
-  # leaves a change of a unit whose bytes are still moving) the moment
-  # `source`'s profiles are read, and stays behind.
-  defp behind_at_profiles!(ctx, source) do
+  # The athanor's entry index falls behind (`Arca.StorageProjectionChanges`
+  # leaves a change of the unit `unit_key` whose bytes are still moving)
+  # the moment `source`'s profiles are read, by the test or a task it
+  # started, and stays behind.
+  defp behind_at_profiles!(ctx, source, unit_key) do
     test = self()
     handler = {__MODULE__, make_ref()}
 
@@ -1330,15 +1352,15 @@ defmodule Opus.ProviderTest do
         handler,
         [:arca, :repo, :query],
         fn _event, _measurements, meta, _config ->
-          if self() == test and meta[:source] == "profiles" and
-               source in (meta[:params] || []) do
+          if test in [self() | Process.get(:"$callers", [])] and
+               meta[:source] == "profiles" and source in (meta[:params] || []) do
             :telemetry.detach(handler)
 
             {:ok, _pending} =
               Arca.StorageProjectionChanges.begin_edit(
                 Context.actor(ctx),
                 hd(Prima.ComponentPath.base_prefix()),
-                "local/r/claude/1.0.0"
+                unit_key
               )
           end
         end,
@@ -1793,7 +1815,7 @@ defmodule Opus.ProviderTest do
       no_execute_ctx = %Context{
         user_id: "no_exec_user",
         athanor_id: Sanctum.TestContext.athanor_id(),
-        permissions: MapSet.new([:component_read]),
+        permissions: MapSet.new([:entry_read]),
         scope: :athanor,
         auth_method: :api_key,
         authenticated: true

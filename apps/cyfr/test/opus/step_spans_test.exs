@@ -19,7 +19,7 @@ defmodule Opus.StepSpansTest do
   alias Opus.StepSpans
   alias Cyfr.Test.StepBench
 
-  @metadata_keys [:athanor_id, :component, :execution_id, :root_execution_id]
+  @metadata_keys [:athanor_id, :execution_id, :function, :reference, :root_execution_id]
   # The bench lays the step stub as the brain Aqua runs on.
   @stub "r:local.openai"
   @chat "model:chat/chat@1.0.0#chat"
@@ -73,7 +73,8 @@ defmodule Opus.StepSpansTest do
                  execution_id: ^execution_id,
                  root_execution_id: ^root_execution_id,
                  athanor_id: "ath_test",
-                 component: @stub <> _
+                 reference: @stub <> _,
+                 function: @chat
                } = metadata
 
         assert "exec_" <> _ = execution_id
@@ -201,7 +202,7 @@ defmodule Opus.StepSpansTest do
   end
 
   test "a clock emits admission, first delta and completion once, and only after the guest starts" do
-    clock = StepSpans.start("r:local.probe", execution_id: "exec_probe")
+    clock = StepSpans.start("r:local.probe", "api#run", execution_id: "exec_probe")
 
     StepSpans.pushed(clock, %{"type" => "text.delta", "text" => "early"})
     StepSpans.completed(clock)

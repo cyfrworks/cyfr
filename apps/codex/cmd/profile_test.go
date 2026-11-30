@@ -28,7 +28,7 @@ func TestProfileList_SaysWhatStandsInPlaceOfAHead(t *testing.T) {
 		`{"id":"prof_invalid","kind":"owner","status":"active","head_state":"invalid","head_revision":2},`+
 		`{"id":"prof_unread_revision","kind":"owner","status":"active","head_state":"present","head_revision":null}]}`)
 
-	out, err := runCLI(t, srv, "profile", "list", "reagent:local.listed")
+	out, err := runCLI(t, srv, "profile", "list", "r:local.listed")
 	if err != nil {
 		t.Fatalf("cyfr profile list failed: %v\n%s", err, out)
 	}

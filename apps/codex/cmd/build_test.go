@@ -7,10 +7,10 @@ import "testing"
 
 // The note names a command that exists, with the reference it was given.
 func TestRegistrationNote_NamesARealCommand(t *testing.T) {
-	ref := "catalyst:local.my-api:0.1.0"
+	ref := "r:local.my-api:0.1.0"
 
 	got := registrationNote("pending", ref)
-	want := "Registration: pending (the server registers the artifact in the background; check 'cyfr inspect catalyst:local.my-api:0.1.0')"
+	want := "Registration: pending (the server registers the artifact in the background; check 'cyfr inspect r:local.my-api:0.1.0')"
 	if got != want {
 		t.Fatalf("registrationNote = %q, want %q", got, want)
 	}

@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package cmd
+
+import (
+	"bytes"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/cyfr/codex/internal/ops"
+	"github.com/spf13/pflag"
+)
+
+// forgetFlags puts every flag of the named commands back to its default,
+// now and after the test.
+func forgetFlags(t *testing.T, names ...string) {
+	t.Helper()
+	reset := func() {
+		for _, name := range names {
+			findCommand(t, name).Flags().VisitAll(func(f *pflag.Flag) {
+				_ = f.Value.Set(f.DefValue)
+				f.Changed = false
+			})
+		}
+	}
+	reset()
+	t.Cleanup(reset)
+}
+
+// The root help's Entries group says what the Compendium, an entry, a
+// reagent and a tincture are, in Prima.Glossary's sentences, before its
+// commands; search and list say how a reference names its kind.
+func TestHelpSaysTheEntriesWords(t *testing.T) {
+	var out bytes.Buffer
+	rootCmd.SetOut(&out)
+	t.Cleanup(func() { rootCmd.SetOut(nil) })
+	if err := customUsage(rootCmd); err != nil {
+		t.Fatal(err)
+	}
+	help := out.String()
+	at := strings.Index(help, "Entries:\n")
+	if at < 0 {
+		t.Fatalf("the help has no Entries group:\n%s", help)
+	}
+	group := help[at:]
+	want := "Entries:\n"
+	for _, word := range []string{"compendium", "entry", "reagent", "tincture"} {
+		want += "  " + ops.Glossary[word] + "\n"
+	}
+	if !strings.HasPrefix(group, want+"\n  new ") {
+		t.Errorf("the Entries group does not begin with its sentences:\n%s", group)
+	}
+
+	for _, c := range []string{"search", "list"} {
+		if long := findCommand(t, c).Long; !strings.Contains(long, ops.Glossary["reference"]) {
+			t.Errorf("cyfr %s --help does not say %q:\n%s", c, ops.Glossary["reference"], long)
+		}
+	}
+}
+
+// cyfr new names the kind by its word and asks entry.create for its
+// letter; another word is refused before anything is asked.
+func TestNew_AsksForTheKindsLetter(t *testing.T) {
+	for word, kind := range map[string]string{"reagent": "r", "tincture": "t"} {
+		forgetFlags(t, "new")
+		srv := newCLIServer(t, "", `{"reference":"`+kind+`:local.my-api:0.1.0"}`)
+		if _, err := runCLI(t, srv, "new", word, "my-api"); err != nil {
+			t.Fatalf("cyfr new %s: %v", word, err)
+		}
+		want := map[string]any{"action": "create", "kind": kind, "name": "my-api", "version": "0.1.0"}
+		if name, args := srv.call(0); name != "entry" || !reflect.DeepEqual(args, want) {
+			t.Errorf("cyfr new %s asked %s %v, want entry %v", word, name, args, want)
+		}
+	}
+
+	forgetFlags(t, "new")
+	srv := newCLIServer(t, "")
+	_, err := runCLI(t, srv, "new", "catalyst", "my-api")
+	if err == nil || err.Error() != `cyfr new makes a reagent or a tincture, not "catalyst": cyfr new reagent <name> or cyfr new tincture <name>` {
+		t.Errorf("cyfr new catalyst answered %v", err)
+	}
+	if srv.count() != 0 {
+		t.Errorf("cyfr new catalyst asked the server %d times", srv.count())
+	}
+}
+
+// --kind narrows list and search to one kind, and each row reads its kind
+// as a word beside its reference.
+func TestListAndSearch_ByKind(t *testing.T) {
+	rows := `{"entries":[{"entry_ref":"r:local.http:2.0.0","kind":"r","description":"Fetch pages"}],"total":1}`
+
+	forgetFlags(t, "list")
+	srv := newCLIServer(t, "", rows)
+	out, err := runCLI(t, srv, "list", "--kind", "r")
+	if err != nil {
+		t.Fatalf("cyfr list --kind r: %v", err)
+	}
+	if name, args := srv.call(0); name != "entry" || !reflect.DeepEqual(args, map[string]any{"action": "list", "kind": "r"}) {
+		t.Errorf("cyfr list --kind r asked %s %v", name, args)
+	}
+	if !strings.Contains(out, "REFERENCE") || !strings.Contains(out, "KIND") ||
+		!strings.Contains(out, "r:local.http:2.0.0  reagent  Fetch pages") {
+		t.Errorf("cyfr list printed:\n%s", out)
+	}
+
+	forgetFlags(t, "search")
+	srv = newCLIServer(t, "", rows)
+	if _, err := runCLI(t, srv, "search", "weather", "--kind", "t"); err != nil {
+		t.Fatalf("cyfr search --kind t: %v", err)
+	}
+	if name, args := srv.call(0); name != "entry" ||
+		!reflect.DeepEqual(args, map[string]any{"action": "search", "query": "weather", "kind": "t"}) {
+		t.Errorf("cyfr search --kind t asked %s %v", name, args)
+	}
+}

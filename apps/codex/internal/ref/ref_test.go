@@ -7,59 +7,10 @@ import (
 	"testing"
 )
 
-func TestIsTypePrefix(t *testing.T) {
-	// Full names
-	if !IsTypePrefix("catalyst") {
-		t.Error("expected catalyst to be a type prefix")
-	}
-	if !IsTypePrefix("reagent") {
-		t.Error("expected reagent to be a type prefix")
-	}
-	if !IsTypePrefix("formula") {
-		t.Error("expected formula to be a type prefix")
-	}
-	// Shorthands
-	if !IsTypePrefix("c") {
-		t.Error("expected c to be a type prefix")
-	}
-	if !IsTypePrefix("r") {
-		t.Error("expected r to be a type prefix")
-	}
-	if !IsTypePrefix("f") {
-		t.Error("expected f to be a type prefix")
-	}
-	if !IsTypePrefix("tincture") {
-		t.Error("expected tincture to be a type prefix")
-	}
-	if !IsTypePrefix("t") {
-		t.Error("expected t to be a type prefix")
-	}
-	// Non-types
-	if IsTypePrefix("local") {
-		t.Error("expected local NOT to be a type prefix")
-	}
-	if IsTypePrefix("my-tool") {
-		t.Error("expected my-tool NOT to be a type prefix")
-	}
-}
-
-func TestExpandType(t *testing.T) {
-	tests := []struct {
-		input, want string
-	}{
-		{"c", "catalyst"},
-		{"r", "reagent"},
-		{"f", "formula"},
-		{"t", "tincture"},
-		{"catalyst", "catalyst"},
-		{"reagent", "reagent"},
-		{"formula", "formula"},
-		{"tincture", "tincture"},
-		{"unknown", "unknown"},
-	}
-	for _, tt := range tests {
-		if got := ExpandType(tt.input); got != tt.want {
-			t.Errorf("ExpandType(%q) = %q, want %q", tt.input, got, tt.want)
+func TestKindWord(t *testing.T) {
+	for kind, want := range map[string]string{"r": "reagent", "t": "tincture", "s": "", "c": "", "": ""} {
+		if got := KindWord(kind); got != want {
+			t.Errorf("KindWord(%q) = %q, want %q", kind, got, want)
 		}
 	}
 }
@@ -70,80 +21,48 @@ func TestParseRef(t *testing.T) {
 		want  ParsedRef
 	}{
 		{
-			input: "c:local.supabase:0.1.0",
-			want:  ParsedRef{Type: "c", Namespace: "local", Name: "supabase", Version: "0.1.0", HasVersion: true},
+			input: "r:local.supabase:0.1.0",
+			want:  ParsedRef{Kind: "r", Namespace: "local", Name: "supabase", Version: "0.1.0", HasVersion: true},
 		},
 		{
-			input: "catalyst:local.claude:0.1.0",
-			want:  ParsedRef{Type: "catalyst", Namespace: "local", Name: "claude", Version: "0.1.0", HasVersion: true},
+			input: "t:local.dash",
+			want:  ParsedRef{Kind: "t", Namespace: "local", Name: "dash"},
 		},
 		{
-			input: "c:local.supabase",
-			want:  ParsedRef{Type: "c", Namespace: "local", Name: "supabase"},
+			// A long form parses its word as the kind; Validate refuses it.
+			input: "reagent:local.supabase:0.1.0",
+			want:  ParsedRef{Kind: "reagent", Namespace: "local", Name: "supabase", Version: "0.1.0", HasVersion: true},
 		},
 		{
+			// A dot before the first colon: no kind, the colon is the version's.
 			input: "local.supabase:0.1.0",
 			want:  ParsedRef{Namespace: "local", Name: "supabase", Version: "0.1.0", HasVersion: true},
 		},
 		{
+			// No colon at all: the whole text is the kind, which Validate refuses.
 			input: "local.supabase",
 			want:  ParsedRef{Namespace: "local", Name: "supabase"},
 		},
 		{
-			input: "supabase:0.1.0",
-			want:  ParsedRef{Name: "supabase", Version: "0.1.0", HasVersion: true},
-		},
-		{
-			input: "supabase",
-			want:  ParsedRef{Name: "supabase"},
-		},
-		{
-			input: "c:supabase:0.1.0",
-			want:  ParsedRef{Type: "c", Name: "supabase", Version: "0.1.0", HasVersion: true},
-		},
-		{
-			input: "c:supabase",
-			want:  ParsedRef{Type: "c", Name: "supabase"},
-		},
-		{
 			// ParseRef extracts segments without normalizing @; Validate rejects this malformed input.
-			input: "c:local.supabase@0.1.0",
-			want:  ParsedRef{Type: "c", Namespace: "local.supabase@0.1", Name: "0"},
-		},
-		{
-			// Publisher namespace (multi-dot) — last-dot split yields
-			// namespace="stripe.com", name="api".
-			input: "c:stripe.com.api:0.1.0",
-			want:  ParsedRef{Type: "c", Namespace: "stripe.com", Name: "api", Version: "0.1.0", HasVersion: true},
+			input: "r:local.supabase@0.1.0",
+			want:  ParsedRef{Kind: "r", Namespace: "local.supabase@0.1", Name: "0"},
 		},
 		{
 			// Multi-label publisher — last-dot split yields
 			// namespace="api.stripe.com", name="widget".
-			input: "c:api.stripe.com.widget:1.0.0",
-			want:  ParsedRef{Type: "c", Namespace: "api.stripe.com", Name: "widget", Version: "1.0.0", HasVersion: true},
+			input: "t:api.stripe.com.widget:1.0.0",
+			want:  ParsedRef{Kind: "t", Namespace: "api.stripe.com", Name: "widget", Version: "1.0.0", HasVersion: true},
 		},
 		{
 			// Version with pre-release tag — last-colon split preserves
 			// the ":0.1.0-beta.1" intact.
-			input: "c:stripe.com.api:0.1.0-beta.1",
-			want:  ParsedRef{Type: "c", Namespace: "stripe.com", Name: "api", Version: "0.1.0-beta.1", HasVersion: true},
+			input: "r:stripe.com.api:0.1.0-beta.1",
+			want:  ParsedRef{Kind: "r", Namespace: "stripe.com", Name: "api", Version: "0.1.0-beta.1", HasVersion: true},
 		},
 		{
-			// Personal bare slug.
-			input: "c:alice.foo:0.1.0",
-			want:  ParsedRef{Type: "c", Namespace: "alice", Name: "foo", Version: "0.1.0", HasVersion: true},
-		},
-		{
-			input: "  c:local.claude:0.1.0  ",
-			want:  ParsedRef{Type: "c", Namespace: "local", Name: "claude", Version: "0.1.0", HasVersion: true},
-		},
-		{
-			input: "t:local.dash:0.1.0",
-			want:  ParsedRef{Type: "t", Namespace: "local", Name: "dash", Version: "0.1.0", HasVersion: true},
-		},
-		{
-			input: "tincture:local.dash",
-			want:  ParsedRef{Type: "tincture", Namespace: "local", Name: "dash"},
+			input: "  r:local.claude:0.1.0  ",
+			want:  ParsedRef{Kind: "r", Namespace: "local", Name: "claude", Version: "0.1.0", HasVersion: true},
 		},
 		{
 			input: "",
@@ -240,7 +159,7 @@ func TestValidate_RejectsAt(t *testing.T) {
 	}
 
 	// '@' anywhere in the ref surfaces via Validate on the parsed shape.
-	p := ParseRef("c:local.supabase@0.1.0")
+	p := ParseRef("r:local.supabase@0.1.0")
 	if err := Validate(p); err == nil || !stringContains(err.Error(), "@") {
 		t.Errorf("Validate on ref with '@' in name — expected @ error, got %v", err)
 	}
@@ -249,11 +168,11 @@ func TestValidate_RejectsAt(t *testing.T) {
 func TestValidateParsedRefs(t *testing.T) {
 	// Happy paths
 	happy := []string{
-		"c:alice.foo:0.1.0",
-		"c:stripe.com.api:0.1.0",
-		"c:api.stripe.com.widget:1.2.3",
-		"c:local.foo:0.1.0",
-		"c:stripe.com.api:0.1.0-beta.1",
+		"r:alice.foo:0.1.0",
+		"r:stripe.com.api:0.1.0",
+		"t:api.stripe.com.widget:1.2.3",
+		"t:local.foo",
+		"r:stripe.com.api:0.1.0-beta.1",
 	}
 	for _, s := range happy {
 		if err := Validate(ParseRef(s)); err != nil {
@@ -261,16 +180,24 @@ func TestValidateParsedRefs(t *testing.T) {
 		}
 	}
 
-	// Rejections — each should produce a non-nil error
-	bad := []string{
-		"c:@alice.foo:0.1.0",        // '@' banned
-		"c:Alice.foo:0.1.0",         // uppercase personal
-		"c:stripe..com.foo:0.1.0",   // empty publisher label
-		"c:alice.foo:not-a-version", // bad semver
+	// Each refusal names what is wrong in the words Prima.ComponentRef uses.
+	bad := map[string]string{
+		"r:@alice.foo:0.1.0":        "'@' is not permitted",
+		"r:Alice.foo:0.1.0":         "personal namespace",
+		"r:stripe..com.foo:0.1.0":   "empty labels",
+		"r:alice.foo:not-a-version": "must be semver",
+		"r:alice.foo:latest":        "'latest' is not a version: leave the version out instead (e.g. r:local.my-tool)",
+		"local.foo:0.1.0":           "a reference begins with its kind: r: for a reagent, t: for a tincture (r:local.foo:0.1.0)",
+		"foo":                       "a reference begins with its kind: r: for a reagent, t: for a tincture (r:foo)",
+		"reagent:local.foo":         "reagent is not a kind: a reference begins with r: for a reagent or t: for a tincture (r:local.foo)",
+		"c:local.foo:0.1.0":         "c is not a kind: a reference begins with r: for a reagent or t: for a tincture (r:local.foo:0.1.0)",
+		"s:local.foo":               "s: is reserved for scrolls, which are not entries yet",
+		"r:foo:0.1.0":               "a reference is kind:namespace.name[:version] (e.g. r:local.my-tool:1.0.0 or t:stripe.com.widget)",
 	}
-	for _, s := range bad {
-		if err := Validate(ParseRef(s)); err == nil {
-			t.Errorf("Validate(ParseRef(%q)) expected error, got nil", s)
+	for s, want := range bad {
+		err := Validate(ParseRef(s))
+		if err == nil || !stringContains(err.Error(), want) {
+			t.Errorf("Validate(ParseRef(%q)) = %v, want an error containing %q", s, err, want)
 		}
 	}
 }
@@ -291,37 +218,12 @@ func indexOf(haystack, needle string) int {
 }
 
 func TestParsedRef_WithVersion(t *testing.T) {
-	tests := []struct {
-		ref     ParsedRef
-		version string
-		want    string
-	}{
-		{
-			// A shorthand type expands on the way out — the rebuilt ref is
-			// canonical server format, not the raw prefix the user typed.
-			ref:     ParsedRef{Type: "c", Namespace: "local", Name: "supabase"},
-			version: "0.1.0",
-			want:    "catalyst:local.supabase:0.1.0",
-		},
-		{
-			ref:     ParsedRef{Namespace: "local", Name: "supabase"},
-			version: "0.1.0",
-			want:    "local.supabase:0.1.0",
-		},
-		{
-			ref:     ParsedRef{Type: "c", Name: "supabase"},
-			version: "0.1.0",
-			want:    "catalyst:local.supabase:0.1.0",
-		},
-		{
-			ref:     ParsedRef{Name: "supabase"},
-			version: "0.1.0",
-			want:    "local.supabase:0.1.0",
-		},
-	}
-	for _, tt := range tests {
-		if got := tt.ref.WithVersion(tt.version); got != tt.want {
-			t.Errorf("WithVersion(%q) = %q, want %q", tt.version, got, tt.want)
+	for _, tt := range []struct{ ref, version, want string }{
+		{"r:local.supabase", "0.1.0", "r:local.supabase:0.1.0"},
+		{"t:stripe.com.widget:1.0.0", "2.0.0", "t:stripe.com.widget:2.0.0"},
+	} {
+		if got := ParseRef(tt.ref).WithVersion(tt.version); got != tt.want {
+			t.Errorf("ParseRef(%q).WithVersion(%q) = %q, want %q", tt.ref, tt.version, got, tt.want)
 		}
 	}
 }

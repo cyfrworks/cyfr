@@ -4,7 +4,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"github.com/cyfr/codex/internal/ops"
 
@@ -20,7 +19,7 @@ func init() {
 
 	scheduleUpdateCmd.Flags().String("name", "", "New schedule name")
 	scheduleUpdateCmd.Flags().String("cron", "", "New cron expression")
-	scheduleUpdateCmd.Flags().String("input", "", "New JSON input")
+	scheduleUpdateCmd.Flags().String("input", "", "The call each fire runs: {\"function\": name, \"args\": {…}}")
 	addMissedRunsFlags(scheduleUpdateCmd)
 
 	scheduleCmd.AddCommand(scheduleListCmd)
@@ -35,9 +34,9 @@ func init() {
 
 var scheduleCmd = &cobra.Command{
 	Use:     "schedule",
-	Short:   "Manage recurring component schedules",
-	GroupID: "component",
-	Long:    `List, update, pause, resume and delete recurring cron schedules for WASM component execution. Make one on CYFR's Schedules page.`,
+	Short:   "Manage recurring reagent runs",
+	GroupID: "entries",
+	Long:    `List, update, pause, resume and delete recurring cron schedules that run a reagent's function. Make one on CYFR's Schedules page.`,
 }
 
 var scheduleListCmd = &cobra.Command{
@@ -74,11 +73,11 @@ var scheduleGetCmd = &cobra.Command{
 var scheduleUpdateCmd = &cobra.Command{
 	Use:   "update <id|name>",
 	Short: "Update a cron schedule",
-	Long: "Update one or more fields of an existing schedule: its name, time, input and missed-run policy. Only explicitly set flags are sent. " +
+	Long: "Update one or more fields of an existing schedule: its name, time, the call each fire runs and missed-run policy. Only explicitly set flags are sent. " +
 		"What a schedule runs and the profile it fires under change on CYFR's Schedules page, where a person binds them; no API key can.",
 	Example: `  cyfr schedule update my-schedule --cron "0 */2 * * *"
   cyfr schedule update my-schedule --name new-name
-  cyfr schedule update my-schedule --input '{"key":"new-value"}'
+  cyfr schedule update my-schedule --input '{"function":"api#fetch","args":{"url":"https://example.com"}}'
   cyfr schedule update my-schedule --missed-runs catch_up --catch-up-limit 3
   cyfr schedule update my-schedule --missed-runs skip`,
 	Args: cobra.ExactArgs(1),
@@ -96,9 +95,9 @@ var scheduleUpdateCmd = &cobra.Command{
 		}
 		if cmd.Flags().Changed("input") {
 			inputStr, _ := cmd.Flags().GetString("input")
-			var inputMap map[string]any
-			if err := json.Unmarshal([]byte(inputStr), &inputMap); err != nil {
-				return fmt.Errorf("Invalid JSON input: %w", err)
+			inputMap, err := jsonObject(inputStr)
+			if err != nil {
+				return fmt.Errorf("Invalid --input: %w", err)
 			}
 			toolArgs.Input = ops.Nullable(inputMap)
 		}

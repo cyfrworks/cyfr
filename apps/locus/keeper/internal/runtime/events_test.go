@@ -132,9 +132,11 @@ func invokeEvent(parent string, n uint64) runnerwire.Event {
 		Metadata: map[string]any{"parent_execution_id": parent}}
 }
 
-func toolEvent(execution string) runnerwire.Event {
-	return runnerwire.Event{Name: "mcp_tool.call", Measurements: map[string]uint64{"duration_ms": 1},
-		Metadata: map[string]any{"execution_id": execution, "tool_action": "entry.search", "status": "ok"}}
+// enteredEvent is an engine.authority_entered of execution: the roster's
+// one event that names its execution_id.
+func enteredEvent(execution string) runnerwire.Event {
+	return runnerwire.Event{Name: "engine.authority_entered", Measurements: map[string]uint64{},
+		Metadata: map[string]any{"execution_id": execution, "reference": "r:local.x:0.1.0"}}
 }
 
 func requestEvent(ref string) runnerwire.Event {
@@ -175,7 +177,7 @@ func sameNames(t *testing.T, got, want []runnerwire.Event) {
 // said once, as its handle ends.
 func TestARunnerThatHeldNothingHasEveryEventDropped(t *testing.T) {
 	e := newEventsRig(t)
-	e.write(invokeEvent("exec_somebody", 1), requestEvent("r:local.x:0.1.0"), toolEvent("exec_somebody"))
+	e.write(invokeEvent("exec_somebody", 1), requestEvent("r:local.x:0.1.0"), enteredEvent("exec_somebody"))
 	if got := e.forwarded(); len(got) != 0 {
 		t.Fatalf("forwarded %v", eventNames(got))
 	}
@@ -191,9 +193,9 @@ func TestAnEventOfTheSubtreeHeldIsForwardedItsChildrenAmongIt(t *testing.T) {
 	e := newEventsRig(t)
 	root := e.assign()
 	e.write(runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_exec_child"})
-	e.write(invokeEvent(root, 1), toolEvent("exec_child"), requestEvent("r:local.x:0.1.0"),
-		invokeEvent("exec_somebody", 2), toolEvent("exec_somebody_else"))
-	sameNames(t, e.forwarded(), []runnerwire.Event{invokeEvent(root, 1), toolEvent("exec_child"), requestEvent("r:local.x:0.1.0")})
+	e.write(invokeEvent(root, 1), enteredEvent("exec_child"), requestEvent("r:local.x:0.1.0"),
+		invokeEvent("exec_somebody", 2), enteredEvent("exec_somebody_else"))
+	sameNames(t, e.forwarded(), []runnerwire.Event{invokeEvent(root, 1), enteredEvent("exec_child"), requestEvent("r:local.x:0.1.0")})
 	if lines := e.ended(); !said(lines, "2 of its events were dropped, 2 not of a subtree it held and 0 past") {
 		t.Fatalf("the log said %q", lines)
 	}
@@ -250,7 +252,7 @@ func TestAnEventNamingNoExecutionIsForwardedOnlyWhileASubtreeIsHeld(t *testing.T
 func TestASubtreesFirstDropIsSaidOnceAndItsCountAsItEnds(t *testing.T) {
 	e := newEventsRig(t)
 	root := e.assign()
-	e.write(toolEvent("exec_somebody"), toolEvent("exec_somebody_else"), invokeEvent(root, 1))
+	e.write(enteredEvent("exec_somebody"), enteredEvent("exec_somebody_else"), invokeEvent(root, 1))
 	if got := e.forwarded(); len(got) != 1 {
 		t.Fatalf("forwarded %v", eventNames(got))
 	}
@@ -259,14 +261,14 @@ func TestASubtreesFirstDropIsSaidOnceAndItsCountAsItEnds(t *testing.T) {
 		!said(lines, "an event was dropped, not of a subtree it holds; how many follows as its subtree begins or ends, or its handle does") {
 		t.Fatalf("the log said %q", lines)
 	}
-	e.write(toolEvent("exec_somebody"), runnerwire.Complete{ExecutionID: root, Clean: true})
+	e.write(enteredEvent("exec_somebody"), runnerwire.Complete{ExecutionID: root, Clean: true})
 	lines = e.dropLines()
 	if counts, firsts := counted(lines); counts != 1 || firsts != 1 ||
 		!said(lines, "3 of its events were dropped, 3 not of a subtree it held and 0 past") {
 		t.Fatalf("the log said %q", lines)
 	}
 	second := e.assign()
-	e.write(toolEvent("exec_somebody"), invokeEvent(second, 2))
+	e.write(enteredEvent("exec_somebody"), invokeEvent(second, 2))
 	if got := e.forwarded(); len(got) != 1 {
 		t.Fatalf("forwarded %v", eventNames(got))
 	}
@@ -351,7 +353,7 @@ func TestAHandleThatFailsSaysHowManyEventsItDropped(t *testing.T) {
 		}
 	})
 	e.spawn.inject(keeperclient.Event{Kind: keeperclient.EventData, Stream: frame.StreamControl,
-		Data: []byte(eventLine(t, toolEvent("exec_somebody")))})
+		Data: []byte(eventLine(t, enteredEvent("exec_somebody")))})
 	e.spawn.inject(keeperclient.Event{Kind: keeperclient.EventGiveWay})
 	e.until(e.h, RunnerFailed)
 	e.until(e.h, RunnerReleased)

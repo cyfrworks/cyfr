@@ -395,10 +395,6 @@ defmodule Cyfr.Telemetry.Catalog do
       consumers: [:operator],
       note: "guest storage activity, kept for operator metrics" <> @runner_word
     },
-    [:cyfr, :locus, :runtime, :mcp_tool, :call] => %{
-      consumers: [:operator],
-      note: "guest tool-call activity, kept for operator metrics" <> @runner_word
-    },
     [:cyfr, :locus, :runtime, :invoke, :run] => %{
       consumers: [:operator],
       note:

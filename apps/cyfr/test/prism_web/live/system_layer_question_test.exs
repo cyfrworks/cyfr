@@ -1030,7 +1030,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       shows!(view, Prompt.question_id(ref))
 
       # A newer version rewords the action while the card waits.
-      Q.catalyst!(setup.ctx, "tables", "2.0.0", [
+      Q.reagent!(setup.ctx, "tables", "2.0.0", [
         %{"name" => "delete_table", "title" => "delete every table"}
       ])
 
@@ -1060,7 +1060,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         shows!(view, id)
 
         if unquote(leave) == :reword do
-          Q.catalyst!(setup.ctx, "tables", "2.0.0", [
+          Q.reagent!(setup.ctx, "tables", "2.0.0", [
             %{"name" => "delete_table", "title" => "delete every table"}
           ])
         end
@@ -1071,7 +1071,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
             "tables",
             "1.0.0",
             "local",
-            "catalyst"
+            "r"
           )
 
         choose(view, "allow_hour_this_caller")
@@ -1261,7 +1261,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           "tables",
           "1.0.0",
           "local",
-          "catalyst"
+          "r"
         )
 
       choose(view, "allow_hour_this_caller")
@@ -1541,7 +1541,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           "tables",
           "1.0.0",
           "local",
-          "catalyst"
+          "r"
         )
 
       prove_here!(proving, original, authenticator)

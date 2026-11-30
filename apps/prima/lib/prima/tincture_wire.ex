@@ -337,12 +337,23 @@ defmodule Prima.TinctureWire do
 
   @typedoc """
   A decoded request: the kind's fields, atom-keyed, with `public` only
-  when the body names a public tincture.
+  when the body names a public tincture. An invoke names a reagent's
+  function and its arguments; an action names a system operation.
   """
-  @type request :: %{
-          optional(:ref) => String.t(),
-          optional(:operation) => String.t(),
-          optional(:args) => map(),
+  @type request :: invoke_request() | action_request()
+
+  @typedoc "A decoded invoke: the reagent, its function and the arguments."
+  @type invoke_request :: %{
+          required(:ref) => String.t(),
+          required(:function) => String.t(),
+          required(:args) => map(),
+          optional(:public) => public_identity()
+        }
+
+  @typedoc "A decoded action: the system operation and its arguments."
+  @type action_request :: %{
+          required(:operation) => String.t(),
+          required(:args) => map(),
           optional(:public) => public_identity()
         }
 
