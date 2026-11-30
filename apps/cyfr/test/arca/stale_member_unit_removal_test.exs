@@ -13,7 +13,7 @@ defmodule Arca.StaleMemberUnitRemovalTest do
   earlier goes on. The fence is the retirement's own transaction, never
   the entry gate the removal passed on its way in.
 
-  The refusal reaches the person as itself: a component's deletion, an
+  The refusal reaches the person as itself: an entry's deletion, an
   Aqua crew member's and a file's each answer `:not_owner`, so the console and
   an MCP caller read the ownership refusal's class and sentence, never a
   storage failure.
@@ -100,9 +100,7 @@ defmodule Arca.StaleMemberUnitRemovalTest do
     name = "fence-#{System.unique_integer([:positive])}"
 
     {:ok,
-     ctx: ctx,
-     actor: Sanctum.Context.actor(ctx),
-     unit: ["components", "catalysts", "local", name, "1.0.0"]}
+     ctx: ctx, actor: Sanctum.Context.actor(ctx), unit: ["entries", "local", "r", name, "1.0.0"]}
   end
 
   describe "a unit removal under the member's live slot" do
@@ -200,28 +198,29 @@ defmodule Arca.StaleMemberUnitRemovalTest do
       {:ok, api: api}
     end
 
-    test "a component's deletion answers the ownership refusal and keeps the component",
+    test "an entry's deletion answers the ownership refusal and keeps the entry",
          %{ctx: ctx, api: api, actor: actor} do
-      slot = claimant!("component")
-      name = "fence-component-#{System.unique_integer([:positive])}"
+      slot = claimant!("entry")
+      name = "fence-entry-#{System.unique_integer([:positive])}"
 
       assert {:ok, _} =
-               Compendium.Registry.publish_bytes(api, Cyfr.Test.Guests.wasm(:catalyst), %{
-                 name: name,
-                 version: "1.0.0",
-                 type: "catalyst"
-               })
+               Compendium.Registry.publish_bytes(
+                 api,
+                 Cyfr.Test.Guests.wasm(:reagent),
+                 %{name: name, version: "1.0.0"},
+                 unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+               )
 
-      unit = ["components", "catalysts", "local", name, "1.0.0"]
+      unit = ["entries", "local", "r", name, "1.0.0"]
       assert {:ok, manifest} = Arca.get(actor, unit ++ [@sentinel])
       :ok = take_over!(slot)
 
-      args = %{"action" => "delete", "reference" => "catalyst:local.#{name}:1.0.0"}
+      args = %{"action" => "delete", "reference" => "r:local.#{name}:1.0.0"}
       assert {:error, :not_owner} = Compendium.Providers.Component.handle(api, args)
-      assert_ownership_refusal(ctx, "component", args)
+      assert_ownership_refusal(ctx, "entry", args)
 
       assert {:ok, ^manifest} = Arca.get(actor, unit ++ [@sentinel])
-      assert {:ok, _} = Compendium.Registry.get(api, name, "1.0.0", "local")
+      assert {:ok, _} = Compendium.Registry.get(api, name, "1.0.0", "local", "r")
     end
 
     test "an Aqua crew member's deletion answers the ownership refusal and keeps the member",
@@ -275,7 +274,7 @@ defmodule Arca.StaleMemberUnitRemovalTest do
              Emissary.MCP.Router.dispatch(ctx, message)
   end
 
-  defp body(tag), do: ~s({"type":"catalyst","revision":"#{tag}"})
+  defp body(tag), do: ~s({"revision":"#{tag}"})
 
   defp commit(actor, unit, tag),
     do: Arca.Overlay.commit_unit(actor, unit, {:files, [{[@sentinel], body(tag)}]}, cap: :exempt)

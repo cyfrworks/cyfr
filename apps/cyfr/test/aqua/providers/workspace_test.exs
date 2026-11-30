@@ -62,7 +62,8 @@ defmodule Aqua.Providers.WorkspaceTest do
   alias Arca.TurnStorage
   alias Cyfr.Test.ScriptedWorker
 
-  @model "catalyst:local.claude"
+  @model "r:local.openai"
+  @chat Aqua.ModelChat.functions().chat
   @west "Etc/GMT+12"
   @east "Etc/GMT-14"
 
@@ -71,11 +72,11 @@ defmodule Aqua.Providers.WorkspaceTest do
     Cyfr.Test.Sandbox.setup!()
 
     ctx = person!()
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
     Cyfr.Test.Sandbox.stop_work_on_exit()
     {:ok, %{provisioned_at: %DateTime{}}} = provisioned(ctx)
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
-    ScriptedWorker.fresh_limits!(ctx, [@model, "catalyst:local.files", "catalyst:local.http"])
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, daily} = Arca.Test.Days.thread(actor(ctx))
     {:ok, ctx: ctx, daily: daily}
@@ -190,7 +191,7 @@ defmodule Aqua.Providers.WorkspaceTest do
           author: Prima.Author.agent(),
           sent_by: "aqua",
           kind: "page_call",
-          content: "component.list",
+          content: "entry.list",
           client_id: Prima.UUID7.generate_id("pgc")
         },
         turn: %{agent: "aqua", requested_by: ctx.user_id, origin: :interactive}
@@ -243,11 +244,16 @@ defmodule Aqua.Providers.WorkspaceTest do
   defp chats(chain_head) do
     Enum.filter(
       ScriptedWorker.calls(),
-      &(&1.input["operation"] == "chat" and hd(&1.authority.chain) == chain_head)
+      &(&1.input["function"] == @chat and hd(&1.authority.chain) == chain_head)
     )
   end
 
-  defp sent(call), do: Jason.encode!(call.input["params"]["messages"])
+  # The chat request a brain's call carried, in the interface's JSON form
+  # (`Aqua.ModelChat.chat/1`).
+  defp request_of(%{input: %{"function" => @chat, "args" => %{"request" => request}}}),
+    do: request
+
+  defp sent(call), do: Jason.encode!(request_of(call)["messages"])
 
   # A workspace thread whose turn reported done with a chart it posted,
   # the turn stopped: the `workspace_report` record waiting for its
@@ -374,17 +380,17 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       # Each turn of the soul reads where it is from its prompt: the daily
       # thread's, and the workspace thread's with its title and ask.
-      assert first.input["params"]["system"] =~ "## Where you are"
+      assert request_of(first)["system"] =~ "## Where you are"
 
-      assert first.input["params"]["system"] =~
+      assert request_of(first)["system"] =~
                ~s(You are working the workspace thread "Moon report")
 
-      assert first.input["params"]["system"] =~ "> write the moon report"
+      assert request_of(first)["system"] =~ "> write the moon report"
 
       daily_call = Enum.find(chats(@model), &(sent(&1) =~ "make me a moon report"))
-      assert daily_call.input["params"]["system"] =~ "## Where you are"
-      assert daily_call.input["params"]["system"] =~ "on the person's daily thread"
-      refute daily_call.input["params"]["system"] =~ "working the workspace thread"
+      assert request_of(daily_call)["system"] =~ "## Where you are"
+      assert request_of(daily_call)["system"] =~ "on the person's daily thread"
+      refute request_of(daily_call)["system"] =~ "working the workspace thread"
 
       # Once.
       assert {:ok, %{}} = drain(ctx)
@@ -533,7 +539,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       [first] = chats(@model)
 
       assert [%{"role" => "user", "content" => [%{"text" => text} | _]}] =
-               first.input["params"]["messages"]
+               request_of(first)["messages"]
 
       assert String.ends_with?(
                text,

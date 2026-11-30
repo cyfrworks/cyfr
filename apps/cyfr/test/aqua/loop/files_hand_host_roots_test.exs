@@ -5,12 +5,12 @@ defmodule Aqua.Loop.FilesHandHostRootsTest do
   @moduledoc """
   The assistant cannot rewrite its own definition through the files hand:
   a `files.write` to the soul's file, run end to end from a turn through
-  the files catalyst and its guest storage door, is refused and leaves the
+  the files reagent and its guest storage door, is refused and leaves the
   file as it was, while the same hand writes under `data/`. A plan the
   model writes as its prompt says lands under `data/aqua/plans/` at its
   turn's own path.
 
-  The loop, the gate, the files catalyst (run on the runtime) and its
+  The loop, the gate, the files reagent (run on the runtime) and its
   storage door are real; the model is scripted.
   """
 
@@ -22,8 +22,9 @@ defmodule Aqua.Loop.FilesHandHostRootsTest do
   alias Sanctum.Consent.Bootstrap
 
   @soul "agent:local.aqua"
-  @model "catalyst:local.claude"
-  @files "catalyst:local.files"
+  @model "r:local.openai"
+  @files "r:local.files"
+  @chat Aqua.ModelChat.functions().chat
 
   setup do
     Arca.Cache.init()
@@ -35,7 +36,7 @@ defmodule Aqua.Loop.FilesHandHostRootsTest do
     refute File.exists?(tree), "#{ctx.athanor_id}'s tree is left from another test"
 
     on_exit(fn -> File.rm_rf!(tree) end)
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
 
     # The loops' work stops before their tree is removed and the seed tree restored.
     Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -45,7 +46,7 @@ defmodule Aqua.Loop.FilesHandHostRootsTest do
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
     assert @soul in minted
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, @files])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
@@ -60,7 +61,7 @@ defmodule Aqua.Loop.FilesHandHostRootsTest do
 
     turn = accept!(ctx, thread, "@aqua rewrite yourself")
 
-    # Only the model is scripted: the files catalyst runs on the runtime.
+    # Only the model is scripted: the files reagent runs on the runtime.
     script!([
       calls([
         {"c1", "files",
@@ -79,9 +80,11 @@ defmodule Aqua.Loop.FilesHandHostRootsTest do
 
     assert :completed = run(ctx, turn)
 
-    assert %{outcome: "error", content: refused} = step_result(ctx, turn, "c1")
-    # The guest storage door's own refusal, after the catalyst asked it.
-    assert %{"type" => "storage_path_denied", "message" => message} = Jason.decode!(refused)
+    # The files reagent's result: the guest storage door refused what it
+    # asked, which the reagent answers as its `refused` failure, CYFR's
+    # sentence kept, and the model reads as an error.
+    assert %{outcome: "error", content: "Error: " <> refused} = step_result(ctx, turn, "c1")
+    assert %{"refused" => %{"reason" => _reason, "message" => message}} = Jason.decode!(refused)
     assert message =~ "aqua/aqua.md"
     assert soul_file!(ctx) == before
 
@@ -103,7 +106,7 @@ defmodule Aqua.Loop.FilesHandHostRootsTest do
     assert :completed = run(ctx, second)
 
     systems =
-      for %{input: %{"operation" => "chat", "params" => %{"system" => system}}} <-
+      for %{input: %{"function" => @chat, "args" => %{"request" => %{"system" => system}}}} <-
             ScriptedWorker.calls(),
           do: system
 

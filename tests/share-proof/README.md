@@ -79,7 +79,7 @@ by their own canonical text). The home's side is one read (`fixture.exs`
 - every row of the vault entries (tombstoned ones too), read from the table
   whole;
 - every row of the shares and of their use, read from the tables whole;
-- once Ana has signed in, every profile of `catalyst:local.openai` in her
+- once Ana has signed in, every profile of `r:local.openai` in her
   athanor, every consent of those profiles, every binding row of those
   consents, and the shares offered to her;
 - once Bea has signed in, her row and the shares offered to her under the
@@ -180,7 +180,7 @@ duplicate members, and a parse here would keep the last.
 - **The head's policy blob, its digest, its activation and its shape and
   commit digests** are compared with what the first sign-in's bootstrap
   derives from the request alone. They are built by the owner's own builders
-  over the installed catalyst and Company AI's share, never read back from
+  over the installed reagent and Company AI's share, never read back from
   the head. The loader checks the blob only against the digest in the same
   row, so a widened blob stored with its own digest would otherwise be
   admitted. The binding row's digest is the one Company AI's request
@@ -190,8 +190,8 @@ duplicate members, and a parse here would keep the last.
 expects, every field in one of the same three classes:
 
 - **The admission:** whether it admitted, exact; its profile and consent,
-  the ids the model takes; the catalyst's node and the activation digest it
-  verified, derived: the catalyst's entry in the activation the bootstrap
+  the ids the model takes; the reagent's node and the activation digest it
+  verified, derived: the reagent's node in the activation the bootstrap
   derives (`derived_head`).
 - **A claim:** its results, exact, a cap's reset compared with the
   database's next UTC midnight; that midnight is the value the model takes.
@@ -212,8 +212,8 @@ Shared with you, each row's id, owner and use.
 
 | Step | What holds |
 |---|---|
-| `share_key` | the administrator's account, made at `dir.test`'s pages as `@share-admin`, sets `home.test` up through its setup link, and the Settings page then reads `@share-admin` with nothing typed (the registry `home.test` names, `dir.test`, answers their identifier with the name at their sign-in); the administrator makes Company AI (provider `openai.com`, the provider of the shipped model catalyst `catalyst:local.openai`; destination `https` `api.openai.com`, `POST` and `GET`, `/v1/chat/completions` and `/v1/models`, no port) and Company Mail (provider `mail.example`, whose destination no shipped catalyst's need calls; destination `https` `api.mail.example`, `POST`, `/v1/send`) on the Vault page, attach-only, each key typed in its form alone and each `credential_entry` confirmation proven with the administrator's passkey at the sign page, which says "Confirm a change at https://home.test"; each is shared with everyone through the system layer's sharing sheet, which offers everyone alone, opens with both caps empty and says what they mean and nothing of a share to everyone until everyone is chosen, then that a share with no cap has no limit and is what each new person's Aqua uses, Company AI with a person cap of 3, after which the sheet says the Aqua sentence alone without the no-limit clause, and Company Mail with none, each `credential_sharing` confirmation proven with the passkey, and each confirmation's tab closes itself; Shared by you reads "Company AI, shared with everyone, 0 today, at most 3 a person a day" and "Company Mail, shared with everyone, 0 today, no cap"; the store holds those two entries and two shares alone, each whole stored row the one its form requested, and no page shows a key |
-| `first_sign_in` | the administrator opens the door to newcomers on the Settings page (`*`); Ana's first sign-in provisions her athanor, whose bootstrap commits her `catalyst:local.openai` default profile: the whole stored profile is her active owner profile labelled `default`, sourced from the catalyst, headed by the bootstrap's consent; the whole stored head is revision 1, versionless, `open_inert`, granted by Ana via `bootstrap`, superseding nothing; its stored binding rows are exactly one, whole: Company AI's share on the catalyst's default slot, standing, at the digest Company AI's request implies; the real loader admits that root under her interactive context, on that head, with no run started; one `resolve/5` claim through the share under her context is admitted, and the whole state holds its use as two rows, Ana's 1 and the day's 1, on the database's today, and Company AI's last use; her consent's row binding of the share (`Sanctum.Consent.row_binding/3`) reads it offered, whole; her vault's Shared with you offers exactly both shares, each "Shared by @share-admin", Company AI's with her use "1 request today", and shows no material |
+| `share_key` | the administrator's account, made at `dir.test`'s pages as `@share-admin`, sets `home.test` up through its setup link, and the Settings page then reads `@share-admin` with nothing typed (the registry `home.test` names, `dir.test`, answers their identifier with the name at their sign-in); the administrator makes Company AI (provider `openai.com`, the provider of the shipped model reagent `r:local.openai`; destination `https` `api.openai.com`, `POST` and `GET`, `/v1/responses` and `/v1/models`, the paths the reagent calls, no port) and Company Mail (provider `mail.example`, whose destination no shipped reagent's need calls; destination `https` `api.mail.example`, `POST`, `/v1/send`) on the Vault page, attach-only, each key typed in its form alone and each `credential_entry` confirmation proven with the administrator's passkey at the sign page, which says "Confirm a change at https://home.test"; each is shared with everyone through the system layer's sharing sheet, which offers everyone alone, opens with both caps empty and says what they mean and nothing of a share to everyone until everyone is chosen, then that a share with no cap has no limit and is what each new person's Aqua uses, Company AI with a person cap of 3, after which the sheet says the Aqua sentence alone without the no-limit clause, and Company Mail with none, each `credential_sharing` confirmation proven with the passkey, and each confirmation's tab closes itself; Shared by you reads "Company AI, shared with everyone, 0 today, at most 3 a person a day" and "Company Mail, shared with everyone, 0 today, no cap"; the store holds those two entries and two shares alone, each whole stored row the one its form requested, and no page shows a key |
+| `first_sign_in` | the administrator opens the door to newcomers on the Settings page (`*`); Ana's first sign-in provisions her athanor, whose bootstrap commits her `r:local.openai` default profile: the whole stored profile is her active owner profile labelled `default`, sourced from the reagent, headed by the bootstrap's consent; the whole stored head is revision 1, versionless, `open_inert`, granted by Ana via `bootstrap`, superseding nothing; its stored binding rows are exactly one, whole: Company AI's share on the reagent's default slot, standing, at the digest Company AI's request implies; the real loader admits that root under her interactive context, on that head, with no run started; one `resolve/5` claim through the share under her context is admitted, and the whole state holds its use as two rows, Ana's 1 and the day's 1, on the database's today, and Company AI's last use; her consent's row binding of the share (`Sanctum.Consent.row_binding/3`) reads it offered, whole; her vault's Shared with you offers exactly both shares, each "Shared by @share-admin", Company AI's with her use "1 request today", and shows no material |
 | `claim_cap` | two more claims through Company AI's share under Ana's context are admitted, each whole answer an admission; the next claim's whole answer is the refusal `connection_cap` with a reset at the database's next UTC midnight; her vault's Shared with you, each row compared whole, shows each share's provider, kind and destination, "Shared by @share-admin" and her own use, Company AI's "Your use: 3 requests today", and nothing of a cap, which is the owner's (`share.offered` carries none, so no notice of a reached limit is shown); the whole state read after the step holds the share's use as two rows, Ana's 3 and the day's 3, each on the database's today, and no other use row |
 | `narrow_audience` | Bea signs in once, her row named `share-proof-bea`, the name her account claimed at `dir.test`, which `home.test` asks by her identifier at her sign-in, and is seated with the administrator in Traders (`thread`); the administrator narrows Company AI's share from everyone to Traders on its Shared by you row, whose save sends the audience the row showed (`expected_audience`) and needs no prompt, and the row then reads "Company AI, shared with Traders, 3 today, at most 3 a person a day"; the whole stored share is the one requested, to Traders; the whole answer of Ana's next claim of it is `not_offered`, her consent's row binding of it reads `not_offered`, and her vault no longer offers it |
 | `revoke` | Ana's claim of Company Mail's share, held to the digest its request implies and its one field, is admitted; the administrator revokes it on its Shared by you row, which then reads "Company Mail, shared with everyone, revoked"; Ana's next claim's whole answer is `not_offered`; the whole stored share is the one requested, revoked, its entry used once; her vault reads "No one shares a key with you." |
@@ -239,10 +239,11 @@ in the tree.
 The unchanged shipped model artifact → production
 `Opus.Host.AttachedFetch` → local provider stand-in composition is
 **uncovered**. The shipped artifacts hard-code provider HTTPS origins
-(`BASE_URL` in `seed/components/catalysts/local/openai/1.4.4/src/src/lib.rs`
-and its peers); `Opus.Host.Egress.pin/3` has a resolver option which no
-caller in the host passes. The
-existing suites found in `seed_model_catalysts_test.exs`,
+(`BASE_URL` in `seed/entries/local/r/openai/2.0.0/src/src/openai.rs`
+and in `openrouter.rs` beside it, the crate's other build);
+`Opus.Host.Egress.pin/3` has a resolver option which no caller in the
+host passes. The
+existing suites found in
 `model_contract_test.exs`, `TwoServices`, `tests/locus-runtime-image/` and
 `Sanctum.Test.Resolver` do not provide an end-to-end local
 replacement for that production path. `tests/locus-runtime-image/runners.py`'s

@@ -11,7 +11,7 @@ defmodule Prima.Manifest.Provides do
   ## Shape
 
       "provides": {
-        "catalyst:local.supabase": {
+        "r:local.supabase": {
           "database": {
             "destination": {"hosts": ["abc.supabase.co"], "paths": ["/rest/v1"]},
             "values": {"anon_key": "eyJ..."}

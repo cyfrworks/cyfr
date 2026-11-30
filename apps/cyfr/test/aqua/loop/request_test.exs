@@ -4,7 +4,7 @@
 defmodule Aqua.Loop.RequestTest do
   @moduledoc """
   The request the loop sends: tools from the member's offered set, and the
-  projection shaped for the contract — a step's reply and calls as one
+  projection shaped for the chat grammar — a step's reply and calls as one
   assistant message with the stored typed blocks, results on a tool
   message with the call's name, a compaction in place of the rows before
   its boundary, a dangling call answered, the excerpt transient.
@@ -172,11 +172,11 @@ defmodule Aqua.Loop.RequestTest do
       |> get_in(["parameters", "properties", "connection", "description"])
     end
 
-    test "are listed per app with their names and the default, never an entry" do
+    test "are listed per reagent with their names and the default, never a vault entry" do
       accounts = %{
         apps: [
-          {"formula:local.mailer", ["Personal", "Work"]},
-          {"reagent:local.db", ["Supabase 2"]}
+          {"r:local.mailer", ["Personal", "Work"]},
+          {"r:local.db", ["Supabase 2"]}
         ],
         truncated?: false
       }
@@ -185,8 +185,8 @@ defmodule Aqua.Loop.RequestTest do
         connection(Request.tool_definitions(%{"execution.run" => "offered"}, accounts: accounts))
 
       assert text =~ "omit `connection` for its default account"
-      assert text =~ ~s[formula:local.mailer ("Personal", "Work")]
-      assert text =~ ~s[reagent:local.db ("Supabase 2")]
+      assert text =~ ~s[r:local.mailer ("Personal", "Work")]
+      assert text =~ ~s[r:local.db ("Supabase 2")]
       refute text =~ "vlt_"
       refute text =~ "and more"
 
@@ -199,17 +199,17 @@ defmodule Aqua.Loop.RequestTest do
         )
 
       assert none =~ "omit `connection` for its default account"
-      assert none =~ "No app binds a named account"
+      assert none =~ "No reagent binds a named account"
 
       # Without the turn's list the declared description stands.
       declared = connection(Request.tool_definitions(%{"execution.run" => "offered"}))
       assert declared =~ "a run started outside a chain asks its profile's own calls for it"
-      refute declared =~ "Apps with named accounts"
+      refute declared =~ "Reagents with named accounts"
     end
 
-    test "list at most fifty apps, and a cut list says how many more" do
+    test "list at most fifty reagents, and a cut list says how many more" do
       apps =
-        for n <- 1..53, do: {"reagent:local.app-#{String.pad_leading("#{n}", 2, "0")}", ["Work"]}
+        for n <- 1..53, do: {"r:local.app-#{String.pad_leading("#{n}", 2, "0")}", ["Work"]}
 
       text =
         connection(
@@ -218,8 +218,8 @@ defmodule Aqua.Loop.RequestTest do
           )
         )
 
-      assert text =~ "reagent:local.app-50"
-      refute text =~ "reagent:local.app-51"
+      assert text =~ "r:local.app-50"
+      refute text =~ "r:local.app-51"
       assert text =~ "and 3 more."
 
       # Heads read cut short: more may stand, uncounted.
@@ -230,12 +230,12 @@ defmodule Aqua.Loop.RequestTest do
           )
         )
 
-      assert cut =~ "reagent:local.app-02"
+      assert cut =~ "r:local.app-02"
       assert cut =~ "and more."
     end
   end
 
-  test "the projection is shaped for the contract" do
+  test "the projection is shaped for the chat grammar" do
     rows = [
       row(1, "text", "usr_a", "@aqua read a.txt"),
       row(2, "text", @agent, "Reading.", %{"step_id" => "s1"}),
@@ -402,7 +402,11 @@ defmodule Aqua.Loop.RequestTest do
       row(4, "page_call", @agent, "execution.run", %{
         "tool_call_id" => "pcl_page",
         "name" => "execution.run",
-        "arguments" => %{"reference" => "reagent:local.app:1.0.0", "input" => %{}},
+        "arguments" => %{
+          "reference" => "r:local.app:1.0.0",
+          "function" => "api#run",
+          "args" => %{}
+        },
         "tool" => "execution",
         "action" => "run",
         "kind" => "execute",
@@ -954,7 +958,7 @@ defmodule Aqua.Loop.RequestTest do
     refute Request.offers_search?(on, granted.(["native_search"]), %{provider_tools: []})
   end
 
-  test "the request carries the ceiling and the provider tools the catalyst offers" do
+  test "the request carries the ceiling and the provider tools the brain offers" do
     caps = %{max_output_tokens: 4_000, default_max_tokens: 8_000, provider_tools: ["web_search"]}
 
     request =

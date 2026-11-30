@@ -168,7 +168,7 @@ defmodule Cyfr.SharedLimitsTest do
       route!(service)
 
       assert {{:error, {:invoke_denied, :invoke_budget_exhausted}}, refused} =
-               spawn!(ctx, authority, root)
+               child!(ctx, authority, root)
 
       assert attempt(ctx, refused) == nil
     end
@@ -209,7 +209,7 @@ defmodule Cyfr.SharedLimitsTest do
     route!(@other)
     through!(wire)
     queued = Prima.UUID7.execution_id()
-    waiter = Task.async(fn -> spawn!(ctx, authority, root, queued) end)
+    waiter = Task.async(fn -> child!(ctx, authority, root, queued) end)
 
     wait_until(
       fn -> Slots.status(@slots).queued_by_class.child == 1 end,
@@ -257,7 +257,7 @@ defmodule Cyfr.SharedLimitsTest do
     on_scripted = hold_on_scripted!(ctx, authority, root)
 
     assert {{:error, {:invoke_denied, :invoke_budget_exhausted}}, _refused} =
-             spawn!(ctx, authority, root)
+             child!(ctx, authority, root)
 
     assert_held(ctx, authority, [on_runtime, on_scripted], before)
 
@@ -278,7 +278,7 @@ defmodule Cyfr.SharedLimitsTest do
     # Admitted, charged and waiting: no slot is free for its attempt.
     route!(@other)
     queued = Prima.UUID7.execution_id()
-    waiter = Task.async(fn -> spawn!(ctx, authority, root, queued) end)
+    waiter = Task.async(fn -> child!(ctx, authority, root, queued) end)
 
     wait_until(
       fn -> Slots.status(@slots).queued_by_class.child == 1 end,
@@ -319,7 +319,7 @@ defmodule Cyfr.SharedLimitsTest do
     on_scripted = hold_on_scripted!(ctx, authority, root)
 
     assert {{:error, {:invoke_denied, :invoke_budget_exhausted}}, _refused} =
-             spawn!(ctx, authority, root)
+             child!(ctx, authority, root)
 
     assert_held(ctx, authority, [on_runtime, on_scripted], before)
 
@@ -359,7 +359,7 @@ defmodule Cyfr.SharedLimitsTest do
     again = hold_on_runtime!(ctx, authority, root)
 
     assert {{:error, {:invoke_denied, :invoke_budget_exhausted}}, _refused} =
-             spawn!(ctx, authority, root)
+             child!(ctx, authority, root)
 
     assert_held(ctx, authority, [on_scripted, again], before)
 
@@ -394,7 +394,7 @@ defmodule Cyfr.SharedLimitsTest do
     again = hold_on_runtime!(ctx, authority, root)
 
     assert {{:error, {:invoke_denied, :invoke_budget_exhausted}}, _refused} =
-             spawn!(ctx, authority, root)
+             child!(ctx, authority, root)
 
     assert_held(ctx, authority, [on_scripted, again], before)
 
@@ -411,7 +411,7 @@ defmodule Cyfr.SharedLimitsTest do
     last = hold_on_scripted!(ctx, authority, root)
 
     assert {{:error, {:invoke_denied, :invoke_budget_exhausted}}, _refused} =
-             spawn!(ctx, authority, root)
+             child!(ctx, authority, root)
 
     assert_held(ctx, authority, [again, last], before)
 
@@ -424,15 +424,26 @@ defmodule Cyfr.SharedLimitsTest do
   # Work
   # ---------------------------------------------------------------------------
 
-  defp chat, do: %{"operation" => "chat", "params" => %{}}
+  # The stub's `chat` (`model:chat/chat@1.0.0`), asked one line.
+  defp chat do
+    %{
+      "function" => "model:chat/chat@1.0.0#chat",
+      "args" => %{
+        "request" => %{
+          "model" => "step-stub",
+          "messages" => [%{"role" => "user", "content" => [%{"text" => "hello"}]}]
+        }
+      }
+    }
+  end
 
   # One invocation of the consented node, as an external caller makes it.
   defp invoke(ctx, id),
     do: Opus.run_root(ctx, :default, @stub, chat(), execution_id: id)
 
   # One task of `root`: the stub again, under the authority it runs under.
-  defp spawn!(ctx, authority, root, id \\ Prima.UUID7.execution_id()),
-    do: spawn_child!(ctx, authority, root, @stub_ref, chat(), execution_id: id)
+  defp child!(ctx, authority, root, id \\ Prima.UUID7.execution_id()),
+    do: run_child!(ctx, authority, root, @stub_ref, chat(), execution_id: id)
 
   defp route!(@local), do: route!(:runtime, @stub)
   defp route!(@other), do: route!(:scripted, @stub)
@@ -456,7 +467,7 @@ defmodule Cyfr.SharedLimitsTest do
     id = Prima.UUID7.execution_id()
     hold!(:push_deltas, id, once: true)
     route!(@local)
-    task = Task.async(fn -> spawn!(ctx, authority, root, id) end)
+    task = Task.async(fn -> child!(ctx, authority, root, id) end)
     assert_receive {:held, ^id, guest}, 30_000
     assert %{state: "running", service_id: @local} = attempt(ctx, id)
     %{id: id, task: task, guest: guest}
@@ -466,7 +477,7 @@ defmodule Cyfr.SharedLimitsTest do
   defp hold_on_scripted!(ctx, authority, root) do
     id = Prima.UUID7.execution_id()
     route!(@other)
-    task = Task.async(fn -> spawn!(ctx, authority, root, id) end)
+    task = Task.async(fn -> child!(ctx, authority, root, id) end)
 
     wait_until(
       fn -> Enum.any?(ScriptedWorker.calls(), &(&1.execution_id == id)) end,

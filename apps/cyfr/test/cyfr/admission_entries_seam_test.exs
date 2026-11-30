@@ -362,7 +362,8 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   end
 
   def tincture_data_invoke_no_frame(conn, _ctx),
-    do: tincture_data_no_frame(conn, :invoke, %{ref: "c:local.echo", operation: "run", args: %{}})
+    do:
+      tincture_data_no_frame(conn, :invoke, %{ref: "r:local.echo", function: "api#run", args: %{}})
 
   def tincture_data_action_no_frame(conn, _ctx),
     do: tincture_data_no_frame(conn, :action, %{operation: "system.status", args: %{}})
@@ -404,14 +405,19 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
 
   defp hook!(ctx, opts) do
     comp = unique("seam-target")
-    Sanctum.Test.ComponentHelpers.register_test_component(comp, "1.0.0", "formula", %{}, ctx)
-    profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "f:local.#{comp}")
+    Sanctum.Test.ComponentHelpers.register_test_component(comp, "1.0.0", "r", %{}, ctx)
+    profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.#{comp}")
 
     {:ok, hook} =
       Sanctum.TestContext.create_webhook(
         ctx,
         Map.merge(
-          %{name: unique("seam"), target_ref: "f:local.#{comp}", profile_id: profile},
+          %{
+            name: unique("seam"),
+            target_ref: "r:local.#{comp}",
+            function: "api#run",
+            profile_id: profile
+          },
           opts
         )
       )
@@ -545,7 +551,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     # stands and the run's own admission is what refuses.
     {ctx, _person} = Sanctum.TestContext.person!(ctx)
     Application.put_env(:cyfr, :cron_scheduler_enabled, true)
-    reference = "reagent:local.#{unique("seam-missing")}:1.0.0"
+    reference = "r:local.#{unique("seam-missing")}:1.0.0"
 
     {:ok, _schedule} =
       Arca.CronSchedule.create(Sanctum.Context.actor(ctx), %{
@@ -554,6 +560,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
         name: unique("seam-schedule"),
         cron_expression: "0 * * * *",
         reference: reference,
+        input: ~s({"function":"api#run","args":{}}),
         resolved_reference: reference,
         profile_id: "prof_seam",
         next_run_at: DateTime.add(DateTime.utc_now(), -5, :second),

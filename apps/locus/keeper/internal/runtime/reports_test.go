@@ -88,7 +88,8 @@ func TestEveryReportOfTheVectorsIsTheBytesTheServiceWrites(t *testing.T) {
 		}
 		events = append(events, runnerwire.Event{Name: e.Name, Measurements: e.Measurements, Metadata: metadata})
 	}
-	if len(events) != 9 {
+	// The batch carries one event of each the roster names.
+	if len(events) != len(runnerwire.Roster()) {
 		t.Fatalf("the batch carries %d events", len(events))
 	}
 	got, err := eventsBody(events)

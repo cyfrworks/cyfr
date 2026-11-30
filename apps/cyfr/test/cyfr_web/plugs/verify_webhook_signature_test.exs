@@ -16,14 +16,14 @@ defmodule CyfrWeb.Plugs.VerifyWebhookSignatureTest do
   end
 
   defp create_hook!(ctx, name, opts \\ []) do
-    Sanctum.Test.ComponentHelpers.register_test_component("handler", "1.0.0", "formula", %{})
-    profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "f:local.handler")
+    Sanctum.Test.ComponentHelpers.register_test_component("handler", "1.0.0", "r", %{})
+    profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.handler")
 
     {:ok, result} =
       Sanctum.TestContext.create_webhook(
         ctx,
         Map.merge(
-          %{name: name, target_ref: "f:local.handler", profile_id: profile},
+          %{name: name, target_ref: "r:local.handler", function: "api#run", profile_id: profile},
           Map.new(opts)
         )
         |> Map.put_new(:replay_protection, "none")

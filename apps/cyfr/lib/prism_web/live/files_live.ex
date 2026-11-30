@@ -5,7 +5,7 @@ defmodule PrismWeb.FilesLive do
   @moduledoc """
   The athanor's files, one tree: the folders the storage layout shows a
   person, each in its tier. `data/` is theirs to fill and clear;
-  `components/` and `aqua/` hold shaped units whose files are edited in
+  `entries/` and `aqua/` hold shaped units whose files are edited in
   place; `threads/` holds the files of Aqua's threads, read and deleted
   here and written by their threads; `notes/` is read here and managed on
   its own page. The server's own storage is not a folder at all.
@@ -700,10 +700,10 @@ defmodule PrismWeb.FilesLive do
   defp tier_class(:read), do: "bg-gray-800 text-gray-400"
   defp tier_class(_), do: "bg-gray-800 text-gray-400"
 
-  defp tier_hint(:shaped, "components" <> _),
+  defp tier_hint(:shaped, "entries" <> _),
     do:
-      "A shaped folder: files live inside a component's version directory and are edited " <>
-        "in place. Create, pull or reset a component on"
+      "A shaped folder: files live inside an entry's version directory and are edited " <>
+        "in place. Create, pull or reset an entry in"
 
   defp tier_hint(:shaped, "aqua/scrolls" <> _),
     do:
@@ -781,11 +781,11 @@ defmodule PrismWeb.FilesLive do
       <p :if={@listing && tier_hint(@listing.tier, @path)} class="text-xs text-gray-500">
         {tier_hint(@listing.tier, @path)}
         <.link
-          :if={@listing.tier == :shaped and String.starts_with?(@path, "components")}
-          navigate={PrismWeb.Focus.path(@athanor_route, "/components")}
-          data-test="files-components-page"
+          :if={@listing.tier == :shaped and String.starts_with?(@path, "entries")}
+          navigate={PrismWeb.Focus.path(@athanor_route, "/compendium")}
+          data-test="files-compendium-page"
           class="underline"
-        >the Components page</.link>
+        >the Compendium</.link>
       </p>
 
       <div

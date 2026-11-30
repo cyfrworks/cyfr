@@ -5,25 +5,25 @@ defmodule Mix.Tasks.Cyfr.Gen.BuilderSources do
   @shortdoc "Write the Go builder's Cargo.toml template and WIT files from Prima"
 
   @moduledoc """
-  Writes what a Rust component build is given beside its own sources into
-  the Go builds role, `apps/locus/keeper/internal/builds/sources_gen.go`:
-  the Cargo.toml a build writes where its sources carry none
-  (`Prima.CargoToml.template/0`, one for every type, as `Locus.Builder`
-  takes it) and the WIT files each Rust component type compiles against,
-  each by its path under `wit/`. Go's `go:embed` reaches nothing outside
-  the keeper's module, so the bytes are written into it here; the
-  definitions stay Prima's and `wit/`.
+  Writes what a reagent's build is given beside its own sources into the
+  Go builds role, `apps/locus/keeper/internal/builds/sources_gen.go`: the
+  Cargo.toml a build writes where its sources carry none
+  (`Prima.CargoToml.template/0`, as `Locus.Builder` takes it) and
+  `cyfr:host`'s WIT files (`Prima.WIT.files/0`), each by its path under
+  `wit/deps/cyfr-host/` (`Prima.WIT.deps_dir/0`). Go's `go:embed` reaches
+  nothing outside the keeper's module, so the bytes are written into it
+  here; the definitions stay Prima's and `wit/`.
 
       mix cyfr.gen.builder_sources
       mix cyfr.gen.builder_sources --check
 
   The WIT files are read from `wit/` as it is on disk when the task runs,
-  `wit/<type>/**/*.wit` as `Prima.WIT` embeds them, so `--check` compares
-  the file with the tree whether or not anything was compiled since it
-  moved. Both forms then fail, saying to recompile, when `Prima.WIT`'s
-  embedded copy is not that tree: the release would build from a stale
-  embed; with the file behind too, `--check` says both steps, the recompile
-  first. `--check` fails when the file is not the render.
+  `wit/*.wit` as `Prima.WIT` embeds them, so `--check` compares the file
+  with the tree whether or not anything was compiled since it moved. Both
+  forms then fail, saying to recompile, when `Prima.WIT`'s embedded copy
+  is not that tree: the release would build from a stale embed; with the
+  file behind too, `--check` says both steps, the recompile first.
+  `--check` fails when the file is not the render.
   """
 
   use Boundary, classify_to: Cyfr
@@ -89,7 +89,7 @@ defmodule Mix.Tasks.Cyfr.Gen.BuilderSources do
   # no resource of the module until then: a release built now would carry
   # the embed, so a difference is the Elixir side's to recompile.
   defp embedded(root, said) do
-    if Enum.all?(types(), &(Enum.sort(Prima.WIT.files(&1)) == wit_files(root, &1))) do
+    if Enum.sort(Prima.WIT.files()) == wit_files(root) do
       {:ok, said}
     else
       {:error,
@@ -102,22 +102,16 @@ defmodule Mix.Tasks.Cyfr.Gen.BuilderSources do
   @spec path() :: Path.t()
   def path, do: Path.join(root(), @target)
 
-  @doc "The Rust component types, in the order the file writes them."
-  @spec types() :: [String.t()]
-  def types, do: Enum.sort(Prima.ComponentRef.executable_types())
-
-  # A type's WIT files under root's wit/ as they are on disk, as
-  # Prima.WIT.files/1 gives its embed: each by its path's segments under
-  # the type's folder, in byte order.
-  defp wit_files(root, type) do
-    dir = Path.join([root, "wit", type])
-
+  # cyfr:host's WIT files under root's wit/ as they are on disk, as
+  # Prima.WIT.files/0 gives its embed: each by its name's one segment, in
+  # byte order.
+  defp wit_files(root) do
     # arca:bypass-ok=E — the tracked wit/ tree the render is made from.
-    Path.join([dir, "**", "*.wit"])
+    Path.join([root, "wit", "*.wit"])
     |> Path.wildcard()
     |> Enum.map(fn file ->
       # arca:bypass-ok=E — the tracked wit/ tree the render is made from.
-      {Path.split(Path.relative_to(file, dir)), File.read!(file)}
+      {[Path.basename(file)], File.read!(file)}
     end)
     |> Enum.sort()
   end
@@ -126,17 +120,14 @@ defmodule Mix.Tasks.Cyfr.Gen.BuilderSources do
   @spec render(Path.t()) :: String.t()
   def render(root) do
     wit =
-      Enum.map_join(types(), "", fn type ->
-        files =
-          root
-          |> wit_files(type)
-          |> Enum.map(fn {segments, content} -> {Path.join(["wit" | segments]), content} end)
-          |> Enum.sort()
-          |> Enum.map_join("", fn {path, content} ->
-            "\t\t{Path: #{go_string(path)}, Text: #{go_text(content, 3)}},\n"
-          end)
-
-        "\t#{go_string(type)}: {\n#{files}\t},\n"
+      root
+      |> wit_files()
+      |> Enum.map(fn {segments, content} ->
+        {Path.join(["wit" | Prima.WIT.deps_dir()] ++ segments), content}
+      end)
+      |> Enum.sort()
+      |> Enum.map_join("", fn {path, content} ->
+        "\t{Path: #{go_string(path)}, Text: #{go_text(content, 2)}},\n"
       end)
 
     """
@@ -154,14 +145,15 @@ defmodule Mix.Tasks.Cyfr.Gen.BuilderSources do
     \tText string
     }
 
-    // Template is the Cargo.toml a Rust build writes where its sources
-    // carry none, the same for every type.
+    // Template is the Cargo.toml a reagent's build writes where its sources
+    // carry none.
     const Template = #{go_text(Prima.CargoToml.template(), 1)}
 
-    // wit are the WIT files each Rust component type compiles against, by
-    // path in the build's project, in byte order. It is unexported, so no
-    // other package can change what a build compiles against.
-    var wit = map[string][]Source{
+    // wit are cyfr:host's WIT files (Prima.WIT.files/0), each by its path in
+    // the build's project, under wit/deps/cyfr-host/ (Prima.WIT.deps_dir/0),
+    // in byte order. It is unexported, so no other package can change what a
+    // build compiles against.
+    var wit = []Source{
     #{wit}}
     """
   end

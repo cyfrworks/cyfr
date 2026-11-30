@@ -16,7 +16,7 @@ Each video row holds that the watch locks while the control, swayidle's
 ordinary timeout, is held off, and that this same control fires once the
 playback ends: a page that held no idle inhibitor, or a control that could
 not fire, fails rather than show nothing. The frame
-stands for an app's, with Prism's sandbox for no grant; no CYFR serves
+stands for a tincture's, with Prism's sandbox for no grant; no CYFR serves
 it. Its header names the rest.
 
 **`box/box.sh`, the box's screen with two CYFRs that answer** (the Test

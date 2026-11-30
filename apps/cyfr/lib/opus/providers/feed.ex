@@ -5,14 +5,13 @@ defmodule Opus.Providers.Feed do
   @moduledoc """
   The `feed` tool and the two streams a canvas reads.
 
-    * `bind` binds one component operation, its fixed arguments, an
+    * `bind` binds one reagent's function, its fixed arguments, an
       interval and labelled actions as a feed of the caller's athanor
-      (`Opus.Feeds.bind/2`). The operation's declared result shape is
-      the shape of the `data` of its 2xx `{status, data}` envelope, and the
-      binding copies it. It is external in kind, so the assistant always
-      asks before it binds one.
+      (`Opus.Feeds.bind/2`). The function's declared result shape is
+      the shape of its result, and the binding copies it. It is external
+      in kind, so the assistant always asks before it binds one.
     * `list` answers the athanor's live feeds: binding ids, names, labels,
-      references, operations, intervals, result shapes, actions and the
+      references, functions, intervals, result shapes, actions and the
       revision and time of the last accepted result. Never the arguments
       or a result's value.
     * `remove` removes a feed by its binding id (`Opus.Feeds.remove/2`).
@@ -36,7 +35,8 @@ defmodule Opus.Providers.Feed do
       its revision the binding's result sequence and its `at` when that
       result was accepted.
     * `runs.changes` rides the athanor's executions topic, and takes no
-      subject. Its refresh is the athanor's newest runs (`recent_runs/2`).
+      subject. An item is a run: its reference and the function it calls,
+      none for a run of no reagent's function. Its refresh is the athanor's newest runs (`recent_runs/2`).
       An item is a run, which never leaves.
   """
 
@@ -89,22 +89,22 @@ defmodule Opus.Providers.Feed do
             Arg.new("reference", :string,
               required: true,
               description:
-                "bind: the catalyst, reagent or formula, versionless; its installed version is pinned"
+                "bind: the reagent, versionless (e.g. 'r:local.http'); its installed version is pinned"
             ),
             Arg.new("profile_id", :string,
               required: true,
               description:
                 "bind: the profile the feed runs under; its grant must admit runs on a schedule"
             ),
-            Arg.new("operation", :string,
+            Arg.new("function", :string,
               required: true,
               description:
-                "bind: the operation the feed runs, one the component's manifest declares a " <>
-                  "result shape for: the shape of the data of its 2xx {status, data} envelope"
+                "bind: the function the feed calls, by its canonical name (e.g. 'api#forecast'), " <>
+                  "one the reagent's manifest declares a result shape for: the shape of its result"
             ),
             Arg.new("args", :json,
               required: true,
-              description: "bind: the operation's fixed arguments, a JSON object"
+              description: "bind: the function's fixed arguments, a JSON object"
             ),
             Arg.new("interval_minutes", :integer,
               required: true,
@@ -117,9 +117,9 @@ defmodule Opus.Providers.Feed do
               description:
                 "bind: up to #{Prima.Feed.Binding.max_actions()} labelled actions a canvas may " <>
                   "show as controls, [{name, label, kind}]: a refresh reruns the feed; a run " <>
-                  "runs its own operation and args and publishes nothing, and may name in pick " <>
-                  "the one argument of its operation, absent from its args, that a press's " <>
-                  "picked value fills"
+                  "calls its own function with its own args and publishes nothing, and may name " <>
+                  "in pick the one argument of its function, absent from its args, that a " <>
+                  "press's picked value fills"
             )
           ],
           kind: :external,
@@ -165,7 +165,7 @@ defmodule Opus.Providers.Feed do
         )
       ],
       description:
-        "Your athanor's feeds: one component operation run on an interval, whose result a " <>
+        "Your athanor's feeds: one reagent's function run on an interval, whose result a " <>
           "canvas reads by the feed's name. Bind, list and remove feeds, or press a feed's " <>
           "declared action.",
       title: "Feed"
@@ -221,7 +221,7 @@ defmodule Opus.Providers.Feed do
           "execution_id",
           "parent_execution_id",
           "reference",
-          "component_type",
+          "function",
           "duration_ms",
           "started_at",
           "ended_at",
@@ -273,7 +273,7 @@ defmodule Opus.Providers.Feed do
       feed: binding.name,
       label: binding.label,
       reference: binding.reference,
-      operation: binding.operation,
+      function: binding.function,
       interval_minutes: binding.interval_minutes,
       result_shape: binding.result_shape,
       actions:
@@ -293,7 +293,7 @@ defmodule Opus.Providers.Feed do
       execution_id: record.id,
       parent_execution_id: record.parent_execution_id,
       reference: record.reference,
-      component_type: record.component_type,
+      function: record.function,
       duration_ms: record.duration_ms,
       started_at: record.started_at,
       ended_at: record.completed_at,
@@ -349,7 +349,13 @@ defmodule Opus.Providers.Feed do
         "execution_id" => %{"type" => "string"},
         "parent_execution_id" => %{"type" => "string", "nullable" => true},
         "reference" => %{"type" => "string"},
-        "component_type" => %{"type" => "string", "nullable" => true},
+        # A canonical function name is ASCII, so its ceiling in bytes is
+        # its bound in code points.
+        "function" => %{
+          "type" => "string",
+          "max" => Prima.TinctureWire.max_function_name_bytes(),
+          "nullable" => true
+        },
         "duration_ms" => %{"type" => "integer", "nullable" => true},
         "started_at" => %{"type" => "time"},
         "ended_at" => %{"type" => "time", "nullable" => true},
@@ -373,7 +379,7 @@ defmodule Opus.Providers.Feed do
         "execution_id",
         "parent_execution_id",
         "reference",
-        "component_type",
+        "function",
         "duration_ms",
         "started_at",
         "ended_at",

@@ -10,14 +10,14 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
   native; enough of them put the tenant in the penalty box, which refuses
   its next root.
 
-  The runs are the `nested-probe` formula on the runtime, each held at
-  its completion on the suite's wire, so the cancel lands while the run's
+  The runs are the `nested-probe` on the runtime, each held at its
+  completion on the suite's wire, so the cancel lands while the run's
   runner is still at its work and the completion crosses after the cancel:
-  the cancel's kill ends the runner, and the waiter's kill of its lost run
-  finds it ended, which the worker service answers `:ok` as it answers a
-  kill of a live runner (`c:Prima.WorkerAPI.kill/1`). Each run is waited on
-  by a process of its own, and its notes are counted once that process has
-  its answer, when every kill of the run has been made.
+  the run's attempt kills what runs it through its worker service, once,
+  and counts that kill, and the completion that crosses after is answered
+  `ended`. Each run is waited on by a process of its own, and its notes
+  are counted once that process has its answer, when the kill of the run
+  has been made.
   """
 
   use ExUnit.Case, async: false
@@ -30,7 +30,7 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
   @moduletag timeout: 180_000
 
   @slots Opus.Slots
-  @probe_node "formula:local.nested-probe"
+  @probe_node "r:local.nested-probe"
   @unreaped_kill [:cyfr, :opus, :execution, :unreaped_kill]
 
   setup tags do
@@ -78,7 +78,7 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
   def forward_unreaped(_event, %{unreaped_count: count}, metadata, test),
     do: send(test, {:unreaped_kill, metadata.execution_id, count})
 
-  test "a cancel racing the formula's completion is counted once", %{ctx: ctx} do
+  test "a cancel racing the run's completion is counted once", %{ctx: ctx} do
     id = cancelled_at_completion!(ctx)
     assert noted(id) == 1
     assert %{status: "cancelled"} = Arca.Repo.get!(Arca.Schemas.Execution, id)
@@ -125,13 +125,13 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
   end
 
   # A run of the probe whose completion is held on the suite's wire and
-  # cancelled there; answered once its waiter has its answer. The cancel's
-  # terminal write, its kill and its note are all made before the
-  # completion is let go.
+  # cancelled there; answered once its waiter has its answer, which the
+  # run's attempt gives only after it has killed what ran the run and
+  # counted that kill.
   defp cancelled_at_completion!(ctx) do
     id = Prima.UUID7.execution_id()
     TwoServices.hold!(:complete, id, once: true)
-    waiter = start_root(ctx, id, %{"op" => "echo"})
+    waiter = start_root(ctx, id, Probe.echo())
     assert_receive {:held, ^id, close}, 30_000
 
     assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, id)
@@ -154,9 +154,9 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
     end)
   end
 
-  # The unreaped kills noted for `id` so far. A waiter's note precedes its
-  # answer, and a cancel's precedes its return, so once both are in hand
-  # every note of the run is in the mailbox.
+  # The unreaped kills noted for `id` so far. A run's attempt counts its
+  # kill before it answers the run's waiter, so once the waiter's answer is
+  # in hand every note of the run is in the mailbox.
   defp noted(id) do
     {:messages, messages} = Process.info(self(), :messages)
     Enum.count(messages, &match?({:unreaped_kill, ^id, _count}, &1))
@@ -168,12 +168,12 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
     {:ok, _} =
       Arca.Test.Writers.record_start(%{
         id: id,
-        reference: "catalyst:local.test:1.0.0",
+        reference: "r:local.test:1.0.0",
         user_id: ctx.user_id,
         athanor_id: ctx.athanor_id,
         started_at: DateTime.utc_now(),
         status: "running",
-        component_type: "catalyst"
+        function: "api#run"
       })
 
     id

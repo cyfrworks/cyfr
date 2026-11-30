@@ -17,7 +17,7 @@ defmodule Arca.Cache do
 
   Keys are `{entity_type, id}` tuples; the tenant-keyed shapes are built by
   `Arca.Cache.Keys`, e.g.:
-  - `{:component_meta, "ath_…", "catalyst:local.demo:0.1.0"}`
+  - `{:component_meta, "ath_…", "r:local.demo:0.1.0"}`
   - `{:wasm_bytes, "sha256:…"}`
   """
 

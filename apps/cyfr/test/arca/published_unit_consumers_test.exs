@@ -25,7 +25,7 @@ defmodule Arca.PublishedUnitConsumersTest do
 
     Application.put_env(:arca, :base_path, base)
     Arca.Usage.invalidate(actor)
-    unit = ["components", "reagents", "local", "review-sizes", "1.0.0"]
+    unit = ["entries", "local", "r", "review-sizes", "1.0.0"]
 
     assert {:ok, _} =
              Arca.Overlay.commit_unit(
@@ -63,11 +63,11 @@ defmodule Arca.PublishedUnitConsumersTest do
   test "a public guest can replace an existing unit file without charging its bytes again",
        %{ctx: ctx, actor: actor, unit: unit} do
     Arca.Usage.invalidate(actor)
-    assert {:ok, %{bytes: held}} = Arca.Usage.scope_usage(actor, "components")
+    assert {:ok, %{bytes: held}} = Arca.Usage.scope_usage(actor, "entries")
 
     scope = %{
       ctx: ctx,
-      edge: %Prima.Authority.Blob.Edge{storage: %{paths: ["components/"], actions: ["write"]}},
+      edge: %Prima.Authority.Blob.Edge{storage: %{paths: ["entries/"], actions: ["write"]}},
       limits: Prima.Limits.defaults(),
       quota: %{max_bytes: held, max_files: 100},
       hold: fn %{io: io} ->

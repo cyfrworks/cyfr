@@ -3,12 +3,12 @@
 
 defmodule Compendium.Canvas do
   @moduledoc """
-  A person's canvases as components: writing a canvas version, activating
+  A person's canvases as entries: writing a canvas version, activating
   a validated one, restoring the kept one, and the two reads, a canvas's
   versions document and the catalog of what a canvas may read. The
   `canvas` tool (`Compendium.Providers.Canvas`) is their one door.
 
-  A canvas is the tincture `tincture:local.<name>` that declares the
+  A canvas is the tincture `t:local.<name>` that declares the
   `tincture.desktop` block (`Prima.Manifest.Tincture.canvas?/1`). Which
   of its versions a glass opens is its versions document
   (`Arca.CanvasVersions`), one fenced document per canvas in its athanor:
@@ -54,7 +54,7 @@ defmodule Compendium.Canvas do
   alias Compendium.ComponentPath
   alias Sanctum.Context
 
-  @type_name "tincture"
+  @kind "t"
   @first_version "0.1.0"
   @outcomes ~w(ready not_ready died)
 
@@ -376,7 +376,7 @@ defmodule Compendium.Canvas do
     end
   end
 
-  defp name(_name), do: {:error, {:invalid_argument, "a canvas's name is a component name"}}
+  defp name(_name), do: {:error, {:invalid_argument, "a canvas's name is an entry's name"}}
 
   defp template(template) do
     case Enum.find(Compendium.tincture_canvas_templates(), &(&1.name == template)) do
@@ -524,7 +524,6 @@ defmodule Compendium.Canvas do
     tincture = %{"desktop" => desktop, "entry" => template.entry}
 
     %{
-      "type" => @type_name,
       "name" => name,
       "version" => version,
       "tincture" =>
@@ -584,20 +583,20 @@ defmodule Compendium.Canvas do
   # Installed and shipped versions
   # ---------------------------------------------------------------------------
 
-  # Every installed version of `tincture:local.<name>`, once the
-  # component projection reflects the tree, and whether it is a canvas.
+  # Every installed version of `t:local.<name>`, once the entry
+  # projection reflects the tree, and whether it is a canvas.
   defp installed(ctx, name) do
-    with :ok <- Compendium.ProjectionReconciler.await(ctx, "components"),
+    with :ok <- Compendium.ProjectionReconciler.await(ctx, "entries"),
          {:ok, rows} <-
            Arca.ComponentStorage.list_components(Context.actor(ctx),
              name: name,
              publisher: ComponentPath.default_publisher(),
-             component_type: @type_name,
+             kind: @kind,
              limit: :none
            ) do
       {:ok, Enum.map(rows, &%{version: &1.version, canvas?: canvas_manifest?(&1.manifest)})}
     else
-      {:error, reason} -> unavailable("Components", reason)
+      {:error, reason} -> unavailable("The Compendium", reason)
     end
   end
 
@@ -656,9 +655,9 @@ defmodule Compendium.Canvas do
   end
 
   defp shipped(name) do
-    case Compendium.Provenance.shipped_versions(@type_name, name) do
+    case Compendium.Provenance.shipped_versions(@kind, name) do
       {:ok, versions} -> {:ok, versions}
-      {:error, reason} -> unavailable("The shipped components", reason)
+      {:error, reason} -> unavailable("The shipped entries", reason)
     end
   end
 
@@ -695,7 +694,7 @@ defmodule Compendium.Canvas do
         not_a_canvas_version(name, version)
 
       {:error, reason} ->
-        unavailable("Components", reason)
+        unavailable("The Compendium", reason)
     end
   end
 
@@ -857,7 +856,7 @@ defmodule Compendium.Canvas do
   # one that exists: its files and its manifest, and nothing else.
   defp commit(ctx, name, version, manifest, version_files) do
     manifest_bytes = Jason.encode!(manifest)
-    unit = ComponentPath.version_dir(@type_name, ComponentPath.default_publisher(), name, version)
+    unit = ComponentPath.version_dir(@kind, ComponentPath.default_publisher(), name, version)
 
     files =
       Enum.map(version_files, fn {path, bytes} -> {String.split(path, "/"), bytes} end) ++
@@ -885,7 +884,7 @@ defmodule Compendium.Canvas do
   end
 
   defp register(ctx, name, version) do
-    unit = ComponentPath.version_dir(@type_name, ComponentPath.default_publisher(), name, version)
+    unit = ComponentPath.version_dir(@kind, ComponentPath.default_publisher(), name, version)
 
     case Compendium.Registry.register_from_arca(ctx, unit) do
       {:ok, _component} ->
@@ -898,7 +897,7 @@ defmodule Compendium.Canvas do
       {:error, reason} ->
         if Prima.Refusal.reason?(reason),
           do: {:error, reason},
-          else: unavailable("Component registry", reason)
+          else: unavailable("The entry registry", reason)
     end
   end
 
@@ -907,10 +906,10 @@ defmodule Compendium.Canvas do
   # ---------------------------------------------------------------------------
 
   defp reference(name),
-    do: Prima.ComponentRef.build(@type_name, ComponentPath.default_publisher(), name)
+    do: Prima.ComponentRef.build(@kind, ComponentPath.default_publisher(), name)
 
   defp reference(name, version),
-    do: Prima.ComponentRef.build(@type_name, ComponentPath.default_publisher(), name, version)
+    do: Prima.ComponentRef.build(@kind, ComponentPath.default_publisher(), name, version)
 
   defp invalid(sentence), do: {:error, {:invalid_argument, sentence}}
 

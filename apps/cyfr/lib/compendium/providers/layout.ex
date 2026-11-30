@@ -4,15 +4,15 @@
 defmodule Compendium.Providers.Layout do
   @moduledoc """
   The `layout` tool: the caller's own layout document (`Prima.Layout`),
-  their canvases in order and, over each, per posture, the apps open over
-  it and where each stands.
+  their canvases in order and, over each, per posture, the tinctures open
+  over it and where each stands.
 
     * `get` answers the caller's document, its revision and digest, or the
       shipped default when they have never arranged one (at revision 0) or
       their stored document names a version this code does not read (at
       its revision, so the next edit replaces it); with a `posture`, also
       that posture's arrangement: every canvas in order, each with the
-      apps open over it.
+      tinctures open over it.
     * `edit` takes a whole document and the revision `get` answered, holds
       it to the layout's shape and publishes it fenced (`Arca.Layouts`): a
       document published since the revision was read refuses the edit, and
@@ -25,7 +25,7 @@ defmodule Compendium.Providers.Layout do
   A layout can only arrange: the shape names tinctures, placements and
   geometry and nothing else, so an edit never references an operation or a stream
   and never widens a grant. A tincture nobody installed is kept. Which
-  tinctures are installed is the component listing's to answer, not this
+  tinctures are installed is the entry listing's to answer, not this
   tool's.
 
   Both actions run under the caller's context, for the person the context
@@ -33,7 +33,7 @@ defmodule Compendium.Providers.Layout do
   `Compendium.layout/2`; every edit is this tool's `edit` through the
   gate, called for the person by the CLI, the API or a glass paired with
   them, or from a run by an agent whose policy and grant name it exactly.
-  No tincture declares it, and no other component's grant holds it.
+  No tincture declares it, and no other entry's grant holds it.
   """
 
   @behaviour Prima.Provider
@@ -76,7 +76,7 @@ defmodule Compendium.Providers.Layout do
               required: true,
               description:
                 "edit: the whole layout document — {version: 3, canvases: [{id, tincture, " <>
-                  "postures: {hand|desk: {apps: [{tincture, placement: window|tile|full, " <>
+                  "postures: {hand|desk: {tinctures: [{tincture, placement: window|tile|full, " <>
                   "order, minimised, and for a window geometry: {x, y, w, h}, for a tile " <>
                   "side: left|right and share}]}}}]}, positions and sizes in hundredths of " <>
                   "a percent of the viewport"
@@ -93,8 +93,8 @@ defmodule Compendium.Providers.Layout do
         )
       ],
       description:
-        "Your layout: your canvases in order and, over each canvas, per posture, the apps " <>
-          "open over it and where each stands. An edit can only arrange; it names no " <>
+        "Your layout: your canvases in order and, over each canvas, per posture, the " <>
+          "tinctures open over it and where each stands. An edit can only arrange; it names no " <>
           "operation, stream or grant.",
       title: "Layout"
     )
@@ -193,7 +193,7 @@ defmodule Compendium.Providers.Layout do
 
   @doc """
   The arrangement of `posture` in `layout`: every canvas in the
-  document's order, each with the apps (by order, then reference) that
+  document's order, each with the tinctures (by order, then reference) that
   posture opens over it, none for a posture the canvas does not name (`Prima.Layout.arrangement/2`).
   """
   @spec arrangement(Prima.Layout.t(), term()) ::

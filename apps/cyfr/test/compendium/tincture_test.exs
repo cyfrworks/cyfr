@@ -159,14 +159,13 @@ defmodule Compendium.TinctureTest do
     defp version!(ctx, name, files) do
       manifest = %{
         "name" => name,
-        "type" => "tincture",
         "version" => "1.0.0",
         "publisher" => "local",
         "tincture" => %{}
       }
 
       unit =
-        Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", name, "1.0.0",
+        Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
           manifest: manifest,
           files: files
         )
@@ -181,7 +180,7 @@ defmodule Compendium.TinctureTest do
       version!(ctx, "plain", [{"index.html", entry}, {"app.js", "1"}, {"src/notes.txt", "n"}])
 
       assert {:ok, %{name: "plain", entry: "index.html", files: files}} =
-               Compendium.tincture_files(ctx, "tincture:local.plain:1.0.0", @bound)
+               Compendium.tincture_files(ctx, "t:local.plain:1.0.0", @bound)
 
       assert files == [
                %{path: "app.js", type: "text/javascript", bytes: "1"},
@@ -199,7 +198,7 @@ defmodule Compendium.TinctureTest do
       reads = fn bound ->
         {answer, calls} =
           traced([{Arca, :get, 2}], fn ->
-            Compendium.tincture_files(ctx, "tincture:local.sized:1.0.0", bound)
+            Compendium.tincture_files(ctx, "t:local.sized:1.0.0", bound)
           end)
 
         {answer,
@@ -343,18 +342,17 @@ defmodule Compendium.TinctureTest do
     defp app!(ctx, name, streams) do
       manifest = %{
         "name" => name,
-        "type" => "tincture",
         "version" => "1.0.0",
         "publisher" => "local",
         "tincture" => %{"frame" => %{"capabilities" => ["pointer_lock"]}, "streams" => streams}
       }
 
-      Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", name, "1.0.0",
+      Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
         manifest: manifest,
         files: [{"index.html", "<!doctype html><title>#{name}</title>"}]
       )
 
-      ComponentPath.version_dir("tincture", "local", name, "1.0.0")
+      ComponentPath.version_dir("t", "local", name, "1.0.0")
     end
 
     test "refuses an app declaring feed.results, and registers nothing", %{
@@ -364,7 +362,7 @@ defmodule Compendium.TinctureTest do
 
       assert {:error, reason} = Registry.register_from_arca(ctx, unit)
       assert inspect(reason) =~ "feed.results, which declares a shape"
-      assert {:error, :not_found} = Registry.get(ctx, "app-feeds", "1.0.0", "local", "tincture")
+      assert {:error, :not_found} = Registry.get(ctx, "app-feeds", "1.0.0", "local", "t")
 
       # The same tincture opening a stream that declares no shape registers.
       unit = app!(ctx, "app-servers", [%{"name" => "mcp_servers.changes"}])
@@ -377,7 +375,6 @@ defmodule Compendium.TinctureTest do
 
     defp canvas(tincture \\ %{}) do
       %{
-        "type" => "tincture",
         "name" => "home",
         "version" => "0.2.0",
         "tincture" => Map.merge(%{"desktop" => %{}, "entry" => "index.html"}, tincture)

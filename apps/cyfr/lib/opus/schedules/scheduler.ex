@@ -3,7 +3,7 @@
 
 defmodule Opus.Schedules.Scheduler do
   @moduledoc """
-  The scheduler of recurring component executions: a timer per active
+  The scheduler of recurring runs of a reagent's function: a timer per active
   schedule (`Process.send_after/3`), each firing claiming one occurrence
   and running it as a root (`Opus.run_root/5`).
 
@@ -155,7 +155,7 @@ defmodule Opus.Schedules.Scheduler do
   A schedule whose reference is Aqua's (`Arca.CronSchedule.aqua_line/0`)
   holds a line for Aqua, and this module never calls Aqua: the claimed
   occurrence row, written in the claim's own transaction, is the record
-  of the fire. Its fire passes the gates a component's does (the slot and
+  of the fire. Its fire passes the gates a reagent's does (the slot and
   generation, the athanor and person still standing, a pinned reference
   and input that read), then spawns no run and opens no decision: it says
   the fire (`[:cyfr, :schedules, :fired]`) and wakes Aqua's turn consumer
@@ -171,7 +171,7 @@ defmodule Opus.Schedules.Scheduler do
   the same one ending, as its turn's root execution row says, so the
   caller decides nothing recovery would not read from that row itself. A
   turn that never started ends only a claim this boot still holds. The
-  failed or completed event follows, as for a component's run, and with
+  failed or completed event follows, as for a reagent's run, and with
   it the schedule's attention item.
 
   Every member arms a timer for every active row: at its start, and again
@@ -192,9 +192,9 @@ defmodule Opus.Schedules.Scheduler do
   then; a refused claim opens no decision and runs nothing. On the run's
   answer the output is accepted under that seq and slot
   (`Opus.Feeds.accept/5`) before the occurrence finishes: accepted,
-  stale or removed completes it, and a refused output (not a 2xx envelope,
-  or data outside its shape) fails it with the refusal's reason, path and
-  any status as its error. A feed announces no completion and no schedule
+  stale or removed completes it, and a refused result (past its bound or
+  outside its shape) fails the occurrence with the refusal's reason and
+  path as its error: the run itself completed. A feed announces no completion and no schedule
   update. An accepted result is published on the athanor's feeds topic
   (`Cyfr.Bus.feeds/1`) from the envelope its committed accept answered; a
   stale, refused or failed accept publishes nothing.
@@ -227,6 +227,10 @@ defmodule Opus.Schedules.Scheduler do
   @max_catch_up 24
   # What a schedule says of a run whose end is not known.
   @unknown_end "Last run did not report its end, so whether it had its effect is not known."
+
+  # Why a row's run is skipped when its stored input does not read: not a
+  # call document for a reagent's schedule or a feed, not JSON for a line.
+  @invalid_input "The schedule's input does not read"
   # The memory limit a lapsed attempt records (`ended_by`), by its value.
   @memory_causes %{"cap" => :cap, "machine" => :machine, "either" => :either}
   @memory_ends Map.keys(@memory_causes)
@@ -874,7 +878,7 @@ defmodule Opus.Schedules.Scheduler do
   end
 
   # Why a recovered claim is not run, in the words its schedule keeps.
-  defp not_run({:error, :invalid_input}), do: "Invalid JSON input"
+  defp not_run({:error, :invalid_input}), do: @invalid_input
   defp not_run({:error, :damaged_reference}), do: "Damaged schedule: no pinned reference"
   defp not_run({:ok, %{status: status}}), do: "the schedule is " <> status
   defp not_run({:error, reason}), do: Sanctum.Refusals.render(reason)
@@ -984,11 +988,12 @@ defmodule Opus.Schedules.Scheduler do
 
       {:error, :invalid_input} ->
         Logger.error(
-          "[Opus.Schedules.Scheduler] schedule #{schedule.id} has invalid JSON input, skipping execution"
+          "[Opus.Schedules.Scheduler] schedule #{schedule.id} has input that does not read, " <>
+            "skipping execution"
         )
 
         emit_schedule_failed(schedule, ctx, :invalid_input)
-        record_error(ctx, schedule.id, "Invalid JSON input")
+        record_error(ctx, schedule.id, @invalid_input)
         recheck_later(schedule.id, state)
 
       {:ok, exec_reference, input} ->
@@ -1036,17 +1041,39 @@ defmodule Opus.Schedules.Scheduler do
   end
 
   # What a run needs of the row, fail-closed: the pinned reference every
-  # write stores, and input that decodes. A row without the pin is damaged
-  # and runs nothing.
+  # write stores, and input that reads. A row without the pin is damaged
+  # and runs nothing. A line for Aqua's input is its line, which Aqua's
+  # consumer reads; every other row's, a schedule's of a reagent or a
+  # feed's, is the call document its run calls (`Prima.Call`), read
+  # strictly as it was written.
   defp runnable(%{resolved_reference: reference} = schedule)
        when is_binary(reference) and reference != "" do
-    case decode_json(schedule.input) do
+    case stored_input(schedule) do
       {:ok, input} -> {:ok, reference, input}
-      {:error, :invalid_json} -> {:error, :invalid_input}
+      :error -> {:error, :invalid_input}
     end
   end
 
   defp runnable(_damaged), do: {:error, :damaged_reference}
+
+  defp stored_input(schedule) do
+    cond do
+      aqua_line?(schedule) ->
+        case decode_json(schedule.input) do
+          {:ok, line} -> {:ok, line}
+          {:error, :invalid_json} -> :error
+        end
+
+      is_binary(schedule.input) ->
+        case Prima.Call.decode(schedule.input) do
+          {:ok, call} -> {:ok, call}
+          {:error, _refusal} -> :error
+        end
+
+      true ->
+        :error
+    end
+  end
 
   # Claiming and advancing are one write, decided on the cell's clock: the
   # claim asks the expression for the time after the one it fires, or
@@ -1537,25 +1564,10 @@ defmodule Opus.Schedules.Scheduler do
     end
   end
 
-  # A refused result, named by the refusal's reason, its path in the result
-  # and the output's status when it carries one, never by the result. An
-  # output that is no 2xx envelope is refused at its root, and named by its
-  # reason's sentence.
-  defp refused_result(%{path: path, reason: reason} = refusal) do
-    status =
-      case refusal do
-        %{status: status} when is_integer(status) -> " (status #{status})"
-        _none -> ""
-      end
-
-    named =
-      case reason do
-        "error" -> Opus.Feeds.reason_sentence(reason)
-        code -> "#{code} at #{inspect(path)}"
-      end
-
-    {:invalid_argument, "feed result refused: #{named}#{status}"}
-  end
+  # A refused result, named by the refusal's reason and its path in the
+  # result, never by the result.
+  defp refused_result(%{path: path, reason: reason}),
+    do: {:invalid_argument, "feed result refused: #{reason} at #{inspect(path)}"}
 
   # A feed's occurrence completed: its result accepted, stale (a
   # later-claimed run's result is already in) or its feed removed during
@@ -1632,7 +1644,7 @@ defmodule Opus.Schedules.Scheduler do
   End the occurrence a turn of Aqua ran for a schedule's line, through the
   one ending (`end_occurrence/6`), and say it: the completed or failed
   event, so the schedule's attention item comes or goes as for a
-  component's run. `actor` is the schedule's athanor.
+  reagent's run. `actor` is the schedule's athanor.
 
   With `execution_id`, the turn's root: the occurrence must be `started`
   under that execution, which must have ended; the occurrence ends

@@ -19,8 +19,7 @@ defmodule Arca.PolicyLogTest do
         athanor_id: "ath_test",
         timestamp: DateTime.utc_now(),
         event_type: "policy_consultation",
-        component_ref: "math:1.0.0",
-        component_type: "formula",
+        entry_ref: "r:local.math:1.0.0",
         decision: "allowed",
         decision_reason: "default policy"
       },

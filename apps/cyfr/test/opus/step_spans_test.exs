@@ -19,7 +19,10 @@ defmodule Opus.StepSpansTest do
   alias Opus.StepSpans
   alias Cyfr.Test.StepBench
 
-  @metadata_keys [:athanor_id, :component, :execution_id, :root_execution_id]
+  @metadata_keys [:athanor_id, :execution_id, :function, :reference, :root_execution_id]
+  # The bench lays the step stub as the brain Aqua runs on.
+  @stub "r:local.openai"
+  @chat "model:chat/chat@1.0.0#chat"
 
   setup do
     shell = Mix.shell()
@@ -46,7 +49,7 @@ defmodule Opus.StepSpansTest do
     test "a model step whose request is #{mode} emits each span once, with the call's identifiers and no payload" do
       Mix.Tasks.Cyfr.Bench.Step.run(["--mode", unquote(mode), "--steps", "1", "--warmup", "0"])
 
-      # The chat step names its child; the catalyst's `describe` does not.
+      # The chat step names its child; the brain's `describe` does not.
       step =
         for event <- StepBench.span_events() do
           assert_receive {:span, ^event, measurements, %{execution_id: id} = metadata}
@@ -70,7 +73,8 @@ defmodule Opus.StepSpansTest do
                  execution_id: ^execution_id,
                  root_execution_id: ^root_execution_id,
                  athanor_id: "ath_test",
-                 component: "catalyst:local.step-stub" <> _
+                 reference: @stub <> _,
+                 function: @chat
                } = metadata
 
         assert "exec_" <> _ = execution_id
@@ -84,8 +88,7 @@ defmodule Opus.StepSpansTest do
 
       assert_received {:mix_shell, :info, [table]}
 
-      assert table =~
-               "1 model steps on catalyst:local.step-stub after 0 warmup, mode #{unquote(mode)}"
+      assert table =~ "1 model steps on #{@stub} after 0 warmup, mode #{unquote(mode)}"
 
       assert table =~ "upstream: 1 one-byte fetches"
     end
@@ -123,15 +126,15 @@ defmodule Opus.StepSpansTest do
         person: chat(["hello"]),
         named_person: chat(["local|local|testns: hello"]),
         not_last: chat([line, "hello"]),
-        no_messages: %{"operation" => "chat", "params" => %{}}
+        no_messages: call([])
       ]
 
       made =
         for {form, input} <- inputs do
           before = fetches.()
 
-          assert {:ok, %{output: %{"status" => 200}}} =
-                   Opus.run_root(ctx, :default, "catalyst:local.step-stub", input, [])
+          assert {:ok, %{status: :completed, output: %{"ok" => _}}} =
+                   Opus.run_root(ctx, :default, @stub, input, [])
 
           {form, fetches.() - before}
         end
@@ -199,7 +202,7 @@ defmodule Opus.StepSpansTest do
   end
 
   test "a clock emits admission, first delta and completion once, and only after the guest starts" do
-    clock = StepSpans.start("catalyst:local.probe", execution_id: "exec_probe")
+    clock = StepSpans.start("r:local.probe", "api#run", execution_id: "exec_probe")
 
     StepSpans.pushed(clock, %{"type" => "text.delta", "text" => "early"})
     StepSpans.completed(clock)
@@ -226,7 +229,7 @@ defmodule Opus.StepSpansTest do
     assert drain() == []
   end
 
-  # The bench's catalyst is built reproducibly (`build.sh`): its binary and
+  # The bench's stub is built reproducibly (`build.sh`): its binary and
   # the sources it is built from are the ones its README records, so a
   # source edit without a rebuild, or a binary from another build, fails
   # here.
@@ -246,7 +249,7 @@ defmodule Opus.StepSpansTest do
     Mix.Tasks.Cyfr.Bench.Step.run(["--steps", "3", "--warmup", "1"])
 
     assert_received {:mix_shell, :info, [table]}
-    assert table =~ "3 model steps on catalyst:local.step-stub after 1 warmup, mode attached"
+    assert table =~ "3 model steps on #{@stub} after 1 warmup, mode attached"
     assert table =~ ~r/^commit: [0-9a-f]{40}( with uncommitted changes)?$/m
     assert table =~ "database: #{inspect(Arca.repo_adapter())}"
     assert table =~ "storage: #{inspect(Arca.Storage.configured_adapter())}"
@@ -262,12 +265,16 @@ defmodule Opus.StepSpansTest do
     end
   end
 
+  # A call of the stub's `chat` whose request's user messages say `lines`.
   defp chat(lines) do
-    messages =
-      for text <- lines,
-          do: %{"role" => "user", "content" => [%{"type" => "text", "text" => text}]}
+    call(for text <- lines, do: %{"role" => "user", "content" => [%{"text" => text}]})
+  end
 
-    %{"operation" => "chat", "params" => %{"messages" => messages}}
+  defp call(messages) do
+    %{
+      "function" => @chat,
+      "args" => %{"request" => %{"model" => "step-stub", "messages" => messages}}
+    }
   end
 
   defp drain do

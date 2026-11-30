@@ -383,7 +383,7 @@ defmodule Emissary.External.ProxyTest do
 
   # An authority whose one node's ingress edge names the proxied tool.
   defp chain_authority do
-    node = "formula:local.reserve-chain"
+    node = "r:local.reserve-chain"
 
     graph = %{
       "canonical" => "jcs-1",
@@ -445,7 +445,7 @@ defmodule Emissary.External.ProxyTest do
 
       assert [row] = tool_calls()
       assert row.kind == "tool_call"
-      assert row.component_type == "tool_server"
+      assert row.function == nil
       assert row.reference == "rowed:probe"
       assert row.parent_execution_id == parent
       assert row.root_execution_id == parent

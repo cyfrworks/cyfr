@@ -37,7 +37,7 @@ cd "$(git rev-parse --show-toplevel)"
 regex=-E
 if [ "$(uname -s)" = Darwin ]; then regex=-P; fi
 
-paths='apps config wit scripts tests Caddyfile docker-compose.yml Dockerfile Dockerfile.locus docker-entrypoint.sh .env.example .env.locus.example .gitignore .dockerignore README.md ARCHITECTURE.md CONTRIBUTING.md component-guide.md configuration-guide.md integration-guide.md tincture-guide.md identity-guide.md devices-guide.md'
+paths='apps config wit scripts tests Caddyfile docker-compose.yml Dockerfile Dockerfile.locus docker-entrypoint.sh .env.example .env.locus.example .gitignore .dockerignore README.md ARCHITECTURE.md CONTRIBUTING.md reagent-guide.md configuration-guide.md integration-guide.md tincture-guide.md identity-guide.md devices-guide.md'
 # The passphrase word list is BIP-0039's English list, third-party
 # data pinned by its SHA-256 (internal/holder), not CYFR's words.
 # The stand-in for Claude Code writes the line the harness itself
@@ -132,20 +132,9 @@ for p in \
   fi
 done
 # The assistant is written Aqua wherever it is written, in every tracked
-# file. The seed versions below shipped spelling it AQUA and are
-# immutable (scripts/ci/seed-guard.sh), so they keep it; the list is
-# exact: each must still exist and still say AQUA, or it leaves the list.
-aqua_frozen='canvas/0.4.0 canvas/0.5.0 canvas/0.6.0 line/0.1.0 line/0.2.0 night/0.1.0 night/0.2.0 road/0.1.0 road/0.2.0 street/0.1.0 street/0.2.0 switchboard/0.1.0 switchboard/0.2.0'
-aqua_excl=':(exclude)scripts/ci/vocabulary.sh'
-for v in $aqua_frozen; do
-  d="seed/components/tinctures/local/$v"
-  if ! git grep -qI 'AQUA' -- "$d"; then
-    echo "::error::$d no longer says AQUA (or is gone): drop it from aqua_frozen"; fail=1
-  fi
-  aqua_excl="$aqua_excl :(exclude)$d"
-done
+# file.
 status=0
-hits="$(git grep -In 'AQUA' -- . $aqua_excl)" || status=$?
+hits="$(git grep -In 'AQUA' -- . ':(exclude)scripts/ci/vocabulary.sh')" || status=$?
 if [ "$status" -gt 1 ]; then
   echo "::error::the assistant's spelling could not be searched (git grep exited $status)"; fail=1
 elif [ -n "$hits" ]; then
@@ -190,10 +179,10 @@ fi
 # Each directory a guide's per-athanor storage diagram draws under
 # an athanor's tree is a tenant root: Arca.Storage.tenant_roots/0,
 # read from the @layout that builds it.
-python3 -I scripts/ci/storage-diagrams.py README.md component-guide.md configuration-guide.md integration-guide.md tincture-guide.md identity-guide.md devices-guide.md || fail=1
+python3 -I scripts/ci/storage-diagrams.py README.md reagent-guide.md configuration-guide.md integration-guide.md tincture-guide.md identity-guide.md devices-guide.md || fail=1
 # Tracked seed media holds the two seed roots alone.
-if git ls-files 'seed/*' | grep -vE '^seed/(components|aqua)/' | grep -q .; then
-  echo "::error::seed/ carries only its two roots, components/ and aqua/"; fail=1
+if git ls-files 'seed/*' | grep -vE '^seed/(entries|aqua)/' | grep -q .; then
+  echo "::error::seed/ carries only its two roots, entries/ and aqua/"; fail=1
 fi
 # The deployment shell spells the volume/seed layout outside Elixir
 # — compose mounts, the Docker seed bake, the init template, the
@@ -215,7 +204,7 @@ assert_spelling() {
 assert_spelling docker-compose.yml './data:/app/data'
 assert_spelling docker-compose.yml './aqua:/app/seed/aqua'
 assert_spelling Dockerfile 'CYFR_SEED_PATH=/app/seed'
-assert_spelling Dockerfile 'COPY seed/components/'
+assert_spelling Dockerfile 'COPY seed/entries/'
 assert_spelling docker-entrypoint.sh '/app/seed/aqua'
 assert_spelling apps/codex/cmd/lifecycle.go '"data"'
 assert_spelling apps/codex/cmd/lifecycle.go '"aqua"'
@@ -270,7 +259,7 @@ def found(where, text, markdown=True):
                 bad = True
     return bad
 files = ["README.md", "devices-guide.md", "identity-guide.md", "configuration-guide.md",
-         "integration-guide.md", "component-guide.md", "tincture-guide.md"]
+         "integration-guide.md", "reagent-guide.md", "tincture-guide.md"]
 files += subprocess.run(["git", "ls-files", "apps/codex/internal/desktop/assets"],
                         capture_output=True, text=True, check=True).stdout.split()
 bad = False

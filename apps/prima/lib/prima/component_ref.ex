@@ -3,30 +3,27 @@
 
 defmodule Prima.ComponentRef do
   @moduledoc """
-  Canonical component reference parser and formatter.
+  The reference grammar: how CYFR names an entry of the Compendium.
 
-  All component references in CYFR follow the canonical format:
+      kind:namespace.name[:version]
 
-      type:namespace.name:version
+  The kind is one letter, and the only spelling: `r` for a reagent, `t`
+  for a tincture (`kinds/0`). `r:alice.weather:1.2.0` is pinned,
+  `t:alice.weather` names every version. There is no long form and no
+  reference without its kind, and `s:` is reserved for scrolls and
+  refused until scrolls are entries. A reagent and a tincture may share a
+  name: the kind is part of the key.
 
-  Two valid formats:
-  - `type:namespace.name:version` — pinned (e.g., `catalyst:local.claude:0.1.0`)
-  - `type:namespace.name` — versionless (e.g., `c:local.claude`)
-
-  The type prefix is **required**: `parse/1` and `normalize_flexible/1`
-  reject refs without one.
-
-  **Shorthand**: `c` = catalyst, `r` = reagent, `f` = formula, `t` = tincture
+  One reference names no entry: `agent:local.<name>`, a grant source
+  (`source_kinds/0`), parses here because it is a node in the same
+  consent graphs, at a name only. It is never registered or run.
 
   ## `namespace` here, `publisher` in paths and rows
 
-  References use `namespace`; storage paths and component rows use
-  `publisher` for the same value. `Compendium.ComponentPath.normalize_publisher/1`
-  and `default_publisher/0` normalize it, defaulting an absent value to `local`.
+  References use `namespace`; storage paths and entry rows use
+  `publisher` for the same value (`Prima.ComponentPath`).
 
   ## Namespace shapes
-
-  The `namespace` slot admits two syntactically distinct shapes:
 
   | Shape     | Marker                | Example      |
   |-----------|-----------------------|--------------|
@@ -36,39 +33,43 @@ defmodule Prima.ComponentRef do
   `@` is forbidden in any slug. Personal slugs follow GitHub-style naming
   (`^[a-z0-9]+(-[a-z0-9]+)*$`, 1–39 chars). Publisher slugs follow RFC 1035
   hostname rules (≤253 chars, labels 1–63, no IDN / IP / localhost / port).
+  cyfr.run is the authority for namespace claims, reserved slugs such as
+  `local` included; the check here is the shape alone.
 
-  Authority for namespace claims is cyfr.run — including which slugs are
-  reserved (e.g. `local`). cyfr does not maintain its own reserved list;
-  the defense-in-depth check at lookup time is the regex in
-  `Sanctum.Namespace.lookup/1`.
-
-  Parser uses **last-`:`** to isolate version and **last-`.`** to split
-  namespace/name — so multi-dot publishers like `stripe.com.api` round-trip.
+  The parser takes the version after the last `:` and splits namespace
+  from name at the last `.`, since a name has no dots and a publisher may
+  have several (`r:stripe.com.api:0.1.0`).
 
   ## Validation
 
-  - **Type**: one of `catalyst`, `reagent`, `formula`, `tincture` (required)
+  - **Kind**: `r` or `t` (`agent` at a name only)
   - **Namespace**: publisher or personal shape (see above)
   - **Name**: lowercase alphanumeric + hyphens, 1–64 chars, cannot start/end with hyphen
-  - **Version**: semver (`1.0.0`, `1.0.0-beta.1`, `1.0.0+build.1`)
+  - **Version**: strict semver (`1.0.0`, `1.0.0-beta.1`, `1.0.0+build.1`)
+
+  The shared vectors are `tests/fixtures/component_refs.json`, which the
+  CLI's copy of the grammar also reads.
   """
 
+  @type kind :: String.t()
+
   @type t :: %__MODULE__{
-          type: String.t(),
+          kind: kind(),
           namespace: String.t(),
           name: String.t(),
           version: String.t() | nil
         }
 
-  defstruct [:type, :namespace, :name, :version]
+  defstruct [:kind, :namespace, :name, :version]
 
-  @valid_types ~w(catalyst reagent formula tincture)
-  @type_shorthands %{"c" => "catalyst", "r" => "reagent", "f" => "formula", "t" => "tincture"}
-  # Consent source types that are not components: an agent ref
-  # (`agent:local.<name>`, `Compendium.AgentSource`) parses like a
-  # component ref and is a node in the same graphs, but it names no
-  # registry row and never executes.
-  @source_types ~w(agent)
+  @kinds ~w(r t)
+  # Consent source kinds that name no entry: an agent ref
+  # (`agent:local.<name>`, `Compendium.AgentSource`) parses like an entry
+  # reference and is a node in the same graphs, but it names no registry
+  # row and never runs.
+  @source_kinds ~w(agent)
+  # Reserved for scrolls, and refused until scrolls are entries.
+  @reserved_kinds ~w(s)
 
   # Anchored \A…\z, never ^…$: PCRE `$` also matches just before a final
   # newline, so "alice\n" passed every one of these — and they are the
@@ -102,84 +103,82 @@ defmodule Prima.ComponentRef do
   # ============================================================================
 
   @doc """
-  Parse a component reference string into a `%ComponentRef{}`.
+  Parse a reference into a `%ComponentRef{}`. The kind is required, and
+  is one letter.
 
-  Only accepts typed formats:
+      iex> Prima.ComponentRef.parse("r:local.my-tool:1.0.0")
+      {:ok, %Prima.ComponentRef{kind: "r", namespace: "local", name: "my-tool", version: "1.0.0"}}
 
-  - `"catalyst:local.my-tool:1.0.0"` — pinned
-  - `"c:local.my-tool:1.0.0"` — shorthand type
-  - `"catalyst:local.my-tool"` — versionless
-  - `"c:local.my-tool"` — shorthand versionless
+      iex> Prima.ComponentRef.parse("t:stripe.com.widget")
+      {:ok, %Prima.ComponentRef{kind: "t", namespace: "stripe.com", name: "widget", version: nil}}
 
-  ## Examples
-
-      iex> Prima.ComponentRef.parse("catalyst:local.my-tool:1.0.0")
-      {:ok, %Prima.ComponentRef{type: "catalyst", namespace: "local", name: "my-tool", version: "1.0.0"}}
-
-      iex> Prima.ComponentRef.parse("c:local.my-tool")
-      {:ok, %Prima.ComponentRef{type: "catalyst", namespace: "local", name: "my-tool", version: nil}}
-
-      iex> Prima.ComponentRef.parse("c:stripe.com.api:0.1.0")
-      {:ok, %Prima.ComponentRef{type: "catalyst", namespace: "stripe.com", name: "api", version: "0.1.0"}}
+      iex> Prima.ComponentRef.parse("reagent:local.my-tool:1.0.0")
+      {:error, "reagent is not a kind: a reference begins with r: for a reagent or t: for a tincture (r:local.my-tool:1.0.0)"}
   """
   @spec parse(String.t()) :: {:ok, t()} | {:error, String.t()}
   def parse(ref) when is_binary(ref) do
     trimmed = String.trim(ref)
 
-    cond do
-      trimmed == "" ->
-        {:error, "component ref cannot be empty"}
+    case String.split(trimmed, ":", parts: 2) do
+      [""] ->
+        {:error, "a reference cannot be empty"}
 
-      typed_ref?(trimmed) ->
-        parse_typed(trimmed)
+      [kind, rest] when kind in @kinds or kind in @source_kinds ->
+        with {:ok, parsed} <- parse_ns_name(rest), do: {:ok, %{parsed | kind: kind}}
 
-      true ->
-        {:error,
-         "component ref must include a type prefix " <>
-           "(e.g., catalyst:#{trimmed} or c:#{trimmed}). " <>
-           "Valid types: catalyst (c), reagent (r), formula (f), tincture (t)"}
+      [kind, _rest] when kind in @reserved_kinds ->
+        {:error, "s: is reserved for scrolls, which are not entries yet"}
+
+      [kind, rest] ->
+        if String.contains?(kind, "."),
+          do: kindless(trimmed),
+          else: {:error, not_a_kind(kind, rest)}
+
+      [_kindless] ->
+        kindless(trimmed)
     end
   end
 
-  def parse(_), do: {:error, "component ref must be a string"}
+  def parse(_), do: {:error, "a reference must be a string"}
+
+  defp kindless(ref) do
+    {:error, "a reference begins with its kind: r: for a reagent, t: for a tincture (r:#{ref})"}
+  end
+
+  defp not_a_kind(kind, rest) do
+    "#{kind} is not a kind: a reference begins with r: for a reagent " <>
+      "or t: for a tincture (r:#{rest})"
+  end
 
   @doc """
-  Convert a `%ComponentRef{}` to its canonical string representation.
+  A reference's canonical text.
 
-  ## Examples
+      iex> Prima.ComponentRef.to_string(%Prima.ComponentRef{kind: "r", namespace: "local", name: "my-tool", version: "1.0.0"})
+      "r:local.my-tool:1.0.0"
 
-      iex> ref = %Prima.ComponentRef{type: "catalyst", namespace: "local", name: "my-tool", version: "1.0.0"}
-      iex> Prima.ComponentRef.to_string(ref)
-      "catalyst:local.my-tool:1.0.0"
-
-      iex> ref = %Prima.ComponentRef{type: "catalyst", namespace: "local", name: "my-tool", version: nil}
-      iex> Prima.ComponentRef.to_string(ref)
-      "catalyst:local.my-tool"
+      iex> Prima.ComponentRef.to_string(%Prima.ComponentRef{kind: "t", namespace: "local", name: "my-tool", version: nil})
+      "t:local.my-tool"
   """
   @spec to_string(t()) :: String.t()
-  def to_string(%__MODULE__{type: type, namespace: ns, name: name, version: nil}) do
-    "#{type}:#{ns}.#{name}"
-  end
+  def to_string(%__MODULE__{kind: kind, namespace: ns, name: name, version: nil}),
+    do: "#{kind}:#{ns}.#{name}"
 
-  def to_string(%__MODULE__{type: type, namespace: ns, name: name, version: version}) do
-    "#{type}:#{ns}.#{name}:#{version}"
-  end
+  def to_string(%__MODULE__{kind: kind, namespace: ns, name: name, version: version}),
+    do: "#{kind}:#{ns}.#{name}:#{version}"
 
   @doc """
-  Build a reference from its parts, without going through a struct.
+  Build a reference from its parts.
 
-  Builds type:namespace.name references with an optional :version suffix.
+      iex> Prima.ComponentRef.build("t", "acme", "docs")
+      "t:acme.docs"
 
-      iex> Prima.ComponentRef.build("tincture", "acme", "docs")
-      "tincture:acme.docs"
-
-      iex> Prima.ComponentRef.build("reagent", "local", "fetch", "1.2.0")
-      "reagent:local.fetch:1.2.0"
+      iex> Prima.ComponentRef.build("r", "local", "fetch", "1.2.0")
+      "r:local.fetch:1.2.0"
   """
-  @spec build(String.t(), String.t(), String.t(), String.t() | nil) :: String.t()
-  def build(type, namespace, name, version \\ nil) do
+  @spec build(kind(), String.t(), String.t(), String.t() | nil) :: String.t()
+  def build(kind, namespace, name, version \\ nil) do
     __MODULE__.to_string(%__MODULE__{
-      type: type,
+      kind: kind,
       namespace: namespace,
       name: name,
       version: version
@@ -187,235 +186,127 @@ defmodule Prima.ComponentRef do
   end
 
   @doc """
-  Normalize a component reference, allowing version to be omitted.
+  Parse and validate a reference whose version may be left out, which
+  then names every version (`version: nil`), for a caller that resolves
+  it. A versioned reference must name an entry kind; one at a name only
+  may also name a grant source (`source_kinds/0`).
 
-  A versionless ref passes through as `version: nil`; the type prefix is
-  required. Returns `{:ok, struct}` (not a string) so the caller can check
-  whether the version needs resolution.
-
-  ## Examples
-
-      iex> Prima.ComponentRef.normalize_flexible("c:local.my-tool:1.0.0")
-      {:ok, %Prima.ComponentRef{type: "catalyst", namespace: "local", name: "my-tool", version: "1.0.0"}}
-
-      iex> Prima.ComponentRef.normalize_flexible("c:local.my-tool")
-      {:ok, %Prima.ComponentRef{type: "catalyst", namespace: "local", name: "my-tool", version: nil}}
+      iex> Prima.ComponentRef.normalize_flexible("r:local.my-tool")
+      {:ok, %Prima.ComponentRef{kind: "r", namespace: "local", name: "my-tool", version: nil}}
 
       iex> Prima.ComponentRef.normalize_flexible("local.my-tool:1.0.0")
-      {:error, "component ref must include a type prefix (e.g., catalyst:local.my-tool:1.0.0 or c:local.my-tool:1.0.0). Valid types: catalyst (c), reagent (r), formula (f), tincture (t)"}
+      {:error, "a reference begins with its kind: r: for a reagent, t: for a tincture (r:local.my-tool:1.0.0)"}
   """
   @spec normalize_flexible(String.t()) :: {:ok, t()} | {:error, String.t()}
   def normalize_flexible(ref) when is_binary(ref) do
     case parse(ref) do
       {:ok, %__MODULE__{version: nil} = parsed} ->
-        # A name-level ref may name a source that is no component (an
-        # agent); a versioned one is a registry row and must be a
-        # component type.
-        with :ok <- validate_ref_type(parsed.type),
-             :ok <- validate_namespace(parsed.namespace),
-             :ok <- validate_name(parsed.name) do
-          {:ok, parsed}
-        end
+        with :ok <- validate_namespace(parsed.namespace),
+             :ok <- validate_name(parsed.name),
+             do: {:ok, parsed}
 
       {:ok, parsed} ->
-        case validate_parsed(parsed) do
-          :ok -> {:ok, parsed}
-          {:error, _} = error -> error
-        end
+        with :ok <- validate_parsed(parsed), do: {:ok, parsed}
 
       {:error, _} = error ->
         error
     end
   end
 
+  def normalize_flexible(_), do: {:error, "a reference must be a string"}
+
   @doc """
-  Convert a component reference to its name-level form (without version).
+  A reference at its name, without a version: what name-level policy and
+  standing answers are keyed by.
 
-  Used for name-level policy lookups.
+      iex> Prima.ComponentRef.to_name_ref(%Prima.ComponentRef{kind: "r", namespace: "local", name: "files", version: "1.0.0"})
+      "r:local.files"
 
-  ## Examples
-
-      iex> ref = %Prima.ComponentRef{type: "catalyst", namespace: "local", name: "claude", version: "0.1.0"}
-      iex> Prima.ComponentRef.to_name_ref(ref)
-      "catalyst:local.claude"
-
-      iex> Prima.ComponentRef.to_name_ref("catalyst:local.claude:0.1.0")
-      {:ok, "catalyst:local.claude"}
+      iex> Prima.ComponentRef.to_name_ref("r:local.files:1.0.0")
+      {:ok, "r:local.files"}
   """
   @spec to_name_ref(t()) :: String.t()
-  def to_name_ref(%__MODULE__{type: type, namespace: ns, name: name}) do
-    "#{type}:#{ns}.#{name}"
-  end
+  def to_name_ref(%__MODULE__{kind: kind, namespace: ns, name: name}), do: "#{kind}:#{ns}.#{name}"
 
   @spec to_name_ref(String.t()) :: {:ok, String.t()} | {:error, String.t()}
   def to_name_ref(ref_string) when is_binary(ref_string) do
-    case parse(ref_string) do
-      {:ok, parsed} -> {:ok, to_name_ref(parsed)}
-      {:error, _} = error -> error
-    end
+    with {:ok, parsed} <- parse(ref_string), do: {:ok, to_name_ref(parsed)}
   end
 
   @doc """
-  Validate a component reference string.
+  Validate a pinned reference: an entry kind, and every part, the version
+  included.
 
-  Returns `:ok` if valid, or `{:error, reason}` with a description of the problem.
-
-  ## Examples
-
-      iex> Prima.ComponentRef.validate("catalyst:local.my-tool:1.0.0")
+      iex> Prima.ComponentRef.validate("r:local.my-tool:1.0.0")
       :ok
 
       iex> Prima.ComponentRef.validate("")
-      {:error, "component ref cannot be empty"}
+      {:error, "a reference cannot be empty"}
   """
   @spec validate(String.t()) :: :ok | {:error, String.t()}
   def validate(ref) when is_binary(ref) do
-    case parse(ref) do
-      {:ok, parsed} -> validate_parsed(parsed)
-      {:error, _} = error -> error
-    end
+    with {:ok, parsed} <- parse(ref), do: validate_parsed(parsed)
   end
 
-  def validate(_), do: {:error, "component ref must be a string"}
+  def validate(_), do: {:error, "a reference must be a string"}
 
   @doc """
-  Validate that a type string is one of the known component types.
+  Validate an entry kind, as a row or a manifest's reference carries it.
 
-  ## Examples
-
-      iex> Prima.ComponentRef.validate_type("catalyst")
+      iex> Prima.ComponentRef.validate_kind("r")
       :ok
 
-      iex> Prima.ComponentRef.validate_type("invalid")
-      {:error, "invalid component type: invalid. Must be one of: catalyst, reagent, formula, tincture"}
+      iex> Prima.ComponentRef.validate_kind("reagent")
+      {:error, "an entry's kind is r for a reagent or t for a tincture, not reagent"}
   """
-  @spec validate_type(String.t() | nil) :: :ok | {:error, String.t()}
-  def validate_type(nil),
-    do:
-      {:error, "component type is required. Must be one of: catalyst, reagent, formula, tincture"}
+  @spec validate_kind(term()) :: :ok | {:error, String.t()}
+  def validate_kind(kind) when kind in @kinds, do: :ok
 
-  def validate_type(type) when type in @valid_types, do: :ok
-
-  def validate_type(type),
+  def validate_kind(kind),
     do:
       {:error,
-       "invalid component type: #{type}. Must be one of: catalyst, reagent, formula, tincture"}
+       "an entry's kind is r for a reagent or t for a tincture, not #{inspect_kind(kind)}"}
+
+  defp inspect_kind(kind) when is_binary(kind), do: kind
+  defp inspect_kind(kind), do: inspect(kind)
 
   @doc """
-  All valid component types — the canonical list.
+  The entry kinds: `r`, a reagent, and `t`, a tincture.
 
-  ## Examples
-
-      iex> Prima.ComponentRef.valid_types()
-      ["catalyst", "reagent", "formula", "tincture"]
+      iex> Prima.ComponentRef.kinds()
+      ["r", "t"]
   """
-  @spec valid_types() :: [String.t()]
-  def valid_types, do: @valid_types
+  @spec kinds() :: [kind()]
+  def kinds, do: @kinds
 
   @doc """
-  The canonical component types as atoms, for callers whose guards and keys
-  are atom-typed (e.g. type-default policies).
+  The kinds a reference may carry at a name only, beside the entry kinds:
+  parsed and consented, never registered or run.
 
-  ## Examples
-
-      iex> Prima.ComponentRef.valid_type_atoms()
-      [:catalyst, :reagent, :formula, :tincture]
-  """
-  @spec valid_type_atoms() :: [atom()]
-  def valid_type_atoms, do: Enum.map(@valid_types, &String.to_atom/1)
-
-  @doc """
-  Component types that execute through the runtime. Tinctures are
-  browser-side frontend components and never execute server-side, so they
-  are excluded — an execution record must not carry type "tincture".
-
-  ## Examples
-
-      iex> Prima.ComponentRef.executable_types()
-      ["catalyst", "reagent", "formula"]
-  """
-  @spec executable_types() :: [String.t()]
-  def executable_types, do: @valid_types -- ["tincture"]
-
-  @doc """
-  Expand a type shorthand to its full name.
-
-  ## Examples
-
-      iex> Prima.ComponentRef.expand_type_shorthand("c")
-      "catalyst"
-
-      iex> Prima.ComponentRef.expand_type_shorthand("catalyst")
-      "catalyst"
-  """
-  @spec expand_type_shorthand(String.t()) :: String.t()
-  def expand_type_shorthand(s), do: Map.get(@type_shorthands, s, s)
-
-  @doc """
-  Check if a string is a known type prefix (full name or shorthand).
-  """
-  @spec type_prefix?(String.t()) :: boolean()
-  def type_prefix?(s),
-    do: s in @valid_types or s in @source_types or Map.has_key?(@type_shorthands, s)
-
-  @doc """
-  Source types a ref may carry beside the component types: parseable and
-  consentable, never registered or executed.
-
-  ## Examples
-
-      iex> Prima.ComponentRef.source_types()
+      iex> Prima.ComponentRef.source_kinds()
       ["agent"]
   """
-  @spec source_types() :: [String.t()]
-  def source_types, do: @source_types
+  @spec source_kinds() :: [String.t()]
+  def source_kinds, do: @source_kinds
 
-  # ============================================================================
-  # Private: Parsing Helpers
-  # ============================================================================
+  @doc """
+  Whether `text` is a reference's kind: an entry kind or a source kind.
+  """
+  @spec kind_prefix?(term()) :: boolean()
+  def kind_prefix?(text), do: text in @kinds or text in @source_kinds
 
-  # Detect typed ref: first colon-segment is a known type/shorthand with no dots.
-  # "catalyst:local.my-tool:1.0.0" → true
-  # "c:local.my-tool:1.0.0" → true
-  # "local.my-tool:1.0.0" → false (first segment before colon contains a dot)
-  # "name:1.0.0" → false ("name" is not a known type)
-  defp typed_ref?(ref) do
-    case String.split(ref, ":", parts: 2) do
-      [first, _rest] ->
-        not String.contains?(first, ".") and type_prefix?(first)
-
-      _ ->
-        false
-    end
-  end
-
-  # Parse a typed ref: "type:remainder" where remainder is "namespace.name:version"
-  # or "namespace.name". Uses last-`:` then last-`.` so multi-dot publishers
-  # (stripe.com.api) round-trip correctly.
-  defp parse_typed(ref) do
-    [type_part, remainder] = String.split(ref, ":", parts: 2)
-    expanded_type = expand_type_shorthand(type_part)
-
-    case parse_ns_name(remainder) do
-      {:ok, parsed} -> {:ok, %{parsed | type: expanded_type}}
-      {:error, _} = error -> error
-    end
-  end
-
-  # Parse "namespace.name:version" or "namespace.name" (remainder after type prefix stripped).
-  # Split on LAST ':' for version, then LAST '.' for namespace/name.
+  # Parse "namespace.name:version" or "namespace.name": the version after
+  # the last ':', then namespace and name at the last '.'.
   defp parse_ns_name(ref) do
     {ns_name, version} = split_version(ref)
 
     cond do
-      # Omitting the version segment already means "latest" — a literal
+      # Leaving the version out already names every version; a literal
       # token would be a second spelling of the same request.
       version == "latest" ->
         {:error,
-         "'latest' is not a version — omit the version segment instead " <>
-           "(e.g., c:local.my-tool)"}
+         "'latest' is not a version: leave the version out instead (e.g. r:local.my-tool)"}
 
-      # A supplied version must be valid semver.
       is_binary(version) and not Regex.match?(@version_regex, version) ->
         {:error, "version must be valid semver (e.g., 1.0.0)"}
 
@@ -426,19 +317,16 @@ defmodule Prima.ComponentRef do
 
           _ ->
             {:error,
-             "invalid component ref format: must be namespace.name[:version] " <>
-               "(e.g., local.my-tool:1.0.0 or stripe.com.api:0.1.0)"}
+             "a reference is kind:namespace.name[:version] " <>
+               "(e.g. r:local.my-tool:1.0.0 or t:stripe.com.widget)"}
         end
     end
   end
 
   defp split_version(ref) do
     case split_last(ref, ":") do
-      {ns_name, ""} ->
-        {ns_name, nil}
-
-      {ns_name, version} ->
-        {ns_name, version}
+      {ns_name, ""} -> {ns_name, nil}
+      {ns_name, version} -> {ns_name, version}
     end
   end
 
@@ -452,10 +340,7 @@ defmodule Prima.ComponentRef do
       matches ->
         {last_pos, len} = List.last(matches)
         before = binary_part(str, 0, last_pos)
-
-        after_ =
-          binary_part(str, last_pos + len, byte_size(str) - last_pos - len)
-
+        after_ = binary_part(str, last_pos + len, byte_size(str) - last_pos - len)
         {before, after_}
     end
   end
@@ -464,16 +349,11 @@ defmodule Prima.ComponentRef do
   # Field Validators (single source of truth for all services)
   # ============================================================================
 
-  defp validate_ref_type(type) when type in @source_types, do: :ok
-  defp validate_ref_type(type), do: validate_type(type)
-
-  defp validate_parsed(%__MODULE__{type: type, namespace: ns, name: name, version: version}) do
-    with :ok <- validate_type(type),
+  defp validate_parsed(%__MODULE__{kind: kind, namespace: ns, name: name, version: version}) do
+    with :ok <- validate_kind(kind),
          :ok <- validate_namespace(ns),
          :ok <- validate_name(name),
-         :ok <- validate_version(version) do
-      :ok
-    end
+         do: validate_version(version)
   end
 
   @doc """

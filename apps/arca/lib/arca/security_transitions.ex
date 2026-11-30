@@ -726,7 +726,7 @@ defmodule Arca.SecurityTransitions do
   `Prima.ExecutionState` and `Prima.TurnState`: an execution `failed`,
   its attempt `lapsed` with outcome `uncertain` and the attempt's pending
   write intents `uncertain`, a turn `uncertain` with its open steps, and
-  every open component question `ended`, announced to no one, since
+  every open reagent question `ended`, announced to no one, since
   every session is gone. Rows
   already suspended, blocked, revoked, removed or tombstoned keep their
   state, so a device its person removed stays out after the restore. It
@@ -953,7 +953,6 @@ defmodule Arca.SecurityTransitions do
         from(a in ExecutionAttempt, where: a.state in ^attempt_from, select: a.attempt),
         state: "lapsed",
         outcome: "uncertain",
-        running_since: nil,
         ended_at: now
       )
 

@@ -23,7 +23,7 @@ defmodule CyfrWeb.Plugs.WebhookIdempotency do
       dedup, and letting it through would make the dedup opt-out per
       request, attacker's choice.
     * On a fresh `(webhook_id, key)` insert → request proceeds, controller
-      runs the target component.
+      runs the target reagent.
     * On a duplicate hit → 200 with `{"status": "duplicate", "first_seen_at": "..."}`,
       controller is bypassed entirely (no double-execution of the target).
     * If the store cannot answer the claim → **503** `unavailable`, and the

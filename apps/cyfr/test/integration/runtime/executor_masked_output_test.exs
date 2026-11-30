@@ -12,22 +12,23 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
   events' data and the result the waiter receives. A run whose attempt ends
   before it closes the run records none of them.
 
-  The guest is the step-stub catalyst (`test_wasm/step_stub/` in the cyfr
-  suite), run in a runner of its own. Its `chat` reads no credential: it
-  streams "The stub ", "answers ", "at ", "once." and answers their
-  concatenation; an operation it does not know is refused with "the stub
-  answers describe, models and chat". Each credential is text the stub
+  The guest is the step-stub reagent (`test_wasm/step_stub/` in the cyfr
+  suite), which exports `model:chat/chat@1.0.0`, run in a runner of its
+  own. Its `chat` reads no credential: it streams "The stub ", "answers ",
+  "at ", "once." and answers their concatenation. A function it does not
+  export fails the run in the runner's sentence, "function: the reagent
+  exports no function by that name". Each credential is text the run
   writes, so what it writes is what must come out masked — the key spans
   two deltas, and so does the token. The key is a field of a disclosed
   vault entry, handed to the run when its runner attaches, which puts it
   in the run's masking set. The entry also holds an OAuth bundle whose
   access token is the token, and the token is dispensed by an
   `oauth_token` host call on the run's attempt once its runner has
-  attached, before its guest starts, as a guest's `cyfr:oauth` call
-  dispenses one (`Cyfr.Test.TwoServices.arm!/3`). A run is held on
-  the suite's wire where a case needs it at a known point. The parent is
-  the `nested-probe` formula, whose consent's edge to the stub selects the
-  stub's profile, as a shipped formula runs a shipped catalyst.
+  attached, before its guest starts, as a guest's `cyfr:host/secrets`
+  `token` call dispenses one (`Cyfr.Test.TwoServices.arm!/3`). A run is
+  held on the suite's wire where a case needs it at a known point. The
+  parent is the `nested-probe` reagent, whose consent's edge to the stub
+  selects the stub's profile, as a shipped reagent runs another.
   """
 
   use ExUnit.Case, async: false
@@ -40,11 +41,11 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
 
   @moduletag timeout: 120_000
 
-  @stub_wasm Path.expand("../../support/test_wasm/step_stub/step_stub.wasm", __DIR__)
-  @stub "catalyst:local.step-stub"
-  @brief "catalyst:local.step-stub-brief"
+  @stub "r:local.step-stub"
+  @brief "r:local.step-stub-brief"
   @soul "agent:local.aqua"
-  @probe_node "formula:local.nested-probe"
+  @probe_node "r:local.nested-probe"
+  @chat "model:chat/chat@1.0.0#chat"
   @version "0.1.0"
   @key_field "STUB_API_KEY"
   @redacted "[REDACTED]"
@@ -95,7 +96,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     assert {:ok, result} =
              Opus.run_root(ctx, :default, @stub, chat(), execution_id: id)
 
-    assert %{"data" => %{"content" => [%{"text" => text}]}} = result.output
+    assert %{"ok" => %{"content" => [%{"text" => text}]}} = result.output
     assert text == "The #{@redacted} #{@redacted}."
     refute_unmasked(result, secrets)
 
@@ -121,14 +122,17 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
   end
 
   test "a failed run's message is masked in the row, its event and the result", %{ctx: ctx} do
-    secrets = arm!(ctx, @stub, key: "stub answers", token: "describe")
+    secrets = arm!(ctx, @stub, key: "the reagent exports", token: "no function")
     id = Prima.UUID7.execution_id()
     :ok = Opus.subscribe_events(id, ctx)
+    unknown = "model:chat/chat@1.0.0#summarize"
 
     assert {:error, message} =
-             Opus.run_root(ctx, :default, @stub, %{"operation" => "unknown"}, execution_id: id)
+             Opus.run_root(ctx, :default, @stub, %{"function" => unknown, "args" => %{}},
+               execution_id: id
+             )
 
-    assert message == "the #{@redacted} #{@redacted}, models and chat"
+    assert message == "function: #{@redacted} #{@redacted} by that name"
 
     row = Arca.Repo.get!(Arca.Schemas.Execution, id)
     assert row.status == "failed" and row.error_message == message
@@ -169,26 +173,14 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     secrets = arm!(ctx, @stub, key: "stub answers", token: "at once")
     parent_id = Prima.UUID7.execution_id()
 
-    request = %{
-      "tool" => "execution",
-      "action" => "run",
-      "args" => %{"reference" => "#{@stub}:#{@version}", "input" => chat()}
-    }
+    # The probe runs the stub and answers what its call was handed,
+    # verbatim: the stub's result in its JSON form, as JSON text.
+    steps = Probe.steps([%{"call" => Probe.run(chat(), reference: "#{@stub}:#{@version}")}])
 
-    # The formula calls the stub and answers what its host function handed
-    # it, verbatim.
-    assert {:ok, %{output: output}} =
-             Opus.run_root(
-               ctx,
-               :default,
-               Probe.probe_ref(),
-               %{"op" => "call", "request" => request},
-               execution_id: parent_id
-             )
+    assert {:ok, %{output: [%{"ok" => handed}]}} =
+             Opus.run_root(ctx, :default, Probe.probe_ref(), steps, execution_id: parent_id)
 
-    handed = decoded(output)["result_raw"]
-    assert %{"status" => "completed", "output" => envelope} = Jason.decode!(handed)
-    assert %{"data" => %{"content" => [%{"text" => text}]}} = envelope
+    assert %{"ok" => %{"content" => [%{"text" => text}]}} = Jason.decode!(handed)
     assert text == "The #{@redacted} #{@redacted}."
     refute_unmasked(handed, secrets)
     refute_unmasked(Arca.Repo.get!(Arca.Schemas.Execution, parent_id), secrets)
@@ -256,24 +248,28 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     You answer the person.
     """)
 
-    Cyfr.Test.SeedBundle.seat!(seed, member: "stub", catalyst_ref: @stub, model: "step-stub")
+    Cyfr.Test.SeedBundle.seat!(seed, member: "stub", brain_ref: @stub, model: "step-stub")
 
     seed
   end
 
+  # A reagent unit of the stub in the seed tree: its component and the WIT
+  # folder its registration reads (`Cyfr.Test.Guests.lay!/2`), and its
+  # manifest.
   defp unit!(seed, ref, timeout) do
-    "catalyst:local." <> name = ref
-    unit = Path.join([seed, "components", "catalysts", "local", name, @version])
-    File.mkdir_p!(unit)
-    File.cp!(@stub_wasm, Path.join(unit, "catalyst.wasm"))
+    "r:local." <> name = ref
+
+    unit =
+      Cyfr.Test.Guests.lay!(
+        Path.join([seed | Compendium.ComponentPath.version_dir("r", "local", name, @version)]),
+        :step_stub
+      )
 
     manifest = %{
       "name" => name,
-      "type" => "catalyst",
       "version" => @version,
       "publisher" => "local",
-      "description" => "A model/chat@1 catalyst the masking matrix runs",
-      "contracts" => [Prima.Model.chat_contract()],
+      "description" => "A model:chat reagent the masking matrix runs",
       "needs" => %{
         "api_key" => %{
           "type" => "oauth:#{name}",
@@ -336,10 +332,11 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     :ok
   end
 
-  defp chat, do: %{"operation" => "chat", "params" => %{}}
-
-  defp decoded(output) when is_binary(output), do: Jason.decode!(output)
-  defp decoded(output) when is_map(output), do: output
+  # A chat of the stub's: a request with no messages, which it answers as
+  # it answers any.
+  defp chat do
+    %{"function" => @chat, "args" => %{"request" => %{"model" => "step-stub", "messages" => []}}}
+  end
 
   defp live_events do
     receive do

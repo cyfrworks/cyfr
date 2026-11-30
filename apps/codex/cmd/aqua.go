@@ -73,7 +73,7 @@ var aquaGetCmd = &cobra.Command{
 	Short: "Display the soul, a crew member or a guide",
 	Long:  "Retrieve and display the soul (name aqua), one of its crew, or a guide by name. Run without arguments for interactive selection. Scrolls are read with `cyfr aqua skills get`.",
 	Example: `  cyfr aqua get aqua
-  cyfr aqua get component-guide
+  cyfr aqua get reagent-guide
   cyfr aqua get tincture-guide --json`,
 	Args: cobra.RangeArgs(0, 1),
 	RunE: func(cmd *cobra.Command, args []string) error {

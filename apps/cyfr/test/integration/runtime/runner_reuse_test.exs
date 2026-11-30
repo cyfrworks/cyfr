@@ -11,15 +11,14 @@ defmodule Cyfr.RunnerReuseTest do
   runs in the runner of the first. The athanor here is one of the test's
   own, so the first run's runner is the only one idle for it.
 
-  The first run spawns a child in its runner and awaits it. While the
+  The first run begins a child in its runner and waits for it. While the
   second is held at a host call in that same runner, the service reports
   it holding the second's attempt alone; a kill of the first, an
   execution this boot already ended, reaches nothing, and a kill of an
   execution no runner held answers `not_found` however busy the runner
-  is; the second entered with its own authority, completes clean in the
-  runner, and a task the first spawned is no task of the second.
-  What happened is read at the wire, the status the service answers and
-  the rows.
+  is; the second entered with its own authority and completes clean in
+  the runner. What happened is read at the wire, the status the service
+  answers and the rows.
   """
 
   use ExUnit.Case, async: false
@@ -33,7 +32,7 @@ defmodule Cyfr.RunnerReuseTest do
 
   @moduletag timeout: 120_000
 
-  @probe_node "formula:local.nested-probe"
+  @probe_node "r:local.nested-probe"
 
   setup tags do
     Arca.Cache.init()
@@ -86,13 +85,15 @@ defmodule Cyfr.RunnerReuseTest do
         ctx,
         :default,
         Probe.probe_ref(),
-        steps([%{"spawn" => echo()}, %{"await" => 0}]),
+        Probe.steps([%{"start" => Probe.run(Probe.echo(%{"first" => true}))}, %{"wait" => 0}]),
         execution_id: first_id
       )
 
     assert first.status == :completed
-    assert [_spawned, awaited] = first.output["results"]
-    assert %{"task_id" => "task_1", "status" => "completed"} = Jason.decode!(awaited)
+    # The start answers nothing; the wait, the child's result (its echo's
+    # JSON text) as the JSON text CYFR answered the probe's call with.
+    assert [%{"ok" => nil}, %{"ok" => answered}] = first.output
+    assert answered |> Jason.decode!() |> Jason.decode!() == %{"first" => true}
 
     runner = runner_of(ctx, first_id)
     first_attempt = attempt_of(ctx, first_id)
@@ -102,14 +103,13 @@ defmodule Cyfr.RunnerReuseTest do
     wait_until(fn -> first_attempt not in RuntimeService.status().attempts end, 10_000)
 
     # The second run asks for a catalog tool and is held at that call, in
-    # the middle of its work; then it polls the first run's task by name.
+    # the middle of its work.
     second_id = Prima.UUID7.execution_id()
     TwoServices.hold!(:tool_call, second_id, once: true)
     test_pid = self()
+    input = Probe.held_input()
 
     spawn(fn ->
-      input = steps([%{"call" => Probe.held_input()["request"]}, %{"poll" => "task_1"}])
-
       send(
         test_pid,
         {:second, Opus.run_root(ctx, :default, Probe.probe_ref(), input, execution_id: second_id)}
@@ -149,26 +149,8 @@ defmodule Cyfr.RunnerReuseTest do
     wait_until(fn -> second_attempt not in RuntimeService.status().attempts end, 10_000)
     assert %{runners: %{busy: 0, tainted: 0}} = RuntimeService.status()
 
-    # The first run's task is no task of the second's formula.
-    assert [called, polled] = second.output["results"]
-    assert %{"status" => "completed"} = Jason.decode!(called)
-
-    assert %{"error" => %{"type" => "invalid_request", "message" => "Unknown task_id: task_1"}} =
-             Jason.decode!(polled)
-  end
-
-  defp steps(steps), do: %{"op" => "steps", "steps" => steps}
-
-  defp echo do
-    %{
-      "tool" => "execution",
-      "action" => "run",
-      "args" => %{
-        "reference" => Probe.probe_ref(),
-        "input" => %{"op" => "echo"},
-        "type" => "formula"
-      }
-    }
+    # The second's answer is its own call's alone.
+    assert [%{"ok" => _called}] = second.output
   end
 
   defp runner_of(ctx, id),

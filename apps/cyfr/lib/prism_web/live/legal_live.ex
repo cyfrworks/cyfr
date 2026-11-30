@@ -152,7 +152,7 @@ defmodule PrismWeb.LegalLive do
           with you is used for you and never shown to you. Your questions and the context Aqua
           uses to answer them, including other people's words it reads in shared threads, go to
           the model provider whose key Aqua uses. The policy below is {@publisher || "the registry"}'s, for your account
-          and the components you publish there.
+          and the entries you publish there.
         </p>
       </section>
 

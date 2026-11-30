@@ -4,14 +4,14 @@ defmodule Sanctum.Consent.ShapeDigest do
   @moduledoc """
   What the operator was shown, hashed before any choice was made.
 
-  The shape is the *question*: this component, at this scope, declaring
+  The shape is the *question*: this source, at this scope, declaring
   these needs, asking for these capabilities — and, for a tincture, the
   frame, canvas, streams and system actions it declares, by their digest. The answer — which credential
   satisfies which need, what gets projected — is the commit digest's job
   (`Sanctum.Consent.CommitDigest`).
 
   A need carries how its value is attached (`attach`), where it is sent
-  (`hosts`, `paths`) and whether the component reads it itself
+  (`hosts`, `paths`) and whether the reagent reads it itself
   (`disclose`), and the shape carries the configuration a publisher
   provides for its dependencies' needs (`provides`): each only when the
   manifest declares it, absent otherwise, and a version that changes one
@@ -82,7 +82,7 @@ defmodule Sanctum.Consent.ShapeDigest do
 
       iex> {:ok, digest} = Sanctum.Consent.ShapeDigest.compute(%{
       ...>   scope: :versionless,
-      ...>   source_ref: "formula:local.daily-report",
+      ...>   source_ref: "r:local.daily-report",
       ...>   tool_actions: ["storage.read"]
       ...> })
       iex> String.starts_with?(digest, "sha256:")

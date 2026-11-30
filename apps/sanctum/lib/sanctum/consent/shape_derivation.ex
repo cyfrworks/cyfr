@@ -3,7 +3,7 @@
 
 defmodule Sanctum.Consent.ShapeDerivation do
   @moduledoc """
-  The one computation of a component's consent *shape* from live state.
+  The one computation of a source's consent *shape* from live state.
 
   Derives the shape at consent time and at load time. The loader compares
   these digests to decide whether a versionless release requires consent.
@@ -26,12 +26,12 @@ defmodule Sanctum.Consent.ShapeDerivation do
 
   A tincture's connect origins are shape too: `"tincture.connect"` lists
   the origins its frame may reach (`Prima.Manifest.Tincture.connect/1`),
-  in every shape and empty for a component that declares none, so a
+  in every shape and empty for a source that declares none, so a
   version that declares another origin asks again.
 
   A stored manifest that does not decode has no shape: every entry here
   answers `{:error, {:corrupt, {:manifest, source_ref}}}` for it, never the
-  empty ask, which would read as a component that asks for nothing.
+  empty ask, which would read as a source that asks for nothing.
 
   A tincture that declares a frame, a canvas, streams or system actions
   (`Prima.Manifest.Tincture`) carries that declaration's digest as
@@ -50,7 +50,7 @@ defmodule Sanctum.Consent.ShapeDerivation do
   `oauth` need row a non-empty `scopes` list, which the consent writes as
   the edge's projection. A need that declares none, or an empty list, has
   no projection to consent to, and the shape refuses it as a manifest
-  error naming the need and the component (`{:invalid_argument,
+  error naming the need and the source (`{:invalid_argument,
   sentence}`), never as a need that reads everything its entry holds.
   """
 
@@ -78,7 +78,7 @@ defmodule Sanctum.Consent.ShapeDerivation do
 
   # The list each bound need kind's projection names: an OAuth need's
   # scopes, every other kind's fields. The kinds not
-  # here are component-typed and project nothing.
+  # here name a reagent and project nothing.
   @projection_lists Map.new(
                       Prima.Manifest.Needs.binding_kinds(),
                       &{&1, if(&1 == "oauth", do: :scopes, else: :fields)}
@@ -295,7 +295,7 @@ defmodule Sanctum.Consent.ShapeDerivation do
   would report the wrong thing. A source whose own manifest does not
   decode is not an unresolvable world but a damaged row: its closure would
   resolve to the source alone, so it is refused as corrupt instead.
-  An outage reading the closure refuses as `{:unavailable, "Components"}`:
+  An outage reading the closure refuses as `{:unavailable, "The Compendium"}`:
   it establishes no dependency set from which a consent can be derived.
   """
   @spec dependency_releases(Sanctum.Context.t(), map(), String.t()) ::
@@ -315,7 +315,7 @@ defmodule Sanctum.Consent.ShapeDerivation do
           {:ok, graph}
 
         {:error, reason} when Components.is_outage(reason) ->
-          {:error, {:unavailable, "Components"}}
+          {:error, {:unavailable, "The Compendium"}}
 
         _unresolvable ->
           {:ok, %{}}
@@ -372,13 +372,12 @@ defmodule Sanctum.Consent.ShapeDerivation do
     end
   end
 
-  # A manifest's own `type` is the publisher's word, which the registry
-  # does not hold to the type the component was published as; the node's
-  # key is. A key that does not read as an agent's asks for no tool only
-  # an agent asks for (`Prima.Manifest.Caps.agent_only_tools/0`).
+  # The node's key says whether it is an agent's, never its manifest: a
+  # key that does not read as an agent's asks for no tool only an agent
+  # asks for (`Prima.Manifest.Caps.agent_only_tools/0`).
   defp agent_only(caps, source_ref) do
     case Prima.ComponentRef.parse(source_ref) do
-      {:ok, %Prima.ComponentRef{type: "agent"}} -> caps
+      {:ok, %Prima.ComponentRef{kind: "agent"}} -> caps
       _other -> %{caps | tools: caps.tools -- [@provider_search | @exact_only]}
     end
   end
@@ -393,17 +392,17 @@ defmodule Sanctum.Consent.ShapeDerivation do
       {:ok, row, manifest}
     else
       {:error, reason} when Components.is_outage(reason) ->
-        {:error, {:unavailable, "Components"}}
+        {:error, {:unavailable, "The Compendium"}}
 
       error ->
         error
     end
   end
 
-  defp row(ctx, ref, :latest), do: Components.get_latest(ctx, ref.name, ref.namespace, ref.type)
+  defp row(ctx, ref, :latest), do: Components.get_latest(ctx, ref.name, ref.namespace, ref.kind)
 
   defp row(ctx, ref, version),
-    do: Components.get_component(ctx, ref.name, version, ref.namespace, ref.type)
+    do: Components.get_component(ctx, ref.name, version, ref.namespace, ref.kind)
 
   @doc """
   Expand tool patterns against the registered tool catalog. Grants are
@@ -413,8 +412,8 @@ defmodule Sanctum.Consent.ShapeDerivation do
   Binding or removing a feed and editing the layout
   (`#{Enum.join(@exact_only, "`, `")}`) are granted only by their exact
   names, never by a pattern (`*`, `feed.*`, `layout.*` or any other),
-  whatever the component's type. A component other than an agent may not
-  name one (`Prima.Manifest.Caps`), so no other component's grant holds
+  whatever the source's kind. A source other than an agent may not
+  name one (`Prima.Manifest.Caps`), so no other source's grant holds
   one; an agent that names one exactly keeps it, and the turn's policy
   decides whether it runs.
   """
@@ -463,7 +462,7 @@ defmodule Sanctum.Consent.ShapeDerivation do
           "#{source_ref} declares the vault need \"#{need.name}\" without #{list}; " <>
             "a vault need names the #{list} it reads"}}
       else
-        _named_or_component_typed -> nil
+        _named_or_reagent_need -> nil
       end
     end)
   end

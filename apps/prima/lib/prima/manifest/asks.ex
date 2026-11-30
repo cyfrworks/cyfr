@@ -6,8 +6,8 @@ defmodule Prima.Manifest.Asks do
   @max_title 80
 
   @moduledoc """
-  A catalyst manifest's `asks` block: the actions its developer says the
-  component asks its person about before doing them.
+  A reagent manifest's `asks` block: the actions its developer says the
+  reagent asks its person about before doing them.
 
       "asks": [
         {"name": "delete_table", "title": "delete a table"},
@@ -17,11 +17,11 @@ defmodule Prima.Manifest.Asks do
   Each entry is exactly a `name` and a `title`. The name is the action's
   stable name, `\\A[a-z][a-z0-9_]{0,63}\\z`, once in the list; an answer
   that stands is keyed by it across versions. The title completes
-  "<component> wants to …": Unicode letters, decimal digits, spaces and
+  "<reagent> wants to …": Unicode letters, decimal digits, spaces and
   hyphens, not blank, at most #{@max_title} code points, so it is one line
   that carries no second sentence, control character or format character.
-  At most #{@max_entries} entries. The block is valid only on a manifest
-  whose `type` is `"catalyst"`, even when it is empty.
+  At most #{@max_entries} entries. The block is valid only on a reagent's
+  manifest (`Prima.Manifest.kind/1`), even when it is empty.
 
   The list is the developer's claim: CYFR checks its shape and nothing
   else, neither that the component asks nor that an action fits what it
@@ -41,7 +41,15 @@ defmodule Prima.Manifest.Asks do
   checks answer.
   """
   @spec validate(map()) :: :ok | {:error, {:invalid_asks, String.t()}}
-  def validate(%{"asks" => list, "type" => "catalyst"}) when is_list(list) do
+  def validate(%{"asks" => block} = manifest) do
+    if Prima.Manifest.kind(manifest) == {:ok, "r"},
+      do: validate_list(block),
+      else: refuse("asks is only valid on a reagent's manifest")
+  end
+
+  def validate(manifest) when is_map(manifest), do: :ok
+
+  defp validate_list(list) when is_list(list) do
     names = Enum.map(list, &entry_name/1)
 
     cond do
@@ -59,9 +67,7 @@ defmodule Prima.Manifest.Asks do
     end
   end
 
-  def validate(%{"asks" => _other, "type" => "catalyst"}), do: refuse("asks must be a list")
-  def validate(%{"asks" => _block}), do: refuse("asks is only valid on type catalyst")
-  def validate(manifest) when is_map(manifest), do: :ok
+  defp validate_list(_other), do: refuse("asks must be a list")
 
   @doc """
   The actions a manifest declares, in its order, each `%{name, title}`.

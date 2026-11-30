@@ -401,11 +401,6 @@ defmodule PrismWeb.ActivitiesLive do
 
   defp completion_label(%{completion: completion}), do: to_string(completion)
 
-  defp type_class("catalyst"), do: "bg-purple-900/30 text-purple-300"
-  defp type_class("reagent"), do: "bg-blue-900/30 text-blue-300"
-  defp type_class("formula"), do: "bg-emerald-900/30 text-emerald-300"
-  defp type_class(_), do: "bg-gray-800 text-gray-400"
-
   # Indent the Reference cell in the inline execution tree by depth. Inline
   # style so depth can grow arbitrarily without a fixed Tailwind class for
   # each level. Mirrors the pattern in ExecutionsLive.
@@ -715,16 +710,17 @@ defmodule PrismWeb.ActivitiesLive do
         <div class="rounded-lg border border-gray-800 bg-gray-900/60 overflow-hidden">
           <%= for {exec, depth} <- annotated_executions(@tree.executions) do %>
             <div class="flex items-center gap-3 px-4 py-1.5 text-sm border-t border-gray-800/60 first:border-t-0">
-              <span class={[
-                "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium shrink-0",
-                type_class(f(exec, :component_type))
-              ]}>
-                {f(exec, :component_type) || "—"}
-              </span>
               <div class="flex-1 min-w-0 flex items-center gap-2" style={depth_padding(depth)}>
                 <span :if={depth > 0} class="text-gray-600 shrink-0">↳</span>
                 <span class="text-gray-300 font-mono text-xs truncate">
                   {format_ref(f(exec, :reference))}
+                </span>
+                <span
+                  :if={f(exec, :function)}
+                  class="text-gray-500 font-mono text-xs truncate"
+                  data-test="execution-function"
+                >
+                  {f(exec, :function)}
                 </span>
               </div>
               <.status_indicator status={to_string(f(exec, :status) || "unknown")} />
@@ -750,7 +746,7 @@ defmodule PrismWeb.ActivitiesLive do
               <.status_indicator status={policy_decision_status(f(plog, :decision))} />
               <span class="text-gray-300 font-mono text-xs">{f(plog, :event_type) || "-"}</span>
               <span class="text-gray-500 text-xs flex-1 min-w-0 truncate">
-                {f(plog, :component_ref) || ""}
+                {f(plog, :entry_ref) || ""}
               </span>
               <span :if={f(plog, :decision_reason)} class="text-gray-600 text-xs italic truncate">
                 {f(plog, :decision_reason)}

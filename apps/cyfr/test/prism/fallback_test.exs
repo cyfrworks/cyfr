@@ -18,19 +18,19 @@ defmodule Prism.FallbackTest do
   @not_reasons [:ok, :crashed, :requested]
 
   defp canvas(fields \\ %{}),
-    do: Map.merge(%{canvas: "main", tincture: "tincture:local.markets", kept: "0.1.3"}, fields)
+    do: Map.merge(%{canvas: "main", tincture: "t:local.markets", kept: "0.1.3"}, fields)
 
   test "it keeps the reason and the canvas" do
     for reason <- [:not_ready, :gone, :not_validated] do
       assert Fallback.enter(reason, canvas()) == %Fallback{
                reason: reason,
                canvas: "main",
-               tincture: "tincture:local.markets",
+               tincture: "t:local.markets",
                kept: "0.1.3"
              }
     end
 
-    assert Fallback.shipped_canvas() == "tincture:local.canvas"
+    assert Fallback.shipped_canvas() == "t:local.canvas"
   end
 
   test "an unknown reason, or a canvas that is not one, is refused" do
@@ -55,7 +55,7 @@ defmodule Prism.FallbackTest do
   end
 
   test "with no kept version, or a canvas that is no local canvas, only trying again is offered" do
-    for fields <- [%{kept: nil}, %{tincture: "tincture:acme.markets"}] do
+    for fields <- [%{kept: nil}, %{tincture: "t:acme.markets"}] do
       fallback = Fallback.enter(:not_validated, canvas(fields))
 
       assert Fallback.offers(fallback) == [%{offer: :retry, version: nil}]

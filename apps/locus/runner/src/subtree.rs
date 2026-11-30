@@ -13,7 +13,7 @@
 //! cannot carry it, is not the service's to have sent: the runner ends
 //! with 1 and the service reports what it assigned.
 //!
-//! **A subtree** is its root's attempt and every child a formula of it
+//! **A subtree** is its root's attempt and every child a reagent of it
 //! starts (`Tree::start_child`), each an attempt of its own run on a task
 //! of its own, its own store with it. A child runs only once its `child`
 //! frame is written to the service; one whose frame is not written runs
@@ -26,8 +26,8 @@
 //! admitted again, is not started again, and the running child is left as
 //! it is. A `cancel_child` naming a running child stops it: its
 //! component's call is dropped and it closes `abandoned`. So does a child
-//! whose waiter is gone (its formula's call, task or store), which is how
-//! nothing of a formula's children outlives it. A cancel naming the root,
+//! whose waiter is gone (its parent's call or store), which is how
+//! nothing of a reagent's children outlives it. A cancel naming the root,
 //! or nothing running in the subtree, is ignored.
 //!
 //! **The subtree completes** once every attempt of it has ended with its
@@ -42,8 +42,8 @@
 //!
 //! **Reuse.** After a clean `complete` the runner takes the service's next
 //! `assign`: the service decides reuse (`docs/plans/native-locus.md`, D1
-//! (c)). What a subtree held went with its attempts: their tasks, stores,
-//! streams, children's trackers and keys. Only the engine's compiles stay,
+//! (c)). What a subtree held went with its attempts: their stores,
+//! fetches, children's trackers and keys. Only the engine's compiles stay,
 //! each for its fifteen minutes (`crate::engine`). The runner's own last
 //! line is that it runs nothing for anyone it should not, whatever its
 //! service sends: an `assign` after an unclean `complete`, or one naming
@@ -254,10 +254,10 @@ impl Tree {
                 .entries
                 .insert(execution_id.clone(), Entry::new(&attempt, stop.clone()));
         }
-        // Until it is handed to the loop, a child whose formula stopped
-        // while its frame was being written runs nothing: it leaves the
-        // subtree, and its formula's import gives it back
-        // (`crate::imports::formula`). A frame already queued is still
+        // Until it is handed to the loop, a child whose parent's call was
+        // dropped while its frame was being written runs nothing: it
+        // leaves the subtree and the relay, and the parent's close settles
+        // it (`crate::imports::invoke`). A frame already queued is still
         // written, and names a child the service forgets with the subtree.
         let reserved = Reserved {
             tree: self,
@@ -316,9 +316,7 @@ impl Tree {
     }
 
     /// Record a doubt about the subtree that no attempt's end carries (a
-    /// child's admission not given back, or given back unconfirmed; a
-    /// formula's task stopped while its call was out): it completes not
-    /// clean.
+    /// child admitted again while it runs): it completes not clean.
     pub fn doubt(&self) {
         self.lock().unclean = true;
     }
@@ -516,13 +514,12 @@ where
                         exit(&control, &environment, Vec::new()).await;
                         return 1;
                     }
-                    let input = match read(&input) {
-                        Ok(input) if input.value().is_object() => input,
-                        _ => {
-                            crate::log_line!("cyfr-runner: the assignment's input is no JSON object; ending");
-                            return 1;
-                        }
-                    };
+                    // The input is the call document: a JSON object, which
+                    // the run reads as its function and arguments.
+                    if !read(&input).is_ok_and(|read| read.value().is_object()) {
+                        crate::log_line!("cyfr-runner: the assignment's input is no JSON object; ending");
+                        return 1;
+                    }
                     if relay.is_none() {
                         match open(relay_at.take()) {
                             Some(opened) => relay = Some(opened),

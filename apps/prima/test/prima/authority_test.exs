@@ -16,8 +16,8 @@ defmodule Prima.AuthorityTest do
   alias Prima.Authority.Blob
   alias Prima.Authority.Blob.Edge
 
-  @formula "formula:local.daily-report"
-  @catalyst "catalyst:supabase.com.database"
+  @formula "r:local.daily-report"
+  @catalyst "r:supabase.com.database"
   @ceiling Prima.Limits.Ceiling.lowered(%{})
   @projection %{"fields" => %{"url" => "url"}, "scopes" => []}
 
@@ -117,10 +117,8 @@ defmodule Prima.AuthorityTest do
     end
 
     test "fails closed without a source node" do
-      assert {:error, {:unknown_source_node, "formula:local.ghost"}} =
-               Authority.root(profile(%{source_ref: "formula:local.ghost"}), blob(),
-                 ceiling: @ceiling
-               )
+      assert {:error, {:unknown_source_node, "r:local.ghost"}} =
+               Authority.root(profile(%{source_ref: "r:local.ghost"}), blob(), ceiling: @ceiling)
     end
 
     test "fails closed without an @ingress edge" do
@@ -247,7 +245,7 @@ defmodule Prima.AuthorityTest do
     end
 
     test "unbound_child is structurally zero", %{auth: auth} do
-      child = Authority.unbound_child(auth, "formula:evil.corp.tool")
+      child = Authority.unbound_child(auth, "r:evil.corp.tool")
 
       assert child.policy == :none
       assert child.resources == :none
@@ -258,7 +256,7 @@ defmodule Prima.AuthorityTest do
       assert child.profile_kind == nil
       assert child.activation == %{}
       assert child.invoke_mode == :open_inert
-      assert child.chain == [@formula, "formula:evil.corp.tool"]
+      assert child.chain == [@formula, "r:evil.corp.tool"]
       assert child.depth == 1
       assert Authority.limits(child) == Authority.zero_limits()
       # Still spends the root's budget.
@@ -266,12 +264,12 @@ defmodule Prima.AuthorityTest do
     end
 
     test "unbound is absorbing", %{auth: auth} do
-      child = Authority.unbound_child(auth, "formula:evil.corp.tool")
-      grandchild = Authority.unbound_child(child, "catalyst:local.http")
+      child = Authority.unbound_child(auth, "r:evil.corp.tool")
+      grandchild = Authority.unbound_child(child, "r:local.http")
 
       assert grandchild.policy == :none
       assert grandchild.cursor == :unbound
-      assert grandchild.chain == [@formula, "formula:evil.corp.tool", "catalyst:local.http"]
+      assert grandchild.chain == [@formula, "r:evil.corp.tool", "r:local.http"]
       assert grandchild.depth == 2
     end
 
@@ -346,7 +344,7 @@ defmodule Prima.AuthorityTest do
       for authority <- [
             auth,
             Authority.zero(),
-            Authority.unbound_child(auth, "formula:evil.corp.tool"),
+            Authority.unbound_child(auth, "r:evil.corp.tool"),
             %{auth | resources: provided}
           ] do
         refute Authority.credential_holder?(authority, true)
@@ -380,8 +378,8 @@ defmodule Prima.AuthorityTest do
       {:ok, root} = Authority.root(profile(), blob(), ceiling: @ceiling)
       rooted = Authority.to_wire(root)
 
-      assert {:error, {:invalid_wire_cursor, {:unknown_node, "formula:evil.corp.tool"}}} =
-               Authority.from_wire(bound.(rooted, "formula:evil.corp.tool"))
+      assert {:error, {:invalid_wire_cursor, {:unknown_node, "r:evil.corp.tool"}}} =
+               Authority.from_wire(bound.(rooted, "r:evil.corp.tool"))
 
       # What the constructors do build reads back, and answers its limits.
       assert {:ok, back} = Authority.from_wire(rooted)
@@ -405,7 +403,7 @@ defmodule Prima.AuthorityTest do
 
     test "reads back a root, a bound child, an unbound child and the zero authority",
          %{root: root, child: child} do
-      for auth <- [root, child, Authority.unbound_child(child, "formula:evil.corp.tool")] do
+      for auth <- [root, child, Authority.unbound_child(child, "r:evil.corp.tool")] do
         wire = Authority.to_wire(auth)
         assert {:ok, back} = Authority.from_wire(wire)
         assert back == decoded(auth)
@@ -419,7 +417,7 @@ defmodule Prima.AuthorityTest do
     end
 
     test "reads an absent member as nil, as an assignment carries the map", %{child: child} do
-      unbound = Authority.unbound_child(child, "formula:evil.corp.tool")
+      unbound = Authority.unbound_child(child, "r:evil.corp.tool")
       sparse = unbound |> Authority.to_wire() |> Map.reject(fn {_key, value} -> is_nil(value) end)
 
       refute Map.has_key?(sparse, "profile_id")

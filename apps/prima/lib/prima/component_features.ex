@@ -5,7 +5,7 @@ defmodule Prima.ComponentFeatures do
   @moduledoc """
   The WebAssembly features a component may not use, and the check that
   refuses one that does. Every component is validated with them turned
-  off before it is stored as runnable (`Prima.Wasm.validate/1,2`, which
+  off before it is stored as runnable (`Prima.Wasm.validate/1`, which
   the registry's publish and registration and both builders call), by
   the pinned `wasm-tools` (`scripts/wasm-tools.sh`), and again when the
   runner compiles one (`apps/locus/runner`, its `engine` module): its
@@ -23,13 +23,12 @@ defmodule Prima.ComponentFeatures do
   ## Admission policy
 
   Wasmtime 51.0.0's defaults turn on `gc`, `gc-types`, `exceptions`,
-  `cm-async` and `threads`; the runner builds its engine without
-  Wasmtime's `gc`, `component-model-async` and `threads` features, which
-  leaves all five off, and turns GC, threads and the component model's
-  error context off by name besides, so none is on there. The other five
-  are a variant of one of those or build on it, and the engine leaves
-  them off, so refusing them here keeps the validator's answer and the
-  engine's the same. The advisories these refusals once answered
+  `cm-async` and `threads`. The runner builds its engine with Wasmtime's
+  `component-model-async` feature and names every switch: base async on,
+  its extensions off, and GC, threads, the component model's error
+  context and memory64 off. Each refused feature is off there, or a
+  variant of one that is or built on one, so refusing them here keeps the
+  validator's answer and the engine's the same. The advisories these refusals once answered
   (GHSA-32h6-97mm-8q3c, GHSA-cfhf-m2cr-62wj, GHSA-hw8m-q44c-ggrf) are
   fixed in that Wasmtime; what holds each refusal now is its own merit:
 
@@ -39,20 +38,26 @@ defmodule Prima.ComponentFeatures do
       heap's growth by its per-memory size on its own, so a run could
       hold a second allowance beside the linear memory that the
       runner's store bounds.
-    * The component-model async features (`cm-async` and the four that
-      build on it, `cm-async-stackful`, `cm-more-async-builtins`,
-      `cm-error-context`, `cm-threading`): no CYFR interface is async (a
-      run is one synchronous call of its `run` or `compute`, and every
-      host import answers synchronously), so they would give untrusted
-      code a surface no component needs, and the engine's most revised
-      one: Wasmtime published nine advisories against its callbacks,
-      streams, futures and event loop between 2026-10-02 and 2026-11-16,
-      most of them a host panic.
+    * The component model's async extensions (`cm-async-stackful`,
+      `cm-more-async-builtins`, `cm-error-context`, `cm-threading`), each
+      built on the base async a reagent's interfaces use, `cm-async`,
+      which is admitted: no reagent needs them, they would give untrusted
+      code a surface beside that base, and the engine builds none of
+      them.
     * Threads (`threads`: atomic instructions and shared memories): a
       run is one guest on one thread, which the runner gives no second
       thread, and an atomic wait on a shared memory parks the thread it
       runs on where the run's budget, an epoch deadline, cannot end it,
       which is what the runner exists to prevent.
+    * 64-bit memories (`memory64`), the component model's map type and
+      `implements` annotation (`cm-map`, `cm-implements`) and compact
+      import sections (`compact-imports`): the validator's defaults admit
+      them, and the engine turns memory64 off by name and leaves the
+      others off, so refusing them here keeps the two answers the same.
+
+  The list is every feature the pinned wasm-tools admits by default that
+  the runner's engine does not turn on. It is checked again whenever
+  either is bumped.
 
   Wide arithmetic (`wide-arithmetic`: `i64.add128`, `i64.sub128`,
   `i64.mul_wide_s`, `i64.mul_wide_u`) is admitted. The engine turns it on
@@ -81,6 +86,20 @@ defmodule Prima.ComponentFeatures do
   other than valid or invalid refuses the component. Calls are bounded by
   their callers alone: one per publish, registration or build, and one
   per compile the runtime's cache misses.
+
+  ## A reagent's WIT
+
+  `wit/1` runs the same validator, under the same isolation, deadline and
+  empty environment, as `wasm-tools component wit --json`: of a
+  component's bytes on its standard input, or of a WIT folder written for
+  the run alone to a private temporary folder and removed after it. Its
+  decoded answer is what `Prima.JsonForm.functions/2` compares
+  (registration, `Compendium.Registry`). Its standard output is read up
+  to `wit_max_bytes/0`; its standard error goes nowhere. Anything the
+  validator does not read, a folder file outside `Prima.PathSafety`'s
+  relative paths or not ending `.wit`, and an answer past its bound or
+  not a JSON object are `:wit_invalid`; no validator, or no answer by the
+  deadline, is `:component_validator_unavailable`.
   """
 
   require Logger
@@ -88,10 +107,13 @@ defmodule Prima.ComponentFeatures do
   # wasmparser's names, as the pinned wasm-tools spells them, by the
   # family a refusal's log line names.
   @families [
-    async: ~w(cm-async cm-async-stackful cm-more-async-builtins cm-error-context cm-threading),
+    async: ~w(cm-async-stackful cm-more-async-builtins cm-error-context cm-threading),
     gc: ~w(gc gc-types),
     exceptions: ~w(exceptions legacy-exceptions),
-    threads: ~w(threads)
+    threads: ~w(threads),
+    memory64: ~w(memory64),
+    component: ~w(cm-map cm-implements),
+    compact_imports: ~w(compact-imports)
   ]
 
   @refused Enum.flat_map(@families, &elem(&1, 1))
@@ -100,13 +122,19 @@ defmodule Prima.ComponentFeatures do
   # refused unchecked.
   @timeout_ms 10_000
 
+  # The most of `component wit --json`'s answer a run reads.
+  @wit_max_bytes 16 * 1_048_576
+
   @key {__MODULE__, :validator}
 
   @typedoc "Why a component was refused, as `Prima.Refusal` classifies it."
   @type refusal ::
-          {:component_feature_refused, String.t()}
+          {:reagent_feature_refused, String.t()}
           | {:component_invalid, String.t()}
           | :component_validator_unavailable
+
+  @typedoc "A WIT folder as unit files: each file's path segments under the folder, and its bytes."
+  @type wit_folder :: {:folder, [{[String.t()], binary()}]}
 
   @doc "The features a component may not use, by wasmparser's names."
   @spec refused() :: [String.t()]
@@ -173,6 +201,132 @@ defmodule Prima.ComponentFeatures do
     end
   end
 
+  @doc """
+  `wasm-tools component wit --json` of a component's bytes or of a WIT
+  folder, decoded (see "A reagent's WIT" above).
+  """
+  @spec wit(binary() | wit_folder()) ::
+          {:ok, map()} | {:error, :wit_invalid | :component_validator_unavailable}
+  def wit(input) when is_binary(input) or (is_tuple(input) and elem(input, 0) == :folder) do
+    label = if is_binary(input), do: Prima.Digest.sha256(input), else: "a WIT folder"
+
+    case :persistent_term.get(@key, nil) do
+      nil -> unavailable(label, "no validator is installed")
+      validator -> isolated(fn -> describe(validator, input, label) end, label)
+    end
+  end
+
+  @doc "The most bytes of `wasm-tools component wit --json`'s answer `wit/1` reads."
+  @spec wit_max_bytes() :: pos_integer()
+  def wit_max_bytes, do: @wit_max_bytes
+
+  @wit_bytes ~S(exec 2>/dev/null; size=$0; validator=$1; /usr/bin/head -c "$size" | "$validator" component wit --json)
+  @wit_folder ~S(exec 2>/dev/null </dev/null; "$0" component wit --json "$1")
+
+  defp describe(validator, bytes, label) when is_binary(bytes) do
+    ["-c", @wit_bytes, Integer.to_string(byte_size(bytes)), validator]
+    |> wit_run(bytes)
+    |> wit_answer(label)
+  end
+
+  defp describe(validator, {:folder, files}, label) do
+    with {:ok, files} <- wit_files(files) do
+      dir =
+        Path.join(
+          System.tmp_dir!(),
+          "cyfr-wit-#{System.pid()}-#{self() |> :erlang.pid_to_list() |> to_string() |> String.replace(~r/[^0-9]+/, "-")}"
+        )
+
+      try do
+        case write_folder(dir, files) do
+          :ok -> ["-c", @wit_folder, validator, dir] |> wit_run("") |> wit_answer(label)
+          {:error, reason} -> folder_unwritable(label, reason)
+        end
+      after
+        # arca:bypass-ok=D — the run's own temporary folder, a toolchain sandbox.
+        File.rm_rf(dir)
+      end
+    end
+  end
+
+  # Every file a relative path that `Prima.PathSafety` admits, named once,
+  # ending `.wit`.
+  defp wit_files(files) when is_list(files) do
+    files
+    |> Enum.reduce_while({:ok, [], MapSet.new()}, fn
+      {segments, bytes}, {:ok, acc, seen}
+      when is_list(segments) and segments != [] and is_binary(bytes) ->
+        path = if Enum.all?(segments, &is_binary/1), do: Enum.join(segments, "/")
+
+        if is_binary(path) and Prima.PathSafety.validate_relative_path(path) == :ok and
+             String.ends_with?(path, ".wit") and not MapSet.member?(seen, path),
+           do: {:cont, {:ok, [{path, bytes} | acc], MapSet.put(seen, path)}},
+           else: {:halt, {:error, :wit_invalid}}
+
+      _file, _acc ->
+        {:halt, {:error, :wit_invalid}}
+    end)
+    |> case do
+      {:ok, files, _seen} -> {:ok, files}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp wit_files(_files), do: {:error, :wit_invalid}
+
+  # A folder only this node's user reads, written whole before the run.
+  # Its name is the OS process's and the run's own process's, unique while
+  # the run lives, not secret: File.mkdir/1 refuses a path that is already
+  # there, a link included, so a folder made ahead of it only makes the run
+  # unavailable.
+  defp write_folder(dir, files) do
+    # arca:bypass-ok=D — the run's own temporary folder, a toolchain sandbox.
+    with :ok <- File.mkdir(dir),
+         # arca:bypass-ok=D — the run's own temporary folder.
+         :ok <- File.chmod(dir, 0o700),
+         :ok <-
+           Enum.reduce_while(files, :ok, fn {path, bytes}, :ok ->
+             target = Path.join(dir, path)
+
+             # arca:bypass-ok=D — a file of the run's own temporary folder.
+             with :ok <- File.mkdir_p(Path.dirname(target)),
+                  # arca:bypass-ok=D — a file of the run's own temporary folder.
+                  :ok <- File.write(target, bytes) do
+               {:cont, :ok}
+             else
+               {:error, reason} -> {:halt, {:error, reason}}
+             end
+           end) do
+      :ok
+    end
+  end
+
+  defp wit_answer({:output, output}, label) do
+    case Jason.decode(output) do
+      {:ok, %{} = decoded} ->
+        {:ok, decoded}
+
+      _ ->
+        Logger.warning("[Prima.ComponentFeatures] #{label}: its WIT answer is not a JSON object")
+        {:error, :wit_invalid}
+    end
+  end
+
+  defp wit_answer(:invalid, label) do
+    Logger.warning("[Prima.ComponentFeatures] #{label}: the validator does not read its WIT")
+    {:error, :wit_invalid}
+  end
+
+  defp wit_answer(:too_large, label) do
+    Logger.warning(
+      "[Prima.ComponentFeatures] #{label}: its WIT answer passes #{@wit_max_bytes} bytes"
+    )
+
+    {:error, :wit_invalid}
+  end
+
+  defp wit_answer({:unavailable, why}, label), do: unavailable(label, why)
+
   # The runs' ports are owned by a process of their own that traps exits:
   # a port closed under a write sends its owner an exit signal, which
   # must end the check, not the caller.
@@ -218,7 +372,7 @@ defmodule Prima.ComponentFeatures do
                 "#{if family, do: "the #{family} feature", else: "a refused feature"}"
             )
 
-            {:error, {:component_feature_refused, digest}}
+            {:error, {:reagent_feature_refused, digest}}
 
           :invalid ->
             Logger.warning(
@@ -241,6 +395,16 @@ defmodule Prima.ComponentFeatures do
     {:error, :component_validator_unavailable}
   end
 
+  # The file system's term reaches the log line alone.
+  defp folder_unwritable(label, reason) do
+    Logger.error(
+      "[Prima.ComponentFeatures] #{label} refused unchecked: its folder could not be " <>
+        "written (#{inspect(reason)})"
+    )
+
+    {:error, :component_validator_unavailable}
+  end
+
   # `head -c` ends the validator's input after exactly the component's
   # bytes: a port cannot close the write end of its program's input and
   # still read its exit status.
@@ -256,27 +420,57 @@ defmodule Prima.ComponentFeatures do
         flags -> ["--features=" <> Enum.map_join(flags, ",", &("-" <> &1))]
       end
 
+    args = ["-c", @feed, Integer.to_string(byte_size(bytes)), validator | features]
+
+    case shell(args, bytes, [:stderr_to_stdout], :discard) do
+      {:exit, 0, _output} -> :valid
+      {:exit, 1, _output} -> :invalid
+      {:exit, status, _output} -> {:unavailable, "it ended with status #{status}"}
+      {:unavailable, _why} = unavailable -> unavailable
+    end
+  end
+
+  # A `wit/1` run: its output on exit 0, invalid on any other exit (what
+  # wasm-tools answers WIT or a component it cannot read), too large past
+  # the bound.
+  defp wit_run(args, input) do
+    case shell(args, input, [], {[], 0}) do
+      {:exit, 0, :overflow} -> :too_large
+      {:exit, 0, output} -> {:output, output}
+      {:exit, _status, _output} -> :invalid
+      {:unavailable, _why} = unavailable -> unavailable
+    end
+  end
+
+  # One run of `/bin/sh` with `args`, `input` on its standard input,
+  # an empty environment and the deadline; its standard output kept
+  # (`{iodata, size}`, up to `@wit_max_bytes`) or discarded.
+  defp shell(args, input, options, keep) do
     port =
-      Port.open({:spawn_executable, "/bin/sh"}, [
-        :binary,
-        :exit_status,
-        :stderr_to_stdout,
-        args: ["-c", @feed, Integer.to_string(byte_size(bytes)), validator | features],
-        cd: "/",
-        env:
-          Enum.map(System.get_env(), fn {name, _value} -> {String.to_charlist(name), false} end)
-      ])
+      Port.open(
+        {:spawn_executable, "/bin/sh"},
+        [
+          :binary,
+          :exit_status,
+          args: args,
+          cd: "/",
+          env:
+            Enum.map(System.get_env(), fn {name, _value} -> {String.to_charlist(name), false} end)
+        ] ++ options
+      )
 
     # A writer of its own: a busy port suspends the process that writes
     # to it, and the deadline below must not wait on that.
-    writer = spawn(fn -> feed(port, bytes) end)
-    answer = await(port, System.monotonic_time(:millisecond) + @timeout_ms)
+    writer = spawn(fn -> feed(port, input) end)
+    answer = await(port, System.monotonic_time(:millisecond) + @timeout_ms, keep)
     Process.exit(writer, :kill)
     answer
   rescue
     # spawn_executable raises when the shell cannot be executed.
     ErlangError -> {:unavailable, "it could not be started"}
   end
+
+  defp feed(_port, ""), do: :ok
 
   defp feed(port, bytes) do
     Port.command(port, bytes)
@@ -285,21 +479,16 @@ defmodule Prima.ComponentFeatures do
     ArgumentError -> :ok
   end
 
-  defp await(port, deadline) do
+  defp await(port, deadline, keep) do
     remaining = max(deadline - System.monotonic_time(:millisecond), 0)
 
     receive do
-      {^port, {:data, _output}} ->
-        await(port, deadline)
+      {^port, {:data, data}} ->
+        await(port, deadline, kept(keep, data))
 
       {^port, {:exit_status, status}} ->
         flush(port)
-
-        case status do
-          0 -> :valid
-          1 -> :invalid
-          status -> {:unavailable, "it ended with status #{status}"}
-        end
+        {:exit, status, output(keep)}
 
       {:EXIT, ^port, _reason} ->
         flush(port)
@@ -310,6 +499,18 @@ defmodule Prima.ComponentFeatures do
         {:unavailable, "it did not answer within #{@timeout_ms} ms and was killed"}
     end
   end
+
+  defp kept(:discard, _data), do: :discard
+  defp kept(:overflow, _data), do: :overflow
+
+  defp kept({iodata, size}, data) do
+    size = size + byte_size(data)
+    if size > @wit_max_bytes, do: :overflow, else: {[iodata | data], size}
+  end
+
+  defp output(:discard), do: ""
+  defp output(:overflow), do: :overflow
+  defp output({iodata, _size}), do: IO.iodata_to_binary(iodata)
 
   # The shell leads a process group of its own; closing the port alone
   # leaves the group running, so the group is killed, with the shell's own

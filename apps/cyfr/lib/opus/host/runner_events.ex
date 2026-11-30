@@ -28,12 +28,8 @@ defmodule Opus.Host.RunnerEvents do
     "engine.authority_entered" => [:cyfr, :locus, :runtime, :engine, :authority_entered],
     "http.request" => [:cyfr, :locus, :runtime, :http, :request],
     "storage.call" => [:cyfr, :locus, :runtime, :storage, :call],
-    "mcp_tool.call" => [:cyfr, :locus, :runtime, :mcp_tool, :call],
-    "formula.spawn" => [:cyfr, :locus, :runtime, :formula, :spawn],
-    "formula.await" => [:cyfr, :locus, :runtime, :formula, :await],
-    "formula.await_all" => [:cyfr, :locus, :runtime, :formula, :await_all],
-    "formula.cancel" => [:cyfr, :locus, :runtime, :formula, :cancel],
-    "formula.await_any" => [:cyfr, :locus, :runtime, :formula, :await_any]
+    "invoke.run" => [:cyfr, :locus, :runtime, :invoke, :run],
+    "invoke.tool" => [:cyfr, :locus, :runtime, :invoke, :tool]
   }
 
   @roster RunnerControl.event_roster()

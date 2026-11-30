@@ -45,6 +45,5 @@ defmodule Aqua.IntentsTest do
     assert %{"edit" => edit} = Sanctum.Annotations.actions_of(tool)
     assert :in_chain in edit.planes
     assert Sanctum.Catalog.chain_reachable?("layout", "edit")
-    refute Sanctum.Catalog.host_intercepted?("layout", "edit")
   end
 end

@@ -160,14 +160,14 @@ defmodule Compendium.OCI.Errors do
     }
   end
 
-  # 410 Gone — a registry signals taken-down components on REST detail handlers
+  # 410 Gone — a registry signals taken-down entries on REST detail handlers
   # and on OCI gateway `/v2/*` manifest pulls. The status code is
-  # authoritative; the `X-Cyfr-Component-Status: taken_down` header beside it
+  # authoritative; the `X-Cyfr-Entry-Status: taken_down` header beside it
   # is not read.
   def from_response(410, body, registry) do
     %__MODULE__{
       reason: :taken_down,
-      message: "Component taken down on #{registry}",
+      message: "Entry taken down on #{registry}",
       registry: registry,
       status: 410,
       detail: parse_errors(body)
@@ -319,10 +319,10 @@ defmodule Compendium.OCI.Errors do
     do: "Wait and retry — the registry is rate-limiting requests."
 
   def actionable_hint(%__MODULE__{reason: :not_found}),
-    do: "Verify the component reference is correct."
+    do: "Verify the entry's reference is correct."
 
   def actionable_hint(%__MODULE__{reason: :digest_mismatch}),
-    do: "Re-pull the component — the cached content may be corrupted."
+    do: "Pull the entry again — the cached content may be corrupted."
 
   def actionable_hint(%__MODULE__{reason: :conflict}),
     do: "Publish with a new version number instead."
@@ -336,7 +336,7 @@ defmodule Compendium.OCI.Errors do
 
   def actionable_hint(%__MODULE__{reason: :taken_down, registry: registry}),
     do:
-      "Component was removed by #{registry || "the registry"}'s moderators. If you believe this was in error, appeal the takedown on the Registry page."
+      "The entry was removed by #{registry || "the registry"}'s moderators. If you believe this was in error, appeal the takedown on the Registry page."
 
   def actionable_hint(%__MODULE__{}), do: ""
 

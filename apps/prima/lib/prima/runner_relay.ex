@@ -214,6 +214,10 @@ defmodule Prima.RunnerRelay do
   # The most body bytes one `fetch_chunk` a service sends carries: a slice
   # of the credit, so no one chunk holds the channel's writer for long.
   @chunk_bytes 262_144
+  # A fetch's opening credit, four chunks: the most of its answer body a
+  # runner holds unread before it grants more, which its run's host budget
+  # counts.
+  @initial_credit 4 * @chunk_bytes
 
   # Why a service's ask for a fetch's pin got none: a refusal CYFR
   # answered, or the service's own reading of the answer.
@@ -427,9 +431,9 @@ defmodule Prima.RunnerRelay do
     min(@max_body_bytes, div(@max_frame_bytes - envelope, 4) * 3)
   end
 
-  @doc "The credit a fetch starts with: one body of `max_body_bytes/0`."
+  @doc "The credit a fetch starts with: four chunks of `chunk_bytes/0`, 1 MiB."
   @spec initial_credit() :: pos_integer()
-  def initial_credit, do: @max_body_bytes
+  def initial_credit, do: @initial_credit
 
   @doc "The frame kinds, in the order the module documents them."
   @spec kinds() :: [kind()]
@@ -984,7 +988,7 @@ defmodule Prima.RunnerRelay do
     fetch = %{
       attempt: attempt,
       mode: mode,
-      credit: @max_body_bytes,
+      credit: @initial_credit,
       headed: false,
       refused: false
     }

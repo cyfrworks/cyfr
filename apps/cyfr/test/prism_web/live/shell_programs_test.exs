@@ -58,13 +58,12 @@ defmodule PrismWeb.ShellProgramsTest do
   defp canvas!(ctx, user) do
     manifest = %{
       "name" => "markets",
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => %{"entry" => "index.html", "desktop" => %{}}
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", "markets", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "markets", "1.0.0",
       manifest: manifest,
       files: [{"index.html", "<html><head></head><body>markets</body></html>"}]
     )
@@ -78,7 +77,7 @@ defmodule PrismWeb.ShellProgramsTest do
         id: "cmp_markets_#{System.unique_integer([:positive])}",
         name: "markets",
         version: "1.0.0",
-        component_type: "tincture",
+        kind: "t",
         description: "markets",
         tags: "[]",
         digest: digest,
@@ -94,7 +93,7 @@ defmodule PrismWeb.ShellProgramsTest do
         updated_at: now
       })
 
-    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "tincture:local.markets")
+    Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.markets")
     Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
 
     {:ok, _} =
@@ -108,8 +107,8 @@ defmodule PrismWeb.ShellProgramsTest do
     canvases = [
       %{
         "id" => "main",
-        "tincture" => "tincture:local.markets",
-        "postures" => %{"desk" => %{"apps" => []}}
+        "tincture" => "t:local.markets",
+        "postures" => %{"desk" => %{"tinctures" => []}}
       }
     ]
 

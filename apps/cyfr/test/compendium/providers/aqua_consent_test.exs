@@ -281,7 +281,7 @@ defmodule Compendium.Providers.AquaConsentTest do
 
     assert Prima.Refusal.message(:propose_not_a_turn) ==
              "Only Aqua or one of its members proposes a scroll or a file for your packs, in a " <>
-               "turn of its own; a component or a page cannot"
+               "turn of its own; a reagent or a page cannot"
 
     for args <- proposals do
       assert {:ok, %{proposed: _}} = call.(args, lineage), args["action"]
@@ -689,7 +689,7 @@ defmodule Compendium.Providers.AquaConsentTest do
   # A chain authority granting exactly `tools`, the shape the consent blob
   # mints from a manifest's `caps.tools`.
   defp granting(tools) do
-    node = "formula:local.assistant"
+    node = "r:local.assistant"
 
     {:ok, blob} =
       Prima.Authority.Blob.parse(%{

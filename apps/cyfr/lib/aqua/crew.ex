@@ -273,12 +273,12 @@ defmodule Aqua.Crew do
   @doc """
   The crew index of `roster`: every crew member whose brain reads ready
   (`Aqua.Models.model_status/2`), by name, as `%{"name", "brain",
-  "description", "avoid"}` — the brain its catalyst's or its program
+  "description", "avoid"}` — the brain its reagent's or its program
   row's name, the model and the effort it runs at, what it is good at and
   what to avoid — in
-  the roster's order. `ctx` reads the athanor's catalysts on its own
-  plane; a listing it cannot read is `{:error, {:unavailable, _}}`, never
-  an index with nobody in it.
+  the roster's order. `ctx` reads the athanor's brains on its own
+  plane (`Aqua.Models.installed/1`); a lookup it cannot read is
+  `{:error, {:unavailable, _}}`, never an index with nobody in it.
   """
   @spec index(Context.t(), [map()]) :: {:ok, [map()]} | {:error, {:unavailable, String.t()}}
   def index(%Context{} = ctx, roster) when is_list(roster) do
@@ -308,7 +308,7 @@ defmodule Aqua.Crew do
   How the athanor's brains stand: whether the soul's brain reads ready,
   the rule the chat's empty state applies, and how many of the roster's
   crew members read ready of all of them, by the readiness `index/2` and
-  `ready/2` apply. A roster or a catalyst listing that cannot be read is
+  `ready/2` apply. A roster or a brain lookup that cannot be read is
   `{:error, {:unavailable, _}}`, never a count of nobody.
   """
   @spec brains(Context.t()) :: {:ok, brains()} | {:error, {:unavailable, String.t()}}
@@ -329,10 +329,10 @@ defmodule Aqua.Crew do
   defp crew(roster), do: Enum.filter(roster, &Admission.member?(roster, &1["name"]))
 
   # Each agent's brain (`Aqua.Models.model_status/2`), once the athanor's
-  # catalysts read: a listing that cannot be read tells nobody's.
+  # brains read: a lookup that cannot be read tells nobody's.
   defp brain_status(ctx, agents) do
-    case Aqua.AgentConfig.catalyst_listing(ctx) do
-      {:ok, _listing} -> {:ok, Aqua.Models.model_status(ctx, agents)}
+    case Aqua.Models.installed(ctx) do
+      {:ok, _brains} -> {:ok, Aqua.Models.model_status(ctx, agents)}
       {:error, _unread} -> {:error, {:unavailable, "The crew's readiness"}}
     end
   end
@@ -343,7 +343,7 @@ defmodule Aqua.Crew do
 
   @typedoc """
   Why a crew member cannot take a job, all of it its brain's, since a
-  member holds no consent of its own: no brain named, its catalyst not
+  member holds no consent of its own: no brain named, its reagent not
   installed, no key bound, only the person's grant of the brain to give,
   no model chosen on a key,
   the brain's own grant damaged, for a brain that is a program its row
@@ -379,7 +379,7 @@ defmodule Aqua.Crew do
     with {:ok, person} <- asker(ctx, turn), do: ready(person, roster, member)
   end
 
-  # A chain's call runs on the guest plane, where the component reads
+  # A chain's call runs on the guest plane, where the entry reads
   # readiness needs are not served: a member's readiness is read as the
   # person behind the calling turn, on their own plane, as the soul's
   # prompt index reads it (`Aqua.Loop.Turn`), and only decides whom an
@@ -419,20 +419,20 @@ defmodule Aqua.Crew do
   def unready({_unread, _}), do: :unavailable
 
   # A brain as a reader names it: its program's name, which its ready
-  # status carries, or its catalyst's name, then the model and the effort
+  # status carries, or its reagent's name, then the model and the effort
   # the member runs it at, for a member is the three together.
   defp brain(%{"program" => program} = member, {:ready, name})
        when is_binary(program) and program != "",
        do: with_model(name, member)
 
-  defp brain(%{"catalyst_ref" => ref} = member, _status) do
-    catalyst =
+  defp brain(%{"brain_ref" => ref} = member, _status) do
+    reagent =
       case Prima.ComponentRef.parse(ref || "") do
         {:ok, %{name: name}} -> name
         _ -> ref
       end
 
-    with_model(catalyst, member)
+    with_model(reagent, member)
   end
 
   defp with_model(brain, member) do

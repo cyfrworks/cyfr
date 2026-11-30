@@ -161,7 +161,8 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       id: id,
       name: "w#{uniq()}",
       slug: "slug-#{uniq()}",
-      target_ref: "local:acme/tool",
+      target_ref: "r:acme.tool:1.0.0",
+      function: "api#handle",
       secret_encrypted: "sealed",
       athanor_id: athanor_id,
       profile_id: profile_id,
@@ -452,8 +453,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       boot_id: "boot-old",
       lease_until: DateTime.add(now(), 60, :second),
       state: attempt_state,
-      started_at: now(),
-      running_since: if(attempt_state == "running", do: now())
+      started_at: now()
     })
 
     {execution, attempt}

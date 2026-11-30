@@ -13,7 +13,7 @@ defmodule Sanctum.ApiKey do
   There is one kind of key, `cyfr_sk_`, acting as the person who made it
   in the athanor it was made in. What it may do is fixed when it is made
   and never changed: its permissions, ticked from a preset (`presets/0`),
-  and optionally the named tools it may run (`tools`): each a component
+  and optionally the named tools it may run (`tools`): each a reagent
   named without its version, or an outside server's tool by its
   `server:tool` name. Left without tools, it runs any tool its person
   granted. Both live in the stored `scope` list: a tool's name
@@ -26,9 +26,9 @@ defmodule Sanctum.ApiKey do
       ctx = Sanctum.TestContext.local()
 
       {:ok, %{api_key: "cyfr_sk_...", name: "deploy"}} =
-        Sanctum.ApiKey.create(ctx, %{name: "deploy", scope: ["execute"], tools: ["c:local.ship"]})
+        Sanctum.ApiKey.create(ctx, %{name: "deploy", scope: ["execute"], tools: ["r:local.ship"]})
 
-      {:ok, [%{name: "deploy", scope: ["execute"], tools: ["catalyst:local.ship"]}]} =
+      {:ok, [%{name: "deploy", scope: ["execute"], tools: ["r:local.ship"]}]} =
         Sanctum.ApiKey.list(ctx)
 
       {:ok, %{name: "deploy", scope: [...]}} =
@@ -49,21 +49,21 @@ defmodule Sanctum.ApiKey do
   # equal.
   @permissions [
     {"execute", "Run tools"},
-    {"component_read", "Read components"},
+    {"entry_read", "Read reagents and tinctures"},
     {"storage_read", "Read files, runs and logs"},
-    {"component_manage", "Build and publish components"},
+    {"entry_manage", "Build and publish reagents and tinctures"},
     {"storage_write", "Write files"},
     {"admin", "Manage keys, webhooks and programs"},
     {"vault_read", "List OAuth clients"}
   ]
   @permission_names Enum.map(@permissions, &elem(&1, 0))
 
-  @run ["execute", "component_read", "storage_read"]
+  @run ["execute", "entry_read", "storage_read"]
 
   # The first is what a key made without permissions holds.
   @presets [
     {"Run tools and read their runs", @run},
-    {"Build components", @run ++ ["component_manage", "storage_write"]},
+    {"Build reagents and tinctures", @run ++ ["entry_manage", "storage_write"]},
     {"Manage keys and webhooks", ["admin"]}
   ]
 
@@ -92,8 +92,8 @@ defmodule Sanctum.ApiKey do
   - `:name` - Required. Human-readable name for the key.
   - `:scope` - Its permissions (`permissions/0`); absent or empty, the
     first preset's. A name outside them is `{:error, {:unknown_permission, name}}`.
-  - `:tools` - The tools it may run, each a component reference without
-    its version (`c:local.ship`); absent or empty, any tool its person
+  - `:tools` - The tools it may run, each a reagent's reference without
+    its version (`r:local.ship`); absent or empty, any tool its person
     granted. One that is not such a reference is
     `{:error, {:invalid_tool, name}}`.
   - `:ip_allowlist` - List of allowed IPs/CIDRs (e.g., ["192.168.1.0/24", "10.0.0.1"])
@@ -705,11 +705,11 @@ defmodule Sanctum.ApiKey do
 
   @doc """
   Whether the key a context acts with may start `target`: `{:component,
-  reference}`, a component a run is rooted at, or `{:outside, name}`, an
+  reference}`, the reagent a run is rooted at, or `{:outside, name}`, an
   outside server's `server:tool`. The caller says which kind it starts;
   the name never decides it. A context of no key, and a key with no
   tools, may; a key with tools may start only those it lists of that
-  kind: a component whatever its version, an outside tool exactly as
+  kind: a reagent whatever its version, an outside tool exactly as
   written. A key whose row cannot be read now (revoked, suspended, gone)
   starts nothing.
   """
@@ -736,9 +736,9 @@ defmodule Sanctum.ApiKey do
     end
   end
 
-  # A component target matches only a component entry, by its name
+  # A reagent target matches only an entry's reference, by its name
   # whatever the version; an outside target only an outside entry, as
-  # written. An outside server named like a component type has no entry
+  # written. An outside server named like a kind letter has no entry
   # that can name it, so a narrowed key is refused its tools.
   defp named(tools, {:component, reference}) do
     with {:ok, name} <- Prima.ComponentRef.to_name_ref(reference),
@@ -794,16 +794,16 @@ defmodule Sanctum.ApiKey do
   defp tools_of(other), do: {:error, {:invalid_tool, other}}
 
   # A listed tool is one of two kinds, told apart by what precedes its
-  # first `:`. A component type there (`c`, `catalyst`, ... or a source
-  # type) makes it a component, named as a person names one they run,
-  # without its version, so the key keeps running it across updates; its
-  # name is the canonical one. Anything else is an outside server's tool,
-  # `server:tool`, kept as written. So an outside server named like a
-  # component type cannot have its tools listed on a key.
+  # first `:`. A reference's kind there (`r`, `t`, or a source kind)
+  # makes it an entry, named as a person names one they run, without its
+  # version, so the key keeps running it across updates. Anything else is
+  # an outside server's tool, `server:tool`, kept as written. So an
+  # outside server named like a kind cannot have its tools listed on a
+  # key.
   defp versionless(tool) when is_binary(tool) do
     if component?(tool) do
       with {:ok, %Prima.ComponentRef{version: nil} = ref} <- Prima.ComponentRef.parse(tool),
-           :ok <- Prima.ComponentRef.validate_type(ref.type),
+           :ok <- Prima.ComponentRef.validate_kind(ref.kind),
            :ok <- Prima.ComponentRef.validate_namespace(ref.namespace),
            :ok <- Prima.ComponentRef.validate_name(ref.name) do
         {:ok, Prima.ComponentRef.to_name_ref(ref)}
@@ -819,7 +819,7 @@ defmodule Sanctum.ApiKey do
 
   defp component?(name) do
     case String.split(name, ":", parts: 2) do
-      [prefix, _rest] -> Prima.ComponentRef.type_prefix?(prefix)
+      [prefix, _rest] -> Prima.ComponentRef.kind_prefix?(prefix)
       _no_colon -> false
     end
   end

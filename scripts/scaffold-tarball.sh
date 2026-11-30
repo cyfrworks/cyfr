@@ -47,7 +47,7 @@ cd "$REPO_ROOT"
 OUTPUT=$1
 
 ITEMS=(
-  configuration-guide.md component-guide.md tincture-guide.md integration-guide.md
+  configuration-guide.md reagent-guide.md tincture-guide.md integration-guide.md
   identity-guide.md devices-guide.md
   LICENSE LICENSES/ FAIR_SOURCE.md
   wit/

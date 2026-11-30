@@ -155,7 +155,6 @@
 2.5	apps/cyfr/test/aqua/providers/thread_test.exs
 0.3	apps/cyfr/test/aqua/recovery_policy_test.exs
 1.7	apps/cyfr/test/aqua/room_excerpt_test.exs
-0.0	apps/cyfr/test/aqua/roster_test.exs
 0.0	apps/cyfr/test/aqua/runner/admission_test.exs
 0.4	apps/cyfr/test/aqua/runner/recovery_table_test.exs
 8.9	apps/cyfr/test/aqua/runner_recovery_test.exs
@@ -352,7 +351,6 @@
 2.6	apps/cyfr/test/cyfr/scripted_worker_test.exs
 1.1	apps/cyfr/test/cyfr/seed_bundle_test.exs
 1.7	apps/cyfr/test/cyfr/seed_offer_test.exs
-1.3	apps/cyfr/test/cyfr/seed_wit_drift_test.exs
 6.4	apps/cyfr/test/cyfr/stack_shape_test.exs
 0.2	apps/cyfr/test/cyfr/standing_watch_test.exs
 5.9	apps/cyfr/test/cyfr/startup_admission_barrier_test.exs
@@ -485,7 +483,6 @@
 0.9	apps/cyfr/test/integration/runtime/runner_reuse_test.exs
 8.4	apps/cyfr/test/integration/runtime/secret_audit_test.exs
 3.1	apps/cyfr/test/integration/runtime/security_test.exs
-5.7	apps/cyfr/test/integration/runtime/seed_model_catalysts_test.exs
 1.9	apps/cyfr/test/integration/runtime/timeout_test.exs
 3.8	apps/cyfr/test/integration/runtime/worker_service_test.exs
 4.9	apps/cyfr/test/integration/shared_limits_test.exs
@@ -507,7 +504,6 @@
 0.1	apps/cyfr/test/opus/close_after_cancel_test.exs
 0.0	apps/cyfr/test/opus/close_setup_reason_test.exs
 0.3	apps/cyfr/test/opus/credentialed_ingress_gate_test.exs
-0.0	apps/cyfr/test/opus/delegation_test.exs
 3.4	apps/cyfr/test/opus/emit_test.exs
 0.8	apps/cyfr/test/opus/events_test.exs
 0.1	apps/cyfr/test/opus/facade_test.exs
@@ -746,7 +742,7 @@
 0.0	apps/prima/test/prima/authority/child_never_loads_profile_test.exs
 0.0	apps/prima/test/prima/authority/root_ingress_test.exs
 0.0	apps/prima/test/prima/authority/root_select_test.exs
-0.0	apps/prima/test/prima/authority/transition_async_emit_test.exs
+0.0	apps/prima/test/prima/authority/transition_emit_test.exs
 0.0	apps/prima/test/prima/authority/transition_invoke_test.exs
 0.0	apps/prima/test/prima/authority/transition_tool_test.exs
 0.3	apps/prima/test/prima/authority/transition_totality_test.exs

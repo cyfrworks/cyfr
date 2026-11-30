@@ -127,7 +127,7 @@ func TestRun_CtrlCDuringTheLookupStartsNothing(t *testing.T) {
 	onATerminal(t)
 
 	err := interruptAt(t, srv.asked, func(ctx context.Context) error {
-		return runAtTerminal(ctx, "run", "reagent:local.math", "--url", srv.URL)
+		return runAtTerminal(ctx, "run", "r:local.math", "--url", srv.URL)
 	})
 
 	wantInterrupted(t, err, "Interrupted; nothing was started.")
@@ -136,18 +136,18 @@ func TestRun_CtrlCDuringTheLookupStartsNothing(t *testing.T) {
 	}
 }
 
-// An --input that is not a JSON object is refused before the reference is
+// An --args that is not a JSON object is refused before the reference is
 // looked up: the server is asked nothing.
-func TestRun_ANonObjectInputSendsNothing(t *testing.T) {
+func TestRun_ANonObjectArgsSendsNothing(t *testing.T) {
 	forgetRunFlags(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CYFR_TOKEN", "cyfr-test-session")
 	srv := newLookupServer(t, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{}"}]}}`)
 	onATerminal(t)
 
-	err := runAtTerminal(context.Background(), "run", "reagent:local.math", "--input", "[1,2]", "--url", srv.URL)
+	err := runAtTerminal(context.Background(), "run", "r:local.math", "api#add", "--args", "[1,2]", "--url", srv.URL)
 
-	if err == nil || err.Error() != `The input must be a JSON object, such as '{"text":"hello"}'.` {
+	if err == nil || err.Error() != "Invalid --args: it must be a JSON object" {
 		t.Fatalf("the array input answered %v", err)
 	}
 	if got := srv.requests(); len(got) != 0 {
@@ -155,18 +155,18 @@ func TestRun_ANonObjectInputSendsNothing(t *testing.T) {
 	}
 }
 
-// --input is read before anything is sent whatever else the line names:
+// --args is read before anything is sent whatever else the line names:
 // with no reference, the picker is never fetched.
-func TestRun_ANonObjectInputWithNoReferenceSendsNothing(t *testing.T) {
+func TestRun_ANonObjectArgsWithNoReferenceSendsNothing(t *testing.T) {
 	forgetRunFlags(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CYFR_TOKEN", "cyfr-test-session")
 	srv := newLookupServer(t, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{}"}]}}`)
 	onATerminal(t)
 
-	err := runAtTerminal(context.Background(), "run", "--input", "[1,2]", "--url", srv.URL)
+	err := runAtTerminal(context.Background(), "run", "--args", "[1,2]", "--url", srv.URL)
 
-	if err == nil || err.Error() != `The input must be a JSON object, such as '{"text":"hello"}'.` {
+	if err == nil || err.Error() != "Invalid --args: it must be a JSON object" {
 		t.Fatalf("the array input answered %v", err)
 	}
 	if got := srv.requests(); len(got) != 0 {
@@ -204,7 +204,7 @@ func TestRun_CtrlCAtListLogsAndCancel(t *testing.T) {
 	}
 }
 
-// Ctrl-C typed in the component picker is the person's interruption,
+// Ctrl-C typed in the reagent picker is the person's interruption,
 // with its sentence: nothing was started.
 func TestRun_CtrlCInThePickerStartsNothing(t *testing.T) {
 	forgetRunFlags(t)
@@ -212,7 +212,7 @@ func TestRun_CtrlCInThePickerStartsNothing(t *testing.T) {
 	t.Setenv("CYFR_TOKEN", "cyfr-test-session")
 	t.Setenv("TERM", "xterm-256color")
 	srv := newLookupServer(t, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":`+
-		`"{\"components\":[{\"component_ref\":\"reagent:local.math:0.1.0\",\"name\":\"math\",\"version\":\"0.1.0\"}]}"}]}}`)
+		`"{\"entries\":[{\"entry_ref\":\"r:local.math:0.1.0\",\"kind\":\"r\",\"name\":\"math\",\"version\":\"0.1.0\"}]}"}]}}`)
 	onATerminal(t)
 	t.Cleanup(prompt.UseTerminal(strings.NewReader("\x03"), &bytes.Buffer{}))
 

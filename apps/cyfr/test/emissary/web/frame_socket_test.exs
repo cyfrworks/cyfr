@@ -236,7 +236,7 @@ defmodule Emissary.Web.FrameSocketTest do
 
   test "a stream ends as a damaged head when its grant loses its own ingress", %{source: source} do
     name = "socket-lost-ingress"
-    ref = "tincture:local.#{name}"
+    ref = "t:local.#{name}"
     digest = app!(source, name, [%{"name" => "mcp_servers.changes"}], [@origin])
     frame = frame!(source, name, digest)
     socket = Socket.connect(:shared)
@@ -290,7 +290,6 @@ defmodule Emissary.Web.FrameSocketTest do
   defp canvas!(ctx, name, desktop) do
     put_version!(ctx, name, %{
       "name" => name,
-      "type" => "tincture",
       "version" => @version,
       "publisher" => "local",
       "tincture" => %{"entry" => "index.html", "desktop" => desktop}
@@ -305,7 +304,6 @@ defmodule Emissary.Web.FrameSocketTest do
 
     put_version!(ctx, name, %{
       "name" => name,
-      "type" => "tincture",
       "version" => @version,
       "publisher" => "local",
       "tincture" => tincture
@@ -322,7 +320,7 @@ defmodule Emissary.Web.FrameSocketTest do
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: @version,
-        component_type: "tincture",
+        kind: "t",
         description: name,
         tags: "[]",
         digest: digest,
@@ -348,12 +346,12 @@ defmodule Emissary.Web.FrameSocketTest do
     frame_id = "frm_sock_#{System.unique_integer([:positive])}"
 
     revision =
-      case Sanctum.Consent.tincture_grant(source, "tincture:local.#{name}:#{@version}") do
+      case Sanctum.Consent.tincture_grant(source, "t:local.#{name}:#{@version}") do
         {:ok, %{revision: revision}} ->
           revision
 
         {:error, :ungranted} ->
-          Sanctum.Test.ConsentFixtures.grant_tincture!(source, "tincture:local.#{name}")
+          Sanctum.Test.ConsentFixtures.grant_tincture!(source, "t:local.#{name}")
           1
       end
 
@@ -1378,8 +1376,8 @@ defmodule Emissary.Web.FrameSocketTest do
       Prima.Feed.Binding.validate(%{
         "name" => name,
         "label" => "Feed #{name}",
-        "reference" => "catalyst:local.markets",
-        "operation" => "quote",
+        "reference" => "r:local.markets",
+        "function" => "api#quote",
         "args" => %{},
         "interval_minutes" => 5,
         "result_shape" => %{"type" => "json"},
@@ -1391,7 +1389,7 @@ defmodule Emissary.Web.FrameSocketTest do
     {:ok, row} =
       Arca.CronSchedule.create_feed(actor, %{
         binding: binding,
-        resolved_reference: "catalyst:local.markets:1.0.0",
+        resolved_reference: "r:local.markets:1.0.0",
         profile_id: "prof_sock_feed",
         cap: 1_000
       })
@@ -1400,7 +1398,7 @@ defmodule Emissary.Web.FrameSocketTest do
     {:ok, seq} = Arca.CronSchedule.claim_feed_seq(actor, row.id)
 
     {:ok, envelope} =
-      Opus.Feeds.accept(ctx, row.id, seq, %{"status" => 200, "data" => %{"price" => price}}, slot)
+      Opus.Feeds.accept(ctx, row.id, seq, %{"price" => price}, slot)
 
     envelope
   end
@@ -1493,7 +1491,7 @@ defmodule Emissary.Web.FrameSocketTest do
     {:ok, feed} =
       Arca.CronSchedule.create_feed(Sanctum.Context.actor(source), %{
         binding: binding,
-        resolved_reference: "catalyst:local.markets:1.0.0",
+        resolved_reference: "r:local.markets:1.0.0",
         profile_id: "prof_canvas_feed",
         cap: 1_000
       })
@@ -1548,8 +1546,8 @@ defmodule Emissary.Web.FrameSocketTest do
       Prima.Feed.Binding.validate(%{
         "name" => name,
         "label" => "Feed #{name}",
-        "reference" => "catalyst:local.markets",
-        "operation" => "quote",
+        "reference" => "r:local.markets",
+        "function" => "api#quote",
         "args" => %{"symbol" => String.upcase(name)},
         "interval_minutes" => 5,
         "result_shape" => %{

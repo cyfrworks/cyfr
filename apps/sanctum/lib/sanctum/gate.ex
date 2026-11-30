@@ -28,7 +28,7 @@ defmodule Sanctum.Gate do
   webhook or a schedule's fire, records (`Sanctum.Decisions`), and the
   cancellation of a call the gate is running (`Sanctum.RunningTasks`).
   `Sanctum.VirtualTools` declares the assistant's virtual tools,
-  dispatched inside a formula rather than through the table; the catalog
+  dispatched by the assistant's hands rather than through the table; the catalog
   classifies them from it, and Aqua and Compendium read it.
   """
 

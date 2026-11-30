@@ -20,12 +20,21 @@ defmodule Opus.Tincture do
   the dependency may reach (`Opus.run_root_edge/5`).
 
   The arguments are the gate's cast of the declared operation's
-  (`Opus.Providers.Tincture`); the gate is their one validator. A
+  (`Opus.Providers.Tincture`); the gate is their one validator, and the
+  dependency's `function` and `args` become the run's call document
+  (`Prima.Call`), whose function is refused here when it is not a
+  canonical name. A
   context that has entered a guest refuses; the caller's address
   (`ctx.client_ip`) is what a public profile's per-address rate bucket is
-  charged to. Every answer is plain data or a `%Prima.Refusal{}`: the
-  surface renders it, the gate logs the call and correlates it by its own
-  request id, and this module emits the invocation's telemetry.
+  charged to.
+
+  A run that completes answers the reagent's result itself, in its JSON
+  form, whatever its case, an `err` among them: it is what the page
+  resolves with (`Prima.TinctureWire.result/1`), and nothing of the run
+  beside it is the page's. A run that broke, and every refusal of CYFR's,
+  is a `%Prima.Refusal{}`: the surface renders it, the gate logs the call
+  and correlates it by its own request id, and this module emits the
+  invocation's telemetry.
   """
 
   require Logger
@@ -34,12 +43,8 @@ defmodule Opus.Tincture do
 
   @type route :: :public | :protected
 
-  @type result :: %{
-          status: term(),
-          output: term(),
-          execution_id: String.t() | nil,
-          duration_ms: non_neg_integer() | nil
-        }
+  @typedoc "The reagent's result, in its JSON form."
+  @type result :: term()
 
   @routes [:public, :protected]
   @start [:cyfr, :opus, :tincture, :invoke, :start]
@@ -50,8 +55,9 @@ defmodule Opus.Tincture do
   @unconsented [:no_profile, :no_public_profile]
 
   @doc """
-  Invoke `args["reference"]` with `args["input"]` on behalf of the tincture
-  `args["publisher"]`/`args["tincture_name"]`, rooted at the profile
+  Invoke `args["function"]` of `args["reference"]` with `args["args"]` on
+  behalf of the tincture `args["publisher"]`/`args["tincture_name"]`,
+  rooted at the profile
   `route` selects. The arguments are the gate's cast of the declared
   operation's; `:public` also takes `args["athanor"]`, the tincture's
   public address.
@@ -65,11 +71,14 @@ defmodule Opus.Tincture do
       "publisher" => publisher,
       "tincture_name" => name,
       "reference" => reference,
-      "input" => input
+      "function" => function,
+      "args" => call_args
     } = args
 
-    case reread(ctx, route, args, publisher, name) do
-      {:ok, tincture, source_ctx} -> run(ctx, source_ctx, tincture, reference, input, route)
+    with {:ok, call} <- Opus.Provider.call(function, call_args),
+         {:ok, tincture, source_ctx} <- reread(ctx, route, args, publisher, name) do
+      run(ctx, source_ctx, tincture, reference, call, route)
+    else
       {:error, reason} -> {:error, refusal(reason)}
     end
   end
@@ -96,8 +105,8 @@ defmodule Opus.Tincture do
 
   # `ctx` is the caller's, as the gate admitted it; `source_ctx` the one
   # the tincture was read under, which the run's identity derives from.
-  defp run(ctx, source_ctx, tincture, reference, input, route) do
-    tincture_ref = Prima.ComponentRef.build("tincture", tincture.publisher, tincture.name)
+  defp run(ctx, source_ctx, tincture, reference, call, route) do
+    tincture_ref = Prima.ComponentRef.build("t", tincture.publisher, tincture.name)
 
     # The run's context is the tincture's, correlated by the request the
     # gate filed this call under, and started on the caller's admission
@@ -125,7 +134,7 @@ defmodule Opus.Tincture do
     # With no worker service answering, dispatch refuses it
     # `:execution_unavailable` before anything is admitted.
     outcome =
-      Opus.run_root_edge(run_ctx, tincture_ref, reference, input,
+      Opus.run_root_edge(run_ctx, tincture_ref, reference, call,
         route: route,
         client_ip: ctx.client_ip,
         # The tincture is the run's caller, nearer than the key or person
@@ -140,16 +149,9 @@ defmodule Opus.Tincture do
     finish(outcome, meta, duration_ms)
   end
 
-  defp finish({:ok, result}, meta, duration_ms) do
+  defp finish({:ok, %{output: output}}, meta, duration_ms) do
     :telemetry.execute(@stop, %{duration_ms: duration_ms}, Map.put(meta, :status, :ok))
-
-    {:ok,
-     %{
-       status: result.status,
-       output: result.output,
-       execution_id: result.metadata.execution_id,
-       duration_ms: result.metadata.duration_ms
-     }}
+    {:ok, output}
   end
 
   defp finish({:error, reason}, meta, duration_ms) do

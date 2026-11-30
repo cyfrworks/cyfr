@@ -359,8 +359,8 @@ defmodule Compendium.OCI.Transport do
     end
   end
 
-  # OCI repository paths look like "{namespace}/{rest}", e.g.
-  # "alice/catalysts/foo" or "stripe.com/catalysts/widget". The first path
+  # An entry's OCI repository is "{namespace}/{kind}/{name}", the kind its
+  # letter, e.g. "alice/r/foo" or "stripe.com/t/widget". The first path
   # segment is the namespace slug we use to scope credential lookup.
   defp namespace_from_repository(repository) when is_binary(repository) do
     case String.split(repository, "/", parts: 2) do

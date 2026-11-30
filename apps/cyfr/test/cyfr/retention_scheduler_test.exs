@@ -279,13 +279,14 @@ defmodule Cyfr.RetentionSchedulerTest do
   describe "the webhook deliveries" do
     test "the sweep keeps a claim inside the idempotency window and drops one past it" do
       ctx = Sanctum.TestContext.local()
-      Sanctum.Test.ComponentHelpers.register_test_component("handler", "1.0.0", "formula", %{})
-      profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "f:local.handler")
+      Sanctum.Test.ComponentHelpers.register_test_component("handler", "1.0.0", "r", %{})
+      profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.handler")
 
       {:ok, %{slug: slug}} =
         Sanctum.TestContext.create_webhook(ctx, %{
           name: "retention-#{System.unique_integer([:positive])}",
-          target_ref: "f:local.handler",
+          target_ref: "r:local.handler",
+          function: "api#run",
           profile_id: profile,
           idempotency_key_header: "X-Cyfr-Delivery"
         })
@@ -573,8 +574,8 @@ defmodule Cyfr.RetentionSchedulerTest do
           request_id: "req_retention",
           user_id: actor.user_id,
           athanor_id: athanor_id,
-          reference: "reagent:local.test:0.1.0",
-          component_type: "reagent",
+          reference: "r:local.test:0.1.0",
+          function: "api#run",
           started_at: DateTime.add(DateTime.utc_now(), -i, :minute),
           status: "completed"
         })

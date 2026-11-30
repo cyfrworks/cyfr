@@ -7,7 +7,7 @@ defmodule Sanctum.ProviderCredentials do
   (client id/secret at Google, GitHub, ...), one sealed blob per
   `(athanor, provider)`.
 
-  Stores deployment-level credentials, which cannot be delegated to components:
+  Stores deployment-level credentials, which cannot be delegated to reagents:
 
   - **Management** is caller-gated on tenant scope plus the class the write
     deserves. `put/4` and `delete/2` are **interactive** (`Consent.Authz`),
@@ -93,7 +93,7 @@ defmodule Sanctum.ProviderCredentials do
 
   Deliberately takes an athanor id instead of a `Context` — no caller
   permission set can reach the client secret through this function, and the
-  executing component's context never touches it.
+  executing reagent's context never touches it.
 
   Returns `{:ok, %{"client_id" => ..., "client_secret" => ... | nil}}`, or
   `{:error, {:oauth_client_required, provider}}` when none is stored.

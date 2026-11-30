@@ -9,7 +9,7 @@ defmodule Arca.BuildRecords do
   shape both rely on.
 
   Build status is stored in rows. WASM and tincture artifacts remain
-  blobs under the athanor's `components/` tree.
+  blobs under the athanor's `entries/` tree.
 
   Every function takes the actor first and works on that actor's
   athanor; an actor carrying none is `{:error, :no_athanor}` before any

@@ -678,9 +678,9 @@ defmodule CyfrWeb.ContextGuardTest do
          %{conn: conn} do
       bound!(2_000)
       {conn, token, _hash} = signed_in(conn, test_user())
-      {view, _html} = mount_athanor(conn, "/components")
+      {view, _html} = mount_athanor(conn, "/compendium")
       observer = self()
-      reference = "reagent:local.review-result:1.0.0"
+      reference = "r:local.review-result:1.0.0"
 
       # Pause a real page after its standing hook, like a descheduled
       # process. The result and the session are otherwise unchanged.
@@ -728,19 +728,19 @@ defmodule CyfrWeb.ContextGuardTest do
 
     test "a page drops a task's answer computed for another focus", %{conn: conn} do
       {conn, _token, _hash} = signed_in(conn, test_user())
-      {view, _html} = mount_athanor(conn, "/components")
+      {view, _html} = mount_athanor(conn, "/compendium")
 
       pulled = fn -> :sys.get_state(view.pid).socket.assigns.pull_results end
 
       elsewhere = {"ath_elsewhere", DateTime.utc_now()}
-      send(view.pid, {:deliver, elsewhere, {:pull_complete, "reagent:local.a:1.0.0", {:ok, %{}}}})
+      send(view.pid, {:deliver, elsewhere, {:pull_complete, "r:local.a:1.0.0", {:ok, %{}}}})
       _ = render(view)
-      refute Map.has_key?(pulled.(), "reagent:local.a:1.0.0")
+      refute Map.has_key?(pulled.(), "r:local.a:1.0.0")
 
       here = ContextGuard.capture(:sys.get_state(view.pid).socket)
-      send(view.pid, {:deliver, here, {:pull_complete, "reagent:local.b:1.0.0", {:ok, %{}}}})
+      send(view.pid, {:deliver, here, {:pull_complete, "r:local.b:1.0.0", {:ok, %{}}}})
       _ = render(view)
-      assert Map.has_key?(pulled.(), "reagent:local.b:1.0.0")
+      assert Map.has_key?(pulled.(), "r:local.b:1.0.0")
     end
   end
 

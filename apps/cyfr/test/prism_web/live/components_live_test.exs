@@ -3,7 +3,7 @@
 
 defmodule PrismWeb.ComponentsLiveTest do
   @moduledoc """
-  Provenance in the Components page: a bundled copy wears its badge,
+  Provenance in the Compendium: a bundled copy wears its badge,
   offers Reset and no Remove (it isn't the athanor's to delete); Reset
   restores the shipped bytes over an edit; a newer shipped version is
   offered as Update and pulled in beside the copy. A consent whose head
@@ -20,27 +20,38 @@ defmodule PrismWeb.ComponentsLiveTest do
 
   alias Sanctum.Test.ConsentFixtures
 
-  @ref "reagent:local.shelf-tool"
+  @ref "r:local.shelf-tool"
   @profile "prof_shelf_tool"
 
   @valid_wasm Cyfr.Test.Guests.wasm(:reagent)
 
-  @version_dir ["components", "reagents", "local", "shelf-tool", "1.0.0"]
+  @version_dir ["entries", "local", "r", "shelf-tool", "1.0.0"]
+
+  # The guest's WIT folder, written into the unit folder `dir` as a
+  # unit's files are laid: each file's segments under the unit.
+  defp lay_wit!(dir) do
+    for {segments, bytes} <- Cyfr.Test.Guests.unit_files(:reagent) do
+      path = Path.join([dir | segments])
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, bytes)
+    end
+  end
 
   setup %{conn: conn} do
-    # A private seed tree shipping one component; the suite's shared seed
+    # A private seed tree shipping one reagent; the suite's shared seed
     # stays untouched.
     base = Path.join(System.tmp_dir!(), "components_live_#{System.unique_integer([:positive])}")
     seed = Path.join(base, "seed")
-    shipped = Path.join([seed, "components", "reagents", "local", "shelf-tool", "1.0.0"])
+    shipped = Path.join([seed, "entries", "local", "r", "shelf-tool", "1.0.0"])
     File.mkdir_p!(shipped)
 
     File.write!(
       Path.join(shipped, "cyfr-manifest.json"),
-      Jason.encode!(%{"type" => "reagent", "version" => "1.0.0", "description" => "shipped"})
+      Jason.encode!(%{"version" => "1.0.0", "description" => "shipped"})
     )
 
     File.write!(Path.join(shipped, "reagent.wasm"), @valid_wasm)
+    lay_wit!(shipped)
 
     prev_seed = Application.fetch_env!(:arca, :seed_path)
     Application.put_env(:arca, :seed_path, seed)
@@ -71,8 +82,8 @@ defmodule PrismWeb.ComponentsLiveTest do
        %{conn: conn, ctx: ctx} do
     max = Prima.HostAPI.max_artifact_bytes()
     core_module = <<0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00>>
-    manifest = &Jason.encode!(%{"type" => "reagent", "version" => &1})
-    unit = &["components", "reagents", "local", &1, &2]
+    manifest = &Jason.encode!(%{"version" => &1})
+    unit = &["entries", "local", "r", &1, &2]
 
     # Two refusals, twenty entries: more than the log's 12rem shows at once.
     big = for patch <- 1..3, do: "1.0.#{patch}"
@@ -92,11 +103,11 @@ defmodule PrismWeb.ComponentsLiveTest do
       ])
     end
 
-    {view, _html} = mount_athanor(conn, "/components")
+    {view, _html} = mount_athanor(conn, "/compendium")
     view |> element("button[phx-click=register]") |> render_click()
 
     Prima.Test.Wait.wait_until(
-      fn -> render(view) =~ "components; 20 not registered, listed on this page" end,
+      fn -> render(view) =~ "entries; 20 not registered, listed on this page" end,
       5_000,
       "the scan that refuses"
     )
@@ -105,8 +116,8 @@ defmodule PrismWeb.ComponentsLiveTest do
 
     for version <- big do
       assert log =~
-               "big-tool #{version} was not registered: The component is #{max + 1} bytes, " <>
-                 "and a component runs only up to #{max} bytes; make it smaller to register it."
+               "big-tool #{version} was not registered: The reagent is #{max + 1} bytes, " <>
+                 "and a reagent runs only up to #{max} bytes; make it smaller to register it."
     end
 
     for version <- core do
@@ -145,18 +156,45 @@ defmodule PrismWeb.ComponentsLiveTest do
   end
 
   defp expanded_html(conn) do
-    {view, _html} = mount_athanor(conn, "/components")
-    render_click(view, "toggle_expand", %{"ref" => "reagent:local.shelf-tool"})
+    {view, _html} = mount_athanor(conn, "/compendium")
+    render_click(view, "toggle_expand", %{"ref" => "r:local.shelf-tool"})
     {view, render(view)}
   end
 
   test "the tinctures are grouped under Tinctures", %{conn: conn, ctx: ctx} do
-    {:ok, _} = Compendium.Scaffold.create(ctx, "shelf-app", "tincture", "0.1.0")
+    {:ok, _} = Compendium.Scaffold.create(ctx, "shelf-app", "t", "0.1.0")
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
-    {view, _html} = mount_athanor(conn, "/components")
+    {view, _html} = mount_athanor(conn, "/compendium")
 
-    assert has_element?(view, "h3", "Tinctures")
+    assert has_element?(view, ~s(section[data-kind="t"] h3), "Tinctures")
+    assert has_element?(view, ~s(section[data-kind="t"] [data-glossary="tincture"]))
     refute render(view) =~ ~r/>\s*Apps\s*</
+  end
+
+  # The words a person first meets here, each with its sentence
+  # (`Prima.Glossary`), and the list filtered by the kind's letter.
+  test "says what the Compendium, an entry and a reference are, and filters by kind", %{
+    conn: conn,
+    ctx: ctx
+  } do
+    {:ok, _} = Compendium.Scaffold.create(ctx, "shelf-app", "t", "0.1.0")
+    {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
+    {view, _html} = mount_athanor(conn, "/compendium")
+
+    for {word, key} <- [compendium: "compendium", entry: "entry", reference: "reference"] do
+      assert has_element?(view, ~s([data-glossary="#{key}"]), Prima.Glossary.sentence(word))
+    end
+
+    assert has_element?(view, ~s(section[data-kind="r"] h3), "Reagents")
+    assert has_element?(view, ~s(section[data-kind="r"] [data-glossary="reagent"]))
+
+    view |> element(~s(button[phx-click="filter_kind"][phx-value-kind="t"])) |> render_click()
+    assert has_element?(view, ~s(section[data-kind="t"]))
+    refute has_element?(view, ~s(section[data-kind="r"]))
+
+    view |> element(~s(button[phx-click="filter_kind"][phx-value-kind="r"])) |> render_click()
+    assert has_element?(view, ~s(section[data-kind="r"]))
+    refute has_element?(view, ~s(section[data-kind="t"]))
   end
 
   test "a bundled copy wears its badge, offers Reset and no Remove", %{conn: conn} do
@@ -174,7 +212,7 @@ defmodule PrismWeb.ComponentsLiveTest do
     assert {:ok, true} = Arca.Overlay.edited?(Sanctum.Context.actor(ctx), @version_dir)
 
     {view, _html} = expanded_html(conn)
-    render_click(view, "reset", %{"ref" => "reagent:local.shelf-tool:1.0.0"})
+    render_click(view, "reset", %{"ref" => "r:local.shelf-tool:1.0.0"})
     assert render(view) =~ "Reset shelf-tool 1.0.0 to the shipped version"
 
     # The edit is gone; the copy matches the shipped version again, and a
@@ -212,16 +250,15 @@ defmodule PrismWeb.ComponentsLiveTest do
     html = render(view)
     refute html =~ ~s(data-kind="grant")
     assert :sys.get_state(view.pid).socket.assigns.grant_prompt == nil
-    assert {:ok, [_profile | _]} = Sanctum.Consent.profiles(ctx, "reagent:local.shelf-tool")
+    assert {:ok, [_profile | _]} = Sanctum.Consent.profiles(ctx, "r:local.shelf-tool")
   end
 
-  test "a grant asked here opens on the plan's suggestion, and a need the component reads " <>
+  test "a grant asked here opens on the plan's suggestion, and a need the reagent reads " <>
          "itself links to the update this page offers",
        %{conn: conn, ctx: ctx} do
     manifest = fn version ->
       %{
         "name" => "shelf-model",
-        "type" => "catalyst",
         "version" => version,
         "publisher" => "local",
         "needs" => %{
@@ -236,36 +273,38 @@ defmodule PrismWeb.ComponentsLiveTest do
       }
     end
 
-    # A shipped catalyst that reads its key itself, and a newer version
+    # A shipped reagent that reads its key itself, and a newer version
     # shipped since.
     {:ok, _} =
-      Arca.Test.UnitFixtures.ship_and_register!(ctx, "catalyst", "local", "shelf-model", "1.0.0",
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "shelf-model", "1.0.0",
         manifest: manifest.("1.0.0"),
-        wasm: Cyfr.Test.Guests.wasm(:catalyst)
+        wasm: @valid_wasm,
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    Arca.Test.UnitFixtures.seed_component!("catalyst", "local", "shelf-model", "1.1.0",
+    Arca.Test.UnitFixtures.seed_component!("r", "local", "shelf-model", "1.1.0",
       manifest: manifest.("1.1.0"),
-      wasm: @valid_wasm
+      wasm: @valid_wasm,
+      unit_files: Cyfr.Test.Guests.unit_files(:reagent)
     )
 
     grant = fn ->
-      {view, _html} = mount_athanor(conn, "/components")
-      render_click(view, "toggle_expand", %{"ref" => "catalyst:local.shelf-model"})
+      {view, _html} = mount_athanor(conn, "/compendium")
+      render_click(view, "toggle_expand", %{"ref" => "r:local.shelf-model"})
       render(view)
       view |> element("button[phx-click=open_consent]", "Grant access") |> render_click()
       render(view)
       view
     end
 
-    # No entry it may read: the sheet names the newer version, linking to
-    # this page's entry for the component, where Update is.
+    # No vault entry it may read: the sheet names the newer version,
+    # linking to this page's row for the reagent, where Update is.
     view = grant.()
 
     assert has_element?(
              view,
              ~s(#system-layer-dialog a[data-test="grant-update"]),
-             "Update catalyst:local.shelf-model to 1.1.0"
+             "Update r:local.shelf-model to 1.1.0"
            )
 
     [href] =
@@ -275,10 +314,10 @@ defmodule PrismWeb.ComponentsLiveTest do
       |> LazyHTML.query(~s(a[data-test="grant-update"]))
       |> LazyHTML.attribute("href")
 
-    assert href =~ "/components?"
+    assert href =~ "/compendium?"
 
     assert URI.decode_query(URI.parse(href).query) == %{
-             "ref" => "catalyst:local.shelf-model",
+             "ref" => "r:local.shelf-model",
              "setup" => "true"
            }
 
@@ -309,21 +348,22 @@ defmodule PrismWeb.ComponentsLiveTest do
     ctx: ctx,
     seed: seed
   } do
-    newer = Path.join([seed, "components", "reagents", "local", "shelf-tool", "1.1.0"])
+    newer = Path.join([seed, "entries", "local", "r", "shelf-tool", "1.1.0"])
     File.mkdir_p!(newer)
 
     File.write!(
       Path.join(newer, "cyfr-manifest.json"),
-      Jason.encode!(%{"type" => "reagent", "version" => "1.1.0", "description" => "shipped"})
+      Jason.encode!(%{"version" => "1.1.0", "description" => "shipped"})
     )
 
     File.write!(Path.join(newer, "reagent.wasm"), @valid_wasm)
+    lay_wit!(newer)
 
     {view, html} = expanded_html(conn)
     assert html =~ "Update to 1.1.0"
     refute html =~ "1.1.0</span>"
 
-    render_click(view, "pull", %{"ref" => "reagent:local.shelf-tool:1.1.0"})
+    render_click(view, "pull", %{"ref" => "r:local.shelf-tool:1.1.0"})
 
     # The copy lands, registered, and the page shows it as the latest
     # version with nothing left to update to, named as a person reads it:
@@ -331,16 +371,16 @@ defmodule PrismWeb.ComponentsLiveTest do
     Prima.Test.Wait.wait_until(fn -> render(view) =~ "Pulled shelf-tool 1.1.0" end)
 
     html = render(view)
-    refute html =~ "Pulled reagent:"
+    refute html =~ "Pulled r:"
     refute html =~ "Update to"
     assert html =~ "1.1.0"
 
-    newer_dir = ["components", "reagents", "local", "shelf-tool", "1.1.0"]
+    newer_dir = ["entries", "local", "r", "shelf-tool", "1.1.0"]
     assert Arca.Overlay.unit_status(Sanctum.Context.actor(ctx), newer_dir) == {:ok, :shipped}
     assert Arca.Overlay.unit_status(Sanctum.Context.actor(ctx), @version_dir) == {:ok, :shipped}
 
     assert {:ok, %{version: "1.1.0"}} =
-             Compendium.Registry.get_latest(ctx, "shelf-tool", "local", "reagent")
+             Compendium.Registry.get_latest(ctx, "shelf-tool", "local", "r")
   end
 
   describe "the consent section over a head it cannot read" do
@@ -372,7 +412,7 @@ defmodule PrismWeb.ComponentsLiveTest do
     test "a head the store cannot answer is said in its own sentence, and no grant is offered",
          %{conn: conn, ctx: ctx} do
       grant_head!(ctx)
-      {view, _html} = mount_athanor(conn, "/components")
+      {view, _html} = mount_athanor(conn, "/compendium")
       Arca.Repo.query!("ALTER TABLE consents RENAME TO consents_unavailable")
       render_click(view, "toggle_expand", %{"ref" => @ref})
 
@@ -426,14 +466,14 @@ defmodule PrismWeb.ComponentsLiveTest do
     test "a profile list the store cannot answer is said in its own sentence, and no grant is offered",
          %{conn: conn, ctx: ctx} do
       grant_head!(ctx)
-      {view, _html} = mount_athanor(conn, "/components")
+      {view, _html} = mount_athanor(conn, "/compendium")
       Arca.Repo.query!("ALTER TABLE profiles RENAME TO profiles_unavailable")
       render_click(view, "toggle_expand", %{"ref" => @ref})
 
       assert has_element?(
                view,
                ~s([data-test="consent-unreadable"]),
-               "this component's consent cannot be read right now — try again"
+               "this entry's consent cannot be read right now — try again"
              )
 
       refute render(view) =~ "Needs grant"
@@ -462,20 +502,20 @@ defmodule PrismWeb.ComponentsLiveTest do
     end
   end
 
-  describe "a component whose lender is damaged" do
+  describe "a reagent whose lender is damaged" do
     # A borrower whose dependency's lending profile has a head whose bytes
     # fail their digest, or do not parse, is not ready; the grant the page
     # offers to ask is refused in the damage's own sentence, and no grant
     # sheet opens offering that lender again.
-    @lend_dep "reagent:local.shelf-lend-dep"
-    @borrower "reagent:local.shelf-borrower"
+    @lend_dep "r:local.shelf-lend-dep"
+    @borrower "r:local.shelf-borrower"
 
     test "a lender head failing its digest or not parsing is refused in its own sentence, " <>
            "and no grant sheet offers it",
          %{conn: conn, ctx: ctx} do
       person = %{Sanctum.TestContext.local() | athanor_id: ctx.athanor_id}
 
-      ship_component!(ctx, "shelf-lend-dep", %{
+      ship_reagent!(ctx, "shelf-lend-dep", %{
         "needs" => %{
           "api_key" => %{
             "type" => "api_key:example.com",
@@ -492,7 +532,7 @@ defmodule PrismWeb.ComponentsLiveTest do
         "caps" => %{"egress" => %{"domains" => ["api.example.com"]}}
       })
 
-      ship_component!(ctx, "shelf-borrower", %{
+      ship_reagent!(ctx, "shelf-borrower", %{
         "dependencies" => %{"static" => [%{"ref" => @lend_dep}]}
       })
 
@@ -536,15 +576,15 @@ defmodule PrismWeb.ComponentsLiveTest do
     end
   end
 
-  describe "a component whose dependency is stored damaged" do
-    # Inspecting the component walks its dependencies and finds one stored
+  describe "a reagent whose dependency is stored damaged" do
+    # Inspecting the reagent walks its dependencies and finds one stored
     # damaged: the card says so in the detail's place and offers no grant.
     # A grant over it is refused too (`Sanctum.Consent.PlanTest`).
-    @damaged_dep "reagent:local.shelf-damaged-dep"
-    @damaged_app "reagent:local.shelf-damaged-app"
+    @damaged_dep "r:local.shelf-damaged-dep"
+    @damaged_app "r:local.shelf-damaged-app"
 
     test "the card shows the damage and offers no grant", %{conn: conn, ctx: ctx} do
-      ship_component!(ctx, "shelf-damaged-dep", %{
+      ship_reagent!(ctx, "shelf-damaged-dep", %{
         "needs" => %{
           "api_key" => %{
             "type" => "api_key:example.com",
@@ -561,17 +601,17 @@ defmodule PrismWeb.ComponentsLiveTest do
         "caps" => %{"egress" => %{"domains" => ["api.example.com"]}}
       })
 
-      ship_component!(ctx, "shelf-damaged-app", %{
+      ship_reagent!(ctx, "shelf-damaged-app", %{
         "dependencies" => %{"static" => [%{"ref" => @damaged_dep}]}
       })
 
       Arca.Repo.query!(
-        "UPDATE components SET manifest = '{not json' WHERE name = 'shelf-damaged-dep'"
+        "UPDATE entries SET manifest = '{not json' WHERE name = 'shelf-damaged-dep'"
       )
 
       Arca.Cache.delete_match(:_)
 
-      {view, _html} = mount_athanor(conn, "/components")
+      {view, _html} = mount_athanor(conn, "/compendium")
       render_click(view, "toggle_expand", %{"ref" => @damaged_app})
       render(view)
 
@@ -591,7 +631,7 @@ defmodule PrismWeb.ComponentsLiveTest do
   # The borrower expanded: not ready, and the grant it offers to ask is
   # refused in `refused`, with no grant sheet.
   defp assert_grant_refused(conn, refused) do
-    {view, _html} = mount_athanor(conn, "/components")
+    {view, _html} = mount_athanor(conn, "/compendium")
     render_click(view, "toggle_expand", %{"ref" => @borrower})
     assert render(view) =~ "Needs grant"
 
@@ -601,17 +641,17 @@ defmodule PrismWeb.ComponentsLiveTest do
     refute has_element?(view, ~s(#system-layer-dialog [data-test="grant-sheet"]))
   end
 
-  defp ship_component!(ctx, name, manifest) do
+  defp ship_reagent!(ctx, name, manifest) do
     {:ok, _} =
-      Arca.Test.UnitFixtures.ship_and_register!(ctx, "reagent", "local", name, "1.0.0",
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, "1.0.0",
         manifest:
           Map.merge(manifest, %{
             "name" => name,
-            "type" => "reagent",
             "version" => "1.0.0",
             "publisher" => "local"
           }),
-        wasm: @valid_wasm
+        wasm: @valid_wasm,
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
   end
 
@@ -641,7 +681,7 @@ defmodule PrismWeb.ComponentsLiveTest do
       Cyfr.Bus.broadcast(
         actor,
         Cyfr.Bus.components(actor),
-        Cyfr.Bus.Components.new(actor, :changed, ref: @ref, type: "reagent", name: "shelf-tool")
+        Cyfr.Bus.Components.new(actor, :changed, ref: @ref, name: "shelf-tool")
       )
 
     # Heard and handled before the render below answers.
@@ -654,14 +694,14 @@ defmodule PrismWeb.ComponentsLiveTest do
   describe "a setup plan the call is refused" do
     # A refused `setup_plan` call is said in its own sentence where the
     # plan, its badge and the grant would be, on the expand and on the
-    # refresh after a grant alike: never as a component with no plan, and
+    # refresh after a grant alike: never as an entry with no plan, and
     # never as the plan read before the grant.
 
     @tag :capture_log
     test "on expand, the refusal is said in place of the plan, its badge and the grant",
          %{conn: conn, ctx: ctx} do
       seed_headless_profile!(ctx)
-      {view, _html} = mount_athanor(conn, "/components")
+      {view, _html} = mount_athanor(conn, "/compendium")
       refuse_next_setup_plan!(view)
       render_click(view, "toggle_expand", %{"ref" => @ref})
 
@@ -701,7 +741,7 @@ defmodule PrismWeb.ComponentsLiveTest do
 
   # What the person reads where the consent section's plan would be: the
   # refusal's sentence, and neither a badge, a grant nor the sentence for
-  # a component with no plan.
+  # an entry with no plan.
   defp assert_plan_refused(view) do
     assert has_element?(
              view,
@@ -713,13 +753,13 @@ defmodule PrismWeb.ComponentsLiveTest do
     html = render(view)
     refute html =~ "Needs grant"
     refute html =~ ~r/>\s*Ready\s*</
-    refute html =~ "No setup plan available for this component."
+    refute html =~ "No setup plan available for this entry."
     refute has_element?(view, "button[phx-click=open_consent]", "Grant access")
   end
 
   # The next `setup_plan` call `view` makes is refused as a store that
   # cannot answer refuses it: once the gate has admitted that call, and
-  # before its handler reads the component, the registry's table is
+  # before its handler reads the entry, the registry's table is
   # renamed in the test's sandbox. The view's reads before it, the
   # expand's inspect among them, answer as they would.
   defp refuse_next_setup_plan!(view) do
@@ -731,9 +771,9 @@ defmodule PrismWeb.ComponentsLiveTest do
         handler,
         [:cyfr, :sanctum, :decision, :admitted],
         fn _event, _measurements, meta, _config ->
-          if self() == pid and meta[:tool] == "component" and meta[:action] == "setup_plan" do
+          if self() == pid and meta[:tool] == "entry" and meta[:action] == "setup_plan" do
             :telemetry.detach(handler)
-            Arca.Repo.query!("ALTER TABLE components RENAME TO components_unavailable")
+            Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
           end
         end,
         nil
@@ -773,7 +813,7 @@ defmodule PrismWeb.ComponentsLiveTest do
       )
   end
 
-  test "an expanded component shows its description and tags", %{conn: conn} do
+  test "an expanded entry shows its description and tags", %{conn: conn} do
     ctx = %{Sanctum.TestContext.local(:prism) | athanor_id: seated_athanor().id}
 
     {:ok, _} =
@@ -783,17 +823,16 @@ defmodule PrismWeb.ComponentsLiveTest do
         %{
           name: "described-tool",
           version: "1.0.0",
-          type: "reagent",
           publisher: "local",
           description: "A distinctive description",
           tags: ["distinctive-tag"],
           manifest: Jason.encode!(%{})
         },
-        source: "filesystem"
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    {view, _html} = mount_athanor(conn, "/components")
-    render_click(view, "toggle_expand", %{"ref" => "reagent:local.described-tool"})
+    {view, _html} = mount_athanor(conn, "/compendium")
+    render_click(view, "toggle_expand", %{"ref" => "r:local.described-tool"})
     html = view |> element(~s(tr[class="bg-gray-900/60"])) |> render()
 
     assert html =~ "A distinctive description"
@@ -801,16 +840,16 @@ defmodule PrismWeb.ComponentsLiveTest do
   end
 
   describe "the expanded row" do
-    test "links the component's run page", %{conn: conn} do
+    test "links the reagent's run page", %{conn: conn} do
       {view, _html} = expanded_html(conn)
 
       assert has_element?(
                view,
-               ~s(a[data-test="run-page"][href$="/components/reagent:local.shelf-tool:1.0.0"])
+               ~s(a[data-test="run-page"][href$="/compendium/r:local.shelf-tool:1.0.0"])
              )
     end
 
-    test "lists each grant with Revoke, and a revoke leaves the component with none",
+    test "lists each grant with Revoke, and a revoke leaves the reagent with none",
          %{conn: conn, ctx: ctx} do
       profile = ConsentFixtures.grant_tincture!(ctx, @ref)
       {view, _html} = expanded_html(conn)
@@ -865,7 +904,7 @@ defmodule PrismWeb.ComponentsLiveTest do
       assert has_element?(view, grant, "Granted · revision 1")
     end
 
-    test "another athanor's grant of the component, the administrator's among them, is neither listed nor revocable",
+    test "another athanor's grant of the reagent, the administrator's among them, is neither listed nor revocable",
          %{conn: conn, ctx: ctx} do
       own = ConsentFixtures.grant_tincture!(ctx, @ref)
 

@@ -29,7 +29,7 @@ defmodule PrismWeb.BuildsLive do
 
   @impl true
   def handle_event("compile", %{"reference" => ""}, socket) do
-    {:noreply, put_flash(socket, :error, "Please select a component first.")}
+    {:noreply, put_flash(socket, :error, "Please select an entry first.")}
   end
 
   def handle_event("compile", %{"reference" => reference}, socket) do
@@ -118,11 +118,11 @@ defmodule PrismWeb.BuildsLive do
         {:error, reason} ->
           # An unreadable tree is an outage, not an empty picker — say so
           # rather than showing a roster with nothing in it.
-          Logger.warning("[BuildsLive] component discovery failed: #{inspect(reason)}")
+          Logger.warning("[BuildsLive] entry discovery failed: #{inspect(reason)}")
 
           socket
           |> assign(:components, [])
-          |> put_flash(:error, "Component discovery failed — storage is unreachable")
+          |> put_flash(:error, "Entry discovery failed — storage is unreachable")
       end
 
     {:noreply,
@@ -143,7 +143,7 @@ defmodule PrismWeb.BuildsLive do
     socket = assign(socket, :build_timeout, nil)
     unsubscribe_build(socket)
 
-    # The registration announces itself on the components topic once it
+    # The registration announces itself on the entries topic once it
     # commits (`Compendium.Registry`); this view says nothing of it.
     {:noreply,
      socket
@@ -195,10 +195,10 @@ defmodule PrismWeb.BuildsLive do
         segment_lists
         |> Enum.flat_map(fn segments ->
           case Compendium.parse_component_path(segments) do
-            {:ok, %{type: type, publisher: publisher, name: name, version: version}} ->
+            {:ok, %{kind: kind, publisher: publisher, name: name, version: version}} ->
               [
                 Prima.ComponentRef.to_string(%Prima.ComponentRef{
-                  type: type,
+                  kind: kind,
                   namespace: publisher,
                   name: name,
                   version: version
@@ -240,15 +240,15 @@ defmodule PrismWeb.BuildsLive do
       <div :if={!@loading} class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <!-- Build form -->
         <.card>
-          <h3 class="text-sm font-medium text-gray-400 mb-4">Compile Component</h3>
+          <h3 class="text-sm font-medium text-gray-400 mb-4">Build an Entry</h3>
           <form phx-submit="compile" class="space-y-4">
             <div>
-              <label class="block text-xs text-gray-500 uppercase mb-1">Component Reference</label>
+              <label class="block text-xs text-gray-500 uppercase mb-1">Entry Reference</label>
               <select
                 name="reference"
                 class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 text-sm text-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
               >
-                <option value="" selected={@reference == ""}>Select a component...</option>
+                <option value="" selected={@reference == ""}>Select an entry...</option>
                 <option :for={ref <- @components} value={ref} selected={@reference == ref}>
                   {ref}
                 </option>

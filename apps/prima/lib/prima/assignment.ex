@@ -42,26 +42,23 @@ defmodule Prima.Assignment do
       `Prima.Authority.from_wire/1` must accept. The encoding carries no
       null: a key whose value is nil is omitted at any depth, so a
       verified assignment's authority lacks those keys.
-    * `component` — its `ref` (a canonical component reference,
-      `Prima.ComponentRef`, of its `type`), its `type` (one of
-      `Prima.ComponentRef.valid_types/0`), the `digest` of its artifact, the
-      `declared_needs` its manifest names (at most 256, each a manifest need
-      name: a lowercase letter, then up to 31 lowercase letters, digits,
-      `_` or `-`), and its `activation_digest` (nil when it has none).
-    * `input_digest` — `Prima.Digest.sha256/1` of the input bytes, which
-      travel beside the assignment.
+    * `component` — the reagent it runs: its `ref` (a canonical reagent
+      reference, `r:`, `Prima.ComponentRef`), the `digest` of its
+      artifact, the `declared_needs` its manifest names (at most 256, each
+      a manifest need name: a lowercase letter, then up to 31 lowercase
+      letters, digits, `_` or `-`), and its `activation_digest` (nil when
+      it has none).
+    * `input_digest` — `Prima.Digest.sha256/1` of the input bytes, the
+      call document (`Prima.Call`), which travel beside the assignment.
     * `timeout_ms` — the run's timeout; `deadline` — its subtree's deadline;
       `lease_until` — when its lease expires.
-    * `intercepted` — the `tool.action` names the catalog annotates
-      `host: :intercepted`, which a formula's host runs rather than the
-      catalog: at most 256, each at most 256 bytes.
 
   Times are Unix milliseconds. Every integer is at most 2^53 − 1, the
   greatest every JSON reader holds exactly and the bound the runner's
   control and relay wires hold theirs to (`Prima.RunnerControl`,
-  `Prima.RunnerRelay`); one past it is refused. Identifiers and component references are 1
-  to 256 bytes of printable ASCII without spaces, and digests are `sha256:`
-  followed by 64 lowercase hex digits.
+  `Prima.RunnerRelay`); one past it is refused. Identifiers and the
+  reagent's reference are 1 to 256 bytes of printable ASCII without
+  spaces, and digests are `sha256:` followed by 64 lowercase hex digits.
 
   ## Verifying
 
@@ -111,8 +108,7 @@ defmodule Prima.Assignment do
     :input_digest,
     :timeout_ms,
     :deadline,
-    :lease_until,
-    :intercepted
+    :lease_until
   ]
   defstruct @enforce_keys ++ [v: 1, parent_execution_id: nil, step: nil, host_url: nil]
 
@@ -123,7 +119,6 @@ defmodule Prima.Assignment do
 
   @type component :: %{
           ref: String.t(),
-          type: String.t(),
           digest: String.t(),
           declared_needs: [String.t()],
           activation_digest: String.t() | nil
@@ -151,8 +146,7 @@ defmodule Prima.Assignment do
           input_digest: String.t(),
           timeout_ms: pos_integer(),
           deadline: time(),
-          lease_until: time(),
-          intercepted: [String.t()]
+          lease_until: time()
         }
 
   @typedoc "A signed assignment."
@@ -182,15 +176,13 @@ defmodule Prima.Assignment do
     input_digest: :digest,
     timeout_ms: :pos_integer,
     deadline: :time,
-    lease_until: :time,
-    intercepted: :intercepted
+    lease_until: :time
   ]
   @wire_keys Enum.map(@fields, fn {name, _type} -> Atom.to_string(name) end)
-  @component_keys ~w(ref type digest declared_needs activation_digest)
+  @component_keys ~w(ref digest declared_needs activation_digest)
 
   @id ~r/\A[\x21-\x7E]{1,256}\z/
   @digest ~r/\Asha256:[0-9a-f]{64}\z/
-  @tool_action ~r/\A(?=.{3,256}\z)[a-z0-9_-]+\.[a-z0-9_-]+\z/
   @need ~r/\A[a-z][a-z0-9_-]{0,31}\z/
   @max_list 256
 
@@ -304,8 +296,8 @@ defmodule Prima.Assignment do
   defp write(:step, %{id: id, generation: generation}),
     do: %{"id" => id, "generation" => generation}
 
-  defp write(:component, %{ref: ref, type: type, digest: digest, declared_needs: needs} = c) do
-    %{"ref" => ref, "type" => type, "digest" => digest, "declared_needs" => needs}
+  defp write(:component, %{ref: ref, digest: digest, declared_needs: needs} = c) do
+    %{"ref" => ref, "digest" => digest, "declared_needs" => needs}
     |> without_nil_member("activation_digest", Map.get(c, :activation_digest))
   end
 
@@ -391,8 +383,7 @@ defmodule Prima.Assignment do
   defp read(:component, %{"ref" => ref, "declared_needs" => needs} = component)
        when is_binary(ref) and is_list(needs) and length(needs) <= @max_list do
     with [] <- Map.keys(component) -- @component_keys,
-         true <- Map.get(component, "type") in Prima.ComponentRef.valid_types(),
-         true <- canonical_ref?(ref, component["type"]),
+         true <- canonical_ref?(ref),
          {:ok, digest} <- read(:digest, Map.get(component, "digest")),
          true <- Enum.all?(needs, &(is_binary(&1) and Regex.match?(@need, &1))),
          {:ok, activation_digest} <-
@@ -400,7 +391,6 @@ defmodule Prima.Assignment do
       {:ok,
        %{
          ref: ref,
-         type: component["type"],
          digest: digest,
          declared_needs: needs,
          activation_digest: activation_digest
@@ -410,21 +400,15 @@ defmodule Prima.Assignment do
     end
   end
 
-  defp read(:intercepted, names) when is_list(names) and length(names) <= @max_list do
-    if Enum.all?(names, &(is_binary(&1) and Regex.match?(@tool_action, &1))),
-      do: {:ok, names},
-      else: :error
-  end
-
   defp read(_type, _value), do: :error
 
   defp matching(regex, value), do: if(Regex.match?(regex, value), do: {:ok, value}, else: :error)
 
-  # A reference names its component once, as `Prima.ComponentRef` spells it,
-  # and of the type the assignment gives.
-  defp canonical_ref?(ref, type) do
+  # A reference names its reagent once, as `Prima.ComponentRef` spells it:
+  # an assignment runs a reagent, never a tincture or a grant source.
+  defp canonical_ref?(ref) do
     with true <- Regex.match?(@id, ref),
-         {:ok, %Prima.ComponentRef{type: ^type} = parsed} <- Prima.ComponentRef.parse(ref) do
+         {:ok, %Prima.ComponentRef{kind: "r"} = parsed} <- Prima.ComponentRef.parse(ref) do
       Prima.ComponentRef.to_string(parsed) == ref
     else
       _ -> false

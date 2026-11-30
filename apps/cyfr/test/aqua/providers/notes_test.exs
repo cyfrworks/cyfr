@@ -75,7 +75,7 @@ defmodule Aqua.Providers.NotesTest do
   # A chain authority granting exactly `pairs`, the shape the consent blob
   # mints from a manifest's `caps.tools`.
   defp granting(pairs) do
-    node = "formula:local.assistant"
+    node = "r:local.assistant"
     tools = pairs |> Enum.map(fn {tool, action} -> "#{tool}.#{action}" end) |> Enum.sort()
 
     {:ok, blob} =
@@ -323,7 +323,7 @@ defmodule Aqua.Providers.NotesTest do
     assert String.starts_with?(execution, "exec_")
     assert bare_by == ctx.user_id
 
-    # The same formula started by a key or a schedule is refused inside the
+    # The same reagent started by a key or a schedule is refused inside the
     # chain exactly as it is at the door — the call was a session's.
     for method <- [:api_key, :scheduled] do
       assert {:error,
@@ -475,7 +475,6 @@ defmodule Aqua.Providers.NotesTest do
           reference: "agent:local.aqua",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "agent",
           kind: "turn",
           turn_id: turn.id,
           origin: :interactive

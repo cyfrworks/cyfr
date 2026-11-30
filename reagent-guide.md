@@ -1,0 +1,1490 @@
+# Reagent Guide
+
+Build, test and run reagents for CYFR. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it. It is a WebAssembly component built with plain Cargo for `wasm32-wasip2`, on the [Component Model](https://component-model.bytecodealliance.org/) and its native async: it exports typed functions of its own, and imports only what CYFR offers it, the world `cyfr:host`. Agents, tinctures and the command line call its functions with JSON, which CYFR translates at the runner; another reagent calls them typed. An entry is anything in the Compendium: a reagent or a tincture. The Compendium is the catalogue of everything you can run or open here. An entry's name begins with its kind: r: for a reagent, t: for a tincture. For tinctures, see the [Tincture Reference](tincture-guide.md): A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it. A canvas is the tincture beneath the others: your desktop page. Aqua's own tree, with its scrolls, follows the entries' model ([Shipped Entries and Upgrades](#shipped-entries-and-upgrades)): A scroll is a set of written instructions Aqua follows.
+
+---
+
+## Quick Reference
+
+| Prereq | Install |
+|--------|---------|
+| Rust with the `wasm32-wasip2` target | `rustup target add wasm32-wasip2` |
+| `wasm-tools` 1.263.0, the version CYFR validates with | `cargo install wasm-tools@1.263.0` |
+
+**Language**: Rust, built with plain Cargo for `wasm32-wasip2` and [wit-bindgen](https://github.com/bytecodealliance/wit-bindgen) 0.63.0 with its `async` feature. Rust is the one language CYFR builds reagents in.
+
+```
+your-project/
+├── wit/                   # CYFR's WIT, cyfr:host@1.0.0: what CYFR offers a reagent
+│   └── host.wit
+└── data/                  # Runtime state — cyfr.db plus every athanor's storage
+    └── athanors/{athanor_id}/
+        ├── entries/       # The athanor's entries, by publisher, kind, name and version
+        │   └── local/
+        │       ├── r/     #   name/version/reagent.wasm + cyfr-manifest.json + wit/ + src/
+        │       └── t/     #   name/version/index.html + cyfr-manifest.json (+ React/Vite source if using build)
+        ├── aqua/          # The athanor's Aqua: the soul, its crew, its packs of scrolls
+        ├── threads/       # Chat attachment files
+        ├── notes/         # What was kept out of a thread — host-only, never a guest scope
+        ├── payloads/      # Retained execution inputs and results — host-only, by digest
+        ├── staging/       # Content staged for a fenced publication — host-only, by digest
+        ├── objects/       # Each guest object's generations — host-only, read through its row
+        └── data/          # Files reagents store — their `data/` scope, and yours
+```
+
+Every folder is laid when the athanor is provisioned. The Files page in the
+console, and the `file` tool behind it, show this tree by tier: `data/` is
+open, `entries/` and `aqua/` are shaped, `threads/` is read and
+deleted there, `notes/` is read-only there, and `payloads/`, `staging/` and `objects/`
+are the server's own and have no name on the page. Inside `entries/` and
+`aqua/`, the server keeps every unit's revisions in a `.staging/` folder the
+page never lists; a write, edit or delete there is refused, and a unit is
+changed or removed at its own path.
+
+Each reagent version directory (note the double `src/` — Cargo's standard layout inside the Cargo project root):
+```
+data/athanors/{athanor_id}/entries/local/r/my-api/0.1.0/
+├── cyfr-manifest.json
+├── reagent.wasm           # Built binary
+├── wit/                   # The WIT the build read, registered with the binary — build output: edit src/wit/
+│   ├── world.wit
+│   └── deps/cyfr-host/host.wit
+└── src/                   # Cargo project root
+    ├── Cargo.toml
+    ├── Cargo.lock
+    ├── src/               # Rust source (standard Cargo layout)
+    │   └── lib.rs
+    └── wit/
+        ├── world.wit      # Your reagent's world: what it exports, and cyfr:host
+        └── deps/
+            └── cyfr-host/
+                └── host.wit
+```
+
+**References**: `kind:publisher.name` (versionless, preferred) or `kind:publisher.name:version` (pinned). The kind is one letter and the only spelling: `r` for a reagent, `t` for a tincture; `s` is kept for scrolls and refused until scrolls are entries. Examples: `r:local.openai`, `r:alice.weather:1.2.0`, `t:local.canvas`. The publisher is split from the name at the last dot, so a publisher may be a domain (`r:example.com.weather`) and a name has no dot. A reagent and a tincture may share a name: `t:alice.weather` and `r:alice.weather` are two entries, a page and its backend. A versionless reference resolves to the newest installed version and is preferred for runs and grants — a versionless consent covers every release of the line. Use a pinned reference for `cyfr build compile` and when you need reproducibility. The publisher must match the directory under `data/athanors/{athanor}/entries/`.
+
+---
+
+## What a Reagent Is
+
+There is one kind of WebAssembly unit, the reagent. What it may do is decided by its grant, never by a kind: a reagent that calls the web, holds a key, stores files, asks its person, runs other reagents and calls CYFR's tools is the same kind as one that only computes. The world `cyfr:host/reagent@1.0.0` holds everything CYFR offers, and a reagent's own world includes it; only the functions it uses become its imports.
+
+| Interface | What it offers | Shown in |
+|---|---|---|
+| `cyfr:host/http` | HTTP requests under the grant, a credential attached by CYFR | [`cyfr:host/http`](#cyfrhosthttp--send) |
+| `cyfr:host/storage` | Files under the granted paths | [`cyfr:host/storage`](#cyfrhoststorage--files) |
+| `cyfr:host/secrets` | A credential's field, or an OAuth token, the grant discloses | [`cyfr:host/secrets`](#cyfrhostsecrets--get-and-token) |
+| `cyfr:host/events` | Events on the run's stream | [`cyfr:host/events`](#cyfrhostevents--emit) |
+| `cyfr:host/ask` | Asking a person before an action that cannot be undone | [`cyfr:host/ask`](#cyfrhostask--asking-before-an-action) |
+| `cyfr:host/invoke` | Other reagents, and CYFR's catalog tools | [`cyfr:host/invoke`](#cyfrhostinvoke--children-and-tools) |
+| `cyfr:host/clock` | Waiting | [`cyfr:host/clock`](#cyfrhostclock--sleep) |
+
+**A reagent exports its own interfaces.** CYFR reads none of them: its runtime, registry and publish checks know nothing of what a reagent offers its callers. A function is named by its **canonical name**: the exported interface's name as the component gives it, `#`, and the function, as `api#forecast` for a plain-named export or `model:chat/chat@1.0.0#chat` for a qualified one; a function the world exports itself is named by its own name. Two interfaces may both export `read`. A canonical name is at most 512 bytes.
+
+**Every import is async.** Each waits on CYFR, the relay or time, and a reagent awaits several at once with the Component Model's own async calls (`futures::join!`, `join_all`, `select`), with no task map or handle to poll. A run holds at most 16 calls in flight, 4 of them HTTP requests; the next is refused (see [The run's host budget](#the-runs-host-budget)).
+
+**A reagent's result completes its run.** CYFR stores what a function returns and hands it back, and does not read it to class, badge or count the run: an `err` case is the reagent's result, as much as an `ok`. Only CYFR's own errors fail a run: a build that fails, a trap, a timeout, a bound, a refusal by CYFR. An agent receives `completed` and the result's JSON form, `{"err": …}` included; a page's `cyfr.invoke` resolves with it; a parent reagent receives it as `ok`. A run that broke shows failed, with CYFR's error.
+
+### The JSON form
+
+A JSON caller (an agent's `execution.run`, a page's `cyfr.invoke`, `cyfr run`, a schedule, a feed, a webhook) calls a function with its arguments as a JSON object keyed by parameter name, and receives the result in its JSON form. CYFR converts both ways at the runner and refuses a misfit with its path, before the reagent runs. Names are WIT's own spelling: kebab-case, with a `%` escape dropped.
+
+| WIT | JSON |
+|---|---|
+| `bool` | `true`, `false` |
+| `s8` to `s32`, `u8` to `u32` | an integer in range; `1.0` and `1e3` refused |
+| `s64`, `u64` | an exact integer across the type's range, both ways. A page's JavaScript reads a value beyond 2^53 as the nearest double |
+| `f32`, `f64` | a number read correctly rounded; `"NaN"`, `"Infinity"`, `"-Infinity"`; `-0.0` keeps its sign, and the integer spelling `-0` reads as 0 |
+| `char`, `string` | a string; a char is one scalar |
+| `list<u8>` | a padded base64 string |
+| `list<T>`, `tuple` | an array; a tuple of its exact length |
+| `record` | an object of its fields; an unknown field is refused; an `option` field may be left out; on output every field is written, none as `null` |
+| `variant`, `result` | `"case"` for a case with no value, `{"case": value}` for one with |
+| `enum` | `"case"` |
+| `flags` | an array of names in declared order, no repeat |
+| `option<T>` | `null` or T's form |
+| an option inside an option | none is `null`; some is `{"some": <inner>}` |
+| `resource`, `own`, `borrow`, `stream`, `future`, `error-context` | no JSON form: such a function is listed without a schema, refused from JSON, and callable from another reagent |
+| parameters | an object keyed by name; an `option` parameter may be left out; the result in its form, `null` when there is none |
+
+A JSON text entering CYFR is read strictly: a member repeated in any object is refused, and so are a finite number past a float's range and base64 that hides set bits. `entry inspect` (the `entry` tool's `inspect`) lists each function with its docs and the JSON Schema of its arguments and result, derived from its types; nothing else derives a schema.
+
+**Bytes.** A `list<u8>` costs about 98 bytes of the runner's memory per byte on its way in, so a JSON caller can hand a function about 250 KiB of `list<u8>` (255,922 bytes) and receive about 130 KiB (132,058 elements) back. A function that moves larger files for JSON callers takes and returns them as padded base64 in a `string`, which crosses as one value: the shipped files and http reagents do. A reagent calling another reagent typed pays no such cost.
+
+---
+
+## Build a Reagent
+
+### Scaffold with `cyfr new`
+
+The fastest way to start is `cyfr new`, which creates the version directory, the manifest, the crate's `Cargo.toml`, its world with `cyfr:host` under `wit/deps/`, and a starter `lib.rs`:
+
+```bash
+cyfr new reagent my-api
+cyfr new tincture stock-dashboard                    # vanilla HTML/JS/CSS
+cyfr new tincture stock-dashboard --template react   # React + Vite (requires build step)
+```
+
+This creates everything under `data/athanors/{athanor}/entries/local/{kind}/{name}/0.1.0/` (the `entry` tool's `create`, with `kind` `r` or `t`). Use `--version` to override the default version. A vanilla tincture gets `index.html`, `app.js`, `style.css`; a React tincture gets `package.json`, `tsconfig.json`, `vite.config.ts`, `src/App.tsx`, and a manifest with a `build` field. A reagent gets `cyfr-manifest.json` and its crate: `src/Cargo.toml`, `src/src/lib.rs`, CYFR's WIT under `src/wit/deps/cyfr-host/`, and `src/wit/world.wit`, whose world exports one plain-named interface with one example function, `api#greet`:
+
+```wit
+package local:reagent;
+
+world reagent {
+    include cyfr:host/reagent@1.0.0;
+
+    /// What this reagent does. Each function's doc comment is the
+    /// description its callers read, and its types are the arguments a
+    /// JSON caller sends.
+    export api: interface {
+        /// Greet `name`.
+        greet: func(name: string) -> string;
+    }
+}
+```
+
+It runs as built: `cyfr run r:local.my-api api#greet --args '{"name": "world"}'` answers `"Hello, world!"`.
+
+You can also set up the directory by hand — the sections below describe each file.
+
+### Cargo.toml
+
+Every reagent starts from this one `Cargo.toml`, which `cyfr new` writes:
+
+```toml
+[package]
+name = "cyfr-reagent"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = { version = "=0.63.0", default-features = false, features = ["macros", "realloc", "async", "std"] }
+futures = "0.3.31"
+serde_json = "1.0"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+```
+
+It names no world: `src/lib.rs` does, in `wit_bindgen::generate!`. wit-bindgen's `async` feature generates the Component Model's native async calls, and `futures` joins them. A crate may add dependencies of its own (the shipped http reagent adds `htmd` and `base64`), each pinned by its `Cargo.lock`. The builder uses a crate's own `Cargo.toml`, and this template only when the source carries none.
+
+### The World
+
+`src/wit/world.wit` says what your reagent exports, and includes `cyfr:host` for what it imports. Its doc comments are what a caller reads: every reagent version carries its WIT folder, `entry inspect` shows each function's comment as its description, and registration refuses a folder whose exported types differ from the binary's. An optional parameter's default is your reagent's own, so say it in the comment.
+
+```wit
+package local:weather@0.1.0;
+
+world reagent {
+    include cyfr:host/reagent@1.0.0;
+
+    /// Forecasts from the Example weather service.
+    export api: interface {
+        record forecast {
+            city: string,
+            high-c: f64,
+            low-c: f64,
+            summary: string,
+        }
+
+        /// Why a forecast was not given.
+        variant failure {
+            /// The service knows no such city.
+            unknown-city,
+            /// The service answered with a status outside 200 to 299.
+            status(u16),
+            /// CYFR refused or failed the request; the sentence says why.
+            unreachable(string),
+        }
+
+        /// The forecast for a city, `days` ahead (1 when none is given).
+        forecast: async func(city: string, days: option<u32>) -> result<forecast, failure>;
+
+        /// A city's name as the service spells it.
+        normalize: func(city: string) -> string;
+    }
+}
+```
+
+`cyfr:host` itself is `wit/host.wit` in this repository, and each crate keeps a copy under `src/wit/deps/cyfr-host/host.wit`; `cyfr new` and the builder write that copy. A world that includes it but calls no import imports nothing of it. A function may be `async func` or `func`: an `async func` may await CYFR's imports, a `func` only computes.
+
+> **WIT-to-Rust naming**: kebab-case becomes snake_case (`high-c` → `high_c`, `read-text` → `read_text`), and a type becomes CamelCase (`unknown-city` → `UnknownCity`). An `async func` is an `async fn` in Rust.
+
+### Minimal `lib.rs`
+
+```rust
+wit_bindgen::generate!({ path: "wit", world: "reagent", generate_all });
+
+mod weather; // the service's calls, below
+
+use exports::api::{Failure, Forecast, Guest};
+
+struct Reagent;
+
+impl Guest for Reagent {
+    async fn forecast(city: String, days: Option<u32>) -> Result<Forecast, Failure> {
+        weather::forecast(&city, days.unwrap_or(1)).await
+    }
+
+    fn normalize(city: String) -> String {
+        city.trim().to_lowercase()
+    }
+}
+
+export!(Reagent);
+```
+
+`wit_bindgen::generate!` reads `src/wit/` and its `deps/` at compile time and generates the world's bindings in place: nothing is generated into the source tree. `generate_all` generates the interfaces of `cyfr:host`, which the world includes from another package. CYFR's imports are `cyfr::host::{http, storage, secrets, events, ask, invoke, clock}`.
+
+A function answers whatever its type says. Return a failure as your own `err` case, never as a panic: a panic is a trap, which CYFR records as the run's error with the trap's words.
+
+### An HTTP call with an attached key
+
+```rust
+use cyfr::host::http::{self, Method, Request};
+use cyfr::host::types::Error;
+use exports::api::{Failure, Forecast};
+use wit_bindgen::StreamResult;
+
+pub async fn forecast(city: &str, days: u32) -> Result<Forecast, Failure> {
+    let request = Request {
+        method: Method::Get,
+        url: format!("https://api.example.com/v1/forecast?city={city}&days={days}"),
+        headers: vec![("accept".into(), "application/json".into())],
+        body: Vec::new(),
+        // The need whose key CYFR attaches; this reagent never holds it.
+        connection: Some("api_key".into()),
+    };
+    let response = http::send(request).await.map_err(failure_of)?;
+    if !(200..300).contains(&response.status) {
+        return Err(Failure::Status(response.status));
+    }
+    let mut body = response.body;
+    let bytes = read_to_end(&mut body, 1 << 20).await;
+    drop(body);
+    response.end.await.map_err(failure_of)?;
+    read_forecast(&bytes?) // your reading of the service's JSON
+}
+
+/// The body to its end, or none past `cap` bytes.
+async fn read_to_end(body: &mut wit_bindgen::StreamReader<u8>, cap: usize) -> Result<Vec<u8>, Failure> {
+    let mut buf = Vec::with_capacity(64 * 1024);
+    loop {
+        let (result, read) = body.read(buf).await;
+        buf = read;
+        if buf.len() > cap {
+            return Err(Failure::Unreachable("the answer is past 1 MiB".into()));
+        }
+        if !matches!(result, StreamResult::Complete(_)) {
+            return Ok(buf);
+        }
+        buf.reserve(64 * 1024);
+    }
+}
+
+fn failure_of(error: Error) -> Failure {
+    Failure::Unreachable(match error {
+        Error::Refused(r) | Error::Failed(r) => format!("{} ({})", r.message, r.kind),
+        Error::Uncertain(operation) => format!("{operation}: its answer was lost"),
+    })
+}
+```
+
+### Running children at once
+
+A reagent runs another as a child with `invoke::run`, which answers the child's result in its JSON form. Calls made together run together, and dropping a call stops its child:
+
+```rust
+use cyfr::host::invoke::{self, Child};
+use futures::future::join_all;
+use serde_json::json;
+
+/// Each source's forecast for `city`, in the order of `SOURCES`.
+async fn compare(city: &str) -> Vec<Result<String, String>> {
+    const SOURCES: [&str; 2] = ["r:alice.weather", "r:bob.forecast"];
+    let calls = SOURCES.iter().map(|reference| {
+        invoke::run(Child {
+            // As the manifest's `dependencies` names it.
+            reference: (*reference).into(),
+            function: "api#forecast".into(),
+            args: json!({"city": city}).to_string(),
+            need: None,
+            connection: None,
+        })
+    });
+    join_all(calls)
+        .await
+        .into_iter()
+        // `Ok` is the child's result as JSON text, `{"ok": …}` or `{"err": …}`
+        // for a `result`; `Err` is CYFR's: the child was refused, or its run broke.
+        .map(|answer| answer.map_err(|error| format!("{error:?}")))
+        .collect()
+}
+```
+
+To take the first of several answers, race them with `futures::future::select`: the call it drops stops its child. A child runs under the grant's edge to it, and each child and tool call holds a place in the root run's budget (`max_concurrent_tasks`) until it ends.
+
+### Build
+
+The recommended way to compile is `cyfr build compile`, which reads the source, compiles it, saves `reagent.wasm` and the crate's `wit/` folder, registers the version, and pulls any missing published dependency, in one step:
+
+```bash
+cyfr build compile r:local.my-api:0.1.0
+```
+
+A build answers `reagent.wasm`, at most its `Cargo.lock`, and the crate's `wit/**/*.wit` files; nothing else leaves the build. A reagent's first build resolves its crates and saves the `Cargo.lock` it wrote beside the source; every later build runs `--locked` against it, so a dependency the lock does not cover is refused with cargo's message. After adding or changing a dependency, compile once with `--resolve` (the `build` tool's `resolve: true`) to resolve afresh and keep the new lock:
+
+```bash
+cyfr build compile --resolve r:local.my-api:0.1.0
+```
+
+**Manual build**: `cargo build --release --target wasm32-wasip2` from the `src/` directory, then `cp target/wasm32-wasip2/release/*.wasm ../reagent.wasm`, copy `src/wit/` to `../wit/`, `cargo clean`, and `cyfr register`.
+
+**Registration** checks the binary and its WIT together. `wasm-tools component wit` reads both; the binary decides which functions exist, and the folder's world whose exports have the binary's names must match it function by function. A version with no `wit/` folder, or one whose world does not describe the component, is refused (`wit_mismatch`); a folder wasm-tools cannot read is refused (`wit_invalid`); a component whose names do not read whole is refused (`component_unreadable`). The version's `wit/` is the build's output: a hand edit there is refused, so edit `src/wit/` and build again.
+
+---
+
+## Manifest (`cyfr-manifest.json`)
+
+The manifest is the entry's machine-readable contract. Its kind comes from its blocks: a `tincture` block makes it a tincture, and a manifest without one is a reagent's. `needs` and `caps` are the reagent's *ask* — rendered on the consent sheet when an operator grants it (on the Compendium page, a page of the dev view: Settings, Preferences, Mode, open it and choose **Grant access**). A name-level `<ref>` grants what the newest installed version asks for; one pinned to an installed version, what that version asks for. What the reagent exports is in its WIT, never in its manifest.
+
+### Field Reference
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `name` | string | Yes | The entry's name — must match the directory it lives under |
+| `version` | string | Yes | Semver version — must match the version directory |
+| `publisher` | string | No | Publisher identifier — defaults to `"local"`; when present it must MATCH the directory the entry lives under (a disagreeing manifest is refused) |
+| `description` | string | Yes | Human-readable summary |
+| `needs` | object | If it uses credentials or runs another reagent | Named roles the operator satisfies with vault entries, or reagents it runs (see below) |
+| `caps` | object | If it reaches anything | The declared capability ask: egress, storage, tools, limits (see below) |
+| `tincture` | object | Tinctures | Frontend config: `entry`, `icon`, `tagline`, `public`, `build`, `frame`, `streams`, `actions`, `connect`, `media`. A manifest with this block is a tincture's |
+| `examples` | object | Recommended | Copy-pasteable calls, keyed by canonical function name (see below) |
+| `defaults` | object | Optional | Vendor-recommended defaults baked into the manifest (see below) |
+| `dependencies` | object | If it runs other reagents | Static and dynamic dependency declarations |
+| `license` | string | Optional | SPDX identifier for the entry's own code |
+| `tags` | array | Optional | Free-form discovery tags shown in search |
+| `category` | string | Optional | Registry category for browsing |
+| `forked_from` | string | Optional | The reference this entry was forked from (`entry.fork` stamps it) |
+| `agent` | object | Agents | An Aqua agent's projected consent shape: its `brain` (a reagent's reference at its name) and `model`; its tools, and the provider's own search as `native_search`, are in `caps.tools`. A manifest with this block and a `tincture` block is refused |
+| `provides` | object | Optional | Public configuration for a need of a dependency: keyed by a `dependencies.static` reference, then the dependency's need name, each a `destination` and string `values` (at most 4 KiB). The consent shows that need as satisfied by the publisher |
+| `results` | object | Optional | The shape of what each function answers, keyed by its canonical name (at most 64), in the shape grammar: `string`, `number`, `integer`, `boolean`, `time`, `enum`, `list`, `object` and `json`, any of them `nullable`. `results[function]` describes the function's result in its JSON form, and a feed accepts only a result that matches. A feed's binding copies the shape when it is bound; it decides nothing a consent covers and is not part of the release digest |
+| `asks` | object[] | Optional | The actions the reagent asks its person about before doing them, each exactly a `name` (lowercase letters, digits and underscores, starting with a letter, at most 64 characters, once in the list) and a `title` that finishes the card's "… is trying to use <reagent> to …" and the page's "<reagent> wants to …" (Unicode letters, digits, spaces and hyphens, not blank, at most 80 characters); at most 16. Valid on a reagent only, even when empty. The consent shows them as what the developer says the reagent asks before doing: nothing checks that it does |
+
+Every key is in this table, and an unknown key is refused where the manifest is registered or published.
+
+### `needs` Section
+
+Named roles the reagent asks the operator to satisfy with **vault entries**. Two vocabularies meet only at consent: the developer names *roles* (`api_key`, `google`, `source`, `dest`), the operator names *credentials*, and the consent maps them — a reagent never writes or learns a vault entry name.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| (key) | string | Yes | The need name — the slot the operator binds a vault entry to. Lowercase, matching `^[a-z][a-z0-9_-]{0,31}$` |
+| `type` | string | Yes | `kind:qualifier` — kind is a credential kind (`api_key`, `oauth`, `bundle`) or `reagent` for a need that names a reagent the reagent runs |
+| `reason` | string | Yes | Prose the operator sees on the consent sheet instead of your key names |
+| `fields` | string[] | No | The names your reagent reads the credential under: exactly one for an attached API key or bundle, which CYFR attaches; for a disclosed need, the names your binary passes to `cyfr:host/secrets.get`. The person's entry need not use these names: the grant maps each to one of the entry's fields, by itself when the names are equal or both sides hold one field, otherwise as the person chooses |
+| `scopes` | string[] | OAuth only | OAuth scopes the grant must cover. Only valid on `oauth:*` types |
+| `required` | bool | No | Default `true`. Optional needs may be left unbound |
+| `attach` | object | No | How CYFR attaches the value: `in` (`header` or `query`), `name`, and `template` with `{value}` exactly once. An OAuth rule without a template uses `Authorization: Bearer {value}` |
+| `hosts` | string[] | Credential needs | The hosts the credential is sent to, exact or `*.` plus a hostname, within `caps.egress.domains`. Required on an `api_key`, `oauth` or `bundle` need. They decide which vault entries are offered for the need: an entry of its kind whose destination covers every host (and every path the need declares), whatever its name or label. They also prefill a new entry's destination |
+| `paths` | string[] | No | Destination path prefixes beginning with `/`. An entry is offered when each falls under one of its paths; they also prefill a new entry's destination |
+| `disclose` | bool | No | Default `false`; `true` asks to read the material as well. A need without `attach` is disclose-only and takes a disclosed entry alone |
+
+```json
+"needs": {
+  "api_key": {
+    "type": "api_key:openai.com",
+    "reason": "to call the OpenAI API with your key",
+    "fields": ["OPENAI_API_KEY"],
+    "attach": {"in": "header", "name": "Authorization", "template": "Bearer {value}"},
+    "hosts": ["api.openai.com"],
+    "required": true
+  }
+}
+```
+
+An OAuth need declares the provider, its scopes and the hosts the token is sent to (`"type": "oauth:google"`, `"scopes": [...]`, `"hosts": [...]`, no `fields`) — provider endpoints and OAuth client credentials are operator-side. See [Needs & the Vault](#needs--the-vault).
+
+### `caps` Section
+
+The declared capability **ask**. `caps` is never applied by itself — it is rendered on the consent sheet and becomes effective capability only when a human commits a consent (`effective = ask ∩ operator choices ∩ platform ceiling`). Declaring more here widens what the operator is *asked* for, never what the reagent *gets*.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `egress.domains` | string[] | Domains reachable via HTTP — exact (`"api.stripe.com"`) or wildcard (`"*.stripe.com"`) |
+| `egress.methods` | string[] | HTTP methods (e.g. `["GET", "POST"]`) |
+| `egress.schemes` | string[] | URL schemes. Omitted = `["https"]` at consent |
+| `egress.private_ips` | string[] | Private IPs/CIDRs to reach (SSRF exception; `169.254.0.0/16` always blocked) |
+| `storage.paths` | string[] | Storage paths for `cyfr:host/storage`. `"data/"` is the reagent-private scope and the default choice; `"entries/"` reaches the athanor's real entry trees (a write edits a file of an existing version directory in place, in its current revision, against the storage cap; a version directory is made by scaffold, pull, fork or publish, never by a write) — grant it only when the reagent genuinely manages entries. Writes land only under `local/`: pulled publishers are fork-to-modify, refused at the boundary. A `local/` write grant is code-mutation power — a rewrite re-registers on the next scan and runs at the same version |
+| `storage.actions` | string[] | Storage actions (`read`, `write`, `append`, `list`, `delete`, `exists`) |
+| `tools` | string[] | Catalog tool patterns a reagent calls through `cyfr:host/invoke.tool`: `"*"`, exact (`"execution.run"`), or prefix glob (`"entry.*"`). `feed.bind`, `feed.remove`, `layout.edit`, `schedule.create` and `schedule.update` are an agent's alone, by exact name: a reagent's manifest naming one is refused, and no pattern grants them |
+| `limits.timeout` | string | A duration like `"30s"`, `"3m"` |
+| `limits.max_memory_bytes`, `.max_request_size`, `.max_response_size`, `.max_concurrent_tasks` | int | Positive integers |
+| `limits.rate_limit` | object | `{"requests": N, "window": "1m"}` |
+
+```json
+"caps": {
+  "egress": { "domains": ["api.openai.com"], "methods": ["GET", "POST"] },
+  "limits": { "timeout": "3m", "rate_limit": { "requests": 100, "window": "1m" } }
+}
+```
+
+Everything is optional and the vocabulary is closed — unknown keys are rejected at registration. Limits are suggestions under the platform ceiling; the operator can adjust them at commit. See [Capability Reference](#capability-reference) for semantics.
+
+### `examples` Section
+
+Copy-pasteable calls, keyed by a function's canonical name, at most 16 for each function. Each is an object with its `args` as the function's arguments in their JSON form, a `name`, and optionally a `description`:
+
+```json
+"examples": {
+  "api#forecast": [
+    { "name": "Tomorrow in Lisbon", "args": { "city": "Lisbon" } },
+    { "name": "Three days ahead", "description": "days counts from today", "args": { "city": "Lisbon", "days": 3 } }
+  ]
+}
+```
+
+### `defaults` Section
+
+Vendor-recommended default values baked into the manifest. Code reads these at runtime. Useful for API base URLs, protocol versions, or other configuration that most users shouldn't need to change.
+
+```json
+"defaults": {
+  "base_url": "https://api.openai.com"
+}
+```
+
+### `dependencies` Section
+
+`dependencies.static[]` — the reagents this one runs, known at build time:
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `ref` | string | Yes | The reagent's reference: `r:publisher.name` (versionless, preferred — resolves to the newest) or `r:publisher.name:version` (pinned — for CI and reproducibility) |
+| `optional` | bool | No | Default `false`. If `true`, pull warns but doesn't fail |
+| `reason` | string | No | Why this dependency is needed |
+
+Behavior: `cyfr pull` and `cyfr build compile` fetch missing published dependencies. `cyfr run` blocks if required dependencies are missing. `cyfr register` indexes them, pulls missing published ones, and warns about missing local ones. `dependencies.dynamic` names no dependency: a reagent it reaches holds no authority and is neither pulled nor consented. A reagent runs a child by the reference its `dependencies.static` names, through the grant's edge to it.
+
+**Versioning guidance:**
+
+- **Unpinned references** (`r:ns.name`) are the default. They resolve to the newest version and grants carry over across upgrades.
+- **Pinned references** (`r:ns.name:version`) are opt-in for reproducibility — use them in CI pipelines, audits, or when a specific compatible version is required.
+- A pinned reference fetches that exact version; an unpinned one resolves to the newest at pull or registration.
+
+### `results` Section
+
+`results` declares the shape of what a function answers, so a canvas can read it through a feed. Each key is a canonical function name; each value is a shape, `{"type": …}` with that type's keys and, on any type, `nullable: true` to admit `null` there:
+
+```json
+"results": {
+  "api#quote": {
+    "type": "object",
+    "fields": {
+      "symbol": {"type": "string", "max": 16},
+      "price": {"type": "number"},
+      "at": {"type": "time"}
+    },
+    "required": ["symbol", "price", "at"]
+  }
+}
+```
+
+| Type | Keys |
+|------|------|
+| `string` | `max` code points, 1 to 4096 (default 256) |
+| `number` | — |
+| `integer` | — (a float, `1.0` included, is refused) |
+| `boolean` | — |
+| `time` | — (an ISO 8601 time with its offset) |
+| `enum` | `values`, 1 to 64 distinct strings; optionally `labels`, an object naming every value and no other, each with its readable sentence of 1 to 256 characters |
+| `list` | `of`, a shape, and `max` elements, 1 to 1000 (default 100) |
+| `object` | `fields`, up to 64 names each mapped to a shape, and `required`, the names that must be present (default none); a key `fields` does not name is refused |
+| `json` | — (any JSON value) |
+
+Shapes nest at most 8 deep, and a manifest whose `results` does not hold this grammar is refused where it is registered or published. A function that returns a `result` answers `{"ok": …}` or `{"err": …}` in its JSON form, so its shape describes that object.
+
+**Binding a feed.** A reagent never binds a feed, and no manifest declares one: `feed.bind`, `feed.remove`, `layout.edit`, `schedule.create` and `schedule.update` are an agent's alone, named exactly in its `caps.tools`, a reagent's manifest naming one is refused, and no pattern (`*`, `feed.*`, `layout.*`, `schedule.*`) grants them. A feed is bound with the `feed` tool's `bind` (see the [Integration Guide](integration-guide.md)), by the person or by the assistant. It names an installed reagent, one of its functions, fixed arguments, an interval and labelled actions. Binding pins the installed version and copies its `results[function]` into the binding, and a function that declares no shape cannot be bound; the binding keeps that copy, so a changed `results` reaches a feed only when it is bound again. Each fire runs the function under the bound profile with the fixed arguments. Its result, as the run answered it, is held to the copied shape and to 64 KiB of JSON; a result that does not fit, or a run that failed, changes nothing. An accepted result is what a canvas that declares the feed by name reads.
+
+### Example Manifest
+
+```json
+{
+  "name": "weather",
+  "version": "0.1.0",
+  "publisher": "local",
+  "description": "Forecasts from the Example weather service",
+  "needs": {
+    "api_key": {
+      "type": "api_key:example.com",
+      "reason": "to call the Example weather service with your key",
+      "fields": ["EXAMPLE_API_KEY"],
+      "attach": {"in": "header", "name": "Authorization", "template": "Bearer {value}"},
+      "hosts": ["api.example.com"],
+      "required": true
+    }
+  },
+  "caps": {
+    "egress": {
+      "domains": ["api.example.com"],
+      "methods": ["GET"]
+    },
+    "limits": { "timeout": "1m" }
+  },
+  "examples": {
+    "api#forecast": [
+      { "name": "Tomorrow in Lisbon", "args": { "city": "Lisbon" } }
+    ]
+  }
+}
+```
+
+A reagent that runs others names them and the tools it calls:
+
+```json
+{
+  "name": "compare-weather",
+  "version": "0.1.0",
+  "publisher": "local",
+  "description": "Two services' forecasts side by side",
+  "caps": {
+    "tools": ["entry.search", "entry.inspect"],
+    "limits": { "timeout": "3m", "max_concurrent_tasks": 5 }
+  },
+  "dependencies": {
+    "static": [
+      { "ref": "r:alice.weather", "reason": "the first forecast" },
+      { "ref": "r:bob.forecast", "reason": "the second forecast" }
+    ]
+  }
+}
+```
+
+A reagent that only computes needs `name`, `version`, `publisher` and `description`, and nothing else.
+
+---
+
+## Host Functions
+
+Every function of `cyfr:host` is async, and every one but `ask` answers `result<T, error>`, where `error` (`cyfr:host/types`) is CYFR's account of a call that did not succeed:
+
+```wit
+record refusal {
+    kind: string,
+    message: string,
+    remediation: option<json>,
+}
+
+variant error {
+    /// Refused before anything was done.
+    refused(refusal),
+    /// Done or begun, and failed: an upstream's answer, a timeout, a bound.
+    failed(refusal),
+    /// It may have had its effect; CYFR's answer was lost.
+    uncertain(string),
+}
+```
+
+`kind` is a name from the tables below, `message` a sentence for a person, and `remediation`, where CYFR knows one, what would let the call succeed. `uncertain` names the operation that was asked; read before repeating anything it may have done. Every refusal CYFR makes is decided under the run's grant, while the run still holds its slot.
+
+The runner refuses some calls itself, before CYFR is asked:
+
+| `kind` | Cause |
+|--------|-------|
+| `posts_in_flight` | The run already has 16 calls in flight, or 4 HTTP requests |
+| `host_budget` | The room the call's answer needs will not come while the run's calls in flight hold theirs (see [The run's host budget](#the-runs-host-budget)) |
+| `request_too_large` | The call's arguments are past what the run's `max_request_size`, or one host call, allows |
+| `invalid_request` | The call's arguments do not read |
+
+### `cyfr:host/http` — `send`
+
+```wit
+record request {
+    method: method,
+    url: string,
+    headers: list<tuple<string, string>>,
+    body: list<u8>,
+    connection: option<string>,
+}
+
+record response {
+    status: u16,
+    headers: list<tuple<string, string>>,
+    body: stream<u8>,
+    end: future<result<_, error>>,
+}
+
+send: async func(request: request) -> result<response, error>;
+```
+
+`send` answers once the response's head arrives; the body is a `stream<u8>` the reagent reads as it arrives, and `end` says how it ended: whole, or why not. Dropping the body ends the reagent's reading; the request may still drain, and it keeps its place among the run's four requests until it ends. Headers are name and value pairs, in order, and a name may repeat. A body is bytes: send base64 or multipart by building those bytes yourself.
+
+Host enforces: domain allowlist, rate limits, SSRF prevention, private IP blocking, size limits.
+
+The engine resolves no name: CYFR resolves each request's host and pins the address it connects to under the run's consent, deciding every request again as it is sent, and a pin it refuses reaches the reagent as `domain_blocked` (a host outside the consent's domains, refused before it is resolved), `private_ip_blocked` (a metadata address, or a private one the consent does not grant), `dns_error` (a host that resolves to nothing) or `redirect_credentials`. The host follows no redirect: a `3xx` answer is the reagent's, and its next request to the `location` is the redirect's next hop, pinned from the request it came from; a run keeps its latest 8 redirects. A hop to another scheme or host is refused as `redirect_credentials`, since it would carry the request's credentials to another origin, and the engine never sends `Authorization` or `Cookie` across origins.
+
+`connection` optionally names a need the running reagent's consent binds.
+CYFR performs that request in the host, attaches the bound value within
+its destination and the reagent's egress, follows no redirect and masks
+the value from the answer. An attached request carries no credential
+header of its own. Without `connection`, the request is an ordinary pinned
+fetch with the headers the reagent supplied, which may carry a value built
+from a credential disclosed to it. Either way the host sets the
+headers that frame or route the request: one that the request sets
+(`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Expect`,
+`Forwarded`, `Via`, any `X-Forwarded-*`, `X-Real-IP`, `True-Client-IP` and
+the other method or target overrides) is refused as `invalid_request`,
+naming it, and the request goes to the pinned host with that host and port
+as its `Host`.
+
+**Refusal kinds:** `invalid_request|credential_header_refused|domain_blocked|method_blocked|scheme_blocked|rate_limited|timeout|private_ip_blocked|dns_error|redirect_credentials|request_too_large|response_too_large|request_failed|http_error`
+
+| `kind` | Cause |
+|--------|-------|
+| `invalid_request` | The request is malformed, or sets a header the host sets |
+| `credential_header_refused` | A request naming a `connection` carries a credential header of its own |
+| `domain_blocked`, `method_blocked`, `scheme_blocked` | The host, method or scheme is outside the grant |
+| `private_ip_blocked` | A metadata address, or a private one the grant does not allow |
+| `dns_error` | The host resolves to nothing |
+| `redirect_credentials` | A redirect's next hop goes to another scheme or host |
+| `rate_limited` | Past the grant's `rate_limit` |
+| `timeout` | No answer, or no more of it, within the run's time |
+| `request_too_large`, `response_too_large` | Past `max_request_size`, or past `max_response_size` |
+| `request_failed` | The request could not be sent: refused, TLS, the run's relay full |
+| `http_error` | A transport failure after the request was sent, or CYFR's own failure of an attached request's upstream |
+
+**Reading a stream.** A body read with a timer beside it is how the shipped model reagents batch the deltas they stream: one read stays pending across a flush, since a dropped read may already have taken bytes, and a `clock.sleep` ends a batch held through a quiet interval. A stream read is not `Unpin`, so box the pending read to keep it across turns of the loop:
+
+```rust
+use std::future::Future;
+use std::pin::{pin, Pin};
+use futures::future::{select, Either};
+use wit_bindgen::StreamReader;
+
+// One pending read that owns the body and gives it back with what it read.
+fn next_read(mut body: StreamReader<u8>) -> Pin<Box<impl Future<Output = (StreamReader<u8>, Vec<u8>)>>> {
+    Box::pin(async move {
+        let (_, chunk) = body.read(Vec::with_capacity(65_536)).await;
+        (body, chunk)
+    })
+}
+
+let mut pending = next_read(response.body);
+loop {
+    let (body, chunk) = match batch.due_in() {      // Some(ms) while a batch is held
+        None => (&mut pending).await,
+        Some(ms) => match select(&mut pending, pin!(clock::sleep(ms))).await {
+            Either::Left((read, _)) => read,
+            Either::Right(_) => { batch.flush().await; continue } // the same read stays pending
+        },
+    };
+    if chunk.is_empty() { break }
+    batch.feed(&chunk).await;
+    pending = next_read(body);
+}
+batch.flush().await;
+let ended = response.end.await;                     // how the body ended
+```
+
+### `cyfr:host/storage` — files
+
+```wit
+read: async func(path: string) -> result<list<u8>, error>;
+write: async func(path: string, contents: list<u8>) -> result<u64, error>;
+append: async func(path: string, contents: list<u8>) -> result<u64, error>;
+%list: async func(prefix: string) -> result<list<string>, error>;
+delete: async func(path: string) -> result<bool, error>;
+exists: async func(path: string) -> result<bool, error>;
+```
+
+`write` and `append` answer the bytes written; `list` the paths directly under `prefix`; `delete` whether there was a file to delete. A directory's path ends in `/`. Host enforces: the granted storage paths and actions, path safety (canonical paths only: no empty, `.` or `..` segment), scoped to `data/` or `entries/`.
+
+| `kind` | What it means |
+|---|---|
+| `storage_path_denied` | The path is outside the granted scopes, or not a path at all; or a write names a version directory that does not exist yet: "Nothing is here to write into yet: an entry is created by scaffold, pull, fork or publish, and a role, the soul or a scroll by writing its own file first" |
+| `action_denied` | The action is not one this reagent was granted |
+| `request_too_large` / `response_too_large` | The request, or what a read would answer, is past the reagent's size limits |
+| `storage_quota_exceeded` | The athanor's storage cap, or the public profile's quota, would be passed |
+| `storage_unavailable` | The scope's or the athanor's storage usage could not be read, so the write was refused; asking again later is safe |
+| `not_found` | Nothing is at the path |
+| `storage_conflict` | The write met concurrent writers to the same path and gave up; nothing was written, and asking again is safe |
+| `storage_error` | The store could not be reached, or the run no longer holds its slot |
+
+**Every `refused` and `failed` answer wrote nothing.** A `write`, `append` or `delete` that answers either left the path exactly as it was, so a reagent may retry it or give up without checking.
+
+`uncertain` is the one answer that says nothing about the store: the write was sent and its outcome was never learned — the connection failed once the request may have arrived, the store could not say what it did, or the run stopped holding its slot while the write was in flight. **Read the path back before writing it again.** A blind retry of an `append` after `uncertain` can write the bytes twice; a `write` is safe to repeat only because it replaces the object whole.
+
+`storage_conflict` is the opposite and needs no check: it is a definite loss to another writer, nothing was written, and the same call made again is the ordinary way to resolve it.
+
+> For text, lines, edits, globbing, searching and a tree, run the shipped files reagent (`r:local.files`) as a child, or call it from an agent.
+
+### `cyfr:host/secrets` — `get` and `token`
+
+```wit
+get: async func(name: string) -> result<string, error>;
+token: async func(provider: string) -> result<string, error>;
+```
+
+`get` answers a field of the bound credential. It requires a granted profile whose projection includes `name`, from an entry that permits disclosure, projected to the `fields` the need declared: each name answers the value of the entry field the grant maps it to. An attach-only entry refuses the read as `disclosure_refused`, and a field outside the projection is refused as `secret_denied`; each refusal is recorded first. Public `provides` values are also readable through `get` without a vault entry.
+
+`token` answers a current OAuth access token for `provider`. It requires an explicitly disclosed OAuth binding. The host manages client credentials, token exchange and refresh; the reagent receives only the short-lived token, masked in output. An attach-only binding instead names its connection on the request and receives no token. A bound entry with no live grant is refused as `authorization_required` (the operator re-authorizes it from the console's Vault page), and a provider the binding does not hold is refused: a consent for one provider never dispenses another's token.
+
+**Requirements**: a manifest need of type `oauth:<provider>` with the required `scopes`, and an OAuth vault entry bound to it at grant time.
+
+```rust
+let token = cyfr::host::secrets::token("google".into()).await?;
+// Use the token in an Authorization header
+```
+
+### `cyfr:host/events` — `emit`
+
+```wit
+emit: async func(event: json) -> result<_, error>;
+```
+
+Push one event, a JSON object, to the run's event stream, in call order — what a caller subscribed to the run sees as it happens. CYFR checks its size against the reagent's `max_request_size` and the run's emit budget (3000 a minute, shared by every run under its root), masks every credential the run was handed out of it, and numbers it. Success carries nothing: not the event's number on the stream, and not whether masking held part of it back. A refused event never stops the run. An event is never sent twice: a lost answer is `uncertain`, and the event is then on the stream once or not at all.
+
+The terminal lifecycle events (`execution.completed`, `execution.failed`, `execution.cancelled`, `execution.lapsed`, `execution.result_lost`) are CYFR's — don't emit these yourself. The model reagents emit the stream events of [`model:chat`](#the-model-reagents-modelchat).
+
+### `cyfr:host/ask` — asking before an action
+
+A reagent can ask its person before it does something it cannot undo, such as dropping a table, and wait for the answer. CYFR draws the question as a card above whatever the person has open. Its heading is one sentence of CYFR's around two names and your words:
+
+> *aqua* is trying to use **supabase** to delete a table and it will drop the table users in the project acme.
+
+CYFR writes who started the run by its short name in italics ("You are", "*aqua* is", "*my-board* is"), "trying to use", your reagent's name in bold, "to", "and it will" and the full stop; your action's title and this run's summary fill the rest, drawn apart from CYFR's words in a colour of their own, as plain text: CYFR reads no markup in them. Under the sentence, beside a countdown of how long the card still waits, *Details* opens to your operation in a block of its own, then who started it and your reagent by their full names with their publishers, and the time the card waits until. Asked "Allow this?", the person answers for whoever started the run, *Never*, *Just once*, *For an hour* or *Always*, or for everyone, *Always*, which asks for their passkey. Closing the card refuses once. An answer that lasts stands as a permission for that action, listed on your reagent's page, where the person can also answer before any card has appeared.
+
+**You write the prompt.** Which actions your reagent has, what each is called, when it asks and what its summary and operation say are yours to define: CYFR adds only the frame. Everything below is about writing those words well.
+
+The interface, in `cyfr:host`:
+
+```wit
+/// Ask a person before an action that cannot be undone, and wait for the
+/// answer. Only `allowed` lets the action go ahead. An ask has no
+/// `error`: an ask CYFR could not make or record, or whose answer was
+/// lost, is `none(unavailable)`.
+interface ask {
+    record request {
+        /// A name the reagent's manifest declares under `asks`.
+        action: string,
+        /// One line, at most 200 characters, that finishes the person's
+        /// card after "and it will", lower-case and with no full stop of
+        /// its own: "drop the table users in the project acme". A control
+        /// or format character refuses the request.
+        summary: string,
+        /// The exact operation, shown whole. Line breaks and tabs are
+        /// kept; any other control or format character refuses it.
+        operation: string,
+    }
+
+    enum unanswered {
+        /// Nobody can be asked for this run, and no permission covers it.
+        unattended,
+        /// The action is not declared, or the request is malformed.
+        invalid,
+        /// CYFR could not ask or record just now.
+        unavailable,
+    }
+
+    variant answer {
+        /// Allowed, by the person now or by a permission of theirs.
+        allowed,
+        /// Denied, by the person now or by a permission of theirs.
+        denied,
+        none(unanswered),
+    }
+
+    ask: async func(request: request) -> answer;
+}
+```
+
+**Which actions to declare.** Anything your reagent cannot undo. Name an action for what happens to the person's things ("delete a table"), not for the call that does it. A card interrupts the person, so ask about what matters, and nothing else. Declare each one in your manifest's [`asks`](#field-reference):
+
+```json
+"asks": [
+  { "name": "delete_table", "title": "delete a table" },
+  { "name": "delete_rows",  "title": "delete rows from a table" }
+]
+```
+
+`name` is the action's stable name; `title` finishes "… is trying to use <your reagent> to …" on the card and "<your reagent> wants to …" on your reagent's page, so it is a lower-case phrase that starts with a verb ("delete a table"). It is published with the version: it cannot change under it. The consent sheet and your reagent's page list these as what you, the developer, say the reagent asks before doing.
+
+**How to write the words.** The `summary` finishes the card's sentence after "and it will": a lower-case phrase that starts with a verb and names the thing and where it is, with no full stop of its own (the card adds one), in one line of at most 200 characters: "drop the table users in the project acme". CYFR shows it as you wrote it and rewrites nothing, so read the whole sentence aloud: "You are trying to use supabase to delete a table and it will drop the table users in the project acme." The `operation` is the exact statement or request, whole; it keeps its line breaks and tabs. Both are written at run time, and neither ever carries a secret: CYFR masks only the credentials it dispensed to the run (the card says when it did), not anything else you put there. A control or format character (a direction override, a zero-width character) in either refuses the request, `none(invalid)`.
+
+**How to tell which action an operation is.** From what your reagent alone can read: the SQL statement, the method and endpoint, an argument. When it cannot tell, ask under the harsher action.
+
+**When to ask.** Before any side effect of that operation. One answer is for one operation: ask again for the next one. A batch of one action asks once, with the whole batch as its operation, since every card interrupts the person. A batch that mixes actions is split into operations that are each described and asked, or declined. When the reagent still cannot tell what an operation is, it declines it.
+
+**What to do with the answer.** Only `allowed` lets the action go ahead. On `denied`, do nothing and say so in your result. The same on `none`: `unattended` means no person could be asked, `invalid` that the request or its action is wrong (an action your manifest does not declare, a summary of two lines), and `unavailable` that CYFR could not ask or record just now, so the operation may be tried later. Your reagent is not told whether the person or a permission answered, or for how long, so its result never says "you approved".
+
+**The clock.** `ask` waits until it is answered, and the run's timeout keeps running while the person reads: there is no separate question clock, and the card shows when the run's time ends. A reagent that asks declares a timeout long enough for a person to answer (`caps.limits.timeout`), up to the thirty-minute ceiling; the person's own settings may change it. When the run's time ends, or the run is stopped, the question ends with it and the card goes.
+
+**Answers that stand.** The person may let an answer stand, for an hour or always, for any caller or only the one that started this run. Your reagent is not told whether one stands: it asks every time, and a permission that covers the ask answers it with no card.
+
+**A run nobody can be asked for** (started by a key, a schedule or a webhook) is told `none(unattended)` at once, unless a permission of the person it acts as covers the action, which then answers `allowed` or `denied`. A webhook's run acts as no person, so nothing can be allowed for it beforehand.
+
+**Asking fast.** A run's asks are paced: past sixty a minute under one root, an ask waits its turn. Your reagent only sees a slower answer, so one that asks in a tight loop only slows itself.
+
+**How to try it.** From your reagent's page, as a person: run it and the card appears. A run started with a key is unattended, and a key cannot set a permission.
+
+**Versions.** A new version that keeps an action's name and title keeps the person's answers. A reworded title makes every allow ask again, while a deny stays; a renamed action loses its answers. When the reagent's last installed version is removed, its answers go with it: installed again, it asks again.
+
+**Who can ask.** Any reagent that declares the action under `asks`.
+
+**What CYFR does not do.** It cannot see inside your reagent: it does not check that it asks, or that the words it shows match what it does. A permission adds no reach; the grant still bounds everything the reagent can do. For a hard "never", narrow the reagent's `caps`.
+
+**A worked example.** The test reagent CYFR runs its own checks with (`tests/wasm/question_probe`). It reads a statement only when it is exactly one of two shapes, each one action, asks under that action, and runs the statement only when it is allowed; any other statement, two joined into one among them, it declines without asking.
+
+```wit
+package test:question-probe@0.1.0;
+
+/// The question probe: a reagent that asks its person before each
+/// statement it is handed (`cyfr:host/ask`), and reports each answer.
+world reagent {
+    include cyfr:host/reagent@1.0.0;
+
+    export api: interface {
+        /// What became of one statement.
+        enum outcome {
+            /// Not one of the two shapes the probe reads: nobody was asked.
+            declined,
+            /// Allowed, by the person or by a permission of theirs: the
+            /// statement counts as run.
+            allowed,
+            /// Denied, by the person or by a permission of theirs.
+            denied,
+            /// Nobody can be asked for the run, and no permission covers it.
+            unattended,
+            /// The action is not declared, or the request is malformed.
+            invalid,
+            /// CYFR could not ask or record just now.
+            unavailable,
+        }
+
+        /// One statement and what became of it.
+        record asked {
+            statement: string,
+            answer: outcome,
+        }
+
+        /// Ask about each statement on its own, in order, and run each
+        /// one allowed.
+        run: async func(statements: list<string>) -> list<asked>;
+    }
+}
+```
+
+```rust
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+//
+// question-probe: a reagent that asks its person before each statement it
+// is handed (`cyfr:host/ask`), and runs a statement only when the answer
+// is `allowed`. Its manifest declares the actions it asks about under
+// `asks`; which action a statement is, and the words the person reads, are
+// this reagent's own. It reads a statement only when it is exactly one of
+// two shapes, each one action, and declines anything else without asking.
+// It does nothing outside itself: a statement allowed is counted as done.
+// CYFR's tests run it, and the reagent guide shows it as the worked
+// example of asking.
+
+wit_bindgen::generate!({ path: "wit", world: "reagent", generate_all });
+
+use cyfr::host::ask::{ask, Answer, Request, Unanswered};
+use exports::api::{Asked, Guest, Outcome};
+
+struct Component;
+
+impl Guest for Component {
+    // Each statement is read, asked about on its own and run, in order.
+    async fn run(statements: Vec<String>) -> Vec<Asked> {
+        let mut results = Vec::with_capacity(statements.len());
+        for statement in statements {
+            let answer = run_one(&statement).await;
+            results.push(Asked { statement, answer });
+        }
+        results
+    }
+}
+
+export!(Component);
+
+// One statement the probe can tell the action of, and nothing else.
+enum Statement<'a> {
+    // `DROP TABLE <table>`
+    DropTable { table: &'a str },
+    // `DELETE FROM <table> WHERE id = <id>`
+    DeleteRow { table: &'a str, id: &'a str },
+}
+
+// Ask before one statement, and run it only when it is allowed.
+async fn run_one(statement: &str) -> Outcome {
+    // A statement of any other shape (two statements, a clause the probe
+    // does not read, a word it does not know) could be an action it would
+    // not ask about: it is declined, and nobody is asked.
+    let Some(parsed) = parse(statement) else {
+        return Outcome::Declined;
+    };
+
+    let request = match parsed {
+        Statement::DropTable { table } => Request {
+            action: "delete_table".to_string(),
+            summary: format!("drop the table {table}"),
+            operation: statement.to_string(),
+        },
+        Statement::DeleteRow { table, id } => Request {
+            action: "delete_rows".to_string(),
+            summary: format!("delete the row {id} from the table {table}"),
+            operation: statement.to_string(),
+        },
+    };
+
+    match ask(request).await {
+        // Only here may the statement run. This probe touches nothing, so
+        // running it is reporting that it was allowed.
+        Answer::Allowed => Outcome::Allowed,
+        // Denied, by the person or by a permission of theirs: do nothing.
+        Answer::Denied => Outcome::Denied,
+        // Nobody could be asked, the request or its action was wrong, or
+        // CYFR could not ask just now: do nothing, and say why.
+        Answer::None(Unanswered::Unattended) => Outcome::Unattended,
+        Answer::None(Unanswered::Invalid) => Outcome::Invalid,
+        Answer::None(Unanswered::Unavailable) => Outcome::Unavailable,
+    }
+}
+
+// The statement when it is exactly one of the two shapes, its words
+// separated by single spaces: anything more, less or else is none.
+fn parse(statement: &str) -> Option<Statement<'_>> {
+    let words: Vec<&str> = statement.split(' ').collect();
+    match words.as_slice() {
+        ["DROP", "TABLE", table] if name(table) => Some(Statement::DropTable { table }),
+        ["DELETE", "FROM", table, "WHERE", "id", "=", id] if name(table) && number(id) => {
+            Some(Statement::DeleteRow { table, id })
+        }
+        _ => None,
+    }
+}
+
+// A table's name: a lowercase letter, then lowercase letters, digits and
+// underscores, at most 63 characters.
+fn name(word: &str) -> bool {
+    let mut chars = word.chars();
+    matches!(chars.next(), Some('a'..='z'))
+        && word.len() <= 63
+        && chars.all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_'))
+}
+
+// A row's id: one to eighteen decimal digits.
+fn number(word: &str) -> bool {
+    (1..=18).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_digit())
+}
+```
+
+### `cyfr:host/invoke` — children and tools
+
+```wit
+record child {
+    /// The reagent, as the manifest's `dependencies` names it.
+    reference: string,
+    /// The function's canonical name, as `api#forecast`.
+    function: string,
+    /// The arguments, as a JSON object keyed by parameter name.
+    args: json,
+    /// The need whose edge the child runs through, when the manifest names one.
+    need: option<string>,
+    /// The account the child's own edge binds, by name; none for the edge's default.
+    connection: option<string>,
+}
+
+run: async func(child: child) -> result<json, error>;
+tool: async func(name: string, action: string, args: json) -> result<json, error>;
+```
+
+`run` runs a child and waits for its result, the JSON form of what its function returned, an `err` case included. `error` is CYFR's alone: the child was refused, or its run broke. Dropping the call stops the child. A child's events go on its own stream; its parent sees only its result. No credential travels in `args`: the child reads its own, under its own grant.
+
+`tool` calls a catalog tool the grant names (`caps.tools`), as `name` and `action`, with `args` a JSON object, and answers the tool's result. Each child and tool call takes a place in the root run's budget (`max_concurrent_tasks`) until it ends; past it, the next is refused as `resource_limit`.
+
+When a parent's run ends — completed, failed, cancelled or lapsed — every descendant still live under it ends with it and gives its place back.
+
+#### Invoke Refusal Kinds
+
+What `run` and `tool` are refused or failed with, as the refusal's `kind`:
+
+| `kind` | Cause |
+|------------|-------|
+| `invalid_request` | The call is malformed: no such function, arguments that do not fit its types (with the path), a reference that does not parse |
+| `request_too_large` | The call is past what the run's `max_request_size` allows |
+| `setup_required` | A need with no live vault entry bound — includes `remediation` field |
+| `connection_not_granted` | The call named an account (`connection`) that the reagent's edge to the dependency does not bind; the default is never used in its place. Granting that account on the edge is the fix |
+| `credential_holder` | The reagent can read its credential (disclosed to it at attach, or a token dispensed since), so it calls no reagent, itself included, and no tool |
+| `dispatch_error` | The dispatched call itself failed (a bad reference, refused by the host) |
+| `child_failed` | The child's run broke: a trap, a timeout, a bound, a refusal by CYFR. Its sentence is the child's error |
+| `resource_limit` | The root run's `max_concurrent_tasks` children and tool calls are all live, or the emit size or rate was exceeded |
+| `tool_denied` | The tool is not covered by the granted tool patterns |
+| `encoding_error` | A tool's result could not be encoded as JSON |
+
+| Case | Cause |
+|------------|-------|
+| `uncertain` | The call may have taken effect and no result says whether it did: its handler stopped once it may have acted (it crashed, exited, timed out or was cancelled), a child it ran was stopped with its work possibly still running, or the host call's answer was lost. The case names only the operation that was asked; CYFR's sentence for why goes to its log. Check before repeating it |
+
+`setup_required` refusals carry a `remediation` with machine-readable fix actions (naming the unbound need, with a `fix` pointing at `profile.plan`). A reagent can surface it to its person through `emit` or in its result.
+
+### `cyfr:host/clock` — `sleep`
+
+```wit
+sleep: async func(milliseconds: u64) -> result<_, error>;
+```
+
+Wait so many milliseconds. A run has one sleep at a time: a second while one is pending is refused as `sleep_pending`. Race a sleep against another call with `futures::future::select` to give that call a deadline of your own.
+
+### Catalog Tools
+
+A reagent calls CYFR's catalog tools through `cyfr:host/invoke.tool`, under the consent's granted tool patterns (the `caps.tools` ask, deny-by-default). Discover the tools you may call:
+
+```rust
+let tools = invoke::tool("tools".into(), "list".into(), "{}".into()).await?;
+```
+
+#### CLI → MCP Tool Reference
+
+Every CLI command has a tool equivalent that a reagent, an agent or an HTTP client can call:
+
+| CLI Command | MCP Tool | Action | Key Args |
+|---|---|---|---|
+| `cyfr run` | `execution` | `run` | `reference`, `function`, `args` |
+| `cyfr run --list` | `execution` | `list` | `status`, `limit` |
+| `cyfr run --logs` | `execution` | `logs` | `execution_id` |
+| `cyfr run --cancel` | `execution` | `cancel` | `execution_id` |
+| `cyfr build compile` | `build` | `compile` | `reference` (registers) |
+| `cyfr build validate` | `build` | `validate` | `wasm_base64` |
+| `cyfr build toolchains` | `build` | `toolchains` | — |
+| `cyfr new` | `entry` | `create` | `kind`, `name`, `version`, `template` |
+| `cyfr search` | `entry` | `search` | `query`, `kind`, `category`, `tags`, `source`, `limit` |
+| `cyfr inspect` | `entry` | `inspect` | `reference` |
+| `cyfr list` | `entry` | `list` | `kind` |
+| — | `entry` | `setup_plan` | `reference` (shows the entry's needs and whether each is bound + live) |
+| — | `tools` | `list` | `entry_ref` (optional — filters to the reagent's consented tool allowlist) |
+| `cyfr schedule list` | `schedule` | `list` | `limit` |
+| `cyfr schedule pause` | `schedule` | `pause` | `schedule_id` |
+| `cyfr schedule resume` | `schedule` | `resume` | `schedule_id` |
+| `cyfr schedule delete` | `schedule` | `delete` | `schedule_id` |
+| `cyfr profile list` | `profile` | `list` | `ref` |
+| — | `vault` | `list` / `create` / `rotate` / `rebind` / `authorize` / `revoke` / `delete` | `id`, `name`, `kind`, `fields`, `destination`, `disclose` |
+| — | `oauth` | `set_client` | `provider`, `client_id`, `client_secret` |
+| `cyfr log list` | `mcp_log` | `list` | `tool`, `status`, `limit`, `since` |
+| `cyfr log get` | `mcp_log` | `get` | `id` |
+| `cyfr log correlate` | `mcp_log` | `correlate` | `request_id` |
+
+**Notes:**
+- `build.compile` registers the reagent — no separate register step is needed.
+- Access is gated by the granted tool patterns (see [Capability Reference](#capability-reference)). The `vault` and `profile` verbs are operator surfaces — a reagent can never call them.
+- Use `entry.setup_plan` to check whether a dependency has every need bound before running it.
+
+---
+
+## The Model Reagents: `model:chat`
+
+Aqua's brains are the two model reagents that ship with every installation: `r:local.openai`, for OpenAI's API, and `r:local.openrouter`, for OpenRouter's. Aqua holds them in a fixed list and offers no other reagent as a brain. Both export one interface, `model:chat/chat@1.0.0`, which is theirs, not CYFR's: its WIT lives in the openai entry's crate (`seed/entries/local/r/openai/2.0.0/src/wit/chat.wit`) and is published in that entry's WIT folder, and CYFR's runtime, registry and publish checks read none of it. Aqua calls it by its qualified names, as any caller would, through the same JSON boundary, and so may your own reagent or agent. A reagent of yours that exports `model:chat` is an ordinary reagent: copy `chat.wit` to speak it too.
+
+The two are one crate with two builds: a Cargo feature picks the provider, and each build is its own entry and its own `reagent.wasm`. Each makes the HTTP call itself, and the key stays in the host: the reagent names its `api_key` connection on the request, and CYFR attaches the key bound on its profile. OpenAI's own models are reached with an OpenAI key; Anthropic's, Google's and xAI's through OpenRouter.
+
+The interface's three functions:
+
+```wit
+chat: async func(request: request) -> result<response, declined>;
+describe: async func(model: option<string>) -> result<description, declined>;
+models: async func() -> result<list<model>, declined>;
+```
+
+**`describe`** — what the reagent can do. Asked of no model, it answers without a key; asked of one, it adds that model's limits, from the provider's own listing where it reports them (OpenRouter, which takes the key) and from a table in the reagent otherwise (OpenAI, which knows a model only by an id the provider documents for it and its dated snapshots `<id>-YYYY-MM-DD`). A call of `model:chat/chat@1.0.0#describe`:
+
+```json
+{"model": "gpt-5.5"}
+```
+
+answers:
+
+```json
+{"ok": {
+  "provider": "openai", "tools": true, "provider-tools": ["web_search"],
+  "media-types": ["image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"],
+  "streaming": true, "default-max-tokens": 16384, "options": null,
+  "model": {"id": "gpt-5.5", "context-window": 1050000, "max-output-tokens": 128000, "max-input-tokens": null}
+}}
+```
+
+`model` carries the model's `context-window` and, where known, `max-output-tokens`, and `max-input-tokens` where the provider bounds a request's input on its own, below what the window leaves once the output is reserved; the assistant never sends a request past it. `options` declares what a caller may set per request (each a `name`, a `kind` — one of an `enum`'s values, a `string`, an `integer` or a `boolean` — and an optional `default`). A model the reagent does not know is declined `unknown-model`, and so is a model name outside the provider's id grammar — ASCII letters, digits, `.`, `_`, `-`, plus only the separators that provider's ids use, at most 128 bytes, with no `.` or `..` segment — in `describe` and `chat` alike, before any request is made. Aqua reads `model`'s `context-window` (which it requires), `max-output-tokens` and `max-input-tokens`, and `provider-tools`, `media-types`, `streaming`, `default-max-tokens` and `options` (each one's `name`, `kind` and `default`); it sizes every request against this answer, and a turn whose model cannot be described does not start.
+
+**`models`** — the models the bound key can reach:
+
+```json
+{"ok": [
+  {"id": "gpt-5.5", "name": "gpt-5.5", "context-window": null, "max-output-tokens": null},
+  {"id": "anthropic/claude-sonnet-4.6", "name": "Anthropic: Claude Sonnet 4.6", "context-window": 1000000, "max-output-tokens": 64000}
+]}
+```
+
+`context-window` and `max-output-tokens` are given where the provider reports them. Aqua's model picker is this function over each listed brain, each run with the key its own profile binds.
+
+**`chat`** — one model turn. The call's arguments:
+
+```json
+{"request": {
+  "model": "gpt-5.5",
+  "system": "You are the athanor's assistant.",
+  "messages": [
+    {"role": "user", "content": [{"text": "Read a.txt"}]},
+    {"role": "assistant", "content": [
+      {"text": "Reading it."},
+      {"tool-call": {"id": "call_1", "name": "files.read", "arguments": "{\"path\":\"a.txt\"}"}}
+    ]},
+    {"role": "tool", "content": [
+      {"tool-result": {"tool-call-id": "call_1", "name": "files.read", "content": "hello", "is-error": false}}
+    ]},
+    {"role": "user", "content": [
+      {"text": "And this?"},
+      {"image": {"media-type": "image/png", "data": "<base64>"}}
+    ]}
+  ],
+  "tools": [{"name": "files.read", "description": "Read a file",
+             "parameters": "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}"}],
+  "provider-tools": ["web_search"],
+  "max-tokens": 4096,
+  "temperature": 0.2
+}}
+```
+
+Request fields: `model`; `system`; `messages` (at least one; each a `role` — `user`, `assistant` or `tool` — and `content`, a list of at least one block: `text` in any message; `image` and `document` (`media-type`, base64 `data`, a document's optional `filename`) in a user message; `tool-call` (`id`, `name`, `arguments` as JSON text, and `provider-data` when a response carried it — send it back unchanged) in an assistant message; `tool-result` (`tool-call-id`, `name`, `content`, `is-error`) in a tool message); `tools` (`name`, `description`, `parameters` as JSON Schema text); `provider-tools` (names from `describe`, run inside the provider with no call through CYFR); `max-tokens` (at least 1; 16384 when none is given); `temperature`; `options` (settings of what `describe` declares). A free-form value of the provider's or the caller's (`arguments`, `parameters`, `provider-data`, a decline's `provider`) is a JSON document as text.
+
+**Tool schemas.** A model reagent receives each tool's `parameters` as full JSON Schema, exactly as the platform derives it: a platform tool's schema with its `action` enum narrowed to the actions the turn offers, an external MCP server's `inputSchema` as that server declares it. The platform promises no subset — any JSON Schema keyword can arrive (`anyOf`, `oneOf`, `$ref`, `additionalProperties`, `format`, nested objects and arrays). Adapting a schema to what its provider accepts is the reagent's work, done in its request mapping beside the rest of the provider's shape.
+
+The result:
+
+```json
+{"ok": {
+  "model": "gpt-5.5-2026-03-01",
+  "content": [
+    {"text": "Here is b.txt as well."},
+    {"tool-call": {"id": "call_2", "name": "files.read", "arguments": "{\"path\":\"b.txt\"}", "provider-data": null}}
+  ],
+  "stop-reason": "tool-call",
+  "usage": {"input-tokens": 1200, "output-tokens": 40, "cache-read-tokens": 1000, "cache-write-tokens": 0}
+}}
+```
+
+`stop-reason` is one of `end-turn`, `tool-call`, `max-tokens`, `content-filter`, `other`. `input-tokens` counts the whole prompt; the cache counts are the part of it the provider served from its cache or wrote to it.
+
+A response's calls are the assistant's to run, and it runs the read calls of one response beside each other. Their results reach the transcript, and the `tool` message of the next `chat`, in the order the calls completed, which need not be the order the response listed them: a `tool-result` names its call by `tool-call-id`, and that is what pairs the two, never the position.
+
+**Declined.** When the model or its provider does not answer, the reagent's result is its `err` case, `declined`: the run completes, and Aqua reads it as the model's refusal.
+
+```json
+{"err": {"kind": "rate-limited", "message": "…", "provider": "{…the provider's body…}"}}
+```
+
+`kind` is one of `invalid-request` (the request does not hold to the interface — refused before any request is made — or the provider rejected it as malformed), `secret-denied` (no key is bound for the reagent's `api_key` need), `authentication` (the provider refused the key), `rate-limited`, `overloaded`, `provider-error` (any other failure of the provider's, or CYFR's refusal of the request), `incomplete-stream` (the provider's stream ended before its closing signal, so what arrived is not the whole answer; the assistant retries it, as it does `rate-limited` and `overloaded`) or `unknown-model`. `provider` is the provider's own account, when it gave one.
+
+**Streaming.** While `chat` runs, the reagent streams the answer as events on its run's stream through `cyfr:host/events.emit`, then answers the whole response as above. Each event is a JSON object whose members are spelt as CYFR's chat grammar (`Prima.Model`) spells them (`input_tokens`, `end_turn`):
+
+| Event | Fields |
+|-------|--------|
+| `text.delta` | `text` — visible answer text, in order |
+| `tool_call.start` | `index`, `id`, `name` — the call's id is the one the response carries |
+| `tool_call.delta` | `index`, `arguments` — a fragment of the call's JSON arguments |
+| `tool_call.end` | `index` |
+| `usage` | `usage` — as in the response |
+| `stop` | `stop_reason` — as in the response |
+| `declined` | `declined` — the decline's JSON form, as the result carries it |
+
+Deltas are batched: a batch goes out when it reaches 256 bytes, when it has been held 50 ms, and before any other event. The host masks every credential the run was handed out of each event, holding back the tail of streamed text so a credential split across two deltas is masked whole, and counts every event against the run's emit budget; a refused event never stops the run. A held tail goes out when its stream ends — a call's arguments ahead of that call's `tool_call.end`, the answer's text ahead of `stop` or `declined` — so other events can pass it: a subscriber may see `usage`, or a `tool_call.start`, before the last few characters of text that were emitted ahead of it. Every text the host received is out by `stop`, or by the run's end when the reagent sends none. An emit whose answer was lost is never sent again: the reagent is answered `uncertain`, and the stream then holds that delta once or not at all. Only the whole response the reagent answers is complete. The assistant shows a chat step's `text.delta` events as the answer arrives and keeps the whole response as the step's rows; tool-call fragments are not shown.
+
+**Testing a model reagent.** `tests/fixtures/model_chat.json` holds the calls Aqua sends and the results it expects, in their JSON form. Aqua's tests read it, and so does the model crate's `cargo test --lib`, run once for each of its features: every call is accepted and answered against a scripted host, and every result reads back to the same document.
+
+## Needs & the Vault
+
+A **vault entry** is a credential the operator owns — an API key, an OAuth grant, or a credential bundle, encrypted at rest and bound to a destination. A manifest `needs` block names *roles*; the operator names *credentials*; a **consent revision** maps them. The operator creates vault entries on the Vault page and binds them in the reagent's grant sheet (on the Compendium page, open it and choose **Grant access**). A reagent never writes or learns a vault entry's name.
+
+For attachment, declare `attach` and the destination `hosts` (and optionally `paths`). An API key or bundle names the one field to attach in `fields`; an OAuth need names its token's `scopes`. Name the need as the request's `connection` with no credential header of your own. CYFR pins the request once under the reagent's egress, attaches the value in the host within the vault entry's destination, and masks it from the answer. The reagent, runner and worker service receive no attached credential. The need's hosts must also fit its egress ask; the vault entry's destination and the granted egress are independent bounds.
+
+A need without `attach`, or with `disclose: true`, asks to read the material itself: `cyfr:host/secrets.get("OPENAI_API_KEY")` returns only the `fields` its consent maps, each from the vault entry's field the grant names for it, and only from a vault entry created or rebound with `disclose: true`. A need may both attach and disclose. An attach-only vault entry refuses a read as `disclosure_refused`. A key another person shares is always attach-only, so it never meets a disclosed need. Code that reads a field reads it under an explicitly disclosed grant.
+
+A reagent may supply a dependency's public configuration in `provides`, keyed by the exact `dependencies.static` reference and then its need name. The dependency must declare a credential need with an `attach` rule. Each provided value contains a `destination` and a string `values` map. Its value names and string values together span at most 4 KiB; the destination is validated separately. The preview shows the destination and that the publisher supplies it; no vault entry is picked. Provided values are public, attached and read alike, and changing their values or destination changes the consent's shape.
+
+**A key stays with the reagent it is for.** When a reagent runs another as a child, CYFR attaches the key bound on the child's *own* profile to each request that names its `api_key` connection — the parent's consent edge to it **selects** that profile (by label, `default` unless the person picked another) rather than carrying a copy. Bind the OpenAI key once on `r:local.openai`; Aqua, and every reagent whose consent selects that profile, runs it with that key; revoke or rebind it there and every one of them follows at its next turn. A person's own reagent picks the lender on its consent sheet: the `dependency_needs` rows of `profile plan` list each dependency that needs a credential and the profiles of it that bind one, and a `selections` decision (`from` defaulting to the source, `dep`, `label`) records the choice under the commit digest. The child reads under the lending profile's own field map. The plan lists one row per dependency edge, so two roles can run one reagent with two keys under one consent. A selection that no longer resolves — the lender revoked, rebound to a differently shaped credential, or holding no key yet — refuses the child run as `setup_required` rather than lending anything else.
+
+**The credential rule**: use attachment for a private credential a request needs, and explicit disclosure only when the reagent must hold it. A reagent that can read its credential runs no other reagent, itself included, and calls no tool (`credential_holder`). Public-by-design configuration (URLs, anon keys) may travel in call arguments or a dependency's `provides`; owning both ends does not make a private key public.
+
+**OAuth**: declare a need of type `oauth:<provider>` plus the `scopes` your functions require. Add `attach` and `hosts` to have CYFR attach the token; a need without `attach` asks to receive the token under explicit disclosure. Provider endpoints live on the vault entry (operator side; `google` is a built-in preset), and the OAuth app's client credentials are operator configuration via the `oauth.set_client` action. Grants start from the operator surface — `vault.authorize` opens the browser consent and the callback completes it into a vault entry; there is no reagent-keyed flow. An attached OAuth need names its connection on the request and CYFR attaches the token. Code that calls `cyfr:host/secrets.token("<provider>")` takes an explicitly disclosed vault entry and receives short-lived access tokens. A projection narrower than the vault entry's scopes is refused.
+
+**When to use which need type:**
+- `api_key:*` — service accounts / API keys (e.g. OpenAI, Stripe). The operator pastes the value once into a vault entry.
+- `oauth:*` — user-scoped APIs that require browser consent (e.g. Gmail, Google Calendar, Slack). Host handles refresh automatically.
+- `reagent:*` — a reagent this one runs, bound through its edge.
+
+**What the typed refusals mean to you as an author:**
+- `setup_required` — a declared need has no live vault entry bound. The payload names the need (`{profile_id, node_ref, need, reason}`); surfaces render your `reason` prose and prompt the operator to grant. Nothing to fix in code — it's the operator's move.
+- `consent_required` — the reagent's declared shape (needs + caps) changed since the operator's last approval; the payload carries the shape diff. Publishing a version that asks for more never widens an existing grant — it asks again.
+
+**Anti-exfiltration**: An attached credential stays in the host and is sent only within both its destination and the reagent's granted egress. CYFR connects to the pinned address, follows no redirect with the credential and masks its value from responses and run output. Explicit disclosure hands the named fields to the reagent; its egress and storage grants then bound where it can send them. Private-address checks prevent ungranted private egress, rate limits bound requests, and output masking protects against accidental disclosure; they do not make a disclosed value invisible to the code that received it.
+
+---
+
+## Capability Reference
+
+What a reagent may do at runtime comes from its consent, not from stored policy:
+
+```
+effective capability = manifest ask (caps) ∩ operator choices ∩ platform ceiling
+```
+
+All three are frozen at consent time. Nothing applies the manifest's `caps` by itself — it is rendered on the consent sheet and a human commits every widening.
+
+### Egress (`caps.egress`)
+
+- `domains` — exact (`"api.stripe.com"`) or wildcard (`"*.stripe.com"`). Deny-by-default.
+- `methods` — HTTP methods the reagent may use.
+- `schemes` — omitted means `["https"]` at consent; declare `["https", "http"]` only if you genuinely need plain HTTP.
+- `private_ips` — individual IPs or CIDR ranges (SSRF exception for on-prem services). `169.254.0.0/16` (link-local / cloud metadata) is always blocked.
+
+### Storage (`caps.storage`)
+
+- `paths` — directory prefixes end with `/` (e.g. `"data/"`), exact files without, or `"*"`. Paths must start with `data/` or `entries/` and be canonical: no empty, `.` or `..` segment, and no spelling storage would serve under another name; a manifest naming one is refused at publish. Empty = hard deny.
+- `actions` — `read`, `write`, `append`, `list`, `delete`, `exists`; each must be asked for.
+
+### Tools (`caps.tools`)
+
+Patterns are `"*"`, exact (`"execution.run"`), or prefix globs (`"entry.*"`). Patterns expand to the concrete action list **at consent time** — a tool action added to the platform later never widens an existing consent; the operator re-grants to pick it up.
+
+> **Restricted tools** — permanently blocked for reagents even with `"tools": ["*"]`:
+> `session.*`, `key.*`, `vault.*`, `profile.*`,
+> `mcp_log.*`, `policy_log.*`, `retention.*`, `record.*` except `record.payload`, `entry.push/delete`,
+> registry identity mutation, webhook/schedule mutation, `profile.publish`,
+> `system.notify`, and MCP-server management.
+> A reagent cannot touch auth, credentials, or the consent plane.
+
+### Limits (`caps.limits`)
+
+`timeout` (a duration like `"30s"`, `"3m"`), `max_memory_bytes`, `max_request_size`, `max_response_size`, `max_concurrent_tasks` (integers), and `rate_limit` (`{"requests": N, "window": "1m"}`). These are *suggestions under the platform ceiling* — the operator can adjust them at commit, and nothing can exceed the ceiling. The timeout when unasked is `"3m"`. `max_concurrent_tasks` is the root run's budget: how many children and tool calls may be live under one root at once, the root's own included in its tree.
+
+**Memory and tables.** The engine gives a run one linear memory, which grows no further than the consented `max_memory_bytes` (64 MiB when unasked, at most the platform ceiling's 256 MiB), and at most ten tables of 20,000 elements each, in at most ten instances. A reagent that declares a second memory, more tables, or a memory or table larger than that is refused when it is instantiated: its run fails with `Component instantiation failed: ` and the engine's own words. A `memory.grow` (or `table.grow`) past the bound is refused as WebAssembly specifies: the instruction answers the guest `-1` and the run goes on, so an allocator that cannot grow fails the way its language reports an allocation failure, usually a trap (Rust's reaches `unreachable`). Such a run reads `Component call failed for <function>: `, the trap's words, and then: `Before the trap, the component asked for more memory than its 64 MiB limit and was refused, so it most likely ran out of memory.`, with the consented limit (in MiB when it is a whole number of them, in bytes otherwise). A trap with no memory growth refused at that limit, such as a panic, reads with the trap's words alone. The runner knows of the refusal, not why the reagent trapped: one that handled the `-1` and later trapped for another reason reads with that sentence too. A growth refused only by a memory's own declared maximum is the reagent's limit, not the consent's, and adds nothing.
+
+### The run's host budget
+
+Beside its own memory, a run holds what crosses between it and CYFR in the runner's memory, and that is bounded too:
+
+- **Calls in flight.** At most 16 calls at once, 4 of them HTTP requests; the next is refused `posts_in_flight`.
+- **The budget.** A run's host budget is 24 MiB, of which its calls in flight may reserve at most about 13 MiB together. An answer's room is reserved for its call: 5 MiB for a storage read, a list or a tool's answer; about 1.06 MiB for a child's result; 64 KiB otherwise. So a run holds at once 12 children, or two storage reads or tool answers; or one storage read beside three requests and one child.
+- **The waiting line.** A call whose answer's room does not fit waits in arrival order, holding its place; the first proceeds when its room fits. When no call is left to give room back and the first still does not fit, it is refused `host_budget` at once. A call the reagent drops leaves the line.
+- **Arguments.** A call's arguments are counted at its first poll and refused at once when they do not fit. A function's own arguments hold their room for as long as the call lasts, so a call with large arguments leaves its calls in flight what is left.
+- **One crossing.** A value crossing from the reagent to CYFR may take at most 6.05 MiB (a 5 MiB body and its head); one past it traps the run, which reads that the value was past the bytes one crossing may take.
+- **A JSON caller's bytes.** A JSON call whose arguments take more than the calls' share to hold is refused with its path: about 255,922 bytes of a `list<u8>` argument, and a `list<u8>` result of more than 132,058 elements (see [Bytes](#the-json-form)).
+
+**Refused features.** A reagent may not use the Component Model's async extensions (`cm-async-stackful`, `cm-more-async-builtins`, `cm-error-context`, `cm-threading`), its map type and `implements` annotation (`cm-map`, `cm-implements`), GC or its reference types (`gc`, `gc-types`), exception handling (`exceptions`, `legacy-exceptions`), threads (atomic instructions and shared memories), 64-bit memories (`memory64`) or compact import sections (`compact-imports`). The Component Model's base async (`cm-async`), which every reagent's imports use, is admitted. Each refused feature is refused when the reagent is published, registered or built, and again when the runner compiles it, whose engine has every one of them off, with one sentence naming the reagent's digest (`reagent_feature_refused`). A GC heap would sit outside the one linear memory above, and an atomic wait would park the guest's thread where its budget cannot end it. Check yours with `wasm-tools validate --features=-cm-async-stackful,-cm-more-async-builtins,-cm-error-context,-cm-threading,-cm-map,-cm-implements,-gc,-gc-types,-exceptions,-legacy-exceptions,-threads,-memory64,-compact-imports reagent.wasm`.
+
+### Versionless by default
+
+A consent covers every release of the reagent's line unless the operator pins a version. This is safe because the resolved capability is an allowlist: a newer release can only receive less than the consent names, never more. A release that asks for *more* triggers `consent_required` with the shape diff — the operator approves a new revision or the reagent doesn't run.
+
+---
+
+## Shipped Entries and Upgrades
+
+The entries the server ships (`seed/entries/`) are the default every
+athanor starts from: provisioning copies each shipped version into the
+athanor's own `entries/` tree, registers it and mints its baseline
+consent. From then on the copy is the athanor's — served from its tree,
+counted in its storage. The shipped reagents are `r:local.openai` and
+`r:local.openrouter` 2.0.0 (the [model reagents](#the-model-reagents-modelchat)),
+`r:local.http` 2.0.0 (reading the web: a page as Markdown, a raw request,
+a page's links and its metadata) and `r:local.files` 1.0.0 (text, bytes,
+lines, edits, globbing, searching and a tree in the athanor's storage).
+The rules:
+
+- **A release never changes an athanor's copy.** A newer shipped version
+  reads as available: the Compendium page offers **Update to x.y.z** beside
+  the shipped version you hold, `entry list` carries `shipped_versions`,
+  and `entry pull r:local.name` (or `:version`) copies the shipped
+  version in beside what you hold — the same pull as a registry entry,
+  from the seed instead of a registry. Nothing is pulled behind your back.
+- **Edit the copy freely.** It is yours to change in place; `entry
+  status` compares it with what ships and shows an edited copy as
+  `bundled_modified` with the diff.
+- **Delete never means revert.** Deleting a shipped copy, edited or not, is
+  refused; the `entry` tool's `reset` action, and the Reset button on
+  the Compendium page, put back exactly what the release ships.
+- **A shipped path is a shipped entry.** Whatever bytes stand at a
+  name and version the server ships, they are the shipped copy, and Reset
+  replaces them with what ships. Scaffold refuses shipped names, so this
+  only ever describes a copy you edited.
+- **Forks report their upstream.** A fork remembers what it was cut from
+  (`forked_from`); when a newer version of that upstream line is present
+  locally, status flags it `upstream_superseded`.
+
+The Aqua tree — the soul, and the crew members the athanor makes —
+follows the same model: provisioning copies the shipped soul into the
+athanor's `aqua/`, an edited file reads as edited by its bytes, and the
+`aqua` tool's `reset` action (from the Aqua page or over MCP) restores
+edited copies — one by name, or every one — while keeping the crew
+members the athanor made. The scrolls are kept in packs under
+`aqua/scrolls/<pack>/` and are no part of a reset: CYFR's own pack,
+`cyfr`, follows the release at each boot, and every other pack is the
+person's, brought in or made on the Aqua page.
+
+### The Files page
+
+The console's Files page is the tree above, browsed like a phone's files
+rather than a desktop's disk: you see the athanor's folders and nothing of
+the server's, and each folder is one of four tiers.
+
+- **Open** — `data/`. Upload, download, edit, rename, move and delete
+  anything, and make folders. Every reagent with a `data/` grant reads
+  and writes the same space. A picture (PNG, JPEG, GIF or WebP) opens on
+  the page; anything else that is not text is downloaded. A new folder
+  stays on the page until a file lands in it, since storage keeps no empty
+  folder.
+- **Shaped** — `entries/` and `aqua/`. Files are edited in place, but only
+  inside a unit the folder's grammar knows: a `local` entry's version
+  directory, the soul, a role, a pack of scrolls. A write outside one is
+  refused with the shape spelled out; a unit is created and removed by its
+  own verb (scaffold, pull, fork, the Aqua page), and one the server ships
+  is reset, never deleted. An edit inside an entry re-registers its row;
+  an edit under `aqua/` rewrites the agent index. A pack,
+  `aqua/scrolls/<pack>/`, takes every change to its scrolls one way: in a pack of your
+  own a write or delete is a new revision of the pack, a write under a new
+  folder makes one, and a delete of the folder removes it; a brought pack
+  and `cyfr` refuse every write, and so does CYFR's record of a pack,
+  `.cyfr-pack.json`.
+- **Read and delete** — `threads/`, the files of Aqua's threads, one folder
+  per thread and one per post under it. Shown, downloaded and deleted here
+  (a file, a post's folder or a thread's folder, never `threads/` itself),
+  written only by the threads, and nothing moves into it. A post whose
+  file was deleted says the file was removed; deleting frees its space
+  against the athanor's storage limit.
+- **Read-only** — `notes/`. Shown and downloaded here, written by its own
+  surface.
+
+The `file` tool (`list`, `read`, `write`, `delete`, `move`, and `offer`,
+`offers`, `accept`, `decline`, `withdraw` to send a person a copy) is the
+same surface on the wire; reads take `storage_read`, changes
+`storage_write`. `move` takes a file or folder from `path` to `to`, a
+place that holds nothing yet, both under `data/`; a rename is a move
+within one folder. A move lands each file as a write would, and it
+happens at once: the files are at `path` or at `to`, never both. A
+source that changes while it moves, or a file that lands at `to` first,
+refuses the move and loses nothing.
+
+Pick files under `data/` and choose **Send a copy**. The recipient picker
+lists the people who share a shared thread with you. The offer snapshots the
+files now under the sender's storage cap; later edits do not change it,
+and nothing lands in the recipient's tree until they accept. An offer
+expires after `file_offer_days` (default 7).
+
+The **Inbox** names the sender and offered files and offers **Accept**
+and **Decline**. Acceptance chooses a folder under `data/` in your own
+athanor; by default it is `data/inbox/<sender slug>/`, with each offer
+published in its own `<offer id>/` directory. The recipient's cap is
+checked for custody and publication. Outgoing offers have **Withdraw**
+while they wait; an accepted copy is never recalled. Receipts still
+landing stay in the Inbox, and a failed receipt says the copy could not
+be delivered and asks the sender to send it again.
+
+---
+
+## Development Loop
+
+### Reagents
+
+```
+1. Scaffold    cyfr new reagent <name>                       (once — creates the crate)
+2. Edit        src/wit/world.wit and src/src/lib.rs
+3. Compile     cyfr build compile r:local.<name>:<version>   (versioned — targets one version)
+4. Grant       on Compendium, open r:local.<name> and choose Grant access  (versionless — first time only, covers later versions)
+5. Run         cyfr run r:local.<name> api#<function> --args '{...}'     (versionless — runs the newest version)
+6. Iterate     Edit → compile → run (a versionless consent persists across version bumps)
+```
+
+The core loop is: **edit source → `cyfr build compile <ref>` → `cyfr run <ref> <function>`**. Each compile validates, saves `reagent.wasm` and its WIT, and registers the version. A versionless consent persists across version bumps (until a release asks for more) — use versionless references for everything except `build compile`. `cyfr inspect <ref>` lists the functions with their arguments' schemas, which `--args` must hold to.
+
+For the tincture development loop, see the [Tincture Reference](tincture-guide.md).
+
+### Run Response Format
+
+`cyfr run` and `execution.run` return:
+```json
+{
+  "status": "completed",
+  "execution_id": "exec_abc123",
+  "result": { "ok": { "city": "Lisbon", "high-c": 21.5, "low-c": 14.0, "summary": "Sunny" } },
+  "duration_ms": 1247,
+  "reference": "r:local.weather:0.1.0",
+  "policy_applied": { "allowed_domains": ["api.example.com"], "timeout": "1m" }
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `status` | `"completed"` when the function returned, whatever its result; `"failed"` when the run broke |
+| `execution_id` | Unique ID — pass to `cyfr run --logs` for debugging |
+| `result` | The function's result in its JSON form |
+| `duration_ms` | Wall-clock run time |
+| `reference` | The reagent that ran, pinned to its version |
+| `policy_applied` | Effective policy used for this run |
+
+> **`cyfr build compile` registers** — if you build by hand with `cargo build`, run `cyfr register` afterwards. The registry stores a SHA-256 digest and you'll get a `corrupt` refusal if the binary on disk doesn't match.
+
+**Debugging**: `println!`/`eprintln!` reach nothing — a guest inherits neither stdout nor stderr, so what a reagent wants to say it says through [`emit`](#cyfrhostevents--emit), which is bounded, masked and sequenced onto the run's event stream. The console shows each run as it runs at `/a/<athanor>/executions`.
+
+**`register` vs `push`**: `register` indexes local entries (unsigned, overwritable). `push` signs a local entry and uploads it to the registry as a signed, immutable entry, its binary, functions and WIT folder together.
+
+**Testing**: write your reagent's logic over a small trait of what it needs from CYFR (the shipped http and files reagents do), and run it with `cargo test --lib` on the host target against a stand-in.
+
+---
+
+## Tincture
+
+For the full tincture reference (architecture, manifest, SDK, sandbox constraints, examples), see the [Tincture Reference](tincture-guide.md). A page calls a reagent's function with `cyfr.invoke("r:alice.weather:1.2.0", "api#forecast", {"city": "Lisbon"})`.
+
+---
+
+## Error Reference
+
+| Error | Context | Fix |
+|-------|---------|-----|
+| `core_module` | The binary is a core WebAssembly module, not a component | Build a component: `cargo build --target wasm32-wasip2` |
+| `malformed` (`invalid_wasm`) | Not valid WebAssembly | Verify the target is `wasm32-wasip2`, update the toolchain, `wasm-tools validate` |
+| `reagent_feature_refused` | The reagent uses a refused feature | `wasm-tools validate` with the refused features off (**Refused features** under [Limits](#limits-capslimits)) |
+| `too_large` | Binary over 2,949,087 bytes, the largest a runner can fetch | Enable `lto = true`, `opt-level = "s"`, remove unused deps |
+| `wit_mismatch` | The version has no `wit/` folder, or no world of it describes the binary's exports function by function | Register the `wit/` folder the build read, beside `reagent.wasm` |
+| `wit_invalid` | wasm-tools cannot read the `wit/` folder | `wasm-tools component wit wit/` names the fault |
+| `component_unreadable` | The binary's names do not read whole | Build it again with the pinned toolchain |
+| `consent_required` | The reagent has no granted capabilities | Grant it: on Compendium, open the reagent and choose **Grant access** |
+| `domain_blocked` | HTTP to a domain outside the consent | Declare it in `caps.egress.domains` and re-grant |
+| `rate_limited` | Too many requests in window | Wait for reset, or re-grant with a higher `limits.rate_limit` |
+| `secret_denied` | Name outside the vault entry's projection (its field map) | Declare the name in the need's `fields`; operator re-grants |
+| `authorization_required` | OAuth vault entry has no live grant | Re-authorize it (console Vault page) |
+| `corrupt` | The binary changed since it was registered | `cyfr register` then re-run |
+| `invalid_argument` (reserved path) | A `file` write or delete named `entries/.staging/` or `aqua/.staging/`, the server's store of unit revisions: "This folder holds the server's stored unit revisions and only the server changes it — edit or remove a unit at its own path, one unit at a time" | Edit the unit's own file, or remove the unit at its own path (`cyfr remove <ref>`, the Aqua page) |
+
+For tincture-specific errors, see the [Tincture Reference](tincture-guide.md#error-reference). The refusals a reagent's own calls meet are under [Host Functions](#host-functions).
+
+---
+
+## Before Committing
+
+- [ ] `wasm-tools validate` passes with the refused features off
+- [ ] `src/wit/world.wit` includes `cyfr:host/reagent@1.0.0` and documents every exported function, its parameters' defaults included
+- [ ] `cyfr-manifest.json` complete: `name`, `version`, `publisher`, `description`, `needs`, `caps`, and `examples` keyed by canonical function name
+- [ ] For an attached key or bundle, `needs.fields` names exactly one field and requests name the need as `connection`; for a disclosed need, the fields match the names the binary passes to `cyfr:host/secrets.get`. The person's vault entry may name its fields otherwise; the grant maps them
+- [ ] Tested with `cargo test --lib` and with `cyfr run` on representative arguments
+- [ ] Every egress domain declared in `caps.egress.domains`, the reagent granted (on Compendium, open `r:<ref>` and choose **Grant access**)
+- [ ] OAuth: a need of type `oauth:<provider>` declares every scope your functions use
+- [ ] `cargo clean` run (`target/` is ~500MB+ per crate)
+- [ ] Every failure is a case of the function's own result type — never a panic
+- [ ] All source files (`.rs`, `.toml`, `.wit`, `.json`) are valid UTF-8 — the Rust compiler rejects non-UTF-8 source. Use `edit` (not `write`) for modifying existing files; `write` for new files only

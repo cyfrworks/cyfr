@@ -5,7 +5,7 @@ defmodule Emissary.MCP.Progress do
   @moduledoc """
   Request-scoped progress notifications.
 
-  A long-running `tools/call` — compiling a component, pulling one from a
+  A long-running `tools/call` — building a reagent, pulling an entry from a
   registry — reports progress while it works. In 2026-07-28 those notifications
   travel on the **response stream of the request they belong to**: the server
   answers `text/event-stream`, emits `notifications/progress`, and terminates the

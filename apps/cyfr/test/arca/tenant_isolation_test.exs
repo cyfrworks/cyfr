@@ -34,7 +34,7 @@ defmodule Arca.TenantIsolationTest do
         id: "comp_tenant_test_1",
         name: "tenant-widget",
         version: "1.0.0",
-        component_type: "reagent",
+        kind: "r",
         description: "A's widget",
         tags: "[]",
         digest: "sha256:aaa",
@@ -60,7 +60,9 @@ defmodule Arca.TenantIsolationTest do
         Arca.ComponentStorage.get_component(
           Sanctum.Context.actor(ctx_a),
           "tenant-widget",
-          "1.0.0"
+          "1.0.0",
+          nil,
+          "r"
         )
 
       assert comp.name == "tenant-widget"
@@ -70,7 +72,9 @@ defmodule Arca.TenantIsolationTest do
         Arca.ComponentStorage.get_component(
           Sanctum.Context.actor(ctx_b),
           "tenant-widget",
-          "1.0.0"
+          "1.0.0",
+          nil,
+          "r"
         )
 
       # list_components for A includes it
@@ -89,7 +93,7 @@ defmodule Arca.TenantIsolationTest do
         id: "comp_exists_test",
         name: "exists-widget",
         version: "1.0.0",
-        component_type: "reagent",
+        kind: "r",
         description: "exists check",
         tags: "[]",
         digest: "sha256:ccc",
@@ -110,8 +114,21 @@ defmodule Arca.TenantIsolationTest do
 
       {:ok, _} = Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx_a), attrs)
 
-      assert Arca.ComponentStorage.exists?(Sanctum.Context.actor(ctx_a), "exists-widget", "1.0.0")
-      refute Arca.ComponentStorage.exists?(Sanctum.Context.actor(ctx_b), "exists-widget", "1.0.0")
+      assert Arca.ComponentStorage.exists?(
+               Sanctum.Context.actor(ctx_a),
+               "exists-widget",
+               "1.0.0",
+               nil,
+               "r"
+             )
+
+      refute Arca.ComponentStorage.exists?(
+               Sanctum.Context.actor(ctx_b),
+               "exists-widget",
+               "1.0.0",
+               nil,
+               "r"
+             )
     end
 
     test "delete respects tenant boundary" do
@@ -121,7 +138,7 @@ defmodule Arca.TenantIsolationTest do
         id: "comp_delete_test",
         name: "delete-widget",
         version: "1.0.0",
-        component_type: "reagent",
+        kind: "r",
         description: "delete check",
         tags: "[]",
         digest: "sha256:ddd",
@@ -142,15 +159,23 @@ defmodule Arca.TenantIsolationTest do
 
       {:ok, _} = Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx_a), attrs)
 
-      # B tries to delete — should not affect A's component
+      # B tries to delete — should not affect A's entry
       Arca.ComponentStorage.delete_component(
         Sanctum.Context.actor(ctx_b),
         "delete-widget",
-        "1.0.0"
+        "1.0.0",
+        nil,
+        "r"
       )
 
       # A can still see it
-      assert Arca.ComponentStorage.exists?(Sanctum.Context.actor(ctx_a), "delete-widget", "1.0.0")
+      assert Arca.ComponentStorage.exists?(
+               Sanctum.Context.actor(ctx_a),
+               "delete-widget",
+               "1.0.0",
+               nil,
+               "r"
+             )
     end
   end
 
@@ -165,10 +190,10 @@ defmodule Arca.TenantIsolationTest do
       {:ok, _} =
         Arca.Test.Writers.record_start(%{
           id: "exec_cross_a",
-          reference: "reagent:local.test:0.1.0",
+          reference: "r:local.test:0.1.0",
           user_id: ctx_a.user_id,
           athanor_id: ctx_a.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           started_at: DateTime.utc_now(),
           status: "running"
         })
@@ -187,10 +212,10 @@ defmodule Arca.TenantIsolationTest do
       {:ok, _} =
         Arca.Test.Writers.record_start(%{
           id: "exec_platform_test",
-          reference: "reagent:local.test:0.1.0",
+          reference: "r:local.test:0.1.0",
           user_id: ctx_a.user_id,
           athanor_id: ctx_a.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           started_at: DateTime.utc_now(),
           status: "running"
         })
@@ -218,10 +243,10 @@ defmodule Arca.TenantIsolationTest do
       {:ok, _} =
         Arca.Test.Writers.record_start(%{
           id: "exec_tenant_a",
-          reference: "reagent:local.test:0.1.0",
+          reference: "r:local.test:0.1.0",
           user_id: ctx_a.user_id,
           athanor_id: ctx_a.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           started_at: DateTime.utc_now(),
           status: "running"
         })
@@ -229,10 +254,10 @@ defmodule Arca.TenantIsolationTest do
       {:ok, _} =
         Arca.Test.Writers.record_start(%{
           id: "exec_tenant_b",
-          reference: "reagent:local.test:0.1.0",
+          reference: "r:local.test:0.1.0",
           user_id: ctx_b.user_id,
           athanor_id: ctx_b.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           started_at: DateTime.utc_now(),
           status: "running"
         })
@@ -262,8 +287,8 @@ defmodule Arca.TenantIsolationTest do
           user_id: ctx_a.user_id,
           name: "sched-a",
           cron_expression: "*/5 * * * *",
-          reference: "reagent:local.test:0.1.0",
-          resolved_reference: "reagent:local.test:0.1.0",
+          reference: "r:local.test:0.1.0",
+          resolved_reference: "r:local.test:0.1.0",
           profile_id: "prof_test",
           athanor_id: ctx_a.athanor_id,
           cap: 1_000
@@ -274,8 +299,8 @@ defmodule Arca.TenantIsolationTest do
           user_id: ctx_b.user_id,
           name: "sched-b",
           cron_expression: "*/10 * * * *",
-          reference: "reagent:local.test:0.1.0",
-          resolved_reference: "reagent:local.test:0.1.0",
+          reference: "r:local.test:0.1.0",
+          resolved_reference: "r:local.test:0.1.0",
           profile_id: "prof_test",
           athanor_id: ctx_b.athanor_id,
           cap: 1_000
@@ -298,8 +323,8 @@ defmodule Arca.TenantIsolationTest do
           user_id: ctx_a.user_id,
           name: "count-sched-a",
           cron_expression: "*/5 * * * *",
-          reference: "reagent:local.test:0.1.0",
-          resolved_reference: "reagent:local.test:0.1.0",
+          reference: "r:local.test:0.1.0",
+          resolved_reference: "r:local.test:0.1.0",
           profile_id: "prof_test",
           athanor_id: ctx_a.athanor_id,
           cap: 1_000
@@ -317,8 +342,8 @@ defmodule Arca.TenantIsolationTest do
           user_id: ctx_a.user_id,
           name: "get-sched-a",
           cron_expression: "*/5 * * * *",
-          reference: "reagent:local.test:0.1.0",
-          resolved_reference: "reagent:local.test:0.1.0",
+          reference: "r:local.test:0.1.0",
+          resolved_reference: "r:local.test:0.1.0",
           profile_id: "prof_test",
           athanor_id: ctx_a.athanor_id,
           cap: 1_000
@@ -339,16 +364,16 @@ defmodule Arca.TenantIsolationTest do
   # ============================================================================
 
   describe "Component ID includes tenant fields" do
-    test "two tenants registering same component get different IDs" do
+    test "two tenants registering the same entry get different IDs" do
       {ctx_a, ctx_b} = TestContext.two_contexts()
       now = DateTime.utc_now()
 
       attrs_a = %{
-        id: make_component_id("local", "shared-tool", "1.0.0", "reagent", ctx_a),
+        id: make_component_id("local", "shared-tool", "1.0.0", "r", ctx_a),
         name: "shared-tool",
         version: "1.0.0",
-        component_type: "reagent",
-        description: "Same component, tenant A",
+        kind: "r",
+        description: "Same entry, tenant A",
         tags: "[]",
         digest: "sha256:same_digest",
         release_digest: "sha256:release_same_digest",
@@ -367,11 +392,11 @@ defmodule Arca.TenantIsolationTest do
       }
 
       attrs_b = %{
-        id: make_component_id("local", "shared-tool", "1.0.0", "reagent", ctx_b),
+        id: make_component_id("local", "shared-tool", "1.0.0", "r", ctx_b),
         name: "shared-tool",
         version: "1.0.0",
-        component_type: "reagent",
-        description: "Same component, tenant B",
+        kind: "r",
+        description: "Same entry, tenant B",
         tags: "[]",
         digest: "sha256:same_digest",
         release_digest: "sha256:release_same_digest",
@@ -397,13 +422,25 @@ defmodule Arca.TenantIsolationTest do
       {:ok, _} = Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx_b), attrs_b)
 
       {:ok, comp_a} =
-        Arca.ComponentStorage.get_component(Sanctum.Context.actor(ctx_a), "shared-tool", "1.0.0")
+        Arca.ComponentStorage.get_component(
+          Sanctum.Context.actor(ctx_a),
+          "shared-tool",
+          "1.0.0",
+          nil,
+          "r"
+        )
 
       {:ok, comp_b} =
-        Arca.ComponentStorage.get_component(Sanctum.Context.actor(ctx_b), "shared-tool", "1.0.0")
+        Arca.ComponentStorage.get_component(
+          Sanctum.Context.actor(ctx_b),
+          "shared-tool",
+          "1.0.0",
+          nil,
+          "r"
+        )
 
-      assert comp_a.description == "Same component, tenant A"
-      assert comp_b.description == "Same component, tenant B"
+      assert comp_a.description == "Same entry, tenant A"
+      assert comp_b.description == "Same entry, tenant B"
       assert comp_a.id != comp_b.id
     end
   end
@@ -546,10 +583,10 @@ defmodule Arca.TenantIsolationTest do
         {:ok, _} =
           Arca.Test.Writers.record_start(%{
             id: "ret_a_#{i}",
-            reference: "reagent:local.test:0.1.0",
+            reference: "r:local.test:0.1.0",
             user_id: ctx_a.user_id,
             athanor_id: ctx_a.athanor_id,
-            component_type: "reagent",
+            function: "api#run",
             started_at: DateTime.utc_now() |> DateTime.add(-i * 60, :second),
             status: "completed"
           })
@@ -557,10 +594,10 @@ defmodule Arca.TenantIsolationTest do
         {:ok, _} =
           Arca.Test.Writers.record_start(%{
             id: "ret_b_#{i}",
-            reference: "reagent:local.test:0.1.0",
+            reference: "r:local.test:0.1.0",
             user_id: ctx_b.user_id,
             athanor_id: ctx_b.athanor_id,
-            component_type: "reagent",
+            function: "api#run",
             started_at: DateTime.utc_now() |> DateTime.add(-i * 60, :second),
             status: "completed"
           })
@@ -590,10 +627,10 @@ defmodule Arca.TenantIsolationTest do
         {:ok, _} =
           Arca.Test.Writers.record_start(%{
             id: "all_a_#{i}",
-            reference: "reagent:local.test:0.1.0",
+            reference: "r:local.test:0.1.0",
             user_id: ctx_a.user_id,
             athanor_id: ctx_a.athanor_id,
-            component_type: "reagent",
+            function: "api#run",
             started_at: DateTime.utc_now() |> DateTime.add(-i * 60, :second),
             status: "completed"
           })
@@ -601,10 +638,10 @@ defmodule Arca.TenantIsolationTest do
         {:ok, _} =
           Arca.Test.Writers.record_start(%{
             id: "all_b_#{i}",
-            reference: "reagent:local.test:0.1.0",
+            reference: "r:local.test:0.1.0",
             user_id: ctx_b.user_id,
             athanor_id: ctx_b.athanor_id,
-            component_type: "reagent",
+            function: "api#run",
             started_at: DateTime.utc_now() |> DateTime.add(-i * 60, :second),
             status: "completed"
           })
@@ -628,10 +665,10 @@ defmodule Arca.TenantIsolationTest do
         {:ok, _} =
           Arca.Test.Writers.record_start(%{
             id: "dry_a_#{i}",
-            reference: "reagent:local.test:0.1.0",
+            reference: "r:local.test:0.1.0",
             user_id: ctx_a.user_id,
             athanor_id: ctx_a.athanor_id,
-            component_type: "reagent",
+            function: "api#run",
             started_at: DateTime.utc_now() |> DateTime.add(-i * 60, :second),
             status: "completed"
           })
@@ -639,10 +676,10 @@ defmodule Arca.TenantIsolationTest do
         {:ok, _} =
           Arca.Test.Writers.record_start(%{
             id: "dry_b_#{i}",
-            reference: "reagent:local.test:0.1.0",
+            reference: "r:local.test:0.1.0",
             user_id: ctx_b.user_id,
             athanor_id: ctx_b.athanor_id,
-            component_type: "reagent",
+            function: "api#run",
             started_at: DateTime.utc_now() |> DateTime.add(-i * 60, :second),
             status: "completed"
           })
@@ -938,11 +975,11 @@ defmodule Arca.TenantIsolationTest do
   # Helpers
   # ============================================================================
 
-  defp make_component_id(publisher, name, version, component_type, ctx) do
+  defp make_component_id(publisher, name, version, kind, ctx) do
     athanor = ctx.athanor_id
 
     hash =
-      :crypto.hash(:sha256, "#{athanor}:#{publisher}:#{name}:#{version}:#{component_type}")
+      :crypto.hash(:sha256, "#{athanor}:#{publisher}:#{name}:#{version}:#{kind}")
       |> Base.encode16(case: :lower)
       |> binary_part(0, 16)
 

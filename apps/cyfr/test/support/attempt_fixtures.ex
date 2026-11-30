@@ -25,7 +25,7 @@ defmodule Cyfr.Test.AttemptFixtures do
 
   alias Prima.Authority
   alias Prima.Authority.Blob.Edge
-  alias Opus.{Assignments, Attempt, Close, Delegation, Keys, Record}
+  alias Opus.{Assignments, Attempt, Close, Keys, Record}
 
   @doc """
   Admit, open, sign and attach. Options:
@@ -42,7 +42,6 @@ defmodule Cyfr.Test.AttemptFixtures do
     `:disclose` of their own;
   - `:component_ref` — default a reference of its own, so no two fixtures
     share a rate bucket;
-  - `:component_type` — the row's type (default `:catalyst`);
   - `:limits` — the node's limits (default the authority's);
   - `:stream_id` — the stream its events go on (default the execution's);
   - `:runner` — the attaching runner's id (default a fresh one);
@@ -56,11 +55,11 @@ defmodule Cyfr.Test.AttemptFixtures do
   - `:worker` — the worker service's endpoint (`t:Prima.WorkerAPI.endpoint/0`)
     the attempt kills its runner through (default `unreachable_worker/1`
     of `:service_id`);
-  - `:digest` — the digest of the component's artifact, in the assignment
+  - `:digest` — the digest of the reagent's artifact, in the assignment
     and the attempt (default the digest of the reference's own bytes);
-  - `:input` — the input the row is admitted with (default
-    `%{"fixture" => true}`); its delegation roster is its
-    `sub_agents` (`Opus.Delegation.roster/1`);
+  - `:input` — the call document the row is admitted with (`Prima.Call`,
+    default `%{"function" => "api#run", "args" => %{}}`), whose
+    `function` the row records;
   - `:declared_needs` and `:activation_digest` — the resolver's transition
     inputs its guest's children are stepped with (default `[]` and none);
   - `:release_digest` — the release admission selected the artifact from,
@@ -79,19 +78,17 @@ defmodule Cyfr.Test.AttemptFixtures do
 
     {authority, entry} = authority(ctx, opts)
 
-    component_type = Keyword.get(opts, :component_type, :catalyst)
-
     component_ref =
       Keyword.get_lazy(opts, :component_ref, fn ->
-        "#{component_type}:local.attempt-fixture-#{System.unique_integer([:positive])}:0.1.0"
+        "r:local.attempt-fixture-#{System.unique_integer([:positive])}:0.1.0"
       end)
 
     limits = Keyword.get_lazy(opts, :limits, fn -> Authority.limits(authority) end)
     digest = Keyword.get_lazy(opts, :digest, fn -> Prima.Digest.sha256(component_ref) end)
-    input = Keyword.get(opts, :input, %{"fixture" => true})
+    input = Keyword.get(opts, :input, %{"function" => "api#run", "args" => %{}})
     {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
 
-    record = Record.new(ctx, component_ref, input, component_type: component_type)
+    record = Record.new(ctx, component_ref, input, function: input["function"])
 
     service_id = Keyword.get(opts, :service_id, "wrk_fixture")
     boot_id = Keyword.get_lazy(opts, :boot_id, &Record.boot_id/0)
@@ -121,7 +118,6 @@ defmodule Cyfr.Test.AttemptFixtures do
         stream_id: Keyword.get(opts, :stream_id, record.id),
         declared_needs: Keyword.get(opts, :declared_needs, []),
         activation_digest: Keyword.get(opts, :activation_digest),
-        roster: Delegation.roster(input),
         service_id: service_id,
         boot_id: boot_id,
         deadline: deadline,
@@ -138,7 +134,6 @@ defmodule Cyfr.Test.AttemptFixtures do
         authority: authority,
         component: %{
           ref: component_ref,
-          type: Atom.to_string(component_type),
           digest: digest,
           declared_needs: Keyword.get(opts, :declared_needs, []),
           activation_digest: Keyword.get(opts, :activation_digest)
@@ -233,7 +228,9 @@ defmodule Cyfr.Test.AttemptFixtures do
     {authority, extra} = Map.pop(extra, :authority)
 
     record =
-      Record.new(ctx, "formula:local.lineage-fixture:0.1.0", %{}, component_type: :formula)
+      Record.new(ctx, "r:local.lineage-fixture:0.1.0", %{"function" => "api#run", "args" => %{}},
+        function: "api#run"
+      )
 
     reservation =
       case authority do
@@ -255,14 +252,19 @@ defmodule Cyfr.Test.AttemptFixtures do
 
   @doc """
   Sign and send one host call for `fixture`'s attempt, answering the decoded
-  JSON. Options override the header's fields (`:runner`, `:boot`, `:nonce`,
-  `:ts`, `:generation`, `:member`, `:fence`, `:service`) or the `:call_key`
-  it is signed with (default the fixture's); `:body` sends that exact body.
+  JSON, or `:unanswered` for a call `Opus.Host` gives no answer. Options
+  override the header's fields (`:runner`, `:boot`, `:nonce`, `:ts`,
+  `:generation`, `:member`, `:fence`, `:service`) or the `:call_key` it is
+  signed with (default the fixture's); `:body` sends that exact body.
   """
-  @spec call(map(), String.t(), map(), keyword()) :: map()
+  @spec call(map(), String.t(), map(), keyword()) :: map() | :unanswered
   def call(fixture, op, args, opts \\ []) do
     body = Keyword.get_lazy(opts, :body, fn -> body(op, args) end)
-    fixture |> header(body, opts) |> Opus.Host.call(body) |> Jason.decode!()
+
+    case fixture |> header(body, opts) |> Opus.Host.call(body) do
+      :unanswered -> :unanswered
+      json -> Jason.decode!(json)
+    end
   end
 
   @doc "The JSON body of a host call of `op` with `args`."
@@ -449,7 +451,7 @@ defmodule Cyfr.Test.AttemptFixtures do
 
     {:ok, entry} = Arca.VaultStorage.get(Sanctum.Context.actor(ctx), view.id)
     {:ok, digest} = Sanctum.VaultReader.binding_digest(entry)
-    source = "catalyst:local.attempt-fixture"
+    source = "r:local.attempt-fixture"
 
     binding_key =
       Prima.Authority.Blob.binding_key(source, Prima.Authority.Blob.ingress_key(), nil)

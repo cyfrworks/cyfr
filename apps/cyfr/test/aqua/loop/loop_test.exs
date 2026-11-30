@@ -71,7 +71,14 @@ defmodule Aqua.LoopTest do
   alias Sanctum.Consent.{Bootstrap}
 
   @soul "agent:local.aqua"
-  @model "catalyst:local.claude"
+  @model "r:local.openai"
+  @chat Aqua.ModelChat.functions().chat
+  @describe Aqua.ModelChat.functions().describe
+  # A launched reagent's call: the test guest's one function, which the
+  # scripted worker answers in its place.
+  @app_call %{"function" => "api#run", "args" => %{}}
+  # What the files reagent's `write-text` answers.
+  @written %{"bytes" => 1, "lines" => 1}
   @step_cap "Aqua stopped: it reached the most steps one turn may take. Send a message to go on."
 
   # Give ended!/2 its full wait after earlier waits, before ExUnit kills
@@ -101,9 +108,9 @@ defmodule Aqua.LoopTest do
       end
     end)
 
-    # The shipped catalysts the turns run on, in a seed of this test's own;
+    # The shipped reagents the turns run on, in a seed of this test's own;
     # the suite's own carries none.
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http openai))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
 
     # The loops' work stops before their tree is removed and the seed tree restored.
     Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -113,9 +120,9 @@ defmodule Aqua.LoopTest do
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
     {:ok, %{minted: minted}} = Bootstrap.run(ctx)
     assert @soul in minted
-    # The model catalyst unseals its key when its runner attaches.
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
-    ScriptedWorker.fresh_limits!(ctx, [@model, "catalyst:local.files", "catalyst:local.http"])
+    # The brain unseals its key when its runner attaches.
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
+    ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     :ok = Aqua.Runner.subscribe(thread.id, ctx.athanor_id)
@@ -194,14 +201,14 @@ defmodule Aqua.LoopTest do
     assert :completed = Task.await(run(ctx, again), 30_000)
   end
 
-  test "the catalyst's consented cap answers to a name, not to the ref the spec carries", %{
+  test "the brain's consented cap answers to a name, not to the ref the spec carries", %{
     ctx: ctx
   } do
     # The brain's own grant consents its cap: Aqua's names no brain.
     {:ok, authority} = Opus.authority_for(ctx, :default, @model)
 
-    # What `Aqua.AgentConfig` resolves, and so what the spec holds.
-    versioned = @model <> ":1.4.3"
+    # What `Aqua.Models.release/2` resolves, and so what the spec holds.
+    versioned = @model <> ":2.0.0"
     {:ok, name_ref} = Prima.ComponentRef.to_name_ref(versioned)
 
     # The graph is keyed the way `Opus.Admission` steps: by name. Asking with
@@ -215,7 +222,7 @@ defmodule Aqua.LoopTest do
     assert is_integer(cap) and cap > 0
   end
 
-  test "the spec a turn runs on carries the cap its catalyst is consented at", %{
+  test "the spec a turn runs on carries the cap its brain is consented at", %{
     ctx: ctx,
     thread: thread
   } do
@@ -230,7 +237,7 @@ defmodule Aqua.LoopTest do
     # The spec holds a versioned ref, and the graph is keyed by name. Read
     # with what the spec holds, the cap is nil and the size trigger never
     # fires, which from outside looks like a request that fits.
-    assert String.starts_with?(spec.catalyst, @model <> ":")
+    assert String.starts_with?(spec.brain_ref, @model <> ":")
     assert is_integer(spec.request_cap) and spec.request_cap > 0
   end
 
@@ -255,18 +262,10 @@ defmodule Aqua.LoopTest do
     assert {root, spec.call_id} == {"call_turn_root_admission", "call_turn_root_admission"}
   end
 
-  test "a turn past its agent's consented time starts its next round",
+  test "a turn has no deadline of its own: it completes, each answer of its brain held to the " <>
+         "brain's consented timeout",
        %{ctx: ctx, thread: thread} do
     turn = accept!(ctx, thread, "take your time")
-
-    # A turn has no time limit of its own. Its active time is set to a day,
-    # far past the agent's consented three minutes, and its next round
-    # still starts.
-    {1, _} =
-      Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
-        set: [active_ms: 24 * 60 * 60 * 1000]
-      )
-
     script!([reply("hi")])
     assert :completed = Task.await(run(ctx, turn), 30_000)
 
@@ -275,7 +274,7 @@ defmodule Aqua.LoopTest do
     {:ok, pinned} = Tape.turn(ctx, turn.id)
     {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
     {:ok, spec} = Aqua.Loop.Turn.build(ctx, pinned, authority: authority, excerpt?: false)
-    {:ok, name_ref} = Prima.ComponentRef.to_name_ref(spec.catalyst)
+    {:ok, name_ref} = Prima.ComponentRef.to_name_ref(spec.brain_ref)
     {:ok, brain} = Prima.Authority.node_limits(spec.brain_authority, name_ref)
     assert Prima.Limits.timeout_ms(brain) == {:ok, 3 * 60_000}
   end
@@ -404,20 +403,14 @@ defmodule Aqua.LoopTest do
     end
   end
 
-  defp files_catalyst(ctx) do
-    {:ok, listing} = Aqua.AgentConfig.catalyst_listing(ctx)
-    {:ok, ref} = Aqua.AgentConfig.resolve_catalyst(listing, "catalyst:local.files")
-    ref
-  end
-
   defp roots, do: Prima.Slots.status(Opus.Slots).root_active
 
-  test "request_setup.open opens the setup form for its component and the turn goes on",
+  test "request_setup.open opens the setup form for its entry and the turn goes on",
        %{ctx: ctx, thread: thread} do
-    ref = "catalyst:local.claude:1.4.3"
+    ref = "r:local.openai:2.0.0"
 
     script!([
-      calls([{"c1", "request_setup", %{"action" => "open", "component_ref" => ref}}]),
+      calls([{"c1", "request_setup", %{"action" => "open", "entry_ref" => ref}}]),
       reply("ok")
     ])
 
@@ -465,8 +458,8 @@ defmodule Aqua.LoopTest do
     turn = accept!(ctx, thread, "what did I send?")
     assert :completed = Task.await(run(ctx, turn), 30_000)
 
-    %{input: %{"params" => %{"messages" => messages}}} =
-      Enum.find(ScriptedWorker.calls(), &(&1.input["operation"] == "chat"))
+    %{input: %{"args" => %{"request" => %{"messages" => messages}}}} =
+      Enum.find(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
 
     texts = for m <- messages, b <- List.wrap(m["content"]), is_binary(b["text"]), do: b["text"]
 
@@ -507,7 +500,7 @@ defmodule Aqua.LoopTest do
       script!([reply("done")])
       turn = accept!(ctx, thread, "continue")
       assert :completed = Task.await(run(ctx, turn), 30_000)
-      assert [_one] = Enum.filter(ScriptedWorker.calls(), &(&1.input["operation"] == "chat"))
+      assert [_one] = Enum.filter(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
       assert listings() == 50
     end
 
@@ -526,8 +519,8 @@ defmodule Aqua.LoopTest do
       turn = accept!(ctx, thread, "continue")
       assert :completed = Task.await(run(ctx, turn), 30_000)
 
-      %{input: %{"params" => %{"messages" => messages}}} =
-        Enum.find(ScriptedWorker.calls(), &(&1.input["operation"] == "chat"))
+      %{input: %{"args" => %{"request" => %{"messages" => messages}}}} =
+        Enum.find(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
 
       refute Jason.encode!(messages) =~ "old-post-"
       assert listings() == 0
@@ -585,7 +578,7 @@ defmodule Aqua.LoopTest do
     assert %{status: "completed"} = Arca.Repo.get(Arca.Schemas.Execution, root)
 
     assert [%{execution_id: child}] =
-             Enum.filter(ScriptedWorker.calls(), &(&1.input["operation"] == "chat"))
+             Enum.filter(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
 
     assert %{status: "completed", parent_execution_id: ^root} =
              Arca.Repo.get(Arca.Schemas.Execution, child)
@@ -610,7 +603,7 @@ defmodule Aqua.LoopTest do
       {ScriptedWorker,
        ref: @model,
        script: [],
-       describe: {:refuse, %{"type" => "unknown_model", "message" => "not a model"}}}
+       describe: {:declined, %{"kind" => "unknown-model", "message" => "not a model"}}}
     )
 
     Cyfr.Test.KeeperProbe.watch()
@@ -738,13 +731,13 @@ defmodule Aqua.LoopTest do
          %{ctx: ctx, thread: daily} do
       name = unquote(name)
       room = room!(ctx, daily, name, unquote(title))
-      start_supervised!({ScriptedWorker, ref: [@model, "catalyst:local.files"], script: []})
+      start_supervised!({ScriptedWorker, ref: [@model, "r:local.files"], script: []})
 
       ScriptedWorker.script([
         calls([{"c1", "files", @list}, {"c2", "notes", @keep}]),
-        %{"entries" => []},
+        {:ok, []},
         calls([{"c3", "files", @write}]),
-        %{"written" => "data/x.md"},
+        {:ok, @written},
         reply("tidied")
       ])
 
@@ -764,8 +757,8 @@ defmodule Aqua.LoopTest do
       turn_id = turn.id
       agent = Prima.Author.agent()
       system = Prima.Author.system()
-      list_result = Jason.encode!(%{"entries" => []}, pretty: true)
-      write_result = Jason.encode!(%{"written" => "data/x.md"}, pretty: true)
+      list_result = Jason.encode!([], pretty: true)
+      write_result = Jason.encode!(@written, pretty: true)
 
       keep_result =
         Jason.encode!(%{"athanor_id" => ctx.athanor_id, "kept" => "status", "replaced" => false},
@@ -896,15 +889,23 @@ defmodule Aqua.LoopTest do
     assert :completed = Task.await(run(ctx, bare), 30_000)
 
     [shipped, offered_nothing] =
-      for %{input: %{"operation" => "chat", "params" => params}} <- ScriptedWorker.calls(),
-          do: Map.take(params, ["tools", "provider_tools"])
+      for %{input: %{"function" => @chat, "args" => %{"request" => params}}} <-
+            ScriptedWorker.calls(),
+          do: Map.take(params, ["tools", "provider-tools"])
 
     assert "files" in Enum.map(shipped["tools"], & &1["name"])
 
-    assert offered_nothing == %{
-             "tools" => Aqua.Loop.Request.tool_definitions(%{}),
-             "provider_tools" => []
-           }
+    # The tools the request carries are the definitions as the brain's
+    # interface writes them (`Aqua.ModelChat`).
+    %{"args" => %{"request" => none}} =
+      Aqua.ModelChat.chat(%{
+        "model" => "m",
+        "messages" => [],
+        "tools" => Aqua.Loop.Request.tool_definitions(%{}),
+        "provider_tools" => []
+      })
+
+    assert offered_nothing == Map.take(none, ["tools", "provider-tools"])
 
     assert Enum.map(offered_nothing["tools"], & &1["name"]) == ["ui", "request_setup"]
   end
@@ -929,7 +930,8 @@ defmodule Aqua.LoopTest do
 
     # It was offered: the request the call answered named the browser.
     [%{"tools" => tools} | _] =
-      for %{input: %{"operation" => "chat", "params" => params}} <- ScriptedWorker.calls(),
+      for %{input: %{"function" => @chat, "args" => %{"request" => params}}} <-
+            ScriptedWorker.calls(),
           do: params
 
     assert "browser" in Enum.map(tools, & &1["name"])
@@ -985,7 +987,7 @@ defmodule Aqua.LoopTest do
       Arca.put(
         Sanctum.Context.actor(ctx),
         Compendium.AquaPath.crew_file(name),
-        "---\ntitle: #{title}\ndescription: Reads and tidies.\ncatalyst_ref: #{@model}\n" <>
+        "---\ntitle: #{title}\ndescription: Reads and tidies.\nbrain_ref: #{@model}\n" <>
           "model: claude-sonnet-5-5\n---\n"
       )
 
@@ -1133,9 +1135,9 @@ defmodule Aqua.LoopTest do
 
   # A turn's steps whole, but for what a run mints for each: its ids, its
   # times, the digest of its request, and its usage. A
-  # model step names the catalyst release the turn pinned.
+  # model step names the brain release the turn pinned.
   defp step_rows(ctx, turn) do
-    {:ok, %{catalyst_ref: pinned}} = Tape.turn(ctx, turn.id)
+    {:ok, %{brain_ref: pinned}} = Tape.turn(ctx, turn.id)
     {:ok, steps} = Tape.steps(ctx, turn)
 
     for step <- steps do
@@ -1209,12 +1211,17 @@ defmodule Aqua.LoopTest do
       turn_id: turn_id
     }
 
-  # The messages of each chat request the model was sent, in order.
+  # The messages of each chat request the model was sent, in order, in the
+  # brain's interface's JSON form.
   defp chat_messages do
-    for %{input: %{"operation" => "chat", "params" => %{"messages" => messages}}} <-
+    for %{input: %{"function" => @chat, "args" => %{"request" => %{"messages" => messages}}}} <-
           ScriptedWorker.calls(),
         do: messages
   end
+
+  # Messages of Prima.Model's grammar as the brain's interface writes them
+  # (`Aqua.ModelChat.message/1`), which is how the brain is sent them.
+  defp json_form(messages), do: Enum.map(messages, &Aqua.ModelChat.message/1)
 
   defp tool_result(id, name, content, error?),
     do: %{
@@ -1323,18 +1330,19 @@ defmodule Aqua.LoopTest do
     # The last round's request answers each call with its own result,
     # though both carry the provider's one id.
     [_first, _second, last] =
-      for %{input: %{"operation" => "chat", "params" => params}} <- ScriptedWorker.calls(),
+      for %{input: %{"function" => @chat, "args" => %{"request" => params}}} <-
+            ScriptedWorker.calls(),
           do: params
 
     answered =
       for %{"content" => blocks} when is_list(blocks) <- last["messages"],
-          %{"type" => "tool_result", "tool_call_id" => "a"} <- blocks,
+          %{"tool-result" => %{"tool-call-id" => "a"}} <- blocks,
           do: :answered
 
     assert answered == [:answered, :answered]
   end
 
-  test "a turn's usage names the model the catalyst says answered, and a count it did not " <>
+  test "a turn's usage names the model the brain says answered, and a count it did not " <>
          "tell leaves the accounting partial, never a zero",
        %{ctx: ctx, thread: thread} do
     turn = accept!(ctx, thread, "@aqua count")
@@ -1417,10 +1425,10 @@ defmodule Aqua.LoopTest do
     assert %{"root_execution_id" => ^root, "thread_id" => ^thread_id} = Jason.decode!(input)
   end
 
-  test "a turn pins the catalyst release it runs on; its continuation runs only that release, and only one speaking model/chat@1",
+  test "a turn pins the brain release it runs on; its continuation runs only that release, and only one of Aqua's brains",
        %{ctx: ctx, thread: thread} do
     turn = accept!(ctx, thread, "@aqua fetch it")
-    start_supervised!({ScriptedWorker, ref: [@model, "catalyst:local.http"], script: []})
+    start_supervised!({ScriptedWorker, ref: [@model, "r:local.http"], script: []})
 
     ScriptedWorker.script([
       calls([{"c1", "http", %{"action" => "get", "url" => "https://example.test/x"}}]),
@@ -1429,19 +1437,21 @@ defmodule Aqua.LoopTest do
 
     assert {:paused, :uncertain} = Task.await(run(ctx, turn), 60_000)
 
-    assert {:ok, %{catalyst_ref: "catalyst:local.claude:" <> _ = pinned} = paused} =
+    assert {:ok, %{brain_ref: "r:local.openai:" <> _ = pinned} = paused} =
              Tape.turn(ctx, turn.id)
 
-    # A spec is built on the pinned release alone, and only on one that
-    # speaks the chat contract.
+    # A spec is built on the pinned release alone, and only on one of
+    # Aqua's brains: a release of the list not installed here, and an
+    # installed reagent the list does not name, whatever it exports, are
+    # refused.
     {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
 
     for {ref, refusal} <- [
-          {"catalyst:local.claude:0.0.1", :catalyst_not_in_athanor},
-          {files_catalyst(ctx), :catalyst_not_chat}
+          {"r:local.openai:0.0.1", :brain_not_installed},
+          {"r:local.files:1.0.0", :not_a_brain}
         ] do
       assert {:error, {^refusal, ^ref}} =
-               Aqua.Loop.Turn.build(ctx, %{paused | catalyst_ref: ref},
+               Aqua.Loop.Turn.build(ctx, %{paused | brain_ref: ref},
                  authority: authority,
                  excerpt?: false
                )
@@ -1464,7 +1474,7 @@ defmodule Aqua.LoopTest do
                60_000
              )
 
-    assert {:ok, %{catalyst_ref: ^pinned}} = Tape.turn(ctx, turn.id)
+    assert {:ok, %{brain_ref: ^pinned}} = Tape.turn(ctx, turn.id)
   end
 
   # A post lands while a call runs; the calls after it are skipped, and the
@@ -1479,12 +1489,12 @@ defmodule Aqua.LoopTest do
     turn = accept!(ctx, thread, "@aqua keep a note")
     write = %{"action" => "write", "path" => "data/x.md", "content" => "y"}
     keep = %{"action" => "keep", "name" => "n", "content" => "x"}
-    start_supervised!({ScriptedWorker, ref: [@model, "catalyst:local.files"], script: []})
+    start_supervised!({ScriptedWorker, ref: [@model, "r:local.files"], script: []})
 
     ScriptedWorker.script([
       calls([{"c1", "files", write}, {"c2", "notes", keep}]),
       {:hold, self()},
-      %{"written" => "data/x.md"},
+      {:ok, @written},
       reply("ok, dropped")
     ])
 
@@ -1504,39 +1514,45 @@ defmodule Aqua.LoopTest do
 
     assert [_first, messages] = chat_messages()
 
-    assert messages == [
-             %{
-               "role" => "user",
-               "content" => [%{"type" => "text", "text" => "@aqua keep a note"}]
-             },
-             %{
-               "role" => "assistant",
-               "content" => [
-                 %{"type" => "tool_call", "id" => "c1", "name" => "files", "arguments" => write},
-                 %{"type" => "tool_call", "id" => "c2", "name" => "notes", "arguments" => keep}
-               ]
-             },
-             %{
-               "role" => "tool",
-               "content" => [
-                 tool_result(
-                   "c1",
-                   "files",
-                   Aqua.Reader.outside(
-                     Aqua.Reader.mark(thread.id),
+    assert messages ==
+             json_form([
+               %{
+                 "role" => "user",
+                 "content" => [%{"type" => "text", "text" => "@aqua keep a note"}]
+               },
+               %{
+                 "role" => "assistant",
+                 "content" => [
+                   %{
+                     "type" => "tool_call",
+                     "id" => "c1",
+                     "name" => "files",
+                     "arguments" => write
+                   },
+                   %{"type" => "tool_call", "id" => "c2", "name" => "notes", "arguments" => keep}
+                 ]
+               },
+               %{
+                 "role" => "tool",
+                 "content" => [
+                   tool_result(
+                     "c1",
                      "files",
-                     Jason.encode!(%{"written" => "data/x.md"}, pretty: true)
+                     Aqua.Reader.outside(
+                       Aqua.Reader.mark(thread.id),
+                       "files",
+                       Jason.encode!(@written, pretty: true)
+                     ),
+                     false
                    ),
-                   false
-                 ),
-                 tool_result("c2", "notes", "a newer message arrived", false)
-               ]
-             },
-             %{
-               "role" => "user",
-               "content" => [%{"type" => "text", "text" => "actually, never mind"}]
-             }
-           ]
+                   tool_result("c2", "notes", "a newer message arrived", false)
+                 ]
+               },
+               %{
+                 "role" => "user",
+                 "content" => [%{"type" => "text", "text" => "actually, never mind"}]
+               }
+             ])
 
     {:ok, steps} = Tape.steps(ctx, turn)
     assert %{action: "keep", outcome: "skipped"} = Enum.find(steps, &(&1.action == "keep"))
@@ -1556,7 +1572,7 @@ defmodule Aqua.LoopTest do
        %{ctx: ctx, thread: thread} do
     list = %{"action" => "list", "path" => "data"}
     click = %{"action" => "click", "ref" => "e1"}
-    start_supervised!({ScriptedWorker, ref: [@model, "catalyst:local.files"], script: []})
+    start_supervised!({ScriptedWorker, ref: [@model, "r:local.files"], script: []})
 
     ScriptedWorker.script([
       calls([{"c1", "files", list}, {"c2", "browser", click}]),
@@ -1599,30 +1615,36 @@ defmodule Aqua.LoopTest do
 
     assert [_first, second] = chat_messages()
 
-    assert second == [
-             %{"role" => "user", "content" => [%{"type" => "text", "text" => "tidy up"}]},
-             %{
-               "role" => "assistant",
-               "content" => [
-                 %{"type" => "tool_call", "id" => "c1", "name" => "files", "arguments" => list},
-                 %{"type" => "tool_call", "id" => "c2", "name" => "browser", "arguments" => click}
-               ]
-             },
-             %{
-               "role" => "tool",
-               "content" => [
-                 tool_result("c1", "files", skipped, false),
-                 tool_result("c2", "browser", skipped, false)
-               ]
-             },
-             %{
-               "role" => "user",
-               "content" => [
-                 %{"type" => "text", "text" => "actually, leave it"},
-                 %{"type" => "text", "text" => restarted}
-               ]
-             }
-           ]
+    assert second ==
+             json_form([
+               %{"role" => "user", "content" => [%{"type" => "text", "text" => "tidy up"}]},
+               %{
+                 "role" => "assistant",
+                 "content" => [
+                   %{"type" => "tool_call", "id" => "c1", "name" => "files", "arguments" => list},
+                   %{
+                     "type" => "tool_call",
+                     "id" => "c2",
+                     "name" => "browser",
+                     "arguments" => click
+                   }
+                 ]
+               },
+               %{
+                 "role" => "tool",
+                 "content" => [
+                   tool_result("c1", "files", skipped, false),
+                   tool_result("c2", "browser", skipped, false)
+                 ]
+               },
+               %{
+                 "role" => "user",
+                 "content" => [
+                   %{"type" => "text", "text" => "actually, leave it"},
+                   %{"type" => "text", "text" => restarted}
+                 ]
+               }
+             ])
 
     assert %{kind: "text", content: "left it"} = List.last(lines(ctx, thread.id))
   end
@@ -1678,23 +1700,24 @@ defmodule Aqua.LoopTest do
     assert :completed = Task.await(task, 60_000)
     assert [_first, second] = chat_messages()
 
-    assert List.last(second) == %{
-             "role" => "user",
-             "content" => [
-               %{
-                 "type" => "text",
-                 "text" =>
-                   "[Report from the workspace thread \"Tip calculator app\" " <>
-                     "(#{workspace.id}): done]\nBuilt it."
-               },
-               %{
-                 "type" => "image",
-                 "media_type" => "image/png",
-                 "data" => Base.encode64("SHOT"),
-                 "filename" => "shot.png"
-               }
-             ]
-           }
+    assert List.last(second) ==
+             Aqua.ModelChat.message(%{
+               "role" => "user",
+               "content" => [
+                 %{
+                   "type" => "text",
+                   "text" =>
+                     "[Report from the workspace thread \"Tip calculator app\" " <>
+                       "(#{workspace.id}): done]\nBuilt it."
+                 },
+                 %{
+                   "type" => "image",
+                   "media_type" => "image/png",
+                   "data" => Base.encode64("SHOT"),
+                   "filename" => "shot.png"
+                 }
+               ]
+             })
 
     {:ok, steps} = Tape.steps(ctx, turn)
     [_first_step, carrier] = Enum.filter(steps, &(&1.kind == "model"))
@@ -1731,15 +1754,15 @@ defmodule Aqua.LoopTest do
 
     args = %{"action" => "write", "path" => "data/note.md", "content" => "x"}
     list = %{"action" => "list", "path" => "data"}
-    start_supervised!({ScriptedWorker, ref: [@model, "catalyst:local.files"], script: []})
+    start_supervised!({ScriptedWorker, ref: [@model, "r:local.files"], script: []})
 
     ScriptedWorker.script([
       calls([{"c1", "files", args}]),
       {:hold, self()},
-      %{"written" => "data/note.md"},
+      {:ok, @written},
       {:hold, self()},
       calls([{"c2", "files", list}]),
-      %{"entries" => []},
+      {:ok, []},
       reply("ok")
     ])
 
@@ -1765,7 +1788,7 @@ defmodule Aqua.LoopTest do
     assert :completed = Task.await(task, 60_000)
 
     [_first, second, third] =
-      for %{input: %{"operation" => "chat", "params" => %{"messages" => m}}} <-
+      for %{input: %{"function" => @chat, "args" => %{"request" => %{"messages" => m}}}} <-
             ScriptedWorker.calls(),
           do: m
 
@@ -1802,7 +1825,7 @@ defmodule Aqua.LoopTest do
               Aqua.Reader.outside(
                 Aqua.Reader.mark(thread.id),
                 "files",
-                Jason.encode!(%{"written" => "data/note.md"}, pretty: true)
+                Jason.encode!(@written, pretty: true)
               ),
             "is_error" => false
           }
@@ -1820,40 +1843,42 @@ defmodule Aqua.LoopTest do
       }
     ]
 
-    assert second == carried
+    assert second == json_form(carried)
 
     assert third ==
-             carried ++
-               [
-                 %{
-                   "role" => "assistant",
-                   "content" => [
-                     %{
-                       "type" => "tool_call",
-                       "id" => "c2",
-                       "name" => "files",
-                       "arguments" => list
-                     }
-                   ]
-                 },
-                 %{
-                   "role" => "tool",
-                   "content" => [
-                     %{
-                       "type" => "tool_result",
-                       "tool_call_id" => "c2",
-                       "name" => "files",
-                       "content" =>
-                         Aqua.Reader.outside(
-                           Aqua.Reader.mark(thread.id),
-                           "files",
-                           Jason.encode!(%{"entries" => []}, pretty: true)
-                         ),
-                       "is_error" => false
-                     }
-                   ]
-                 }
-               ]
+             json_form(
+               carried ++
+                 [
+                   %{
+                     "role" => "assistant",
+                     "content" => [
+                       %{
+                         "type" => "tool_call",
+                         "id" => "c2",
+                         "name" => "files",
+                         "arguments" => list
+                       }
+                     ]
+                   },
+                   %{
+                     "role" => "tool",
+                     "content" => [
+                       %{
+                         "type" => "tool_result",
+                         "tool_call_id" => "c2",
+                         "name" => "files",
+                         "content" =>
+                           Aqua.Reader.outside(
+                             Aqua.Reader.mark(thread.id),
+                             "files",
+                             Jason.encode!([], pretty: true)
+                           ),
+                         "is_error" => false
+                       }
+                     ]
+                   }
+                 ]
+             )
   end
 
   defp stored!(ctx, thread, files) do
@@ -1893,16 +1918,17 @@ defmodule Aqua.LoopTest do
     send(worker, :continue)
     assert :completed = Task.await(running, 60_000)
 
-    [_first, %{input: %{"params" => %{"messages" => messages}}}] =
-      Enum.filter(ScriptedWorker.calls(), &(&1.input["operation"] == "chat"))
+    [_first, %{input: %{"args" => %{"request" => %{"messages" => messages}}}}] =
+      Enum.filter(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
 
     # The post was written while the answer was: it reads after the answer
     # that never read it, and the request ends on it.
-    assert messages == [
-             %{"role" => "user", "content" => [%{"type" => "text", "text" => "@aqua hello"}]},
-             %{"role" => "assistant", "content" => [%{"type" => "text", "text" => "hello"}]},
-             %{"role" => "user", "content" => [%{"type" => "text", "text" => "one more thing"}]}
-           ]
+    assert messages ==
+             json_form([
+               %{"role" => "user", "content" => [%{"type" => "text", "text" => "@aqua hello"}]},
+               %{"role" => "assistant", "content" => [%{"type" => "text", "text" => "hello"}]},
+               %{"role" => "user", "content" => [%{"type" => "text", "text" => "one more thing"}]}
+             ])
 
     assert Enum.any?(
              Threads.messages(Sanctum.Context.actor(ctx), thread.id),
@@ -1994,12 +2020,12 @@ defmodule Aqua.LoopTest do
     turn = accept!(ctx, thread, "@aqua do things")
 
     start_supervised!(
-      {ScriptedWorker, ref: [@model, "catalyst:local.http", "catalyst:local.files"], script: []}
+      {ScriptedWorker, ref: [@model, "r:local.http", "r:local.files"], script: []}
     )
 
     ScriptedWorker.script([
       calls([
-        {"c1", "component", %{"action" => "delete", "name" => "x"}},
+        {"c1", "entry", %{"action" => "delete", "name" => "x"}},
         {"c2", "http", %{"action" => "get", "url" => "https://example.test/x"}}
       ]),
       {:crash, :before_response}
@@ -2015,7 +2041,7 @@ defmodule Aqua.LoopTest do
     {:ok, steps} = Tape.steps(ctx, turn)
 
     assert %{outcome: "denied", dispatch_state: "closed"} =
-             Enum.find(steps, &(&1.tool == "component"))
+             Enum.find(steps, &(&1.tool == "entry"))
 
     assert %{dispatch_state: "uncertain", outcome: "uncertain"} =
              get = Enum.find(steps, &(&1.action == "get"))
@@ -2043,7 +2069,7 @@ defmodule Aqua.LoopTest do
         {"c3", "files", %{"action" => "list", "path" => "data"}},
         {"c4", "files", %{"action" => "write", "path" => "data/x", "content" => "y"}}
       ]),
-      %{"entries" => []},
+      {:ok, []},
       reply("read only, then")
     ])
 
@@ -2088,7 +2114,7 @@ defmodule Aqua.LoopTest do
     assert :completed = Task.await(run(ctx, turn), 60_000)
 
     assert %{execution_id: id, input: sent} =
-             Enum.find(ScriptedWorker.calls(), &(&1.input["operation"] == "chat"))
+             Enum.find(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
 
     assert Jason.encode!(sent) =~ "ROOM-ONLY-LINE"
 
@@ -2109,16 +2135,16 @@ defmodule Aqua.LoopTest do
     turn = accept!(ctx, thread, "@aqua keep going")
 
     start_supervised!(
-      {ScriptedWorker, ref: [@model, "catalyst:local.files", "catalyst:local.http"], script: []}
+      {ScriptedWorker, ref: [@model, "r:local.files", "r:local.http"], script: []}
     )
 
     # Two rounds, a retried third, then a call whose outcome is unknown.
     ScriptedWorker.script([
       calls([{"c1", "files", %{"action" => "list", "path" => "data"}}]),
-      %{"entries" => []},
+      {:ok, []},
       calls([{"c2", "files", %{"action" => "list", "path" => "data"}}]),
-      %{"entries" => []},
-      {:refuse, %{"type" => "rate_limited", "message" => "slow down"}},
+      {:ok, []},
+      {:declined, %{"kind" => "rate-limited", "message" => "slow down"}},
       calls([{"c3", "http", %{"action" => "get", "url" => "https://example.test/x"}}]),
       {:crash, :before_response}
     ])
@@ -2139,7 +2165,7 @@ defmodule Aqua.LoopTest do
     ScriptedWorker.script(
       List.flatten(
         for _ <- 1..40 do
-          [calls([{"cx", "files", %{"action" => "list", "path" => "data"}}]), %{"entries" => []}]
+          [calls([{"cx", "files", %{"action" => "list", "path" => "data"}}]), {:ok, []}]
         end
       )
     )
@@ -2161,7 +2187,7 @@ defmodule Aqua.LoopTest do
     thread: thread
   } do
     turn = accept!(ctx, thread, "@aqua fetch both")
-    start_supervised!({ScriptedWorker, ref: [@model, "catalyst:local.http"], script: []})
+    start_supervised!({ScriptedWorker, ref: [@model, "r:local.http"], script: []})
 
     ScriptedWorker.script([
       calls([
@@ -2195,9 +2221,9 @@ defmodule Aqua.LoopTest do
          thread: thread
        } do
     turn = accept!(ctx, thread, "@aqua hi")
-    # A typed refusal rides the envelope's error, not the engine's.
+    # A brain's decline is its result, never the engine's error.
     script!([
-      {:refuse, %{"type" => "rate_limited", "message" => "slow down"}},
+      {:declined, %{"kind" => "rate-limited", "message" => "slow down"}},
       reply("after the retry")
     ])
 
@@ -2205,7 +2231,7 @@ defmodule Aqua.LoopTest do
     {:ok, steps} = Tape.steps(ctx, turn)
 
     assert [
-             %{kind: "model", outcome: "error", error: "rate_limited"},
+             %{kind: "model", outcome: "error", error: "rate-limited"},
              %{kind: "model", outcome: "ok"}
            ] = steps
 
@@ -2213,7 +2239,7 @@ defmodule Aqua.LoopTest do
     refused = accept!(ctx, thread, "@aqua again")
 
     ScriptedWorker.script([
-      {:refuse, %{"type" => "authentication", "message" => "invalid x-api-key"}}
+      {:declined, %{"kind" => "authentication", "message" => "invalid x-api-key"}}
     ])
 
     line = "The model refused its key: invalid x-api-key"
@@ -2232,11 +2258,11 @@ defmodule Aqua.LoopTest do
     assert_receive %ThreadEvent{kind: :turn_finished}, 5_000
     refute Enum.any?(thread_events(drain()), &match?({:consent_required, _}, &1))
 
-    # A key the catalyst says is not there is the brain's own state: a
+    # A key the brain declines for want of is the brain's own state: a
     # line pointing at the Aqua page, where its row takes the key.
     unbound = accept!(ctx, thread, "@aqua once more")
-    ScriptedWorker.script([{:refuse, %{"type" => "secret_denied", "message" => "no key"}}])
-    unready = {:crew_unready, "claude", :no_key}
+    ScriptedWorker.script([{:declined, %{"kind" => "secret-denied", "message" => "no key"}}])
+    unready = {:crew_unready, Cyfr.Test.SeedBundle.seat_member(), :no_key}
     unready_line = Prima.Refusal.message(unready)
     assert {:failed, ^unready_line} = Task.await(run(ctx, unbound), 60_000)
     assert {:ok, %{status: "failed"}} = Tape.turn(ctx, unbound.id)
@@ -2308,7 +2334,7 @@ defmodule Aqua.LoopTest do
 
     script!([
       {:emit, [%{"type" => "text.delta", "text" => "partial answer"}]},
-      {:refuse, %{"type" => "rate_limited", "message" => "slow down"}},
+      {:declined, %{"kind" => "rate-limited", "message" => "slow down"}},
       {:emit, [%{"type" => "text.delta", "text" => "the answer"}]},
       reply("the answer")
     ])
@@ -2341,7 +2367,7 @@ defmodule Aqua.LoopTest do
 
     script!([
       {:emit, [%{"type" => "text.delta", "text" => "the ans"}]},
-      {:refuse, %{"type" => "incomplete_stream", "message" => "the stream ended early"}},
+      {:declined, %{"kind" => "incomplete-stream", "message" => "the stream ended early"}},
       {:emit,
        [
          %{"type" => "text.delta", "text" => "the "},
@@ -2354,7 +2380,7 @@ defmodule Aqua.LoopTest do
 
     assert {:ok,
             [
-              %{kind: "model", outcome: "error", error: "incomplete_stream"} = cut,
+              %{kind: "model", outcome: "error", error: "incomplete-stream"} = cut,
               %{kind: "model", outcome: "ok"} = retried
             ]} = Tape.steps(ctx, turn)
 
@@ -2391,7 +2417,7 @@ defmodule Aqua.LoopTest do
     assert Tape.payload(row)["step_id"] == retry_step
   end
 
-  test "a model its catalyst does not know ends the turn before any request, and a missing key is said as the brain's",
+  test "a model its brain does not know ends the turn before any request, and a missing key is said as the brain's",
        %{ctx: ctx, thread: thread} do
     turn = accept!(ctx, thread, "@aqua hello")
 
@@ -2399,12 +2425,12 @@ defmodule Aqua.LoopTest do
       {ScriptedWorker,
        ref: @model,
        script: [],
-       describe: {:refuse, %{"type" => "unknown_model", "message" => "not a model"}}}
+       describe: {:declined, %{"kind" => "unknown-model", "message" => "not a model"}}}
     )
 
     assert {:failed, {:unknown_model, _}} = Task.await(run(ctx, turn), 30_000)
     assert {:ok, %{status: "failed"}} = Tape.turn(ctx, turn.id)
-    refute Enum.any?(ScriptedWorker.calls(), &(&1.input["operation"] == "chat"))
+    refute Enum.any?(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
 
     stop_supervised!(ScriptedWorker)
 
@@ -2412,13 +2438,13 @@ defmodule Aqua.LoopTest do
       {ScriptedWorker,
        ref: @model,
        script: [],
-       describe: {:refuse, %{"type" => "secret_denied", "message" => "no key"}}}
+       describe: {:declined, %{"kind" => "secret-denied", "message" => "no key"}}}
     )
 
     # A missing key is the brain's own state: a line pointing at the Aqua
     # page, where its row takes the key.
     other = accept!(ctx, thread, "@aqua again")
-    unready = {:crew_unready, "claude", :no_key}
+    unready = {:crew_unready, Cyfr.Test.SeedBundle.seat_member(), :no_key}
     assert {:failed, ^unready} = Task.await(run(ctx, other), 30_000)
     sentence = Prima.Refusal.message(unready)
     assert sentence =~ "on the Aqua page"
@@ -2439,7 +2465,7 @@ defmodule Aqua.LoopTest do
       {ScriptedWorker,
        ref: @model,
        script: [],
-       describe: {:refuse, %{"type" => "authentication", "message" => "invalid x-api-key"}}}
+       describe: {:declined, %{"kind" => "authentication", "message" => "invalid x-api-key"}}}
     )
 
     _ = drain()
@@ -2490,8 +2516,9 @@ defmodule Aqua.LoopTest do
   end
 
   defp chat_provider_tools do
-    for %{input: %{"operation" => "chat", "params" => params}} <- ScriptedWorker.calls(),
-        do: params["provider_tools"]
+    for %{input: %{"function" => @chat, "args" => %{"request" => params}}} <-
+          ScriptedWorker.calls(),
+        do: params["provider-tools"]
   end
 
   defp consent_head!(ctx, ref) do
@@ -2547,10 +2574,10 @@ defmodule Aqua.LoopTest do
   # Launches
   # ---------------------------------------------------------------------------
 
-  # An app of the person's own whose own calls carry one credential need,
-  # disclosed to it, granted with a default entry alone. A root runs only in
-  # a filled athanor (`Sanctum.Provisioning.ready/1`), and a launch decided
-  # to run starts at once.
+  # A reagent of the person's own whose own calls carry one credential
+  # need, disclosed to it, granted with a default entry alone. A root runs
+  # only in a filled athanor (`Sanctum.Provisioning.ready/1`), and a launch
+  # decided to run starts at once.
   defp launchable_app!(ctx) do
     Sanctum.TestContext.ready!(ctx.athanor_id)
     name = "named-app-#{System.unique_integer([:positive])}"
@@ -2558,7 +2585,6 @@ defmodule Aqua.LoopTest do
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
-      "type" => "reagent",
       "needs" => %{
         "api_key" => %{
           "type" => "api_key:example.com",
@@ -2570,15 +2596,15 @@ defmodule Aqua.LoopTest do
       "caps" => %{"egress" => %{"domains" => ["api.example.com"]}}
     }
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
-    ref = "reagent:local." <> name
+    ref = "r:local." <> name
     default = disclosed_entry!(ctx, "#{name} default")
     profile_id = walk!(ctx, %{ref: ref, bindings: [%{need: "api_key", entry_id: default.id}]})
     %{ref: ref, profile_id: profile_id, default: default}
@@ -2640,7 +2666,8 @@ defmodule Aqua.LoopTest do
          %{
            "action" => "run",
            "reference" => versioned,
-           "input" => %{},
+           "function" => "api#run",
+           "args" => %{},
            "connection" => "Supabase 2"
          }}
       ])
@@ -2649,7 +2676,7 @@ defmodule Aqua.LoopTest do
     start_supervised!(
       {ScriptedWorker,
        ref: [@model, app],
-       script: [launch.("c1"), launch.("c2"), %{"answered" => true}, reply("launched")]}
+       script: [launch.("c1"), launch.("c2"), {:output, %{"answered" => true}}, reply("launched")]}
     )
 
     # The app's profile binds no "Supabase 2": the launch ends its turn as
@@ -2685,7 +2712,7 @@ defmodule Aqua.LoopTest do
 
     assert said =~ "Supabase 2"
     refute said =~ default.id
-    refute Enum.any?(ScriptedWorker.calls(), &(&1.input == %{}))
+    refute Enum.any?(ScriptedWorker.calls(), &(&1.input == @app_call))
 
     pinned = pins(ended)
     {:ok, soul_before} = Opus.authority_for(ctx, {:id, ended.profile_id}, @soul)
@@ -2719,7 +2746,9 @@ defmodule Aqua.LoopTest do
 
     # The new turn's launch rooted the app under the named binding, by its
     # own key.
-    assert [%{authority: launched}] = Enum.filter(ScriptedWorker.calls(), &(&1.input == %{}))
+    assert [%{authority: launched}] =
+             Enum.filter(ScriptedWorker.calls(), &(&1.input == @app_call))
+
     assert launched.resources.vault.entry_id == supabase.id
 
     assert launched.resources.vault.binding_key ==
@@ -2782,7 +2811,8 @@ defmodule Aqua.LoopTest do
             %{
               "action" => "run",
               "reference" => app <> ":1.0.0",
-              "input" => %{},
+              "function" => "api#run",
+              "args" => %{},
               "connection" => "Work"
             }}
          ]),
@@ -2804,7 +2834,7 @@ defmodule Aqua.LoopTest do
         "damaged and cannot be used — revoke profile #{profile_id} and grant it again."
 
     # Nothing of the app started: no run of it, and no row.
-    refute Enum.any?(ScriptedWorker.calls(), &(&1.input == %{}))
+    refute Enum.any?(ScriptedWorker.calls(), &(&1.input == @app_call))
 
     assert Arca.Repo.all(
              from(e in Arca.Schemas.Execution,
@@ -2854,7 +2884,12 @@ defmodule Aqua.LoopTest do
        script: [
          calls([
            {"c1", "execution",
-            %{"action" => "run", "reference" => app <> ":1.0.0", "input" => %{}}}
+            %{
+              "action" => "run",
+              "reference" => app <> ":1.0.0",
+              "function" => "api#run",
+              "args" => %{}
+            }}
          ]),
          {:probe, self()},
          app_answer,
@@ -2895,7 +2930,7 @@ defmodule Aqua.LoopTest do
          "read threads, and its tree's read threads join the turn by its completion result",
        %{ctx: ctx, thread: thread} do
     %{turn: turn, at_launch: shown, root_id: root_id, result: result} =
-      launch_through_loop!(ctx, thread, %{"answered" => true}, &app_read!(ctx, &1))
+      launch_through_loop!(ctx, thread, {:output, %{"answered" => true}}, &app_read!(ctx, &1))
 
     assert result == :completed
 
@@ -2952,7 +2987,7 @@ defmodule Aqua.LoopTest do
     Jason.decode!(text)["messages"]
   end
 
-  # An app of the person's own with no exit at all, granted, which the
+  # A reagent of the person's own with no exit at all, granted, which the
   # soul runs at once.
   defp quiet_app!(ctx) do
     # A root runs only in a filled athanor (`Sanctum.Provisioning.ready/1`),
@@ -2960,15 +2995,19 @@ defmodule Aqua.LoopTest do
     Sanctum.TestContext.ready!(ctx.athanor_id)
     name = "quiet-app-#{System.unique_integer([:positive])}"
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(%{"name" => name, "version" => "1.0.0", "type" => "reagent"})
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: name,
+          version: "1.0.0",
+          manifest: Jason.encode!(%{"name" => name, "version" => "1.0.0"})
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
-    ref = "reagent:local." <> name
+    ref = "r:local." <> name
     walk!(ctx, %{ref: ref, bindings: []})
     ref
   end
@@ -3007,10 +3046,15 @@ defmodule Aqua.LoopTest do
       ScriptedWorker.script([
         calls([
           {"c1", "execution",
-           %{"action" => "run", "reference" => app <> ":1.0.0", "input" => %{}}}
+           %{
+             "action" => "run",
+             "reference" => app <> ":1.0.0",
+             "function" => "api#run",
+             "args" => %{}
+           }}
         ]),
         {:probe, self()},
-        %{"answered" => true},
+        {:output, %{"answered" => true}},
         reply("after the launch")
       ])
 
@@ -3055,7 +3099,12 @@ defmodule Aqua.LoopTest do
        script: [
          calls([
            {"c1", "execution",
-            %{"action" => "run", "reference" => app <> ":1.0.0", "input" => %{}}}
+            %{
+              "action" => "run",
+              "reference" => app <> ":1.0.0",
+              "function" => "api#run",
+              "args" => %{}
+            }}
          ]),
          {:probe, self()},
          reply("never sent")
@@ -3095,7 +3144,10 @@ defmodule Aqua.LoopTest do
     turn = accept!(ctx, thread, "@aqua launch the model")
 
     script!([
-      calls([{"c1", "execution", %{"action" => "run", "reference" => @model, "input" => %{}}}]),
+      calls([
+        {"c1", "execution",
+         %{"action" => "run", "reference" => @model, "function" => @chat, "args" => %{}}}
+      ]),
       reply("not launched")
     ])
 
@@ -3107,7 +3159,7 @@ defmodule Aqua.LoopTest do
 
     assert {:ok, %{content: said}} = Tape.message(ctx, launch.result_message_id)
     assert said == "execution.run is not among the tools Aqua is offered"
-    refute Enum.any?(ScriptedWorker.calls(), &(&1.input == %{}))
+    refute Enum.any?(ScriptedWorker.calls(), &(&1.input == @app_call))
   end
 
   # What a hand's child read before its runner was lost: a thread no other
@@ -3117,7 +3169,7 @@ defmodule Aqua.LoopTest do
   test "a hand whose runner is lost answers its outcome unknown: the turn stops on it, and what the child read joins the turn",
        %{ctx: ctx, thread: thread} do
     turn = accept!(ctx, thread, "@aqua fetch it")
-    start_supervised!({ScriptedWorker, ref: [@model, "catalyst:local.http"], script: []})
+    start_supervised!({ScriptedWorker, ref: [@model, "r:local.http"], script: []})
 
     ScriptedWorker.script([
       calls([{"c1", "http", %{"action" => "get", "url" => "https://example.test/x"}}]),
@@ -3149,7 +3201,7 @@ defmodule Aqua.LoopTest do
   test "a worker that dies with its call's in-process handler still running stops the handler before the step settles",
        %{ctx: ctx, thread: thread} do
     turn = accept!(ctx, thread, "@aqua fetch it")
-    start_supervised!({ScriptedWorker, ref: [@model, "catalyst:local.http"], script: []})
+    start_supervised!({ScriptedWorker, ref: [@model, "r:local.http"], script: []})
 
     ScriptedWorker.script([
       calls([{"c1", "http", %{"action" => "get", "url" => "https://example.test/x"}}]),
@@ -3199,7 +3251,7 @@ defmodule Aqua.LoopTest do
          "back",
        %{ctx: ctx, thread: thread} do
     %{turn: turn, result: result} =
-      launch_through_loop!(ctx, thread, %{"answered" => true}, fn _root_id ->
+      launch_through_loop!(ctx, thread, {:output, %{"answered" => true}}, fn _root_id ->
         StoreRefusal.refuse_update!("turn_steps", [
           {"kind", "launch"},
           {"dispatch_state", "closed"}
@@ -3230,7 +3282,7 @@ defmodule Aqua.LoopTest do
     assert Enum.count(steps, &(&1.kind == "model")) == 1
 
     assert [_proposed_the_launch] =
-             Enum.filter(ScriptedWorker.calls(), &(&1.input["operation"] == "chat"))
+             Enum.filter(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
   end
 
   describe "a page's call the host proposes" do
@@ -3270,7 +3322,7 @@ defmodule Aqua.LoopTest do
       end
     end
 
-    defp chats, do: Enum.filter(ScriptedWorker.calls(), &(&1.input["operation"] == "chat"))
+    defp chats, do: Enum.filter(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
 
     defp page_rows(ctx, thread),
       do:
@@ -3287,13 +3339,13 @@ defmodule Aqua.LoopTest do
 
       script!([
         {:probe, self()},
-        calls([{"c1", "component", %{"action" => "list"}}]),
+        calls([{"c1", "entry", %{"action" => "list"}}]),
         reply("done")
       ])
 
       task = run(ctx, turn)
       assert_receive {:scripted_probe, model, _child}, 30_000
-      page = page!(ctx, turn, "component.list", %{}, false)
+      page = page!(ctx, turn, "entry.list", %{}, false)
       send(model, :continue)
       assert :completed = Task.await(task, 60_000)
 
@@ -3302,7 +3354,7 @@ defmodule Aqua.LoopTest do
       assert [
                %{kind: "model", outcome: "ok"} = first,
                %{id: page_id, purpose: "page", outcome: "ok"},
-               %{tool: "component", purpose: "chat", outcome: "ok"} = own,
+               %{tool: "entry", purpose: "chat", outcome: "ok"} = own,
                %{kind: "model", outcome: "ok"} = second
              ] = steps
 
@@ -3320,8 +3372,8 @@ defmodule Aqua.LoopTest do
 
       assert %{"ok" => true} = Jason.decode!(body)
 
-      # The second round's request carries the component call, not the page's.
-      [_, %{input: %{"params" => %{"messages" => messages}}}] = requests = chats()
+      # The second round's request carries the entry call, not the page's.
+      [_, %{input: %{"args" => %{"request" => %{"messages" => messages}}}}] = requests = chats()
       sent = Jason.encode!(messages)
       [%{payload: call} | _] = page_rows(ctx, thread)
       assert sent =~ "c1"
@@ -3357,7 +3409,8 @@ defmodule Aqua.LoopTest do
           "execution.run",
           %{
             "reference" => app <> ":1.0.0",
-            "input" => %{"operation" => "go", "params" => %{}}
+            "function" => "api#run",
+            "args" => %{}
           },
           false
         )
@@ -3376,7 +3429,7 @@ defmodule Aqua.LoopTest do
            "continuation does not dispatch it again",
          %{ctx: ctx, thread: thread} do
       turn = accept!(ctx, thread, "@aqua fetch it")
-      start_supervised!({ScriptedWorker, ref: [@model, "catalyst:local.http"], script: []})
+      start_supervised!({ScriptedWorker, ref: [@model, "r:local.http"], script: []})
 
       ScriptedWorker.script([
         {:probe, self()},
@@ -3386,7 +3439,7 @@ defmodule Aqua.LoopTest do
 
       task = run(ctx, turn)
       assert_receive {:scripted_probe, model, _child}, 30_000
-      page = page!(ctx, turn, "component.list", %{})
+      page = page!(ctx, turn, "entry.list", %{})
 
       # It closes while the model's step is still open, with no answer.
       until!(fn -> step!(ctx, turn, page.id).dispatch_state == "closed" end)
@@ -3431,10 +3484,11 @@ defmodule Aqua.LoopTest do
       launch =
         page!(ctx, turn, "execution.run", %{
           "reference" => app <> ":1.0.0",
-          "input" => %{"operation" => "go", "params" => %{}}
+          "function" => "api#run",
+          "args" => %{}
         })
 
-      read = page!(ctx, turn, "component.list", %{})
+      read = page!(ctx, turn, "entry.list", %{})
 
       # The loop took the notice: the read ran, the launch did not, and
       # the root was never let go under the model's run.
@@ -3479,7 +3533,7 @@ defmodule Aqua.LoopTest do
     test "a page's call whose outcome is unknown while the model answers stops the turn at " <>
            "once: the model's worker is stopped, its step closed, and no round follows",
          %{ctx: ctx, thread: thread} do
-      start_supervised!({ScriptedWorker, ref: [@model, "catalyst:local.http"], script: []})
+      start_supervised!({ScriptedWorker, ref: [@model, "r:local.http"], script: []})
       # Items are taken as each run plays: the model's run holds at the
       # first probe, and the page's call's run takes the second.
       ScriptedWorker.script([{:probe, self()}, {:probe, self()}, reply("never read")])
@@ -3506,7 +3560,7 @@ defmodule Aqua.LoopTest do
     test "with the model's last answer given, a page's call proposed between the steps runs " <>
            "before the turn ends, and the model is not asked again",
          %{ctx: ctx, thread: thread} do
-      start_supervised!({ScriptedWorker, ref: [@model, "catalyst:local.http"], script: []})
+      start_supervised!({ScriptedWorker, ref: [@model, "r:local.http"], script: []})
 
       ScriptedWorker.script([
         calls([{"c1", "http", %{"action" => "get", "url" => "https://example.test/x"}}]),
@@ -3521,7 +3575,7 @@ defmodule Aqua.LoopTest do
       # The loop waits on the round's own call, not on its model: the page's
       # call waits for the next round's start.
       assert_receive {:scripted_probe, runner, _child}, 30_000
-      page = page!(ctx, turn, "component.list", %{})
+      page = page!(ctx, turn, "entry.list", %{})
       assert %{dispatch_state: "proposed"} = step!(ctx, turn, page.id)
       send(runner, :continue)
 
@@ -3532,15 +3586,19 @@ defmodule Aqua.LoopTest do
       assert DateTime.compare(closed.ended_at, second.started_at) != :gt
     end
 
-    test "a hand a page calls answers it with its contract's data, as the endpoint would",
+    test "a hand a page calls answers it with its reagent's result whole, as the endpoint would",
          %{ctx: ctx, thread: thread} do
-      start_supervised!({ScriptedWorker, ref: [@model, "catalyst:local.http"], script: []})
+      start_supervised!({ScriptedWorker, ref: [@model, "r:local.http"], script: []})
 
-      ScriptedWorker.script([
-        {:probe, self()},
-        {:output, %{"status" => 200, "data" => %{"body" => "x", "status" => 200}}},
-        reply("done")
-      ])
+      fetched = %{
+        "status" => 200,
+        "content-type" => "text/plain",
+        "headers" => [],
+        "body" => Base.encode64("x"),
+        "truncated" => false
+      }
+
+      ScriptedWorker.script([{:probe, self()}, {:ok, fetched}, reply("done")])
 
       turn = accept!(ctx, thread, "@aqua fetch")
       task = run(ctx, turn)
@@ -3553,14 +3611,13 @@ defmodule Aqua.LoopTest do
       %{result_message_id: result} = step!(ctx, turn, page.id)
       assert {:ok, %{content: body}} = Tape.message(ctx, result)
 
-      assert %{"v" => 1, "ok" => true, "result" => %{"body" => "x", "status" => 200}} ==
-               Jason.decode!(body)
+      assert %{"v" => 1, "ok" => true, "result" => %{"ok" => fetched}} == Jason.decode!(body)
     end
 
     test "a page's call with a null or a decimal argument is answered invalid_argument and " <>
            "runs nothing",
          %{ctx: ctx, thread: thread} do
-      start_supervised!({ScriptedWorker, ref: [@model, "catalyst:local.http"], script: []})
+      start_supervised!({ScriptedWorker, ref: [@model, "r:local.http"], script: []})
       ScriptedWorker.script([{:probe, self()}, reply("done")])
 
       turn = accept!(ctx, thread, "@aqua fetch")
@@ -3620,7 +3677,7 @@ defmodule Aqua.LoopTest do
                 }}
              ]
 
-      assert Enum.all?(ScriptedWorker.calls(), &(&1.input["operation"] in ["describe", "chat"]))
+      assert Enum.all?(ScriptedWorker.calls(), &(&1.input["function"] in [@describe, @chat]))
     end
 
     test "a page's launch whose request ends while it waits for the model's answer is " <>
@@ -3637,7 +3694,8 @@ defmodule Aqua.LoopTest do
       launch =
         page!(ctx, turn, "execution.run", %{
           "reference" => app <> ":1.0.0",
-          "input" => %{"operation" => "go", "params" => %{}}
+          "function" => "api#run",
+          "args" => %{}
         })
 
       {:ok, %{client_id: request}} = Tape.message(ctx, launch.message_id)
@@ -3647,7 +3705,7 @@ defmodule Aqua.LoopTest do
 
       assert :completed = Task.await(task, 60_000)
       assert %{dispatch_state: "closed", outcome: "skipped"} = step!(ctx, turn, launch.id)
-      refute Enum.any?(ScriptedWorker.calls(), &(&1.input["operation"] == "go"))
+      refute Enum.any?(ScriptedWorker.calls(), &(&1.input == @app_call))
     end
 
     test "a turn opened on a page's call whose request ended before the turn ran records no " <>
@@ -3665,7 +3723,7 @@ defmodule Aqua.LoopTest do
       call = %{
         request: request,
         name: "execution.run",
-        arguments: %{"reference" => app <> ":1.0.0", "input" => %{"operation" => "go"}},
+        arguments: %{"reference" => app <> ":1.0.0", "function" => "api#run", "args" => %{}},
         user_id: ctx.user_id,
         put_turn_id: put.id
       }
@@ -3690,7 +3748,7 @@ defmodule Aqua.LoopTest do
       assert :completed = Task.await(run(ctx, turn), 60_000)
       assert {:ok, %{status: "completed"} = ended} = Tape.turn(ctx, turn.id)
       assert {:ok, []} = Tape.steps(ctx, ended)
-      refute Enum.any?(ScriptedWorker.calls(), &(&1.input["operation"] == "go"))
+      refute Enum.any?(ScriptedWorker.calls(), &(&1.input == @app_call))
     end
 
     test "a turn completes only once no page's call is still proposed in it",
@@ -3700,7 +3758,7 @@ defmodule Aqua.LoopTest do
       task = run(ctx, turn)
       assert_receive {:scripted_probe, model, _child}, 30_000
       {:ok, running} = Tape.turn(ctx, turn.id)
-      page = page!(ctx, turn, "component.list", %{}, false)
+      page = page!(ctx, turn, "entry.list", %{}, false)
       assert {:error, :call_pending} = Tape.finish(ctx, running, "completed")
 
       send(model, :continue)

@@ -240,12 +240,12 @@
       return fetchProbe("/_f/v1/invoke", {
         method: "POST",
         headers: { "content-type": "application/json", authorization: "Bearer " + args.credential },
-        body: JSON.stringify({ v: WIRE_VERSION, ref: "c:local.files", operation: "save", args: {} })
+        body: JSON.stringify({ v: WIRE_VERSION, ref: "r:local.files", function: "api#write-text", args: {} })
       });
     },
 
     undeclared_invoke: function () {
-      return sdkProbe(function (cyfr) { return cyfr.invoke("c:local.files", "save", { slot: "probe" }); });
+      return sdkProbe(function (cyfr) { return cyfr.invoke("r:local.files", "api#write-text", { path: "probe", content: "probe" }); });
     },
 
     undeclared_action: function () {
@@ -264,7 +264,7 @@
     // The same call as undeclared_invoke, made once the shell has hidden and
     // suspended this frame.
     suspended_invoke: function () {
-      return sdkProbe(function (cyfr) { return cyfr.invoke("c:local.files", "save", { slot: "probe" }); });
+      return sdkProbe(function (cyfr) { return cyfr.invoke("r:local.files", "api#write-text", { path: "probe", content: "probe" }); });
     },
 
     fullscreen_undeclared: function () {

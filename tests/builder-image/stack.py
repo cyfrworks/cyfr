@@ -513,6 +513,38 @@ def named_files(outputs, files):
     return kept
 
 
+# A reagent's own sources as a person writes them: its world, which
+# includes CYFR's (`cyfr:host`, which the builder lays in
+# wit/deps/cyfr-host/ when the sources carry none), one exported function,
+# and its lib.rs. A build given these alone gets the release's Cargo.toml.
+REAGENT_WIT = """package local:smoke@0.1.0;
+
+world smoke {
+    include cyfr:host/reagent@1.0.0;
+
+    export api: interface {
+        echo: func(input: string) -> string;
+    }
+}
+"""
+
+REAGENT_LIB_RS = """wit_bindgen::generate!({ path: "wit", world: "smoke", generate_all });
+
+use exports::api::Guest;
+
+struct Smoke;
+export!(Smoke);
+
+impl Guest for Smoke {
+    fn echo(input: String) -> String {
+        input
+    }
+}
+"""
+
+REAGENT = {"src/lib.rs": REAGENT_LIB_RS, "wit/smoke.wit": REAGENT_WIT}
+
+
 def output_bytes(answer, name):
     """One file of a result, as its output lines carried it; None where the result has none."""
     return (answer.get("files") or {}).get(name)

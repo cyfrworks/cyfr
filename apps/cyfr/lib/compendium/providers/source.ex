@@ -3,28 +3,29 @@
 
 defmodule Compendium.Providers.Source do
   @moduledoc """
-  The `source` tool: an agent's hands on the source of a `local` component.
+  The `source` tool: an agent's hands on the source of a `local` entry.
 
-  Paths are `components/{type}s/local/{name}/{version}/…`. The tool reads,
+  Paths are `entries/local/{kind}/{name}/{version}/…`. The tool reads,
   searches and edits the files inside a version directory, through
   `Arca.Files` under the caller's actor, so the tier rules, the storage
-  cap and the component's re-registration are the ones the Files page
+  cap and the entry's re-registration are the ones the Files page
   applies. It refuses:
 
-    * another publisher's component — a pulled component is forked, not
+    * another publisher's entry — a pulled entry is forked, not
       rewritten;
-    * writing, editing or deleting the version directory itself — a
-      component version is made and removed whole by the component verbs
+    * writing, editing or deleting the version directory itself — an
+      entry's version is made and removed whole by the entry verbs
       (`tree` lists it);
     * writing, editing or deleting `cyfr-manifest.json` — it declares what
-      the component may reach and depend on, and a person changes it on
-      the Files page (`read`, `grep` and `tree` show it);
-    * the compiled artifact (`{type}.wasm`) and a tincture's `dist/`, which
-      a build writes.
+      the entry may reach and depend on, and a person changes it on the
+      Files page (`read`, `grep` and `tree` show it);
+    * what a build writes: a reagent's compiled `reagent.wasm` and the
+      `wit/` folder beside it, which registration compares with it (the
+      crate's own WIT is under `src/wit/`), and a tincture's `dist/`.
 
   `scoped/2` is the one decision. It admits the path (`admit/1`): it
-  validates the segments with `Prima.PathSafety`, reads the component
-  they name with the layout's one parser (`Compendium.ComponentPath.parse/1`)
+  validates the segments with `Prima.PathSafety`, reads the entry they
+  name with the layout's one parser (`Compendium.ComponentPath.parse/1`)
   and holds it to the `local` publisher; then it compares names below
   the version directory after Unicode compatibility normalisation and case
   folding, so no spelling a case-insensitive filesystem resolves to a
@@ -32,7 +33,7 @@ defmodule Compendium.Providers.Source do
 
   The tool is in-chain only; a person edits through Files. Its actions are
   their own policy keys, so a grant for `files.write` on `data/` never
-  covers component code.
+  covers an entry's code.
   """
 
   @behaviour Prima.Provider
@@ -45,9 +46,10 @@ defmodule Compendium.Providers.Source do
   @mutations ~w(write edit delete)
   @manifest Compendium.ComponentPath.manifest_name()
   @dist "dist"
+  @wit Compendium.ComponentPath.wit_name()
   # The one spelling of what `scoped/2` accepts, as the tool's description,
   # its argument and its refusal say it.
-  @grammar "components/{type}s/local/{name}/{version}/"
+  @grammar "entries/local/{kind}/{name}/{version}/"
 
   @impl true
   def service, do: "compendium"
@@ -180,8 +182,8 @@ defmodule Compendium.Providers.Source do
         )
       ],
       description:
-        "The source of a component you are authoring, under #{@grammar}. Read, search and edit it; the compiled artifact is written by a build, not here.",
-      title: "Component source"
+        "The source of an entry you are authoring, under #{@grammar}, its kind r for a reagent or t for a tincture. Read, search and edit it; what a build writes (a reagent's reagent.wasm and wit/, a tincture's dist/) is not written here.",
+      title: "Entry source"
     )
   end
 
@@ -201,7 +203,7 @@ defmodule Compendium.Providers.Source do
   # ---------------------------------------------------------------------------
 
   @doc """
-  The component a path names, admitted as this tool admits every path it
+  The entry a path names, admitted as this tool admits every path it
   acts on: segments `Prima.PathSafety` holds safe, read by the layout's
   one parser (`Compendium.ComponentPath.parse/1`), of the `local`
   publisher. Whatever is then read under it is read under the caller's
@@ -228,7 +230,7 @@ defmodule Compendium.Providers.Source do
   # being handed a storage error.
   defp scoped(path, action) when is_binary(path) do
     with {:ok, segments, parts} <- admit(path, action),
-         :ok <- source_file(parts.type, Enum.map(parts.rest, &fold/1), action) do
+         :ok <- source_file(parts.kind, Enum.map(parts.rest, &fold/1), action) do
       {:ok, Enum.join(segments, "/")}
     end
   end
@@ -236,10 +238,10 @@ defmodule Compendium.Providers.Source do
   defp scoped(_path, _action),
     do: {:error, {:invalid_argument, "source needs a path"}}
 
-  # The component a path names, read by the one parser of the layout
+  # The entry a path names, read by the one parser of the layout
   # (`Compendium.ComponentPath.parse/1`), so this tool reaches exactly the
   # version directories registration and the overlay recognise. `tree` also
-  # lists a component's name directory, the parent of its versions: the
+  # lists an entry's name directory, the parent of its versions: the
   # path the parser reads as the parent of a version it would accept.
   defp component(segments, action, path) do
     case Compendium.ComponentPath.parse(segments) do
@@ -260,7 +262,7 @@ defmodule Compendium.Providers.Source do
   defp outside(path) do
     {:error,
      {:invalid_argument,
-      "source works inside #{@grammar} — '#{path}' is not a component version's own source"}}
+      "source works inside #{@grammar} — '#{path}' is not an entry version's own source"}}
   end
 
   # `.`, `..`, empty and encoded segments never reach a name comparison.
@@ -286,25 +288,30 @@ defmodule Compendium.Providers.Source do
       else:
         {:error,
          {:invalid_argument,
-          "'#{publisher}' is another publisher's component — its source is not yours to edit"}}
+          "'#{publisher}' is another publisher's entry — its source is not yours to edit"}}
   end
 
   # `rest` is folded (`fold/1`): every name below compares folded.
-  defp source_file(_type, [], action) when action in @mutations,
+  defp source_file(_kind, [], action) when action in @mutations,
     do:
       {:error,
        {:invalid_argument,
-        "a component version is created and deleted whole, not through its source — " <>
+        "an entry's version is created and deleted whole, not through its source — " <>
           "name a file inside it"}}
 
-  defp source_file(type, rest, action) do
-    artifact = Compendium.ComponentPath.wasm_name(type)
+  defp source_file(kind, rest, action) do
+    artifact = Compendium.ComponentPath.wasm_name()
 
     cond do
-      rest == [artifact] ->
+      kind == "r" and rest == [artifact] ->
         {:error,
          {:invalid_argument,
           "#{artifact} is written by a build, not by hand — edit the source and compile"}}
+
+      kind == "r" and match?([@wit | _], rest) and action in @mutations ->
+        {:error,
+         {:invalid_argument,
+          "#{@wit}/ holds the WIT a build compiled against — edit src/#{@wit}/ and compile"}}
 
       match?([@dist | _], rest) ->
         {:error,
@@ -313,7 +320,7 @@ defmodule Compendium.Providers.Source do
       rest == [@manifest] and action in @mutations ->
         {:error,
          {:invalid_argument,
-          "#{@manifest} declares what this component may reach and depend on, so a person " <>
+          "#{@manifest} declares what this entry may reach and depend on, so a person " <>
             "changes it on the Files page — read it here, and ask for the change it needs"}}
 
       true ->

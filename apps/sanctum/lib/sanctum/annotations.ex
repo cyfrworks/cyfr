@@ -53,15 +53,6 @@ defmodule Sanctum.Annotations do
   end
 
   @doc """
-  Whether a running chain reaches the action through the HOST rather than
-  the catalog: the formula host intercepts the request and runs it under
-  the chain's authority itself, so the catalog never dispatches it
-  in-chain, though a chain can run it.
-  """
-  @spec host_intercepted?(source(), String.t() | nil) :: boolean()
-  def host_intercepted?(source, action), do: field(source, action, :host) == :intercepted
-
-  @doc """
   The `recovery` annotation of an action: `:replay_safe` for a read
   reviewed as safe to re-dispatch after an uncertain recovery, nil for
   every other action — a write annotated replay-safe included.
@@ -73,11 +64,4 @@ defmodule Sanctum.Annotations do
   @spec recovery_of(map() | nil) :: :replay_safe | nil
   def recovery_of(%{kind: :read, recovery: :replay_safe}), do: :replay_safe
   def recovery_of(_annotation), do: nil
-
-  defp field(source, action, key) do
-    case annotation(source, action) do
-      %{} = annotation -> Map.get(annotation, key)
-      _ -> nil
-    end
-  end
 end

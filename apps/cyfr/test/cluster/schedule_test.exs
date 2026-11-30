@@ -22,9 +22,11 @@ defmodule Cyfr.Cluster.ScheduleTest do
   describe "one due schedule" do
     test "made on one member and cast to neither, is armed by both schedulers and claimed by one" do
       athanor = Cell.call(:a, Fixtures, :athanor!, ["schedule-armed"])
+      {:ok, input} = Prima.Call.encode(%{"function" => "api#run", "args" => %{}})
 
-      # Made by the server itself, a creator never denied, so a fire gets
-      # past the creator's check to its claim.
+      # Made by the server itself, a creator never denied, with the call
+      # document a reagent's schedule stores as its input, so a fire gets
+      # past the creator's check and the input's read to its claim.
       {:ok, schedule} =
         Cell.call(:a, Arca.CronSchedule, :create, [
           Prima.Actor.in_athanor(athanor.id),
@@ -33,9 +35,10 @@ defmodule Cyfr.Cluster.ScheduleTest do
             athanor_id: athanor.id,
             name: "cluster-armed-#{System.unique_integer([:positive])}",
             cron_expression: "0 * * * *",
-            reference: "reagent:local.cluster:1.0.0",
-            resolved_reference: "reagent:local.cluster:1.0.0",
+            reference: "r:local.cluster:1.0.0",
+            resolved_reference: "r:local.cluster:1.0.0",
             profile_id: "prof_cluster",
+            input: input,
             next_run_at: DateTime.add(DateTime.utc_now(), -1, :second),
             cap: 1_000
           }

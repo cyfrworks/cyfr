@@ -16,6 +16,14 @@ defmodule Opus.HostListenerTest do
   refused. Nothing refused leaves a claim, an event or a terminal row, and
   the answer of a call that passes is the JSON `Host` produces.
 
+  A call on an attempt whose row another write ended (a cancel, a lapse,
+  its parent's close) while its runner held it is answered `ended`, final:
+  by the listener, before the body is read, when the row had ended by its
+  check, by the attempt itself when the write lands after that check, and
+  by the row when no attempt process is left to ask. A header naming
+  another runner or another fence on that row, or an attempt no row
+  holds, and a renewal, are `lost`.
+
   Every `pre_body_refusals` vector of `tests/fixtures/host_api.json` is
   answered at its status, in the documented order, on a connection the
   listener closes without reading the body; every `body_refusals` vector
@@ -27,9 +35,10 @@ defmodule Opus.HostListenerTest do
   use ExUnit.Case, async: false
 
   import ExUnit.CaptureLog
+  import Prima.Test.Wait
 
   alias Opus.{Attempt, HostListener, Keys}
-  alias Cyfr.Test.{AttemptFixtures, AttemptWaiter}
+  alias Cyfr.Test.{AttemptFixtures, AttemptWaiter, ScriptedWorker}
   alias Prima.{WorkerAuth, WorkerWire}
 
   @service "wrk_listener_test"
@@ -326,7 +335,7 @@ defmodule Opus.HostListenerTest do
                })
 
       {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
-      assert [row] = Enum.filter(rows, &(&1.component_ref == fixture.component_ref))
+      assert [row] = Enum.filter(rows, &(&1.entry_ref == fixture.component_ref))
       assert row.event_type == "domain_blocked" and row.decision == "denied"
       assert row.decision_reason == "fetch: host outside.example.org is not in the egress domains"
       assert row(fixture).status == "running"
@@ -519,7 +528,8 @@ defmodule Opus.HostListenerTest do
                      %{"v" => 4, "error" => "lost"}
           end)
 
-        assert log =~ "not claimed by the runner the header names", Atom.to_string(route)
+        assert log =~ "refused lost: the attempt is not held by the runner the header names",
+               Atom.to_string(route)
       end
 
       # The claiming runner's calls go on.
@@ -552,7 +562,9 @@ defmodule Opus.HostListenerTest do
     end
 
     @tag :capture_log
-    test "a call on an attempt no longer running is refused before its body", %{url: url} do
+    test "a call on an attempt its runner's exit lapsed is answered ended before its body", %{
+      url: url
+    } do
       fixture =
         AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), service_id: @service)
 
@@ -561,8 +573,276 @@ defmodule Opus.HostListenerTest do
       assert {:error, {:uncertain, "Execution terminated: runner stopped without cleanup"}} =
                AttemptWaiter.await(fixture.pid, fixture.close)
 
-      assert {200, %{"error" => "lost"}} = push(url, fixture, "after the lapse")
+      assert {200, %{"v" => 4, "error" => "ended"}} == push(url, fixture, "after the lapse")
     end
+  end
+
+  describe "the refusal ended" do
+    setup do
+      Arca.Cache.init()
+
+      test_path =
+        Path.join(System.tmp_dir!(), "host_listener_ended_#{System.unique_integer([:positive])}")
+
+      Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+      ctx = Sanctum.TestContext.local(:api)
+
+      on_exit(fn ->
+        Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
+        File.rm_rf!(test_path)
+      end)
+
+      {:ok, _entry} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: "ended-target", version: "1.0.0"},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
+
+      Cyfr.Test.Sandbox.stop_work_on_exit()
+      start_supervised!({ScriptedWorker, ref: "r:local.unscripted", script: []})
+      {:ok, ctx: ctx}
+    end
+
+    @tag :capture_log
+    test "a cancel that lands after the listener passed a child's fail is answered ended by its " <>
+           "attempt, and a complete after the attempt stopped by the listener, before its body",
+         %{ctx: ctx, listener: listener, url: url} do
+      %{child: child} = admitted!(ctx)
+      pid = Attempt.whereis(child.execution_id)
+      watch = Process.monitor(pid)
+
+      # The child's attempt is held, so the fail the listener passed waits in
+      # it while the cancel ends the row.
+      :ok = :sys.suspend(pid)
+      opts = [ts: now(), nonce: "n_ended_fail"]
+      outcome = AttemptFixtures.outcome(child, "failed", %{"error" => "late"})
+      failing = Task.async(fn -> call(url, child, "fail", %{"outcome" => outcome}, opts) end)
+      wait_until(fn -> waiting_call?(pid, "n_ended_fail") end)
+
+      assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, child.execution_id)
+      :ok = :sys.resume(pid)
+
+      assert Task.await(failing, 15_000) == {200, %{"v" => 4, "error" => "ended"}}
+      assert_receive {:DOWN, ^watch, :process, ^pid, :normal}, 5_000
+
+      ended = ended_row(child)
+      assert %{status: "cancelled"} = ended.execution
+
+      assert %{state: "cancelled", outcome: "cancelled", fence: fence, claimed_by: runner} =
+               ended.attempt
+
+      assert {fence, runner} == {child.fence, child.runner}
+
+      port = HostListener.port(listener)
+
+      log =
+        capture_log(fn ->
+          assert unread_answer(port, child, :complete, [], child.keys.seal) ==
+                   %{"v" => 4, "error" => "ended"}
+        end)
+
+      assert log =~ "complete refused ended"
+      assert ended_row(child) == ended
+    end
+
+    @tag :capture_log
+    test "a child its parent's close ended is answered ended before the body once its attempt " <>
+           "stopped; another runner, another fence and a renewal are lost",
+         %{ctx: ctx, listener: listener} do
+      %{parent: parent, child: child} = admitted!(ctx)
+      pid = Attempt.whereis(child.execution_id)
+      watch = Process.monitor(pid)
+
+      outcome = AttemptFixtures.outcome(parent, "completed", %{"output" => %{"done" => true}})
+
+      assert %{"ok" => %{"done" => true}} =
+               AttemptFixtures.call(parent, "complete", %{"outcome" => outcome})
+
+      # The parent's close stopped the child's attempt.
+      assert_receive {:DOWN, ^watch, :process, ^pid, :normal}, 5_000
+
+      ended = ended_row(child)
+      assert %{status: "failed", error_message: "Parent execution ended"} = ended.execution
+
+      assert %{state: "failed", outcome: "error", fence: fence, claimed_by: runner} =
+               ended.attempt
+
+      assert {fence, runner} == {child.fence, child.runner}
+
+      port = HostListener.port(listener)
+      {:ok, refenced} = Keys.attempt_keys(%{child.keys.attempt | fence: child.fence + 1})
+      rowless = rowless(child)
+
+      log =
+        capture_log(fn ->
+          for route <- [:fail, :complete] do
+            assert unread_answer(port, child, route, [], child.keys.seal) ==
+                     %{"v" => 4, "error" => "ended"},
+                   Atom.to_string(route)
+          end
+
+          for {fixture, route, opts, seal_key} <- [
+                {child, :fail, [runner: "runner_elsewhere"], child.keys.seal},
+                {child, :complete, [runner: "runner_elsewhere"], child.keys.seal},
+                {child, :complete, [fence: child.fence + 1, call_key: refenced.call],
+                 refenced.seal},
+                {rowless, :complete, [], rowless.keys.seal},
+                {child, :renew, [], child.keys.seal}
+              ] do
+            assert unread_answer(port, fixture, route, opts, seal_key) ==
+                     %{"v" => 4, "error" => "lost"},
+                   inspect({fixture.attempt, route, opts})
+          end
+        end)
+
+      assert log =~ "fail refused ended"
+      assert log =~ "complete refused ended"
+      assert log =~ "renew refused lost"
+      assert ended_row(child) == ended
+    end
+
+    # Once past the listener's check, a call reaches `Opus.Host`, which
+    # hands it to `Opus.Attempt.call/3`; with no process left for the
+    # execution, the answer is read off the row the header names.
+    @tag :capture_log
+    test "a call that finds no attempt process is answered ended when its row ended under the " <>
+           "caller's claim, else lost",
+         %{ctx: ctx} do
+      %{parent: parent, child: child} = admitted!(ctx)
+      pid = Attempt.whereis(child.execution_id)
+      watch = Process.monitor(pid)
+
+      outcome = AttemptFixtures.outcome(parent, "completed", %{"output" => %{"done" => true}})
+
+      assert %{"ok" => %{"done" => true}} =
+               AttemptFixtures.call(parent, "complete", %{"outcome" => outcome})
+
+      assert_receive {:DOWN, ^watch, :process, ^pid, :normal}, 5_000
+      wait_until(fn -> Attempt.whereis(child.execution_id) == nil end)
+      ended = ended_row(child)
+
+      {:ok, refenced} = Keys.attempt_keys(%{child.keys.attempt | fence: child.fence + 1})
+      rowless = rowless(child)
+      late = %{"outcome" => AttemptFixtures.outcome(child, "completed", %{"output" => %{}})}
+
+      assert AttemptFixtures.call(child, "complete", late) == %{"v" => 4, "error" => "ended"}
+
+      for {fixture, opts} <- [
+            {child, [runner: "runner_elsewhere"]},
+            {child, [fence: child.fence + 1, call_key: refenced.call]},
+            {rowless, []}
+          ] do
+        assert AttemptFixtures.call(fixture, "complete", late, opts) ==
+                 %{"v" => 4, "error" => "lost"},
+               inspect({fixture.attempt, opts})
+      end
+
+      assert ended_row(child) == ended
+    end
+  end
+
+  # A caller's attempt, attached by its runner, whose edge reaches
+  # `r:local.ended-target`, and the child it admitted for that runner
+  # (`admit_child`): the child's attempt is claimed for the same runner
+  # and handed to it, so nothing on CYFR waits for it.
+  defp admitted!(ctx) do
+    caller = "r:local.ended-caller"
+    target = "r:local.ended-target"
+    limits = Prima.Test.AuthorityFixtures.limits_map()
+
+    {:ok, blob} =
+      Prima.Authority.Blob.parse(%{
+        "canonical" => "jcs-1",
+        "nodes" => %{
+          caller => %{"limits" => limits, "edges" => %{"@ingress" => %{}, target => %{}}},
+          target => %{"limits" => limits, "edges" => %{}}
+        }
+      })
+
+    {:ok, authority} =
+      Prima.Authority.root(
+        %{
+          profile_id: "prof-ended",
+          consent_id: "consent-ended",
+          source_ref: caller,
+          kind: :owner,
+          invoke_mode: :open_inert,
+          activation: %{caller => Prima.Digest.sha256("ended-caller")}
+        },
+        blob,
+        ceiling: Prima.Test.AuthorityFixtures.ceiling()
+      )
+
+    parent =
+      AttemptFixtures.attached!(
+        ctx: ctx,
+        authority: authority,
+        component_ref: caller <> ":1.0.0",
+        worker: ScriptedWorker.endpoint(),
+        reservation: true
+      )
+
+    assert %{"ok" => %{"assignment" => token, "attempt_keys" => sealed}} =
+             AttemptFixtures.call(parent, "admit_child", %{
+               "reference" => target <> ":1.0.0",
+               "function" => "api#run",
+               "args" => %{},
+               "child_key" => "ck_ended_#{System.unique_integer([:positive])}"
+             })
+
+    {:ok, keys} = WorkerAuth.open_attempt_keys(parent.keys.seal, sealed)
+    {:ok, assignment} = Prima.Assignment.read(token)
+
+    child =
+      Map.merge(keys.attempt, %{
+        boot: parent.boot,
+        runner: parent.runner,
+        member: assignment.member,
+        keys: keys,
+        call_key: keys.call
+      })
+
+    %{parent: parent, child: child}
+  end
+
+  # `fixture`'s execution named under an attempt no row holds, with the
+  # keys CYFR derives for that attempt.
+  defp rowless(fixture) do
+    attempt = Prima.UUID7.generate_id("att")
+    {:ok, keys} = Keys.attempt_keys(%{fixture.keys.attempt | attempt: attempt})
+    %{fixture | attempt: attempt, keys: keys, call_key: keys.call}
+  end
+
+  # The execution row and the attempt row of `fixture`'s attempt.
+  defp ended_row(fixture) do
+    %{
+      execution: Arca.Repo.get!(Arca.Schemas.Execution, fixture.execution_id),
+      attempt: Arca.Repo.get!(Arca.Schemas.ExecutionAttempt, fixture.attempt)
+    }
+  end
+
+  # Whether the host call presented under `nonce` waits in `pid`'s mailbox.
+  defp waiting_call?(pid, nonce) do
+    {:messages, messages} = Process.info(pid, :messages)
+    Enum.any?(messages, &match?({:"$gen_call", _from, {:call, %{nonce: ^nonce}, _op}}, &1))
+  end
+
+  # A call of `route` on `fixture`'s attempt, `opts` overriding its header
+  # as `fields/2` takes them, over a body never sent: the answer the
+  # listener gave without reading one, on a connection it closed, opened as
+  # the `:answer` of the header's call under `seal_key`.
+  defp unread_answer(port, fixture, route, opts, seal_key) do
+    opts = Keyword.merge([ts: now(), nonce: "n_#{System.unique_integer([:positive])}"], opts)
+
+    assert {200, %{"connection" => "close"}, sealed} =
+             unread_post(port, WorkerWire.host_route(route), [live_header(fixture, opts)],
+               raw: true
+             )
+
+    assert {:ok, json} = WorkerAuth.open_call(seal_key, :answer, fields(fixture, opts), sealed)
+    Jason.decode!(json)
   end
 
   describe "the seal" do
@@ -1194,7 +1474,7 @@ defmodule Opus.HostListenerTest do
     end
 
     @tag :capture_log
-    test "one signed batch of all nine is emitted, each as the vector says; its replay is " <>
+    test "one signed batch of every roster event is emitted, each as the vector says; its replay is " <>
            "refused 401; one record off the roster, or another report's route, refuses it 400 " <>
            "whole",
          %{url: url} do

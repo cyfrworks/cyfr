@@ -322,11 +322,11 @@ defmodule Sanctum do
     do: port =~ ~r/\A[0-9]+\z/ and String.to_integer(port) in 1..65_535
 
   @doc """
-  Whether `value` names an OCI registry, which components are pulled from
+  Whether `value` names an OCI registry, which entries are pulled from
   (`CYFR_OCI_REGISTRY_URL`): a host name, an IPv4 address or a bracketed
   IPv6 address, each with an optional port from 1 to 65535 (empty, the
   scheme's own), and no path,
-  since the host begins every component reference pulled from it. The
+  since the host begins every entry reference pulled from it. The
   OCI transport reaches an IPv6 registry by its bracketed URL authority,
   and nothing signed names this host.
   """
@@ -457,7 +457,7 @@ defmodule Sanctum do
   @doc """
   Build the scoped execution context for a tincture invocation.
 
-  This is the *invoke* path (the tincture's catalyst runs with `:execute`). For
+  This is the *invoke* path (the reagent a tincture calls runs with `:execute`). For
   serving a tincture's static assets / looking it up without executing anything,
   use `Sanctum.TinctureAccess.public_context/1` instead.
 
@@ -479,7 +479,11 @@ defmodule Sanctum do
   """
   @spec build_tincture_context(Context.t(), map()) :: Context.t()
   def build_tincture_context(%Context{} = caller_ctx, tincture) do
-    tincture_id = Prima.ComponentRef.build("tincture", tincture.publisher, tincture.name)
+    # A public run's identity is the tincture as its caller, in the one
+    # spelling `Prima.Question.Caller` stores (`tincture:<publisher>.<name>`),
+    # not the entry's reference.
+    tincture_id =
+      Prima.Question.Caller.encode({:tincture, tincture.publisher <> "." <> tincture.name})
 
     # Key on `authenticated` (the real signal), NOT on namespace presence — an
     # authenticated user may legitimately have a nil namespace (identity-only,

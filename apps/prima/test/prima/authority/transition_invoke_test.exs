@@ -7,9 +7,9 @@ defmodule Prima.Authority.TransitionInvokeTest do
   alias Prima.Authority.Transition
   alias Prima.Test.AuthorityFixtures, as: Fixtures
 
-  @formula "formula:local.daily-report"
-  @catalyst "catalyst:supabase.com.database"
-  @reagent "reagent:local.ta"
+  @formula "r:local.daily-report"
+  @catalyst "r:supabase.com.database"
+  @reagent "r:local.ta"
 
   # ============================================================================
   # Edge dispatch
@@ -79,12 +79,12 @@ defmodule Prima.Authority.TransitionInvokeTest do
       auth = Fixtures.root!()
 
       {:child_zero, child} =
-        Transition.step(auth, :call, Fixtures.invoke("formula:evil.corp.helper"))
+        Transition.step(auth, :call, Fixtures.invoke("r:evil.corp.helper"))
 
       assert child.cursor == :unbound
       assert child.policy == :none
       assert child.resources == :none
-      assert child.chain == [@formula, "formula:evil.corp.helper"]
+      assert child.chain == [@formula, "r:evil.corp.helper"]
       assert Authority.limits(child) == Authority.zero_limits()
     end
 
@@ -92,7 +92,7 @@ defmodule Prima.Authority.TransitionInvokeTest do
       auth = Fixtures.root!(%{kind: :public, invoke_mode: :edge_only})
 
       assert {:deny, :edge_only} =
-               Transition.step(auth, :call, Fixtures.invoke("formula:evil.corp.helper"))
+               Transition.step(auth, :call, Fixtures.invoke("r:evil.corp.helper"))
 
       # Consented edges still work.
       assert {:child, _} =
@@ -147,7 +147,7 @@ defmodule Prima.Authority.TransitionInvokeTest do
       assert child.resources.vault.entry_id == "vault-source"
       refute Map.has_key?(child.resources.vault, :named)
 
-      {:child, child} = Transition.step(named_root!(), :spawn, source(connection: nil))
+      {:child, child} = Transition.step(named_root!(), :call, source(connection: nil))
       assert child.resources.vault.entry_id == "vault-source"
     end
 
@@ -180,7 +180,7 @@ defmodule Prima.Authority.TransitionInvokeTest do
       assert {:deny, :connection_not_granted} =
                Transition.step(
                  Fixtures.root!(),
-                 :spawn,
+                 :call,
                  Fixtures.invoke(@catalyst,
                    need: "dest",
                    declared_needs: Fixtures.formula_needs(),
@@ -197,14 +197,14 @@ defmodule Prima.Authority.TransitionInvokeTest do
                Transition.step(
                  auth,
                  :call,
-                 Fixtures.invoke("formula:evil.corp.helper", connection: "Archive")
+                 Fixtures.invoke("r:evil.corp.helper", connection: "Archive")
                )
 
       assert {:deny, :connection_not_granted} =
                Transition.step(
                  named_root!(%{kind: :public, invoke_mode: :edge_only}),
                  :call,
-                 Fixtures.invoke("formula:evil.corp.helper", connection: "Archive")
+                 Fixtures.invoke("r:evil.corp.helper", connection: "Archive")
                )
 
       # A self-invocation keeps its cursor and its binding.
@@ -219,7 +219,7 @@ defmodule Prima.Authority.TransitionInvokeTest do
                )
 
       # An unbound cursor holds no binding to pick.
-      unbound = Authority.unbound_child(auth, "formula:evil.corp.helper")
+      unbound = Authority.unbound_child(auth, "r:evil.corp.helper")
 
       assert {:deny, :connection_not_granted} =
                Transition.step(
@@ -344,7 +344,7 @@ defmodule Prima.Authority.TransitionInvokeTest do
       final =
         Enum.reduce(1..cap, auth, fn i, acc ->
           {:child_zero, child} =
-            Transition.step(acc, :call, Fixtures.invoke("formula:local.step#{i}"))
+            Transition.step(acc, :call, Fixtures.invoke("r:local.step#{i}"))
 
           child
         end)
@@ -352,15 +352,15 @@ defmodule Prima.Authority.TransitionInvokeTest do
       assert final.depth == cap
 
       assert {:deny, :depth_cap} =
-               Transition.step(final, :call, Fixtures.invoke("formula:local.overflow"))
+               Transition.step(final, :call, Fixtures.invoke("r:local.overflow"))
 
-      # Depth also bounds self-invocation and spawn.
+      # Depth also bounds self-invocation.
       deep_bound = Enum.reduce(1..cap, auth, fn _, acc -> Authority.self_child(acc, @formula) end)
 
       assert {:deny, :depth_cap} =
                Transition.step(
                  deep_bound,
-                 :spawn,
+                 :call,
                  Fixtures.invoke(@formula, activation_digest: Fixtures.activation()[@formula])
                )
     end

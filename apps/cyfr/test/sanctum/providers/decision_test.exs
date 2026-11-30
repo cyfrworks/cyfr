@@ -328,7 +328,7 @@ defmodule Sanctum.Providers.DecisionTest do
       guest = Sanctum.Context.enter_guest(%{ctx | platform_admin: true})
 
       for action <- actions do
-        refute Sanctum.Catalog.in_chain_reachable?("decision", action)
+        refute Sanctum.Catalog.chain_reachable?("decision", action)
 
         args =
           if action in ["get", "get_global"],

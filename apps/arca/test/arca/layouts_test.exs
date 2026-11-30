@@ -49,7 +49,7 @@ defmodule Arca.LayoutsTest do
     {:ok, actor: Arca.Test.Actor.local(athanor_id: athanor), user: "usr_lay", slot: hold_slot!()}
   end
 
-  defp layout(canvas \\ "tincture:local.canvas") do
+  defp layout(canvas \\ "t:local.canvas") do
     {:ok, layout} =
       Prima.Layout.validate(%{
         "version" => 3,
@@ -59,9 +59,9 @@ defmodule Arca.LayoutsTest do
             "tincture" => canvas,
             "postures" => %{
               "hand" => %{
-                "apps" => [
+                "tinctures" => [
                   %{
-                    "tincture" => "tincture:acme.uninstalled",
+                    "tincture" => "t:acme.uninstalled",
                     "placement" => "full",
                     "order" => 0,
                     "minimised" => false
@@ -115,9 +115,9 @@ defmodule Arca.LayoutsTest do
     assert digest == Prima.Layout.digest(layout)
 
     # A tincture nobody installed is kept as it was written.
-    assert "tincture:acme.uninstalled" in Prima.Layout.tinctures(layout)
+    assert "t:acme.uninstalled" in Prima.Layout.tinctures(layout)
 
-    moved = layout("tincture:local.other")
+    moved = layout("t:local.other")
     assert {:ok, 2} = Layouts.publish(actor, user, moved, 1)
     assert {:ok, %{document: ^moved, revision: 2}} = Layouts.get(actor, user)
   end
@@ -128,12 +128,12 @@ defmodule Arca.LayoutsTest do
   } do
     first = layout()
     {:ok, 1} = Layouts.publish(actor, user, first, 0)
-    {:ok, 2} = Layouts.publish(actor, user, layout("tincture:local.second"), 1)
+    {:ok, 2} = Layouts.publish(actor, user, layout("t:local.second"), 1)
 
-    assert {:error, :stale} = Layouts.publish(actor, user, layout("tincture:local.late"), 1)
-    assert {:error, :stale} = Layouts.publish(actor, user, layout("tincture:local.late"), 0)
+    assert {:error, :stale} = Layouts.publish(actor, user, layout("t:local.late"), 1)
+    assert {:error, :stale} = Layouts.publish(actor, user, layout("t:local.late"), 0)
     assert {:ok, %{revision: 2, document: document}} = Layouts.get(actor, user)
-    assert [%{tincture: "tincture:local.second"}] = document.canvases
+    assert [%{tincture: "t:local.second"}] = document.canvases
 
     # The refused attempts' staged bytes are handed to the sweep.
     refused =
@@ -167,7 +167,7 @@ defmodule Arca.LayoutsTest do
       )
 
     assert {:error, :not_owner} =
-             Layouts.publish(actor, user, layout("tincture:local.late"), 1)
+             Layouts.publish(actor, user, layout("t:local.late"), 1)
 
     assert {:ok, %{revision: 1}} = Layouts.get(actor, user)
   end
@@ -194,7 +194,7 @@ defmodule Arca.LayoutsTest do
 
     version_2 =
       ~s({"canvases":[{"id":"main","postures":{"desk":{"apps":[{"mode":"column","order":0,) <>
-        ~s("tincture":"tincture:local.vault"}],"floating":[]}},"tincture":"tincture:local.canvas"}],) <>
+        ~s("tincture":"t:local.vault"}],"floating":[]}},"tincture":"t:local.canvas"}],) <>
         ~s("version":2})
 
     assert publish_bytes!(actor, user, version_2, 6) == 7

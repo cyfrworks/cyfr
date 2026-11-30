@@ -72,14 +72,16 @@ func TestAKillStopsARealRunnerItsExitIsReportedOnceAndTheKillIsIdempotent(t *tes
 // A host call whose answer is lost taints the real runner that made it,
 // which is never handed out again: its component's fetch answered with
 // nothing that opens, the runner closes its attempt failed, its completion
-// unclean, and the pool ends it, with nothing reported, since CYFR closed
-// the attempt. The next start is run by a fresh runner.
+// unclean, and the pool ends it; the completion is reported once, naming
+// the attempt CYFR already closed, as every unclean completion is. The
+// next start is run by a fresh runner.
 func TestAHostCallWhoseAnswerIsLostTaintsTheRealRunnerWhichIsNeverHandedOutAgain(t *testing.T) {
 	r := startService(t, realRunners)
 	echo := component(t, "echo.wasm")
 	r.host.Answer("fetch_artifact", runtimetest.Drop())
 	lost := r.fresh()
-	r.started(r.attempt(echo))
+	a := r.attempt(echo)
+	r.started(a)
 	r.waitUntil("the attempt's fail", func() bool { return len(r.host.Requests("fail")) == 1 })
 	outcome, _ := r.host.Requests("fail")[0].Args["outcome"].(map[string]any)
 	if sentence, _ := outcome["error"].(string); !strings.Contains(sentence, "could not be fetched") {
@@ -87,10 +89,7 @@ func TestAHostCallWhoseAnswerIsLostTaintsTheRealRunnerWhichIsNeverHandedOutAgain
 	}
 	equal(t, "the runners that attached", attachRunners(r), []any{lost.ID()})
 	r.waitUntil("the runner gone from the pool", func() bool { return r.stateOf(lost) == "" })
-	r.awaitReports()
-	if got := r.reports(); len(got) != 0 {
-		t.Fatalf("a closed attempt was reported: %v", got)
-	}
+	equal(t, "the report's attempts", attemptsOf(r.report()), []string{a.Assignment.Attempt})
 	r.host.Answer("fetch_artifact", runtimetest.Ok(base64.StdEncoding.EncodeToString(echo)))
 	r.started(r.attempt(echo))
 	r.waitUntil("the next run's completion", func() bool { return len(r.host.Requests("complete")) == 1 })
@@ -103,8 +102,8 @@ func TestAHostCallWhoseAnswerIsLostTaintsTheRealRunnerWhichIsNeverHandedOutAgain
 // A guest stopped at its timeout taints its real runner, which is ended
 // with no process left: the runner stops the guest at its budget and fails
 // its attempt abandoned, its completion unclean, and the pool ends it; the
-// service's watch, its grace past the test, plays no part, and nothing is
-// reported.
+// service's watch, its grace past the test, plays no part, and the
+// completion is reported once, naming the attempt CYFR already closed.
 func TestAGuestStoppedAtItsTimeoutTaintsItsRealRunnerAndNoProcessIsLeft(t *testing.T) {
 	r := startService(t, realRunners, func(o *ServiceOptions) { o.WatchdogGrace = time.Hour })
 	// The runner is taken before the attempt's deadline is set: it is
@@ -129,9 +128,7 @@ func TestAGuestStoppedAtItsTimeoutTaintsItsRealRunnerAndNoProcessIsLeft(t *testi
 	if got := r.host.Requests("complete"); len(got) != 0 {
 		t.Fatalf("the stopped attempt completed: %v", got)
 	}
-	if got := r.reports(); len(got) != 0 {
-		t.Fatalf("a closed attempt was reported: %v", got)
-	}
+	equal(t, "the report's attempts", attemptsOf(r.report()), []string{a.Assignment.Attempt})
 }
 
 // attachRunners are the runners each attach the host saw named, in order.

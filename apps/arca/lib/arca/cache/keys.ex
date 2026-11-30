@@ -35,7 +35,7 @@ defmodule Arca.Cache.Keys do
   def wasm_bytes(digest), do: {:wasm_bytes, digest}
 
   @doc """
-  The resolved activation of a component's static closure within an
+  The resolved activation of an entry's static closure within an
   athanor, keyed by the root's node key and release digest.
   """
   def activation(%Prima.Actor{athanor_id: athanor_id}, node_key, release_digest)
@@ -87,7 +87,7 @@ defmodule Arca.Cache.Keys do
   def match_live_shape(%Prima.Actor{}),
     do: Arca.QueryHelpers.no_athanor!("Arca.Cache.Keys.match_live_shape/1")
 
-  @doc "Component metadata row for a reference within an athanor."
+  @doc "An entry's row for a reference within an athanor."
   def component_meta(%Prima.Actor{athanor_id: athanor_id}, reference)
       when is_binary(athanor_id) and athanor_id != "",
       do: {:component_meta, athanor_id, reference}
@@ -95,7 +95,7 @@ defmodule Arca.Cache.Keys do
   def component_meta(%Prima.Actor{}, _reference),
     do: Arca.QueryHelpers.no_athanor!("Arca.Cache.Keys.component_meta/2")
 
-  @doc "Match spec shape for every component metadata entry of one athanor."
+  @doc "Match spec shape for every entry row cached for one athanor."
   def match_component_meta(%Prima.Actor{athanor_id: athanor_id})
       when is_binary(athanor_id) and athanor_id != "",
       do: {:component_meta, athanor_id, :_}

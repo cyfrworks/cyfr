@@ -5,10 +5,11 @@ defmodule Prism.AquaTemplatePolicyTest do
   @moduledoc """
   The shipped soul is offered only what a chat can actually run.
 
-  A turn's calls run inside the chain (`Aqua.Loop`), so a `tools` entry
-  whose action the chain cannot reach is a call Aqua is told it may make
-  and then cannot. Those actions live on their own pages, where a member
-  does them as themselves.
+  A turn's calls run inside the chain (`Aqua.Loop`), a launch apart, which
+  Aqua runs itself (`Aqua.Launch`), so a `tools` entry no turn can run
+  (`Aqua.turn_reachable?/2`) is a call Aqua is told it may make and then
+  cannot. Those actions live on their own pages, where a member does them
+  as themselves.
   """
   use ExUnit.Case, async: true
 
@@ -41,6 +42,8 @@ defmodule Prism.AquaTemplatePolicyTest do
 
     # ...and nothing the chain would refuse at the call.
     refute Enum.any?(catalog["execution"] || [], &(elem(&1, 0) == "status"))
+    # The one launch the page offers is `run`, as it was before.
+    refute Enum.any?(catalog["execution"] || [], &(elem(&1, 0) == "run_stream"))
     refute Map.has_key?(catalog, "door")
     refute Map.has_key?(catalog, "member")
   end
@@ -68,6 +71,5 @@ defmodule Prism.AquaTemplatePolicyTest do
 
   defp refused_action?(tool, action),
     do:
-      match?({:ok, _}, Sanctum.Catalog.get_tool(tool)) and
-        not Sanctum.Catalog.chain_reachable?(tool, action)
+      match?({:ok, _}, Sanctum.Catalog.get_tool(tool)) and not Aqua.turn_reachable?(tool, action)
 end

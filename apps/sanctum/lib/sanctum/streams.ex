@@ -25,7 +25,7 @@ defmodule Sanctum.Streams do
   only when its version reads as a canvas: once every check above has
   admitted the caller, the gate reads the frame's version from the
   registry and what it is under today's frame rules, through the
-  component-facts port (`Sanctum.Consent.Components`), since the gate
+  entry-facts port (`Sanctum.Consent.Components`), since the gate
   names no domain. Only a desktop admits; an app, a declaration today's
   rules refuse, a version the registry
   does not hold and a read that fails each refuse `forbidden`
@@ -171,7 +171,7 @@ defmodule Sanctum.Streams do
   defp shaped_for_canvas(%Prima.Provider.Stream{name: name}, %Context{frame: frame} = ctx) do
     %{publisher: publisher, name: tincture, version: version} = frame.reference
 
-    with {:ok, row} <- Components.get_component(ctx, tincture, version, publisher, "tincture"),
+    with {:ok, row} <- Components.get_component(ctx, tincture, version, publisher, "t"),
          {:ok, :desktop} <- Components.tincture_kind(ctx, row) do
       :ok
     else

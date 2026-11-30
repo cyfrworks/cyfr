@@ -32,14 +32,14 @@ defmodule Sanctum.Consent.Commit do
   `{:fields_unmapped, need}`. The entry must be of the need's kind, and
   its destination must cover the hosts and paths the need declares,
   whatever its label (`Sanctum.Consent.Plan.entry_fit/2`,
-  `{:entry_mismatch, need}`); a need the component reads itself —
+  `{:entry_mismatch, need}`); a need the reagent reads itself —
   disclose-only, `disclose: true`, or the `@ingress` slot of a manifest
   declaring no needs — takes a disclosed entry of the athanor alone
   (`{:disclosure_refused, need}`); and a share must be offered to the
   person (`{:share_not_offered, need}`, also when its audience moved
   after the preview and the revision's lock refuses it), its owner
   standing (`{:owner_not_standing, need}`) and its source active, with no
-  component policy to admit. A share is bound in the person's own
+  reagent policy to admit. A share is bound in the person's own
   athanor alone (`Arca.ConsentStorage`'s `:not_own_athanor`), and a
   share whose source moved or that was revoked after the preview is
   refused under the revision's locks (`{:binding_went_stale, share_id}`,
@@ -103,7 +103,7 @@ defmodule Sanctum.Consent.Commit do
 
   A head binding is removed when the revision binds nothing under its
   key, or binds it for another need: a grant for another need of the
-  app's own calls replaces every binding those calls held. Neither the
+  source's own calls replaces every binding those calls held. Neither the
   blob nor a binding's row records its need, so a head binding's need is
   told by its entry, as the surfaces tell it: the one need whose
   candidates hold the entry, or the one need there is (`Plan.need_choice/2`);
@@ -247,7 +247,7 @@ defmodule Sanctum.Consent.Commit do
   whose grant differs from the ask is named again, so binding a key never
   widens a narrowed consent. It refuses when the revision is stale, or
   moves while the head is re-issued (a consent conflict), when the
-  component's shape moved since the head (`:shape_moved` — plan, preview
+  source's shape moved since the head (`:shape_moved` — plan, preview
   and commit again), when the profile is not an active owner profile, or
   when the tool servers it would grant are not exactly the head's, each
   server by its name, digest and patterns, since no preview shows them
@@ -261,7 +261,7 @@ defmodule Sanctum.Consent.Commit do
   `removed`: the bindings of the head the revision dropped, exactly as a
   preview of the same grant over the same head lists them (empty when it
   dropped none). No preview stands before a grant, so its answer is where
-  the caller learns which of the app's bindings a grant for another need
+  the caller learns which of the source's bindings a grant for another need
   replaced.
   """
   @spec grant(Context.t(), map()) :: {:ok, map()} | {:error, term()}
@@ -406,7 +406,7 @@ defmodule Sanctum.Consent.Commit do
   # A tool-server grant lives on the head's ingress edge and is not a
   # binding, and no preview stands before a grant: a reissue grants
   # exactly the head's servers, each by its name, digest and patterns, or
-  # asks for the full consent. It would otherwise drop a component's, which
+  # asks for the full consent. It would otherwise drop an entry's, which
   # its decisions do not name, or add one an agent source's tools name now
   # (`tool_server_decisions/3`), or bind a server's moved configuration.
   # The head's policy is read as every head's bytes are
@@ -537,11 +537,11 @@ defmodule Sanctum.Consent.Commit do
   # declaration that does not parse is a damaged row, classed as
   # `ShapeDerivation` classes it. Whether it is a desktop is the frame's
   # rules' verdict, and those rules sit above this app (`Compendium`), so a
-  # tincture's is asked through the component-facts port: only a
+  # tincture's is asked through the entry-facts port: only a
   # declaration today's rules read as an app is published, and one they
   # refuse is held as a desktop.
   defp check_publishable(ctx, :public, component, source_ref) do
-    tincture? = to_string(Map.get(component, :component_type)) == "tincture"
+    tincture? = Map.get(component, :kind) == "t"
 
     with :ok <- check_declaration_parses(component, source_ref, tincture?) do
       if tincture?, do: check_public_kind(ctx, component), else: :ok
@@ -571,14 +571,21 @@ defmodule Sanctum.Consent.Commit do
     end
   end
 
-  # An outage is the components unavailable, as the closure's reads are;
+  # An outage is the Compendium unavailable, as the closure's reads are;
   # every other answer but an app refuses.
   defp check_public_kind(ctx, component) do
     case Components.tincture_kind(ctx, component) do
-      {:ok, :desktop} -> {:error, {:invalid_argument, @canvas_not_public}}
-      {:ok, :app} -> :ok
-      {:error, outage} when Components.is_outage(outage) -> {:error, {:unavailable, "Components"}}
-      {:error, _refused} -> {:error, {:invalid_argument, @declaration_refused}}
+      {:ok, :desktop} ->
+        {:error, {:invalid_argument, @canvas_not_public}}
+
+      {:ok, :app} ->
+        :ok
+
+      {:error, outage} when Components.is_outage(outage) ->
+        {:error, {:unavailable, "The Compendium"}}
+
+      {:error, _refused} ->
+        {:error, {:invalid_argument, @declaration_refused}}
     end
   end
 
@@ -734,7 +741,7 @@ defmodule Sanctum.Consent.Commit do
 
   # An agent source's tool servers are those its own tools name
   # (`Plan.declared_tool_servers/2`), shown and never chosen: decisions
-  # naming any are refused. A component's are the caller's choice. Either
+  # naming any are refused. An entry's are the caller's choice. Either
   # is narrowed to what each server's configuration exposes now
   # (`resolve_tool_servers/2`), which its digest leaves out: a turn's start
   # holds Aqua's grant to its list narrowed the same way as the server
@@ -1598,9 +1605,9 @@ defmodule Sanctum.Consent.Commit do
 
   # What keeps the closure from resolving, as the plan reads it: a store
   # that could not answer while the closure is resolved or walked is the
-  # components unavailable, never a closure that does not resolve.
+  # Compendium unavailable, never a closure that does not resolve.
   defp closure_refusal(outage) when Components.is_outage(outage),
-    do: {:unavailable, "Components"}
+    do: {:unavailable, "The Compendium"}
 
   defp closure_refusal(reason), do: {:activation_unresolvable, reason}
 
@@ -1933,7 +1940,7 @@ defmodule Sanctum.Consent.Commit do
       else: :ok
   end
 
-  # A need the component reads itself takes a disclosed entry of the
+  # A need the reagent reads itself takes a disclosed entry of the
   # athanor; a share is never disclosed.
   defp check_disclosure(bound, declared_need, need) do
     reads_itself? =
@@ -1961,7 +1968,7 @@ defmodule Sanctum.Consent.Commit do
   defp attach_rule(%{attach: %{} = rule}), do: Prima.Manifest.Needs.attach_to_map(rule)
   defp attach_rule(_declared_need), do: nil
 
-  # The needs a binding meets, an entry's; the others name a component.
+  # The needs a binding meets, an entry's; the others name a reagent.
   @credential_kinds Prima.Manifest.Needs.binding_kinds()
 
   defp check_known_need(@ingress, nil), do: {:ok, nil}
@@ -1976,10 +1983,10 @@ defmodule Sanctum.Consent.Commit do
         {:ok, declared_need}
 
       %{kind: kind} ->
-        # A component-typed need takes no credential binding: one named
-        # here is refused rather than bound somewhere surprising, and its
-        # unbound child edge fails safe to ZeroAuthority at dispatch.
-        {:error, {:component_typed_need_binding_unsupported, need, kind}}
+        # A reagent need takes no credential binding: one named here is
+        # refused rather than bound somewhere surprising, and its unbound
+        # child edge fails safe to ZeroAuthority at dispatch.
+        {:error, {:reagent_need_binding_unsupported, need, kind}}
     end
   end
 
@@ -2266,13 +2273,13 @@ defmodule Sanctum.Consent.Commit do
   @doc false
   # What a head binding is, as its `consent_vault_refs` row holds it: its
   # key's node, edge and account `name`, the dependency the edge reaches
-  # (`dep`, nil on the app's own calls), what it binds (`identity`) and
+  # (`dep`, nil on the source's own calls), what it binds (`identity`) and
   # the need it was bound for (`need`, nil when that cannot be told). This
   # is the one reading of a head binding: a revision's removed bindings
   # are judged on it, and the plan answers its head rows from it
   # (`Sanctum.Consent.Plan`), so the sheet and the preview reopen and
   # remove the same binding for the same need. A dependency's need is told
-  # from every candidate its declaration has, a need the app provides
+  # from every candidate its declaration has, a need the source provides
   # configuration for included, though the plan offers that need no
   # candidates. `reads` is `{ctx, sources, built}`: the caller's context,
   # the choice sources (`Sanctum.Consent.Plan.choice_sources/1`) and the
@@ -2326,7 +2333,7 @@ defmodule Sanctum.Consent.Commit do
   defp head_identity(_ref), do: {:error, {:preview_unrepresentable, :removed}}
 
   # The need a head binding was bound for, as the sheet and the command
-  # line tell it, or nil. On the app's own calls: the one need whose
+  # line tell it, or nil. On the source's own calls: the one need whose
   # candidates hold its entry, else the one need there is (the `@ingress`
   # slot of a manifest declaring none). On a dependency's edge: the need
   # the edge names, the dependency's one credential need, or the one of

@@ -15,7 +15,7 @@ defmodule Sanctum.Test.AuthorityGen do
   alias Prima.Authority
   alias Prima.Authority.Blob
 
-  @types ~w(formula catalyst reagent)
+  @kinds ~w(r t)
   @names ~w(alpha bravo charlie delta echo)
   @needs ~w(source dest aux)
   @max_nodes 5
@@ -23,8 +23,8 @@ defmodule Sanctum.Test.AuthorityGen do
 
   @doc "A name-level ref from a small alphabet, so collisions are common."
   def ref do
-    gen all(type <- member_of(@types), name <- member_of(@names)) do
-      "#{type}:local.#{name}"
+    gen all(kind <- member_of(@kinds), name <- member_of(@names)) do
+      "#{kind}:local.#{name}"
     end
   end
 
@@ -242,10 +242,10 @@ defmodule Sanctum.Test.AuthorityGen do
 
   @doc "A random program over a graph: invoke steps with in- and off-graph targets."
   def walk(meta) do
-    target = one_of([member_of(meta.nodes), ref(), constant("formula:evil.corp.helper")])
+    target = one_of([member_of(meta.nodes), ref(), constant("r:evil.corp.helper")])
 
     list_of(
-      tuple({member_of([:call, :spawn]), target, member_of([nil | @needs])}),
+      tuple({constant(:call), target, member_of([nil | @needs])}),
       min_length: 1,
       max_length: 12
     )
@@ -296,7 +296,7 @@ defmodule Sanctum.Test.AuthorityGen do
     trace
   end
 
-  @doc "A random target of any of the six shapes, biased toward the graph."
+  @doc "A random target of any of the four shapes, biased toward the graph."
   def target(meta) do
     invoke =
       gen all(
@@ -329,12 +329,6 @@ defmodule Sanctum.Test.AuthorityGen do
       end,
       gen all(server <- digest(), tool <- string(?a..?z, min_length: 3, max_length: 8)) do
         {:external_tool, %{server_digest: server, tool: tool}}
-      end,
-      gen all(id <- integer(1..99)) do
-        {:task, "task_#{id}"}
-      end,
-      gen all(ids <- list_of(integer(1..99), max_length: 3)) do
-        {:tasks, Enum.map(ids, &"task_#{&1}")}
       end,
       constant({:event, %{"progress" => 1}})
     ])

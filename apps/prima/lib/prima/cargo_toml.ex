@@ -3,23 +3,24 @@
 
 defmodule Prima.CargoToml do
   @moduledoc """
-  The canonical Cargo.toml a Rust component project builds with: one
-  template for the component scaffold (`Compendium.Scaffold`) and the
-  build sandbox (`Locus.Builder`).
+  The canonical Cargo.toml a reagent builds with: one template for the
+  scaffold (`Compendium.Scaffold`) and the build sandbox (`Locus.Builder`).
 
-  It is plain Cargo for `wasm32-wasip2`, whatever the component's type:
-  the crate's `src/lib.rs` names its world in `wit_bindgen::generate!`,
-  which reads the world and its `deps/` from the crate's `wit/` folder, so
-  the manifest names neither. wit-bindgen is pinned exactly, so a build
-  that resolves its lock resolves this release of it.
+  It is plain Cargo for `wasm32-wasip2`: the crate's `src/lib.rs` names
+  its world in `wit_bindgen::generate!`, which reads the world and its
+  `deps/` (CYFR's `cyfr:host`, `Prima.WIT`) from the crate's `wit/`
+  folder, so the manifest names neither. wit-bindgen's `async` feature
+  generates the Component Model's native async calls, and `futures` joins
+  them. wit-bindgen is pinned exactly, so a build that resolves its lock
+  resolves this release of it.
   """
 
-  @doc "The Cargo.toml template every Rust component starts from."
+  @doc "The Cargo.toml template every reagent starts from."
   @spec template() :: String.t()
   def template do
     """
     [package]
-    name = "cyfr-component"
+    name = "cyfr-reagent"
     version = "0.1.0"
     edition = "2021"
 
@@ -27,8 +28,8 @@ defmodule Prima.CargoToml do
     crate-type = ["cdylib"]
 
     [dependencies]
-    wit-bindgen = { version = "=0.63.0", default-features = false, features = ["macros", "realloc", "std"] }
-    serde_json = "1.0"
+    wit-bindgen = { version = "=0.63.0", default-features = false, features = ["macros", "realloc", "async", "std"] }
+    futures = "0.3.31"
 
     [profile.release]
     opt-level = "s"

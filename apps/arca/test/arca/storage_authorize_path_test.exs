@@ -30,7 +30,7 @@ defmodule Arca.StorageAuthorizePathTest do
     # The bundle test writes through the seed branch of build_path/2;
     # keep those bytes out of the suite-shared seed tree.
     seed = Path.join(base, "seed")
-    File.mkdir_p!(Path.join(seed, "components"))
+    File.mkdir_p!(Path.join(seed, "entries"))
     prev_seed = Application.get_env(:arca, :seed_path)
     Application.put_env(:arca, :seed_path, seed)
 
@@ -52,7 +52,7 @@ defmodule Arca.StorageAuthorizePathTest do
   end
 
   test "component paths are tenant-relative — the actor is the only addressing", %{a: a, b: b} do
-    unit = ["components", "catalysts", "local", "x", "0.1.0"]
+    unit = ["entries", "local", "r", "x", "0.1.0"]
     path = unit ++ ["cyfr-manifest.json"]
 
     lay = fn actor, bytes ->
@@ -66,7 +66,7 @@ defmodule Arca.StorageAuthorizePathTest do
     # The same spelling under b's context is b's own (empty) tree.
     assert {:error, :not_found} = Arca.get(b, path)
     refute Arca.exists?(b, path)
-    assert {:ok, []} = Arca.list_recursive(b, ["components"])
+    assert {:ok, []} = Arca.list_recursive(b, ["entries"])
 
     # b landing the same spelling lands in b's tree and leaves a's alone.
     assert {:ok, _} = lay.(b, "mine")
@@ -76,7 +76,7 @@ defmodule Arca.StorageAuthorizePathTest do
 
   test "the seed bundle is read-only, and readable only by a system actor",
        %{a: a, seed: seed} do
-    path = ["seed", "components", "catalysts", "local", "x", "0.1.0", "cyfr-manifest.json"]
+    path = ["seed", "entries", "local", "r", "x", "0.1.0", "cyfr-manifest.json"]
 
     # Seed is install media: writes are refused at the seam for EVERY
     # actor, the system's included — fixtures land on disk, the way
@@ -84,12 +84,12 @@ defmodule Arca.StorageAuthorizePathTest do
     assert {:error, :seed_read_only} = Arca.put(seed, path, "{}")
     assert {:error, :seed_read_only} = Arca.put(a, path, "{}")
     assert {:error, :seed_read_only} = Arca.delete(seed, path)
-    assert {:error, :seed_read_only} = Arca.delete_tree(seed, ["seed", "components"])
+    assert {:error, :seed_read_only} = Arca.delete_tree(seed, ["seed", "entries"])
 
     seed_file =
       :arca
       |> Application.fetch_env!(:seed_path)
-      |> Path.join("components/catalysts/local/x/0.1.0/cyfr-manifest.json")
+      |> Path.join("entries/local/r/x/0.1.0/cyfr-manifest.json")
 
     File.mkdir_p!(Path.dirname(seed_file))
     File.write!(seed_file, "{}")
@@ -100,7 +100,7 @@ defmodule Arca.StorageAuthorizePathTest do
 
   test "a refused seed write leaves the tree byte-identical on disk", %{seed: seed} do
     seed_root = Application.fetch_env!(:arca, :seed_path)
-    seed_file = Path.join(seed_root, "components/catalysts/local/y/0.1.0/cyfr-manifest.json")
+    seed_file = Path.join(seed_root, "entries/local/r/y/0.1.0/cyfr-manifest.json")
     File.mkdir_p!(Path.dirname(seed_file))
     File.write!(seed_file, ~s({"shipped": true}))
 
@@ -111,14 +111,14 @@ defmodule Arca.StorageAuthorizePathTest do
     end
 
     before = snapshot.()
-    path = ["seed", "components", "catalysts", "local", "y", "0.1.0", "cyfr-manifest.json"]
+    path = ["seed", "entries", "local", "r", "y", "0.1.0", "cyfr-manifest.json"]
 
     # The error tuple alone would not prove the tree survived — a refusal
     # that landed after a partial write would still return it.
     assert {:error, :seed_read_only} = Arca.put(seed, path, "clobbered")
     assert {:error, :seed_read_only} = Arca.append(seed, path, "clobbered")
     assert {:error, :seed_read_only} = Arca.delete(seed, path)
-    assert {:error, :seed_read_only} = Arca.delete_tree(seed, ["seed", "components"])
+    assert {:error, :seed_read_only} = Arca.delete_tree(seed, ["seed", "entries"])
 
     assert snapshot.() == before
   end
@@ -175,7 +175,7 @@ defmodule Arca.StorageAuthorizePathTest do
     # Platform opens an athanor the way it does for rows — with an actor
     # narrowed to it. Unnarrowed, tenant paths are nowhere: the facade
     # refuses before any adapter is asked, and `""` is refused with nil.
-    assert {:error, :no_athanor} = Arca.list_recursive(platform, ["components"])
+    assert {:error, :no_athanor} = Arca.list_recursive(platform, ["entries"])
     assert {:error, :no_athanor} = Arca.get(platform, ["data", "x.txt"])
     assert {:error, :no_athanor} = Arca.put(platform, ["data", "x.txt"], "x")
 

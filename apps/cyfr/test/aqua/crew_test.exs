@@ -44,8 +44,9 @@ defmodule Aqua.CrewTest do
   alias Cyfr.Bus.ThreadEvent
   alias Cyfr.Test.ScriptedWorker
 
-  @model "catalyst:local.claude"
-  @gemini "catalyst:local.gemini"
+  @model "r:local.openai"
+  @openrouter "r:local.openrouter"
+  @chat Aqua.ModelChat.functions().chat
 
   setup do
     Arca.Cache.init()
@@ -60,12 +61,12 @@ defmodule Aqua.CrewTest do
 
     # The shipped brains of the soul and its crew, in a seed of this
     # test's own; the suite's own carries none. The seed ships no crew, so
-    # this one lays its own: a member on a catalyst whose key is not bound
+    # this one lays its own: a member on a brain whose key is not bound
     # here, and two on programs not installed here.
-    seed = Cyfr.Test.SeedBundle.lay!(~w(claude gemini files http))
+    seed = Cyfr.Test.SeedBundle.lay!(~w(openai openrouter files http))
 
     for {name, brain} <- [
-          {"explorer", [catalyst_ref: "catalyst:local.gemini", model: "gemini-pro-latest"]},
+          {"explorer", [brain_ref: @openrouter, model: "gemini-pro-latest"]},
           {"claude-code", [program: "claude", model: "opus"]},
           {"openai-codex", [program: "openai-codex", model: "gpt-6.1-sol"]}
         ],
@@ -77,9 +78,9 @@ defmodule Aqua.CrewTest do
     # once its fill has run.
     {:ok, %{provisioned_at: %DateTime{}}} = Sanctum.Provisioning.provision(athanor, ctx)
 
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
 
-    ScriptedWorker.fresh_limits!(ctx, [@model, "catalyst:local.files", "catalyst:local.http"])
+    ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
     member!(ctx, "planner")
 
     {:ok, room} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
@@ -255,7 +256,7 @@ defmodule Aqua.CrewTest do
         actor(ctx),
         Compendium.AquaPath.crew_file(name),
         "---\ntitle: #{name}\ndescription: Plans.\navoid: Building.\n" <>
-          "catalyst_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
+          "brain_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
       )
 
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
@@ -275,10 +276,10 @@ defmodule Aqua.CrewTest do
 
     assert {:ok, index} = Crew.index(ctx, roster)
 
-    assert %{"brain" => "claude (claude-sonnet-5-5, effort high)"} =
+    assert %{"brain" => "openai (claude-sonnet-5-5, effort high)"} =
              Enum.find(index, &(&1["name"] == "planner"))
 
-    assert %{"brain" => "claude (claude-sonnet-5-5)"} =
+    assert %{"brain" => "openai (claude-sonnet-5-5)"} =
              Enum.find(index, &(&1["name"] == "claude"))
   end
 
@@ -303,29 +304,25 @@ defmodule Aqua.CrewTest do
               [
                 %{
                   "name" => "claude",
-                  "brain" => "claude (claude-sonnet-5-5)",
-                  "description" => "Answers on catalyst:local.claude",
+                  "brain" => "openai (claude-sonnet-5-5)",
+                  "description" => "Answers on r:local.openai",
                   "avoid" => ""
                 },
                 %{
                   "name" => "planner",
-                  "brain" => "claude (claude-sonnet-5-5)",
+                  "brain" => "openai (claude-sonnet-5-5)",
                   "description" => "Plans.",
                   "avoid" => "Building."
                 }
               ]}
 
     # Bound, the explorer joins.
-    Sanctum.Test.ConsentFixtures.bind_key!(
-      ctx,
-      "catalyst:local.gemini",
-      %{"GEMINI_API_KEY" => "g-test"}
-    )
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
 
     assert {:ok, index} = Crew.index(ctx, roster)
     assert Enum.map(index, & &1["name"]) == ~w(claude explorer planner)
 
-    # A context whose catalyst reads are refused lists nobody silently: the
+    # A context whose brain reads are refused lists nobody silently: the
     # index refuses.
     assert {:error, {:unavailable, _}} = Crew.index(Sanctum.Context.enter_guest(ctx), roster)
   end
@@ -347,7 +344,7 @@ defmodule Aqua.CrewTest do
     [_ask, answered] = member_chats(ctx, "aqua")
 
     # The result rides the messages as JSON text inside the request's own.
-    sent = Jason.encode!(answered.input["params"]["messages"])
+    sent = Jason.encode!(request_of(answered)["messages"])
     assert sent =~ ~r/good_at\\*":\s*\\*"Plans\./
     assert sent =~ ~r/name\\*":\s*\\*"planner/
     # The planner, and the member Aqua runs on, a worker too.
@@ -414,21 +411,23 @@ defmodule Aqua.CrewTest do
     end
   end
 
-  # A catalyst that needs nothing of the person waits on their grant
-  # alone: its refusal asks for that, never for a program, while a program
-  # brain whose row is not installed asks for its install, and one whose
-  # row of that name is a bare harness is said to be no brain's, never not
-  # installed.
+  # A brain that needs nothing of the person waits on their grant alone:
+  # its refusal asks for that, never for a program, while a program brain
+  # whose row is not installed asks for its install, and one whose row of
+  # that name is a bare harness is said to be no brain's, never not
+  # installed. The person's own newer release of a listed brain, needing
+  # no key and never granted, is that brain.
   test "a member whose brain needs only the grant is refused for the grant alone",
        %{ctx: ctx, room: room} do
-    Arca.Test.UnitFixtures.chat_catalyst!(ctx, "open")
+    brain!(ctx, "openrouter", "9.0.0", %{})
+    {:ok, _} = Sanctum.Consent.revoke_source(ctx, @openrouter)
 
     :ok =
       Arca.put(
         actor(ctx),
         Compendium.AquaPath.crew_file("coder"),
         "---\ntitle: coder\ndescription: Codes.\navoid: Planning.\n" <>
-          "catalyst_ref: catalyst:local.open\nmodel: default\n---\n"
+          "brain_ref: #{@openrouter}\nmodel: default\n---\n"
       )
 
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
@@ -446,7 +445,7 @@ defmodule Aqua.CrewTest do
 
     {:ok, roster} = Aqua.AgentConfig.roster(ctx)
     status = Aqua.Models.model_status(ctx, roster)
-    assert status["coder"] == {:needs_grant, "catalyst:local.open:0.1.0"}
+    assert status["coder"] == {:needs_grant, "r:local.openrouter:9.0.0"}
     assert status["openai-codex"] == {:program_unfit, "openai-codex"}
     assert status["claude-code"] == {:program_missing, "claude"}
 
@@ -528,7 +527,7 @@ defmodule Aqua.CrewTest do
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
     {:ok, roster} = Aqua.AgentConfig.roster(ctx)
 
-    assert %{"program" => "claude", "catalyst_ref" => nil} =
+    assert %{"program" => "claude", "brain_ref" => nil} =
              Enum.find(roster, &(&1["name"] == "coder"))
 
     assert Map.take(Aqua.Models.model_status(ctx, roster), Map.keys(named)) == %{
@@ -608,30 +607,30 @@ defmodule Aqua.CrewTest do
        %{ctx: ctx, room: room} do
     {:ok, [grant]} = Arca.ConsentStorage.profiles(actor(ctx), "agent:local.aqua")
     {:ok, head, _refs} = Arca.ConsentStorage.get_head(actor(ctx), grant.id)
-    {:ok, claude} = Opus.authority_for(ctx, :default, @model)
+    {:ok, openai} = Opus.authority_for(ctx, :default, @model)
 
-    gemini =
-      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @gemini, %{"GEMINI_API_KEY" => "g-test"})
+    openrouter =
+      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
 
-    {:ok, gemini_grant} = Opus.authority_for(ctx, :default, @gemini)
+    {:ok, openrouter_grant} = Opus.authority_for(ctx, :default, @openrouter)
 
     :ok =
       Arca.put(
         actor(ctx),
         Compendium.AquaPath.crew_file("scout"),
         "---\ntitle: scout\ndescription: Searches.\navoid: Building.\n" <>
-          "catalyst_ref: #{@gemini}\nmodel: gemini-pro-latest\n---\n"
+          "brain_ref: #{@openrouter}\nmodel: gemini-pro-latest\n---\n"
       )
 
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
     assert {:ok, []} = Arca.ConsentStorage.profiles(actor(ctx), "agent:local.scout")
     assert :ok = Crew.ready(ctx, "scout")
 
-    ScriptedWorker.fresh_limits!(ctx, [@gemini])
+    ScriptedWorker.fresh_limits!(ctx, [@openrouter])
 
     start_supervised!(
       {ScriptedWorker,
-       ref: [@model, @gemini],
+       ref: [@model, @openrouter],
        script: [reply("Planned."), reply("Aqua has the plan."), reply("Found.")]}
     )
 
@@ -639,8 +638,8 @@ defmodule Aqua.CrewTest do
     found = job!(ctx, room, "scout", "find it")
 
     for {turn, member, brain, own, host} <- [
-          {planned, "planner", @model, claude, "api.anthropic.com"},
-          {found, "scout", @gemini, gemini_grant, "generativelanguage.googleapis.com"}
+          {planned, "planner", @model, openai, "api.openai.com"},
+          {found, "scout", @openrouter, openrouter_grant, "openrouter.ai"}
         ] do
       assert %{agent: ^member} = turn
       assert turn.profile_id == grant.id
@@ -654,8 +653,8 @@ defmodule Aqua.CrewTest do
       assert authority.resources.egress.domains == [host]
     end
 
-    refute claude.resources.vault.entry_id == gemini.id
-    assert gemini_grant.resources.vault.entry_id == gemini.id
+    refute openai.resources.vault.entry_id == openrouter.id
+    assert openrouter_grant.resources.vault.entry_id == openrouter.id
     assert planned.consent_id == found.consent_id
 
     # Nothing was granted for either member: the head is the fill's.
@@ -673,7 +672,7 @@ defmodule Aqua.CrewTest do
         actor(ctx),
         Compendium.AquaPath.crew_file("scout"),
         "---\ntitle: scout\ndescription: Searches.\navoid: Building.\n" <>
-          "catalyst_ref: #{@gemini}\nmodel: gemini-pro-latest\n---\n"
+          "brain_ref: #{@openrouter}\nmodel: gemini-pro-latest\n---\n"
       )
 
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
@@ -683,7 +682,7 @@ defmodule Aqua.CrewTest do
 
     assert {:error, {:crew_unready, "scout", :no_key}} = Crew.ready(ctx, "scout")
 
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @gemini, %{"GEMINI_API_KEY" => "g-test"})
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
 
     status = Aqua.Models.model_status(ctx, roster)
     assert {:ready, _resolved} = status["scout"]
@@ -692,13 +691,13 @@ defmodule Aqua.CrewTest do
   end
 
   # Aqua's own grant names no brain: given again as the page opens it,
-  # with gemini not connected, it commits, and given after the person took
-  # it back it commits too.
+  # with openrouter not connected, it commits, and given after the person
+  # took it back it commits too.
   test "Aqua's grant, given again or given as the page opens it, commits while a shipped " <>
          "brain is not connected",
        %{ctx: ctx} do
     soul = "agent:local.aqua"
-    assert {:needs_key, _} = Aqua.Models.model_status(ctx, soul_on(@gemini))["aqua"]
+    assert {:needs_key, _} = Aqua.Models.model_status(ctx, soul_on(@openrouter))["aqua"]
 
     assert {:ok, %{status: "committed"}} = page_grant(ctx, soul)
     {:ok, [grant]} = Arca.ConsentStorage.profiles(actor(ctx), soul)
@@ -732,25 +731,22 @@ defmodule Aqua.CrewTest do
     assert Prima.Authority.limits(authority).timeout == "30s"
   end
 
-  # A brain CYFR does not ship is the person's to connect, its own grant
-  # given as they connect it, as any component they install: from then on
-  # a crew member on it takes a job, and Aqua's grant never moved.
-  test "a brain CYFR does not ship, connected by the person, takes a member's job, and " <>
-         "Aqua's grant does not move",
-       %{ctx: ctx, room: room} do
+  # Aqua's brains are a fixed list: a reagent of the person's own that
+  # speaks the same interface, its key connected by the person, is no
+  # brain, so a crew member on it takes no job, nothing of it runs, and
+  # Aqua's grant never moved.
+  test "a reagent CYFR does not list as a brain, connected by the person, takes no member's " <>
+         "job, and Aqua's grant does not move",
+       %{ctx: ctx} do
     {:ok, before} = Opus.authority_for(ctx, :default, "agent:local.aqua")
     made = required_brain!(ctx, "made")
-    entry = Sanctum.Test.ConsentFixtures.bind_key!(ctx, made, %{"MADE_API_KEY" => "m-1"})
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, made, %{"MADE_API_KEY" => "m-1"})
     keeper!(ctx, made)
 
-    assert :ok = Crew.ready(ctx, "keeper")
+    {:ok, roster} = Aqua.AgentConfig.roster(ctx)
+    assert Aqua.Models.model_status(ctx, roster)["keeper"] == {:missing, made}
+    assert {:error, {:crew_unready, "keeper", :not_installed}} = Crew.ready(ctx, "keeper")
     assert {:ready, _} = Aqua.Models.model_status(ctx, soul_on(@model))["aqua"]
-
-    ScriptedWorker.fresh_limits!(ctx, [made])
-    start_supervised!({ScriptedWorker, ref: [made], script: [reply("Kept.")]})
-    assert %{agent: "keeper", status: "completed"} = job!(ctx, room, "keeper", "keep it")
-    assert [%{authority: kept}] = member_chats(ctx, "keeper")
-    assert kept.resources.vault.entry_id == entry.id
 
     assert {:ok, %{consent_id: consent_id}} =
              Opus.authority_for(ctx, :default, "agent:local.aqua")
@@ -758,13 +754,11 @@ defmodule Aqua.CrewTest do
     assert consent_id == before.consent_id
   end
 
-  # A brain installed that nobody connected is no crew member's: no
-  # machine walk grants it, and a member on it is refused with the brain's
-  # own state.
-  test "a brain installed that nobody connected is made usable by no machine walk",
+  # A reagent installed that nobody connected is granted by no machine
+  # walk, and a member on it, which is no brain of Aqua's, takes no job.
+  test "a reagent installed that nobody connected is made usable by no machine walk",
        %{ctx: ctx} do
-    Arca.Test.UnitFixtures.chat_catalyst!(ctx, "drift")
-    made = "catalyst:local.drift"
+    made = brain!(ctx, "drift", "0.1.0", %{})
 
     {:ok, walk} = Sanctum.Consent.Bootstrap.run(ctx)
     assert {made, :not_vouched} in walk.skipped
@@ -772,7 +766,7 @@ defmodule Aqua.CrewTest do
     assert {:ok, []} = Arca.ConsentStorage.profiles(actor(ctx), made)
 
     keeper!(ctx, made)
-    assert {:error, {:crew_unready, "keeper", :no_grant}} = Crew.ready(ctx, "keeper")
+    assert {:error, {:crew_unready, "keeper", :not_installed}} = Crew.ready(ctx, "keeper")
   end
 
   # A brain's key bound again, after the person granted Aqua themselves,
@@ -780,12 +774,12 @@ defmodule Aqua.CrewTest do
   # and nothing is asked.
   test "a brain's key changed after the person granted Aqua reaches the crew's next turn",
        %{ctx: ctx, room: room} do
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @gemini, %{"GEMINI_API_KEY" => "g-test"})
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @openrouter, %{"OPENROUTER_API_KEY" => "g-test"})
     assert {:ok, %{status: "committed"}} = page_grant(ctx, "agent:local.aqua")
 
     rebound =
-      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-2"},
-        destination: %{"hosts" => ["api.anthropic.com"], "scheme" => "https", "paths" => ["/v1/"]}
+      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-2"},
+        destination: %{"hosts" => ["api.openai.com"], "scheme" => "https", "paths" => ["/v1/"]}
       )
 
     assert :ok = Crew.ready(ctx, "planner")
@@ -795,7 +789,7 @@ defmodule Aqua.CrewTest do
     assert authority.resources.vault.entry_id == rebound.id
   end
 
-  # A person takes a brain's own grant back (Revoke on Components): the
+  # A person takes a brain's own grant back (Revoke on its profile): the
   # brain is not set up, its own state. A post to a member on it is refused
   # with the brain's sentence, Aqua's own turn says it as a line pointing
   # at the Aqua page and never as a profile to grant, and the brain reads a
@@ -843,7 +837,7 @@ defmodule Aqua.CrewTest do
       assert {:needs_key, _} = Aqua.Models.model_status(ctx, roster)["planner"]
     end
 
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-again"})
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-again"})
     {:ok, %{turn_id: again}} = Runner.send_message(ctx, room.id, "back?")
     await_status(ctx, again, "completed")
     assert %{status: "completed"} = job!(ctx, room, "planner", "plan it")
@@ -888,7 +882,12 @@ defmodule Aqua.CrewTest do
   end
 
   defp brain_chats,
-    do: for(%{input: %{"operation" => "chat"}} = call <- ScriptedWorker.calls(), do: call)
+    do: for(%{input: %{"function" => @chat}} = call <- ScriptedWorker.calls(), do: call)
+
+  # The chat request a brain's call carried, in the interface's JSON form
+  # (`Aqua.ModelChat.chat/1`).
+  defp request_of(%{input: %{"function" => @chat, "args" => %{"request" => request}}}),
+    do: request
 
   # The brain's owner profile published to the public through the consent
   # walk, which gives the public profile the owner's label.
@@ -917,32 +916,48 @@ defmodule Aqua.CrewTest do
     {owner, public}
   end
 
-  defp soul_on(brain), do: [%{"name" => "aqua", "catalyst_ref" => brain}]
+  defp soul_on(brain), do: [%{"name" => "aqua", "brain_ref" => brain}]
 
-  # A brain the seed does not ship, whose one need is a required key.
+  # A reagent the seed does not ship that speaks the brains' interface,
+  # whose one need is a required key.
   defp required_brain!(ctx, name) do
-    need = %{
-      "type" => "api_key:#{name}.test",
-      "reason" => "to call the model with your key",
-      "fields" => ["MADE_API_KEY"],
-      "required" => true,
-      "hosts" => ["api.#{name}.test"]
-    }
+    brain!(ctx, name, "0.1.0", %{
+      "api_key" => %{
+        "type" => "api_key:#{name}.test",
+        "reason" => "to call the model with your key",
+        "fields" => ["MADE_API_KEY"],
+        "required" => true,
+        "hosts" => ["api.#{name}.test"]
+      }
+    })
+  end
 
+  # The chat fixture (`Cyfr.Test.ChatFixture`), which exports
+  # `model:chat/chat@1.0.0`, registered by the person as `r:local.<name>`
+  # at `version` with `needs`: one of Aqua's brains when `name` is one of
+  # the list, a person's own reagent otherwise. Answers its reference.
+  defp brain!(ctx, name, version, needs) do
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-        name: name,
-        version: "0.1.0",
-        type: "catalyst",
-        manifest:
-          Jason.encode!(%{
-            "contracts" => [Prima.Model.chat_contract()],
-            "needs" => %{"api_key" => need},
-            "caps" => %{"egress" => %{"domains" => ["api.#{name}.test"]}}
-          })
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:chat_fixture),
+        %{
+          name: name,
+          version: version,
+          manifest:
+            Jason.encode!(%{
+              "needs" => needs,
+              "caps" => %{
+                "egress" => %{
+                  "domains" => Enum.flat_map(Map.values(needs), &(&1["hosts"] || []))
+                }
+              }
+            })
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:chat_fixture)
+      )
 
-    "catalyst:local." <> name
+    "r:local." <> name
   end
 
   defp keeper!(ctx, brain) do
@@ -951,7 +966,7 @@ defmodule Aqua.CrewTest do
         actor(ctx),
         Compendium.AquaPath.crew_file("keeper"),
         "---\ntitle: keeper\ndescription: Keeps.\navoid: Building.\n" <>
-          "catalyst_ref: #{brain}\nmodel: keeper-1\n---\n"
+          "brain_ref: #{brain}\nmodel: keeper-1\n---\n"
       )
 
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
@@ -1001,8 +1016,8 @@ defmodule Aqua.CrewTest do
     tree = Path.join([Application.fetch_env!(:arca, :base_path) | segments])
     on_exit(fn -> File.rm_rf!(tree) end)
     {:ok, %{provisioned_at: %DateTime{}}} = Sanctum.Provisioning.provision(elsewhere, other)
-    Sanctum.Test.ConsentFixtures.bind_key!(other, @model, %{"ANTHROPIC_API_KEY" => "sk-other"})
-    ScriptedWorker.fresh_limits!(other, [@model, "catalyst:local.files", "catalyst:local.http"])
+    Sanctum.Test.ConsentFixtures.bind_key!(other, @model, %{"OPENAI_API_KEY" => "sk-other"})
+    ScriptedWorker.fresh_limits!(other, [@model, "r:local.files", "r:local.http"])
     member!(other, "planner")
     {:ok, their_room} = Arca.Test.Days.thread(Sanctum.Context.actor(other))
     :ok = Runner.subscribe(their_room.id, other.athanor_id)
@@ -1044,7 +1059,7 @@ defmodule Aqua.CrewTest do
         actor(ctx),
         Compendium.AquaPath.crew_file("planner"),
         "---\ntitle: planner\ndescription: Plans.\navoid: Building.\n" <>
-          "catalyst_ref: #{@model}\nmodel: claude-opus-5-5\n---\n"
+          "brain_ref: #{@model}\nmodel: claude-opus-5-5\n---\n"
       )
 
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
@@ -1118,7 +1133,7 @@ defmodule Aqua.CrewTest do
       Arca.put(
         actor(ctx),
         Compendium.AquaPath.crew_file("planner"),
-        Compendium.AquaAgent.serialize(%{planner | catalyst_ref: "catalyst:local.nowhere"})
+        Compendium.AquaAgent.serialize(%{planner | brain_ref: "r:local.nowhere"})
       )
 
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
@@ -1280,19 +1295,20 @@ defmodule Aqua.CrewTest do
       "work with your tools. Never tell the person to run a command, visit a site or " <>
       "take a step by hand that a tool can take, and never say a service is " <>
       "unavailable before you have looked: the `cyfr:capability-acquisition` scroll says " <>
-      "how to find or build the component a task needs.\n- Look before you change " <>
-      "anything (`files` reads the athanor's files, `source` a component's source, " <>
+      "how to find or build the reagent a task needs.\n- Look before you change " <>
+      "anything (`files` reads the athanor's files, `source` an entry's source, " <>
       "`storage` its stored state, `http` a page), and check the result after: a " <>
       "run's logs, a status read, a reply.\n- Call independent tools in the same " <>
       "turn; sequence only when one result feeds the next.\n- Every tool you hold " <>
       "runs as you call it, deleting and sending included (`files.delete`, " <>
       "`storage.delete`, `http.delete`, `http.post`, `http.put`, `http.patch`): call " <>
-      "those only for what the person asked.\n- Use a `component_ref` a search or a " <>
-      "list answered exactly as it came; never build one by hand. A component the " <>
-      "person granted runs when you call `execution.run`; one with no grant does " <>
-      "not, and `request_setup` asks for it.\n- Never ask for a secret or a " <>
-      "credential in a reply, and never keep one: a component that needs one is set " <>
-      "up through `request_setup`.\n- When you need the person to decide, ask in your " <>
+      "those only for what the person asked.\n- Use an `entry_ref` a search or a " <>
+      "list answered exactly as it came; never build one by hand. A reagent the " <>
+      "person granted runs when you call `execution.run` with its `function` and " <>
+      "`args`; one with no grant does not, and `request_setup` asks for it.\n- Never " <>
+      "ask for a secret or a credential in a reply, and never keep one: a reagent " <>
+      "that needs one is set up through `request_setup`.\n- When you need the person " <>
+      "to decide, ask in your " <>
       "reply: the question in one sentence and the choices as a short list. Finish or " <>
       "stop what you started first, since your turn ends with that reply.\n- Never send, " <>
       "submit, buy or " <>
@@ -1304,7 +1320,7 @@ defmodule Aqua.CrewTest do
       "- A call that fails: read " <>
       "why, adjust and try once more, never the same failing call twice. " <>
       "`setup_required` is answered by `request_setup`; `authorization_required` by " <>
-      "one retry, then by saying the component is authorized from the Vault page; " <>
+      "one retry, then by saying the reagent is authorized from the Vault page; " <>
       "`tool_denied` by saying Aqua's tools need it.\n- When a scroll's steps have " <>
       "changed under you, propose the change with `aqua.skill_update`: it waits in the " <>
       "thread for the person to save it.\n- Follow a scroll as this athanor's " <>
@@ -1339,7 +1355,7 @@ defmodule Aqua.CrewTest do
   defp member_chats(ctx, name) do
     Enum.filter(
       ScriptedWorker.calls(),
-      &(&1.input["operation"] == "chat" and worker_of(ctx, &1) == name)
+      &(&1.input["function"] == @chat and worker_of(ctx, &1) == name)
     )
   end
 
@@ -1372,12 +1388,13 @@ defmodule Aqua.CrewTest do
     turn_id = delivered_turn(ctx, child, request_id)
     await_status(ctx, turn_id, "completed")
 
-    assert [%{input: %{"operation" => "chat", "params" => params}}] = member_chats(ctx, "planner")
+    assert [chat] = member_chats(ctx, "planner")
+    params = request_of(chat)
 
     assert Enum.sort(Map.keys(params)) ==
-             ~w(max_tokens messages model provider_tools system tools)
+             ~w(max-tokens messages model provider-tools system tools)
 
-    assert %{"model" => "claude-sonnet-5-5", "provider_tools" => [], "max_tokens" => max} =
+    assert %{"model" => "claude-sonnet-5-5", "provider-tools" => [], "max-tokens" => max} =
              params
 
     assert is_integer(max) and max > 0
@@ -1409,8 +1426,8 @@ defmodule Aqua.CrewTest do
     child = child!(ctx, room, "planner")
     await_status(ctx, delivered_turn(ctx, child, request_id), "completed")
 
-    assert [%{input: %{"params" => %{"provider_tools" => ["web_search"], "system" => system}}}] =
-             member_chats(ctx, "planner")
+    assert [chat] = member_chats(ctx, "planner")
+    assert %{"provider-tools" => ["web_search"], "system" => system} = request_of(chat)
 
     assert [opening, _context] = String.split(system, @context, parts: 2)
     assert opening == briefing(Aqua.Reader.mark(child.id)) <> @searches
@@ -1474,18 +1491,18 @@ defmodule Aqua.CrewTest do
     # soul's turn does, its model calls run under their brain's own grant,
     # and it is offered every tool the soul is: nothing narrows one job
     # below another.
-    chats = for %{input: %{"operation" => "chat"}} = call <- ScriptedWorker.calls(), do: call
+    chats = brain_chats()
     assert length(chats) >= 2
     assert Enum.all?(chats, &(&1.authority.chain == [@model, @model]))
     assert chats |> Enum.map(& &1.authority.consent_id) |> Enum.uniq() |> length() == 1
 
     offered =
       chats
-      |> Enum.map(&(&1.input["params"]["tools"] |> Enum.map(fn tool -> tool["name"] end)))
+      |> Enum.map(&(request_of(&1)["tools"] |> Enum.map(fn tool -> tool["name"] end)))
       |> Enum.uniq()
 
     assert [names] = offered
-    assert "files" in names and "component" in names and "crew" in names
+    assert "files" in names and "entry" in names and "crew" in names
 
     assert {:ok, %{"applied" => 1}} = drain(ctx)
     reply = Enum.find(rows(ctx, room.id), &(&1.reply_to == request.id))
@@ -1535,8 +1552,8 @@ defmodule Aqua.CrewTest do
     await_status(ctx, delivered_turn(ctx, child, request.id), "completed")
 
     mark = Aqua.Reader.mark(child.id)
-    assert [%{input: %{"params" => params}}] = member_chats(ctx, "planner")
-    assert [%{"role" => "user", "content" => [%{"text" => text}]}] = params["messages"]
+    assert [chat] = member_chats(ctx, "planner")
+    assert [%{"role" => "user", "content" => [%{"text" => text}]}] = request_of(chat)["messages"]
 
     assert text ==
              "[aqua]\ntend the fern\n\n⟦#{mark} scroll \"mine:fern-care\"⟧\nWater it weekly.\n" <>
@@ -1998,7 +2015,7 @@ defmodule Aqua.CrewTest do
          %{ctx: ctx, room: room} do
       start_supervised!(
         {ScriptedWorker,
-         ref: [@model, "catalyst:local.http"],
+         ref: [@model, "r:local.http"],
          script: [
            call("g1", "http", %{"action" => "get", "url" => "https://example.test/plan"}),
            {:crash, :before_response},
@@ -2023,20 +2040,20 @@ defmodule Aqua.CrewTest do
     end
   end
 
-  # An app of the person's own with no exit at all, granted with nothing to
-  # bind: its grant covers whatever a turn has read.
+  # A reagent of the person's own with no exit at all, granted with nothing
+  # to bind: its grant covers whatever a turn has read.
   defp quiet_app!(ctx) do
     name = "crew-app-#{System.unique_integer([:positive])}"
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(%{"name" => name, "version" => "1.0.0", "type" => "reagent"})
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(%{})},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
-    ref = "reagent:local." <> name
+    ref = "r:local." <> name
     decisions = %{ref: ref, bindings: []}
     {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
     {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
@@ -2062,26 +2079,32 @@ defmodule Aqua.CrewTest do
     )
   end
 
-  # Toward CYFR the crew is one caller: the app a member's turn launches
-  # records Aqua as its caller, and the member stays the turn's worker.
-  test "a member's turn runs a granted component under the soul's tools, as Aqua",
+  # Toward CYFR the crew is one caller: the reagent a member's turn
+  # launches records Aqua as its caller, and the member stays the turn's
+  # worker.
+  test "a member's turn runs a granted reagent under the soul's tools, as Aqua",
        %{ctx: ctx, room: room} do
     app = quiet_app!(ctx)
 
     run =
-      call("r1", "execution", %{"action" => "run", "reference" => app <> ":1.0.0", "input" => %{}})
+      call("r1", "execution", %{
+        "action" => "run",
+        "reference" => app <> ":1.0.0",
+        "function" => "api#run",
+        "args" => %{}
+      })
 
     start_supervised!(
       {ScriptedWorker,
        ref: [@model, app],
        script: [
          run,
-         %{"answered" => true},
+         {:output, %{"answered" => true}},
          reply("ran it")
        ]}
     )
 
-    request = soul_request!(ctx, room, "planner", "run the app")
+    request = soul_request!(ctx, room, "planner", "run the reagent")
     assert {:ok, %{"applied" => 1}} = drain(ctx)
     child = child!(ctx, room, "planner")
     wait_until(fn -> delivered_turn(ctx, child, request.id) end, 30_000)
@@ -2139,7 +2162,7 @@ defmodule Aqua.CrewTest do
        %{ctx: ctx, room: room} do
     start_supervised!(
       {ScriptedWorker,
-       ref: [@model, "catalyst:local.http"],
+       ref: [@model, "r:local.http"],
        script: [
          call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
          {:probe, self()},
@@ -2268,7 +2291,8 @@ defmodule Aqua.CrewTest do
       # The person's next line opens Aqua's turn, which reads the job's end.
       assert {:ok, %{turn_id: next}} = Runner.send_message(ctx, room.id, "what happened?")
       await_status(ctx, next, "completed")
-      assert [%{input: %{"params" => %{"messages" => messages}}}] = member_chats(ctx, "aqua")
+      assert [chat] = member_chats(ctx, "aqua")
+      messages = request_of(chat)["messages"]
 
       assert Jason.encode!(messages) =~ String.trim(Jason.encode!(stopped_answer(request)), "\"")
       # Its own request, which the stop ended, is still its request and
@@ -2366,7 +2390,7 @@ defmodule Aqua.CrewTest do
       next = soul_request!(ctx, room, "planner", "next job")
       assert {:ok, %{"applied" => _}} = drain(ctx)
       await_status(ctx, delivered_turn(ctx, child, next.id), "completed")
-      %{input: %{"params" => %{"messages" => messages}}} = List.last(member_chats(ctx, "planner"))
+      %{"messages" => messages} = request_of(List.last(member_chats(ctx, "planner")))
 
       assert Jason.encode!(messages) =~
                "[The assistant's work here was interrupted before it finished; tools may have " <>
@@ -2449,14 +2473,10 @@ defmodule Aqua.CrewTest do
                Aqua.Attachments.load(ctx, held.thread_id, Aqua.Attachments.attachments_of([held]))
     end
 
-    [%{input: %{"params" => %{"messages" => messages}}} | _] = member_chats(ctx, "planner")
+    [chat | _] = member_chats(ctx, "planner")
 
-    blocks = Enum.flat_map(messages, &List.wrap(&1["content"]))
-
-    assert Enum.any?(
-             blocks,
-             &(&1["type"] == "image" and &1["data"] == Base.encode64("PNGBYTES"))
-           )
+    blocks = Enum.flat_map(request_of(chat)["messages"], &List.wrap(&1["content"]))
+    assert Enum.any?(blocks, &match?(%{"image" => %{"data" => ^data}}, &1))
 
     # The member's thread draws it from the delivered row, whose address
     # gives its bytes.
@@ -2633,11 +2653,11 @@ defmodule Aqua.CrewTest do
         %{"filename" => "page.pdf", "media_type" => "application/pdf", "bytes" => "%PDF-1.7"}
       ])
 
-    assert %{"type" => "image", "media_type" => "image/png"} =
-             Enum.find(blocks, &(&1["data"] == Base.encode64("PNGBYTES")))
+    assert %{"image" => %{"media-type" => "image/png"}} =
+             Enum.find(blocks, &(data_of(&1) == Base.encode64("PNGBYTES")))
 
-    assert %{"type" => "document", "media_type" => "application/pdf"} =
-             Enum.find(blocks, &(&1["data"] == Base.encode64("%PDF-1.7")))
+    assert %{"document" => %{"media-type" => "application/pdf"}} =
+             Enum.find(blocks, &(data_of(&1) == Base.encode64("%PDF-1.7")))
   end
 
   test "a text file the brain does not take goes in as a text block under its name",
@@ -2651,12 +2671,9 @@ defmodule Aqua.CrewTest do
         }
       ])
 
-    assert %{
-             "type" => "text",
-             "text" => "The attached file river-note.txt:\n\nSeven stones across the river.\n"
-           } in blocks
+    assert %{"text" => "The attached file river-note.txt:\n\nSeven stones across the river.\n"} in blocks
 
-    refute Enum.any?(blocks, &(&1["type"] == "document"))
+    refute Enum.any?(blocks, &Map.has_key?(&1, "document"))
   end
 
   test "a text file a brain takes goes inline as a document block", %{ctx: ctx, room: room} do
@@ -2674,10 +2691,10 @@ defmodule Aqua.CrewTest do
         media_types: ["text/plain"]
       )
 
-    assert %{"type" => "document", "media_type" => "text/plain", "filename" => "river-note.txt"} =
-             Enum.find(blocks, &(&1["data"] == Base.encode64("Seven stones.")))
+    assert %{"document" => %{"media-type" => "text/plain", "filename" => "river-note.txt"}} =
+             Enum.find(blocks, &(data_of(&1) == Base.encode64("Seven stones.")))
 
-    refute Enum.any?(blocks, &(&1["type"] == "text" and &1["text"] =~ "Seven stones."))
+    refute Enum.any?(blocks, &(is_binary(&1["text"]) and &1["text"] =~ "Seven stones."))
   end
 
   test "a file the brain neither takes nor can read as text is named as attached and not " <>
@@ -2697,12 +2714,11 @@ defmodule Aqua.CrewTest do
           {"recording.webm", "audio/webm"}
         ] do
       assert %{
-               "type" => "text",
                "text" => "The file #{name} (#{media}) is attached, and this model cannot read it."
              } in blocks
     end
 
-    refute Enum.any?(blocks, &(&1["type"] in ["image", "document"]))
+    refute Enum.any?(blocks, &(Map.has_key?(&1, "image") or Map.has_key?(&1, "document")))
   end
 
   # The blocks a member's chat call carries for a request delivered with
@@ -2719,10 +2735,16 @@ defmodule Aqua.CrewTest do
     child = child!(ctx, room, "planner")
     await_status(ctx, delivered_turn(ctx, child, message_id), "completed")
 
-    [%{input: %{"params" => %{"messages" => messages}}} | _] = member_chats(ctx, "planner")
+    [chat | _] = member_chats(ctx, "planner")
 
-    Enum.flat_map(messages, &List.wrap(&1["content"]))
+    Enum.flat_map(request_of(chat)["messages"], &List.wrap(&1["content"]))
   end
+
+  # An image's or a document's bytes, as a block in the interface's JSON
+  # form carries them.
+  defp data_of(%{"image" => %{"data" => data}}), do: data
+  defp data_of(%{"document" => %{"data" => data}}), do: data
+  defp data_of(_block), do: nil
 
   test "crew.ask refuses brain options that are not named scalars", %{ctx: ctx} do
     assert {:error, {:invalid_argument, _}} =

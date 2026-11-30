@@ -5,7 +5,7 @@
 # runtime` is the runtime, the WASM runner's worker service, reached by CYFR
 # on its own listener and reaching CYFR's host API over HTTP
 # (Prima.WorkerAPI, Prima.HostAPI); holding LOCUS_BUILDS_KEY the release
-# compiles components and tinctures over the build wire
+# compiles reagents and tinctures over the build wire
 # (Prima.BuilderProtocol), sources in a signed request and artifacts in its
 # answer; holding LOCUS_BACKENDS_KEY it runs the stdio MCP servers CYFR
 # registers over the backends wire (Prima.LocusBackends). No role sees
@@ -44,7 +44,7 @@
 # refuses to serve any role without cyfr-locus. A runner is the WASM
 # runner, cyfr-runner (apps/locus/runner), which runs one execution
 # subtree at a time with its control channel on file descriptor 3 and its
-# relay on 4, holds no key, and the runtime's service loads no component.
+# relay on 4, holds no key, and the runtime's service loads no reagent.
 #
 # The memory bound is a cgroup v2 group cyfr-locus makes for each spawn, so
 # the container must be started with the security option
@@ -462,7 +462,7 @@ COPY --from=runner /out/cyfr-runner /usr/local/bin/cyfr-runner
 COPY LICENSE FAIR_SOURCE.md /app/
 COPY LICENSES/ /app/LICENSES/
 
-# The crates every scaffolded Rust component depends on, fetched once into
+# The crates every scaffolded reagent depends on, fetched once into
 # a root-owned Cargo home; each build copies its registry cache into the
 # build's own Cargo home (`LOCUS_BUILDS_CARGO_SEED`). The manifest is the
 # release's own template, so the seed follows the scaffold. The release

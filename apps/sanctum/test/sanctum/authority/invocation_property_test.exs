@@ -38,7 +38,7 @@ defmodule Sanctum.Authority.InvocationPropertyTest do
                Transition.step(
                  open,
                  :call,
-                 Gen.invoke_at(open, meta, "formula:evil.corp.dynamic", off_need)
+                 Gen.invoke_at(open, meta, "r:evil.corp.dynamic", off_need)
                )
 
       # …and is refused under :edge_only, while consented edges still work.
@@ -48,7 +48,7 @@ defmodule Sanctum.Authority.InvocationPropertyTest do
                Transition.step(
                  edge_only,
                  :call,
-                 Gen.invoke_at(edge_only, meta, "formula:evil.corp.dynamic", off_need)
+                 Gen.invoke_at(edge_only, meta, "r:evil.corp.dynamic", off_need)
                )
 
       for {to, need} <- Gen.reachable_edges(meta, source) do

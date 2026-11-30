@@ -3,7 +3,7 @@
 
 defmodule Arca.Schemas.Profile do
   @moduledoc """
-  A component the operator granted — stable identity and live revocation
+  An entry the operator granted — stable identity and live revocation
   state only. What the grant *means* lives in the consent revisions;
   `head_consent_id` points at the current one and advances only by
   compare-and-swap.
@@ -13,7 +13,7 @@ defmodule Arca.Schemas.Profile do
   meets one rule.
 
   `revoked_by` is who revoked the profile: `person`, by `profile.revoke`,
-  or `removal`, when its component's last version was removed. A revoked
+  or `removal`, when its entry's last version was removed. A revoked
   row names one and no other row names any (the `profiles_revoked_by_cause`
   CHECK); there is no default. A profile is never created revoked and no
   insert names a cause: the changeset refuses both, and only
@@ -51,7 +51,7 @@ defmodule Arca.Schemas.Profile do
   @spec statuses() :: [String.t()]
   def statuses, do: @statuses
 
-  @doc "Who can have revoked a profile: its person, or a removal of its component."
+  @doc "Who can have revoked a profile: its person, or a removal of its entry."
   @spec revocation_causes() :: [String.t()]
   def revocation_causes, do: @revocation_causes
 

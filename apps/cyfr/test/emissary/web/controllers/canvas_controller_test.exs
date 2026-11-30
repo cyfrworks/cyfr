@@ -80,7 +80,6 @@ defmodule Emissary.Web.CanvasControllerTest do
   defp put_version!(ctx, name, tincture) do
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => @version,
       "publisher" => "local",
       "tincture" => tincture
@@ -95,7 +94,7 @@ defmodule Emissary.Web.CanvasControllerTest do
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: @version,
-        component_type: "tincture",
+        kind: "t",
         description: name,
         tags: "[]",
         digest: digest,
@@ -121,10 +120,10 @@ defmodule Emissary.Web.CanvasControllerTest do
   # over them from the units the fixtures commit.
   defp acknowledged!(ctx) do
     actor = Sanctum.Context.actor(ctx)
-    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "components")
+    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "entries")
 
     {:ok, :acknowledged} =
-      Arca.StorageProjectionChanges.replace(actor, "components", token, fn -> :acknowledged end)
+      Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
 
     :ok
   end
@@ -226,9 +225,7 @@ defmodule Emissary.Web.CanvasControllerTest do
 
   # `files` landed as the version `name` of the source's athanor, one unit.
   defp lay!(source, name, files) do
-    Arca.Test.UnitFixtures.tenant_component!(source, "tincture", "local", name, @version,
-      files: files
-    )
+    Arca.Test.UnitFixtures.tenant_component!(source, "t", "local", name, @version, files: files)
 
     acknowledged!(source)
   end
@@ -839,7 +836,7 @@ defmodule Emissary.Web.CanvasControllerTest do
       open: open
     } do
       assert page(credential, open.frame_id).status == 200
-      Arca.Repo.query!("ALTER TABLE components RENAME TO components_unavailable")
+      Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
 
       conn = page(credential, open.frame_id)
       assert json_response(conn, 503)["code"] == "unavailable"

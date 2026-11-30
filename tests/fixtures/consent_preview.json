@@ -22,48 +22,48 @@
     "commit_digest": "sha256:9505cacb7c710ed17125fcc6cb3669e8ddca6c8cd8af6a31f6b3cd64604c3098",
     "removed": [
       {
-        "binding_key": "reagent:local.weather|@ingress|default",
+        "binding_key": "r:local.weather|@ingress|default",
         "edge": "@ingress",
         "entry_id": "vlt_weather_old",
         "name": "weather-old",
         "need": "api_key",
-        "node": "reagent:local.weather",
+        "node": "r:local.weather",
         "source": "own"
       },
       {
-        "binding_key": "reagent:local.weather|@ingress|name:Work",
+        "binding_key": "r:local.weather|@ingress|name:Work",
         "connection": "Work",
         "edge": "@ingress",
         "entry_id": "vlt_weather_work",
         "name": "weather-work",
         "need": "api_key",
-        "node": "reagent:local.weather",
+        "node": "r:local.weather",
         "source": "own"
       },
       {
-        "binding_key": "reagent:local.weather|reagent:local.geo|name:Old geo",
+        "binding_key": "r:local.weather|r:local.geo|name:Old geo",
         "connection": "Old geo",
-        "edge": "reagent:local.geo",
+        "edge": "r:local.geo",
         "entry_id": "vlt_old_geo",
         "need": null,
-        "node": "reagent:local.weather",
+        "node": "r:local.weather",
         "source": "own"
       },
       {
-        "binding_key": "reagent:local.weather|reagent:local.geo|name:Old share",
+        "binding_key": "r:local.weather|r:local.geo|name:Old share",
         "connection": "Old share",
-        "edge": "reagent:local.geo",
+        "edge": "r:local.geo",
         "name": "Shared by Terry",
         "need": null,
-        "node": "reagent:local.weather",
+        "node": "r:local.weather",
         "share_id": "shr_old_market",
         "source": "share"
       },
       {
-        "binding_key": "reagent:local.weather|reagent:local.maps|default",
-        "edge": "reagent:local.maps",
+        "binding_key": "r:local.weather|r:local.maps|default",
+        "edge": "r:local.maps",
         "need": null,
-        "node": "reagent:local.weather",
+        "node": "r:local.weather",
         "via": "old-maps"
       }
     ],
@@ -71,9 +71,9 @@
       {
         "kind": "credential",
         "narrowed": false,
-        "node": "reagent:local.weather",
+        "node": "r:local.weather",
         "values": {
-          "binding_key": "reagent:local.weather|@ingress|default",
+          "binding_key": "r:local.weather|@ingress|default",
           "choice_required": false,
           "destination": {
             "hosts": [
@@ -100,9 +100,9 @@
       {
         "kind": "credential",
         "narrowed": false,
-        "node": "reagent:local.weather",
+        "node": "r:local.weather",
         "values": {
-          "binding_key": "reagent:local.weather|reagent:local.maps|tiles|default",
+          "binding_key": "r:local.weather|r:local.maps|tiles|default",
           "choice_required": false,
           "destination": {
             "hosts": [
@@ -117,7 +117,7 @@
             "scheme": "https"
           },
           "disclosed": true,
-          "edge": "reagent:local.maps|tiles",
+          "edge": "r:local.maps|tiles",
           "fields": {
             "token": "token"
           },
@@ -137,9 +137,9 @@
       {
         "kind": "credential",
         "narrowed": false,
-        "node": "reagent:local.weather",
+        "node": "r:local.weather",
         "values": {
-          "binding_key": "reagent:local.weather|reagent:local.geo|name:Geo account",
+          "binding_key": "r:local.weather|r:local.geo|name:Geo account",
           "choice_required": false,
           "connection": "Geo account",
           "destination": {
@@ -157,7 +157,7 @@
             "scheme": "https"
           },
           "disclosed": false,
-          "edge": "reagent:local.geo",
+          "edge": "r:local.geo",
           "fields": {
             "api_key": "API key"
           },
@@ -177,9 +177,9 @@
       {
         "kind": "credential",
         "narrowed": false,
-        "node": "reagent:local.weather",
+        "node": "r:local.weather",
         "values": {
-          "binding_key": "reagent:local.weather|reagent:local.quotes|default",
+          "binding_key": "r:local.weather|r:local.quotes|default",
           "choice_required": false,
           "destination": {
             "hosts": [
@@ -194,7 +194,7 @@
             "scheme": "https"
           },
           "disclosed": false,
-          "edge": "reagent:local.quotes",
+          "edge": "r:local.quotes",
           "fields": {
             "api_key": "api_key"
           },
@@ -212,9 +212,9 @@
       {
         "kind": "credential",
         "narrowed": false,
-        "node": "reagent:local.weather",
+        "node": "r:local.weather",
         "values": {
-          "binding_key": "reagent:local.weather|reagent:local.maps|geocode|default",
+          "binding_key": "r:local.weather|r:local.maps|geocode|default",
           "choice_required": false,
           "destination": {
             "hosts": [
@@ -226,7 +226,7 @@
             "scheme": "https"
           },
           "disclosed": true,
-          "edge": "reagent:local.maps|geocode",
+          "edge": "r:local.maps|geocode",
           "fields": {
             "anon_key": "anon_key"
           },
@@ -243,7 +243,7 @@
       {
         "kind": "egress",
         "narrowed": true,
-        "node": "reagent:local.weather",
+        "node": "r:local.weather",
         "values": {
           "domains": [
             "api.weather.example"
@@ -260,7 +260,7 @@
       {
         "kind": "storage",
         "narrowed": true,
-        "node": "reagent:local.weather",
+        "node": "r:local.weather",
         "values": {
           "actions": [
             "read",
@@ -274,7 +274,7 @@
       {
         "kind": "tools",
         "narrowed": false,
-        "node": "reagent:local.weather",
+        "node": "r:local.weather",
         "values": {
           "tools": [
             "file.read",
@@ -285,7 +285,7 @@
       {
         "kind": "tool_servers",
         "narrowed": false,
-        "node": "reagent:local.weather",
+        "node": "r:local.weather",
         "values": {
           "digest": "sha256:e0cc26f8514695ce7696d7660aac368a3f9a7b99dd1056650518b3c8296c28b6",
           "name": "forecasts",
@@ -311,7 +311,7 @@
       {
         "kind": "tool_servers",
         "narrowed": false,
-        "node": "reagent:local.weather",
+        "node": "r:local.weather",
         "values": {
           "digest": "sha256:5b0c1e7f4f2d8a9e6c3b1a0d9e8f7c6b5a4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b",
           "name": "github",
@@ -342,7 +342,7 @@
       {
         "kind": "limits",
         "narrowed": true,
-        "node": "reagent:local.weather",
+        "node": "r:local.weather",
         "values": {
           "max_concurrent_tasks": 4,
           "max_memory_bytes": 67108864,
@@ -358,7 +358,7 @@
       {
         "kind": "tools",
         "narrowed": false,
-        "node": "reagent:local.geo",
+        "node": "r:local.geo",
         "values": {
           "tools": [
             "*"
@@ -368,7 +368,7 @@
       {
         "kind": "frame",
         "narrowed": false,
-        "node": "tincture:local.dashboard",
+        "node": "t:local.dashboard",
         "values": {
           "background": true,
           "capabilities": [
@@ -380,7 +380,7 @@
       {
         "kind": "streams",
         "narrowed": false,
-        "node": "tincture:local.dashboard",
+        "node": "t:local.dashboard",
         "values": {
           "name": "executions.deltas",
           "subject": "*"
@@ -389,7 +389,7 @@
       {
         "kind": "streams",
         "narrowed": false,
-        "node": "tincture:local.dashboard",
+        "node": "t:local.dashboard",
         "values": {
           "name": "executions.deltas",
           "subject": "exe_1"
@@ -398,7 +398,7 @@
       {
         "kind": "streams",
         "narrowed": false,
-        "node": "tincture:local.dashboard",
+        "node": "t:local.dashboard",
         "values": {
           "name": "threads.messages"
         }
@@ -406,7 +406,7 @@
       {
         "kind": "system_actions",
         "narrowed": false,
-        "node": "tincture:local.dashboard",
+        "node": "t:local.dashboard",
         "values": {
           "actions": [
             "execution.list"
@@ -416,7 +416,7 @@
       {
         "kind": "frame",
         "narrowed": false,
-        "node": "tincture:local.desk",
+        "node": "t:local.desk",
         "values": {
           "background": false,
           "capabilities": [],
@@ -426,7 +426,7 @@
       {
         "kind": "streams",
         "narrowed": false,
-        "node": "tincture:local.desk",
+        "node": "t:local.desk",
         "values": {
           "name": "feed.results",
           "subject": "vpn"
@@ -435,7 +435,7 @@
       {
         "kind": "controls",
         "narrowed": false,
-        "node": "tincture:local.desk",
+        "node": "t:local.desk",
         "values": {
           "controls": [
             {
@@ -468,7 +468,7 @@
           {
             "kind": "vault_unlock",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "edge": "@ingress",
               "fields": [
@@ -492,10 +492,10 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "summary": "Uses your weather key",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -532,7 +532,7 @@
           {
             "kind": "egress",
             "narrowed": true,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "domains": [
                 "api.weather.example"
@@ -559,48 +559,48 @@
         "commit_digest": "sha256:9505cacb7c710ed17125fcc6cb3669e8ddca6c8cd8af6a31f6b3cd64604c3098",
         "removed": [
           {
-            "binding_key": "reagent:local.weather|@ingress|default",
+            "binding_key": "r:local.weather|@ingress|default",
             "edge": "@ingress",
             "entry_id": "vlt_weather_old",
             "name": "weather-old",
             "need": "api_key",
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "source": "own"
           },
           {
-            "binding_key": "reagent:local.weather|@ingress|name:Work",
+            "binding_key": "r:local.weather|@ingress|name:Work",
             "connection": "Work",
             "edge": "@ingress",
             "entry_id": "vlt_weather_work",
             "name": "weather-work",
             "need": "api_key",
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "source": "own"
           },
           {
-            "binding_key": "reagent:local.weather|reagent:local.geo|name:Old geo",
+            "binding_key": "r:local.weather|r:local.geo|name:Old geo",
             "connection": "Old geo",
-            "edge": "reagent:local.geo",
+            "edge": "r:local.geo",
             "entry_id": "vlt_old_geo",
             "need": null,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "source": "own"
           },
           {
-            "binding_key": "reagent:local.weather|reagent:local.geo|name:Old share",
+            "binding_key": "r:local.weather|r:local.geo|name:Old share",
             "connection": "Old share",
-            "edge": "reagent:local.geo",
+            "edge": "r:local.geo",
             "name": "Shared by Terry",
             "need": null,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "share_id": "shr_old_market",
             "source": "share"
           },
           {
-            "binding_key": "reagent:local.weather|reagent:local.maps|default",
-            "edge": "reagent:local.maps",
+            "binding_key": "r:local.weather|r:local.maps|default",
+            "edge": "r:local.maps",
             "need": null,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "via": "old-maps"
           }
         ],
@@ -608,9 +608,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -637,9 +637,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|reagent:local.maps|tiles|default",
+              "binding_key": "r:local.weather|r:local.maps|tiles|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -654,7 +654,7 @@
                 "scheme": "https"
               },
               "disclosed": true,
-              "edge": "reagent:local.maps|tiles",
+              "edge": "r:local.maps|tiles",
               "fields": {
                 "token": "token"
               },
@@ -674,9 +674,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|reagent:local.geo|name:Geo account",
+              "binding_key": "r:local.weather|r:local.geo|name:Geo account",
               "choice_required": false,
               "connection": "Geo account",
               "destination": {
@@ -694,7 +694,7 @@
                 "scheme": "https"
               },
               "disclosed": false,
-              "edge": "reagent:local.geo",
+              "edge": "r:local.geo",
               "fields": {
                 "api_key": "API key"
               },
@@ -714,9 +714,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|reagent:local.quotes|default",
+              "binding_key": "r:local.weather|r:local.quotes|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -731,7 +731,7 @@
                 "scheme": "https"
               },
               "disclosed": false,
-              "edge": "reagent:local.quotes",
+              "edge": "r:local.quotes",
               "fields": {
                 "api_key": "api_key"
               },
@@ -749,9 +749,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|reagent:local.maps|geocode|default",
+              "binding_key": "r:local.weather|r:local.maps|geocode|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -763,7 +763,7 @@
                 "scheme": "https"
               },
               "disclosed": true,
-              "edge": "reagent:local.maps|geocode",
+              "edge": "r:local.maps|geocode",
               "fields": {
                 "anon_key": "anon_key"
               },
@@ -780,7 +780,7 @@
           {
             "kind": "egress",
             "narrowed": true,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "domains": [
                 "api.weather.example"
@@ -797,7 +797,7 @@
           {
             "kind": "storage",
             "narrowed": true,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "actions": [
                 "read",
@@ -811,7 +811,7 @@
           {
             "kind": "tools",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "tools": [
                 "file.read",
@@ -822,7 +822,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:e0cc26f8514695ce7696d7660aac368a3f9a7b99dd1056650518b3c8296c28b6",
               "name": "forecasts",
@@ -848,7 +848,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:5b0c1e7f4f2d8a9e6c3b1a0d9e8f7c6b5a4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b",
               "name": "github",
@@ -879,7 +879,7 @@
           {
             "kind": "limits",
             "narrowed": true,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "max_concurrent_tasks": 4,
               "max_memory_bytes": 67108864,
@@ -895,7 +895,7 @@
           {
             "kind": "tools",
             "narrowed": false,
-            "node": "reagent:local.geo",
+            "node": "r:local.geo",
             "values": {
               "tools": [
                 "*"
@@ -905,7 +905,7 @@
           {
             "kind": "frame",
             "narrowed": false,
-            "node": "tincture:local.dashboard",
+            "node": "t:local.dashboard",
             "values": {
               "background": true,
               "capabilities": [
@@ -917,7 +917,7 @@
           {
             "kind": "streams",
             "narrowed": false,
-            "node": "tincture:local.dashboard",
+            "node": "t:local.dashboard",
             "values": {
               "name": "executions.deltas",
               "subject": "*"
@@ -926,7 +926,7 @@
           {
             "kind": "streams",
             "narrowed": false,
-            "node": "tincture:local.dashboard",
+            "node": "t:local.dashboard",
             "values": {
               "name": "executions.deltas",
               "subject": "exe_1"
@@ -935,7 +935,7 @@
           {
             "kind": "streams",
             "narrowed": false,
-            "node": "tincture:local.dashboard",
+            "node": "t:local.dashboard",
             "values": {
               "name": "threads.messages"
             }
@@ -943,7 +943,7 @@
           {
             "kind": "system_actions",
             "narrowed": false,
-            "node": "tincture:local.dashboard",
+            "node": "t:local.dashboard",
             "values": {
               "actions": [
                 "execution.list"
@@ -953,7 +953,7 @@
           {
             "kind": "frame",
             "narrowed": false,
-            "node": "tincture:local.desk",
+            "node": "t:local.desk",
             "values": {
               "background": false,
               "capabilities": [],
@@ -963,7 +963,7 @@
           {
             "kind": "streams",
             "narrowed": false,
-            "node": "tincture:local.desk",
+            "node": "t:local.desk",
             "values": {
               "name": "feed.results",
               "subject": "vpn"
@@ -972,7 +972,7 @@
           {
             "kind": "controls",
             "narrowed": false,
-            "node": "tincture:local.desk",
+            "node": "t:local.desk",
             "values": {
               "controls": [
                 {
@@ -1009,9 +1009,9 @@
           {
             "kind": "credential",
             "narrowed": true,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -1048,9 +1048,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -1086,9 +1086,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@egress|default",
+              "binding_key": "r:local.weather|@egress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -1125,9 +1125,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|reagent:local.geo:1.0.0|default",
+              "binding_key": "r:local.weather|r:local.geo:1.0.0|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -1136,7 +1136,7 @@
                 "scheme": "https"
               },
               "disclosed": false,
-              "edge": "reagent:local.geo:1.0.0",
+              "edge": "r:local.geo:1.0.0",
               "fields": {
                 "api_key": "api_key"
               },
@@ -1166,9 +1166,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|reagent:local.geo||default",
+              "binding_key": "r:local.weather|r:local.geo||default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -1177,7 +1177,7 @@
                 "scheme": "https"
               },
               "disclosed": false,
-              "edge": "reagent:local.geo|",
+              "edge": "r:local.geo|",
               "fields": {
                 "api_key": "api_key"
               },
@@ -1207,7 +1207,7 @@
           {
             "kind": "frame",
             "narrowed": true,
-            "node": "tincture:local.dashboard",
+            "node": "t:local.dashboard",
             "values": {
               "background": true,
               "capabilities": [
@@ -1229,7 +1229,7 @@
           {
             "kind": "egress",
             "narrowed": true,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "domains": [
                 "api.weather.example"
@@ -1257,7 +1257,7 @@
           {
             "kind": "egress",
             "narrowed": true,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "domains": [
                 "api.weather.example"
@@ -1285,7 +1285,7 @@
           {
             "kind": "egress",
             "narrowed": true,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "domains": [
                 "api.weather.example"
@@ -1316,7 +1316,7 @@
           {
             "kind": "egress",
             "narrowed": true,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "domains": [
                 "a.example",
@@ -1345,7 +1345,7 @@
           {
             "kind": "tools",
             "narrowed": false,
-            "node": "reagent:local.geo",
+            "node": "r:local.geo",
             "values": {
               "tools": [
                 "*",
@@ -1367,7 +1367,7 @@
           {
             "kind": "tools",
             "narrowed": true,
-            "node": "reagent:local.geo",
+            "node": "r:local.geo",
             "values": {
               "tools": [
                 "*"
@@ -1388,7 +1388,7 @@
           {
             "kind": "limits",
             "narrowed": true,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "max_concurrent_tasks": 4,
               "max_memory_bytes": 67108864,
@@ -1414,7 +1414,7 @@
           {
             "kind": "limits",
             "narrowed": true,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "max_concurrent_tasks": 4,
               "max_memory_bytes": 67108864,
@@ -1441,7 +1441,7 @@
           {
             "kind": "egress",
             "narrowed": true,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "domains": [
                 "api.weather.example"
@@ -1458,7 +1458,7 @@
           {
             "kind": "egress",
             "narrowed": true,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "domains": [
                 "api.weather.example"
@@ -1486,9 +1486,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -1514,9 +1514,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -1553,7 +1553,7 @@
           {
             "kind": "streams",
             "narrowed": false,
-            "node": "tincture:local.dashboard",
+            "node": "t:local.dashboard",
             "values": {
               "name": "executions.deltas",
               "subject": "exe_1"
@@ -1562,7 +1562,7 @@
           {
             "kind": "streams",
             "narrowed": false,
-            "node": "tincture:local.dashboard",
+            "node": "t:local.dashboard",
             "values": {
               "name": "executions.deltas",
               "subject": "exe_1"
@@ -1582,7 +1582,7 @@
           {
             "kind": "egress",
             "narrowed": true,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "domains": [
                 "api.weather.example"
@@ -1610,7 +1610,7 @@
           {
             "kind": "system_actions",
             "narrowed": false,
-            "node": "tincture:local.dashboard",
+            "node": "t:local.dashboard",
             "values": {
               "actions": [
                 "execution"
@@ -1631,9 +1631,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -1671,9 +1671,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -1711,9 +1711,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -1750,7 +1750,7 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "choice_required": false,
               "destination": {
@@ -1789,9 +1789,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -1825,9 +1825,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -1865,9 +1865,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|reagent:local.geo|default",
+              "binding_key": "r:local.weather|r:local.geo|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -1905,9 +1905,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "connection": "Work",
               "destination": {
@@ -1946,9 +1946,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|name:Work",
+              "binding_key": "r:local.weather|@ingress|name:Work",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -1986,9 +1986,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2026,9 +2026,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2066,9 +2066,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2106,9 +2106,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2146,9 +2146,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2186,9 +2186,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2226,9 +2226,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2265,9 +2265,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2305,9 +2305,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2342,12 +2342,12 @@
         "commit_digest": "sha256:9505cacb7c710ed17125fcc6cb3669e8ddca6c8cd8af6a31f6b3cd64604c3098",
         "removed": [
           {
-            "binding_key": "reagent:local.weather|reagent:local.geo|default",
+            "binding_key": "r:local.weather|r:local.geo|default",
             "edge": "@ingress",
             "entry_id": "vlt_weather_old",
             "name": "weather-old",
             "need": "api_key",
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "source": "own"
           }
         ],
@@ -2355,9 +2355,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2392,13 +2392,13 @@
         "commit_digest": "sha256:9505cacb7c710ed17125fcc6cb3669e8ddca6c8cd8af6a31f6b3cd64604c3098",
         "removed": [
           {
-            "binding_key": "reagent:local.weather|@ingress|name:Work",
+            "binding_key": "r:local.weather|@ingress|name:Work",
             "connection": "Home",
             "edge": "@ingress",
             "entry_id": "vlt_weather_work",
             "name": "weather-work",
             "need": "api_key",
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "source": "own"
           }
         ],
@@ -2406,9 +2406,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2443,12 +2443,12 @@
         "commit_digest": "sha256:9505cacb7c710ed17125fcc6cb3669e8ddca6c8cd8af6a31f6b3cd64604c3098",
         "removed": [
           {
-            "binding_key": "reagent:local.weather|reagent:local.geo:1.0.0|default",
-            "edge": "reagent:local.geo:1.0.0",
+            "binding_key": "r:local.weather|r:local.geo:1.0.0|default",
+            "edge": "r:local.geo:1.0.0",
             "entry_id": "vlt_weather_old",
             "name": "weather-old",
             "need": "api_key",
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "source": "own"
           }
         ],
@@ -2456,9 +2456,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2493,11 +2493,11 @@
         "commit_digest": "sha256:9505cacb7c710ed17125fcc6cb3669e8ddca6c8cd8af6a31f6b3cd64604c3098",
         "removed": [
           {
-            "binding_key": "reagent:local.weather|@ingress|default",
+            "binding_key": "r:local.weather|@ingress|default",
             "edge": "@ingress",
             "entry_id": "vlt_weather_old",
             "name": "weather-old",
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "source": "own"
           }
         ],
@@ -2505,9 +2505,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2542,12 +2542,12 @@
         "commit_digest": "sha256:9505cacb7c710ed17125fcc6cb3669e8ddca6c8cd8af6a31f6b3cd64604c3098",
         "removed": [
           {
-            "binding_key": "reagent:local.weather|@ingress|default",
+            "binding_key": "r:local.weather|@ingress|default",
             "edge": "@ingress",
             "entry_id": "vlt_weather_old",
             "name": "weather-old",
             "need": "api_key",
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "source": "provided"
           }
         ],
@@ -2555,9 +2555,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2592,12 +2592,12 @@
         "commit_digest": "sha256:9505cacb7c710ed17125fcc6cb3669e8ddca6c8cd8af6a31f6b3cd64604c3098",
         "removed": [
           {
-            "binding_key": "reagent:local.weather|@ingress|default",
+            "binding_key": "r:local.weather|@ingress|default",
             "edge": "@ingress",
             "entry_id": "vlt_weather_old",
             "name": "weather-old",
             "need": "api_key",
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "source": "own",
             "via": "old-maps"
           }
@@ -2606,9 +2606,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2643,12 +2643,12 @@
         "commit_digest": "sha256:9505cacb7c710ed17125fcc6cb3669e8ddca6c8cd8af6a31f6b3cd64604c3098",
         "removed": [
           {
-            "binding_key": "reagent:local.weather|@ingress|default",
+            "binding_key": "r:local.weather|@ingress|default",
             "edge": "@ingress",
             "entry_id": "vlt_weather_old",
             "name": "weather-old",
             "need": "api_key",
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "share_id": "shr_old_market",
             "source": "own"
           }
@@ -2657,9 +2657,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2694,11 +2694,11 @@
         "commit_digest": "sha256:9505cacb7c710ed17125fcc6cb3669e8ddca6c8cd8af6a31f6b3cd64604c3098",
         "removed": [
           {
-            "binding_key": "reagent:local.weather|@ingress|default",
+            "binding_key": "r:local.weather|@ingress|default",
             "edge": "@ingress",
             "name": "weather-old",
             "need": "api_key",
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "source": "own"
           }
         ],
@@ -2706,9 +2706,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2743,22 +2743,22 @@
         "commit_digest": "sha256:9505cacb7c710ed17125fcc6cb3669e8ddca6c8cd8af6a31f6b3cd64604c3098",
         "removed": [
           {
-            "binding_key": "reagent:local.weather|@ingress|name:Work",
+            "binding_key": "r:local.weather|@ingress|name:Work",
             "connection": "Work",
             "edge": "@ingress",
             "entry_id": "vlt_weather_work",
             "name": "weather-work",
             "need": "api_key",
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "source": "own"
           },
           {
-            "binding_key": "reagent:local.weather|@ingress|default",
+            "binding_key": "r:local.weather|@ingress|default",
             "edge": "@ingress",
             "entry_id": "vlt_weather_old",
             "name": "weather-old",
             "need": "api_key",
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "source": "own"
           }
         ],
@@ -2766,9 +2766,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2803,21 +2803,21 @@
         "commit_digest": "sha256:9505cacb7c710ed17125fcc6cb3669e8ddca6c8cd8af6a31f6b3cd64604c3098",
         "removed": [
           {
-            "binding_key": "reagent:local.weather|@ingress|default",
+            "binding_key": "r:local.weather|@ingress|default",
             "edge": "@ingress",
             "entry_id": "vlt_weather_old",
             "name": "weather-old",
             "need": "api_key",
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "source": "own"
           },
           {
-            "binding_key": "reagent:local.weather|@ingress|default",
+            "binding_key": "r:local.weather|@ingress|default",
             "edge": "@ingress",
             "entry_id": "vlt_weather_old",
             "name": "weather-old",
             "need": "api_key",
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "source": "own"
           }
         ],
@@ -2825,9 +2825,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2862,12 +2862,12 @@
         "commit_digest": "sha256:9505cacb7c710ed17125fcc6cb3669e8ddca6c8cd8af6a31f6b3cd64604c3098",
         "removed": [
           {
-            "binding_key": "reagent:local.weather|@ingress|default",
+            "binding_key": "r:local.weather|@ingress|default",
             "edge": "@ingress",
             "entry_id": "vlt_weather_old",
             "name": "weather-old",
             "need": "api_key",
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "source": "own",
             "summary": "Drops your key"
           }
@@ -2876,9 +2876,9 @@
           {
             "kind": "credential",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
-              "binding_key": "reagent:local.weather|@ingress|default",
+              "binding_key": "r:local.weather|@ingress|default",
               "choice_required": false,
               "destination": {
                 "hosts": [
@@ -2916,7 +2916,7 @@
           {
             "kind": "controls",
             "narrowed": true,
-            "node": "tincture:local.desk",
+            "node": "t:local.desk",
             "values": {
               "controls": [
                 {
@@ -2949,7 +2949,7 @@
           {
             "kind": "controls",
             "narrowed": false,
-            "node": "tincture:local.desk",
+            "node": "t:local.desk",
             "values": {
               "controls": []
             }
@@ -2968,7 +2968,7 @@
           {
             "kind": "controls",
             "narrowed": false,
-            "node": "tincture:local.desk",
+            "node": "t:local.desk",
             "values": {
               "controls": [
                 {
@@ -2992,7 +2992,7 @@
           {
             "kind": "controls",
             "narrowed": false,
-            "node": "tincture:local.desk",
+            "node": "t:local.desk",
             "values": {
               "controls": [
                 {
@@ -3015,7 +3015,7 @@
           {
             "kind": "controls",
             "narrowed": false,
-            "node": "tincture:local.desk",
+            "node": "t:local.desk",
             "values": {
               "controls": [
                 {
@@ -3039,7 +3039,7 @@
           {
             "kind": "controls",
             "narrowed": false,
-            "node": "tincture:local.desk",
+            "node": "t:local.desk",
             "values": {
               "controls": [
                 {
@@ -3063,7 +3063,7 @@
           {
             "kind": "controls",
             "narrowed": false,
-            "node": "tincture:local.desk",
+            "node": "t:local.desk",
             "values": {
               "controls": [
                 {
@@ -3090,7 +3090,7 @@
           {
             "kind": "controls",
             "narrowed": false,
-            "node": "tincture:local.desk",
+            "node": "t:local.desk",
             "values": {
               "controls": [
                 {
@@ -3119,7 +3119,7 @@
           {
             "kind": "controls",
             "narrowed": false,
-            "node": "tincture:local.desk",
+            "node": "t:local.desk",
             "values": {
               "controls": [
                 {
@@ -3146,7 +3146,7 @@
           {
             "kind": "controls",
             "narrowed": false,
-            "node": "tincture:local.desk",
+            "node": "t:local.desk",
             "values": {
               "controls": [
                 {
@@ -3175,7 +3175,7 @@
           {
             "kind": "controls",
             "narrowed": false,
-            "node": "tincture:local.desk",
+            "node": "t:local.desk",
             "values": {
               "controls": [
                 {
@@ -3197,7 +3197,7 @@
           {
             "kind": "controls",
             "narrowed": false,
-            "node": "tincture:local.desk",
+            "node": "t:local.desk",
             "values": {
               "controls": [
                 {
@@ -3230,7 +3230,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:e0cc26f8514695ce7696d7660aac368a3f9a7b99dd1056650518b3c8296c28b6",
               "name": "forecasts",
@@ -3253,7 +3253,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:e0cc26f8514695ce7696d7660aac368a3f9a7b99dd1056650518b3c8296c28b6",
               "name": "forecasts",
@@ -3291,7 +3291,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:e0cc26f8514695ce7696d7660aac368a3f9a7b99dd1056650518b3c8296c28b6",
               "name": "forecasts",
@@ -3329,7 +3329,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:e0cc26f8514695ce7696d7660aac368a3f9a7b99dd1056650518b3c8296c28b6",
               "name": "forecasts",
@@ -3370,7 +3370,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:e0cc26f8514695ce7696d7660aac368a3f9a7b99dd1056650518b3c8296c28b6",
               "name": "forecasts",
@@ -3408,7 +3408,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:5b0c1e7f4f2d8a9e6c3b1a0d9e8f7c6b5a4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b",
               "name": "github",
@@ -3447,7 +3447,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:5b0c1e7f4f2d8a9e6c3b1a0d9e8f7c6b5a4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b",
               "name": "github",
@@ -3489,7 +3489,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:5b0c1e7f4f2d8a9e6c3b1a0d9e8f7c6b5a4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b",
               "name": "github",
@@ -3532,7 +3532,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:5b0c1e7f4f2d8a9e6c3b1a0d9e8f7c6b5a4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b",
               "name": "github",
@@ -3574,7 +3574,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:5b0c1e7f4f2d8a9e6c3b1a0d9e8f7c6b5a4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b",
               "name": "github",
@@ -3615,7 +3615,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:5b0c1e7f4f2d8a9e6c3b1a0d9e8f7c6b5a4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b",
               "name": "github",
@@ -3657,7 +3657,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:5b0c1e7f4f2d8a9e6c3b1a0d9e8f7c6b5a4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b",
               "name": "github",
@@ -3699,7 +3699,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:5b0c1e7f4f2d8a9e6c3b1a0d9e8f7c6b5a4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b",
               "name": "github",
@@ -3741,7 +3741,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:5b0c1e7f4f2d8a9e6c3b1a0d9e8f7c6b5a4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b",
               "name": "github",
@@ -3783,7 +3783,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:5b0c1e7f4f2d8a9e6c3b1a0d9e8f7c6b5a4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b",
               "name": "github",
@@ -3826,7 +3826,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:5b0c1e7f4f2d8a9e6c3b1a0d9e8f7c6b5a4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b",
               "name": "github",
@@ -3869,7 +3869,7 @@
           {
             "kind": "tool_servers",
             "narrowed": false,
-            "node": "reagent:local.weather",
+            "node": "r:local.weather",
             "values": {
               "digest": "sha256:5b0c1e7f4f2d8a9e6c3b1a0d9e8f7c6b5a4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b",
               "name": "github",

@@ -34,7 +34,9 @@ defmodule Aqua.RunnerTest do
   alias Cyfr.Test.ScriptedWorker
 
   @soul "agent:local.aqua"
-  @model "catalyst:local.claude"
+  @model "r:local.openai"
+  @chat Aqua.ModelChat.functions().chat
+  @describe Aqua.ModelChat.functions().describe
   @crash_value "planted-loop-argument-7d4b"
 
   @unknown_origin "hand-edited"
@@ -76,9 +78,9 @@ defmodule Aqua.RunnerTest do
       end
     end)
 
-    # The shipped catalysts the turns run on, in a seed of this test's own;
+    # The shipped reagents the turns run on, in a seed of this test's own;
     # the suite's own carries none.
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
 
     # The runners stop before their tree is removed and the seed tree restored.
     Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -91,11 +93,11 @@ defmodule Aqua.RunnerTest do
     # once its fill has run; the soul's consent is among what it minted.
     {:ok, %{provisioned_at: %DateTime{}}} = Sanctum.Provisioning.provision(athanor, ctx)
     {:ok, [_soul]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), @soul)
-    # The model catalyst unseals its key when its runner attaches; the key
+    # The brain unseals its key when its runner attaches; the key
     # is lent to a script's turns over the API as well as the person's.
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
 
-    ScriptedWorker.fresh_limits!(ctx, [@model, "catalyst:local.files", "catalyst:local.http"])
+    ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
     :ok = Runner.subscribe(thread.id, ctx.athanor_id)
@@ -145,7 +147,7 @@ defmodule Aqua.RunnerTest do
         Sanctum.Context.actor(ctx),
         Compendium.AquaPath.crew_file(name),
         "---\ntitle: #{String.capitalize(name)}\ndescription: Plans.\navoid: Building.\n" <>
-          "catalyst_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
+          "brain_ref: #{@model}\nmodel: claude-sonnet-5-5\n---\n"
       )
 
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
@@ -188,12 +190,25 @@ defmodule Aqua.RunnerTest do
   # run's waiter dies and the turn stops on a call whose outcome is unknown.
   defp fetch(id), do: call(id, "http", %{"action" => "get", "url" => "https://example.test/x"})
 
+  # What the http reagent's `fetch` answers: the page's `x`, its body as
+  # base64.
+  defp fetched,
+    do:
+      {:ok,
+       %{
+         "status" => 200,
+         "content-type" => "text/plain",
+         "headers" => [["content-type", "text/plain"]],
+         "body" => Base.encode64("x"),
+         "truncated" => false
+       }}
+
   defp keep(id, name),
     do: call(id, "notes", %{"action" => "keep", "name" => name, "content" => "x"})
 
   # A script the model's runs and the fetches' runs play in turn.
   defp script_http!(items),
-    do: start_supervised!({ScriptedWorker, ref: [@model, "catalyst:local.http"], script: items})
+    do: start_supervised!({ScriptedWorker, ref: [@model, "r:local.http"], script: items})
 
   # The sender's line over the API: a turn of its own behind the running
   # one, never a steer of it, since a steer keeps its turn's origin.
@@ -575,7 +590,7 @@ defmodule Aqua.RunnerTest do
        %{ctx: ctx, thread: thread} do
     start_supervised!(
       {ScriptedWorker,
-       ref: [@model, "catalyst:local.http"],
+       ref: [@model, "r:local.http"],
        script: [
          call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
          {:probe, self()},
@@ -609,7 +624,7 @@ defmodule Aqua.RunnerTest do
        %{ctx: ctx, thread: thread} do
     start_supervised!(
       {ScriptedWorker,
-       ref: [@model, "catalyst:local.http"],
+       ref: [@model, "r:local.http"],
        script: [
          call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
          {:probe, self()},
@@ -708,7 +723,7 @@ defmodule Aqua.RunnerTest do
        %{ctx: ctx, thread: thread} do
     start_supervised!(
       {ScriptedWorker,
-       ref: [@model, "catalyst:local.http"],
+       ref: [@model, "r:local.http"],
        script: [
          call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
          {:crash, :before_response},
@@ -737,7 +752,7 @@ defmodule Aqua.RunnerTest do
        %{ctx: ctx, thread: thread} do
     start_supervised!(
       {ScriptedWorker,
-       ref: [@model, "catalyst:local.http"],
+       ref: [@model, "r:local.http"],
        script: [
          call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
          {:crash, :before_response},
@@ -768,7 +783,7 @@ defmodule Aqua.RunnerTest do
        %{ctx: ctx, thread: thread} do
     start_supervised!(
       {ScriptedWorker,
-       ref: [@model, "catalyst:local.http"],
+       ref: [@model, "r:local.http"],
        script: [
          call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
          {:crash, :before_response},
@@ -872,7 +887,7 @@ defmodule Aqua.RunnerTest do
     end
 
     ran = ScriptedWorker.calls()
-    assert Enum.count(ran, &(&1.input["operation"] == "chat")) == 2
+    assert Enum.count(ran, &(&1.input["function"] == @chat)) == 2
 
     # Revoked by the person, as the profile's revoke records it.
     {:ok, %{profile_id: soul}} = Opus.authority_for(ctx, :default, "agent:local.aqua")
@@ -1132,10 +1147,10 @@ defmodule Aqua.RunnerTest do
     assert ScriptedWorker.calls() == ran
   end
 
-  # A turn's brain grant is read as the component index holds it: an index
+  # A turn's brain grant is read as the entry index holds it: an index
   # that cannot catch up refuses the turn before its brain is asked, and
   # the failed turn says so in the refusal's own sentence, never its atom.
-  test "a turn refused while the component index catches up is told to retry in its sentence",
+  test "a turn refused while the entry index catches up is told to retry in its sentence",
        %{ctx: ctx, thread: thread} do
     script!([reply("Aqua ran.")])
 
@@ -1155,12 +1170,12 @@ defmodule Aqua.RunnerTest do
     {:ok, _pending} =
       Arca.StorageProjectionChanges.begin_edit(
         Sanctum.Context.actor(ctx),
-        "components",
-        "catalysts/local/claude/1.0.0"
+        "entries",
+        "local/r/openai/2.0.0"
       )
 
     turn = accept.("go")
-    refusal = {:unavailable, "The component graph"}
+    refusal = {:unavailable, "The graph of reagents this run needs"}
     assert {:failed, ^refusal} = Aqua.Loop.run(ctx: ctx, turn_id: turn.id)
     sentence = Aqua.Ops.render_refusal(refusal)
     assert sentence =~ "retry"
@@ -1172,7 +1187,7 @@ defmodule Aqua.RunnerTest do
   test "a crew member Aqua asks works in its child thread under the crew's one grant, with its brain's key",
        %{ctx: ctx, thread: thread} do
     entry =
-      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"ANTHROPIC_API_KEY" => "sk-test"})
+      Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
 
     member!(ctx, "planner")
 
@@ -1217,7 +1232,7 @@ defmodule Aqua.RunnerTest do
     assert bytes =~ "Planner"
 
     assert %{authority: authority} =
-             Enum.find(ScriptedWorker.calls(), &(&1.input["operation"] == "chat"))
+             Enum.find(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
 
     # Its model call runs under the brain's own grant, pinned on the turn.
     {:ok, brain} = Opus.authority_for(ctx, :default, @model)
@@ -1414,14 +1429,14 @@ defmodule Aqua.RunnerTest do
                  do: row.content
                )
 
-      assert Enum.count(ScriptedWorker.calls(), &(&1.input["operation"] == "chat")) == 2
+      assert Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == @chat)) == 2
     end
 
     test "mid tool dispatch takes its loop and the call with it; its restart stops on the unknown outcome",
          %{ctx: ctx, thread: thread} do
       start_supervised!(
         {ScriptedWorker,
-         ref: [@model, "catalyst:local.http"],
+         ref: [@model, "r:local.http"],
          script: [
            call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
            {:probe, self()},
@@ -1447,12 +1462,12 @@ defmodule Aqua.RunnerTest do
 
       # One call reached the tool, and nothing after it: no second model
       # round, and the dead call's answer never landed.
-      assert ["chat", fetch] =
+      assert [@chat, fetch] =
                ScriptedWorker.calls()
-               |> Enum.map(& &1.input["operation"])
-               |> Enum.reject(&(&1 == "describe"))
+               |> Enum.map(& &1.input["function"])
+               |> Enum.reject(&(&1 == @describe))
 
-      refute fetch == "chat"
+      assert fetch == "api#fetch"
       assert %{running: false, paused: true} = Runner.state(thread.id, ctx.athanor_id)
     end
 
@@ -1611,7 +1626,7 @@ defmodule Aqua.RunnerTest do
          %{ctx: ctx, thread: thread} do
       start_supervised!(
         {ScriptedWorker,
-         ref: [@model, "catalyst:local.http"],
+         ref: [@model, "r:local.http"],
          script: [
            call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
            {:crash, :before_response},
@@ -1736,7 +1751,7 @@ defmodule Aqua.RunnerTest do
            %{ctx: ctx, thread: thread} do
         start_supervised!(
           {ScriptedWorker,
-           ref: [@model, "catalyst:local.http"],
+           ref: [@model, "r:local.http"],
            script: [fetch("c1"), {:crash, :before_response}, reply("carrying on")]}
         )
 
@@ -1797,7 +1812,7 @@ defmodule Aqua.RunnerTest do
            %{ctx: ctx, thread: thread} do
         start_supervised!(
           {ScriptedWorker,
-           ref: [@model, "catalyst:local.http"],
+           ref: [@model, "r:local.http"],
            script: [
              call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
              {:probe, self()},
@@ -2050,7 +2065,7 @@ defmodule Aqua.RunnerTest do
          %{ctx: ctx, thread: thread, moved: moved} do
       start_supervised!(
         {ScriptedWorker,
-         ref: [@model, "catalyst:local.http"],
+         ref: [@model, "r:local.http"],
          script: [
            call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
            {:crash, :before_response}
@@ -2300,7 +2315,7 @@ defmodule Aqua.RunnerTest do
        %{ctx: ctx, thread: thread} do
     start_supervised!(
       {ScriptedWorker,
-       ref: [@model, "catalyst:local.http"],
+       ref: [@model, "r:local.http"],
        script: [
          call("c1", "http", %{"action" => "get", "url" => "https://example.test/x"}),
          {:probe, self()},
@@ -2371,7 +2386,7 @@ defmodule Aqua.RunnerTest do
 
     assert {:ok, %{dispatch_state: "uncertain", outcome: "uncertain"}} = Tape.step(ctx, get.id)
     assert_receive {:DOWN, ^handler_ref, :process, ^handler, :cancelled}, 1_000
-    assert Enum.count(ScriptedWorker.calls(), &(&1.input["operation"] == "chat")) == 1
+    assert Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == @chat)) == 1
   end
 
   # A page Aqua put into the workspace thread's window calls CYFR, and the
@@ -2391,7 +2406,7 @@ defmodule Aqua.RunnerTest do
       {:ok, %{turn_id: id}} = Runner.send_message(ctx, ws.id, "@aqua look around")
       assert_receive {:scripted_probe, model, _}, 60_000
       runner = Runner.whereis(ws.id)
-      call = page_call(ctx, put, "component.list")
+      call = page_call(ctx, put, "entry.list")
       assert {:ok, ^runner} = Runner.page_call(ws.id, ctx.athanor_id, call)
 
       # It closes while the model's step is still open: it waited for no answer.
@@ -2417,7 +2432,7 @@ defmodule Aqua.RunnerTest do
         {:hold, self()},
         {:hold, self()},
         reply("done"),
-        %{"status" => 200, "body" => "x"}
+        fetched()
       ])
 
       put = put!(ctx, ws)
@@ -2462,7 +2477,8 @@ defmodule Aqua.RunnerTest do
         call("r1", "execution", %{
           "action" => "run",
           "reference" => app <> ":1.0.0",
-          "input" => %{}
+          "function" => "api#run",
+          "args" => %{}
         })
 
       start_supervised!(
@@ -2472,7 +2488,7 @@ defmodule Aqua.RunnerTest do
            reply("put"),
            run,
            {:hold, self()},
-           %{"answered" => true},
+           {:output, %{"answered" => true}},
            {:hold, self()},
            reply("ran it")
          ]}
@@ -2487,7 +2503,7 @@ defmodule Aqua.RunnerTest do
       runner = Runner.whereis(ws.id)
       before = tape_snapshot(ctx, ws.id, [put.id, id])
 
-      call = page_call(ctx, put, "component.list")
+      call = page_call(ctx, put, "entry.list")
       assert {:ok, ^runner} = Runner.page_call(ws.id, ctx.athanor_id, call)
       _ = :sys.get_state(runner)
       assert tape_snapshot(ctx, ws.id, [put.id, id]) == before
@@ -2535,8 +2551,7 @@ defmodule Aqua.RunnerTest do
          %{ctx: ctx, workspace: ws} do
       start_supervised!(
         {ScriptedWorker,
-         ref: [@model, "catalyst:local.http"],
-         script: [reply("put"), {:hold, self()}, %{"status" => 200, "body" => "x"}]}
+         ref: [@model, "r:local.http"], script: [reply("put"), {:hold, self()}, fetched()]}
       )
 
       # The page was put by the person's turn over the API, which had read
@@ -2548,14 +2563,14 @@ defmodule Aqua.RunnerTest do
       # It asks no model, so its brain is not described for it: with the
       # description the putting turn cached forgotten, none is asked.
       Arca.Cache.delete_match({:model_caps, ctx.athanor_id, :_, :_, :_})
-      described = Enum.count(ScriptedWorker.calls(), &(&1.input["operation"] == "describe"))
+      described = Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == @describe))
       call = page_call(ctx, put, "http.get", %{"url" => "https://example.test/x"})
       assert {:ok, runner} = Runner.page_call(ws.id, ctx.athanor_id, call)
       assert runner == Runner.whereis(ws.id)
       assert_receive {:scripted_probe, http, _}, 60_000
 
       assert described ==
-               Enum.count(ScriptedWorker.calls(), &(&1.input["operation"] == "describe"))
+               Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == @describe))
 
       assert %{running: true, turn_id: id, turn_user: ^person, queued: 0} =
                Runner.state(ws.id, ctx.athanor_id)
@@ -2592,9 +2607,10 @@ defmodule Aqua.RunnerTest do
       expected = answered(ctx, id, call, 200, answered.content)
       assert answered == put_in(expected, [:payload, "threads"], ["thr_read"])
 
-      # The page is answered the fetch's data, as the endpoint answers it.
-      assert Jason.decode!(answered.content) ==
-               Prima.TinctureWire.result(%{"body" => "x", "status" => 200})
+      # The page is answered the fetch's result whole, as a page's call of
+      # a reagent is answered it: the body as the reagent carries it.
+      {:ok, result} = fetched()
+      assert Jason.decode!(answered.content) == Prima.TinctureWire.result(%{"ok" => result})
 
       assert {:ok, %{turn_id: nil}} = Tape.claim_holder(ctx, ws.id)
       # The put's model run is the only one.
@@ -2607,7 +2623,7 @@ defmodule Aqua.RunnerTest do
       script_http!([
         reply("put"),
         {:hold, self()},
-        %{"status" => 200, "body" => "x"},
+        fetched(),
         reply("hi")
       ])
 
@@ -2655,9 +2671,9 @@ defmodule Aqua.RunnerTest do
 
       before = tape_snapshot(ctx, ws.id, [put.id, id])
 
-      waiting = for _ <- 1..8, do: page_call(ctx, put, "component.list")
+      waiting = for _ <- 1..8, do: page_call(ctx, put, "entry.list")
       for call <- waiting, do: assert({:ok, _} = Runner.page_call(ws.id, ctx.athanor_id, call))
-      refused = page_call(ctx, put, "component.list")
+      refused = page_call(ctx, put, "entry.list")
       assert {:error, :busy} = Runner.page_call(ws.id, ctx.athanor_id, refused)
       assert tape_snapshot(ctx, ws.id, [put.id, id]) == before
 
@@ -2737,7 +2753,7 @@ defmodule Aqua.RunnerTest do
       assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: work, reason: :uncertain}},
                      60_000
 
-      waiting = page_call(ctx, put, "component.list")
+      waiting = page_call(ctx, put, "entry.list")
       assert {:ok, ^runner} = Runner.page_call(ws.id, ctx.athanor_id, waiting)
       watched = Process.monitor(runner)
 
@@ -2772,7 +2788,7 @@ defmodule Aqua.RunnerTest do
       assert taken.fence > running.fence
       before = tape_snapshot(ctx, ws.id, [put.id, id])
 
-      call = page_call(ctx, put, "component.list")
+      call = page_call(ctx, put, "entry.list")
       assert {:ok, ^runner} = Runner.page_call(ws.id, ctx.athanor_id, call)
       _ = :sys.get_state(runner)
       assert tape_snapshot(ctx, ws.id, [put.id, id]) == before
@@ -2789,7 +2805,7 @@ defmodule Aqua.RunnerTest do
       assert_receive %ThreadEvent{kind: :turn_paused, data: %{turn_id: ^id, reason: :uncertain}},
                      60_000
 
-      call = page_call(ctx, put, "component.list")
+      call = page_call(ctx, put, "entry.list")
       assert {:ok, _runner} = Runner.page_call(ws.id, ctx.athanor_id, call)
 
       # The page's answer goes to the person's browser, which this test
@@ -2866,7 +2882,7 @@ defmodule Aqua.RunnerTest do
                      60_000
 
       runner = Runner.whereis(ws.id)
-      call = page_call(ctx, put, "component.list")
+      call = page_call(ctx, put, "entry.list")
       assert {:ok, ^runner} = Runner.page_call(ws.id, ctx.athanor_id, call)
       assert :ok = Runner.page_call_ended(ws.id, ctx.athanor_id, call.request)
 
@@ -2900,7 +2916,7 @@ defmodule Aqua.RunnerTest do
         reply("put"),
         fetch("c1"),
         {:hold, self()},
-        %{"status" => 200, "body" => "x"},
+        fetched(),
         reply("fetched")
       ])
 
@@ -3108,20 +3124,24 @@ defmodule Aqua.RunnerTest do
   end
 
   # A workspace thread of the person's, as a workspace's opening makes one.
-  # An app of the person's own with no exit at all, granted with nothing to
-  # bind: a launch of it runs on the scripted worker that names it.
+  # A reagent of the person's own with no exit at all, granted with nothing
+  # to bind: a launch of it runs on the scripted worker that names it.
   defp quiet_app!(ctx) do
     name = "runner-app-#{System.unique_integer([:positive])}"
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(%{"name" => name, "version" => "1.0.0", "type" => "reagent"})
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: name,
+          version: "1.0.0",
+          manifest: Jason.encode!(%{"name" => name, "version" => "1.0.0"})
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
-    ref = "reagent:local." <> name
+    ref = "r:local." <> name
     decisions = %{ref: ref, bindings: []}
     {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
     {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
@@ -3180,7 +3200,7 @@ defmodule Aqua.RunnerTest do
     )
   end
 
-  defp chats, do: Enum.count(ScriptedWorker.calls(), &(&1.input["operation"] == "chat"))
+  defp chats, do: Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
 
   defp raw_steps!(ctx, turn_id) do
     {:ok, turn} = Tape.turn(ctx, turn_id)
@@ -3223,17 +3243,17 @@ defmodule Aqua.RunnerTest do
     row.kind
   end
 
-  # A model step of `turn_id` that answered, on the catalyst the turn
+  # A model step of `turn_id` that answered, on the brain release the turn
   # pinned; `answered` is the row of its reply, "text", or nil for an
   # answer of calls alone.
   defp model_step(ctx, turn_id, seq, answered) do
-    {:ok, %{catalyst_ref: catalyst}} = Tape.turn(ctx, turn_id)
+    {:ok, %{brain_ref: brain}} = Tape.turn(ctx, turn_id)
 
     %{
       seq: seq,
       kind: "model",
       purpose: "chat",
-      tool: catalyst,
+      tool: brain,
       action: "chat",
       dispatch_state: "closed",
       outcome: "ok",
@@ -3341,7 +3361,7 @@ defmodule Aqua.RunnerTest do
   end
 
   # A page's step in `turn_id` for `call`; of the calls here only
-  # `component.list` is replay-safe.
+  # `entry.list` is replay-safe.
   defp page_step(seq, turn_id, call, outcome, state \\ "closed") do
     [tool, action] = String.split(call.name, ".")
 
@@ -3354,7 +3374,7 @@ defmodule Aqua.RunnerTest do
       dispatch_state: state,
       outcome: outcome,
       generation: 0,
-      recovery: if(call.name == "component.list", do: "replay_safe"),
+      recovery: if(call.name == "entry.list", do: "replay_safe"),
       idempotency_key: "page_call:#{turn_id}:#{call.request}",
       error: nil,
       cancel_requested?: false,

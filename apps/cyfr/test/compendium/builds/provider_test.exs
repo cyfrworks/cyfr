@@ -99,8 +99,10 @@ defmodule Compendium.Builds.ProviderTest do
       assert result.valid == true
       assert String.starts_with?(result.digest, "sha256:")
       assert result.size == byte_size(@valid_wasm)
-      assert result.exports == ["cyfr:reagent/compute@0.1.0"]
-      assert result.suggested_type == "reagent"
+      {:ok, %{exports: exports}} = Prima.Wasm.validate(@valid_wasm)
+      assert result.exports == exports
+      # No kind is guessed from what a reagent exports.
+      assert Map.keys(result) |> Enum.sort() == [:digest, :exports, :size, :valid]
     end
 
     test "answers a component too large to fetch invalid, by its tag and with both sizes" do
@@ -114,7 +116,7 @@ defmodule Compendium.Builds.ProviderTest do
                })
 
       assert message ==
-               "The component is #{max + 1} bytes, and a component runs only up to #{max} " <>
+               "The reagent is #{max + 1} bytes, and a reagent runs only up to #{max} " <>
                  "bytes; make it smaller to register it."
     end
 
@@ -171,7 +173,7 @@ defmodule Compendium.Builds.ProviderTest do
       assert {:error, msg} =
                Provider.handle("build", local_ctx(), %{
                  "action" => "compile",
-                 "reference" => "reagent:local.nonexistent:0.1.0"
+                 "reference" => "r:local.nonexistent:0.1.0"
                })
 
       assert err_msg(msg) =~ "Source not found" or err_msg(msg) =~ "lib.rs"
@@ -181,19 +183,19 @@ defmodule Compendium.Builds.ProviderTest do
       assert {:error, msg} =
                Provider.handle("build", local_ctx(), %{
                  "action" => "compile",
-                 "reference" => "tincture:local.nonexistent:0.1.0"
+                 "reference" => "t:local.nonexistent:0.1.0"
                })
 
       assert err_msg(msg) =~ "package.json" or err_msg(msg) =~ "Vanilla tinctures"
     end
 
     test "refuses a non-local namespace instead of renamespacing it" do
-      # `catalyst:acme.foo` would resolve acme's version and then compile
-      # into local/foo — a different component. The namespace policy refuses.
+      # `r:acme.foo` would resolve acme's version and then compile
+      # into local/foo — a different reagent. The namespace policy refuses.
       assert {:error, msg} =
                Provider.handle("build", local_ctx(), %{
                  "action" => "compile",
-                 "reference" => "catalyst:acme.foo:1.0.0"
+                 "reference" => "r:acme.foo:1.0.0"
                })
 
       assert err_msg(msg) =~ "local namespace"
@@ -203,9 +205,9 @@ defmodule Compendium.Builds.ProviderTest do
     test "a reference this server refuses is refused before the builder is asked for anything" do
       for reference <- [
             "not-a-ref",
-            "reagent:local.nonexistent:0.1.0",
-            "tincture:local.nonexistent:0.1.0",
-            "catalyst:acme.foo:1.0.0"
+            "r:local.nonexistent:0.1.0",
+            "t:local.nonexistent:0.1.0",
+            "r:acme.foo:1.0.0"
           ] do
         assert {:error, _} =
                  Provider.handle("build", local_ctx(), %{
@@ -217,15 +219,15 @@ defmodule Compendium.Builds.ProviderTest do
       assert ScriptedBuilder.requests() == []
     end
 
-    test "accepts tincture type in reference" do
-      # Should fail at source lookup, not at type validation
+    test "accepts a tincture's reference" do
+      # Should fail at source lookup, not at the reference's kind
       assert {:error, msg} =
                Provider.handle("build", local_ctx(), %{
                  "action" => "compile",
-                 "reference" => "tincture:local.test:0.1.0"
+                 "reference" => "t:local.test:0.1.0"
                })
 
-      refute err_msg(msg) =~ "Invalid component type"
+      refute err_msg(msg) =~ "kind"
     end
   end
 

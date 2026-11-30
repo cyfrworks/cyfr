@@ -12,9 +12,9 @@ defmodule Arca.ConsentStorageTest do
   alias Arca.Test.Writers
   alias Arca.VaultStorage
 
-  @key "reagent:local.storage-test|@ingress|default"
-  @second_key "reagent:local.storage-test|reagent:local.dep|default"
-  @standing_key "reagent:local.storage-test|reagent:local.standing|default"
+  @key "r:local.storage-test|@ingress|default"
+  @second_key "r:local.storage-test|r:local.dep|default"
+  @standing_key "r:local.storage-test|r:local.standing|default"
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
@@ -28,7 +28,7 @@ defmodule Arca.ConsentStorageTest do
       Writers.put_profile(%{
         id: id,
         athanor_id: athanor,
-        source_ref: "reagent:local.storage-test",
+        source_ref: "r:local.storage-test",
         kind: "owner",
         label: "default",
         status: "active"
@@ -53,7 +53,7 @@ defmodule Arca.ConsentStorageTest do
   defp ref(entry_id, over \\ %{}) do
     Map.merge(
       %{
-        binding_key: "reagent:local.storage-test|@ingress|default",
+        binding_key: "r:local.storage-test|@ingress|default",
         vault_entry_id: entry_id,
         binding_digest: "sha256:b"
       },
@@ -206,7 +206,7 @@ defmodule Arca.ConsentStorageTest do
           Writers.put_profile(%{
             id: "prof_reactivate_#{label}",
             athanor_id: athanor,
-            source_ref: "reagent:local.reactivate-#{label}",
+            source_ref: "r:local.reactivate-#{label}",
             kind: "owner",
             label: "default",
             status: "active"
@@ -299,7 +299,7 @@ defmodule Arca.ConsentStorageTest do
                    %{
                      id: minted,
                      athanor_id: athanor,
-                     source_ref: "reagent:local.storage-test",
+                     source_ref: "r:local.storage-test",
                      kind: "owner",
                      label: "mint-#{System.unique_integer([:positive])}",
                      status: "active"
@@ -352,7 +352,7 @@ defmodule Arca.ConsentStorageTest do
             Writers.put_profile(%{
               id: "prof_tools_" <> label,
               athanor_id: athanor,
-              source_ref: "reagent:local.storage-test",
+              source_ref: "r:local.storage-test",
               kind: "owner",
               label: label,
               status: "active"
@@ -410,7 +410,7 @@ defmodule Arca.ConsentStorageTest do
     end
 
     defp tool_grant_blob(server) do
-      node = "reagent:local.storage-test"
+      node = "r:local.storage-test"
 
       Jason.encode!(%{
         "canonical" => "jcs-1",
@@ -464,7 +464,7 @@ defmodule Arca.ConsentStorageTest do
             Writers.put_profile(%{
               id: "prof_sh_#{n}",
               athanor_id: athanor,
-              source_ref: "reagent:local.share-#{n}",
+              source_ref: "r:local.share-#{n}",
               kind: "owner",
               label: "default",
               status: "active"
@@ -607,7 +607,7 @@ defmodule Arca.ConsentStorageTest do
       profile = %{
         id: profile_id,
         athanor_id: athanor,
-        source_ref: "reagent:local.by-#{n}",
+        source_ref: "r:local.by-#{n}",
         kind: "owner",
         label: "default",
         status: "active"
@@ -689,12 +689,12 @@ defmodule Arca.ConsentStorageTest do
   end
 
   describe "a binding key is stored whole on either adapter" do
-    # A publisher namespace of 54 characters and names of 64: both refs
+    # A publisher namespace of 62 characters and names of 64: both refs
     # are valid and the source ref fits `profiles.source_ref`, while the
-    # dependency binding's key is 264 characters.
-    @publisher "connectors.enterprise-integration-platform.example.com"
-    @node "catalyst:" <> @publisher <> "." <> String.duplicate("n", 64)
-    @dep "reagent:" <> @publisher <> "." <> String.duplicate("d", 64)
+    # dependency binding's key is 267 characters.
+    @publisher "eu-west.connectors.enterprise-integration-platform.example.com"
+    @node "r:" <> @publisher <> "." <> String.duplicate("n", 64)
+    @dep "r:" <> @publisher <> "." <> String.duplicate("d", 64)
 
     test "a dependency binding key the grammar admits, over 255 characters", %{athanor: athanor} do
       assert {:ok, %Prima.ComponentRef{}} = Prima.ComponentRef.parse(@node)
@@ -735,7 +735,7 @@ defmodule Arca.ConsentStorageTest do
       attrs = %{
         id: "prof_mint_1",
         athanor_id: athanor,
-        source_ref: "reagent:local.minted",
+        source_ref: "r:local.minted",
         kind: "owner",
         label: "default",
         status: "active"
@@ -756,7 +756,7 @@ defmodule Arca.ConsentStorageTest do
       attrs = %{
         id: "prof_mint_2",
         athanor_id: athanor,
-        source_ref: "reagent:local.orphanless",
+        source_ref: "r:local.orphanless",
         kind: "owner",
         label: "default",
         status: "active"
@@ -795,14 +795,14 @@ defmodule Arca.ConsentStorageTest do
       mine = Prima.Actor.in_athanor(athanor)
       theirs = Prima.Actor.in_athanor(Arca.Test.Actor.athanor!("ath_other").id)
 
-      assert {:ok, [_ | _]} = ConsentStorage.profiles(mine, "reagent:local.storage-test")
+      assert {:ok, [_ | _]} = ConsentStorage.profiles(mine, "r:local.storage-test")
       assert {:ok, %{revision: 1}} = ConsentStorage.head_consent(mine, profile.id)
       assert {:ok, _head, _refs} = ConsentStorage.get_head(mine, profile.id)
 
       # `:not_found`, not `:no_head`: the profile row is not this tenant's at
       # all, which is a different fact from a profile of its own that has yet
       # to be granted, and the two must stay tellable apart.
-      assert {:ok, []} = ConsentStorage.profiles(theirs, "reagent:local.storage-test")
+      assert {:ok, []} = ConsentStorage.profiles(theirs, "r:local.storage-test")
       assert {:error, :not_found} = ConsentStorage.head_consent(theirs, profile.id)
       assert {:error, :not_found} = ConsentStorage.get_head(theirs, profile.id)
     end
@@ -816,7 +816,7 @@ defmodule Arca.ConsentStorageTest do
 
       nobody = %Prima.Actor{}
 
-      assert {:error, :no_athanor} = ConsentStorage.profiles(nobody, "reagent:local.storage-test")
+      assert {:error, :no_athanor} = ConsentStorage.profiles(nobody, "r:local.storage-test")
       assert {:error, :no_athanor} = ConsentStorage.head_consent(nobody, profile.id)
     end
   end
@@ -831,7 +831,7 @@ defmodule Arca.ConsentStorageTest do
         Writers.put_profile(%{
           id: "prof_entries_damaged",
           athanor_id: athanor,
-          source_ref: "reagent:local.storage-test",
+          source_ref: "r:local.storage-test",
           kind: "owner",
           label: "damaged",
           status: "active"
@@ -847,12 +847,12 @@ defmodule Arca.ConsentStorageTest do
 
       actor = %Prima.Actor{athanor_id: athanor}
 
-      assert {:ok, entries} = ConsentStorage.profile_entries(actor, "reagent:local.storage-test")
+      assert {:ok, entries} = ConsentStorage.profile_entries(actor, "r:local.storage-test")
       assert %{id: "prof_entries_damaged", status: :corrupt} in entries
       assert Enum.any?(entries, &match?(%{id: "prof_entries_fine", kind: :owner}, &1))
 
       assert {:ok, [%{id: "prof_entries_fine"}]} =
-               ConsentStorage.profiles(actor, "reagent:local.storage-test")
+               ConsentStorage.profiles(actor, "r:local.storage-test")
     end
   end
 
@@ -871,7 +871,7 @@ defmodule Arca.ConsentStorageTest do
             %{
               id: id,
               athanor_id: athanor,
-              source_ref: "reagent:local.storage-test",
+              source_ref: "r:local.storage-test",
               kind: "owner",
               label: "mint-#{System.unique_integer([:positive])}",
               status: "active"
@@ -897,7 +897,7 @@ defmodule Arca.ConsentStorageTest do
            "person, in the actor's athanor alone",
          %{athanor: athanor} do
       actor = Prima.Actor.in_athanor(athanor)
-      source = "reagent:local.storage-test"
+      source = "r:local.storage-test"
 
       assert ConsentStorage.revoked_by_person?(actor, source) == {:ok, false}
 
@@ -906,7 +906,7 @@ defmodule Arca.ConsentStorageTest do
 
       assert :ok = ProfileStorage.revoke_by_person(actor, "prof_person")
       assert ConsentStorage.revoked_by_person?(actor, source) == {:ok, true}
-      assert ConsentStorage.revoked_by_person?(actor, "reagent:local.other") == {:ok, false}
+      assert ConsentStorage.revoked_by_person?(actor, "r:local.other") == {:ok, false}
 
       other = "ath_revoked_elsewhere"
       Arca.Test.Actor.ensure_athanor_row(other)
@@ -924,7 +924,7 @@ defmodule Arca.ConsentStorageTest do
       {:ok, removed} =
         Writers.put_profile(%{
           athanor_id: athanor,
-          source_ref: "reagent:local.removed-only",
+          source_ref: "r:local.removed-only",
           kind: "owner",
           label: "default",
           status: "active"
@@ -935,7 +935,7 @@ defmodule Arca.ConsentStorageTest do
     end
 
     test "a context with no athanor is refused" do
-      assert ConsentStorage.revoked_by_person?(%Prima.Actor{}, "reagent:local.storage-test") ==
+      assert ConsentStorage.revoked_by_person?(%Prima.Actor{}, "r:local.storage-test") ==
                {:error, :no_athanor}
     end
   end
@@ -959,7 +959,7 @@ defmodule Arca.ConsentStorageTest do
            "in the actor's athanor alone",
          %{athanor: athanor} do
       actor = Prima.Actor.in_athanor(athanor)
-      source = "reagent:local.absence"
+      source = "r:local.absence"
 
       assert ConsentStorage.absence_cause(actor, source) == {:ok, :never}
 
@@ -994,7 +994,7 @@ defmodule Arca.ConsentStorageTest do
       other = "ath_absence_elsewhere"
       Arca.Test.Actor.ensure_athanor_row(other)
       assert ConsentStorage.absence_cause(Prima.Actor.in_athanor(other), source) == {:ok, :never}
-      assert ConsentStorage.absence_cause(actor, "reagent:local.other") == {:ok, :never}
+      assert ConsentStorage.absence_cause(actor, "r:local.other") == {:ok, :never}
     end
 
     # A removal queued behind a person's revocation ends its grant later,
@@ -1003,7 +1003,7 @@ defmodule Arca.ConsentStorageTest do
     test "a removal queued behind a person's revocation is the grant that ended last",
          %{athanor: athanor} do
       actor = Prima.Actor.in_athanor(athanor)
-      source = "reagent:local.absence-order"
+      source = "r:local.absence-order"
       person = owner!(athanor, source, "prof_abs_people")
       last = owner!(athanor, source, "prof_abs_ending_last", "work")
 
@@ -1037,7 +1037,7 @@ defmodule Arca.ConsentStorageTest do
     test "a repeat of its person's old revocation leaves the grant that ended last",
          %{athanor: athanor} do
       actor = Prima.Actor.in_athanor(athanor)
-      source = "reagent:local.absence-repeat"
+      source = "r:local.absence-repeat"
       first = owner!(athanor, source, "prof_abs_repeat_first")
       assert :ok = ProfileStorage.revoke_by_person(actor, first.id)
       _ = owner!(athanor, source, "prof_abs_repeat_next")
@@ -1051,7 +1051,7 @@ defmodule Arca.ConsentStorageTest do
     test "a profile row outside its vocabulary refuses the read, never reads as a cause",
          %{athanor: athanor} do
       actor = Prima.Actor.in_athanor(athanor)
-      source = "reagent:local.absence-damaged"
+      source = "r:local.absence-damaged"
       _ = owner!(athanor, source, "prof_abs_damaged")
       assert :ok = ProfileStorage.revoke_by_person(actor, "prof_abs_damaged")
 
@@ -1068,7 +1068,7 @@ defmodule Arca.ConsentStorageTest do
     end
 
     test "a context with no athanor is refused" do
-      assert ConsentStorage.absence_cause(%Prima.Actor{}, "reagent:local.absence") ==
+      assert ConsentStorage.absence_cause(%Prima.Actor{}, "r:local.absence") ==
                {:error, :no_athanor}
     end
   end
@@ -1243,12 +1243,12 @@ defmodule Arca.ConsentStorageTest do
                  [
                    ref(entry.id),
                    ref(entry.id, %{
-                     binding_key: "reagent:local.storage-test|reagent:local.dep|default",
+                     binding_key: "r:local.storage-test|r:local.dep|default",
                      lifetime_kind: "until",
                      expires_at: expires
                    }),
                    ref(entry.id, %{
-                     binding_key: "reagent:local.storage-test|reagent:local.other|default",
+                     binding_key: "r:local.storage-test|r:local.other|default",
                      lifetime_kind: "once"
                    })
                  ],
@@ -1261,9 +1261,9 @@ defmodule Arca.ConsentStorageTest do
       lifetimes = Map.new(head.vault_refs, &{&1.binding_key, &1.lifetime_kind})
 
       assert lifetimes == %{
-               "reagent:local.storage-test|@ingress|default" => "standing",
-               "reagent:local.storage-test|reagent:local.dep|default" => "until",
-               "reagent:local.storage-test|reagent:local.other|default" => "once"
+               "r:local.storage-test|@ingress|default" => "standing",
+               "r:local.storage-test|r:local.dep|default" => "until",
+               "r:local.storage-test|r:local.other|default" => "once"
              }
 
       assert Enum.all?(head.vault_refs, &(&1.vault_entry_id == entry.id))
@@ -1278,8 +1278,8 @@ defmodule Arca.ConsentStorageTest do
                ConsentStorage.insert_revision(
                  consent_attrs(athanor, profile.id, 1),
                  [
-                   ref(entry.id, %{binding_key: "catalyst:local.alice|supabase:x|default"}),
-                   ref(entry.id, %{binding_key: "catalyst:local.bob|supabase:x|default"})
+                   ref(entry.id, %{binding_key: "r:local.alice|supabase:x|default"}),
+                   ref(entry.id, %{binding_key: "r:local.bob|supabase:x|default"})
                  ],
                  nil
                )
@@ -1287,8 +1287,8 @@ defmodule Arca.ConsentStorageTest do
       {:ok, head} = ConsentStorage.head_consent(actor(athanor), profile.id)
 
       assert Enum.sort(Enum.map(head.vault_refs, & &1.binding_key)) == [
-               "catalyst:local.alice|supabase:x|default",
-               "catalyst:local.bob|supabase:x|default"
+               "r:local.alice|supabase:x|default",
+               "r:local.bob|supabase:x|default"
              ]
     end
 
@@ -1304,7 +1304,7 @@ defmodule Arca.ConsentStorageTest do
                  [
                    ref(entry.id),
                    ref(other.id, %{
-                     binding_key: "reagent:local.storage-test|@ingress|name:default"
+                     binding_key: "r:local.storage-test|@ingress|name:default"
                    })
                  ],
                  nil
@@ -1313,8 +1313,8 @@ defmodule Arca.ConsentStorageTest do
       {:ok, head} = ConsentStorage.head_consent(actor(athanor), profile.id)
 
       assert Enum.sort(Enum.map(head.vault_refs, & &1.binding_key)) == [
-               "reagent:local.storage-test|@ingress|default",
-               "reagent:local.storage-test|@ingress|name:default"
+               "r:local.storage-test|@ingress|default",
+               "r:local.storage-test|@ingress|name:default"
              ]
     end
 
@@ -1424,12 +1424,12 @@ defmodule Arca.ConsentStorageTest do
                  consent_attrs(athanor, profile.id, 1),
                  [
                    %{
-                     binding_key: "reagent:local.storage-test|reagent:local.pinned|default",
+                     binding_key: "r:local.storage-test|r:local.pinned|default",
                      via_label: "default",
                      binding_digest: "sha256:pinned"
                    },
                    %{
-                     binding_key: "reagent:local.storage-test|reagent:local.unpinned|default",
+                     binding_key: "r:local.storage-test|r:local.unpinned|default",
                      via_label: "default"
                    }
                  ],
@@ -1465,7 +1465,7 @@ defmodule Arca.ConsentStorageTest do
           [
             ref(entry.id),
             ref(nil, %{
-              binding_key: "reagent:local.storage-test|reagent:local.via|default",
+              binding_key: "r:local.storage-test|r:local.via|default",
               via_label: "default",
               binding_digest: nil
             })
@@ -1517,22 +1517,22 @@ defmodule Arca.ConsentStorageTest do
 
       # One head binding `first` under two keys, and a selection, which
       # names no entry.
-      using!(athanor, "prof_uses_a", "catalyst:local.grok", "default", [
+      using!(athanor, "prof_uses_a", "r:local.grok", "default", [
         ref(first.id),
         ref(first.id, %{binding_key: @second_key}),
         ref(nil, %{
-          binding_key: "reagent:local.storage-test|reagent:local.via|default",
+          binding_key: "r:local.storage-test|r:local.via|default",
           via_label: "default",
           binding_digest: nil
         })
       ])
 
-      using!(athanor, "prof_uses_b", "catalyst:local.grok", "work", [ref(first.id)])
-      using!(athanor, "prof_uses_c", "reagent:local.other", "default", [ref(second.id)])
+      using!(athanor, "prof_uses_b", "r:local.grok", "work", [ref(first.id)])
+      using!(athanor, "prof_uses_c", "r:local.other", "default", [ref(second.id)])
 
       # A head that no longer binds what an earlier revision did.
       earlier =
-        using!(athanor, "prof_uses_d", "reagent:local.moved", "default", [ref(dropped.id)])
+        using!(athanor, "prof_uses_d", "r:local.moved", "default", [ref(dropped.id)])
 
       {:ok, _} =
         ConsentStorage.insert_revision(
@@ -1548,10 +1548,10 @@ defmodule Arca.ConsentStorageTest do
                {:ok,
                 Enum.sort_by(
                   [
-                    used(first.id, "prof_uses_a", "catalyst:local.grok", "default"),
-                    used(first.id, "prof_uses_b", "catalyst:local.grok", "work"),
-                    used(second.id, "prof_uses_c", "reagent:local.other", "default"),
-                    used(second.id, "prof_uses_d", "reagent:local.moved", "default")
+                    used(first.id, "prof_uses_a", "r:local.grok", "default"),
+                    used(first.id, "prof_uses_b", "r:local.grok", "work"),
+                    used(second.id, "prof_uses_c", "r:local.other", "default"),
+                    used(second.id, "prof_uses_d", "r:local.moved", "default")
                   ],
                   &{&1.entry_id, &1.source_ref, &1.label, &1.profile_id}
                 )}
@@ -1559,12 +1559,12 @@ defmodule Arca.ConsentStorageTest do
 
     test "a revoked profile's head is not a use", %{athanor: athanor} do
       entry = entry!(athanor)
-      using!(athanor, "prof_uses_live", "reagent:local.live", "default", [ref(entry.id)])
+      using!(athanor, "prof_uses_live", "r:local.live", "default", [ref(entry.id)])
 
       using!(
         athanor,
         "prof_uses_revoked",
-        "reagent:local.revoked",
+        "r:local.revoked",
         "default",
         [ref(entry.id)],
         "revoked"
@@ -1573,28 +1573,28 @@ defmodule Arca.ConsentStorageTest do
       using!(
         athanor,
         "prof_uses_waiting",
-        "reagent:local.waiting",
+        "r:local.waiting",
         "default",
         [ref(entry.id)],
         "needs_consent"
       )
 
       assert ConsentStorage.entry_uses(actor(athanor)) ==
-               {:ok, [used(entry.id, "prof_uses_live", "reagent:local.live", "default")]}
+               {:ok, [used(entry.id, "prof_uses_live", "r:local.live", "default")]}
     end
 
     test "another athanor's heads are never read", %{athanor: athanor} do
       other = Arca.Test.Actor.athanor!("ath_other").id
       mine = entry!(athanor)
       theirs = entry!(other)
-      using!(athanor, "prof_uses_mine", "reagent:local.mine", "default", [ref(mine.id)])
-      using!(other, "prof_uses_theirs", "reagent:local.theirs", "default", [ref(theirs.id)])
+      using!(athanor, "prof_uses_mine", "r:local.mine", "default", [ref(mine.id)])
+      using!(other, "prof_uses_theirs", "r:local.theirs", "default", [ref(theirs.id)])
 
       assert ConsentStorage.entry_uses(actor(athanor)) ==
-               {:ok, [used(mine.id, "prof_uses_mine", "reagent:local.mine", "default")]}
+               {:ok, [used(mine.id, "prof_uses_mine", "r:local.mine", "default")]}
 
       assert ConsentStorage.entry_uses(actor(other)) ==
-               {:ok, [used(theirs.id, "prof_uses_theirs", "reagent:local.theirs", "default")]}
+               {:ok, [used(theirs.id, "prof_uses_theirs", "r:local.theirs", "default")]}
 
       # An actor with no athanor is refused before any query.
       test = self()
@@ -1810,7 +1810,7 @@ defmodule Arca.ConsentStorageTest do
         Writers.put_profile(%{
           id: "prof_via_carry",
           athanor_id: athanor,
-          source_ref: "reagent:local.via-carry",
+          source_ref: "r:local.via-carry",
           kind: "owner",
           label: "default",
           status: "active"
@@ -1899,7 +1899,7 @@ defmodule Arca.ConsentStorageRaceTest do
   alias Arca.ConsentStorage
   alias Ecto.Adapters.SQL.Sandbox
 
-  @key "reagent:local.race|@ingress|default"
+  @key "r:local.race|@ingress|default"
 
   setup do
     athanor = "ath_once_race_#{System.unique_integer([:positive])}"
@@ -1979,7 +1979,7 @@ defmodule Arca.ConsentStorageRaceTest do
         Arca.Test.Writers.put_profile(%{
           id: profile,
           athanor_id: athanor,
-          source_ref: "reagent:local.race-#{profile}",
+          source_ref: "r:local.race-#{profile}",
           kind: "owner",
           label: "default",
           status: "active"

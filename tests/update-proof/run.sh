@@ -407,7 +407,7 @@ fill_ready() {
 }
 
 # The fixture's command `$3...` of the tree `$2` asked again, 2 s apart,
-# until it answers ok or `$1` seconds pass: the components projection and
+# until it answers ok or `$1` seconds pass: the entries projection and
 # a program's first call after a start answer unavailable for a while.
 until_ok() {
   local seconds="$1" tree="$2" closes answer=""
@@ -468,16 +468,16 @@ program_reopened() {
 }
 
 # A build through the builds role, as `cyfr new tincture --template vite`
-# and `cyfr build compile` make one: the component made once, by the old
+# and `cyfr build compile` make one: the tincture made once, by the old
 # release, then compiled by the release `$1` names, the fixture of the
 # tree `$2`.
-BUILD_REF="tincture:local.update-proof-build:0.1.0"
+BUILD_REF="t:local.update-proof-build:0.1.0"
 FIRST_BUILD=""
 build_runs() {
   local tree="$2" started id status closes why
   if [ "$tree" = "$OLD_TREE" ]; then
     fill_ready
-    until_ok 60 "$tree" console "$TOKEN" component/create '{"type":"tincture","name":"update-proof-build","template":"vite"}' >/dev/null || exit 1
+    until_ok 60 "$tree" console "$TOKEN" entry/create '{"kind":"t","name":"update-proof-build","template":"vite"}' >/dev/null || exit 1
   fi
   started="$(until_ok 60 "$tree" console "$TOKEN" build/compile "{\"reference\":\"$BUILD_REF\",\"async\":true}")" || exit 1
   id="$(jget "$started" ok build_id)"

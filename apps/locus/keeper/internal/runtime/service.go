@@ -32,8 +32,7 @@ const (
 	// callWait is how long a kill's or a status's caller waits for the
 	// service, GenServer.call's default.
 	callWait = 5 * time.Second
-	// remembered is how many ended executions, and how many kills offered
-	// to every busy runner, the service remembers.
+	// remembered is how many ended executions the service remembers.
 	remembered = 10_000
 )
 
@@ -106,18 +105,15 @@ type Nonces interface {
 // A runner tells the service each child it starts, so the service knows
 // which runner holds which child. A kill of a subtree's root taints its
 // runner with the release grace; of a child a runner said it holds, that
-// runner is sent a cancel_child, and its unclean completion is reported
-// naming the child; of a start under way, its take is withdrawn or its
-// runner tainted, and the start answers unavailable once its take or its
-// assign returns. A kill of an execution a runner of this boot held is ok
-// again; of one no runner holds or held it is not_found, offered all the
-// same to every busy runner while one is, and remembered so that a runner
-// assigned before it that then says it started that child holds it as one
-// the service cancelled.
+// runner is sent a cancel_child; of a start under way, its take is
+// withdrawn or its runner tainted, and the start answers unavailable once
+// its take or its assign returns. A kill of an execution a runner of this
+// boot held is ok again; of one no runner holds or held it is not_found,
+// offered all the same to every busy runner while one is.
 //
 // A runner that ends holding its subtree (its exit, its end without one,
-// or its unclean completion after a cancel of one of its children) is
-// reported once to the member that assigned it, at that member's address,
+// its unclean completion, or a completion naming another execution than
+// its root) is reported once to the member that assigned it, at that member's address,
 // naming the runner the service assigned, every attempt it held (the root,
 // then each child it said it started), then what its exit lists that the
 // service does not hold, cut at what one report can name
@@ -186,19 +182,15 @@ type assigning struct {
 }
 
 // holding is the subtree a runner holds: its root, the member and address
-// its report goes to, when it was assigned on the service's sequence, the
-// children the runner said it started, in order, with their attempts, the
-// ones the service cancelled, and whether a child went past the report's
-// bound.
+// its report goes to, the children the runner said it started, in order,
+// with their attempts, and whether a child went past the report's bound.
 type holding struct {
 	runner    *Handle
 	execution string
 	attempt   string
 	at        at
-	started   int
 	children  map[string]string
 	order     []string
-	cancelled map[string]bool
 	overBound bool
 }
 
@@ -212,8 +204,6 @@ type serviceState struct {
 	refusing  map[*Handle]*start
 	killed    map[string]bool
 	ended     *memory
-	offered   *memory
-	seq       int
 	labels    int
 	reports   int
 	awaiting  []chan struct{}
@@ -250,7 +240,7 @@ func StartService(ctx context.Context, o ServiceOptions) (*Service, error) {
 	st := &serviceState{
 		s: s, held: map[*Handle]*holding{}, roots: map[string]*Handle{}, starting: map[string]*start{},
 		takes: map[int]*start{}, assigning: map[*Handle]*assigning{}, refusing: map[*Handle]*start{}, killed: map[string]bool{},
-		ended: newMemory(remembered), offered: newMemory(remembered),
+		ended: newMemory(remembered),
 	}
 	go st.run()
 	return s, nil
@@ -543,11 +533,10 @@ func (st *serviceState) answer(s *start, a startAnswer) {
 // hold makes s's work the subtree runner holds, until its end.
 func (st *serviceState) hold(runner *Handle, s *start) {
 	a := s.work.Assignment
-	st.seq++
 	st.held[runner] = &holding{
 		runner: runner, execution: a.ExecutionID, attempt: a.Attempt,
-		at:      at{member: a.Member, hostURL: atHost(a, s.work.HostURL)},
-		started: st.seq, children: map[string]string{}, cancelled: map[string]bool{},
+		at:       at{member: a.Member, hostURL: atHost(a, s.work.HostURL)},
+		children: map[string]string{},
 	}
 	st.roots[a.ExecutionID] = runner
 }
@@ -588,12 +577,12 @@ func (st *serviceState) onPool(e PoolEvent) {
 	case PoolComplete:
 		// The pool tells one end of a subtree, its first, and takes the
 		// runner back at it: a complete is that end whatever execution the
-		// runner names in it. An unclean one after a cancel of one of the
-		// runner's children ends it with that child's attempt still open at
-		// CYFR, and one naming another execution than its root leaves CYFR
-		// no word of the subtree's: each is reported, as an exit is.
+		// runner names in it. An unclean one may leave attempts open at CYFR
+		// (a child the service cancelled, a close CYFR answered ended), and
+		// one naming another execution than its root leaves CYFR no word of
+		// the subtree's: each is reported, as an exit is.
 		c := e.Message.(runnerwire.Complete)
-		if c.ExecutionID != h.execution || !c.Clean && len(h.cancelled) > 0 {
+		if c.ExecutionID != h.execution || !c.Clean {
 			st.report(h, nil, "", nil)
 		}
 		st.forget(h)
@@ -630,20 +619,14 @@ func (st *serviceState) child(h *holding, execution, attempt string) {
 			h.order = append(h.order, execution)
 		}
 		h.children[execution] = attempt
-		if offered, ok := st.offered.stamp(execution); ok && h.started < offered {
-			// A kill offered to every busy runner after this one was
-			// assigned reached it: the child is one the service cancelled.
-			st.offered.forget(execution)
-			h.cancelled[execution] = true
-		}
 	case h.overBound:
-		st.ended.remember(execution, 0)
+		st.ended.remember(execution)
 	default:
 		st.s.pool.Taint(h.runner.ID(), st.s.o.ReleaseGraceMs, h.execution)
 		st.s.o.Log.Warn("runner %s (%s) started a child past the %d attempts one report can name, and is ended",
 			h.runner.ID(), h.execution, workerwire.MaxReportAttempts)
 		h.overBound = true
-		st.ended.remember(execution, 0)
+		st.ended.remember(execution)
 	}
 }
 
@@ -654,9 +637,9 @@ func (st *serviceState) forget(h *holding) {
 	if st.roots[h.execution] == h.runner {
 		delete(st.roots, h.execution)
 	}
-	st.ended.remember(h.execution, 0)
+	st.ended.remember(h.execution)
 	for _, c := range h.order {
-		st.ended.remember(c, 0)
+		st.ended.remember(c)
 	}
 }
 
@@ -672,7 +655,6 @@ func (st *serviceState) onKill(execution string) bool {
 	for _, h := range st.held {
 		if _, holds := h.children[execution]; holds {
 			st.s.pool.CancelChildOf(h.runner.ID(), execution)
-			h.cancelled[execution] = true
 			return true
 		}
 	}
@@ -694,11 +676,9 @@ func (st *serviceState) onKill(execution string) bool {
 	}
 	if len(st.held) > 0 {
 		// A child a runner started so recently that its word has not
-		// arrived is still reached; the kill found no runner holding it, so
-		// it is remembered until one says it started it.
+		// arrived is still reached: the kill found no runner holding it, so
+		// its cancel is offered to every busy runner.
 		st.s.pool.CancelChild(execution)
-		st.seq++
-		st.offered.remember(execution, st.seq)
 	}
 	return false
 }
@@ -780,57 +760,26 @@ func (st *serviceState) answerAwaiting() {
 // What the service remembers
 // ---------------------------------------------------------------------------
 
-// memory is the last bound ids remembered, the oldest dropped first, each
-// with a stamp; an id remembered again keeps its place and takes the new
-// stamp, and one forgotten leaves it.
+// memory is the last bound ids remembered, the oldest dropped first; an id
+// remembered again keeps its place.
 type memory struct {
 	bound int
-	ids   map[string]memoryEntry
-	order []memoryEntry
-	gen   int
+	ids   map[string]bool
+	order []string
 }
 
-type memoryEntry struct {
-	id    string
-	stamp int
-	gen   int
-}
+func newMemory(bound int) *memory { return &memory{bound: bound, ids: map[string]bool{}} }
 
-func newMemory(bound int) *memory { return &memory{bound: bound, ids: map[string]memoryEntry{}} }
-
-func (m *memory) remember(id string, stamp int) {
-	if e, ok := m.ids[id]; ok {
-		e.stamp = stamp
-		m.ids[id] = e
+func (m *memory) remember(id string) {
+	if m.ids[id] {
 		return
 	}
-	m.gen++
-	e := memoryEntry{id: id, stamp: stamp, gen: m.gen}
-	m.ids[id] = e
-	m.order = append(m.order, e)
-	for len(m.ids) > m.bound {
-		oldest := m.order[0]
+	m.ids[id] = true
+	m.order = append(m.order, id)
+	if len(m.order) > m.bound {
+		delete(m.ids, m.order[0])
 		m.order = m.order[1:]
-		if live, ok := m.ids[oldest.id]; ok && live.gen == oldest.gen {
-			delete(m.ids, oldest.id)
-		}
-	}
-	if len(m.order) > 2*m.bound {
-		live := m.order[:0:0]
-		for _, e := range m.order {
-			if cur, ok := m.ids[e.id]; ok && cur.gen == e.gen {
-				live = append(live, e)
-			}
-		}
-		m.order = live
 	}
 }
 
-func (m *memory) has(id string) bool { _, ok := m.ids[id]; return ok }
-
-func (m *memory) stamp(id string) (int, bool) {
-	e, ok := m.ids[id]
-	return e.stamp, ok
-}
-
-func (m *memory) forget(id string) { delete(m.ids, id) }
+func (m *memory) has(id string) bool { return m.ids[id] }

@@ -108,7 +108,7 @@ type CancelChild struct{ ExecutionID string }
 type Child struct{ ExecutionID, Attempt string }
 
 // Complete says the subtree rooted at ExecutionID is closed with CYFR.
-// Clean is whether every component call returned on its own, so the
+// Clean is whether every reagent call returned on its own, so the
 // runner may take another assignment for the same athanor; a runner that
 // is not clean is ended and never reused.
 type Complete struct {
@@ -183,8 +183,6 @@ const (
 	MemberInteger MemberKind = iota + 1
 	// MemberString is UTF-8 of at most MaxEventStringBytes bytes.
 	MemberString
-	// MemberStringOrNull is such a string or null.
-	MemberStringOrNull
 	// MemberOneOf is a status word of its Words or, where HTTPStatus, an
 	// HTTP status, 100 to 599.
 	MemberOneOf
@@ -222,28 +220,20 @@ func wordMember(name string, words ...string) EventMember {
 // Roster is every event a runner may send (Prima.RunnerControl's
 // event_roster/0), in the catalog's order, a fresh list each call. A
 // system_time is microseconds since the epoch, which the integer domain
-// holds and nanoseconds pass.
+// holds and nanoseconds pass. invoke.run and invoke.tool are a guest's
+// child call and tool call, each from its start to its end, awaited or
+// dropped, under the execution that made it.
 func Roster() []EventEntry {
 	return []EventEntry{
 		{"engine.authority_entered", []EventMember{},
 			[]EventMember{stringMember("execution_id"), stringMember("reference")}},
 		{"http.request", []EventMember{integerMember("duration_ms"), integerMember("system_time")},
-			[]EventMember{stringMember("component_ref"), stringMember("method"), stringMember("hostname"),
+			[]EventMember{stringMember("entry_ref"), stringMember("method"), stringMember("hostname"),
 				{"status", MemberType{Kind: MemberOneOf, Words: []string{"response_too_large", "timeout", "error"}, HTTPStatus: true}}}},
 		{"storage.call", []EventMember{integerMember("duration_ms")},
-			[]EventMember{stringMember("component_ref"), stringMember("action"), wordMember("status", "ok", "error")}},
-		{"mcp_tool.call", []EventMember{integerMember("duration_ms")},
-			[]EventMember{stringMember("execution_id"), stringMember("tool_action"), wordMember("status", "ok", "error")}},
-		{"formula.spawn", []EventMember{integerMember("system_time")},
-			[]EventMember{stringMember("parent_execution_id"), stringMember("task_id"), stringMember("component_ref")}},
-		{"formula.await", []EventMember{integerMember("duration_ms")},
-			[]EventMember{stringMember("task_id"), wordMember("status", "completed", "timeout", "error")}},
-		{"formula.await_all", []EventMember{integerMember("duration_ms")},
-			[]EventMember{stringMember("parent_execution_id"), integerMember("count"), integerMember("timed_out")}},
-		{"formula.cancel", []EventMember{integerMember("system_time")},
-			[]EventMember{stringMember("parent_execution_id"), stringMember("task_id")}},
-		{"formula.await_any", []EventMember{integerMember("duration_ms")},
-			[]EventMember{stringMember("parent_execution_id"), {"winner_task_id", MemberType{Kind: MemberStringOrNull}}}},
+			[]EventMember{stringMember("entry_ref"), stringMember("action"), wordMember("status", "ok", "error")}},
+		{"invoke.run", []EventMember{integerMember("duration_ms")}, []EventMember{stringMember("parent_execution_id")}},
+		{"invoke.tool", []EventMember{integerMember("duration_ms")}, []EventMember{stringMember("parent_execution_id")}},
 	}
 }
 
@@ -532,10 +522,7 @@ func readMember(t MemberType, name string, v any) (any, error) {
 	switch t.Kind {
 	case MemberInteger:
 		return readInteger(v, name, 0, wirejson.MaxSafeInteger)
-	case MemberString, MemberStringOrNull:
-		if v == nil && t.Kind == MemberStringOrNull {
-			return nil, nil
-		}
+	case MemberString:
 		s, ok := v.(string)
 		switch {
 		case !ok:
@@ -804,10 +791,7 @@ func writeMember(t MemberType, v any) (any, bool) {
 	switch t.Kind {
 	case MemberInteger:
 		return integer(v)
-	case MemberString, MemberStringOrNull:
-		if v == nil && t.Kind == MemberStringOrNull {
-			return nil, true
-		}
+	case MemberString:
 		s, ok := v.(string)
 		if !ok || !utf8.ValidString(s) {
 			return nil, false

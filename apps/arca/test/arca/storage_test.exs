@@ -12,7 +12,7 @@ defmodule Arca.StorageTest do
     end
 
     test "accepts single segment" do
-      assert :ok = Storage.validate_path!(["components"])
+      assert :ok = Storage.validate_path!(["entries"])
     end
 
     test "accepts empty list" do
@@ -64,8 +64,8 @@ defmodule Arca.StorageTest do
     end
 
     test "everything an athanor owns lives under athanors/{id} — the actor's id, verbatim" do
-      assert Storage.physical_segments(ath_actor(), ["components", "tinctures"]) ==
-               ["athanors", "ath_x", "components", "tinctures"]
+      assert Storage.physical_segments(ath_actor(), ["entries", "local", "t"]) ==
+               ["athanors", "ath_x", "entries", "local", "t"]
 
       assert Storage.physical_segments(ath_actor(), ["threads", "thread_1", "a.png"]) ==
                ["athanors", "ath_x", "threads", "thread_1", "a.png"]
@@ -88,7 +88,7 @@ defmodule Arca.StorageTest do
     end
 
     test "the empty path is the athanor's whole tree" do
-      # The storage cap's one walk: everything the athanor owns, components
+      # The storage cap's one walk: everything the athanor owns, entries
       # included.
       assert Storage.physical_segments(ath_actor(), []) == ["athanors", "ath_x"]
     end
@@ -106,7 +106,7 @@ defmodule Arca.StorageTest do
 
     test "seed media is not tenant storage" do
       assert_raise ArgumentError, ~r/seed media/, fn ->
-        Storage.physical_segments(ath_actor(), ["seed", "components", "x"])
+        Storage.physical_segments(ath_actor(), ["seed", "entries", "x"])
       end
 
       assert_raise ArgumentError, ~r/seed media/, fn ->
@@ -114,15 +114,15 @@ defmodule Arca.StorageTest do
       end
     end
 
-    test "the bare components root is the athanor's own components subtree" do
-      assert Storage.physical_segments(ath_actor(), ["components"]) ==
-               ["athanors", "ath_x", "components"]
+    test "the bare entries root is the athanor's own entries subtree" do
+      assert Storage.physical_segments(ath_actor(), ["entries"]) ==
+               ["athanors", "ath_x", "entries"]
     end
 
-    test "an actor without an athanor cannot name a component path (fail closed)" do
+    test "an actor without an athanor cannot name an entry path (fail closed)" do
       for unresolved <- [Prima.Actor.system(), %Prima.Actor{athanor_id: ""}] do
         assert_raise ArgumentError, ~r/a resolved athanor_id is required/, fn ->
-          Storage.physical_segments(unresolved, ["components", "tinctures"])
+          Storage.physical_segments(unresolved, ["entries", "local", "t"])
         end
       end
     end
@@ -192,8 +192,8 @@ defmodule Arca.StorageTest do
     test "an athanor's component tree is its own — the path is tenant-relative" do
       actor = %Prima.Actor{user_id: "u", athanor_id: "ath_a", authenticated: true}
 
-      assert :ok = Storage.authorize_path(actor, ["components", "catalysts", "local"])
-      assert :ok = Storage.authorize_path(actor, ["components"])
+      assert :ok = Storage.authorize_path(actor, ["entries", "local", "r"])
+      assert :ok = Storage.authorize_path(actor, ["entries"])
     end
 
     test "the seed bundle is readable only by a system actor" do
@@ -206,9 +206,9 @@ defmodule Arca.StorageTest do
 
       seed = %{Prima.Actor.system() | user_id: "_seed", athanor_id: "ath_a", scope: :athanor}
 
-      assert {:error, :forbidden} = Storage.authorize_path(member, ["seed", "components"])
+      assert {:error, :forbidden} = Storage.authorize_path(member, ["seed", "entries"])
       assert {:error, :forbidden} = Storage.authorize_path(platform, ["seed", "aqua"])
-      assert :ok = Storage.authorize_path(seed, ["seed", "components", "catalysts"])
+      assert :ok = Storage.authorize_path(seed, ["seed", "entries", "local"])
       assert :ok = Storage.authorize_path(seed, ["seed", "aqua", "agent.json"])
     end
 
@@ -236,14 +236,14 @@ defmodule Arca.StorageTest do
   describe "classify/1 and tenant_roots/0" do
     test "the tenant roster is closed, and every scope classifies" do
       assert Storage.tenant_roots() ==
-               ~w(aqua components threads notes payloads staging objects data)
+               ~w(aqua entries threads notes payloads staging objects data)
 
       for root <- Storage.tenant_roots() do
         assert Storage.classify([root, "x"]) == :tenant
       end
 
       assert Storage.classify([]) == :tenant
-      assert Storage.classify(["seed", "components"]) == :seed
+      assert Storage.classify(["seed", "entries"]) == :seed
       assert Storage.classify(["cache", "oci"]) == :global
       assert Storage.classify(["system", "health"]) == :global
       assert Storage.classify(["scratch", "x"]) == :invalid
@@ -257,7 +257,7 @@ defmodule Arca.StorageTest do
     end
 
     test "the guest scope map names only tenant scopes" do
-      assert Storage.guest_scopes() == %{"data" => "data", "components" => "components"}
+      assert Storage.guest_scopes() == %{"data" => "data", "entries" => "entries"}
 
       for {_guest, physical} <- Storage.guest_scopes() do
         assert physical in Storage.tenant_roots()
@@ -299,19 +299,19 @@ defmodule Arca.StorageTest do
       # Every roster is derived from @layout; these pin the derived values
       # so an edited row cannot silently reshape a roster.
       assert Enum.sort(Storage.tenant_roots()) ==
-               ~w(aqua components data notes objects payloads staging threads)
+               ~w(aqua data entries notes objects payloads staging threads)
 
       assert Enum.sort(Storage.global_prefixes()) == ~w(cache shared system)
-      assert Enum.sort(Storage.seed_roots()) == ~w(aqua components)
-      assert Enum.sort(Storage.overlay_roots()) == ~w(aqua components)
+      assert Enum.sort(Storage.seed_roots()) == ~w(aqua entries)
+      assert Enum.sort(Storage.overlay_roots()) == ~w(aqua entries)
       assert Storage.reserved_roots() == ~w(payloads staging objects)
-      assert Storage.guest_scopes() == %{"data" => "data", "components" => "components"}
+      assert Storage.guest_scopes() == %{"data" => "data", "entries" => "entries"}
 
       # The console tier: what a person sees of the tree, system absent.
       assert Storage.console_folders() == [
                %{name: "data", root: "data", tier: :open},
                %{name: "aqua", root: "aqua", tier: :shaped},
-               %{name: "components", root: "components", tier: :shaped},
+               %{name: "entries", root: "entries", tier: :shaped},
                %{name: "threads", root: "threads", tier: :removable},
                %{name: "notes", root: "notes", tier: :read}
              ]
@@ -319,7 +319,7 @@ defmodule Arca.StorageTest do
       assert Storage.console_scopes() == %{
                "data" => "data",
                "aqua" => "aqua",
-               "components" => "components",
+               "entries" => "entries",
                "threads" => "threads",
                "notes" => "notes"
              }
@@ -356,10 +356,10 @@ defmodule Arca.StorageTest do
       assert Storage.locate(["data", "x"]) == :not_overlaid
       assert Storage.locate(["payloads", "sha256", "x"]) == :not_overlaid
       assert Storage.locate([]) == :not_overlaid
-      assert Storage.locate(["components"]) == :above_unit
+      assert Storage.locate(["entries"]) == :above_unit
       assert Storage.locate(["aqua"]) == :above_unit
 
-      assert {:dir, _, _} = Storage.locate(["components", "catalysts", "local", "n", "1.0.0"])
+      assert {:dir, _, _} = Storage.locate(["entries", "local", "r", "n", "1.0.0"])
       assert {:file, _} = Storage.locate(["aqua", "crew", "a.md"])
     end
 
@@ -378,7 +378,7 @@ defmodule Arca.StorageTest do
       assert Storage.valid_guest_path?("data")
       assert Storage.valid_guest_path?("data/")
       assert Storage.valid_guest_path?("data/notes.txt")
-      assert Storage.valid_guest_path?("components/catalysts/local/x/0.1.0/catalyst.wasm")
+      assert Storage.valid_guest_path?("entries/local/r/x/0.1.0/reagent.wasm")
 
       refute Storage.valid_guest_path?("aqua/agent.json")
       refute Storage.valid_guest_path?("threads/thread_1")
@@ -409,7 +409,7 @@ defmodule Arca.StorageTest do
       actor = Arca.Test.Actor.platform()
 
       refute Arca.exists?(actor, ["data", "x"])
-      refute Arca.exists?(actor, ["components"])
+      refute Arca.exists?(actor, ["entries"])
       refute Arca.exists?(%Prima.Actor{athanor_id: ""}, ["data", "x"])
 
       # Every other facade entry refuses the same actor loudly rather than

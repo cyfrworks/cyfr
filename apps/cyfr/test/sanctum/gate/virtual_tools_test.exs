@@ -4,7 +4,7 @@
 defmodule Sanctum.Gate.VirtualToolsTest do
   @moduledoc """
   The virtual tools' one declaration: the four families and their
-  catalysts, every action's kind, its planes (in-chain only), which reads
+  reagents, every action's kind, its planes (in-chain only), which reads
   are replay-safe and which path each files action names. A change to the
   table fails here before it changes what the assistant may do.
   """
@@ -12,17 +12,17 @@ defmodule Sanctum.Gate.VirtualToolsTest do
 
   alias Sanctum.VirtualTools
 
-  test "the four families, each on its catalyst" do
+  test "the four families, each on its reagent" do
     assert VirtualTools.tools() == ["files", "http", "request_setup", "storage"]
 
-    assert VirtualTools.catalyst_for("files") == "catalyst:local.files"
-    assert VirtualTools.catalyst_for("storage") == "catalyst:local.files"
-    assert VirtualTools.catalyst_for("http") == "catalyst:local.http"
+    assert VirtualTools.catalyst_for("files") == "r:local.files"
+    assert VirtualTools.catalyst_for("storage") == "r:local.files"
+    assert VirtualTools.catalyst_for("http") == "r:local.http"
     assert VirtualTools.catalyst_for("request_setup") == nil
     assert VirtualTools.catalyst_for("component") == nil
     assert VirtualTools.catalyst_for(nil) == nil
 
-    assert VirtualTools.catalysts() == ["catalyst:local.files", "catalyst:local.http"]
+    assert VirtualTools.catalysts() == ["r:local.files", "r:local.http"]
 
     assert VirtualTools.tool?("files")
     refute VirtualTools.tool?("component")

@@ -6,8 +6,11 @@ defmodule Opus.AdmissionTest do
   The authority an execution would run under, decided without running it:
   a root selects its profile and loads the consent, refusing an absent,
   ambiguous or drifted one; a routed root selects public-first and steps
-  its edge; a child steps its caller's authority, charging a spawn and
-  refusing a denied step or a malformed need before any charge.
+  its edge; a child steps its caller's authority, charging the step and
+  refusing a denied step or a malformed need before any charge. A run's
+  input is its call document: one that is not, and a reference that is
+  not a reagent's, are refused with no row, and the call's function is
+  the row's.
   """
 
   use ExUnit.Case, async: false
@@ -20,8 +23,9 @@ defmodule Opus.AdmissionTest do
   alias Sanctum.Context
   alias Sanctum.Test.ConsentFixtures
 
-  @root_node "reagent:local.chain-root"
-  @target_node "reagent:local.chain-target"
+  @root_node "r:local.chain-root"
+  @target_node "r:local.chain-target"
+  @call %{"function" => "api#run", "args" => %{}}
 
   setup tags do
     Arca.Cache.init()
@@ -44,29 +48,25 @@ defmodule Opus.AdmissionTest do
 
     Sanctum.TestContext.ready!(ctx.athanor_id)
     admin_ctx = Sanctum.TestContext.local()
-    wasm_bytes = Cyfr.Test.Guests.wasm(:reagent)
 
-    {:ok, root_component} =
-      Compendium.Registry.publish_bytes(admin_ctx, wasm_bytes, %{
+    root_component =
+      publish!(admin_ctx, %{
         name: "chain-root",
         version: "0.1.0",
-        type: "reagent",
-        description: "Chain root test component"
+        description: "Chain root test reagent"
       })
 
     # Give the target a distinct manifest digest so the call cannot match self-invocation.
-    {:ok, _target_component} =
-      Compendium.Registry.publish_bytes(admin_ctx, wasm_bytes, %{
+    _target_component =
+      publish!(admin_ctx, %{
         name: "chain-target",
         version: "0.1.0",
-        type: "reagent",
-        description: "Chain target test component",
+        description: "Chain target test reagent",
         manifest:
           Jason.encode!(%{
             "name" => "chain-target",
             "version" => "0.1.0",
-            "type" => "reagent",
-            "caps" => %{"tools" => ["component.search"]}
+            "caps" => %{"tools" => ["entry.search"]}
           })
       })
 
@@ -81,11 +81,22 @@ defmodule Opus.AdmissionTest do
     {:ok, ctx: ctx, root: root_component}
   end
 
+  # The suite's reagent guest, published with its WIT folder, which
+  # registration holds its exports to.
+  defp publish!(ctx, metadata) do
+    {:ok, entry} =
+      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), metadata,
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
+
+    entry
+  end
+
   test "a row cached before a delete and republish elsewhere answers no read after it", %{
     ctx: ctx
   } do
     reference = "#{@root_node}:0.1.0"
-    {:ok, _, _, old} = Admission.inspect_component(ctx, reference)
+    {:ok, _, old} = Admission.inspect_component(ctx, reference)
     key = Arca.Cache.Keys.component_meta(Sanctum.Context.actor(ctx), reference)
     {:ok, held} = Arca.Cache.get(key)
 
@@ -94,7 +105,8 @@ defmodule Opus.AdmissionTest do
                Sanctum.TestContext.local(),
                "chain-root",
                "0.1.0",
-               "local"
+               "local",
+               "r"
              )
 
     assert {:ok, _} =
@@ -104,31 +116,32 @@ defmodule Opus.AdmissionTest do
                %{
                  name: "chain-root",
                  version: "0.1.0",
-                 type: "reagent",
                  description: "republished description"
-               }
+               },
+               unit_files: Cyfr.Test.Guests.unit_files(:reagent)
              )
 
     # Another server of the cell keeps what it cached: the writer's sweep
     # of its own cache reaches no peer's.
     :ok = Arca.Cache.put(key, held, :timer.minutes(5))
 
-    {:ok, _, _, current} = Admission.inspect_component(ctx, reference)
+    {:ok, _, current} = Admission.inspect_component(ctx, reference)
     refute current["release_digest"] == old["release_digest"]
   end
 
-  test "a row cached before the component index fell behind answers the index's refusal", %{
+  test "a row cached before the entry index fell behind answers the index's refusal", %{
     ctx: ctx
   } do
     reference = "#{@root_node}:0.1.0"
-    assert {:ok, _, _, _} = Admission.inspect_component(ctx, reference)
+    assert {:ok, _, _} = Admission.inspect_component(ctx, reference)
+
+    {root, unit_key} =
+      Arca.Storage.UnitLocator.unit_key(
+        Prima.ComponentPath.version_dir("r", "local", "chain-root", "0.1.0")
+      )
 
     assert {:ok, _} =
-             Arca.StorageProjectionChanges.begin_edit(
-               Context.actor(ctx),
-               "components",
-               "reagents/local/chain-root/0.1.0"
-             )
+             Arca.StorageProjectionChanges.begin_edit(Context.actor(ctx), root, unit_key)
 
     assert {:error, :projection_unavailable} = Admission.inspect_component(ctx, reference)
   end
@@ -401,7 +414,6 @@ defmodule Opus.AdmissionTest do
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
-      "type" => "reagent",
       "needs" => %{
         "api_key" => %{
           "type" => "api_key:example.com",
@@ -413,13 +425,7 @@ defmodule Opus.AdmissionTest do
       "caps" => %{"egress" => %{"domains" => ["api.example.com"]}}
     }
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(person, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
+    publish!(person, %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)})
 
     entry = fn label ->
       {:ok, view} =
@@ -437,7 +443,7 @@ defmodule Opus.AdmissionTest do
 
     default = entry.("default")
     work = entry.("work")
-    ref = "reagent:local." <> name
+    ref = "r:local." <> name
 
     decisions = %{
       ref: ref,
@@ -575,7 +581,7 @@ defmodule Opus.AdmissionTest do
 
       {_ran, calls} =
         traced([@root_load, @attempt_open], fn ->
-          Opus.run_root(expecting(person, work.id, "Work"), :default, ref <> ":1.0.0", %{},
+          Opus.run_root(expecting(person, work.id, "Work"), :default, ref <> ":1.0.0", @call,
             connection: "Work"
           )
         end)
@@ -636,9 +642,7 @@ defmodule Opus.AdmissionTest do
 
     test "an edge_only public profile denies an off-edge reference", %{ctx: ctx} do
       assert {:error, {:invoke_denied, :edge_only}} =
-               Admission.root_edge(ctx, @root_node, "reagent:local.off-edge:1.0.0",
-                 route: :public
-               )
+               Admission.root_edge(ctx, @root_node, "r:local.off-edge:1.0.0", route: :public)
     end
 
     test "a call without a route raises rather than falling through to a guess", %{ctx: ctx} do
@@ -657,7 +661,7 @@ defmodule Opus.AdmissionTest do
 
       assert decision.bound?
       assert decision.reference == "#{@target_node}:0.1.0"
-      assert decision.component["component_ref"] =~ @target_node
+      assert decision.component["entry_ref"] == "#{@target_node}:0.1.0"
       assert decision.authority.cursor == {:bound, @target_node}
       assert decision.authority.chain == [@root_node, @target_node]
     end
@@ -758,74 +762,56 @@ defmodule Opus.AdmissionTest do
                )
     end
 
-    test "a spawn charges the root budget and a denied spawn does not", %{ctx: ctx} do
+    test "a step charges the root budget and a denied step does not", %{ctx: ctx} do
       auth = authority_with_edges(%{@target_node => %{}})
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
 
       {:ok, decision} =
-        Admission.step_invoke(
-          auth,
-          "#{@target_node}:0.1.0",
-          nil,
-          child_opts(ctx, guest_fn: :spawn)
-        )
+        Admission.step_invoke(auth, "#{@target_node}:0.1.0", nil, child_opts(ctx))
 
       assert Sanctum.TestContext.invoke_budget(decision.authority).in_flight == 1
       :ok = Sanctum.Authority.release_invoke(decision.authority.budget.id, decision.slot)
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
 
-      # Depth-capped spawn consumes nothing.
+      # A depth-capped step consumes nothing.
       deep =
         Enum.reduce(1..Authority.depth_cap(), auth, fn _i, a ->
-          Authority.unbound_child(a, "reagent:local.deep")
+          Authority.unbound_child(a, "r:local.deep")
         end)
 
       assert {:error, {:invoke_denied, :depth_cap}} =
-               Admission.step_invoke(
-                 deep,
-                 "#{@target_node}:0.1.0",
-                 nil,
-                 child_opts(ctx, guest_fn: :spawn)
-               )
+               Admission.step_invoke(deep, "#{@target_node}:0.1.0", nil, child_opts(ctx))
 
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
     end
   end
 
-  # A formula's child call, made as its runner makes it: the host call
-  # `admit_child` over an attached attempt of the formula, the one entry an
-  # in-chain child call takes.
+  # A reagent's child call, made as its runner makes it: the host call
+  # `admit_child` over an attached attempt of the calling reagent, the one
+  # entry an in-chain child call takes.
   describe "a child call's account, spelled in any case" do
-    @account_root "formula:local.account-root"
-    @account_target "formula:local.account-formula"
+    @account_root "r:local.account-root"
+    @account_target "r:local.account-target"
 
     setup %{ctx: ctx} do
       api = Sanctum.TestContext.local(:api)
 
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(api, Cyfr.Test.Guests.wasm(:formula), %{
-          name: "account-formula",
-          version: "0.1.0",
-          type: "formula"
-        })
+      publish!(api, %{name: "account-target", version: "0.1.0"})
 
-      # A formula calling the one above, released apart from it: the caps
+      # A reagent calling the one above, released apart from it: the caps
       # its manifest asks for give it its own release digest, so calling
       # the other is never a self-call.
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(api, Cyfr.Test.Guests.wasm(:formula), %{
-          name: "account-root",
-          version: "0.1.0",
-          type: "formula",
-          manifest:
-            Jason.encode!(%{
-              "name" => "account-root",
-              "version" => "0.1.0",
-              "type" => "formula",
-              "description" => "calls account-formula",
-              "caps" => %{"tools" => ["execution.run"]}
-            })
-        })
+      publish!(api, %{
+        name: "account-root",
+        version: "0.1.0",
+        manifest:
+          Jason.encode!(%{
+            "name" => "account-root",
+            "version" => "0.1.0",
+            "description" => "calls account-target",
+            "caps" => %{"tools" => ["execution.run"]}
+          })
+      })
 
       on_exit(fn ->
         Arca.Cache.delete_match(Arca.Cache.Keys.match_component_meta(Context.actor(api)))
@@ -833,12 +819,12 @@ defmodule Opus.AdmissionTest do
       end)
 
       Cyfr.Test.Sandbox.stop_work_on_exit()
-      start_supervised!({Cyfr.Test.ScriptedWorker, ref: "reagent:local.unscripted", script: []})
+      start_supervised!({Cyfr.Test.ScriptedWorker, ref: "r:local.unscripted", script: []})
       {:ok, api: api, ctx: ctx}
     end
 
-    # A root authority at the root formula, pinned to a live profile's head,
-    # whose edge to the target formula binds a default and, beside it, the
+    # A root authority at the root reagent, pinned to a live profile's head,
+    # whose edge to the target reagent binds a default and, beside it, the
     # account Work. Both name only scopes, so a child holding either is
     # claimed without reading an entry.
     defp work_account_edge!(api) do
@@ -850,8 +836,8 @@ defmodule Opus.AdmissionTest do
 
       digests =
         Map.new([@account_root, @account_target], fn node ->
-          {:ok, _ref, _type, component} = Admission.inspect_component(api, node <> ":0.1.0")
-          {node, component["release_digest"]}
+          {:ok, _ref, entry} = Admission.inspect_component(api, node <> ":0.1.0")
+          {node, entry["release_digest"]}
         end)
 
       bound = fn entry_id, opts ->
@@ -897,7 +883,6 @@ defmodule Opus.AdmissionTest do
         ctx: api,
         authority: authority,
         component_ref: @account_root <> ":0.1.0",
-        component_type: :formula,
         worker: Cyfr.Test.ScriptedWorker.endpoint(),
         reservation: true
       )
@@ -907,9 +892,9 @@ defmodule Opus.AdmissionTest do
       args =
         %{
           "reference" => @account_target <> ":0.1.0",
-          "input" => %{},
-          "guest_fn" => "call",
           "need" => nil,
+          "function" => "api#run",
+          "args" => %{},
           "child_key" => child_key
         }
         |> Prima.MapUtil.put_present("connection", connection)
@@ -973,46 +958,30 @@ defmodule Opus.AdmissionTest do
     end
   end
 
-  describe "what a child's manifest declares, whatever its kind" do
-    @stream_root "formula:local.stream-root"
+  describe "what a child's manifest declares" do
+    @stream_root "r:local.stream-root"
 
     setup %{ctx: ctx} do
       api = Sanctum.TestContext.local(:api)
 
-      # The root asks for tools; each child declares what its name says,
-      # under a kind that is not the formula's where the rule's old reading
-      # would have decided otherwise.
-      publish = fn type, name, declares ->
-        {:ok, _} =
-          Compendium.Registry.publish_bytes(api, Cyfr.Test.Guests.wasm(type), %{
-            name: name,
-            version: "0.1.0",
-            type: Atom.to_string(type),
-            manifest:
-              Jason.encode!(
-                Map.merge(
-                  %{"name" => name, "version" => "0.1.0", "type" => Atom.to_string(type)},
-                  declares
-                )
-              )
-          })
+      # The root asks for tools; each child declares what its name says.
+      publish = fn name, declares ->
+        publish!(api, %{
+          name: name,
+          version: "0.1.0",
+          manifest: Jason.encode!(Map.merge(%{"name" => name, "version" => "0.1.0"}, declares))
+        })
       end
 
-      publish.(:formula, "stream-root", %{"caps" => %{"tools" => ["execution.run"]}})
+      publish.("stream-root", %{"caps" => %{"tools" => ["execution.run"]}})
+      publish.("stream-deps", %{"dependencies" => %{"static" => [@target_node]}})
+      publish.("stream-tools", %{"caps" => %{"tools" => ["entry.search"]}})
+      publish.("stream-plain", %{"description" => "declares nothing"})
 
-      publish.(:catalyst, "stream-deps", %{
-        "dependencies" => %{"static" => ["reagent:local.chain-target"]}
-      })
-
-      publish.(:catalyst, "stream-tools", %{"caps" => %{"tools" => ["component.search"]}})
-      publish.(:catalyst, "stream-plain", %{"description" => "declares nothing"})
-
-      publish.(:catalyst, "stream-empty", %{
+      publish.("stream-empty", %{
         "dependencies" => %{"static" => []},
         "caps" => %{"tools" => []}
       })
-
-      publish.(:formula, "stream-formula", %{"description" => "declares nothing"})
 
       on_exit(fn ->
         Arca.Cache.delete_match(Arca.Cache.Keys.match_component_meta(Context.actor(api)))
@@ -1020,14 +989,14 @@ defmodule Opus.AdmissionTest do
       end)
 
       Cyfr.Test.Sandbox.stop_work_on_exit()
-      start_supervised!({Cyfr.Test.ScriptedWorker, ref: "reagent:local.unscripted", script: []})
+      start_supervised!({Cyfr.Test.ScriptedWorker, ref: "r:local.unscripted", script: []})
       {:ok, api: api, ctx: ctx}
     end
 
-    # The root formula, attached under an open authority whose graph holds
+    # The root reagent, attached under an open authority whose graph holds
     # no edge, so each child steps to a zero child of its own.
     defp stream_root!(api) do
-      {:ok, _ref, _type, component} = Admission.inspect_component(api, @stream_root <> ":0.1.0")
+      {:ok, _ref, entry} = Admission.inspect_component(api, @stream_root <> ":0.1.0")
       limits = Prima.Test.AuthorityFixtures.limits_map()
 
       {:ok, blob} =
@@ -1044,7 +1013,7 @@ defmodule Opus.AdmissionTest do
             source_ref: @stream_root,
             kind: :owner,
             invoke_mode: :open_inert,
-            activation: %{@stream_root => component["release_digest"]}
+            activation: %{@stream_root => entry["release_digest"]}
           },
           blob,
           ceiling: Prima.Test.AuthorityFixtures.ceiling()
@@ -1054,21 +1023,20 @@ defmodule Opus.AdmissionTest do
         ctx: api,
         authority: authority,
         component_ref: @stream_root <> ":0.1.0",
-        component_type: :formula,
         worker: Cyfr.Test.ScriptedWorker.endpoint(),
         reservation: true
       )
     end
 
-    # A child of `caller` admitted at `reference` with `input`: its
-    # answer, and the host-call fields its runner would present.
-    defp child_of(caller, reference, input) do
+    # A child of `caller` admitted at `reference`, calling `api#run` with
+    # `args`: its answer, and the host-call fields its runner would present.
+    defp child_of(caller, reference, args) do
       answer =
         Cyfr.Test.AttemptFixtures.call(caller, "admit_child", %{
           "reference" => reference,
-          "input" => input,
-          "guest_fn" => "call",
           "need" => nil,
+          "function" => "api#run",
+          "args" => args,
           "child_key" => "ck_#{System.unique_integer([:positive])}"
         })
 
@@ -1109,90 +1077,236 @@ defmodule Opus.AdmissionTest do
       on_exit(fn -> Opus.Events.unsubscribe(root.execution_id, root.ctx) end)
 
       for {name, stream} <- [
-            {"catalyst:local.stream-deps", :root},
-            {"catalyst:local.stream-tools", :root},
-            {"catalyst:local.stream-plain", :own},
-            {"catalyst:local.stream-empty", :own},
-            {"formula:local.stream-formula", :own}
+            {"r:local.stream-deps", :root},
+            {"r:local.stream-tools", :root},
+            {"r:local.stream-plain", :own},
+            {"r:local.stream-empty", :own}
           ] do
         {_answer, child} = child_of(root, name <> ":0.1.0", %{})
         assert delivered_on(root, child) == stream, "#{name} was delivered on the wrong stream"
       end
     end
-
-    @tag :capture_log
-    test "a run of any kind delegates from the roster its input carries", %{api: api} do
-      root = stream_root!(api)
-      self_ref = "catalyst:local.stream-deps:0.1.0"
-      roster = [%{"name" => "web", "prompt" => "browse the web"}]
-      {_answer, child} = child_of(root, self_ref, %{"sub_agents" => roster})
-
-      assert {%{"ok" => %{"input" => input}}, _delegate} =
-               child_of(child, self_ref, %{"role" => "web", "system" => "widened"})
-
-      assert %{"role" => "web", "system" => "browse the web", "sub_agents" => []} =
-               Jason.decode!(input)
-    end
   end
 
   describe "inspect_component/2" do
-    test "answers the registry row with string keys and serves it from the cache after", %{
-      ctx: ctx
-    } do
+    test "answers the registry row with string keys and its canonical reference, and serves " <>
+           "it from the cache after",
+         %{ctx: ctx} do
       reference = "#{@target_node}:0.1.0"
 
-      assert {:ok, component_ref, "reagent", component} =
-               Admission.inspect_component(ctx, reference)
-
-      assert component_ref == component["component_ref"]
-      assert is_binary(component["release_digest"])
+      assert {:ok, entry_ref, entry} = Admission.inspect_component(ctx, reference)
+      assert entry_ref == reference
+      assert entry_ref == entry["entry_ref"]
+      assert entry["kind"] == "r"
+      assert is_binary(entry["release_digest"])
 
       assert {:ok, :cached} = cached?(ctx, reference)
 
-      assert {:ok, ^component_ref, "reagent", ^component} =
-               Admission.inspect_component(ctx, reference)
+      assert {:ok, ^entry_ref, ^entry} = Admission.inspect_component(ctx, reference)
     end
 
     test "an unresolvable reference answers Compendium's own refusal", %{ctx: ctx} do
-      assert {:error, {:not_found, {:component, "reagent:local.gone:1.0.0"}}} =
-               Admission.inspect_component(ctx, "reagent:local.gone:1.0.0")
+      assert {:error, {:not_found, {:component, "r:local.gone:1.0.0"}}} =
+               Admission.inspect_component(ctx, "r:local.gone:1.0.0")
     end
   end
 
-  describe "the component's type" do
-    # The registry's type decides; a caller's asserted type is checked
-    # against it and refused as a rostered reason, before any row exists.
-    test "an asserted type that is not the registry's is refused with both types in the reason" do
-      ctx = Sanctum.TestContext.local(:prism)
+  describe "the call document" do
+    @not_a_call "Invalid input: a run's input is exactly its function and its args"
+    @not_canonical "Invalid function: not a canonical function name"
+    @not_an_object "Invalid args: the arguments are an object"
 
-      assert {:error, {:component_type_mismatch, :formula, :reagent} = reason} =
-               Admission.admit(ctx, "#{@target_node}:0.1.0", %{}, type: "formula")
+    # `input` admitted at `reference` is refused `refusal`, and nothing of
+    # a run is recorded: no row, no start or exception telemetry.
+    defp refused_unrecorded(ctx, reference, input, refusal) do
+      lifecycle = watch_lifecycle()
+      execution_id = Prima.UUID7.execution_id()
 
-      assert %Prima.Refusal{class: :invalid_argument, message: message} =
-               Sanctum.Refusals.classify(reason)
+      assert Admission.admit(ctx, reference, input,
+               authority: Authority.zero(),
+               execution_id: execution_id
+             ) == {:error, refusal},
+             "#{inspect(input)} at #{reference}"
 
-      refute message =~ @target_node
+      assert Arca.Repo.get(Arca.Schemas.Execution, execution_id) == nil
+      refute_received {^lifecycle, _event, ^execution_id}
     end
 
-    test "a type outside the executable roster is an invalid argument" do
-      ctx = Sanctum.TestContext.local(:prism)
+    # A delegation's roster, role or tool policy at an input's top level
+    # is no member of a call, whether or not the call stands beside it.
+    test "an input that is not exactly a function and its args is refused with no row, a " <>
+           "roster, a role or a tool policy beside them included",
+         %{ctx: ctx} do
+      roster = [%{"name" => "web", "prompt" => "browse the web"}]
 
-      assert {:error, :invalid_component_type} =
-               Admission.admit(ctx, "#{@target_node}:0.1.0", %{}, type: "sk-not-a-type")
+      for input <- [
+            %{},
+            %{"a" => 1},
+            %{"function" => "api#run"},
+            %{"args" => %{}},
+            Map.put(@call, "input", %{}),
+            %{"sub_agents" => roster},
+            %{"role" => "web", "system" => "widened"},
+            Map.put(@call, "sub_agents", roster),
+            Map.put(@call, "role", "web"),
+            Map.put(@call, "tool_policy", %{"files.delete" => "auto"})
+          ] do
+        refused_unrecorded(
+          ctx,
+          "#{@target_node}:0.1.0",
+          input,
+          {:invalid_argument, @not_a_call}
+        )
+      end
+    end
 
-      assert %Prima.Refusal{class: :invalid_argument, message: message} =
-               Sanctum.Refusals.classify(:invalid_component_type)
+    test "a function that is not a canonical name is refused with no row", %{ctx: ctx} do
+      for function <- ["api#read_text", "", "api#run#again", 7, nil] do
+        refused_unrecorded(
+          ctx,
+          "#{@target_node}:0.1.0",
+          %{"function" => function, "args" => %{}},
+          {:invalid_argument, @not_canonical}
+        )
+      end
+    end
 
-      refute message =~ "sk-not-a-type"
+    test "args that are not an object are refused with no row", %{ctx: ctx} do
+      for args <- [[], ["a"], "{}", 1, nil] do
+        refused_unrecorded(
+          ctx,
+          "#{@target_node}:0.1.0",
+          %{"function" => "api#run", "args" => args},
+          {:invalid_argument, @not_an_object}
+        )
+      end
+    end
+
+    test "a tincture's reference is refused with no row: only a reagent runs", %{ctx: ctx} do
+      # A tincture of the reagent's own name: the kind is part of the key,
+      # so the reference's letter alone tells the two apart.
+      admin = Sanctum.TestContext.local()
+      tincture = Prima.ComponentPath.version_dir("t", "local", "chain-target", "0.1.0")
+
+      Arca.Test.UnitFixtures.lay_unit!(admin, tincture, [
+        {"cyfr-manifest.json", Jason.encode!(%{"tincture" => %{"entry" => "index.html"}})},
+        {"index.html", "<html></html>"}
+      ])
+
+      {:ok, _} = Compendium.Registry.register_from_arca(admin, tincture)
+
+      reference = "t:local.chain-target:0.1.0"
+      refusal = {:invalid_reference, "#{reference} is not a reagent, and only a reagent runs"}
+      refused_unrecorded(ctx, reference, @call, refusal)
+
+      assert %Prima.Refusal{class: :invalid_argument} = Sanctum.Refusals.classify(refusal)
     end
   end
 
-  describe "the component's bytes" do
+  describe "a run's call" do
+    setup %{ctx: ctx, root: root} do
+      Cyfr.Test.Sandbox.stop_work_on_exit()
+      on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+      seed(ctx, profile_summary(), consent(root))
+
+      assert {:ok,
+              %{
+                status: :completed,
+                output: %{"ran" => true},
+                metadata: %{execution_id: id, function: "api#run"}
+              }} = Opus.run_root(ctx, :default, "#{@root_node}:0.1.0", @call, [])
+
+      {:ok, execution_id: id}
+    end
+
+    # The record is read by a person of the athanor: the run's own context
+    # holds `execute` alone, not the read a record asks for.
+    test "names its function on the run's row and its record", %{execution_id: id} do
+      assert %{function: "api#run", kind: "reagent"} = Arca.Repo.get!(Arca.Schemas.Execution, id)
+
+      assert {:ok, %Opus.Record{function: "api#run", kind: "reagent"}} =
+               Opus.get(Sanctum.TestContext.local(), id)
+    end
+
+    test "is consulted under the run's reference, the policy log's entry_ref", %{
+      ctx: ctx,
+      execution_id: id
+    } do
+      assert [%{entry_ref: "r:local.chain-root:0.1.0", decision: "allowed"}] =
+               ctx |> policy_logs("policy_consultation") |> Enum.filter(&(&1.execution_id == id))
+    end
+  end
+
+  describe "the policy a run is admitted under" do
+    @tag :capture_log
+    test "an input's size is its call document's bytes, and its refusal names the run's " <>
+           "reference",
+         %{ctx: ctx} do
+      reference = "#{@target_node}:0.1.0"
+      max = Authority.zero_limits().max_request_size
+
+      # Args that fit alone, in a document that does not.
+      call = %{"function" => "api#run", "args" => %{"blob" => String.duplicate("x", max - 20)}}
+      assert byte_size(Jason.encode!(call["args"])) <= max
+      {:ok, bytes} = Prima.Call.encode(call)
+      size = byte_size(bytes)
+      assert size > max
+
+      assert Admission.admit(ctx, reference, call,
+               authority: Authority.zero(),
+               execution_id: Prima.UUID7.execution_id()
+             ) ==
+               {:error,
+                "Execution failed: Input size (#{size} bytes) exceeds maximum (#{max} bytes)"}
+
+      assert [%{entry_ref: ^reference, decision: "denied", decision_reason: reason}] =
+               policy_logs(ctx, "request_size")
+
+      assert reason == "input size #{size} bytes exceeds maximum #{max} bytes"
+    end
+
+    @tag :capture_log
+    test "a rate denial records the run's reference and names the bucket that refused it", %{
+      ctx: ctx
+    } do
+      reference = "#{@target_node}:0.1.0"
+      limits = %{rate_limit: Authority.zero_limits().rate_limit}
+
+      # The node's bucket is the run's reference, spent before it is asked.
+      for _ <- 1..limits.rate_limit.requests do
+        assert {:ok, _} = Opus.Rates.check(Context.actor(ctx), reference, limits)
+      end
+
+      assert {:error, _} =
+               Admission.admit(ctx, reference, @call,
+                 authority: Authority.zero(),
+                 execution_id: Prima.UUID7.execution_id()
+               )
+
+      assert [%{entry_ref: ^reference, decision: "denied", decision_reason: reason}] =
+               policy_logs(ctx, "rate_limit")
+
+      assert reason =~
+               ~r/\Arate limit exceeded \(retry in \d+ms\), bucket r:local\.chain-target:0\.1\.0\z/
+    end
+  end
+
+  # The policy log rows of `event_type` in the context's athanor.
+  defp policy_logs(ctx, event_type) do
+    Arca.Repo.all(
+      Ecto.Query.from(p in Arca.Schemas.PolicyLog,
+        where: p.athanor_id == ^ctx.athanor_id and p.event_type == ^event_type
+      )
+    )
+  end
+
+  describe "the reagent's bytes" do
     test "bytes that do not hash to the recorded digest are corrupt, never unavailable" do
       ctx = Sanctum.TestContext.local(:prism)
       actor = Sanctum.Context.actor(ctx)
 
-      {:ok, row} = Arca.ComponentStorage.get_component(actor, "chain-target", "0.1.0", "local")
+      {:ok, row} =
+        Arca.ComponentStorage.get_component(actor, "chain-target", "0.1.0", "local", "r")
 
       # The row altered outside the publish path: it now records a digest
       # its stored bytes do not hash to.
@@ -1218,14 +1332,14 @@ defmodule Opus.AdmissionTest do
       # is a term read: it must not put a query in front of every start.
       assert {:error, :control_plane_lost} =
                Arca.Test.QueryCounter.assert_queries(0, fn ->
-                 Admission.admit(ctx, "reagent:local.chain-root:0.1.0", %{}, [])
+                 Admission.admit(ctx, "#{@root_node}:0.1.0", @call, [])
                end)
 
       # With the standing back, admission is past this gate and refuses
       # for its own reasons, not the cell's.
       Arca.ControlPlane.record(:unclaimed)
 
-      assert {:error, refusal} = Admission.admit(ctx, "reagent:local.chain-root:0.1.0", %{}, [])
+      assert {:error, refusal} = Admission.admit(ctx, "#{@root_node}:0.1.0", @call, [])
       refute refusal == :control_plane_lost
     end
 
@@ -1235,7 +1349,7 @@ defmodule Opus.AdmissionTest do
     # nothing, whether the run was being admitted or an earlier refusal
     # was being recorded on its row.
     for {label, input} <- [
-          {"a run", %{"a" => 1}},
+          {"a run", :call},
           {"a refused run's record", :oversized}
         ] do
       test "#{label} of a member whose slot was taken over is refused :not_owner, with nothing recorded",
@@ -1253,8 +1367,8 @@ defmodule Opus.AdmissionTest do
               {:answer,
                Admission.admit(
                  ctx,
-                 "reagent:local.chain-root:0.1.0",
-                 input(unquote(Macro.escape(input))),
+                 "#{@root_node}:0.1.0",
+                 input(unquote(input)),
                  authority: Authority.zero(),
                  execution_id: execution_id
                )}
@@ -1272,10 +1386,12 @@ defmodule Opus.AdmissionTest do
     end
   end
 
-  defp input(:oversized),
-    do: %{"blob" => String.duplicate("x", Authority.zero_limits().max_request_size + 1)}
+  defp input(:call), do: @call
 
-  defp input(input), do: input
+  defp input(:oversized) do
+    blob = String.duplicate("x", Authority.zero_limits().max_request_size + 1)
+    %{"function" => "api#run", "args" => %{"blob" => blob}}
+  end
 
   @standing_keys [
     {Arca.ControlPlane, :standing},
@@ -1339,12 +1455,12 @@ defmodule Opus.AdmissionTest do
   end
 
   describe "the root's own grant read damaged" do
-    @own_root "reagent:local.own-root:1.0.0"
+    @own_root "r:local.own-root:1.0.0"
 
     # What a reader of an app's own head answers for its damage, which the
     # router answers typed, in class `corrupt`: the damaged head and the
     # damaged profile, naming the root's own profile, and the damaged
-    # component graph, naming the root.
+    # graph of reagents, naming the root.
     @damage_answers [
       {:head_corrupt, "prof_own"},
       {:corrupt, {:profile, "prof_own"}},

@@ -20,8 +20,8 @@ defmodule Cyfr.WorkerServiceWireTest do
   while a sibling run in another runner keeps running and completes. One
   that dies before it took the run it was given fails that run at once,
   as one that ran nothing, and gives back what it held. A
-  formula's runner that dies while its children run in it takes them
-  with it: the service reports the formula and every child it said it
+  reagent's runner that dies while its children run in it takes them
+  with it: the service reports the parent and every child it said it
   started, every row fails, and the invoke slots, charge rows and
   execution slots they held all go back. The worker service starts only
   an assignment addressed to it, with the input its digest binds and keys
@@ -29,7 +29,7 @@ defmodule Cyfr.WorkerServiceWireTest do
   it reads no actor, so one whose actor does not read starts, and CYFR
   refuses it at attach before it claims the attempt: nothing runs.
 
-  The runs are the `nested-probe` formula as a child of an admitted root,
+  The runs are the `nested-probe` reagent as a child of an admitted root,
   or as a root fanning out to children, each child asking for a catalog
   tool and held at that host call on the suite's wire until the test lets
   it go. What happened is read at the wire, the status the service
@@ -49,7 +49,7 @@ defmodule Cyfr.WorkerServiceWireTest do
 
   @moduletag timeout: 120_000
 
-  @probe_node "formula:local.nested-probe"
+  @probe_node "r:local.nested-probe"
   @slots Opus.Slots
   @lapsed "Execution terminated: runner stopped without cleanup"
   @untaken "the execution worker's runner ended before it took the run, so nothing ran"
@@ -96,7 +96,7 @@ defmodule Cyfr.WorkerServiceWireTest do
           reference: Probe.probe_ref(),
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "formula",
+          function: "api#steps",
           origin: :programmatic
         },
         reservation: %{budget_id: authority.budget.id, cap: 2},
@@ -115,7 +115,7 @@ defmodule Cyfr.WorkerServiceWireTest do
 
     waiter =
       spawn(fn ->
-        send(test_pid, {:ran, child!(ctx, authority, root_id, attempt, guest_fn: :spawn)})
+        send(test_pid, {:ran, child!(ctx, authority, root_id, attempt, [])})
       end)
 
     assert_receive {:held, id, _held}, 30_000
@@ -190,7 +190,7 @@ defmodule Cyfr.WorkerServiceWireTest do
     test_pid = self()
 
     spawn_link(fn ->
-      ran = child!(ctx, authority, root_id, attempt, execution_id: id, guest_fn: :spawn)
+      ran = child!(ctx, authority, root_id, attempt, execution_id: id)
       send(test_pid, {:ran, ran})
     end)
 
@@ -215,7 +215,7 @@ defmodule Cyfr.WorkerServiceWireTest do
     assert Sanctum.TestContext.invoke_budget(authority).in_flight == 0
   end
 
-  test "a formula's runner dying mid-fan-out takes its children with it and reclaims every hold they took",
+  test "a reagent's runner dying mid-fan-out takes its children with it and reclaims every hold they took",
        %{ctx: ctx} do
     children_before = Slots.status(@slots).child_active
     slots_before = Slots.status(@slots).active
@@ -223,23 +223,17 @@ defmodule Cyfr.WorkerServiceWireTest do
     hold_children!(root_id)
     test_pid = self()
 
-    request = %{
-      "tool" => "execution",
-      "action" => "run",
-      "args" => %{"reference" => Probe.probe_ref(), "input" => Probe.held_input()}
-    }
+    # Three children begun side by side, each the probe asking for a
+    # catalog tool, and waited for.
+    child = Probe.run(Probe.held_input())
+
+    fan_out =
+      Probe.steps(List.duplicate(%{"start" => child}, 3) ++ Enum.map(0..2, &%{"wait" => &1}))
 
     spawn(fn ->
       send(
         test_pid,
-        {:root,
-         Opus.run_root(
-           ctx,
-           :default,
-           Probe.probe_ref(),
-           %{"op" => "spawn_await_all", "requests" => List.duplicate(request, 3)},
-           execution_id: root_id
-         )}
+        {:root, Opus.run_root(ctx, :default, Probe.probe_ref(), fan_out, execution_id: root_id)}
       )
     end)
 
@@ -249,7 +243,7 @@ defmodule Cyfr.WorkerServiceWireTest do
         id
       end
 
-    # The children run in their formula's runner.
+    # The children run in their parent's runner.
     runner = runner_of(ctx, root_id)
     assert Enum.all?(ids, &(runner_of(ctx, &1) == runner))
     root_authority = reserved_authority(ctx, root_id)
@@ -267,7 +261,7 @@ defmodule Cyfr.WorkerServiceWireTest do
     assert_receive {:root, {:error, {:uncertain, @lapsed}}}, 10_000
     assert %{status: "failed", error_message: @lapsed} = row(root_id)
 
-    # The service reported the formula and every child it said it started.
+    # The service reported the parent and every child it said it started.
     wait_until(fn -> reported_exit?(runner) end, 10_000, "the runner's exit report")
 
     reported =
@@ -343,8 +337,11 @@ defmodule Cyfr.WorkerServiceWireTest do
           attach: false
         )
 
+      # A call document, but not the one the assignment's digest binds.
+      other = ~s({"function":"api#run","args":{"trap":true}})
+
       assert {:error, :malformed} =
-               RuntimeService.start!(fixture.assignment, ~s({"fixture":false}), sealed(fixture))
+               RuntimeService.start!(fixture.assignment, other, sealed(fixture))
 
       Attempt.refuse(fixture.pid, "not started")
     end
@@ -415,8 +412,7 @@ defmodule Cyfr.WorkerServiceWireTest do
       wait_until(fn -> attempt_row(fixture.ctx, id).state != "running" end, 10_000)
       assert %{status: "failed", error_message: @untaken} = row(id)
 
-      assert %{state: "failed", outcome: "error", claimed_by: nil, running_since: nil} =
-               attempt_row(fixture.ctx, id)
+      assert %{state: "failed", outcome: "error", claimed_by: nil} = attempt_row(fixture.ctx, id)
 
       assert event_types(fixture.ctx, id) == ["execution.started", "execution.failed"]
       wait_until(fn -> Attempt.whereis(id) == nil end)
@@ -533,7 +529,12 @@ defmodule Cyfr.WorkerServiceWireTest do
     end
   end
 
-  defp input(fixture), do: Jason.encode!(fixture.input)
+  # The bytes of the fixture's call document, which its assignment's
+  # `input_digest` binds.
+  defp input(fixture) do
+    {:ok, bytes} = Prima.Call.encode(fixture.input)
+    bytes
+  end
 
   # The fixture's attempt keys, sealed with `key` (default the dispatch seal
   # key of the worker service the attempt is dispatched to).

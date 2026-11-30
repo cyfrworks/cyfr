@@ -19,6 +19,9 @@ defmodule Opus.AttemptRecoveryTest do
   alias Arca.ExecutionAttempts
   alias Opus.Record
 
+  @ref "r:local.test:1.0.0"
+  @call %{"function" => "api#run", "args" => %{"x" => 1}}
+
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
     Sanctum.TestContext.athanor!()
@@ -26,9 +29,7 @@ defmodule Opus.AttemptRecoveryTest do
   end
 
   test "a lapsed attempt under a foreign runner is swept, refused, and succeeded", %{ctx: ctx} do
-    record =
-      Record.new(ctx, "catalyst:local.test:1.0.0", %{"x" => 1}, component_type: :catalyst)
-
+    record = Record.new(ctx, @ref, @call, function: "api#run")
     :ok = Record.write_started(ctx, record)
 
     {1, _} =
@@ -72,7 +73,7 @@ defmodule Opus.AttemptRecoveryTest do
   test "an attempt's lease is written and read on the cell's clock, never the member's", %{
     ctx: ctx
   } do
-    record = Record.new(ctx, "catalyst:local.test:1.0.0", %{"x" => 1}, component_type: :catalyst)
+    record = Record.new(ctx, @ref, @call, function: "api#run")
     :ok = Record.write_started(ctx, record)
 
     # The lease a member writes is `lease_seconds` past the CELL's clock.
@@ -122,9 +123,7 @@ defmodule Opus.AttemptRecoveryTest do
   end
 
   test "the sweep tick of a boot that does not own the control plane marks nothing", %{ctx: ctx} do
-    record =
-      Record.new(ctx, "catalyst:local.test:1.0.0", %{"x" => 1}, component_type: :catalyst)
-
+    record = Record.new(ctx, @ref, @call, function: "api#run")
     :ok = Record.write_started(ctx, record)
 
     {1, _} =
@@ -149,7 +148,7 @@ defmodule Opus.AttemptRecoveryTest do
 
   test "a completion closes the attempt with the row, and a cancel from a read-back record closes the current one",
        %{ctx: ctx} do
-    record = Record.new(ctx, "catalyst:local.test:1.0.0", %{}, component_type: :catalyst)
+    record = Record.new(ctx, @ref, @call, function: "api#run")
     :ok = Record.write_started(ctx, record)
 
     assert {:ok, _read_threads} =
@@ -160,7 +159,7 @@ defmodule Opus.AttemptRecoveryTest do
     assert %{state: "completed", outcome: "ok"} =
              ExecutionAttempts.get(Sanctum.Context.actor(ctx), record.attempt)
 
-    other = Record.new(ctx, "catalyst:local.test:1.0.0", %{}, component_type: :catalyst)
+    other = Record.new(ctx, @ref, @call, function: "api#run")
     :ok = Record.write_started(ctx, other)
     {:ok, read_back} = Record.get(ctx, other.id)
     assert read_back.attempt == other.attempt

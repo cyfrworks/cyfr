@@ -3,11 +3,12 @@
 
 defmodule Prism.TinctureRegistry do
   @moduledoc """
-  Registry for tincture components.
+  Registry for tinctures.
 
-  Scans every active athanor's `components/tinctures/` tree — each inside
-  that athanor's own context — for
-  cyfr-manifest.json files with `"type": "tincture"` and provides lookup APIs
+  Scans every active athanor's `entries/` tree — each inside that
+  athanor's own context — for the cyfr-manifest.json at each `t` version
+  directory (`entries/{publisher}/t/{name}/{version}/`) whose blocks make
+  it a tincture (`Prima.Manifest.kind/1`), and provides lookup APIs
   for the shell and public tincture controllers. Each row carries the
   athanor's route segment (`athanor_segment`) so callers can build public
   URLs without a lookup per render, the frame its manifest declares
@@ -34,8 +35,8 @@ defmodule Prism.TinctureRegistry do
   server with a thousand furnaces pays only for the ones whose shell is
   actually opened.
 
-  The marker holds the epoch the component registry had acknowledged for
-  the athanor's `components/` root when the scan began
+  The marker holds the epoch the Compendium had acknowledged for the
+  athanor's `entries/` root when the scan began
   (`Compendium.acknowledged_projection_epoch/3`). A read past
   the registry's barrier that finds the epoch moved rescans the athanor,
   so a tincture change reaches the table whether or not the domain's
@@ -48,6 +49,12 @@ defmodule Prism.TinctureRegistry do
   require Logger
 
   alias Sanctum.Context
+
+  # The entry tree's root and the Compendium's projection of it, pinned at
+  # compile time from the one layout (`Prima.ComponentPath`). The tree is
+  # publisher first, so the whole root is walked and the tinctures are the
+  # manifests the path grammar places at a `t` version directory.
+  @entries_root hd(Prima.ComponentPath.base_prefix())
 
   # -- Public API --
 
@@ -97,7 +104,7 @@ defmodule Prism.TinctureRegistry do
   # Past the registry's barrier: a change the reader's own write made is
   # acknowledged before the epoch is read.
   defp current_epoch(ctx) do
-    case Compendium.acknowledged_projection_epoch(ctx, "components") do
+    case Compendium.acknowledged_projection_epoch(ctx, @entries_root) do
       {:ok, epoch} -> epoch
       {:error, _} -> :unknown
     end
@@ -109,7 +116,7 @@ defmodule Prism.TinctureRegistry do
   defp scan_epoch(athanor_id) do
     case Compendium.acknowledged_projection_epoch(
            scan_context(athanor_id),
-           "components",
+           @entries_root,
            await: false
          ) do
       {:ok, epoch} -> epoch
@@ -228,9 +235,6 @@ defmodule Prism.TinctureRegistry do
 
   # -- Scanning --
 
-  # Pinned at compile time from the SSOT.
-  @tincture_type_plural Prima.ComponentPath.type_plural("tincture")
-
   # Scanning runs through Arca (`list_recursive` + `get`) so the registry
   # populates identically on the Local FS adapter and any configured
   # object-store adapter. Each athanor is opened with its own internal
@@ -252,7 +256,7 @@ defmodule Prism.TinctureRegistry do
 
     case Arca.list_recursive(
            Sanctum.Context.actor(ctx),
-           Prima.ComponentPath.base_prefix() ++ [@tincture_type_plural]
+           Prima.ComponentPath.base_prefix()
          ) do
       {:ok, leaves} ->
         segment = Sanctum.Tenancy.Athanors.route_slug(athanor)
@@ -264,7 +268,7 @@ defmodule Prism.TinctureRegistry do
 
       {:error, reason} ->
         Logger.warning(
-          "[TinctureRegistry] cannot list #{athanor.id}/#{@tincture_type_plural}: #{inspect(reason)}"
+          "[TinctureRegistry] cannot list #{athanor.id}/#{@entries_root}: #{inspect(reason)}"
         )
 
         []
@@ -289,9 +293,9 @@ defmodule Prism.TinctureRegistry do
   end
 
   defp read_and_parse(ctx, manifest_segs, athanor_id) do
-    # Only consider manifests under tinctures/ — components/ also contains
-    # catalysts/reagents/formulas which we ignore here. The seed bundle is
-    # not an athanor and carries no route.
+    # Only a tincture's version directory counts: entries/ also holds the
+    # reagents, which are not shown here. The seed bundle is not an athanor
+    # and carries no route.
     if tincture_path?(manifest_segs) do
       case Arca.get(Sanctum.Context.actor(ctx), manifest_segs) do
         {:ok, raw} ->
@@ -309,18 +313,17 @@ defmodule Prism.TinctureRegistry do
     end
   end
 
-  # A tincture manifest exactly at its version directory — the one parser
+  # A manifest exactly at a tincture's version directory — the one parser
   # (`Compendium.parse_component_path/1`) decides, so a manifest nested
   # BELOW a version dir is refused instead of indexed with the wrong
   # version segments. Tenant-relative; the athanor is the scanning
   # context's.
   defp tincture_path?(segs),
-    do:
-      match?({:ok, %{type: "tincture", rest: [_manifest]}}, Compendium.parse_component_path(segs))
+    do: match?({:ok, %{kind: "t", rest: [_manifest]}}, Compendium.parse_component_path(segs))
 
   defp parse_manifest(ctx, manifest_segs, raw, athanor_id) do
-    with {:ok, manifest} <- Jason.decode(raw),
-         true <- manifest["type"] == "tincture",
+    with {:ok, %{} = manifest} <- Jason.decode(raw),
+         {:ok, "t"} <- Prima.Manifest.kind(manifest),
          true <- is_binary(manifest["name"]) do
       version_segs = Enum.drop(manifest_segs, -1)
       tincture_block = manifest["tincture"] || %{}
@@ -398,19 +401,16 @@ defmodule Prism.TinctureRegistry do
 
         []
 
+      # A tincture whose manifest names no name.
       false ->
-        case Jason.decode(raw) do
-          {:ok, manifest} ->
-            if manifest["type"] == "tincture" and not is_binary(manifest["name"]) do
-              Logger.warning(
-                "[TinctureRegistry] tincture manifest missing 'name' field: #{Enum.join(manifest_segs, "/")}"
-              )
-            end
+        Logger.warning(
+          "[TinctureRegistry] tincture manifest missing 'name' field: #{Enum.join(manifest_segs, "/")}"
+        )
 
-          _ ->
-            :ok
-        end
+        []
 
+      # Blocks that make it another kind, or two kinds at once.
+      _not_a_tincture ->
         []
     end
   end

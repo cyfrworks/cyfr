@@ -3,7 +3,7 @@
 
 defmodule Compendium.ManifestTest do
   @moduledoc """
-  The manifest contract as the component domain composes it: the shared
+  The manifest contract as the Compendium composes it: the shared
   validator (`Prima.Manifest.validate/2`) under the storage layer's
   guest-path predicate and the domain's suggested categories.
   """
@@ -14,55 +14,54 @@ defmodule Compendium.ManifestTest do
 
   defp validate(manifest), do: Manifest.validate(manifest, &Arca.Storage.valid_guest_path?/1)
 
-  describe "contracts" do
-    test "a manifest declares contracts as family/name@major names" do
-      assert :ok = validate(%{"contracts" => ["model/chat@1", "search/query@12"]})
-      assert Manifest.contracts(%{"contracts" => ["model/chat@1"]}) == ["model/chat@1"]
-      assert Manifest.contracts(%{}) == []
-      assert "contracts" in Manifest.known_keys()
-    end
+  describe "keys that went with the kinds" do
+    # A manifest's kind is its blocks', so `type` names nothing; what a
+    # reagent offers its callers is its own interface, so `contracts`
+    # names nothing; and a reagent's inputs are derived from its types, so
+    # `schema` names nothing. Each is refused as unknown.
+    test "type, contracts and schema are unknown keys" do
+      for {key, value} <- [
+            {"type", "reagent"},
+            {"contracts", ["model/chat@1"]},
+            {"schema", %{"input" => %{}}}
+          ] do
+        refute key in Manifest.known_keys()
 
-    test "a contract off the grammar, or a block that is not a list, is refused" do
-      for bad <- ["model/chat", "model/chat@0", "Model/chat@1", "chat@1", "model/chat@1.0", 7] do
-        assert {:error, {:invalid_manifest, [{:invalid_contracts, _}]}} =
-                 validate(%{"contracts" => [bad]}),
-               inspect(bad)
+        assert {:error, {:invalid_manifest, [{:unknown_manifest_keys, sentence}]}} =
+                 validate(%{key => value})
+
+        assert sentence =~ key
       end
-
-      assert {:error, {:invalid_manifest, [{:invalid_contracts, _}]}} =
-               validate(%{"contracts" => "model/chat@1"})
-
-      # A read of a malformed block declares nothing rather than raising.
-      assert Manifest.contracts(%{"contracts" => ["model/chat@1", 7, "nope"]}) == ["model/chat@1"]
-      assert Manifest.contracts(%{"contracts" => "model/chat@1"}) == []
     end
   end
 
   describe "agent" do
     @valid_agent %{
-      "type" => "agent",
       "agent" => %{
-        "catalyst" => "catalyst:local.claude",
-        "model" => "claude-sonnet-4-6"
+        "brain" => "r:local.openai",
+        "model" => "gpt-5"
       }
     }
 
-    test "an agent block is accepted on type agent and refused elsewhere" do
+    test "an agent block declares the kind agent, and never beside a tincture block" do
       assert :ok = validate(@valid_agent)
       assert "agent" in Manifest.known_keys()
+      assert {:ok, "agent"} = Manifest.kind(@valid_agent)
 
-      assert {:error, {:invalid_manifest, [{:invalid_agent, _}]}} =
-               validate(%{"type" => "reagent", "agent" => @valid_agent["agent"]})
+      both = Map.put(@valid_agent, "tincture", %{"entry" => "index.html"})
+      assert {:error, {:invalid_manifest, [{:invalid_kind, _}]}} = validate(both)
     end
 
-    test "an agent block holds no policy, and its catalyst is a name-level ref" do
+    test "an agent block holds no policy, and its brain is a reagent's name-level ref" do
       # Whether a tool asks first is no part of what an agent is consented
       # for: its tools are its caps.
       policy = put_in(@valid_agent, ["agent", "policy"], %{"auto" => ["http.get"]})
       assert {:error, {:invalid_manifest, [{:invalid_agent, _}]}} = validate(policy)
 
-      pinned = put_in(@valid_agent, ["agent", "catalyst"], "catalyst:local.claude:1.2.0")
-      assert {:error, {:invalid_manifest, [{:invalid_agent, _}]}} = validate(pinned)
+      for brain <- ["r:local.openai:2.0.0", "t:local.openai", "local.openai"] do
+        named = put_in(@valid_agent, ["agent", "brain"], brain)
+        assert {:error, {:invalid_manifest, [{:invalid_agent, _}]}} = validate(named), brain
+      end
     end
   end
 

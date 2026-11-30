@@ -1,104 +1,66 @@
 {
-  "comment": "The vectors pinning the error envelope a host function answers a guest across the WIT boundary, and the sentence a runner hands its guest for a refusal. An error is the JSON object {\"error\": {\"type\": <type>, \"message\": <message>}}, its two members strings, and a setup_required error carries one more member, `setup_member`: the machine-readable fix Prima.Remediation.analyze/1 builds from a setup or consent refusal, which CYFR answers a formula's call with beside its sentence and the runner's formula import hands on in the envelope. No error carries any other member; a type is one of component-guide.md's error types. `setup_required` cases are a refusal (`reason`) in and `remediation` out, and the envelope a formula's call answers when CYFR refuses it with that remediation and `message`. `encode_error` cases are Prima.WitResponse.encode_error/2's: `type` and `message` in, the decoded `answer` out, the type given as a string or as the atom of that name, and a message that is not a string normalized to one. `safe_encode` cases are Prima.WitResponse.safe_encode/1's: `data` in, the decoded `answer` out. A value that cannot be encoded answers `fallback`, exactly its `json` text, never a raised error. `fetch_refusals` cases are sentences a runner's fetch import refuses a guest's request with in its own words, each naming what the guest's author changes: `request` in, the error's `type` and `message` out. `render` cases are a named sample of Prima.GuestError.render/1's, not a copy of Prima.Refusal's table: a wire answer passed through, a bare sentence, one refusal of each `class` but confirmation_required, whose sentence is tests/fixtures/confirmation.json's `signal.message`, and terms the vocabulary does not know, which render as null; `reason` in, `sentence` out. A term is written as JSON: a string, number, boolean or null as itself, an array as a list, {\"atom\": name} as an atom, {\"tuple\": [...]} as a tuple, {\"map\": {...}} as a map with string keys, and {\"bytes_base64\": ...} as the bytes it decodes to. The host side reads them now: Prima's test (apps/prima/test/prima/wit_response_vectors_test.exs) plays every case, and Cyfr.DocsDriftTest checks the envelope component-guide.md documents (its Host Functions' Error lines and its Invoke Error Types), its setup_required row's remediation member and its encoding_error row against them; the runner's crate plays every `setup_required` case through a formula's tool call (apps/locus/runner/tests/formula.rs) every `encode_error` case of a `storage_` type whose message is a string through a storage call (apps/locus/runner/tests/imports.rs), the `stream_error` case through a stream's request, and every `fetch_refusals` case through a fetch (apps/locus/runner/tests/requests.rs); the guide's error types are held to their producers by that test's fetch error check. The guest side is a seed guest's Rust parser in a shipped, immutable version, and reads them from the next version of a guest that parses the envelope. fetch_types are every error type a runner answers each HTTP interface's call with: `cyfr:http/fetch` a request's, and `cyfr:http/streaming` a stream's own and its request's, which are a fetch's but `http_error`, CYFR's own for an attached stream's upstream alone; an attached request CYFR refuses answers CYFR's own type and sentence besides. Cyfr.DocsDriftTest holds component-guide.md's fetch error line, and its streaming error table with its request refusals, to them, and the Rust runner's crate (apps/locus/runner/tests/vectors.rs) holds the types its HTTP imports answer to be them exactly, interface by interface. invoke_types are every error type a formula's `cyfr:formula/invoke` call is answered with: those the runner gives itself (a request that does not read, a task's end, a call that failed) and those CYFR renders for the guest and the runner hands on (a setup or a connection refused, a tool not granted). invoke_passed_on are those of them CYFR alone renders, which the runner makes none of. Compendium.GuideProtocolDriftTest holds component-guide.md's Invoke Error Types table to them, and what Opus.Host.Children produces within them, and the Rust runner's crate holds the types its formula import answers itself and invoke_passed_on to be them exactly, no type in both.",
+  "comment": "The vectors pinning what a runner hands its guest for a refusal, and the reply a push_deltas answer carries for each delta. A guest's call that does not succeed meets its import's error (cyfr:host/types.error): refused or failed, each carrying a refusal record of kind, message and remediation, or uncertain. fetch_types are every kind a refusal record of an HTTP request carries (cyfr:host/http's send, its body's end included), and invoke_types every kind one of a child call or a tool call carries (cyfr:host/invoke's run and tool): those the runner gives itself (a call whose args do not read, a call that failed, a child whose run broke) and those CYFR renders for the guest and the runner hands on (a setup or a connection refused, a tool not granted). invoke_passed_on are those of them CYFR alone renders, which the runner makes none of. any_types are the kinds a call of any import with an error can meet before it reaches CYFR: the runner's refusal of a post its run's permits (posts_in_flight) or host budget (host_budget) cannot hold. import_types are, by interface, the kinds the runner gives a call of storage, secrets, events and clock itself (storage_error and credentials_unavailable when CYFR's storage or credential store cannot answer, disclosure_refused for a field CYFR attaches to requests and never hands the guest, secret_denied for a field the run's grant does not hold, sleep_pending for a second sleep while one is pending); CYFR's own refusals of those calls carry the kinds Prima.GuestError renders. A guest never meets invoke_budget_exhausted: CYFR renders a full root budget as resource_limit. fetch_refusals are sentences a runner's HTTP import refuses a guest's request with in its own words, each naming what the guest's author changes: `request` in, the record's kind (`type`) and `message` out. setup_required cases are a refusal (`reason`) in and `remediation` out: the machine-readable fix Prima.Remediation.analyze/1 builds from a setup or consent refusal, which CYFR answers a reagent's call with beside its sentence (`message`), and which the runner hands on as the refusal record's remediation, of the kind setup_required. render cases are a named sample of Prima.GuestError.render/1's, the sentence a refusal record's message carries, not a copy of Prima.Refusal's table: a wire answer passed through, a bare sentence, one refusal of each `class` but confirmation_required, whose sentence is tests/fixtures/confirmation.json's `signal.message`, and terms the vocabulary does not know, which render as null; `reason` in, `sentence` out. A push_deltas reply (Prima.HostAPI's push_deltas, Prima.WitResponse) is a JSON text, the success it names or a refusal in the envelope {\"error\": {\"type\": <type>, \"message\": <message>}}, its two members strings and no other, whose type and message the runner hands its guest's emit as the refusal record's kind and message. `encode_error` cases are Prima.WitResponse.encode_error/2's: `type` and `message` in, the decoded `answer` out, the type given as a string or as the atom of that name, and a message that is not a string normalized to one. `safe_encode` cases are Prima.WitResponse.safe_encode/1's: `data` in, the decoded `answer` out. A value that cannot be encoded answers `fallback`, exactly its `json` text, never a raised error. A term is written as JSON: a string, number, boolean or null as itself, an array as a list, {\"atom\": name} as an atom, {\"tuple\": [...]} as a tuple, {\"map\": {...}} as a map with string keys, and {\"bytes_base64\": ...} as the bytes it decodes to. Prima's test (apps/prima/test/prima/wit_response_vectors_test.exs) plays every encode_error, safe_encode, setup_required and render case, the runner's crate holds the kinds its HTTP import answers to fetch_types and the kinds it gives a call itself to any_types, import_types, invoke_types and invoke_passed_on (tests/vectors.rs), its own sentences to fetch_refusals (tests/requests.rs) and its hand-on of a setup's remediation to setup_required (tests/invoke.rs), and the reagent guide's invoke refusal table is invoke_types (apps/cyfr/test/compendium/guide_protocol_drift_test.exs).",
   "version": 1,
-  "envelope": {"member": "error", "fields": ["type", "message"], "setup_member": "remediation"},
+  "envelope": {"member": "error", "fields": ["type", "message"]},
   "fallback": {
     "json": "{\"error\":{\"type\":\"encoding_error\",\"message\":\"Failed to encode response\"}}",
     "answer": {"error": {"type": "encoding_error", "message": "Failed to encode response"}}
   },
-  "fetch_types": {
-    "cyfr:http/fetch": [
-      "invalid_json",
-      "invalid_request",
-      "credential_header_refused",
-      "domain_blocked",
-      "method_blocked",
-      "scheme_blocked",
-      "rate_limited",
-      "timeout",
-      "private_ip_blocked",
-      "dns_error",
-      "redirect_credentials",
-      "request_too_large",
-      "response_too_large",
-      "request_failed",
-      "http_error"
-    ],
-    "cyfr:http/streaming": [
-      "stream_limit",
-      "timeout",
-      "request_failed",
-      "stream_error",
-      "invalid_handle",
-      "response_too_large",
-      "encoding_error",
-      "http_error",
-      "invalid_json",
-      "invalid_request",
-      "credential_header_refused",
-      "domain_blocked",
-      "method_blocked",
-      "scheme_blocked",
-      "rate_limited",
-      "private_ip_blocked",
-      "dns_error",
-      "redirect_credentials",
-      "request_too_large"
-    ]
-  },
+  "fetch_types": [
+    "invalid_request",
+    "credential_header_refused",
+    "domain_blocked",
+    "method_blocked",
+    "scheme_blocked",
+    "rate_limited",
+    "timeout",
+    "private_ip_blocked",
+    "dns_error",
+    "redirect_credentials",
+    "request_too_large",
+    "response_too_large",
+    "request_failed",
+    "http_error"
+  ],
   "invoke_types": [
-    "invalid_json",
     "invalid_request",
     "request_too_large",
     "setup_required",
     "connection_not_granted",
     "credential_holder",
     "dispatch_error",
-    "task_failed",
+    "child_failed",
     "resource_limit",
-    "timeout",
     "tool_denied",
-    "encoding_error",
-    "uncertain",
-    "unknown"
+    "encoding_error"
   ],
   "invoke_passed_on": [
     "setup_required",
     "connection_not_granted",
     "credential_holder",
+    "resource_limit",
     "tool_denied",
     "encoding_error"
   ],
+  "any_types": ["posts_in_flight", "host_budget"],
+  "import_types": {
+    "storage": ["request_too_large", "storage_error"],
+    "secrets": ["invalid_request", "credentials_unavailable", "disclosure_refused", "secret_denied"],
+    "events": ["request_too_large", "dispatch_error"],
+    "clock": ["sleep_pending"]
+  },
   "encode_error": [
     {
-      "why": "a fetch refused by the egress policy",
-      "type": "domain_blocked",
-      "message": "Domain not allowed: api.example.com",
-      "answer": {"error": {"type": "domain_blocked", "message": "Domain not allowed: api.example.com"}}
-    },
-    {
-      "why": "a streaming request that failed before any response",
-      "type": "request_failed",
-      "message": "The connection was refused",
-      "answer": {"error": {"type": "request_failed", "message": "The connection was refused"}}
-    },
-    {
-      "why": "a streaming request whose method or URL is no text, which no request is made of",
-      "type": "stream_error",
-      "message": "The streaming request could not be served.",
-      "answer": {"error": {"type": "stream_error", "message": "The streaming request could not be served."}}
-    },
-    {
-      "why": "an invoke over its rate",
+      "why": "an emit past its root's emit budget",
       "type": "resource_limit",
-      "message": "Emit rate exceeded",
-      "answer": {"error": {"type": "resource_limit", "message": "Emit rate exceeded"}}
+      "message": "emit rate limit exceeded for this run",
+      "answer": {"error": {"type": "resource_limit", "message": "emit rate limit exceeded for this run"}}
     },
     {
-      "why": "a guest write whose scope usage could not be read",
-      "type": "storage_unavailable",
-      "message": "Storage usage could not be read — nothing was written.",
-      "answer": {"error": {"type": "storage_unavailable", "message": "Storage usage could not be read — nothing was written."}}
+      "why": "an emit whose event is no JSON object",
+      "type": "invalid_request",
+      "message": "emit event must be a JSON object",
+      "answer": {"error": {"type": "invalid_request", "message": "emit event must be a JSON object"}}
     },
     {
       "why": "a message carrying quotes, a backslash, a newline and characters outside ASCII travels escaped and decodes to itself",
@@ -108,25 +70,25 @@
     },
     {
       "why": "an empty message stays an empty string",
-      "type": "timeout",
+      "type": "dispatch_error",
       "message": "",
-      "answer": {"error": {"type": "timeout", "message": ""}}
+      "answer": {"error": {"type": "dispatch_error", "message": ""}}
     },
     {
       "why": "a message that is an atom is its name",
-      "type": "storage_error",
-      "message": {"atom": "enospc"},
-      "answer": {"error": {"type": "storage_error", "message": "enospc"}}
+      "type": "dispatch_error",
+      "message": {"atom": "busy"},
+      "answer": {"error": {"type": "dispatch_error", "message": "busy"}}
     },
     {
       "why": "a message that is neither a string nor an atom is its inspected spelling",
-      "type": "unknown",
+      "type": "dispatch_error",
       "message": 42,
-      "answer": {"error": {"type": "unknown", "message": "42"}}
+      "answer": {"error": {"type": "dispatch_error", "message": "42"}}
     },
     {
       "why": "a message that is not valid UTF-8 cannot be encoded, so the envelope is the fallback",
-      "type": "http_error",
+      "type": "invalid_request",
       "message": {"bytes_base64": "/w=="},
       "answer": "fallback"
     }
@@ -143,46 +105,35 @@
       "request": {"method": "GET", "url": "//api.example.test/file"},
       "type": "scheme_blocked",
       "message": "HTTP egress refused: the URL has no scheme, and only http and https URLs are fetched"
-    },
-    {
-      "why": "a body that is neither text nor null, false among them",
-      "request": {"method": "POST", "url": "https://api.example.test/v1", "body": false},
-      "type": "invalid_request",
-      "message": "Invalid body: a string, or null for none"
     }
   ],
   "safe_encode": [
     {
-      "why": "a success answer encodes as itself",
-      "data": {"map": {"status": 200, "headers": {"map": {"content-type": "application/json"}}, "body": "{\"ok\":true}"}},
-      "answer": {"status": 200, "headers": {"content-type": "application/json"}, "body": "{\"ok\":true}"}
-    },
-    {
-      "why": "a list encodes as a JSON array",
-      "data": {"map": {"status": "ok", "files": ["a.txt", "b/c.json"]}},
-      "answer": {"status": "ok", "files": ["a.txt", "b/c.json"]}
+      "why": "a success reply encodes as itself",
+      "data": {"map": {"ok": true, "sequence": "3.0"}},
+      "answer": {"ok": true, "sequence": "3.0"}
     },
     {
       "why": "bytes that are not valid UTF-8 cannot be encoded",
-      "data": {"map": {"status": 200, "body": {"bytes_base64": "/w=="}}},
+      "data": {"map": {"ok": true, "sequence": {"bytes_base64": "/w=="}}},
       "answer": "fallback"
     },
     {
       "why": "a tuple has no JSON form",
-      "data": {"map": {"status": 200, "body": {"tuple": [{"atom": "ok"}, "x"]}}},
+      "data": {"map": {"ok": true, "sequence": {"tuple": [{"atom": "ok"}, "x"]}}},
       "answer": "fallback"
     }
   ],
   "setup_required": [
-    {"why": "a dependency whose need has no live vault entry: the fix names the need and plans the dependency's profile", "reason": {"tuple": [{"atom": "setup_required"}, {"map": {"node_ref": "catalyst:local.claude:1.4.3", "need": "api_key", "profile_id": "prf_01a09fee-0000-7000-8000-000000000001"}}]}, "remediation": {"component_ref": "catalyst:local.claude:1.4.3", "message": "catalyst:local.claude:1.4.3 needs a vault entry for \"api_key\"", "profile_id": "prf_01a09fee-0000-7000-8000-000000000001", "issues": [{"type": "unbound_need", "need": "api_key", "message": "The need \"api_key\" has no live credential bound", "fix": {"tool": "profile", "action": "plan", "args": {"ref": "catalyst:local.claude:1.4.3"}}}]}, "message": "Dependency cannot be satisfied: catalyst:local.claude:1.4.3", "answer": {"error": {"type": "setup_required", "message": "Dependency cannot be satisfied: catalyst:local.claude:1.4.3", "remediation": {"component_ref": "catalyst:local.claude:1.4.3", "message": "catalyst:local.claude:1.4.3 needs a vault entry for \"api_key\"", "profile_id": "prf_01a09fee-0000-7000-8000-000000000001", "issues": [{"type": "unbound_need", "need": "api_key", "message": "The need \"api_key\" has no live credential bound", "fix": {"tool": "profile", "action": "plan", "args": {"ref": "catalyst:local.claude:1.4.3"}}}]}}}},
-    {"why": "a consent whose component asks for more than its grant holds: the fix plans the component again", "reason": {"tuple": [{"atom": "consent_required"}, {"map": {"cause": {"atom": "shape_moved"}, "ref": "catalyst:local.claude", "profile_id": "prf_01a09fee-0000-7000-8000-000000000001", "current_revision": 3}}]}, "remediation": {"component_ref": "catalyst:local.claude", "profile_id": "prf_01a09fee-0000-7000-8000-000000000001", "message": "catalyst:local.claude asks for more than its grant holds; review and grant it again to continue", "issues": [{"type": "consent_required", "message": "catalyst:local.claude asks for more than its grant holds; review and grant it again to continue", "fix": {"tool": "profile", "action": "plan", "args": {"ref": "catalyst:local.claude"}}}]}, "message": "Consent required: catalyst:local.claude asks for more than its grant holds — review and grant again", "answer": {"error": {"type": "setup_required", "message": "Consent required: catalyst:local.claude asks for more than its grant holds — review and grant again", "remediation": {"component_ref": "catalyst:local.claude", "profile_id": "prf_01a09fee-0000-7000-8000-000000000001", "message": "catalyst:local.claude asks for more than its grant holds; review and grant it again to continue", "issues": [{"type": "consent_required", "message": "catalyst:local.claude asks for more than its grant holds; review and grant it again to continue", "fix": {"tool": "profile", "action": "plan", "args": {"ref": "catalyst:local.claude"}}}]}}}}
+    {"why": "a dependency whose need has no live vault entry: the fix names the need and plans the dependency's profile", "reason": {"tuple": [{"atom": "setup_required"}, {"map": {"node_ref": "r:local.claude:1.4.3", "need": "api_key", "profile_id": "prf_01a09fee-0000-7000-8000-000000000001"}}]}, "remediation": {"entry_ref": "r:local.claude:1.4.3", "issues": [{"fix": {"action": "plan", "args": {"ref": "r:local.claude:1.4.3"}, "tool": "profile"}, "message": "The need \"api_key\" has no live credential bound", "need": "api_key", "type": "unbound_need"}], "message": "r:local.claude:1.4.3 needs a vault entry for \"api_key\"", "profile_id": "prf_01a09fee-0000-7000-8000-000000000001"}, "message": "Dependency cannot be satisfied: r:local.claude:1.4.3"},
+    {"why": "a consent whose reagent asks for more than its grant holds: the fix plans the reagent again", "reason": {"tuple": [{"atom": "consent_required"}, {"map": {"cause": {"atom": "shape_moved"}, "ref": "r:local.claude", "profile_id": "prf_01a09fee-0000-7000-8000-000000000001", "current_revision": 3}}]}, "remediation": {"entry_ref": "r:local.claude", "issues": [{"fix": {"action": "plan", "args": {"ref": "r:local.claude"}, "tool": "profile"}, "message": "r:local.claude asks for more than its grant holds; review and grant it again to continue", "type": "consent_required"}], "message": "r:local.claude asks for more than its grant holds; review and grant it again to continue", "profile_id": "prf_01a09fee-0000-7000-8000-000000000001"}, "message": "Consent required: r:local.claude asks for more than its grant holds — review and grant again"}
   ],
   "render": [
     {"why": "a runner's wire answer, already rendered on the other side: its message passed through", "reason": {"map": {"type": "denied", "message": "Not consented"}}, "sentence": "Not consented"},
     {"why": "a bare sentence renders as its own words", "reason": "already a sentence", "sentence": "already a sentence"},
     {"why": "a credential that was revoked", "class": "unauthenticated", "reason": {"atom": "revoked"}, "sentence": "The presented credential has been revoked"},
     {"why": "an actor outside the athanor", "class": "forbidden", "reason": {"atom": "not_member"}, "sentence": "Only the athanor's person can act in its threads"},
-    {"why": "a consent signal naming its cause and component", "class": "consent_required", "reason": {"tuple": [{"atom": "consent_required"}, {"map": {"cause": {"atom": "no_grant"}, "ref": "catalyst:local.claude"}}]}, "sentence": "Consent required: catalyst:local.claude has not been granted — grant it to run it"},
+    {"why": "a consent signal naming its cause and reagent", "class": "consent_required", "reason": {"tuple": [{"atom": "consent_required"}, {"map": {"cause": {"atom": "no_grant"}, "ref": "r:local.claude"}}]}, "sentence": "Consent required: r:local.claude has not been granted — grant it to run it"},
     {"why": "a CYFR its operator has not set up", "class": "setup_required", "reason": {"atom": "not_set_up"}, "sentence": "This CYFR is not set up yet. Its operator opens the setup link first."},
     {"why": "a message over its bound", "class": "invalid_argument", "reason": {"atom": "message_too_long"}, "sentence": "The message is longer than the 32 KiB bound"},
     {"why": "a named resource that is absent", "class": "not_found", "reason": {"tuple": [{"atom": "not_found"}, "component", "c:1"]}, "sentence": "component not found: c:1"},

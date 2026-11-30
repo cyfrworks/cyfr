@@ -5,18 +5,17 @@ defmodule Arca.QuestionDeclarationHoldTest do
   @moduledoc """
   A standing answer is written only while, inside its own write, an
   installed release is held that declares its action under the digest it
-  stores (`Arca.ComponentStorage.hold_declaring/5`, in
+  stores (`Arca.ComponentStorage.hold_declaring/6`, in
   `Arca.Questions.put_standing/3`'s `verify`), on connections of their
   own: inside the sandbox one shared connection would serialize the two
   writers the test is about. A removal that comes while the answer is
   being written waits for it and deletes the answer with the last
   release; an answer that comes while a removal is under way waits for
-  it, and is refused and rolled back. Every write and deletion of a
-  component's answers, and every removal of its releases, takes the
-  component's lock first (`Arca.Questions.lock_component!/3`), so two
-  removals, a removal and a deny for any caller, a removal and a
-  forget, and two writes of one component run one at a time, and none
-  deadlocks.
+  it, and is refused and rolled back. Every write and deletion of an
+  entry's answers, and every removal of its releases, takes the lock of
+  its name first (`Arca.Questions.lock_component!/3`), so two removals, a
+  removal and a deny for any caller, a removal and a forget, and two
+  writes of one entry run one at a time, and none deadlocks.
 
   Each actor below runs on a connection of its own and may pause after
   a statement it names; `state!/2` reads whether it paused there, waits
@@ -70,7 +69,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
     %{actor: actor, name: name}
   end
 
-  # A catalyst release of `name` at `version` by `publisher` that
+  # A reagent release of `name` at `version` by `publisher` that
   # declares `delete_table` titled `title`.
   defp release!(name, version, title, publisher \\ "acme"),
     do: Arca.Repo.insert!(struct(Component, row(name, version, title, publisher)))
@@ -80,7 +79,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
       id: "cmp_#{name}_#{version}_#{System.unique_integer([:positive])}",
       name: name,
       version: version,
-      component_type: "catalyst",
+      kind: "r",
       publisher: publisher,
       athanor_id: @athanor,
       digest: "sha256:" <> String.duplicate("b", 64),
@@ -89,7 +88,6 @@ defmodule Arca.QuestionDeclarationHoldTest do
       manifest:
         Jason.encode!(%{
           "name" => name,
-          "type" => "catalyst",
           "version" => version,
           "publisher" => publisher,
           "asks" => [%{"name" => "delete_table", "title" => title}]
@@ -100,6 +98,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
   defp standing(name, publisher \\ "acme") do
     %{
       publisher: publisher,
+      kind: "r",
       name: name,
       action: "delete_table",
       declaration_digest: Prima.Manifest.Asks.digest(@shown),
@@ -114,6 +113,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
       ComponentStorage.hold_declaring(
         actor,
         publisher,
+        "r",
         name,
         "delete_table",
         Prima.Manifest.Asks.digest(@shown)
@@ -222,12 +222,12 @@ defmodule Arca.QuestionDeclarationHoldTest do
     end
   end
 
-  defp reads_components?(query), do: query =~ ~r/\ASELECT .* FROM "components"/s
-  defp deletes_components?(query), do: String.starts_with?(query, ~s(DELETE FROM "components"))
+  defp reads_entries?(query), do: query =~ ~r/\ASELECT .* FROM "entries"/s
+  defp deletes_entries?(query), do: String.starts_with?(query, ~s(DELETE FROM "entries"))
   defp writes_answer?(query), do: String.starts_with?(query, ~s(INSERT INTO "question_answers"))
   defp deletes_answers?(query), do: String.starts_with?(query, ~s(DELETE FROM "question_answers"))
 
-  defp catalysts(name) do
+  defp releases(name) do
     unboxed(fn ->
       Arca.Repo.all(
         from(c in Component,
@@ -239,7 +239,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
   end
 
   defp answers(actor, name) do
-    {:ok, rows} = unboxed(fn -> Questions.standing(actor, @person, "acme", name) end)
+    {:ok, rows} = unboxed(fn -> Questions.standing(actor, @person, "acme", "r", name) end)
     Enum.map(rows, &{&1.caller, &1.effect})
   end
 
@@ -253,7 +253,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
         end)
 
   defp remove(actor, name, version),
-    do: fn -> ComponentStorage.delete_component(actor, name, version, "acme", "catalyst") end
+    do: fn -> ComponentStorage.delete_component(actor, name, version, "acme", "r") end
 
   test "a removal that comes while the answer is written waits for it, and deletes it",
        %{actor: actor, name: name} do
@@ -284,7 +284,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
       Task.async(fn ->
         unboxed(fn ->
           send(test, {:removing, backend!()})
-          ComponentStorage.delete_component(actor, name, "1.0.0", "acme", "catalyst")
+          ComponentStorage.delete_component(actor, name, "1.0.0", "acme", "r")
         end)
       end)
 
@@ -296,7 +296,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
     assert :ok = Task.await(removing, 10_000)
 
     # The removal of the last release deleted the answer the write left.
-    assert {:ok, []} = unboxed(fn -> Questions.standing(actor, @person, "acme", name) end)
+    assert {:ok, []} = unboxed(fn -> Questions.standing(actor, @person, "acme", "r", name) end)
   end
 
   test "an answer that comes while a removal is under way waits for it, and is refused",
@@ -325,7 +325,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
               [:arca, :repo, :query],
               fn _event, _measurements, meta, _config ->
                 if self() == remover and
-                     String.starts_with?(meta.query, ~s(DELETE FROM "components")) do
+                     String.starts_with?(meta.query, ~s(DELETE FROM "entries")) do
                   :telemetry.detach(handler)
                   send(test, :deleted)
 
@@ -339,7 +339,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
               nil
             )
 
-          ComponentStorage.delete_component(actor, name, "1.0.0", "acme", "catalyst")
+          ComponentStorage.delete_component(actor, name, "1.0.0", "acme", "r")
         end)
       end)
 
@@ -359,14 +359,14 @@ defmodule Arca.QuestionDeclarationHoldTest do
     send(removing.pid, :commit)
     assert :ok = Task.await(removing, 10_000)
     assert {:error, :not_found} = Task.await(writing, 10_000)
-    assert {:ok, []} = unboxed(fn -> Questions.standing(actor, @person, "acme", name) end)
+    assert {:ok, []} = unboxed(fn -> Questions.standing(actor, @person, "acme", "r", name) end)
   end
 
   test "a removal that committed first leaves nothing to hold, and the answer is refused",
        %{actor: actor, name: name} do
     assert :ok =
              unboxed(fn ->
-               ComponentStorage.delete_component(actor, name, "1.0.0", "acme", "catalyst")
+               ComponentStorage.delete_component(actor, name, "1.0.0", "acme", "r")
              end)
 
     assert {:error, :not_found} =
@@ -374,14 +374,14 @@ defmodule Arca.QuestionDeclarationHoldTest do
                Questions.put_standing(actor, standing(name), verify: held(actor, name))
              end)
 
-    assert {:ok, []} = unboxed(fn -> Questions.standing(actor, @person, "acme", name) end)
+    assert {:ok, []} = unboxed(fn -> Questions.standing(actor, @person, "acme", "r", name) end)
   end
 
   test "a release published again under the same version in other words holds nothing",
        %{actor: actor, name: name} do
     :ok =
       unboxed(fn ->
-        ComponentStorage.delete_component(actor, name, "1.0.0", "acme", "catalyst")
+        ComponentStorage.delete_component(actor, name, "1.0.0", "acme", "r")
       end)
 
     unboxed(fn -> release!(name, "1.0.0", "delete every table") end)
@@ -391,7 +391,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
                Questions.put_standing(actor, standing(name), verify: held(actor, name))
              end)
 
-    assert {:ok, []} = unboxed(fn -> Questions.standing(actor, @person, "acme", name) end)
+    assert {:ok, []} = unboxed(fn -> Questions.standing(actor, @person, "acme", "r", name) end)
   end
 
   test "of several installed releases, one declaring the words is enough",
@@ -409,7 +409,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
     # The one declaring them gone, the others declare other words.
     :ok =
       unboxed(fn ->
-        ComponentStorage.delete_component(actor, name, "1.0.0", "acme", "catalyst")
+        ComponentStorage.delete_component(actor, name, "1.0.0", "acme", "r")
       end)
 
     assert {:error, :not_found} = unboxed(fn -> held(actor, name).() end)
@@ -418,7 +418,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
   test "two removals at once, with an allow granted between, leave no release and no allow",
        %{actor: actor, name: name} do
     unboxed(fn -> release!(name, "2.0.0", "delete a table") end)
-    pauses = [read: &reads_components?/1, deleted: &deletes_components?/1]
+    pauses = [read: &reads_entries?/1, deleted: &deletes_entries?/1]
 
     first = actor!(:first, pauses, remove(actor, name, "1.0.0"))
     first_backend = backend_of!(:first)
@@ -450,7 +450,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
     results = drive!(first: first, second: second, grant: granting)
 
     assert %{first: :ok, second: :ok} = results
-    assert catalysts(name) == []
+    assert releases(name) == []
     assert answers(actor, name) == []
 
     # They ran one at a time: the second removal and the grant waited for
@@ -485,14 +485,14 @@ defmodule Arca.QuestionDeclarationHoldTest do
       results = drive!(deny: denying, remove: removing)
 
       assert %{deny: {:ok, %{effect: "deny"}}, remove: :ok} = results
-      assert catalysts(name) == []
+      assert releases(name) == []
       assert answers(actor, name) == []
       assert removal_at == {:lock_wait, "advisory"}
     end
 
     test "the removal first: the deny waits, then is refused",
          %{actor: actor, name: name} do
-      removing = actor!(:remove, [deleted: &deletes_components?/1], remove(actor, name, "1.0.0"))
+      removing = actor!(:remove, [deleted: &deletes_entries?/1], remove(actor, name, "1.0.0"))
       removal_backend = backend_of!(:remove)
       assert {:paused, :deleted} = state!(:remove, removal_backend)
 
@@ -509,7 +509,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
       results = drive!(remove: removing, deny: denying)
 
       assert %{remove: :ok, deny: {:error, :not_found}} = results
-      assert catalysts(name) == []
+      assert releases(name) == []
       assert answers(actor, name) == []
       assert deny_at == {:lock_wait, "advisory"}
     end
@@ -520,7 +520,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
     {:ok, %{id: id}} =
       unboxed(fn -> Questions.put_standing(actor, standing(name), verify: held(actor, name)) end)
 
-    removing = actor!(:remove, [deleted: &deletes_components?/1], remove(actor, name, "1.0.0"))
+    removing = actor!(:remove, [deleted: &deletes_entries?/1], remove(actor, name, "1.0.0"))
     removal_backend = backend_of!(:remove)
     assert {:paused, :deleted} = state!(:remove, removal_backend)
 
@@ -535,7 +535,7 @@ defmodule Arca.QuestionDeclarationHoldTest do
     assert forget_at == {:lock_wait, "advisory"}
   end
 
-  test "two writes of one component's answers for different callers run one at a time",
+  test "two writes of one entry's answers for different callers run one at a time",
        %{actor: actor, name: name} do
     put!(actor, name, %{caller: "key:key_1", effect: "deny"})
 
@@ -576,11 +576,11 @@ defmodule Arca.QuestionDeclarationHoldTest do
 
   test "a removal that names no publisher removes only the publishers whose locks it took",
        %{actor: actor, name: name} do
-    discovers? = &(&1 =~ ~r/\ASELECT DISTINCT .*"publisher" FROM "components"/s)
+    discovers? = &(&1 =~ ~r/\ASELECT DISTINCT .*"publisher" FROM "entries"/s)
 
     removing =
       actor!(:wild, [discovered: discovers?], fn ->
-        ComponentStorage.delete_component(actor, name, "1.0.0")
+        ComponentStorage.delete_component(actor, name, "1.0.0", nil, "r")
       end)
 
     wild_backend = backend_of!(:wild)
@@ -601,11 +601,11 @@ defmodule Arca.QuestionDeclarationHoldTest do
                )
              end)
 
-    remains? = &(&1 =~ ~r/\ASELECT c0\."id" FROM "components".*LIMIT 1/s)
+    remains? = &(&1 =~ ~r/\ASELECT e0\."id" FROM "entries".*LIMIT 1/s)
 
     other =
       actor!(:other, [checked: remains?], fn ->
-        ComponentStorage.delete_component(actor, name, "2.0.0", "other", "catalyst")
+        ComponentStorage.delete_component(actor, name, "2.0.0", "other", "r")
       end)
 
     assert {:paused, :checked} = state!(:other, backend_of!(:other))
@@ -631,14 +631,14 @@ defmodule Arca.QuestionDeclarationHoldTest do
     assert other_releases == ["1.0.0"]
 
     assert {:ok, [%{effect: "allow"}]} =
-             unboxed(fn -> Questions.standing(actor, @person, "other", name) end)
+             unboxed(fn -> Questions.standing(actor, @person, "other", "r", name) end)
 
-    assert catalysts(name) == ["1.0.0"]
+    assert releases(name) == ["1.0.0"]
   end
 
   test "a publication that rewords an installed release waits for an answer being written",
        %{actor: actor, name: name} do
-    holds? = &(&1 =~ ~r/\ASELECT c0\."manifest" FROM "components"/s)
+    holds? = &(&1 =~ ~r/\ASELECT e0\."manifest" FROM "entries"/s)
 
     writing =
       actor!(:answer, [held: holds?], fn ->

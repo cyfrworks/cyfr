@@ -41,7 +41,7 @@ defmodule Compendium.OCI.BlobTest do
     # A loopback registry is reached over http (`Compendium.RegistryHost.base_url/1`),
     # so the stub answers it.
     name = "localhost:#{registry.port}"
-    ref = %Reference{registry: name, repository: "#{@namespace}/catalysts/foo", tag: "1.0.0"}
+    ref = %Reference{registry: name, repository: "#{@namespace}/r/foo", tag: "1.0.0"}
 
     # The caller holds a push token for the namespace, so the registry hop
     # carries one; the shared SQL sandbox rolls it back.

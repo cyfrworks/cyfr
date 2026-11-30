@@ -15,7 +15,7 @@ every key of the block, its bounds and the chrome grammar; the write
 takes the keys as its arguments. CYFR puts its SDK,
 `cyfr`, in the page before the page's own scripts run. The page reads
 only the streams its version declares and changes nothing: it runs no
-component, takes no action and fetches nothing but its own files and
+reagent, takes no action and fetches nothing but its own files and
 streams.
 
 ### The rules
@@ -53,7 +53,7 @@ streams.
 - Add a new canvas to the person's layout with `layout.edit`. It
   rearranges their screen, so move or add one when they ask.
 - `feed.bind` binds a feed and `feed.remove` removes one: a feed runs
-  on its own, under the person's grant of its component, so say in your
+  on its own, under the person's grant of its reagent, so say in your
   reply what you bound or removed.
 - Leave activation to the browser. It checks a new version before it
   shows it, and the way back to the version it replaced is the person's.
@@ -65,7 +65,7 @@ streams.
    `threads.changes` (the person's own list of threads, whose subject is
    theirs and supplied for them), `attention.changes` (what waits for the
    person, likewise theirs), `activity.changes` (the crew's jobs beginning
-   and ending), `components.changes` (the installed components),
+   and ending), `entries.changes` (the installed reagents and tinctures),
    `vault.changes` (the vault's entries by name and standing, never a
    value), `files.changes` (the person's recent files and the offers
    waiting for them, never a file's contents), `system.changes` (how
@@ -86,8 +86,8 @@ streams.
    `reference` pinned to the version it wrote, and the layout refuses a
    pinned reference: it names the canvas without its version and follows
    each version written after it. Drop the version:
-   `tincture:local.weather:0.1.0` is added as
-   `{"id": "weather", "tincture": "tincture:local.weather", "postures": {}}`.
+   `t:local.weather:0.1.0` is added as
+   `{"id": "weather", "tincture": "t:local.weather", "postures": {}}`.
 
 `canvas(action: "versions", canvas: "...")` answers which version is
 working, which is kept, and which validation last failed.
@@ -135,7 +135,7 @@ working, which is kept, and which validation last failed.
 - `cyfr.open(ref)` opens an installed tincture, `cyfr.press(binding,
   action)` presses an action of a feed the page declares, `binding`
   from that feed's latest `feed.results` event, and `cyfr.grant(ref)` asks
-  the person to grant an installed component (`catalyst:local.openai`),
+  the person to grant an installed reagent (`r:local.openai`),
   which they confirm in CYFR's own prompt, never in the page. The browser
   forwards each only within moments of the person's own input, never from
   a script on its own.

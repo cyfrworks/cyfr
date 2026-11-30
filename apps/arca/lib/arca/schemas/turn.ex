@@ -51,13 +51,12 @@ defmodule Arca.Schemas.Turn do
     field :agent_capability_digest, :string
     field :budget_id, :string
     field :model, :string
-    field :catalyst_ref, :string
+    field :brain_ref, :string
     field :brain_profile_id, :string
     field :brain_consent_id, :string
     field :program, :string
     field :options, :string
     field :window_upto_seq, :integer
-    field :active_ms, :integer, default: 0
     field :paused_at, :utc_datetime_usec
     field :paused_reason, :string
     field :launch_step_id, :string

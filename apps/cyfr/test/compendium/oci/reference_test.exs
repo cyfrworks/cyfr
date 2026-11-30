@@ -8,9 +8,9 @@ defmodule Compendium.OCI.ReferenceTest do
 
   describe "parse/1" do
     test "parses full OCI reference with registry, repo, and tag" do
-      assert {:ok, ref} = Reference.parse("ghcr.io/cyfr/reagents/data-processor:1.2.0")
+      assert {:ok, ref} = Reference.parse("ghcr.io/cyfr/r/data-processor:1.2.0")
       assert ref.registry == "ghcr.io"
-      assert ref.repository == "cyfr/reagents/data-processor"
+      assert ref.repository == "cyfr/r/data-processor"
       assert ref.tag == "1.2.0"
       assert ref.digest == nil
     end
@@ -18,11 +18,11 @@ defmodule Compendium.OCI.ReferenceTest do
     test "parses reference with digest" do
       assert {:ok, ref} =
                Reference.parse(
-                 "ghcr.io/cyfr/reagents/data-processor@sha256:a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
+                 "ghcr.io/cyfr/r/data-processor@sha256:a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
                )
 
       assert ref.registry == "ghcr.io"
-      assert ref.repository == "cyfr/reagents/data-processor"
+      assert ref.repository == "cyfr/r/data-processor"
       assert ref.tag == nil
 
       assert ref.digest ==
@@ -37,9 +37,9 @@ defmodule Compendium.OCI.ReferenceTest do
     end
 
     test "parses reference without tag" do
-      assert {:ok, ref} = Reference.parse("ghcr.io/cyfr/catalysts/claude")
+      assert {:ok, ref} = Reference.parse("ghcr.io/cyfr/r/claude")
       assert ref.registry == "ghcr.io"
-      assert ref.repository == "cyfr/catalysts/claude"
+      assert ref.repository == "cyfr/r/claude"
       assert ref.tag == nil
     end
 
@@ -51,9 +51,9 @@ defmodule Compendium.OCI.ReferenceTest do
     end
 
     test "parses reference with no explicit registry" do
-      assert {:ok, ref} = Reference.parse("cyfr/reagents/data-processor:1.0.0")
+      assert {:ok, ref} = Reference.parse("cyfr/r/data-processor:1.0.0")
       assert ref.registry == Compendium.RegistryHost.canonical_host()
-      assert ref.repository == "cyfr/reagents/data-processor"
+      assert ref.repository == "cyfr/r/data-processor"
       assert ref.tag == "1.0.0"
     end
 
@@ -74,31 +74,31 @@ defmodule Compendium.OCI.ReferenceTest do
 
   describe "to_string/1" do
     test "formats reference with tag" do
-      ref = %Reference{registry: "ghcr.io", repository: "cyfr/reagents/dp", tag: "1.2.0"}
-      assert Reference.to_string(ref) == "ghcr.io/cyfr/reagents/dp:1.2.0"
+      ref = %Reference{registry: "ghcr.io", repository: "cyfr/r/dp", tag: "1.2.0"}
+      assert Reference.to_string(ref) == "ghcr.io/cyfr/r/dp:1.2.0"
     end
 
     test "formats reference with digest" do
       ref = %Reference{
         registry: "ghcr.io",
-        repository: "cyfr/reagents/dp",
+        repository: "cyfr/r/dp",
         tag: nil,
         digest: "sha256:abc"
       }
 
-      assert Reference.to_string(ref) == "ghcr.io/cyfr/reagents/dp@sha256:abc"
+      assert Reference.to_string(ref) == "ghcr.io/cyfr/r/dp@sha256:abc"
     end
 
     test "defaults tag to latest" do
-      ref = %Reference{registry: "ghcr.io", repository: "cyfr/reagents/dp", tag: nil}
-      assert Reference.to_string(ref) == "ghcr.io/cyfr/reagents/dp:latest"
+      ref = %Reference{registry: "ghcr.io", repository: "cyfr/r/dp", tag: nil}
+      assert Reference.to_string(ref) == "ghcr.io/cyfr/r/dp:latest"
     end
   end
 
   describe "from_component_ref/2" do
-    test "builds OCI reference from ComponentRef" do
+    test "builds a reagent's repository, <namespace>/r/<name>" do
       cref = %Prima.ComponentRef{
-        type: "reagent",
+        kind: "r",
         namespace: "cyfr",
         name: "data-processor",
         version: "1.2.0"
@@ -106,88 +106,107 @@ defmodule Compendium.OCI.ReferenceTest do
 
       assert {:ok, ref} = Reference.from_component_ref(cref, "ghcr.io")
       assert ref.registry == "ghcr.io"
-      assert ref.repository == "cyfr/reagents/data-processor"
+      assert ref.repository == "cyfr/r/data-processor"
       assert ref.tag == "1.2.0"
     end
 
-    test "builds for catalyst type" do
-      cref = %Prima.ComponentRef{
-        type: "catalyst",
-        namespace: "local",
-        name: "claude",
-        version: "0.1.0"
-      }
+    test "builds a tincture's repository, <namespace>/t/<name>" do
+      cref = %Prima.ComponentRef{kind: "t", namespace: "alice", name: "board", version: "2.0.0"}
 
-      assert {:ok, ref} = Reference.from_component_ref(cref, "docker.io")
-      assert ref.repository == "local/catalysts/claude"
+      assert {:ok, ref} = Reference.from_component_ref(cref, "registry.cyfr.run")
+      assert ref.repository == "alice/t/board"
     end
 
-    test "builds for formula type" do
-      cref = %Prima.ComponentRef{
-        type: "formula",
-        namespace: "alice",
-        name: "pipeline",
-        version: "2.0.0"
-      }
+    test "refuses a kind that is not an entry kind's letter" do
+      for kind <- ["reagent", "s"] do
+        cref = %Prima.ComponentRef{kind: kind, namespace: "alice", name: "x", version: "1.0.0"}
 
-      assert {:ok, ref} = Reference.from_component_ref(cref, "ghcr.io")
-      assert ref.repository == "alice/formulas/pipeline"
+        assert {:error, msg} = Reference.from_component_ref(cref, "registry.cyfr.run")
+        assert msg =~ "an entry's kind is r for a reagent or t for a tincture"
+      end
     end
   end
 
   describe "to_component_ref/1" do
-    test "converts OCI reference to ComponentRef" do
+    test "reads a reagent's repository" do
       ref = %Reference{
-        registry: "ghcr.io",
-        repository: "cyfr/reagents/data-processor",
+        registry: "registry.cyfr.run",
+        repository: "cyfr/r/data-processor",
         tag: "1.2.0"
       }
 
-      assert {:ok, cref} = Reference.to_component_ref(ref)
-      assert cref.type == "reagent"
-      assert cref.namespace == "cyfr"
-      assert cref.name == "data-processor"
-      assert cref.version == "1.2.0"
+      assert Reference.to_component_ref(ref) ==
+               {:ok,
+                %Prima.ComponentRef{
+                  kind: "r",
+                  namespace: "cyfr",
+                  name: "data-processor",
+                  version: "1.2.0"
+                }}
     end
 
-    test "converts catalyst repository" do
-      ref = %Reference{registry: "ghcr.io", repository: "local/catalysts/claude", tag: "0.1.0"}
-      assert {:ok, cref} = Reference.to_component_ref(ref)
-      assert cref.type == "catalyst"
-      assert cref.namespace == "local"
+    test "reads a tincture's repository" do
+      ref = %Reference{registry: "registry.cyfr.run", repository: "alice/t/board", tag: "0.1.0"}
+
+      assert Reference.to_component_ref(ref) ==
+               {:ok,
+                %Prima.ComponentRef{
+                  kind: "t",
+                  namespace: "alice",
+                  name: "board",
+                  version: "0.1.0"
+                }}
     end
 
-    test "returns error for non-CYFR repository path" do
-      ref = %Reference{registry: "ghcr.io", repository: "library/nginx", tag: "latest"}
-      assert {:error, _} = Reference.to_component_ref(ref)
-    end
+    # Any repository but <namespace>/<kind>/<name>, its kind r or t and its
+    # namespace and name in the reference grammar, names no entry.
+    test "refuses a repository that names no entry" do
+      for repository <- [
+            # A plural word for a kind.
+            "alice/catalysts/x",
+            "alice/reagents/x",
+            # A letter that is no entry kind's.
+            "alice/c/x",
+            # Reserved for scrolls.
+            "alice/s/x",
+            # A name outside the grammar.
+            "alice/r/Bad_Name",
+            "alice/r/-x",
+            # A namespace outside the grammar.
+            "Alice/r/x",
+            # Two segments or four.
+            "library/nginx",
+            "alice/r/x/extra"
+          ] do
+        ref = %Reference{registry: "registry.cyfr.run", repository: repository, tag: "1.0.0"}
 
-    test "returns error for unknown type directory" do
-      ref = %Reference{registry: "ghcr.io", repository: "cyfr/widgets/test", tag: "1.0.0"}
-      assert {:error, msg} = Reference.to_component_ref(ref)
-      assert msg =~ "Unknown component type"
+        assert {:error, msg} = Reference.to_component_ref(ref),
+               "#{repository} was read as an entry"
+
+        assert msg ==
+                 "OCI repository '#{repository}' names no entry: an entry's repository is " <>
+                   "<namespace>/<kind>/<name>, its kind r for a reagent or t for a tincture"
+      end
     end
   end
 
   describe "roundtrip" do
-    test "ComponentRef -> OCI Reference -> ComponentRef" do
-      original = %Prima.ComponentRef{
-        type: "reagent",
-        namespace: "cyfr",
-        name: "sentiment",
-        version: "1.0.0"
-      }
+    test "ComponentRef -> OCI Reference -> ComponentRef, for each entry kind" do
+      for kind <- ["r", "t"] do
+        original = %Prima.ComponentRef{
+          kind: kind,
+          namespace: "cyfr",
+          name: "sentiment",
+          version: "1.0.0"
+        }
 
-      assert {:ok, oci_ref} = Reference.from_component_ref(original, "ghcr.io")
-      assert {:ok, roundtripped} = Reference.to_component_ref(oci_ref)
-      assert roundtripped.type == original.type
-      assert roundtripped.namespace == original.namespace
-      assert roundtripped.name == original.name
-      assert roundtripped.version == original.version
+        assert {:ok, oci_ref} = Reference.from_component_ref(original, "ghcr.io")
+        assert Reference.to_component_ref(oci_ref) == {:ok, original}
+      end
     end
 
     test "parse -> to_string roundtrip" do
-      input = "ghcr.io/cyfr/reagents/data-processor:1.2.0"
+      input = "ghcr.io/cyfr/r/data-processor:1.2.0"
       assert {:ok, ref} = Reference.parse(input)
       assert Reference.to_string(ref) == input
     end
@@ -195,7 +214,7 @@ defmodule Compendium.OCI.ReferenceTest do
 
   describe "oci_ref?/1" do
     test "returns true for OCI-style references" do
-      assert Reference.oci_ref?("ghcr.io/cyfr/reagents/data-processor:1.2.0")
+      assert Reference.oci_ref?("ghcr.io/cyfr/r/data-processor:1.2.0")
       assert Reference.oci_ref?("docker.io/library/nginx:latest")
       assert Reference.oci_ref?("localhost:5000/test/repo:v1")
     end
@@ -206,7 +225,7 @@ defmodule Compendium.OCI.ReferenceTest do
     end
 
     test "returns false for registry references" do
-      refute Reference.oci_ref?("catalyst:local.claude:0.1.0")
+      refute Reference.oci_ref?("r:local.claude:0.1.0")
       refute Reference.oci_ref?("local.claude:0.1.0")
     end
 

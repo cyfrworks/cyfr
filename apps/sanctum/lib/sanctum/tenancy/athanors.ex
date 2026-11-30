@@ -8,7 +8,7 @@ defmodule Sanctum.Tenancy.Athanors do
   An athanor is the unit everything is owned by — one person's. Rows are
   created here, inside the person's admission's transaction
   (`Sanctum.Provisioning.mint_personal/1`), and archived, never deleted.
-  Filling an athanor with components and consents is the caller's job
+  Filling an athanor with entries and consents is the caller's job
   (`Sanctum.Provisioning`), not this module's: a row is a name,
   provisioning is what fills it.
 

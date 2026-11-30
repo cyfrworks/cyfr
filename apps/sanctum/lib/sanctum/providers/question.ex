@@ -3,7 +3,7 @@
 
 defmodule Sanctum.Providers.Question do
   @moduledoc """
-  The `question` tool: a component's questions to its person before an
+  The `question` tool: a reagent's questions to its person before an
   action, and the person's answers that stand, in the athanor in focus
   (`Sanctum.Questions`).
 
@@ -12,17 +12,17 @@ defmodule Sanctum.Providers.Question do
       a surface draws, read under the reader's own session.
     * `answer` answers one (`Prima.Question.Answer`'s JSON). An answer
       that lasts stands as a permission, written with it.
-    * `answers` lists the person's permissions for one component, and
+    * `answers` lists the person's permissions for one reagent, and
       the callers its questions to them have had.
     * `set` sets a permission before any question (`Prima.Question.Standing`'s
       JSON), for an action under the declaration the person was shown, its
-      `declaration_digest`, which an installed version of the component
+      `declaration_digest`, which an installed version of the reagent
       must declare.
     * `forget` removes one.
 
   Every action is the person's own, on the external plane, through an
   interactive surface (`consent: :interactive`): a session or a paired
-  device, never a key, a frame or a running chain, so a component's run
+  device, never a key, a frame or a running chain, so a reagent's run
   cannot answer its own question. An allow that is always and for any
   caller needs a fresh confirmation, whose card reads the operation's
   description; every other answer needs the session.
@@ -43,7 +43,7 @@ defmodule Sanctum.Providers.Question do
         Operation.new(
           "question",
           "pending",
-          "List the questions components are waiting on you to answer",
+          "List the questions reagents are waiting on you to answer",
           [
             Arg.new("ref", :string,
               description: "pending: one question's ref, to read that question alone"
@@ -56,7 +56,7 @@ defmodule Sanctum.Providers.Question do
         Operation.new(
           "question",
           "answer",
-          "Answer a component that asks before an action",
+          "Answer a reagent that asks before an action",
           [
             ref(),
             Arg.new("answer", :json,
@@ -73,7 +73,7 @@ defmodule Sanctum.Providers.Question do
         Operation.new(
           "question",
           "answers",
-          "List your permissions for a component's actions",
+          "List your permissions for a reagent's actions",
           [publisher(), name()],
           kind: :read,
           planes: [:external],
@@ -82,13 +82,13 @@ defmodule Sanctum.Providers.Question do
         Operation.new(
           "question",
           "set",
-          "Let a component do an action without asking you, or never",
+          "Let a reagent do an action without asking you, or never",
           [
             publisher(),
             name(),
             Arg.new("action_name", :string,
               required: true,
-              description: "set: the action, as the component's manifest names it under asks"
+              description: "set: the action, as the reagent's manifest names it under asks"
             ),
             Arg.new("declaration_digest", :string,
               required: true,
@@ -109,7 +109,7 @@ defmodule Sanctum.Providers.Question do
         Operation.new(
           "question",
           "forget",
-          "Remove a permission you gave a component",
+          "Remove a permission you gave a reagent",
           [
             Arg.new("id", :string,
               required: true,
@@ -122,9 +122,9 @@ defmodule Sanctum.Providers.Question do
         )
       ],
       description:
-        "What components ask you before an action they cannot undo: answer a waiting " <>
+        "What reagents ask you before an action they cannot undo: answer a waiting " <>
           "question, and list, set or remove the permissions your answers leave.",
-      title: "Component questions"
+      title: "Reagent questions"
     )
   end
 
@@ -137,10 +137,10 @@ defmodule Sanctum.Providers.Question do
       )
 
   defp publisher,
-    do: Arg.new("publisher", :string, required: true, description: "The component's publisher")
+    do: Arg.new("publisher", :string, required: true, description: "The reagent's publisher")
 
   defp name,
-    do: Arg.new("name", :string, required: true, description: "The component's name")
+    do: Arg.new("name", :string, required: true, description: "The reagent's name")
 
   def handle(ctx, %{"action" => "pending"} = args) do
     with {:ok, questions} <- Sanctum.Questions.pending(ctx, args["ref"]) do

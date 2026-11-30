@@ -3,7 +3,7 @@
 //
 // The grant proof, run in the official Playwright image by run.sh against a
 // `cyfr` release behind the harness's HTTPS front (README.md). One person,
-// in Chromium, grants the tincture grant-probe on the console's Components
+// in Chromium, grants the tincture grant-probe on the console's Compendium
 // page. Each step is one row of the record; the proof fails when a row does
 // not hold, and stops at the first row a later one rests on.
 //
@@ -59,7 +59,7 @@ if (!homesFile || !segment || !cookie || !outDir) {
 mkdirSync(outDir, { recursive: true });
 
 const NAME = "grant-probe";
-const REF = `tincture:local.${NAME}`;
+const REF = `t:local.${NAME}`;
 const KEPT = "alpha.grant.test";
 const DROPPED = "beta.grant.test";
 const PICKED = "data/probe/notes/";
@@ -88,7 +88,7 @@ const FEED_URL = `https://${KEPT}/feed`;
 const OFF_FEED_URL = `https://${KEPT}/elsewhere`;
 const { homes } = readHomes(homesFile);
 const base = homes[0].origin;
-const components = `${base}/a/${encodeURIComponent(segment)}/components`;
+const compendium = `${base}/a/${encodeURIComponent(segment)}/compendium`;
 const layer = "#system-layer-dialog";
 const rows = [];
 const record = {};
@@ -111,9 +111,9 @@ const previewRecord = (answer) => (answer.commit_digest ? answer : previewShown(
 
 const ask = (request, options) => askRunSh(request, { outDir, ...options });
 
-// The grant prompt for the tincture, opened from its Components row.
+// The grant prompt for the tincture, opened from its Compendium row.
 async function openGrant(page) {
-  await page.goto(components);
+  await page.goto(compendium);
   await page.waitForSelector(".phx-connected", { timeout: 30_000 });
   await page.locator(`[phx-click="toggle_expand"][phx-value-ref="${REF}"]`).first().click();
   await page.locator('[phx-click="open_consent"]').click({ timeout: 30_000 });

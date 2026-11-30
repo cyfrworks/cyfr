@@ -57,9 +57,9 @@ end
 
 defmodule PrismWeb.SystemLayerQuestionTest do
   @moduledoc """
-  A component's question as the page's layer draws it: on every open
+  A reagent's question as the page's layer draws it: on every open
   screen of the person's, one card per question however the read and the
-  fact race; CYFR's frame around the component's words, which stay inside
+  fact race; CYFR's frame around the reagent's words, which stay inside
   their block; each choice sending the answer it names, and a closed card
   "Don't allow", once; the card leaving when its question stops waiting;
   and "Always allow" for any caller through its fresh confirmation, drawn
@@ -99,7 +99,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         authenticated: true
       )
 
-    component = Q.catalyst!(ctx)
+    component = Q.reagent!(ctx)
 
     test = self()
     handler = "question-answered-#{System.unique_integer([:positive])}"
@@ -263,16 +263,16 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           |> String.split()
           |> Enum.join(" ")
 
-        assert frame =~ ~r/^Started by you Component local\.tables Waits until \S+/
+        assert frame =~ ~r/^Started by you Reagent local\.tables Waits until \S+/
 
         assert has_element?(
                  view,
                  ~s([data-test="question-frame"] time.whitespace-nowrap[data-local="clock"])
                )
 
-        # The component's operation comes straight under the sentence, with
+        # The reagent's operation comes straight under the sentence, with
         # no caption, and the line of its publisher after it.
-        refute render(view) =~ "The component says"
+        refute render(view) =~ "The reagent says"
         refute has_element?(view, "#system-layer figcaption")
 
         assert has_element?(
@@ -535,7 +535,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
         shows!(view, Prompt.question_id(ref))
         # The sentence names who started it, whom the answers below cover;
-        # the line under it names the component, and not the caller again.
+        # the line under it names the reagent, and not the caller again.
         assert heading(view) ==
                  headline <> " and it will drop the table users in the project acme."
 
@@ -699,7 +699,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         url =
           path
           |> String.replace(":athanor", route)
-          |> String.replace(":ref", "catalyst:local.tables:1.0.0")
+          |> String.replace(":ref", "r:local.tables:1.0.0")
           |> then(&if(id, do: String.replace(&1, ":id", id), else: &1))
 
         {entry, url}
@@ -841,10 +841,10 @@ defmodule PrismWeb.SystemLayerQuestionTest do
   defp question_read?(_event, _metadata), do: false
 
   # ---------------------------------------------------------------------------
-  # The frame and the component's words
+  # The frame and the reagent's words
   # ---------------------------------------------------------------------------
 
-  describe "the component's words" do
+  describe "the reagent's words" do
     test "a long operation stays in its own scrolling block, below the sentence, above CYFR's line and the choices",
          setup do
       view = screen!(setup)
@@ -878,7 +878,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       end_views()
     end
 
-    test "the block that scrolls and takes focus is named as what the component says it will run",
+    test "the block that scrolls and takes focus is named as what the reagent says it will run",
          setup do
       view = screen!(setup)
       {_run, ref} = Q.open!(setup.ctx, setup.component)
@@ -1030,7 +1030,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       shows!(view, Prompt.question_id(ref))
 
       # A newer version rewords the action while the card waits.
-      Q.catalyst!(setup.ctx, "tables", "2.0.0", [
+      Q.reagent!(setup.ctx, "tables", "2.0.0", [
         %{"name" => "delete_table", "title" => "delete every table"}
       ])
 
@@ -1060,7 +1060,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
         shows!(view, id)
 
         if unquote(leave) == :reword do
-          Q.catalyst!(setup.ctx, "tables", "2.0.0", [
+          Q.reagent!(setup.ctx, "tables", "2.0.0", [
             %{"name" => "delete_table", "title" => "delete every table"}
           ])
         end
@@ -1071,7 +1071,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
             "tables",
             "1.0.0",
             "local",
-            "catalyst"
+            "r"
           )
 
         choose(view, "allow_hour_this_caller")
@@ -1261,7 +1261,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           "tables",
           "1.0.0",
           "local",
-          "catalyst"
+          "r"
         )
 
       choose(view, "allow_hour_this_caller")
@@ -1417,7 +1417,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       frame = %{
         setup.ctx
         | auth_method: :tincture,
-          frame: %{id: "fcr_card", tincture: "tincture:local.board:1.0.0"}
+          frame: %{id: "fcr_card", tincture: "t:local.board:1.0.0"}
       }
 
       assert {:error, %{reason: {:consent_class_required, _surface}}} =
@@ -1541,7 +1541,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
           "tables",
           "1.0.0",
           "local",
-          "catalyst"
+          "r"
         )
 
       prove_here!(proving, original, authenticator)

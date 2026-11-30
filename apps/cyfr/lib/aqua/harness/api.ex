@@ -3,8 +3,9 @@
 
 defmodule Aqua.Harness.Api do
   @moduledoc """
-  The harness of a turn answered by a model through its catalyst
-  (`Aqua.Harness`): one `Aqua.Loop.Worker` task for the turn, owned by the
+  The harness of a turn answered by a model through its brain reagent
+  (`Aqua.Harness`), called as `model:chat/chat@1.0.0#chat`
+  (`Aqua.ModelChat`): one `Aqua.Loop.Worker` task for the turn, owned by the
   loop that holds it, which runs the turn's rounds and nothing of the
   engine's.
 
@@ -13,8 +14,9 @@ defmodule Aqua.Harness.Api do
   either a post waits or the model's last answer was not one that called
   nothing. It drains the steer, reads the turn's rows (`work.history`),
   plans the request (a compaction first when the window is full, preceded
-  by a note flush), records the model step before the call, makes the
-  call in a child worker under the turn's pinned brain grant, and commits
+  by a note flush), records the model step before the call, starts the
+  call host-side in a child worker under the turn's pinned brain grant
+  (the guest's HostAPI names no such grant), and commits
   the whole answer, its text, its asks and its usage, in one write
   (`Aqua.Tape.commit_events/3`) before the loop is told of it. The loop
   decides and runs the asks, a flush's among them; an answer that calls
@@ -22,8 +24,9 @@ defmodule Aqua.Harness.Api do
   brings nothing new.
 
   The step cap is this harness's, checked as a round starts; a turn has
-  no time limit of its own. A refused
-  retryable answer is asked again after a pause. A model step the rows
+  no time limit of its own. A brain's `declined` is its result, the
+  model's refusal, read here and never CYFR's error; a retryable one is
+  asked again after a pause. A model step the rows
   refuse while the turn's root is let go around a launch is asked again
   once the rows move. Every end is a reason (`Prima.Refusal`), never a
   sentence; the engine writes it.
@@ -48,14 +51,11 @@ defmodule Aqua.Harness.Api do
   @facts %{supersedes?: true, own_tools?: false, loader?: false}
   @max_steps 30
   @retry_delays_ms [2_000, 8_000, 20_000]
-  # `{"operation":"chat","params":}` around the request, which is what
-  # `Opus.Admission` encodes and weighs against the node's cap.
-  @envelope_bytes 30
-  # A retry opens a new step at a higher ordinal, and the refused step is
-  # abandoned, so text a refused step streamed is withdrawn, never shown
+  # A retry opens a new step at a higher ordinal, and the declined step is
+  # abandoned, so text a declined step streamed is withdrawn, never shown
   # beside the retry's (`Aqua.Loop.Stream`).
-  @recoverable ~w(rate_limited overloaded incomplete_stream)
-  # A refusal for want of a key bound to the brain is the brain's own
+  @recoverable ~w(rate-limited overloaded incomplete-stream)
+  # A decline for want of a key bound to the brain is the brain's own
   # state, a key to enter (`Aqua.Loop.Turn.key_refusals/0`); a key the
   # provider refused (`authentication`) is the provider's to say.
   @setup Turn.key_refusals()
@@ -272,33 +272,33 @@ defmodule Aqua.Harness.Api do
       {:error, :superseded} ->
         lost(state, :ended)
 
-      # The retry's step opens before the failed one closes and before the
-      # delay: the rows show the round's work throughout, so an earlier
+      # The retry's step opens before the declined one closes and before
+      # the delay: the rows show the round's work throughout, so an earlier
       # done the loop has not yet finished on cannot end the turn under it.
-      {:error, %{"type" => type}}
-      when type in @recoverable and retries < length(@retry_delays_ms) ->
+      {:declined, %{"kind" => kind}}
+      when kind in @recoverable and retries < length(@retry_delays_ms) ->
         case open_model_step(state, "chat") do
           {:ok, again, reopened} ->
-            case closed(state, step, type) do
+            case closed(state, step, kind) do
               :ok ->
                 pause(reopened, again, Enum.at(@retry_delays_ms, retries))
                 ask_model(reopened, again, request, retained, retries + 1)
 
-              {:lost, kind} ->
-                lost(reopened, kind)
+              {:lost, lost_kind} ->
+                lost(reopened, lost_kind)
             end
 
           {:error, reason} ->
-            case closed(state, step, type) do
+            case closed(state, step, kind) do
               :ok -> unopened(state, reason)
-              {:lost, kind} -> lost(state, kind)
+              {:lost, lost_kind} -> lost(state, lost_kind)
             end
         end
 
-      # The brain's grant stands but holds no key to use, as the catalyst
-      # says or as its admission refuses it: the brain's own state.
-      {:error, %{"type" => type} = error} when type in @setup ->
-        no_key(state, step, error["message"])
+      # The brain's grant stands but holds no key to use, as the brain
+      # declines or as its admission refuses it: the brain's own state.
+      {:declined, %{"kind" => kind} = declined} when kind in @setup ->
+        no_key(state, step, declined["message"])
 
       # The brain's grant the turn pinned moved since (its key bound
       # again): admission refuses the call, and the turn stops saying so.
@@ -309,18 +309,18 @@ defmodule Aqua.Harness.Api do
       {:error, {:setup_required, _detail}} ->
         no_key(state, step, "setup_required")
 
-      {:error, %{"type" => @refused_key} = error} ->
+      {:declined, %{"kind" => @refused_key} = declined} ->
         then_refused(
           state,
-          closed(state, step, error["message"]),
-          {:model_key_refused, error["message"]}
+          closed(state, step, declined["message"]),
+          {:model_key_refused, declined["message"]}
         )
 
-      {:error, %{"type" => type, "message" => message}} ->
+      {:declined, %{"kind" => kind, "message" => message}} ->
         then_refused(
           state,
           closed(state, step, message),
-          harness_reason(state, {:provider, type, message})
+          harness_reason(state, {:provider, kind, message})
         )
 
       # A model request that died left nothing a person must judge
@@ -590,7 +590,7 @@ defmodule Aqua.Harness.Api do
              idempotency_key:
                "model:#{state.turn.id}:#{System.unique_integer([:positive, :monotonic])}",
              child_execution_id: Prima.UUID7.execution_id(),
-             tool: state.spec.catalyst,
+             tool: state.spec.brain_ref,
              action: "chat",
              purpose: purpose,
              dispatch_state: "dispatched"
@@ -604,9 +604,9 @@ defmodule Aqua.Harness.Api do
   defp offers_search?(spec),
     do: Request.offers_search?(spec.offered, spec.authority, spec.capabilities)
 
-  # The catalyst runs as a child of the root, in a worker, under the
-  # brain's own grant the turn pinned (`Aqua.Loop.Turn`): the answer is
-  # the contract's data, a typed refusal, the engine's refusal, or the
+  # The brain runs as a child of the root, started host-side in a worker,
+  # under the brain's own grant the turn pinned (`Aqua.Loop.Turn`): the
+  # answer is the chat's response, its `declined`, CYFR's error, or the
   # worker's death. The worker is waited for until the run ends, as every
   # worker is (`model_wait/3`). A chat step's text streams to the
   # thread while it runs, and is withdrawn when the step lands no text row;
@@ -620,14 +620,13 @@ defmodule Aqua.Harness.Api do
   # `:superseded`.
   # What the model is handed is the request delivered
   # (`Aqua.Reader.deliver/2`): every text in it read without the thread's
-  # mark, the engine's frames and rule then given it. The one place a
-  # request of any purpose passes before it leaves.
+  # mark, the engine's frames and rule then given it, as the `chat` call
+  # (`Aqua.ModelChat.chat/1`). The one place a request of any purpose
+  # passes before it leaves.
   defp model_call(%__MODULE__{spec: spec} = state, step, request, retained) do
     mark = Reader.mark(state.turn.thread_id)
-    input = %{"operation" => "chat", "params" => Reader.deliver(request, mark)}
-
-    retained_input =
-      retained && %{"operation" => "chat", "params" => Reader.deliver(retained, mark)}
+    call = Aqua.ModelChat.chat(Reader.deliver(request, mark))
+    retained_call = retained && Aqua.ModelChat.chat(Reader.deliver(retained, mark))
 
     guest = guest(state)
     turn = state.turn
@@ -635,7 +634,7 @@ defmodule Aqua.Harness.Api do
     stream = streamed && Aqua.Loop.Stream.open(guest, step.child_execution_id, streamed)
 
     run = fn ->
-      Opus.run_child(spec.brain_authority, spec.catalyst, nil, input,
+      Opus.run_child(spec.brain_authority, spec.brain_ref, nil, call,
         ctx: guest,
         execution_id: step.child_execution_id,
         step_id: step.id,
@@ -643,10 +642,8 @@ defmodule Aqua.Harness.Api do
         root_execution_id: turn.root_execution_id,
         declared_needs: [],
         retention_class: "chat_step",
-        retained_input: retained_input,
-        charge: Binding.charge(step, turn),
-        guest_fn: :spawn,
-        envelope: true
+        retained_input: retained_call,
+        charge: Binding.charge(step, turn)
       )
     end
 
@@ -668,8 +665,9 @@ defmodule Aqua.Harness.Api do
     result
   end
 
-  defp model_result({:ok, {:ok, %{output: output}}}), do: Prima.Model.decode_envelope(output)
-  defp model_result({:ok, {:ok, output}}), do: Prima.Model.decode_envelope(output)
+  # A completed run's output is the `chat` result's JSON form: the
+  # response, or the brain's `declined` (`Aqua.ModelChat.response/1`).
+  defp model_result({:ok, {:ok, %{output: output}}}), do: Aqua.ModelChat.response(output)
   defp model_result({:ok, {:error, reason}}), do: {:error, reason}
   defp model_result({:exit, reason}), do: {:exit, reason}
 
@@ -767,7 +765,7 @@ defmodule Aqua.Harness.Api do
   end
 
   # What the model ran and its counts, as a program's usage is told: the
-  # model the catalyst says answered, else the one asked for; a count it
+  # model the brain says answered, else the one asked for; a count it
   # did not tell is not a zero, so the result is partial, and with neither
   # count it is unknown.
   defp usage_event(%__MODULE__{spec: spec}, data) do
@@ -784,9 +782,9 @@ defmodule Aqua.Harness.Api do
   end
 
   defp compact(%__MODULE__{spec: spec} = state, rows, reading, files, flush? \\ true) do
-    # Size the request the way the executor will: it encodes the input and
+    # Size the request the way the executor will: it encodes the call and
     # refuses it past the consented cap of the node being entered, which for
-    # a model call is the catalyst, not the agent. Without this the turn
+    # a model call is the brain, not the agent. Without this the turn
     # fails at admission on a request compaction could have made fit.
     excerpt = if state.excerpt_sent?, do: nil, else: spec.excerpt
     probe = request(state, rows, reading, excerpt, files)
@@ -833,7 +831,7 @@ defmodule Aqua.Harness.Api do
   # can keep notes: `notes.keep` alone, when the policy runs it and its
   # offered set holds it, in a turn no unknown outcome
   # restricts, with room left for the flush, the summary and the next chat
-  # request, and only when the request fits the catalyst's cap.
+  # request, and only when the request fits the brain's cap.
   defp flush(%__MODULE__{spec: spec} = state, rows, probe) do
     cap = spec.request_cap
 
@@ -916,8 +914,8 @@ defmodule Aqua.Harness.Api do
       {:error, :superseded} = superseded ->
         superseded
 
-      {:error, %{"type" => _} = error} ->
-        skipped(state, closed(state, step, describe(error)))
+      {:declined, %{"message" => message}} ->
+        skipped(state, closed(state, step, message))
 
       {failure, reason} when failure in [:error, :exit] ->
         skipped(state, closed(state, step, describe(reason)))
@@ -1016,18 +1014,18 @@ defmodule Aqua.Harness.Api do
   end
 
   # nil rather than a guess when the request cannot be encoded: the byte
-  # trigger stands down and the token estimate decides alone.
+  # trigger stands down and the token estimate decides alone. What the
+  # executor weighs is the call document's bytes (`Prima.Call.encode/1`),
+  # not the bare request: without the call's own bytes a request just
+  # under the cap passes this check and is refused where it is enforced.
   defp encoded_size(request) do
-    case Jason.encode(request) do
-      # What the executor weighs is the invocation envelope, not the bare
-      # request, so the envelope's own bytes are counted here too. Without
-      # them a request just under the cap passes this check and is refused
-      # where it is enforced.
-      {:ok, json} -> byte_size(json) + @envelope_bytes
+    case Prima.Call.encode(Aqua.ModelChat.chat(request)) do
+      {:ok, json} -> byte_size(json)
       {:error, _} -> nil
     end
   end
 
+  defp failure({:declined, %{"message" => message}}), do: message
   defp failure({kind, reason}) when kind in [:error, :exit], do: describe(reason)
   defp failure(other), do: describe(other)
 

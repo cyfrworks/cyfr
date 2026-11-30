@@ -39,11 +39,16 @@ defmodule Opus.HostListener do
        reports, which name no attempt of their own, the attempt row is
        running at the header's fence and claimed by the runner the header
        names (`Arca.ExecutionAttempts.held?/4`): the runner id is the worker
-       service's, the one it verified before it posted the call. A header
-       naming any other runner, or an attempt no runner holds, is answered
-       as `Host` answers it, `lost` (`unavailable` when the store cannot
-       answer), sealed for the call as any answer is, on a connection the
-       listener closes, and its body is never read.
+       service's, the one it verified before it posted the call. An
+       attempt whose row another write already ended (a cancel, a lapse,
+       its parent's close) under the header's claim, terminal at the
+       header's fence and claimed by the header's runner
+       (`Opus.Attempt.ended?/1`), is answered `ended`, final; a header
+       naming any other runner, or an attempt whose claim is gone, is
+       answered as `Host` answers it, `lost`, and a renewal, which answers
+       each attempt it names, `lost` either way (`unavailable` when the
+       store cannot answer). Each is sealed for the call as any answer is,
+       on a connection the listener closes, and its body is never read.
 
   Each of those is answered on a connection the listener closes, and the
   body is never read. Then:
@@ -93,6 +98,12 @@ defmodule Opus.HostListener do
   the fields, timestamp and nonce are the runner's, and `Host` verifies
   the whole call again itself. A report (`runner_exited`, `report_events`)
   crosses as plain JSON under its report header, and its answer is plain.
+
+  A tool call whose handler stopped once it may have acted, or a storage
+  write that may have landed, which `Host` answers `:unanswered`, is
+  answered as an unheld call is: `503` `lost`, unsealed, on a connection
+  the listener closes. The runner reads no answer, and a call it never
+  asks again ends uncertain.
 
   An `attached_fetch` refused before its admission is answered as any
   call is, sealed. Admitted, its answer is streamed: `Host` writes each
@@ -313,12 +324,14 @@ defmodule Opus.HostListener do
         :ok
 
       false ->
+        answer = gone(callback, fields)
+
         Logger.warning(
-          "[Opus.HostListener] #{callback} refused: the attempt is not claimed by the " <>
-            "runner the header names"
+          "[Opus.HostListener] #{callback} refused #{answer}: the attempt is not held by " <>
+            "the runner the header names"
         )
 
-        {:answered, fields, :lost}
+        {:answered, fields, answer}
 
       {:error, _reason} ->
         Logger.warning(
@@ -326,6 +339,21 @@ defmodule Opus.HostListener do
         )
 
         {:answered, fields, :unavailable}
+    end
+  end
+
+  # A row another write ended under the header's claim is `ended`, final:
+  # the runner closes that attempt as ended by that write and the rest of
+  # its subtree goes on. Only a claim that is gone is `lost`, which stops
+  # the attempt's work. A renewal answers each attempt it names, so its
+  # own refusal stays `lost`.
+  defp gone(:renew, _fields), do: :lost
+
+  defp gone(_callback, fields) do
+    case Opus.Attempt.ended?(fields) do
+      true -> :ended
+      false -> :lost
+      :unavailable -> :unavailable
     end
   end
 
@@ -524,8 +552,15 @@ defmodule Opus.HostListener do
     end
   end
 
-  defp respond(read, callback, fields, call),
-    do: send_answer(read, answer(callback, fields, call))
+  # A call `Host` leaves unanswered is closed as an unheld call is
+  # (`owned/1`): the runner reads no answer, and ends a call it never asks
+  # again uncertain.
+  defp respond(read, callback, fields, call) do
+    case answer(callback, fields, call) do
+      :unanswered -> read |> close() |> refuse(503, :lost)
+      answer -> send_answer(read, answer)
+    end
+  end
 
   defp send_answer(read, answer) do
     read
@@ -562,8 +597,12 @@ defmodule Opus.HostListener do
   defp answer(:runner_exited, _fields, call), do: Host.runner_exited(call.header, call.json)
   defp answer(:report_events, _fields, call), do: Host.events_report(call.header, call.json)
 
-  defp answer(_callback, fields, call),
-    do: seal_answer(call, fields, Host.call(call.header, call.json))
+  defp answer(_callback, fields, call) do
+    case Host.call(call.header, call.json) do
+      :unanswered -> :unanswered
+      json -> seal_answer(call, fields, json)
+    end
+  end
 
   defp seal_answer(call, fields, json) do
     {:ok, sealed} = WorkerAuth.seal_call(call.seal_key, :answer, fields, json)

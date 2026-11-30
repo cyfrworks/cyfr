@@ -29,7 +29,6 @@ defmodule Emissary.Web.PulledTinctureTest do
       Jason.encode!(%{
         "name" => name,
         "version" => "1.0.0",
-        "type" => "tincture",
         "publisher" => "acme",
         "tincture" => tincture
       })
@@ -61,7 +60,7 @@ defmodule Emissary.Web.PulledTinctureTest do
     Compendium.Registry.publish_tincture_archive(
       ctx,
       archive,
-      %{name: name, version: "1.0.0", type: "tincture", publisher: "acme", manifest: manifest},
+      %{name: name, version: "1.0.0", publisher: "acme", manifest: manifest},
       [allow_overwrite: true, origin: :remote] ++ opts
     )
   end
@@ -69,7 +68,7 @@ defmodule Emissary.Web.PulledTinctureTest do
   # What the asset route serves for a file of an installed version, or
   # nil when the publish installed nothing.
   defp served({:ok, _component}, rctx, ctx, name, file) do
-    {:ok, row} = Compendium.inspect_component(ctx, "tincture:acme.#{name}:1.0.0")
+    {:ok, row} = Compendium.inspect_component(ctx, "t:acme.#{name}:1.0.0")
 
     {:ok, %{credential: credential}} =
       Sanctum.TinctureAuth.mint_asset_credential(rctx, row["release_digest"])
@@ -113,7 +112,9 @@ defmodule Emissary.Web.PulledTinctureTest do
 
     {:error, message} = result
     assert message =~ "over the registry's ceiling of 4096 bytes"
-    assert {:error, :not_found} = Compendium.Registry.get(ctx, "pulled-layer", "1.0.0")
+
+    assert {:error, :not_found} =
+             Compendium.Registry.get(ctx, "pulled-layer", "1.0.0", "acme", "t")
   end
 
   test "the manifest the pull supplies is the one its files are checked under", %{
@@ -150,6 +151,8 @@ defmodule Emissary.Web.PulledTinctureTest do
 
     {:error, message} = result
     assert message =~ "a desktop declares no tincture.connect origin"
-    assert {:error, :not_found} = Compendium.Registry.get(ctx, "pulled-swap", "1.0.0")
+
+    assert {:error, :not_found} =
+             Compendium.Registry.get(ctx, "pulled-swap", "1.0.0", "acme", "t")
   end
 end

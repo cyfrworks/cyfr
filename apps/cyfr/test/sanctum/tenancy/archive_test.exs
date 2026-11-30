@@ -24,7 +24,7 @@ defmodule Sanctum.Tenancy.ArchiveTest do
   alias Sanctum.Context
   alias Sanctum.Tenancy.{Athanors, Users}
 
-  @reference "reagent:local.archive-hang:1.0.0"
+  @reference "r:local.archive-hang:1.0.0"
 
   # How long the execution domain may take to dispatch a run, or to react
   # to an archive, on a loaded host: a dispatch through the scripted worker
@@ -116,17 +116,21 @@ defmodule Sanctum.Tenancy.ArchiveTest do
     ctx = athanor_id |> member_ctx(user_id) |> Sanctum.TestContext.via(:api)
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "archive-hang",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "archive-hang",
+          version: "1.0.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     id = Prima.UUID7.execution_id()
 
     {:ok, waiter} =
       Task.start(fn ->
-        Opus.Dispatch.run(ctx, @reference, %{},
+        Opus.Dispatch.run(ctx, @reference, %{"function" => "api#run", "args" => %{}},
           authority: Prima.Authority.zero(),
           execution_id: id
         )

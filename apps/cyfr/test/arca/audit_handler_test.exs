@@ -174,7 +174,7 @@ defmodule Arca.AuditHandlerTest do
         execution_id: "exec_1",
         attempt: "att_1",
         fence: 1,
-        component_ref: "catalyst:local.x:0.1.0",
+        component_ref: "r:local.x:0.1.0",
         consent_id: "cons_1",
         runner: "runner_1",
         service: "wrk_1",

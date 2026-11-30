@@ -560,7 +560,8 @@ func TestAChildCYFRAdmitsIsCarried(t *testing.T) {
 	r := newRelayRig(t)
 	child := r.host.Attempt(runtimetest.AttemptOptions{Parent: &r.attempt, Component: []byte("child")})
 	r.host.Answer("admit_child", runtimetest.Admitted(t, r.attempt, child))
-	r.send(call{op: "admit_child", args: map[string]any{"component_ref": "reagent:local.child:0.1.0", "input": "{}", "task_id": "t1"}})
+	r.send(call{op: "admit_child", args: map[string]any{"args": map[string]any{}, "child_key": "ck_1", "function": "compute",
+		"need": nil, "reference": "r:local.child:0.1.0"}})
 	if f := r.until("the admission", answerTo(0)); f.Status != 200 {
 		t.Fatalf("the admission was answered %d", f.Status)
 	}
@@ -594,7 +595,7 @@ func TestABodyAsDeepAsARunnerSendsIsPostedAndOneDeeperClosesTheChannel(t *testin
 		depth    int
 	}{
 		{"complete", `{"v":4,"op":"complete","args":{"outcome":{"output":` + nestedArray(output) + `,"status":"completed"}}}`, output + 3},
-		{"tool_call", `{"v":4,"op":"tool_call","args":{"args":` + nestedArray(runnerwire.MaxInputDepth-1) + `,"guest_fn":"run","name":"t"}}`,
+		{"tool_call", `{"v":4,"op":"tool_call","args":{"args":` + nestedArray(runnerwire.MaxInputDepth-1) + `,"name":"t"}}`,
 			runnerwire.MaxInputDepth + 1},
 	} {
 		if got := wirejson.Depth([]byte(c.body)); got != c.depth || got > runnerwire.MaxCallDepth {

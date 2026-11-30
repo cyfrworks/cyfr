@@ -60,6 +60,14 @@ pub fn fixture(name: &str) -> Value {
 pub const HOSTILE: &str = "tests/wasm/hostile";
 pub const TEST_WASM: &str = "tests/wasm";
 
+/// The runner's test reagent (`tests/wasm/probe`).
+pub const PROBE: &str = "tests/wasm/probe/probe.wasm";
+
+/// The call document of `function` with `args`.
+pub fn call(function: &str, args: Value) -> String {
+    json!({"function": function, "args": args}).to_string()
+}
+
 /// The time, in Unix milliseconds.
 pub fn now_ms() -> u64 {
     u64::try_from(
@@ -114,7 +122,6 @@ pub fn peak_kib(pid: u32) -> u64 {
 pub struct Job {
     pub execution_id: String,
     pub attempt: String,
-    pub kind: &'static str,
     pub reference: String,
     pub component: Vec<u8>,
     pub input: Vec<u8>,
@@ -125,12 +132,11 @@ pub struct Job {
     pub call_key: [u8; 32],
     pub seal_key: [u8; 32],
     /// What its assignment names beside the attempt: its athanor, service,
-    /// boot and member, and the actions its host intercepts.
+    /// boot and member.
     pub athanor: String,
     pub service: String,
     pub boot: String,
     pub member: String,
-    pub intercepted: Vec<String>,
     /// The attempt its keys name, when it is not its assignment's.
     pub keys_attempt: Option<Attempt>,
     /// The jobs of its subtree the service admitted as children, shared by
@@ -162,15 +168,15 @@ impl Job {
         self
     }
 
-    /// A job running the component at `path` as `kind` on `input`.
-    pub fn new(kind: &'static str, path: &str, input: &str) -> Job {
+    /// A job running the reagent at `path` on `input`, its call document
+    /// (`{"function": ..., "args": {...}}`).
+    pub fn new(path: &str, input: &str) -> Job {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         Job {
             execution_id: format!("exec_test-{n}"),
             attempt: format!("att_test-{n}"),
-            kind,
-            reference: format!("{kind}:local.test:0.1.0"),
+            reference: "r:local.test:0.1.0".to_owned(),
             component: bytes(path),
             input: input.as_bytes().to_vec(),
             timeout_ms: 30_000,
@@ -182,7 +188,6 @@ impl Job {
             service: SERVICE.to_owned(),
             boot: BOOT.to_owned(),
             member: MEMBER.to_owned(),
-            intercepted: Vec::new(),
             keys_attempt: None,
             family: Arc::new(Mutex::new(Vec::new())),
             secrets: json!({}),
@@ -190,11 +195,11 @@ impl Job {
         }
     }
 
-    /// A child of this job's subtree, running the component at `path` as
-    /// `kind` on `input`: of the same athanor and member, sharing its
-    /// family.
-    pub fn child(&self, kind: &'static str, path: &str, input: &str) -> Job {
-        let mut child = Job::new(kind, path, input);
+    /// A child of this job's subtree, running the reagent at `path` on
+    /// `input`, its call document: of the same athanor and member, sharing
+    /// its family.
+    pub fn child(&self, path: &str, input: &str) -> Job {
+        let mut child = Job::new(path, input);
         child.athanor.clone_from(&self.athanor);
         child.family = self.family.clone();
         child.cancelled = self.cancelled.clone();
@@ -278,11 +283,10 @@ impl Job {
             "root_execution_id": self.execution_id, "athanor_id": self.athanor,
             "actor": {"authenticated": true, "user_id": "usr_test"},
             "authority": self.authority,
-            "component": {"ref": self.reference, "type": self.kind, "digest": self.digest(),
-                          "declared_needs": []},
+            "component": {"ref": self.reference, "digest": self.digest(), "declared_needs": []},
             "input_digest": format!("sha256:{}", auth::sha256_hex(&self.input)),
             "timeout_ms": self.timeout_ms, "deadline": now + self.timeout_ms + 60_000,
-            "lease_until": now + 180_000, "intercepted": self.intercepted,
+            "lease_until": now + 180_000,
         });
         format!(
             "{}.{}",
@@ -326,6 +330,9 @@ pub enum Reply {
     Close,
     /// This frame's JSON, as given, in place of an answer.
     Frame(Vec<u8>),
+    /// This frame's JSON, as given, and then the service goes away: it
+    /// reads nothing more, and its end of the stream closes.
+    FrameThenGone(Vec<u8>),
     /// `{"v": 4, "ok": value}`, then the service's end of the stream closed.
     OkThenEnd(Value),
     /// `{"v": 4, "ok": value}` after this long, written from a thread of its
@@ -400,6 +407,30 @@ pub fn standard(call: &Call, job: &Job) -> Reply {
     }
 }
 
+/// A runner that has run the probe once and keeps its compile, so a run of
+/// the probe assigned to it next spends its budget in the probe alone,
+/// none of it fetching or compiling: the first job, whose family the next
+/// joins (`assign_next`). Its relay answers every job's calls by `script`.
+pub fn warmed(service: &mut Service, script: Script) -> Job {
+    let first = Job::new(
+        PROBE,
+        &call("test:probe/api@0.1.0#echo", json!({"text": ""})),
+    );
+    service.assign(&first, script);
+    assert_eq!(
+        service.frame(Duration::from_secs(60)),
+        json!({"v": 1, "type": "complete", "execution_id": first.execution_id, "clean": true})
+    );
+    first
+}
+
+/// Assign `next`, of `first`'s family, to the runner `first` ran on: the
+/// probe's compile is kept, so its bytes are not fetched again.
+pub fn assign_next(service: &mut Service, first: &Job, next: &Job) {
+    first.family.lock().expect("the family").push(next.clone());
+    service.send_line(&control::encode(&next.assign()).expect("an assign"));
+}
+
 /// SIGSYS: what the kernel ends a process with on a system call its filter
 /// does not allow (`cyfr_runner::filter`, `SECCOMP_RET_KILL_PROCESS`).
 pub const SIGSYS: i32 = 31;
@@ -471,7 +502,7 @@ impl Service {
 
     /// Start the binary on `control` with `variables`, held to as many
     /// processors as `CYFR_TEST_RUNNER_CPUS` names when it names any (the
-    /// crate's check runs the formula suite so, at a runner's default of
+    /// crate's check runs the posts suite so, at a runner's default of
     /// one).
     pub fn start_on(control: Control, variables: &[(&str, &str)]) -> Service {
         let held = std::env::var("CYFR_TEST_RUNNER_CPUS")
@@ -955,6 +986,11 @@ pub fn relay_fetching(
                 let mut writing = out.lock().expect("the writer");
                 let _ = write_raw(&mut writing.0, &json);
                 continue;
+            }
+            Reply::FrameThenGone(json) => {
+                let mut writing = out.lock().expect("the writer");
+                let _ = write_raw(&mut writing.0, &json);
+                return;
             }
             Reply::Dropped => (Value::Null, Vec::new()),
             Reply::OkThenEnd(value) => {

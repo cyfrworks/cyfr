@@ -4,27 +4,26 @@
 defmodule Sanctum.ProvisioningClosureTest do
   @moduledoc """
   Provisioning against the real tracked bundle. Everything the bundle
-  depends on ships in the seed — the two hands and every shipped
-  `model/chat@1` catalyst — so an athanor fills while the registry does
+  depends on ships in the seed — the two hands and Aqua's two brains
+  (`Aqua.Models.brains/0`) — so an athanor fills while the registry does
   not answer (the suite's, `config/test.exs`, a closed loopback port for
   both endpoints), Aqua is consented with its whole closure present, and
-  each model catalyst waits only for a key.
+  each brain waits only for a key.
   """
   use ExUnit.Case, async: false
 
-  alias Cyfr.Test.SeedBundle
   alias Sanctum.Provisioning
   alias Sanctum.Tenancy.Athanors
 
   @repo_root Path.expand("../../../..", __DIR__)
-  @bundle Path.join(@repo_root, "seed/components")
+  @bundle Path.join(@repo_root, "seed/entries")
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_dir = Path.join(System.tmp_dir!(), "cyfr_closure_#{System.unique_integer([:positive])}")
     seed_dir = Path.join(test_dir, "seed")
-    copy_bundle!(Path.join(seed_dir, "components"))
+    copy_bundle!(Path.join(seed_dir, "entries"))
     File.cp_r!(Path.join(@repo_root, "seed/aqua"), Path.join(seed_dir, "aqua"))
 
     keys = [arca: :base_path, arca: :seed_path]
@@ -85,11 +84,11 @@ defmodule Sanctum.ProvisioningClosureTest do
 
     refute Athanors.provisioning_failure(athanor)
 
-    # Every model catalyst is a row of the athanor: shipped, never pulled.
-    for unit <- SeedBundle.model_chat_units() do
+    # Every brain is a row of the athanor: shipped, never pulled.
+    for "r:local." <> name = brain <- Aqua.Models.brains() do
       assert {:ok, %{publisher: "local"}} =
-               Compendium.Registry.get_latest(in_athanor, unit.name, "local", "catalyst"),
-             "#{unit.ref} is not registered"
+               Compendium.Registry.get_latest(in_athanor, name, "local", "r"),
+             "#{brain} is not registered"
     end
 
     # The soul is consented and loads: its whole closure is the local seed.

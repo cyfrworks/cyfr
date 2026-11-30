@@ -15,8 +15,8 @@ defmodule Sanctum.Authority.BlobSelectionWireTest do
   alias Prima.Authority.Blob
   alias Prima.Test.AuthorityFixtures, as: Fixtures
 
-  @formula "formula:local.assistant"
-  @catalyst "catalyst:local.claude"
+  @formula "r:local.assistant"
+  @catalyst "r:local.claude"
 
   defp graph(vault) do
     %{
@@ -81,13 +81,13 @@ defmodule Sanctum.Authority.BlobSelectionWireTest do
              entry_id: "vault-1",
              binding_digest: "sha256:key",
              scope: "athanor",
-             binding_key: "formula:local.assistant|catalyst:local.claude|default",
+             binding_key: "r:local.assistant|r:local.claude|default",
              attach: %{in: "header", name: "x-api-key", template: "{value}"},
              projection: %{fields: %{"ANTHROPIC_API_KEY" => "API key"}, scopes: []},
              lender: %{
                profile_id: "prof-claude",
                consent_id: "consent-claude",
-               binding_key: "catalyst:local.claude|@ingress|default"
+               binding_key: "r:local.claude|@ingress|default"
              }
            } = edge.vault
 
@@ -112,7 +112,7 @@ defmodule Sanctum.Authority.BlobSelectionWireTest do
     assert back.resources.vault.lender == %{
              profile_id: "prof-claude",
              consent_id: "consent-claude",
-             binding_key: "catalyst:local.claude|@ingress|default"
+             binding_key: "r:local.claude|@ingress|default"
            }
 
     assert back.resources.vault.binding_key == edge.vault.binding_key

@@ -8,30 +8,31 @@ import (
 	"github.com/cyfr/codex/internal/ops"
 
 	"github.com/cyfr/codex/internal/output"
+	"github.com/cyfr/codex/internal/ref"
 	"github.com/spf13/cobra"
 )
 
 func init() {
-	listCmd.Flags().String("type", "", "Filter by component type (catalyst, reagent, formula, tincture)")
+	listCmd.Flags().String("kind", "", "List one kind: r for reagents, t for tinctures")
 	rootCmd.AddCommand(listCmd)
 }
 
 var listCmd = &cobra.Command{
 	Use:     "list",
-	Short:   "List installed components",
-	GroupID: "component",
-	Long:    "List all components installed in the local registry. Shows reference, type, source, and description.",
+	Short:   "List installed entries",
+	GroupID: "entries",
+	Long:    "List the reagents and tinctures installed here, with each one's reference, kind and description.\n\n" + ops.Glossary["reference"],
 	Example: `  cyfr list
-  cyfr list --type catalyst
+  cyfr list --kind r
   cyfr list --json`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		toolArgs := ops.ComponentListArgs{}
-		if t, _ := cmd.Flags().GetString("type"); t != "" {
-			toolArgs.Type = ops.Value(t)
+		toolArgs := ops.EntryListArgs{}
+		if kind, _ := cmd.Flags().GetString("kind"); kind != "" {
+			toolArgs.Kind = ops.Value(kind)
 		}
-		result, err := client.CallTool(cmd.Context(), ops.Component, toolArgs)
+		result, err := client.CallTool(cmd.Context(), ops.Entry, toolArgs)
 		if err != nil {
 			return handleToolError(err, "List failed")
 		}
@@ -40,28 +41,28 @@ var listCmd = &cobra.Command{
 			return nil
 		}
 
-		components, ok := result["components"].([]any)
-		if !ok || len(components) == 0 {
-			fmt.Println("No components installed.")
-			fmt.Println("\nHint: use 'cyfr register' to index local components or 'cyfr pull <ref>' to download from the registry.")
+		entries, ok := result["entries"].([]any)
+		if !ok || len(entries) == 0 {
+			fmt.Println("Nothing is installed.")
+			fmt.Println("\nHint: use 'cyfr register' to index local entries or 'cyfr pull <ref>' to download from the registry.")
 			return nil
 		}
 
-		headers := []string{"REFERENCE", "TYPE", "DESCRIPTION"}
-		rows := make([]map[string]string, 0, len(components))
-		for _, c := range components {
-			comp, ok := c.(map[string]any)
+		headers := []string{"REFERENCE", "KIND", "DESCRIPTION"}
+		rows := make([]map[string]string, 0, len(entries))
+		for _, c := range entries {
+			entry, ok := c.(map[string]any)
 			if !ok {
 				continue
 			}
 			rows = append(rows, map[string]string{
-				"REFERENCE":   strVal(comp, "component_ref"),
-				"TYPE":        strVal(comp, "component_type"),
-				"DESCRIPTION": strVal(comp, "description"),
+				"REFERENCE":   strVal(entry, "entry_ref"),
+				"KIND":        ref.KindWord(strVal(entry, "kind")),
+				"DESCRIPTION": strVal(entry, "description"),
 			})
 		}
 		output.Table(headers, rows)
-		fmt.Fprintf(cmd.ErrOrStderr(), "\n%d component(s) installed.\n", len(rows))
+		fmt.Fprintf(cmd.ErrOrStderr(), "\n%d installed.\n", len(rows))
 		return nil
 	},
 }

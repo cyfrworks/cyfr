@@ -40,14 +40,14 @@ handoff	tests-postgres	1	2700	test_pg	named	scripts/test-partitioned.sh -n 1 -a 
 # pull request's run that read the whole tree, so a change elsewhere turns
 # them red: the roster tests (the restore order, the cross-language drift,
 # the umbrella's boundaries, the test-seam source check, Sanctum's gate
-# rosters, the seed catalysts' source roster, the router's route map,
+# rosters, the router's route map,
 # the console's context-guard roster of callbacks and tasks and the export
 # declarations of Arca, Sanctum and each domain),
 # CI's configuration check and its vocabulary job's script. Handoff still
 # leaves to the pull request's run PostgreSQL, Dialyzer, each app compiled
 # and tested alone (the island jobs), the proofs under tests/ and the
 # suites' files no row names and no change touched.
-handoff	rosters	1	2700	test	always	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/cyfr/test/cyfr/restore_order_test.exs apps/cyfr/test/cyfr/cross_language_drift_test.exs apps/cyfr/test/cyfr/boundaries_test.exs apps/cyfr/test/cyfr/test_seams_test.exs apps/cyfr/test/sanctum/gate apps/cyfr/test/integration/runtime/seed_model_catalysts_test.exs apps/cyfr/test/cyfr_web/router_test.exs apps/cyfr/test/cyfr_web/context_guard_roster_test.exs apps/cyfr/test/cyfr/boundary_declarations_test.exs
+handoff	rosters	1	2700	test	always	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/cyfr/test/cyfr/restore_order_test.exs apps/cyfr/test/cyfr/cross_language_drift_test.exs apps/cyfr/test/cyfr/boundaries_test.exs apps/cyfr/test/cyfr/test_seams_test.exs apps/cyfr/test/sanctum/gate apps/cyfr/test/cyfr_web/router_test.exs apps/cyfr/test/cyfr_web/context_guard_roster_test.exs apps/cyfr/test/cyfr/boundary_declarations_test.exs
 handoff	config-seam	-	600	-	apps/**/*.ex,apps/**/*.exs,scripts/ci/config-seam.sh	scripts/ci/config-seam.sh
 handoff	vocabulary	-	600	-	always	scripts/ci/vocabulary.sh
 handoff	arca-sqlite	1	2700	test	apps/arca/**	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/arca/test
@@ -78,7 +78,7 @@ handoff	update-proof-test	-	600	-	tests/update-proof/**	bash tests/update-proof/
 handoff	tailnet-guard-tests	-	600	-	tests/tailnet-real/**,docker-compose.yml	bash tests/tailnet-real/guard-test.sh && bash tests/tailnet-real/predicates-test.sh
 handoff	dev-stack-test	1	600	dev	docker-compose.dev.yml,docker-compose.yml,scripts/dev-stack.sh,apps/cyfr/lib/mix/tasks/cyfr.locus.dev_stack.ex,tests/dev-stack/**	bash tests/dev-stack/compose-test.sh
 handoff	prebuilt-binaries-test	1	600	-	scripts/fetch-prebuilt-binaries.sh,mix.lock,tests/fetch-prebuilt-binaries-test.sh	bash tests/fetch-prebuilt-binaries-test.sh
-handoff	ci-guards-test	1	600	-	scripts/ci/**,scripts/release.sh,tests/ci-guards-test.sh,.github/workflows/rerun.yml,.github/workflows/test.yml,tests/test-partitioned-test.sh,apps/cyfr/test/cluster/**,apps/codex/cmd/release_proof.go,apps/codex/internal/holder/cheap.go	bash tests/ci-guards-test.sh
+handoff	ci-guards-test	1	600	-	scripts/ci/**,scripts/release.sh,scripts/build-seed-guest.sh,tests/ci-guards-test.sh,.github/workflows/rerun.yml,.github/workflows/test.yml,tests/test-partitioned-test.sh,apps/cyfr/test/cluster/**,apps/codex/cmd/release_proof.go,apps/codex/internal/holder/cheap.go	bash tests/ci-guards-test.sh
 handoff	containerd-store-test	-	600	-	scripts/ci/containerd-image-store.sh,tests/containerd-image-store-test.sh	bash tests/containerd-image-store-test.sh
 handoff	release-graph	1	600	-	.github/workflows/**,.github/actions/**,Dockerfile,Dockerfile.locus,apps/codex/.goreleaser.yml,scripts/release.sh,scripts/ci/homebrew-cask.sh,tests/desktop-proof/native/installed-version.sh,tests/desktop-proof/native/installed-machine.sh,tests/ci-release-graph.py	python3 -I tests/ci-release-graph.py
 handoff	security-scan-test	-	600	-	scripts/security-scan.sh,tests/security-scan-test.sh	bash tests/security-scan-test.sh
@@ -100,12 +100,12 @@ handoff	go-keeper	1	1200	-	apps/locus/keeper/**,tests/fixtures/keeper_protocol.j
 # toolchain CONTRIBUTING.md names. The test WASM fixtures' Rust recipes compile the umbrella under
 # MIX_ENV=test (build-fixture.sh), so that row runs in the test folder; it
 # runs for every .wasm, seed/'s too, which the check passes over.
-handoff	catalysts	1	900	-	seed/components/catalysts/*/*/*/src/**,scripts/test-catalysts.sh,rust-toolchain.toml	env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" TMPDIR="$STAGE_LOGDIR" scripts/test-catalysts.sh
+handoff	catalysts	1	900	-	seed/entries/local/r/*/*/src/**,scripts/test-catalysts.sh,rust-toolchain.toml	env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" TMPDIR="$STAGE_LOGDIR" scripts/test-catalysts.sh
 # The WASM runner's crate: its format, lints and tests, which read the
 # vector files it holds its wires to, the validator's pin, the test
-# WASM and the seed's components, each named here.
-handoff	runner	1	900	-	apps/locus/runner/**,rust-toolchain.toml,wit/**,scripts/runner.sh,scripts/wasm-tools.sh,tests/fixtures/runner_control.json,tests/fixtures/runner_relay.json,tests/fixtures/worker_auth.json,tests/fixtures/host_api.json,tests/fixtures/authority_wire.json,tests/fixtures/component_features.json,tests/fixtures/guest_error.json,tests/fixtures/wire_json.json,tests/wasm/**/*.wasm,seed/components/**/*.wasm	env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" scripts/runner.sh check
-handoff	test-wasm	1	900	test	tests/wasm/**,apps/cyfr/test/support/test_wasm/**,apps/cyfr/test/integration/runtime/support/test_wasm/**,tests/locus-runtime-image/hog.wat,tests/locus-runtime-image/build.sh,**/*.wasm,wit/**,apps/prima/lib/prima/cargo_toml.ex,scripts/check-test-wasm.sh,scripts/wasm-tools.sh	scripts/wasm-tools.sh install _tools && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" CYFR_DATABASE=sqlite RUSTUP_TOOLCHAIN="$(sed -n 's/^rustc_version=//p' apps/cyfr/test/support/test_wasm/build-fixture.sh)" scripts/check-test-wasm.sh
+# WASM and the seed's reagents, each named here.
+handoff	runner	1	900	-	apps/locus/runner/**,rust-toolchain.toml,wit/**,scripts/runner.sh,scripts/wasm-tools.sh,tests/fixtures/runner_control.json,tests/fixtures/runner_relay.json,tests/fixtures/worker_auth.json,tests/fixtures/host_api.json,tests/fixtures/authority_wire.json,tests/fixtures/component_features.json,tests/fixtures/guest_error.json,tests/fixtures/json_form.json,tests/fixtures/model_chat.json,tests/fixtures/wire_json.json,tests/wasm/**/*.wasm,seed/entries/**/*.wasm	env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" scripts/runner.sh check
+handoff	test-wasm	1	900	test	tests/wasm/**,apps/cyfr/test/support/test_wasm/**,apps/cyfr/test/integration/runtime/support/test_wasm/**,**/*.wasm,wit/**,apps/prima/lib/prima/cargo_toml.ex,scripts/check-test-wasm.sh,scripts/wasm-tools.sh	scripts/wasm-tools.sh install _tools && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" CYFR_DATABASE=sqlite RUSTUP_TOOLCHAIN="$(sed -n 's/^rustc_version=//p' apps/cyfr/test/support/test_wasm/build-fixture.sh)" scripts/check-test-wasm.sh
 # A change to the runner's program alone reaches the service's launch of
 # it: the core's worker service suite runs against the test build of the
 # runtime role, and the tagged Go tests run the checkout's build of the
@@ -114,7 +114,7 @@ handoff	test-wasm	1	900	test	tests/wasm/**,apps/cyfr/test/support/test_wasm/**,a
 handoff	runner-launch	1	1800	test	apps/locus/runner/**,rust-toolchain.toml,wit/**,apps/locus/keeper/internal/runtime/**,apps/locus/keeper/internal/runnerwire/**,apps/locus/keeper/internal/role/**,apps/locus/keeper/internal/directchild/**,tests/fixtures/locus_test_control.json	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/cyfr/test/integration/runtime/worker_service_test.exs && cd apps/locus/keeper && go test -tags directlaunch -count=1 -v -timeout 25m ./internal/runtime/... ./internal/role/
 # The Go builder's tests in the test build run its direct launcher and
 # real builds with this machine's toolchains: a tincture with npm where
-# node and npm are on PATH, a Rust component with plain Cargo where cargo
+# node and npm are on PATH, a reagent with plain Cargo where cargo
 # and rustc with the wasm32-wasip2 target are (rustup's own PATH first),
 # each skipped by name elsewhere. test.yml's test job runs them on one
 # shard, where neither may skip.

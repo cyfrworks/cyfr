@@ -3,7 +3,7 @@
 
 defmodule Cyfr.Integration.Locus.CompileLockTest do
   @moduledoc """
-  A Rust component's `Cargo.lock` across its builds, built for real by the
+  A Rust reagent's `Cargo.lock` across its builds, built for real by the
   Locus builds service over the signed build wire
   (`Cyfr.Test.LocusService`): the first build resolves one and it is kept
   in the unit; later builds are locked to it, so a dependency added without
@@ -23,22 +23,8 @@ defmodule Cyfr.Integration.Locus.CompileLockTest do
   @timeout_ms 900_000
   @moduletag timeout: @timeout_ms, ownership_timeout: @timeout_ms
 
-  @reference "reagent:local.locker:0.1.0"
-  @src ComponentPath.version_dir("reagent", "local", "locker", "0.1.0") ++ ["src"]
-  @lib_rs """
-  wit_bindgen::generate!({ path: "wit", world: "reagent" });
-
-  use exports::cyfr::reagent::compute::Guest;
-
-  struct Locker;
-  export!(Locker);
-
-  impl Guest for Locker {
-      fn compute(input: String) -> String {
-          input
-      }
-  }
-  """
+  @reference "r:local.locker:0.1.0"
+  @src ComponentPath.version_dir("r", "local", "locker", "0.1.0") ++ ["src"]
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -60,14 +46,11 @@ defmodule Cyfr.Integration.Locus.CompileLockTest do
     ctx = Sanctum.TestContext.local()
     :ok = Arca.ensure_roots(Sanctum.Context.actor(ctx))
 
-    # The component is created as an author creates one, by its scaffold
-    # (a component is never laid by writes), with the reagent's Cargo.toml
-    # template; its source is then edited inside the unit the scaffold
-    # committed.
+    # The reagent is created as an author creates one, by its scaffold (an
+    # entry is never laid by writes), with the reagent's Cargo.toml template
+    # and the scaffold's own source and WIT folder, which the builds compile.
     assert {:ok, %{reference: @reference}} =
-             Compendium.Scaffold.create(ctx, "locker", "reagent", "0.1.0")
-
-    :ok = Arca.put(Sanctum.Context.actor(ctx), @src ++ ["src", "lib.rs"], @lib_rs)
+             Compendium.Scaffold.create(ctx, "locker", "r", "0.1.0")
 
     {:ok, ctx: ctx}
   end

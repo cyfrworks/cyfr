@@ -13,8 +13,8 @@ defmodule Prima.Authority.BlobSelectionTest do
   alias Prima.Authority.Blob
   alias Prima.Test.AuthorityFixtures, as: Fixtures
 
-  @formula "formula:local.assistant"
-  @catalyst "catalyst:local.claude"
+  @formula "r:local.assistant"
+  @catalyst "r:local.claude"
 
   defp graph(vault) do
     %{

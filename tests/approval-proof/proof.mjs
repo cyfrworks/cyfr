@@ -7,40 +7,42 @@
 // person's passkey (../browser/account.mjs). The person makes their
 // account there, sets home.test up by signing in with it, and, in
 // Chromium, grants the tincture approval-probe on the
-// Components page, in the system layer's grant prompt. Each step is one
+// Compendium page, in the system layer's grant prompt. Each step is one
 // row of the record; the proof fails when a row does not hold, and stops
 // at the first row a later one rests on.
 //
-//   provided_preview    the first grant shows the Grok dependency's key as
-//                       the publisher's configuration and its destination,
-//                       and asks nothing for it; committed, the loader
-//                       admits the root and the loaded edge carries
-//                       exactly the provided configuration, used only
-//                       within its destination
+//   provided_preview    the first grant shows the OpenRouter dependency's
+//                       key as the publisher's configuration and its
+//                       destination, and asks nothing for it; committed,
+//                       the loader admits the root and the loaded edge
+//                       carries exactly the provided configuration, used
+//                       only within its destination
 //   account_choices     two OpenAI entries, one made through "Paste your
-//                       openai.com API key" and one on the Vault page, and
-//                       one Anthropic entry; the app's own calls take the
-//                       first and the OpenAI dependency's edge the second,
-//                       the one Anthropic entry chosen with no picker
+//                       openai.com API key" and one on the Vault page; the
+//                       tincture's own calls take the first and the OpenAI
+//                       dependency's edge the second
 //   commit_bindings     the same bindings re-granted with their own
-//                       lifetimes, standing, once and five minutes, and the
-//                       OpenAI dependency narrowed to GET only
+//                       lifetimes, five minutes on the tincture's own calls
+//                       and once on the OpenAI edge, and the OpenAI
+//                       dependency narrowed to GET only
 //   lifetime_decisions  the use path admits the once binding for one root
 //                       and refuses another, admits the five-minute binding
 //                       and, after a real wait past its instant, refuses
-//                       it; the loaded edge grants GET alone
+//                       it while the once binding still admits its root;
+//                       the loaded edge grants GET alone
 //   named_prompt        the grant prompt a launch naming an unbound account
 //                       opens, raised by the event the turn of her line
 //                       would announce, with no turn: the account is bound,
-//                       the new revision holds it, and the pane offers her
-//                       line again as a new turn
-//   revocation          the entry the app's own calls use is revoked on the
-//                       Vault page, and its next use is refused
+//                       the lapsed binding granted until revoked, the new
+//                       revision holds both, and the pane offers her line
+//                       again as a new turn
+//   revocation          the entry the tincture's own calls use is revoked on
+//                       the Vault page, and its next use is refused
 //   destination_match   an entry made on the Vault page with no label, for
-//                       api.x.ai, under a field name of her own, is offered
-//                       to the seeded Grok catalyst's need by its
-//                       destination, and its grant binds it under the map
-//                       from Grok's field to hers
+//                       openrouter.ai, under a field name of her own, is
+//                       offered alone to the seeded OpenRouter reagent's
+//                       need by its destination, and its grant binds it
+//                       under the map from the need's field to hers
 //
 // The home's part of a step — installing the tincture, a read of what was
 // committed, an admission, a use decision, the announcement — is run.sh's,
@@ -100,28 +102,26 @@ const record = { viewport: { name: viewportName, ...viewport } };
 // ---------------------------------------------------------------------------
 
 const NAME = "approval-probe";
-const APP = `tincture:local.${NAME}`;
-const OPENAI = "catalyst:local.openai";
-const CLAUDE = "catalyst:local.claude";
-const GROK = "catalyst:local.grok";
+const TINCTURE = `t:local.${NAME}`;
+const OPENAI = "r:local.openai";
+const OPENROUTER = "r:local.openrouter";
 const BEARER = { in: "header", name: "Authorization", template: "Bearer {value}" };
 
-// What the publisher provides the Grok catalyst's one need: a destination
-// and a public value, attached by Grok's own rule.
+// What the publisher provides the OpenRouter reagent's one need: a
+// destination and a public value, attached by OpenRouter's own rule.
 const PROVIDED = {
-  destination: { hosts: ["api.x.ai"], methods: ["GET", "POST"], paths: ["/v1/"] },
-  values: { GROK_API_KEY: "xai-approval-probe-public-value" },
+  destination: { hosts: ["openrouter.ai"], methods: ["GET", "POST"], paths: ["/api/v1/"] },
+  values: { OPENROUTER_API_KEY: "openrouter-approval-probe-public-value" },
 };
 
 // The tincture run.sh installs: one attached need of its own, on the same
-// provider as the shipped OpenAI catalyst's, and the shipped OpenAI, Claude
-// and Grok catalysts as dependencies, Grok's need provided.
+// provider as the shipped OpenAI reagent's, and the shipped OpenAI and
+// OpenRouter reagents as dependencies, OpenRouter's need provided.
 const MANIFEST = {
   name: NAME,
-  type: "tincture",
   version: "1.0.0",
   publisher: "local",
-  description: "The approval proof's tincture: its own OpenAI need, and three catalysts, one provided.",
+  description: "The approval proof's tincture: its own OpenAI need, and two reagents, one provided.",
   needs: {
     openai: {
       type: "api_key:openai.com",
@@ -135,11 +135,10 @@ const MANIFEST = {
   dependencies: {
     static: [
       { ref: OPENAI, reason: "the probe's chat model" },
-      { ref: CLAUDE, reason: "the probe's second model" },
-      { ref: GROK, reason: "the probe's third model, on the publisher's own key" },
+      { ref: OPENROUTER, reason: "the probe's second model, on the publisher's own key" },
     ],
   },
-  provides: { [GROK]: { api_key: PROVIDED } },
+  provides: { [OPENROUTER]: { api_key: PROVIDED } },
   // The host its own need names lies inside its own network ask, as the
   // registry requires.
   caps: { egress: { domains: ["api.openai.com"], methods: ["GET", "POST"] } },
@@ -156,18 +155,16 @@ const WORK = {
 const HOME = {
   name: "OpenAI Home", provider: "openai.com", field: "OPENAI_API_KEY", host: "api.openai.com", key: `sk-home-${hex()}`,
 };
-const ANTHROPIC = {
-  name: "Anthropic", provider: "anthropic.com", field: "ANTHROPIC_API_KEY", host: "api.anthropic.com",
-  key: `sk-ant-${hex()}`,
+const ENTRIES = [WORK, HOME];
+// The entry made for the seeded OpenRouter reagent: no label, and one
+// field whose name is hers, not the need's.
+const ROUTER = {
+  name: "My OpenRouter key", provider: "", field: "API key", host: "openrouter.ai", key: `sk-or-${hex()}`,
 };
-const ENTRIES = [WORK, HOME, ANTHROPIC];
-// The entry made for the seeded Grok catalyst: no label, and one field
-// whose name is hers, not the need's.
-const XAI = { name: "My xAI key", provider: "", field: "API key", host: "api.x.ai", key: `xai-${hex()}` };
 // Every entry she types a key for.
-const TYPED_ENTRIES = [...ENTRIES, XAI];
+const TYPED_ENTRIES = [...ENTRIES, ROUTER];
 const KEYS = TYPED_ENTRIES.map((e) => e.key);
-// The account a launch names that the app's own calls do not bind yet.
+// The account a launch names that the tincture's own calls do not bind yet.
 const ACCOUNT = "Personal";
 // Her line whose turn names that account, and what the thread pane shows
 // once the account is granted: that line offered again as a new turn, or,
@@ -178,17 +175,17 @@ const RETRY_NOTE = "The account is granted — send that message again, as a new
 const RETRY_FLASH = "Granted — re-send to continue.";
 const ENDED = "Granted. The turn that asked has ended — send your message again to run it.";
 
-// Each binding's key, `<source node>|<edge key>|<slot>`: the app's own
-// calls on its ingress, a dependency's edge by the dependency's reference.
+// Each binding's key, `<source node>|<edge key>|<slot>`: the tincture's
+// own calls on its ingress, a dependency's edge by the dependency's
+// reference.
 const KEY = {
-  own: `${APP}|@ingress|default`,
-  personal: `${APP}|@ingress|name:${ACCOUNT}`,
-  openai: `${APP}|${OPENAI}|default`,
-  claude: `${APP}|${CLAUDE}|default`,
-  grok: `${APP}|${GROK}|default`,
+  own: `${TINCTURE}|@ingress|default`,
+  personal: `${TINCTURE}|@ingress|name:${ACCOUNT}`,
+  openai: `${TINCTURE}|${OPENAI}|default`,
+  openrouter: `${TINCTURE}|${OPENROUTER}|default`,
 };
 
-// The OpenAI catalyst's network row narrowed to GET only, as the sheet
+// The OpenAI reagent's network row narrowed to GET only, as the sheet
 // shows it: its host given, GET given and POST not, the row narrowed, and
 // the control pressed and named by the method it keeps.
 const GET_ONLY_SHOWN = {
@@ -199,7 +196,7 @@ const GET_ONLY_SHOWN = {
   narrowing: { label: "GET only", pressed: true },
 };
 
-// The OpenAI catalyst's network grant as its loaded edge holds it: the
+// The OpenAI reagent's network grant as its loaded edge holds it: the
 // host it asks, over the https its ask names by default, no private
 // range, and GET alone of the GET and POST it asks.
 const GET_ONLY_GRANT = { domains: ["api.openai.com"], methods: ["GET"], schemes: ["https"], private_ips: [] };
@@ -369,7 +366,7 @@ const VAULT_PAGE = "the Vault page lists for it";
 const SIGN_IN = "her sign-in named";
 const ADMISSION = "the loader's admission named after the commit that wrote it";
 const REQUESTED = "requested, from what she sent for the entry";
-const DERIVED = "derived, built by the owner's builders from the installed components and her decisions";
+const DERIVED = "derived, built by the owner's builders from the installed entries and her decisions";
 
 const FIELDS = {
   vault_entries: {
@@ -550,10 +547,10 @@ async function proveHere(page, panel) {
 // the system layer's confirmation promises.
 const closedItself = (proven) => proven.confirmed && proven.by === "closed";
 
-// The grant prompt for the component `ref`, the tincture unless named,
-// opened from its Components row.
-async function openGrant(page, ref = APP) {
-  await open(page, pagePath("/components"));
+// The grant prompt for the entry `ref`, the tincture unless named, opened
+// from its Compendium row.
+async function openGrant(page, ref = TINCTURE) {
+  await open(page, pagePath("/compendium"));
   await page.locator(`[phx-click="toggle_expand"][phx-value-ref="${ref}"]`).first().click({ timeout: 30_000 });
   await page.locator('[phx-click="open_consent"]').click({ timeout: 30_000 });
   await granting(page);
@@ -566,7 +563,7 @@ async function granting(page) {
 }
 
 // What the open prompt shows, every part the proof reads: its kind, its
-// title and the grant sheet's own; each need of the app and of each dependency, with its provided
+// title and the grant sheet's own; each need of the tincture and of each dependency, with its provided
 // configuration, the entries offered and the one pressed, the controls it
 // offers, the entry it says it already has and the field map it shows or
 // asks, and its accounts; each previewed credential row with its binding,
@@ -598,6 +595,7 @@ function sheet(page) {
         : null,
       accounts: [...el.querySelectorAll(':scope > [data-test="grant-account"]')].map((a) => ({
         account: a.getAttribute("data-account"),
+        text: text(a),
         fixed: !!a.querySelector('span[data-test="grant-account-name"]'),
         picks: [...a.querySelectorAll('[data-test="grant-account-pick"]')].map(pick),
         lifetimes: lifetimes(a.querySelector('[data-test="grant-account-lifetime"]') || a),
@@ -671,7 +669,7 @@ const settled = (page, check, what, timeoutMs = 30_000) =>
 
 const ownNeed = (shown, name) => (shown.own || []).find((n) => n.need === name);
 const depNeed = (shown, dep) => {
-  const row = (shown.deps || []).find((d) => d.dep === dep && d.from === APP);
+  const row = (shown.deps || []).find((d) => d.dep === dep && d.from === TINCTURE);
   return row && row.needs.length === 1 ? row.needs[0] : null;
 };
 const credential = (shown, key) => (shown.credentials || []).find((c) => c.binding === key);
@@ -690,11 +688,11 @@ const egressOf = (shown, node) => (shown.egress || []).find((e) => e.node === no
 const shownPicks = (block) => (block ? block.picks.map((p) => ({ name: nameOf(p.text), pressed: p.pressed })) : null);
 const nameOf = (label) => TYPED_ENTRIES.map((e) => e.name).find((n) => String(label).startsWith(n)) || label;
 
-// The need block's selector in the open prompt: the app's own need, or a
+// The need block's selector in the open prompt: the tincture's own need, or a
 // dependency's one need.
 const ownSelector = (name) => `${layer} [data-test="grant-needs"] > [data-test="grant-need"][data-need="${name}"]`;
 const depSelector = (dep) =>
-  `${layer} [data-test="grant-needs"] > div[data-dep="${dep}"][data-from="${APP}"] > [data-test="grant-need"]`;
+  `${layer} [data-test="grant-needs"] > div[data-dep="${dep}"][data-from="${TINCTURE}"] > [data-test="grant-need"]`;
 // The previewed credential row of the binding `key`, by the key it shows.
 const credentialRow = (page, key) =>
   page.locator(`${layer} [data-row="credential"]`).filter({ has: page.getByText(`Binding: ${key}`, { exact: true }) });
@@ -705,9 +703,9 @@ const credentialRow = (page, key) =>
 // Whether the page may show secret material the proof typed into it. The
 // proof types a key in two places alone: the credential prompt's value
 // field (`#system-layer-secret`, which "Paste your <provider> API key"
-// opens), for OpenAI Work and Anthropic, and the Vault page create form's
+// opens), for OpenAI Work, and the Vault page create form's
 // fields (`textarea[name="fields"]`, `FIELD=value`), for OpenAI Home and
-// My xAI key. It is set before each key is filled in, and cleared only once
+// My OpenRouter key. It is set before each key is filled in, and cleared only once
 // the page is read to hold the key nowhere: in no field's value and in none
 // of its text.
 let secretOnPage = false;
@@ -766,7 +764,7 @@ async function vaultIds(page) {
 // An entry made on the Vault page's form: its name, the kind "API key",
 // its provider as the label (left empty where it has none), its one field
 // as FIELD=value and its host, the save confirmed with the passkey. The
-// labels the form suggests, the installed components' providers, are
+// labels the form suggests, the installed entries' providers, are
 // recorded beside it.
 async function createOnVault(page, spec) {
   await open(page, pagePath("/vault"));
@@ -797,7 +795,7 @@ async function createOnVault(page, spec) {
 // The grant committed: confirmed, and the prompt gone.
 async function confirmGrant(page) {
   await page.locator(`${layer} [data-test="prompt-confirm"]`).click({ timeout: 30_000 });
-  return page.waitForFunction(() => !document.getElementById("system-layer-dialog")?.open, null, {
+  return page.waitForFunction((dialog) => !document.querySelector(dialog)?.open, layer, {
     timeout: 60_000,
   }).then(() => true).catch(() => false);
 }
@@ -824,7 +822,7 @@ async function main() {
   try {
     // The proof's own model of everything the README names, changed at each
     // step only by what that step did: the athanor's entries and defaults,
-    // the app's profiles, their consents and binding rows, and its turns
+    // the tincture's profiles, their consents and binding rows, and its turns
     // and executions, of which there are none. After every step the whole
     // of it is compared with the whole of what the home holds, in one read,
     // every field through its class: a change behind the browser to any of
@@ -895,7 +893,7 @@ async function main() {
       inserted_at: IN_WINDOW, updated_at: IN_WINDOW,
     });
     const profileRow = (head) => ({
-      id: profileId, athanor_id: person.athanor_id, source_ref: APP, kind: "owner", label: "default", status: "active",
+      id: profileId, athanor_id: person.athanor_id, source_ref: TINCTURE, kind: "owner", label: "default", status: "active",
       revoked_by: null, head_consent_id: head, inserted_at: IN_WINDOW, updated_at: IN_WINDOW,
     });
     // A consent row as the model holds it: the revision a commit of her
@@ -923,13 +921,13 @@ async function main() {
     // What a commit of `decisions` writes, derived by the owner's builders.
     const derive = (decisions) => ask({
       op: "derived",
-      spec: { app: APP, removed: [], subset: {}, bindings: [], selections: [], ...decisions },
+      spec: { tincture: TINCTURE, removed: [], subset: {}, bindings: [], selections: [], ...decisions },
     });
     // The loader's admission, compared whole: admitted, on the profile and
     // consent the model takes from it, at the source node and activation
     // digest the derivation names, its edges the derived blob's.
     const admission = (admitted, made) => ({
-      admitted: true, profile_id: admitted.profile_id, consent_id: admitted.consent_id, node_ref: APP,
+      admitted: true, profile_id: admitted.profile_id, consent_id: admitted.consent_id, node_ref: TINCTURE,
       node_digest: made.node_digest, edges: made.edges,
     });
     const edgeTo = (edges, dep) => Object.entries(edges || {})
@@ -950,9 +948,6 @@ async function main() {
       edge: "@ingress", need: "openai", root, url: "https://api.openai.com/v1/chat/completions", method: "POST",
       ...(account ? { account } : {}),
     });
-    const claudeUse = (root) => ({
-      edge: CLAUDE, need: "api_key", root, url: "https://api.anthropic.com/v1/messages", method: "POST",
-    });
 
     // -----------------------------------------------------------------------
     // provided_preview
@@ -960,29 +955,32 @@ async function main() {
     const published = await ask({ op: "publish", manifest: MANIFEST, index: INDEX });
     await openGrant(page);
     const first = await sheet(page);
-    const grok = depNeed(first, GROK);
-    const providedRow = credential(first, KEY.grok);
+    const router = depNeed(first, OPENROUTER);
+    const providedRow = credential(first, KEY.openrouter);
     // The publisher's configuration takes no choice and asks for no key:
     // no entry offered, no "Change", no "Connect", no account to add, and
     // the prompt is the grant itself, never a credential prompt.
-    const noKeyQuestion = !!grok && !!grok.provided && grok.picks.length === 0 && !grok.change && !grok.connect &&
-      !grok.add_account && first.kind === "grant";
-    const destinationShown = !!grok && !!grok.provided && /^Provided by local\b/.test(grok.provided) &&
-      ["https://api.x.ai", "GET", "POST", "/v1/"].every((part) => grok.provided.includes(part));
+    const noKeyQuestion = !!router && !!router.provided && router.picks.length === 0 && !router.change &&
+      !router.connect && !router.add_account && first.kind === "grant";
+    const destinationShown = !!router && !!router.provided && /^Provided by local\b/.test(router.provided) &&
+      ["https://openrouter.ai", "GET", "POST", "/api/v1/"].every((part) => router.provided.includes(part));
     const firstHtml = await page.content();
     const committed1 = await confirmGrant(page);
     const admitted1 = await ask({ op: "admit" });
     profileId = admitted1.profile_id;
     const made1 = await derive({});
     const providedAsked = [
-      { edge: GROK, need: "api_key", root: ROOT_A, url: "https://api.x.ai/v1/chat/completions", method: "POST" },
-      { edge: GROK, need: "api_key", root: ROOT_A, url: "https://api.x.ai/v2/models", method: "GET" },
+      {
+        edge: OPENROUTER, need: "api_key", root: ROOT_A, url: "https://openrouter.ai/api/v1/chat/completions",
+        method: "POST",
+      },
+      { edge: OPENROUTER, need: "api_key", root: ROOT_A, url: "https://openrouter.ai/api/v2/models", method: "GET" },
     ];
     const providedUses = await ask({ op: "use", uses: providedAsked });
-    // The loaded Grok edge's vault is the provided configuration whole: the
-    // destination the manifest names over https, its value and Grok's
-    // attach rule.
-    const grokEdge = edgeTo(admitted1.edges, GROK);
+    // The loaded OpenRouter edge's vault is the provided configuration
+    // whole: the destination the manifest names over https, its value and
+    // OpenRouter's attach rule.
+    const routerEdge = edgeTo(admitted1.edges, OPENROUTER);
     const providedVault = {
       provided: {
         destination: { ...PROVIDED.destination, scheme: "https" }, values: PROVIDED.values, attach: BEARER,
@@ -992,32 +990,30 @@ async function main() {
     model.consents = [consentRow(admitted1.consent_id, 1, made1)];
     const providedState = await stateHolds();
     record.provided_preview = {
-      published, passkey, grok, provided_row: providedRow, committed: committed1, admitted: admitted1,
+      published, passkey, openrouter: router, provided_row: providedRow, committed: committed1, admitted: admitted1,
       provided_uses: providedUses, state: providedState.compared,
     };
     if (!row("provided_preview",
-      published.name === NAME && published.version === MANIFEST.version && !!published.component &&
+      published.name === NAME && published.version === MANIFEST.version && !!published.entry &&
         passkey.ok && noKeyQuestion && destinationShown && providedRow && committed1 &&
-        same(admitted1, admission(admitted1, made1)) && grokEdge && same(grokEdge[1].vault, providedVault) &&
+        same(admitted1, admission(admitted1, made1)) && routerEdge && same(routerEdge[1].vault, providedVault) &&
         used(providedUses, providedAsked, [yes, { admitted: false, refusal: "destination_mismatch" }]) &&
         !holdsKey(firstHtml) && providedState.held,
-      "Grok's need shows the publisher's configuration and destination and asks nothing; committed, the loader " +
-        "admits the root, whose Grok edge carries exactly that configuration, used only within its destination; " +
-        "the whole state is the model",
-      { grok, provided_row: providedRow, admitted: admitted1, grok_edge: grokEdge, uses: providedUses,
-        state: providedState.compared })) return;
+      "OpenRouter's need shows the publisher's configuration and destination and asks nothing; committed, the " +
+        "loader admits the root, whose OpenRouter edge carries exactly that configuration, used only within its " +
+        "destination; the whole state is the model",
+      { openrouter: router, provided_row: providedRow, admitted: admitted1, openrouter_edge: routerEdge,
+        uses: providedUses, state: providedState.compared })) return;
 
     // -----------------------------------------------------------------------
     // account_choices
     // -----------------------------------------------------------------------
     await openGrant(page);
     const connectWork = await connect(page, ownSelector("openai"), WORK);
-    const connectAnthropic = await connect(page, depSelector(CLAUDE), ANTHROPIC);
     await page.locator(`${layer} [data-test="prompt-dismiss"]`).click({ timeout: 30_000 });
     const madeHome = await createOnVault(page, HOME);
     Object.assign(ids, await vaultIds(page));
     sent[WORK.name] = sentDestination(connectWork.sent.hosts);
-    sent[ANTHROPIC.name] = sentDestination(connectAnthropic.sent.hosts);
     sent[HOME.name] = sentDestination(madeHome.sent.hosts);
     const listedAll = ENTRIES.every((e) => ids[e.name]);
     const vaultHtml = await page.content();
@@ -1025,20 +1021,16 @@ async function main() {
     const choices = await sheet(page);
     // Opened as the plan suggests: the athanor's default for openai.com,
     // the first she made, pressed on both OpenAI needs, each with "Change"
-    // since another entry can meet it; the one Anthropic entry pressed with
-    // no "Change", no picker and nothing else to choose.
+    // since another entry can meet it.
     const openedAs = {
       own: shownPicks(ownNeed(choices, "openai")),
       own_change: !!ownNeed(choices, "openai")?.change,
       openai: shownPicks(depNeed(choices, OPENAI)),
       openai_change: !!depNeed(choices, OPENAI)?.change,
-      claude: shownPicks(depNeed(choices, CLAUDE)),
-      claude_change: !!depNeed(choices, CLAUDE)?.change,
     };
     const openedExpected = {
       own: [{ name: WORK.name, pressed: true }], own_change: true,
       openai: [{ name: WORK.name, pressed: true }], openai_change: true,
-      claude: [{ name: ANTHROPIC.name, pressed: true }], claude_change: false,
     };
     // The OpenAI dependency's edge takes the other entry: "Change", then it.
     await page.locator(`${depSelector(OPENAI)} [data-test="grant-change"]`).click({ timeout: 30_000 });
@@ -1048,12 +1040,11 @@ async function main() {
     const chose = await settled(page, (s) => s.confirmable && (credential(s, KEY.openai)?.sentence || "")
       .includes(HOME.name), "the OpenAI edge previewed with OpenAI Home").catch(() => null);
     // One credential row per binding, each naming the entry chosen for its
-    // edge, all until revoked; Grok's the publisher's.
+    // edge, all until revoked; OpenRouter's the publisher's.
     const perEdge = chose && {
       own: (credential(chose, KEY.own)?.sentence || "").includes(WORK.name),
       openai: (credential(chose, KEY.openai)?.sentence || "").includes(HOME.name),
-      claude: (credential(chose, KEY.claude)?.sentence || "").includes(ANTHROPIC.name),
-      grok: !!credential(chose, KEY.grok),
+      openrouter: !!credential(chose, KEY.openrouter),
       lifetimes: lifetimesOf(chose),
       removed: chose.removed,
     };
@@ -1067,43 +1058,40 @@ async function main() {
     const decisions2 = {
       bindings: [{ need: "openai", entry: chosen(WORK), lifetime: { kind: "standing" } }],
       selections: [
-        { from: APP, dep: OPENAI, need: "api_key", entry: chosen(HOME), lifetime: { kind: "standing" } },
-        { from: APP, dep: CLAUDE, need: "api_key", entry: chosen(ANTHROPIC), lifetime: { kind: "standing" } },
+        { from: TINCTURE, dep: OPENAI, need: "api_key", entry: chosen(HOME), lifetime: { kind: "standing" } },
       ],
     };
     const made2 = await derive(decisions2);
-    // Three entries she made, each the one its request implies, holding
-    // what she typed; the first of each provider its default; revision 2
-    // of the profile binding each edge to its chosen entry.
+    // Two entries she made, each the one its request implies, holding what
+    // she typed; the first her openai.com default; revision 2 of the
+    // profile binding each edge to its chosen entry.
     setEntries(ENTRIES);
-    model.defaults = [defaultRow("openai.com", WORK), defaultRow("anthropic.com", ANTHROPIC)];
+    model.defaults = [defaultRow("openai.com", WORK)];
     model.profiles = [profileRow(admitted2.consent_id)];
     model.consents = [...model.consents, consentRow(admitted2.consent_id, 2, made2)];
     model.refs = [
       bindingRow(admitted2.consent_id, KEY.own, WORK),
       bindingRow(admitted2.consent_id, KEY.openai, HOME),
-      bindingRow(admitted2.consent_id, KEY.claude, ANTHROPIC),
     ];
     const choicesState = await stateHolds();
     const grantHtml = await page.content();
     record.account_choices = {
-      connect: { work: connectWork, anthropic: connectAnthropic }, vault: madeHome, ids, sent,
+      connect: { work: connectWork }, vault: madeHome, ids, sent,
       opened_as: openedAs, changing: changing && depNeed(changing, OPENAI), per_edge: perEdge,
       committed: committed2, admitted: admitted2, state: choicesState.compared,
     };
     if (!row("account_choices",
-      listedAll && madeHome.created && connectWork.cleared && connectAnthropic.cleared && madeHome.cleared &&
-        [connectWork, connectAnthropic, madeHome].every((m) => closedItself(m.proven)) &&
-        same(openedAs, openedExpected) && perEdge && perEdge.own && perEdge.openai &&
-        perEdge.claude && perEdge.grok &&
+      listedAll && madeHome.created && connectWork.cleared && madeHome.cleared &&
+        [connectWork, madeHome].every((m) => closedItself(m.proven)) &&
+        same(openedAs, openedExpected) && perEdge && perEdge.own && perEdge.openai && perEdge.openrouter &&
         same(perEdge.lifetimes, lifetimesExpected({
-          [KEY.own]: STANDING, [KEY.openai]: STANDING, [KEY.claude]: STANDING, [KEY.grok]: STANDING,
+          [KEY.own]: STANDING, [KEY.openai]: STANDING, [KEY.openrouter]: STANDING,
         })) &&
         perEdge.removed.length === 0 && committed2 && same(admitted2, admission(admitted2, made2)) &&
         !holdsKey(vaultHtml) && !holdsKey(grantHtml) && choicesState.held,
-      "two OpenAI entries, one through Connect and one on the Vault page, and one Anthropic entry: the app's own " +
-        "calls take OpenAI Work, the OpenAI edge OpenAI Home, the one Anthropic entry chosen with no picker; the " +
-        "whole state is the model; each entry's confirmation tab closes itself",
+      "two OpenAI entries, one through Connect and one on the Vault page: the tincture's own calls take OpenAI " +
+        "Work, the OpenAI edge OpenAI Home; the whole state is the model; each entry's confirmation tab closes " +
+        "itself",
       { opened_as: openedAs, per_edge: perEdge, admitted: admitted2, state: choicesState.compared })) return;
 
     // -----------------------------------------------------------------------
@@ -1116,13 +1104,13 @@ async function main() {
     await credentialRow(page, KEY.openai).locator('button[data-lifetime="once"]').click({ timeout: 30_000 });
     await settled(page, (s) => credential(s, KEY.openai)?.lifetime === "one run", "the once lifetime");
     const before = (await ask({ op: "clock" })).now;
-    await credentialRow(page, KEY.claude).locator('button[data-lifetime="5m"]').click({ timeout: 30_000 });
+    await credentialRow(page, KEY.own).locator('button[data-lifetime="5m"]').click({ timeout: 30_000 });
     // An until names its instant; "until revoked" is standing.
     const timed = await settled(page,
-      (s) => /^until \d{4}-\d{2}-\d{2}T\S+$/.test(credential(s, KEY.claude)?.lifetime || ""),
+      (s) => /^until \d{4}-\d{2}-\d{2}T\S+$/.test(credential(s, KEY.own)?.lifetime || ""),
       "the five-minute lifetime");
     const after = (await ask({ op: "clock" })).now;
-    const until = credential(timed, KEY.claude).lifetime.slice("until ".length);
+    const until = credential(timed, KEY.own).lifetime.slice("until ".length);
     // The until she was shown is five minutes from the moment she chose it,
     // to the second: between the database's time just before the click,
     // cut to its second, and its time just after.
@@ -1139,10 +1127,9 @@ async function main() {
     const admitted3 = await ask({ op: "admit" });
     const subset = { [OPENAI]: { egress: { methods: ["GET"] } } };
     const decisions3 = {
-      bindings: [{ need: "openai", entry: chosen(WORK), lifetime: { kind: "standing" } }],
+      bindings: [{ need: "openai", entry: chosen(WORK), lifetime: { kind: "until", until } }],
       selections: [
-        { from: APP, dep: OPENAI, need: "api_key", entry: chosen(HOME), lifetime: { kind: "once" } },
-        { from: APP, dep: CLAUDE, need: "api_key", entry: chosen(ANTHROPIC), lifetime: { kind: "until", until } },
+        { from: TINCTURE, dep: OPENAI, need: "api_key", entry: chosen(HOME), lifetime: { kind: "once" } },
       ],
       subset,
     };
@@ -1151,9 +1138,8 @@ async function main() {
     model.consents = [...model.consents, consentRow(admitted3.consent_id, 3, made3)];
     model.refs = [
       ...model.refs,
-      bindingRow(admitted3.consent_id, KEY.own, WORK),
+      bindingRow(admitted3.consent_id, KEY.own, WORK, "until", instant(until)),
       bindingRow(admitted3.consent_id, KEY.openai, HOME, "once"),
-      bindingRow(admitted3.consent_id, KEY.claude, ANTHROPIC, "until", instant(until)),
     ];
     const bindingsState = await stateHolds();
     record.commit_bindings = {
@@ -1163,26 +1149,27 @@ async function main() {
     };
     if (!row("commit_bindings",
       same(reopened, lifetimesExpected({
-        [KEY.own]: STANDING, [KEY.openai]: STANDING, [KEY.claude]: STANDING, [KEY.grok]: STANDING,
+        [KEY.own]: STANDING, [KEY.openai]: STANDING, [KEY.openrouter]: STANDING,
       })) &&
         same(lifetimesShown, lifetimesExpected({
-          [KEY.own]: STANDING, [KEY.openai]: "one run", [KEY.claude]: `until ${until}`, [KEY.grok]: STANDING,
+          [KEY.own]: `until ${until}`, [KEY.openai]: "one run", [KEY.openrouter]: STANDING,
         })) && untilHeld &&
         same(egressOf(narrowed, OPENAI), GET_ONLY_SHOWN) &&
         narrowed.removed.length === 0 && committed3 && same(admitted3, admission(admitted3, made3)) &&
         bindingsState.held,
-      "the re-grant opens on the head's bindings, and commits them until revoked, once and for five minutes from " +
-        "the moment she chose it, the OpenAI edge narrowed to GET only; the whole state is the model",
+      "the re-grant opens on the head's bindings, each until revoked, and commits the tincture's own calls for " +
+        "five minutes from the moment she chose it and the OpenAI edge once, narrowed to GET only; the whole " +
+        "state is the model",
       { reopened, lifetimes_shown: lifetimesShown, until, until_held: untilHeld, admitted: admitted3,
         state: bindingsState.compared })) return;
 
     // -----------------------------------------------------------------------
     // lifetime_decisions
     // -----------------------------------------------------------------------
-    // Before the until: the app's own calls admitted; the once binding
-    // admitted for root A, again for root A, refused for root B; the
-    // five-minute binding admitted.
-    const firstAsked = [ownUse(ROOT_A), openaiUse(ROOT_A), openaiUse(ROOT_A), openaiUse(ROOT_B), claudeUse(ROOT_A)];
+    // Before the until: the tincture's own calls, the five-minute binding,
+    // admitted; the once binding admitted for root A, again for root A,
+    // refused for root B.
+    const firstAsked = [ownUse(ROOT_A), openaiUse(ROOT_A), openaiUse(ROOT_A), openaiUse(ROOT_B)];
     const firstUses = await ask({ op: "use", uses: firstAsked });
     // Root A consumed the once binding's row; each entry admitted was read
     // and its last use stamped.
@@ -1200,8 +1187,10 @@ async function main() {
     }
     const waited = Math.round((Date.now() - waitStart) / 1000);
     const passed = micros(now) > untilAt;
-    // After it: the five-minute binding refused, the standing one admitted.
-    const laterAsked = [claudeUse(ROOT_A), ownUse(ROOT_B)];
+    // After it: the five-minute binding refused for the root it admitted,
+    // and the once binding, which no clock ends, still admitted for the
+    // root that used it.
+    const laterAsked = [ownUse(ROOT_A), openaiUse(ROOT_A)];
     const laterUses = await ask({ op: "use", uses: laterAsked });
     const admittedLater = await ask({ op: "admit" });
     const openaiEdge = edgeTo(admittedLater.edges, OPENAI);
@@ -1211,12 +1200,13 @@ async function main() {
       now, later_uses: laterUses, admitted: admittedLater, openai_edge: openaiEdge, state: expiredState.compared,
     };
     if (!row("lifetime_decisions",
-      used(firstUses, firstAsked, [yes, yes, yes, expired, yes]) && usedState.held && passed && waited <= 330 &&
+      used(firstUses, firstAsked, [yes, yes, yes, expired]) && usedState.held && passed && waited <= 330 &&
         used(laterUses, laterAsked, [expired, yes]) && same(admittedLater, admission(admitted3, made3)) && openaiEdge &&
         same(openaiEdge[1].egress, GET_ONLY_GRANT) && expiredState.held,
-      "the use path admits the once binding for root A, again for root A, refuses root B; admits the five-minute " +
-        `binding, then after a real wait of ${waited} s past its instant refuses it; the loaded OpenAI edge grants ` +
-        "GET alone; no request is sent; the whole state is the model",
+      "the use path admits the five-minute binding, and the once binding for root A, again for root A, refuses " +
+        `root B; after a real wait of ${waited} s past its instant it refuses the five-minute binding and still ` +
+        "admits the once binding for root A; the loaded OpenAI edge grants GET alone; no request is sent; the " +
+        "whole state is the model",
       { first_uses: firstUses, waited, later_uses: laterUses, openai_edge: openaiEdge,
         state: expiredState.compared })) return;
 
@@ -1282,16 +1272,15 @@ async function main() {
     const ownBlock = ownNeed(named, "openai");
     const account = ownBlock && ownBlock.accounts.find((a) => a.account === ACCOUNT);
     // The prompt opens on the account: a row of that fixed name beside the
-    // app's default, its entries offered with none pressed; the binding
-    // whose until passed opens with no lifetime pressed; the used once
-    // binding stays once, with "Grant once again" not pressed; and the
-    // OpenAI catalyst's network opens on the head's narrowing, GET only,
+    // tincture's default, its entries offered with none pressed; the
+    // default, whose until passed, opens with no lifetime pressed; the used
+    // once binding stays once, with "Grant once again" not pressed; and the
+    // OpenAI reagent's network opens on the head's narrowing, GET only,
     // which she leaves as it is.
     const openedOn = {
       title: named.title,
       account: account && { fixed: account.fixed, picks: shownPicks(account) },
-      claude_pending: !!depNeed(named, CLAUDE)?.pending &&
-        !depNeed(named, CLAUDE).pending.lifetimes.some((l) => l.pressed),
+      own_pending: !!ownBlock?.pending && !ownBlock.pending.lifetimes.some((l) => l.pressed),
       openai: credential(named, KEY.openai) &&
         { lifetime: credential(named, KEY.openai).lifetime, renew: credential(named, KEY.openai).renew },
       openai_egress: egressOf(named, OPENAI),
@@ -1300,19 +1289,35 @@ async function main() {
     const accountRow = `${ownSelector("openai")} [data-test="grant-account"][data-account="${ACCOUNT}"]`;
     await page.locator(`${accountRow} [data-test="grant-account-pick"][phx-value-entry_id="${ids[HOME.name]}"]`)
       .click({ timeout: 30_000 });
+    // The account row once its pick is answered, or as it stands when no
+    // answer presses it: a refused preview puts the row back as it was and
+    // says why beside it.
+    const afterPick = await settled(page, (s) => (ownNeed(s, "openai")?.accounts || [])
+      .some((a) => a.account === ACCOUNT && a.picks.some((p) => p.pressed)), "the account's pick pressed", 10_000)
+      .catch(() => sheet(page)).then((s) => ({
+        account: ownNeed(s, "openai")?.accounts?.find((a) => a.account === ACCOUNT), refusals: s.refusals,
+      })).catch(() => null);
     await page.locator(`${accountRow} [data-test="grant-account-lifetime"] button[data-lifetime="standing"]`)
       .click({ timeout: 30_000 });
-    await page.locator(`${depSelector(CLAUDE)} [data-test="grant-lifetime-pending"] button[data-lifetime="standing"]`)
-      .click({ timeout: 30_000 });
+    await page.locator(`${ownSelector("openai")} > [data-test="grant-lifetime-pending"] ` +
+      'button[data-lifetime="standing"]').click({ timeout: 30_000 });
     const namedReady = await settled(page, (s) => s.confirmable &&
       (credential(s, KEY.personal)?.sentence || "").includes(HOME.name) &&
-      credential(s, KEY.claude)?.lifetime === "until revoked" && egressOf(s, OPENAI)?.narrowing?.pressed === true,
-    "the account bound, Anthropic until revoked, GET only").catch(() => null);
+      credential(s, KEY.own)?.lifetime === "until revoked" && egressOf(s, OPENAI)?.narrowing?.pressed === true,
+    "the account bound, the default until revoked, GET only").catch(() => null);
     const namedShown = namedReady && {
       lifetimes: lifetimesOf(namedReady),
       openai_egress: egressOf(namedReady, OPENAI),
       removed: namedReady.removed,
     };
+    // What the sheet showed when it did not settle: its account row and
+    // credential rows, in the record a failed run leaves.
+    const namedLast = namedReady ? null : await sheet(page).then((s) => ({
+      account: ownNeed(s, "openai")?.accounts,
+      credentials: s.credentials,
+      refusals: s.refusals,
+      confirmable: s.confirmable,
+    })).catch(() => null);
     const committed4 = await confirmGrant(page);
     // The pane offers her line again: the bar's sentence and its two
     // controls, the flash beside it, and not the ended-turn sentence. The
@@ -1338,16 +1343,15 @@ async function main() {
         { need: "openai", name: ACCOUNT, entry: chosen(HOME), lifetime: { kind: "standing" } },
       ],
       selections: [
-        { from: APP, dep: OPENAI, need: "api_key", entry: chosen(HOME), lifetime: { kind: "once" } },
-        { from: APP, dep: CLAUDE, need: "api_key", entry: chosen(ANTHROPIC), lifetime: { kind: "standing" } },
+        { from: TINCTURE, dep: OPENAI, need: "api_key", entry: chosen(HOME), lifetime: { kind: "once" } },
       ],
       subset,
     };
     const made4 = await derive(decisions4);
     const resolved = await ask({ op: "account", name: ACCOUNT });
-    // Revision 4: the app's default, the account beside it, the used once
-    // binding carried used by root A, Anthropic until revoked. No turn and
-    // no execution exists.
+    // Revision 4: the tincture's default until revoked again, the account
+    // beside it, and the used once binding carried used by root A. No turn
+    // and no execution exists.
     model.profiles = [profileRow(admitted4.consent_id)];
     model.consents = [...model.consents, consentRow(admitted4.consent_id, 4, made4)];
     model.refs = [
@@ -1355,12 +1359,12 @@ async function main() {
       bindingRow(admitted4.consent_id, KEY.own, WORK),
       bindingRow(admitted4.consent_id, KEY.personal, HOME),
       bindingRow(admitted4.consent_id, KEY.openai, HOME, "once", null, ROOT_A),
-      bindingRow(admitted4.consent_id, KEY.claude, ANTHROPIC),
     ];
     const namedState = await stateHolds();
     const chatHtml = await page.content();
     record.named_prompt = {
-      thread, said, line_shown: lineShown, announced, opened_on: openedOn, shown: namedShown, committed: committed4,
+      thread, said, line_shown: lineShown, announced, opened_on: openedOn, shown: namedShown, after_pick: afterPick,
+      last: namedLast, committed: committed4,
       retold, admitted: admitted4, resolved, state: namedState.compared,
     };
     if (!row("named_prompt",
@@ -1370,11 +1374,10 @@ async function main() {
         same(openedOn.account, {
           fixed: true, picks: [{ name: HOME.name, pressed: false }, { name: WORK.name, pressed: false }],
         }) &&
-        openedOn.claude_pending && same(openedOn.openai, { lifetime: "one run", renew: false }) &&
+        openedOn.own_pending && same(openedOn.openai, { lifetime: "one run", renew: false }) &&
         same(openedOn.openai_egress, GET_ONLY_SHOWN) && namedShown &&
         same(namedShown.lifetimes, lifetimesExpected({
-          [KEY.own]: STANDING, [KEY.personal]: STANDING, [KEY.openai]: "one run", [KEY.claude]: STANDING,
-          [KEY.grok]: STANDING,
+          [KEY.own]: STANDING, [KEY.personal]: STANDING, [KEY.openai]: "one run", [KEY.openrouter]: STANDING,
         })) &&
         same(namedShown.openai_egress, GET_ONLY_SHOWN) &&
         namedShown.removed.length === 0 && committed4 &&
@@ -1383,11 +1386,18 @@ async function main() {
         same(resolved, { resolved: true, entry_id: ids[HOME.name], name: ACCOUNT }) && !holdsKey(chatHtml) &&
         namedState.held,
       `the prompt a launch naming "${ACCOUNT}" opens, raised by the event a turn of her line would announce and ` +
-        "with no turn, opens on the head's GET only and binds OpenAI Home under that name; the new revision holds " +
-        "it, still GET only, the pane offers her line again as a new turn, and no turn or execution exists; the " +
-        "whole state is the model",
-      { line_shown: lineShown, announced, opened_on: openedOn, shown: namedShown, retold, resolved,
+        "with no turn, opens on the head's GET only and the lapsed default with no lifetime, and binds OpenAI Home " +
+        "under that name and OpenAI Work until revoked; the new revision holds both, still GET only, the pane " +
+        "offers her line again as a new turn, and no turn or execution exists; the whole state is the model",
+      { line_shown: lineShown, announced, opened_on: openedOn, shown: namedShown, after_pick: afterPick, last: namedLast,
+        retold, resolved,
         state: namedState.compared })) return;
+
+    // Her prompt answered, she closes Aqua's panel with its ×: it keeps that
+    // it is open from page to page, and on a small screen it stands over the
+    // whole page below the shelf, the pages the steps after this one use.
+    await page.locator("#aqua-panel-close").click({ timeout: 30_000 });
+    await page.waitForSelector("#aqua-panel-sheet", { state: "detached", timeout: 30_000 });
 
     // -----------------------------------------------------------------------
     // revocation
@@ -1410,60 +1420,64 @@ async function main() {
       revoked && same(admittedRevoked, admission(admitted4, made4)) &&
         used(revokedUses, revokedAsked, [{ admitted: false, refusal: "entry_unavailable", status: "revoked" }, yes]) &&
         revokedState.held,
-      "OpenAI Work revoked on the Vault page: the root is still admitted, the next use of the app's own calls is " +
-        `refused, and the "${ACCOUNT}" account beside it still admitted; the whole state is the model`,
+      "OpenAI Work revoked on the Vault page: the root is still admitted, the next use of the tincture's own " +
+        `calls is refused, and the "${ACCOUNT}" account beside it still admitted; the whole state is the model`,
       { revoked, uses: revokedUses, state: revokedState.compared })) return;
 
     // -----------------------------------------------------------------------
     // destination_match
     // -----------------------------------------------------------------------
-    // The seeded Grok catalyst's one profile as the read answers it: the
-    // owner's default, its head the bootstrap's first revision, binding
+    // The seeded OpenRouter reagent's one profile as the read answers it:
+    // the owner's default, its head the bootstrap's first revision, binding
     // nothing, until she grants it; then her revision, binding the entry
-    // she made under the map from Grok's field to hers.
-    const grokKey = `${GROK}|@ingress|default`;
-    const grokHead = (head) => [{ label: "default", kind: "owner", status: "active", ...head }];
-    const bootstrapHead = grokHead({ revision: 1, granted_via: "bootstrap", refs: [], vault: null });
-    const madeXai = await createOnVault(page, XAI);
+    // she made under the map from the need's field to hers.
+    const routerKey = `${OPENROUTER}|@ingress|default`;
+    const routerHead = (head) => [{ label: "default", kind: "owner", status: "active", ...head }];
+    const bootstrapHead = routerHead({ revision: 1, granted_via: "bootstrap", refs: [], vault: null });
+    const madeRouter = await createOnVault(page, ROUTER);
     Object.assign(ids, await vaultIds(page));
-    sent[XAI.name] = sentDestination(madeXai.sent.hosts);
-    const requestedXai = await ask({
-      op: "requested", entries: [{ provider: XAI.provider, field: XAI.field, destination: sent[XAI.name] }],
+    sent[ROUTER.name] = sentDestination(madeRouter.sent.hosts);
+    const requestedRouter = await ask({
+      op: "requested", entries: [{ provider: ROUTER.provider, field: ROUTER.field, destination: sent[ROUTER.name] }],
     });
-    implied[XAI.name] = (requestedXai.entries || [])[0] || {};
+    implied[ROUTER.name] = (requestedRouter.entries || [])[0] || {};
     // Her new entry, with no label and so no provider's default.
-    setEntries([...ENTRIES, XAI]);
-    const xaiMadeState = await stateHolds([GROK]);
-    await openGrant(page, GROK);
+    setEntries([...ENTRIES, ROUTER]);
+    const routerMadeState = await stateHolds([OPENROUTER]);
+    await openGrant(page, OPENROUTER);
     const offered = await sheet(page);
-    const grokNeed = ownNeed(offered, "api_key");
+    const routerNeed = ownNeed(offered, "api_key");
     // The grant opened on the bootstrap's revision, the need offering her
-    // entry, pressed, and saying so by its hosts; the map pair whose names
-    // differ shown, no map question asked; one credential row, binding the
-    // entry under that map until revoked; nothing removed.
+    // entry alone, pressed, with no "Change" and nothing else to choose, and
+    // saying so by its hosts; the map pair whose names differ shown, no map
+    // question asked; one credential row, binding the entry under that map
+    // until revoked; nothing removed.
     const shownOffer = {
       kind: offered.kind,
       sheet_title: offered.sheet_title,
-      need: grokNeed && {
-        picks: shownPicks(grokNeed), held: grokNeed.held, map: grokNeed.map, map_asked: grokNeed.map_asked,
+      need: routerNeed && {
+        picks: shownPicks(routerNeed), change: routerNeed.change, held: routerNeed.held, map: routerNeed.map,
+        map_asked: routerNeed.map_asked,
       },
       credentials: (offered.credentials || []).map((c) => ({
-        binding: c.binding, names_entry: (c.sentence || "").includes(XAI.name), fields: c.fields, lifetime: c.lifetime,
+        binding: c.binding, names_entry: (c.sentence || "").includes(ROUTER.name), fields: c.fields,
+        lifetime: c.lifetime,
       })),
       removed: offered.removed,
       confirmable: offered.confirmable,
     };
     const expectedOffer = {
       kind: "grant",
-      sheet_title: "Review this catalyst's grant",
+      sheet_title: "Review this reagent's grant",
       need: {
-        picks: [{ name: XAI.name, pressed: true }],
-        held: `You already have an entry for ${XAI.host}: ${XAI.name}`,
-        map: [`GROK_API_KEY comes from ${XAI.field}`],
+        picks: [{ name: ROUTER.name, pressed: true }],
+        change: false,
+        held: `You already have an entry for ${ROUTER.host}: ${ROUTER.name}`,
+        map: [`OPENROUTER_API_KEY comes from ${ROUTER.field}`],
         map_asked: 0,
       },
       credentials: [{
-        binding: grokKey, names_entry: true, fields: `GROK_API_KEY from ${XAI.field}`, lifetime: STANDING,
+        binding: routerKey, names_entry: true, fields: `OPENROUTER_API_KEY from ${ROUTER.field}`, lifetime: STANDING,
       }],
       removed: [],
       confirmable: true,
@@ -1474,52 +1488,52 @@ async function main() {
       await page.screenshot({ path: join(outDir, "approval-proof-destination-match.png"), fullPage: true })
         .then(() => "approval-proof-destination-match.png").catch(() => null);
     const offerHtml = await page.content();
-    const committedXai = await confirmGrant(page);
-    const xaiState = await stateHolds([GROK]);
-    // Her revision of the Grok profile: one binding row, standing, of the
-    // entry at the digest its request implies, and the loaded edge's vault
-    // that entry over its destination, by Grok's attach rule, projecting
-    // GROK_API_KEY from her field.
-    const grantedHead = grokHead({
+    const committedRouter = await confirmGrant(page);
+    const routerState = await stateHolds([OPENROUTER]);
+    // Her revision of the OpenRouter profile: one binding row, standing, of
+    // the entry at the digest its request implies, and the loaded edge's
+    // vault that entry over its destination, by OpenRouter's attach rule,
+    // projecting OPENROUTER_API_KEY from her field.
+    const grantedHead = routerHead({
       revision: 2,
       granted_via: "interactive",
       refs: [{
-        binding_key: grokKey, vault_entry_id: ids[XAI.name], via_label: null,
-        binding_digest: implied[XAI.name].binding_digest, lifetime_kind: "standing", expires_at: null,
+        binding_key: routerKey, vault_entry_id: ids[ROUTER.name], via_label: null,
+        binding_digest: implied[ROUTER.name].binding_digest, lifetime_kind: "standing", expires_at: null,
         consumed_by_root: null,
       }],
       vault: {
-        entry_id: ids[XAI.name], binding_digest: implied[XAI.name].binding_digest, scope: "athanor",
-        binding_key: grokKey, destination: implied[XAI.name].map, attach: BEARER,
-        projection: { fields: { GROK_API_KEY: XAI.field }, scopes: [] },
+        entry_id: ids[ROUTER.name], binding_digest: implied[ROUTER.name].binding_digest, scope: "athanor",
+        binding_key: routerKey, destination: implied[ROUTER.name].map, attach: BEARER,
+        projection: { fields: { OPENROUTER_API_KEY: ROUTER.field }, scopes: [] },
       },
     });
     // Each part's verdict, so a failed row names the part that did not hold.
     const parts = {
-      made: madeXai.created && madeXai.cleared && !!ids[XAI.name],
-      tab_closed: closedItself(madeXai.proven),
-      made_state: xaiMadeState.held,
-      head_before: same(xaiMadeState.heads[GROK], bootstrapHead),
+      made: madeRouter.created && madeRouter.cleared && !!ids[ROUTER.name],
+      tab_closed: closedItself(madeRouter.proven),
+      made_state: routerMadeState.held,
+      head_before: same(routerMadeState.heads[OPENROUTER], bootstrapHead),
       shown: same(shownOffer, expectedOffer),
       no_key_shown: !holdsKey(offerHtml),
-      committed: committedXai,
-      head: same(xaiState.heads[GROK], grantedHead),
-      state: xaiState.held,
+      committed: committedRouter,
+      head: same(routerState.heads[OPENROUTER], grantedHead),
+      state: routerState.held,
     };
     record.destination_match = {
-      vault: madeXai, id: ids[XAI.name], sent: sent[XAI.name], made_state: xaiMadeState.compared,
-      head_before: xaiMadeState.heads[GROK], shown: shownOffer, screenshot: pictured || null,
-      committed: committedXai, head: xaiState.heads[GROK], expected_head: grantedHead, state: xaiState.compared,
-      parts,
+      vault: madeRouter, id: ids[ROUTER.name], sent: sent[ROUTER.name], made_state: routerMadeState.compared,
+      head_before: routerMadeState.heads[OPENROUTER], shown: shownOffer, screenshot: pictured || null,
+      committed: committedRouter, head: routerState.heads[OPENROUTER], expected_head: grantedHead,
+      state: routerState.compared, parts,
     };
     row("destination_match",
       Object.values(parts).every(Boolean),
-      `"${XAI.name}", made on the Vault page with no label for ${XAI.host} under the field "${XAI.field}", is ` +
-        "offered to the seeded Grok catalyst's need by its destination, the sheet saying so and showing " +
-        `GROK_API_KEY from "${XAI.field}"; the grant's head binds the entry under that map; the whole state is ` +
-        "the model",
-      { parts, shown: shownOffer, head_before: xaiMadeState.heads[GROK], head: xaiState.heads[GROK],
-        state: xaiState.compared });
+      `"${ROUTER.name}", made on the Vault page with no label for ${ROUTER.host} under the field ` +
+        `"${ROUTER.field}", is offered alone to the seeded OpenRouter reagent's need by its destination, the sheet ` +
+        `saying so and showing OPENROUTER_API_KEY from "${ROUTER.field}"; the grant's head binds the entry under ` +
+        "that map; the whole state is the model",
+      { parts, shown: shownOffer, head_before: routerMadeState.heads[OPENROUTER], head: routerState.heads[OPENROUTER],
+        state: routerState.compared });
   } catch (error) {
     row(STEPS[rows.length] || "error", false, "the step ran to its end", String(error && error.stack || error));
   } finally {

@@ -19,7 +19,7 @@ defmodule Cyfr.TwoWorkersTest do
   a renewal renewed again and a child asked for again under the same key
   one child, and a denial posted once is recorded once — and a run whose stream and
   completion crossed a lossy wire keeps every delta CYFR received once, in
-  order, before its terminal event. Cancelling a formula ends its children with it and
+  order, before its terminal event. Cancelling a reagent's run ends its children with it and
   the runner they ran in, whose end the service reports naming every
   child, and that report stops the children's attempts; a restarted service holds none of its
   predecessor's attempts, which the worker watch lapses when it hears the
@@ -117,11 +117,12 @@ defmodule Cyfr.TwoWorkersTest do
       assert @soul in minted and @stub in minted
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: "two-workers",
-          version: "1.0.0",
-          type: "reagent"
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: "two-workers", version: "1.0.0"},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       :ok
     end
@@ -150,8 +151,8 @@ defmodule Cyfr.TwoWorkersTest do
 
     test "independent roots run on each service, under keys of their own", %{ctx: ctx} do
       arm!(ctx, key: "k-#{System.unique_integer([:positive])}", token: "t-unused")
-      answer = %{"content" => [%{"type" => "text", "text" => "scripted"}]}
-      start_supervised!({ScriptedWorker, ref: @scripted, script: [answer]})
+      answer = %{"answered" => "scripted"}
+      start_supervised!({ScriptedWorker, ref: @scripted, script: [{:output, answer}]})
       runtime_id = Prima.UUID7.execution_id()
 
       on_runtime =
@@ -161,10 +162,10 @@ defmodule Cyfr.TwoWorkersTest do
 
       on_scripted = Task.async(fn -> scripted_run!(ctx) end)
 
-      assert {:ok, %{output: %{"data" => %{"content" => [%{"text" => @stub_text}]}}}} =
+      assert {:ok, %{output: %{"ok" => %{"content" => [%{"text" => @stub_text}]}}}} =
                Task.await(on_runtime, 60_000)
 
-      assert {{:ok, %{status: :completed, output: %{"data" => ^answer}}}, scripted_id} =
+      assert {{:ok, %{status: :completed, output: ^answer}}, scripted_id} =
                Task.await(on_scripted, 60_000)
 
       # Each row's attempt names the service and boot it ran on.
@@ -229,14 +230,13 @@ defmodule Cyfr.TwoWorkersTest do
 
     test "a start whose answer was lost after the runner attached keeps the run, dispatched once",
          %{ctx: ctx} do
-      answer = %{"content" => [%{"type" => "text", "text" => "kept"}]}
+      answer = %{"answered" => "kept"}
 
       start_supervised!(
-        {ScriptedWorker, ref: @scripted, script: [answer], lose_start_answer: true}
+        {ScriptedWorker, ref: @scripted, script: [{:output, answer}], lose_start_answer: true}
       )
 
-      assert {{:ok, %{status: :completed, output: %{"data" => ^answer}}}, id} =
-               scripted_run!(ctx)
+      assert {{:ok, %{status: :completed, output: ^answer}}, id} = scripted_run!(ctx)
 
       assert [%{execution_id: ^id}] = ScriptedWorker.calls()
 
@@ -258,7 +258,7 @@ defmodule Cyfr.TwoWorkersTest do
       assert {:ok, result} =
                Opus.run_root(ctx, :default, @stub, chat(), execution_id: id)
 
-      assert %{"data" => %{"content" => [%{"text" => @stub_text}]}} = result.output
+      assert %{"ok" => %{"content" => [%{"text" => @stub_text}]}} = result.output
       refute_unmasked(result, secrets)
 
       # The first emit, lost before CYFR read it, was not posted again, so
@@ -317,14 +317,15 @@ defmodule Cyfr.TwoWorkersTest do
       # (`Prima.Authority.credential_holder?/2`). Its child is the reagent
       # the setup published, which needs nothing, admitted inert.
       parent =
-        FormulaHost.attached!(ctx: ctx, component_ref: "formula:local.two-workers-parent:0.1.0")
+        FormulaHost.attached!(ctx: ctx, component_ref: "r:local.two-workers-parent:0.1.0")
 
       Wire.plan(wire, WorkerWire.host_route(:admit_child), [:forward_then_drop])
-      admit = %{"input" => %{}, "child_key" => "two-workers-child"}
-      reference = "reagent:local.two-workers:1.0.0"
+      run = %{"function" => "api#run", "args" => %{}}
+      admit = %{"child_key" => "two-workers-child"}
+      reference = "r:local.two-workers:1.0.0"
 
-      assert {:refused, 502, ""} = FormulaHost.admit_child(parent, reference, "spawn", admit)
-      assert {:ok, admitted} = FormulaHost.admit_child(parent, reference, "spawn", admit)
+      assert {:refused, 502, ""} = FormulaHost.admit_child(parent, reference, run, admit)
+      assert {:ok, admitted} = FormulaHost.admit_child(parent, reference, run, admit)
 
       assert Wire.seen(wire, WorkerWire.host_route(:admit_child)) == [
                :forward_then_drop,
@@ -421,32 +422,24 @@ defmodule Cyfr.TwoWorkersTest do
     setup %{ctx: ctx} do
       :ok = Probe.publish_probe!(ctx)
       {:ok, %{minted: minted}} = Bootstrap.run(ctx)
-      assert "formula:local.nested-probe" in minted
+      assert "r:local.nested-probe" in minted
       :ok
     end
 
-    test "cancelling a formula over the wire ends its children with it", %{ctx: ctx} do
+    test "cancelling a reagent's run over the wire ends its children with it", %{ctx: ctx} do
       children_before = Slots.status(@slots).child_active
       root_id = Prima.UUID7.execution_id()
 
       # Each child asks for a catalog tool, and is held at that call.
       hold!(:tool_call, fn row, _call -> row && row.parent_execution_id == root_id end, [])
 
-      request = %{
-        "tool" => "execution",
-        "action" => "run",
-        "args" => %{"reference" => Probe.probe_ref(), "input" => Probe.held_input()}
-      }
+      # Three children begun side by side, and waited for.
+      started = List.duplicate(%{"start" => Probe.run(Probe.held_input())}, 3)
+      fan_out = Probe.steps(started ++ Enum.map(0..2, &%{"wait" => &1}))
 
       root =
         Task.async(fn ->
-          Opus.run_root(
-            ctx,
-            :default,
-            Probe.probe_ref(),
-            %{"op" => "spawn_await_all", "requests" => List.duplicate(request, 3)},
-            execution_id: root_id
-          )
+          Opus.run_root(ctx, :default, Probe.probe_ref(), fan_out, execution_id: root_id)
         end)
 
       held =
@@ -464,7 +457,7 @@ defmodule Cyfr.TwoWorkersTest do
 
       for id <- held, do: wait_until(fn -> row(id).status == "failed" end, 10_000)
 
-      # The kill ended the runner the formula and its children ran in: the
+      # The kill ended the runner the parent and its children ran in: the
       # service reported it gone, naming every child, whether the runner's
       # own exit still listed it or had already fenced it by its cancel.
       # That report, answered before the wire records it, is what stops
@@ -490,9 +483,7 @@ defmodule Cyfr.TwoWorkersTest do
 
       root =
         Task.async(fn ->
-          Opus.run_root(ctx, :default, Probe.probe_ref(), %{"op" => "echo"},
-            execution_id: root_id
-          )
+          Opus.run_root(ctx, :default, Probe.probe_ref(), Probe.echo(), execution_id: root_id)
         end)
 
       # Its guest ran; its close is held on the wire.
@@ -539,12 +530,12 @@ defmodule Cyfr.TwoWorkersTest do
 
   # An attempt attached on the runtime's boot, as a runner of its
   # would hold it.
-  # The denials CYFR recorded for `fixture`'s attempt's component.
+  # The denials CYFR recorded for `fixture`'s attempt's reagent.
   defp denials(fixture) do
     {:ok, rows} =
       Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 50)
 
-    Enum.filter(rows, &(&1.component_ref == fixture.component_ref))
+    Enum.filter(rows, &(&1.entry_ref == fixture.component_ref))
   end
 
   defp attached!(ctx) do
@@ -614,7 +605,14 @@ defmodule Cyfr.TwoWorkersTest do
   # Reading what happened
   # ---------------------------------------------------------------------------
 
-  defp chat, do: %{"operation" => "chat", "params" => %{}}
+  # A chat of the stub's: it reads none of the request but answers it
+  # whole.
+  defp chat do
+    %{
+      "function" => "model:chat/chat@1.0.0#chat",
+      "args" => %{"request" => %{"model" => "step-stub", "messages" => []}}
+    }
+  end
 
   defp row(id), do: Arca.Repo.get!(Arca.Schemas.Execution, id)
 

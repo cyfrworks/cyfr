@@ -49,7 +49,7 @@ defmodule PrismWeb.EnforcementsLive do
      |> assign(:logs, [])
      |> assign(:event_type_filter, nil)
      |> assign(:decision_filter, nil)
-     |> assign(:component_filter, nil)
+     |> assign(:entry_filter, nil)
      |> assign(:loading, true)
      |> assign(:error, nil)
      |> assign(:refresh_pending, false)}
@@ -61,7 +61,7 @@ defmodule PrismWeb.EnforcementsLive do
       socket
       |> assign(:event_type_filter, normalize_filter(params["event_type"]))
       |> assign(:decision_filter, normalize_filter(params["decision"]))
-      |> assign(:component_filter, normalize_filter(params["component"]))
+      |> assign(:entry_filter, normalize_filter(params["entry"]))
 
     if connected?(socket) do
       send(self(), :load_data)
@@ -74,14 +74,14 @@ defmodule PrismWeb.EnforcementsLive do
   @impl true
   def handle_event(
         "filter",
-        %{"event_type" => et, "decision" => d, "component" => c},
+        %{"event_type" => et, "decision" => d, "entry" => c},
         socket
       ) do
     socket =
       socket
       |> assign(:event_type_filter, normalize_filter(et))
       |> assign(:decision_filter, normalize_filter(d))
-      |> assign(:component_filter, normalize_filter(c))
+      |> assign(:entry_filter, normalize_filter(c))
 
     {:noreply, push_patch(socket, to: filters_path(socket))}
   end
@@ -135,24 +135,24 @@ defmodule PrismWeb.EnforcementsLive do
     end
   end
 
-  # `policy_log/list` doesn't accept `decision` / `component_ref` filters on
+  # `policy_log/list` doesn't accept `decision` / `entry_ref` filters on
   # the server side yet, so apply those client-side. With @page_size = 100 the
   # cost is negligible.
   defp apply_client_filters(logs, assigns) do
     logs
     |> Enum.filter(fn log ->
       decision_match?(log, assigns.decision_filter) and
-        component_match?(log, assigns.component_filter)
+        entry_match?(log, assigns.entry_filter)
     end)
   end
 
   defp decision_match?(_log, nil), do: true
   defp decision_match?(log, decision), do: f(log, :decision) == decision
 
-  defp component_match?(_log, nil), do: true
+  defp entry_match?(_log, nil), do: true
 
-  defp component_match?(log, query) do
-    ref = f(log, :component_ref) || ""
+  defp entry_match?(log, query) do
+    ref = f(log, :entry_ref) || ""
     String.contains?(ref, query)
   end
 
@@ -170,7 +170,7 @@ defmodule PrismWeb.EnforcementsLive do
       [
         {"event_type", socket.assigns.event_type_filter},
         {"decision", socket.assigns.decision_filter},
-        {"component", socket.assigns.component_filter}
+        {"entry", socket.assigns.entry_filter}
       ]
       |> Enum.reject(fn {_k, v} -> v in [nil, ""] end)
 
@@ -259,9 +259,9 @@ defmodule PrismWeb.EnforcementsLive do
         </select>
         <input
           type="text"
-          name="component"
-          value={@component_filter}
-          placeholder="Filter component_ref…"
+          name="entry"
+          value={@entry_filter}
+          placeholder="Filter by entry…"
           class="bg-gray-800 text-gray-300 text-sm rounded-md border-gray-700 px-3 py-1.5 placeholder-gray-500 w-64"
           phx-debounce="300"
         />
@@ -271,7 +271,7 @@ defmodule PrismWeb.EnforcementsLive do
       <.live_error :if={!@loading && @error} message={@error} />
       <.live_empty
         :if={!@loading && !@error && @logs == []}
-        message="No enforcement decisions yet. They'll appear here as components run."
+        message="No enforcement decisions yet. They'll appear here as reagents run."
       />
 
       <div
@@ -291,7 +291,7 @@ defmodule PrismWeb.EnforcementsLive do
                 Decision
               </th>
               <th class="w-[24%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
-                Component
+                Entry
               </th>
               <th class="w-[36%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
                 Reason
@@ -331,7 +331,7 @@ defmodule PrismWeb.EnforcementsLive do
                   <.status_indicator status={decision_status(f(log, :decision))} />
                 </td>
                 <td class="px-4 py-2 text-sm text-gray-300 font-mono text-xs truncate">
-                  {f(log, :component_ref) || "—"}
+                  {f(log, :entry_ref) || "—"}
                 </td>
                 <td class="px-4 py-2 text-xs text-gray-400 italic">
                   {truncate(f(log, :decision_reason), 60)}

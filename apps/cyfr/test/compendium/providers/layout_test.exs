@@ -47,14 +47,14 @@ defmodule Compendium.Providers.LayoutTest do
   end
 
   @vault %{
-    "tincture" => "tincture:local.vault",
+    "tincture" => "t:local.vault",
     "placement" => "window",
     "order" => 0,
     "geometry" => %{"x" => 1000, "y" => 500, "w" => 3000, "h" => 6000},
     "minimised" => false
   }
   @never_installed %{
-    "tincture" => "tincture:acme.never-installed",
+    "tincture" => "t:acme.never-installed",
     "placement" => "tile",
     "order" => 1,
     "side" => "right",
@@ -65,16 +65,16 @@ defmodule Compendium.Providers.LayoutTest do
   # Two canvases: `main` on `canvas`, opening the vault as a window and a
   # tincture nobody installed as a minimised tile on the desk; and
   # `notes`, opening nothing.
-  defp document(canvas \\ "tincture:local.canvas") do
+  defp document(canvas \\ "t:local.canvas") do
     %{
       "version" => 3,
       "canvases" => [
         %{
           "id" => "main",
           "tincture" => canvas,
-          "postures" => %{"desk" => %{"apps" => [@vault, @never_installed]}}
+          "postures" => %{"desk" => %{"tinctures" => [@vault, @never_installed]}}
         },
-        %{"id" => "notes", "tincture" => "tincture:local.notes-canvas", "postures" => %{}}
+        %{"id" => "notes", "tincture" => "t:local.notes-canvas", "postures" => %{}}
       ]
     }
   end
@@ -86,11 +86,11 @@ defmodule Compendium.Providers.LayoutTest do
       "canvases" => [
         %{
           "id" => "main",
-          "tincture" => "tincture:local.canvas",
+          "tincture" => "t:local.canvas",
           "postures" => %{
             "desk" => %{
-              "apps" => [
-                %{"tincture" => "tincture:local.vault", "mode" => "column", "order" => 0}
+              "tinctures" => [
+                %{"tincture" => "t:local.vault", "mode" => "column", "order" => 0}
               ],
               "floating" => []
             }
@@ -144,7 +144,7 @@ defmodule Compendium.Providers.LayoutTest do
       end
     end
 
-    test "the descriptions name canvases, apps and placements, never the desktop or floating" do
+    test "the descriptions name canvases, tinctures and placements, never apps, the desktop or floating" do
       [tool] = Layout.tools()
 
       described =
@@ -156,8 +156,11 @@ defmodule Compendium.Providers.LayoutTest do
         ]
         |> Enum.join(" ")
 
-      for word <- ["canvases", "apps", "window", "tile", "full"], do: assert(described =~ word)
-      for word <- ["desktop", "slots", "card", "floating"], do: refute(described =~ word)
+      for word <- ["canvases", "tinctures", "window", "tile", "full"],
+          do: assert(described =~ word)
+
+      for word <- ["desktop", "slots", "card", "floating", ~r/\bapps?\b/],
+          do: refute(described =~ word)
     end
 
     test "the provider is rostered, so the gate serves it" do
@@ -180,7 +183,7 @@ defmodule Compendium.Providers.LayoutTest do
               %{
                 posture: "hand",
                 arrangement: [
-                  %{"id" => "main", "tincture" => "tincture:local.canvas", "apps" => []}
+                  %{"id" => "main", "tincture" => "t:local.canvas", "tinctures" => []}
                 ]
               }} = get(ctx, %{"posture" => "hand"})
     end
@@ -193,17 +196,17 @@ defmodule Compendium.Providers.LayoutTest do
 
       assert main == %{
                "id" => "main",
-               "tincture" => "tincture:local.canvas",
-               "apps" => [@vault, @never_installed]
+               "tincture" => "t:local.canvas",
+               "tinctures" => [@vault, @never_installed]
              }
 
       assert notes == %{
                "id" => "notes",
-               "tincture" => "tincture:local.notes-canvas",
-               "apps" => []
+               "tincture" => "t:local.notes-canvas",
+               "tinctures" => []
              }
 
-      assert {:ok, %{arrangement: [%{"apps" => []}, %{"apps" => []}]}} =
+      assert {:ok, %{arrangement: [%{"tinctures" => []}, %{"tinctures" => []}]}} =
                get(ctx, %{"posture" => "hand"})
 
       assert {:error, {:invalid_argument, _}} = get(ctx, %{"posture" => "wall"})
@@ -222,14 +225,14 @@ defmodule Compendium.Providers.LayoutTest do
 
       # A tincture nobody installed is kept.
       assert Enum.any?(
-               hd(answer.arrangement)["apps"],
-               &(&1["tincture"] == "tincture:acme.never-installed")
+               hd(answer.arrangement)["tinctures"],
+               &(&1["tincture"] == "t:acme.never-installed")
              )
 
       assert {:ok,
               %{
                 revision: 1,
-                arrangement: [%{id: "main", tincture: "tincture:local.canvas"}, %{id: "notes"}]
+                arrangement: [%{id: "main", tincture: "t:local.canvas"}, %{id: "notes"}]
               } = read} = Compendium.layout(ctx, "desk")
 
       assert %Prima.Layout{} = read.document
@@ -237,24 +240,24 @@ defmodule Compendium.Providers.LayoutTest do
 
     test "an edit over a newer revision is refused and changes nothing", %{ctx: ctx} do
       {:ok, %{revision: 1}} = edit(ctx, document(), 0)
-      {:ok, %{revision: 2}} = edit(ctx, document("tincture:local.second"), 1)
+      {:ok, %{revision: 2}} = edit(ctx, document("t:local.second"), 1)
 
-      assert {:error, {:conflict, sentence}} = edit(ctx, document("tincture:local.late"), 1)
+      assert {:error, {:conflict, sentence}} = edit(ctx, document("t:local.late"), 1)
       assert sentence =~ "revision 1"
-      assert {:error, {:conflict, _}} = edit(ctx, document("tincture:local.late"), 0)
+      assert {:error, {:conflict, _}} = edit(ctx, document("t:local.late"), 0)
 
-      assert {:ok, %{revision: 2, arrangement: [%{"tincture" => "tincture:local.second"} | _]}} =
+      assert {:ok, %{revision: 2, arrangement: [%{"tincture" => "t:local.second"} | _]}} =
                get(ctx, %{"posture" => "desk"})
     end
 
     test "a layout can only arrange: an operation, a stream or another version's document is refused",
          %{ctx: ctx} do
-      [app | _] = hd(document()["canvases"])["postures"]["desk"]["apps"]
+      [app | _] = hd(document()["canvases"])["postures"]["desk"]["tinctures"]
 
       with_action =
         update_in(document(), ["canvases"], fn [main | rest] ->
           [
-            put_in(main, ["postures", "desk", "apps"], [Map.put(app, "action", "vault.list")])
+            put_in(main, ["postures", "desk", "tinctures"], [Map.put(app, "action", "vault.list")])
             | rest
           ]
         end)
@@ -289,7 +292,7 @@ defmodule Compendium.Providers.LayoutTest do
                  digest: Prima.Layout.digest(default),
                  shipped_default: true,
                  arrangement: [
-                   %{"id" => "main", "tincture" => "tincture:local.canvas", "apps" => []}
+                   %{"id" => "main", "tincture" => "t:local.canvas", "tinctures" => []}
                  ]
                }
 
@@ -353,7 +356,7 @@ defmodule Compendium.Providers.LayoutTest do
         revision: 1
       }
 
-      {:error, {:conflict, _}} = edit(ctx, document("tincture:local.late"), 0)
+      {:error, {:conflict, _}} = edit(ctx, document("t:local.late"), 0)
       refute_receive %Cyfr.Bus.LayoutPublished{}, 50
 
       {:ok, %{revision: 1}} = edit(other, document(), 0)
@@ -364,15 +367,15 @@ defmodule Compendium.Providers.LayoutTest do
 
     test "each person arranges their own", %{ctx: ctx} do
       other = person_ctx()
-      {:ok, %{revision: 1}} = edit(ctx, document("tincture:local.mine"), 0)
+      {:ok, %{revision: 1}} = edit(ctx, document("t:local.mine"), 0)
 
       assert {:ok, %{shipped_default: true, revision: 0}} = get(other)
-      assert {:ok, %{revision: 1}} = edit(other, document("tincture:local.theirs"), 0)
+      assert {:ok, %{revision: 1}} = edit(other, document("t:local.theirs"), 0)
 
-      assert {:ok, %{arrangement: [%{tincture: "tincture:local.mine"} | _]}} =
+      assert {:ok, %{arrangement: [%{tincture: "t:local.mine"} | _]}} =
                Compendium.layout(ctx, "desk")
 
-      assert {:ok, %{arrangement: [%{tincture: "tincture:local.theirs"} | _]}} =
+      assert {:ok, %{arrangement: [%{tincture: "t:local.theirs"} | _]}} =
                Compendium.layout(other, "desk")
     end
   end

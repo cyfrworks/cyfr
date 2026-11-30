@@ -51,10 +51,10 @@ defmodule Sanctum.Consent.Normalize do
       end
     else
       {:ok, _other} ->
-        {:error, {tag, key, "must be a component ref string"}}
+        {:error, {tag, key, "must be a ref string"}}
 
       {:error, reason} ->
-        {:error, {tag, key, "is not a valid component ref: #{reason}"}}
+        {:error, {tag, key, "is not a valid ref: #{reason}"}}
     end
   end
 
@@ -376,7 +376,7 @@ defmodule Sanctum.Consent.Normalize do
         end)
 
       _other ->
-        {:error, {tag, key, "must be a map from consent-graph component to its narrowing"}}
+        {:error, {tag, key, "must be a map from consent-graph node to its narrowing"}}
     end
   end
 
@@ -386,12 +386,12 @@ defmodule Sanctum.Consent.Normalize do
         {:ok, node}
 
       {:error, _} ->
-        {:error, {tag, key, "names a component that is not a name-level component ref"}}
+        {:error, {tag, key, "names a node that is not a name-level ref"}}
     end
   end
 
   defp subset_node_ref(_node, key, tag),
-    do: {:error, {tag, key, "names a component that is not a name-level component ref"}}
+    do: {:error, {tag, key, "names a node that is not a name-level ref"}}
 
   defp subset_record(node, record, tag) when is_map(record) and not is_struct(record) do
     record

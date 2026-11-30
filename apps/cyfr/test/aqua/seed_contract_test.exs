@@ -36,9 +36,8 @@ defmodule Aqua.SeedContractTest do
     browser.screenshot browser.status browser.turn_off browser.type
     build.compile build.toolchains
     canvas.catalog canvas.versions canvas.write
-    component.create component.inspect component.list component.pull component.search
-    component.setup_plan
     crew.ask crew.list
+    entry.create entry.inspect entry.list entry.pull entry.search entry.setup_plan
     execution.logs execution.run
     feed.bind feed.list feed.remove
     files.delete files.edit files.grep files.list files.read files.search files.tree files.write
@@ -113,10 +112,12 @@ defmodule Aqua.SeedContractTest do
     assert dropped == [], "caps name actions no provider serves: #{inspect(dropped)}"
     assert length(granted) == length(caps)
 
+    # A launch is Aqua's own to run (`Aqua.Launch`), never the in-chain
+    # catalog's: the loop hands an `execution.run` to it.
     refused =
       for key <- granted,
           {tool, action} = split(key),
-          not Sanctum.Catalog.chain_reachable?(tool, action),
+          not Aqua.turn_reachable?(tool, action),
           do: key
 
     assert refused == [], "caps grant actions a chain cannot reach: #{inspect(refused)}"
@@ -321,7 +322,7 @@ defmodule Aqua.SeedContractTest do
     # The step's own example: the canvas entry it adds is the write's
     # pinned reference with the version dropped, and the layout takes it,
     # where it refuses the pinned one.
-    [pinned] = Regex.run(~r/`(tincture:[^`]+:[0-9][^`]*)`/, step, capture: :all_but_first)
+    [pinned] = Regex.run(~r/`(t:[^`]+:[0-9][^`]*)`/, step, capture: :all_but_first)
     [entry] = Regex.run(~r/`(\{"id".*?\})`/, step, capture: :all_but_first)
     entry = Jason.decode!(entry)
 
@@ -411,7 +412,7 @@ defmodule Aqua.SeedContractTest do
       if(not MapSet.member?(granted, key), do: "is not in the manifest caps"),
       if(
         match?({:ok, _}, Sanctum.Catalog.get_tool(tool)) and
-          not Sanctum.Catalog.chain_reachable?(tool, action),
+          not Aqua.turn_reachable?(tool, action),
         do: "is not reachable from a chain"
       )
     ]
@@ -448,7 +449,7 @@ defmodule Aqua.SeedContractTest do
   end
 
   # Every `tool.action` key a shipped file holds that names an MCP action:
-  # not the search gate, not a tool the formula serves itself.
+  # not the search gate, not a tool the loop serves itself.
   defp seed_keys do
     for {name, key} <- seed_tools(), mcp_action?(key), do: {name, key}
   end
@@ -482,7 +483,7 @@ defmodule Aqua.SeedContractTest do
     Enum.join([soul_body(), Aqua.Prompt.briefing(true, true, false, true) | scrolls], "\n")
   end
 
-  # `component(action: "search")` is how a body teaches `component.search`.
+  # `entry(action: "search")` is how a body teaches `entry.search`.
   defp taught_form(key) do
     [tool, action] = String.split(key, ".", parts: 2)
     ~s(#{tool}(action: "#{action}")

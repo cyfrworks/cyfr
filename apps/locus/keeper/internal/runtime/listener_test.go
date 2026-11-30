@@ -308,7 +308,7 @@ func TestEveryStartOfTheVectorsIsAnsweredAsItSaysAndOnlyTheAcceptedOneRuns(t *te
 		case change.Input == "number":
 			args["input"] = 1
 		case change.Input == "other":
-			args["input"] = `{"fixture":false}`
+			args["input"] = `{"function":"compute","args":{"input":"other"}}`
 		case change.Assignment == "unread":
 			args["assignment"] = "not a token"
 		case change.Keys == "other_attempt":

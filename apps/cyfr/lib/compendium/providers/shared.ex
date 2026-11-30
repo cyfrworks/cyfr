@@ -85,12 +85,12 @@ defmodule Compendium.Providers.Shared do
 
   # deprecate/yank require a fully-qualified ref (all four fields).
   # Prima.ComponentRef.parse/1 can succeed with version=nil for
-  # `c:alice.foo` (latest); these actions must target a specific version.
+  # `r:alice.foo` (latest); these actions must target a specific version.
   def ensure_fully_qualified(%Prima.ComponentRef{version: nil}),
-    do: {:error, "deprecate/yank require a pinned version, e.g. c:alice.foo:1.0.0"}
+    do: {:error, "deprecate/yank require a pinned version, e.g. r:alice.foo:1.0.0"}
 
   def ensure_fully_qualified(%Prima.ComponentRef{version: ""}),
-    do: {:error, "deprecate/yank require a pinned version, e.g. c:alice.foo:1.0.0"}
+    do: {:error, "deprecate/yank require a pinned version, e.g. r:alice.foo:1.0.0"}
 
   def ensure_fully_qualified(%Prima.ComponentRef{}), do: :ok
 end

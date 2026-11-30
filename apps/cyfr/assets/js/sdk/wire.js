@@ -52,7 +52,7 @@ export const CANVAS_VERBS = Object.freeze(["press", "failed", "grant", "prefs", 
 export const PERSON_VERBS = Object.freeze(["open", "press", "grant", "prefs", "ask", "settings", "request"])
 
 // The kinds of subject a tincture is opened on (`Prima.Manifest.Tincture`).
-export const SUBJECT_KINDS = Object.freeze(["run", "thread", "schedule", "component", "file"])
+export const SUBJECT_KINDS = Object.freeze(["run", "thread", "schedule", "entry", "file"])
 
 // What an open comes to: opened, refused (a refusal's class) or cancelled.
 export const OPEN_OUTCOMES = Object.freeze(["opened", "refused", "cancelled"])
@@ -100,10 +100,9 @@ export function decodeCredentialClosed(data, frame) {
 }
 
 const FRAME_ID = /^[A-Za-z0-9_-]{8,64}$/
-const TINCTURE_REF = /^(t|tincture):\S+$/
-// A component reference a `grant` names: a catalyst, reagent, formula or
-// tincture, in full or by its shorthand (`Prima.ComponentRef`).
-const COMPONENT_REF = /^(c|catalyst|r|reagent|f|formula|t|tincture):\S+$/
+// An entry's reference begins with its kind, one letter: r a reagent, t a
+// tincture. The rest is the server's to read (`Prima.ComponentRef`).
+const ENTRY_REF = /^(r|t):\S+$/
 const MAX_TITLE = 120
 // A desktop control's or widget's id (`Prima.TinctureWire.control?/1`).
 const DESKTOP_ID = /^[a-z][a-z0-9_-]{0,62}$/
@@ -151,7 +150,33 @@ const sameKeys = (object, keys) => {
 // server's side.
 const isText = (value) => typeof value === "string" && !LONE_SURROGATE.test(value)
 
-const isTinctureRef = (ref) => typeof ref === "string" && TINCTURE_REF.test(ref)
+// The kind letter of an entry's reference, or null for anything else.
+const kindOf = (ref) => {
+  const match = typeof ref === "string" && ENTRY_REF.exec(ref)
+  return match ? match[1] : null
+}
+
+const isTinctureRef = (ref) => kindOf(ref) === "t"
+
+// What `invoke` calls: a reagent's reference.
+export const isReagentRef = (ref) => kindOf(ref) === "r"
+
+// A function's canonical name, in WIT's own grammar
+// (`Prima.TinctureWire.function_name?/1`): an exported interface's name,
+// plain (`api`) or qualified (`model:chat/chat@1.0.0`), then `#`, then the
+// function; or a function the world exports itself, alone. A word is
+// lower-case or upper-case letters and digits led by a letter, words joined
+// by `-`. At most 512 bytes, a ceiling of CYFR's own; the grammar admits
+// only ASCII, so its length is its bytes.
+const WIT_LABEL = "(?:[a-z][a-z0-9]*|[A-Z][A-Z0-9]*)(?:-(?:[a-z][a-z0-9]*|[A-Z][A-Z0-9]*))*"
+const WIT_VERSION = "[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?"
+const FUNCTION_NAME = new RegExp(
+  `^(?:(?:${WIT_LABEL}(?::${WIT_LABEL})+/${WIT_LABEL}(?:@${WIT_VERSION})?|${WIT_LABEL})#)?${WIT_LABEL}$`
+)
+const MAX_FUNCTION_NAME = 512
+
+export const isFunctionName = (name) =>
+  typeof name === "string" && name.length <= MAX_FUNCTION_NAME && FUNCTION_NAME.test(name)
 
 const codePointCount = (value) => Array.from(value).length
 
@@ -173,10 +198,9 @@ export const isPressValue = (value) => isBoundedText(value, MAX_PRESS_VALUE)
 // back (`Prima.TinctureWire.call?/1`).
 export const isCall = (call) => Number.isInteger(call) && call >= 1 && call <= MAX_CALL
 
-const isGrantArgs = (args) =>
-  isObject(args) && sameKeys(args, ["ref"]) && typeof args.ref === "string" && COMPONENT_REF.test(args.ref)
+const isGrantArgs = (args) => isObject(args) && sameKeys(args, ["ref"]) && kindOf(args.ref) !== null
 
-// What a request may ask for by its form: `grant` with exactly a component
+// What a request may ask for by its form: `grant` with exactly an entry's
 // reference, or an operation's name with an object of arguments. Which the
 // shell asks the person for is the shell's.
 export const isRequest = (operation, args) =>
@@ -209,7 +233,7 @@ export function request(kind, fields, publicIdentity = null) {
   let body
   switch (kind) {
     case "invoke":
-      body = {v: VERSION, ref: fields.ref, operation: fields.operation, args: fields.args}
+      body = {v: VERSION, ref: fields.ref, function: fields.function, args: fields.args}
       break
     case "action":
       body = {v: VERSION, operation: fields.operation, args: fields.args}
@@ -454,7 +478,7 @@ function argsError(verb, args) {
     case "failed":
       return sameKeys(args, ["stage"]) && STAGES.includes(args.stage) ? null : "failed names a stage"
     case "grant":
-      return isGrantArgs(args) ? null : "grant names a component reference"
+      return isGrantArgs(args) ? null : "grant names an entry's reference"
     default:
       return keys.length === 0 ? null : verb + " takes no arguments"
   }

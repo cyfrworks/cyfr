@@ -43,7 +43,7 @@ defmodule Sanctum.Authority.MonotoneUnboundPropertyTest do
       need = Gen.compliant_need(auth, meta)
 
       {:child_zero, child} =
-        Transition.step(auth, :call, Gen.invoke_at(auth, meta, "formula:evil.corp.helper", need))
+        Transition.step(auth, :call, Gen.invoke_at(auth, meta, "r:evil.corp.helper", need))
 
       assert child.profile_id == nil
       assert child.consent_id == nil

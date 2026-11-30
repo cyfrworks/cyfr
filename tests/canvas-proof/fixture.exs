@@ -15,21 +15,24 @@
 # do from a browser and a run would otherwise do, and starts no execution:
 #
 #   source TOKEN NAME
-#       The feed source `catalyst:local.NAME` at 1.0.0, published through
-#       `Compendium.Registry.publish_bytes/4` as the suite's catalyst guest
-#       (apps/cyfr/test/support/test_wasm/guests/), whose answer,
-#       `{"ran":true}`, is no feed envelope, so a fire's result is refused
-#       and a feed's result is only ever one the fixture accepts. Its
-#       manifest's `results` declares the shape of each operation's data:
-#       `quote`, a symbol's price and its candles. Beside it, its owner
-#       profile, active, and its head consent, minted through Arca's one
-#       profile mint as a person's grant leaves one. Answers the reference
-#       and the profile id.
+#       The feed source `r:local.NAME` at 1.0.0, published through
+#       `Compendium.Registry.publish_bytes/4` as the suite's reagent guest
+#       (apps/cyfr/test/support/test_wasm/guests/reagent.wasm, with its WIT
+#       folder guests/wit/reagent/ as the unit's `wit/`, as
+#       `Cyfr.Test.Guests.unit_files(:reagent)` reads it in the suite), whose
+#       one function,
+#       `api#run`, answers `{"ran": true}`, which is outside the feed's
+#       result shape, so a fire's result is refused and a feed's result is
+#       only ever one the fixture accepts. Its manifest's `results` declares
+#       the shape of `api#run`'s result: a symbol's price and its candles.
+#       Beside it, its owner profile, active, and its head consent, minted
+#       through Arca's one profile mint as a person's grant leaves one.
+#       Answers the reference and the profile id.
 #
 #   ungranted TOKEN NAME
-#       `catalyst:local.NAME` at 1.0.0, the suite's catalyst guest published
-#       as `source` publishes it, with no profile: a component installed and
-#       not granted, which no frame opens, for the markets canvas's grant
+#       `r:local.NAME` at 1.0.0, the suite's reagent guest published as
+#       `source` publishes it, with no profile: a reagent installed and not
+#       granted, which no frame opens, for the markets canvas's grant
 #       control to ask for. Answers the reference.
 #
 #   schedule TOKEN NAME
@@ -57,9 +60,9 @@
 #   accept TOKEN BINDING DATA_JSON
 #       A fixed result accepted for the feed BINDING through the accept
 #       path a fire takes once its run answered: the member slot read, the
-#       feed's next seq claimed (`Arca.CronSchedule.claim_feed_seq/2`), the
-#       envelope `{"status": 200, "data": DATA}` accepted under both
-#       (`Opus.Feeds.accept/5`), and the envelope the committed accept
+#       feed's next seq claimed (`Arca.CronSchedule.claim_feed_seq/2`),
+#       DATA, the function's result as a run answers it, accepted under
+#       both (`Opus.Feeds.accept/5`), and the envelope the committed accept
 #       answered published on the athanor's feeds topic. No run executes:
 #       the result is DATA as given. Answers the accepted revision and its
 #       time, never the result.
@@ -168,6 +171,32 @@ fn args ->
     "required" => ["symbol", "price", "at"]
   }
 
+  # The suite's reagent guest published as NAME with `manifest`: its
+  # WebAssembly binary and its WIT folder, which registration reads beside
+  # the binary as the unit's `wit/`. The release has no test support
+  # modules, so the folder is read here as `Cyfr.Test.Guests` reads it.
+  publish_guest = fn ctx, name, manifest ->
+    guests = Path.expand("../../apps/cyfr/test/support/test_wasm/guests", __DIR__)
+    wit_root = Path.join(guests, "wit/reagent")
+
+    wit =
+      for file <- Path.wildcard(Path.join(wit_root, "**/*.wit")),
+          do: {["wit" | Path.split(Path.relative_to(file, wit_root))], File.read!(file)}
+
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        File.read!(Path.join(guests, "reagent.wasm")),
+        %{
+          name: name,
+          version: manifest["version"],
+          publisher: "local",
+          manifest: Jason.encode!(manifest)
+        },
+        unit_files: wit
+      )
+  end
+
   # The page an ordinary vanilla canvas serves: its head carries only its
   # own title (the controller puts the `<base>` and the SDK script first),
   # its body an empty `#root` the page's module fills, and its one module.
@@ -180,13 +209,14 @@ fn args ->
 
   # Each written canvas's module, by the kind `write` is asked for. The
   # version a page draws is read from its own served path.
-  version_from_url = ~S|const version = new URL(import.meta.url).pathname.split("/").filter(Boolean).slice(-2)[0]|
+  version_from_url =
+    ~S|const version = new URL(import.meta.url).pathname.split("/").filter(Boolean).slice(-2)[0]|
 
   modules = %{
     "markets" => ~S"""
     // A written canvas on the vanilla template: it reads the feed `candles`
     // and draws its candles as its own SVG, and presses the feed's refresh
-    // action from a button the person clicks, and asks for a component's
+    // action from a button the person clicks, and asks for a reagent's
     // grant from another. `window.__canvas` offers the presses and the
     // grant the activation and grant steps drive from a timer, so one can
     // leave with no person input, and the self-focus it records.
@@ -214,7 +244,7 @@ fn args ->
       press()
     })
     document.getElementById("later").addEventListener("click", () => setTimeout(() => press(), 8000))
-    const grant = () => cyfr.grant("catalyst:local.grant-target")
+    const grant = () => cyfr.grant("r:local.grant-target")
     document.getElementById("grant").addEventListener("click", () => grant())
 
     // The request step names the schedule; each request's id and decision
@@ -398,8 +428,7 @@ fn args ->
   accept_fixed = fn ctx, binding, seq, slot, data ->
     actor = Sanctum.Context.actor(ctx)
 
-    {:ok, envelope} =
-      Opus.Feeds.accept(ctx, binding, seq, %{"status" => 200, "data" => data}, slot)
+    {:ok, envelope} = Opus.Feeds.accept(ctx, binding, seq, data, slot)
 
     :ok =
       Cyfr.Bus.broadcast(
@@ -415,32 +444,16 @@ fn args ->
     ["source", token, name] ->
       ctx = establish.(token)
       version = "1.0.0"
-      reference = Prima.ComponentRef.build("catalyst", "local", name)
+      reference = Prima.ComponentRef.build("r", "local", name)
 
-      manifest =
-        Jason.encode!(%{
-          "name" => name,
-          "type" => "catalyst",
-          "version" => version,
-          "publisher" => "local",
-          "description" =>
-            "The canvas proof's feed source: it declares its results and answers none.",
-          "results" => %{"quote" => candle_shape}
-        })
-
-      wasm =
-        File.read!(
-          Path.expand("../../apps/cyfr/test/support/test_wasm/guests/catalyst.wasm", __DIR__)
-        )
-
-      {:ok, _component} =
-        Compendium.Registry.publish_bytes(ctx, wasm, %{
-          name: name,
-          version: version,
-          type: "catalyst",
-          publisher: "local",
-          manifest: manifest
-        })
+      publish_guest.(ctx, name, %{
+        "name" => name,
+        "version" => version,
+        "publisher" => "local",
+        "description" =>
+          "The canvas proof's feed source: it declares its result's shape and answers none.",
+        "results" => %{"api#run" => candle_shape}
+      })
 
       profile_id = Prima.UUID7.generate_id("prof")
       policy = ~s({"canonical":"jcs-1","nodes":{}})
@@ -477,28 +490,14 @@ fn args ->
     ["ungranted", token, name] ->
       ctx = establish.(token)
 
-      wasm =
-        File.read!(
-          Path.expand("../../apps/cyfr/test/support/test_wasm/guests/catalyst.wasm", __DIR__)
-        )
+      publish_guest.(ctx, name, %{
+        "name" => name,
+        "version" => "1.0.0",
+        "publisher" => "local",
+        "description" => "The canvas proof's reagent a canvas asks a grant for."
+      })
 
-      {:ok, _component} =
-        Compendium.Registry.publish_bytes(ctx, wasm, %{
-          name: name,
-          version: "1.0.0",
-          type: "catalyst",
-          publisher: "local",
-          manifest:
-            Jason.encode!(%{
-              "name" => name,
-              "type" => "catalyst",
-              "version" => "1.0.0",
-              "publisher" => "local",
-              "description" => "The canvas proof's component a canvas asks a grant for."
-            })
-        })
-
-      answer.(%{reference: Prima.ComponentRef.build("catalyst", "local", name)})
+      answer.(%{reference: Prima.ComponentRef.build("r", "local", name)})
 
     ["schedule", token, name] ->
       ctx = establish.(token)
@@ -510,8 +509,8 @@ fn args ->
           athanor_id: ctx.athanor_id,
           name: name,
           cron_expression: "0 3 * * *",
-          reference: "reagent:local.#{name}",
-          resolved_reference: "reagent:local.#{name}:1.0.0",
+          reference: "r:local.#{name}",
+          resolved_reference: "r:local.#{name}:1.0.0",
           profile_id: "prof-#{name}",
           next_run_at: DateTime.add(DateTime.utc_now(), 86_400, :second),
           cap: 0
@@ -572,7 +571,7 @@ fn args ->
       {:ok, revision} =
         Compendium.tincture_grant_revision(
           ctx,
-          Prima.ComponentRef.build("tincture", parsed.namespace, parsed.name, parsed.version)
+          Prima.ComponentRef.build("t", parsed.namespace, parsed.name, parsed.version)
         )
 
       frame_id = "frm_" <> Base.url_encode64(:crypto.strong_rand_bytes(15), padding: false)

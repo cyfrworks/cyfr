@@ -50,7 +50,7 @@ defmodule Cyfr.RetentionStagedRevisionsTest do
     {:ok,
      ctx: ctx,
      actor: Sanctum.Context.actor(ctx),
-     unit: ["components", "catalysts", "local", name, "1.0.0"]}
+     unit: Compendium.ComponentPath.version_dir("r", "local", name, "1.0.0")}
   end
 
   # A whole revision no row names, begun `days` ago by its name's own time,

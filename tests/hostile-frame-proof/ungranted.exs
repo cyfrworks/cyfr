@@ -33,7 +33,7 @@ fn [user_id, name] ->
       %{
         id: profile_id,
         athanor_id: ctx.athanor_id,
-        source_ref: "tincture:local." <> name,
+        source_ref: "t:local." <> name,
         kind: "owner",
         label: "default",
         status: "needs_consent"

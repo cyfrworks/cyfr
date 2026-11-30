@@ -13,7 +13,7 @@ defmodule Opus.Attempt do
   in `Opus.Attempt.Registry` and supervised by
   `Opus.Attempt.Supervisor`. The process that opens it is its waiter
   (`Opus.Dispatch`, which waits for its answer) until it hands the attempt
-  to the runner that claimed it (`hand_over/1`), as a formula's child run
+  to the runner that claimed it (`hand_over/1`), as a reagent's child run
   in its parent's runner is handed over. It holds:
 
   - the close state (`Opus.Close`): the admitted row, the
@@ -33,9 +33,7 @@ defmodule Opus.Attempt do
     and its limits;
   - what its guest's children and catalog tools are decided under
     (`Opus.Host.Children`): the run's authority, its root, the
-    declared needs and activation digest the resolver gave its component,
-    and the delegation roster its admitted input carries
-    (`Opus.Delegation`);
+    declared needs and activation digest the resolver gave its reagent;
   - what its assignment is signed from, so a child admitted under a key
     its runner minted is handed to that runner again (`admitted/2`);
   - the worker service the run is dispatched to (its
@@ -265,7 +263,6 @@ defmodule Opus.Attempt do
                 :run_deadline,
                 :release_digest,
                 declared_needs: [],
-                roster: [],
                 held_invoke: nil,
                 runner_killed: false,
                 ended_seen: false,
@@ -301,9 +298,8 @@ defmodule Opus.Attempt do
   component's reference, its root, the admission decision
   its row was started under (`call_id`, the parent call of every call its
   guest makes; nil when none was recorded), the declared needs and
-  activation digest the resolver gave its component, the delegation
-  roster its admitted input carries, the endpoint of the worker service it
-  runs on, its subtree deadline and its node's limits.
+  activation digest the resolver gave its reagent, the endpoint of the
+  worker service it runs on, its subtree deadline and its node's limits.
   """
   @type chain :: %{
           ctx: Context.t(),
@@ -314,7 +310,6 @@ defmodule Opus.Attempt do
           call_id: String.t() | nil,
           declared_needs: [String.t()],
           activation_digest: String.t() | nil,
-          roster: [map()],
           worker: Prima.WorkerAPI.endpoint(),
           deadline: non_neg_integer() | nil,
           limits: Prima.Limits.t()
@@ -322,7 +317,7 @@ defmodule Opus.Attempt do
 
   @typedoc """
   What a run's ask is decided under (`Opus.Host.Question`): the context
-  its calls run in, its execution, attempt and root, its component's
+  its calls run in, its execution, attempt and root, its reagent's
   reference and the release digest admitted for it, its deadline, fixed when
   the attempt answered its runner's attach, and its record as admitted,
   which names its caller (`Opus.Record.caller/1`). With the ask's texts, also
@@ -361,8 +356,7 @@ defmodule Opus.Attempt do
   default the execution's), `:root_execution_id` (default the execution's),
   `:call_id` (the admission decision the row was started under, as the row
   records it), `:declared_needs` (default `[]`) and `:activation_digest` (the
-  resolver's, for its guest's children), `:roster` (the delegation roster
-  of its admitted input, default `[]`), `:step_spans`, `:service_id` and
+  resolver's, for its guest's children), `:step_spans`, `:service_id` and
   `:boot_id` (the id and the boot of that worker service), `:deadline` (the
   run's subtree deadline in Unix ms, which caps its children's), `:digest` (the digest of the
   component's artifact, which the runner fetches), `:release_digest` (the
@@ -531,8 +525,9 @@ defmodule Opus.Attempt do
   not have been
   presented before, and the attempt row must still be held by it
   (`Arca.ExecutionAttempts.held?/4`). A caller that fails the first two is
-  `:lost`; a row no longer held is `:lost` and stops the attempt; a store
-  that cannot answer is `:unavailable`.
+  `:lost`; a row no longer held stops the attempt and is `:ended` when
+  another write ended it under the caller's claim (`ended?/1`), else
+  `:lost`; a store that cannot answer is `:unavailable`.
 
   - `:chain` answers what the run's guest's children and catalog tools are
     decided under (`t:chain/0`). Before it does, the row must also be live
@@ -574,20 +569,25 @@ defmodule Opus.Attempt do
   - `{:storage, op, args}`, `{:fetch_artifact, digest}` and
     `{:record_denial, denial}` run as `Opus.Host.Storage.run/2`
     answers them, in the attempt's context, under its edge and limits, for
-    its component. A storage write records its intent, runs the store call
+    its reagent. A storage write records its intent, runs the store call
     outside any transaction and settles the intent against the same hold
     (`Arca.ExecutionAttempts.while_held/6`): one the attempt does not hold
-    its row for is `:lost`, touches nothing and stops the attempt, and one
-    whose hold ended while the store call was in flight, or whose store
-    could not say what it did, is `storage_uncertain` to the guest —
-    never answered as written and never as refused.
+    its row for is answered as a row no longer held is, touches nothing
+    and stops the attempt, and one whose hold ended while the store call
+    was in flight, or whose store could not say what it did, is
+    `:unanswered`: never answered as written and never as refused, so the
+    guest meets `cyfr:host`'s own `uncertain`.
 
   An outcome or delta naming another attempt than the caller's is refused
   without closing anything.
   """
   @spec call(String.t(), caller(), op()) :: term()
   def call(execution_id, caller, op) when is_binary(execution_id) and is_map(caller) do
-    call(execution_id, {:call, caller, op})
+    GenServer.call(via(execution_id), {:call, caller, op}, :infinity)
+  catch
+    # No process holds the attempt here: its row ended under the caller's
+    # claim (`ended?/1`), or the claim is gone.
+    :exit, _reason -> {:error, gone(caller)}
   end
 
   @typedoc """
@@ -608,6 +608,38 @@ defmodule Opus.Attempt do
           optional(:refusal) => String.t() | nil,
           optional(:memory) => Prima.HostAPI.memory_end()
         }
+
+  @terminal_attempt_states Prima.ExecutionState.terminal_attempt_states()
+
+  @doc """
+  Whether another write already ended the attempt a host call's verified
+  header names while its runner held it: the attempt's row is terminal
+  (`Prima.ExecutionState.terminal_attempt_states/0`: a cancel, a lapse,
+  its parent's close, or its own close), at the header's fence and claimed
+  by the header's runner. `false` when the claim is gone (another fence,
+  another runner, no such row) or the row still runs; `:unavailable` when
+  the store cannot answer. The HostAPI answers such a call `ended`
+  (`Prima.HostAPI`), and `lost` only when the claim is gone.
+  """
+  @spec ended?(%{
+          required(:athanor_id) => String.t(),
+          required(:attempt) => String.t(),
+          required(:fence) => pos_integer(),
+          required(:runner) => String.t(),
+          optional(atom()) => term()
+        }) :: boolean() | :unavailable
+  def ended?(%{athanor_id: athanor_id, attempt: attempt, fence: fence, runner: runner}) do
+    case Arca.ExecutionAttempts.get(Prima.Actor.in_athanor(athanor_id), attempt) do
+      %{state: state, fence: ^fence, claimed_by: ^runner} ->
+        state in @terminal_attempt_states
+
+      {:error, _reason} ->
+        :unavailable
+
+      _gone ->
+        false
+    end
+  end
 
   @doc """
   What the attempt of `execution_id` was admitted with, for the runner
@@ -752,7 +784,6 @@ defmodule Opus.Attempt do
       declared_needs: Keyword.get(opts, :declared_needs, []),
       activation_digest: Keyword.get(opts, :activation_digest),
       release_digest: Keyword.get(opts, :release_digest),
-      roster: Keyword.get(opts, :roster, []),
       worker: Keyword.fetch!(opts, :worker),
       service_id: Keyword.get(opts, :service_id),
       boot_id: Keyword.get(opts, :boot_id),
@@ -915,7 +946,7 @@ defmodule Opus.Attempt do
           :ok when state.claimed_by == caller.runner -> {:reply, {:ok, state.secrets}, state}
           :ok -> unseal(state, caller)
           :unavailable -> {:reply, {:error, :unavailable}, state}
-          _lost -> {:stop, :normal, {:error, :lost}, release_holds(state)}
+          _gone -> {:stop, :normal, {:error, gone(caller)}, release_holds(state)}
         end
     end
   end
@@ -926,11 +957,21 @@ defmodule Opus.Attempt do
       case held(noted, caller, op) do
         :ok -> run(op, noted)
         :ending -> {:reply, {:error, :lost}, noted}
-        :gone -> {:stop, :normal, {:error, :lost}, release_holds(noted)}
+        :gone -> {:stop, :normal, {:error, gone(caller)}, release_holds(noted)}
         :unavailable -> {:reply, {:error, :unavailable}, noted}
       end
     else
       :lost -> {:reply, {:error, :lost}, state}
+    end
+  end
+
+  # What a call on a row no longer held answers: `ended` when another
+  # write ended it under the caller's claim (`ended?/1`), else `lost`.
+  defp gone(caller) do
+    case ended?(caller) do
+      true -> :ended
+      false -> :lost
+      :unavailable -> :unavailable
     end
   end
 
@@ -1396,7 +1437,7 @@ defmodule Opus.Attempt do
 
   # One audit entry per field handed to the claiming runner, by its name and
   # never its value, attributed from what this attempt was admitted with:
-  # its athanor and person, execution, attempt, fence, component and
+  # its athanor and person, execution, attempt, fence, reagent and
   # consent, with the runner that claimed it and the worker service it was
   # dispatched to.
   defp audit_dispensed(state, runner, secrets) do
@@ -1418,7 +1459,7 @@ defmodule Opus.Attempt do
       execution_id: state.execution_id,
       attempt: state.attempt,
       fence: state.fence,
-      component_ref: state.component_ref,
+      entry_ref: state.component_ref,
       consent_id: state.authority.consent_id,
       runner: runner,
       service: state.service_id
@@ -1556,7 +1597,6 @@ defmodule Opus.Attempt do
       call_id: state.call_id,
       declared_needs: state.declared_needs,
       activation_digest: state.activation_digest,
-      roster: state.roster,
       worker: state.worker,
       deadline: state.deadline,
       limits: state.limits
@@ -1651,8 +1691,12 @@ defmodule Opus.Attempt do
   # the bytes come back (`Arca.ExecutionAttempts.while_held/6`).
   defp run(op, state) when elem(op, 0) in [:storage, :fetch_artifact, :record_denial] do
     case Host.Storage.run(op, host_storage(state)) do
-      {:error, :lost} -> {:stop, :normal, {:error, :lost}, release_holds(state)}
-      reply -> {:reply, reply, state}
+      {:error, :lost} ->
+        {:stop, :normal, {:error, gone(audit_identity(state, state.claimed_by))},
+         release_holds(state)}
+
+      reply ->
+        {:reply, reply, state}
     end
   end
 
@@ -1744,9 +1788,9 @@ defmodule Opus.Attempt do
   end
 
   # A close's answer carries the failure as recorded to its runner, which
-  # hands a child's to the formula awaiting it: redacted of credential
+  # hands a child's to the reagent awaiting it: redacted of credential
   # shapes as every sentence a guest is answered is (`Prima.Sanitizer`).
-  # The row keeps the component's own words, masked.
+  # The row keeps the failure's own words, masked.
   defp completed_answer({:ok, %{output: output}}), do: {:ok, output}
 
   defp completed_answer({:error, message}) when is_binary(message),
@@ -1885,7 +1929,7 @@ defmodule Opus.Attempt do
   end
 
   defp take_rate(_state, _bucket),
-    do: rate_refusal("HTTP egress refused: the rate bucket is not this component's")
+    do: rate_refusal("HTTP egress refused: the rate bucket is not this reagent's")
 
   defp rate_refusal(message), do: {:error, {:guest_error, "rate_limited", message}}
 
@@ -1961,7 +2005,7 @@ defmodule Opus.Attempt do
     :telemetry.execute(
       [:cyfr, :opus, :oauth, :token_request],
       %{duration_ms: System.monotonic_time(:millisecond) - start_time},
-      Map.merge(%{component_ref: state.component_ref, provider: provider}, metadata)
+      Map.merge(%{entry_ref: state.component_ref, provider: provider}, metadata)
     )
   end
 

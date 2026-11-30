@@ -1569,10 +1569,10 @@ for spec in \
   'tests/link-proof/hold.go|link-proof-build' \
   'apps/locus/lib/locus/x.ex|' \
   'stray.wasm|test-wasm' \
-  'seed/components/catalysts/local/claude/1.4.3/src/src/chat.rs|js catalysts' \
+  'seed/entries/local/r/openai/2.0.0/src/src/chat.rs|js catalysts' \
   'apps/cyfr/test/support/test_wasm/chat_fixture/chat_fixture.wasm|test-wasm' \
   'apps/prima/lib/prima/cargo_toml.ex|test-wasm builds-launch' \
-  'wit/catalyst/world.wit|test-wasm builds-launch' \
+  'wit/host.wit|test-wasm builds-launch' \
   'config/locus_runtime.exs|' \
   'scripts/locus-island.sh|' \
   'scripts/test-catalysts.sh|catalysts' \
@@ -1594,16 +1594,28 @@ for spec in \
     fail "a change to $path runs a named row: $(grep '^would run' "$S/real-rows.out")"
 done
 
-begin 'the catalysts script tests every crate, stops at the first that fails with its status, and removes only the target folder it made'
+begin 'the catalysts script tests every crate once per feature it declares and a crate of none once plain, stops at the first that fails with its status, naming the crate and its feature, and removes only the target folder it made'
 cats="$S/catalysts"
 mkdir -p "$cats/scripts" "$cats/bin" "$S/catalysts-tmp/kept"
 cp "$ROOT/scripts/test-catalysts.sh" "$cats/scripts/"
-for c in a b; do put "$cats/seed/components/catalysts/local/$c/1.0.0/src/src/chat.rs" '// chat'; done
+put "$cats/seed/entries/local/r/a/1.0.0/src/Cargo.toml" '[package]
+name = "a"
+
+[features]
+one = []
+two = []
+
+[dependencies]'
+put "$cats/seed/entries/local/r/b/1.0.0/src/Cargo.toml" '[package]
+name = "b"'
+
 cat >"$cats/bin/cargo" <<'EOF'
 #!/usr/bin/env bash
-echo "${PWD##*/local/} $*" >>"$CARGO_CALLS"
+echo "${PWD##*/local/r/} $*" >>"$CARGO_CALLS"
 target=${!#}
 mkdir -p "$target" && touch "$target/built"
+# CARGO_FAIL_AT names the one crate that fails; unset, every crate does.
+[ -n "${CARGO_FAIL_AT:-}" ] && [ "${PWD##*/local/r/}" != "$CARGO_FAIL_AT" ] && exit 0
 exit "${CARGO_EXIT:-0}"
 EOF
 chmod +x "$cats/bin/cargo"
@@ -1616,21 +1628,28 @@ catalysts() { # NAME ARGS...: the script with the stand-in cargo; status to $rc
     >"$S/$name.out" 2>"$S/$name.err" || rc=$?
 }
 catalysts cats-pass
-[ "$rc" = 0 ] && [ "$(cut -d' ' -f1 "$S/cargo-calls" | tr '\n' ' ')" = 'a/1.0.0/src b/1.0.0/src ' ] ||
+[ "$rc" = 0 ] && [ "$(sed 's/ --target-dir .*//' "$S/cargo-calls" | tr '\n' ';')" = 'a/1.0.0/src test --lib --locked --quiet --features one;a/1.0.0/src test --lib --locked --quiet --features two;b/1.0.0/src test --lib --locked --quiet;' ] ||
   fail "a passing run exited $rc after: $(tr '\n' ';' <"$S/cargo-calls")"
 [ "$(ls -A "$S/catalysts-tmp")" = kept ] || fail "the passing run left or removed: $(ls -A "$S/catalysts-tmp")"
 CARGO_EXIT=3 catalysts cats-fail
-[ "$rc" = 3 ] && [ "$(wc -l <"$S/cargo-calls")" = 1 ] && grep -qF 'a/1.0.0/src failed' "$S/cats-fail.err" ||
+[ "$rc" = 3 ] && [ "$(wc -l <"$S/cargo-calls")" = 1 ] && grep -qF 'a/1.0.0/src with one failed' "$S/cats-fail.err" ||
   fail "a failing crate gave $rc after: $(tr '\n' ';' <"$S/cargo-calls") $(cat "$S/cats-fail.err")"
 [ "$(ls -A "$S/catalysts-tmp")" = kept ] || fail "the failing run left or removed: $(ls -A "$S/catalysts-tmp")"
 catalysts cats-usage "$S/catalysts-tmp/kept"
 [ "$rc" = 64 ] && [ -d "$S/catalysts-tmp/kept" ] && [ ! -s "$S/cargo-calls" ] || fail "a directory argument gave $rc"
+CARGO_FAIL_AT=b/1.0.0/src CARGO_EXIT=4 catalysts cats-plain-fail
+[ "$rc" = 4 ] && [ "$(wc -l <"$S/cargo-calls")" = 3 ] && [ "$(tail -n 1 "$S/cats-plain-fail.err")" = 'test-catalysts: seed/entries/local/r/b/1.0.0/src failed' ] ||
+  fail "a failing plain crate gave $rc after: $(tr '\n' ';' <"$S/cargo-calls") $(cat "$S/cats-plain-fail.err")"
+mv "$cats/seed/entries" "$cats/seed/kept"
+catalysts cats-none
+[ "$rc" = 1 ] && [ ! -s "$S/cargo-calls" ] && grep -qF 'no reagent crate matched' "$S/cats-none.err" ||
+  fail "no crate gave $rc: $(cat "$S/cats-none.err")"
 
 begin "the Locus island script compiles and tests, in a folder of its own under TMPDIR that it removes alone, an island holding the lock, Locus, the deps, the WIT tree, the fixtures and the release's runtime configuration, and no runner pair or control plane"
 isle="$S/island-repo"
 mkdir -p "$isle/scripts" "$isle/bin" "$S/island-tmp/kept"
 cp "$ROOT/scripts/locus-island.sh" "$isle/scripts/"
-for f in mix.lock apps/prima/mix.exs apps/locus/mix.exs apps/cyfr/mix.exs deps/jason/mix.exs wit/catalyst/world.wit \
+for f in mix.lock apps/prima/mix.exs apps/locus/mix.exs apps/cyfr/mix.exs deps/jason/mix.exs wit/host.wit \
   tests/fixtures/toy_wire.json config/locus_runtime.exs rust-toolchain.toml _build/runner/release/cyfr-runner; do
   put "$isle/$f" "$f"
 done

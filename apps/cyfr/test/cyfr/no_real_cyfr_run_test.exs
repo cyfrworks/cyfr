@@ -163,7 +163,7 @@ defmodule Cyfr.NoRealCyfrRunTest do
     registry = "[::1]:#{port}"
     Env.put_app_env(:sanctum, :private_egress_targets, ["::1"])
     Env.put_app_env(:cyfr, :oci_registry_url, registry)
-    ref = %Compendium.OCI.Reference{registry: registry, repository: "demo/catalysts/example"}
+    ref = %Compendium.OCI.Reference{registry: registry, repository: "demo/r/example"}
 
     assert {:ok, 200, _headers, "local-registry"} =
              Compendium.OCI.Transport.request(nil, :get, "/v2/", ref)
@@ -188,7 +188,7 @@ defmodule Cyfr.NoRealCyfrRunTest do
     Env.put_app_env(:sanctum, :registry_url, registry)
     Env.put_app_env(:cyfr, :registry_url, registry)
     Env.put_app_env(:cyfr, :oci_registry_url, registry)
-    ref = %Compendium.OCI.Reference{registry: registry, repository: "demo/catalysts/example"}
+    ref = %Compendium.OCI.Reference{registry: registry, repository: "demo/r/example"}
 
     assert {:ok, 200, _headers, "local-registry"} =
              Compendium.Registry.Transport.request(

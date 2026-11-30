@@ -1,34 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What a component sees (section 5.3 of the plan): the bindings
-//! `bindgen!` generates from `wit/`, the store's data a run's imports
-//! answer from, and each import. A catalyst gets every import of its world,
-//! a formula its invoke (`formula`) and a reagent none of CYFR's; each gets
-//! WASI p2 with no standard input
-//! or output, arguments, environment, preopened directory, socket or name
-//! lookup (`engine`).
+//! What a reagent sees: the one world `cyfr:host/reagent@1.0.0`
+//! (`wit/host.wit`), its fourteen async imports bound by one `bindgen!`,
+//! the store's data a run's imports answer from, and each import. Beside
+//! them a reagent gets WASI 0.2 with no standard input or output,
+//! arguments, environment, preopened directory, socket or name lookup.
 //!
-//! Each import is the attempt's host calls, as `crate::attempt::Host` makes
-//! them. An import answers its guest in the world's shape, a refusal
-//! included; one that cannot (CYFR's answer to one of its calls nested
-//! past `crate::wire::MAX_DEPTH`) ends the run with an `Ended`, which the
-//! attempt closes with its sentence.
+//! **Async.** Every import is the Component Model's own async: a reagent
+//! awaits several at once, and Wasmtime polls each import's future in the
+//! store's event loop (`crate::engine`). An import touches the store only
+//! inside its accessor's `with`, never across an await. Its first poll,
+//! the code before its first await, runs at the call: there it reads its
+//! arguments against their rooms and takes its permits and its argument's
+//! room (`crate::budget`), or is refused at once. A guest that drops an
+//! unfinished call drops its future at once; what it posted stays in the
+//! relay's entry until that retires, holding its permit and room.
 //!
-//! One limit on what is wiped: a vault value or an OAuth token crosses to
-//! the guest as the plain `String` the generated binding takes, which
-//! Wasmtime lowers into the guest's memory and then frees unwiped, beside
-//! the guest's own copy. The runner's own copies are cleared as they are
-//! dropped (`Run::fields`, `crate::wire::Json`).
+//! **Answers.** An import answers its guest in the world's shape: `error`
+//! is CYFR's alone, refused before anything was done, failed when done or
+//! begun, or uncertain when CYFR's answer was lost. One that cannot answer
+//! (CYFR's answer to one of its calls nested past `crate::wire::MAX_DEPTH`)
+//! ends the run with an `Ended`, which the attempt closes with its
+//! sentence.
+//!
+//! **What is wiped.** The runner's own copies of what a run handles are
+//! cleared as they are dropped (`Run::fields`, `crate::wire::Json`, the
+//! call document and the arguments built from it, `crate::engine`). Two
+//! copies are Wasmtime's own, freed unwiped, which no wiping of the
+//! runner's reaches:
+//! - a disclosed field or an access token crosses to the guest as the
+//!   plain `String` the generated binding takes, which Wasmtime lowers into
+//!   the guest's memory and then frees, beside the guest's own copy;
+//! - the call's arguments, which Wasmtime copies at the call
+//!   (`Func::start_call_concurrent`) and frees once it has lowered them, a
+//!   string among them. Secrets travel through the vault, never in a
+//!   call's arguments.
 
-pub mod emit;
-pub mod formula;
+pub mod ask;
+pub mod clock;
+pub mod events;
 pub mod http;
-pub mod oauth;
-pub mod question;
+pub mod invoke;
+pub mod secrets;
 pub mod storage;
-pub mod stream;
-pub mod vault;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -41,46 +56,37 @@ use zeroize::Zeroizing;
 
 use crate::attempt::Host;
 use crate::authority::Limits;
+use crate::budget::{self, Budget, Permit, Room};
 use crate::host::Outcome;
 
-/// The catalyst world's bindings, every import async and able to end the
-/// run.
-pub mod catalyst {
+/// The world's bindings: every import async, able to end the run.
+pub mod bindings {
     wasmtime::component::bindgen!({
-        path: "../../../wit/catalyst",
-        world: "catalyst",
-        imports: { default: async | trappable },
-        exports: { default: async },
+        path: "../../../wit/host.wit",
+        world: "cyfr:host/reagent",
+        imports: { default: trappable },
     });
 }
 
-/// The formula world's bindings: its invoke, every function async.
-pub mod formula_world {
-    wasmtime::component::bindgen!({
-        path: "../../../wit/formula",
-        world: "formula",
-        imports: { default: async | trappable },
-        exports: { default: async },
-    });
-}
+pub use bindings::cyfr::host::types::{Error, Refusal};
 
-/// The reagent world's bindings: an export and no import of CYFR's.
-pub mod reagent {
-    wasmtime::component::bindgen!({
-        path: "../../../wit/reagent",
-        world: "reagent",
-        exports: { default: async },
-    });
-}
+impl bindings::cyfr::host::types::Host for Guest {}
 
 /// The most tables, elements a table, and instances a run's store holds
-/// beside its one linear memory. Every shipped component instantiates
-/// three core modules with two funcref tables, the larger of 159
-/// elements; these leave room for other toolchains while every table a
-/// run can make holds at most 200,000 elements in all.
+/// beside its one linear memory. Every shipped reagent instantiates three
+/// core modules with two funcref tables, the larger of 159 elements;
+/// these leave room for other toolchains while every table a run can make
+/// holds at most 200,000 elements in all.
 pub const MAX_TABLES: usize = 10;
 pub const MAX_TABLE_ELEMENTS: usize = 20_000;
 pub const MAX_INSTANCES: usize = 10;
+
+/// The most handles a run's store holds (its component-handle cap), and
+/// the most entries of its concurrent table (calls, streams and futures
+/// pending): counts, not bytes. At Wasmtime's defaults one run held
+/// 100,000 pending calls before a clean trap.
+pub const MAX_HANDLES: usize = 1024;
+pub const MAX_PENDING: usize = 1024;
 
 /// A run's end that its imports decided: the attempt closes failed with
 /// this sentence.
@@ -95,23 +101,116 @@ impl std::fmt::Display for Ended {
 
 impl std::error::Error for Ended {}
 
-/// What a run's imports answer from: the attempt's host and what it was
-/// handed when it attached.
+/// What a run's imports answer from: the attempt's host, what it was
+/// handed when it attached, and what the run's imports share while it
+/// runs.
 pub struct Run {
     pub host: Arc<Host>,
-    /// The component's reference, which its events and sentences name.
-    pub component_ref: String,
+    /// The reagent's reference, which its events and sentences name.
+    pub entry_ref: String,
     /// The limits of the node the run stands on.
     pub limits: Limits,
     /// The vault fields attach answered, cleared when the run is dropped.
     pub fields: BTreeMap<String, Zeroizing<String>>,
     /// The fields the edge projects that CYFR attaches and never hands over.
     pub attached: BTreeSet<String>,
-    /// The runner the run is on, which a formula's children run on too.
+    /// The runner the run is on, which its children run on too.
     pub runner: crate::attempt::Runner,
-    /// The `tool.action` names the assignment says its host runs as a
-    /// child rather than the catalog.
-    pub intercepted: Vec<String>,
+    /// The run's permits and rooms.
+    pub budget: Arc<Budget>,
+    /// The number of the run's last ask.
+    pub asks: std::sync::atomic::AtomicU64,
+    /// Whether a sleep of the run is pending.
+    pub sleeping: std::sync::atomic::AtomicBool,
+    /// The redirects the run received that its guest has not followed.
+    pub hops: std::sync::Mutex<std::collections::VecDeque<http::Hop>>,
+    /// The run's events, one batch in flight.
+    pub events: events::Queue,
+    /// The run's one opening: an answer that arrives at its import is
+    /// opened and read under it, one at a time (`crate::budget`).
+    pub opening: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Run {
+    /// A post's permit (a fetch's too when `fetch`) and its argument's
+    /// room of `argument` bytes, taken now: what an import takes in its
+    /// first poll, or the refusal its guest is answered.
+    pub fn ticket(&self, fetch: bool, argument: u64) -> Result<Ticket, Error> {
+        let permit = self.budget.permit(fetch).map_err(refused_by)?;
+        let room = self.budget.room(argument).map_err(refused_by)?;
+        Ok(Ticket {
+            permit,
+            room,
+            opening: self.opening.clone(),
+        })
+    }
+}
+
+/// One post's permit and room, shared by the import that took them and
+/// the relay entry its post sits in, and the run's opening its answer
+/// waits for.
+#[derive(Clone)]
+pub struct Ticket {
+    pub permit: Arc<Permit>,
+    pub room: Arc<Room>,
+    pub opening: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// An answer's turn at its run's opening, held until its typed value is
+/// handed to Wasmtime: the import keeps it to its return.
+pub type Opening = Option<tokio::sync::OwnedMutexGuard<()>>;
+
+impl Ticket {
+    /// Wait in the run's line for the answer's `bytes`: refused when they
+    /// will not come.
+    pub async fn admit(&self, bytes: u64) -> Result<(), Error> {
+        self.room.admit(bytes).await.map_err(refused_by)
+    }
+}
+
+/// The refusal a guest is answered for a permit or room it was refused.
+pub fn refused_by(why: budget::Refused) -> Error {
+    match why {
+        budget::Refused::Posts => refused(
+            crate::words::POSTS_KIND,
+            crate::words::posts_in_flight(budget::POSTS),
+        ),
+        budget::Refused::Fetches => refused(
+            crate::words::POSTS_KIND,
+            crate::words::fetches_in_flight(budget::FETCHES),
+        ),
+        budget::Refused::Argument => refused(
+            crate::words::ROOM_KIND,
+            crate::words::ARGUMENT_NO_ROOM.to_owned(),
+        ),
+        budget::Refused::Answer => refused(
+            crate::words::ROOM_KIND,
+            crate::words::ANSWER_NO_ROOM.to_owned(),
+        ),
+    }
+}
+
+/// CYFR's refusal of `kind`, before anything was done.
+pub fn refused(kind: &str, message: impl Into<String>) -> Error {
+    Error::Refused(Refusal {
+        kind: kind.to_owned(),
+        message: message.into(),
+        remediation: None,
+    })
+}
+
+/// CYFR's failure of `kind`, after the call was done or begun.
+pub fn failed(kind: &str, message: impl Into<String>) -> Error {
+    Error::Failed(Refusal {
+        kind: kind.to_owned(),
+        message: message.into(),
+        remediation: None,
+    })
+}
+
+/// A call whose answer was lost: `op` names what was asked.
+pub fn uncertain(op: &str) -> Error {
+    Error::Uncertain(op.to_owned())
 }
 
 /// A run's store data.
@@ -120,22 +219,12 @@ pub struct Guest {
     table: ResourceTable,
     limits: Bounds,
     pub(crate) run: Arc<Run>,
-    /// The number of the run's last ask (`cyfr:question/ask`).
-    pub(crate) asks: u64,
-    /// The redirects the run received that its guest has not followed.
-    pub(crate) hops: std::collections::VecDeque<http::Hop>,
-    /// The run's open streams (`cyfr:http/streaming`), each a fetch it
-    /// owns: dropped with the store, each drains in the relay.
-    pub(crate) streams: stream::Streams,
-    /// A formula's spawned tasks: dropped with the store, each is stopped.
-    pub(crate) tasks: formula::Tasks,
 }
 
 impl Guest {
     /// The store data of a run under `run`: one linear memory of at most
     /// the node's `max_memory_bytes`, and the bounds above.
     pub fn new(run: Arc<Run>) -> Guest {
-        let tasks = formula::Tasks::new(run.host.clone());
         let memory = usize::try_from(run.limits.max_memory_bytes).unwrap_or(usize::MAX);
         let limits = StoreLimitsBuilder::new()
             .memory_size(memory)
@@ -160,10 +249,6 @@ impl Guest {
                 memory_refused: false,
             },
             run,
-            asks: 0,
-            hops: std::collections::VecDeque::new(),
-            streams: stream::Streams::new(),
-            tasks,
         }
     }
 
@@ -177,14 +262,19 @@ impl Guest {
     pub fn memory_refused(&self) -> bool {
         self.limits.memory_refused
     }
+
+    /// The run the store's imports answer from.
+    pub fn run(&self) -> &Arc<Run> {
+        &self.run
+    }
 }
 
 /// A run's store limits: Wasmtime's `StoreLimits` decides every growth and
 /// count, unchanged, and a refusal of a memory growth past the node's bound
 /// is noted. A growth refused only by the memory's own declared maximum is
-/// not: that limit is the component's, not the node's. An instantiation
-/// the store refuses also passes here, and fails its run before any call
-/// reads the note.
+/// not: that limit is the reagent's, not the node's. An instantiation the
+/// store refuses also passes here, and fails its run before any call reads
+/// the note.
 struct Bounds {
     limits: StoreLimits,
     /// The node's `max_memory_bytes`, the store's memory bound.
@@ -245,12 +335,6 @@ impl WasiView for Guest {
     }
 }
 
-/// The error envelope an import answers its guest with
-/// (`tests/fixtures/guest_error.json`).
-pub fn error_json(kind: &str, message: &str) -> String {
-    serde_json::json!({"error": {"type": kind, "message": message}}).to_string()
-}
-
 /// An outcome the run cannot go on from: CYFR's answer nested too deep.
 pub fn ended(op: &str, outcome: &Outcome) -> wasmtime::Result<()> {
     if matches!(outcome, Outcome::TooDeep) {
@@ -270,4 +354,11 @@ pub fn args(
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value))
         .collect()
+}
+
+/// The run an import answers from, read from its store in its first poll.
+pub fn run_of<T: Send + 'static>(
+    accessor: &wasmtime::component::Accessor<T, wasmtime::component::HasSelf<Guest>>,
+) -> Arc<Run> {
+    accessor.with(|mut access| access.get().run.clone())
 }

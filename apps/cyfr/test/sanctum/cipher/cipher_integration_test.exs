@@ -50,14 +50,15 @@ defmodule Sanctum.CipherIntegrationTest do
   describe "a webhook's secrets under rotation" do
     test "create → verify; rotate → old (grace) + new both verify; tenant-mismatch fails closed",
          %{ctx: ctx} do
-      Sanctum.Test.ComponentHelpers.register_test_component("x", "1.0.0", "catalyst", %{}, ctx)
-      profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "catalyst:local.x:1.0.0")
+      Sanctum.Test.ComponentHelpers.register_test_component("x", "1.0.0", "r", %{}, ctx)
+      profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.x:1.0.0")
 
       {:ok, %{secret: secret, slug: slug}} =
         Sanctum.TestContext.create_webhook(ctx, %{
           name: "h",
           replay_protection: "none",
-          target_ref: "catalyst:local.x:1.0.0",
+          target_ref: "r:local.x:1.0.0",
+          function: "api#on-push",
           profile_id: profile
         })
 
@@ -90,14 +91,15 @@ defmodule Sanctum.CipherIntegrationTest do
     # tag check: refused as `:secret_unreadable`, a fault of the server's
     # and never `:signature_mismatch`, since the sender signed correctly.
     test "a row copied to another athanor cannot open its secret", %{ctx: ctx} do
-      Sanctum.Test.ComponentHelpers.register_test_component("x", "1.0.0", "catalyst", %{}, ctx)
-      profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "catalyst:local.x:1.0.0")
+      Sanctum.Test.ComponentHelpers.register_test_component("x", "1.0.0", "r", %{}, ctx)
+      profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.x:1.0.0")
 
       {:ok, %{secret: secret, slug: slug}} =
         Sanctum.TestContext.create_webhook(ctx, %{
           name: "copied",
           replay_protection: "none",
-          target_ref: "catalyst:local.x:1.0.0",
+          target_ref: "r:local.x:1.0.0",
+          function: "api#on-push",
           profile_id: profile
         })
 

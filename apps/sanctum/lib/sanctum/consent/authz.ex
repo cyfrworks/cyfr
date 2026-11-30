@@ -113,7 +113,7 @@ defmodule Sanctum.Consent.Authz do
   `Sanctum.Telemetry.confirmation/4`, carrying the ref, the operation and
   the expiry and never the secret, the arguments or the preview.
 
-  Overrides — granting a component more than its author declared — are
+  Overrides — granting a source more than its author declared — are
   always interactive. A key cannot mint one no matter how tightly caveated,
   because the whole point of an override is that a person looked at it.
 
@@ -376,7 +376,7 @@ defmodule Sanctum.Consent.Authz do
   chokepoint before this runs, and an action the turn's policy runs
   reaches here on the strength of that consent alone. The surface half
   stays — only a `:session` chain gets
-  through, so a key- or schedule-started run of the same formula is
+  through, so a key- or schedule-started run of the same reagent is
   refused here exactly as it is at the door.
   """
   @spec authorize_interactive_in_chain(Context.t()) :: {:ok, :interactive} | {:error, refusal()}
@@ -400,7 +400,7 @@ defmodule Sanctum.Consent.Authz do
   def message({:surface_not_permitted, method}),
     do: "Consent needs an interactive sign-in; this surface (#{method}) cannot consent"
 
-  def message(:guest_plane), do: "A call from inside a running component cannot consent"
+  def message(:guest_plane), do: "A call from inside a running reagent cannot consent"
   def message(:not_authenticated), do: "Consent requires authentication"
   def message(:anonymous), do: "An anonymous caller cannot consent"
 

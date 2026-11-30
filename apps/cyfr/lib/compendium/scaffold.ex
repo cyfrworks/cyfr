@@ -3,14 +3,18 @@
 
 defmodule Compendium.Scaffold do
   @moduledoc """
-  Scaffolds new component projects with directory structure, WIT files,
-  manifest, and starter Rust source; a tincture starts from one of the
-  frame's templates (`Compendium.tincture_templates/0`): vanilla HTML, JS
-  and CSS, or Vite, or React on Vite, the built two with the lockfile
-  their build installs from.
+  Scaffolds a new entry. A reagent starts from the one reagent template:
+  its manifest, the Cargo.toml every reagent builds with
+  (`Prima.CargoToml`), a WIT folder holding its own world, which includes
+  CYFR's (`Prima.WIT.world/0`) and exports one plain-named interface,
+  `api`, beside CYFR's WIT under `wit/deps/cyfr-host/` (`Prima.WIT`), and
+  a `lib.rs` that implements it. A tincture starts from one of the frame's
+  templates (`Compendium.tincture_templates/0`): vanilla HTML, JS and CSS,
+  or Vite, or React on Vite, the built two with the lockfile their build
+  installs from.
 
   Creates the standard layout under the athanor's
-  `components/{type}s/local/{name}/{version}/`.
+  `entries/local/{kind}/{name}/{version}/`.
   """
 
   alias Sanctum.{Context, Refusals}
@@ -116,13 +120,13 @@ defmodule Compendium.Scaffold do
   @lock_packages Jason.decode!(@lock_packages_json)
 
   @doc """
-  Create a new component scaffold.
+  Create a new entry's scaffold.
 
   ## Parameters
 
   - `ctx` - Sanctum context
-  - `name` - Component name (lowercase alphanumeric + hyphens)
-  - `type` - Component type: "reagent", "catalyst", "formula" or "tincture"
+  - `name` - The entry's name (lowercase alphanumeric + hyphens)
+  - `kind` - The entry's kind: `"r"` a reagent, `"t"` a tincture
   - `version` - Semver version string (e.g. "0.1.0")
   - `opts` - `template:` names a tincture's template
     (`Compendium.tincture_templates/0`); the vanilla one when absent
@@ -134,24 +138,23 @@ defmodule Compendium.Scaffold do
   """
   @spec create(Context.t(), String.t(), String.t(), String.t(), keyword()) ::
           {:ok, map()} | {:error, String.t()}
-  def create(%Context{} = ctx, name, type, version, opts \\ []) do
+  def create(%Context{} = ctx, name, kind, version, opts \\ []) do
     with :ok <- validate_name(name),
-         :ok <- validate_type(type),
+         :ok <- validate_kind(kind),
          :ok <- validate_version(version),
-         {:ok, template} <- validate_template(type, Keyword.get(opts, :template)),
-         :ok <- check_not_exists(ctx, name, type, version) do
-      type_atom = String.to_existing_atom(type)
-      base_path = component_base_path(name, type, version)
+         {:ok, template} <- validate_template(kind, Keyword.get(opts, :template)),
+         :ok <- check_not_exists(ctx, name, kind, version) do
+      base_path = base_path(name, kind, version)
 
       files =
-        case {type, template} do
-          {"tincture", %{name: "react"} = template} ->
+        case {kind, template} do
+          {"t", %{name: "react"} = template} ->
             react_tincture_files(base_path, name, version, template)
 
-          {"tincture", %{name: "vite"} = template} ->
+          {"t", %{name: "vite"} = template} ->
             vite_tincture_files(base_path, name, version, template)
 
-          {"tincture", template} ->
+          {"t", template} ->
             [
               {base_path ++ [Compendium.ComponentPath.manifest_name()],
                tincture_manifest_for(name, version, template)},
@@ -162,13 +165,14 @@ defmodule Compendium.Scaffold do
               {base_path ++ Compendium.Tincture.default_preview(), placeholder_preview_svg()}
             ]
 
-          _ ->
+          {"r", nil} ->
             [
               {base_path ++ [Compendium.ComponentPath.manifest_name()],
-               manifest_for(name, type, version)},
+               reagent_manifest(name, version)},
               {base_path ++ ["src", "Cargo.toml"], Prima.CargoToml.template()},
-              {base_path ++ ["src", "src", "lib.rs"], lib_rs_for(type_atom)}
-            ] ++ wit_files(base_path, type_atom)
+              {base_path ++ ["src", "wit", "world.wit"], reagent_world()},
+              {base_path ++ ["src", "src", "lib.rs"], reagent_lib_rs()}
+            ] ++ host_wit_files(base_path)
         end
 
       rel_files =
@@ -179,7 +183,7 @@ defmodule Compendium.Scaffold do
              cap: :exempt
            ) do
         {:ok, written} ->
-          reference = local_ref(type, name, version)
+          reference = local_ref(kind, name, version)
           # In write order — the manifest (the unit's completion sentinel)
           # is last, and the list is the witness.
           file_list = Enum.map(written, &Path.join(base_path ++ &1))
@@ -190,7 +194,7 @@ defmodule Compendium.Scaffold do
              reference: reference,
              files: file_list,
              next_steps: [
-               where_to_edit(base_path) | next_steps(type, reference, template && template.name)
+               where_to_edit(base_path) | next_steps(kind, reference, template && template.name)
              ]
            }}
 
@@ -211,33 +215,20 @@ defmodule Compendium.Scaffold do
   # ============================================================================
 
   defp validate_name(name) when is_binary(name) do
-    # The component name grammar lives in one place; a scaffold that accepted
-    # a name registration refuses would strand the user one step later.
+    # The entry name grammar lives in one place; a scaffold that accepted a
+    # name registration refuses would strand the user one step later.
     case Prima.ComponentRef.validate_name(name) do
       :ok -> :ok
-      {:error, reason} -> {:error, "Invalid component name: '#{name}'. #{reason}"}
+      {:error, reason} -> {:error, "Invalid entry name: '#{name}'. #{reason}"}
     end
   end
 
   defp validate_name(_), do: {:error, "Missing required argument: name"}
 
-  defp validate_type(nil), do: {:error, "Missing required argument: type"}
+  defp validate_kind(nil), do: {:error, "Missing required argument: kind"}
+  defp validate_kind(kind), do: Prima.ComponentRef.validate_kind(kind)
 
-  defp validate_type(type) when is_binary(type) do
-    if type in Prima.ComponentRef.valid_types() do
-      :ok
-    else
-      {:error,
-       "Invalid component type: '#{type}'. Must be: reagent, catalyst, formula, or tincture"}
-    end
-  end
-
-  defp validate_type(type),
-    do:
-      {:error,
-       "Invalid component type: '#{type}'. Must be: reagent, catalyst, formula, or tincture"}
-
-  # Use the shared component version grammar.
+  # Use the shared entry version grammar.
   defp validate_version(version) when is_binary(version) do
     case Prima.ComponentRef.validate_version(version) do
       :ok -> :ok
@@ -248,11 +239,11 @@ defmodule Compendium.Scaffold do
   defp validate_version(_), do: {:error, "Missing required argument: version"}
 
   # A tincture starts from one of the frame's templates
-  # (`Compendium.tincture_templates/0`), vanilla when none is named; the
-  # other component types take none.
+  # (`Compendium.tincture_templates/0`), vanilla when none is named; a
+  # reagent starts from the one reagent template and names none.
   @default_template "vanilla"
 
-  defp validate_template("tincture", name) do
+  defp validate_template("t", name) do
     templates = Compendium.tincture_templates()
 
     case Enum.find(templates, &(&1.name == (name || @default_template))) do
@@ -266,27 +257,26 @@ defmodule Compendium.Scaffold do
     end
   end
 
-  defp validate_template(_type, _name), do: {:ok, nil}
+  defp validate_template("r", _name), do: {:ok, nil}
 
   # A version the server ships is never scaffolded over, held by the
   # athanor or not: the seed is the default for that name and version. A
   # seed-catalog outage refuses loudly rather than falling through to the
   # generic "already exists" and sending someone deleting what a release
   # ships.
-  defp check_not_exists(ctx, name, type, version) do
-    path =
-      component_base_path(name, type, version) ++ [Compendium.ComponentPath.manifest_name()]
+  defp check_not_exists(ctx, name, kind, version) do
+    path = base_path(name, kind, version) ++ [Compendium.ComponentPath.manifest_name()]
 
-    case Compendium.Provenance.shipped_versions(type, name) do
+    case Compendium.Provenance.shipped_versions(kind, name) do
       {:ok, shipped} ->
         cond do
           version in shipped ->
             {:error,
-             "#{local_ref(type, name, version)} is bundled with the server — edit your copy " <>
+             "#{local_ref(kind, name, version)} is bundled with the server — edit your copy " <>
                "in place, or scaffold a new version or name"}
 
           Arca.exists?(Sanctum.Context.actor(ctx), path) ->
-            {:error, "Component already exists: #{local_ref(type, name, version)}"}
+            {:error, "Entry already exists: #{local_ref(kind, name, version)}"}
 
           true ->
             :ok
@@ -302,18 +292,13 @@ defmodule Compendium.Scaffold do
   # ============================================================================
 
   # The one spelling of a local reference — never hand-interpolated.
-  defp local_ref(type, name, version) do
-    Prima.ComponentRef.to_string(%Prima.ComponentRef{
-      type: type,
-      namespace: Compendium.ComponentPath.default_publisher(),
-      name: name,
-      version: version
-    })
-  end
+  defp local_ref(kind, name, version),
+    do:
+      Prima.ComponentRef.build(kind, Compendium.ComponentPath.default_publisher(), name, version)
 
-  defp component_base_path(name, type, version) do
+  defp base_path(name, kind, version) do
     Compendium.ComponentPath.version_dir(
-      type,
+      kind,
       Compendium.ComponentPath.default_publisher(),
       name,
       version
@@ -324,47 +309,11 @@ defmodule Compendium.Scaffold do
   # Templates
   # ============================================================================
 
-  defp manifest_for(name, "catalyst", version) do
+  # A reagent that asks for nothing: what it reaches is declared in its
+  # needs and caps blocks, which a person writes through Files.
+  defp reagent_manifest(name, version) do
     safe_encode_pretty(%{
       name: name,
-      type: "catalyst",
-      version: version,
-      publisher: Compendium.ComponentPath.default_publisher(),
-      description: "TODO: Describe your catalyst",
-      caps: %{
-        egress: %{
-          domains: [],
-          methods: ["GET", "POST"]
-        },
-        limits: %{timeout: "30s"}
-      },
-      dependencies: %{
-        static: []
-      }
-    })
-  end
-
-  defp manifest_for(name, "formula", version) do
-    safe_encode_pretty(%{
-      name: name,
-      type: "formula",
-      version: version,
-      publisher: Compendium.ComponentPath.default_publisher(),
-      description: "TODO: Describe your formula",
-      caps: %{
-        tools: [],
-        limits: %{timeout: "5m"}
-      },
-      dependencies: %{
-        static: []
-      }
-    })
-  end
-
-  defp manifest_for(name, "reagent", version) do
-    safe_encode_pretty(%{
-      name: name,
-      type: "reagent",
       version: version,
       publisher: Compendium.ComponentPath.default_publisher(),
       description: "TODO: Describe your reagent",
@@ -382,7 +331,6 @@ defmodule Compendium.Scaffold do
 
     safe_encode_pretty(%{
       name: name,
-      type: "tincture",
       version: version,
       publisher: Compendium.ComponentPath.default_publisher(),
       description: "A tincture made in CYFR.",
@@ -400,82 +348,48 @@ defmodule Compendium.Scaffold do
     end
   end
 
-  defp lib_rs_for(:reagent) do
+  # The reagent's own world: CYFR's included, whose functions become its
+  # imports as it uses them, and one plain-named interface it exports, so
+  # each function is called as `api#<function>`.
+  defp reagent_world do
     """
-    wit_bindgen::generate!({ path: "wit", world: "reagent" });
+    package local:reagent;
 
-    use exports::cyfr::reagent::compute::Guest;
+    world reagent {
+        include #{Prima.WIT.world()};
 
-    struct Component;
-    export!(Component);
-
-    impl Guest for Component {
-        fn compute(input: String) -> String {
-            let data: serde_json::Value = match serde_json::from_str(&input) {
-                Ok(v) => v,
-                Err(e) => return serde_json::json!({"error": e.to_string()}).to_string(),
-            };
-            // Pure computation here
-            serde_json::to_string(&data).unwrap_or_else(|e|
-                serde_json::json!({"error": e.to_string()}).to_string()
-            )
+        /// What this reagent does. Each function's doc comment is the
+        /// description its callers read, and its types are the arguments a
+        /// JSON caller sends.
+        export api: interface {
+            /// Greet `name`.
+            greet: func(name: string) -> string;
         }
     }
     """
   end
 
-  defp lib_rs_for(:catalyst) do
+  defp reagent_lib_rs do
     """
-    wit_bindgen::generate!({ path: "wit", world: "catalyst", generate_all });
+    wit_bindgen::generate!({ path: "wit", world: "reagent", generate_all });
 
-    use exports::cyfr::catalyst::run::Guest;
+    use exports::api::Guest;
 
-    struct Component;
-    export!(Component);
+    struct Reagent;
 
-    impl Guest for Component {
-        fn run(input: String) -> String {
-            let request: serde_json::Value = match serde_json::from_str(&input) {
-                Ok(v) => v,
-                Err(e) => return serde_json::json!({"error": e.to_string()}).to_string(),
-            };
+    impl Guest for Reagent {
+        fn greet(name: String) -> String {
+            // TODO: what this reagent does. CYFR's interfaces (cyfr::host::http,
+            // storage, secrets, invoke and the rest) are its imports, each async.
             // For an authenticated API, declare a need with type api_key:<provider>,
-            // fields, hosts and attach in cyfr-manifest.json, plus matching caps.egress.
-            // Name the need as "connection" on cyfr:http/fetch requests.
+            // fields, hosts and attach in cyfr-manifest.json, plus matching caps.egress,
+            // and name the need as the connection of a cyfr:host/http request.
             // CYFR attaches the credential in the control plane; never read or set it here.
-            // TODO: Implement catalyst logic
-            serde_json::json!({"error": "not implemented"}).to_string()
-        }
-    }
-    """
-  end
-
-  defp lib_rs_for(:formula) do
-    """
-    wit_bindgen::generate!({ path: "wit", world: "formula" });
-
-    use exports::cyfr::formula::run::Guest;
-    use cyfr::formula::invoke;
-    use serde_json::{json, Value};
-
-    struct Component;
-    export!(Component);
-
-    impl Guest for Component {
-        fn run(input: String) -> String {
-            match handle_request(&input) {
-                Ok(output) => output,
-                Err(e) => json!({"error": e}).to_string(),
-            }
+            format!("Hello, {name}!")
         }
     }
 
-    fn handle_request(input: &str) -> Result<String, String> {
-        let parsed: Value = serde_json::from_str(input)
-            .map_err(|e| format!("Invalid JSON: {e}"))?;
-        // TODO: Implement formula logic using invoke::call
-        Ok(json!({"error": "not implemented"}).to_string())
-    }
+    export!(Reagent);
     """
   end
 
@@ -483,56 +397,35 @@ defmodule Compendium.Scaffold do
   # WIT Files
   # ============================================================================
 
-  # The embedded WIT tree (`Prima.WIT` — the one source the
-  # Locus build sandbox consumes too), mapped into the scaffold's layout.
-  defp wit_files(base_path, type_atom) do
-    type_atom
-    |> Prima.WIT.files()
-    |> Enum.map(fn {rel_segments, content} ->
-      {base_path ++ ["src", "wit" | rel_segments], content}
-    end)
+  # CYFR's WIT (`Prima.WIT`, the one source the Locus build sandbox
+  # consumes too), in the crate's `wit/deps/cyfr-host/`.
+  defp host_wit_files(base_path) do
+    for {rel_segments, content} <- Prima.WIT.files(),
+        do: {base_path ++ ["src", "wit" | Prima.WIT.deps_dir()] ++ rel_segments, content}
   end
 
   # ============================================================================
   # Next Steps
   # ============================================================================
 
-  defp next_steps("catalyst", reference, _template) do
+  defp next_steps("r", reference, _template) do
     [
+      "Describe what the reagent exports in src/wit/world.wit — each function's doc " <>
+        "comment is the description its callers read — and implement it in src/src/lib.rs",
       "Declare the needs and caps blocks in #{Compendium.ComponentPath.manifest_name()} " <>
         "through Files — the console's Files page or the files tool; a chain's source tool " <>
         "reads the manifest but never changes it (storage grants default to none; 'data/' " <>
-        "is the component-private scope — grant 'components/' only when the component " <>
-        "genuinely manages component trees)",
+        "is the reagent's private scope — grant 'entries/' only when the reagent genuinely " <>
+        "manages entry trees)",
       "For an authenticated API, declare a need with type api_key:<provider>, fields, " <>
-        "hosts and attach, plus matching caps.egress; name that need as connection on " <>
-        "cyfr:http/fetch requests. CYFR attaches the credential in the control plane " <>
-        "without handing it to the component",
-      "Edit src/src/lib.rs to implement your catalyst logic",
+        "hosts and attach, plus matching caps.egress; name that need as the connection of " <>
+        "a cyfr:host/http request. CYFR attaches the credential in the control plane " <>
+        "without handing it to the reagent",
       compile_step(reference)
     ]
   end
 
-  defp next_steps("formula", reference, _template) do
-    [
-      "Declare the needs and caps blocks in #{Compendium.ComponentPath.manifest_name()} " <>
-        "through Files — the console's Files page or the files tool; a chain's source tool " <>
-        "reads the manifest but never changes it (storage grants default to none; 'data/' " <>
-        "is the component-private scope — grant 'components/' only when the component " <>
-        "genuinely manages component trees)",
-      "Edit src/src/lib.rs to implement your formula logic",
-      compile_step(reference)
-    ]
-  end
-
-  defp next_steps("reagent", reference, _template) do
-    [
-      "Edit src/src/lib.rs to implement your compute logic",
-      compile_step(reference)
-    ]
-  end
-
-  defp next_steps("tincture", reference, built) when built in ["react", "vite"] do
+  defp next_steps("t", reference, built) when built in ["react", "vite"] do
     [
       if(built == "react",
         do: "Edit src/App.tsx to build your UI",
@@ -541,7 +434,7 @@ defmodule Compendium.Scaffold do
       "The build installs exactly what package-lock.json pins: change a dependency in " <>
         "package.json and regenerate package-lock.json beside it (npm install " <>
         "--package-lock-only), or the build is refused",
-      "Add backend components to dependencies.static in #{Compendium.ComponentPath.manifest_name()}",
+      "Add the reagents it calls to dependencies.static in #{Compendium.ComponentPath.manifest_name()}",
       "Replace #{Path.join(Compendium.Tincture.default_icon())} and " <>
         "#{Path.join(Compendium.Tincture.default_preview())} to brand the picker card " <>
         "(add up to #{Compendium.Tincture.preview_count()} previews)",
@@ -549,12 +442,12 @@ defmodule Compendium.Scaffold do
     ]
   end
 
-  defp next_steps("tincture", _reference, _template) do
+  defp next_steps("t", _reference, _template) do
     [
       "Edit index.html, app.js, and style.css to build your UI",
       "The cyfr SDK (window.cyfr) is injected into the page — use " <>
-        "cyfr.invoke(ref, operation, args) to call the components the manifest declares",
-      "Add backend components to dependencies.static in #{Compendium.ComponentPath.manifest_name()}",
+        "cyfr.invoke(ref, function, args) to call the reagents the manifest declares",
+      "Add the reagents it calls to dependencies.static in #{Compendium.ComponentPath.manifest_name()}",
       "Replace #{Path.join(Compendium.Tincture.default_icon())} and " <>
         "#{Path.join(Compendium.Tincture.default_preview())} to brand the picker card " <>
         "(add up to #{Compendium.Tincture.preview_count()} previews)",
@@ -565,7 +458,7 @@ defmodule Compendium.Scaffold do
   # The steps name what a person types and what a tool call sends, each
   # as it exists: a compile registers what it built, and a vanilla
   # tincture, which has nothing to compile, is registered by the scan
-  # every local component takes.
+  # every local entry takes.
   @doc false
   def where_to_edit(base_path),
     do:
@@ -583,8 +476,7 @@ defmodule Compendium.Scaffold do
 
   @doc false
   def register_how,
-    do:
-      "cyfr register, or the component tool's register action, which registers every local component"
+    do: "cyfr register, or the entry tool's register action, which registers every local entry"
 
   # ============================================================================
   # Tincture Templates
@@ -615,10 +507,11 @@ defmodule Compendium.Scaffold do
   defp tincture_app_js do
     """
     // This tincture's script. window.cyfr is injected before this script
-    // runs. Invoke a component the manifest declares in dependencies.static;
-    // it runs with the input {"operation": "run", "params": {key: "value"}}:
-    // cyfr.invoke("c:local.my-component", "run", { key: "value" })
-    //   .then((result) => console.log(result.output))
+    // runs. Call a function of a reagent the manifest declares in
+    // dependencies.static, by its canonical name, with its arguments; the
+    // promise resolves with the reagent's result:
+    // cyfr.invoke("r:local.my-reagent", "api#greet", { name: "world" })
+    //   .then((result) => console.log(result))
     //   .catch((error) => console.error(error.code, error.message))
     //
     // A declared system action, and a declared stream (close() ends it):
@@ -792,12 +685,7 @@ defmodule Compendium.Scaffold do
     declare const cyfr: {
       readonly frame: string | null;
       readonly public: { athanor: string; publisher: string; name: string } | null;
-      invoke(ref: string, operation: string, args?: Record<string, unknown>): Promise<{
-        status: string;
-        output: unknown;
-        execution_id: string | null;
-        duration_ms: number | null;
-      }>;
+      invoke(ref: string, fn: string, args?: Record<string, unknown>): Promise<unknown>;
       action(name: string, args?: Record<string, unknown>): Promise<unknown>;
       stream(
         name: string,
@@ -815,10 +703,10 @@ defmodule Compendium.Scaffold do
       const [data, setData] = useState<Record<string, unknown> | null>(null);
 
       useEffect(() => {
-        // Invoke a component the manifest declares in dependencies.static;
-        // it runs with the input {"operation": "run", "params": {key: "value"}}:
-        // cyfr.invoke("c:local.my-component", "run", { key: "value" })
-        //   .then((result) => setData(result.output as Record<string, unknown>))
+        // Call a function of a reagent the manifest declares in
+        // dependencies.static; the promise resolves with the reagent's result:
+        // cyfr.invoke("r:local.my-reagent", "api#greet", { name: "world" })
+        //   .then((result) => setData({ greeting: result }))
         //   .catch((error) => console.error(error.code, error.message));
         cyfr.ready();
         setData(null);
@@ -893,11 +781,11 @@ defmodule Compendium.Scaffold do
     const app = document.getElementById("app");
     app.innerHTML = "<h1>#{name}</h1><p>Edit src/main.js to build your UI.</p>";
 
-    // window.cyfr is injected before this module runs. Invoke a component the
-    // manifest declares in dependencies.static; it runs with the input
-    // {"operation": "run", "params": {key: "value"}}:
-    // cyfr.invoke("c:local.my-component", "run", { key: "value" })
-    //   .then((result) => console.log(result.output))
+    // window.cyfr is injected before this module runs. Call a function of a
+    // reagent the manifest declares in dependencies.static; the promise
+    // resolves with the reagent's result:
+    // cyfr.invoke("r:local.my-reagent", "api#greet", { name: "world" })
+    //   .then((result) => console.log(result))
     //   .catch((error) => console.error(error.code, error.message));
     //
     // A declared system action, and a declared stream (close() ends it):

@@ -2,17 +2,17 @@
 # Copyright 2026 CYFR Works Inc.
 defmodule Prima.Authority.Transition do
   @moduledoc """
-  The total transition relation over the eight guest-facing invoke
-  functions.
+  The total transition relation over the two guest-facing functions,
+  `call` and `emit`.
 
   `step/3` maps `(authority, guest function, target)` to exactly one
   outcome of a closed set. The relation itself is literal data: `@relation`
   enumerates every `(cursor, function, target-tag)` combination — all
-  #{2 * 8 * 6} of them — and `step/3` looks the handler up with
+  #{2 * 2 * 4} of them — and `step/3` looks the handler up with
   `Map.fetch!/2`. There is no catch-all clause anywhere in the dispatch: a
   combination missing from the map is a crash caught by the totality test,
-  never a silently-matching wildcard. Protocol nonsense (awaiting an
-  invoke, emitting a task id) is a *defined* `{:invalid, _}` outcome, not a
+  never a silently-matching wildcard. Protocol nonsense (calling an
+  event, emitting an invoke) is a *defined* `{:invalid, _}` outcome, not a
   default.
 
   Returns the authority verdict. In-chain dispatch also requires identity
@@ -42,7 +42,7 @@ defmodule Prima.Authority.Transition do
 
   `step/3` is the decision alone and charges nothing. Where work is
   dispatched, every outcome that starts work — a bound child, a zero
-  child, or an allowed tool dispatch, called or spawned — also takes one
+  child, or an allowed tool call — also takes one
   slot of the root-keyed invoke budget until it settles, and exhaustion
   turns the outcome into `{:deny, :invoke_budget_exhausted}`
   (`Sanctum.Authority.step/4`). A denied or malformed step consumes
@@ -58,11 +58,11 @@ defmodule Prima.Authority.Transition do
   alias Prima.Authority
   alias Prima.Authority.Blob
 
-  @guest_functions [:call, :spawn, :await, :await_all, :await_any, :poll, :cancel, :emit]
-  @target_tags [:invoke, :tool, :external_tool, :task, :tasks, :event]
+  @guest_functions [:call, :emit]
+  @target_tags [:invoke, :tool, :external_tool, :event]
   @cursor_tags [:bound, :unbound]
 
-  @type guest_fn :: :call | :spawn | :await | :await_all | :await_any | :poll | :cancel | :emit
+  @type guest_fn :: :call | :emit
 
   @type invoke_target :: %{
           required(:reference) => String.t(),
@@ -77,8 +77,6 @@ defmodule Prima.Authority.Transition do
           | {:tool, %{required(:tool) => String.t(), required(:action) => String.t()}}
           | {:external_tool,
              %{required(:server_digest) => String.t(), required(:tool) => String.t()}}
-          | {:task, String.t()}
-          | {:tasks, [String.t()]}
           | {:event, map()}
 
   @type deny_reason ::
@@ -96,21 +94,18 @@ defmodule Prima.Authority.Transition do
           | {:child_zero, Authority.t()}
           | {:deny, deny_reason()}
           | {:allow_tool, {:tools, String.t()} | {:tool_server, String.t()}}
-          | {:allow_async, :await | :await_all | :await_any | :poll | :cancel}
           | {:allow_emit, {:attributed, String.t()} | :untrusted}
           | {:invalid, {:malformed_target, guest_fn(), atom()}}
 
   @typedoc """
   A chain-authority refusal as a caller holds it: a deny reason the
   invoke budget added (`:stale_attempt`, `:reservation_released`), a
-  delegation refused in its own sentence, a malformed target, or a need
-  the chain's request could not name.
+  malformed target, or a need the chain's request could not name.
   """
   @type refusal ::
           deny_reason()
           | :stale_attempt
           | :reservation_released
-          | {:delegation_refused, String.t()}
           | {:invoke_invalid, {:malformed_target, guest_fn(), atom()}}
           | {:invalid_need, term()}
 
@@ -141,8 +136,6 @@ defmodule Prima.Authority.Transition do
   def deny_message(:reservation_released),
     do: "the invocation's budget reservation was already released"
 
-  def deny_message({:delegation_refused, sentence}) when is_binary(sentence), do: sentence
-
   def deny_message({:invoke_invalid, {:malformed_target, _fun, _tag}}),
     do: "The chain named a target that does not exist."
 
@@ -166,12 +159,11 @@ defmodule Prima.Authority.Transition do
       do: true
 
   def refusal?({:need, why}) when why in [:required, :undeclared], do: true
-  def refusal?({:delegation_refused, sentence}) when is_binary(sentence), do: true
   def refusal?({:invoke_invalid, {:malformed_target, _fun, _tag}}), do: true
   def refusal?({:invalid_need, _need}), do: true
   def refusal?(_reason), do: false
 
-  @outcome_tags [:child, :child_zero, :deny, :allow_tool, :allow_async, :allow_emit, :invalid]
+  @outcome_tags [:child, :child_zero, :deny, :allow_tool, :allow_emit, :invalid]
 
   # ============================================================================
   # The relation — every combination, written out
@@ -185,105 +177,19 @@ defmodule Prima.Authority.Transition do
     {:bound, :call, :invoke} => :invoke_bound,
     {:bound, :call, :tool} => :tool_bound,
     {:bound, :call, :external_tool} => :external_bound,
-    {:bound, :call, :task} => :reject_malformed,
-    {:bound, :call, :tasks} => :reject_malformed,
     {:bound, :call, :event} => :reject_malformed,
     {:unbound, :call, :invoke} => :invoke_unbound,
     {:unbound, :call, :tool} => :control_plane_unbound,
     {:unbound, :call, :external_tool} => :control_plane_unbound,
-    {:unbound, :call, :task} => :reject_malformed,
-    {:unbound, :call, :tasks} => :reject_malformed,
     {:unbound, :call, :event} => :reject_malformed,
-    # --- spawn --------------------------------------------------------------
-    {:bound, :spawn, :invoke} => :invoke_bound,
-    {:bound, :spawn, :tool} => :tool_bound,
-    {:bound, :spawn, :external_tool} => :external_bound,
-    {:bound, :spawn, :task} => :reject_malformed,
-    {:bound, :spawn, :tasks} => :reject_malformed,
-    {:bound, :spawn, :event} => :reject_malformed,
-    {:unbound, :spawn, :invoke} => :invoke_unbound,
-    {:unbound, :spawn, :tool} => :control_plane_unbound,
-    {:unbound, :spawn, :external_tool} => :control_plane_unbound,
-    {:unbound, :spawn, :task} => :reject_malformed,
-    {:unbound, :spawn, :tasks} => :reject_malformed,
-    {:unbound, :spawn, :event} => :reject_malformed,
-    # --- await --------------------------------------------------------------
-    {:bound, :await, :invoke} => :reject_malformed,
-    {:bound, :await, :tool} => :reject_malformed,
-    {:bound, :await, :external_tool} => :reject_malformed,
-    {:bound, :await, :task} => :async_ok,
-    {:bound, :await, :tasks} => :reject_malformed,
-    {:bound, :await, :event} => :reject_malformed,
-    {:unbound, :await, :invoke} => :reject_malformed,
-    {:unbound, :await, :tool} => :reject_malformed,
-    {:unbound, :await, :external_tool} => :reject_malformed,
-    {:unbound, :await, :task} => :async_ok,
-    {:unbound, :await, :tasks} => :reject_malformed,
-    {:unbound, :await, :event} => :reject_malformed,
-    # --- await_all ----------------------------------------------------------
-    {:bound, :await_all, :invoke} => :reject_malformed,
-    {:bound, :await_all, :tool} => :reject_malformed,
-    {:bound, :await_all, :external_tool} => :reject_malformed,
-    {:bound, :await_all, :task} => :reject_malformed,
-    {:bound, :await_all, :tasks} => :async_ok,
-    {:bound, :await_all, :event} => :reject_malformed,
-    {:unbound, :await_all, :invoke} => :reject_malformed,
-    {:unbound, :await_all, :tool} => :reject_malformed,
-    {:unbound, :await_all, :external_tool} => :reject_malformed,
-    {:unbound, :await_all, :task} => :reject_malformed,
-    {:unbound, :await_all, :tasks} => :async_ok,
-    {:unbound, :await_all, :event} => :reject_malformed,
-    # --- await_any ----------------------------------------------------------
-    {:bound, :await_any, :invoke} => :reject_malformed,
-    {:bound, :await_any, :tool} => :reject_malformed,
-    {:bound, :await_any, :external_tool} => :reject_malformed,
-    {:bound, :await_any, :task} => :reject_malformed,
-    {:bound, :await_any, :tasks} => :async_ok,
-    {:bound, :await_any, :event} => :reject_malformed,
-    {:unbound, :await_any, :invoke} => :reject_malformed,
-    {:unbound, :await_any, :tool} => :reject_malformed,
-    {:unbound, :await_any, :external_tool} => :reject_malformed,
-    {:unbound, :await_any, :task} => :reject_malformed,
-    {:unbound, :await_any, :tasks} => :async_ok,
-    {:unbound, :await_any, :event} => :reject_malformed,
-    # --- poll ---------------------------------------------------------------
-    {:bound, :poll, :invoke} => :reject_malformed,
-    {:bound, :poll, :tool} => :reject_malformed,
-    {:bound, :poll, :external_tool} => :reject_malformed,
-    {:bound, :poll, :task} => :async_ok,
-    {:bound, :poll, :tasks} => :reject_malformed,
-    {:bound, :poll, :event} => :reject_malformed,
-    {:unbound, :poll, :invoke} => :reject_malformed,
-    {:unbound, :poll, :tool} => :reject_malformed,
-    {:unbound, :poll, :external_tool} => :reject_malformed,
-    {:unbound, :poll, :task} => :async_ok,
-    {:unbound, :poll, :tasks} => :reject_malformed,
-    {:unbound, :poll, :event} => :reject_malformed,
-    # --- cancel -------------------------------------------------------------
-    {:bound, :cancel, :invoke} => :reject_malformed,
-    {:bound, :cancel, :tool} => :reject_malformed,
-    {:bound, :cancel, :external_tool} => :reject_malformed,
-    {:bound, :cancel, :task} => :async_ok,
-    {:bound, :cancel, :tasks} => :reject_malformed,
-    {:bound, :cancel, :event} => :reject_malformed,
-    {:unbound, :cancel, :invoke} => :reject_malformed,
-    {:unbound, :cancel, :tool} => :reject_malformed,
-    {:unbound, :cancel, :external_tool} => :reject_malformed,
-    {:unbound, :cancel, :task} => :async_ok,
-    {:unbound, :cancel, :tasks} => :reject_malformed,
-    {:unbound, :cancel, :event} => :reject_malformed,
     # --- emit ---------------------------------------------------------------
     {:bound, :emit, :invoke} => :reject_malformed,
     {:bound, :emit, :tool} => :reject_malformed,
     {:bound, :emit, :external_tool} => :reject_malformed,
-    {:bound, :emit, :task} => :reject_malformed,
-    {:bound, :emit, :tasks} => :reject_malformed,
     {:bound, :emit, :event} => :emit_bound,
     {:unbound, :emit, :invoke} => :reject_malformed,
     {:unbound, :emit, :tool} => :reject_malformed,
     {:unbound, :emit, :external_tool} => :reject_malformed,
-    {:unbound, :emit, :task} => :reject_malformed,
-    {:unbound, :emit, :tasks} => :reject_malformed,
     {:unbound, :emit, :event} => :emit_unbound
   }
 
@@ -295,7 +201,7 @@ defmodule Prima.Authority.Transition do
   Apply one guest function to a target under an Authority.
 
   Total over the closed vocabulary: any `(authority, guest_fn, target)`
-  where `guest_fn` is one of the eight and `target` one of the six shapes
+  where `guest_fn` is one of the two and `target` one of the four shapes
   has a defined outcome. A term outside the vocabulary is a caller bug and
   raises `ArgumentError`.
   """
@@ -308,11 +214,11 @@ defmodule Prima.Authority.Transition do
     |> apply_handler(auth, guest_fn, target)
   end
 
-  @doc "The eight guest function names."
+  @doc "The two guest function names."
   @spec guest_functions() :: [guest_fn()]
   def guest_functions, do: @guest_functions
 
-  @doc "The six target tags."
+  @doc "The four target tags."
   @spec target_tags() :: [atom()]
   def target_tags, do: @target_tags
 
@@ -341,8 +247,6 @@ defmodule Prima.Authority.Transition do
 
   defp apply_handler(:control_plane_unbound, _auth, _fun, _target),
     do: {:deny, :unbound_control_plane}
-
-  defp apply_handler(:async_ok, _auth, fun, _target), do: {:allow_async, fun}
 
   defp apply_handler(:emit_bound, auth, _fun, {:event, _payload}) do
     {:ok, node} = Authority.current_node(auth)
@@ -519,10 +423,6 @@ defmodule Prima.Authority.Transition do
   defp target_tag({:external_tool, %{server_digest: digest, tool: tool}})
        when is_binary(digest) and is_binary(tool),
        do: :external_tool
-
-  defp target_tag({:task, id}) when is_binary(id), do: :task
-
-  defp target_tag({:tasks, ids}) when is_list(ids), do: :tasks
 
   defp target_tag({:event, %{} = payload}) when not is_struct(payload), do: :event
 

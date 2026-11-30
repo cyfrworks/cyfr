@@ -7,7 +7,7 @@ defmodule Compendium.AgentSourceTest do
   its file, with its tools as caps and its hands as dependencies, never a
   brain, a crew member or a member's brain, model or options, since a
   turn's model call runs under the brain's own grant; a crew member is no
-  source; the same lookups that serve component nodes serve it, its
+  source; the same lookups that serve entry nodes serve it, its
   activation walks the closure, and only what the crew may use moves its
   digests.
   """
@@ -34,13 +34,13 @@ defmodule Compendium.AgentSourceTest do
     Arca.Cache.init()
     Cyfr.Test.Sandbox.setup!(tags)
 
-    seed = Cyfr.Test.SeedBundle.lay!(~w(claude gemini files http))
+    seed = Cyfr.Test.SeedBundle.lay!(~w(openai openrouter files http))
 
     # A crew member of the seed's own, on another brain than the soul's.
     :ok =
       Cyfr.Test.SeedBundle.member!(seed, "explorer",
-        catalyst_ref: "catalyst:local.gemini",
-        model: "gemini-pro-latest"
+        brain_ref: "r:local.openrouter",
+        model: "google/gemini-2.5-pro"
       )
 
     ctx = Sanctum.TestContext.local()
@@ -66,7 +66,7 @@ defmodule Compendium.AgentSourceTest do
   test "the tree projects the crew's grant alone, Aqua's, and no crew member", %{ctx: ctx} do
     assert {:ok, [soul]} = AgentSource.rows(ctx)
     assert soul.name == "aqua"
-    assert soul.component_type == "agent" and soul.publisher == "local"
+    assert soul.kind == "agent" and soul.publisher == "local"
     assert soul.id == @soul
     assert String.starts_with?(soul.digest, "sha256:")
     assert String.starts_with?(soul.release_digest, "sha256:")
@@ -96,16 +96,15 @@ defmodule Compendium.AgentSourceTest do
 
     assert Sanctum.Providers.System.handle("tools", ctx, %{
              "action" => "list",
-             "component_ref" => @soul
+             "entry_ref" => @soul
            }) ==
-             {:ok,
-              %{tools: Sanctum.Catalog.in_chain_view(all), component_ref: @soul, filtered: true}}
+             {:ok, %{tools: Sanctum.Catalog.in_chain_view(all), entry_ref: @soul, filtered: true}}
 
     other = "agent:example.org.aqua"
 
     assert Sanctum.Providers.System.handle("tools", ctx, %{
              "action" => "list",
-             "component_ref" => other
+             "entry_ref" => other
            }) == {:error, {:not_found, {:component, other}}}
   end
 
@@ -122,7 +121,7 @@ defmodule Compendium.AgentSourceTest do
       Arca.put(
         Sanctum.Context.actor(ctx),
         junk,
-        "---\ntitle: Bad\ncatalyst_ref: catalyst:local.claude\nmodel: m\n---\n\nbad\n"
+        "---\ntitle: Bad\nbrain_ref: r:local.openai\nmodel: m\n---\n\nbad\n"
       )
 
     assert {:ok, agents, errors} = AquaAgent.list(ctx)
@@ -168,23 +167,44 @@ defmodule Compendium.AgentSourceTest do
     manifest = soul.manifest
 
     tools = manifest["caps"]["tools"]
-    assert "files.read" in tools and "component.list" in tools
+    assert "files.read" in tools and "entry.list" in tools
     # The provider's own search, which the shipped soul turns on, is one
     # of its tools by its name.
     assert "native_search" in tools
     assert tools == Enum.sort(tools)
-    refute Map.has_key?(manifest, "agent")
+    # Its agent block declares the kind and names no brain or model.
+    assert manifest["agent"] == %{}
     refute Map.has_key?(manifest, "model")
 
     # The hands its tools name, and no brain, the one Aqua's member runs
     # on and the explorer's alike, and no crew member: a turn's model call
     # runs under the brain's own grant.
     assert Enum.map(manifest["dependencies"]["static"], & &1["ref"]) ==
-             ~w(catalyst:local.files catalyst:local.http)
+             ~w(r:local.files r:local.http)
 
     # A brain installed, one CYFR does not ship, moves nothing of it.
-    Arca.Test.UnitFixtures.chat_catalyst!(ctx, "made")
+    {:ok, _} =
+      Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:chat_fixture),
+        %{name: "made", version: "1.0.0"},
+        unit_files: Cyfr.Test.Guests.unit_files(:chat_fixture)
+      )
+
     assert {:ok, ^soul} = AgentSource.latest_row(ctx, "aqua")
+  end
+
+  # Without its agent block the manifest reads as a reagent's, whose caps
+  # refuse the tools only an agent asks for, and consent calls it corrupt.
+  test "the grant's manifest is an agent's: the tools only an agent asks for validate", %{
+    ctx: ctx
+  } do
+    {:ok, soul} = AgentSource.latest_row(ctx, "aqua")
+    manifest = soul.manifest
+
+    assert Prima.Manifest.kind(manifest) == {:ok, "agent"}
+    assert Enum.any?(manifest["caps"]["tools"], &(&1 in Prima.Manifest.Caps.agent_only_tools()))
+    assert Prima.Manifest.Caps.validate(manifest, &Arca.Storage.valid_guest_path?/1) == :ok
   end
 
   test "the grant's activation walks the hands, and no brain or crew member", %{
@@ -196,8 +216,8 @@ defmodule Compendium.AgentSourceTest do
     keys = Map.keys(live.graph) |> Enum.sort()
     assert @soul in keys
     assert Enum.filter(keys, &String.starts_with?(&1, "agent:")) == [@soul]
-    refute "catalyst:local.claude" in keys or "catalyst:local.gemini" in keys
-    assert "catalyst:local.files" in keys and "catalyst:local.http" in keys
+    refute "r:local.openai" in keys or "r:local.openrouter" in keys
+    assert "r:local.files" in keys and "r:local.http" in keys
     assert Enum.all?(live.nodes, fn {_key, node} -> node.integrity == :ok end)
 
     # The node keys are the blob's grammar.
@@ -221,7 +241,7 @@ defmodule Compendium.AgentSourceTest do
 
     write_agent!(ctx, "aqua", &%{&1 | prompt: &1.prompt <> "\n\nSay less."})
     write_agent!(ctx, "explorer", &%{&1 | model: "another-model", options: %{"effort" => "high"}})
-    write_agent!(ctx, "explorer", &%{&1 | catalyst_ref: nil, program: "mcp_019a2b3c"})
+    write_agent!(ctx, "explorer", &%{&1 | brain_ref: nil, program: "mcp_019a2b3c"})
     write_agent!(ctx, "aqua", &%{&1 | member: "explorer"})
     write_agent!(ctx, "explorer", &%{&1 | disabled: true})
     assert {:ok, ^before} = AgentSource.latest_row(ctx, "aqua")

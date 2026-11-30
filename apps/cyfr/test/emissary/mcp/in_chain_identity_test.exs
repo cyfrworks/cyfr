@@ -34,7 +34,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
   end
 
   defp granting_authority(pairs) do
-    node = "formula:local.identity-matrix"
+    node = "r:local.identity-matrix"
     tools = pairs |> Enum.map(fn {tool, action} -> "#{tool}.#{action}" end) |> Enum.sort()
 
     graph = %{
@@ -147,12 +147,12 @@ defmodule Emissary.MCP.InChainIdentityTest do
         authenticated: true
       })
 
-    assert {:error, %Prima.Refusal{stage: :admission, reason: {:guest_plane_call, "component"}}} =
-             Sanctum.Gate.call_external("component", ctx, %{"action" => "list"})
+    assert {:error, %Prima.Refusal{stage: :admission, reason: {:guest_plane_call, "entry"}}} =
+             Sanctum.Gate.call_external("entry", ctx, %{"action" => "list"})
   end
 
   test "call_in_chain denies an action the authority does not grant" do
-    auth = granting_authority([{"component", "list"}])
+    auth = granting_authority([{"entry", "list"}])
 
     ctx =
       Context.enter_guest(%Context{
@@ -165,7 +165,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
       })
 
     assert {:error, %Prima.Refusal{stage: :admission, message: msg}} =
-             Sanctum.Gate.call_in_chain("component", ctx, %{"action" => "search"}, auth,
+             Sanctum.Gate.call_in_chain("entry", ctx, %{"action" => "search"}, auth,
                lineage: Cyfr.Test.AttemptFixtures.lineage!(ctx, %{authority: auth})
              )
 
@@ -238,7 +238,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
   end
 
   test "an external server tool under an authority denies without a granted digest" do
-    auth = granting_authority([{"component", "list"}])
+    auth = granting_authority([{"entry", "list"}])
 
     ctx =
       Context.enter_guest(%Context{

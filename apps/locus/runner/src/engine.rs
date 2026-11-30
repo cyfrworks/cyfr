@@ -1,29 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! The engine and its bounds (section 5.2 of the plan).
+//! The engine and its bounds (section 5.2 of the plan, and C4 of
+//! `docs/plans/reagents.md`).
 //!
-//! **Configuration.** The component model, epoch interruption and wide
-//! arithmetic are on. The component-model async family, GC, exception
-//! handling and threads are not built in: without Wasmtime's
-//! `component-model-async`, `gc` and `threads` features its engine leaves
-//! those features off (`Config::features`), and has no switch for most of
-//! them. GC and threads are also turned off by name, with the component
-//! model's error context and memory64. Threads stay off whatever is built
-//! in: a runner gives a guest no second thread, and a wait on a shared
-//! memory parks the thread it runs on in Wasmtime's own code, where no
-//! epoch reaches it, so no budget could end it. Fuel is off, since epochs
-//! bound the wall clock the contract states. Cranelift compiles at
-//! `OptLevel::None`, as the engine before it did, on one thread of the
-//! runner's own (`Compiler`), with no parallel compilation. Backtraces are
-//! off, so no error carries a guest's own function names.
+//! **Configuration** (`config`) names every switch it depends on: the
+//! component model and its base async on (`wasm_component_model_async`,
+//! with the concurrency support it needs), and every other part of the
+//! component model's async and its newer features off by name: stackful
+//! async, the further async builtins, threading, error contexts, GC, maps,
+//! 64-bit memories, fixed-length lists and the name annotations; and
+//! compact imports. Epoch
+//! interruption and wide arithmetic are on; GC, threads and memory64 are
+//! off by name. Threads stay off whatever is built in: a runner gives a
+//! guest no second thread, and a wait on a shared memory parks the thread
+//! it runs on in Wasmtime's own code, where no epoch reaches it, so no
+//! budget could end it. Fuel is off, since epochs bound the wall clock the
+//! contract states; hostcall fuel bounds each crossing instead (below).
+//! Cranelift compiles at `OptLevel::None`, on one thread of the runner's
+//! own (`Compiler`), with no parallel compilation. Backtraces are off, so
+//! no error carries a guest's own function names. `tests/engine.rs`
+//! asserts each switch.
 //!
-//! **A component's bytes** are compiled in memory, on the compile thread,
+//! **A reagent's bytes** are compiled in memory, on the compile thread,
 //! only after they hash to their digest. The engine's configuration is
 //! what refuses each refused feature; a compile it refuses is classified
 //! there, after it, in `Prima.ComponentFeatures`'s order (`classify`):
-//! valid with the ten refused features off, the failure is the engine's
-//! own, "Component compilation failed: ..."; otherwise valid with the
+//! valid with the refused features off, the failure is the engine's own,
+//! "Component compilation failed: ..."; otherwise valid with the
 //! validator's defaults it uses a refused feature, and invalid it is no
 //! WebAssembly, each in Prima's sentence
 //! (`tests/fixtures/component_features.json`). Nothing validates on the
@@ -31,30 +35,46 @@
 //! channels run on whatever the compile thread is doing. A compile is
 //! kept for 15 minutes by digest, and leaves when they pass.
 //!
-//! **A run** has one store, its limits the one authority over its memory,
-//! tables and instances (`crate::imports::Guest`): a refused growth answers
-//! the guest -1, and an instantiation the store refuses reads
-//! "Component instantiation failed: " and the engine's words, as any other
-//! instantiation failure does. The call yields at every epoch tick (10
-//! ms), so whoever awaits it may stop waiting and drop it, its store with
-//! it. A trap reads "Component call failed for <export>: " and the trap's
-//! own text. When the store refused the run's memory a growth past the
-//! node's `max_memory_bytes` before the trap, a sentence follows saying so,
-//! and that the component most likely ran out of memory (an allocator that
-//! cannot grow usually traps): the store knows of the refusal, never why
-//! the guest trapped, so a component that handled the -1 and later trapped
-//! for another reason reads with that sentence too.
+//! **A run** calls the function its call document names
+//! (`crate::boundary`): its arguments are built from the document's JSON
+//! within the run's host budget (`crate::budget::HOST_BUDGET_BYTES`),
+//! counting the document, the built values, Wasmtime's copy of them and a
+//! decode; the document is let go before the call, and the built values,
+//! which the call borrows while it lasts, are held as a room of the run's
+//! budget, so the posts the run makes reserve what is left. The run has
+//! one store, its limits the one authority over its memory, tables and
+//! instances (`crate::imports::Guest`): a refused growth answers the guest
+//! -1, and an instantiation the store refuses reads "Component
+//! instantiation failed: " and the engine's words, as any other
+//! instantiation failure does. The store sets its hostcall fuel
+//! (`crate::budget::FUEL_BYTES`), which bounds what one crossing from the
+//! guest may make the host allocate and what the lift of the function's
+//! result may, its handle cap and its concurrent table's capacity
+//! (`crate::imports::MAX_HANDLES`, `MAX_PENDING`). The function is called
+//! in the store's event loop (`run_concurrent`), so its imports' futures
+//! run together; it yields at every epoch tick (10 ms), so whoever awaits
+//! it may stop waiting and drop it, its store with it. Its result, the
+//! reagent's own whatever its type says, completes the run, written in its
+//! JSON form. A trap reads "Component call failed for <function>: " and
+//! the trap's own text. When the store refused the run's memory a growth
+//! past the node's `max_memory_bytes` before the trap, a sentence follows
+//! saying so, and that the reagent most likely ran out of memory (an
+//! allocator that cannot grow usually traps): the store knows of the
+//! refusal, never why the guest trapped, so a reagent that handled the -1
+//! and later trapped for another reason reads with that sentence too.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sha2::Digest as _;
-use wasmtime::component::{Component, HasSelf, Linker};
+use wasmtime::component::{Component, HasSelf, Linker, Val};
 use wasmtime::wasmparser::{Validator, WasmFeatures};
 use wasmtime::{Config, OptLevel, Store, Trap};
+use zeroize::Zeroizing;
 
-use crate::imports::{Ended, Guest, Run, catalyst, formula_world, reagent};
+use crate::budget;
+use crate::imports::{Ended, Guest, MAX_HANDLES, MAX_PENDING, Run, bindings};
 use crate::wire::STACK_BYTES;
 use crate::words;
 
@@ -67,10 +87,9 @@ pub const KEPT_FOR: Duration = Duration::from_secs(15 * 60);
 /// The stack of the compile thread.
 const COMPILE_STACK_BYTES: usize = 8 * 1024 * 1024;
 
-/// The features a component may not use, by wasmparser's names
+/// The features a reagent may not use, by wasmparser's names
 /// (`Prima.ComponentFeatures.refused/0`).
-pub const REFUSED: [(&str, WasmFeatures); 10] = [
-    ("cm-async", WasmFeatures::CM_ASYNC),
+pub const REFUSED: [(&str, WasmFeatures); 13] = [
     ("cm-async-stackful", WasmFeatures::CM_ASYNC_STACKFUL),
     (
         "cm-more-async-builtins",
@@ -83,36 +102,15 @@ pub const REFUSED: [(&str, WasmFeatures); 10] = [
     ("exceptions", WasmFeatures::EXCEPTIONS),
     ("legacy-exceptions", WasmFeatures::LEGACY_EXCEPTIONS),
     ("threads", WasmFeatures::THREADS),
+    ("memory64", WasmFeatures::MEMORY64),
+    ("cm-map", WasmFeatures::CM_MAP),
+    ("cm-implements", WasmFeatures::CM_IMPLEMENTS),
+    ("compact-imports", WasmFeatures::COMPACT_IMPORTS),
 ];
 
-/// A component's type, as its assignment names it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Reagent,
-    Catalyst,
-    Formula,
-}
-
-impl Kind {
-    /// The kind of `name`, or none for a type this runner does not run.
-    pub fn named(name: &str) -> Option<Kind> {
-        match name {
-            "reagent" => Some(Kind::Reagent),
-            "catalyst" => Some(Kind::Catalyst),
-            "formula" => Some(Kind::Formula),
-            _ => None,
-        }
-    }
-
-    /// The interface its call is exported from.
-    pub fn export(self) -> &'static str {
-        match self {
-            Kind::Reagent => "cyfr:reagent/compute@0.1.0",
-            Kind::Catalyst => "cyfr:catalyst/run@0.1.0",
-            Kind::Formula => "cyfr:formula/run@0.1.0",
-        }
-    }
-}
+/// The most bytes a result's JSON text may take: a close's room, which the
+/// close measures again exactly as it seals (`crate::host::MAX_BODY_BYTES`).
+pub const OUTPUT_ROOM: usize = crate::host::MAX_BODY_BYTES;
 
 /// Why a run gave no output.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,7 +121,7 @@ pub enum Failure {
     Ended(String),
 }
 
-/// The classifier's refusal of a component's bytes.
+/// The classifier's refusal of a reagent's bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unadmitted {
     /// Valid only with a feature the runtime refuses.
@@ -155,15 +153,16 @@ pub fn classify(bytes: &[u8]) -> Result<(), Unadmitted> {
     }
 }
 
-/// The sentence of a refusal of the component of `digest`
+/// The sentence of a refusal of the reagent of `digest`
 /// (`Prima.Refusal`'s, held to `tests/fixtures/component_features.json`).
 pub fn unadmitted(refusal: Unadmitted, digest: &str) -> String {
     match refusal {
         Unadmitted::FeatureRefused => format!(
-            "The component {digest} uses a WebAssembly feature this runtime does not admit: \
-             component-model async, GC, exception handling or threads."
+            "The reagent {digest} uses a WebAssembly feature this runtime does not admit: \
+             the component model's async extensions, maps or implements, GC, exception \
+             handling, threads, 64-bit memories or compact imports."
         ),
-        Unadmitted::Invalid => format!("The component {digest} is not valid WebAssembly."),
+        Unadmitted::Invalid => format!("The reagent {digest} is not valid WebAssembly."),
     }
 }
 
@@ -173,13 +172,11 @@ pub fn digest(bytes: &[u8]) -> String {
     format!("sha256:{}", crate::wire::hex(&sha2::Sha256::digest(bytes)))
 }
 
-/// The engine every run of a runner shares: its configuration, its two
-/// linkers, its compile thread and the compiles it keeps.
+/// The engine every run of a runner shares: its configuration, its one
+/// linker, its compile thread and the compiles it keeps.
 pub struct Engine {
     engine: wasmtime::Engine,
-    catalyst: Linker<Guest>,
-    formula: Linker<Guest>,
-    reagent: Linker<Guest>,
+    linker: Linker<Guest>,
     compiler: Compiler,
     kept: Arc<Mutex<HashMap<String, (Component, u64)>>>,
     compiles: std::sync::atomic::AtomicU64,
@@ -193,14 +190,9 @@ impl Engine {
     /// on.
     pub fn new() -> wasmtime::Result<Arc<Engine>> {
         let engine = wasmtime::Engine::new(&config())?;
-        let mut reagent = Linker::new(&engine);
-        wasmtime_wasi::p2::add_to_linker_async(&mut reagent)?;
-        let mut catalyst = Linker::new(&engine);
-        wasmtime_wasi::p2::add_to_linker_async(&mut catalyst)?;
-        catalyst::Catalyst::add_to_linker::<_, HasSelf<_>>(&mut catalyst, |guest| guest)?;
-        let mut formula = Linker::new(&engine);
-        wasmtime_wasi::p2::add_to_linker_async(&mut formula)?;
-        formula_world::Formula::add_to_linker::<_, HasSelf<_>>(&mut formula, |guest| guest)?;
+        let mut linker = Linker::new(&engine);
+        wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
+        bindings::Reagent::add_to_linker::<_, HasSelf<_>>(&mut linker, |guest| guest)?;
         let ticker = engine.clone();
         std::thread::Builder::new()
             .name("epoch".to_owned())
@@ -213,9 +205,7 @@ impl Engine {
         let compiler = Compiler::start(engine.clone())?;
         Ok(Arc::new(Engine {
             engine,
-            catalyst,
-            formula,
-            reagent,
+            linker,
             compiler,
             kept: Arc::new(Mutex::new(HashMap::new())),
             compiles: std::sync::atomic::AtomicU64::new(0),
@@ -289,71 +279,121 @@ impl Engine {
         Ok(component)
     }
 
-    /// Run `component` as `kind` under `run`, with `input`: its output, or
-    /// why it gave none.
+    /// Run the function of `component` that `input`, the call document,
+    /// names, under `run`, with the document's arguments: the result's JSON
+    /// text, cleared when it is dropped as the result's values are once it
+    /// is written, or why it gave none.
     pub async fn run(
         &self,
-        kind: Kind,
         component: &Component,
         run: Arc<Run>,
-        input: &str,
-    ) -> Result<String, Failure> {
+        input: Zeroizing<Vec<u8>>,
+    ) -> Result<Zeroizing<String>, Failure> {
+        let function = crate::boundary::function_name(&input).map_err(refused)?;
+        let export = crate::boundary::find(&self.engine, component, &function).map_err(refused)?;
+        let arguments = crate::boundary::arguments(&export, &input, budget::HOST_BUDGET_BYTES)
+            .map_err(refused)?;
+        drop(input);
+        // The call borrows its arguments while it lasts: what the boundary
+        // counted them to hold built is a room of the run's, and its posts
+        // reserve what is left.
+        let _arguments = run
+            .budget
+            .room(arguments.built)
+            .map_err(|_| Failure::Refused(words::arguments_past_budget()))?;
         let mut store = Store::new(&self.engine, Guest::new(run));
         store.limiter(|guest| guest.limiter());
         store.set_epoch_deadline(1);
         store.epoch_deadline_async_yield_and_update(1);
-        let export = kind.export();
-        let called = match kind {
-            Kind::Reagent => {
-                let instance =
-                    reagent::Reagent::instantiate_async(&mut store, component, &self.reagent)
-                        .await
-                        .map_err(not_instantiated)?;
-                instance
-                    .cyfr_reagent_compute()
-                    .call_compute(&mut store, input)
-                    .await
-            }
-            Kind::Catalyst => {
-                let instance =
-                    catalyst::Catalyst::instantiate_async(&mut store, component, &self.catalyst)
-                        .await
-                        .map_err(not_instantiated)?;
-                instance
-                    .cyfr_catalyst_run()
-                    .call_run(&mut store, input)
-                    .await
-            }
-            Kind::Formula => {
-                let instance =
-                    formula_world::Formula::instantiate_async(&mut store, component, &self.formula)
-                        .await
-                        .map_err(not_instantiated)?;
-                instance
-                    .cyfr_formula_run()
-                    .call_run(&mut store, input)
-                    .await
-            }
-        };
-        called.map_err(|error| {
+        store.set_hostcall_fuel(budget::FUEL_BYTES as usize);
+        store.set_max_component_handles(MAX_HANDLES);
+        if let Some(table) = store.concurrent_resource_table() {
+            table.set_max_capacity(MAX_PENDING);
+        }
+        let instance = self
+            .linker
+            .instantiate_async(&mut store, component)
+            .await
+            .map_err(not_instantiated)?;
+        let func = instance
+            .get_func(&mut store, export.index)
+            .ok_or_else(|| Failure::Refused(words::no_function(&function)))?;
+        let mut args = arguments.values;
+        let mut results = vec![Val::Bool(false); export.ty.results().len()];
+        let called = store
+            .run_concurrent(async |accessor| {
+                func.call_concurrent(accessor, &args, &mut results).await
+            })
+            .await
+            .and_then(|called| called);
+        // The runner's own built values are wiped once the call is over;
+        // Wasmtime's copy of them is its own (`crate::imports`, what is
+        // wiped).
+        wipe(&mut args);
+        if let Err(error) = called {
             let guest = store.data();
             let refused = guest
                 .memory_refused()
-                .then_some(guest.run.limits.max_memory_bytes);
-            failed(export, &error, refused)
-        })
+                .then_some(guest.run().limits.max_memory_bytes);
+            return Err(failed(&function, &error, refused));
+        }
+        drop(store);
+        let output = crate::boundary::result(&export, &results, OUTPUT_ROOM).map(Zeroizing::new);
+        wipe(&mut results);
+        output.map_err(refused)
     }
 }
 
+/// Wipe every string and byte of `values` in place.
+fn wipe(values: &mut [Val]) {
+    use zeroize::Zeroize as _;
+    for value in values {
+        match value {
+            Val::String(text) => text.zeroize(),
+            Val::U8(byte) => *byte = 0,
+            Val::List(items) | Val::Tuple(items) => wipe(items),
+            Val::Record(fields) => {
+                for (_, value) in fields {
+                    wipe(std::slice::from_mut(value));
+                }
+            }
+            Val::Variant(_, Some(payload))
+            | Val::Option(Some(payload))
+            | Val::Result(Ok(Some(payload)) | Err(Some(payload))) => {
+                wipe(std::slice::from_mut(payload.as_mut()));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A call refused at the JSON boundary, in its sentence.
+fn refused(fault: crate::boundary::Fault) -> Failure {
+    Failure::Refused(fault.sentence)
+}
+
 /// The engine's configuration: what compiles and what the engine itself
-/// refuses.
+/// refuses, every switch the runner depends on named.
 pub fn config() -> Config {
     let mut config = Config::new();
     config
         .wasm_component_model(true)
+        .concurrency_support(true)
+        .wasm_component_model_async(true)
+        .wasm_component_model_async_stackful(false)
+        .wasm_component_model_more_async_builtins(false)
+        .wasm_component_model_threading(false)
+        .wasm_component_model_error_context(false)
+        .wasm_component_model_gc(false)
+        .wasm_component_model_map(false)
+        .wasm_component_model_memory64(false)
+        .wasm_component_model_fixed_length_lists(false)
+        .wasm_component_model_implements(false)
+        .wasm_component_model_canonical_names(false)
+        .wasm_component_model_accessors(false)
+        .wasm_compact_imports(false)
         .epoch_interruption(true)
         .wasm_wide_arithmetic(true)
-        .wasm_component_model_error_context(false)
         .wasm_gc(false)
         .wasm_features(WasmFeatures::THREADS, false)
         .wasm_memory64(false)
@@ -364,25 +404,29 @@ pub fn config() -> Config {
     config
 }
 
-fn not_instantiated(error: wasmtime::Error) -> Failure {
-    Failure::Refused(words::not_instantiated(&format!("{error:#}")))
-}
-
 /// A call's failure: an import's end, a trap, or the engine's words. A
 /// trap after the store refused the run's memory a growth past the node's
-/// `refused` bytes says so beside the trap.
-fn failed(export: &str, error: &wasmtime::Error, refused: Option<u64>) -> Failure {
+/// `refused` bytes says so beside the trap; a crossing past the run's
+/// hostcall fuel says that.
+fn failed(function: &str, error: &wasmtime::Error, refused: Option<u64>) -> Failure {
     if let Some(ended) = error.downcast_ref::<Ended>() {
         return Failure::Ended(ended.0.clone());
     }
     if let Some(trap) = error.downcast_ref::<Trap>() {
-        let sentence = words::call_failed(export, &trap.to_string());
-        return Failure::Refused(match refused {
-            Some(limit) => words::out_of_memory(&sentence, limit),
-            None => sentence,
+        let sentence = words::call_failed(function, &trap.to_string());
+        return Failure::Refused(match (trap, refused) {
+            (Trap::HostcallFuelExhausted, _) => {
+                words::crossing_past_fuel(&sentence, budget::FUEL_BYTES)
+            }
+            (_, Some(limit)) => words::out_of_memory(&sentence, limit),
+            (_, None) => sentence,
         });
     }
-    Failure::Refused(words::call_failed(export, &format!("{error:#}")))
+    Failure::Refused(words::call_failed(function, &format!("{error:#}")))
+}
+
+fn not_instantiated(error: wasmtime::Error) -> Failure {
+    Failure::Refused(words::not_instantiated(&format!("{error:#}")))
 }
 
 /// The runner's one compile thread.

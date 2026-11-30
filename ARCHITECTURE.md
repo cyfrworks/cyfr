@@ -6,7 +6,7 @@ This document outlines CYFR's architecture in the present tense of its end state
 
 ### 1.1 What CYFR is for
 
-CYFR is a home for a person's work with AI and a place to talk with other people: an assistant, the components it builds and runs, files, schedules and credentials, on infrastructure the person controls. It rests on one idea: **a model proposes, and CYFR decides.** Only a declared operation, admitted by one gate under a consent for exactly that action and those resources, carries an action out. The person gives that consent; the one no person gives is provisioning's, for the shipped seed (§5.4). No model sees a credential.
+CYFR is a home for a person's work with AI and a place to talk with other people: an assistant, the reagents it builds and runs, files, schedules and credentials, on infrastructure the person controls. It rests on one idea: **a model proposes, and CYFR decides.** Only a declared operation, admitted by one gate under a consent for exactly that action and those resources, carries an action out. The person gives that consent; the one no person gives is provisioning's, for the shipped seed (§5.4). No model sees a credential.
 
 ### 1.2 Principles
 
@@ -20,7 +20,7 @@ CYFR is a home for a person's work with AI and a place to talk with other people
 ### 1.3 What CYFR trusts
 
 - **Trusted:** the home's own code, with the system layer and the command line that runs its machine; the platform administrator; the home's store; a person's passkey or a protected device's local unlock (§9.3); and the directory, for consistently ordered logs alone, with its account pages, trusted browser code like any site a passkey lives on.
-- **Not trusted:** models and their output, components and tinctures, untrusted processes, another person's session, another home's word, and anything a guest hands back.
+- **Not trusted:** models and their output, reagents and tinctures, untrusted processes, another person's session, another home's word, and anything a guest hands back.
 - **Stated limits.** Fresh confirmation protects against a stolen session, not a compromised administrator. A recovery code, a backup or a session is authority to whoever holds it, and malware on an unlocked device can use its key until the key is removed from the account. A private server that cannot reach the directory keeps admitting the people it holds on the keys it last read, so a removed key keeps working there until it reconnects. The gate decides CYFR's operations: a program harness's own tools run inside its box, bounded by its isolation (§5.7), not by the gate.
 - **The trusted computing base** is the control plane, which holds the decrypted credentials; Locus is the process boundary for untrusted code.
 - **Clock trust.** Expiry, leases and freshness are read on the deciding home's clock, and a cell's leases on its database's.
@@ -68,7 +68,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 - Accounts as a home relies on them: sign-in, sessions, admission, devices and fresh confirmation.
 - Tenancy, shared threads and their people, caps and the caller context (`Sanctum.Caller`).
-- Consent, the vault and its shares, credential attachment, a component's question to its person, and frame credentials.
+- Consent, the vault and its shares, credential attachment, a reagent's question to its person, and frame credentials.
 - The gate: the operation table (`Sanctum.Catalog`), its entries (`Sanctum.Gate`, `Sanctum.Streams`) and the decision record (`Sanctum.Decisions`).
 - No Ecto and no broadcast.
 
@@ -79,17 +79,17 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 - The endpoint: the listener that accepted a request is its ingress and address, never a header (`CyfrWeb.Ingress`). `Sanctum.Link` admits tunnel peers.
 - The admission roster of every path an intent enters by (`Cyfr.Admission`) and the boundary catalog (`Cyfr.Boundaries`). *Not built yet:* the local socket and the compositor, which the roster declares and defers.
 
-### Compendium: components
+### Compendium: entries
 
-- Component kinds, manifests, the registry, activation, provenance and builds over Locus.
+- Entries: reagents and tinctures, their manifests, the registry, activation, provenance and builds over Locus.
 - The tincture rules (`Compendium.Tincture.Rules`): what a tincture may serve and declare, the frame policy derived from it, and what a canvas may ask.
 - The assistant's files, and the source of its one grant (`Compendium.AgentSource`).
 
 ### Aqua: the assistant
 
 - A person's daily, workspace and crew threads with the assistant, each driven by one runner, and notes (`Aqua.Notes`).
-- The crew: the soul and the members a person makes, each on a brain, a model catalyst or a program Opus holds.
-- Every crew turn runs under one grant, Aqua's, so toward CYFR the crew is one caller. A catalyst brain's model call runs under that brain's own grant; a program brain's turn starts its program by its row.
+- The crew: the soul and the members a person makes, each on a brain: a model reagent or a program Opus holds.
+- Every crew turn runs under one grant, Aqua's, so toward CYFR the crew is one caller. A model reagent's call runs under that brain's own grant; a program brain's turn starts its program by its row.
 - Nothing leaves an athanor for a shared thread but what its person says aloud (`Aqua.Aloud`).
 - Opus never calls Aqua: a schedule's fire and a page's call reach it as events.
 
@@ -98,7 +98,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 - Admission of executions, attempts and accounting, schedules and feeds.
 - The HostAPI server and the WorkerAPI client, its side of the wires to Locus.
 - Guest storage, guest egress (§5.6), the attached request (§5.5), a guest's ask and output masking.
-- Programs, their sessions and kept folders (`Opus.Programs`). CYFR's side of a program is always a holder (`Opus.Brain`, `Opus.Browser`), and a driver sits beside a program only where CYFR must act on what it says, over a wire of Opus's own.
+- Programs, their sessions and kept folders (`Opus.Programs`). CYFR's side of a program is always a holder (`Opus.Brain`, `Opus.Browser`), with a driver, on Opus's own wire, only where CYFR must act on what it says.
 - A session belongs to the person, turn or thread it was opened for.
 
 ### Emissary: external application protocols
@@ -109,7 +109,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 ### Prism: the screen
 
 - The system layer, the frame manager, the shell, the desktop and its pages (§7), and browser sign-in.
-- It dispatches through the gate and reads domain facades. Beside the gate it calls a domain or Sanctum only through the modules a roster names, each with its reason (`Cyfr.Boundaries`). Its sign-in pages decide through Sanctum (§5.3).
+- Beside the gate it calls a domain or Sanctum only through the modules a roster names, each with its reason (`Cyfr.Boundaries`). Its sign-in pages decide through Sanctum (§5.3).
 - Its setup page admits an installation's first person and changes nothing on the machine.
 
 ### Codex: the command line and the CYFR app
@@ -155,9 +155,9 @@ Telemetry becomes a bus message only through Host's bridge.
 | Upward need | Declared by | Implemented by |
 |---|---|---|
 | The storage and counted cap decision (`Prima.Caps`) | Prima | Sanctum |
-| Component facts for consent and the gate's stream admission, and filling an athanor with its components (`Sanctum.Consent.Components`) | Sanctum | Compendium |
+| Entry facts for consent and the gate's stream admission, and filling an athanor with its entries (`Sanctum.Consent.Components`) | Sanctum | Compendium |
 | Proxied tool resolution (`Sanctum.Proxy`) | Sanctum | Emissary's external half |
-| Where a storage unit's bytes live (`Arca.Storage.UnitLocator`) | Arca | Compendium's component and Aqua path grammars |
+| Where a storage unit's bytes live (`Arca.Storage.UnitLocator`) | Arca | Compendium's entry and Aqua path grammars |
 
 Host installs each implementation at boot, and the declaring module fails closed when none is installed. **Why:** each port is a need a lower layer cannot meet without naming a higher one.
 
@@ -201,11 +201,11 @@ The screen, the command line, the wire and the assistant share one operation dec
 
 ### 5.4 Consent
 
-A consent binds to the exact action and resources its preview showed. Who may consent follows how the caller authenticated, never what it holds. Human approval unblocks an action already authorized and grants nothing more, and neither does what a turn is offered or a harness's access setting: the gate admits every call under the authority as it stands when the call is made. The one consent no person gives is provisioning's, for the shipped seed components, revoked like any other (`Sanctum.Consent.Bootstrap`). A fresh confirmation is a held key's: the person's passkey at the account pages or their protected device after its unlock, signing at either address the home's request that names the stored record.
+A consent binds to the exact action and resources its preview showed. Who may consent follows how the caller authenticated, never what it holds. Human approval unblocks an action already authorized and grants nothing more, and neither does what a turn is offered or a harness's access setting: the gate admits every call under the authority as it stands when the call is made. The one consent no person gives is provisioning's, for the shipped seed entries, revoked like any other (`Sanctum.Consent.Bootstrap`). A fresh confirmation is a held key's: the person's passkey at the account pages or their protected device after its unlock, signing at either address the home's request that names the stored record.
 
 ### 5.5 Credentials
 
-A component's credential lives in one vault entry bound to its destination; CYFR attaches it to its request, sent once to the pinned address. Only a component whose consent discloses it holds it; a run that could read one at attach or was dispensed one since calls no component, itself included, and no tool (`Prima.Authority.credential_holder?/2`). A registry push token lives outside the vault (`Sanctum.RegistryCredentials`), as does a program's sign-in, in its kept folder, which no CYFR process reads but a snapshot's read and a restore's write.
+A reagent's credential lives in one vault entry bound to its destination; CYFR attaches it to its request, sent once to the pinned address. Only a reagent whose consent discloses it holds it; a run that could read one at attach or was dispensed one since calls no reagent, itself included, and no tool (`Prima.Authority.credential_holder?/2`). A registry push token lives outside the vault (`Sanctum.RegistryCredentials`), as does a program's sign-in, in its kept folder, which no CYFR process reads but a snapshot's read and a restore's write.
 
 ### 5.6 Egress
 
@@ -241,7 +241,7 @@ The gate records a decision for every admission but the reads its catalog lists 
 
 ### 6.5 Attempts and outcomes
 
-Each admitted guest's effects are fenced against its durable attempt generation. A crash past a step that is not replay-safe is uncertain, a possibly completed effect replays only under a contract proving it safe, a run's end settles its descendants, and every exit releases its attempt's holds and stops its dependents in order.
+Each admitted guest's effects are fenced against its durable attempt generation. A crash past a step that is not replay-safe is uncertain, a possibly completed effect replays only under a contract proving it safe, a run's end settles its descendants, and every exit releases its attempt's holds and stops its dependents in order. A reagent's result completes its run; only CYFR's own errors fail one.
 
 ### 6.6 Revocation bounds
 
@@ -266,9 +266,9 @@ Configuration is parsed explicitly, and an invalid security-relevant value is re
 
 ## 7. The screen and tinctures
 
-Prism is one screen in two layers: the desktop and its apps, tinctures in frames, and CYFR's own code drawn over them, the system layer.
+Prism is one screen in two layers: the canvas and the other tinctures, in frames, and CYFR's own code drawn over them, the system layer.
 
-- **The system layer** is the one place the screen presents a consent, on Sanctum's preview, and draws every grant, confirmation, frame's request and component's question above every frame (`PrismWeb.SystemLayer`).
+- **The system layer** is the one place the screen presents a consent, on Sanctum's preview, and draws every grant, confirmation, frame's request and reagent's question above every frame (`PrismWeb.SystemLayer`).
 - **A frame performs nothing itself.** Prism creates every frame under the sandbox Compendium's tincture rules derive, and a frame reaches data only under a per-open credential Sanctum mints and revokes (`Sanctum.TinctureAuth`). What it asks for the person runs as the person, on the preview of exactly that call, once they approve.
 - **A public tincture** runs under its own profile, never a viewer's session.
 - **The layout** is the person's, stored by Arca, and changes only through the gate's `layout` operation, whoever arranges the screen.
@@ -308,10 +308,10 @@ People talk in a hub's shared threads (§8), each from their own athanor there; 
 
 ## 10. Grants
 
-Consented work runs unattended under its grant; a person is asked only about what no grant covers, or what a component itself asks about inside its grant.
+Consented work runs unattended under its grant; a person is asked only about what no grant covers, or what a reagent itself asks about inside its grant.
 
-- A grant says what a component may reach and use, never who may start it: a run stands on the grant of the person it acts as, whatever started it.
-- A component's question, once answered, may stand as a permission, which is no grant: it adds no reach and satisfies no fresh confirmation.
+- A grant says what an entry may reach and use, never who may start it: a run stands on the grant of the person it acts as, whatever started it.
+- A reagent's question, once answered, may stand as a permission, which is no grant: it adds no reach and satisfies no fresh confirmation.
 - A standing grant never stands in for a fresh confirmation.
 
 ## 11. Memory

@@ -23,26 +23,31 @@ defmodule PrismWeb.ShellSetupGrantTest do
     on_exit(fn -> File.rm_rf(dir) end)
 
     seed = Path.join(dir, "seed")
-    canvas = Path.join([seed, "components", "tinctures", "local", "canvas"])
+    canvas = Path.join([seed, "entries", "local", "t", "canvas"])
     File.mkdir_p!(Path.dirname(canvas))
-    File.cp_r!(Path.join([@seed, "components", "tinctures", "local", "canvas"]), canvas)
+    File.cp_r!(Path.join([@seed, "entries", "local", "t", "canvas"]), canvas)
     File.cp_r!(Path.join(@seed, "aqua"), Path.join(seed, "aqua"))
 
-    # A shipped catalyst whose required dependency only a registry serves,
+    # A shipped reagent whose required dependency only a registry serves,
     # and a registry nothing answers at: the registry half fails at its
     # closure step.
-    foo = Path.join([seed, "components", "catalysts", "local", "foo", "1.0.0"])
+    foo = Path.join([seed, "entries", "local", "r", "foo", "1.0.0"])
     File.mkdir_p!(foo)
-    File.write!(Path.join(foo, "catalyst.wasm"), Cyfr.Test.Guests.wasm(:catalyst))
+    File.write!(Path.join(foo, "reagent.wasm"), Cyfr.Test.Guests.wasm(:reagent))
+
+    for {segments, bytes} <- Cyfr.Test.Guests.unit_files(:reagent) do
+      path = Path.join([foo | segments])
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, bytes)
+    end
 
     File.write!(
       Path.join(foo, "cyfr-manifest.json"),
       Jason.encode!(%{
         "name" => "foo",
         "version" => "1.0.0",
-        "type" => "catalyst",
         "caps" => %{"egress" => %{"domains" => []}},
-        "dependencies" => %{"static" => ["catalyst:someone.elsewhere"]}
+        "dependencies" => %{"static" => ["r:someone.elsewhere"]}
       })
     )
 
@@ -77,11 +82,11 @@ defmodule PrismWeb.ShellSetupGrantTest do
 
     # The shipped canvas's grant stands: the newest version the seed ships
     # opens under it.
-    version = Cyfr.Test.SeedBundle.local_unit!("tinctures", "canvas").version
+    version = Cyfr.Test.SeedBundle.local_unit!("t", "canvas").version
     ctx = Sanctum.Provisioning.person_ctx(user.user_id, athanor.id)
 
     assert {:ok, %{profile: %{id: profile_id, kind: :owner}, revision: 1}} =
-             Sanctum.Consent.TinctureGrant.fetch(ctx, "tincture:local.canvas:#{version}")
+             Sanctum.Consent.TinctureGrant.fetch(ctx, "t:local.canvas:#{version}")
 
     # Minted by the fill, attributed to the person whose sign-in caused it.
     assert {:ok, %{granted_via: "bootstrap", granted_by: granted_by}, _refs} =

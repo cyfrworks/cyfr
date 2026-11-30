@@ -11,7 +11,7 @@
 #
 #   still    the page plays nothing: the watch locks, and the control fires
 #   page     the page plays a video, started by a tap
-#   frame    a frame sandboxed as an app's is with nothing granted
+#   frame    a frame sandboxed as a tincture's is with nothing granted
 #            (allow-scripts alone, an opaque origin, no autoplay) plays it,
 #            started by a tap on it
 #   suspend  the account has a swayidle configuration naming a command of

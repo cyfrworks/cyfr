@@ -73,11 +73,11 @@ fn every_component_is_classified_as_prima_classifies_it_in_prima_s_sentence() {
         let classified = engine::classify(&bytes);
         match text(&case["outcome"]) {
             "admitted" => assert_eq!(classified, Ok(()), "{why}"),
-            "component_feature_refused" => {
+            "reagent_feature_refused" => {
                 assert_eq!(classified, Err(Unadmitted::FeatureRefused), "{why}");
                 assert_eq!(
                     engine::unadmitted(Unadmitted::FeatureRefused, &digest),
-                    sentence("component_feature_refused", &digest),
+                    sentence("reagent_feature_refused", &digest),
                     "{why}"
                 );
             }
@@ -190,6 +190,17 @@ fn the_engine_itself_refuses_every_refused_feature() {
     assert_eq!(refused, every);
 }
 
+#[test]
+fn the_engine_admits_a_reagent_built_for_the_one_world_whose_imports_are_async() {
+    // The probe, built by plain Cargo with wit-bindgen's async: it needs
+    // the component model's base async, which the engine admits, and
+    // imports only CYFR's interfaces and WASI 0.2.
+    let bytes = support::bytes(support::PROBE);
+    assert_eq!(engine::classify(&bytes), Ok(()));
+    let engine = wasmtime::Engine::new(&engine::config()).expect("the engine");
+    wasmtime::component::Component::new(&engine, &bytes).expect("a compile");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_kept_compile_leaves_when_its_time_passes_with_no_lookup() {
     let engine = engine::Engine::new().expect("the engine");
@@ -257,13 +268,15 @@ async fn the_cli_probe_reads_and_writes_what_its_context_holds() {
     store.set_epoch_deadline(1);
     let bytes = support::bytes(&format!("{}/cli_probe.wasm", support::HOSTILE));
     let component = wasmtime::component::Component::new(&engine, bytes).expect("a compile");
-    let reagent =
-        cyfr_runner::imports::reagent::Reagent::instantiate_async(&mut store, &component, &linker)
-            .await
-            .expect("an instance");
-    let output = reagent
-        .cyfr_reagent_compute()
-        .call_compute(&mut store, r#"{"written":true}"#)
+    let instance = linker
+        .instantiate_async(&mut store, &component)
+        .await
+        .expect("an instance");
+    let compute = instance
+        .get_typed_func::<(&str,), (String,)>(&mut store, "compute")
+        .expect("its compute");
+    let (output,) = compute
+        .call_async(&mut store, (r#"{"written":true}"#,))
         .await
         .expect("an answer");
     assert_eq!(

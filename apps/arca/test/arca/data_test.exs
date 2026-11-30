@@ -291,12 +291,12 @@ defmodule Arca.DataTest do
   defp execution_attrs(athanor_id) do
     %{
       id: "exec_data_#{System.unique_integer([:positive])}",
-      reference: "reagent:local.data:1.0.0",
+      reference: "r:local.data:1.0.0",
       user_id: "usr_data",
       athanor_id: athanor_id,
       started_at: DateTime.utc_now(),
       status: "running",
-      component_type: "reagent"
+      function: "api#run"
     }
   end
 end

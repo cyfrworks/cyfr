@@ -58,7 +58,7 @@ COPY apps/ apps/
 # Compendium.Providers.Aqua) and the WIT definitions (embedded by Prima.WIT —
 # the compile fails if the tree is missing, so an image can never ship an
 # empty ABI)
-COPY component-guide.md tincture-guide.md integration-guide.md ./
+COPY reagent-guide.md tincture-guide.md integration-guide.md ./
 COPY wit/ wit/
 
 # Full compile + build assets + release
@@ -130,7 +130,7 @@ COPY LICENSES/ /app/LICENSES/
 # The seed tree (`:arca, :seed_path` via CYFR_SEED_PATH below), read in
 # place — one root, two kinds of media:
 #
-# - seed/components — the bundle every athanor is provisioned from. Baked
+# - seed/entries — the bundle every athanor is provisioned from. Baked
 #   into the image, no first-boot copy, no bind mount: a bare image boot
 #   can always mint athanors.
 # - seed/aqua — the Aqua tree (the soul and its scrolls), the
@@ -139,7 +139,7 @@ COPY LICENSES/ /app/LICENSES/
 #   This works whether or not the user has a host volume mount at
 #   /app/seed/aqua: empty mount → entrypoint seeds it; pre-populated
 #   mount → entrypoint skips.
-COPY seed/components/ /app/seed/components/
+COPY seed/entries/ /app/seed/entries/
 COPY seed/aqua/ /app/aqua-defaults/
 ENV CYFR_SEED_PATH=/app/seed
 

@@ -14,8 +14,8 @@ defmodule PrismWeb.ExecutionsLive do
   - `/executions` is **execution-anchored** — every `Arca.Execution` is
     a row, organised by request_id (collapsible sections) with the
     parent_execution_id tree shown via indentation. Right surface for
-    "what's running right now / why did this WASM fail / what did the
-    formula spawn."
+    "what's running right now / why did this run fail / what did the
+    reagent start."
 
   Both subscribe to `bus:executions` for live updates.
 
@@ -29,7 +29,7 @@ defmodule PrismWeb.ExecutionsLive do
             │   └── grandchild  parent_execution_id = child.id
             └── child
 
-  Trees can be deeper than 2 levels (formula → sub-formula → catalyst),
+  Trees can be deeper than 2 levels (reagent → child → grandchild),
   but `parent_execution_id` always points exactly one step up. Roots
   within a request are rows where `parent_execution_id` is nil. Orphan
   children whose parent isn't in the visible page are also treated as
@@ -65,7 +65,6 @@ defmodule PrismWeb.ExecutionsLive do
      |> assign(:loading, true)
      |> assign(:error, nil)
      |> assign(:status_filter, nil)
-     |> assign(:type_filter, nil)
      |> assign(:expanded_id, nil)
      |> assign(:expanded_detail, nil)
      |> assign(:expanded_loading, false)}
@@ -76,7 +75,6 @@ defmodule PrismWeb.ExecutionsLive do
     socket =
       socket
       |> assign(:status_filter, normalize(params["status"]))
-      |> assign(:type_filter, normalize(params["type"]))
       |> focus_execution(params["id"])
 
     if connected?(socket) do
@@ -109,11 +107,10 @@ defmodule PrismWeb.ExecutionsLive do
   # ============================================================================
 
   @impl true
-  def handle_event("filter", %{"status" => status, "type" => type}, socket) do
+  def handle_event("filter", %{"status" => status}, socket) do
     {:noreply,
      socket
      |> assign(:status_filter, normalize(status))
-     |> assign(:type_filter, normalize(type))
      |> fetch_executions()}
   end
 
@@ -174,14 +171,14 @@ defmodule PrismWeb.ExecutionsLive do
         request_id: started.request_id,
         parent_execution_id: started.parent_execution_id,
         reference: started.reference,
-        component_type: started.component_type && to_string(started.component_type),
+        function: started.function,
         status: "running",
         started_at: DateTime.utc_now() |> DateTime.to_iso8601(),
         duration_ms: nil,
         error: nil
       }
 
-      if matches?(entry, socket.assigns.status_filter, socket.assigns.type_filter) do
+      if matches?(entry, socket.assigns.status_filter) do
         executions = [entry | socket.assigns.executions] |> Enum.take(@page_size)
         {:noreply, socket |> assign(:executions, executions) |> regroup()}
       else
@@ -228,10 +225,8 @@ defmodule PrismWeb.ExecutionsLive do
 
     case call_tool(socket, "execution", args) do
       {:ok, %{executions: list}} when is_list(list) ->
-        filtered = filter_by_type(list, socket.assigns.type_filter)
-
         socket
-        |> assign(:executions, filtered)
+        |> assign(:executions, list)
         |> assign(:loading, false)
         |> assign(:error, nil)
         |> regroup()
@@ -264,7 +259,7 @@ defmodule PrismWeb.ExecutionsLive do
           |> put_some(:duration_ms, ended.duration_ms)
           |> put_some(:error, ended.error && error_sentence(ended.error.cause))
           |> put_some(:request_id, ended.request_id)
-          |> put_some(:component_type, ended.component_type && to_string(ended.component_type))
+          |> put_some(:function, ended.function)
           |> put_some(:parent_execution_id, ended.parent_execution_id)
         else
           exec
@@ -357,22 +352,12 @@ defmodule PrismWeb.ExecutionsLive do
   defp put_some(map, _key, nil), do: map
   defp put_some(map, key, value), do: Map.put(map, key, value)
 
-  defp filter_by_type(list, nil), do: list
-  defp filter_by_type(list, type), do: Enum.filter(list, &(f(&1, :component_type) == type))
-
-  defp matches?(entry, status_filter, type_filter) do
-    (is_nil(status_filter) or f(entry, :status) == status_filter) and
-      (is_nil(type_filter) or f(entry, :component_type) == type_filter)
-  end
+  defp matches?(entry, status_filter),
+    do: is_nil(status_filter) or f(entry, :status) == status_filter
 
   defp normalize(nil), do: nil
   defp normalize(""), do: nil
   defp normalize(v), do: v
-
-  defp type_class("catalyst"), do: "bg-purple-900/30 text-purple-300"
-  defp type_class("reagent"), do: "bg-blue-900/30 text-blue-300"
-  defp type_class("formula"), do: "bg-emerald-900/30 text-emerald-300"
-  defp type_class(_), do: "bg-gray-800 text-gray-400"
 
   # Truncate using the shared character-count helper; missing ids use "-".
   defp short(s), do: truncate(s, 14)
@@ -420,19 +405,6 @@ defmodule PrismWeb.ExecutionsLive do
               {status}
             </option>
           </select>
-          <select
-            name="type"
-            class="bg-gray-800 text-gray-300 text-sm rounded-md border-gray-700 px-3 py-1.5"
-          >
-            <option value="" selected={is_nil(@type_filter)}>All types</option>
-            <option
-              :for={type <- Prima.ComponentRef.executable_types()}
-              value={type}
-              selected={@type_filter == type}
-            >
-              {type}
-            </option>
-          </select>
         </form>
       </div>
 
@@ -447,11 +419,11 @@ defmodule PrismWeb.ExecutionsLive do
         <table class="min-w-full table-fixed">
           <thead class="border-b border-gray-800 bg-gray-900/60">
             <tr>
-              <th class="w-[10%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
-                Type
-              </th>
-              <th class="w-[42%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+              <th class="w-[32%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
                 Reference
+              </th>
+              <th class="w-[20%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
+                Function
               </th>
               <th class="w-[10%] px-4 py-2 text-left text-[10px] font-medium uppercase tracking-wider text-gray-500">
                 Status
@@ -516,20 +488,19 @@ defmodule PrismWeb.ExecutionsLive do
                       if(@expanded_id == eid, do: "bg-gray-800/80", else: "hover:bg-gray-800/40")
                     ]}
                   >
-                    <td class="px-4 py-2 text-sm whitespace-nowrap">
-                      <span class={[
-                        "inline-flex items-center px-2 py-0.5 rounded text-xs font-medium",
-                        type_class(f(exec, :component_type))
-                      ]}>
-                        {f(exec, :component_type) || "—"}
-                      </span>
-                    </td>
                     <td
                       class="py-2 text-sm text-gray-300 truncate max-w-0"
                       style={depth_padding(depth)}
                     >
                       <span :if={depth > 0} class="text-gray-600 mr-1">↳</span>
                       {format_ref(f(exec, :reference))}
+                    </td>
+                    <td
+                      class="px-4 py-2 font-mono text-xs text-gray-300 truncate max-w-0"
+                      title={f(exec, :function)}
+                      data-test="execution-function"
+                    >
+                      {f(exec, :function) || "—"}
                     </td>
                     <td class="px-4 py-2 text-sm whitespace-nowrap">
                       <.status_indicator status={to_string(f(exec, :status) || "unknown")} />

@@ -4,7 +4,7 @@
 defmodule Arca.Schemas.RateWindow do
   @moduledoc """
   One bucket's consented invocation rate, shared by every member of the
-  cell: the athanor and the component reference (or a platform bucket's
+  cell: the athanor and the entry's reference (or a platform bucket's
   name) it is claimed under, the current window and the one before it.
 
   Two adjacent fixed windows rather than a row per request. A claim reads

@@ -29,9 +29,10 @@ defmodule Prima.ConsentSignal do
   `error.data` shaped as `{"tag": ..., "payload": ...}`; the MCP wire
   answers each tag with its own -335xx code.
 
-  The GUEST wire is not this: in-chain formula children keep the
-  remediation object shape `Prima.Remediation` owns (component-guide
-  documents it), and the tincture iframe bridge keeps its own protocol.
+  The guest wire is not this: a reagent's call refused for setup carries
+  the remediation object `Prima.Remediation` owns, as its refusal
+  record's `remediation`, and the tincture iframe bridge keeps its own
+  protocol.
   """
 
   @remediation_tags [:setup_required, :consent_required, :consent_conflict]
@@ -84,7 +85,7 @@ defmodule Prima.ConsentSignal do
         "Setup required: #{ref} is not ready — grant it a profile first"
 
       _ ->
-        "Setup required: the component is not ready — grant it a profile first"
+        "Setup required: the entry is not ready — grant it a profile first"
     end
   end
 
@@ -108,7 +109,7 @@ defmodule Prima.ConsentSignal do
     "Confirmation required: #{change} needs a fresh confirmation — confirm it in Prism"
   end
 
-  # A `consent_required` payload's cause, said for the component it names
+  # A `consent_required` payload's cause, said for the entry it names
   # (`Sanctum.Consent`'s errors).
   defp consent_required(cause, ref) when is_binary(ref) and ref != "" do
     case to_string(cause) do
@@ -124,7 +125,7 @@ defmodule Prima.ConsentSignal do
   end
 
   defp consent_required(_cause, _ref),
-    do: "Consent required: this component has no grant to run under — grant it to run it"
+    do: "Consent required: this entry has no grant to run under — grant it to run it"
 
   # A payload's field as a producer builds it (an atom key) or as it reads
   # back from JSON (a string key).
