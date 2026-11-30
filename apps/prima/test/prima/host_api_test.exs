@@ -16,7 +16,9 @@ defmodule Prima.HostAPITest do
   runner was ended at as one of three words, any other refused; a report
   of events verifies the same way, names no member and reads whole, a
   record off the runner's roster refusing the batch; a retried call is the same body under
-  a fresh header; a child's `connection` is an optional member of its
+  a fresh header; a child is admitted with the call document of its
+  `function` and `args`, whose bytes its assignment's `input_digest` signs;
+  a child's `connection` is an optional member of its
   `admit_child` args, an account its edge lacks is refused
   `connection_not_granted`, and a key repeated naming another connection
   is refused `invalid_request`; and every `egress_pin` case's args and answer
@@ -376,7 +378,15 @@ defmodule Prima.HostAPITest do
       %{"omitted" => omitted, "named" => named, "reused" => reused} = played
 
       refute Map.has_key?(omitted.args, "connection")
-      assert {:ok, %{"assignment" => _}} = omitted.answer
+      assert {:ok, %{"assignment" => token, "input" => input}} = omitted.answer
+
+      # The child is one call: the call document of its function and args,
+      # the bytes its assignment signs.
+      assert Prima.Call.decode(input) ==
+               Prima.Call.new(omitted.args["function"], omitted.args["args"])
+
+      assert {:ok, %{input_digest: digest}} = Prima.Assignment.read(token)
+      assert digest == Prima.Digest.sha256(input)
 
       assert named.args["connection"] == "Work"
       assert named.args["child_key"] != omitted.args["child_key"]

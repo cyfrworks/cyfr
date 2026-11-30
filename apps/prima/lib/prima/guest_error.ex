@@ -4,7 +4,8 @@
 defmodule Prima.GuestError do
   @moduledoc """
   The sentence a runner hands its guest for a refusal, rendered from data
-  alone.
+  alone: the `message` of the refusal record its error carries
+  (`cyfr:host/types.refusal`).
 
   A refusal reaches a runner over the wire as an answer
   (`Prima.WorkerWire`): a guest error's `type` and `message`, a `failed`

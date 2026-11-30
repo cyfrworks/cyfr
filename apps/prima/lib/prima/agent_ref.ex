@@ -5,12 +5,12 @@ defmodule Prima.AgentRef do
   @moduledoc """
   The Aqua agent as a consent source ref: `agent:local.<name>`.
 
-  An agent is a source node like any component's — it plans, consents,
+  An agent is a source node like any entry's — it plans, consents,
   activates and loads through the same machinery — so the identity domain
-  has to recognise one, and the component domain has to mint one. The
-  naming is the part both sides agree on and is spelled here: the type
-  segment, the publisher, the soul's reserved name, and the predicate that
-  says whether a ref is an agent's.
+  has to recognise one, and the Compendium has to mint one. The naming is
+  the part both sides agree on and is spelled here: the kind segment, the
+  publisher, the soul's reserved name, and the predicate that says whether
+  a ref is an agent's.
 
   What an agent row *contains* is `Compendium.AgentSource`'s and what its
   file looks like is `Compendium.AquaAgent`'s; neither is here.
@@ -82,7 +82,7 @@ defmodule Prima.AgentRef do
     do:
       "Aqua's file still names a brain of its own, and Aqua now runs on a crew member you " <>
         "choose, so Aqua can't answer. In Files, open aqua/aqua.md and delete its " <>
-        "`catalyst_ref`, `program`, `model` and `options` lines, then on " <>
+        "`brain_ref`, `program`, `model` and `options` lines, then on " <>
         "the Aqua page choose the crew member Aqua runs on."
 
   @doc """

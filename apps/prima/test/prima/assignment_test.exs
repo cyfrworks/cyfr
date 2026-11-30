@@ -8,10 +8,10 @@ defmodule Prima.AssignmentTest do
   changed, when it was MAC'd with a worker service's dispatch key (a worker
   cannot mint one), when its claim deadline has passed, when its version is unknown,
   and when its payload has an unknown, missing or mistyped field: an
-  authority `Prima.Authority.from_wire/1` refuses, a component reference
-  that is not canonical, of another type or unbounded, a need or an
-  intercepted action outside its grammar, an address that is not a base
-  URL a route appends to, or a list or actor field over its bound. The
+  authority `Prima.Authority.from_wire/1` refuses, a reference that is not
+  a reagent's, not canonical or unbounded, a need outside its grammar, an
+  address that is not a base URL a route appends to, or a list or actor
+  field over its bound. The
   member that issued an assignment and the address its host calls go to
   are inside the MAC like every other field, so neither can be pointed
   somewhere else by anything but the holder of the assign key. A worker
@@ -62,16 +62,15 @@ defmodule Prima.AssignmentTest do
           authority: authority,
           component: %{
             ref: AuthorityFixtures.catalyst_ref() <> ":0.1.0",
-            type: "catalyst",
             digest: Prima.Digest.sha256("artifact"),
             declared_needs: ["source"],
             activation_digest: Prima.Digest.sha256("activation")
           },
-          input_digest: Prima.Digest.sha256(~s({"query":"select 1"})),
+          input_digest:
+            Prima.Digest.sha256(~s({"function":"api#query","args":{"query":"select 1"}})),
           timeout_ms: 30_000,
           deadline: @now + 60_000,
-          lease_until: @now + 180_000,
-          intercepted: ["execution.run"]
+          lease_until: @now + 180_000
         },
         overrides
       )
@@ -117,12 +116,10 @@ defmodule Prima.AssignmentTest do
           actor: %Actor{},
           component: %{
             ref: "r:local.ta:0.1.0",
-            type: "reagent",
             digest: Prima.Digest.sha256("reagent"),
             declared_needs: [],
             activation_digest: nil
-          },
-          intercepted: []
+          }
         })
 
       assert {:ok, verified} = Assignment.verify(sign!(root, key), key, @now)
@@ -175,13 +172,11 @@ defmodule Prima.AssignmentTest do
         %{actor: %Actor{user_id: ""}},
         %{
           component: %{
-            ref: "r:local.x:0.1.0",
-            type: "widget",
+            ref: "t:local.x:0.1.0",
             digest: Prima.Digest.sha256("x"),
             declared_needs: []
           }
         },
-        %{intercepted: ["execution"]},
         %{authority: "unbound"}
       ]
 
@@ -273,9 +268,10 @@ defmodule Prima.AssignmentTest do
         &Map.put(&1, "step", %{"id" => "stp_1", "generation" => 0, "turn" => "t"}),
         &put_in(&1, ["actor", "anonymous"], true),
         &put_in(&1, ["component", "size"], 1),
+        &put_in(&1, ["component", "type"], "reagent"),
         &Map.update!(&1, "component", fn c -> Map.delete(c, "digest") end),
         &put_in(&1, ["component", "declared_needs"], [1]),
-        &Map.put(&1, "intercepted", "execution.run"),
+        &Map.put(&1, "intercepted", []),
         &Map.put(&1, "authority", [])
       ]
 
@@ -317,15 +313,14 @@ defmodule Prima.AssignmentTest do
         &put_in(&1, ["authority", "invoke_mode"], "everything"),
         &put_in(&1, ["authority", "cursor"], "bound:"),
         &put_in(&1, ["authority", "widened"], true),
-        &put_in(&1, ["component", "ref"], "r:local.x:0.1.0"),
-        &put_in(&1, ["component", "ref"], "r:local.x:0.1.0"),
-        &put_in(&1, ["component", "ref"], "catalyst:local." <> long <> ":0.1.0"),
+        &put_in(&1, ["component", "ref"], "t:local.x:0.1.0"),
+        &put_in(&1, ["component", "ref"], "agent:local.x"),
+        &put_in(&1, ["component", "ref"], "reagent:local.x:0.1.0"),
+        &put_in(&1, ["component", "ref"], "r:local." <> long <> ":0.1.0"),
         &put_in(&1, ["component", "ref"], "r:local.x:0.1.0 "),
         &put_in(&1, ["component", "declared_needs"], ["Source"]),
         &put_in(&1, ["component", "declared_needs"], ["src|dest"]),
         &put_in(&1, ["component", "declared_needs"], List.duplicate("source", 257)),
-        &Map.put(&1, "intercepted", ["execution." <> long]),
-        &Map.put(&1, "intercepted", List.duplicate("execution.run", 257)),
         &put_in(&1, ["actor", "client_ip"], long),
         &Map.put(&1, "host_url", "http://cyfr-1:4300/"),
         &Map.put(&1, "host_url", "https://cyfr-1/host/v1"),

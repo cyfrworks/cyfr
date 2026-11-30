@@ -35,11 +35,11 @@ defmodule Prima.LocusPool do
   allowance (`machine_bytes/1`), which follows the guest's size, beside its
   session's.
 
-  A runner's least is a base of its own and the components' hard ceiling
+  A runner's least is a base of its own and the reagents' hard ceiling
   together (`Prima.Limits.Ceiling`'s compiled `max_memory_bytes`), so one
-  component at any cap an administrator may allow fits beside its runner on
+  reagent at any cap an administrator may allow fits beside its runner on
   every machine, and on a machine with room a chain of several fits too.
-  A limit: a chain that runs several large components at once on a small
+  A limit: a chain that runs several large reagents at once on a small
   machine ends at the runner's cap.
 
   A runner's figures are the shipped `cyfr-runner`'s, each the greatest
@@ -47,17 +47,20 @@ defmodule Prima.LocusPool do
   unless said: its process, its two stage helpers and the kernel's memory
   for them together.
   - **Its allowance, which is F,** is 40 MiB. Through a call of the
-    largest shipped component, http, a fresh runner holds 33.7 MiB for a
+    largest shipped reagent, http, a fresh runner holds 33.7 MiB for a
     fetch of 700,000 bytes and 30.7 MiB for one of 6, which leaves room
     for another architecture's code.
-  - **Its least's base** is 144 MiB, so that its least, 400 MiB, holds a
-    component at the ceiling beside the most the runner holds of its own
-    while it runs: the largest admitted component
+  - **Its least's base** is 160 MiB, so that its least, 416 MiB, holds a
+    reagent at the ceiling beside the most the runner holds of its own
+    while it runs: the largest admitted reagent
     (`Prima.HostAPI.max_artifact_bytes/0`) compiled and kept, 112.6 MiB
     (119.0 MiB while it compiles, before the guest grows); the store's
-    tables, about 1.6 MiB; and the runner's own copies of one answer's
-    5 MiB chunk while it is parsed and decoded, about 19 MiB. With the
-    ceiling's 256 MiB that is about 389 MiB, 11 MiB under the least.
+    tables, about 1.6 MiB; the relay reader's copies of one answer's
+    5 MiB frame while it is parsed and decoded, about 19 MiB; and the
+    run's host budget, 24 MiB: what its admitted posts reserve, 16.8 MiB,
+    and one crossing in progress, 7.2 MiB. That is 157.2 MiB, rounded up
+    to 160; with the ceiling's 256 MiB it is 413.2 MiB, 2.8 MiB under the
+    least.
 
   A limit: a start that holds more than its allowance is under-charged
   until the keeper's first reading, then charged its reading.
@@ -66,7 +69,7 @@ defmodule Prima.LocusPool do
     65.0 MiB for http's fetch of 5 MiB, whose output no host call
     carries, and 92.3 MiB for its links of a 5 MiB page, under-charged
     by up to 52.3 MiB.
-  - A component larger than the shipped ones holds more from its compile
+  - A reagent larger than the shipped ones holds more from its compile
     on: 119.0 MiB with the largest admitted one, 112.6 MiB once kept. It
     is under-charged by up to 79.0 MiB until the keeper's first reading,
     then charged its reading for as long as its compile is kept.
@@ -75,7 +78,7 @@ defmodule Prima.LocusPool do
   than W, and W's own bound then ends someone's work: on a machine whose
   kernel reports 3,712 MiB, seven runners' starts fit beside the floor's
   runner by their allowances, and seven of the largest admitted
-  component hold about 833 MiB of a W of 608. Each start stays within its
+  reagents hold about 833 MiB of a W of 608. Each start stays within its
   own cap, and the kernel holds all the work within W, so CYFR's reserve
   is never reached.
 
@@ -160,8 +163,8 @@ defmodule Prima.LocusPool do
   @mib 1024 * 1024
   @floor_bytes 40 * @mib
   # A runner's least's base: the most it holds of its own beside a guest at
-  # the ceiling (the moduledoc's figures, about 133 MiB), with room.
-  @runner_base_bytes 144 * @mib
+  # the ceiling (the moduledoc's figures, 157.2 MiB), rounded up.
+  @runner_base_bytes 160 * @mib
   @machine_base_bytes 340 * @mib
   @machine_per_gib_bytes 20 * @mib
   @kinds %{
@@ -315,8 +318,8 @@ defmodule Prima.LocusPool do
 
   @doc """
   The least memory bound of a runner and of a session, whose bound is half
-  of W, never under it: a runner's its base, 144 MiB, and the components'
-  hard ceiling together, 400 MiB; a session's its allowance, 384 MiB.
+  of W, never under it: a runner's its base, 160 MiB, and the reagents'
+  hard ceiling together, 416 MiB; a session's its allowance, 384 MiB.
   """
   @spec least_cap_bytes(:runner | :session) :: pos_integer()
   def least_cap_bytes(class), do: Map.fetch!(@least_cap_bytes, class)
@@ -765,7 +768,7 @@ defmodule Prima.LocusPool do
   it needs and what all its work can have, and gives no advice.
 
   `:withheld` in place of `held` is the sentence told to a caller that
-  is told nothing of what holds the memory, a component in a chain among
+  is told nothing of what holds the memory, a reagent in a chain among
   them: that this CYFR has not enough memory free, with no name, size or
   sum.
   """
