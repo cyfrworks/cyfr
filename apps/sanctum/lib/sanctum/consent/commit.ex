@@ -873,7 +873,7 @@ defmodule Sanctum.Consent.Commit do
 
   defp one_credential(dep, from, one, other) do
     {:invalid_argument,
-     "#{dep} takes one credential on its edge; #{from} provides #{one} and #{other}"}
+     "#{dep} takes one credential on its edge, and #{from} provides two: #{one} and #{other}"}
   end
 
   # Each selection names a dependency of the closure and fills its edge:
@@ -922,7 +922,7 @@ defmodule Sanctum.Consent.Commit do
                    Map.get(provided, {from, dep}),
                    {from, dep},
                    nil,
-                   "its #{label} profile"
+                   "by its #{label} profile"
                  ),
                {:ok, selection} <- lender_selection(ctx, {from, dep, place}, label) do
             {:ok, Map.merge(selection, %{lifetime: lifetime, renew: renew}), %{}}
@@ -1086,7 +1086,11 @@ defmodule Sanctum.Consent.Commit do
        {:invalid_argument, "#{dep}'s need #{need} is provided by #{from}; it takes no selection"}}
 
   defp not_provided(%{need: provided}, {from, dep}, _need, what),
-    do: {:error, one_credential(dep, from, provided, what)}
+    do:
+      {:error,
+       {:invalid_argument,
+        "#{dep} takes one credential on its edge, and #{from} already provides #{provided} " <>
+          "there; your selection #{what} would be a second"}}
 
   defp lender_selection(ctx, {from, dep, %{rows: rows}}, label) do
     with {:ok, profile} <- lender_profile(ctx, dep, label),
@@ -1194,7 +1198,7 @@ defmodule Sanctum.Consent.Commit do
   defp entry_selection(ctx, raw, {from, dep, place}, target, decided) do
     with {:ok, _row, dep_manifest} <- node_row_manifest(place.rows, dep),
          {:ok, need, declared_need} <- selected_need(raw, dep, dep_manifest),
-         :ok <- not_provided(decided.provided, {from, dep}, need, "#{need}"),
+         :ok <- not_provided(decided.provided, {from, dep}, need, "for #{need}"),
          {:ok, scopes} <- binding_list(%{}, :scopes, declared_need, need),
          {:ok, bound} <- fetch_bound(ctx, target, declared_need, need),
          {:ok, destination} <- bound_destination(bound),

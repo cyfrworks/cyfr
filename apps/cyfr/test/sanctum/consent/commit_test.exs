@@ -2617,7 +2617,8 @@ defmodule Sanctum.Consent.CommitTest do
                })
 
       assert why ==
-               "reagent:local.commit-db takes one credential on its edge; #{ref} provides database and admin"
+               "reagent:local.commit-db takes one credential on its edge, and #{ref} already " <>
+                 "provides database there; your selection for admin would be a second"
 
       # Provided alone, the edge carries the configuration, shown as the
       # publisher's, and writes no row.
@@ -2647,7 +2648,10 @@ defmodule Sanctum.Consent.CommitTest do
       twice = app.("commit-app-twice", %{"database" => provided, "admin" => provided})
 
       assert {:error, {:invalid_argument, why}} = Commit.preview(ctx, %{ref: twice})
-      assert why =~ "takes one credential on its edge"
+
+      assert why ==
+               "reagent:local.commit-db takes one credential on its edge, and #{twice} " <>
+                 "provides two: admin and database"
     end
 
     test "an optional pin that is not installed is skipped as the activation skips it, while " <>
