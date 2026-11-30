@@ -458,6 +458,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "component_refs.json" => [
       {"apps/codex/internal/ref/ref_fixture_test.go", ~w(cases version_ordering)},
+      {"apps/prima/test/prima/component_ref_test.exs", ~w(cases)},
       {"apps/cyfr/assets/test/sdk/wire.test.mjs", ~w(tincture_urls)},
       {"apps/prima/test/prima/tincture_wire_test.exs", ~w(tincture_urls)}
     ],
@@ -708,8 +709,10 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(protocol_version supported meta error_codes consent_tags)}
     ],
     "model_chat.json" => [
+      {"apps/cyfr/test/aqua/model_chat_test.exs", ~w(calls results normalizations)},
       {"apps/prima/test/prima/model_test.exs",
-       ~w(option_kinds valid_describes invalid_describes valid_chat_requests invalid_chat_requests calls results normalizations)}
+       ~w(option_kinds valid_describes invalid_describes valid_chat_requests invalid_chat_requests)},
+      {"seed/entries/local/r/openai/2.0.0/src/src/form.rs", ~w(calls results normalizations)}
     ],
     "recovery_code.json" => [
       {"apps/codex/internal/account/wire_test.go", ~w(refused spellings valid)},
@@ -936,7 +939,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       ".go" -> [~r/json:"#{key}"/]
       ext when ext in [".py", ".sh"] -> [~r/\["#{key}"\]/, ~r/\.get\("#{key}"/]
       ".mjs" -> [~r/\.#{key}\b/, ~r/\["#{key}"\]/]
-      ".rs" -> [~r/\["#{key}"\]/]
+      ".rs" -> [~r/\["#{key}"\]/, ~r/\("#{key}"\)/]
       _elixir -> [~r/\["#{key}"\]/, ~r/"#{key}" =>/, ~r/"#{key}"\)/]
     end
   end

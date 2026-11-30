@@ -271,9 +271,9 @@ defmodule Prima.ComponentFeaturesTest do
       {dir, path} =
         fake!(fn dir ->
           ~s"""
-          echo "$3" > #{dir}/folder
-          /usr/bin/find "$3" -type f | /usr/bin/sort > #{dir}/files
-          /usr/bin/stat -c %a "$3" > #{dir}/mode
+          echo "$4" > #{dir}/folder
+          /usr/bin/find "$4" -type f | /usr/bin/sort > #{dir}/files
+          /usr/bin/stat -c %a "$4" > #{dir}/mode
           echo '{"worlds": []}'
           """
         end)
