@@ -147,7 +147,7 @@ impl Job {
     /// The job bound to a node of its own whose limits are the zero
     /// limits with `limits` in their place.
     pub fn bound(mut self, limits: Value) -> Job {
-        let mut node = json!({"batch_timeout": "30s", "max_concurrent_tasks": 1,
+        let mut node = json!({"max_concurrent_tasks": 1,
                               "max_memory_bytes": 67_108_864, "max_request_size": 1_048_576,
                               "max_response_size": 5_242_880,
                               "rate_limit": {"requests": 100, "window": "1m"}, "timeout": "30s"});
@@ -312,9 +312,9 @@ pub struct Call {
 
 /// How the script answers a call.
 pub enum Reply {
-    /// `{"v": 3, "ok": value}`.
+    /// `{"v": 4, "ok": value}`.
     Ok(Value),
-    /// `{"v": 3, "error": name, ...fields}`.
+    /// `{"v": 4, "error": name, ...fields}`.
     Error(&'static str, Value),
     /// This plain answer, sealed as given.
     Plain(Vec<u8>),
@@ -326,13 +326,13 @@ pub enum Reply {
     Close,
     /// This frame's JSON, as given, in place of an answer.
     Frame(Vec<u8>),
-    /// `{"v": 3, "ok": value}`, then the service's end of the stream closed.
+    /// `{"v": 4, "ok": value}`, then the service's end of the stream closed.
     OkThenEnd(Value),
-    /// `{"v": 3, "ok": value}` after this long, written from a thread of its
+    /// `{"v": 4, "ok": value}` after this long, written from a thread of its
     /// own while the service reads on; its writing is logged, just before
     /// it is written, as a call of op `answered:<op>`.
     Later(Duration, Value),
-    /// `{"v": 3, "ok": value}` once the condition holds, written from a
+    /// `{"v": 4, "ok": value}` once the condition holds, written from a
     /// thread of its own, and logged as `Later`'s is once it is written.
     When(Box<dyn Fn() -> bool + Send>, Value),
 }
@@ -875,7 +875,7 @@ pub fn relay_fetching(
             let mut writing = out.lock().expect("the writer");
             let answer = json!({"v": 1, "attempt": fields.attempt.attempt, "seq": writing.1,
                 "kind": "host_answer", "re": re, "status": 401,
-                "body": wire::encode_base64(b"{\"v\":3,\"error\":\"bad_mac\"}")});
+                "body": wire::encode_base64(b"{\"v\":4,\"error\":\"bad_mac\"}")});
             writing.1 += 1;
             if write_frame(&mut writing.0, &answer).is_err() {
                 return;
@@ -900,7 +900,7 @@ pub fn relay_fetching(
                 let body = seal(
                     &keys,
                     &fields,
-                    json!({"v": 3, "ok": value}).to_string().into_bytes(),
+                    json!({"v": 4, "ok": value}).to_string().into_bytes(),
                 );
                 let (out, calls, call) = (out.clone(), calls.clone(), call.clone());
                 std::thread::spawn(move || {
@@ -924,7 +924,7 @@ pub fn relay_fetching(
                 let body = seal(
                     &keys,
                     &fields,
-                    json!({"v": 3, "ok": value}).to_string().into_bytes(),
+                    json!({"v": 4, "ok": value}).to_string().into_bytes(),
                 );
                 let (out, calls, call) = (out.clone(), calls.clone(), call.clone());
                 std::thread::spawn(move || {
@@ -961,7 +961,7 @@ pub fn relay_fetching(
                 let body = seal(
                     &keys,
                     &fields,
-                    json!({"v": 3, "ok": value}).to_string().into_bytes(),
+                    json!({"v": 4, "ok": value}).to_string().into_bytes(),
                 );
                 let mut writing = out.lock().expect("the writer");
                 let answer = json!({"v": 1, "attempt": call.attempt, "seq": writing.1, "kind": "host_answer",
@@ -974,11 +974,11 @@ pub fn relay_fetching(
                 seal(
                     &keys,
                     &fields,
-                    json!({"v": 3, "ok": value}).to_string().into_bytes(),
+                    json!({"v": 4, "ok": value}).to_string().into_bytes(),
                 ),
             ),
             Reply::Error(name, extra) => {
-                let mut answer = json!({"v": 3, "error": name});
+                let mut answer = json!({"v": 4, "error": name});
                 if let Value::Object(extra) = extra {
                     answer.as_object_mut().expect("an object").extend(extra);
                 }
@@ -1162,7 +1162,7 @@ pub fn refusal_as(
     message: &str,
     signed: &Signed,
 ) -> Upstream {
-    let answer = json!({"v": 3, "error": "guest_error", "type": kind, "message": message,
+    let answer = json!({"v": 4, "error": "guest_error", "type": kind, "message": message,
                         "call_id": call_id});
     answered_refusal(job, &answer, signed)
 }
@@ -1323,10 +1323,10 @@ impl cyfr_runner::host::Post for Scripted {
             Reply::Ok(value) => Some(seal(
                 &keys,
                 &fields,
-                json!({"v": 3, "ok": value}).to_string().into_bytes(),
+                json!({"v": 4, "ok": value}).to_string().into_bytes(),
             )),
             Reply::Error(name, extra) => {
-                let mut answer = json!({"v": 3, "error": name});
+                let mut answer = json!({"v": 4, "error": name});
                 if let Value::Object(extra) = extra {
                     answer.as_object_mut().expect("an object").extend(extra);
                 }

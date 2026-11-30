@@ -267,7 +267,7 @@ defmodule Cyfr.Test.AttemptFixtures do
 
   @doc "The JSON body of a host call of `op` with `args`."
   @spec body(String.t(), map()) :: String.t()
-  def body(op, args), do: Jason.encode!(%{"v" => 3, "op" => op, "args" => args})
+  def body(op, args), do: Jason.encode!(%{"v" => 4, "op" => op, "args" => args})
 
   @doc "A signed header for `body` on `fixture`'s attempt; options as `call/4`'s."
   @spec header(map(), String.t(), keyword()) :: String.t()
@@ -354,10 +354,15 @@ defmodule Cyfr.Test.AttemptFixtures do
     }
   end
 
-  @doc "An outcome wire map naming `fixture`'s attempt."
+  @doc """
+  An outcome wire map naming `fixture`'s attempt, its `uncertain` posts
+  none unless `fields` names them, as a runner always sends the member.
+  """
   @spec outcome(map(), String.t(), map()) :: map()
   def outcome(fixture, status, fields) do
-    Map.merge(fields, %{
+    %{"uncertain" => []}
+    |> Map.merge(fields)
+    |> Map.merge(%{
       "execution_id" => fixture.execution_id,
       "attempt" => fixture.attempt,
       "fence" => fixture.fence,

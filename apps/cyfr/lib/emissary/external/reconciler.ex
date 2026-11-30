@@ -37,17 +37,18 @@ defmodule Emissary.External.Reconciler do
   a name between entries changes what a live server sends.
 
   An archived athanor (`Cyfr.Bus.athanor_archived_global/0`) has every one
-  of its server processes stopped.
+  of its server processes stopped, and keeps every kept home: an archive
+  can be undone, and the person who comes back finds their programs
+  signed in.
 
   A kept home goes with its program row, whose id is the home's: a deleted
   row (`row_deleted/2`, which the row's deletion sends) ends its
   terminals and brain sessions (`Opus.Programs.end_mounts/2`), then its home is
-  retired (`Opus.Programs.home/3`); an archived athanor has every kept
-  row's home retired. The programs controller sends a retire again on
-  every tick until the backends service acknowledges it. Neither path is
-  the only one: the periodic sweep asks the backends service which kept
-  homes it holds (`Opus.Programs.homes/0`) and retires every one that no
-  program row of a live athanor keeps any more
+  retired (`Opus.Programs.home/3`). The programs controller sends a retire
+  again on every tick until the backends service acknowledges it. That
+  path is not the only one: the periodic sweep asks the backends service
+  which kept homes it holds (`Opus.Programs.homes/0`) and retires every
+  one that no kept program row holds any more
   (`Sanctum.Mount.orphaned_homes/1`), so a deletion whose word was lost
   delays a home's retirement by a sweep and never loses it, and a store
   that cannot answer retires nothing.
@@ -136,20 +137,6 @@ defmodule Emissary.External.Reconciler do
 
   def handle_info(%AthanorArchived{athanor_id: athanor_id}, state) do
     Emissary.External.ServerSupervisor.stop_athanor(athanor_id)
-
-    case Arca.McpServerStorage.list(Prima.Actor.in_athanor(athanor_id)) do
-      {:ok, rows} ->
-        retire_homes(
-          athanor_id,
-          for(%{transport: "program", home: "kept", id: id} <- rows, do: id)
-        )
-
-      {:error, _unavailable} ->
-        Logger.warning(
-          "[Emissary.External.Reconciler] the programs of archived #{athanor_id} could " <>
-            "not be read; the next sweep retires their kept homes"
-        )
-    end
 
     Emissary.External.Proxy.invalidate_external_tools_cache(
       Sanctum.Context.internal(athanor_id: athanor_id, scope: :athanor)
@@ -308,8 +295,8 @@ defmodule Emissary.External.Reconciler do
 
   defp schedule_sweep, do: Process.send_after(self(), :sweep, @sweep_interval_ms)
 
-  # Every kept home the box holds whose row is gone, no longer keeps a home
-  # or its athanor archived is retired, under the athanor its row was in (a
+  # Every kept home the box holds whose row is gone or no longer keeps a
+  # home is retired, under the athanor its row was in (a
   # home whose row is gone has no athanor to name: "-", which holds no
   # session). A box or store that cannot answer retires nothing this sweep.
   @doc false

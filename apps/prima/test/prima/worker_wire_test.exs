@@ -62,11 +62,11 @@ defmodule Prima.WorkerWireTest do
 
   test "a request body carries the version first, names its callback and reads back for its behaviour only" do
     body = WorkerWire.request_body(:admit_child, %{"reference" => "r"})
-    assert Jason.encode!(body) == ~s({"v":3,"op":"admit_child","args":{"reference":"r"}})
-    assert WorkerWire.version() == 3
+    assert Jason.encode!(body) == ~s({"v":4,"op":"admit_child","args":{"reference":"r"}})
+    assert WorkerWire.version() == 4
 
     decoded = body |> Jason.encode!() |> Jason.decode!()
-    assert decoded == %{"v" => 3, "op" => "admit_child", "args" => %{"reference" => "r"}}
+    assert decoded == %{"v" => 4, "op" => "admit_child", "args" => %{"reference" => "r"}}
 
     assert {:ok, :admit_child, %{"reference" => "r"}} =
              WorkerWire.read_request_body(HostAPI, decoded)
@@ -74,15 +74,15 @@ defmodule Prima.WorkerWireTest do
     assert {:error, :malformed} = WorkerWire.read_request_body(WorkerAPI, decoded)
 
     assert {:ok, :kill, %{}} =
-             WorkerWire.read_request_body(WorkerAPI, %{"v" => 3, "op" => "kill", "args" => %{}})
+             WorkerWire.read_request_body(WorkerAPI, %{"v" => 4, "op" => "kill", "args" => %{}})
 
     for malformed <- [
-          %{"v" => 3, "op" => "nope", "args" => %{}},
-          %{"v" => 3, "op" => "attach", "args" => []},
-          %{"v" => 3, "op" => "attach"},
-          %{"v" => 3, "args" => %{}},
-          %{"v" => 3, "op" => :attach, "args" => %{}},
-          %{"v" => 3, "op" => "attach", "args" => %{}, "extra" => true},
+          %{"v" => 4, "op" => "nope", "args" => %{}},
+          %{"v" => 4, "op" => "attach", "args" => []},
+          %{"v" => 4, "op" => "attach"},
+          %{"v" => 4, "args" => %{}},
+          %{"v" => 4, "op" => :attach, "args" => %{}},
+          %{"v" => 4, "op" => "attach", "args" => %{}, "extra" => true},
           "attach",
           ["attach"],
           nil
@@ -95,10 +95,10 @@ defmodule Prima.WorkerWireTest do
   test "a body at no version or another is refused before its op is read" do
     for body <- [
           %{"op" => "attach", "args" => %{}},
-          %{"v" => 4, "op" => "attach", "args" => %{}},
+          %{"v" => 5, "op" => "attach", "args" => %{}},
           %{"v" => 0, "op" => "nope"},
           %{"v" => "2", "op" => "attach", "args" => %{}},
-          %{"v" => 3.0, "op" => "attach", "args" => %{}},
+          %{"v" => 4.0, "op" => "attach", "args" => %{}},
           %{"v" => nil},
           %{}
         ] do
@@ -108,18 +108,18 @@ defmodule Prima.WorkerWireTest do
   end
 
   test "answers carry the version first and spell success as ok and a refusal by name with its fields" do
-    assert Jason.encode!(WorkerWire.ok(true)) == ~s({"v":3,"ok":true})
-    assert Jason.encode!(WorkerWire.ok(%{"a" => 1})) == ~s({"v":3,"ok":{"a":1}})
-    assert Jason.encode!(WorkerWire.error(:lost)) == ~s({"v":3,"error":"lost"})
+    assert Jason.encode!(WorkerWire.ok(true)) == ~s({"v":4,"ok":true})
+    assert Jason.encode!(WorkerWire.ok(%{"a" => 1})) == ~s({"v":4,"ok":{"a":1}})
+    assert Jason.encode!(WorkerWire.error(:lost)) == ~s({"v":4,"error":"lost"})
 
     assert Jason.encode!(WorkerWire.error(:guest_error, %{"type" => "denied", "message" => "no"})) ==
-             ~s({"v":3,"error":"guest_error","message":"no","type":"denied"})
+             ~s({"v":4,"error":"guest_error","message":"no","type":"denied"})
 
     assert Jason.encode!(WorkerWire.error("failed", %{"message" => "m"})) ==
-             ~s({"v":3,"error":"failed","message":"m"})
+             ~s({"v":4,"error":"failed","message":"m"})
 
-    assert Jason.encode!(WorkerWire.error("failed", %{"error" => "other", "v" => 4})) ==
-             ~s({"v":3,"error":"failed"})
+    assert Jason.encode!(WorkerWire.error("failed", %{"error" => "other", "v" => 5})) ==
+             ~s({"v":4,"error":"failed"})
   end
 
   test "an answer reads back to what it says, and anything else is a lost answer" do
@@ -136,13 +136,13 @@ defmodule Prima.WorkerWireTest do
     for lost <- [
           %{"ok" => true},
           %{"error" => "lost"},
-          %{"v" => 4, "ok" => true},
+          %{"v" => 5, "ok" => true},
           %{"v" => "2", "ok" => true},
-          %{"v" => 3},
-          %{"v" => 3, "ok" => true, "extra" => 1},
-          %{"v" => 3, "ok" => true, "error" => "lost"},
-          %{"v" => 3, "error" => :lost},
-          %{"v" => 3, "error" => nil},
+          %{"v" => 4},
+          %{"v" => 4, "ok" => true, "extra" => 1},
+          %{"v" => 4, "ok" => true, "error" => "lost"},
+          %{"v" => 4, "error" => :lost},
+          %{"v" => 4, "error" => nil},
           [1, true],
           "ok",
           nil
@@ -227,6 +227,34 @@ defmodule Prima.WorkerWireTest do
       for %{"text" => text, "base" => base} <- @worker["base_urls"] do
         expected = if base, do: {:ok, base}, else: :error
         assert WorkerWire.base_url(text) === expected, inspect(text)
+      end
+    end
+
+    test "every text read as a base URL is dialed at the host and port written in it" do
+      texts = for %{"text" => text} <- @worker["base_urls"] ++ @worker["host_urls"], do: text
+
+      for text <- texts, {:ok, base} <- [WorkerWire.base_url(text)] do
+        [scheme, authority] = String.split(base, "://", parts: 2)
+
+        {host, port} =
+          case String.replace_prefix(authority, "@", "") do
+            "[" <> bracketed ->
+              bracketed |> String.split("]", parts: 2) |> List.to_tuple()
+
+            name ->
+              case String.split(name, ":", parts: 2) do
+                [host] -> {host, ""}
+                [host, digits] -> {host, ":" <> digits}
+              end
+          end
+
+        port =
+          case port do
+            "" -> URI.default_port(String.downcase(scheme))
+            ":" <> digits -> String.to_integer(digits)
+          end
+
+        assert %URI{host: ^host, port: ^port} = URI.parse(text), inspect(text)
       end
     end
 
@@ -323,7 +351,7 @@ defmodule Prima.WorkerWireTest do
       for %{"answer" => answer} <- @host["calls"] ++ @worker["requests"] do
         unversioned = answer |> Jason.decode!() |> Map.delete("v")
         assert :lost = WorkerWire.read_answer(unversioned)
-        assert :lost = WorkerWire.read_answer(Map.put(unversioned, "v", 4))
+        assert :lost = WorkerWire.read_answer(Map.put(unversioned, "v", 5))
       end
     end
   end

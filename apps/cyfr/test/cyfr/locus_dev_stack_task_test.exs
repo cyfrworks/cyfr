@@ -447,6 +447,17 @@ defmodule Mix.Tasks.Cyfr.Locus.DevStackTest do
       end
     end
 
+    test "refuses a backends URL naming an IPv6 address without brackets, saying what is accepted" do
+      File.write!(".env", complete() <> "CYFR_LOCUS_BACKENDS_URL=http://2001:db8::1\n")
+
+      refused(
+        ~s(CYFR_LOCUS_BACKENDS_URL="http://2001:db8::1" must be an http or https URL with a ) <>
+          "host name, an IPv4 address or an IPv6 address in brackets, and no path."
+      )
+
+      File.write!(".env", complete())
+    end
+
     test "names the local cyfr.run as registry, OCI registry and account service, whatever .env says" do
       File.write!(".env", """
       #{complete()}CYFR_REGISTRY_URL=cyfr.run

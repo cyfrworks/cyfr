@@ -139,7 +139,7 @@ func TestAHandlersPanicFailsItsOwnRequestAloneUnderTheKeeper(t *testing.T) {
 	if err != nil || status != 200 || !strings.Contains(answer, `"attempts":["`+attempt.Assignment.Attempt+`"]`) {
 		t.Fatalf("the next status was answered %d %s, %v", status, answer, err)
 	}
-	if status, answer, err := call("kill", map[string]any{"execution_id": attempt.Assignment.ExecutionID}); err != nil || status != 200 || answer != `{"v":3,"ok":true}` {
+	if status, answer, err := call("kill", map[string]any{"execution_id": attempt.Assignment.ExecutionID}); err != nil || status != 200 || answer != `{"v":4,"ok":true}` {
 		t.Fatalf("the kill was answered %d %s, %v", status, answer, err)
 	}
 	deadline := time.Now().Add(60 * time.Second)

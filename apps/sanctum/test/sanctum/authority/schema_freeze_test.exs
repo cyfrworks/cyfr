@@ -28,7 +28,6 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
 
   test "Limits fields are locked to the ceiling-clamped set" do
     frozen = [
-      :batch_timeout,
       :max_concurrent_tasks,
       :max_memory_bytes,
       :max_request_size,
@@ -98,8 +97,7 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
              max_request_size: 1_048_576,
              max_response_size: 5_242_880,
              rate_limit: %{requests: 100, window: "1m"},
-             max_concurrent_tasks: 1,
-             batch_timeout: "30s"
+             max_concurrent_tasks: 1
            }
 
     assert Authority.depth_cap() == 8
@@ -120,8 +118,7 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
         max_request_size: 1_048_576,
         max_response_size: 5_242_880,
         rate_limit: %{requests: 100, window: "1m"},
-        max_concurrent_tasks: tasks,
-        batch_timeout: "5m"
+        max_concurrent_tasks: tasks
       }
     end
 

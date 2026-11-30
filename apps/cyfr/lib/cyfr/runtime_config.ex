@@ -427,7 +427,8 @@ defmodule Cyfr.RuntimeConfig do
            {:error,
             "CYFR_LOCUS_RUNTIME_WORKERS entry #{inspect(entry)} is not <service_id>=<url>: a service id " <>
               "is `wrk_` followed by 1 to 64 letters, digits, `_` or `-`, and a URL is " <>
-              "http or https with a host and no path."}}
+              "http or https with a host name, an IPv4 address or an IPv6 address in " <>
+              "brackets, and no path."}}
       end
     end)
   end

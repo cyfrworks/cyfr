@@ -14,8 +14,7 @@ defmodule Prima.LimitsTest do
     max_request_size: 1_048_576,
     max_response_size: 5_242_880,
     rate_limit: %{requests: 100, window: "1m"},
-    max_concurrent_tasks: 1,
-    batch_timeout: "30s"
+    max_concurrent_tasks: 1
   }
 
   # ============================================================================
@@ -23,6 +22,18 @@ defmodule Prima.LimitsTest do
   # ============================================================================
 
   describe "field lock" do
+    test "the six limits, and no batch_timeout" do
+      assert Limits.fields() ==
+               [
+                 :max_concurrent_tasks,
+                 :max_memory_bytes,
+                 :max_request_size,
+                 :max_response_size,
+                 :rate_limit,
+                 :timeout
+               ]
+    end
+
     test "fields/0 equals Ceiling.clamped_fields/0" do
       assert Enum.sort(Limits.fields()) == Enum.sort(Ceiling.clamped_fields())
     end
@@ -45,7 +56,7 @@ defmodule Prima.LimitsTest do
       assert limits.rate_limit == %{requests: 100, window: "1m"}
     end
 
-    test "requires every one of the seven fields" do
+    test "requires every one of the six fields" do
       for field <- Limits.fields() do
         assert {:error, {:invalid_limit, ^field, "is required"}} =
                  @valid |> Map.delete(field) |> Limits.new(),
@@ -56,9 +67,9 @@ defmodule Prima.LimitsTest do
     test "rejects negative durations" do
       # parse_duration accepts a leading minus, so "does it parse" alone let
       # "-1s" through — a deadline that already fired.
-      for {field, value} <- [{:timeout, "-1s"}, {:batch_timeout, "-500ms"}] do
-        assert {:error, {:invalid_limit, ^field, msg}} =
-                 @valid |> Map.put(field, value) |> Limits.new()
+      for value <- ["-1s", "-500ms"] do
+        assert {:error, {:invalid_limit, :timeout, msg}} =
+                 @valid |> Map.put(:timeout, value) |> Limits.new()
 
         assert msg =~ "non-negative"
       end
@@ -70,6 +81,13 @@ defmodule Prima.LimitsTest do
 
       assert {:error, {:invalid_limit, :unknown_field, _}} =
                @valid |> Map.put("is_public", true) |> Limits.new()
+    end
+
+    test "refuses limits that still name batch_timeout, in either spelling" do
+      for key <- [:batch_timeout, "batch_timeout"] do
+        assert Limits.new(Map.put(@valid, key, "5m")) ==
+                 {:error, {:invalid_limit, :unknown_field, inspect(key)}}
+      end
     end
 
     test "rejects the same field spelled twice" do
@@ -92,8 +110,8 @@ defmodule Prima.LimitsTest do
       assert {:error, {:invalid_limit, :timeout, _}} =
                @valid |> Map.put(:timeout, "soon") |> Limits.new()
 
-      assert {:error, {:invalid_limit, :batch_timeout, _}} =
-               @valid |> Map.put(:batch_timeout, 30) |> Limits.new()
+      assert {:error, {:invalid_limit, :timeout, _}} =
+               @valid |> Map.put(:timeout, 30) |> Limits.new()
     end
 
     test "validates rate_limit shape" do
@@ -153,10 +171,9 @@ defmodule Prima.LimitsTest do
   # ============================================================================
 
   describe "duration accessors" do
-    test "timeout_ms/1 and batch_timeout_ms/1 parse to milliseconds" do
-      {:ok, limits} = Limits.new(%{@valid | timeout: "15m", batch_timeout: "500ms"})
+    test "timeout_ms/1 parses to milliseconds" do
+      {:ok, limits} = Limits.new(%{@valid | timeout: "15m"})
       assert Limits.timeout_ms(limits) == {:ok, 900_000}
-      assert Limits.batch_timeout_ms(limits) == {:ok, 500}
     end
   end
 
@@ -167,7 +184,6 @@ defmodule Prima.LimitsTest do
   describe "clamp/2" do
     @ceiling %{
       timeout: "10s",
-      batch_timeout: "20s",
       max_memory_bytes: 1_000_000,
       max_request_size: 500_000,
       max_response_size: 2_000_000,
@@ -180,7 +196,6 @@ defmodule Prima.LimitsTest do
       clamped = Limits.clamp(limits, @ceiling)
 
       assert clamped.timeout == "10s"
-      assert clamped.batch_timeout == "20s"
       assert clamped.max_memory_bytes == 1_000_000
       assert clamped.max_request_size == 500_000
       assert clamped.max_response_size == 2_000_000
@@ -219,48 +234,26 @@ defmodule Prima.LimitsTest do
   end
 
   # ============================================================================
-  # Type defaults
+  # The default
   # ============================================================================
 
-  describe "defaults/1" do
-    # These literals are the only source of type defaults; the pins are what
-    # keep a refactor from silently loosening what an empty ask grants.
-    test "the per-type literals are pinned" do
-      for type <- Prima.ComponentRef.valid_type_atoms() do
-        limits = Limits.defaults(type)
-
-        assert limits.max_memory_bytes == 64 * 1024 * 1024
-        assert limits.max_request_size == 1_048_576
-        assert limits.max_response_size == 5_242_880
-        assert limits.rate_limit == %{requests: 100, window: "1m"}
-        assert limits.max_concurrent_tasks == 10
-        assert limits.batch_timeout == "5m"
-      end
-
-      assert Limits.defaults(:catalyst).timeout == "3m"
-      assert Limits.defaults(:formula).timeout == "5m"
-      assert Limits.defaults(:reagent).timeout == "1m"
-      assert Limits.defaults(:tincture).timeout == "1m"
-      assert Limits.defaults(:agent) == Limits.defaults(:formula)
+  describe "defaults/0" do
+    # These literals are the only source of the default; the pin is what
+    # keeps a refactor from silently loosening what an empty ask grants.
+    test "one default for every node, its timeout 3 minutes" do
+      assert Limits.defaults() == %Limits{
+               timeout: "3m",
+               max_memory_bytes: 64 * 1024 * 1024,
+               max_request_size: 1_048_576,
+               max_response_size: 5_242_880,
+               rate_limit: %{requests: 100, window: "1m"},
+               max_concurrent_tasks: 10
+             }
     end
 
-    test "every default is a complete, valid Limits" do
-      for type <- Prima.ComponentRef.valid_type_atoms() do
-        limits = Limits.defaults(type)
-
-        map =
-          limits
-          |> Map.from_struct()
-          |> Map.new(fn
-            {:rate_limit, %{requests: r, window: w}} ->
-              {"rate_limit", %{"requests" => r, "window" => w}}
-
-            {k, v} ->
-              {Atom.to_string(k), v}
-          end)
-
-        assert {:ok, ^limits} = Limits.new(map)
-      end
+    test "the default is a complete, valid Limits" do
+      limits = Limits.defaults()
+      assert {:ok, ^limits} = limits |> Limits.to_map() |> Limits.new()
     end
   end
 end

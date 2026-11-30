@@ -697,10 +697,10 @@ fn cyfrs_lost_refusal_of_an_attached_request_leaves_the_runner_unclean_and_its_u
     // call: the guest reads either as a failed request, and the runner is
     // reused.
     for (answer, clean) in [
-        (json!({"v": 3, "error": "lost"}), false),
-        (json!({"v": 3, "error": "unavailable"}), true),
+        (json!({"v": 4, "error": "lost"}), false),
+        (json!({"v": 4, "error": "unavailable"}), true),
         (
-            json!({"v": 3, "error": "guest_error", "type": "connection_not_granted",
+            json!({"v": 4, "error": "guest_error", "type": "connection_not_granted",
                    "message": "No."}),
             true,
         ),
@@ -775,6 +775,136 @@ fn a_guest_that_reads_part_of_a_stream_and_closes_it_completes_normally() {
     // The piece the guest read is granted as it read it, and the rest that
     // arrived with it and was never read as the stream drains.
     support::eventually(|| credit(&service) == 300_000);
+}
+
+#[test]
+fn a_close_names_each_call_whose_answer_never_came_and_each_fetch_whose_end_never_came() {
+    // What the attempt cannot know the effect of, in its whole close: each
+    // fetch whose end had not arrived, a pinned one by its pin and an
+    // attached one by its call id; none for a fetch whose end arrived.
+    let read_in_part = |connection: Option<&str>, ended: bool| {
+        let mut request = json!({"method": "GET", "url": "https://api.example.test/events"});
+        if let Some(connection) = connection {
+            request["connection"] = json!(connection);
+        }
+        let mut service = Service::start();
+        let job = streaming("stream_once", &request);
+        service.assign_fetching(
+            &job,
+            pinning("api.example.test"),
+            Box::new(move |fetch, job| {
+                let mut answer = match fetch["call_id"].as_str() {
+                    Some(call_id) => vec![
+                        Upstream::Frame(support::seal_frame(
+                            job,
+                            call_id,
+                            0,
+                            "head",
+                            json!({"status": 200, "headers": []}).to_string().as_bytes(),
+                        )),
+                        Upstream::Frame(support::seal_frame(job, call_id, 1, "chunk", b"one")),
+                    ],
+                    None => vec![Upstream::Head(200, Vec::new(), b"one".to_vec())],
+                };
+                if ended {
+                    answer.push(Upstream::End(None));
+                }
+                answer
+            }),
+        );
+        let _ = completed(&service, &job);
+        (service, job)
+    };
+    let read = json!({"status": 200, "data": "one", "done": false});
+    let (pinned, job) = read_in_part(None, false);
+    assert_eq!(
+        whole_close(&pinned),
+        closed(&job, &read, json!([{"key": "pin_1", "op": "fetch"}]))
+    );
+    let (attached, job) = read_in_part(Some("api_key"), false);
+    let call_id = attached.frames_of("fetch")[0]["call_id"].clone();
+    assert_eq!(
+        whole_close(&attached),
+        closed(&job, &read, json!([{"key": call_id, "op": "fetch"}]))
+    );
+    let (whole, job) = read_in_part(None, true);
+    assert_eq!(whole_close(&whole), closed(&job, &read, json!([])));
+
+    // A call never asked again whose answer never came, by the nonce its
+    // header carried; the guest goes on and completes.
+    let mut service = Service::start();
+    let job = Job::new("catalyst", &format!("{HOSTILE}/vault_probe.wasm"), "{}");
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "attach" => Reply::Ok(json!({"PROBE_KEY": "the-value"})),
+            "record_denial" => Reply::Dropped,
+            _ => standard(call, job),
+        }),
+    );
+    let _ = completed(&service, &job);
+    let nonce = nonce_of(&service.calls_of("record_denial")[0]);
+    assert_eq!(
+        whole_close(&service),
+        closed(
+            &job,
+            &json!({"status": 200, "data": {"read": "OEEE"}}),
+            json!([{"key": nonce, "op": "record_denial"}])
+        )
+    );
+}
+
+#[test]
+fn a_run_whose_budget_ends_while_a_call_never_asked_again_waits_names_that_call_in_its_fail() {
+    // The denial's answer never comes and the run's budget ends while it
+    // waits: the call is named by the nonce it was posted under, though
+    // the runner stopped waiting for it.
+    let mut service = Service::start();
+    let mut job = Job::new("catalyst", &format!("{HOSTILE}/vault_probe.wasm"), "{}");
+    job.timeout_ms = 2_000;
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "attach" => Reply::Ok(json!({"PROBE_KEY": "the-value"})),
+            "record_denial" => Reply::Silent,
+            _ => standard(call, job),
+        }),
+    );
+    let ended = service.frame(SOON);
+    assert_eq!(ended["type"], "complete", "{ended}");
+    let denials = service.calls_of("record_denial");
+    assert_eq!(denials.len(), 1, "{:?}", service.ops());
+    let fail = service.calls_of("fail");
+    assert_eq!(fail.len(), 1, "{:?}", service.ops());
+    assert_eq!(
+        fail[0].args,
+        json!({"outcome": {"attempt": job.attempt, "execution_id": job.execution_id, "fence": 2,
+                           "abandoned": true, "status": "failed",
+                           "error": words::timeout(job.timeout_ms),
+                           "uncertain": [{"key": nonce_of(&denials[0]), "op": "record_denial"}]}})
+    );
+}
+
+/// The whole outcome of the attempt's one `complete`.
+fn whole_close(service: &Service) -> Value {
+    let complete = service.calls_of("complete");
+    assert_eq!(complete.len(), 1, "{:?}", service.ops());
+    complete[0].args.clone()
+}
+
+/// The close of `job` completed with `output`, naming `uncertain`.
+fn closed(job: &Job, output: &Value, uncertain: Value) -> Value {
+    json!({"outcome": {"attempt": job.attempt, "execution_id": job.execution_id, "fence": 2,
+                       "output": output, "status": "completed", "uncertain": uncertain}})
+}
+
+/// The nonce a call's signed header carried.
+fn nonce_of(call: &support::Call) -> String {
+    call.header
+        .split(' ')
+        .find_map(|token| token.strip_prefix("nonce="))
+        .expect("the header's nonce")
+        .to_owned()
 }
 
 #[test]

@@ -561,7 +561,7 @@ The declared capability **ask**. `caps` is never applied by itself — it is ren
 | `storage.paths` | string[] | Storage paths for `cyfr:storage/files`. `"data/"` is the component-private scope and the default choice; `"components/"` reaches the athanor's real component trees (a write edits a file of an existing version directory in place, in its current revision, against the storage cap; a version directory is made by scaffold, pull, fork or publish, never by a write) — grant it only when the component genuinely manages components. Writes land only under `local/`: pulled publishers are fork-to-modify, refused at the boundary. A `local/` write grant is code-mutation power — a rewrite re-registers on the next scan and runs at the same version |
 | `storage.actions` | string[] | Storage actions (`read`, `write`, `append`, `list`, `delete`, `exists`) |
 | `tools` | string[] | MCP tool patterns (formulas): `"*"`, exact (`"execution.run"`), or prefix glob (`"component.*"`). `feed.bind`, `feed.remove`, `layout.edit`, `schedule.create` and `schedule.update` are an agent's alone, by exact name: a manifest of any other type naming one is refused, and no pattern grants them |
-| `limits.timeout`, `limits.batch_timeout` | string | Durations like `"30s"`, `"3m"` |
+| `limits.timeout` | string | A duration like `"30s"`, `"3m"` |
 | `limits.max_memory_bytes`, `.max_request_size`, `.max_response_size`, `.max_concurrent_tasks` | int | Positive integers |
 | `limits.rate_limit` | object | `{"requests": N, "window": "1m"}` |
 
@@ -710,8 +710,7 @@ Shapes nest at most 8 deep, and a manifest whose `results` does not hold this gr
               "component.search", "component.list"],
     "limits": {
       "timeout": "5m",
-      "max_concurrent_tasks": 5,
-      "batch_timeout": "3m"
+      "max_concurrent_tasks": 5
     }
   },
   "dependencies": {
@@ -1375,7 +1374,7 @@ Patterns are `"*"`, exact (`"execution.run"`), or prefix globs (`"component.*"`)
 
 ### Limits (`caps.limits`)
 
-`timeout`, `batch_timeout` (durations like `"30s"`, `"3m"`), `max_memory_bytes`, `max_request_size`, `max_response_size`, `max_concurrent_tasks` (integers), and `rate_limit` (`{"requests": N, "window": "1m"}`). These are *suggestions under the platform ceiling* — the operator can adjust them at commit, and nothing can exceed the ceiling. Default timeouts when unasked: reagent=1m, catalyst=3m, formula=5m.
+`timeout` (a duration like `"30s"`, `"3m"`), `max_memory_bytes`, `max_request_size`, `max_response_size`, `max_concurrent_tasks` (integers), and `rate_limit` (`{"requests": N, "window": "1m"}`). These are *suggestions under the platform ceiling* — the operator can adjust them at commit, and nothing can exceed the ceiling. The timeout when unasked is `"3m"`, for every component. A formula's `await`, `await-all` and `await-any` wait at most its `timeout`, which is also its whole run's time: a task still running then ends with the formula's run (`Execution timeout after Nms`), and the formula is not answered.
 
 **Memory and tables.** The engine gives a run one linear memory, which grows no further than the consented `max_memory_bytes` (64 MiB when unasked, at most the platform ceiling's 256 MiB), and at most ten tables of 20,000 elements each, in at most ten instances. A component that declares a second memory, more tables, or a memory or table larger than that is refused when it is instantiated: its run fails with `Component instantiation failed: ` and the engine's own words. A `memory.grow` (or `table.grow`) past the bound is refused as WebAssembly specifies: the instruction answers the guest `-1` and the run goes on, so an allocator that cannot grow fails the way its language reports an allocation failure, usually a trap (Rust's reaches `unreachable`). Such a run reads `Component call failed for <export>: `, the trap's words, and then: `Before the trap, the component asked for more memory than its 64 MiB limit and was refused, so it most likely ran out of memory.`, with the consented limit (in MiB when it is a whole number of them, in bytes otherwise). A trap with no memory growth refused at that limit, such as a panic, reads with the trap's words alone. The runner knows of the refusal, not why the component trapped: one that handled the `-1` and later trapped for another reason reads with that sentence too. A growth refused only by a memory's own declared maximum is the component's limit, not the consent's, and adds nothing.
 
@@ -1579,7 +1578,7 @@ Errors returned by `invoke::call`/`invoke::spawn` as `{"error": {"type": "...", 
 | `dispatch_error` | The dispatched call itself failed (bad reference, refused by the host, sub-component error) |
 | `task_failed` | A spawned task ended in failure (including a sub-component panic) |
 | `resource_limit` | `max_concurrent_tasks`, emit size, or emit rate exceeded |
-| `timeout` | Exceeded `batch_timeout` |
+| `timeout` | Not answered in a run: an await waits the formula's whole `timeout`, so the run ends first (`Execution timeout after Nms`) |
 | `tool_denied` | MCP tool not covered by the granted tool patterns |
 | `credential_holder` | The formula can read its credential (disclosed to it at attach, or a token dispensed since), so it calls no component, itself included, and no tool |
 | `encoding_error` | A tool's result could not be encoded as JSON |

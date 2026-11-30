@@ -94,7 +94,7 @@ func TestAHeadPastItsBoundIsRefused431(t *testing.T) {
 // on for as long as its sender keeps on.
 func TestABodyThatDoesNotArriveWholeWithinItsTimeIsAnswered408(t *testing.T) {
 	addr, key := doorListener(t)
-	body := []byte(strings.Repeat(" ", 20) + `{"args":{},"op":"status","v":3}`)
+	body := []byte(strings.Repeat(" ", 20) + `{"args":{},"op":"status","v":4}`)
 	header := runtimetest.SignRequest(t, key, testService, testBoot, time.Now().UnixMilli(), "n_trickle", body)
 	c, err := net.Dial("tcp4", addr)
 	if err != nil {

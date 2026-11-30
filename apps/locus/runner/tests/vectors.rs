@@ -1338,6 +1338,24 @@ fn host_each_callbacks_class_and_timeout_are_the_vectors() {
         .filter(|name| Op::named(name).is_none())
         .collect();
     assert_eq!(theirs, ["attached_fetch", "report_events", "runner_exited"]);
+    // What a close may name uncertain: a fetch, then each call the runner
+    // can post and never asks again, which is none its relay closes on
+    // (take_rate, the service's own).
+    let relay = fixture("runner_relay.json");
+    let closes: Vec<&str> = relay["codes"]["close"]
+        .as_array()
+        .expect("the relay's close codes")
+        .iter()
+        .map(|code| s(&code["code"]))
+        .collect();
+    let uncertain: Vec<&str> = std::iter::once("fetch")
+        .chain(
+            Op::all()
+                .filter(|op| op.retry() == Retry::Never && !closes.contains(&op.name()))
+                .map(Op::name),
+        )
+        .collect();
+    assert_eq!(serde_json::json!(uncertain), v["uncertain_ops"]);
 }
 
 fn host_fields(fields: &Value) -> CallFields {
@@ -1860,12 +1878,12 @@ fn holding_no_debug_or_error_form_prints_a_token_an_input_a_key_or_a_disclosed_f
     // A disclosed field in each reading of an answer.
     let op = Op::named("oauth_token").expect("a callback");
     for answer in [
-        format!(r#"{{"v":3,"ok":{{"access_token":"{MARKER}"}}}}"#),
+        format!(r#"{{"v":4,"ok":{{"access_token":"{MARKER}"}}}}"#),
         format!(
-            r#"{{"v":3,"error":"guest_error","type":"{MARKER}","message":"{MARKER}","remediation":{{"m":"{MARKER}"}}}}"#
+            r#"{{"v":4,"error":"guest_error","type":"{MARKER}","message":"{MARKER}","remediation":{{"m":"{MARKER}"}}}}"#
         ),
-        format!(r#"{{"v":3,"error":"setup_required","payload":{{"m":"{MARKER}"}}}}"#),
-        format!(r#"{{"v":3,"error":"failed","message":"{MARKER}"}}"#),
+        format!(r#"{{"v":4,"error":"setup_required","payload":{{"m":"{MARKER}"}}}}"#),
+        format!(r#"{{"v":4,"error":"failed","message":"{MARKER}"}}"#),
     ] {
         let reading = host::answered(op, answer.as_bytes()).expect("an answer");
         no_marker(&answer, format!("{:?}", Outcome::Answered(reading)));
@@ -1876,9 +1894,9 @@ fn holding_no_debug_or_error_form_prints_a_token_an_input_a_key_or_a_disclosed_f
     );
     // An answer read before its refusal is checked: its name and fields.
     for answer in [
-        format!(r#"{{"v":3,"error":"{MARKER}"}}"#),
-        format!(r#"{{"v":3,"error":"lost","detail":"{MARKER}"}}"#),
-        format!(r#"{{"v":3,"ok":"{MARKER}"}}"#),
+        format!(r#"{{"v":4,"error":"{MARKER}"}}"#),
+        format!(r#"{{"v":4,"error":"lost","detail":"{MARKER}"}}"#),
+        format!(r#"{{"v":4,"ok":"{MARKER}"}}"#),
     ] {
         let read = wire::parse(answer.as_bytes()).and_then(wire::read_answer);
         assert!(read.is_some(), "{answer} reads as an answer");
@@ -1913,7 +1931,7 @@ fn wire_a_member_named_as_the_parser_names_a_number_is_a_member_and_an_integer_i
     for (document, at) in [
         (format!(r#"{{"{private}":"5"}}"#), format!("/{private}")),
         (
-            format!(r#"{{"v":3,"ok":{{"{private}":"18446744073709551617"}}}}"#),
+            format!(r#"{{"v":4,"ok":{{"{private}":"18446744073709551617"}}}}"#),
             format!("/ok/{private}"),
         ),
         (
@@ -1934,7 +1952,7 @@ fn wire_a_member_named_as_the_parser_names_a_number_is_a_member_and_an_integer_i
         );
     }
     // CYFR's answer carrying one is its answer, not a lost one.
-    let answer = format!(r#"{{"v":3,"ok":{{"{private}":"1"}}}}"#);
+    let answer = format!(r#"{{"v":4,"ok":{{"{private}":"1"}}}}"#);
     let op = Op::named("tool_call").expect("a callback");
     assert!(matches!(
         host::answered(op, answer.as_bytes()),
@@ -2199,7 +2217,7 @@ fn wire_a_host_answers_numbers_keep_their_digits_and_only_an_exponent_is_respell
     // respelled, and the value read back is the value written.
     let long = "9".repeat(wire::MAX_INTEGER_CHARS);
     let op = Op::named("tool_call").expect("a callback");
-    let past = format!(r#"{{"v":3,"ok":{long}9}}"#);
+    let past = format!(r#"{{"v":4,"ok":{long}9}}"#);
     assert_eq!(
         host::answered(op, past.as_bytes()).err(),
         Some(host::Unanswered::Lost),
@@ -2220,7 +2238,7 @@ fn wire_a_host_answers_numbers_keep_their_digits_and_only_an_exponent_is_respell
         ("1.0e020", "1.0e+020"),
         ("0e0", "0e+0"),
     ] {
-        let answer = format!(r#"{{"v":3,"ok":{written}}}"#);
+        let answer = format!(r#"{{"v":4,"ok":{written}}}"#);
         let reading = host::answered(op, answer.as_bytes()).expect("an answer");
         let out = reading_json(&reading)["ok"].to_string();
         assert_eq!(out, handed_on, "{written}");

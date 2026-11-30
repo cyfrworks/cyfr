@@ -7,11 +7,11 @@ defmodule Opus.ProgramsMountsTest do
   service (`Cyfr.Test.ScriptedBackends`): its sessions and terminals run in
   the home named by the row's id, with no login entry anywhere; a reset
   names the row; a deleted row ends its terminals at once and then retires
-  its home; an archived athanor retires every kept row's home; a terminal
-  ends with its program and shows none of its output in its status; and
-  the periodic sweep retires every kept home the box holds that no kept
-  row of a live athanor holds, while a store that cannot answer retires
-  nothing.
+  its home; an archived athanor retires no home; a terminal ends with its
+  program and shows none of its output in its status; and the periodic
+  sweep retires every kept home the box holds that no kept row holds,
+  an archived athanor's row among those that do, while a store that
+  cannot answer retires nothing.
   """
   use ExUnit.Case, async: false
 
@@ -241,10 +241,11 @@ defmodule Opus.ProgramsMountsTest do
     end
   end
 
-  test "an archived athanor retires every kept row's home, and no scratch row's", %{ctx: ctx} do
+  test "an archived athanor retires no home: a person who comes back finds their programs signed in",
+       %{ctx: ctx} do
     start_reconciler()
-    kept = driven_row(ctx)
-    mcp = kept_mcp_row(ctx)
+    _kept = driven_row(ctx)
+    _mcp = kept_mcp_row(ctx)
     _scratch = driven_row(ctx, "scratchy", "scratch")
 
     Cyfr.Bus.broadcast_global(
@@ -252,14 +253,8 @@ defmodule Opus.ProgramsMountsTest do
       Cyfr.Bus.AthanorArchived.new(ctx.athanor_id)
     )
 
-    retired =
-      for _ <- 1..2 do
-        assert_receive {:control, "home", %{"op" => "retire", "home_id" => id}, _fields}, 3_000
-        id
-      end
-
-    assert Enum.sort(retired) == Enum.sort([kept.id, mcp.id])
-    refute_receive {:control, "home", _message, _fields}, 300
+    :sys.get_state(Emissary.External.Reconciler)
+    refute_receive {:control, "home", _message, _fields}, 1_000
   end
 
   describe "a kept row's status" do
@@ -311,8 +306,7 @@ defmodule Opus.ProgramsMountsTest do
   end
 
   describe "the sweep of kept homes" do
-    test "retires every home the box holds that no kept row of a live athanor holds, and " <>
-           "keeps the rest",
+    test "retires every home the box holds that no kept row holds, and keeps the rest",
          %{ctx: ctx, fake: fake} do
       kept = driven_row(ctx)
       scratch = driven_row(ctx, "scratchy", "scratch")

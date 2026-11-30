@@ -20,10 +20,10 @@ defmodule Aqua.Loop.Turn do
   surface (with the accounts its launches may name,
   read once here for every request the spec makes,
   `Aqua.Hands.launch_accounts/1`), the room excerpt the sender attached,
-  the deadline the authority allows, never under one answer of its brain
-  (`deadline_ms/2`), and the admission decision the
-  turn's root execution was started under (`call_id`), which every call
-  the turn makes names as its parent call.
+  and the admission decision the turn's root execution was started under
+  (`call_id`), which every call the turn makes names as its parent call.
+  A turn has no time limit of its own: each answer of its brain is held
+  to the brain's consented timeout, each call to its own.
 
   Every model round of a spec runs on the model it resolved, compaction
   included: nothing chooses another model for a step.
@@ -37,7 +37,6 @@ defmodule Aqua.Loop.Turn do
   alias Prima.Authority.Transition
   alias Sanctum.Context
 
-  @default_deadline_ms 15 * 60 * 1000
   # A person's rooms, which hold a crew's waiting requests.
   @rooms Tape.room_kinds()
   @probe_timeout_ms 60_000
@@ -77,7 +76,6 @@ defmodule Aqua.Loop.Turn do
     # `system`; an API request's `system` holds both.
     :facts,
     :tools,
-    :deadline_ms,
     :options,
     :brain_options,
     :excerpt,
@@ -159,7 +157,6 @@ defmodule Aqua.Loop.Turn do
           ctx
           |> tools(offered, authority, Keyword.get(opts, :reading), Aqua.Reader.mark(thread.id))
           |> elem(0),
-        deadline_ms: deadline_ms(authority, brain_timeout_ms(brain_authority, catalyst)),
         options: options,
         brain_options: brain_options,
         excerpt: if(Keyword.get(opts, :excerpt?, true), do: excerpt(ctx, options), else: nil),
@@ -595,7 +592,7 @@ defmodule Aqua.Loop.Turn do
   # that is what resolved, but the graph keys every node by name
   # (`Opus.Admission` steps by name), so a versioned key finds nothing and
   # a cap of nil is a check that never fires. A program brain has no
-  # catalyst, and so neither cap nor timeout.
+  # catalyst, and so no cap.
   defp request_cap(nil, _catalyst), do: nil
   defp request_cap(_authority, nil), do: nil
 
@@ -604,26 +601,6 @@ defmodule Aqua.Loop.Turn do
          {:ok, %Prima.Limits{max_request_size: cap}} <-
            Prima.Authority.node_limits(authority, name_ref) do
       cap
-    else
-      _ -> nil
-    end
-  end
-
-  # How long the brain is consented to take over one answer, in
-  # milliseconds: the `limits.timeout` of its catalyst's node in the
-  # brain's own grant, read by name as `request_cap/2` is. It is the deadline
-  # admission gives each model call and the worker service enforces
-  # (`Opus.Admission`), so the turn's own deadline is never under it. Nil
-  # when the graph holds no such node or its timeout does not parse:
-  # admission refuses such a call before anything runs.
-  defp brain_timeout_ms(nil, _catalyst), do: nil
-  defp brain_timeout_ms(_authority, nil), do: nil
-
-  defp brain_timeout_ms(authority, catalyst) do
-    with {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(catalyst),
-         {:ok, limits} <- Prima.Authority.node_limits(authority, name_ref),
-         {:ok, ms} when ms > 0 <- Prima.Limits.timeout_ms(limits) do
-      ms
     else
       _ -> nil
     end
@@ -951,20 +928,6 @@ defmodule Aqua.Loop.Turn do
 
   defp external(key, tool),
     do: %{name: key, description: tool["description"], input_schema: tool["inputSchema"]}
-
-  # The turn's active time: the agent's own consented timeout (the node
-  # the authority's cursor stands on, `Authority.limits/1`), the default
-  # when it names none, and never under one answer of its brain, so a
-  # brain consented longer than its agent is not cut off by the agent's.
-  defp deadline_ms(%Authority{} = authority, brain_ms) do
-    own =
-      case Prima.Limits.timeout_ms(Authority.limits(authority)) do
-        {:ok, ms} when ms > 0 -> ms
-        _ -> @default_deadline_ms
-      end
-
-    max(own, brain_ms || 0)
-  end
 
   # ---------------------------------------------------------------------------
   # What the sender attached
