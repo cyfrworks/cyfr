@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 // Package limits is Prima.Limits in Go, as a worker service reads it: the
-// seven limits of one node of an attempt's authority, and the duration
+// six limits of one node of an attempt's authority, and the duration
 // grammar they are written in. Prima's module is the one definition, and
 // tests/fixtures/authority_wire.json holds this package to it.
 package limits
@@ -26,7 +26,6 @@ var ErrRefused = errors.New("invalid_limit")
 // Limits are a node's limits.
 type Limits struct {
 	Timeout            string
-	BatchTimeout       string
 	MaxMemoryBytes     uint64
 	MaxRequestSize     uint64
 	MaxResponseSize    uint64
@@ -50,7 +49,7 @@ const CeilingTimeout = "30m"
 func Zero() Limits { return zero }
 
 var zero = Limits{
-	Timeout: "30s", BatchTimeout: "30s", MaxMemoryBytes: 67_108_864,
+	Timeout: "30s", MaxMemoryBytes: 67_108_864,
 	MaxRequestSize: 1_048_576, MaxResponseSize: 5_242_880, MaxConcurrentTasks: 1,
 	RateLimit: RateLimit{Requests: 100, Window: "1m"},
 }
@@ -127,11 +126,11 @@ func Duration(text string) (int64, bool) {
 	}
 }
 
-var members = []string{"timeout", "batch_timeout", "max_memory_bytes", "max_request_size",
+var members = []string{"timeout", "max_memory_bytes", "max_request_size",
 	"max_response_size", "max_concurrent_tasks", "rate_limit"}
 
 // Read reads a node's limits as Prima.Limits.new/1 reads a JSON object of
-// them: exactly the seven members; each count an integer from 0 to 2^53 −
+// them: exactly the six members; each count an integer from 0 to 2^53 −
 // 1; each duration one Duration reads, not below zero; and a rate limit of
 // exactly its requests, a count, and its window, a duration above zero.
 func Read(v any) (Limits, error) {
@@ -156,14 +155,13 @@ func Read(v any) (Limits, error) {
 		return s, read && (!negative || digits == "") && (!positive || digits != "")
 	}
 	var l Limits
-	var okT, okB, okM, okQ, okR, okC bool
+	var okT, okM, okQ, okR, okC bool
 	l.Timeout, okT = duration(o["timeout"], false)
-	l.BatchTimeout, okB = duration(o["batch_timeout"], false)
 	l.MaxMemoryBytes, okM = count(o["max_memory_bytes"])
 	l.MaxRequestSize, okQ = count(o["max_request_size"])
 	l.MaxResponseSize, okR = count(o["max_response_size"])
 	l.MaxConcurrentTasks, okC = count(o["max_concurrent_tasks"])
-	if !(okT && okB && okM && okQ && okR && okC) {
+	if !(okT && okM && okQ && okR && okC) {
 		return Limits{}, ErrRefused
 	}
 	rate, isObject := o["rate_limit"].(map[string]any)

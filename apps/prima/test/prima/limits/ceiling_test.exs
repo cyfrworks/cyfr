@@ -39,13 +39,10 @@ defmodule Prima.Limits.CeilingTest do
       assert clamped.max_concurrent_tasks == 50
     end
 
-    test "clamps duration fields to ceiling" do
-      limits = limits(timeout: "2h", batch_timeout: "1h")
-      ceiling = %{timeout: "30m", batch_timeout: "30m"}
+    test "clamps the timeout to ceiling" do
+      limits = limits(timeout: "2h")
 
-      clamped = Ceiling.clamp(limits, ceiling)
-      assert clamped.timeout == "30m"
-      assert clamped.batch_timeout == "30m"
+      assert Ceiling.clamp(limits, %{timeout: "30m"}) == %{limits | timeout: "30m"}
     end
 
     test "a float ceiling clamps instead of raising" do
