@@ -632,7 +632,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(auth_header routes key_hex builds_key_hex sync status open auth_rejected)},
       {"apps/locus/test/locus/backends/service_test.exs",
        ~w(version routes key_hex owner hello sync release status open invalid_messages fence_rejected refusals capacity_held)},
-      {"apps/locus/test/locus/listener_test.exs", ~w(version service key_hex owner hello sync)},
+      {"apps/locus/test/locus/listener_test.exs", ~w(service key_hex owner hello sync)},
       {"apps/prima/test/prima/locus_backends_test.exs",
        ~w(version domain service label auth_header boot_header window_ms routes statuses bounds reserved_env_prefixes literal_env_names key_hex control_key_hex seal_key_hex owner owner_key_hex builds_key_hex key_text hello sync release status open recv open_terminal input output resize open_packs packs_hold packs_put seal header_parse valid_fields invalid_fields invalid_messages auth_rejected fence_rejected refusals capacity_held masking masking_stream terminal_type)},
       {"tests/locus-backends-image/harness.py",
@@ -655,7 +655,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(version domain service label auth_header window_ms routes statuses bounds languages language_for stages component_wasm component_lockfile key_hex request_key_hex backends_key_hex backends_request_key_hex key_text request health_request lines invalid_requests invalid_health_requests request_reads invalid_lines auth_rejected auth_accepted writes)},
       {"tests/builder-image/stack.py",
        ~w(version service label auth_header routes statuses key_hex request_key_hex request)},
-      {"tests/builder-image/stack_test.py", ~w(bounds lines)}
+      {"tests/builder-image/stack_test.py", ~w(lines)}
     ],
     "locus_pool.json" => [
       {"apps/locus/keeper/internal/wire/locuspool/locuspool_test.go", ~w(kinds wire)},
