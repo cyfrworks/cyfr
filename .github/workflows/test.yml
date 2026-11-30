@@ -663,6 +663,26 @@ jobs:
             installed="$(rustup target list --installed)"
             grep -qx wasm32-wasip2 <<<"$installed"
           )
+      # The Go builder's tests in the test build (internal/builds, tagged
+      # directlaunch): its direct launcher builds a tincture with npm and a
+      # Rust component with plain Cargo for wasm32-wasip2 on the toolchain
+      # just installed, once, on one shard. Here the two real builds must
+      # run and pass by name, where the stage table's builds-launch row may
+      # skip one for want of its toolchain.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.shard == 1 && matrix.db == 'sqlite'
+        with:
+          go-version-file: apps/locus/keeper/go.mod
+          cache-dependency-path: apps/locus/keeper/go.sum
+      - name: The Go builder's tests with real toolchains
+        if: matrix.shard == 1 && matrix.db == 'sqlite'
+        working-directory: apps/locus/keeper
+        run: |
+          set -o pipefail
+          go test -tags directlaunch -count=1 -v ./internal/builds/... 2>&1 | tee "$RUNNER_TEMP/builds-launch.log"
+          for t in TestATinctureBuildsWithNpm TestARustComponentBuildsWithCargo; do
+            grep -q -- "--- PASS: $t " "$RUNNER_TEMP/builds-launch.log" || { echo "::error::the real build $t did not run and pass"; exit 1; }
+          done
       - name: Install dependencies
         run: |
           scripts/ci/retry.sh mix deps.get
