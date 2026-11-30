@@ -365,12 +365,13 @@ defmodule Opus.TinctureTest do
       assert_receive {:rooted, {Opus, :run_root_edge, [run_ctx | _rest]}}
 
       # The run is the address's public identity: anonymous, holding
-      # `[:execute]` and nothing else, the tincture's own id as its user, in
-      # the address's athanor — never the caller's own standing.
+      # `[:execute]` and nothing else, the tincture as its caller as its
+      # user (`Prima.Question.Caller`), in the address's athanor — never the
+      # caller's own standing.
       assert run_ctx.anonymous
       assert run_ctx.permissions == MapSet.new([:execute])
       assert run_ctx.athanor_id == other.id
-      assert run_ctx.user_id == node
+      assert run_ctx.user_id == Prima.Question.Caller.encode({:tincture, "local.tinc-across"})
       refute run_ctx.user_id == ctx.user_id
 
       assert_receive {^ref, :start, start}
