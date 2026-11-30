@@ -9,8 +9,9 @@ defmodule PrismWeb.AquaSetupTest do
   member made on it, its model picked and the member chosen as Aqua's
   ask nothing, since every member runs under the crew's one grant, and
   Aqua then answers. The brain is the chat fixture
-  (`Cyfr.Test.ChatFixture`) in attach mode, run by the runtime for real,
-  and the key goes only to its loopback upstream.
+  (`Cyfr.Test.ChatFixture`), laid as `r:local.openai`, one of Aqua's
+  fixed brains, in attach mode, run by the runtime for real, and the key
+  goes only to its loopback upstream.
   """
 
   use PrismWeb.ConnCase, async: false
@@ -39,7 +40,7 @@ defmodule PrismWeb.AquaSetupTest do
 
     Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(run_dir, "data"))
     Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
-    # The seed names no published component, and nothing may be dialled
+    # The seed names no published entry, and nothing may be dialled
     # but the attach-mode upstream.
     Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:19")
 
@@ -65,7 +66,7 @@ defmodule PrismWeb.AquaSetupTest do
         "action" => "create",
         "name" => "scout",
         "title" => "Scout",
-        "catalyst_ref" => Fixture.ref(),
+        "brain_ref" => Fixture.ref(),
         "model" => "elsewhere"
       })
 
@@ -94,19 +95,19 @@ defmodule PrismWeb.AquaSetupTest do
       |> LazyHTML.query("#aqua-setup-brains > li")
       |> Enum.map(&LazyHTML.attribute(&1, "id"))
 
-    assert first == ["aqua-setup-brain-chat-fixture"]
+    assert first == ["aqua-setup-brain-openai"]
 
     # The member's model is picked on its card: picking asks nothing.
     assert has_element?(
              view,
-             ~s(#aqua-setup-brain-chat-fixture[data-state="ready"] [data-test="setup-shared"]),
+             ~s(#aqua-setup-brain-openai[data-state="ready"] [data-test="setup-shared"]),
              "key, shared with you, up to 25 requests a day"
            )
 
     view |> element("#aqua-card-scout-edit") |> render_click()
 
     wait_until(
-      fn -> has_element?(view, "#aqua-card-scout-model option[value^=\"chat-fixture::\"]") end,
+      fn -> has_element?(view, "#aqua-card-scout-model option[value^=\"openai::\"]") end,
       10_000,
       "the fixture's models"
     )
@@ -115,7 +116,7 @@ defmodule PrismWeb.AquaSetupTest do
       view
       |> render()
       |> LazyHTML.from_fragment()
-      |> LazyHTML.query(~s(#aqua-card-scout-model option[value^="chat-fixture::"]))
+      |> LazyHTML.query(~s(#aqua-card-scout-model option[value^="openai::"]))
       |> Enum.flat_map(&LazyHTML.attribute(&1, "value"))
 
     view |> form("#aqua-card-scout-model", %{"value" => choice}) |> render_change()
@@ -134,7 +135,7 @@ defmodule PrismWeb.AquaSetupTest do
     person = %{ctx | origin: :interactive}
 
     assert %{"aqua" => {:ready, _}} =
-             Aqua.model_status(person, [%{"name" => "aqua", "catalyst_ref" => Fixture.ref()}])
+             Aqua.model_status(person, [%{"name" => "aqua", "brain_ref" => Fixture.ref()}])
 
     # Aqua answers. The share is attach-only, so the brain never holds the
     # key: its request goes to the upstream with the key CYFR attaches.
@@ -211,7 +212,7 @@ defmodule PrismWeb.AquaSetupTest do
 
     person = %{ctx | origin: :interactive}
     member = "Opus"
-    key = "catalyst:chat-fixture"
+    key = "reagent:openai"
     new = "#aqua-setup-new-member"
     made = "#aqua-setup-made-" <> member
     sheet = ~s(#system-layer-dialog [data-kind="grant"])
@@ -227,7 +228,7 @@ defmodule PrismWeb.AquaSetupTest do
     # The shared key's brain stands connected; the crew's step offers to
     # make a member on it, with the key's own models once it is chosen, and
     # Aqua's waits for one.
-    assert has_element?(view, ~s(#aqua-setup-brain-chat-fixture[data-state="ready"]))
+    assert has_element?(view, ~s(#aqua-setup-brain-openai[data-state="ready"]))
     assert has_element?(view, ~s([data-test="setup-aqua-waits"]), "Make a crew member first.")
 
     wait_until(fn -> has_element?(view, new <> "-open") end, 10_000, "New crew member")
@@ -255,7 +256,7 @@ defmodule PrismWeb.AquaSetupTest do
 
     # Made, it asks nothing, holds no grant of its own and is ready, since
     # its brain is connected.
-    assert {:ok, %{"catalyst_ref" => "catalyst:local.chat-fixture", "model" => ^model}} =
+    assert {:ok, %{"brain_ref" => "r:local.openai", "model" => ^model}} =
              Cyfr.Test.AquaTool.call(ctx, %{"action" => "get", "name" => member})
 
     wait_until(fn -> has_element?(view, made, "ready.") end, 10_000, "the member ready")
@@ -329,9 +330,7 @@ defmodule PrismWeb.AquaSetupTest do
     again |> element("#aqua-card-#{member}-edit") |> render_click()
 
     wait_until(
-      fn ->
-        has_element?(again, ~s(#aqua-card-#{member}-model option[value^="chat-fixture::"]))
-      end,
+      fn -> has_element?(again, ~s(#aqua-card-#{member}-model option[value^="openai::"])) end,
       10_000,
       "the catalogue read again"
     )

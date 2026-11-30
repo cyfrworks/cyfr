@@ -52,7 +52,7 @@ defmodule PrismWeb.AquaLiveTest do
     },
     "explorer" => %{
       "title" => "Explorer",
-      "catalyst_ref" => "catalyst:local.gemini",
+      "brain_ref" => "r:local.gemini",
       "model" => "gemini-pro-latest"
     }
   }
@@ -173,7 +173,7 @@ defmodule PrismWeb.AquaLiveTest do
   # back afterwards: Aqua runs on the brain of the member it names, and the
   # agent files live in the suite's shared tree, so a write left behind is
   # the next test's starting state.
-  defp soul_names_catalyst!(ctx, ref) do
+  defp soul_names_brain!(ctx, ref) do
     {:ok, soul} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "get", "name" => "aqua"})
     was = soul["member"]
 
@@ -182,7 +182,7 @@ defmodule PrismWeb.AquaLiveTest do
         "action" => "create",
         "name" => "brain",
         "title" => "Brain",
-        "catalyst_ref" => ref
+        "brain_ref" => ref
       })
 
     {:ok, _} =
@@ -196,49 +196,57 @@ defmodule PrismWeb.AquaLiveTest do
     :ok
   end
 
-  # A brain: a catalyst speaking `model/chat@1` at 0.1.0 with `needs`.
+  # The chat fixture, which speaks the model reagents' interface,
+  # published as `name` at 0.1.0 with `needs`: a brain when `name` is one
+  # of Aqua's fixed list (`Aqua.Models.brains/0`), `openai` or
+  # `openrouter`, and none under any other.
   defp publish_brain!(ctx, name, needs) do
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-        name: name,
-        version: "0.1.0",
-        type: "catalyst",
-        description: "A model catalyst",
-        manifest:
-          Jason.encode!(%{
-            "contracts" => [Prima.Model.chat_contract()],
-            "needs" => needs,
-            "caps" => %{
-              "egress" => %{"domains" => Enum.flat_map(Map.values(needs), &(&1["hosts"] || []))}
-            }
-          })
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        File.read!(Cyfr.Test.ChatFixture.wasm_path()),
+        %{
+          name: name,
+          version: "0.1.0",
+          description: "A model reagent",
+          manifest:
+            Jason.encode!(%{
+              "needs" => needs,
+              "caps" => %{
+                "egress" => %{
+                  "domains" => Enum.flat_map(Map.values(needs), &(&1["hosts"] || []))
+                }
+              }
+            })
+        },
+        unit_files: Cyfr.Test.ChatFixture.unit_files()
+      )
 
     :ok
   end
 
   # The catalogue this athanor's pages read, as a load left it, forgotten
   # when the test ends.
-  # A local model catalyst granted at 1.0.0, whose 2.0.0 declares a tool
+  # The brain `openai` granted at 1.0.0, whose 2.0.0 declares a tool
   # that grant does not hold: a brain the setup offers and a source the
   # consent status lists.
   defp overlapping_brain!(ctx) do
-    name = "overlap-#{System.unique_integer([:positive])}"
-    ref = "catalyst:local." <> name
+    name = "openai"
+    ref = "r:local." <> name
 
     publish = fn version, tools ->
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, File.read!(Cyfr.Test.ChatFixture.wasm_path()), %{
-          name: name,
-          version: version,
-          type: "catalyst",
-          description: "A local model",
-          manifest:
-            Jason.encode!(%{
-              "contracts" => [Prima.Model.chat_contract()],
-              "caps" => %{"tools" => tools}
-            })
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          File.read!(Cyfr.Test.ChatFixture.wasm_path()),
+          %{
+            name: name,
+            version: version,
+            description: "A local model",
+            manifest: Jason.encode!(%{"caps" => %{"tools" => tools}})
+          },
+          unit_files: Cyfr.Test.ChatFixture.unit_files()
+        )
     end
 
     publish.("1.0.0", [])
@@ -248,7 +256,7 @@ defmodule PrismWeb.AquaLiveTest do
     name
   end
 
-  defp overlap_row(name), do: ~s([id="aqua-consent-drift-catalyst:local.#{name}"])
+  defp overlap_row(name), do: ~s([id="aqua-consent-drift-r:local.#{name}"])
 
   defp remember_catalogue!(models, refs) do
     athanor = seated_athanor()
@@ -259,7 +267,7 @@ defmodule PrismWeb.AquaLiveTest do
   # What the page's picker offers, and the reference each provider names.
   defp picker(view) do
     assigns = :sys.get_state(view.pid).socket.assigns
-    {assigns.models_by_provider, assigns.catalyst_refs}
+    {assigns.models_by_provider, assigns.brain_refs}
   end
 
   # The reference of every `models` call traced, in the order made.
@@ -331,7 +339,7 @@ defmodule PrismWeb.AquaLiveTest do
           models_loaded: true,
           agents_read: nil,
           models_by_provider: %{},
-          catalyst_refs: %{},
+          brain_refs: %{},
           member_draft: PrismWeb.AquaLive.AgentsComponent.empty_draft(),
           athanor: "home",
           admin_next: false
@@ -341,7 +349,7 @@ defmodule PrismWeb.AquaLiveTest do
     )
   end
 
-  # The row of the brain `keyed` there, and whether step 1 is done.
+  # The row of the brain `openai` there, and whether step 1 is done.
   defp setup_row(assigns) do
     tree = assigns |> setup_html() |> LazyHTML.from_fragment()
 
@@ -352,9 +360,9 @@ defmodule PrismWeb.AquaLiveTest do
     end
 
     %{
-      standing: words.(~s(#aqua-setup-brain-keyed [data-test="setup-standing"])),
-      answer: words.(~s(#aqua-setup-brain-keyed [data-test="setup-answer"])),
-      replace: words.(~s(#aqua-setup-brain-keyed [data-test="setup-replace-key"])),
+      standing: words.(~s(#aqua-setup-brain-openai [data-test="setup-standing"])),
+      answer: words.(~s(#aqua-setup-brain-openai [data-test="setup-answer"])),
+      replace: words.(~s(#aqua-setup-brain-openai [data-test="setup-replace-key"])),
       done: LazyHTML.attribute(LazyHTML.query(tree, "#aqua-setup-step-brains"), "data-done")
     }
   end
@@ -371,8 +379,8 @@ defmodule PrismWeb.AquaLiveTest do
   # which asks no program.
   defp reread_setup(view), do: send(view.pid, {:refresh, :setup})
 
-  defp soul_names_missing_catalyst!(ctx),
-    do: soul_names_catalyst!(ctx, "catalyst:moonmoon69.claude")
+  defp soul_names_missing_brain!(ctx),
+    do: soul_names_brain!(ctx, "r:local.openrouter")
 
   # The page talks to its sections with `send_update`; a test that is about
   # a section's own state says so the same way.
@@ -656,14 +664,14 @@ defmodule PrismWeb.AquaLiveTest do
     # connected, and its Connect opens the setup.
     test "a crew member whose brain needs only the grant says so on its card, with Connect",
          %{conn: conn, ctx: ctx} do
-      publish_brain!(ctx, "open", %{})
+      publish_brain!(ctx, "openai", %{})
 
       {:ok, _} =
         Cyfr.Test.AquaTool.call(ctx, %{
           "action" => "create",
           "name" => "opener",
           "title" => "Opener",
-          "catalyst_ref" => "catalyst:local.open"
+          "brain_ref" => "r:local.openai"
         })
 
       {view, _html} = mount_athanor(conn, "/aqua")
@@ -775,7 +783,7 @@ defmodule PrismWeb.AquaLiveTest do
       |> element("#aqua-card-coder-model")
       |> render_change(%{"name" => "coder", "brain" => "program", "value" => "haiku"})
 
-      assert {:ok, %{"program" => "claude-code", "catalyst_ref" => nil, "model" => "haiku"}} =
+      assert {:ok, %{"program" => "claude-code", "brain_ref" => nil, "model" => "haiku"}} =
                Cyfr.Test.AquaTool.call(ctx, %{"action" => "get", "name" => "coder"})
     end
 
@@ -950,7 +958,7 @@ defmodule PrismWeb.AquaLiveTest do
       :ok = open_brain!(ctx)
 
       {view, _html} = mount_athanor(conn, "/aqua")
-      assert make!(view, "#aqua-new-member", "scout", "catalyst:open", "open-1") =~ "Made scout."
+      assert make!(view, "#aqua-new-member", "scout", "reagent:openai", "open-1") =~ "Made scout."
 
       assert {:ok, %{"type" => "crew", "tools" => ^soul_tools}} = get_agent(ctx, "scout")
 
@@ -963,7 +971,7 @@ defmodule PrismWeb.AquaLiveTest do
       # Nor a prompt: its file is its frontmatter alone, its title and what
       # it runs on.
       assert bytes ==
-               "---\ntitle: scout\ncatalyst_ref: catalyst:local.open\nmodel: open-1\n---\n"
+               "---\ntitle: scout\nbrain_ref: r:local.openai\nmodel: open-1\n---\n"
 
       # Its card says what it is good at and what to avoid, and edits no
       # capabilities, which are the soul's, and no prompt, which only the
@@ -1175,7 +1183,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       refute render(view) =~ "own file is missing"
       refute has_element?(view, ~s(#aqua-new-member, [data-test="new-member-waits"]))
-      refute has_element?(view, "button[phx-click=install_catalyst]")
+      refute has_element?(view, "button[phx-click=install_brain]")
       refute has_element?(view, "button[phx-click=open_consent]")
     end
 
@@ -1196,22 +1204,23 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, ~s([data-test="agents-unavailable"]))
     end
 
-    test "a catalyst the athanor does not hold is offered an Install, which refuses while the registry cannot be reached",
+    test "a brain the athanor does not hold is offered an Install, which refuses while it cannot be fetched",
          %{conn: conn, ctx: ctx} do
-      # The soul names a model catalyst nothing here holds: the page says so
-      # and offers to fetch it, rather than leaving a dead end.
-      :ok = soul_names_missing_catalyst!(ctx)
+      # The soul names a model reagent nothing here holds, which the seed
+      # does not ship either: the page says so and offers to fetch it,
+      # rather than leaving a dead end.
+      :ok = soul_names_missing_brain!(ctx)
 
       # The soul's card: a crew member whose brain is not here says so on
       # its own card.
       {view, _html} = mount_athanor(conn, "/aqua")
       assert has_element?(view, "#aqua-card-aqua", "not installed here yet")
-      assert has_element?(view, "#aqua-card-aqua button[phx-click=install_catalyst]")
+      assert has_element?(view, "#aqua-card-aqua button[phx-click=install_brain]")
 
       before = Task.Supervisor.children(Prism.TaskSupervisor)
 
       view
-      |> element("#aqua-card-aqua button[phx-click=install_catalyst]")
+      |> element("#aqua-card-aqua button[phx-click=install_brain]")
       |> render_click()
 
       fetch = page_tasks(view, before)
@@ -1235,7 +1244,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert has_element?(
                view,
-               "#aqua-card-aqua button[phx-click=install_catalyst]:not([disabled])"
+               "#aqua-card-aqua button[phx-click=install_brain]:not([disabled])"
              )
 
       # The fetch has answered; it is gone before the sandbox it queried is
@@ -1249,53 +1258,41 @@ defmodule PrismWeb.AquaLiveTest do
 
     test "an install that lands leaves the model asking for a key, not asking to be installed",
          %{conn: conn, ctx: ctx} do
-      ref = "catalyst:local.newmodel"
-      :ok = soul_names_catalyst!(ctx, ref)
+      ref = "r:local.openai"
+      :ok = soul_names_brain!(ctx, ref)
 
       {view, _html} = mount_athanor(conn, "/aqua")
       assert has_element?(view, "#aqua-card-aqua", "not installed here yet")
 
       # What a pull that succeeds leaves behind: the row, with a required
       # need and no consent bound to it yet.
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-          name: "newmodel",
-          version: "0.1.0",
-          type: "catalyst",
-          description: "A model catalyst",
-          manifest:
-            Jason.encode!(%{
-              "contracts" => [Prima.Model.chat_contract()],
-              "needs" => %{
-                "api_key" => %{
-                  "type" => "api_key:newmodel.test",
-                  "reason" => "to call the model with your key",
-                  "fields" => ["NEWMODEL_API_KEY"],
-                  "required" => true,
-                  "hosts" => ["api.newmodel.example"]
-                }
-              },
-              "caps" => %{"egress" => %{"domains" => ["api.newmodel.example"]}}
-            })
-        })
+      publish_brain!(ctx, "openai", %{
+        "api_key" => %{
+          "type" => "api_key:newmodel.test",
+          "reason" => "to call the model with your key",
+          "fields" => ["NEWMODEL_API_KEY"],
+          "required" => true,
+          "hosts" => ["api.newmodel.example"]
+        }
+      })
 
       # The install task answers under the focus it started with.
       tag = CyfrWeb.ContextGuard.capture(:sys.get_state(view.pid).socket)
-      send(view.pid, {:catalyst_installed, tag, ref, {:ok, %{}}})
+      send(view.pid, {:brain_installed, tag, ref, {:ok, %{}}})
 
       html = settled_render(view)
       assert html =~ "Installed #{ref}."
       refute has_element?(view, "#aqua-card-aqua", "not installed here yet")
       assert has_element?(view, "#aqua-card-aqua", "the model has no key yet")
-      refute has_element?(view, "#aqua-card-aqua button[phx-click=install_catalyst]")
+      refute has_element?(view, "#aqua-card-aqua button[phx-click=install_brain]")
 
       # And the way on is live: Connect leads to Aqua's setup, which lists
       # the release that landed, and its step opens the grant in the page's
       # system layer and nowhere on the page.
       view |> element(~s(#aqua-card-aqua a[data-test="connect"])) |> render_click()
       assert has_element?(view, "#aqua-setup[open]")
-      view |> element("#aqua-setup-brain-newmodel input") |> render_click()
-      view |> element("#aqua-setup-step-newmodel button", "Enter the key") |> render_click()
+      view |> element("#aqua-setup-brain-openai input") |> render_click()
+      view |> element("#aqua-setup-step-openai button", "Enter the key") |> render_click()
 
       html = render(view)
       assert html =~ ref
@@ -1309,30 +1306,19 @@ defmodule PrismWeb.AquaLiveTest do
     @tag :capture_log
     test "a model whose consent is damaged or unreadable says so, and offers no Connect",
          %{conn: conn, ctx: ctx} do
-      ref = "catalyst:local.brokenmodel"
+      ref = "r:local.openai"
       profile = "prof_brokenmodel"
-      :ok = soul_names_catalyst!(ctx, ref)
+      :ok = soul_names_brain!(ctx, ref)
 
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-          name: "brokenmodel",
-          version: "0.1.0",
-          type: "catalyst",
-          description: "A model catalyst",
-          manifest:
-            Jason.encode!(%{
-              "needs" => %{
-                "api_key" => %{
-                  "type" => "api_key:brokenmodel.test",
-                  "reason" => "to call the model with your key",
-                  "fields" => ["BROKENMODEL_API_KEY"],
-                  "required" => true,
-                  "hosts" => ["api.brokenmodel.example"]
-                }
-              },
-              "caps" => %{"egress" => %{"domains" => ["api.brokenmodel.example"]}}
-            })
-        })
+      publish_brain!(ctx, "openai", %{
+        "api_key" => %{
+          "type" => "api_key:brokenmodel.test",
+          "reason" => "to call the model with your key",
+          "fields" => ["BROKENMODEL_API_KEY"],
+          "required" => true,
+          "hosts" => ["api.brokenmodel.example"]
+        }
+      })
 
       :ok =
         Sanctum.Test.ConsentFixtures.seed_head!(
@@ -1387,12 +1373,12 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "setup's row for a brain whose consent is damaged links this athanor's Components page",
+    test "setup's row for a brain whose consent is damaged links this athanor's Compendium",
          %{conn: conn, ctx: ctx} do
-      ref = "catalyst:local.damagedbrain"
+      ref = "r:local.openai"
       profile = "prof_damagedbrain"
 
-      publish_brain!(ctx, "damagedbrain", %{
+      publish_brain!(ctx, "openai", %{
         "api_key" => %{
           "type" => "api_key:damagedbrain.test",
           "reason" => "to call the model with your key",
@@ -1423,14 +1409,14 @@ defmodule PrismWeb.AquaLiveTest do
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
       settled_render(view)
 
-      row = ~s(#aqua-setup-brain-damagedbrain [data-test="setup-consent-damaged"])
+      row = ~s(#aqua-setup-brain-openai [data-test="setup-consent-damaged"])
 
       assert has_element?(view, row, "its consent is damaged")
 
-      # The lite view's menu and Search leave Components out: the word is
-      # the way there.
+      # The lite view's menu and Search leave the Compendium out: the word
+      # is the way there.
       route = Sanctum.Tenancy.Athanors.route_slug(seated_athanor())
-      assert has_element?(view, row <> ~s( a[href="/a/#{route}/components"]), "Components")
+      assert has_element?(view, row <> ~s( a[href="/a/#{route}/compendium"]), "the Compendium")
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -1438,36 +1424,42 @@ defmodule PrismWeb.AquaLiveTest do
     test "connecting a brain in the setup binds the key in the system layer, shows what the " <>
            "provider answered, and a refused key takes that brain's models off the picker",
          %{conn: conn, ctx: ctx} do
-      ref = "catalyst:local.keyed"
-      :ok = soul_names_catalyst!(ctx, ref)
+      ref = "r:local.openai"
+      :ok = soul_names_brain!(ctx, ref)
 
       # The picker as the catalogue left it: models the brain answered
       # under its previous key, beside another brain's.
-      picker = %{"keyed" => ["keyed-old-1"], "other" => ["other-1"]}
-      refs = %{"keyed" => ref, "other" => "catalyst:local.other"}
+      picker = %{"openai" => ["keyed-old-1"], "openrouter" => ["other-1"]}
+      refs = %{"openai" => ref, "openrouter" => "r:local.openrouter"}
       remember_catalogue!(picker, refs)
 
+      # The brain is the test reagent, which has no `models` of the model
+      # reagents' interface, so its one `models` call lists nothing and
+      # declines nothing.
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-          name: "keyed",
-          version: "0.1.0",
-          type: "catalyst",
-          description: "A model catalyst",
-          manifest:
-            Jason.encode!(%{
-              "contracts" => [Prima.Model.chat_contract()],
-              "needs" => %{
-                "api_key" => %{
-                  "type" => "api_key:keyed.test",
-                  "reason" => "to call the model with your key",
-                  "fields" => ["KEYED_API_KEY"],
-                  "required" => true,
-                  "hosts" => ["api.keyed.example"]
-                }
-              },
-              "caps" => %{"egress" => %{"domains" => ["api.keyed.example"]}}
-            })
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: "openai",
+            version: "0.1.0",
+            description: "A model reagent",
+            manifest:
+              Jason.encode!(%{
+                "needs" => %{
+                  "api_key" => %{
+                    "type" => "api_key:keyed.test",
+                    "reason" => "to call the model with your key",
+                    "fields" => ["KEYED_API_KEY"],
+                    "required" => true,
+                    "hosts" => ["api.keyed.example"]
+                  }
+                },
+                "caps" => %{"egress" => %{"domains" => ["api.keyed.example"]}}
+              })
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       # The provider the need names; the model reads its key itself, so
       # the entry is disclosed.
@@ -1491,8 +1483,8 @@ defmodule PrismWeb.AquaLiveTest do
 
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
 
-      view |> element("#aqua-setup-brain-keyed input") |> render_click()
-      view |> element("#aqua-setup-step-keyed button", "Enter the key") |> render_click()
+      view |> element("#aqua-setup-brain-openai input") |> render_click()
+      view |> element("#aqua-setup-step-openai button", "Enter the key") |> render_click()
 
       # No sheet on the page itself: the grant is the layer's.
       refute has_element?(view, "#consent-sheet-dialog")
@@ -1517,7 +1509,7 @@ defmodule PrismWeb.AquaLiveTest do
       # asks the brain for its models once and shows what it answered.
       Prima.Test.Wait.wait_until(
         fn ->
-          has_element?(view, ~s(#aqua-setup-brain-keyed [data-test="setup-answer"]), "answered")
+          has_element?(view, ~s(#aqua-setup-brain-openai [data-test="setup-answer"]), "answered")
         end,
         5_000,
         "the brain's answer"
@@ -1525,15 +1517,9 @@ defmodule PrismWeb.AquaLiveTest do
 
       refute has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
 
-      # What the brain answered its one `models` call, in its words: the
-      # test catalyst answers every input `{"ran":true}`, no model list.
-      assert view
-             |> element(~s(#aqua-setup-brain-keyed [data-test="setup-answer"]))
-             |> render()
-             |> LazyHTML.from_fragment()
-             |> LazyHTML.text()
-             |> String.trim() ==
-               ~s(keyed answered: the catalyst answered something that is not the envelope: %{"ran" => true})
+      # What the brain answered its one `models` call, in CYFR's words for
+      # a call the test reagent has no function for: no model list.
+      assert [<<"openai answered: ", _sentence::binary>> = said] = answer(view, "openai")
 
       # Connecting asked the brain once, and nothing asked it again: the
       # page's mailbox is served before the count is read.
@@ -1543,13 +1529,13 @@ defmodule PrismWeb.AquaLiveTest do
       assert models_asked() == [ref]
 
       # The refused key offers none of the old models; nothing else moved.
-      assert picker(view) == {%{"other" => ["other-1"]}, refs}
+      assert picker(view) == {%{"openrouter" => ["other-1"]}, refs}
 
       # A provider that gave no list and did not refuse the key gave no
       # answer: the row says so, offers no key to replace, and neither the
       # first step nor the crew's counts it.
-      assert standing(view, "keyed") == ["no answer"]
-      refute has_element?(view, ~s(#aqua-setup-brain-keyed [data-test="setup-replace-key"]))
+      assert standing(view, "openai") == ["no answer"]
+      refute has_element?(view, ~s(#aqua-setup-brain-openai [data-test="setup-replace-key"]))
 
       assert has_element?(view, ~s(#aqua-setup-step-brains[data-done="false"]))
 
@@ -1568,16 +1554,14 @@ defmodule PrismWeb.AquaLiveTest do
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
 
       Prima.Test.Wait.wait_until(
-        fn -> standing(view, "keyed") == ["no answer"] end,
+        fn -> standing(view, "openai") == ["no answer"] end,
         10_000,
         "what the provider said, read again"
       )
 
-      assert answer(view, "keyed") == [
-               ~s(keyed answered: the catalyst answered something that is not the envelope: %{"ran" => true})
-             ]
+      assert answer(view, "openai") == [said]
 
-      refute has_element?(view, ~s(#aqua-setup-brain-keyed [data-test="setup-replace-key"]))
+      refute has_element?(view, ~s(#aqua-setup-brain-openai [data-test="setup-replace-key"]))
       assert has_element?(view, ~s(#aqua-setup-step-brains[data-done="false"]))
 
       # The brain's models call runs beside the page; it ends before the test does.
@@ -1591,8 +1575,8 @@ defmodule PrismWeb.AquaLiveTest do
     test "a saved key reads one state at a time: key saved while asked, connected, no models, " <>
            "no answer, or not connected with the way to replace it" do
       brain = %{
-        provider: "keyed",
-        ref: "catalyst:local.keyed",
+        provider: "openai",
+        ref: "r:local.openai",
         need: %{qualifier: "keyed.test", reason: nil},
         state: :ready,
         shared: nil
@@ -1601,45 +1585,45 @@ defmodule PrismWeb.AquaLiveTest do
       row = &setup_row(Map.merge(%{providers: {:ok, [brain]}}, &1))
 
       # The page's first listing is still out, or a grant here is asking.
-      asking = %{standing: ["key saved"], answer: ["Asking keyed…"], replace: [], done: ["true"]}
+      asking = %{standing: ["key saved"], answer: ["Asking openai…"], replace: [], done: ["true"]}
       assert row.(%{models_loaded: false}) == asking
-      assert row.(%{asking: %{"catalyst:local.keyed" => 1}}) == asking
+      assert row.(%{asking: %{"r:local.openai" => 1}}) == asking
 
       # The listing came back with nothing for it.
       assert row.(%{}) == %{standing: ["key saved"], answer: [], replace: [], done: ["true"]}
 
-      assert row.(%{models_by_provider: %{"keyed" => ["m-1", "m-2"]}}) ==
+      assert row.(%{models_by_provider: %{"openai" => ["m-1", "m-2"]}}) ==
                %{
                  standing: ["connected"],
-                 answer: ["keyed answered with 2 models."],
+                 answer: ["openai answered with 2 models."],
                  replace: [],
                  done: ["true"]
                }
 
       # The key was taken and there is nothing to choose.
-      assert row.(%{models_by_provider: %{"keyed" => []}}) ==
+      assert row.(%{models_by_provider: %{"openai" => []}}) ==
                %{
                  standing: ["no models"],
-                 answer: ["keyed answered with no models."],
+                 answer: ["openai answered with no models."],
                  replace: [],
                  done: ["false"]
                }
 
       # No answer is not a refused key: nothing to replace.
-      assert row.(%{model_errors: %{"keyed" => "the listing did not answer"}}) ==
+      assert row.(%{model_errors: %{"openai" => "the listing did not answer"}}) ==
                %{
                  standing: ["no answer"],
-                 answer: ["keyed answered: the listing did not answer"],
+                 answer: ["openai answered: the listing did not answer"],
                  replace: [],
                  done: ["false"]
                }
 
-      refused = %{model_refused: %{"keyed" => "invalid x-api-key"}}
+      refused = %{model_refused: %{"openai" => "invalid x-api-key"}}
 
       assert row.(refused) ==
                %{
                  standing: ["not connected"],
-                 answer: ["keyed answered: invalid x-api-key"],
+                 answer: ["openai answered: invalid x-api-key"],
                  replace: ["If the key is wrong, replace it in the Vault with its Rotate button."],
                  done: ["false"]
                }
@@ -1658,7 +1642,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert %{standing: ["not connected"], replace: []} =
                row.(Map.put(refused, :providers, {:ok, [shared]}))
 
-      assert %{standing: [], answer: ["Asking keyed…"]} =
+      assert %{standing: [], answer: ["Asking openai…"]} =
                row.(%{providers: {:ok, [shared]}, models_loaded: false})
 
       assert %{standing: ["not asked yet"], answer: []} = row.(%{providers: {:ok, [shared]}})
@@ -1675,8 +1659,8 @@ defmodule PrismWeb.AquaLiveTest do
     test "a crew member on a key whose provider is not connected is not ready, says why in " <>
            "the row's words, and is not offered for Aqua" do
       brain = %{
-        provider: "keyed",
-        ref: "catalyst:local.keyed",
+        provider: "openai",
+        ref: "r:local.openai",
         need: %{qualifier: "keyed.test", reason: nil},
         state: :ready,
         shared: nil
@@ -1685,7 +1669,7 @@ defmodule PrismWeb.AquaLiveTest do
       agent = %{
         "name" => "scout",
         "title" => "Scout",
-        "catalyst_ref" => "catalyst:local.keyed:0.1.0"
+        "brain_ref" => "r:local.openai:0.1.0"
       }
 
       read = %{
@@ -1724,7 +1708,7 @@ defmodule PrismWeb.AquaLiveTest do
         }
       end
 
-      assert steps.(%{models_by_provider: %{"keyed" => ["m-1"]}}) == %{
+      assert steps.(%{models_by_provider: %{"openai" => ["m-1"]}}) == %{
                made: ["Scout: ready."],
                crew_done: ["true"],
                disabled: false,
@@ -1734,26 +1718,26 @@ defmodule PrismWeb.AquaLiveTest do
 
       down = %{crew_done: ["false"], disabled: true, aqua_done: ["false"], runs_on: []}
 
-      assert steps.(%{model_refused: %{"keyed" => "invalid x-api-key"}}) ==
-               Map.put(down, :made, ["Scout: not ready — keyed is not connected."])
+      assert steps.(%{model_refused: %{"openai" => "invalid x-api-key"}}) ==
+               Map.put(down, :made, ["Scout: not ready — openai is not connected."])
 
-      assert steps.(%{models_by_provider: %{"keyed" => []}}) ==
-               Map.put(down, :made, ["Scout: not ready — keyed answered with no models."])
+      assert steps.(%{models_by_provider: %{"openai" => []}}) ==
+               Map.put(down, :made, ["Scout: not ready — openai answered with no models."])
 
-      assert steps.(%{model_errors: %{"keyed" => "the listing did not answer"}}) ==
-               Map.put(down, :made, ["Scout: not ready — keyed gave no answer."])
+      assert steps.(%{model_errors: %{"openai" => "the listing did not answer"}}) ==
+               Map.put(down, :made, ["Scout: not ready — openai gave no answer."])
     end
 
     test "a provider that lists no models is not connected, and its row says no models",
          %{conn: conn, ctx: ctx} do
-      ref = "catalyst:local.empty"
-      publish_brain!(ctx, "empty", %{})
+      ref = "r:local.openai"
+      publish_brain!(ctx, "openai", %{})
       grant!(ctx, ref, %{bindings: []})
-      remember_catalogue!(%{"empty" => []}, %{"empty" => ref})
+      remember_catalogue!(%{"openai" => []}, %{"openai" => ref})
 
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
-      settled(fn -> standing(view, "empty") == ["no models"] end, "the empty list")
-      assert answer(view, "empty") == ["empty answered with no models."]
+      settled(fn -> standing(view, "openai") == ["no models"] end, "the empty list")
+      assert answer(view, "openai") == ["openai answered with no models."]
       assert has_element?(view, ~s(#aqua-setup-step-brains[data-done="false"]))
       Cyfr.Test.Sandbox.end_views()
     end
@@ -1764,74 +1748,82 @@ defmodule PrismWeb.AquaLiveTest do
     test "an answer asked before the one the page holds for a brain does not replace it, " <>
            "whichever arrives last, and one asked after does",
          %{conn: conn, ctx: ctx} do
-      ref = "catalyst:local.ordering"
-      publish_brain!(ctx, "ordering", %{})
+      ref = "r:local.openai"
+      publish_brain!(ctx, "openai", %{})
       grant!(ctx, ref, %{bindings: []})
-      remember_catalogue!(%{"ordering" => ["previous-model"]}, %{"ordering" => ref})
+      remember_catalogue!(%{"openai" => ["previous-model"]}, %{"openai" => ref})
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
-      settled(fn -> standing(view, "ordering") == ["connected"] end, "the first catalogue")
+      settled(fn -> standing(view, "openai") == ["connected"] end, "the first catalogue")
       socket = :sys.get_state(view.pid).socket
       tag = CyfrWeb.ContextGuard.capture(socket.assigns.context)
       asked = socket.assigns.asks
 
-      listed = %{"models" => %{"ordering" => ["previous-model"]}, "refs" => %{"ordering" => ref}}
+      listed = %{"models" => %{"openai" => ["previous-model"]}, "refs" => %{"openai" => ref}}
 
       refused = %{
-        "refs" => %{"ordering" => ref},
-        "refused" => %{"ordering" => "invalid x-api-key"}
+        "refs" => %{"openai" => ref},
+        "refused" => %{"openai" => "invalid x-api-key"}
       }
 
       catalogue = &send(view.pid, {:list_models_result, tag, &1, {:ok, &2}})
 
       # A grant's answer, then the page's first catalogue arriving again.
       send(view.pid, {:setup_answer, tag, ref, {:refused, "invalid x-api-key"}})
-      assert standing(view, "ordering") == ["not connected"]
+      assert standing(view, "openai") == ["not connected"]
       catalogue.(asked, listed)
-      assert standing(view, "ordering") == ["not connected"]
+      assert standing(view, "openai") == ["not connected"]
       assert elem(picker(view), 0) == %{}
 
       # Two catalogues out at once: A asked under the working key, the key
       # rotated, B asked; B's refusal arrives first and A's list after it.
       catalogue.(asked + 11, refused)
-      assert standing(view, "ordering") == ["not connected"]
+      assert standing(view, "openai") == ["not connected"]
       catalogue.(asked + 10, listed)
-      assert standing(view, "ordering") == ["not connected"]
-      assert answer(view, "ordering") == ["ordering answered: invalid x-api-key"]
+      assert standing(view, "openai") == ["not connected"]
+      assert answer(view, "openai") == ["openai answered: invalid x-api-key"]
       assert elem(picker(view), 0) == %{}
 
       # One asked after them replaces what the page holds.
       catalogue.(asked + 12, listed)
-      assert standing(view, "ordering") == ["connected"]
-      assert elem(picker(view), 0) == %{"ordering" => ["previous-model"]}
+      assert standing(view, "openai") == ["connected"]
+      assert elem(picker(view), 0) == %{"openai" => ["previous-model"]}
 
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "reconnecting a third-party brain by its versioned reference fills its own picker " <>
-           "entry, never a local brain's of the same name",
+    # Only Aqua's own brains are brains: another publisher's reagent of a
+    # brain's name is never offered, and an answer for a brain's versioned
+    # release fills that brain's picker entry, never another's.
+    test "reconnecting a brain by its versioned reference fills its own picker entry, never " <>
+           "another brain's, and another publisher's reagent of its name is not offered",
          %{conn: conn, ctx: ctx} do
-      # acme's brain, as a pull installs it, answers its models with the
-      # chat fixture's one model.
+      # acme's reagent named openai, as a pull installs it.
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, File.read!(Cyfr.Test.ChatFixture.wasm_path()), %{
-          name: "brain",
-          version: "1.0.0",
-          type: "catalyst",
-          publisher: "acme",
-          description: "acme's model catalyst",
-          manifest: Jason.encode!(%{"contracts" => [Prima.Model.chat_contract()]})
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: "openai",
+            version: "1.0.0",
+            publisher: "acme",
+            description: "acme's reagent",
+            manifest: Jason.encode!(%{})
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
-      publish_brain!(ctx, "brain", %{})
+      # The brain answers its models with the chat fixture's one model.
+      publish_brain!(ctx, "openai", %{})
 
-      refs = %{"acme.brain" => "catalyst:acme.brain", "brain" => "catalyst:local.brain"}
-      remember_catalogue!(%{"acme.brain" => ["old-model"], "brain" => ["local-model"]}, refs)
+      refs = %{"openai" => "r:local.openai", "openrouter" => "r:local.openrouter"}
+      remember_catalogue!(%{"openai" => ["old-model"], "openrouter" => ["other-model"]}, refs)
 
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
+      assert setup_rows(view) == ["aqua-setup-brain-openai" | program_rows()]
 
       # A ready card's "Change the key" names the resolved, versioned
       # release.
-      render_click(view, "open_consent", %{"ref" => "catalyst:acme.brain:1.0.0"})
+      render_click(view, "open_consent", %{"ref" => "r:local.openai:0.1.0"})
       assert has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
 
       :erlang.trace(:all, true, [:call, {:tracer, self()}])
@@ -1841,30 +1833,33 @@ defmodule PrismWeb.AquaLiveTest do
       # The row reads the old list as one model too, so the answer is
       # awaited where only it shows: the picker's entry.
       Prima.Test.Wait.wait_until(
-        fn -> elem(picker(view), 0)["acme.brain"] == ["chat-fixture"] end,
+        fn -> elem(picker(view), 0)["openai"] == ["chat-fixture"] end,
         10_000,
-        "acme's brain's answer"
+        "the brain's answer"
       )
 
-      assert render(view) =~ "brain answered with one model."
+      assert render(view) =~ "openai answered with one model."
 
       _ = :sys.get_state(view.pid)
       :erlang.trace(:all, false, [:call])
       :erlang.trace_pattern({Aqua.Models, :ask_models, 2}, false, [:local])
-      assert models_asked() == ["catalyst:acme.brain:1.0.0"]
+      assert models_asked() == ["r:local.openai:0.1.0"]
 
-      # acme's entry is replaced whole; the local brain's is untouched.
+      # The brain's entry is replaced whole; the other brain's is untouched.
       assert picker(view) ==
-               {%{"acme.brain" => ["chat-fixture"], "brain" => ["local-model"]}, refs}
+               {%{"openai" => ["chat-fixture"], "openrouter" => ["other-model"]}, refs}
 
       # The brain's models call runs beside the page; it ends before the test does.
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # Aqua's brains are its fixed list (`Aqua.Models.brains/0`): a
+    # reagent of another name is never offered, whatever it exports.
     test "Aqua's setup lists every installed brain with what it needs, offers one step per " <>
-           "brain ticked, and a brain installed later joins it",
+           "brain ticked, and a brain installed later joins it; a reagent of another name " <>
+           "never does",
          %{conn: conn, ctx: ctx} do
-      publish_brain!(ctx, "keyed", %{
+      publish_brain!(ctx, "openai", %{
         "api_key" => %{
           "type" => "api_key:keyed.test",
           "reason" => "to call Keyed with your key (keyed.test/keys)",
@@ -1874,61 +1869,64 @@ defmodule PrismWeb.AquaLiveTest do
         }
       })
 
-      publish_brain!(ctx, "open", %{})
+      # A reagent of another name that speaks the same interface.
+      publish_brain!(ctx, "mybrain", %{})
 
-      :ok = soul_names_catalyst!(ctx, "catalyst:local.keyed")
+      :ok = soul_names_brain!(ctx, "r:local.openai")
 
       # The soul's brain is not connected, so the setup is the page's
       # first step, open without being asked for.
       {view, _html} = mount_athanor(conn, "/aqua")
       assert has_element?(view, "#aqua-setup[open]")
 
-      assert setup_rows(view) ==
-               ["aqua-setup-brain-keyed", "aqua-setup-brain-open" | program_rows()]
+      assert setup_rows(view) == ["aqua-setup-brain-openai" | program_rows()]
 
       assert has_element?(
                view,
-               "#aqua-setup-brain-keyed label",
+               "#aqua-setup-brain-openai label",
                "a key: to call Keyed with your key (keyed.test/keys)"
              )
-
-      assert has_element?(view, "#aqua-setup-brain-open label", "needs only your grant")
 
       # With nothing ticked, the setup says what Aqua needs.
       assert has_element?(view, ~s([data-test="setup-needs"]), @setup_needs)
 
       refute has_element?(view, "#aqua-setup-steps")
 
-      view |> element("#aqua-setup-brain-keyed input") |> render_click()
-      view |> element("#aqua-setup-brain-open input") |> render_click()
+      view |> element("#aqua-setup-brain-openai input") |> render_click()
       refute has_element?(view, ~s([data-test="setup-needs"]))
 
       assert has_element?(
                view,
-               "#aqua-setup-step-keyed button[phx-click=open_consent]",
+               "#aqua-setup-step-openai button[phx-click=open_consent]",
                "Enter the key"
              )
 
-      assert has_element?(view, "#aqua-setup-step-open button[phx-click=open_consent]", "Grant")
-
       # A brain installed afterwards is offered with no change to the setup.
-      publish_brain!(ctx, "later", %{
-        "api_key" => %{
-          "type" => "api_key:later.test",
-          "reason" => "to call Later with your key",
-          "fields" => ["LATER_API_KEY"],
-          "required" => true,
-          "hosts" => ["api.later.example"]
-        }
-      })
+      publish_brain!(ctx, "openrouter", %{})
 
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
 
       assert setup_rows(view) == [
-               "aqua-setup-brain-keyed",
-               "aqua-setup-brain-later",
-               "aqua-setup-brain-open" | program_rows()
+               "aqua-setup-brain-openai",
+               "aqua-setup-brain-openrouter" | program_rows()
              ]
+
+      assert has_element?(view, "#aqua-setup-brain-openrouter label", "needs only your grant")
+
+      view |> element("#aqua-setup-brain-openai input") |> render_click()
+      view |> element("#aqua-setup-brain-openrouter input") |> render_click()
+
+      assert has_element?(
+               view,
+               "#aqua-setup-step-openai button[phx-click=open_consent]",
+               "Enter the key"
+             )
+
+      assert has_element?(
+               view,
+               "#aqua-setup-step-openrouter button[phx-click=open_consent]",
+               "Grant"
+             )
     end
 
     test "the card of a crew member with no harness or key offers the choice in its field",
@@ -1972,8 +1970,8 @@ defmodule PrismWeb.AquaLiveTest do
       assert {:ok, %{"description" => "proofreading"}} = get_agent(ctx, "tidy")
     end
 
-    # A local model catalyst whose grant predates a tool it now declares is
-    # both a brain in the setup and a row of the consent status. The button
+    # A model reagent whose grant predates a tool it now declares is both
+    # a brain in the setup and a row of the consent status. The button
     # pressed decides what its grant was for: the setup's is a brain's,
     # answered by its models call; the row's Grant again a source's.
     test "a brain that is also a status row is granted as a brain from its setup step",
@@ -2012,46 +2010,50 @@ defmodule PrismWeb.AquaLiveTest do
          %{conn: conn, ctx: ctx} do
       # The chat fixture answers its models with one model.
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, File.read!(Cyfr.Test.ChatFixture.wasm_path()), %{
-          name: "open",
-          version: "0.1.0",
-          type: "catalyst",
-          description: "A model catalyst",
-          manifest: Jason.encode!(%{"contracts" => [Prima.Model.chat_contract()]})
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          File.read!(Cyfr.Test.ChatFixture.wasm_path()),
+          %{
+            name: "openai",
+            version: "0.1.0",
+            description: "A model reagent",
+            manifest: Jason.encode!(%{})
+          },
+          unit_files: Cyfr.Test.ChatFixture.unit_files()
+        )
 
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
 
-      assert has_element?(view, ~s(#aqua-setup-brain-open[data-state="needs_grant"]))
-      assert has_element?(view, "#aqua-setup-brain-open label", "needs only your grant")
-      assert standing(view, "open") == []
+      assert has_element?(view, ~s(#aqua-setup-brain-openai[data-state="needs_grant"]))
+      assert has_element?(view, "#aqua-setup-brain-openai label", "needs only your grant")
+      assert standing(view, "openai") == []
 
       assert has_element?(view, ~s([data-test="setup-needs"]), @setup_needs)
 
-      view |> element("#aqua-setup-brain-open input") |> render_click()
-      assert has_element?(view, "#aqua-setup-step-open", "open: grant it to connect.")
-      refute has_element?(view, "#aqua-setup-step-open", "key")
+      view |> element("#aqua-setup-brain-openai input") |> render_click()
+      assert has_element?(view, "#aqua-setup-step-openai", "openai: grant it to connect.")
+      refute has_element?(view, "#aqua-setup-step-openai", "key")
 
       view
-      |> element("#aqua-setup-step-open button[phx-click=open_consent]", "Grant")
+      |> element("#aqua-setup-step-openai button[phx-click=open_consent]", "Grant")
       |> render_click()
 
       assert has_element?(
                view,
                ~s(#system-layer-dialog [data-kind="grant"]),
-               "This catalyst asks for no credentials."
+               "This reagent asks for no credentials."
              )
 
       view |> element(~s(#system-layer-dialog button[phx-click="confirm"])) |> render_click()
 
       Prima.Test.Wait.wait_until(
-        fn -> standing(view, "open") == ["connected"] end,
+        fn -> standing(view, "openai") == ["connected"] end,
         10_000,
         "the brain connected"
       )
 
-      assert has_element?(view, ~s(#aqua-setup-brain-open[data-state="ready"]))
-      assert answer(view, "open") == ["open answered with one model."]
+      assert has_element?(view, ~s(#aqua-setup-brain-openai[data-state="ready"]))
+      assert answer(view, "openai") == ["openai answered with one model."]
 
       # A connected brain is a member's: the crew's step waits on none, and
       # Aqua's waits for a member to run on.
@@ -2298,7 +2300,7 @@ defmodule PrismWeb.AquaLiveTest do
                 %{
                   "title" => ^member,
                   "program" => ^name,
-                  "catalyst_ref" => nil,
+                  "brain_ref" => nil,
                   "model" => "opus",
                   "description" => "Builds things",
                   "avoid" => "",
@@ -2391,17 +2393,16 @@ defmodule PrismWeb.AquaLiveTest do
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
 
       for {form, name} <- [{"#aqua-setup-new-member", "Opus"}, {"#aqua-new-member", "Sonnet"}] do
-        assert make!(view, form, name, "catalyst:open", "open-1") =~ "Made #{name}."
+        assert make!(view, form, name, "reagent:openai", "open-1") =~ "Made #{name}."
 
-        assert {:ok, %{"title" => ^name, "catalyst_ref" => "catalyst:local.open"}} =
-                 get_agent(ctx, name)
+        assert {:ok, %{"title" => ^name, "brain_ref" => "r:local.openai"}} = get_agent(ctx, name)
       end
 
-      assert {:error, _} = get_agent(ctx, "open")
+      assert {:error, _} = get_agent(ctx, "openai")
 
       # The form is still there for a third, and a name a member holds is
       # refused as a member that exists.
-      assert make!(view, "#aqua-new-member", "Opus", "catalyst:open", "open-1") =~
+      assert make!(view, "#aqua-new-member", "Opus", "reagent:openai", "open-1") =~
                "Make failed: Crew member &#39;Opus&#39; already exists"
 
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
@@ -2431,12 +2432,12 @@ defmodule PrismWeb.AquaLiveTest do
       effort = new <> ~s( select[name="options[effort]"])
       budget = new <> ~s( input[name="options[budget]"][type="number"])
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
-      choose!(view, new, "Opus", "catalyst:open")
+      choose!(view, new, "Opus", "reagent:openai")
       refute has_element?(view, effort)
       # A key has no access to choose.
       refute has_element?(view, new <> ~s( [name="options[access]"]))
 
-      pick = %{"name" => "Opus", "brain" => "catalyst:open"}
+      pick = %{"name" => "Opus", "brain" => "reagent:openai"}
       view |> form(new, Map.put(pick, "model", "open-1")) |> render_change()
       settled(fn -> has_element?(view, effort) end, "the model's options")
       assert texts(view, effort <> " option") == ["default", "low", "high"]
@@ -2456,7 +2457,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert {:ok,
               %{
-                "catalyst_ref" => "catalyst:local.open",
+                "brain_ref" => "r:local.openai",
                 "model" => "open-1",
                 "options" => %{"effort" => "high", "budget" => 9}
               }} = get_agent(ctx, "Opus")
@@ -2476,14 +2477,14 @@ defmodule PrismWeb.AquaLiveTest do
         Cyfr.Test.AquaTool.call(ctx, %{
           "action" => "create",
           "name" => "mine",
-          "catalyst_ref" => "catalyst:local.open",
+          "brain_ref" => "r:local.openai",
           "model" => "open-1",
           "options" => %{"access" => "local-only"}
         })
 
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
       settled(fn -> has_element?(view, "#aqua-card-mine-runs") end, "the closed card")
-      assert texts(view, "#aqua-card-mine-runs dd") == ["open", "open-1", "local-only"]
+      assert texts(view, "#aqua-card-mine-runs dd") == ["openai", "open-1", "local-only"]
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -2508,14 +2509,14 @@ defmodule PrismWeb.AquaLiveTest do
       new_member!(view, new)
 
       settled(
-        fn -> has_element?(view, new <> ~s( option[value="catalyst:open"])) end,
+        fn -> has_element?(view, new <> ~s( option[value="reagent:openai"])) end,
         "the key offered"
       )
 
       change = fn field -> view |> form(new, field) |> render_change() end
       change.(%{"name" => "Sonnet"})
       change.(%{"description" => "Quick edits"})
-      change.(%{"brain" => "catalyst:open"})
+      change.(%{"brain" => "reagent:openai"})
       change.(%{"model" => "open-2"})
       settled(fn -> has_element?(view, new <> ~s( [name="options[effort]"])) end, "the options")
       change.(%{"options" => %{"effort" => "low"}})
@@ -2525,7 +2526,7 @@ defmodule PrismWeb.AquaLiveTest do
       # Both showings of the form hold what was entered.
       for form <- [new, "#aqua-new-member"] do
         assert has_element?(view, form <> ~s( input[name="name"][value="Sonnet"]))
-        assert has_element?(view, form <> ~s( option[value="catalyst:open"][selected]))
+        assert has_element?(view, form <> ~s( option[value="reagent:openai"][selected]))
         assert has_element?(view, form <> ~s( option[value="open-2"][selected]))
 
         assert has_element?(
@@ -2542,7 +2543,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert {:ok,
               %{
                 "title" => "Sonnet",
-                "catalyst_ref" => "catalyst:local.open",
+                "brain_ref" => "r:local.openai",
                 "model" => "open-2",
                 "description" => "Quick edits",
                 "avoid" => "Long jobs",
@@ -2552,13 +2553,13 @@ defmodule PrismWeb.AquaLiveTest do
       # Another harness or key lists other models and options: choosing one
       # drops the model and the options chosen on the last.
       change.(%{"name" => "Haiku"})
-      change.(%{"brain" => "catalyst:open"})
+      change.(%{"brain" => "reagent:openai"})
       change.(%{"model" => "open-2"})
       settled(fn -> has_element?(view, new <> ~s( [name="options[effort]"])) end, "the options")
       change.(%{"options" => %{"effort" => "high"}})
       change.(%{"brain" => ""})
       refute has_element?(view, new <> ~s( select[name="model"]))
-      change.(%{"brain" => "catalyst:open"})
+      change.(%{"brain" => "reagent:openai"})
       refute has_element?(view, new <> ~s( option[value="open-2"][selected]))
       refute has_element?(view, new <> ~s( [name="options[effort]"]))
       assert has_element?(view, new <> ~s( input[name="name"][value="Haiku"]))
@@ -2580,8 +2581,8 @@ defmodule PrismWeb.AquaLiveTest do
       new = "#aqua-setup-new-member"
       effort = new <> ~s( select[name="options[effort]"])
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
-      choose!(view, new, "Opus", "catalyst:open")
-      pick = %{"name" => "Opus", "brain" => "catalyst:open"}
+      choose!(view, new, "Opus", "reagent:openai")
+      pick = %{"name" => "Opus", "brain" => "reagent:openai"}
 
       view |> form(new, Map.put(pick, "model", "open-1")) |> render_change()
       settled(fn -> has_element?(view, effort) end, "open-1's efforts")
@@ -2606,7 +2607,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert {:ok,
               %{
-                "catalyst_ref" => "catalyst:local.open",
+                "brain_ref" => "r:local.openai",
                 "model" => "open-2",
                 "options" => options
               }} =
@@ -2647,7 +2648,7 @@ defmodule PrismWeb.AquaLiveTest do
           "action" => "create",
           "name" => "Opus",
           "title" => "Opus",
-          "catalyst_ref" => "catalyst:local.open",
+          "brain_ref" => "r:local.openai",
           "model" => "open-1",
           "options" => %{"effort" => "high", "budget" => 9}
         })
@@ -2665,14 +2666,14 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert choices(view, field <> " option") == [
                {"program:" <> program, title},
-               {"catalyst:open", "open"}
+               {"reagent:openai", "openai"}
              ]
 
-      assert choices(view, field <> " option[selected]") == [{"catalyst:open", "open"}]
+      assert choices(view, field <> " option[selected]") == [{"reagent:openai", "openai"}]
 
       assert model_choices(view, "Opus") == [
-               {"open::open-1", "open-1"},
-               {"open::open-2", "open-2"}
+               {"openai::open-1", "open-1"},
+               {"openai::open-2", "open-2"}
              ]
 
       # The program chosen is asked, and nothing is written.
@@ -2701,7 +2702,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert {:ok,
               %{
                 "program" => ^program,
-                "catalyst_ref" => nil,
+                "brain_ref" => nil,
                 "model" => "opus",
                 "options" => %{"effort" => "high"} = options
               }} = get_agent(ctx, "Opus")
@@ -2727,23 +2728,23 @@ defmodule PrismWeb.AquaLiveTest do
 
       # Back to the key: nothing is written until its model is picked.
       moved = get_agent(ctx, "Opus")
-      view |> form(field, %{"harness" => "catalyst:open"}) |> render_change()
+      view |> form(field, %{"harness" => "reagent:openai"}) |> render_change()
       assert get_agent(ctx, "Opus") == moved
-      assert has_element?(view, field <> ~s( option[value="catalyst:open"][selected]))
+      assert has_element?(view, field <> ~s( option[value="reagent:openai"][selected]))
 
       assert model_choices(view, "Opus") == [
                {"-", "Choose a model"},
-               {"open::open-1", "open-1"},
-               {"open::open-2", "open-2"}
+               {"openai::open-1", "open-1"},
+               {"openai::open-2", "open-2"}
              ]
 
       refute has_element?(view, "#aqua-card-Opus-access")
-      model!(view, "Opus", "open::open-1")
+      model!(view, "Opus", "openai::open-1")
 
       assert {:ok,
               %{
                 "program" => nil,
-                "catalyst_ref" => "catalyst:local.open",
+                "brain_ref" => "r:local.openai",
                 "model" => "open-1",
                 "options" => options
               }} = get_agent(ctx, "Opus")
@@ -2770,7 +2771,7 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, "#aqua-card-Opus", "Model connected")
       assert has_element?(view, "#aqua-setup-made-Opus", "not ready yet")
 
-      assert {"Opus", "Opus — open, no model chosen yet"} in choices(
+      assert {"Opus", "Opus — openai, no model chosen yet"} in choices(
                view,
                "#aqua-card-aqua-member option"
              )
@@ -2797,7 +2798,7 @@ defmodule PrismWeb.AquaLiveTest do
       # A model chosen, it is ready.
       view
       |> element("#aqua-card-Opus-model")
-      |> render_change(%{"name" => "Opus", "value" => "open::open-2"})
+      |> render_change(%{"name" => "Opus", "value" => "openai::open-2"})
 
       # open-2 takes no effort.
       assert {:ok, %{"model" => "open-2", "options" => left}} = get_agent(ctx, "Opus")
@@ -2807,7 +2808,7 @@ defmodule PrismWeb.AquaLiveTest do
       refute has_element?(view, ~s(#aqua-card-Opus [data-test="needs-model"]))
       assert has_element?(view, "#aqua-card-Opus", "Model connected")
 
-      assert {"Opus", "Opus — open, open-2"} in choices(view, "#aqua-card-aqua-member option")
+      assert {"Opus", "Opus — openai, open-2"} in choices(view, "#aqua-card-aqua-member option")
 
       # One not connected here writes nothing.
       before = get_agent(ctx, "Opus")
@@ -2833,27 +2834,27 @@ defmodule PrismWeb.AquaLiveTest do
       on_exit(fn -> Cyfr.Test.AquaTool.call(ctx, %{"action" => "delete", "name" => "Late"}) end)
 
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
-      choose!(view, form, "Late", "catalyst:open")
-      {:ok, %{revoked: [_ | _]}} = Sanctum.Consent.revoke_source(ctx, "catalyst:local.open")
+      choose!(view, form, "Late", "reagent:openai")
+      {:ok, %{revoked: [_ | _]}} = Sanctum.Consent.revoke_source(ctx, "r:local.openai")
 
       assert view
-             |> form(form, %{"name" => "Late", "brain" => "catalyst:open", "model" => "open-1"})
+             |> form(form, %{"name" => "Late", "brain" => "reagent:openai", "model" => "open-1"})
              |> render_submit() =~ "That program or key is not connected here."
 
       assert {:error, _} = get_agent(ctx, "Late")
 
       # The refusal reads the setup again, and the key is offered no more.
       settled(
-        fn -> not has_element?(view, ~s(option[value="catalyst:open"])) end,
+        fn -> not has_element?(view, ~s(option[value="reagent:openai"])) end,
         "the key withdrawn"
       )
 
       # A page opened now, the catalogue still listing the key's models,
       # does not offer it.
       {fresh, _html} = mount_athanor(conn, "/aqua?setup=1")
-      settled(fn -> has_element?(fresh, "#aqua-setup-brain-open") end, "the setup read")
-      assert {%{"open" => ["open-1"]}, _refs} = picker(fresh)
-      refute has_element?(fresh, ~s(option[value="catalyst:open"]))
+      settled(fn -> has_element?(fresh, "#aqua-setup-brain-openai") end, "the setup read")
+      assert {%{"openai" => ["open-1"]}, _refs} = picker(fresh)
+      refute has_element?(fresh, ~s(option[value="reagent:openai"]))
       refute has_element?(fresh, form)
       Cyfr.Test.Sandbox.end_views()
     end
@@ -2867,7 +2868,7 @@ defmodule PrismWeb.AquaLiveTest do
           "action" => "create",
           "name" => "Mover",
           "title" => "Mover",
-          "catalyst_ref" => "catalyst:moonmoon69.claude"
+          "brain_ref" => "r:local.openrouter"
         })
 
       on_exit(fn -> Cyfr.Test.AquaTool.call(ctx, %{"action" => "delete", "name" => "Mover"}) end)
@@ -2875,28 +2876,28 @@ defmodule PrismWeb.AquaLiveTest do
       edit!(view, "Mover")
 
       settled(
-        fn -> has_element?(view, field <> ~s( option[value="catalyst:open"])) end,
+        fn -> has_element?(view, field <> ~s( option[value="reagent:openai"])) end,
         "the card offers the key"
       )
 
-      {:ok, %{revoked: [_ | _]}} = Sanctum.Consent.revoke_source(ctx, "catalyst:local.open")
+      {:ok, %{revoked: [_ | _]}} = Sanctum.Consent.revoke_source(ctx, "r:local.openai")
       before = get_agent(ctx, "Mover")
 
-      assert view |> form(field, %{"harness" => "catalyst:open"}) |> render_change() =~
+      assert view |> form(field, %{"harness" => "reagent:openai"}) |> render_change() =~
                "That program or key is not connected here."
 
       assert get_agent(ctx, "Mover") == before
 
       settled(
-        fn -> not has_element?(view, field <> ~s( option[value="catalyst:open"])) end,
+        fn -> not has_element?(view, field <> ~s( option[value="reagent:openai"])) end,
         "the key withdrawn"
       )
 
       {fresh, _html} = mount_athanor(conn, "/aqua")
       edit!(fresh, "Mover")
       settled(fn -> has_element?(fresh, field) end, "the card read")
-      assert {%{"open" => ["open-1"]}, _refs} = picker(fresh)
-      refute has_element?(fresh, ~s(option[value="catalyst:open"]))
+      assert {%{"openai" => ["open-1"]}, _refs} = picker(fresh)
+      refute has_element?(fresh, ~s(option[value="reagent:openai"]))
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -2936,7 +2937,7 @@ defmodule PrismWeb.AquaLiveTest do
       :ok = open_brain!(ctx)
       actor = Sanctum.Context.actor(ctx)
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
-      make!(view, "#aqua-setup-new-member", "Opus", "catalyst:open", "open-1")
+      make!(view, "#aqua-setup-new-member", "Opus", "reagent:openai", "open-1")
       settled(fn -> has_element?(view, "#aqua-card-Opus", "yours") end, "the made member's card")
       refute has_element?(view, "#aqua-card-Opus", "shipped")
       {:ok, bytes} = Arca.get(actor, Compendium.AquaPath.crew_file("Opus"))
@@ -2948,13 +2949,13 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # The shipped API brains are catalysts, and each program brain CYFR
-    # ships is one row of its own after them, which no catalyst's row
-    # reads the same name beside.
+    # The shipped API brains are the model reagents of Aqua's fixed list,
+    # and each program brain CYFR ships is one row of its own after them,
+    # which no model reagent's row reads the same name beside.
     test "with the shipped brains installed, the setup offers each API brain, then each " <>
            "program brain CYFR ships, once each",
          %{conn: conn, ctx: ctx} do
-      shipped = Enum.map(Cyfr.Test.SeedBundle.model_chat_units(), & &1.name)
+      shipped = ~w(openai openrouter)
       Cyfr.Test.SeedBundle.lay!(shipped)
       :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
       {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
@@ -2967,7 +2968,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       assert Enum.sort(brains -- programs) == Enum.sort(shipped)
       assert brains -- shipped == programs
-      assert Enum.uniq(brains) == brains, "a program brain's name is no catalyst's beside it"
+      assert Enum.uniq(brains) == brains, "a program brain's name is no model reagent's beside it"
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -2978,7 +2979,7 @@ defmodule PrismWeb.AquaLiveTest do
     # terminal; once the listing answers it is signed in, and a crew
     # member's card offers it as a harness and then the models its
     # program lists. Choosing it makes that crew member name the program
-    # and no catalyst, and asks nothing, since a member holds no consent
+    # and no model reagent, and asks nothing, since a member holds no consent
     # of its own. Its access saved, a move to a key takes the program
     # away again, and the access with it in the same write, so the member
     # answers on the key's brain once a model of the key's is chosen.
@@ -2988,9 +2989,9 @@ defmodule PrismWeb.AquaLiveTest do
              "a crew member's harness; a move to a key takes it back",
            %{conn: conn, ctx: ctx, brain: {name, title, command}} do
         fake = backends!()
-        publish_brain!(ctx, "open", %{})
-        grant!(ctx, "catalyst:local.open", %{bindings: []})
-        remember_catalogue!(%{"open" => ["open-1"]}, %{"open" => "catalyst:local.open:0.1.0"})
+        publish_brain!(ctx, "openai", %{})
+        grant!(ctx, "r:local.openai", %{bindings: []})
+        remember_catalogue!(%{"openai" => ["open-1"]}, %{"openai" => "r:local.openai:0.1.0"})
         {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "create", "name" => "mine"})
         {:ok, before} = get_agent(ctx, "mine")
         assert before["program"] == nil
@@ -3084,7 +3085,7 @@ defmodule PrismWeb.AquaLiveTest do
                     before
                     | "program" => name,
                       "model" => "the-model",
-                      "catalyst_ref" => nil
+                      "brain_ref" => nil
                   }}
 
         # A member holds no consent of its own: picking its brain asks nothing.
@@ -3113,21 +3114,21 @@ defmodule PrismWeb.AquaLiveTest do
                     before
                     | "program" => name,
                       "model" => "the-model",
-                      "catalyst_ref" => nil,
+                      "brain_ref" => nil,
                       "options" => saved
                   }}
 
-        # A key is a catalyst: once its model is picked the program goes,
+        # A key is a model reagent: once its model is picked the program goes,
         # and so does the access, in the same write: an API brain has none
         # to choose.
-        described!(ctx, "catalyst:local.open:0.1.0", %{"open-1" => []})
+        described!(ctx, "r:local.openai:0.1.0", %{"open-1" => []})
         on_program = get_agent(ctx, "mine")
-        harness!(view, "mine", "catalyst:open")
+        harness!(view, "mine", "reagent:openai")
         assert get_agent(ctx, "mine") == on_program
-        model!(view, "mine", "open::open-1")
+        model!(view, "mine", "openai::open-1")
 
         assert get_agent(ctx, "mine") ==
-                 {:ok, %{before | "catalyst_ref" => "catalyst:local.open", "model" => "open-1"}}
+                 {:ok, %{before | "brain_ref" => "r:local.openai", "model" => "open-1"}}
 
         settled(fn -> not has_element?(view, "#aqua-card-mine-access") end, "no access")
 
@@ -3192,14 +3193,14 @@ defmodule PrismWeb.AquaLiveTest do
     test "a model chosen takes off a value saved elsewhere since the page read it that the new " <>
            "model does not list",
          %{conn: conn, ctx: ctx} do
-      publish_brain!(ctx, "open", %{})
-      grant!(ctx, "catalyst:local.open", %{bindings: []})
+      publish_brain!(ctx, "openai", %{})
+      grant!(ctx, "r:local.openai", %{bindings: []})
 
-      remember_catalogue!(%{"open" => ["open-1", "open-2"]}, %{
-        "open" => "catalyst:local.open:0.1.0"
+      remember_catalogue!(%{"openai" => ["open-1", "open-2"]}, %{
+        "openai" => "r:local.openai:0.1.0"
       })
 
-      described!(ctx, "catalyst:local.open:0.1.0", %{
+      described!(ctx, "r:local.openai:0.1.0", %{
         "open-1" => [%{"name" => "effort", "kind" => "enum", "values" => ["low", "high"]}],
         "open-2" => [%{"name" => "effort", "kind" => "enum", "values" => ["low"]}]
       })
@@ -3209,13 +3210,13 @@ defmodule PrismWeb.AquaLiveTest do
           "action" => "create",
           "name" => "mine",
           "title" => "Mine",
-          "catalyst_ref" => "catalyst:local.open",
+          "brain_ref" => "r:local.openai",
           "model" => "open-1",
           "options" => %{"effort" => "low"}
         })
 
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
-      pick = ~s(#aqua-card-mine-model option[value="open::open-2"])
+      pick = ~s(#aqua-card-mine-model option[value="openai::open-2"])
       edit!(view, "mine")
       settled(fn -> has_element?(view, pick) end, "the card's models")
 
@@ -3226,11 +3227,11 @@ defmodule PrismWeb.AquaLiveTest do
           "options_patch" => %{"effort" => "high"}
         })
 
-      view |> form("#aqua-card-mine-model", %{"value" => "open::open-2"}) |> render_change()
+      view |> form("#aqua-card-mine-model", %{"value" => "openai::open-2"}) |> render_change()
 
       assert {:ok,
               %{
-                "catalyst_ref" => "catalyst:local.open",
+                "brain_ref" => "r:local.openai",
                 "model" => "open-2",
                 "options" => options
               }} =
@@ -3292,7 +3293,7 @@ defmodule PrismWeb.AquaLiveTest do
       assert {:ok,
               %{
                 "program" => "claude-code",
-                "catalyst_ref" => nil,
+                "brain_ref" => nil,
                 "model" => "haiku",
                 "options" => options
               }} = get_agent(ctx, "mine")
@@ -3358,7 +3359,7 @@ defmodule PrismWeb.AquaLiveTest do
           "action" => "update",
           "name" => "mine",
           "program" => nil,
-          "catalyst_ref" => "catalyst:local.open",
+          "brain_ref" => "r:local.openai",
           "model" => "open-1"
         })
 
@@ -3375,7 +3376,7 @@ defmodule PrismWeb.AquaLiveTest do
         "value" => "haiku"
       })
 
-      assert {:ok, %{"program" => "claude-code", "catalyst_ref" => nil, "model" => "haiku"}} =
+      assert {:ok, %{"program" => "claude-code", "brain_ref" => nil, "model" => "haiku"}} =
                get_agent(ctx, "mine")
     end
 
@@ -3389,7 +3390,7 @@ defmodule PrismWeb.AquaLiveTest do
           "action" => "create",
           "name" => "mine",
           "title" => "Mine",
-          "catalyst_ref" => "catalyst:local.open",
+          "brain_ref" => "r:local.openai",
           "model" => "open-1"
         })
 
@@ -3585,7 +3586,7 @@ defmodule PrismWeb.AquaLiveTest do
                 %{
                   "program" => ^to,
                   "model" => "opus",
-                  "catalyst_ref" => nil,
+                  "brain_ref" => nil,
                   "options" => options
                 }} = get_agent(ctx, "mine")
 
@@ -3619,14 +3620,13 @@ defmodule PrismWeb.AquaLiveTest do
       end
     end
 
-    test "a catalyst called program keeps its model containing the picker separator",
-         %{conn: conn, ctx: ctx} do
-      publish_brain!(ctx, "program", %{})
-      grant!(ctx, "catalyst:local.program", %{bindings: []})
+    test "a key keeps its model containing the picker separator", %{conn: conn, ctx: ctx} do
+      publish_brain!(ctx, "openai", %{})
+      grant!(ctx, "r:local.openai", %{bindings: []})
 
       remember_catalogue!(
-        %{"program" => ["vendor::model"]},
-        %{"program" => "catalyst:local.program:0.1.0"}
+        %{"openai" => ["vendor::model"]},
+        %{"openai" => "r:local.openai:0.1.0"}
       )
 
       {:ok, _} = Cyfr.Test.AquaTool.call(ctx, %{"action" => "create", "name" => "mine"})
@@ -3634,12 +3634,11 @@ defmodule PrismWeb.AquaLiveTest do
 
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
 
-      harness!(view, "mine", "catalyst:program")
-      model!(view, "mine", "program::vendor::model")
+      harness!(view, "mine", "reagent:openai")
+      model!(view, "mine", "openai::vendor::model")
 
       assert get_agent(ctx, "mine") ==
-               {:ok,
-                %{before | "catalyst_ref" => "catalyst:local.program", "model" => "vendor::model"}}
+               {:ok, %{before | "brain_ref" => "r:local.openai", "model" => "vendor::model"}}
 
       Cyfr.Test.Sandbox.end_views()
     end
@@ -3649,15 +3648,15 @@ defmodule PrismWeb.AquaLiveTest do
     # one asks nothing and grants nothing.
     test "choosing the crew member Aqua runs on asks nothing",
          %{conn: conn, ctx: ctx} do
-      publish_brain!(ctx, "open", %{})
-      grant!(ctx, "catalyst:local.open", %{bindings: []})
+      publish_brain!(ctx, "openai", %{})
+      grant!(ctx, "r:local.openai", %{bindings: []})
 
       {:ok, _} =
         Cyfr.Test.AquaTool.call(ctx, %{
           "action" => "create",
           "name" => "mine",
           "title" => "Mine",
-          "catalyst_ref" => "catalyst:local.open",
+          "brain_ref" => "r:local.openai",
           "model" => "open-1"
         })
 
@@ -3666,17 +3665,16 @@ defmodule PrismWeb.AquaLiveTest do
       end)
 
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")
-      assert has_element?(view, ~s(#aqua-setup-brain-open[data-state="ready"]))
+      assert has_element?(view, ~s(#aqua-setup-brain-openai[data-state="ready"]))
       assert has_element?(view, "#aqua-setup-member", "Which crew member does Aqua run on?")
       # Each member is named with the harness or key and the model Aqua
       # would run on.
-      assert {"mine", "Mine — open, open-1"} in choices(view, "#aqua-setup-member option")
-      assert {"mine", "Mine — open, open-1"} in choices(view, "#aqua-card-aqua-member option")
+      assert {"mine", "Mine — openai, open-1"} in choices(view, "#aqua-setup-member option")
+      assert {"mine", "Mine — openai, open-1"} in choices(view, "#aqua-card-aqua-member option")
 
       view |> form("#aqua-setup-member", %{"member" => "mine"}) |> render_change()
 
-      assert {:ok,
-              %{"member" => "mine", "catalyst_ref" => "catalyst:local.open", "model" => "open-1"}} =
+      assert {:ok, %{"member" => "mine", "brain_ref" => "r:local.openai", "model" => "open-1"}} =
                get_agent(ctx, "aqua")
 
       _ = render(view)
@@ -3691,24 +3689,24 @@ defmodule PrismWeb.AquaLiveTest do
 
     test "an unrelated reload does not re-enable Install while its fetch is running",
          %{conn: conn, ctx: ctx} do
-      :ok = soul_names_missing_catalyst!(ctx)
+      :ok = soul_names_missing_brain!(ctx)
 
       {view, _html} = mount_athanor(conn, "/aqua")
 
       # The section is told an install started, then reloaded for an
       # unrelated reason. A button re-enabled here invites a second
-      # download of the same component.
-      send_update_agents(view, installing: "catalyst:moonmoon69.claude")
+      # download of the same reagent.
+      send_update_agents(view, installing: "r:local.openrouter")
       send_update_agents(view, load: true)
 
-      assert has_element?(view, "button[phx-click=install_catalyst][disabled]")
+      assert has_element?(view, "button[phx-click=install_brain][disabled]")
 
       # The install that ends is the one named, and only then.
-      send_update_agents(view, installed: "catalyst:someone.else")
-      assert has_element?(view, "button[phx-click=install_catalyst][disabled]")
+      send_update_agents(view, installed: "r:someone.else")
+      assert has_element?(view, "button[phx-click=install_brain][disabled]")
 
-      send_update_agents(view, installed: "catalyst:moonmoon69.claude")
-      assert has_element?(view, "button[phx-click=install_catalyst]:not([disabled])")
+      send_update_agents(view, installed: "r:local.openrouter")
+      assert has_element?(view, "button[phx-click=install_brain]:not([disabled])")
     end
 
     test "a key bound from the page drops the kept catalogue, so the picker is read again",
@@ -3717,8 +3715,8 @@ defmodule PrismWeb.AquaLiveTest do
 
       :ok =
         PrismWeb.ModelCatalog.remember(athanor.id, %{
-          "models" => %{"kept" => ["kept-model-1"]},
-          "refs" => %{"kept" => "catalyst:local.kept"}
+          "models" => %{"openrouter" => ["kept-model-1"]},
+          "refs" => %{"openrouter" => "r:local.openrouter"}
         })
 
       on_exit(fn -> PrismWeb.ModelCatalog.forget(athanor.id) end)
@@ -3729,32 +3727,25 @@ defmodule PrismWeb.AquaLiveTest do
       {view, _html} = mount_athanor(conn, "/aqua")
 
       settled(
-        fn -> elem(picker(view), 0) == %{"kept" => ["kept-model-1"]} end,
+        fn -> elem(picker(view), 0) == %{"openrouter" => ["kept-model-1"]} end,
         "the kept catalogue read"
       )
 
-      refute has_element?(view, ~s(option[value="catalyst:kept"]))
+      refute has_element?(view, ~s(option[value="reagent:openrouter"]))
 
       # The grant is asked in the page's system layer; confirmed there, the
       # page hears it.
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-          name: "kept-key",
-          version: "0.1.0",
-          type: "catalyst",
-          description: "A model catalyst",
-          manifest: Jason.encode!(%{})
-        })
+      publish_brain!(ctx, "openai", %{})
 
-      render_click(view, "open_consent", %{"ref" => "catalyst:local.kept-key:0.1.0"})
+      render_click(view, "open_consent", %{"ref" => "r:local.openai:0.1.0"})
       assert has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
       view |> element(~s(#system-layer-dialog button[phx-click="confirm"])) |> render_click()
-      Prima.Test.Wait.wait_until(fn -> render(view) =~ "Asking kept-key" end, 5_000, "the grant")
+      Prima.Test.Wait.wait_until(fn -> render(view) =~ "Asking openai" end, 5_000, "the grant")
 
       # The kept entry is gone: a load from here finds no hit to hand back,
       # whatever a fresh run answers.
       PrismWeb.ModelCatalog.load(ctx)
-      refute_received {:list_models_result, _tag, {:ok, %{"models" => %{"kept" => _}}}}
+      refute_received {:list_models_result, _tag, {:ok, %{"models" => %{"openrouter" => _}}}}
 
       # The page's models call and this load's run both run beside the test;
       # each ends before it does.
@@ -4893,14 +4884,14 @@ defmodule PrismWeb.AquaLiveTest do
     end
 
     # Files and Storage are hands: their actions run on the files
-    # catalyst, whose grant is their folders and actions. Both switches off
+    # reagent, whose grant is their folders and actions. Both switches off
     # (Storage, partly on as Aqua ships, is pressed until it reads off)
-    # take that component out of what Aqua uses. Both on again, they say
-    # they are on and not all granted; the grant opens the component's
+    # take that reagent out of what Aqua uses. Both on again, they say
+    # they are on and not all granted; the grant opens the reagent's
     # folders and actions unticked and marked; granted as it stands, the
-    # page names the component; given again with every mark ticked, the
-    # component holds what it held before.
-    test "the Files switches off and granted, then on, name the component they run on until " <>
+    # page names the reagent; given again with every mark ticked, the
+    # reagent holds what it held before.
+    test "the Files switches off and granted, then on, name the reagent they run on until " <>
            "it is ticked and granted",
          %{conn: conn, ctx: ctx} do
       soul_on_open!(ctx)
@@ -4935,12 +4926,12 @@ defmodule PrismWeb.AquaLiveTest do
       settled(
         fn ->
           texts(view, banner <> " p") == [
-            "Your grant for Aqua leaves out part of what its component files asks for, so a " <>
+            "Your grant for Aqua leaves out part of what its reagent files asks for, so a " <>
               "call that needs it is refused. To allow it, press Grant again and tick the " <>
               "boxes marked not in your grant."
           ]
         end,
-        "the banner naming the component"
+        "the banner naming the reagent"
       )
 
       for group <- groups, do: says_part_not_granted!(view, group)
@@ -4949,7 +4940,7 @@ defmodule PrismWeb.AquaLiveTest do
       tick_marked!(view)
       confirm_grant!(view, ctx)
 
-      # What the component reaches, whole: its folders and actions, and its
+      # What the reagent reaches, whole: its folders and actions, and its
       # limits. Its egress asks no domain and reaches nothing, and the
       # sheet shows it no egress to tick.
       again = files_part!(ctx)
@@ -4966,22 +4957,26 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # A formula's one grant, made under a name of its own and leaving an
+    # A reagent's one grant, made under a name of its own and leaving an
     # action out: the banner names it, and its Grant again opens that
     # grant, the action marked and unticked, never a new grant beside it.
     test "the banner's Grant again opens the grant it compared, under its own name",
          %{conn: conn, ctx: ctx} do
       name = "named-grant-#{System.unique_integer([:positive])}"
-      ref = "formula:local." <> name
+      ref = "r:local." <> name
       label = "personal-grant"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:formula), %{
-          name: name,
-          version: "1.0.0",
-          type: "formula",
-          manifest: Jason.encode!(%{"caps" => %{"tools" => ["notes.keep"]}})
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: name,
+            version: "1.0.0",
+            manifest: Jason.encode!(%{"caps" => %{"tools" => ["notes.keep"]}})
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref, label: label})
       decisions = %{ref: ref, label: label, subset: %{ref => %{"tools" => []}}}
@@ -5017,7 +5012,7 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    # Aqua granted all it asks but Create schedule, beside a local formula
+    # Aqua granted all it asks but Create schedule, beside a local reagent
     # whose stored manifest is damaged: the status cannot be read whole,
     # and the banner says so, but what is known of Aqua's own grant still
     # reaches its switch, which says on and not granted.
@@ -5034,11 +5029,12 @@ defmodule PrismWeb.AquaLiveTest do
       name = "unreadable-#{System.unique_integer([:positive])}"
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:formula), %{
-          name: name,
-          version: "1.0.0",
-          type: "formula"
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: name, version: "1.0.0"},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       require Ecto.Query
 
@@ -5535,7 +5531,7 @@ defmodule PrismWeb.AquaLiveTest do
   end
 
   # Aqua as it ships, seated on a crew member of its own on the brain
-  # `open`, with its one model, which needs nothing of the person, and the
+  # `openai`, with its one model, which needs nothing of the person, and the
   # crew's grant given.
   defp soul_on_open!(ctx) do
     shipped_and_granted!(ctx)
@@ -5546,7 +5542,7 @@ defmodule PrismWeb.AquaLiveTest do
         "action" => "create",
         "name" => "brain",
         "title" => "Brain",
-        "catalyst_ref" => "catalyst:local.open",
+        "brain_ref" => "r:local.openai",
         "model" => "open-1"
       })
 
@@ -5685,40 +5681,30 @@ defmodule PrismWeb.AquaLiveTest do
     |> render_submit()
   end
 
-  # The brain `open` installed and granted, as the card's read of a
+  # The brain `openai` installed and granted, as the card's read of a
   # brain's options lists it, with two models and the options its
   # `describe` declares for each.
   defp described_open!(ctx, options_by_model) do
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "catalyst", "local", "open", "0.1.0",
-      manifest: %{
-        "name" => "open",
-        "type" => "catalyst",
-        "version" => "0.1.0",
-        "publisher" => "local",
-        "contracts" => [Prima.Model.chat_contract()]
-      },
-      wasm: Cyfr.Test.Guests.wasm(:catalyst)
-    )
+    publish_brain!(ctx, "openai", %{})
+    grant!(ctx, "r:local.openai", %{bindings: []})
 
-    grant!(ctx, "catalyst:local.open", %{bindings: []})
-
-    remember_catalogue!(%{"open" => ["open-1", "open-2"]}, %{
-      "open" => "catalyst:local.open:0.1.0"
+    remember_catalogue!(%{"openai" => ["open-1", "open-2"]}, %{
+      "openai" => "r:local.openai:0.1.0"
     })
 
-    described!(ctx, "catalyst:local.open:0.1.0", options_by_model)
+    described!(ctx, "r:local.openai:0.1.0", options_by_model)
   end
 
-  # The brain `open`, which needs nothing of the person, granted, with the
+  # The brain `openai`, which needs nothing of the person, granted, with the
   # one model the kept catalogue lists for it.
   defp open_brain!(ctx) do
-    publish_brain!(ctx, "open", %{})
-    grant!(ctx, "catalyst:local.open", %{bindings: []})
-    remember_catalogue!(%{"open" => ["open-1"]}, %{"open" => "catalyst:local.open:0.1.0"})
+    publish_brain!(ctx, "openai", %{})
+    grant!(ctx, "r:local.openai", %{bindings: []})
+    remember_catalogue!(%{"openai" => ["open-1"]}, %{"openai" => "r:local.openai:0.1.0"})
   end
 
   # The person's post to `member`, in its own thread off a room, answered
-  # on the brain `open`, a worker playing the brain's answer, under the
+  # on the brain `openai`, a worker playing the brain's answer, under the
   # crew's grant as the fill mints it.
   # Aqua's request of the member of `thread` in `room`, as `crew.ask`
   # writes it, delivered into that thread: the member's turn there.
@@ -5753,7 +5739,7 @@ defmodule PrismWeb.AquaLiveTest do
   end
 
   defp answered_on_open!(ctx, member) do
-    ref = "catalyst:local.open"
+    ref = "r:local.openai"
     Cyfr.Test.SeedBundle.lay!(~w(files http))
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
     :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), Compendium.AquaPath.soul_file())
@@ -6000,7 +5986,7 @@ defmodule PrismWeb.AquaLiveTest do
     end
   end
 
-  # What the catalyst `resolved` declares in its `describe` of each model,
+  # What the brain `resolved` declares in its `describe` of each model,
   # by the options of each, as the capabilities it was read for keep it
   # (`Aqua.Models.capabilities/5`), forgotten when the test ends.
   defp described!(ctx, resolved, options_by_model) do
@@ -6066,7 +6052,7 @@ defmodule PrismWeb.AquaLiveTest do
   end
 
   # A group's switch and its line once the judgement read the grant: on,
-  # and the component its entries run on not all granted, with the way to
+  # and the reagent its entries run on not all granted, with the way to
   # grant it.
   defp says_part_not_granted!(view, group) do
     settled(
@@ -6075,7 +6061,7 @@ defmodule PrismWeb.AquaLiveTest do
     )
 
     assert texts(view, group <> ~s( [data-test="aqua-not-granted"])) == [
-             "Your grant leaves out part of what these run on, the component files: to allow " <>
+             "Your grant leaves out part of what these run on, the reagent files: to allow " <>
                "it, press Grant again and tick the boxes marked not in your grant."
            ]
   end
@@ -6174,7 +6160,7 @@ defmodule PrismWeb.AquaLiveTest do
     end)
   end
 
-  # What Aqua's grant holds for the files catalyst, the part the Files and
+  # What Aqua's grant holds for the files reagent, the part the Files and
   # Storage actions run on: its resources and limits, or :none once the
   # grant no longer reaches it.
   defp files_part_held(ctx) do
@@ -6182,7 +6168,7 @@ defmodule PrismWeb.AquaLiveTest do
     %{"nodes" => nodes} = Jason.decode!(head.resolved_policy)
     soul = Prima.AgentRef.soul_ref()
 
-    case Enum.filter(Map.keys(nodes), &String.starts_with?(&1, "catalyst:local.files")) do
+    case Enum.filter(Map.keys(nodes), &String.starts_with?(&1, "r:local.files")) do
       [] ->
         :none
 
