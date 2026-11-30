@@ -31,8 +31,6 @@ defmodule Sanctum.ProvisioningTest do
     Map.put(claim, :slot, :none)
   end
 
-  @valid_wasm Cyfr.Test.Guests.wasm(:reagent)
-
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
