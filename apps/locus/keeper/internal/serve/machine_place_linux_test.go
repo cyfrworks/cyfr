@@ -235,7 +235,7 @@ func TestADiskThatHeldAKeptHomeIsKeptAtItsVMsRelease(t *testing.T) {
 	k.guest.booted()[0].Kill()
 	k.expect(t, "released")
 	vmEventually(t, "the VM's release", func() bool { return released(m) })
-	k.s.retireUnkept("ath_a")
+	k.s.settleDisk("ath_a")
 	if d := diskOf(k, "ath_a"); d == nil {
 		t.Fatal("a disk that held a kept home was retired at its VM's release")
 	}
@@ -251,7 +251,7 @@ func TestANeverKeptDiskStaysWhileItsPersonsVMIsPlaced(t *testing.T) {
 	k := newVMKeeper(t)
 	unkeptDisk(t, k, "ath_a")
 	k.place(t, "p-s1", "ath_a")
-	k.s.retireUnkept("ath_a")
+	k.s.settleDisk("ath_a")
 	if diskOf(k, "ath_a") == nil {
 		t.Fatal("a never-kept disk was retired while a place of its person names their VM")
 	}
@@ -272,7 +272,7 @@ func TestAFailedRetirementIsAskedAgainAndBlocksNoOne(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(image, "held"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	k.s.retireUnkept("ath_a")
+	k.s.settleDisk("ath_a")
 	if diskOf(k, "ath_a") == nil {
 		t.Fatal("a retirement that failed took the disk's record")
 	}

@@ -260,7 +260,7 @@ func TestAKeepersLastLineWithoutItsNewlineIsNoReply(t *testing.T) {
 // channel kept; one longer than the protocol's bound loses the channel.
 func TestTheKeepersLinesThatAreNoReplies(t *testing.T) {
 	c, p, log := newPeer(t)
-	if _, err := p.conn.Write([]byte(`{"v":9,"type":"unheard","secret":"planted-value"}` + "\n")); err != nil {
+	if _, err := p.conn.Write([]byte(`{"v":10,"type":"unheard","secret":"planted-value"}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
 	answered := make(chan error, 1)
