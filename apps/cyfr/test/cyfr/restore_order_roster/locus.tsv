@@ -11,5 +11,4 @@ apps/locus/test/locus/direct_launcher_path_test.exs	2	pending
 apps/locus/test/locus/direct_launcher_test.exs	1	pending
 apps/locus/test/locus/executor_test.exs	2	pending
 apps/locus/test/locus/keeper_env_test.exs	2	pending
-apps/locus/test/locus/listener_test.exs	1	pending
 apps/locus/test/support/wire.ex	1	pending

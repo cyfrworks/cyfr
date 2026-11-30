@@ -2231,21 +2231,21 @@
       },
       {
         "environment": {},
-        "message": "LOCUS_RUNTIME_KEY, LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are all unset; a server serves the runtime with the first, builds with the second and backends with the third (64 hexadecimal digits each: the key `mix cyfr.locus.runtime_key` derives from CYFR_LOCUS_RUNTIME_ROOT, and the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).",
+        "message": "LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are both unset; a server serves builds with the first and backends with the second (64 hexadecimal digits each: the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).",
         "why": "no builds key: no key of any role"
       },
       {
         "environment": {
           "LOCUS_BUILDS_KEY": ""
         },
-        "message": "LOCUS_RUNTIME_KEY, LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are all unset; a server serves the runtime with the first, builds with the second and backends with the third (64 hexadecimal digits each: the key `mix cyfr.locus.runtime_key` derives from CYFR_LOCUS_RUNTIME_ROOT, and the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).",
+        "message": "LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are both unset; a server serves builds with the first and backends with the second (64 hexadecimal digits each: the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).",
         "why": "an empty builds key: no key"
       },
       {
         "environment": {
           "LOCUS_BUILDS_KEY": " \t\n"
         },
-        "message": "LOCUS_RUNTIME_KEY, LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are all unset; a server serves the runtime with the first, builds with the second and backends with the third (64 hexadecimal digits each: the key `mix cyfr.locus.runtime_key` derives from CYFR_LOCUS_RUNTIME_ROOT, and the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).",
+        "message": "LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are both unset; a server serves builds with the first and backends with the second (64 hexadecimal digits each: the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).",
         "why": "a builds key of white space alone: no key"
       },
       {
@@ -2253,7 +2253,7 @@
           "LOCUS_BUILDS_PORT": "4100",
           "LOCUS_LOG_LEVEL": "debug"
         },
-        "message": "LOCUS_RUNTIME_KEY, LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are all unset; a server serves the runtime with the first, builds with the second and backends with the third (64 hexadecimal digits each: the key `mix cyfr.locus.runtime_key` derives from CYFR_LOCUS_RUNTIME_ROOT, and the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).",
+        "message": "LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are both unset; a server serves builds with the first and backends with the second (64 hexadecimal digits each: the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).",
         "why": "no builds key, every other setting set"
       },
       {
@@ -2492,14 +2492,14 @@
         "environment": {
           "LOCUS_LOG_LEVEL": "loud"
         },
-        "message": "LOCUS_RUNTIME_KEY, LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are all unset; a server serves the runtime with the first, builds with the second and backends with the third (64 hexadecimal digits each: the key `mix cyfr.locus.runtime_key` derives from CYFR_LOCUS_RUNTIME_ROOT, and the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).",
+        "message": "LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are both unset; a server serves builds with the first and backends with the second (64 hexadecimal digits each: the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).",
         "why": "no key and a log level that does not parse: no key first"
       },
       {
         "environment": {
           "LOCUS_LOG_FORMAT": "yaml"
         },
-        "message": "LOCUS_RUNTIME_KEY, LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are all unset; a server serves the runtime with the first, builds with the second and backends with the third (64 hexadecimal digits each: the key `mix cyfr.locus.runtime_key` derives from CYFR_LOCUS_RUNTIME_ROOT, and the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).",
+        "message": "LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are both unset; a server serves builds with the first and backends with the second (64 hexadecimal digits each: the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).",
         "why": "no key and a log format that does not parse: no key first"
       },
       {

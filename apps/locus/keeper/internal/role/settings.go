@@ -274,7 +274,7 @@ func Builds(environ []string) (BuildsSettings, error) {
 	}
 	s.CargoSeed, _ = trimmed(env, "LOCUS_BUILDS_CARGO_SEED")
 	if !keyed {
-		return BuildsSettings{}, errNoKey
+		return BuildsSettings{}, errNoBuildsKey
 	}
 	if s.LogLevel, s.LogFormat, err = logSettings(env); err != nil {
 		return BuildsSettings{}, err
@@ -284,6 +284,10 @@ func Builds(environ []string) (BuildsSettings, error) {
 
 // errNoKey refuses a release that holds no role's key, so serves nothing.
 var errNoKey = errors.New("LOCUS_RUNTIME_KEY, LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are all unset; a server serves the runtime with the first, builds with the second and backends with the third (64 hexadecimal digits each: the key `mix cyfr.locus.runtime_key` derives from CYFR_LOCUS_RUNTIME_ROOT, and the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).")
+
+// errNoBuildsKey refuses a builds release that holds neither the builds
+// key nor the backends key, as Locus.Config's release refuses one.
+var errNoBuildsKey = errors.New("LOCUS_BUILDS_KEY and LOCUS_BACKENDS_KEY are both unset; a server serves builds with the first and backends with the second (64 hexadecimal digits each: the same key as CYFR_LOCUS_BUILDS_KEY or CYFR_LOCUS_BACKENDS_KEY on the server).")
 
 // environment is environ as each name's last value, or the refusal of a
 // control-plane name in it or of a LOCUS_ name vars lacks, whatever its

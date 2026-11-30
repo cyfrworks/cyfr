@@ -343,8 +343,6 @@ defmodule Locus.ListenerTest do
 
   defp nonce, do: Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)
 
-  defp system_now, do: System.system_time(:millisecond)
-
   # A socket whose transport reports a shut to the test instead of making
   # one, so the deadline's helper can be observed without a connection.
   defmodule ShutReporter do
