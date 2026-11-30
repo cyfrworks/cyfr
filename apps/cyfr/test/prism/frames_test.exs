@@ -125,10 +125,8 @@ defmodule Prism.FramesTest do
 
       assert [
                {{:app, "main", "t:local.clock"}, :full, 1, false, %{id: "iframe_clock"}},
-               {{:app, "main", "t:local.radio"}, {:window, @g}, 2, true,
-                %{id: "iframe_radio"}},
-               {{:app, "main", "t:local.notes"}, {:window, @g}, 3, false,
-                %{id: "iframe_notes"}},
+               {{:app, "main", "t:local.radio"}, {:window, @g}, 2, true, %{id: "iframe_radio"}},
+               {{:app, "main", "t:local.notes"}, {:window, @g}, 3, false, %{id: "iframe_notes"}},
                {{:app, "main", "t:local.sheet"}, {:tile, :right, 2500}, 5, false,
                 %{id: "iframe_sheet"}}
              ] = Frames.placements(canvas, cards, "desk")
