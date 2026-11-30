@@ -32,8 +32,7 @@ const (
 	// callWait is how long a kill's or a status's caller waits for the
 	// service, GenServer.call's default.
 	callWait = 5 * time.Second
-	// remembered is how many ended executions, and how many kills offered
-	// to every busy runner, the service remembers.
+	// remembered is how many ended executions the service remembers.
 	remembered = 10_000
 )
 
