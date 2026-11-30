@@ -149,6 +149,11 @@ class Listings(unittest.TestCase):
         self.assertFalse(stack.runtime_role("/usr/local/bin/cyfr-locus role runtime --runner /x"))
         self.assertFalse(stack.runtime_role("/usr/local/bin/cyfr-locus role builds"))
 
+    def test_a_live_process_whose_status_did_not_read_fails_the_listing(self):
+        with self.assertRaises(SystemExit) as failed:
+            self.container(stdout="4242|unread||\n").processes()
+        self.assertIn("process 4242's uids was not read", str(failed.exception.code))
+
     def test_a_readable_container_lists_what_it_holds(self):
         observed = self.container(stdout=PROCESS_LINE)
         self.assertEqual(observed.processes(), [{"pid": 4242, "uids": [UID] * 4, "cap_eff": "00000000000000e0",

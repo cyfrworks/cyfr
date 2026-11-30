@@ -3,16 +3,23 @@
 
 defmodule Aqua.Models do
   @moduledoc """
-  The assistant's model work over `model/chat@1` (`Prima.Model`, which
-  names the contract and reads its envelope):
+  The assistant's model work. Aqua's brains are a fixed list, `brains/0`:
+  the two seeded model reagents, `r:local.openai` and
+  `r:local.openrouter`, each read at its newest installed release
+  through the Compendium's lookup by name (`Compendium.resolve/2`).
+  Nothing else is offered as a brain, whatever it exports. A brain is
+  called through the model reagents' own interface,
+  `model:chat/chat@1.0.0` (`Aqua.ModelChat`), as any JSON caller calls
+  a reagent, and its `declined` result is the model's refusal, never
+  CYFR's error.
 
     * `capabilities/5` — what one model can do and the options it lets a
-      caller set, read from its catalyst's `describe` and cached under the
+      caller set, read from its brain's `describe` and cached under the
       key the reading ran with; `brain_options/2` is the options of an
       agent's brain, read as a person on the Aqua page;
-    * `catalogue/1` — the listing the console's pickers show, every
-      installed catalyst that speaks the contract and has what it needs
-      connected asked for its models;
+    * `catalogue/1` — the listing the console's pickers show, each
+      installed brain that has what it needs connected asked for its
+      models;
     * `model_status/2` — whether each agent's brain is ready: installed,
       and bound to the key its own grant runs it with, or, for a brain
       that is a program, the program row of its name standing
@@ -24,9 +31,8 @@ defmodule Aqua.Models do
     * `models/2` — one brain asked for its models, the answer connecting
       shows.
 
-  The component facts come from `Compendium.model_catalysts/1`; running a
-  catalyst goes through the gate like any other call, under the caller's
-  own plane.
+  Running a brain goes through the gate like any other call, under the
+  caller's own plane.
   """
 
   alias Sanctum.Context
@@ -55,11 +61,12 @@ defmodule Aqua.Models do
     * `:consent_damaged`, `:consent_unavailable` — the brain's own grant,
       or for Aqua the crew's, is damaged, or the store could not answer
       it, or for Aqua why its grant is absent;
-    * `:missing` — the athanor's catalysts, read, hold no such model, or
-      its setup plan answers that the registry holds no such component;
-    * `:model_unavailable` — the athanor's catalysts could not be read,
-      or its setup plan was refused for any other reason, so whether it is
-      installed is not known.
+    * `:missing` — the brain is none of `brains/0`, or no release of it
+      is installed, or its setup plan answers that the registry holds no
+      such entry;
+    * `:model_unavailable` — whether the brain is installed could not be
+      read, or its setup plan was refused for any other reason, so whether
+      it is installed is not known.
 
   A brain that is a program (the agent's `"program"`, the name of one of
   the athanor's program rows) reads on the row of that name alone, since
@@ -89,8 +96,12 @@ defmodule Aqua.Models do
            | :program_disabled
            | :program_unfit, String.t()}
 
-  # A listing runs every contract catalyst the athanor holds; each is one
-  # root execution and one provider round trip.
+  # Aqua's brains, by name: the seeded model reagents, each read at its
+  # newest installed release. Choosing another reagent as a brain is a
+  # later change; nothing reads an entry's exports to find one.
+  @brains ~w(r:local.openai r:local.openrouter)
+  # A listing runs every installed brain; each is one root execution and
+  # one provider round trip.
   @listing_concurrency 5
   @listing_timeout_ms 30_000
   @capabilities_ttl_ms :timer.hours(24)
@@ -99,26 +110,29 @@ defmodule Aqua.Models do
   @grant Prima.AgentRef.soul_ref()
 
   @doc """
-  The capabilities of `model` on `resolved_ref`: the catalyst's
+  The capabilities of `model` on `resolved_ref`: the brain's
   `describe` of that model, run through `run` — a function the caller
-  supplies that runs one contract operation on the catalyst under the
-  caller's own authority (`%{"operation" => op, "params" => params}` →
-  `{:ok, result} | {:error, _}`), so a guest-planed loop reads through
-  its pinned authority. Cached for a day under the resolved reference,
+  supplies that runs one call document (`Prima.Call`) on the brain under
+  the caller's own authority, answering `{:ok, result}` with the result's
+  JSON form or `{:error, reason}` with CYFR's error, so a guest-planed
+  loop reads through its pinned authority. Cached for a day under the resolved reference,
   the model and `binding_digest` (the key the reading ran with).
 
   Options: `:run` (required) and `:timeout`, the milliseconds the
   `describe` may take before it is stopped (unbounded when absent).
 
-  Errors: `{:unknown_model, model}` when the catalyst does not know the
-  model; `{:model_refused, error}` for any other typed refusal (the
-  error map, e.g. `secret_denied` when describing the model takes a key
-  that is not bound); `{:no_context_window, model}` when the answer
-  names no window; `{:invalid_options, model, member}` when the options
-  it declares break the contract (`Prima.Model.options/1`; an answer
-  without options declares none); `{:describe_failed, reason}` when the
-  run failed, `reason` `:timeout` when it outran `:timeout`. No error is
-  cached.
+  Errors: `{:unknown_model, model}` when the brain declines the model as
+  one it does not know; `{:model_refused, declined}` for any other
+  `declined` (`Aqua.ModelChat`, e.g. `secret-denied` when describing the
+  model takes a key that is not bound); `{:no_context_window, model}`
+  when the answer names no window; `{:invalid_options, model, member}`
+  when the options it declares break the grammar
+  (`Prima.Model.options/1`; an answer without options declares none);
+  `{:describe_failed, reason}` when the run broke, `reason` CYFR's error
+  (a call the brain's function does not fit is refused at its boundary
+  with the fault's path), `:timeout` when it outran `:timeout`, and
+  `:misfit` when the answer is neither case of `describe`'s result. No
+  error is cached.
   """
   @spec capabilities(Context.t(), String.t(), String.t(), String.t() | nil, keyword()) ::
           {:ok, Prima.Model.capabilities()} | {:error, term()}
@@ -140,7 +154,7 @@ defmodule Aqua.Models do
   end
 
   # With a deadline the run happens in a supervised task that is killed
-  # when the deadline passes, so a catalyst that never answers stops, and
+  # when the deadline passes, so a brain that never answers stops, and
   # whatever the run started stops with the task that owned it.
   defp bounded(run, timeout) when timeout in [nil, :infinity], do: run
 
@@ -175,8 +189,8 @@ defmodule Aqua.Models do
   end
 
   defp describe_model(model, run) do
-    with {:ok, result} <- ran(run.(%{"operation" => "describe", "params" => %{"model" => model}})),
-         {:ok, described} <- described(Prima.Model.decode_envelope(result), model),
+    with {:ok, result} <- ran(run.(Aqua.ModelChat.describe(model))),
+         {:ok, described} <- described(Aqua.ModelChat.description(result), model),
          {:ok, window} <- window(described, model),
          {:ok, options} <- options(described, model) do
       {:ok,
@@ -205,10 +219,11 @@ defmodule Aqua.Models do
 
   defp described({:ok, data}, _model), do: {:ok, data}
 
-  defp described({:error, %{"type" => "unknown_model"}}, model),
+  defp described({:declined, %{"kind" => "unknown-model"}}, model),
     do: {:error, {:unknown_model, model}}
 
-  defp described({:error, error}, _model), do: {:error, {:model_refused, error}}
+  defp described({:declined, declined}, _model), do: {:error, {:model_refused, declined}}
+  defp described({:error, :misfit}, _model), do: {:error, {:describe_failed, :misfit}}
 
   # The window is the one limit a planner cannot do without: an answer
   # that bounds the input but names no window is refused, not sized from
@@ -228,20 +243,20 @@ defmodule Aqua.Models do
 
   @doc """
   The options `agent`'s brain lets a caller set — the roster's
-  string-keyed projection, its `"catalyst_ref"` and `"model"` — as the
+  string-keyed projection, its `"brain_ref"` and `"model"` — as the
   brain's `describe` of that model declares them (`capabilities/5`), read
   as the caller through the catalog like `catalogue/1`'s listing, within
-  30 seconds. An agent that names no catalyst, a program brain's
+  30 seconds. An agent that names no brain reagent, a program brain's
   included, declares none (a program's are its listing's,
-  `program_listing/2`); a catalyst the athanor does not hold is
-  `{:error, :catalyst_not_found}`, and a `describe` that fails is
-  `capabilities/5`'s refusal.
+  `program_listing/2`); a brain that is none of `brains/0`, or that has
+  no installed release, is `{:error, :brain_not_found}`, one whose
+  release could not be read `{:error, :unavailable}`, and a `describe`
+  that fails is `capabilities/5`'s refusal.
   """
   @spec brain_options(Context.t(), map()) :: {:ok, [map()]} | {:error, term()}
-  def brain_options(%Context{} = ctx, %{"catalyst_ref" => ref, "model" => model})
+  def brain_options(%Context{} = ctx, %{"brain_ref" => ref, "model" => model})
       when is_binary(ref) and ref != "" and is_binary(model) and model != "" do
-    with {:ok, listing} <- Aqua.AgentConfig.catalyst_listing(ctx),
-         {:ok, resolved} <- Aqua.AgentConfig.resolve_catalyst(listing, ref),
+    with {:ok, resolved} <- release(ctx, ref),
          {:ok, caps} <-
            capabilities(ctx, resolved, model, nil,
              run: &run_as_caller(ctx, resolved, &1),
@@ -287,52 +302,159 @@ defmodule Aqua.Models do
 
   def known_program(%Context{}, _agent), do: %{account: nil, listing: nil}
 
-  defp run_as_caller(ctx, resolved, input) do
-    Aqua.Ops.call_tool("execution", ctx, %{
-      "action" => "run",
-      "reference" => resolved,
-      "type" => "catalyst",
-      "input" => input
-    })
+  # One call of a brain through the catalog as the caller: `{:ok, result}`
+  # with the result's JSON form when its run completed, else CYFR's error.
+  defp run_as_caller(ctx, resolved, %{"function" => function, "args" => args}) do
+    case Aqua.Ops.call_tool("execution", ctx, %{
+           "action" => "run",
+           "reference" => resolved,
+           "function" => function,
+           "args" => args
+         }) do
+      {:ok, answer} -> {:ok, Map.get(answer, :result)}
+      {:error, _reason} = error -> error
+    end
   end
 
   @doc """
-  The model listing the console shows: every installed catalyst that
-  declares the contract, at its newest version, asked for `models`
-  through the catalog, so consent applies to what runs. A catalyst whose
-  setup plan (`component.setup_plan`, as `model_status/2` reads it)
-  leaves a key, a program or its grant to connect is not run, and no run,
-  failed or otherwise, is recorded for it. It is listed under `errors` with
+  Aqua's brains, by name: the seeded model reagents, `r:local.openai`
+  and `r:local.openrouter`. No other reagent is a brain, whatever it
+  exports.
+  """
+  @spec brains() :: [String.t()]
+  def brains, do: @brains
+
+  @doc """
+  Each of `brains/0` that has a release installed in the caller's
+  athanor, by name, with the newest release (`Compendium.resolve/2`):
+  `{:ok, %{brain => release}}`, a brain with none left out. A lookup
+  the store could not answer is `{:error, :unavailable}`, never a brain
+  missing. An athanor nobody has opened starts filling here, as every
+  first read of its tree does.
+  """
+  @spec installed(Context.t()) :: {:ok, %{String.t() => String.t()}} | {:error, :unavailable}
+  def installed(%Context{} = ctx) do
+    Sanctum.Provisioning.start_provisioning(ctx)
+
+    Enum.reduce_while(@brains, {:ok, %{}}, fn brain, {:ok, found} ->
+      case newest(ctx, brain) do
+        {:ok, release} -> {:cont, {:ok, Map.put(found, brain, release)}}
+        {:error, :brain_not_found} -> {:cont, {:ok, found}}
+        {:error, :unavailable} = unread -> {:halt, unread}
+      end
+    end)
+  end
+
+  @doc """
+  The release a brain reference runs on: for one of `brains/0` by name,
+  its newest installed release; for a release (`r:local.openai:2.0.0`)
+  of one of them, that release while it is installed.
+  `{:error, :brain_not_found}` for any other reference, or a brain with
+  no such release installed; `{:error, :unavailable}` when the store
+  could not answer.
+  """
+  @spec release(Context.t(), String.t()) ::
+          {:ok, String.t()} | {:error, :brain_not_found | :unavailable}
+  def release(%Context{} = ctx, ref) when is_binary(ref) do
+    case Prima.ComponentRef.normalize_flexible(ref) do
+      {:ok, %{version: nil}} -> if brain?(ref), do: newest(ctx, ref), else: not_a_brain()
+      {:ok, _pinned} -> if brain?(ref), do: held(ctx, ref), else: not_a_brain()
+      {:error, _not_a_reference} -> not_a_brain()
+    end
+  end
+
+  @doc "Whether `ref`, by name or at a release, is one of `brains/0`."
+  @spec brain?(term()) :: boolean()
+  def brain?(ref) when is_binary(ref) do
+    case Prima.ComponentRef.to_name_ref(ref) do
+      {:ok, name_ref} -> name_ref in @brains
+      {:error, _not_a_reference} -> false
+    end
+  end
+
+  def brain?(_ref), do: false
+
+  defp not_a_brain, do: {:error, :brain_not_found}
+
+  defp newest(ctx, brain) do
+    case Compendium.resolve(ctx, brain) do
+      {:ok, release, _resolution} -> {:ok, release}
+      {:error, {:not_found, _entry}} -> {:error, :brain_not_found}
+      {:error, _unread} -> {:error, :unavailable}
+    end
+  end
+
+  defp held(ctx, release) do
+    case Compendium.inspect_component(ctx, release) do
+      {:ok, _entry} -> {:ok, release}
+      {:error, {:not_found, _entry}} -> {:error, :brain_not_found}
+      {:error, _unread} -> {:error, :unavailable}
+    end
+  end
+
+  # The listings of Aqua's setup are the person's: a caller that may not
+  # read the athanor's entries reads none of its brains.
+  defp reader(%Context{authenticated: true, scope: :athanor, athanor_id: athanor_id} = ctx)
+       when is_binary(athanor_id) and athanor_id != "" do
+    case Context.require_permission(ctx, :entry_read) do
+      :ok -> :ok
+      {:error, _} -> {:error, :forbidden}
+    end
+  end
+
+  defp reader(%Context{}), do: {:error, :forbidden}
+
+  # Each installed brain, as `{provider, brain}`, by provider: a brain's
+  # provider is its name (`openai`).
+  defp offered(ctx) do
+    with :ok <- reader(ctx),
+         {:ok, found} <- installed(ctx) do
+      {:ok,
+       found
+       |> Map.keys()
+       |> Enum.map(fn brain -> {provider_key(brain), brain} end)
+       |> Enum.sort()}
+    end
+  end
+
+  defp provider_key(brain) do
+    {:ok, %{name: name}} = Prima.ComponentRef.normalize_flexible(brain)
+    name
+  end
+
+  @doc """
+  The model listing the console shows: every installed brain
+  (`installed/1`), at its newest release, asked for `models` through the
+  catalog, so consent applies to what runs. A brain whose setup plan
+  (`entry.setup_plan`, as `model_status/2` reads it) leaves a key, a
+  program or its grant to connect is not run, and no run, failed or
+  otherwise, is recorded for it. It is listed under `errors` with
   `:connection_not_granted`'s sentence, the one its run is refused with.
   Any other plan, or a plan that cannot be read, runs the listing, whose
-  own refusal is the catalyst's row: a program not signed in is the
-  catalyst's to say.
+  own refusal is the brain's row.
 
   Returns `{:ok, %{"models" => %{provider => [id]}, "refs" => %{provider
-  => versionless ref}, "errors" => %{provider => message}, "refused" =>
-  %{provider => message}}}`: `refused` holds a provider that refused
-  (`models/2`), `errors` every other one that listed nothing, one whose
-  listing did not answer among them. A provider
-  is the catalyst's name, prefixed by its namespace when that is not the
-  local one, so two catalysts never share a row. A caller that may not
-  read the athanor's components is `{:error, :forbidden}`; a component
-  store that cannot answer is `{:error, :unavailable}`.
+  => brain}, "errors" => %{provider => message}, "refused" => %{provider
+  => message}}}`: `refused` holds a provider that declined (`models/2`),
+  `errors` every other one that listed nothing, one whose listing did
+  not answer among them. A provider is the brain's name (`openai`), and
+  its ref the brain by name (`r:local.openai`). A caller that may not
+  read the athanor's entries is `{:error, :forbidden}`; a store that
+  cannot answer is `{:error, :unavailable}`.
   """
   @spec catalogue(Context.t()) :: {:ok, map()} | {:error, :forbidden | :unavailable}
   def catalogue(%Context{} = ctx) do
-    with {:ok, rows} <- Compendium.model_catalysts(ctx) do
-      catalysts = newest_speaking(rows)
-
+    with {:ok, brains} <- offered(ctx) do
       results =
         Aqua.TaskSupervisor
         |> Task.Supervisor.async_stream_nolink(
-          catalysts,
+          brains,
           fn {provider, ref} -> {provider, ref, list_models(ctx, ref)} end,
           max_concurrency: @listing_concurrency,
           timeout: @listing_timeout_ms,
           on_timeout: :kill_task
         )
-        |> Enum.zip(catalysts)
+        |> Enum.zip(brains)
         |> Enum.map(fn
           {{:ok, answered}, _} -> answered
           {{:exit, _}, {provider, ref}} -> {provider, ref, {:error, "the listing did not answer"}}
@@ -362,29 +484,7 @@ defmodule Aqua.Models do
     end
   end
 
-  # The newest installed version of every catalyst declaring the contract,
-  # as `{provider, versionless_ref}`.
-  defp newest_speaking(rows) do
-    chat = Prima.Model.chat_contract()
-
-    rows
-    |> Enum.filter(&(chat in &1.contracts))
-    |> Enum.group_by(&{&1.publisher, &1.name})
-    |> Enum.map(fn {{publisher, name}, versions} ->
-      newest = versions |> Prima.Semver.sort_desc_by(&(&1.version || "0")) |> hd()
-      {provider_key(publisher, name), newest.node_key}
-    end)
-    |> Enum.sort()
-  end
-
-  defp provider_key(publisher, name) do
-    case Prima.ComponentPath.normalize_publisher(publisher) do
-      "local" -> name
-      namespace -> "#{namespace}.#{name}"
-    end
-  end
-
-  # A listing opened on every pane mount runs nothing for a catalyst
+  # A listing opened on every pane mount runs nothing for a brain
   # still waiting on its key, program or grant: such a run could only
   # fail, and a failed run stands as something waiting on the person
   # (`Cyfr.Providers.Attention`).
@@ -395,12 +495,12 @@ defmodule Aqua.Models do
     end
   end
 
-  # What the catalyst's own consent leaves the person to connect, as the
+  # What the brain's own consent leaves the person to connect, as the
   # sentence its row shows, or nil to run it: a damaged consent, one the
   # store could not answer, or a plan that could not be read is no setup
   # the person can make, and runs as it always has.
   defp to_connect(ctx, ref) do
-    case Aqua.Ops.call_tool("component", ctx, %{"action" => "setup_plan", "reference" => ref}) do
+    case Aqua.Ops.call_tool("entry", ctx, %{"action" => "setup_plan", "reference" => ref}) do
       {:ok, %{ready: false} = plan} ->
         case unready(plan, ref) do
           {:connect, _} -> refusal_text(:connection_not_granted)
@@ -412,47 +512,43 @@ defmodule Aqua.Models do
     end
   end
 
-  defp ask_models(ctx, ref),
-    do: listed(run_as_caller(ctx, ref, %{"operation" => "models", "params" => %{}}))
-
-  @doc false
-  # What a `models` run answered, as `models/2` gives it. A run the
-  # catalyst's own error ended keeps that sentence and nothing of its
-  # kind (`Opus.Close`), so it reads as the provider's refusal whatever
-  # the provider refused; a run that completed with no list, and one that
-  # was never run, said nothing of the key.
-  @spec listed({:ok, term()} | {:error, term()}) ::
-          {:ok, [String.t()]} | {:refused, String.t()} | {:error, String.t()}
-  def listed({:ok, result}) do
-    case Prima.Model.decode_envelope(result) do
-      {:ok, %{"models" => models}} when is_list(models) ->
-        {:ok,
-         models
-         |> Enum.map(&(is_map(&1) && &1["id"]))
-         |> Enum.filter(&(is_binary(&1) and &1 != ""))}
-
-      {:ok, _other} ->
-        {:error, "the catalyst answered no model list"}
-
-      {:error, %{"message" => message}} ->
-        {:error, message}
+  defp ask_models(ctx, ref) do
+    case release(ctx, ref) do
+      {:ok, resolved} -> listed(run_as_caller(ctx, resolved, Aqua.ModelChat.models()))
+      {:error, reason} -> {:error, refusal_text(reason)}
     end
   end
 
-  def listed({:error, sentence}) when is_binary(sentence), do: {:refused, sentence}
-  def listed({:error, %{"message" => message}}) when is_binary(message), do: {:refused, message}
+  @doc false
+  # What a `models` run answered, as `models/2` gives it: the brain's
+  # `declined` is the provider's refusal in its own words; a run that
+  # broke is CYFR's error, said as its sentence (a call the brain's
+  # function does not fit names the fault's path), and an answer that is
+  # no list said nothing of the key.
+  @spec listed({:ok, term()} | {:error, term()}) ::
+          {:ok, [String.t()]} | {:refused, String.t()} | {:error, String.t()}
+  def listed({:ok, result}) do
+    case Aqua.ModelChat.listing(result) do
+      {:ok, ids} -> {:ok, ids}
+      {:declined, %{"message" => message}} -> {:refused, message}
+      {:error, :misfit} -> {:error, "the brain answered no model list"}
+    end
+  end
+
+  def listed({:error, sentence}) when is_binary(sentence), do: {:error, sentence}
   def listed({:error, reason}), do: {:error, refusal_text(reason)}
 
   defp refusal_text(reason), do: Sanctum.Refusals.render(reason)
 
   @doc """
-  The brain `ref` (an installed catalyst release that speaks
-  `model/chat@1`) asked for its models once, through the catalog as the
-  caller, whatever its setup reads: `{:ok, ids}`; `{:refused, sentence}`
-  with the provider's own words when its run ended on them, as a key it
-  does not take ends it; or `{:error, sentence}` when it listed nothing
-  and refused nothing: a run that was never made, or an answer that is no
-  list. What connecting a brain shows.
+  The brain `ref` (one of `brains/0`, by name or at an installed
+  release) asked for its models once, at its newest installed release
+  for a name, through the catalog as the caller, whatever its setup
+  reads: `{:ok, ids}`; `{:refused, sentence}` with the provider's own
+  words when it declined, as a key it does not take declines; or
+  `{:error, sentence}` when it listed nothing and declined nothing: a
+  brain not installed, a run that broke or was never made, or an answer
+  that is no list. What connecting a brain shows.
   """
   @spec models(Context.t(), String.t()) ::
           {:ok, [String.t()]} | {:refused, String.t()} | {:error, String.t()}
@@ -485,32 +581,31 @@ defmodule Aqua.Models do
         }
 
   @doc """
-  Every brain the athanor can connect: each installed catalyst that
-  declares `model/chat@1`, at its newest version, read through its setup
-  plan (`component.setup_plan`) as `t:provider/0`. A brain bound to a key
-  shared with the person comes first, then the rest by provider. A brain
-  installed later is listed on the next read; nothing here names one.
+  Every brain the athanor can connect: each of `brains/0` installed
+  (`installed/1`), read through its setup plan (`entry.setup_plan`) as
+  `t:provider/0`. A brain bound to a key shared with the person comes
+  first, then the rest by provider. A brain of the list installed later
+  is listed on the next read; a reagent the list does not name never is.
   A setup plan that cannot be read is that brain's `:model_unavailable`;
   the shares offered to the person that cannot be read leave `shared` nil.
-  A caller that may not read the athanor's components is
-  `{:error, :forbidden}`; a component store that cannot answer is
+  A caller that may not read the athanor's entries is
+  `{:error, :forbidden}`; a store that cannot answer is
   `{:error, :unavailable}`.
   """
   @spec providers(Context.t()) :: {:ok, [provider()]} | {:error, :forbidden | :unavailable}
   def providers(%Context{} = ctx) do
-    with {:ok, rows} <- Compendium.model_catalysts(ctx) do
+    with {:ok, brains} <- offered(ctx) do
       shares = offered_shares(ctx)
 
       {:ok,
-       rows
-       |> newest_speaking()
+       brains
        |> Enum.map(fn {provider, ref} -> provider(ctx, provider, ref, shares) end)
        |> Enum.sort_by(&{is_nil(&1.shared), &1.provider})}
     end
   end
 
   defp provider(ctx, provider, ref, shares) do
-    case Aqua.Ops.call_tool("component", ctx, %{"action" => "setup_plan", "reference" => ref}) do
+    case Aqua.Ops.call_tool("entry", ctx, %{"action" => "setup_plan", "reference" => ref}) do
       {:ok, plan} ->
         %{
           provider: provider,
@@ -569,16 +664,18 @@ defmodule Aqua.Models do
 
   @doc """
   For each agent given (the roster's string-keyed projection: `"name"`,
-  `"catalyst_ref"` and `"program"`), its brain: the installed release its
-  catalyst resolves to and whether it is connected —
+  `"brain_ref"` and `"program"`), its brain: the installed release its
+  brain reference resolves to (`release/2`) and whether it is connected —
   `%{name => t:status/0}`: `{:ready | :needs_key | :needs_grant |
   :consent_stale | :consent_damaged | :consent_unavailable,
   resolved_ref}`, or `{:missing | :model_unavailable,
-  catalyst_ref}` — or, for a brain that is a program, how its row stands
-  (`t:status/0`). An agent that names no brain has no entry. An agent
+  brain_ref}` — or, for a brain that is a program, how its row stands
+  (`t:status/0`). An agent that names no brain has no entry; one that
+  names a reagent none of `brains/0` is `:missing`, since nothing else is
+  a brain. An agent
   whose map carries its model, as the roster's projection does, and
-  names none on a catalyst whose key is connected reads `:needs_model`,
-  never ready: a catalyst has no default model, so a turn on it would ask
+  names none on a brain whose key is connected reads `:needs_model`,
+  never ready: a brain has no default model, so a turn on it would ask
   none. A map that carries no model asks how the brain alone stands. A crew
   member holds no consent of its own: it is ready when its brain is
   connected, since every turn's model call runs under the brain's own
@@ -586,7 +683,7 @@ defmodule Aqua.Models do
   on a connected brain, or choosing it as Aqua's, asks nothing.
 
   A brain is connected on a bound need of either kind: a key the
-  catalyst's requests carry, or a program row whose folder it runs its
+  brain's requests carry, or a program row whose folder it runs its
   program in (`Sanctum.Mount`), as the setup plan reads it. The brain's
   own grant that is damaged, or that the store could not answer, is
   `:consent_damaged` or `:consent_unavailable`, never a key to connect
@@ -597,13 +694,11 @@ defmodule Aqua.Models do
   taken by a removal `:consent_absent`, a grant to give, one its person
   revoked `:consent_revoked`, a grant to give again, as the loop reads
   it (`Opus.ungranted/2`), and damage or an outage as
-  above), on a program brain as on a catalyst, which is said once, on
-  Aqua, and never on a member. A catalyst
-  listing that cannot be read is not an empty one, and a setup plan
-  refused for any reason but the component's absence
-  (`{:not_found, {:component, _}}`,
-  `Compendium.Component.resolve_component/2`'s one absence) is not an
-  absence: each is `:model_unavailable`, never a model to install.
+  above), on a program brain as on a reagent, which is said once, on
+  Aqua, and never on a member. A brain whose release could not be read
+  is not one that is missing, and a setup plan refused for any reason
+  but the entry's absence (`{:not_found, _}`) is not an absence: each is
+  `:model_unavailable`, never a model to install.
 
   A soul with no key is the one thing that keeps a fresh athanor's Aqua
   silent, so both the Aqua page and the chat's own empty state ask here;
@@ -614,10 +709,6 @@ defmodule Aqua.Models do
   def model_status(nil, _agents), do: %{}
 
   def model_status(%Context{} = ctx, agents) when is_list(agents) do
-    # The listing's refusal is kept: a listing that cannot be read never
-    # resolves a model against no catalysts.
-    listing = Aqua.AgentConfig.catalyst_listing(ctx)
-
     statuses =
       for %{"name" => name} = agent <- agents,
           is_binary(name),
@@ -627,8 +718,8 @@ defmodule Aqua.Models do
           {:program, id} ->
             {name, soul_brain(name, program_status(ctx, id))}
 
-          {:catalyst, ref} ->
-            {name, soul_brain(name, modelled(agent, catalyst_status(ctx, listing, ref)))}
+          {:reagent, ref} ->
+            {name, soul_brain(name, modelled(agent, reagent_status(ctx, ref)))}
         end
       end
 
@@ -644,7 +735,7 @@ defmodule Aqua.Models do
     end)
   end
 
-  # A connected catalyst the agent names no model on is not ready.
+  # A connected brain the agent names no model on is not ready.
   defp modelled(%{"model" => model}, {:ready, brain}) when model in [nil, ""],
     do: {:needs_model, brain}
 
@@ -691,12 +782,12 @@ defmodule Aqua.Models do
   end
 
   # The brain an agent names: its program, by the row's name, or its
-  # catalyst. A file names one at most (`Compendium.AquaAgent.check_brain/1`),
-  # and a map that carries no program names its catalyst.
+  # reagent. A file names one at most (`Compendium.AquaAgent.check_brain/1`),
+  # and a map that carries no program names its reagent.
   defp brain_of(%{"program" => name}) when is_binary(name) and name != "",
     do: {:program, name}
 
-  defp brain_of(%{"catalyst_ref" => ref}) when is_binary(ref) and ref != "", do: {:catalyst, ref}
+  defp brain_of(%{"brain_ref" => ref}) when is_binary(ref) and ref != "", do: {:reagent, ref}
   defp brain_of(_agent), do: nil
 
   # Every status names the program as the agent does: a row of that name
@@ -758,25 +849,25 @@ defmodule Aqua.Models do
   defp suited({:error, _unanswered}), do: {:error, :unavailable}
 
   # A brain is ready when its own profile binds what it needs: the grant
-  # every member's model call on it runs under.
-  defp catalyst_status(_ctx, {:error, _unread}, ref), do: {:model_unavailable, ref}
-
-  defp catalyst_status(ctx, {:ok, listing}, ref) do
-    case Aqua.AgentConfig.resolve_catalyst(listing, ref) do
+  # every member's model call on it runs under. A reagent none of the
+  # list names is missing, as one with no release installed is.
+  defp reagent_status(ctx, ref) do
+    case release(ctx, ref) do
       {:ok, resolved} -> planned_status(ctx, ref, resolved)
-      {:error, _no_such_catalyst} -> {:missing, ref}
+      {:error, :brain_not_found} -> {:missing, ref}
+      {:error, :unavailable} -> {:model_unavailable, ref}
     end
   end
 
   # The setup plan's refusal is classed on its typed reason: the
-  # registry's answer that it holds no such component is an absence, and
+  # registry's answer that it holds no such entry is an absence, and
   # every other refusal (a store that could not answer, which the
-  # component domain answers as a sentence, a damaged row, a timeout, a
+  # Compendium answers as a sentence, a damaged row, a timeout, a
   # forbidden call, anything else) leaves whether it is installed unknown.
   # A brain whose own plan reads ready is ready: every turn's model call
   # runs under that grant.
   defp planned_status(ctx, ref, resolved) do
-    case Aqua.Ops.call_tool("component", ctx, %{
+    case Aqua.Ops.call_tool("entry", ctx, %{
            "action" => "setup_plan",
            "reference" => resolved
          }) do
@@ -786,7 +877,7 @@ defmodule Aqua.Models do
           state -> {state, resolved}
         end
 
-      {:error, {:not_found, {:component, _reference}}} ->
+      {:error, {:not_found, _entry}} ->
         {:missing, ref}
 
       {:error, _refused} ->

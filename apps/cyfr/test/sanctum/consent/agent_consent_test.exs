@@ -43,7 +43,7 @@ defmodule Sanctum.Consent.AgentConsentTest do
     # The seed's own crew: one member on a catalyst the soul does not run
     # on, and two on programs.
     for {name, brain} <- [
-          {"explorer", [catalyst_ref: "catalyst:local.gemini", model: "gemini-pro-latest"]},
+          {"explorer", [catalyst_ref: "r:local.gemini", model: "gemini-pro-latest"]},
           {"claude-code", [program: "claude", model: "opus"]},
           {"openai-codex", [program: "openai-codex", model: "gpt-6.1-sol"]}
         ],
@@ -81,10 +81,10 @@ defmodule Sanctum.Consent.AgentConsentTest do
         disclose: true
       })
 
-    {:ok, plan} = Plan.plan(ctx, %{ref: "catalyst:local.claude"})
+    {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.claude"})
 
     decisions = %{
-      ref: "catalyst:local.claude",
+      ref: "r:local.claude",
       bindings: [%{need: "api_key", entry_id: entry.id}]
     }
 
@@ -121,7 +121,7 @@ defmodule Sanctum.Consent.AgentConsentTest do
     {:ok, %{minted: minted, skipped: skipped}} = Bootstrap.run(ctx)
     assert @soul in minted
 
-    for brain <- ~w(catalyst:local.claude catalyst:local.gemini) do
+    for brain <- ~w(r:local.claude r:local.gemini) do
       assert Enum.find_index(minted, &(&1 == brain)) < Enum.find_index(minted, &(&1 == @soul))
     end
 
@@ -143,19 +143,19 @@ defmodule Sanctum.Consent.AgentConsentTest do
     # call runs under the brain's own grant, which each shipped brain holds
     # with its own destination.
     nodes = Map.keys(Jason.decode!(head.resolved_policy)["nodes"])
-    refute "catalyst:local.claude" in nodes or "catalyst:local.gemini" in nodes
+    refute "r:local.claude" in nodes or "r:local.gemini" in nodes
     assert refs == []
 
     for {brain, host} <- [
-          {"catalyst:local.claude", "api.anthropic.com"},
-          {"catalyst:local.gemini", "generativelanguage.googleapis.com"}
+          {"r:local.claude", "api.anthropic.com"},
+          {"r:local.gemini", "generativelanguage.googleapis.com"}
         ] do
       {:ok, own} = Opus.authority_for(ctx, :default, brain)
       assert own.source_ref == brain
       assert host in own.resources.egress.domains
     end
 
-    assert edge!(head.resolved_policy, @soul, "catalyst:local.files").storage.paths == ["data/"]
+    assert edge!(head.resolved_policy, @soul, "r:local.files").storage.paths == ["data/"]
 
     assert Jason.decode!(head.resolved_policy)["nodes"]
            |> Map.keys()
@@ -182,7 +182,7 @@ defmodule Sanctum.Consent.AgentConsentTest do
     # as changed.
     write_agent!(ctx, "explorer", &%{&1 | model: "another-model"})
     write_agent!(ctx, "aqua", &%{&1 | member: "explorer"})
-    assert {:ok, %{catalyst_ref: "catalyst:local.gemini"}} = AquaAgent.get(ctx, "aqua")
+    assert {:ok, %{catalyst_ref: "r:local.gemini"}} = AquaAgent.get(ctx, "aqua")
     assert ShapeDerivation.live_digest(ctx, @soul) == {:ok, head.shape_digest}
     assert {:ok, []} = ShapeDiff.compute(ctx, @soul, head.resolved_policy)
 
@@ -288,10 +288,10 @@ defmodule Sanctum.Consent.AgentConsentTest do
 
     {:ok, %{minted: minted, skipped: skipped}} = Bootstrap.run(ctx)
     assert @soul in minted
-    assert {"catalyst:local.made", :not_vouched} in skipped
+    assert {"r:local.made", :not_vouched} in skipped
 
     assert {:ok, []} =
-             Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "catalyst:local.made")
+             Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.made")
   end
 
   test "a shipped brain whose newest release is a person's own is granted by no walk",
@@ -312,7 +312,7 @@ defmodule Sanctum.Consent.AgentConsentTest do
 
     {:ok, %{minted: minted, skipped: skipped}} = Bootstrap.run(ctx)
     assert @soul in minted
-    assert {"catalyst:local.claude", :not_vouched} in skipped
+    assert {"r:local.claude", :not_vouched} in skipped
   end
 
   test "the shape never reads the prompt", %{ctx: ctx} do
@@ -330,7 +330,7 @@ defmodule Sanctum.Consent.AgentConsentTest do
     {:ok, %{"created" => "scout"}} =
       Cyfr.Test.AquaTool.call(ctx, %{"action" => "create", "name" => "scout"})
 
-    write_agent!(ctx, "scout", &%{&1 | catalyst_ref: "catalyst:local.gemini", model: "m"})
+    write_agent!(ctx, "scout", &%{&1 | catalyst_ref: "r:local.gemini", model: "m"})
 
     {:ok, %{minted: [], revised: [], skipped: skipped}} = Bootstrap.run(ctx)
     assert {@soul, :already_bootstrapped} in skipped
@@ -396,14 +396,14 @@ defmodule Sanctum.Consent.AgentConsentTest do
     seed_dir = Application.get_env(:arca, :seed_path)
 
     current =
-      [seed_dir, "components", "catalysts", "local", "http", "*"]
+      [seed_dir, "entries", "local", "r", "http", "*"]
       |> Path.join()
       |> Path.wildcard()
       |> Enum.map(&Path.basename/1)
       |> hd()
 
-    src = Path.join([seed_dir, "components", "catalysts", "local", "http", current])
-    dest = Path.join([seed_dir, "components", "catalysts", "local", "http", "9.0.0"])
+    src = Path.join([seed_dir, "entries", "local", "r", "http", current])
+    dest = Path.join([seed_dir, "entries", "local", "r", "http", "9.0.0"])
     File.mkdir_p!(dest)
     File.cp!(Path.join(src, "catalyst.wasm"), Path.join(dest, "catalyst.wasm"))
 
@@ -418,7 +418,7 @@ defmodule Sanctum.Consent.AgentConsentTest do
     File.write!(Path.join(dest, "cyfr-manifest.json"), Jason.encode!(manifest))
     File.rm_rf!(src)
 
-    {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "components")
+    {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "entries")
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
 
@@ -438,11 +438,11 @@ defmodule Sanctum.Consent.AgentConsentTest do
     assert authority.source_ref == @soul
     assert "component.list" in authority.resources.tools
     assert "aqua.list" in authority.resources.tools
-    refute Map.has_key?(authority.policy.nodes, "catalyst:local.claude")
+    refute Map.has_key?(authority.policy.nodes, "r:local.claude")
 
     # The person binds the key on claude; claude's own grant holds it.
     entry = bind_claude!(ctx)
-    {:ok, own} = Opus.authority_for(ctx, :default, "catalyst:local.claude")
+    {:ok, own} = Opus.authority_for(ctx, :default, "r:local.claude")
     assert own.resources.vault.entry_id == entry.id
 
     # The revision a turn would pin is retrievable as it was.

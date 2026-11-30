@@ -440,9 +440,11 @@ type AttemptOptions struct {
 	Service, Boot string
 	AthanorID     string
 	Component     []byte // its bytes, registered as an artifact
-	Type          string // the component's type; reagent when empty
-	Input         []byte // its input JSON; {"fixture":true} when nil
-	Timeout       time.Duration
+	// Input is its input, the call document (Prima.Call) the runner calls
+	// its reagent with; when nil, compute called with the input "fixture",
+	// the one function echo, spin and the hostile guests export.
+	Input   []byte
+	Timeout time.Duration
 	// MaxRequestSize, when not zero, binds the authority to a node whose
 	// limits are the zero limits but for it, and for Limits.
 	MaxRequestSize uint64
@@ -457,9 +459,6 @@ type AttemptOptions struct {
 	// Parent, when given, makes the attempt that parent's child, of its
 	// athanor and root.
 	Parent *Attempt
-	// Intercepted are the actions the assignment names as intercepted:
-	// a formula's children the runner runs itself (execution.run).
-	Intercepted []string
 }
 
 // Attempt is an attempt as CYFR mints one: its assignment, signed (the
@@ -494,11 +493,8 @@ func textsOf(b []byte) []string {
 // Attempt mints an attempt on h.
 func (h *Host) Attempt(o AttemptOptions) Attempt {
 	h.t.Helper()
-	if o.Type == "" {
-		o.Type = "reagent"
-	}
 	if o.Input == nil {
-		o.Input = []byte(`{"fixture":true}`)
+		o.Input = []byte(`{"function":"compute","args":{"input":"fixture"}}`)
 	}
 	if o.Timeout == 0 {
 		o.Timeout = time.Minute
@@ -522,20 +518,16 @@ func (h *Host) Attempt(o AttemptOptions) Attempt {
 	attempt := "att_" + id()
 	root := execution
 	inputSum := sha256.Sum256(o.Input)
-	intercepted := []any{}
-	for _, action := range o.Intercepted {
-		intercepted = append(intercepted, action)
-	}
 	payload := map[string]any{
 		"v": 1, "generation": generation, "service": o.Service, "boot": o.Boot, "member": h.Member,
 		"issued_at": now, "claim_by": now + 30_000, "execution_id": execution, "attempt": attempt, "fence": 1,
 		"root_execution_id": root, "athanor_id": o.AthanorID,
 		"actor":        map[string]any{"authenticated": true, "user_id": "usr_01a09fee-0000-7000-8000-000000000003"},
 		"authority":    authorityOf(o),
-		"component":    map[string]any{"ref": o.Type + ":local.fixture-" + strconv.Itoa(seq) + ":0.1.0", "type": o.Type, "digest": digest, "declared_needs": []any{}},
+		"component":    map[string]any{"ref": "r:local.fixture-" + strconv.Itoa(seq) + ":0.1.0", "digest": digest, "declared_needs": []any{}},
 		"input_digest": "sha256:" + hex.EncodeToString(inputSum[:]),
 		"timeout_ms":   uint64(o.Timeout.Milliseconds()), "deadline": now + uint64(o.Timeout.Milliseconds()),
-		"lease_until": now + 60_000, "intercepted": intercepted,
+		"lease_until": now + 60_000,
 	}
 	if !o.NoHostURL {
 		payload["host_url"] = h.URL
@@ -578,7 +570,7 @@ func authorityOf(o AttemptOptions) map[string]any {
 	for k, v := range o.Limits {
 		limits[k] = v
 	}
-	node := "reagent:local.bound:0.1.0"
+	node := "r:local.bound:0.1.0"
 	a["cursor"] = map[string]any{"bound": node}
 	a["chain"] = []any{node}
 	a["policy"] = map[string]any{"canonical": "jcs-1", "nodes": map[string]any{node: map[string]any{

@@ -660,9 +660,9 @@ defmodule Prima.ManifestTinctureTest do
     end
   end
 
-  describe "an app's subjects" do
-    test "are kinds of run, thread, schedule, component and file, each once, and declare nothing" do
-      assert Tincture.subject_kinds() == ~w(run thread schedule component file)
+  describe "a tincture's subjects" do
+    test "are kinds of run, thread, schedule, entry and file, each once, and declare nothing" do
+      assert Tincture.subject_kinds() == ~w(run thread schedule entry file)
       app = %{"subjects" => ["run", "file"]}
 
       assert {:ok, %Tincture{subjects: ["run", "file"]} = decl} =
@@ -680,7 +680,7 @@ defmodule Prima.ManifestTinctureTest do
       assert decl.desktop == nil
 
       assert refused(%{"subjects" => ["note"]}) =~
-               "kinds of run, thread, schedule, component, file"
+               "kinds of run, thread, schedule, entry, file"
 
       assert refused(%{"subjects" => ["run", "run"]}) == "tincture.subjects names each kind once"
 

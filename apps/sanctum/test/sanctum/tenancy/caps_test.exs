@@ -234,7 +234,7 @@ defmodule Sanctum.Tenancy.CapsTest do
 
     # A write outside `data/` bumps the total by exactly what was written —
     # no re-walk.
-    :ok = Arca.put(Sanctum.Context.actor(ctx), ["components", "cap-probe.txt"], "bytes")
+    :ok = Arca.put(Sanctum.Context.actor(ctx), ["entries", "cap-probe.txt"], "bytes")
     assert Arca.Cache.get(key) == {:ok, cached + 5}
 
     # A guest object's settlement drops the entry, and the next check

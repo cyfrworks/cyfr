@@ -83,16 +83,16 @@ defmodule Sanctum.ConsentAfterInstallTest do
 
   @repo_root Path.expand("../../../..", __DIR__)
   @bundle Path.join(@repo_root, "seed/components")
-  @formula "formula:local.uses-remote"
-  @reagent "reagent:local.uses-remote-too"
-  @remote "catalyst:moonmoon69.claude"
+  @formula "r:local.uses-remote"
+  @reagent "r:local.uses-remote-too"
+  @remote "r:moonmoon69.claude"
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_dir = Path.join(System.tmp_dir!(), "cyfr_install_#{System.unique_integer([:positive])}")
     seed_dir = Path.join(test_dir, "seed")
-    bundle_dir = Path.join(seed_dir, "components")
+    bundle_dir = Path.join(seed_dir, "entries")
     copy_bundle!(bundle_dir)
     write_formula!(bundle_dir)
     write_reagent!(bundle_dir)
@@ -219,7 +219,7 @@ defmodule Sanctum.ConsentAfterInstallTest do
 
   # A local formula that may use the published provider once it is installed.
   defp write_formula!(bundle_dir) do
-    dir = Path.join([bundle_dir, "formulas", "local", "uses-remote", "1.0.0"])
+    dir = Path.join([bundle_dir, "local", "r", "uses-remote", "1.0.0"])
     File.mkdir_p!(dir)
     File.write!(Path.join(dir, "formula.wasm"), Cyfr.Test.Guests.wasm(:formula))
 
@@ -232,7 +232,7 @@ defmodule Sanctum.ConsentAfterInstallTest do
       "caps" => %{"tools" => ["execution.run"], "limits" => %{"timeout" => "1m"}},
       "dependencies" => %{
         "static" => [
-          %{"ref" => "catalyst:local.http", "optional" => false, "reason" => "HTTP"},
+          %{"ref" => "r:local.http", "optional" => false, "reason" => "HTTP"},
           %{"ref" => @remote, "optional" => true, "reason" => "a provider installed later"}
         ]
       },
@@ -245,7 +245,7 @@ defmodule Sanctum.ConsentAfterInstallTest do
   # A local reagent that names the same provider: its kind does not change
   # what the install does to its consent.
   defp write_reagent!(bundle_dir) do
-    dir = Path.join([bundle_dir, "reagents", "local", "uses-remote-too", "1.0.0"])
+    dir = Path.join([bundle_dir, "local", "r", "uses-remote-too", "1.0.0"])
     File.mkdir_p!(dir)
     File.write!(Path.join(dir, "reagent.wasm"), Cyfr.Test.Guests.wasm(:reagent))
 

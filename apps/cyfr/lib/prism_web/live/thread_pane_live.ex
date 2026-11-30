@@ -1784,7 +1784,7 @@ defmodule PrismWeb.ThreadPaneLive do
   # from it would always be none. Whether Aqua can answer is the soul's to
   # say, so the crew is left out but for the title of the member it runs
   # on. The soul is put in the roster's string-keyed projection, its
-  # catalyst or the name of its program, which `Aqua.model_status/2`
+  # brain or the name of its program, which `Aqua.model_status/2`
   # reads, with the sentence the list says while its member does not
   # stand. A list that refuses the soul's file is `{:refused, sentence}`,
   # in the sentence that says what to change; one that cannot be read is
@@ -1798,7 +1798,7 @@ defmodule PrismWeb.ThreadPaneLive do
           %{
             "name" => guide.name,
             "type" => guide.type,
-            "catalyst_ref" => guide[:catalyst_ref],
+            "brain_ref" => guide[:brain_ref],
             "model" => guide[:model],
             "program" => guide[:program],
             "member_refusal" => guide[:member_refusal],
@@ -2156,7 +2156,7 @@ defmodule PrismWeb.ThreadPaneLive do
         >
           <%= if @preparing? do %>
             <span>{athanor_label(@athanor, @context)} is still being prepared.</span>
-            <span class="text-gray-600">Its agents and components are being installed.</span>
+            <span class="text-gray-600">Its agents and reagents are being installed.</span>
           <% else %>
             <%= cond do %>
               <% @model_ready == :pending -> %>

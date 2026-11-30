@@ -33,8 +33,8 @@ defmodule Sanctum.Policy.Enforcement do
 
   Emits `[:cyfr, :sanctum, :policy, :decision]` with measurements
   `%{system_time: ..., duration_ms: 0}` and metadata
-  `%{event_type, decision, component_ref, component_type, request_id,
-    execution_id, user_id, athanor_id, decision_reason}`.
+  `%{event_type, decision, entry_ref, request_id, execution_id, user_id,
+    athanor_id, decision_reason}`.
 
   Subscribers should treat any of these as terminal — no follow-up event.
   """
@@ -60,13 +60,13 @@ defmodule Sanctum.Policy.Enforcement do
 
     * `:ctx` — `Sanctum.Context.t()`. Source of `user_id`, `athanor_id`,
       `request_id`, `execution_id`.
-    * `:component_ref` — string reference of the component being evaluated.
+    * `:entry_ref` — the reference of the entry being evaluated, whose
+      letter is its kind (`Prima.ComponentRef`).
     * `:event_type` — typed rule name (atom, see module doc).
     * `:decision` — `:allowed` or `:denied`.
 
   ## Optional attrs
 
-    * `:component_type` — `:catalyst | :reagent | :formula | :tincture` or string.
     * `:decision_reason` — free-text human-readable explanation.
     * `:host_policy_snapshot` — map or struct of the policy that was evaluated.
     * `:execution_id` — execution id if known.
@@ -115,8 +115,7 @@ defmodule Sanctum.Policy.Enforcement do
       athanor_id: ctx.athanor_id,
       timestamp: now,
       event_type: to_string(event_type),
-      component_ref: attrs[:component_ref],
-      component_type: attrs[:component_type] && to_string(attrs[:component_type]),
+      entry_ref: attrs[:entry_ref],
       decision: to_string(decision),
       host_policy_snapshot: snapshot,
       decision_reason: attrs[:decision_reason],
@@ -177,8 +176,7 @@ defmodule Sanctum.Policy.Enforcement do
       Map.take(record_attrs, [
         :event_type,
         :decision,
-        :component_ref,
-        :component_type,
+        :entry_ref,
         :request_id,
         :execution_id,
         :user_id,

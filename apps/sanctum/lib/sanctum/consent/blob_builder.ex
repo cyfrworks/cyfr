@@ -655,7 +655,7 @@ defmodule Sanctum.Consent.BlobBuilder do
 
       :error ->
         with {:ok, ref} <- Prima.ComponentRef.parse(source_ref),
-             {:ok, row} <- Components.get_latest(ctx, ref.name, ref.namespace, ref.type) do
+             {:ok, row} <- Components.get_latest(ctx, ref.name, ref.namespace, ref.kind) do
           {:ok, row}
         else
           {:error, reason} -> {:error, {:missing_node_row, reason}}
@@ -1260,10 +1260,12 @@ defmodule Sanctum.Consent.BlobBuilder do
     end)
   end
 
+  # The defaults' kind, by the key's letter.
   defp node_type(node_key) do
     case Prima.ComponentRef.parse(node_key) do
-      {:ok, ref} -> String.to_existing_atom(ref.type)
-      {:error, _} -> :reagent
+      {:ok, %{kind: "t"}} -> :tincture
+      {:ok, %{kind: "agent"}} -> :agent
+      _reagent -> :reagent
     end
   end
 

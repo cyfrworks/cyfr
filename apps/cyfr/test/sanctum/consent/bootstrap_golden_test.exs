@@ -42,7 +42,7 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
 
     test_dir = Path.join(System.tmp_dir!(), "cyfr_golden_#{System.unique_integer([:positive])}")
     seed_dir = Path.join(test_dir, "seed")
-    bundle_dir = Path.join(seed_dir, "components")
+    bundle_dir = Path.join(seed_dir, "entries")
     copy_bundle!(bundle_dir)
     File.cp_r!(Path.join(@repo_root, "seed/aqua"), Path.join(seed_dir, "aqua"))
 
@@ -86,7 +86,7 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
   # scan minting its rows, the Aqua tree copied in and indexed.
   defp fill!(athanor_id) do
     ctx = Sanctum.Context.internal(user_id: "_seed", athanor_id: athanor_id, scope: :athanor)
-    {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "components")
+    {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "entries")
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "aqua")
     {:ok, _rows} = Compendium.AgentIndex.sync(ctx)
@@ -179,7 +179,7 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
 
     # The share binds the one catalyst whose need calls the host its
     # source's destination names, and nothing else moves.
-    claude = "catalyst:local.claude"
+    claude = "r:local.claude"
     assert Map.delete(with_one, claude) == Map.delete(without, claude)
 
     assert [^claude] =

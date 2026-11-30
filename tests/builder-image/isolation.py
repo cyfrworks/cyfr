@@ -86,7 +86,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from stack import (  # noqa: E402
     BUILDS_SUBNET, CONNECT_PROBE, ENDPOINT_ADDRESS, GUARD, HOME_ROOT, HOST_API_ADDRESS, HOST_API_PORT, NETWORK, POOL_FIRST,
-    POOL_LAST, PORT, PROJECT_PREFIX, REFUSED, RELEASE,
+    POOL_LAST, PORT, PROJECT_PREFIX, REAGENT, REFUSED, RELEASE,
     RELEASE_BIN, RELEASE_UID, RELEASE_USER, ROLE, RUN_DIR, SERVICE, Stack, brief, build_canary, expect, output_file, run,
     release_eval, tincture,
 )
@@ -168,19 +168,6 @@ fn main() {
 }
 """
 
-LIB_RS = """wit_bindgen::generate!({ path: "wit", world: "reagent" });
-
-use exports::cyfr::reagent::compute::Guest;
-
-struct Daemon;
-export!(Daemon);
-
-impl Guest for Daemon {
-    fn compute(input: String) -> String {
-        input
-    }
-}
-"""
 
 
 # A build's connection probe: cyfr's name on the builds network and
@@ -329,7 +316,7 @@ def test_no_survivors(stack):
     manifest_result = stack.exec(
         release_eval('IO.puts("<<<" <> Prima.CargoToml.template() <> ">>>")'), user=RELEASE_USER)
     manifest = manifest_result.stdout.split("<<<", 1)[1].split(">>>", 1)[0]
-    status, answer = stack.build({"src/lib.rs": LIB_RS, "build.rs": DAEMON_BUILD_RS, "Cargo.toml": manifest}, "rust", "reagent")
+    status, answer = stack.build({**REAGENT, "build.rs": DAEMON_BUILD_RS, "Cargo.toml": manifest}, "rust", "reagent")
     expect(status == 200, "a Rust build whose build.rs starts a daemon succeeds", brief(answer))
     survivors = stack.pool_processes()
     expect(survivors == [], "no process of the build's uid survives the build, its daemon included", survivors)

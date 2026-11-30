@@ -6,7 +6,7 @@ defmodule Compendium.OCI.Client do
   High-level OCI Distribution client for Compendium.
 
   Provides the pull and push operations that integrate with the local
-  component registry.
+  entry registry, in the entry's OCI layout (`Compendium.OCI.Manifest`).
   """
 
   require Logger
@@ -20,24 +20,30 @@ defmodule Compendium.OCI.Client do
   # ============================================================================
 
   @doc """
-  Pull a component from an OCI registry.
+  Pull an entry from an OCI registry.
 
   Flow:
-  1. Parse OCI ref → GET manifest → parse descriptors
+  1. Parse OCI ref (its repository `<namespace>/<kind>/<name>`) → GET
+     manifest → read its entry layers (`Compendium.OCI.Manifest.entry_layers/1`),
+     whose content layer's kind must be the repository's letter
   2. Check cache (skip download if all blobs cached and digest matches)
-  3. Download config blob (cyfr-manifest.json) + WASM layer blob
-  4. Extract to local component directory
-  5. Register via Registry with source: "oci"
-  6. Return component metadata
+  3. Download the config blob (cyfr-manifest.json), the content layer
+     and, for a reagent, its WIT folder; a README and source tree when
+     the manifest carries them. The functions layer is not read: the
+     registration derives a reagent's functions from its component and
+     WIT folder, as every registration does
+  4. Register via Registry with source: "oci", which holds the config's
+     blocks to the kind
+  5. Return the entry's metadata
 
   ## Parameters
 
   - `ctx` - User context
-  - `oci_ref` - OCI reference string (e.g., "registry.cyfr.run/cyfr/reagents/data-processor:1.2.0")
+  - `oci_ref` - OCI reference string (e.g., "registry.cyfr.run/alice/r/weather:1.2.0")
 
   ## Returns
 
-  - `{:ok, result}` with component metadata and digest
+  - `{:ok, result}` with the entry's metadata and digest
   - `{:error, reason}` on failure
 
   `claim:` in `opts` — a provisioning claim and the member slot it was
@@ -56,13 +62,13 @@ defmodule Compendium.OCI.Client do
          :ok <- refuse_local_namespace(component_ref),
          {:ok, manifest_json, manifest_digest, manifest_opts} <- fetch_manifest(ctx, ref),
          {:ok, parsed} <- Manifest.parse(manifest_json),
-         {:ok, content_layer} <- Manifest.content_layer(parsed),
-         config_digest = parsed.config["digest"],
-         content_digest = content_layer["digest"],
-         {:ok, config_bytes} <- fetch_blob(ctx, ref, config_digest),
-         {:ok, content_bytes} <- fetch_blob(ctx, ref, content_digest),
-         {:ok, readme_bytes} <- maybe_fetch_layer(ctx, ref, parsed, &Manifest.readme_layer/1),
-         {:ok, source_bytes} <- maybe_fetch_layer(ctx, ref, parsed, &Manifest.source_layer/1),
+         {:ok, layers} <- Manifest.entry_layers(parsed),
+         :ok <- same_kind(component_ref, layers.kind),
+         {:ok, config_bytes} <- fetch_blob(ctx, ref, parsed.config["digest"]),
+         {:ok, content_bytes} <- fetch_blob(ctx, ref, layers.content["digest"]),
+         {:ok, wit_bytes} <- fetch_wit(ctx, ref, layers.wit),
+         {:ok, readme_bytes} <- maybe_fetch_layer(ctx, ref, layers.readme),
+         {:ok, source_bytes} <- maybe_fetch_layer(ctx, ref, layers.source),
          {:ok, cyfr_manifest} <- parse_config(config_bytes),
          {:ok, component_ref} <- pinned_version(component_ref, ref, cyfr_manifest),
          # The digest fetch_manifest answered is the one the pull stores,
@@ -70,13 +76,15 @@ defmodule Compendium.OCI.Client do
          # checked against exactly that manifest, never the tag, which may
          # have moved since.
          {:ok, sig_meta} <- verify_signature(ref, manifest_digest),
-         # README and src/ ride the same unit commit as the artifact and
-         # the manifest sentinel: one unit, one outcome — a local write
-         # failure fails the pull and rolls the unit back, and the DB row
-         # is minted only after the unit is whole. An optional layer the
-         # registry does not hold is skipped (maybe_fetch_layer above).
+         # The WIT folder, README and src/ ride the same unit commit as the
+         # artifact and the manifest sentinel: one unit, one outcome — a
+         # local write failure fails the pull and rolls the unit back, and
+         # the DB row is minted only after the unit is whole. An optional
+         # layer the registry does not hold is skipped (maybe_fetch_layer
+         # above); a reagent's WIT folder is not optional.
+         {:ok, wit_files} <- wit_unit_files(wit_bytes),
          {:ok, source_files} <- source_unit_files(source_bytes),
-         unit_files = source_files ++ readme_unit_files(readme_bytes),
+         unit_files = wit_files ++ source_files ++ readme_unit_files(readme_bytes),
          {:ok, component} <-
            store_component(
              {ctx, Keyword.take(opts, [:claim])},
@@ -95,11 +103,11 @@ defmodule Compendium.OCI.Client do
 
       result = %{
         status: "pulled",
-        component_ref: Prima.ComponentRef.to_string(component_ref),
+        entry_ref: Prima.ComponentRef.to_string(component_ref),
         digest: component.digest,
         manifest_digest: manifest_digest,
         size: component.size,
-        type: component.component_type,
+        kind: component.kind,
         source: Compendium.Source.oci()
       }
 
@@ -141,32 +149,50 @@ defmodule Compendium.OCI.Client do
 
   # Pulled code holds zero authority, and `local` is the highest-trust
   # namespace: the tree the scanner indexes, where the seed bundle shows
-  # through the overlay. So no remote pull may mint a component there,
-  # whatever the ref looks like on the way in — `local/formulas/foo:1.0` and
-  # `registry.example/local/formulas/foo:1.0` both resolve to the `local`
+  # through the overlay. So no remote pull may mint an entry there,
+  # whatever the ref looks like on the way in — `local/r/foo:1.0` and
+  # `registry.example/local/r/foo:1.0` both resolve to the `local`
   # namespace and both are refused here, at the one point every pull passes
   # through.
   defp refuse_local_namespace(%Prima.ComponentRef{namespace: namespace}),
     do: Compendium.NamespacePolicy.refuse_remote_ingress(namespace)
+
+  # The manifest's content layer is the entry's kind, and the repository
+  # it was pulled from names one too: a tincture's bundle under `/r/`, or
+  # a reagent's component under `/t/`, is refused before a blob is read.
+  defp same_kind(%Prima.ComponentRef{kind: kind}, kind), do: :ok
+
+  defp same_kind(%Prima.ComponentRef{kind: kind}, content_kind) do
+    {:error,
+     "the manifest's content is a #{kind_word(content_kind)}'s, and its repository " <>
+       "names a #{kind_word(kind)} (#{kind}/)"}
+  end
+
+  defp kind_word("r"), do: "reagent"
+  defp kind_word("t"), do: "tincture"
 
   # ============================================================================
   # Push
   # ============================================================================
 
   @doc """
-  Push a component to an OCI registry.
+  Push an entry to an OCI registry, in the entry's layout
+  (`Compendium.OCI.Manifest`).
 
   Flow:
-  1. Read local component (WASM + cyfr-manifest.json)
+  1. Read the local entry: its content (a reagent's component, a
+     tincture's tree as tar+gzip), a reagent's functions document and WIT
+     folder, and its cyfr-manifest.json
   2. Check blob existence (skip upload if present)
-  3. Upload WASM blob, then config blob
+  3. Upload the content, a reagent's functions and WIT folder, the config
+     and any README and source tree
   4. Build + PUT OCI manifest with tag
   5. Return OCI reference and digest
 
   ## Parameters
 
   - `ctx` - User context
-  - `component_ref` - CYFR component reference string
+  - `component_ref` - The entry's reference, pinned to a version
   - `registry` - Target registry hostname (e.g., "registry.cyfr.run")
 
   ## Returns
@@ -226,10 +252,12 @@ defmodule Compendium.OCI.Client do
 
     with {:ok, component} <- get_local_component(ctx, cref),
          {:ok, content_bytes} <- get_component_content(ctx, component),
+         {:ok, described} <- described_layers(ctx, component),
          {:ok, config_json} <- get_full_config(ctx, publisher, cref),
          {:ok, oci_ref} <- Reference.from_component_ref(push_cref, registry),
          {:ok, _content_digest} <-
-           Blob.upload(ctx, oci_ref, content_bytes, Manifest.wasm_media_type(cref.type)),
+           Blob.upload(ctx, oci_ref, content_bytes, Manifest.content_media_type(cref.kind)),
+         :ok <- upload_described(ctx, oci_ref, described),
          {:ok, _config_digest} <-
            Blob.upload(ctx, oci_ref, config_json, Manifest.config_media_type()),
          readme_result = get_readme_bytes(ctx, cref),
@@ -240,26 +268,65 @@ defmodule Compendium.OCI.Client do
            Manifest.build_annotations(%{
              name: cref.name,
              version: cref.version,
-             type: cref.type,
-             publisher: publisher,
              description: component[:description],
-             license: component[:license],
-             category: component[:category]
+             license: component[:license]
            }),
-         layer_opts = build_layer_opts(readme_result, source_result),
+         layer_opts = described ++ build_layer_opts(readme_result, source_result),
          {:ok, manifest_json, _config_digest, _content_digest} <-
-           Manifest.build(config_json, content_bytes, cref.type, annotations, layer_opts),
+           Manifest.build(config_json, content_bytes, cref.kind, annotations, layer_opts),
          {:ok, manifest_digest} <- push_manifest(ctx, oci_ref, manifest_json) do
       {:ok,
        %{
          status: "pushed",
          oci_reference: Reference.to_string(oci_ref),
-         component_ref: component_ref_str,
+         entry_ref: component_ref_str,
          manifest_digest: manifest_digest,
          registry: registry
        }}
     end
   end
+
+  # A reagent's functions document and WIT folder, the two layers that
+  # describe it; a tincture has neither.
+  defp described_layers(_ctx, %{kind: "t"}), do: {:ok, []}
+
+  defp described_layers(ctx, %{kind: "r"} = component) do
+    wit_dir =
+      Compendium.ComponentPath.wit_dir(component.publisher, component.name, component.version)
+
+    with {:ok, functions} <- Jason.encode(component.functions) do
+      case collect_arca_files(ctx, wit_dir, wit_dir) do
+        [] ->
+          {:error, "#{component.name}@#{component.version} has no WIT folder to publish"}
+
+        files ->
+          case Compendium.Archive.create_tar_gz(tar_entries(files)) do
+            {:ok, wit} -> {:ok, [functions_bytes: functions, wit_bytes: wit]}
+            :none -> {:error, "Failed to create the WIT folder's archive"}
+          end
+      end
+    end
+  end
+
+  defp upload_described(ctx, oci_ref, described) do
+    [
+      {described[:functions_bytes], Manifest.functions_media_type()},
+      {described[:wit_bytes], Manifest.wit_media_type()}
+    ]
+    |> Enum.reduce_while(:ok, fn
+      {nil, _media_type}, :ok ->
+        {:cont, :ok}
+
+      {bytes, media_type}, :ok ->
+        case Blob.upload(ctx, oci_ref, bytes, media_type) do
+          {:ok, _digest} -> {:cont, :ok}
+          {:error, _} = err -> {:halt, err}
+        end
+    end)
+  end
+
+  defp tar_entries(files),
+    do: Enum.map(files, fn {rel, content} -> {String.to_charlist(rel), content} end)
 
   defp pushed({:ok, _pushed} = ok, _component_ref_str, _registry), do: ok
 
@@ -592,14 +659,11 @@ defmodule Compendium.OCI.Client do
     metadata = %{
       name: component_ref.name,
       version: component_ref.version,
-      type: component_ref.type,
       publisher: component_ref.namespace,
-      description:
-        cyfr_manifest["description"] || parsed.annotations["org.opencontainers.image.description"],
+      description: cyfr_manifest["description"] || "",
       tags: cyfr_manifest["tags"] || [],
-      category: cyfr_manifest["category"] || parsed.annotations["dev.cyfr.component.category"],
-      license:
-        cyfr_manifest["license"] || parsed.annotations["org.opencontainers.image.licenses"],
+      category: cyfr_manifest["category"],
+      license: cyfr_manifest["license"],
       manifest: config_bytes,
       signature_verified: sig_meta[:verified] || false,
       signer_identity: sig_meta[:identity],
@@ -609,9 +673,9 @@ defmodule Compendium.OCI.Client do
     # origin: :remote marks these publishes as carrying registry-sourced
     # content, so Registry refuses the local namespace even if a future ref
     # shape slips past refuse_local_namespace/1. The registry records how
-    # the bytes arrived: pulled — "oci", whatever the type.
-    case component_ref.type do
-      "tincture" ->
+    # the bytes arrived: pulled — "oci", whatever the kind.
+    case component_ref.kind do
+      "t" ->
         Registry.publish_tincture_archive(
           ctx,
           content_bytes,
@@ -619,7 +683,7 @@ defmodule Compendium.OCI.Client do
           [allow_overwrite: true, origin: :remote, unit_files: unit_files] ++ claim
         )
 
-      _wasm_type ->
+      "r" ->
         Registry.publish_bytes(
           ctx,
           content_bytes,
@@ -634,15 +698,15 @@ defmodule Compendium.OCI.Client do
   end
 
   defp get_local_component(ctx, cref) do
-    case Registry.get(ctx, cref.name, cref.version, cref.namespace, cref.type) do
+    case Registry.get(ctx, cref.name, cref.version, cref.namespace, cref.kind) do
       {:ok, component} ->
         {:ok, component}
 
       {:error, :not_found} ->
-        {:error, "Component not found locally: #{Prima.ComponentRef.to_string(cref)}"}
+        {:error, "Entry not found locally: #{Prima.ComponentRef.to_string(cref)}"}
 
       {:error, reason} ->
-        {:error, "Component lookup failed: #{failure_text(reason)}"}
+        {:error, "Entry lookup failed: #{failure_text(reason)}"}
     end
   end
 
@@ -651,7 +715,7 @@ defmodule Compendium.OCI.Client do
 
     case Registry.get_blob(ctx, digest) do
       {:ok, bytes} -> {:ok, bytes}
-      {:error, _} -> {:error, "Failed to read WASM blob for digest: #{digest}"}
+      {:error, _} -> {:error, "Failed to read the reagent's component for digest: #{digest}"}
     end
   end
 
@@ -659,12 +723,7 @@ defmodule Compendium.OCI.Client do
     publisher = Compendium.ComponentPath.normalize_publisher(component[:publisher])
 
     version_dir =
-      Compendium.ComponentPath.version_dir(
-        "tincture",
-        publisher,
-        component[:name],
-        component[:version]
-      )
+      Compendium.ComponentPath.version_dir("t", publisher, component[:name], component[:version])
 
     entries = collect_arca_files(ctx, version_dir, version_dir)
 
@@ -673,12 +732,7 @@ defmodule Compendium.OCI.Client do
         {:error, "Tincture directory is empty or not found"}
 
       _ ->
-        tar_entries =
-          Enum.map(entries, fn {rel, content} ->
-            {String.to_charlist(rel), content}
-          end)
-
-        case Compendium.Archive.create_tar_gz(tar_entries) do
+        case Compendium.Archive.create_tar_gz(tar_entries(entries)) do
           {:ok, archive} -> {:ok, archive}
           :none -> {:error, "Failed to create tincture archive"}
         end
@@ -686,29 +740,30 @@ defmodule Compendium.OCI.Client do
   end
 
   defp get_component_content(ctx, component) do
-    case component[:component_type] do
-      "tincture" -> get_tincture_archive(ctx, component)
-      _wasm_type -> get_wasm_bytes(ctx, component)
+    case component.kind do
+      "t" -> get_tincture_archive(ctx, component)
+      "r" -> get_wasm_bytes(ctx, component)
     end
   end
 
-  # Read the full cyfr-manifest.json from the component's filesystem
+  # Read the full cyfr-manifest.json from the entry's filesystem
   # directory. Every creation path writes it (scaffold, register, pull,
   # tincture publish, fork), so a missing or unreadable manifest fails the
   # push — synthesizing a config from the DB row would publish a second
   # identity for the same artifact, and a transient storage error would do
-  # so silently.
+  # so silently. Its name, version and publisher are written as the
+  # repository and tag the push names.
   defp get_full_config(ctx, publisher, cref) do
     manifest_path =
-      Compendium.ComponentPath.manifest_path(cref.type, cref.namespace, cref.name, cref.version)
+      Compendium.ComponentPath.manifest_path(cref.kind, cref.namespace, cref.name, cref.version)
 
     with {:ok, content} <- Arca.get(Sanctum.Context.actor(ctx), manifest_path),
          {:ok, manifest} <- Jason.decode(content),
          updated =
            manifest
-           |> Map.delete("id")
            |> Map.put("publisher", publisher)
-           |> Map.put("name", cref.name),
+           |> Map.put("name", cref.name)
+           |> Map.put("version", cref.version),
          {:ok, json} <- Jason.encode(updated) do
       {:ok, json}
     else
@@ -718,11 +773,11 @@ defmodule Compendium.OCI.Client do
     end
   end
 
-  # Read README.md from the component's filesystem directory.
+  # Read README.md from the entry's filesystem directory.
   defp get_readme_bytes(ctx, cref) do
     readme_path =
       Compendium.ComponentPath.file_path(
-        cref.type,
+        cref.kind,
         cref.namespace,
         cref.name,
         cref.version,
@@ -735,27 +790,15 @@ defmodule Compendium.OCI.Client do
     end
   end
 
-  # Create a gzipped tarball of the src/ directory from the component's filesystem.
+  # Create a gzipped tarball of the src/ directory from the entry's filesystem.
   defp get_source_tarball(ctx, cref) do
     src_dir =
-      Compendium.ComponentPath.version_dir(
-        cref.type,
-        cref.namespace,
-        cref.name,
-        cref.version
-      ) ++ ["src"]
+      Compendium.ComponentPath.version_dir(cref.kind, cref.namespace, cref.name, cref.version) ++
+        ["src"]
 
     case collect_arca_files(ctx, src_dir, src_dir) do
-      [] ->
-        :none
-
-      entries ->
-        tar_entries =
-          Enum.map(entries, fn {rel_path, content} ->
-            {String.to_charlist(rel_path), content}
-          end)
-
-        Compendium.Archive.create_tar_gz(tar_entries)
+      [] -> :none
+      entries -> Compendium.Archive.create_tar_gz(tar_entries(entries))
     end
   end
 
@@ -832,15 +875,16 @@ defmodule Compendium.OCI.Client do
   # Private: Optional Layer Fetch + Store
   # ============================================================================
 
-  # Fetch an optional layer if present in the manifest.
-  # extractor_fn is a function like &Manifest.readme_layer/1 that returns {:ok, layer} | :none
+  # Fetch an optional layer (a README, a source tree) when the manifest
+  # carries one (`Compendium.OCI.Manifest.entry_layers/1`'s descriptor).
   #
   # Only an absent layer is `{:ok, nil}`: none in the manifest, or the
   # registry's 404 for its blob once the caller's entitlement stands. A
   # credential, entitlement or transport failure fails the pull.
-  defp maybe_fetch_layer(ctx, ref, parsed, extractor_fn) do
-    with {:ok, layer} <- extractor_fn.(parsed),
-         {:ok, credential} <- Transport.credential_key(ctx, ref),
+  defp maybe_fetch_layer(_ctx, _ref, nil), do: {:ok, nil}
+
+  defp maybe_fetch_layer(ctx, ref, layer) do
+    with {:ok, credential} <- Transport.credential_key(ctx, ref),
          :ok <- entitled(ctx, ref, credential) do
       case fetch_blob(ctx, ref, layer["digest"]) do
         {:error, %Errors{reason: :not_found, status: 404}} ->
@@ -850,10 +894,73 @@ defmodule Compendium.OCI.Client do
         fetched ->
           fetched
       end
-    else
-      :none -> {:ok, nil}
-      {:error, _} = refused -> refused
     end
+  end
+
+  # A reagent's WIT folder is not optional: its blob is fetched as the
+  # content's is, and a tincture has none.
+  defp fetch_wit(_ctx, _ref, nil), do: {:ok, nil}
+  defp fetch_wit(ctx, ref, layer), do: fetch_blob(ctx, ref, layer["digest"])
+
+  # A reagent's WIT folder layer, as unit files under `wit/`: its `.wit`
+  # files at safe relative paths, inflated under the same ceiling as the
+  # source layer. Unlike the source layer, a WIT layer that does not
+  # inflate or unpack fails the pull, since it describes the reagent.
+  defp wit_unit_files(nil), do: {:ok, []}
+
+  defp wit_unit_files(wit_bytes) do
+    ceiling = Registry.tincture_max_decompressed_bytes()
+
+    with {:ok, tar_binary} <- inflate_layer(wit_bytes, ceiling, "WIT"),
+         {:ok, entries} <- unpack_layer(tar_binary, "WIT") do
+      wit = Compendium.ComponentPath.wit_name()
+
+      Enum.reduce_while(entries, {:ok, []}, fn {segments, content}, {:ok, acc} ->
+        cond do
+          not String.ends_with?(List.last(segments), ".wit") ->
+            {:cont, {:ok, acc}}
+
+          Prima.PathSafety.validate_segments(segments) != :ok ->
+            {:halt, {:error, "The WIT layer names an unsafe path: #{Enum.join(segments, "/")}"}}
+
+          true ->
+            {:cont, {:ok, [{[wit | segments], content} | acc]}}
+        end
+      end)
+      |> case do
+        {:ok, files} -> {:ok, Enum.reverse(files)}
+        {:error, _} = refused -> refused
+      end
+    end
+  end
+
+  defp inflate_layer(bytes, ceiling, what) do
+    case Compendium.Archive.gunzip_bounded(bytes, ceiling) do
+      {:ok, tar_binary} ->
+        {:ok, tar_binary}
+
+      {:error, :too_large} ->
+        {:error,
+         {:invalid_argument,
+          "#{what} layer decompresses beyond the allowed limit (#{ceiling} bytes)"}}
+
+      {:error, _reason} ->
+        {:error, "The #{what} layer is not a gzip archive"}
+    end
+  end
+
+  defp unpack_layer(tar_binary, what) do
+    # arca:bypass-ok=D — `[:memory]` extraction does no filesystem I/O at
+    # all; tagged because the gate matches the call, not the option.
+    case :erl_tar.extract({:binary, tar_binary}, [:memory]) do
+      {:ok, entries} ->
+        {:ok, for({name, content} <- entries, do: {String.split(to_string(name), "/"), content})}
+
+      {:error, _reason} ->
+        {:error, "The #{what} layer is not a tar archive"}
+    end
+  rescue
+    _ -> {:error, "The #{what} layer is not a tar archive"}
   end
 
   # The optional src/ layer, as relative unit files for the commit. Its
@@ -916,9 +1023,9 @@ defmodule Compendium.OCI.Client do
   defp readme_unit_files(readme_bytes), do: [{["README.md"], readme_bytes}]
 
   # Push tokens are opaque (no embedded publisher name), so the destination
-  # namespace is resolved before pushing. A component developed under the
+  # namespace is resolved before pushing. An entry developed under the
   # reserved `local` namespace is published under the caller's claimed personal
-  # namespace (`c:local.foo:0.1.0` -> `c:alice.foo:0.1.0`). An explicit,
+  # namespace (`r:local.foo:0.1.0` -> `r:alice.foo:0.1.0`). An explicit,
   # non-local namespace in the ref (a publisher membership) is used as-is.
   defp resolve_push_publisher(cref, registry, %Context{} = ctx) do
     # local (and its blank-namespace normalization — ComponentPath's one

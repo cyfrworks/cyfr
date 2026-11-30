@@ -28,23 +28,24 @@ const vectorFile = "locus_builds.json"
 // service's side reads. listener, counted and invalid_lines are read by
 // the listener's and the client's tests, and log's cases by the log's.
 type vectors struct {
-	Version           int               `json:"version"`
-	Domain            string            `json:"domain"`
-	Service           string            `json:"service"`
-	Label             string            `json:"label"`
-	AuthHeader        string            `json:"auth_header"`
-	WindowMs          int64             `json:"window_ms"`
-	Routes            map[string]string `json:"routes"`
-	Statuses          map[string]int    `json:"statuses"`
-	Bounds            map[string]int64  `json:"bounds"`
-	Languages         []string          `json:"languages"`
-	LanguageFor       map[string]string `json:"language_for"`
-	Stages            []string          `json:"stages"`
-	ComponentWasm     string            `json:"component_wasm"`
-	ComponentLockfile string            `json:"component_lockfile"`
-	KeyHex            string            `json:"key_hex"`
-	RequestKeyHex     string            `json:"request_key_hex"`
-	KeyText           struct {
+	Version         int               `json:"version"`
+	Domain          string            `json:"domain"`
+	Service         string            `json:"service"`
+	Label           string            `json:"label"`
+	AuthHeader      string            `json:"auth_header"`
+	WindowMs        int64             `json:"window_ms"`
+	Routes          map[string]string `json:"routes"`
+	Statuses        map[string]int    `json:"statuses"`
+	Bounds          map[string]int64  `json:"bounds"`
+	Languages       []string          `json:"languages"`
+	LanguageFor     map[string]string `json:"language_for"`
+	Stages          []string          `json:"stages"`
+	ReagentWasm     string            `json:"reagent_wasm"`
+	ReagentLockfile string            `json:"reagent_lockfile"`
+	ReagentWit      string            `json:"reagent_wit"`
+	KeyHex          string            `json:"key_hex"`
+	RequestKeyHex   string            `json:"request_key_hex"`
+	KeyText         struct {
 		Valid   []string `json:"valid"`
 		Invalid []string `json:"invalid"`
 	} `json:"key_text"`
@@ -140,9 +141,9 @@ type lines struct {
 		Bytes string `json:"bytes"`
 		Body  string `json:"body"`
 	} `json:"output"`
-	ComponentResult resultLine `json:"component_result"`
-	TinctureResult  resultLine `json:"tincture_result"`
-	Health          struct {
+	ReagentResult  resultLine `json:"reagent_result"`
+	TinctureResult resultLine `json:"tincture_result"`
+	Health         struct {
 		Toolchains map[string]struct {
 			Available   bool   `json:"available"`
 			Command     string `json:"command"`
@@ -305,8 +306,9 @@ func TestTheProtocolsDataIsTheVectors(t *testing.T) {
 		t.Errorf("languages %v, pairs %v, stages %v; the vector's %v, %v, %v",
 			languages, languageFor, stages, v.Languages, v.LanguageFor, v.Stages)
 	}
-	if ComponentWasm != v.ComponentWasm || ComponentLockfile != v.ComponentLockfile {
-		t.Errorf("outputs %q and %q; the vector's %q and %q", ComponentWasm, ComponentLockfile, v.ComponentWasm, v.ComponentLockfile)
+	if ReagentWasm != v.ReagentWasm || ReagentLockfile != v.ReagentLockfile || ReagentWit != v.ReagentWit {
+		t.Errorf("outputs %q, %q and %q/; the vector's %q, %q and %q/", ReagentWasm, ReagentLockfile, ReagentWit,
+			v.ReagentWasm, v.ReagentLockfile, v.ReagentWit)
 	}
 }
 
@@ -710,7 +712,7 @@ func TestEveryLineIsWrittenAsItsBody(t *testing.T) {
 	got, err = EncodeOutput(l.Output.Path, l.Output.Seq, chunk)
 	check("output", got, err, l.Output.Body)
 
-	for name, r := range map[string]resultLine{"component_result": l.ComponentResult, "tincture_result": l.TinctureResult} {
+	for name, r := range map[string]resultLine{"reagent_result": l.ReagentResult, "tincture_result": l.TinctureResult} {
 		got, err = EncodeResult(r.Language, r.TargetType, outputsOf(r.Outputs))
 		check(name, got, err, r.Body)
 	}

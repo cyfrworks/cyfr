@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors pinning Prima.BuilderProtocol, the wire between CYFR's build client and the builds service, and the service's side of it (Locus.BuilderService until the swap, then Go's builds role: apps/locus/keeper/internal/wire/builderprotocol and pathsafety from B1, its listener from B3). Every reader derives the request key from the service key over the label (key_text are the texts a key is read from, Prima.MacEnvelope.decode_root/1), reproduces the request's canonical string, MAC and header, refuses every header under auth_rejected with its reason at its instant and verifies every header under auth_accepted at its instant to its ts and nonce, the header first and its body after it. Each reader runs every case of the sections it reads; none is one language's alone. Requests: request_reads are bodies each read to its fields (a deadline as its integer, any size, none cut; a request of more than four sources by sources_count and the sha256 of each path, a zero byte and its bytes, in the paths' byte order, one after another); invalid_requests are bodies each refused with its error, the refusal the service answers it with (class, reason, status) and the answer's line, its sentence cut as the service cuts one (log's sentences); invalid_health_requests the same of the health operation's body. health_request is the health operation's body as CYFR writes it, and also_read bodies it reads as well: a version given twice is its first, so 4 then 3 reads and 3 then 4 (invalid_health_requests) is refused. A body is read in this order: its size; a JSON object; its version, which is only the integer 4 (a positive integer of any size is named as the mismatch's client, anything else as null); exactly its members, an unknown member (one it does not take) before a missing one (one it lacks), an unknown one named the lesser in byte order of their names, a missing one the first in the shape's order; a member given twice is its first, on this wire as Prima's reader reads it, and neither end refuses one (CYFR's strict reading of a repeated member is its web layer's body parser, not this wire's); then athanor_id (1 to 256 bytes of printable ASCII without spaces), language, target_type, their pairing, resolve, deadline, sources: a list of 1 to 512 entries, every entry's members, path (Prima.PathSafety's relative paths) and name in the list's order, then every base64's text against the encoded bound, before any is decoded, then each decoded in order against the decoded bound. Past 32 members Prima names one of them in its map's order, which no other reader spells: the case unknown_past_32_members pins the kind and the names it lacks (unknown) and Go names the lesser at every size. Lines: lines are every line and refusal read to its fields and written back to its body, and every stream under streams read to its outputs and diagnostics or to the error named, reading nothing after its first terminal line (a stream that ends in a refusal keeps nothing); no terminal line carries diagnostics, a stream's diagnostics are its progress lines, each `stage: message`. invalid_lines are lines a reader refuses with the error named. writes are what each encoder writes of its input, its line's body (or for one past 4,096 bytes its bytes and sha256) or the error it refuses it with and that error's sentence: progress (stage, message), output (path, seq, and chunk, the base64 of its bytes), result (language, target_type, outputs), refusal (class, reason as the line carries it) and health (toolchains). In an input, a text given as an object {\"base64\": b} is the bytes b holds, which are no UTF-8, and one given as {\"synthesize\": s} is the text s makes. listener are requests met over HTTP, in order on one connection, by a service holding this file's key at the request's ts, with no toolchain on its PATH (a request that reads within its budget is answered unavailable for the rust toolchain; a keyless case holds no key): each request's method and path, its header (signed: under the request key at ts plus ts_offset_ms, with the case's one nonce, over the body; none; twice, the signed header two times; text, header_text; v2, the signed header at version token v2; other_key, signed under the backends request key), its body (text, or size bytes of x) sent whole, chunked, with tamper appended after it was signed, or not at all under a declared content_length; before_body, whether the answer comes before the body is sent (the body is then sent once the answer came, on a connection that stays open); its status, its answer's line (null for a health line) and whether the answer closes the connection. A connection that stays open after a case's last request then answers a health request. A deadline's budget is the time to it from the request's ts or the service's ceiling, whichever is less, and one of no time left is timeout with nothing placed. log is a build's log as the service makes it from what the build writes (Locus.Diagnostics): each case's lines admitted to one budget, each charged as its progress line with its newline, a message whose bytes are no UTF-8 replaced (one U+FFFD for each maximal invalid subpart), a message past piece_bytes sent in pieces cut between characters, the build's own (output) lines held to the log's bound less reserve_bytes behind one line cut_message, the builder's other lines kept from the reserve; its admitted lines (or their count and the sha256 of the lines joined by newlines) and the bytes charged; sentences are texts as a refusal's sentence, cut between characters within the line bound and never empty. paths are relative paths each safe (null) or refused with Prima.PathSafety's refusal, checked in its order: absolute; then, empty segments dropped, more than 32 segments, more than 1,024 bytes; then each segment: a dot segment, a null byte, a backslash, encoded dots (the segment percent-decoded until it changes no more is a dot segment or holds .. between separators, the pattern's end also matching before a final newline), more than 240 bytes. counted is what one build is granted in the builds role's count (Locus.Builder.held_bytes/0) and its parts. A synthesize entry is a large text made by one grammar: template with each @@, in order, replaced by its fill's item written times times joined by joiner, {n} in the item replaced by its count from 1, an item itself text or a template with fills; sha256 is the SHA-256 of the text made, which every reader checks before it uses it. Under invalid_requests and request_reads it is a request's body; under invalid_lines a line; under streams the stream's lines joined by newlines. File contents under fields and outputs are base64 of the bytes.",
+  "comment": "The vectors pinning Prima.BuilderProtocol, the wire between CYFR's build client and the builds service, and the service's side of it (Locus.BuilderService until the swap, then Go's builds role: apps/locus/keeper/internal/wire/builderprotocol and pathsafety from B1, its listener from B3). Every reader derives the request key from the service key over the label (key_text are the texts a key is read from, Prima.MacEnvelope.decode_root/1), reproduces the request's canonical string, MAC and header, refuses every header under auth_rejected with its reason at its instant and verifies every header under auth_accepted at its instant to its ts and nonce, the header first and its body after it. Each reader runs every case of the sections it reads; none is one language's alone. Requests: request_reads are bodies each read to its fields (a deadline as its integer, any size, none cut; a request of more than four sources by sources_count and the sha256 of each path, a zero byte and its bytes, in the paths' byte order, one after another); invalid_requests are bodies each refused with its error, the refusal the service answers it with (class, reason, status) and the answer's line, its sentence cut as the service cuts one (log's sentences); invalid_health_requests the same of the health operation's body. health_request is the health operation's body as CYFR writes it, and also_read bodies it reads as well: a version given twice is its first, so 4 then 3 reads and 3 then 4 (invalid_health_requests) is refused. A body is read in this order: its size; a JSON object; its version, which is only the integer 4 (a positive integer of any size is named as the mismatch's client, anything else as null); exactly its members, an unknown member (one it does not take) before a missing one (one it lacks), an unknown one named the lesser in byte order of their names, a missing one the first in the shape's order; a member given twice is its first, on this wire as Prima's reader reads it, and neither end refuses one (CYFR's strict reading of a repeated member is its web layer's body parser, not this wire's); then athanor_id (1 to 256 bytes of printable ASCII without spaces), language, target_type, their pairing, resolve, deadline, sources: a list of 1 to 512 entries, every entry's members, path (Prima.PathSafety's relative paths) and name in the list's order, then every base64's text against the encoded bound, before any is decoded, then each decoded in order against the decoded bound. Past 32 members Prima names one of them in its map's order, which no other reader spells: the case unknown_past_32_members pins the kind and the names it lacks (unknown) and Go names the lesser at every size. Lines: lines are every line and refusal read to its fields and written back to its body, and every stream under streams read to its outputs and diagnostics or to the error named, reading nothing after its first terminal line (a stream that ends in a refusal keeps nothing); no terminal line carries diagnostics, a stream's diagnostics are its progress lines, each `stage: message`. invalid_lines are lines a reader refuses with the error named. writes are what each encoder writes of its input, its line's body (or for one past 4,096 bytes its bytes and sha256) or the error it refuses it with and that error's sentence: progress (stage, message), output (path, seq, and chunk, the base64 of its bytes), result (language, target_type, outputs), refusal (class, reason as the line carries it) and health (toolchains). In an input, a text given as an object {\"base64\": b} is the bytes b holds, which are no UTF-8, and one given as {\"synthesize\": s} is the text s makes. listener are requests met over HTTP, in order on one connection, by a service holding this file's key at the request's ts, with no toolchain on its PATH (a request that reads within its budget is answered unavailable for the rust toolchain; a keyless case holds no key): each request's method and path, its header (signed: under the request key at ts plus ts_offset_ms, with the case's one nonce, over the body; none; twice, the signed header two times; text, header_text; v2, the signed header at version token v2; other_key, signed under the backends request key), its body (text, or size bytes of x) sent whole, chunked, with tamper appended after it was signed, or not at all under a declared content_length; before_body, whether the answer comes before the body is sent (the body is then sent once the answer came, on a connection that stays open); its status, its answer's line (null for a health line) and whether the answer closes the connection. A connection that stays open after a case's last request then answers a health request. A deadline's budget is the time to it from the request's ts or the service's ceiling, whichever is less, and one of no time left is timeout with nothing placed. log is a build's log as the service makes it from what the build writes (Locus.Diagnostics): each case's lines admitted to one budget, each charged as its progress line with its newline, a message whose bytes are no UTF-8 replaced (one U+FFFD for each maximal invalid subpart), a message past piece_bytes sent in pieces cut between characters, the build's own (output) lines held to the log's bound less reserve_bytes behind one line cut_message, the builder's other lines kept from the reserve; its admitted lines (or their count and the sha256 of the lines joined by newlines) and the bytes charged; sentences are texts as a refusal's sentence, cut between characters within the line bound and never empty. paths are relative paths each safe (null) or refused with Prima.PathSafety's refusal, checked in its order: absolute; then, empty segments dropped, more than 32 segments, more than 1,024 bytes; then each segment: a dot segment, a null byte, a backslash, encoded dots (the segment percent-decoded until it changes no more is a dot segment or holds .. between separators, the pattern's end also matching before a final newline), more than 240 bytes. counted is what one build is granted in the builds role's count (Locus.Builder.held_bytes/0) and its parts. A synthesize entry is a large text made by one grammar: template with each @@, in order, replaced by its fill's item written times times joined by joiner, {n} in the item replaced by its count from 1, an item itself text or a template with fills; sha256 is the SHA-256 of the text made, which every reader checks before it uses it. Under invalid_requests and request_reads it is a request's body; under invalid_lines a line; under streams the stream's lines joined by newlines. File contents under fields and outputs are base64 of the bytes. A reagent build's result names reagent_wasm, at most reagent_lockfile, and its WIT files, each a path that begins with reagent_wit and a slash and ends .wit, and nothing else: any other path, or no reagent_wasm, is outputs' invalid_field; a tincture's names any files.",
   "version": 4,
   "domain": "cyfr-locus/v1",
   "service": "builds",
@@ -49,8 +49,9 @@
     "validating",
     "output"
   ],
-  "component_wasm": "component.wasm",
-  "component_lockfile": "Cargo.lock",
+  "reagent_wasm": "reagent.wasm",
+  "reagent_lockfile": "Cargo.lock",
+  "reagent_wit": "wit",
   "key_hex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
   "request_key_hex": "2cda800d855dedca853262563a53b0c60b860bf31e06cd5d171148f71a369ccf",
   "backends_key_hex": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
@@ -101,24 +102,29 @@
       "body": "{\"message\":\"Compiling reagent (rust)...\",\"stage\":\"compiling\",\"type\":\"progress\",\"version\":4}"
     },
     "output": {
-      "body": "{\"bytes\":\"AGFzbQ0AAQA=\",\"path\":\"component.wasm\",\"seq\":1,\"type\":\"output\",\"version\":4}",
+      "body": "{\"bytes\":\"AGFzbQ0AAQA=\",\"path\":\"reagent.wasm\",\"seq\":1,\"type\":\"output\",\"version\":4}",
       "bytes": "AGFzbQ0AAQA=",
-      "path": "component.wasm",
+      "path": "reagent.wasm",
       "seq": 1
     },
-    "component_result": {
-      "body": "{\"language\":\"rust\",\"outputs\":[{\"digest\":\"sha256:24eaf3439a60c96764c4f2c92a0a81b52bd4fe5d5b91f090184a0f6486b1bf29\",\"path\":\"component.wasm\",\"size\":8},{\"digest\":\"sha256:18276eb479682b0431f7b5c781d001e854dd19816ce4863ac38f6dfa71b2ece5\",\"path\":\"Cargo.lock\",\"size\":62}],\"target_type\":\"reagent\",\"type\":\"result\",\"version\":4}",
+    "reagent_result": {
+      "body": "{\"language\":\"rust\",\"outputs\":[{\"digest\":\"sha256:24eaf3439a60c96764c4f2c92a0a81b52bd4fe5d5b91f090184a0f6486b1bf29\",\"path\":\"reagent.wasm\",\"size\":8},{\"digest\":\"sha256:18276eb479682b0431f7b5c781d001e854dd19816ce4863ac38f6dfa71b2ece5\",\"path\":\"Cargo.lock\",\"size\":62},{\"digest\":\"sha256:c3c41e821c156ac4b206ab34b72b2e974d1eca82bc236bc271a4600813f45491\",\"path\":\"wit/greet.wit\",\"size\":153}],\"target_type\":\"reagent\",\"type\":\"result\",\"version\":4}",
       "language": "rust",
       "outputs": [
         {
           "digest": "sha256:24eaf3439a60c96764c4f2c92a0a81b52bd4fe5d5b91f090184a0f6486b1bf29",
-          "path": "component.wasm",
+          "path": "reagent.wasm",
           "size": 8
         },
         {
           "digest": "sha256:18276eb479682b0431f7b5c781d001e854dd19816ce4863ac38f6dfa71b2ece5",
           "path": "Cargo.lock",
           "size": 62
+        },
+        {
+          "digest": "sha256:c3c41e821c156ac4b206ab34b72b2e974d1eca82bc236bc271a4600813f45491",
+          "path": "wit/greet.wit",
+          "size": 153
         }
       ],
       "target_type": "reagent"
@@ -295,16 +301,31 @@
         ],
         "lines": [
           "{\"message\":\"Compiling reagent (rust)...\",\"stage\":\"compiling\",\"type\":\"progress\",\"version\":4}",
-          "{\"bytes\":\"AGFzbQ0AAQA=\",\"path\":\"component.wasm\",\"seq\":1,\"type\":\"output\",\"version\":4}",
+          "{\"bytes\":\"AGFzbQ0AAQA=\",\"path\":\"reagent.wasm\",\"seq\":1,\"type\":\"output\",\"version\":4}",
           "{\"bytes\":\"IyBUaGlzIGZpbGUgaXMgYXV0b21hdGljYWxseSBAZw==\",\"path\":\"Cargo.lock\",\"seq\":2,\"type\":\"output\",\"version\":4}",
           "{\"message\":\"Finished `release` profile [optimized] target(s) in 4.20s\",\"stage\":\"output\",\"type\":\"progress\",\"version\":4}",
           "{\"bytes\":\"ZW5lcmF0ZWQgYnkgQ2FyZ28uCnZlcnNpb24gPSA0Cg==\",\"path\":\"Cargo.lock\",\"seq\":3,\"type\":\"output\",\"version\":4}",
-          "{\"language\":\"rust\",\"outputs\":[{\"digest\":\"sha256:24eaf3439a60c96764c4f2c92a0a81b52bd4fe5d5b91f090184a0f6486b1bf29\",\"path\":\"component.wasm\",\"size\":8},{\"digest\":\"sha256:18276eb479682b0431f7b5c781d001e854dd19816ce4863ac38f6dfa71b2ece5\",\"path\":\"Cargo.lock\",\"size\":62}],\"target_type\":\"reagent\",\"type\":\"result\",\"version\":4}"
+          "{\"language\":\"rust\",\"outputs\":[{\"digest\":\"sha256:24eaf3439a60c96764c4f2c92a0a81b52bd4fe5d5b91f090184a0f6486b1bf29\",\"path\":\"reagent.wasm\",\"size\":8},{\"digest\":\"sha256:18276eb479682b0431f7b5c781d001e854dd19816ce4863ac38f6dfa71b2ece5\",\"path\":\"Cargo.lock\",\"size\":62}],\"target_type\":\"reagent\",\"type\":\"result\",\"version\":4}"
         ],
-        "name": "component",
+        "name": "reagent",
         "outputs": {
           "Cargo.lock": "IyBUaGlzIGZpbGUgaXMgYXV0b21hdGljYWxseSBAZ2VuZXJhdGVkIGJ5IENhcmdvLgp2ZXJzaW9uID0gNAo=",
-          "component.wasm": "AGFzbQ0AAQA="
+          "reagent.wasm": "AGFzbQ0AAQA="
+        }
+      },
+      {
+        "diagnostics": [],
+        "lines": [
+          "{\"bytes\":\"AGFzbQ0AAQA=\",\"path\":\"reagent.wasm\",\"seq\":1,\"type\":\"output\",\"version\":4}",
+          "{\"bytes\":\"cGFja2FnZSBsb2NhbDpncmVldEAwLjEuMDsKCmludGVyZmFjZSBhcGkgewogIGdyZWV0OiBmdW5jKG5hbWU6IHN0cmluZykgLT4gc3RyaW5nOwp9Cgp3b3JsZCBncmVldGVyIHsKICBpbmNsdWRlIGN5ZnI6aG9zdC9yZWFnZW50QDEuMC4wOwogIGV4cG9ydCBhcGk7Cn0K\",\"path\":\"wit/greet.wit\",\"seq\":2,\"type\":\"output\",\"version\":4}",
+          "{\"bytes\":\"cGFja2FnZSBjeWZyOmhvc3RAMS4wLjA7Cg==\",\"path\":\"wit/deps/cyfr-host/host.wit\",\"seq\":3,\"type\":\"output\",\"version\":4}",
+          "{\"language\":\"rust\",\"outputs\":[{\"digest\":\"sha256:24eaf3439a60c96764c4f2c92a0a81b52bd4fe5d5b91f090184a0f6486b1bf29\",\"path\":\"reagent.wasm\",\"size\":8},{\"digest\":\"sha256:c3c41e821c156ac4b206ab34b72b2e974d1eca82bc236bc271a4600813f45491\",\"path\":\"wit/greet.wit\",\"size\":153},{\"digest\":\"sha256:b8dbc6b3602e5eb2ce89b91b9a9246d5d86d70e2db24318cac1b96ee3bf74905\",\"path\":\"wit/deps/cyfr-host/host.wit\",\"size\":25}],\"target_type\":\"reagent\",\"type\":\"result\",\"version\":4}"
+        ],
+        "name": "reagent_with_wit",
+        "outputs": {
+          "reagent.wasm": "AGFzbQ0AAQA=",
+          "wit/deps/cyfr-host/host.wit": "cGFja2FnZSBjeWZyOmhvc3RAMS4wLjA7Cg==",
+          "wit/greet.wit": "cGFja2FnZSBsb2NhbDpncmVldEAwLjEuMDsKCmludGVyZmFjZSBhcGkgewogIGdyZWV0OiBmdW5jKG5hbWU6IHN0cmluZykgLT4gc3RyaW5nOwp9Cgp3b3JsZCBncmVldGVyIHsKICBpbmNsdWRlIGN5ZnI6aG9zdC9yZWFnZW50QDEuMC4wOwogIGV4cG9ydCBhcGk7Cn0K"
         }
       },
       {
@@ -1539,12 +1560,22 @@
     {
       "body": "{\"language\":\"rust\",\"outputs\":[{\"digest\":\"sha256:18276eb479682b0431f7b5c781d001e854dd19816ce4863ac38f6dfa71b2ece5\",\"path\":\"Cargo.lock\",\"size\":62}],\"target_type\":\"reagent\",\"type\":\"result\",\"version\":4}",
       "error": "invalid_field",
-      "name": "component_without_wasm"
+      "name": "reagent_without_wasm"
     },
     {
-      "body": "{\"language\":\"rust\",\"outputs\":[{\"digest\":\"sha256:24eaf3439a60c96764c4f2c92a0a81b52bd4fe5d5b91f090184a0f6486b1bf29\",\"path\":\"component.wasm\",\"size\":8},{\"digest\":\"sha256:18276eb479682b0431f7b5c781d001e854dd19816ce4863ac38f6dfa71b2ece5\",\"path\":\"Cargo.lock\",\"size\":62},{\"digest\":\"sha256:8ccc5c58c884830f5dd13ea08c1de3885548832145af86dd5d9cd2ccc260bb78\",\"path\":\"assets/app.js\",\"size\":23}],\"target_type\":\"reagent\",\"type\":\"result\",\"version\":4}",
+      "body": "{\"language\":\"rust\",\"outputs\":[{\"digest\":\"sha256:24eaf3439a60c96764c4f2c92a0a81b52bd4fe5d5b91f090184a0f6486b1bf29\",\"path\":\"reagent.wasm\",\"size\":8},{\"digest\":\"sha256:18276eb479682b0431f7b5c781d001e854dd19816ce4863ac38f6dfa71b2ece5\",\"path\":\"Cargo.lock\",\"size\":62},{\"digest\":\"sha256:8ccc5c58c884830f5dd13ea08c1de3885548832145af86dd5d9cd2ccc260bb78\",\"path\":\"assets/app.js\",\"size\":23}],\"target_type\":\"reagent\",\"type\":\"result\",\"version\":4}",
       "error": "invalid_field",
-      "name": "component_with_extra_output"
+      "name": "reagent_with_extra_output"
+    },
+    {
+      "body": "{\"language\":\"rust\",\"outputs\":[{\"digest\":\"sha256:24eaf3439a60c96764c4f2c92a0a81b52bd4fe5d5b91f090184a0f6486b1bf29\",\"path\":\"reagent.wasm\",\"size\":8},{\"digest\":\"sha256:c3c41e821c156ac4b206ab34b72b2e974d1eca82bc236bc271a4600813f45491\",\"path\":\"wit/greet.wit\",\"size\":153},{\"digest\":\"sha256:e032e857a2a53d3eadfc4564121320e04ab421b17628d2508f07ed5ce39155db\",\"path\":\"wit/README.md\",\"size\":8}],\"target_type\":\"reagent\",\"type\":\"result\",\"version\":4}",
+      "error": "invalid_field",
+      "name": "reagent_with_another_file_under_wit"
+    },
+    {
+      "body": "{\"language\":\"rust\",\"outputs\":[{\"digest\":\"sha256:24eaf3439a60c96764c4f2c92a0a81b52bd4fe5d5b91f090184a0f6486b1bf29\",\"path\":\"reagent.wasm\",\"size\":8},{\"digest\":\"sha256:c3c41e821c156ac4b206ab34b72b2e974d1eca82bc236bc271a4600813f45491\",\"path\":\"src/wit/greet.wit\",\"size\":153}],\"target_type\":\"reagent\",\"type\":\"result\",\"version\":4}",
+      "error": "invalid_field",
+      "name": "reagent_with_a_wit_file_outside_wit"
     },
     {
       "body": "{\"class\":\"malformed\",\"diagnostics\":[],\"reason\":\"sources[1].base64 is not of the form this message takes\",\"type\":\"refusal\",\"version\":4}",
@@ -1692,8 +1723,8 @@
             "times": 261615
           }
         ],
-        "sha256": "e4de962a3ea1ce7a61d44c1fd8e83d7b61f4ca9eb2e7b270517a7c0a3745cd79",
-        "template": "{\"bytes\":\"@@AA==\",\"path\":\"component.wasm\",\"seq\":1,\"type\":\"output\",\"version\":4}"
+        "sha256": "e91fc0483b5ae2e243cbf9a7d61c403be8de700d86aad2fb15c498bc1c8e1f2d",
+        "template": "{\"bytes\":\"@@AA==\",\"path\":\"reagent.wasm\",\"seq\":1,\"type\":\"output\",\"version\":4}"
       }
     },
     {
@@ -2427,17 +2458,17 @@
       "sentence": "message is not of the form this message takes"
     },
     {
-      "body": "{\"bytes\":\"AA==\",\"path\":\"component.wasm\",\"seq\":67108864,\"type\":\"output\",\"version\":4}",
+      "body": "{\"bytes\":\"AA==\",\"path\":\"reagent.wasm\",\"seq\":67108864,\"type\":\"output\",\"version\":4}",
       "input": {
         "chunk": "AA==",
-        "path": "component.wasm",
+        "path": "reagent.wasm",
         "seq": 67108864
       },
       "line": "output",
       "name": "output_at_the_largest_seq"
     },
     {
-      "bytes": 1046532,
+      "bytes": 1046530,
       "input": {
         "chunk": {
           "synthesize": {
@@ -2452,12 +2483,12 @@
             "template": "@@"
           }
         },
-        "path": "component.wasm",
+        "path": "reagent.wasm",
         "seq": 1
       },
       "line": "output",
       "name": "output_chunk_at_its_bound",
-      "sha256": "6a0ea85e9e50371c5f8b1b66921547b8a084e7a5e2729ff988fe2507ff19f95f"
+      "sha256": "048b65686e63c32e46f6d22272d541270e9667f3c83026ebd165800e842b0fef"
     },
     {
       "body": "{\"bytes\":\"AA==\",\"path\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"seq\":1,\"type\":\"output\",\"version\":4}",
@@ -2589,7 +2620,7 @@
         "outputs": [
           {
             "digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "path": "component.wasm",
+            "path": "reagent.wasm",
             "size": 0
           }
         ],
@@ -2606,7 +2637,7 @@
         "outputs": [
           {
             "digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "path": "component.wasm",
+            "path": "reagent.wasm",
             "size": 0
           }
         ],
@@ -2816,7 +2847,7 @@
         "target_type": "reagent"
       },
       "line": "result",
-      "name": "result_component_without_wasm",
+      "name": "result_reagent_without_wasm",
       "sentence": "outputs is not of the form this message takes"
     },
     {
@@ -2826,7 +2857,7 @@
         "outputs": [
           {
             "digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "path": "component.wasm",
+            "path": "reagent.wasm",
             "size": 0
           },
           {
@@ -2838,24 +2869,67 @@
         "target_type": "reagent"
       },
       "line": "result",
-      "name": "result_component_with_another_file",
+      "name": "result_reagent_with_another_file",
       "sentence": "outputs is not of the form this message takes"
     },
     {
-      "body": "{\"language\":\"rust\",\"outputs\":[{\"digest\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"path\":\"component.wasm\",\"size\":0}],\"target_type\":\"reagent\",\"type\":\"result\",\"version\":4}",
+      "body": "{\"language\":\"rust\",\"outputs\":[{\"digest\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"path\":\"reagent.wasm\",\"size\":0}],\"target_type\":\"reagent\",\"type\":\"result\",\"version\":4}",
       "input": {
         "language": "rust",
         "outputs": [
           {
             "digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "path": "component.wasm",
+            "path": "reagent.wasm",
             "size": 0
           }
         ],
         "target_type": "reagent"
       },
       "line": "result",
-      "name": "result_component_wasm_alone"
+      "name": "result_reagent_wasm_alone"
+    },
+    {
+      "body": "{\"language\":\"rust\",\"outputs\":[{\"digest\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"path\":\"reagent.wasm\",\"size\":0},{\"digest\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"path\":\"wit/greet.wit\",\"size\":0}],\"target_type\":\"reagent\",\"type\":\"result\",\"version\":4}",
+      "input": {
+        "language": "rust",
+        "outputs": [
+          {
+            "digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "path": "reagent.wasm",
+            "size": 0
+          },
+          {
+            "digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "path": "wit/greet.wit",
+            "size": 0
+          }
+        ],
+        "target_type": "reagent"
+      },
+      "line": "result",
+      "name": "result_reagent_with_wit"
+    },
+    {
+      "error": "invalid_field",
+      "input": {
+        "language": "rust",
+        "outputs": [
+          {
+            "digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "path": "reagent.wasm",
+            "size": 0
+          },
+          {
+            "digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "path": "wit/greet.txt",
+            "size": 0
+          }
+        ],
+        "target_type": "reagent"
+      },
+      "line": "result",
+      "name": "result_reagent_with_another_file_under_wit",
+      "sentence": "outputs is not of the form this message takes"
     },
     {
       "error": "invalid_field",
@@ -3230,7 +3304,7 @@
         "target_type": "reagent"
       },
       "line": "result",
-      "name": "result_entries_before_component",
+      "name": "result_entries_before_the_reagent_rule",
       "sentence": "outputs[0].digest is not of the form this message takes"
     },
     {
@@ -4163,7 +4237,7 @@
       },
       {
         "admitted_lines": 35,
-        "admitted_sha256": "c132e1a6feceaf4c7f468ae13b6ad326dc4f7d4934ae4b185ccaf12704075792",
+        "admitted_sha256": "d1134ee41119b9649b948a0f2d010408daf67199f754f2cc573a9f19a82e2b71",
         "charged": 1982271,
         "lines": [
           {
@@ -4715,7 +4789,7 @@
             "stage": "output"
           },
           {
-            "message": "component.wasm is not a component",
+            "message": "reagent.wasm fails the validation",
             "stage": "validating"
           }
         ],

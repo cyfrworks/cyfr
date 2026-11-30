@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Refuse changes inside a seed component version that already ships: scripts/ci/seed-guard.sh BASE
+# Refuse changes inside a seed entry version that already ships: scripts/ci/seed-guard.sh BASE
 #
 # A shipped version directory (the first six segments of a path under
-# seed/components) is immutable between BASE and HEAD. A file in it that
-# is modified (M) or changes type (T, such as a file replaced by a
-# symlink) is refused; so is a file deleted from a version that HEAD still
+# seed/entries: seed/entries/<publisher>/<kind>/<name>/<version>) is
+# immutable between BASE and HEAD. A file in it that is modified (M) or
+# changes type (T, such as a file replaced by a symlink) is refused; so is a file deleted from a version that HEAD still
 # has, and a file added to a version that BASE already had. A whole new
 # version passes, and so does retiring a whole version.
 #
@@ -35,8 +35,8 @@ base=$(git rev-parse --verify --quiet --end-of-options "$1^{commit}") || {
 }
 
 # A diff of a tree that is not there is empty; refuse it.
-if [ -z "$(git ls-tree -r --name-only HEAD -- seed/components | head -n 1)" ]; then
-  echo "::error::seed/components holds no tracked file — the check would compare nothing" >&2
+if [ -z "$(git ls-tree -r --name-only HEAD -- seed/entries | head -n 1)" ]; then
+  echo "::error::seed/entries holds no tracked file — the check would compare nothing" >&2
   exit 1
 fi
 
@@ -93,13 +93,13 @@ classify() {
 # paired with a deletion elsewhere would read as R and escape the M rule.
 # -z keeps a name git would otherwise quote (any byte outside ASCII) from
 # reaching the version-directory lookups in its quoted form.
-bad=$(git -c core.quotePath=false diff --no-renames --name-status -z "$base" HEAD -- 'seed/components/**' | classify) || {
+bad=$(git -c core.quotePath=false diff --no-renames --name-status -z "$base" HEAD -- 'seed/entries/**' | classify) || {
   echo "seed-guard: git diff $base HEAD failed" >&2
   exit 1
 }
 
 if [ -n "$bad" ]; then
-  echo "::error::files changed inside existing seed/components version directories — ship a new version instead" >&2
+  echo "::error::files changed inside existing seed/entries version directories — ship a new version instead" >&2
   printf '%s\n' "$bad" >&2
   exit 1
 fi

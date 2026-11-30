@@ -73,7 +73,7 @@ defmodule Emissary.MCP.RouterTenancyTest do
       ctx = make_context(false)
 
       for action <- ~w(list search inspect categories setup_plan) do
-        assert refused?(Router.dispatch(ctx, tool_call_msg("component", action))),
+        assert refused?(Router.dispatch(ctx, tool_call_msg("entry", action))),
                "component.#{action} answered an anonymous caller"
       end
     end
@@ -110,7 +110,7 @@ defmodule Emissary.MCP.RouterTenancyTest do
                "registry.#{action} refused a signed-in person ahead of the claim"
       end
 
-      for {tool, action} <- [{"aqua", "list"}, {"component", "list"}, {"registry", "whoami"}] do
+      for {tool, action} <- [{"aqua", "list"}, {"entry", "list"}, {"registry", "whoami"}] do
         assert refused?(Router.dispatch(ctx, tool_call_msg(tool, action))),
                "#{tool}.#{action} answered a session ahead of its claim"
       end
@@ -121,7 +121,7 @@ defmodule Emissary.MCP.RouterTenancyTest do
     test "reaches component browsing" do
       ctx = make_context(true)
 
-      refute refused?(Router.dispatch(ctx, tool_call_msg("component", "list")))
+      refute refused?(Router.dispatch(ctx, tool_call_msg("entry", "list")))
     end
   end
 end

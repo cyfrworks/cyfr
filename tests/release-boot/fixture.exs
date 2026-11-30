@@ -127,7 +127,7 @@
 #       1.0.0) opens under, since a tincture's declaration is never its
 #       grant. As the shell asks for a grant only for a version that does
 #       not open, a VERSION that opens under the person's grant already is
-#       left as it is. A plan the components projection cannot answer yet
+#       left as it is. A plan the entries projection cannot answer yet
 #       is asked again, for up to ten seconds. The fixture fails unless the
 #       frame open's own read (`Compendium.tincture_grant_revision/2`)
 #       finds the grant for VERSION after. Answers the head's revision and
@@ -490,8 +490,8 @@ fn args ->
 
   # Returns once no fill holds the context's athanor. The sign-in takes
   # the athanor's claim before it answers and fills it in the background,
-  # copying the shipped units into `components/`; while a unit's move is
-  # pending, every read of the components projection behind
+  # copying the shipped units into `entries/`; while a unit's move is
+  # pending, every read of the entries projection behind
   # `Compendium.ProjectionReconciler.await/2` answers
   # `:projection_unavailable`, and the `/t/` route answers 503. The fill
   # ends in a write to the athanor's row, which announces `:athanor_changed`
@@ -848,12 +848,12 @@ fn args ->
     ["tincture", user_id, dir, name, visibility] when visibility in ["public", "private"] ->
       ctx = person_ctx.(user_id)
       actor = Sanctum.Context.actor(ctx)
-      unit = ["components", "tinctures", "local", name, "1.0.0"]
+      unit = Prima.ComponentPath.version_dir("t", "local", name, "1.0.0")
       :ok = fill_settled.(ctx)
 
       # One commit of the whole unit, its row and its revision, as a
       # local build lands one (`Arca.Overlay.commit_unit/4`): a plain write
-      # under `components/` needs a unit already committed there.
+      # under `entries/` needs a unit already committed there.
       files =
         for file <- Path.wildcard(Path.join(dir, "**/*"), match_dot: false),
             File.regular?(file),
@@ -861,14 +861,14 @@ fn args ->
 
       {:ok, _written} = Arca.Overlay.commit_unit(actor, unit, {:files, files}, cap: :exempt)
 
-      {:ok, component} = Compendium.Registry.register_from_arca(ctx, unit, force: true)
+      {:ok, entry} = Compendium.Registry.register_from_arca(ctx, unit, force: true)
 
-      ref = Prima.ComponentRef.build("tincture", "local", name)
+      ref = Prima.ComponentRef.build("t", "local", name)
       {:ok, profiles} = Arca.ConsentStorage.profiles(actor, ref)
       public? = Enum.any?(profiles, &(&1.kind == :public and &1.status == :active))
 
-      # The release refuses the consent walk's first step here, the plan:
-      # `{:unavailable, "Components"}`, because the components projection
+      # The release refuses the consent walk's first step here, the plan,
+      # as unavailable, because the entries projection
       # is still behind the units the sign-in's seeding just copied
       # (`Compendium.ProjectionReconciler`'s read barrier answers
       # `:projection_unavailable` and never waits). So the profile the walk
@@ -883,7 +883,7 @@ fn args ->
           Arca.Test.Writers.put_profile(%{
             id: "prof_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower),
             athanor_id: ctx.athanor_id,
-            source_ref: "tincture:local.#{name}",
+            source_ref: ref,
             kind: "public",
             label: "public",
             status: "active"
@@ -909,16 +909,16 @@ fn args ->
       answer.(%{
         name: name,
         path: Prima.TinctureUrl.path(segment.(ctx.athanor_id), "local", name),
-        component: is_map(component) and Map.get(component, :id)
+        entry: is_map(entry) and Map.get(entry, :id)
       })
 
     ["grant", token, name | version] when length(version) <= 1 ->
       {:ok, console} = Sanctum.Caller.establish({:session, token}, entry: here)
       ctx = %{console | origin: :interactive}
-      ref = "tincture:local." <> name
+      ref = "t:local." <> name
       pinned = ref <> ":" <> List.first(version, "1.0.0")
 
-      # The components projection may still be behind the unit the proof
+      # The entries projection may still be behind the unit the proof
       # just wrote, which the plan and the open's read answer as unavailable
       # rather than waiting: each is asked again, for up to ten seconds.
       settled = fn ask ->

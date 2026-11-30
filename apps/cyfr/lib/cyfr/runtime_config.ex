@@ -542,8 +542,10 @@ defmodule Cyfr.RuntimeConfig do
   and the address this member is reached at: `CYFR_HOST_API_BIND`, an IPv4
   or IPv6 address (default `127.0.0.1`), `CYFR_HOST_API_PORT`, a port from
   1 to 65535 (default 4300), and `CYFR_HOST_API_URL`, the base URL a
-  worker service reaches this member's host API at. Set-or-default: a set
-  value that is none of those is an error naming it.
+  worker service reaches this member's host API at, read as
+  `Prima.WorkerWire.host_url/1` reads it: a worker calls CYFR over IPv4
+  alone, so its host is a name or an IPv4 address, never an IPv6 literal.
+  Set-or-default: a set value that is none of those is an error naming it.
 
   `CYFR_HOST_API_URL` has no default, because a member cannot discover the
   name a worker reaches it by: a bind address says which interfaces it
@@ -568,15 +570,15 @@ defmodule Cyfr.RuntimeConfig do
   defp host_api_url(nil), do: {:ok, nil}
 
   defp host_api_url(text) do
-    case Prima.WorkerWire.base_url(text) do
+    case Prima.WorkerWire.host_url(text) do
       {:ok, url} ->
         {:ok, url}
 
       :error ->
         {:error,
-         "CYFR_HOST_API_URL=#{inspect(text)} is not an http or https URL with a host and " <>
-           "no path (the address a worker service reaches this server's host API at, such " <>
-           "as http://cyfr:4300)."}
+         "CYFR_HOST_API_URL=#{inspect(text)} is not an http or https URL with a host name or " <>
+           "IPv4 address and no path (the address a worker service reaches this server's " <>
+           "host API at, such as http://cyfr:4300)."}
     end
   end
 

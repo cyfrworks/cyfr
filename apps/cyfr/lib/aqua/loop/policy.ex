@@ -19,16 +19,16 @@ defmodule Aqua.Loop.Policy do
     3. **Run.** Every offered call runs. A crew member's access is its
        harness's own setting (`Opus.Brain`), never a step here.
 
-  A launch is refused when its reference names no component, and a
+  A launch is refused when its reference names no entry, and a
   launch naming an account (`connection`) has it
   resolved first (`launch_account/2`), as account names compare: the
-  entry the launched app's own profile binds under that name, and the
+  vault entry the launched reagent's own profile binds under that name, and the
   name as the binding stores it. A name the profile does not bind ends
   the call as setup required. A launch that runs is decided `{:run,
   decided}`: the call and its account, which `Aqua.Launch` holds the run
   to as it dispatches (`t:Aqua.Launch.decided/0`).
-  It pins no grant: the grant the app roots at when it runs decides its
-  sends, and a component with none is answered `consent_required` by the
+  It pins no grant: the grant the reagent roots at when it runs decides its
+  sends, and a reagent with none is answered `consent_required` by the
   gate.
 
   `answer_of/1` says what a call's answer is to the model that asked:
@@ -52,8 +52,8 @@ defmodule Aqua.Loop.Policy do
 
   @typedoc """
   What a call does: run, a launch with what its decision read; be denied
-  or refused, with a sentence; or, for a launch naming an account its app's profile does not bind, end the turn
-  as setup required, naming the app, its credential need (nil: the one
+  or refused, with a sentence; or, for a launch naming an account its reagent's profile does not bind, end the turn
+  as setup required, naming the reagent, its credential need (nil: the one
   need, or one no binding tells) and the account.
   """
   @type decision ::
@@ -123,11 +123,11 @@ defmodule Aqua.Loop.Policy do
     end
   end
 
-  # A launch is refused when it names no component.
+  # A launch is refused when it names no entry.
   defp offered(%Call{kind: :launch, target: reference} = call, opts) do
-    if component_ref?(reference),
+    if entry_ref?(reference),
       do: launch(call, opts),
-      else: {:refuse, "#{inspect(reference)} is not a component reference"}
+      else: {:refuse, "#{inspect(reference)} is not an entry's reference, as r:local.x"}
   end
 
   defp offered(%Call{}, _opts), do: :run
@@ -194,7 +194,7 @@ defmodule Aqua.Loop.Policy do
   defp concurrent?(%{call: {:ok, %Call{} = call}}), do: overlap(call) == :concurrent
   defp concurrent?(_item), do: false
 
-  defp component_ref?(reference), do: match?({:ok, _}, Prima.ComponentRef.parse(reference))
+  defp entry_ref?(reference), do: match?({:ok, _}, Prima.ComponentRef.parse(reference))
 
   # The account a launch names, resolved as its decision binds it; nil
   # for one naming none.
@@ -303,7 +303,7 @@ defmodule Aqua.Loop.Policy do
   hand carries its child's read threads, as its completion result
   carries them (`child_threads/1`; a hand's failure names none, and the
   loop reads its child's row). Any other call carries none here: a
-  launched component's join where its step closes.
+  launched reagent's join where its step closes.
   """
   @spec threads_of(Call.t(), term(), Sanctum.Context.t()) :: [String.t()]
   def threads_of(%Call{kind: :hand}, result, _ctx) do

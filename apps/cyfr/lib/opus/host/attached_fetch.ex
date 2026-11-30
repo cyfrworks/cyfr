@@ -7,7 +7,7 @@ defmodule Opus.Host.AttachedFetch do
   connection: `attached_fetch` (`c:Prima.HostAPI.attached_fetch/3`). The
   guest keeps its request; CYFR attaches the credential the connection's
   need is bound to, makes the request itself and answers a stream of
-  sealed frames, so no component, runner or worker service ever holds
+  sealed frames, so no reagent, runner or worker service ever holds
   the credential.
 
   `Opus.Host` verifies the call and reads its args
@@ -21,7 +21,7 @@ defmodule Opus.Host.AttachedFetch do
     1. the connection is granted: the running node's manifest, read
        through `Opus.Admission.inspect_component/2` at the attempt's
        pinned reference and held to the node's trusted digest (at a root
-       the digest its activation graph pins, at a child its component's
+       the digest its activation graph pins, at a child its reagent's
        release digest), declares the connection as an `api_key`, `oauth`
        or `bundle` need with an attach rule; that rule is the one the
        edge's default vault resource attaches by; and no other credential
@@ -426,7 +426,7 @@ defmodule Opus.Host.AttachedFetch do
         execution_id: caller.execution_id,
         attempt: caller.attempt,
         fence: caller.fence,
-        component_ref: chain.component_ref,
+        entry_ref: chain.component_ref,
         consent_id: chain.authority.consent_id,
         runner: caller.runner,
         service: caller.service,
@@ -465,12 +465,11 @@ defmodule Opus.Host.AttachedFetch do
   defp refuse(type, message, event), do: {:refused, type, message, event}
 
   # The same record the pin writes for its own refusals, attributed to the
-  # attempt's component in its guest context.
+  # attempt's reagent, by its reference, in its guest context.
   defp record(chain, event, message) do
     Sanctum.Policy.Enforcement.record(%{
       ctx: chain.ctx,
-      component_ref: chain.component_ref,
-      component_type: :catalyst,
+      entry_ref: chain.component_ref,
       event_type: event,
       decision: :denied,
       decision_reason: "attached: " <> message

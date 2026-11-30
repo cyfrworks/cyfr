@@ -15,7 +15,7 @@ defmodule Sanctum.Consent.CommitDigestTest do
     invoke_mode: :open_inert
   }
 
-  @node "reagent:local.weather"
+  @node "r:local.weather"
 
   @binding %{
     need: "source",
@@ -25,8 +25,8 @@ defmodule Sanctum.Consent.CommitDigestTest do
   }
 
   @selection %{
-    from: "reagent:local.src",
-    dep: "catalyst:local.claude",
+    from: "r:local.src",
+    dep: "r:local.claude",
     label: "default",
     binding_digest: "sha256:sel-1"
   }
@@ -366,14 +366,14 @@ defmodule Sanctum.Consent.CommitDigestTest do
 
   describe "selections" do
     test "from is part of the digest" do
-      other = %{@selection | from: "reagent:local.other"}
+      other = %{@selection | from: "r:local.other"}
 
       assert digest!(Map.put(@base, :selections, [@selection])) !=
                digest!(Map.put(@base, :selections, [other]))
     end
 
     test "the same dep may be selected once per from" do
-      second = %{@selection | from: "reagent:local.other"}
+      second = %{@selection | from: "r:local.other"}
 
       assert {:ok, _} =
                CommitDigest.compute(Map.put(@base, :selections, [@selection, second]))
@@ -415,7 +415,7 @@ defmodule Sanctum.Consent.CommitDigestTest do
           Map.put(
             @base,
             :subset,
-            Map.merge(@narrowing, %{"reagent:local.other" => %{"egress" => %{}}})
+            Map.merge(@narrowing, %{"r:local.other" => %{"egress" => %{}}})
           )
         )
 
@@ -464,7 +464,7 @@ defmodule Sanctum.Consent.CommitDigestTest do
 
     test "malformed narrowings are refused" do
       for {subset, fragment} <- [
-            {%{"reagent:local.x:1.0.0" => %{}}, "name-level"},
+            {%{"r:local.x:1.0.0" => %{}}, "name-level"},
             {%{"not a ref" => %{}}, "name-level"},
             {%{@node => []}, "record"},
             {%{@node => %{"egress" => %{"ports" => ["443"]}}}, "egress narrows only"},

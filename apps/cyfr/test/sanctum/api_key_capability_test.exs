@@ -144,8 +144,8 @@ defmodule Sanctum.ApiKeyCapabilityTest do
       key_ctx = %{ctx | auth_method: :api_key}
 
       # Stage as the automation would: plan + preview are open to keys.
-      {:ok, plan} = Plan.plan(key_ctx, %{ref: "reagent:local.cap-walk"})
-      decisions = %{ref: "reagent:local.cap-walk"}
+      {:ok, plan} = Plan.plan(key_ctx, %{ref: "r:local.cap-walk"})
+      decisions = %{ref: "r:local.cap-walk"}
       {:ok, preview} = Commit.preview(key_ctx, decisions)
 
       # The interactive operator mints the capability for THIS digest.
@@ -183,8 +183,8 @@ defmodule Sanctum.ApiKeyCapabilityTest do
       publish!(ctx, "cap-wrong")
       key_ctx = %{ctx | auth_method: :api_key}
 
-      {:ok, plan} = Plan.plan(key_ctx, %{ref: "reagent:local.cap-wrong"})
-      decisions = %{ref: "reagent:local.cap-wrong"}
+      {:ok, plan} = Plan.plan(key_ctx, %{ref: "r:local.cap-wrong"})
+      decisions = %{ref: "r:local.cap-wrong"}
       {:ok, preview} = Commit.preview(key_ctx, decisions)
 
       assert {:error, :capability_digest_mismatch} =
@@ -205,8 +205,8 @@ defmodule Sanctum.ApiKeyCapabilityTest do
       publish!(ctx, "cap-override")
       key_ctx = %{ctx | auth_method: :api_key}
 
-      {:ok, plan} = Plan.plan(key_ctx, %{ref: "reagent:local.cap-override"})
-      decisions = %{ref: "reagent:local.cap-override", override: true}
+      {:ok, plan} = Plan.plan(key_ctx, %{ref: "r:local.cap-override"})
+      decisions = %{ref: "r:local.cap-override", override: true}
       {:ok, preview} = Commit.preview(key_ctx, decisions)
 
       assert {:error, :override_requires_interactive} =

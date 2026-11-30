@@ -1162,7 +1162,7 @@ defmodule Aqua.Tape do
   lineage names (`args["thread_id"]`) whose root is the lineage's root
   execution (`args["root_execution_id"]`), both stamped by the host and
   never by the caller (`Sanctum.Dispatch`). A call with no open turn behind
-  it, such as a component's run started by a key, a webhook or a schedule,
+  it, such as a reagent's run started by a key, a webhook or a schedule,
   answers `{:error, :not_addressable}`.
   """
   @spec calling_turn(Context.t(), map()) :: {:ok, turn()} | {:error, term()}

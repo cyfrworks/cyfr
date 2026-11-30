@@ -3,7 +3,7 @@
 
 defmodule Opus.ChainScopeTest do
   # Cancel, logs and list are chain-scoped for in-chain callers: a running
-  # component reaches its own subtree, never a sibling's execution or the
+  # reagent reaches its own subtree, never a sibling's execution or the
   # operator's. External-plane callers keep the tenant-wide view — members
   # of an athanor are interchangeable there by design.
   use ExUnit.Case, async: false
@@ -20,9 +20,10 @@ defmodule Opus.ChainScopeTest do
   # admission names it (`Opus.Record.inherited_grant/2`).
   # `opts[:authority]` is the authority a root's chain calls under: the
   # root holds its budget's reservation, as every root does.
-  defp record!(ctx, opts) do
+  defp record!(ctx, opts \\ []) do
     {authority, opts} = Keyword.pop(opts, :authority)
-    record = Record.new(ctx, "reagent:local.scoped:1.0.0", %{}, opts)
+    call = %{"function" => "api#run", "args" => %{}}
+    record = Record.new(ctx, "r:local.scoped:1.0.0", call, [function: "api#run"] ++ opts)
     :ok = Record.write_started(ctx, record, inherited(ctx, record) ++ reservation(authority))
     record
   end
@@ -41,7 +42,7 @@ defmodule Opus.ChainScopeTest do
 
   describe "root_execution_id stamping" do
     test "a root stamps itself; a child carries the root", %{ctx: ctx} do
-      root = record!(ctx, component_type: :formula)
+      root = record!(ctx)
       assert root.root_execution_id == root.id
 
       child =
@@ -57,9 +58,9 @@ defmodule Opus.ChainScopeTest do
 
   describe "in-chain scope" do
     setup %{ctx: ctx} do
-      root = record!(ctx, component_type: :formula)
+      root = record!(ctx)
       child = record!(ctx, parent_execution_id: root.id, root_execution_id: root.id)
-      stranger = record!(ctx, component_type: :formula)
+      stranger = record!(ctx)
 
       {:ok, root: root, child: child, stranger: stranger}
     end
@@ -126,8 +127,8 @@ defmodule Opus.ChainScopeTest do
 
   describe "external plane" do
     test "without host-injected lineage the tenant-wide view is unchanged", %{ctx: ctx} do
-      root = record!(ctx, component_type: :formula)
-      stranger = record!(ctx, component_type: :formula)
+      root = record!(ctx)
+      stranger = record!(ctx)
 
       assert {:ok, _} =
                Opus.Provider.handle("execution", ctx, %{
@@ -147,8 +148,8 @@ defmodule Opus.ChainScopeTest do
   describe "lineage cannot be forged" do
     test "a guest-supplied root_execution_id is dropped before dispatch", %{ctx: ctx} do
       authority = authority()
-      root = record!(ctx, component_type: :formula, authority: authority)
-      stranger = record!(ctx, component_type: :formula)
+      root = record!(ctx, authority: authority)
+      stranger = record!(ctx)
 
       # The guest claims the stranger's chain; the host says otherwise.
       # call_in_chain drops the guest's key and re-injects only the
@@ -175,7 +176,7 @@ defmodule Opus.ChainScopeTest do
 
     test "a guest-planed context cannot read execution records at all", %{ctx: ctx} do
       authority = authority()
-      stranger = record!(ctx, component_type: :formula, authority: authority)
+      stranger = record!(ctx, authority: authority)
 
       # Belt to the chain scope's braces: reading a record needs
       # `storage_read`, which the guest plane may not use, so the read is
@@ -198,7 +199,7 @@ defmodule Opus.ChainScopeTest do
   end
 
   defp authority do
-    node = "formula:local.scoper"
+    node = "r:local.scoper"
 
     graph = %{
       "canonical" => "jcs-1",
@@ -248,7 +249,7 @@ defmodule Opus.ChainScopeTest do
                  Opus.Provider.handle(
                    "execution",
                    guest,
-                   %{"action" => unquote(action), "reference" => "reagent:local.x:1.0.0"}
+                   %{"action" => unquote(action), "reference" => "r:local.x:1.0.0"}
                  )
 
         assert message =~ "cannot be invoked in-chain"

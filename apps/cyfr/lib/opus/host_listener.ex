@@ -39,11 +39,16 @@ defmodule Opus.HostListener do
        reports, which name no attempt of their own, the attempt row is
        running at the header's fence and claimed by the runner the header
        names (`Arca.ExecutionAttempts.held?/4`): the runner id is the worker
-       service's, the one it verified before it posted the call. A header
-       naming any other runner, or an attempt no runner holds, is answered
-       as `Host` answers it, `lost` (`unavailable` when the store cannot
-       answer), sealed for the call as any answer is, on a connection the
-       listener closes, and its body is never read.
+       service's, the one it verified before it posted the call. An
+       attempt whose row another write already ended (a cancel, a lapse,
+       its parent's close) under the header's claim, terminal at the
+       header's fence and claimed by the header's runner
+       (`Opus.Attempt.ended?/1`), is answered `ended`, final; a header
+       naming any other runner, or an attempt whose claim is gone, is
+       answered as `Host` answers it, `lost`, and a renewal, which answers
+       each attempt it names, `lost` either way (`unavailable` when the
+       store cannot answer). Each is sealed for the call as any answer is,
+       on a connection the listener closes, and its body is never read.
 
   Each of those is answered on a connection the listener closes, and the
   body is never read. Then:
@@ -313,12 +318,14 @@ defmodule Opus.HostListener do
         :ok
 
       false ->
+        answer = gone(callback, fields)
+
         Logger.warning(
-          "[Opus.HostListener] #{callback} refused: the attempt is not claimed by the " <>
-            "runner the header names"
+          "[Opus.HostListener] #{callback} refused #{answer}: the attempt is not held by " <>
+            "the runner the header names"
         )
 
-        {:answered, fields, :lost}
+        {:answered, fields, answer}
 
       {:error, _reason} ->
         Logger.warning(
@@ -326,6 +333,21 @@ defmodule Opus.HostListener do
         )
 
         {:answered, fields, :unavailable}
+    end
+  end
+
+  # A row another write ended under the header's claim is `ended`, final:
+  # the runner closes that attempt as ended by that write and the rest of
+  # its subtree goes on. Only a claim that is gone is `lost`, which stops
+  # the attempt's work. A renewal answers each attempt it names, so its
+  # own refusal stays `lost`.
+  defp gone(:renew, _fields), do: :lost
+
+  defp gone(_callback, fields) do
+    case Opus.Attempt.ended?(fields) do
+      true -> :ended
+      false -> :lost
+      :unavailable -> :unavailable
     end
   end
 

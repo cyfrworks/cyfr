@@ -6,7 +6,7 @@ sandboxed iframe, written through `canvas.write` on the vanilla template or
 shipped as a tincture page, drawn by the shell and spoken to over the
 SDK. It drives the shipped canvas and the canvases written for the person,
 switched by the shelf's switcher, the chords and a swipe on the shelf; a candle feed the
-page draws itself; an app opened full over a canvas and frozen on a switch;
+page draws itself; a tincture opened full over a canvas and frozen on a switch;
 a hidden canvas that reads and acts on nothing and refreshes when shown
 again; validation that keeps the working version when a candidate is not
 ready or dies, and the fallback after a live crash, its window kept
@@ -88,19 +88,20 @@ token, answers `answer-N.json`.
 
 ## The tinctures and the canvases
 
-- **The shipped canvas** `tincture:local.canvas` (0.6.5), the layout's
-  first canvas, placed under the id `start`: its React page draws the day
-  in one sentence, what needs attention grouped by cause, the recent runs,
-  a launcher for each installed tincture (`button.app` with the name in
-  `.label`) and the schedules, from the bus.
+- **The shipped canvas** `t:local.canvas` (0.7.0, `SHIPPED_CANVAS` in
+  `proof.mjs`), the layout's first canvas, placed under the id `start`:
+  its React page draws the day in one sentence, what needs attention
+  grouped by cause, the recent runs, a launcher for each installed
+  tincture under the heading Tinctures (`LAUNCHERS`; `button.app` with the
+  name in `.label`) and the schedules, from the bus.
 - `canvas-full`: an ordinary tincture, opened full over a canvas from the
   shipped canvas's launcher tile, and on the desk `markets`' window, the
-  sibling frame the `activation` step clicks in. In the hand every app is
-  full over the whole canvas, so `markets` has none there.
+  sibling frame the `activation` step clicks in. In the hand every
+  tincture is full over the whole canvas, so `markets` has none there.
 - `canvas-probe`: a canvas page (`tinctures/canvas-probe/`) that reads the
   feed `candles` and draws its candles as its own SVG, tags each feed event
   it reads with the state the shell last told it (`cyfr.on("state")`),
-  keeps a counter running on a timer, opens an app from its own button,
+  keeps a counter running on a timer, opens a tincture from its own button,
   and offers the `policy` step its page-own requests: a script element
   with a foreign `src`, a fetch its `connect-src` refuses, a peer
   connection to the proof's UDP listener, and a malformed `open` posted
@@ -112,14 +113,14 @@ token, answers `answer-N.json`.
 - `markets`, `measure`, `written`: canvases written with `canvas.write` on
   the vanilla template. `markets` draws the feed `candles` and presses the
   feed's refresh action from a button the person clicks, and asks for the
-  grant of `catalyst:local.grant-target` from another; `measure` is one
+  grant of `r:local.grant-target` from another; `measure` is one
   line the measurement opens; `written` is the canvas `written_canvas`
   writes.
 
 The feed is `candles` (actions `buy`, a run, and `refresh`), bound through
-the console at 60 minutes on the fixture's source `catalyst:local.candles`,
-the suite's catalyst guest, whose answer is no feed envelope, so a fire's
-result is refused.
+the console at 60 minutes to the function `api#run` of the fixture's source
+`r:local.candles`, the suite's reagent guest, whose answer, `{"ran": true}`,
+is outside the feed's result shape, so a fire's result is refused.
 
 ## The steps
 
@@ -148,12 +149,12 @@ received is read once it has handled the verbs the click sent.
 
 | step | what holds, and how it is seen |
 |---|---|
-| `two_canvases` | the switcher lists the shipped canvas (`start`) and a written one (`markets`); the shipped canvas's working version is shown live drawing its launchers, and the written one is validated (its validation frame's `ready`, one), activated (working 0.1.0) and shown live, and the canvas left is frozen |
-| `attention_moves` | the shipped canvas, its runs stream answered with three failures a grant fixes and one unrelated failure, moves Needs attention to the other column when a window is reported over it, and Recent runs, Apps and Schedules stand exactly where they stood; in the hand every section stands in one column |
-| `switch` | the shelf's switcher, `Ctrl+Alt+1` (from markets, whose window on the desk is the active app, which the arrows would tile), `Ctrl+Alt+ArrowLeft` and `Ctrl+Alt+ArrowRight` (at `start`, which has no active app), and a swipe each way along the shelf (a touch swipe in the hand, a pointer drag on the desk) each move the shown canvas, resuming the frame a canvas held; the canvas left is frozen and inert; leftward at the first canvas does nothing, so nothing wraps |
+| `two_canvases` | the switcher lists the shipped canvas (`start`) and a written one (`markets`); the shipped canvas's working version (0.7.0) is shown live drawing its launchers, and the written one is validated (its validation frame's `ready`, one), activated (working 0.1.0) and shown live, and the canvas left is frozen |
+| `attention_moves` | the shipped canvas, its runs stream answered with three failures a grant fixes and one unrelated failure, moves Needs attention to the other column when a window is reported over it, and Recent runs, Tinctures and Schedules stand exactly where they stood; in the hand every section stands in one column |
+| `switch` | the shelf's switcher, `Ctrl+Alt+1` (from markets, whose window on the desk is the active tincture, which the arrows would tile), `Ctrl+Alt+ArrowLeft` and `Ctrl+Alt+ArrowRight` (at `start`, which has no active tincture), and a swipe each way along the shelf (a touch swipe in the hand, a pointer drag on the desk) each move the shown canvas, resuming the frame a canvas held; the canvas left is frozen and inert; leftward at the first canvas does nothing, so nothing wraps |
 | `written_canvas` | a canvas written with `canvas.write` at 0.1.0 is validated in its own frame (ending on `ready`), activated (working 0.1.0, nothing failed) and opened live at that version, drawing its version |
 | `feed_chart` | the feed `candles`' fixed result is drawn by the probe page as six candles at the accepted revision; the observation says the result is fixed and no run executed |
-| `app_over_canvas` | `canvas-full` opens full from a person's click on the shipped canvas's launcher tile (one forwarded `open`), the canvas under it frozen, its box filling the apps' area from the top bar's bottom edge to the shelf's top edge at the area's whole width, its capsule inside it; on a switch the full frame is frozen and inert; switched back it is live again over its canvas, and closing it shows the canvas's same frame live; the click gives the frame the shell's focus; the tile tapped again at once after the close, within the activation's lifespan of that press, opens nothing and says "Tap again in a moment" under it (one `open` received and dropped, the shell holding activation with the frame focused); tapped once more past the lifespan with the shell's focus moved off the frame by a script on the shell while the button is down, it opens nothing and says "Not opened: tap again" (one `open` received and dropped, the shell holding activation with another element its active element) |
+| `app_over_canvas` | `canvas-full` opens full from a person's click on the shipped canvas's launcher tile (one forwarded `open`), the canvas under it frozen, its box filling the frames' area from the top bar's bottom edge to the shelf's top edge at the area's whole width, its capsule inside it; on a switch the full frame is frozen and inert; switched back it is live again over its canvas, and closing it shows the canvas's same frame live; the click gives the frame the shell's focus; the tile tapped again at once after the close, within the activation's lifespan of that press, opens nothing and says "Tap again in a moment" under it (one `open` received and dropped, the shell holding activation with the frame focused); tapped once more past the lifespan with the shell's focus moved off the frame by a script on the shell while the button is down, it opens nothing and says "Not opened: tap again" (one `open` received and dropped, the shell holding activation with another element its active element) |
 | `window_drag` | on the desk, with markets's window shown, nothing stands over the switcher's button; the window (canvas-full) dragged by its title bar behind the shield is drawn where it was dropped, and the layout tool reads it back at a newer revision at that geometry; in the hand no title bar, window or tile is drawn |
 | `tile_narrows` | on the desk, the window's tile control tiles it, and the canvas's frame narrows by the tile's width; in the hand no title bar, window or tile is drawn |
 | `covered_windows` | on the desk, the canvas is told the dragged window's rectangle in its own pixels and nothing else, and nothing once the window is a tile; in the hand it is told nothing covers it |
@@ -162,7 +163,7 @@ received is read once it has handled the verbs the click sent.
 | `validation_failures` | `canvas-broken` 1.0.0 is working; a later version that never becomes ready is recorded `not_ready` at its deadline, and one that dies before ready (the shell's receipt of its validation frame's `failed`) is recorded `died`; each later version reads a stream 1.0.0 does not, so once its validation fails the working version, 1.0.0, opens nothing (the canvas shows its `ungranted` refusal) and the shell's grant prompt asks for 1.0.0 itself; the person confirms it and 1.0.0 opens; neither falls the canvas back: no fallback line is drawn |
 | `crash_fallback` | a version that becomes ready is activated, then its live frame loads a second time after `ready()` (the page reloads itself, the frame's death, and posts no `failed`: none reaches the shell): the shipped canvas shows in its place, the window over it on the desk stays open as the same frame, and Aqua's control is as it was; one line in the shelf's strip, level with the Devices chip and after it, over none of the shelf's own buttons nor the Devices chip, and under nothing, reads "Your canvas stopped. Showing the standard one." and offers Try again and Restore the last working one; the kept version reads no stream, so restoring it raises the grant prompt for the kept version, with nothing restored meanwhile; the person confirms it, the kept version is restored and opens, and the line goes |
 | `activation` | a person's click on the press button dispatches one `press`, inside the click, forwarded with the shell's activation active and the canvas its active element; of several presses inside one click one is forwarded and the other two dropped as they arrive, inside the lifespan of the activation the first spent; a press the page sends with no input, and one held 8 s past the click, are each dropped (the frame's `data-dropped` moves, the shell receives nothing). Nothing is read from a page while a timed verb is on its way: an evaluation is a user gesture in each browser, which would give the shell's page activation, so the proof waits for the shell's own receipt of each timed verb, which the instrument writes to the console. Each person's click in a frame first waits out the activation lifespan of the proof's own last spend, so the verb it carries is not dropped too soon. Recorded per browser, no drop asserted: a press after a click elsewhere in the shell, and after a click in a sibling frame (on the desk; the hand has no sibling beside the canvas, which the record says), each with the canvas focusing itself by `window.focus()` and by an element's `focus()` and with neither |
-| `grant_control` | the markets canvas's grant control, clicked by the person, sends one `grant`, which the shell receives inside the click with its activation active and the canvas its active element, and forwards; the same request sent from a timer with no input near it is dropped (the frame's `data-dropped` moves). The forwarded request raises the shell's grant offer for `catalyst:local.grant-target`, a component the fixture installs ungranted and that no frame opens, in the system layer of the shell's page and nowhere in the canvas's document; it is dismissed, and the timer's request raises none |
+| `grant_control` | the markets canvas's grant control, clicked by the person, sends one `grant`, which the shell receives inside the click with its activation active and the canvas its active element, and forwards; the same request sent from a timer with no input near it is dropped (the frame's `data-dropped` moves). The forwarded request raises the shell's grant offer for `r:local.grant-target`, a reagent the fixture installs ungranted and that no frame opens, in the system layer of the shell's page and nowhere in the canvas's document; it is dismissed, and the timer's request raises none |
 | `request` | the markets canvas asks the person to rename a schedule of theirs (the fixture makes it, paused) from a button the person clicks, three times. Each ask raises the request prompt in the system layer of the shell's page, naming `schedule.update`, the new name and the canvas that asked, and nothing of it in the canvas's document, and the canvas hears the request's id. Refused, the schedule keeps its name and the canvas hears `refused` `declined`; left undecided, its expiry fires (the fixture sends the shell the message its five-minute timer sends, so the step waits no five minutes), the prompt is withdrawn, the name stays and the canvas hears `cancelled` `expired`; approved, the schedule is renamed and the canvas hears `approved`. Each time the prompt goes |
 | `rebound_control` | while the binding is live, a press names it; the feed is removed and bound again with other arguments and a new binding id; `feed.press` naming the old binding is refused `not_found`; the canvas's stale press still names the old binding; once a result of the new binding reaches the canvas, its press names the new binding and the shell forwards it. Each press is sent from the page's click handler inside a person's click on the press button, measured on the frame shown at that moment, and the record carries what the shell did with each: how many it received, forwarded and dropped, and whether it held activation and the frame as its active element. The probe and markets open their feed stream again whenever it closes, and the step switches markets away and back before it waits, so the new binding reaches it on a reopened stream's refresh. That is because an open feed stream was once seen to keep its old binding after a rebind (one debug run, not proven): an open finding on the follow-up list, which a unit check would settle (after a rebind, an open feed stream delivers the new binding's results or closes). The step does not show what an open stream does across a rebind, and its record says so |
 | `connection_allowlist` | under the canvas page's `connection-allowlist` header the SDK loads and runs, the page's own stylesheet loads and applies, and the feed stream opens and delivers, in all three browsers |

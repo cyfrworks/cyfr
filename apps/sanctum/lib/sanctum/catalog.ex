@@ -539,38 +539,18 @@ defmodule Sanctum.Catalog do
 
   This is the same predicate `Sanctum.Gate.call_in_chain/5` enforces per
   call, exposed so the surface that *offers* actions — the agent capability
-  matrix, through `chain_reachable?/2` — offers only what the chain could
-  actually run, instead of handing someone a button that fails.
+  matrix — offers only what the chain could actually run, instead of
+  handing someone a button that fails. A chain runs a child only through
+  the HostAPI's `invoke.run`, never through a tool, so the catalog is the
+  only way a chain reaches an action.
   """
-  @spec in_chain_reachable?(String.t(), String.t() | nil) :: boolean()
-  def in_chain_reachable?(name, action) when is_binary(name) do
+  @spec chain_reachable?(String.t(), String.t() | nil) :: boolean()
+  def chain_reachable?(name, action) when is_binary(name) do
     match?(:ok, in_chain_reachability(name, %{"action" => action}))
   end
 
   @doc """
-  Whether a running chain can run `tool.action` at all: through the
-  catalog (`in_chain_reachable?/2`), or through the host — an action
-  annotated `host: :intercepted`, which the formula host runs under the
-  chain's authority before any catalog call.
-  """
-  @spec chain_reachable?(String.t(), String.t() | nil) :: boolean()
-  def chain_reachable?(name, action) when is_binary(name) do
-    in_chain_reachable?(name, action) or host_intercepted?(name, action)
-  end
-
-  @doc "Whether the host, not the catalog, runs `tool.action` for a chain."
-  @spec host_intercepted?(String.t(), String.t() | nil) :: boolean()
-  def host_intercepted?(name, action) when is_binary(name) do
-    case lookup(name) do
-      {:ok, {_module, meta}} -> Annotations.host_intercepted?(meta, action)
-      :miss -> false
-    end
-  end
-
-  def host_intercepted?(_name, _action), do: false
-
-  @doc """
-  `in_chain_reachable?/2` with its reason: `:ok`, or the refusal reason
+  `chain_reachable?/2` with its reason: `:ok`, or the refusal reason
   `Sanctum.Gate.call_in_chain/5` records for a name or action a running
   chain cannot reach. `args` are the call's arguments, whose `action`
   names the action.
@@ -1054,21 +1034,6 @@ defmodule Sanctum.Catalog do
   """
   @spec available_providers() :: [module()]
   def available_providers, do: Enum.filter(configured_providers(), &loadable?/1)
-
-  @doc """
-  Every `tool.action` annotated `host: :intercepted`: the actions a
-  formula's host runs under the chain's authority rather than dispatching
-  through the catalog, sorted.
-  """
-  @spec host_intercepted_actions() :: [String.t()]
-  def host_intercepted_actions do
-    Enum.sort(
-      for tool <- declared_tools(),
-          {action, _annotation} <- Annotations.actions_of(tool),
-          Annotations.host_intercepted?(tool, action),
-          do: "#{tool.name}.#{action}"
-    )
-  end
 
   @doc """
   Every `tool.action` the table holds, from its loaded providers: what a

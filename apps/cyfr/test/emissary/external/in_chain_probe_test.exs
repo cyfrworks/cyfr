@@ -110,7 +110,7 @@ defmodule Emissary.External.InChainProbeTest do
     assert %{parent_execution_id: ^root_id, root_execution_id: ^root_id, status: "completed"} =
              Arca.Repo.get(Arca.Schemas.Execution, execution["id"])
 
-    assert %{kind: "component", status: "completed"} =
+    assert %{kind: "reagent", status: "completed"} =
              Arca.Repo.get(Arca.Schemas.Execution, root_id)
 
     {:ok, ctx} = Sanctum.Caller.establish(token, entry: :loopback)
@@ -145,9 +145,7 @@ defmodule Emissary.External.InChainProbeTest do
     {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
 
     root =
-      Opus.Record.new(ctx, "formula:local.backends-e2e-chain:0.1.0", %{},
-        component_type: :formula
-      )
+      Opus.Record.new(ctx, "r:local.backends-e2e-chain:0.1.0", %{}, function: "api#run")
 
     :ok = Opus.Record.write_started(ctx, root, grant: grant)
     lineage = %{"parent_execution_id" => root.id, "root_execution_id" => root.id}

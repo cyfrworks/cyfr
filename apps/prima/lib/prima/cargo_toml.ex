@@ -30,7 +30,6 @@ defmodule Prima.CargoToml do
     [dependencies]
     wit-bindgen = { version = "=0.63.0", default-features = false, features = ["macros", "realloc", "async", "std"] }
     futures = "0.3.31"
-    serde_json = "1.0"
 
     [profile.release]
     opt-level = "s"
