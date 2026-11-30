@@ -3,7 +3,8 @@
 
 # arca:bypass-ok=D — entire module: sources arrive as a map and reach the
 # build only inside its input archive; the filesystem reads are the checks
-# that the configured Cargo seed and the Rust build's target exist.
+# that the configured Cargo seed and the Rust build's target exist, and,
+# as the module compiles, its three build scripts' files.
 defmodule Locus.Builder do
   @moduledoc """
   Builds a component from its sources: Rust to a WASM component with
@@ -124,44 +125,27 @@ defmodule Locus.Builder do
   @held_bytes @read_bytes + BuilderProtocol.max_line_bytes() + @progress_bytes +
                 @output_line_bytes + @sent_bytes + BuilderProtocol.max_result_line_bytes()
 
+  # The build's three scripts are files of the Go builder's module, which
+  # embeds the same bytes (`apps/locus/keeper/internal/builds/scripts`): one
+  # definition while both builders exist. Each is read as this module
+  # compiles, and a change to one recompiles it.
+  @scripts Path.expand("../../keeper/internal/builds/scripts", __DIR__)
+  @external_resource Path.join(@scripts, "component.sh")
+  @external_resource Path.join(@scripts, "tincture.sh")
+  @external_resource Path.join(@scripts, "notices.js")
+
   # The toolchain settings a build takes from this node's environment.
   @toolchain_env ~w(RUSTUP_HOME LANG LC_ALL LC_CTYPE HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy)
 
   # $1 the component's file name, $2 the Cargo seed ("" for none), $3
   # "--locked" or "".
-  @rust_script """
-  set -eu
-  wasm=$1 seed=$2 locked=$3
-  export CARGO_HOME="$HOME/cargo" npm_config_cache="$HOME/npm"
-  mkdir -p "$HOME/src" "$CARGO_HOME"
-  cd "$HOME/src"
-  tar -xf -
-  if [ -n "$seed" ]; then cp -R "$seed/registry" "$CARGO_HOME/"; fi
-  cargo build --release --target wasm32-wasip2 $locked </dev/null >&2
-  out=target/wasm32-wasip2/release
-  set --
-  if [ -f "$out/$wasm" ]; then set -- -C "$out" "$wasm"; fi
-  if [ -f Cargo.lock ]; then set -- "$@" -C "$HOME/src" Cargo.lock; fi
-  if [ "$#" -gt 0 ]; then exec tar --format=ustar -cf - "$@"; fi
-  """
+  @rust_script File.read!(Path.join(@scripts, "component.sh"))
 
   # $1 the notices script, $2 the notices file's name. `npm ci` installs exactly what the lockfile
   # pins, and refuses a lockfile out of step with package.json; install
   # scripts run, under the build's uid and its environment, which holds no
   # credential.
-  @javascript_script """
-  set -eu
-  export CARGO_HOME="$HOME/cargo" npm_config_cache="$HOME/npm"
-  mkdir -p "$HOME/src"
-  cd "$HOME/src"
-  tar -xf -
-  npm ci --no-audit --no-fund --ignore-scripts=false </dev/null >&2
-  npm run build </dev/null >&2
-  if [ -d dist ]; then
-    node -e "$1" "$2" </dev/null >&2
-    exec tar --format=ustar -cf - dist
-  fi
-  """
+  @javascript_script File.read!(Path.join(@scripts, "tincture.sh"))
 
   # The npm package manifest and the lockfile a tincture build installs
   # from (`Compendium.Tincture.Rules.lockfile/0` names the same file on the
@@ -175,31 +159,7 @@ defmodule Locus.Builder do
   # A build that ships none writes nothing, and one whose own output
   # already carries the file keeps its own.
   @notices "third-party-notices.json"
-  @notices_script ~S"""
-  const fs = require("fs"), path = require("path");
-  const target = path.join("dist", process.argv[1]);
-  const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
-  const out = [];
-  for (const [dir, entry] of Object.entries(lock.packages || {})) {
-    if (!dir.startsWith("node_modules/") || entry.dev || entry.link) continue;
-    let names;
-    try { names = fs.readdirSync(dir); } catch { continue; }
-    const notices = names
-      .filter((name) => /^(licen[cs]e|notice|copying)/i.test(name))
-      .sort()
-      .flatMap((name) => {
-        const file = path.join(dir, name);
-        const stat = fs.lstatSync(file);
-        if (!stat.isFile() || stat.size > 65536) return [];
-        return [{ file: name, text: fs.readFileSync(file, "utf8") }];
-      });
-    const name = entry.name || dir.slice(dir.lastIndexOf("node_modules/") + 13);
-    out.push({ name, version: entry.version, license: entry.license || null, notices });
-  }
-  if (out.length > 0 && !fs.existsSync(target)) {
-    fs.writeFileSync(target, JSON.stringify(out, null, 2) + "\n");
-  }
-  """
+  @notices_script File.read!(Path.join(@scripts, "notices.js"))
 
   @typedoc "What a build is asked for: the fields of a wire request the builder builds from."
   @type request :: %{

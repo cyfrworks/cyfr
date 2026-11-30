@@ -1560,6 +1560,8 @@ for spec in \
   'apps/cyfr/lib/emissary/web/controllers/canvas_controller.ex|' \
   'apps/cyfr/assets/account/sign_in.js|go-codex js desktop-js' \
   'seed/aqua/aqua.md|go-codex js' \
+  'apps/locus/keeper/internal/builds/scripts/tincture.sh|go-keeper js' \
+  'scripts/check-seed-canvas.sh|js' \
   'apps/locus/keeper/main.go|go-keeper' \
   'tests/fixtures/residue-canary.go|go-codex go-keeper' \
   'tests/link-proof/hold.go|link-proof-build' \

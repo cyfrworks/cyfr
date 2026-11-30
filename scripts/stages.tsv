@@ -53,7 +53,7 @@ handoff	vocabulary	-	600	-	always	scripts/ci/vocabulary.sh
 handoff	arca-sqlite	1	2700	test	apps/arca/**	scripts/test-partitioned.sh -n 1 -a sqlite -- --warnings-as-errors apps/arca/test
 handoff	arca-postgres	1	2700	test_pg	named	scripts/test-partitioned.sh -n 1 -a postgres -- --warnings-as-errors apps/arca/test
 handoff	dialyzer	1	2400	dev	named	mix dialyzer
-handoff	js	1	900	-	apps/cyfr/assets/**,seed/**	(cd apps/cyfr/assets && npm ci --ignore-scripts --no-audit --no-fund && npx eslint . && test/run.sh) && scripts/check-seed-canvas.sh
+handoff	js	1	900	-	apps/cyfr/assets/**,seed/**,apps/locus/keeper/internal/builds/scripts/**,scripts/check-seed-canvas.sh	(cd apps/cyfr/assets && npm ci --ignore-scripts --no-audit --no-fund && npx eslint . && test/run.sh) && scripts/check-seed-canvas.sh
 # The CYFR app's unit tests: its main process, the account pages' code it
 # bundles, the fixtures both sides read and the real-CYFR proofs' entries,
 # whose bundles the package guard must refuse; then the setup proof's
