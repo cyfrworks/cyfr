@@ -83,12 +83,15 @@ defmodule Prima.BuilderProtocol do
   a path of more bytes that no line sent is `unsent`. `outputs` is read as
   a set: its order is not the lines' and means nothing. The line is at
   most `max_result_line_bytes/0`. A reagent build's outputs are
-  `component_wasm/0` and, when the build left one, `component_lockfile/0`;
-  a tincture's are its files. The builder is another trust domain: the
-  reader holds the lines to these rules as they arrive (`outputs/0`,
-  `output/2`, `outputs/2`) and keeps what they carried only once a result
-  names them, and the client still validates a reagent's bytes and
-  derives the digest it registers under itself.
+  `reagent_wasm/0`, at most `reagent_lockfile/0`, and the WIT files its
+  crate was built against, each a path that begins with `reagent_wit/0`
+  and a slash and ends `.wit` (`reagent_output?/1`); a tincture's are its
+  files. The builder only carries the WIT folder: registration compares
+  it with the binary (`Prima.JsonForm.functions/2`). The builder is
+  another trust domain: the reader holds the lines to these rules as they
+  arrive (`outputs/0`, `output/2`, `outputs/2`) and keeps what they
+  carried only once a result names them, and the client still validates a
+  reagent's bytes and derives the digest it registers under itself.
 
   ## Refusals
 
@@ -168,8 +171,9 @@ defmodule Prima.BuilderProtocol do
 
   @no_bytes_digest Prima.Digest.sha256("")
 
-  @component_wasm "component.wasm"
-  @component_lockfile "Cargo.lock"
+  @reagent_wasm "reagent.wasm"
+  @reagent_lockfile "Cargo.lock"
+  @reagent_wit "wit"
 
   @languages [:rust, :javascript]
   @languages_by_type %{reagent: :rust, tincture: :javascript}
@@ -446,12 +450,29 @@ defmodule Prima.BuilderProtocol do
     do: Map.fetch!(@languages_by_type, type)
 
   @doc "The path a reagent build's WASM output takes among a result's outputs."
-  @spec component_wasm() :: String.t()
-  def component_wasm, do: @component_wasm
+  @spec reagent_wasm() :: String.t()
+  def reagent_wasm, do: @reagent_wasm
 
   @doc "The path a reagent build's lockfile takes among a result's outputs, when it left one."
-  @spec component_lockfile() :: String.t()
-  def component_lockfile, do: @component_lockfile
+  @spec reagent_lockfile() :: String.t()
+  def reagent_lockfile, do: @reagent_lockfile
+
+  @doc "The folder a reagent build's WIT files leave under, its crate's `wit/` as built."
+  @spec reagent_wit() :: String.t()
+  def reagent_wit, do: @reagent_wit
+
+  @doc """
+  Whether a path may be among a reagent build's outputs: `reagent_wasm/0`,
+  `reagent_lockfile/0`, or a WIT file under `reagent_wit/0` (a path that
+  begins `wit/` and ends `.wit`). The result's other rules (one WASM, safe
+  paths, the bounds) are `read_line/1`'s.
+  """
+  @spec reagent_output?(String.t()) :: boolean()
+  def reagent_output?(@reagent_wasm), do: true
+  def reagent_output?(@reagent_lockfile), do: true
+
+  def reagent_output?(path) when is_binary(path),
+    do: String.starts_with?(path, @reagent_wit <> "/") and String.ends_with?(path, ".wit")
 
   @doc "The decoded bytes one request's sources may total."
   @spec max_source_bytes() :: pos_integer()
@@ -846,10 +867,11 @@ defmodule Prima.BuilderProtocol do
     end
   end
 
-  # A reagent's outputs are its WASM and, at most, its lockfile; a
-  # tincture's are whatever it built.
+  # A reagent's outputs are its WASM, at most its lockfile, and its WIT
+  # files; a tincture's are whatever it built. outputs_field/1 has already
+  # refused a path named twice.
   defp component_outputs(:rust, paths) do
-    if @component_wasm in paths and paths -- [@component_wasm, @component_lockfile] == [],
+    if @reagent_wasm in paths and Enum.all?(paths, &reagent_output?/1),
       do: :ok,
       else: {:error, {:invalid_field, "outputs"}}
   end
