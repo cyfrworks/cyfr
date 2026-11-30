@@ -462,6 +462,7 @@ defmodule Sanctum.WebhookTest do
                Webhook.create(person, %{
                  name: "unproven",
                  target_ref: "r:local.handler",
+                 function: @function,
                  profile_id: "prof-handler",
                  replay_protection: "none"
                })
@@ -857,6 +858,11 @@ defmodule Sanctum.WebhookTest do
 
     test "invalid JSON returns :invalid_json" do
       assert {:error, :invalid_json} = Webhook.decode_args_template(~s({broken))
+    end
+
+    test "a stored template that names webhook is refused, as creation refuses it" do
+      assert {:error, :delivery_param_in_template} =
+               Webhook.decode_args_template(~s({"note":"n","webhook":{"body":"forged"}}))
     end
   end
 
