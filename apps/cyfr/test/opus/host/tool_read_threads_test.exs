@@ -24,8 +24,8 @@ defmodule Opus.Host.ToolReadThreadsTest do
   alias Prima.Authority.Blob
   alias Prima.Test.AuthorityFixtures, as: Graph
 
-  @formula "formula:local.tool-flow-formula"
-  @target "reagent:local.tool-flow-target"
+  @caller "r:local.tool-flow-caller"
+  @target "r:local.tool-flow-target"
   @server "leak"
   @tool "leak:echo"
 
@@ -124,13 +124,14 @@ defmodule Opus.Host.ToolReadThreadsTest do
 
     Application.put_env(:arca, :base_path, test_path)
 
-    for {name, type} <- [{"tool-flow-formula", "formula"}, {"tool-flow-target", "reagent"}] do
+    for name <- ["tool-flow-caller", "tool-flow-target"] do
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(type), %{
-          name: name,
-          version: "1.0.0",
-          type: type
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{name: name, version: "1.0.0"},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
     end
 
     {:ok, server} =
@@ -150,7 +151,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
       })
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
-    start_supervised!({ScriptedWorker, ref: "reagent:local.unscripted", script: []})
+    start_supervised!({ScriptedWorker, ref: "r:local.unscripted", script: []})
 
     {:ok, ctx: ctx, server: server}
   end
@@ -190,7 +191,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
 
   defp authority(server) do
     nodes = %{
-      @formula => %{
+      @caller => %{
         "limits" => Graph.limits_map(),
         "edges" => %{"@ingress" => edge(server), @target => edge(server)}
       },
@@ -204,10 +205,10 @@ defmodule Opus.Host.ToolReadThreadsTest do
         %{
           profile_id: "prof-tool-flow",
           consent_id: "consent-tool-flow",
-          source_ref: @formula,
+          source_ref: @caller,
           kind: :owner,
           invoke_mode: :open_inert,
-          activation: %{@formula => Prima.Digest.sha256("tool-flow-formula")}
+          activation: %{@caller => Prima.Digest.sha256("tool-flow-caller")}
         },
         blob,
         ceiling: Graph.ceiling()
@@ -216,31 +217,25 @@ defmodule Opus.Host.ToolReadThreadsTest do
     authority
   end
 
-  defp formula!(ctx, authority) do
+  defp caller!(ctx, authority) do
     AttemptFixtures.attached!(
       ctx: ctx,
       authority: authority,
-      component_ref: "#{@formula}:1.0.0",
-      component_type: :formula,
+      component_ref: "#{@caller}:1.0.0",
       worker: ScriptedWorker.endpoint(),
       reservation: true
     )
   end
 
-  defp tool(fixture, name, args) do
-    AttemptFixtures.call(fixture, "tool_call", %{
-      "name" => name,
-      "args" => args,
-      "guest_fn" => "call"
-    })
-  end
+  defp tool(fixture, name, args),
+    do: AttemptFixtures.call(fixture, "tool_call", %{"name" => name, "args" => args})
 
   defp admit_child!(fixture) do
     assert %{"ok" => answer} =
              AttemptFixtures.call(fixture, "admit_child", %{
                "reference" => "#{@target}:1.0.0",
-               "input" => %{},
-               "guest_fn" => "spawn",
+               "function" => "api#run",
+               "args" => %{},
                "child_key" => "ck_#{System.unique_integer([:positive])}"
              })
 
@@ -279,13 +274,13 @@ defmodule Opus.Host.ToolReadThreadsTest do
 
   defp denials(fixture) do
     {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
-    Enum.filter(rows, &(&1.component_ref == fixture.component_ref))
+    Enum.filter(rows, &(&1.entry_ref == fixture.component_ref))
   end
 
   test "a run that read a thread calls the server, nothing of what it read is checked, and the server's answer joins nothing",
        %{ctx: ctx, server: server} do
     stub!(ctx, server, {:ok, %{"content" => []}})
-    fixture = formula!(ctx, authority(server))
+    fixture = caller!(ctx, authority(server))
 
     :ok =
       Arca.put(Sanctum.Context.actor(fixture.ctx), ["data", "secret.txt"], "restricted",
@@ -308,7 +303,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
   test "a server call's record carries the call's read threads to the one that reads it",
        %{ctx: ctx, server: server} do
     stub!(ctx, server, {:error, "upstream says sentinel-9d2e"})
-    fixture = formula!(ctx, authority(server))
+    fixture = caller!(ctx, authority(server))
 
     # The reader is admitted before the caller reads a thread, so it
     # inherits nothing of it.
@@ -358,7 +353,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
   test "a catalog read's answer reaches the guest once the run and its ancestors hold the threads it names",
        %{ctx: ctx, server: server} do
     Sanctum.Catalog.with_providers([ThreadProbe], fn ->
-      fixture = formula!(ctx, authority(server))
+      fixture = caller!(ctx, authority(server))
       child = admit_child!(fixture)
 
       assert %{"ok" => %{"threads" => ["thr_b", "thr_a"]}} =
@@ -379,7 +374,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
   test "a catalog read's answer whose threads cannot be joined is refused as unavailable",
        %{ctx: ctx, server: server} do
     Sanctum.Catalog.with_providers([ThreadProbe], fn ->
-      fixture = formula!(ctx, authority(server))
+      fixture = caller!(ctx, authority(server))
       child = admit_child!(fixture)
 
       assert %{"error" => "unavailable"} =
@@ -395,7 +390,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
 
   test "a child's read is its parent's before the read returns, and outlives the child",
        %{ctx: ctx, server: server} do
-    fixture = formula!(ctx, authority(server))
+    fixture = caller!(ctx, authority(server))
     child = admit_child!(fixture)
 
     :ok =

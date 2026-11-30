@@ -9,7 +9,7 @@ defmodule Opus.AttemptAbandonedTest do
   against the athanor. A row another close already ended stands as that
   close wrote it: a person's cancel reads cancelled, a lapse reads as the
   lapse wrote it, and the late report writes nothing to the row; a
-  formula's children still running are stopped, though the cancel that
+  reagent's children still running are stopped, though the cancel that
   ended its row died before it stopped them, and a second pass after a
   cancel that stopped them leaves them as it did. A failure the runtime
   did not abandon closes failed as the run's own error.
@@ -22,6 +22,7 @@ defmodule Opus.AttemptAbandonedTest do
   @timeout "Execution timeout after 5000ms"
   @cancelled "Execution cancelled before it completed"
   @lease_lost "Execution lease lost: the row is no longer this attempt's to finish"
+  @call %{"function" => "api#run", "args" => %{}}
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -88,9 +89,9 @@ defmodule Opus.AttemptAbandonedTest do
     assert row(id) == lapsed
   end
 
-  describe "a formula whose cancel wrote its row and died before it stopped the children: the write settled them" do
+  describe "a reagent whose cancel wrote its row and died before it stopped the children: the write settled them" do
     setup %{fixture: fixture} do
-      parent = AttemptFixtures.attached!(ctx: fixture.ctx, component_type: :formula)
+      parent = AttemptFixtures.attached!(ctx: fixture.ctx)
       on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, parent.athanor_id) end)
       {:ok, parent: parent, child: child!(parent)}
     end
@@ -135,7 +136,7 @@ defmodule Opus.AttemptAbandonedTest do
 
   test "an abandoned report after a cancel that stopped the children leaves them as it did",
        %{fixture: fixture} do
-    parent = AttemptFixtures.attached!(ctx: fixture.ctx, component_type: :formula)
+    parent = AttemptFixtures.attached!(ctx: fixture.ctx)
     on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, parent.athanor_id) end)
     child = child!(parent)
 
@@ -162,11 +163,11 @@ defmodule Opus.AttemptAbandonedTest do
     :telemetry.detach(checked)
   end
 
-  # A running child of `parent`, as a formula's guest admits one.
+  # A running child of `parent`, as a reagent's guest admits one.
   defp child!(parent) do
     child =
-      Opus.Record.new(parent.ctx, "reagent:local.abandoned-child:1.0.0", %{},
-        component_type: :reagent,
+      Opus.Record.new(parent.ctx, "r:local.abandoned-child:1.0.0", @call,
+        function: "api#run",
         parent_execution_id: parent.execution_id,
         root_execution_id: parent.execution_id
       )

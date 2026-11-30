@@ -8,12 +8,11 @@ defmodule Cyfr.RunnerEventsTest do
   A runner's operator events reach the control plane, which emits them
   (`Opus.Host.RunnerEvents`): the runner writes each on its control
   channel, its worker service forwards them in a batch, and CYFR's
-  listener reads the batch whole. What a guest shapes of an event, the
-  tool and action it names here, is cut to its first 256 bytes on a
-  character boundary however long it is and whatever bytes it holds,
-  escaped or not, so every event the runner writes is one its service
-  reads, and no guest can have its runner retired, or its run fail, by
-  what it names.
+  listener reads the batch whole. A guest's tool call is an `invoke.tool`
+  event under the execution that made it, whatever the tool and action it
+  names, however long and whatever bytes they hold, so every event the
+  runner writes is one its service reads, and no guest can have its
+  runner retired, or its run fail, by what it names.
   """
 
   use ExUnit.Case, async: false
@@ -26,8 +25,7 @@ defmodule Cyfr.RunnerEventsTest do
 
   @moduletag timeout: 120_000
 
-  @event [:cyfr, :locus, :runtime, :mcp_tool, :call]
-  @max_string_bytes Prima.RunnerControl.max_event_string_bytes()
+  @event [:cyfr, :locus, :runtime, :invoke, :tool]
 
   setup tags do
     Arca.Cache.init()
@@ -73,73 +71,47 @@ defmodule Cyfr.RunnerEventsTest do
   def forward(_event, measurements, metadata, test),
     do: send(test, {:tool_event, measurements, metadata})
 
-  # A call of a tool its consent does not grant, named `tool` `action`:
-  # CYFR refuses it, and the runner reports the call.
-  defp call(tool, action),
-    do: %{"call" => %{"tool" => tool, "action" => action, "args" => %{}}}
-
-  # `text` cut as the runner cuts an event's string: its first bytes up to
-  # the bound, back to the last character boundary.
-  defp cut(text) when byte_size(text) <= @max_string_bytes, do: text
-  defp cut(text), do: boundary(binary_part(text, 0, @max_string_bytes))
-
-  defp boundary(prefix) do
-    if String.valid?(prefix),
-      do: prefix,
-      else: boundary(binary_part(prefix, 0, byte_size(prefix) - 1))
-  end
-
-  test "what a guest names in an event is cut on a character boundary, whatever it holds, and " <>
+  test "a guest's tool calls are each an event under its execution, whatever they name, and " <>
          "every event reaches CYFR without its runner retired",
        %{ctx: ctx} do
+    # Tools its consent does not grant, each named `tool` `action`: CYFR
+    # refuses every call, and the runner reports each.
     names = [
-      # 257 bytes: its first 256 kept.
+      # 257 bytes.
       {String.duplicate("a", 200), String.duplicate("b", 56)},
-      # Its 256th byte the first of a two-byte character: cut before it.
+      # A two-byte character across the 256th byte.
       {String.duplicate("c", 200), String.duplicate("d", 54) <> "é" <> "e"},
-      # Inside a four-byte character.
+      # A four-byte character across it.
       {String.duplicate("f", 200), String.duplicate("g", 54) <> "𝄞"},
-      # Quotes and backslashes the line escapes, two bytes each.
+      # Quotes and backslashes a line escapes, two bytes each.
       {String.duplicate(~S("), 150), String.duplicate("\\", 150)},
-      # Control bytes the line escapes, six bytes each.
+      # Control bytes a line escapes, six bytes each.
       {String.duplicate(<<1>>, 150), String.duplicate(<<31>>, 150)}
     ]
 
     execution_id = Prima.UUID7.execution_id()
+    calls = Enum.map(names, fn {tool, action} -> %{"call" => Probe.tool(tool, action)} end)
 
     {:ok, result} =
-      Opus.run_root(
-        ctx,
-        :default,
-        Probe.probe_ref(),
-        %{
-          "op" => "steps",
-          "steps" => Enum.map(names, fn {tool, action} -> call(tool, action) end)
-        },
+      Opus.run_root(ctx, :default, Probe.probe_ref(), Probe.steps(calls),
         execution_id: execution_id
       )
 
     # Every call was refused, as CYFR refuses a tool its consent lacks,
     # and the run completed all the same.
     assert result.status == :completed
-    assert length(result.output["results"]) == length(names)
+    assert length(result.output) == length(names)
+    assert Enum.all?(result.output, &match?(%{"err" => %{"refused" => _}}, &1))
 
     # Every operator event of this VM reaches the handler: this run's are
-    # told apart by its execution.
-    for {tool, action} <- names do
-      expected = cut(tool <> "." <> action)
-      assert byte_size(expected) <= @max_string_bytes
-
-      assert_receive {:tool_event, %{duration_ms: ms}, %{execution_id: ^execution_id} = metadata},
+    # told apart by the execution that made the call.
+    for _call <- names do
+      assert_receive {:tool_event, %{duration_ms: ms},
+                      %{parent_execution_id: ^execution_id} = metadata},
                      10_000
 
       assert is_integer(ms)
-
-      assert metadata == %{
-               execution_id: execution_id,
-               tool_action: expected,
-               status: :error
-             }
+      assert metadata == %{parent_execution_id: execution_id}
     end
 
     # The runner was never retired for what its guest named: it completed

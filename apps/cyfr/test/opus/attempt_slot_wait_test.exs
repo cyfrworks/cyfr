@@ -31,7 +31,7 @@ defmodule Opus.AttemptSlotWaitTest do
 
   use ExUnit.Case, async: false
 
-  import Cyfr.Test.TwoServices, only: [root!: 3, spawn_child!: 5, spawn_child!: 6]
+  import Cyfr.Test.TwoServices, only: [root!: 3, run_child!: 5, run_child!: 6]
   import Prima.Test.Wait
 
   alias Opus.{Attempt, Dispatch, Record}
@@ -42,8 +42,8 @@ defmodule Opus.AttemptSlotWaitTest do
 
   @moduletag :capture_log
 
-  @node "reagent:local.slot-wait"
-  @ref "reagent:local.slot-wait:1.0.0"
+  @node "r:local.slot-wait"
+  @ref "r:local.slot-wait:1.0.0"
   @slots Opus.Slots
   @cancelled "Execution cancelled"
   @lapsed "Execution terminated: runner stopped without cleanup"
@@ -145,11 +145,12 @@ defmodule Opus.AttemptSlotWaitTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "slot-wait",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: "slot-wait", version: "1.0.0"},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     # The rate window and the unreaped notes are this boot's, not the
     # sandbox's: every run of these tests draws on them.
@@ -175,7 +176,7 @@ defmodule Opus.AttemptSlotWaitTest do
       sibling = Prima.UUID7.execution_id()
 
       Task.async(fn ->
-        spawn_child!(ctx, authority, root, @ref, input(), execution_id: sibling)
+        run_child!(ctx, authority, root, @ref, input(), execution_id: sibling)
       end)
 
       assert_receive {:start, ^sibling, _handler}, 10_000
@@ -186,7 +187,7 @@ defmodule Opus.AttemptSlotWaitTest do
 
       waiter =
         Task.async(fn ->
-          spawn_child!(ctx, authority, root, @ref, input(), execution_id: queued)
+          run_child!(ctx, authority, root, @ref, input(), execution_id: queued)
         end)
 
       wait_until(
@@ -267,13 +268,13 @@ defmodule Opus.AttemptSlotWaitTest do
       third = Prima.UUID7.execution_id()
 
       Task.async(fn ->
-        spawn_child!(ctx, authority, root, @ref, input(), execution_id: third)
+        run_child!(ctx, authority, root, @ref, input(), execution_id: third)
       end)
 
       wait_until(fn -> attached?(third) end, 10_000, "a third task's runner attached")
 
       assert {{:error, {:invoke_denied, :invoke_budget_exhausted}}, _refused} =
-               spawn_child!(ctx, authority, root, @ref, input())
+               run_child!(ctx, authority, root, @ref, input())
 
       assert_accounting(%{held | children: held.children - filler.held}, [sibling, third], 2)
     end
@@ -424,7 +425,7 @@ defmodule Opus.AttemptSlotWaitTest do
       assert {{:error, @cancelled}, ^queued} = Task.await(waiter, 10_000)
 
       timed_out = Prima.UUID7.execution_id()
-      assert {:error, refusal} = spawn_within(ctx, authority, root, timed_out, 1_000)
+      assert {:error, refusal} = run_within(ctx, authority, root, timed_out, 1_000)
       assert refusal == Slots.refusal(:timeout)
 
       wait_until(
@@ -470,8 +471,7 @@ defmodule Opus.AttemptSlotWaitTest do
 
   describe "a background root queued under its athanor's full share" do
     setup %{ctx: ctx, component: component} do
-      answer = %{"content" => [%{"type" => "text", "text" => "ran"}]}
-      serve!([answer])
+      serve!([{:output, %{"ran" => true}}])
       consent!(ctx, component)
       :ok
     end
@@ -519,7 +519,7 @@ defmodule Opus.AttemptSlotWaitTest do
   # Work
   # ---------------------------------------------------------------------------
 
-  defp input, do: %{"messages" => []}
+  defp input, do: %{"function" => "api#run", "args" => %{}}
 
   # The scripted service, reached through the gate.
   defp serve!(script) do
@@ -544,7 +544,7 @@ defmodule Opus.AttemptSlotWaitTest do
 
   # A task of `root` whose parent's deadline leaves it `ms`, and so a slot
   # wait as long.
-  defp spawn_within(ctx, authority, root, id, ms) do
+  defp run_within(ctx, authority, root, id, ms) do
     Opus.run_child(authority, @ref, nil, input(),
       ctx: ctx,
       execution_id: id,
@@ -558,7 +558,6 @@ defmodule Opus.AttemptSlotWaitTest do
         generation: 0,
         holder_execution_id: id
       },
-      guest_fn: :spawn,
       parent_deadline: System.system_time(:millisecond) + ms
     )
   end

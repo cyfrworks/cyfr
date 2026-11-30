@@ -28,7 +28,7 @@ defmodule Opus.Host.EgressTest do
   edge grants it. Every `egress_pin_cases` and
   `egress_policy_cases` vector of `tests/fixtures/host_api.json` is
   answered as it names, and every refusal is recorded as a denial of the
-  attempt's component.
+  attempt's reagent, by its reference.
 
   Names resolve through scripted resolvers and never through the network.
   """
@@ -146,7 +146,7 @@ defmodule Opus.Host.EgressTest do
 
   defp denials(fixture) do
     {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
-    Enum.filter(rows, &(&1.component_ref == fixture.component_ref))
+    Enum.filter(rows, &(&1.entry_ref == fixture.component_ref))
   end
 
   # An authority whose edge's egress allows `domains` and grants the
@@ -741,7 +741,7 @@ defmodule Opus.Host.EgressTest do
   end
 
   describe "a refusal" do
-    test "is recorded as a denial of the attempt's component, naming its host and never its URL" do
+    test "is recorded as a denial of the attempt's reagent, naming its host and never its URL" do
       fixture = attached!(["*.example.test", "10.0.0.5", "169.254.169.254", "*.invalid"])
       Resolver.script("api.example.test", :inet, [{203, 0, 113, 10}])
       Resolver.script("login.other.test", :inet, [{203, 0, 113, 50}])

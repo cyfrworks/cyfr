@@ -21,7 +21,7 @@ defmodule Opus.UsageTest do
   end
 
   defp profile!(ctx, name) do
-    ConsentFixtures.bindable_profile(ctx, "catalyst:local.#{name}:1.0.0",
+    ConsentFixtures.bindable_profile(ctx, "r:local.#{name}:1.0.0",
       profile_id: "prof_#{name}_#{System.unique_integer([:positive])}"
     )
   end
@@ -35,12 +35,12 @@ defmodule Opus.UsageTest do
           %{
             id: id,
             root_execution_id: id,
-            reference: "catalyst:local.usage:1.0.0",
+            reference: "r:local.usage:1.0.0",
             user_id: ctx.user_id,
             athanor_id: ctx.athanor_id,
             started_at: DateTime.utc_now(),
             status: "running",
-            component_type: "catalyst"
+            function: "api#run"
           },
           attrs
         )
@@ -86,9 +86,9 @@ defmodule Opus.UsageTest do
              execution_id: programmatic.id,
              root_execution_id: programmatic.id,
              origin: "programmatic",
-             kind: "component",
+             kind: "reagent",
              status: "running",
-             reference: "catalyst:local.usage:1.0.0",
+             reference: "r:local.usage:1.0.0",
              turn_id: nil,
              schedule_id: nil,
              started_at: DateTime.to_iso8601(programmatic.started_at),
@@ -191,7 +191,7 @@ defmodule Opus.UsageTest do
     no_execute = %Sanctum.Context{
       user_id: "usage_no_exec",
       athanor_id: Sanctum.TestContext.athanor_id(),
-      permissions: MapSet.new([:component_read]),
+      permissions: MapSet.new([:entry_read]),
       scope: :athanor,
       auth_method: :api_key,
       authenticated: true

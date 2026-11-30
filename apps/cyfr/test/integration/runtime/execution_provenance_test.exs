@@ -37,13 +37,18 @@ defmodule Cyfr.ExecutionProvenanceTest do
     {:ok, ctx: ctx}
   end
 
+  # The probe's result: the JSON text it echoes, which names a marker the
+  # row's envelope must never hold.
+  @marker "kept-only-in-the-store"
+  @echoed Jason.encode!(%{"marker" => @marker})
+
   defp run(ctx, opts) do
     {:ok, result} =
       Opus.Dispatch.run(
         ctx,
         Probe.probe_ref(),
-        %{"op" => "echo"},
-        [type: "formula", authority: Prima.Authority.zero()] ++ opts
+        %{"function" => "api#echo", "args" => %{"input" => @echoed}},
+        [authority: Prima.Authority.zero()] ++ opts
       )
 
     assert result.status == :completed
@@ -62,7 +67,7 @@ defmodule Cyfr.ExecutionProvenanceTest do
 
     assert output["envelope"] == "v1"
     assert is_binary(output["output_hash"])
-    refute Map.has_key?(output, "op")
+    refute row.output =~ @marker
 
     assert %{kind: "result", retention_class: "chat_step", attempt: attempt} =
              Arca.Repo.get_by(Arca.Schemas.ExecutionPayload, execution_id: row.id, kind: "result")
@@ -86,7 +91,7 @@ defmodule Cyfr.ExecutionProvenanceTest do
              Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), row.id, "result")
 
     assert Prima.Digest.sha256(bytes) == digest
-    assert {:ok, %{output: %{"op" => "echo"} = joined}} = Opus.get(ctx, row.id)
+    assert {:ok, %{output: @echoed = joined}} = Opus.get(ctx, row.id)
     assert Jason.decode!(bytes) == joined
   end
 end

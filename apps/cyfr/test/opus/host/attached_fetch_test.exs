@@ -6,15 +6,16 @@ defmodule Opus.Host.AttachedFetchTest do
   A guest's request that names a connection is made by the control plane
   (`Opus.Host.AttachedFetch`), end to end through the host and its
   listener (`Opus.HostListener`) against a loopback upstream: a
-  catalyst published with an attach rule, its entry consented through
+  reagent published with an attach rule, its entry consented through
   `Sanctum.Consent.Plan` and `Commit`, an attempt of it under the
   authority that consent grants.
 
   Admitted, the upstream receives the request with the credential the
   rule attaches, and the answer streams back as sealed frames with the
   credential masked out of the head and across chunks; the value joins the
-  attempt's masking set and is audited by field and destination. Refused,
-  the answer names the call id, is recorded, and nothing reaches the
+  attempt's masking set and is audited by field and destination, under
+  the reagent's reference. Refused, the answer names the call id, is
+  recorded against that reference, and nothing reaches the
   upstream: a connection the edge does not bind, a header or query member
   the rule owns, a URL outside the destination, a URL outside the grant's
   egress, a private upstream the grant does not name, an expired or spent
@@ -462,7 +463,7 @@ defmodule Opus.Host.AttachedFetchTest do
   # Scenarios
   # ---------------------------------------------------------------------------
 
-  # The egress a catalyst asks for and its consent grants: the loopback
+  # The egress a reagent asks for and its consent grants: the loopback
   # upstream, by address and by name, and its private address.
   defp egress(over \\ %{}) do
     Map.merge(
@@ -476,20 +477,19 @@ defmodule Opus.Host.AttachedFetchTest do
     )
   end
 
-  # A catalyst whose manifest declares the need `api_key` attached by
+  # A reagent whose manifest declares the need `api_key` attached by
   # `:rule`, calling `:hosts` (the default egress domains), and asks for
   # `:egress`; an attach-only entry of its provider to `:destination`,
   # bound to the need through the consent walk with `:lifetime`; and an
-  # attempt of the catalyst under the authority that consent grants, with
+  # attempt of the reagent under the authority that consent grants, with
   # `:limits` and `:timeout_ms` when a case names them.
   defp scenario!(ctx, port, opts \\ []) do
     name = "attached-#{System.unique_integer([:positive])}"
-    ref = "catalyst:local." <> name
+    ref = "r:local." <> name
 
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
-      "type" => "catalyst",
       "needs" => %{
         "api_key" => %{
           "type" => "api_key:upstream.test",
@@ -502,13 +502,13 @@ defmodule Opus.Host.AttachedFetchTest do
       "caps" => %{"egress" => Keyword.get(opts, :egress, egress())}
     }
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-        name: name,
-        version: "1.0.0",
-        type: "catalyst",
-        manifest: Jason.encode!(manifest)
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     {:ok, entry} =
       Sanctum.TestContext.create_vault(ctx, %{
@@ -544,8 +544,7 @@ defmodule Opus.Host.AttachedFetchTest do
 
     {:ok, authority} = Opus.authority_for(ctx, :default, ref)
 
-    {:ok, component_ref, _type, _component} =
-      Opus.Admission.inspect_component(ctx, ref <> ":1.0.0")
+    {:ok, component_ref, _entry} = Opus.Admission.inspect_component(ctx, ref <> ":1.0.0")
 
     limits = Map.merge(Prima.Authority.limits(authority), Keyword.get(opts, :limits, %{}))
 
@@ -570,7 +569,7 @@ defmodule Opus.Host.AttachedFetchTest do
     )
   end
 
-  # Another root of the same catalyst under the same consent.
+  # Another root of the same reagent under the same consent.
   defp another_root!(ctx, scenario),
     do: attempt!(ctx, scenario.authority, scenario.component_ref, scenario.limits, [])
 
@@ -869,7 +868,7 @@ defmodule Opus.Host.AttachedFetchTest do
 
   defp denials(fixture) do
     {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
-    Enum.filter(rows, &(&1.component_ref == fixture.component_ref))
+    Enum.filter(rows, &(&1.entry_ref == fixture.component_ref))
   end
 
   # The pins the attempt was answered, as the node's pin table keeps them.
@@ -953,11 +952,13 @@ defmodule Opus.Host.AttachedFetchTest do
       assert body_of(read) == "hello from upstream"
 
       # The audit names the field, the connection and the destination,
-      # never the value.
+      # under the reagent's reference, never the value.
       assert_received {:dispensed, audit}
       assert audit.field == "KEY" and audit.connection == "api_key"
       assert audit.destination == "http://127.0.0.1:#{port}"
       assert audit.execution_id == fixture.execution_id and audit.runner == fixture.runner
+      assert audit.entry_ref == fixture.component_ref
+      refute Map.has_key?(audit, :component_ref)
       refute inspect(audit) =~ @secret
 
       # The value joined the attempt's masking set: a failure message

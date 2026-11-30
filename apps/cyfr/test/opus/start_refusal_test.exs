@@ -41,8 +41,8 @@ defmodule Opus.StartRefusalTest do
             end)
 
   @service "wrk_refusing"
-  @node "reagent:local.start-refusal"
-  @ref "reagent:local.start-refusal:0.1.0"
+  @node "r:local.start-refusal"
+  @ref "r:local.start-refusal:0.1.0"
 
   defmodule Stub do
     @moduledoc false
@@ -98,13 +98,17 @@ defmodule Opus.StartRefusalTest do
 
     ctx = Sanctum.TestContext.local(:api)
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "start-refusal",
-        version: "0.1.0",
-        type: "reagent",
-        description: "A reagent no worker service starts"
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "start-refusal",
+          version: "0.1.0",
+          description: "A reagent no worker service starts"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     {:ok, ctx: ctx, refusal: @refusal}
   end
@@ -173,8 +177,7 @@ defmodule Opus.StartRefusalTest do
     id = Prima.UUID7.execution_id()
 
     result =
-      Opus.Dispatch.run(ctx, @ref, %{"a" => 1, "b" => 2},
-        type: "reagent",
+      Opus.Dispatch.run(ctx, @ref, %{"function" => "api#run", "args" => %{}},
         authority: authority(),
         execution_id: id
       )

@@ -25,12 +25,13 @@ defmodule Cyfr.SecretAuditTest do
   runner's attach is handed nothing, and nothing the runner sent or was
   sent carries the value.
 
-  The guest is `test_wasm/hostile/vault_probe` of the runtime's suite, run by the
-  runtime in a runner over the suite's wire (`Cyfr.Test.TwoServices`);
-  its vault entry holds three fields, and its projection grants two. The
-  audit trail is read the way a deployment's own reads it: by attaching to
-  `[:cyfr, :audit, :recorded]`, the one event `Arca.AuditHandler` emits per
-  entry, already sanitized.
+  The guest is the runtime's test reagent (`tests/wasm/probe`), run by the
+  runtime in a runner over the suite's wire (`Cyfr.Test.TwoServices`):
+  its `api#sizes` reads four field names from its vault at once and
+  answers each answer's size, never a value. Its vault entry holds three
+  fields, and its projection grants two. The audit trail is read the way a
+  deployment's own reads it: by attaching to `[:cyfr, :audit, :recorded]`,
+  the one event `Arca.AuditHandler` emits per entry, already sanitized.
   """
 
   use ExUnit.Case, async: false
@@ -45,16 +46,10 @@ defmodule Cyfr.SecretAuditTest do
 
   @moduletag timeout: 120_000
 
-  @probe Path.expand(
-           "../../../../../tests/wasm/hostile/vault_probe.wasm",
-           __DIR__
-         )
-  @attached_probe Path.expand(
-                    "../../../../../tests/wasm/hostile/attached_header_probe.wasm",
-                    __DIR__
-                  )
-  @node "catalyst:local.vault-probe"
-  @ref "catalyst:local.vault-probe:0.1.0"
+  @probe Path.expand("../../../../../tests/wasm/probe/probe.wasm", __DIR__)
+  @probe_wit Path.expand("../../../../../tests/wasm/probe/wit", __DIR__)
+  @node "r:local.vault-probe"
+  @ref "r:local.vault-probe:0.1.0"
 
   @canary "sk-canary-3b9e61f0d2a74c58"
   @second "sk-second-a18c5e27f94b0d36"
@@ -64,6 +59,22 @@ defmodule Cyfr.SecretAuditTest do
 
   @dispensed [:cyfr, :opus, :secret, :dispensed]
   @denied [:cyfr, :opus, :secret, :denied]
+
+  # The probe's reads, in order: the field the projection grants, a field
+  # of the same entry it leaves out, a name past the 256-byte bound on a
+  # field name, and a name carrying a control byte. Each is answered by
+  # its size alone: the probe never answers a value.
+  @reads %{
+    "function" => "api#sizes",
+    "args" => %{
+      "ops" => [
+        %{"secret" => "PROBE_KEY"},
+        %{"secret" => "PROBE_HIDDEN"},
+        %{"secret" => String.duplicate("N", 257)},
+        %{"secret" => "PROBE\nKEY"}
+      ]
+    }
+  }
 
   defmodule Upstream do
     @moduledoc false
@@ -124,15 +135,27 @@ defmodule Cyfr.SecretAuditTest do
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, File.read!(@probe), %{
-        name: "vault-probe",
-        version: "0.1.0",
-        type: "catalyst",
-        description: "Reads four field names from its vault"
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        File.read!(@probe),
+        %{
+          name: "vault-probe",
+          version: "0.1.0",
+          description: "Reads four field names from its vault"
+        },
+        unit_files: probe_wit()
+      )
 
     {:ok, ctx: ctx}
+  end
+
+  # The probe's WIT folder, the unit files its registration describes it
+  # by.
+  defp probe_wit do
+    for path <- Prima.Test.SourceTree.files!(Path.join(@probe_wit, "**/*.wit")) do
+      {["wit" | Path.split(Path.relative_to(path, @probe_wit))], File.read!(path)}
+    end
   end
 
   # The probe's authority: its node's own limits, and an edge whose vault
@@ -189,11 +212,7 @@ defmodule Cyfr.SecretAuditTest do
 
     {result, log} =
       with_log(fn ->
-        Opus.Dispatch.run(ctx, @ref, %{"operation" => "probe"},
-          type: "catalyst",
-          authority: authority,
-          execution_id: id
-        )
+        Opus.Dispatch.run(ctx, @ref, @reads, authority: authority, execution_id: id)
       end)
 
     TwoServices.settled!()
@@ -236,7 +255,7 @@ defmodule Cyfr.SecretAuditTest do
       execution_id: id,
       attempt: row.attempt,
       fence: row.fence,
-      component_ref: assignment.component.ref,
+      entry_ref: assignment.component.ref,
       consent_id: authority.consent_id,
       runner: row.claimed_by,
       service: RuntimeService.service()
@@ -245,13 +264,24 @@ defmodule Cyfr.SecretAuditTest do
 
   defp values, do: Map.values(@fields)
 
+  # The probe's answer to `@reads`: the granted field's size, and the
+  # refusal of each other name, none of them a value.
+  defp assert_sizes!(output) do
+    assert [%{"ok" => size}, %{"err" => hidden}, %{"err" => long}, %{"err" => control}] = output
+    assert size == byte_size(@canary)
+
+    for refusal <- [hidden, long, control],
+        do: assert(%{"refused" => %{"kind" => "secret_denied"}} = refusal)
+  end
+
   describe "through a runner" do
     test "the fields dispensed and the one refused are audited under the attempt's identity, and no value shows anywhere",
          %{ctx: ctx} do
       authority = authority(ctx)
       played = probe!(ctx, authority)
 
-      assert {:ok, %{output: %{"status" => 200, "data" => %{"read" => "OEEE"}}}} = played.result
+      assert {:ok, %{status: :completed, output: output}} = played.result
+      assert_sizes!(output)
       mine = Enum.filter(audited(), &(&1.metadata[:execution_id] == played.id))
       identity = identity(ctx, played.id, authority)
 
@@ -293,7 +323,8 @@ defmodule Cyfr.SecretAuditTest do
 
       played = probe!(ctx, authority)
 
-      assert {:ok, %{output: %{"data" => %{"read" => "OEEE"}}}} = played.result
+      assert {:ok, %{status: :completed, output: output}} = played.result
+      assert_sizes!(output)
 
       # The first attach was answered and the answer lost on the wire; the
       # runner attached again and was answered the same fields.
@@ -359,7 +390,7 @@ defmodule Cyfr.SecretAuditTest do
             "message" => "NOT_GRANTED",
             "execution_id" => other.execution_id,
             "athanor_id" => "ath_forged",
-            "component_ref" => other.component_ref
+            "entry_ref" => other.component_ref
           }
         })
 
@@ -369,7 +400,7 @@ defmodule Cyfr.SecretAuditTest do
       assert [entry] = of(entries, @denied, mine.execution_id)
       assert entry.metadata.field == "NOT_GRANTED"
       assert entry.metadata.athanor_id == mine.athanor_id
-      assert entry.metadata.component_ref == mine.component_ref
+      assert entry.metadata.entry_ref == mine.component_ref
       assert entry.metadata.attempt == mine.attempt
       assert of(entries, @denied, other.execution_id) == []
     end
@@ -435,17 +466,16 @@ defmodule Cyfr.SecretAuditTest do
             person,
             :default,
             probe <> ":1.0.0",
-            %{
-              "connection" => "api_key",
-              "method" => "GET",
-              "url" => "http://127.0.0.1:#{port}/audited?q=1"
-            },
+            fetch("http://127.0.0.1:#{port}/audited?q=1"),
             execution_id: id
           )
         end)
 
       TwoServices.settled!()
-      assert {:ok, %{output: %{"status" => 200, "body" => "audited"}}} = result
+
+      assert {:ok, %{status: :completed, output: %{"results" => [fetched]}}} = result
+      assert %{"ok" => %{"fetched" => %{"status" => 200, "body" => body}}} = fetched
+      assert Base.decode64!(body) == "audited"
       assert_receive {:upstream, sent}, 5_000
       assert {"x-api-key", @canary} in sent.headers
 
@@ -471,7 +501,7 @@ defmodule Cyfr.SecretAuditTest do
                execution_id: id,
                attempt: row.attempt,
                fence: row.fence,
-               component_ref: assignment.component.ref,
+               entry_ref: assignment.component.ref,
                consent_id: consent_id,
                runner: row.claimed_by,
                service: RuntimeService.service(),
@@ -493,16 +523,37 @@ defmodule Cyfr.SecretAuditTest do
     end
   end
 
-  # The probe of the runtime's hostile guests that sends its input as its one
-  # request, published as a component of the person's own whose need
-  # `api_key` CYFR attaches by header.
+  # The call of the probe that makes one GET of `url` naming the
+  # connection `api_key`, read whole, and answers what it was answered.
+  defp fetch(url) do
+    %{
+      "function" => "api#in-turn",
+      "args" => %{
+        "ops" => [
+          %{
+            "fetch" => %{
+              "method" => "get",
+              "url" => url,
+              "headers" => [],
+              "body" => "",
+              "fill" => 0,
+              "connection" => "api_key",
+              "end" => true
+            }
+          }
+        ]
+      }
+    }
+  end
+
+  # The runtime's test reagent, published as a reagent of the person's own
+  # whose need `api_key` CYFR attaches by header.
   defp publish_attached_probe!(ctx) do
     name = "audited-probe-#{System.unique_integer([:positive])}"
 
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
-      "type" => "catalyst",
       "needs" => %{
         "api_key" => %{
           "type" => "api_key:upstream.test",
@@ -522,15 +573,15 @@ defmodule Cyfr.SecretAuditTest do
       }
     }
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, File.read!(@attached_probe), %{
-        name: name,
-        version: "1.0.0",
-        type: "catalyst",
-        manifest: Jason.encode!(manifest)
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        File.read!(@probe),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+        unit_files: probe_wit()
+      )
 
-    "catalyst:local." <> name
+    "r:local." <> name
   end
 
   # `ref`'s owner consent binding `bindings`, through the consent walk;
