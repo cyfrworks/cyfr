@@ -29,7 +29,7 @@ on:
       - '.trivyignore.yaml'
       - 'trivy-secret.yaml'
       # Compile-embedded (@external_resource) into compendium/providers/aqua.ex.
-      - 'component-guide.md'
+      - 'reagent-guide.md'
       - 'tincture-guide.md'
       - 'integration-guide.md'
       # Rendered from the settings roster; the guide check and the drift test
@@ -89,7 +89,7 @@ on:
       - '.trivyignore.yaml'
       - 'trivy-secret.yaml'
       # Compile-embedded (@external_resource) into compendium/providers/aqua.ex.
-      - 'component-guide.md'
+      - 'reagent-guide.md'
       - 'tincture-guide.md'
       - 'integration-guide.md'
       # Rendered from the settings roster; the guide check and the drift test
@@ -959,7 +959,7 @@ jobs:
           cp -R apps/prima "$island/apps/"
           cp -R deps wit _tools "$island/"
           cp -R tests/fixtures "$island/tests/"
-          cp -R seed/components "$island/seed/"
+          cp -R seed/entries "$island/seed/"
           jq -r '.cases[] | .path // empty' tests/fixtures/component_features.json |
             while read -r guest; do
               mkdir -p "$island/$(dirname "$guest")"
@@ -2570,7 +2570,7 @@ jobs:
         run: |
           set -uo pipefail
           # A scan of a missing tree finds nothing; refuse it.
-          for root in seed/components seed/aqua; do
+          for root in seed/entries seed/aqua; do
             if [ -z "$(git ls-files -- "$root" | head -1)" ]; then
               echo "::error::$root holds no tracked file — the scan would read nothing"
               exit 1
@@ -2592,7 +2592,7 @@ jobs:
           shopt -s nullglob
           tracked() { git ls-files --error-unmatch -- ":(literal)$1" >/dev/null 2>&1; }
           bad=""
-          manifests=(seed/components/tinctures/local/*/*/cyfr-manifest.json)
+          manifests=(seed/entries/local/t/*/*/cyfr-manifest.json)
           if [ "${#manifests[@]}" -eq 0 ]; then
             echo "::error::no seed tincture manifest matched — the step would check nothing"
             exit 1

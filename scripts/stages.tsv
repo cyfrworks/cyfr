@@ -40,7 +40,7 @@ handoff	tests-postgres	1	2700	test_pg	named	scripts/test-partitioned.sh -n 1 -a 
 # pull request's run that read the whole tree, so a change elsewhere turns
 # them red: the roster tests (the restore order, the cross-language drift,
 # the umbrella's boundaries, the test-seam source check, Sanctum's gate
-# rosters, the seed catalysts' source roster, the router's route map,
+# rosters, the seed model reagents' roster, the router's route map,
 # the console's context-guard roster of callbacks and tasks and the export
 # declarations of Arca, Sanctum and each domain),
 # CI's configuration check and its vocabulary job's script. Handoff still
@@ -103,9 +103,9 @@ handoff	go-keeper	1	1200	-	apps/locus/keeper/**,tests/fixtures/keeper_protocol.j
 handoff	catalysts	1	900	-	seed/entries/local/r/*/*/src/**,scripts/test-catalysts.sh,rust-toolchain.toml	env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" TMPDIR="$STAGE_LOGDIR" scripts/test-catalysts.sh
 # The WASM runner's crate: its format, lints and tests, which read the
 # vector files it holds its wires to, the validator's pin, the test
-# WASM and the seed's components, each named here.
-handoff	runner	1	900	-	apps/locus/runner/**,rust-toolchain.toml,wit/**,scripts/runner.sh,scripts/wasm-tools.sh,tests/fixtures/runner_control.json,tests/fixtures/runner_relay.json,tests/fixtures/worker_auth.json,tests/fixtures/host_api.json,tests/fixtures/authority_wire.json,tests/fixtures/component_features.json,tests/fixtures/guest_error.json,tests/fixtures/wire_json.json,tests/wasm/**/*.wasm,seed/components/**/*.wasm	env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" scripts/runner.sh check
-handoff	test-wasm	1	900	test	tests/wasm/**,apps/cyfr/test/support/test_wasm/**,apps/cyfr/test/integration/runtime/support/test_wasm/**,tests/locus-runtime-image/hog.wat,tests/locus-runtime-image/build.sh,**/*.wasm,wit/**,apps/prima/lib/prima/cargo_toml.ex,scripts/check-test-wasm.sh,scripts/wasm-tools.sh	scripts/wasm-tools.sh install _tools && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" CYFR_DATABASE=sqlite RUSTUP_TOOLCHAIN="$(sed -n 's/^rustc_version=//p' apps/cyfr/test/support/test_wasm/build-fixture.sh)" scripts/check-test-wasm.sh
+# WASM and the seed's reagents, each named here.
+handoff	runner	1	900	-	apps/locus/runner/**,rust-toolchain.toml,wit/**,scripts/runner.sh,scripts/wasm-tools.sh,tests/fixtures/runner_control.json,tests/fixtures/runner_relay.json,tests/fixtures/worker_auth.json,tests/fixtures/host_api.json,tests/fixtures/authority_wire.json,tests/fixtures/component_features.json,tests/fixtures/guest_error.json,tests/fixtures/wire_json.json,tests/wasm/**/*.wasm,seed/entries/**/*.wasm	env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" scripts/runner.sh check
+handoff	test-wasm	1	900	test	tests/wasm/**,apps/cyfr/test/support/test_wasm/**,apps/cyfr/test/integration/runtime/support/test_wasm/**,**/*.wasm,wit/**,apps/prima/lib/prima/cargo_toml.ex,scripts/check-test-wasm.sh,scripts/wasm-tools.sh	scripts/wasm-tools.sh install _tools && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" CYFR_DATABASE=sqlite RUSTUP_TOOLCHAIN="$(sed -n 's/^rustc_version=//p' apps/cyfr/test/support/test_wasm/build-fixture.sh)" scripts/check-test-wasm.sh
 # A change to the runner's program alone reaches the service's launch of
 # it: the core's worker service suite runs against the test build of the
 # runtime role, and the tagged Go tests run the checkout's build of the
