@@ -133,9 +133,15 @@ def main():
         }, "outside its home a program writes only its space's own /tmp, /var/tmp, /dev/shm and /run", planted)
         for kind in IPC:
             expect(planted[kind] == "ok", f"the backend leaves a {kind} object", planted)
-        # touch's own failure is status 1; a touch that never ran is not the mount's absence.
-        mounted = c.tool(owner_of("first"), "probe__run", {"argv": ["touch", MOUNT_QUEUE]})
-        expect(mounted["status"] == 1, "the container's mqueue mount is not in the backend's space", mounted)
+        # touch's own failure is status 1, and a read-only mount there refuses it too: the space's mount table,
+        # read whole (its root mount its control), holds no mount at the mqueue mount's path.
+        mounted = c.tool(owner_of("first"), "probe__run", {"argv": [
+            "sh", "-c", f'touch {MOUNT_QUEUE}; echo "touch $?"; m=$(cat /proc/self/mounts) || exit 3; '
+                        'printf "%s\\n" "$m" | while read -r _ point _; do echo "mount $point"; done']})
+        lines = mounted["stdout"].splitlines()
+        expect(mounted["status"] == 0 and lines[:1] == ["touch 1"] and "mount /" in lines
+               and "mount /dev/mqueue" not in lines,
+               "the container's mqueue mount is not in the backend's space: no mount at its path, and touch refused", mounted)
 
         # The objects are its space's: the backend finds them, in an IPC
         # namespace that is not the container's, and the container's own
