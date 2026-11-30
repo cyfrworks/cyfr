@@ -155,7 +155,6 @@
 2.5	apps/cyfr/test/aqua/providers/thread_test.exs
 0.3	apps/cyfr/test/aqua/recovery_policy_test.exs
 1.7	apps/cyfr/test/aqua/room_excerpt_test.exs
-0.0	apps/cyfr/test/aqua/roster_test.exs
 0.0	apps/cyfr/test/aqua/runner/admission_test.exs
 0.4	apps/cyfr/test/aqua/runner/recovery_table_test.exs
 8.9	apps/cyfr/test/aqua/runner_recovery_test.exs
@@ -352,7 +351,6 @@
 2.6	apps/cyfr/test/cyfr/scripted_worker_test.exs
 1.1	apps/cyfr/test/cyfr/seed_bundle_test.exs
 1.7	apps/cyfr/test/cyfr/seed_offer_test.exs
-1.3	apps/cyfr/test/cyfr/seed_wit_drift_test.exs
 6.4	apps/cyfr/test/cyfr/stack_shape_test.exs
 0.2	apps/cyfr/test/cyfr/standing_watch_test.exs
 5.9	apps/cyfr/test/cyfr/startup_admission_barrier_test.exs
