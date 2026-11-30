@@ -4,7 +4,7 @@
 defmodule Cyfr.Bus.Tinctures do
   @moduledoc """
   A tincture invocation started or stopped, or the athanor's tinctures
-  changed, on `Cyfr.Bus.tinctures/1`. `changed` is the component domain's
+  changed, on `Cyfr.Bus.tinctures/1`. `changed` is the Compendium's
   projection reconciler announcing a replacement that touched a tincture
   after it committed. `error` is a refusal: its class and sentence.
   """

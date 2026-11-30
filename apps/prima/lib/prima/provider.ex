@@ -392,8 +392,7 @@ defmodule Prima.Provider do
           # review: no effect beyond its answer. A recovered turn may
           # re-run only these; `kind: :read` alone says nothing about an
           # arbitrary endpoint. Refused by the boot audit on any other kind.
-          optional(:recovery) => :replay_safe,
-          optional(:host) => :intercepted
+          optional(:recovery) => :replay_safe
         }
 
   @type tool_definition :: %{

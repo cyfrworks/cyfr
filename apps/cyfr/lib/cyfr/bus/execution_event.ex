@@ -15,7 +15,7 @@ defmodule Cyfr.Bus.ExecutionEvent do
 
   The stream's own fields are the ones a replay yields (`event/1`), so a
   live event and a replayed one read alike; `athanor_id` is the bus's,
-  and `node` names the emitting component on a guest-attributed delta.
+  and `node` names the emitting reagent on a guest-attributed delta.
   """
 
   alias Cyfr.Bus.Payload

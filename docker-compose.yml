@@ -8,12 +8,12 @@
 #                 uid of its own, in a space of its own, with its own run
 #                 folder, its own bounds and a channel to the keeper that
 #                 reaches its own spawns alone:
-#                   runtime  (:4200, LOCUS_RUNTIME_KEY) runs WASM components
+#                   runtime  (:4200, LOCUS_RUNTIME_KEY) runs reagents
 #                            as CYFR assigns them; every request is signed
 #                            under the worker key CYFR derives for
 #                            LOCUS_RUNTIME_SERVICE_ID;
 #                   builds   (:4100, CYFR_LOCUS_BUILDS_KEY) compiles
-#                            components and tinctures; on once `cyfr init`
+#                            reagents and tinctures; on once `cyfr init`
 #                            mints its key, off with the key empty;
 #                   backends (:4101, CYFR_LOCUS_BACKENDS_KEY) runs the
 #                            programs CYFR registers (`mcp_servers` rows
@@ -186,7 +186,7 @@ services:
       resources:
         limits:
           memory: 2G
-          # The control plane's own share of the host: components run in
+          # The control plane's own share of the host: reagents run in
           # Locus, under the runtime's bounds.
           cpus: "${CYFR_CPU_LIMIT:-4}"
     # Healthcheck: inherited from the image (Dockerfile HEALTHCHECK) so the
@@ -237,7 +237,7 @@ services:
     # backend in one memory bound for all of Locus's work, each role's at
     # its processors (below), and each a group of its own inside it,
     # bounded by its kind: a build at 1 GiB, a runner and a session at half
-    # of that one bound, never under 400 MiB and 384 MiB (Prima.LocusPool).
+    # of that one bound, never under 416 MiB and 384 MiB (Prima.LocusPool).
     # Without the option nothing runs unbounded and nothing runs:
     # cyfr-locus refuses to start, since no role's group can be made, and
     # the container restart-loops.

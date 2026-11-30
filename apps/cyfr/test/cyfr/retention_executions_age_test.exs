@@ -20,12 +20,12 @@ defmodule Arca.Retention.ExecutionsAgeTest do
     {:ok, _} =
       Writers.record_start(%{
         id: id,
-        reference: "catalyst:local.test:1.0.0",
+        reference: "r:local.test:1.0.0",
         user_id: ctx.user_id,
         athanor_id: ctx.athanor_id,
         started_at: started,
         status: "running",
-        component_type: "catalyst"
+        function: "api#run"
       })
 
     if status != "running" do

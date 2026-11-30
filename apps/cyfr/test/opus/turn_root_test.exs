@@ -43,7 +43,7 @@ defmodule Opus.TurnRootTest do
       end
     end)
 
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
 
     ctx = Sanctum.TestContext.local(:prism)
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
@@ -139,7 +139,7 @@ defmodule Opus.TurnRootTest do
 
     row = execution(claim.execution_id)
     assert row.kind == "turn"
-    assert row.component_type == "agent"
+    assert row.function == nil
     assert row.reference =~ "agent:local.aqua"
     assert row.profile_id == claim.authority.profile_id
     assert is_binary(row.activation_digest)

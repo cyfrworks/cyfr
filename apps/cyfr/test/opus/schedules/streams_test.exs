@@ -41,11 +41,15 @@ defmodule Opus.Schedules.StreamsTest do
     ctx = Sanctum.TestContext.local()
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "test",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "test",
+          version: "1.0.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.test", profile_id: "prof-cron")
 

@@ -35,7 +35,8 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
   alias Prima.Test.AuthorityFixtures
   alias Prima.{WorkerAuth, WorkerWire}
 
-  @scripted "reagent:local.ta"
+  @scripted "r:local.ta"
+  @call %{"function" => "api#run", "args" => %{}}
 
   setup tags do
     Arca.Cache.init()
@@ -71,11 +72,12 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "ta",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: "ta", version: "1.0.0"},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     auth = AuthorityFixtures.root!()
     root_id = "exec_scripted_root_#{System.unique_integer([:positive])}"
@@ -87,7 +89,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
           reference: "#{AuthorityFixtures.formula_ref()}:1.0.0",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "formula",
+          function: "api#run",
           origin: :programmatic
         },
         reservation: %{budget_id: auth.budget.id, cap: 2},
@@ -122,15 +124,14 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
   end
 
   defp run(%{ctx: ctx, auth: auth, root_id: root_id, child_id: child_id, charge: charge}) do
-    Opus.run_child(auth, "#{@scripted}:1.0.0", nil, %{"messages" => []},
+    Opus.run_child(auth, "#{@scripted}:1.0.0", nil, @call,
       ctx: ctx,
       execution_id: child_id,
       parent_execution_id: root_id,
       root_execution_id: root_id,
       declared_needs: [],
       retention_class: "chat_step",
-      charge: charge,
-      guest_fn: :spawn
+      charge: charge
     )
   end
 
@@ -185,10 +186,8 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
     send(runner, :continue)
 
-    assert {:ok, %{status: :completed, output: %{"status" => 200, "data" => data}}} =
-             Task.await(task)
-
-    assert data["content"] == [%{"type" => "text", "text" => "hi"}]
+    assert {:ok, %{status: :completed, output: output}} = Task.await(task)
+    assert output == %{"content" => [%{"type" => "text", "text" => "hi"}]}
 
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
 
@@ -201,7 +200,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     assert %{status: "completed"} = Arca.Repo.get(Arca.Schemas.Execution, child_id)
     assert Prima.Slots.status(Opus.Slots).child_active == 0
 
-    assert [%{execution_id: ^child_id, input: %{"messages" => []}, authority: %Authority{}}] =
+    assert [%{execution_id: ^child_id, input: @call, authority: %Authority{}}] =
              ScriptedWorker.calls()
   end
 
@@ -301,8 +300,11 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
     id = Prima.UUID7.execution_id()
 
-    assert {:ok, %{output: %{"data" => %{"echo" => "[REDACTED]"}}}} =
-             Dispatch.run(ctx, "#{@scripted}:1.0.0", %{}, authority: authority, execution_id: id)
+    assert {:ok, %{output: %{"echo" => "[REDACTED]"}}} =
+             Dispatch.run(ctx, "#{@scripted}:1.0.0", @call,
+               authority: authority,
+               execution_id: id
+             )
 
     emitted =
       for %{type: "emit", data: data} <- Opus.events_since(id, {0, 0}, ctx.athanor_id),
@@ -318,7 +320,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
     task =
       Task.async(fn ->
-        Dispatch.run(ctx, "#{@scripted}:1.0.0", %{},
+        Dispatch.run(ctx, "#{@scripted}:1.0.0", @call,
           authority: Authority.zero(),
           execution_id: id
         )
@@ -351,7 +353,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
     task =
       Task.async(fn ->
-        Dispatch.run(ctx, "#{@scripted}:1.0.0", %{},
+        Dispatch.run(ctx, "#{@scripted}:1.0.0", @call,
           authority: Authority.zero(),
           execution_id: id
         )
@@ -398,7 +400,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
     task =
       Task.async(fn ->
-        Dispatch.run(ctx, "#{@scripted}:1.0.0", %{},
+        Dispatch.run(ctx, "#{@scripted}:1.0.0", @call,
           authority: Authority.zero(),
           execution_id: id
         )
@@ -453,7 +455,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     {_pid, ref} =
       spawn_monitor(fn ->
         answer =
-          Dispatch.run(ctx, "#{@scripted}:1.0.0", %{},
+          Dispatch.run(ctx, "#{@scripted}:1.0.0", @call,
             authority: Authority.zero(),
             execution_id: id
           )
@@ -496,8 +498,8 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
     id = Prima.UUID7.execution_id()
 
-    assert {:ok, %{status: :completed, output: %{"data" => %{"content" => "once"}}}} =
-             Dispatch.run(ctx, "#{@scripted}:1.0.0", %{},
+    assert {:ok, %{status: :completed, output: %{"content" => "once"}}} =
+             Dispatch.run(ctx, "#{@scripted}:1.0.0", @call,
                authority: Authority.zero(),
                execution_id: id
              )

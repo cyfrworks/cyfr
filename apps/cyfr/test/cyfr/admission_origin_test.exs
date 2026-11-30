@@ -59,7 +59,7 @@ defmodule Cyfr.AdmissionOriginTest do
 
   alias Cyfr.AdmissionOriginTest.Probe
   alias Cyfr.Boundaries
-  alias Cyfr.Test.{AttemptFixtures, ScriptedWorker}
+  alias Cyfr.Test.{AttemptFixtures, Guests, ScriptedWorker}
   alias Emissary.Web.DeviceChannel
   alias Prima.Authority
   alias Prima.Authority.Blob
@@ -68,11 +68,12 @@ defmodule Cyfr.AdmissionOriginTest do
   alias Sanctum.TinctureAuth
 
   # The node an in-chain call's authority is rooted at.
-  @node "catalyst:local.origin-probe"
-  @formula "formula:local.origin-formula"
-  @target "reagent:local.origin-target"
-  @dep "reagent:local.origin-dep"
-  @dep_ref "reagent:local.origin-dep:0.1.0"
+  @node "r:local.origin-probe"
+  # A parent reagent whose run admits a child of the target.
+  @parent "r:local.origin-parent"
+  @target "r:local.origin-target"
+  @dep "r:local.origin-dep"
+  @dep_ref "r:local.origin-dep:0.1.0"
   # The rows this test holds: every entry that names an origin.
   @rows for row <- Boundaries.admission_entries(), row.origin != :none, do: row
 
@@ -192,7 +193,6 @@ defmodule Cyfr.AdmissionOriginTest do
         AttemptFixtures.call(fixture, "tool_call", %{
           "name" => Probe.tool(),
           "args" => %{"action" => "peek", "origin" => "interactive"},
-          "guest_fn" => "call",
           "origin" => "interactive"
         })
       end)
@@ -268,7 +268,7 @@ defmodule Cyfr.AdmissionOriginTest do
   end
 
   def frame_invoke(_conn) do
-    frame_calls(:invoke, %{ref: "c:local.undeclared", operation: "run", args: %{}})
+    frame_calls(:invoke, %{ref: "r:local.undeclared", function: "api#run", args: %{}})
   end
 
   def frame_action(_conn) do
@@ -308,6 +308,8 @@ defmodule Cyfr.AdmissionOriginTest do
         cron_expression: "#{DateTime.add(DateTime.utc_now(), 1_800, :second).minute} * * * *",
         reference: "#{@dep}:0.1.0",
         resolved_reference: @dep_ref,
+        # A reagent's schedule carries the call each fire runs.
+        input: ~s({"function":"api#run","args":{}}),
         profile_id: "prof_origin_dep",
         next_run_at: DateTime.add(DateTime.utc_now(), -5, :second),
         cap: 1_000
@@ -385,8 +387,8 @@ defmodule Cyfr.AdmissionOriginTest do
   describe "the rows a run writes" do
     test "a root records its context's origin and names none of a caller's; a child records its parent's" do
       root =
-        Opus.Record.new(scheduled(), "formula:local.origin-root:0.1.0", %{},
-          component_type: :formula,
+        Opus.Record.new(scheduled(), "r:local.origin-root:0.1.0", %{},
+          function: "api#run",
           origin: :interactive
         )
 
@@ -398,8 +400,9 @@ defmodule Cyfr.AdmissionOriginTest do
       child =
         Opus.Record.new(
           interactive,
-          "reagent:local.origin-child:0.1.0",
+          "r:local.origin-child:0.1.0",
           %{},
+          function: "api#run",
           parent_execution_id: root.id,
           root_execution_id: root.id
         )
@@ -412,25 +415,14 @@ defmodule Cyfr.AdmissionOriginTest do
     end
 
     test "a child a scheduled root admits through the HostAPI carries schedule, never interactive" do
-      publisher = Sanctum.TestContext.local()
-
-      for {name, type} <- [{"origin-formula", "formula"}, {"origin-target", "reagent"}] do
-        {:ok, _} =
-          Compendium.Registry.publish_bytes(publisher, Cyfr.Test.Guests.wasm(type), %{
-            name: name,
-            version: "1.0.0",
-            type: type
-          })
-      end
-
-      start_supervised!({ScriptedWorker, ref: "reagent:local.unscripted", script: []})
+      parent_and_target!()
+      start_supervised!({ScriptedWorker, ref: "r:local.unscripted", script: []})
 
       fixture =
         AttemptFixtures.attached!(
           ctx: scheduled(),
-          authority: formula_authority(),
-          component_ref: "#{@formula}:1.0.0",
-          component_type: :formula,
+          authority: parent_authority(),
+          component_ref: "#{@parent}:1.0.0",
           worker: ScriptedWorker.endpoint(),
           reservation: true
         )
@@ -441,8 +433,8 @@ defmodule Cyfr.AdmissionOriginTest do
       assert %{"ok" => answer} =
                AttemptFixtures.call(fixture, "admit_child", %{
                  "reference" => "#{@target}:1.0.0",
-                 "input" => %{},
-                 "guest_fn" => "call",
+                 "function" => "api#run",
+                 "args" => %{},
                  "child_key" => "ck_#{System.unique_integer([:positive])}",
                  "origin" => "interactive"
                })
@@ -461,7 +453,7 @@ defmodule Cyfr.AdmissionOriginTest do
       _owner = tincture_profile!(source, node, :owner)
       frame = frame!(source, "origin-run", digest_of("origin-run"), 1)
 
-      body = TinctureWire.request(:invoke, %{ref: @dep_ref, operation: "run", args: %{}})
+      body = TinctureWire.request(:invoke, %{ref: @dep_ref, function: "api#run", args: %{}})
       assert data(:invoke, body, bearer: frame.bearer).status == 200
 
       public = tincture!(source, "origin-public", %{}, [%{"ref" => @dep, "reason" => "dep"}])
@@ -470,7 +462,7 @@ defmodule Cyfr.AdmissionOriginTest do
       public_body =
         TinctureWire.request(:invoke, %{
           ref: @dep_ref,
-          operation: "run",
+          function: "api#run",
           args: %{},
           public: %{athanor: address(source), publisher: "local", name: "origin-public"}
         })
@@ -502,7 +494,7 @@ defmodule Cyfr.AdmissionOriginTest do
       {:ok, key} =
         Sanctum.TestContext.create_key(source, %{
           name: "caller-#{System.unique_integer([:positive])}",
-          scope: ["execute", "component_read", "storage_read"]
+          scope: ["execute", "entry_read", "storage_read"]
         })
 
       runnable!(source, for(_ <- 1..4, do: %{"ran" => true}))
@@ -548,7 +540,7 @@ defmodule Cyfr.AdmissionOriginTest do
       runnable!(source, [%{"ran" => true}, %{"ran" => true}])
       name = "caller-act-#{System.unique_integer([:positive])}"
       block = %{"actions" => ["execution.run"]}
-      deps = [%{"ref" => "reagent:local.echo", "reason" => "echo"}]
+      deps = [%{"ref" => "r:local.echo", "reason" => "echo"}]
       tincture!(source, name, block, deps)
       tincture!(source, name, block, deps, "2.0.0")
       revision = granted!(source, name)
@@ -559,7 +551,7 @@ defmodule Cyfr.AdmissionOriginTest do
         request =
           TinctureWire.request(:action, %{
             operation: "execution.run",
-            args: %{"reference" => @dep_ref, "input" => %{}}
+            args: %{"reference" => @dep_ref, "function" => "api#run", "args" => %{}}
           })
 
         assert data(:action, request, bearer: frame.bearer).status == 200, version
@@ -585,7 +577,7 @@ defmodule Cyfr.AdmissionOriginTest do
       delivered =
         build_conn()
         |> put_req_header("x-cyfr-caller", "agent:aqua")
-        |> post_signed(hook, ~s({"caller":"agent:aqua","input":{"caller":"person"}}))
+        |> post_signed(hook, ~s({"caller":"agent:aqua","args":{"caller":"person"}}))
 
       request_id = json_response(delivered, 200)["request_id"]
       assert_receive {:delivered, ^request_id}, 30_000
@@ -595,40 +587,29 @@ defmodule Cyfr.AdmissionOriginTest do
       assert execution.caller == "webhook:" <> row.id
     end
 
-    test "a formula's child whose input names a caller records none and reads its root's" do
-      publisher = Sanctum.TestContext.local()
+    test "a reagent's child whose args name a caller records none and reads its root's" do
+      parent_and_target!()
+      start_supervised!({ScriptedWorker, ref: "r:local.unscripted", script: []})
 
-      for {name, type} <- [{"origin-formula", "formula"}, {"origin-target", "reagent"}] do
-        {:ok, _} =
-          Compendium.Registry.publish_bytes(publisher, Cyfr.Test.Guests.wasm(type), %{
-            name: name,
-            version: "1.0.0",
-            type: type
-          })
-      end
-
-      start_supervised!({ScriptedWorker, ref: "reagent:local.unscripted", script: []})
-
-      # A person's run of the formula.
+      # A person's run of the parent reagent.
       fixture =
         AttemptFixtures.attached!(
           ctx: Sanctum.TestContext.local(:prism),
-          authority: formula_authority(),
-          component_ref: "#{@formula}:1.0.0",
-          component_type: :formula,
+          authority: parent_authority(),
+          component_ref: "#{@parent}:1.0.0",
           worker: ScriptedWorker.endpoint(),
           reservation: true
         )
 
       assert caller(fixture.execution_id) == "person"
 
-      # The child's input and the runner's body both name a caller;
+      # The child's args and the runner's body both name a caller;
       # nothing reads either.
       assert %{"ok" => answer} =
                AttemptFixtures.call(fixture, "admit_child", %{
                  "reference" => "#{@target}:1.0.0",
-                 "input" => %{"caller" => "agent:aqua"},
-                 "guest_fn" => "call",
+                 "function" => "api#run",
+                 "args" => %{"caller" => "agent:aqua"},
                  "child_key" => "ck_#{System.unique_integer([:positive])}",
                  "caller" => "agent:aqua"
                })
@@ -650,20 +631,31 @@ defmodule Cyfr.AdmissionOriginTest do
       {:ok, key} =
         Sanctum.TestContext.create_key(source, %{
           name: "caller-#{System.unique_integer([:positive])}",
-          scope: ["execute", "component_read", "storage_read"]
+          scope: ["execute", "entry_read", "storage_read"]
         })
 
       keyed = api!(key.api_key)
       assert is_binary(keyed.api_key_id)
 
-      assert {:ok, %{execution_id: id}} =
+      # The tool answers the reagent's result alone; the run is the
+      # dependency's root row.
+      assert {:ok, _result} =
                Sanctum.Gate.call_external("tincture", keyed, %{
                  "action" => "invoke_protected",
                  "publisher" => "local",
                  "tincture_name" => "caller-key",
                  "reference" => @dep_ref,
-                 "input" => %{}
+                 "function" => "api#run",
+                 "args" => %{}
                })
+
+      [id] =
+        Arca.Repo.all(
+          from(e in Arca.Schemas.Execution,
+            where: e.reference == ^@dep_ref and is_nil(e.parent_execution_id),
+            select: e.id
+          )
+        )
 
       # The run's context still carries the key (`Sanctum.build_tincture_context/2`);
       # the tincture is nearer.
@@ -709,12 +701,12 @@ defmodule Cyfr.AdmissionOriginTest do
 
     test "the shell suspends a hidden frame only when it holds no background grant" do
       # An app of the visible canvas, and two apps of a hidden one.
-      idle = {:app, "work", "tincture:local.idle"}
+      idle = {:app, "work", "t:local.idle"}
 
       frames =
         [
-          shell_frame({:app, "main", "tincture:local.shown"}, {:window, @window}, false),
-          shell_frame({:app, "work", "tincture:local.kept"}, {:window, @window}, true),
+          shell_frame({:app, "main", "t:local.shown"}, {:window, @window}, false),
+          shell_frame({:app, "work", "t:local.kept"}, {:window, @window}, true),
           shell_frame(idle, {:tile, :right, 2500}, false)
         ]
         |> Enum.reduce(%{Prism.Frames.new() | canvas: "main"}, fn frame, t ->
@@ -795,10 +787,27 @@ defmodule Cyfr.AdmissionOriginTest do
     authority
   end
 
-  # A root authority bound at the formula, consenting to invoke the target.
-  defp formula_authority do
+  # The parent reagent and the target its run admits a child of, each
+  # registered with its WIT folder.
+  defp parent_and_target! do
+    for name <- ["origin-parent", "origin-target"] do
+      {:ok, _} =
+        Compendium.Registry.publish_bytes(
+          Sanctum.TestContext.local(),
+          Guests.wasm(:reagent),
+          %{name: name, version: "1.0.0"},
+          unit_files: Guests.unit_files(:reagent)
+        )
+    end
+
+    :ok
+  end
+
+  # A root authority bound at the parent reagent, consenting to invoke the
+  # target.
+  defp parent_authority do
     nodes = %{
-      @formula => %{
+      @parent => %{
         "limits" => Graph.limits_map(),
         "edges" => %{"@ingress" => %{"tools" => []}, @target => %{}}
       },
@@ -810,12 +819,12 @@ defmodule Cyfr.AdmissionOriginTest do
     {:ok, authority} =
       Authority.root(
         %{
-          profile_id: "prof-origin-formula",
-          consent_id: "consent-origin-formula",
-          source_ref: @formula,
+          profile_id: "prof-origin-parent",
+          consent_id: "consent-origin-parent",
+          source_ref: @parent,
           kind: :owner,
           invoke_mode: :open_inert,
-          activation: %{@formula => Prima.Digest.sha256("origin-formula")}
+          activation: %{@parent => Prima.Digest.sha256("origin-parent")}
         },
         blob,
         ceiling: Graph.ceiling()
@@ -846,7 +855,7 @@ defmodule Cyfr.AdmissionOriginTest do
     })
   end
 
-  # A component that runs: the dependency published, its profile's head
+  # A reagent that runs: the dependency published, its profile's head
   # consent activating it, and a scripted worker service answering its
   # runs.
   defp runnable!(ctx, script) do
@@ -888,11 +897,12 @@ defmodule Cyfr.AdmissionOriginTest do
 
   defp runnable_dep!(ctx) do
     {:ok, _dep} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "origin-dep",
-        version: "0.1.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Guests.wasm(:reagent),
+        %{name: "origin-dep", version: "0.1.0"},
+        unit_files: Guests.unit_files(:reagent)
+      )
 
     :ok
   end
@@ -905,6 +915,7 @@ defmodule Cyfr.AdmissionOriginTest do
           %{
             name: "origin-#{System.unique_integer([:positive])}",
             target_ref: @dep_ref,
+            function: "api#run",
             profile_id: "prof_origin_dep",
             replay_protection: "none"
           },
@@ -1009,12 +1020,16 @@ defmodule Cyfr.AdmissionOriginTest do
     conn.assigns.context
   end
 
-  # `execution.run` of the dependency through the gate, with `args` beside.
-  defp run(ctx, args) do
+  # `execution.run` of the dependency's `api#run` through the gate, with
+  # `extra` beside.
+  defp run(ctx, extra) do
     Sanctum.Gate.call_external(
       "execution",
       ctx,
-      Map.merge(%{"action" => "run", "reference" => @dep_ref, "input" => %{}}, args)
+      Map.merge(
+        %{"action" => "run", "reference" => @dep_ref, "function" => "api#run", "args" => %{}},
+        extra
+      )
     )
   end
 
@@ -1051,7 +1066,12 @@ defmodule Cyfr.AdmissionOriginTest do
     {:push, [_standing], state} =
       device_frame(state, {:proof, %{proof: Prima.DeviceCert.Proof.sign(challenge, private)}})
 
-    intent = %{id: "int_run", operation: "execution.run", args: %{"reference" => @dep_ref}}
+    intent = %{
+      id: "int_run",
+      operation: "execution.run",
+      args: %{"reference" => @dep_ref, "function" => "api#run"}
+    }
+
     {:reply, :ok, {:text, json}, _state} = device_frame(state, {:intent, intent})
 
     assert {:ok, {:answer, %{id: "int_run", result: %{"execution_id" => id}}}} =
@@ -1076,9 +1096,8 @@ defmodule Cyfr.AdmissionOriginTest do
   # The reagent the frames' tinctures name as their static dependency,
   # installed so a tincture's closure resolves as an installed one does.
   defp echo!(ctx) do
-    put_row!(ctx, "reagent", "echo", %{
+    put_row!(ctx, "r", "echo", %{
       "name" => "echo",
-      "type" => "reagent",
       "version" => "1.0.0",
       "publisher" => "local"
     })
@@ -1089,7 +1108,6 @@ defmodule Cyfr.AdmissionOriginTest do
   defp tincture!(ctx, name, block, deps, version \\ "1.0.0") do
     put_version!(ctx, name, %{
       "name" => name,
-      "type" => "tincture",
       "version" => version,
       "publisher" => "local",
       "tincture" => Map.merge(%{"entry" => "index.html"}, block),
@@ -1098,9 +1116,9 @@ defmodule Cyfr.AdmissionOriginTest do
   end
 
   # A version's row, as the registry records it. Answers its reference.
-  defp put_version!(ctx, name, manifest), do: put_row!(ctx, "tincture", name, manifest)
+  defp put_version!(ctx, name, manifest), do: put_row!(ctx, "t", name, manifest)
 
-  defp put_row!(ctx, type, name, manifest) do
+  defp put_row!(ctx, kind, name, manifest) do
     digest = "sha256:" <> Base.encode16(:crypto.hash(:sha256, name), case: :lower)
     {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
@@ -1110,7 +1128,7 @@ defmodule Cyfr.AdmissionOriginTest do
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: manifest["version"],
-        component_type: type,
+        kind: kind,
         description: name,
         tags: "[]",
         digest: digest,
@@ -1126,7 +1144,7 @@ defmodule Cyfr.AdmissionOriginTest do
         updated_at: now
       })
 
-    "tincture:local.#{name}"
+    "t:local.#{name}"
   end
 
   # A tincture declaring one action and one stream. Answers its release digest.
@@ -1135,7 +1153,7 @@ defmodule Cyfr.AdmissionOriginTest do
       ctx,
       name,
       %{"actions" => ["system.status"], "streams" => [%{"name" => "mcp_servers.changes"}]},
-      [%{"ref" => "reagent:local.echo", "reason" => "echo"}]
+      [%{"ref" => "r:local.echo", "reason" => "echo"}]
     )
 
     digest_of(name)
@@ -1150,7 +1168,7 @@ defmodule Cyfr.AdmissionOriginTest do
       Arca.Test.Writers.put_profile(%{
         id: "prof_#{name}",
         athanor_id: ctx.athanor_id,
-        source_ref: "tincture:local.#{name}",
+        source_ref: "t:local.#{name}",
         kind: "public",
         label: "public",
         status: "active"
@@ -1243,7 +1261,7 @@ defmodule Cyfr.AdmissionOriginTest do
   end
 
   defp granted!(source, name) do
-    Sanctum.Test.ConsentFixtures.grant_tincture!(source, "tincture:local.#{name}")
+    Sanctum.Test.ConsentFixtures.grant_tincture!(source, "t:local.#{name}")
     1
   end
 
@@ -1276,7 +1294,7 @@ defmodule Cyfr.AdmissionOriginTest do
     %{
       key: key,
       id: "frm_#{inspect(key)}",
-      tincture_id: "tincture:local.shell",
+      tincture_id: "t:local.shell",
       reference: %{publisher: "local", name: "shell", version: "1.0.0"},
       src: nil,
       sandbox: nil,

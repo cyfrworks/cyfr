@@ -50,27 +50,27 @@ defmodule Cyfr.ConsentPreviewRenderTest do
   alias Sanctum.Context
 
   @vectors Path.expand("../../../../tests/fixtures/consent_preview.json", __DIR__)
-  @ref "tincture:local.dashboard"
+  @ref "t:local.dashboard"
 
   # The vectors' six credentials, each as its row's sentence.
   @sentences [
-    "reagent:local.weather uses weather-api, an entry of this athanor, for its own calls: " <>
+    "r:local.weather uses weather-api, an entry of this athanor, for its own calls: " <>
       "a weather.example account, sent only to https://api.weather.example. " <>
       "CYFR attaches the value and the component never holds it.",
-    "reagent:local.maps will use maps, an entry of this athanor, through its 'shared-maps' " <>
-      "profile, from reagent:local.weather for its tiles need: sent only to " <>
+    "r:local.maps will use maps, an entry of this athanor, through its 'shared-maps' " <>
+      "profile, from r:local.weather for its tiles need: sent only to " <>
       "https://tiles.maps.example, methods GET, paths /v1/tiles. " <>
       "The component reads the value itself.",
-    "reagent:local.geo uses weather-api, an entry of this athanor, from " <>
-      "reagent:local.weather, as the account 'Geo account': a weather.example account, " <>
+    "r:local.geo uses weather-api, an entry of this athanor, from " <>
+      "r:local.weather, as the account 'Geo account': a weather.example account, " <>
       "sent only to https://*.weather.example port 8443, methods GET, POST, paths /v2. " <>
       "CYFR attaches the value and the component never holds it.",
-    "reagent:local.quotes uses Shared by Terry, a key shared with you, from " <>
-      "reagent:local.weather: a market.example account, sent only to " <>
+    "r:local.quotes uses Shared by Terry, a key shared with you, from " <>
+      "r:local.weather: a market.example account, sent only to " <>
       "https://api.market.example, methods GET, paths /v1/. " <>
       "CYFR attaches the value and the component never holds it.",
-    "reagent:local.maps uses maps public key, provided by local as public " <>
-      "configuration, from reagent:local.weather for its geocode need: sent only to " <>
+    "r:local.maps uses maps public key, provided by local as public " <>
+      "configuration, from r:local.weather for its geocode need: sent only to " <>
       "https://geo.maps.example, paths /geocode. The component reads the value itself."
   ]
 
@@ -80,11 +80,11 @@ defmodule Cyfr.ConsentPreviewRenderTest do
   @removals [
     "Removes api_key default: weather-old",
     "Removes api_key account 'Work': weather-work",
-    "Removes a binding of reagent:local.geo from reagent:local.weather account 'Old geo': " <>
+    "Removes a binding of r:local.geo from r:local.weather account 'Old geo': " <>
       "vlt_old_geo",
-    "Removes a binding of reagent:local.geo from reagent:local.weather account 'Old share': " <>
+    "Removes a binding of r:local.geo from r:local.weather account 'Old share': " <>
       "Shared by Terry",
-    "Removes a binding of reagent:local.maps from reagent:local.weather default: " <>
+    "Removes a binding of r:local.maps from r:local.weather default: " <>
       "the key its 'old-maps' profile lent"
   ]
 

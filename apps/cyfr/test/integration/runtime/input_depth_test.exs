@@ -3,13 +3,15 @@
 
 defmodule Opus.InputDepthTest do
   @moduledoc """
-  A run's input nests at most `Prima.RunnerControl.max_input_depth/0`
-  arrays and objects, the input object itself the first: the runner reads
-  an input no deeper. CYFR refuses a deeper input where the run is
-  admitted (`Opus.Admission`), whichever way it came: a root run, an MCP
-  tool call in process, and the same call over HTTP. The refusal names the
-  bound, and no row, attempt or runner is taken for it. An input at the
-  bound is admitted and reaches the runner, which reads it whole.
+  A run's input, its call document, nests at most
+  `Prima.RunnerControl.max_input_depth/0` arrays and objects, the call
+  document itself the first: the runner reads an input no deeper. CYFR
+  refuses a deeper input where the run is admitted (`Opus.Admission`),
+  whichever way it came: a root run, an MCP tool call in process, and the
+  same call over HTTP. The refusal names the bound, and no row, attempt or
+  runner is taken for it. An input at the bound is admitted and reaches the
+  runner, which reads it whole: what it refuses there is an argument not of
+  its parameter's type, never the input's depth.
   """
 
   use Emissary.Web.ConnCase, async: false
@@ -19,11 +21,8 @@ defmodule Opus.InputDepthTest do
 
   alias Opus.Provider
 
-  @echo File.read!(Path.expand("../../../../../tests/wasm/echo.wasm", __DIR__))
-  @ref "reagent:local.depth-echo:0.1.0"
+  @ref "r:local.depth-probe:0.1.0"
   @max Prima.RunnerControl.max_input_depth()
-  @output_refused "Component returned invalid JSON output: it is nested deeper than " <>
-                    "#{@max - 1} levels"
   @refused "Input nests arrays and objects deeper than #{@max} levels, " <>
              "the most a run's input may nest"
 
@@ -36,22 +35,30 @@ defmodule Opus.InputDepthTest do
     Sanctum.TestContext.ready!(ctx.athanor_id)
     Cyfr.Test.SeedBundle.isolate!()
 
-    {:ok, _component} =
-      Arca.Test.UnitFixtures.ship_bytes!(ctx, @echo, %{
-        name: "depth-echo",
-        version: "0.1.0",
-        type: "reagent",
-        description: "Answers its input unchanged"
-      })
+    {:ok, _entry} =
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "depth-probe", "0.1.0",
+        manifest: %{
+          "name" => "depth-probe",
+          "version" => "0.1.0",
+          "publisher" => "local",
+          "description" => "Answers that it ran"
+        },
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
+      )
 
     {:ok, _bootstrapped} = Sanctum.Consent.Bootstrap.run(ctx)
     Cyfr.Test.Sandbox.stop_work_on_exit()
     {:ok, ctx: ctx}
   end
 
-  # An object `levels` deep, the input object itself the first.
+  # An object `levels` deep, the object itself the first.
   defp nested(levels),
     do: Enum.reduce(2..levels//1, %{"leaf" => true}, fn _level, inner -> %{"a" => inner} end)
+
+  # A call of the guest's `api#run` whose document nests `levels` deep: the
+  # document, its args, then its one parameter's value `levels - 2` deep.
+  defp call(levels), do: %{"function" => "api#run", "args" => args(levels)}
+  defp args(levels), do: %{"trap" => nested(levels - 2)}
 
   defp executions(ctx) do
     import Ecto.Query
@@ -67,7 +74,7 @@ defmodule Opus.InputDepthTest do
     id = Prima.UUID7.execution_id()
 
     assert {:error, {:invalid_argument, @refused}} =
-             Opus.run_root(ctx, :default, @ref, nested(@max + 1), execution_id: id)
+             Opus.run_root(ctx, :default, @ref, call(@max + 1), execution_id: id)
 
     assert Arca.Repo.get(Arca.Schemas.Execution, id) == nil
     # arca:unscoped-ok: the test reads that no attempt exists for an id it minted.
@@ -84,7 +91,8 @@ defmodule Opus.InputDepthTest do
              Provider.handle("execution", ctx, %{
                "action" => "run",
                "reference" => @ref,
-               "input" => nested(@max + 1)
+               "function" => "api#run",
+               "args" => args(@max + 1)
              })
 
     assert executions(ctx) == before
@@ -106,7 +114,8 @@ defmodule Opus.InputDepthTest do
           "arguments" => %{
             "action" => "run",
             "reference" => @ref,
-            "input" => nested(@max + 1)
+            "function" => "api#run",
+            "args" => args(@max + 1)
           }
         }
       })
@@ -119,20 +128,16 @@ defmodule Opus.InputDepthTest do
   end
 
   test "an input at the bound is admitted and the runner reads it whole", %{ctx: ctx} do
-    # One level under the bound runs and answers itself: the guest echoes
-    # its input, and a guest's output nests at most one level less than
-    # an input may.
-    input = nested(@max - 1)
-    assert {:ok, %{output: ^input}} = Opus.run_root(ctx, :default, @ref, input, [])
-
-    # At the bound the runner took the input and ran the guest, whose echo
-    # is past the output's bound: the run fails on its output, never on its
-    # input.
+    # At the bound the run is admitted and the runner reads the whole
+    # document: what it refuses is the value its one parameter takes,
+    # named by its path, never the input's depth.
     id = Prima.UUID7.execution_id()
 
-    assert {:error, @output_refused} =
-             Opus.run_root(ctx, :default, @ref, nested(@max), execution_id: id)
+    assert {:error, message} =
+             Opus.run_root(ctx, :default, @ref, call(@max), execution_id: id)
 
+    assert message =~ "args/trap"
+    refute message =~ "deeper than"
     assert %{status: "failed"} = Arca.Repo.get(Arca.Schemas.Execution, id)
   end
 end

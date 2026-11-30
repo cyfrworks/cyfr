@@ -201,10 +201,10 @@ defmodule Opus.WorkerWatchTest do
       Arca.Execution.admit(
         %{
           id: Prima.UUID7.execution_id(),
-          reference: "reagent:local.watch-child:0.1.0",
+          reference: "r:local.watch-child:0.1.0",
           user_id: parent.ctx.user_id,
           athanor_id: parent.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           parent_execution_id: parent.execution_id,
           root_execution_id: parent.execution_id
         },
@@ -274,11 +274,11 @@ defmodule Opus.WorkerWatchTest do
     outcome = AttemptFixtures.outcome(fixture, "completed", %{"output" => %{"round" => round}})
     {answered, lapsed} = terminal_writers(order, fixture, outcome)
     completed = %{"v" => 3, "ok" => %{"round" => round}}
-    lost = %{"v" => 3, "error" => "lost"}
+    ended = %{"v" => 3, "error" => "ended"}
     closed = %{"v" => 3, "error" => "failed", "message" => "Execution failed"}
 
     # Exactly one writer's row stands. A complete that found the row
-    # lapsed already is answered lost by an attempt that stops; one held
+    # lapsed already is answered ended by an attempt that stops; one held
     # when it was checked, whose write the lapse beat, is answered the
     # lapsed row (`Opus.Close.complete/3` answers a row closed before its
     # result), a failure, never its output.
@@ -292,7 +292,7 @@ defmodule Opus.WorkerWatchTest do
       [%{attempt: attempt}] ->
         assert order in [:lapse_first, :race]
         assert attempt == fixture.attempt
-        assert answered == lost or (order == :race and answered == closed)
+        assert answered == ended or (order == :race and answered == closed)
         assert %{status: "failed", error_message: @lapsed} = row(fixture)
         assert %{state: "lapsed", outcome: "uncertain"} = attempt_row(fixture)
     end
@@ -415,9 +415,9 @@ defmodule Opus.WorkerWatchTest do
     # The lapse's event retires the stream's delta counters after the row
     # committed; with their table absent there are none to retire, and the
     # children and the attempt are still settled.
-    test "a lapse while the counter table is absent still fails the formula's children and stops its attempt",
+    test "a lapse while the counter table is absent still fails the run's children and stops its attempt",
          %{ctx: ctx} do
-      fixture = attached!(ctx, "boot_1", component_type: :formula)
+      fixture = attached!(ctx, "boot_1")
       child = child!(fixture)
       endpoint = serve!([status("boot_1", [fixture.attempt])])
       watch = watch!(endpoint)
@@ -452,7 +452,7 @@ defmodule Opus.WorkerWatchTest do
     @tag :capture_log
     test "a lapse whose publications exit after its rows are failed still stands done",
          %{ctx: ctx} do
-      fixture = attached!(ctx, "boot_1", component_type: :formula)
+      fixture = attached!(ctx, "boot_1")
       children = [child!(fixture), child!(fixture)]
       endpoint = serve!([status("boot_1", [fixture.attempt])])
       watch = watch!(endpoint)
@@ -644,7 +644,7 @@ defmodule Opus.WorkerWatchTest do
   describe "two terminal writers for one attempt" do
     # Each order once on its own, so the answer of a complete the lapse
     # beat is checked on every run, not only when a race falls that way.
-    test "in either order leave the first one's row, and a complete after the lapse is lost",
+    test "in either order leave the first one's row, and a complete after the lapse is ended",
          %{ctx: ctx} do
       terminal_round!(ctx, :lapse_first, 1)
       terminal_round!(ctx, :complete_first, 2)
@@ -723,7 +723,7 @@ defmodule Opus.WorkerWatchTest do
 
       assert {:ok, %{service: @service, boot: "boot_1", endpoint: ^endpoint}} = Dispatch.worker()
       assert_receive {:status_asked, _answer}, @heard_ms
-      assert {:ok, %{boot: "boot_1"}} = Dispatch.worker("reagent:local.any")
+      assert {:ok, %{boot: "boot_1"}} = Dispatch.worker("r:local.any")
       assert_receive {:status_asked, _answer}, @heard_ms
     end
   end

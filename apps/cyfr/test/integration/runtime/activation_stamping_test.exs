@@ -12,7 +12,7 @@ defmodule Cyfr.ActivationStampingTest do
 
   @moduletag timeout: 120_000
 
-  @probe_node "formula:local.nested-probe"
+  @probe_node "r:local.nested-probe"
 
   setup tags do
     test_path = Path.join(System.tmp_dir!(), "activation_stamp_#{:rand.uniform(1_000_000)}")
@@ -44,7 +44,7 @@ defmodule Cyfr.ActivationStampingTest do
   end
 
   test "a root execution records its activation digest and graph", %{ctx: ctx} do
-    {:ok, _output, result} = Probe.run_probe(ctx, %{"op" => "echo"})
+    {:ok, _output, result} = Probe.run_probe(ctx, Probe.echo())
 
     row = execution_row(result.metadata.execution_id)
 
@@ -60,12 +60,12 @@ defmodule Cyfr.ActivationStampingTest do
   end
 
   test "a nested child execution carries the root's digest and no graph", %{ctx: ctx} do
-    # A real in-chain child via the probe's self-invoking chain op: the
+    # A real in-chain child: the probe runs itself as its child. The
     # child's graph is a subgraph of its root's, so only the digest is
     # repeated — and it arrives over the authority chain, never over a
     # guest-controlled channel.
     {:ok, _output, result} =
-      Probe.run_probe(ctx, %{"op" => "chain", "depth" => 1, "leaf" => nil})
+      Probe.run_probe(ctx, Probe.steps([%{"call" => Probe.run(Probe.echo())}]))
 
     import Ecto.Query
 
@@ -94,7 +94,7 @@ defmodule Cyfr.ActivationStampingTest do
     # row is written for it.
     {:ok, _} =
       Arca.Repo.query(
-        "UPDATE components SET manifest = '{not json' WHERE name = 'nested-probe'",
+        "UPDATE entries SET manifest = '{not json' WHERE name = 'nested-probe'",
         []
       )
 
@@ -102,8 +102,7 @@ defmodule Cyfr.ActivationStampingTest do
     before = Arca.Repo.aggregate(Arca.Schemas.Execution, :count)
 
     assert {:error, {:corrupt, {:manifest, _ref}}} =
-             Opus.Dispatch.run(ctx, Probe.probe_ref(), %{"op" => "echo"},
-               type: "formula",
+             Opus.Dispatch.run(ctx, Probe.probe_ref(), Probe.echo(),
                authority: Prima.Authority.zero()
              )
 

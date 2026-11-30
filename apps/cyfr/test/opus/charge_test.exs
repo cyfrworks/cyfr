@@ -3,16 +3,19 @@
 
 defmodule Opus.ChargeTest do
   @moduledoc """
-  A child under a known attempt, called or spawned, charges the root's
-  reservation row whether or not the caller named the charge: the
-  chain gives an unnamed one an identity and a pre-minted child id, and
-  the row refuses the run when the reservation is full.
+  A child under a known attempt charges the root's reservation row
+  whether or not the caller named the charge: the chain gives an unnamed
+  one an identity and a pre-minted child id, and the row refuses the run
+  when the reservation is full.
   """
 
   use ExUnit.Case, async: false
 
   alias Opus.Charge
   alias Prima.Test.AuthorityFixtures
+
+  @child "r:local.ta:1.0.0"
+  @call %{"function" => "api#run", "args" => %{}}
 
   setup tags do
     Arca.Cache.init()
@@ -29,7 +32,7 @@ defmodule Opus.ChargeTest do
           reference: "#{AuthorityFixtures.formula_ref()}:1.0.0",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "formula",
+          function: "api#run",
           origin: :programmatic
         },
         reservation: %{budget_id: auth.budget.id, cap: 1},
@@ -43,15 +46,13 @@ defmodule Opus.ChargeTest do
   test "identify/1 names an unnamed child under its attempt and mints its id", %{
     attempt: attempt
   } do
-    for guest_fn <- [:spawn, :call] do
-      opts = Charge.identify(ctx: nil, attempt: attempt, guest_fn: guest_fn)
+    opts = Charge.identify(ctx: nil, attempt: attempt)
 
-      assert %{id: "chg_" <> _, attempt: ^attempt, generation: 0, holder_execution_id: child} =
-               Keyword.fetch!(opts, :charge)
+    assert %{id: "chg_" <> _, attempt: ^attempt, generation: 0, holder_execution_id: child} =
+             Keyword.fetch!(opts, :charge)
 
-      assert child == Keyword.fetch!(opts, :execution_id)
-      assert String.starts_with?(child, "exec_")
-    end
+    assert child == Keyword.fetch!(opts, :execution_id)
+    assert String.starts_with?(child, "exec_")
 
     # A given identity and id are kept; no attempt, no identity.
     given = %{
@@ -62,10 +63,10 @@ defmodule Opus.ChargeTest do
     }
 
     assert [charge: ^given] = Charge.identify(charge: given)
-    assert [guest_fn: :spawn] = Charge.identify(guest_fn: :spawn)
+    assert [ctx: nil] = Charge.identify(ctx: nil)
   end
 
-  test "a full reservation refuses an unnamed spawn before anything runs", %{
+  test "a full reservation refuses an unnamed child before anything runs", %{
     ctx: ctx,
     auth: auth,
     root_id: root_id,
@@ -81,13 +82,12 @@ defmodule Opus.ChargeTest do
       )
 
     assert {:error, {:invoke_denied, :invoke_budget_exhausted}} =
-             Opus.run_child(auth, "reagent:local.ta:1.0.0", nil, %{},
+             Opus.run_child(auth, @child, nil, @call,
                ctx: ctx,
                attempt: attempt,
                parent_execution_id: root_id,
                root_execution_id: root_id,
-               declared_needs: [],
-               guest_fn: :spawn
+               declared_needs: []
              )
 
     # Nothing was admitted, and the slot the transition took is back.
@@ -131,13 +131,12 @@ defmodule Opus.ChargeTest do
         send(
           test,
           {:refused,
-           Opus.run_child(auth, "reagent:local.ta:1.0.0", nil, %{},
+           Opus.run_child(auth, @child, nil, @call,
              ctx: ctx,
              attempt: attempt,
              parent_execution_id: root_id,
              root_execution_id: root_id,
-             declared_needs: [],
-             guest_fn: :call
+             declared_needs: []
            )}
         )
       end)

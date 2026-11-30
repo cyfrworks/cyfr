@@ -564,7 +564,7 @@ defmodule Cyfr.Cluster.Cell do
         {:s3, Store.s3_config()},
         {:control_plane_claim_enabled, true},
         # The seed a shipped member is installed with: the Aqua tree and
-        # the shipped catalysts a person's turn reaches
+        # the shipped reagents a person's turn reaches
         # (`Cyfr.Cluster.Person.seed!/0`), where the suite's own seed holds
         # the Aqua tree alone.
         {:seed_path, Cyfr.Cluster.Person.seed!()},

@@ -389,7 +389,7 @@ defmodule Cyfr.Telemetry.EmitterDriftTest do
              {:a_runner_event_off_its_control_channel_roster, planted}
            ]
 
-    event = [:cyfr, :locus, :runtime, :formula, :spawn]
+    event = [:cyfr, :locus, :runtime, :invoke, :run]
 
     assert violations(Map.delete(Catalog.all(), event), tree) == [
              {:a_runner_event_of_the_roster_not_catalogued, event}

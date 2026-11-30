@@ -18,7 +18,8 @@ defmodule Opus.BarrierRefusalTest do
   alias Prima.Authority
   alias Opus.Admission
 
-  @reference "reagent:local.barrier-target:0.1.0"
+  @reference "r:local.barrier-target:0.1.0"
+  @call %{"function" => "api#run", "args" => %{}}
   @lifecycle [[:cyfr, :opus, :execute, :start], [:cyfr, :opus, :execute, :exception]]
   @parent_ended "Execution refused: its parent execution is no longer running"
 
@@ -40,13 +41,13 @@ defmodule Opus.BarrierRefusalTest do
 
     ctx = Sanctum.TestContext.local(:api)
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "barrier-target",
-        version: "0.1.0",
-        type: "reagent",
-        description: "Barrier refusal test component"
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: "barrier-target", version: "0.1.0", description: "Barrier refusal test reagent"},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     test = self()
     handler = "barrier-lifecycle-#{System.unique_integer([:positive])}"
@@ -74,10 +75,10 @@ defmodule Opus.BarrierRefusalTest do
       Arca.Execution.admit(
         %{
           id: parent_id,
-          reference: "formula:local.barrier-parent:0.1.0",
+          reference: "r:local.barrier-parent:0.1.0",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "formula",
+          function: @call["function"],
           origin: :programmatic
         },
         Cyfr.Test.AttemptFixtures.standing(ctx.athanor_id)
@@ -122,6 +123,12 @@ defmodule Opus.BarrierRefusalTest do
     {answer, execution_id, log}
   end
 
+  # A call whose document exceeds the node's request size.
+  defp oversized do
+    blob = String.duplicate("x", Authority.zero_limits().max_request_size + 1)
+    %{"function" => "api#run", "args" => %{"blob" => blob}}
+  end
+
   defp assert_nothing_recorded(execution_id, log) do
     assert Arca.Repo.get(Arca.Schemas.Execution, execution_id) == nil
     refute_received {:lifecycle, _event, ^execution_id}
@@ -130,7 +137,7 @@ defmodule Opus.BarrierRefusalTest do
 
   test "a barrier that refuses the run's row answers its refusal and records nothing", %{ctx: ctx} do
     for {kind, barrier_opts, refusal} <- barriers(ctx) do
-      {answer, execution_id, log} = admit(ctx, %{"a" => 1}, barrier_opts)
+      {answer, execution_id, log} = admit(ctx, @call, barrier_opts)
 
       assert answer == {:error, refusal}, "#{kind} answered #{inspect(answer)}"
       assert_nothing_recorded(execution_id, log)
@@ -139,10 +146,8 @@ defmodule Opus.BarrierRefusalTest do
 
   test "a barrier that refuses the row a refusal would be recorded on answers its refusal and records nothing",
        %{ctx: ctx} do
-    oversized = %{"blob" => String.duplicate("x", Authority.zero_limits().max_request_size + 1)}
-
     for {kind, barrier_opts, refusal} <- barriers(ctx) do
-      {answer, execution_id, log} = admit(ctx, oversized, barrier_opts)
+      {answer, execution_id, log} = admit(ctx, oversized(), barrier_opts)
 
       assert answer == {:error, refusal}, "#{kind} answered #{inspect(answer)}"
       assert_nothing_recorded(execution_id, log)
@@ -150,8 +155,7 @@ defmodule Opus.BarrierRefusalTest do
   end
 
   test "a refusal with no barrier in its way is recorded failed", %{ctx: ctx} do
-    oversized = %{"blob" => String.duplicate("x", Authority.zero_limits().max_request_size + 1)}
-    {answer, execution_id, _log} = admit(ctx, oversized, [])
+    {answer, execution_id, _log} = admit(ctx, oversized(), [])
 
     assert {:error, "Execution failed: Input size" <> _} = answer
     assert %{status: "failed"} = Arca.Repo.get(Arca.Schemas.Execution, execution_id)

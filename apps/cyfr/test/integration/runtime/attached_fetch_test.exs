@@ -3,16 +3,17 @@
 
 defmodule Cyfr.AttachedFetchTest do
   @moduledoc """
-  A guest's request naming a connection, end to end: the hostile
-  `attached_header_probe` (`test_wasm/hostile/` of the runtime's suite) run by
-  the runtime in a runner of its own, over the suite's wire
-  (`Cyfr.Test.TwoServices`), through CYFR's host and a loopback upstream.
-  The probe sends its input as its one request and answers what it got.
+  A guest's request naming a connection, end to end: the runtime's test
+  reagent (`tests/wasm/probe`) run by the runtime in a runner of its own,
+  over the suite's wire (`Cyfr.Test.TwoServices`), through CYFR's host and
+  a loopback upstream. Its `in-turn` makes the one request its call names
+  and answers what it got, a refusal included: a request refused is the
+  reagent's answer, and its run completes with it.
 
   The credential reaches the upstream, attached by CYFR, and nothing of it
   reaches the runner: for an athanor's own attach-only entry, for a value
   an app provides its dependency, and for a key another person shares
-  with a thread the person sits in, bound to a component of the person's
+  with a thread the person sits in, bound to a reagent of the person's
   own. A redirect through a shared key is answered and never followed. A
   URL outside the entry's destination, or outside the grant's egress,
   reaches no upstream and counts no use. A credential the upstream
@@ -38,11 +39,11 @@ defmodule Cyfr.AttachedFetchTest do
 
   @moduletag timeout: 300_000
 
-  @probe Path.expand(
-           "../../../../../tests/wasm/hostile/attached_header_probe.wasm",
-           __DIR__
-         )
-  @nested Path.expand("support/test_wasm/nested_probe/nested_probe.wasm", __DIR__)
+  @probe Path.expand("../../../../../tests/wasm/probe/probe.wasm", __DIR__)
+  @probe_wit Path.expand("../../../../../tests/wasm/probe/wit", __DIR__)
+  # The probe's function that makes its calls one after another, by its
+  # canonical name: the probe exports its package's own interface.
+  @in_turn "test:probe/api@0.1.0#in-turn"
 
   @secret "sk-attached-e1-canary-7f3a9c21d0"
   @shared_secret "sk-shared-e1-canary-5a7e2b90d4"
@@ -152,7 +153,15 @@ defmodule Cyfr.AttachedFetchTest do
     }
   end
 
-  # The probe, published as a component of the person's own whose need
+  # A WIT folder's files as a unit carries them, under `wit/`: what a
+  # reagent's registration describes its component by.
+  defp wit(folder) do
+    for path <- Prima.Test.SourceTree.files!(Path.join(folder, "**/*.wit")) do
+      {["wit" | Path.split(Path.relative_to(path, folder))], File.read!(path)}
+    end
+  end
+
+  # The probe, published as a reagent of the person's own whose need
   # `api_key` is attached by the rule.
   defp publish_probe!(ctx) do
     name = "attached-probe-#{System.unique_integer([:positive])}"
@@ -160,7 +169,6 @@ defmodule Cyfr.AttachedFetchTest do
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
-      "type" => "catalyst",
       "needs" => %{
         "api_key" => %{
           "type" => "api_key:upstream.test",
@@ -173,18 +181,18 @@ defmodule Cyfr.AttachedFetchTest do
       "caps" => %{"egress" => egress()}
     }
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, File.read!(@probe), %{
-        name: name,
-        version: "1.0.0",
-        type: "catalyst",
-        manifest: Jason.encode!(manifest)
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        File.read!(@probe),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+        unit_files: wit(@probe_wit)
+      )
 
-    "catalyst:local." <> name
+    "r:local." <> name
   end
 
-  # An app of the person's own whose formula runs the probe as its child,
+  # An app of the person's own whose reagent runs the probe as its child,
   # providing the probe's need with a public `value` to the upstream:
   # `nested_probe`'s bytes under the app's own reference.
   defp publish_app!(ctx, probe, port, value) do
@@ -193,8 +201,6 @@ defmodule Cyfr.AttachedFetchTest do
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
-      "type" => "formula",
-      "caps" => %{"tools" => ["execution.run"]},
       "dependencies" => %{"static" => [%{"ref" => probe}]},
       "provides" => %{
         probe => %{
@@ -211,15 +217,15 @@ defmodule Cyfr.AttachedFetchTest do
       }
     }
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, File.read!(@nested), %{
-        name: name,
-        version: "1.0.0",
-        type: "formula",
-        manifest: Jason.encode!(manifest)
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:nested_probe),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+        unit_files: Cyfr.Test.Guests.unit_files(:nested_probe)
+      )
 
-    "formula:local." <> name
+    "r:local." <> name
   end
 
   # An attach-only entry of the probe's provider, to the upstream.
@@ -331,13 +337,23 @@ defmodule Cyfr.AttachedFetchTest do
     profile_id
   end
 
+  # The probe's call that makes one request of `path` on the upstream's
+  # `port`, naming the connection `api_key`, and reads its body whole;
+  # `over` changes the request's members.
   defp request(port, path, over \\ %{}) do
+    %{"function" => @in_turn, "args" => %{"ops" => [%{"fetch" => fetch(port, path, over)}]}}
+  end
+
+  defp fetch(port, path, over) do
     Map.merge(
       %{
-        "connection" => "api_key",
-        "method" => "GET",
+        "method" => "get",
         "url" => "http://127.0.0.1:#{port}#{path}",
-        "headers" => %{"accept" => "text/plain"}
+        "headers" => [["accept", "text/plain"]],
+        "body" => "",
+        "fill" => 0,
+        "connection" => "api_key",
+        "end" => true
       },
       over
     )
@@ -371,11 +387,24 @@ defmodule Cyfr.AttachedFetchTest do
     end
   end
 
-  defp output!(%{result: {:ok, %{output: output}}}), do: output
+  # What the probe's one request was answered, from the result its run
+  # completed with: its status, its headers by name and its body's bytes.
+  defp fetched!(played) do
+    assert {:ok, %{status: :completed, output: %{"results" => [one]}}} = played.result
+    fetched_of!(one)
+  end
 
-  # The guest's answer as its runner closed the attempt with it: a request
-  # refused is the guest's error, which closes the run failed with the
-  # refusal's sentence.
+  defp fetched_of!(answer) do
+    assert %{"ok" => %{"fetched" => fetched}} = answer
+
+    %{
+      "status" => fetched["status"],
+      "headers" => Map.new(fetched["headers"], fn [name, value] -> {name, value} end),
+      "body" => Base.decode64!(fetched["body"])
+    }
+  end
+
+  # The guest's answer as its runner closed the attempt with it.
   defp answer!(played) do
     assert [%{args: %{"outcome" => %{"output" => output}}}] =
              TwoServices.calls(:complete, played.id)
@@ -383,16 +412,26 @@ defmodule Cyfr.AttachedFetchTest do
     output
   end
 
-  defp refused!(played, type) do
-    assert %{"error" => %{"type" => ^type, "message" => message}} = answer!(played)
-    assert played.result == {:error, message}
+  # The probe's one request refused, as `how`: `refused` when the runner
+  # refused it before sending it, `failed` when it was refused on its way.
+  # The refusal is the reagent's answer, and its run completes with it.
+  # Answers the refusal's sentence.
+  defp refused!(played, how, type) do
+    assert {:ok, %{status: :completed, output: output}} = played.result
+
+    assert %{"results" => [%{"err" => %{^how => %{"kind" => ^type, "message" => message}}}]} =
+             output
+
+    assert answer!(played) == output
     message
   end
 
-  # What the app's formula was answered for its child: the child's close.
+  # What the app's reagent was answered for its child: the child's result,
+  # the probe's answer to its one request.
   defp child_output!(played) do
-    %{"op" => "call", "result_raw" => raw} = output!(played)
-    Jason.decode!(raw)
+    assert {:ok, %{status: :completed, output: [%{"ok" => child}]}} = played.result
+    assert %{"results" => [one]} = Jason.decode!(child)
+    fetched_of!(one)
   end
 
   defp upstream! do
@@ -429,7 +468,7 @@ defmodule Cyfr.AttachedFetchTest do
     consent!(ctx, probe, [%{need: "api_key", entry_id: entry.id}])
 
     played = run!(ctx, probe, request(port, "/hello"))
-    assert %{"status" => 200, "body" => "hello from upstream"} = output!(played)
+    assert %{"status" => 200, "body" => "hello from upstream"} = fetched!(played)
 
     # CYFR attached the key to the request the guest named, which carried
     # none; the runner was handed nothing at its attach.
@@ -450,18 +489,23 @@ defmodule Cyfr.AttachedFetchTest do
     app = publish_app!(ctx, probe, port, provided)
     consent!(ctx, app, [])
 
+    # The app's one step: run the probe as its child, making the same
+    # request, and wait for its result.
+    probe_call = %{
+      "reference" => probe <> ":1.0.0",
+      "function" => @in_turn,
+      "args" => Jason.encode!(request(port, "/hello")["args"]),
+      "need" => nil,
+      "connection" => nil
+    }
+
     played =
       run!(ctx, app, %{
-        "op" => "call",
-        "request" => %{
-          "tool" => "execution",
-          "action" => "run",
-          "args" => %{"reference" => probe <> ":1.0.0", "input" => request(port, "/hello")}
-        }
+        "function" => "api#steps",
+        "args" => %{"steps" => [%{"call" => %{"run" => probe_call}}]}
       })
 
-    assert %{"output" => %{"status" => 200, "body" => "hello from upstream"}} =
-             child_output!(played)
+    assert %{"status" => 200, "body" => "hello from upstream"} = child_output!(played)
 
     sent = upstream!()
     assert sent.path == "/hello" and header(sent, "x-api-key") == [provided]
@@ -480,10 +524,13 @@ defmodule Cyfr.AttachedFetchTest do
 
     # Inside the grant's egress, outside the entry's destination: another
     # port, and a method the destination does not name.
-    for input <- [request(port + 1, "/hello"), request(port, "/hello", %{"method" => "DELETE"})] do
+    for input <- [
+          request(port + 1, "/hello"),
+          request(port, "/hello", %{"method" => "delete"})
+        ] do
       played = run!(ctx, probe, input)
 
-      assert refused!(played, "destination_mismatch") ==
+      assert refused!(played, "failed", "destination_mismatch") ==
                Prima.Refusal.message(:destination_mismatch)
     end
 
@@ -492,7 +539,7 @@ defmodule Cyfr.AttachedFetchTest do
     played =
       run!(ctx, probe, request(port, "/hello", %{"url" => "http://upstream.test:#{port}/hello"}))
 
-    assert refused!(played, "domain_blocked") =~ "upstream.test"
+    assert refused!(played, "failed", "domain_blocked") =~ "upstream.test"
     assert TwoServices.calls(:attached_fetch, played.id) == []
     assert [%{args: %{"type" => "domain_blocked"}}] = TwoServices.calls(:record_denial, played.id)
 
@@ -501,10 +548,10 @@ defmodule Cyfr.AttachedFetchTest do
       run!(
         ctx,
         probe,
-        request(port, "/hello", %{"headers" => %{"Authorization" => "Bearer guest"}})
+        request(port, "/hello", %{"headers" => [["Authorization", "Bearer guest"]]})
       )
 
-    assert refused!(played, "credential_header_refused") ==
+    assert refused!(played, "refused", "credential_header_refused") ==
              Prima.Refusal.message(:credential_header_refused)
 
     assert TwoServices.calls(:attached_fetch, played.id) == []
@@ -517,7 +564,7 @@ defmodule Cyfr.AttachedFetchTest do
          "or the grant's egress is refused with nothing counted",
        %{port: port} do
     # Terry and Alice, each in their own athanor, are in the thread Traders,
-    # and Terry shares his key with it. Alice grants her own component the
+    # and Terry shares his key with it. Alice grants her own reagent the
     # share through the consent walk.
     terry = person!("Terry")
     alice = person!("Alice")
@@ -530,9 +577,9 @@ defmodule Cyfr.AttachedFetchTest do
     consent!(alice.ctx, probe, [%{need: "api_key", share_id: share.id}])
 
     played = run!(alice.ctx, probe, request(port, "/hello"))
-    assert %{"status" => 200, "body" => "hello from upstream"} = output!(played)
+    assert %{"status" => 200, "body" => "hello from upstream"} = fetched!(played)
 
-    # CYFR attached Terry's key to the request Alice's component named,
+    # CYFR attached Terry's key to the request Alice's reagent named,
     # which carried none, and the runner was handed nothing at its attach.
     sent = upstream!()
     assert sent.path == "/hello" and header(sent, "x-api-key") == [@shared_secret]
@@ -545,7 +592,7 @@ defmodule Cyfr.AttachedFetchTest do
     # made, with the key or without it: the target, inside the source's
     # destination, sees nothing.
     played = run!(alice.ctx, probe, request(port, "/redirect"))
-    assert %{"status" => 302, "headers" => headers} = output!(played)
+    assert %{"status" => 302, "headers" => headers} = fetched!(played)
     assert headers["location"] == "/landing"
     sent = upstream!()
     assert sent.path == "/redirect" and header(sent, "x-api-key") == [@shared_secret]
@@ -557,12 +604,12 @@ defmodule Cyfr.AttachedFetchTest do
     # name, the request is refused before anything is counted or sent.
     for input <- [
           request(port, "/elsewhere"),
-          request(port, "/hello", %{"method" => "DELETE"}),
+          request(port, "/hello", %{"method" => "delete"}),
           request(port + 1, "/hello")
         ] do
       played = run!(alice.ctx, probe, input)
 
-      assert refused!(played, "destination_mismatch") ==
+      assert refused!(played, "failed", "destination_mismatch") ==
                Prima.Refusal.message(:destination_mismatch)
     end
 
@@ -576,7 +623,7 @@ defmodule Cyfr.AttachedFetchTest do
         request(port, "/hello", %{"url" => "http://upstream.test:#{port}/hello"})
       )
 
-    assert refused!(played, "domain_blocked") =~ "upstream.test"
+    assert refused!(played, "failed", "domain_blocked") =~ "upstream.test"
 
     refute_received {:upstream, _request}
     assert share_used(terry, share) == %{alice.user.id => 2}
@@ -586,7 +633,7 @@ defmodule Cyfr.AttachedFetchTest do
   # A share across a declared restore
   # ---------------------------------------------------------------------------
 
-  @model "catalyst:local.restore-model"
+  @model "r:local.restore-model"
   @inference %{
     "hosts" => ["api.openai.com"],
     "scheme" => "https",
@@ -594,22 +641,18 @@ defmodule Cyfr.AttachedFetchTest do
     "paths" => ["/v1/"]
   }
 
-  # A shipped catalyst a newcomer's athanor is filled with, whose one need
+  # A shipped reagent a newcomer's athanor is filled with, whose one need
   # attaches an openai.com key: the need a first sign-in binds the
   # administrator's share to everyone for. The seed tree is the test's own.
   defp ship_model! do
     seed = Cyfr.Test.SeedBundle.isolate!()
     File.cp_r!(Path.expand("../../../../../seed/aqua", __DIR__), Path.join(seed, "aqua"))
-    unit = Path.join([seed, "components", "catalysts", "local", "restore-model", "1.0.0"])
-    File.mkdir_p!(unit)
-    File.write!(Path.join(unit, "catalyst.wasm"), Cyfr.Test.Guests.wasm(:catalyst))
 
-    File.write!(
-      Path.join(unit, "cyfr-manifest.json"),
-      Jason.encode!(%{
+    Arca.Test.UnitFixtures.seed_component!("r", "local", "restore-model", "1.0.0",
+      wasm: Cyfr.Test.Guests.wasm(:reagent),
+      manifest: %{
         "name" => "restore-model",
         "version" => "1.0.0",
-        "type" => "catalyst",
         "needs" => %{
           "api_key" => %{
             "type" => "api_key:openai.com",
@@ -624,13 +667,13 @@ defmodule Cyfr.AttachedFetchTest do
           }
         },
         "caps" => %{"egress" => %{"domains" => ["api.openai.com"]}}
-      })
+      }
     )
   end
 
   # A newcomer's first sign-in (`Sanctum.Provisioning.after_sign_in/1`):
-  # their athanor filled and the model catalyst minted. Answers the
-  # catalyst's head and its binding rows, as stored.
+  # their athanor filled and the model reagent minted. Answers the
+  # reagent's head and its binding rows, as stored.
   defp first_sign_in!(name) do
     newcomer = person!(name)
     assert :ok = Sanctum.Provisioning.after_sign_in(newcomer.user.id)
@@ -640,7 +683,7 @@ defmodule Cyfr.AttachedFetchTest do
   end
 
   # The first sign-in's one binding row: the administrator's share in the
-  # catalyst's default slot, standing, at the digest its entry derives.
+  # reagent's default slot, standing, at the digest its entry derives.
   defp model_bound(newcomer, head, share, entry) do
     [
       %{
@@ -732,7 +775,7 @@ defmodule Cyfr.AttachedFetchTest do
 
     # Terry, the platform administrator, shares his key to the upstream
     # with Traders, Alice's thread and his, and his model key with
-    # everyone. Alice grants her own component his share and runs it.
+    # everyone. Alice grants her own reagent his share and runs it.
     terry = person!("Terry")
     {:ok, _admin} = Sanctum.TestContext.ensure_platform(terry.user.id)
     alice = person!("Alice")
@@ -759,7 +802,7 @@ defmodule Cyfr.AttachedFetchTest do
     consent!(alice.ctx, probe, [%{need: "api_key", share_id: share.id}])
 
     played = run!(alice.ctx, probe, request(port, "/hello"))
-    assert %{"status" => 200} = output!(played)
+    assert %{"status" => 200} = fetched!(played)
     sent = upstream!()
     assert sent.path == "/hello" and header(sent, "x-api-key") == [@shared_secret]
     assert share_used(terry, share) == %{alice.user.id => 1}
@@ -823,7 +866,7 @@ defmodule Cyfr.AttachedFetchTest do
     # source's host, counted on the new share alone.
     consent!(alice.ctx, probe, [%{need: "api_key", share_id: again}])
     played = run!(alice.ctx, probe, request(port, "/hello"))
-    assert %{"status" => 200, "body" => "hello from upstream"} = output!(played)
+    assert %{"status" => 200, "body" => "hello from upstream"} = fetched!(played)
     sent = upstream!()
     assert sent.path == "/hello" and header(sent, "x-api-key") == [@rotated_secret]
     assert_never_in_runner(played, @rotated_secret)
@@ -857,7 +900,7 @@ defmodule Cyfr.AttachedFetchTest do
 
     # The upstream reflected the key in a header and across two writes of
     # a body longer than one frame; the guest read neither.
-    assert %{"status" => 200, "headers" => headers, "body" => body} = output!(played)
+    assert %{"status" => 200, "headers" => headers, "body" => body} = fetched!(played)
     assert Map.has_key?(headers, "x-echo") and not String.contains?(headers["x-echo"], @secret)
     assert String.starts_with?(body, String.duplicate("a", 40_000) <> " key: ")
     assert String.ends_with?(body, " tail")
@@ -881,10 +924,10 @@ defmodule Cyfr.AttachedFetchTest do
     entry = entry!(ctx, port)
     consent!(ctx, probe, [%{need: "api_key", entry_id: entry.id, lifetime: %{kind: "once"}}])
 
-    assert %{"status" => 200} = output!(run!(ctx, probe, request(port, "/once")))
+    assert %{"status" => 200} = fetched!(run!(ctx, probe, request(port, "/once")))
     assert upstream!().path == "/once"
 
-    assert refused!(run!(ctx, probe, request(port, "/once-again")), "grant_expired") ==
+    assert refused!(run!(ctx, probe, request(port, "/once-again")), "failed", "grant_expired") ==
              Prima.Refusal.message(:grant_expired)
 
     refute_received {:upstream, _request}
@@ -902,7 +945,7 @@ defmodule Cyfr.AttachedFetchTest do
       }
     ])
 
-    assert %{"status" => 200} = output!(run!(ctx, probe, request(port, "/before")))
+    assert %{"status" => 200} = fetched!(run!(ctx, probe, request(port, "/before")))
     assert upstream!().path == "/before"
 
     wait_until(
@@ -911,7 +954,7 @@ defmodule Cyfr.AttachedFetchTest do
       "the binding's instant to pass"
     )
 
-    assert refused!(run!(ctx, probe, request(port, "/after")), "grant_expired") ==
+    assert refused!(run!(ctx, probe, request(port, "/after")), "failed", "grant_expired") ==
              Prima.Refusal.message(:grant_expired)
 
     refute_received {:upstream, _request}
@@ -921,7 +964,7 @@ defmodule Cyfr.AttachedFetchTest do
     entry = entry!(ctx, port)
     consent!(ctx, probe, [%{need: "api_key", entry_id: entry.id}])
 
-    assert %{"status" => 200} = output!(run!(ctx, probe, request(port, "/standing")))
+    assert %{"status" => 200} = fetched!(run!(ctx, probe, request(port, "/standing")))
     assert upstream!().path == "/standing"
     {:ok, _affected} = Sanctum.Vault.revoke(ctx, entry.id)
 

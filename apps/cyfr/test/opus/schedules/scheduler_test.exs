@@ -66,11 +66,15 @@ defmodule Opus.Schedules.SchedulerTest do
   # with its head consent: the reagent's node under the fixture limits.
   defp consented!(ctx) do
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "test",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "test",
+          version: "1.0.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     granted!(ctx, component)
     component
@@ -2166,12 +2170,16 @@ defmodule Opus.Schedules.SchedulerTest do
       }
 
       {:ok, _component} =
-        Compendium.Registry.publish_bytes(walk, File.read!(@attached_probe), %{
-          name: name,
-          version: "1.0.0",
-          type: "reagent",
-          manifest: Jason.encode!(manifest)
-        })
+        Compendium.Registry.publish_bytes(
+          walk,
+          File.read!(@attached_probe),
+          %{
+            name: name,
+            version: "1.0.0",
+            manifest: Jason.encode!(manifest)
+          },
+          unit_files: probe_unit_files()
+        )
 
       {:ok, entry} =
         Sanctum.TestContext.create_vault(walk, %{
@@ -2208,6 +2216,15 @@ defmodule Opus.Schedules.SchedulerTest do
         })
 
       {ref <> ":1.0.0", profile_id}
+    end
+
+    # The probe's WIT folder, as its unit carries it beside the component:
+    # registration derives its functions from the two together.
+    defp probe_unit_files do
+      root = Path.join(Path.dirname(@attached_probe), "wit")
+
+      for path <- Enum.sort(Path.wildcard(Path.join(root, "**/*.wit"))),
+          do: {["wit" | Path.split(Path.relative_to(path, root))], File.read!(path)}
     end
 
     # What the guest of `execution_id` answered as its runner closed it,

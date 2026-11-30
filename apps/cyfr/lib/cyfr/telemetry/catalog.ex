@@ -18,7 +18,7 @@ defmodule Cyfr.Telemetry.Catalog do
     by test.
   - `:log` — a dedicated Logger attach (`Cyfr.Application`).
   - `:projection` — `Compendium.ProjectionReconciler`, which reconciles
-    the component registry and the agent index when a seeded root's unit
+    the athanor's entries and the agent index when a seeded root's unit
     changes. Its attach is this roster (`consumed_by(:projection)`), and
     it only hastens work every read's barrier and the periodic recovery
     would do anyway.
@@ -44,7 +44,7 @@ defmodule Cyfr.Telemetry.Catalog do
   CYFR does not check again: the service forwards one only when every
   execution it names (`execution_id`, `parent_execution_id`) is of the
   subtree the runner holds or held last, one that names none
-  (`http.request`, `storage.call`, `formula.await`) only while the runner
+  (`http.request`, `storage.call`) only while the runner
   holds a subtree, and within the runner's budget
   (`Prima.RunnerControl.event_burst/0` at once, regaining
   `Prima.RunnerControl.events_per_second/0` a second), and drops the
@@ -166,7 +166,7 @@ defmodule Cyfr.Telemetry.Catalog do
     [:cyfr, :sanctum, :consent, :changed] => %{
       consumers: [:bridge],
       note:
-        "a component's grant moved, committed or revoked: the components topic tells its " <>
+        "an entry's grant moved, committed or revoked: the entries topic tells its " <>
           "readers to read whether the grant is current again"
     },
     [:cyfr, :sanctum, :vault, :entry_changed] => %{
@@ -209,20 +209,20 @@ defmodule Cyfr.Telemetry.Catalog do
     [:cyfr, :sanctum, :question, :opened] => %{
       consumers: [:bridge],
       note:
-        "a component's question opened for its person; their clients hear a prompt of " <>
+        "a reagent's question opened for its person; their clients hear a prompt of " <>
           "kind question, its ref, the fact and the expiry, never the summary or the operation"
     },
     [:cyfr, :sanctum, :question, :answered] => %{
       consumers: [:bridge],
-      note: "a component's question was answered by its person"
+      note: "a reagent's question was answered by its person"
     },
     [:cyfr, :sanctum, :question, :expired] => %{
       consumers: [:bridge],
-      note: "a component's question ended unanswered with its run's deadline"
+      note: "a reagent's question ended unanswered with its run's deadline"
     },
     [:cyfr, :sanctum, :question, :withdrawn] => %{
       consumers: [:bridge],
-      note: "a component's question ended unanswered with its run, which ended another way"
+      note: "a reagent's question ended unanswered with its run, which ended another way"
     },
     [:cyfr, :sanctum, :api_keys, :changed] => %{consumers: [:bridge]},
     [:cyfr, :sanctum, :webhooks, :changed] => %{consumers: [:bridge]},
@@ -252,7 +252,7 @@ defmodule Cyfr.Telemetry.Catalog do
     },
     [:cyfr, :opus, :oauth, :token_request] => %{
       consumers: [:audit],
-      note: "a component asked the host to dispense an OAuth token"
+      note: "a reagent asked the host to dispense an OAuth token"
     },
     [:cyfr, :opus, :secret, :dispensed] => %{
       consumers: [:audit],
@@ -291,7 +291,7 @@ defmodule Cyfr.Telemetry.Catalog do
     [:cyfr, :opus, :fetch] => %{
       consumers: [:operator],
       note:
-        "a component's bytes read by digest, at admission and for its runner's fetch_artifact; " <>
+        "a reagent's bytes read by digest, at admission and for its runner's fetch_artifact; " <>
           "execute.start/stop carry the outcome"
     },
     [:cyfr, :locus, :runtime, :engine, :authority_entered] => %{
@@ -309,7 +309,7 @@ defmodule Cyfr.Telemetry.Catalog do
       consumers: [:projection],
       note:
         "a unit under a seeded root changed, committed: the root's epoch, and whether the " <>
-          "bytes the change names are served yet. The component domain's reconciler " <>
+          "bytes the change names are served yet. The Compendium's reconciler " <>
           "re-derives its projection of the root from it; a lost one costs a read's barrier"
     },
     # ——— send a copy: one per file of an offer, after each durable
@@ -399,29 +399,21 @@ defmodule Cyfr.Telemetry.Catalog do
       consumers: [:operator],
       note: "guest tool-call activity, kept for operator metrics" <> @runner_word
     },
-    [:cyfr, :locus, :runtime, :formula, :spawn] => %{
+    [:cyfr, :locus, :runtime, :invoke, :run] => %{
       consumers: [:operator],
-      note: "formula concurrency activity, kept for operator metrics" <> @runner_word
+      note:
+        "a guest's child call, from its start to its end, awaited or dropped, kept for " <>
+          "operator metrics" <> @runner_word
+    },
+    [:cyfr, :locus, :runtime, :invoke, :tool] => %{
+      consumers: [:operator],
+      note:
+        "a guest's tool call, from its start to its end, awaited or dropped, kept for " <>
+          "operator metrics" <> @runner_word
     },
     [:cyfr, :opus, :emit] => %{
       consumers: [:operator],
       note: "guest stream events, kept for operator metrics"
-    },
-    [:cyfr, :locus, :runtime, :formula, :cancel] => %{
-      consumers: [:operator],
-      note: "formula concurrency activity, kept for operator metrics" <> @runner_word
-    },
-    [:cyfr, :locus, :runtime, :formula, :await] => %{
-      consumers: [:operator],
-      note: "formula concurrency activity, kept for operator metrics" <> @runner_word
-    },
-    [:cyfr, :locus, :runtime, :formula, :await_any] => %{
-      consumers: [:operator],
-      note: "formula concurrency activity, kept for operator metrics" <> @runner_word
-    },
-    [:cyfr, :locus, :runtime, :formula, :await_all] => %{
-      consumers: [:operator],
-      note: "formula concurrency activity, kept for operator metrics" <> @runner_word
     },
 
     # ——— schedules ———
@@ -491,7 +483,7 @@ defmodule Cyfr.Telemetry.Catalog do
       note: "external-server reconciler outcome; the reconciler logs the same fact"
     },
 
-    # ——— components & builds ———
+    # ——— entries & builds ———
     [:cyfr, :compendium, :component, :install] => %{consumers: [:bridge]},
     [:cyfr, :compendium, :component, :remove] => %{consumers: [:bridge]},
     [:cyfr, :compendium, :component, :push] => %{consumers: [:bridge]},

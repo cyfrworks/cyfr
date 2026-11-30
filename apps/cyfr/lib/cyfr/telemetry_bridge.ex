@@ -89,7 +89,7 @@ defmodule Cyfr.TelemetryBridge do
     [:cyfr, :sanctum, :confirmation, :expired]
   ]
 
-  # What a component's question's life announces, one event per fact of
+  # What a reagent's question's life announces, one event per fact of
   # its kind of `Cyfr.Bus.Prompt`.
   @question_events [
     [:cyfr, :sanctum, :question, :opened],
@@ -213,7 +213,7 @@ defmodule Cyfr.TelemetryBridge do
   end
 
   defp messages([:cyfr, :sanctum, :policy, :decision], _measurements, meta) do
-    fields = Map.take(meta, [:event_type, :decision, :component_ref])
+    fields = Map.take(meta, [:event_type, :decision, :entry_ref])
     [tenant(meta, &Bus.enforcement/1, &PolicyDecision.new(&1, :changed, fields))]
   end
 
@@ -257,13 +257,13 @@ defmodule Cyfr.TelemetryBridge do
 
   defp messages([:cyfr, :schedules, :completed], _measurements, %{kind: "feed"}), do: []
 
-  # A grant moved: the component it is for is named, so a reader of the
+  # A grant moved: the entry it is for is named, so a reader of the
   # registry reads whether its grant is current again.
   defp messages([:cyfr, :sanctum, :consent, :changed], _measurements, meta) do
     fields =
       case Prima.ComponentRef.parse(meta[:source_ref] || "") do
-        {:ok, %{type: type, namespace: namespace, name: name}} ->
-          %{ref: Prima.ComponentRef.build(type, namespace, name), type: type, name: name}
+        {:ok, %{kind: kind, namespace: namespace, name: name}} ->
+          %{ref: Prima.ComponentRef.build(kind, namespace, name), name: name}
 
         _unparsed ->
           %{}
@@ -453,7 +453,7 @@ defmodule Cyfr.TelemetryBridge do
     ]
   end
 
-  # A component's question moved: a prompt on its person's own topic,
+  # A reagent's question moved: a prompt on its person's own topic,
   # carrying its ref and expiry and nothing else the emitter attached.
   defp messages(
          [:cyfr, :sanctum, :question, stage] = event,
@@ -484,7 +484,7 @@ defmodule Cyfr.TelemetryBridge do
       request_id: meta[:request_id],
       parent_execution_id: meta[:parent_execution_id],
       reference: meta[:reference],
-      component_type: meta[:component_type],
+      function: meta[:function],
       duration_ms: meta[:duration_ms],
       started_at: meta[:started_at],
       ended_at: meta[:ended_at],
@@ -520,17 +520,18 @@ defmodule Cyfr.TelemetryBridge do
   defp vault_entry(meta, kind, fields),
     do: tenant(meta, &Bus.vault_entries/1, &VaultEntry.new(&1, kind, fields))
 
-  # A version as a registry event names it: its versionless reference, its
-  # type, name and version. What only the listing reads (its icon, a newer
-  # shipped version, its grant) is left to the stream's refresh.
+  # A version as a registry event names it: its versionless reference,
+  # whose letter is its kind, its name and version. What only the listing
+  # reads (its icon, a newer shipped version, its grant) is left to the
+  # stream's refresh.
   defp component_fields(meta) do
-    type = meta[:component_type] && to_string(meta[:component_type])
+    kind = meta[:kind]
 
     ref =
-      if is_binary(type) and is_binary(meta[:publisher]) and is_binary(meta[:name]),
-        do: Prima.ComponentRef.build(type, meta[:publisher], meta[:name])
+      if is_binary(kind) and is_binary(meta[:publisher]) and is_binary(meta[:name]),
+        do: Prima.ComponentRef.build(kind, meta[:publisher], meta[:name])
 
-    %{ref: ref, type: type, name: meta[:name], version: meta[:version]}
+    %{ref: ref, name: meta[:name], version: meta[:version]}
   end
 
   # What each person lists of a shared thread now. A read that fails costs

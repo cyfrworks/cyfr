@@ -7,6 +7,13 @@ defmodule Opus.TelemetryTest do
   alias Opus.Telemetry
   alias Opus.Record
 
+  @function "api#run"
+
+  @runner_control Path.expand("../../../../tests/fixtures/runner_control.json", __DIR__)
+  @external_resource @runner_control
+  @runner_events (@runner_control |> File.read!() |> Jason.decode!())["events"]["valid"]
+  @runner_event_names ~w(invoke.run invoke.tool http.request storage.call)
+
   setup tags do
     # The bridge publishes each exception event from the emitting process,
     # this test's, and reads the store to do so.
@@ -43,7 +50,7 @@ defmodule Opus.TelemetryTest do
 
   describe "execute_start/1" do
     test "emits [:cyfr, :opus, :execute, :start] event", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test-123:0.1.0", %{})
+      record = reagent_run(ctx, "r:local.test-123:0.1.0")
 
       Telemetry.execute_start(record)
 
@@ -51,46 +58,47 @@ defmodule Opus.TelemetryTest do
 
       assert is_integer(measurements.system_time)
       assert metadata.execution_id == record.id
-      assert metadata.component == "reagent:local.test-123:0.1.0"
-      assert metadata.component_type == :reagent
+      assert metadata.reference == "r:local.test-123:0.1.0"
+      assert metadata.function == @function
       assert metadata.user_id == ctx.user_id
+      refute Map.has_key?(metadata, :component)
+      refute Map.has_key?(metadata, :component_type)
     end
 
     test "formats registry reference correctly", %{ctx: ctx} do
-      record = Record.new(ctx, "catalyst:cyfr.calculator:1.0.0", %{})
+      record = reagent_run(ctx, "r:cyfr.calculator:1.0.0")
 
       Telemetry.execute_start(record)
 
       assert_receive {:telemetry_event, [:cyfr, :opus, :execute, :start], _measurements, metadata}
-      assert metadata.component == "catalyst:cyfr.calculator:1.0.0"
+      assert metadata.reference == "r:cyfr.calculator:1.0.0"
     end
 
     test "formats local reference correctly", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.my-component:0.1.0", %{})
+      record = reagent_run(ctx, "r:local.my-reagent:0.1.0")
 
       Telemetry.execute_start(record)
 
       assert_receive {:telemetry_event, [:cyfr, :opus, :execute, :start], _measurements, metadata}
-      assert metadata.component == "reagent:local.my-component:0.1.0"
+      assert metadata.reference == "r:local.my-reagent:0.1.0"
     end
 
-    test "formats formula reference correctly", %{ctx: ctx} do
-      record = Record.new(ctx, "formula:local.my-tool:1.0.0", %{})
+    test "a turn's root carries its agent's reference and no function", %{ctx: ctx} do
+      record = Record.new(ctx, "agent:local.aqua", %{}, kind: "turn")
 
       Telemetry.execute_start(record)
 
       assert_receive {:telemetry_event, [:cyfr, :opus, :execute, :start], _measurements, metadata}
-      assert metadata.component == "formula:local.my-tool:1.0.0"
+      assert {metadata.reference, metadata.function} == {"agent:local.aqua", nil}
     end
 
-    test "includes correct component_type", %{ctx: ctx} do
-      catalyst_record =
-        Record.new(ctx, "reagent:local.test:0.1.0", %{}, component_type: :catalyst)
+    test "carries the function the run calls", %{ctx: ctx} do
+      record = reagent_run(ctx, "r:local.openai:2.0.0", "model:chat/chat@1.0.0#chat")
 
-      Telemetry.execute_start(catalyst_record)
+      Telemetry.execute_start(record)
 
       assert_receive {:telemetry_event, [:cyfr, :opus, :execute, :start], _measurements, metadata}
-      assert metadata.component_type == :catalyst
+      assert metadata.function == "model:chat/chat@1.0.0#chat"
     end
   end
 
@@ -100,7 +108,7 @@ defmodule Opus.TelemetryTest do
 
   describe "execute_stop/2" do
     test "emits [:cyfr, :opus, :execute, :stop] event", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       completed = Record.complete(record, %{"result" => 42})
 
       Telemetry.execute_stop(completed)
@@ -113,7 +121,7 @@ defmodule Opus.TelemetryTest do
     end
 
     test "includes duration from record", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       # sleep-ok: 10 ms of run, so the stop event's duration is at least 10 ms
       :timer.sleep(10)
       completed = Record.complete(record, %{})
@@ -127,8 +135,7 @@ defmodule Opus.TelemetryTest do
     end
 
     test "includes all required metadata", %{ctx: ctx} do
-      record =
-        Record.new(ctx, "formula:local.test-456:0.1.0", %{}, component_type: :formula)
+      record = reagent_run(ctx, "r:local.test-456:0.1.0")
 
       completed = Record.complete(record, %{})
 
@@ -137,8 +144,10 @@ defmodule Opus.TelemetryTest do
       assert_receive {:telemetry_event, [:cyfr, :opus, :execute, :stop], _measurements, metadata}
 
       assert metadata.execution_id == record.id
-      assert metadata.component == "formula:local.test-456:0.1.0"
-      assert metadata.component_type == :formula
+      assert metadata.reference == "r:local.test-456:0.1.0"
+      assert metadata.function == @function
+      refute Map.has_key?(metadata, :component)
+      refute Map.has_key?(metadata, :component_type)
       assert metadata.user_id == ctx.user_id
       assert metadata.outcome == :success
     end
@@ -150,7 +159,7 @@ defmodule Opus.TelemetryTest do
 
   describe "execute_exception/2" do
     test "emits [:cyfr, :opus, :execute, :exception] event", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       failed = Record.fail(record, "Something went wrong")
 
       Telemetry.execute_exception(failed, "Something went wrong")
@@ -164,7 +173,7 @@ defmodule Opus.TelemetryTest do
     end
 
     test "includes duration from record", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       # sleep-ok: 10 ms of run, so the exception event's duration is at least 10 ms
       :timer.sleep(10)
       failed = Record.fail(record, "timeout")
@@ -178,7 +187,7 @@ defmodule Opus.TelemetryTest do
     end
 
     test "renders a non-string error through the table", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       failed = Record.fail(record, "error")
 
       Telemetry.execute_exception(failed, {:badmatch, :unexpected})
@@ -192,8 +201,7 @@ defmodule Opus.TelemetryTest do
     end
 
     test "includes all required metadata", %{ctx: ctx} do
-      record =
-        Record.new(ctx, "catalyst:cyfr.myapp:2.0.0", %{}, component_type: :catalyst)
+      record = reagent_run(ctx, "r:cyfr.myapp:2.0.0")
 
       failed = Record.fail(record, "Network timeout")
 
@@ -203,8 +211,10 @@ defmodule Opus.TelemetryTest do
                       metadata}
 
       assert metadata.execution_id == record.id
-      assert metadata.component == "catalyst:cyfr.myapp:2.0.0"
-      assert metadata.component_type == :catalyst
+      assert metadata.reference == "r:cyfr.myapp:2.0.0"
+      assert metadata.function == @function
+      refute Map.has_key?(metadata, :component)
+      refute Map.has_key?(metadata, :component_type)
       assert metadata.user_id == ctx.user_id
       assert metadata.outcome == :failure
       assert metadata.error == "Network timeout"
@@ -219,12 +229,12 @@ defmodule Opus.TelemetryTest do
     @started ~U[2026-11-09 10:00:00.000001Z]
     @ended ~U[2026-11-09 10:00:00.012001Z]
 
-    defp row(component_type) do
+    defp row(function) do
       %{
         id: "exec_row_failed",
         request_id: "req_row_failed",
-        reference: "formula:local.parent:1.0.0",
-        component_type: component_type,
+        reference: "r:local.parent:1.0.0",
+        function: function,
         user_id: "user_row_failed",
         athanor_id: "ath_row_failed",
         started_at: @started
@@ -234,8 +244,8 @@ defmodule Opus.TelemetryTest do
     defp failure(error, duration_ms),
       do: %{error: error, error_class: :cancelled, ended_at: @ended, duration_ms: duration_ms}
 
-    test "reports a row failed from outside with its stored type as an atom" do
-      Telemetry.row_failed(row("formula"), failure("Parent execution (exec_p) terminated", 12))
+    test "reports a row failed from outside with its stored reference and function" do
+      Telemetry.row_failed(row(@function), failure("Parent execution (exec_p) terminated", 12))
 
       assert_receive {:telemetry_event, [:cyfr, :opus, :execute, :exception], measurements,
                       metadata}
@@ -246,9 +256,8 @@ defmodule Opus.TelemetryTest do
       assert metadata == %{
                execution_id: "exec_row_failed",
                request_id: "req_row_failed",
-               component: "formula:local.parent:1.0.0",
-               reference: "formula:local.parent:1.0.0",
-               component_type: :formula,
+               reference: "r:local.parent:1.0.0",
+               function: @function,
                user_id: "user_row_failed",
                athanor_id: "ath_row_failed",
                outcome: :failure,
@@ -263,8 +272,8 @@ defmodule Opus.TelemetryTest do
     end
 
     test "reports a root row's stored origin, and none for a child's, which stores its parent's" do
-      root = Map.merge(row("reagent"), %{origin: "schedule", parent_execution_id: nil})
-      child = Map.merge(row("reagent"), %{origin: "schedule", parent_execution_id: "exec_p"})
+      root = Map.merge(row(@function), %{origin: "schedule", parent_execution_id: nil})
+      child = Map.merge(row(@function), %{origin: "schedule", parent_execution_id: "exec_p"})
 
       Telemetry.row_failed(root, failure("Execution terminated", 0))
 
@@ -279,12 +288,12 @@ defmodule Opus.TelemetryTest do
       assert {root_origin, child_origin} == {:schedule, nil}
     end
 
-    test "reports a type that names no executable type as a reagent" do
-      for type <- ["agent", nil, "tincture"] do
-        Telemetry.row_failed(row(type), failure("Execution terminated", 0))
+    test "reports no function for a row that names none, or a scan that read none" do
+      for row <- [row(nil), Map.delete(row(@function), :function)] do
+        Telemetry.row_failed(row, failure("Execution terminated", 0))
 
         assert_receive {:telemetry_event, [:cyfr, :opus, :execute, :exception], _,
-                        %{component_type: :reagent}}
+                        %{function: nil}}
       end
     end
   end
@@ -295,7 +304,7 @@ defmodule Opus.TelemetryTest do
 
   describe "event ordering" do
     test "start event precedes stop event in typical flow", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
 
       Telemetry.execute_start(record)
       assert_receive {:telemetry_event, [:cyfr, :opus, :execute, :start], _start_measurements, _}
@@ -311,7 +320,7 @@ defmodule Opus.TelemetryTest do
     end
 
     test "start event precedes exception event in error flow", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
 
       Telemetry.execute_start(record)
       assert_receive {:telemetry_event, [:cyfr, :opus, :execute, :start], _, _}
@@ -327,5 +336,76 @@ defmodule Opus.TelemetryTest do
 
       assert exception_measurements.duration > 0
     end
+  end
+
+  # ============================================================================
+  # A runner's events
+  # ============================================================================
+
+  describe "a runner's events" do
+    setup do
+      test = self()
+      handler = "test-runner-events-#{System.unique_integer([:positive])}"
+
+      events = Enum.map(@runner_event_names, &Opus.Host.RunnerEvents.event/1)
+      :ok = :telemetry.attach_many(handler, events, &__MODULE__.forward_runner_event/4, test)
+      on_exit(fn -> :telemetry.detach(handler) end)
+      :ok
+    end
+
+    test "a child run and a tool call are emitted as invoke.run and invoke.tool, each with " <>
+           "its duration under the execution that made it" do
+      for {name, event} <- [
+            {"invoke.run", [:cyfr, :locus, :runtime, :invoke, :run]},
+            {"invoke.tool", [:cyfr, :locus, :runtime, :invoke, :tool]}
+          ] do
+        %{"message" => message} = emitted!(name)
+
+        assert_receive {:runner_event, ^event, measurements, metadata}
+        assert measurements == %{duration_ms: message["measurements"]["duration_ms"]}
+        assert metadata == %{parent_execution_id: message["metadata"]["parent_execution_id"]}
+      end
+    end
+
+    test "an HTTP request and a storage call name the entry that made them as entry_ref" do
+      for name <- ["http.request", "storage.call"] do
+        %{"message" => message} = emitted!(name)
+        event = Opus.Host.RunnerEvents.event(name)
+
+        assert_receive {:runner_event, ^event, _measurements, metadata}
+
+        assert metadata == Map.new(message["metadata"], &emitted_member/1)
+
+        assert "r:" <> _ = metadata.entry_ref
+        refute Map.has_key?(metadata, :component_ref)
+      end
+    end
+  end
+
+  @doc false
+  def forward_runner_event(event, measurements, metadata, test),
+    do: send(test, {:runner_event, event, measurements, metadata})
+
+  # The first valid vector of the runner's event `name`
+  # (`tests/fixtures/runner_control.json`), its line read as a worker
+  # service reads it and emitted.
+  defp emitted!(name) do
+    vector = Enum.find(@runner_events, &(&1["message"]["name"] == name))
+    assert {:ok, event} = Prima.RunnerControl.decode(vector["line"])
+    assert :ok = Opus.Host.RunnerEvents.emit([event])
+    vector
+  end
+
+  # A status word is emitted as its atom; every other member is the
+  # record's own value.
+  defp emitted_member({"status", word}) when is_binary(word),
+    do: {:status, String.to_existing_atom(word)}
+
+  defp emitted_member({member, value}), do: {String.to_existing_atom(member), value}
+
+  # A reagent's run of `reference`, its input the call document of
+  # `function`.
+  defp reagent_run(ctx, reference \\ "r:local.test:0.1.0", function \\ @function) do
+    Record.new(ctx, reference, %{"function" => function, "args" => %{}}, function: function)
   end
 end

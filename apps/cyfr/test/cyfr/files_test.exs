@@ -73,7 +73,7 @@ defmodule Arca.FilesTest do
 
   @valid_wasm Cyfr.Test.Guests.wasm(:reagent)
 
-  @shipped ["components", "reagents", "local", "shelf", "1.0.0"]
+  @shipped ["entries", "local", "r", "shelf", "1.0.0"]
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -86,8 +86,8 @@ defmodule Arca.FilesTest do
     Application.put_env(:arca, :base_path, Path.join(base, "data"))
     Application.put_env(:arca, :seed_path, seed)
 
-    Arca.Test.UnitFixtures.seed_component!("reagent", "local", "shelf", "1.0.0",
-      manifest: %{"type" => "reagent", "version" => "1.0.0", "description" => "shipped"},
+    Arca.Test.UnitFixtures.seed_component!("r", "local", "shelf", "1.0.0",
+      manifest: %{"version" => "1.0.0", "description" => "shipped"},
       wasm: @valid_wasm
     )
 
@@ -114,13 +114,13 @@ defmodule Arca.FilesTest do
     assert Files.folders() == [
              %{name: "data", tier: :open},
              %{name: "aqua", tier: :shaped},
-             %{name: "components", tier: :shaped},
+             %{name: "entries", tier: :shaped},
              %{name: "threads", tier: :removable},
              %{name: "notes", tier: :read}
            ]
 
     assert {:ok, %{path: "", tier: nil, entries: entries}} = Files.list(actor, "")
-    assert Enum.map(entries, & &1.name) == ~w(data aqua components threads notes)
+    assert Enum.map(entries, & &1.name) == ~w(data aqua entries threads notes)
     assert Enum.all?(entries, &(&1.kind == :dir))
 
     for hidden <- ["payloads", "guest", "seed", "cache", "system", "secret"] do
@@ -260,11 +260,10 @@ defmodule Arca.FilesTest do
 
       for {from, to, outside} <- [
             {"data/a.txt", "notes/a.txt", "notes/a.txt"},
-            {"data/a.txt", "components/reagents/local/shelf/1.0.0/a.txt",
-             "components/reagents/local/shelf/1.0.0/a.txt"},
+            {"data/a.txt", "entries/local/r/shelf/1.0.0/a.txt",
+             "entries/local/r/shelf/1.0.0/a.txt"},
             {"threads/t/x.bin", "data/x.bin", "threads/t/x.bin"},
-            {"components/reagents/local/shelf/1.0.0", "data/shelf",
-             "components/reagents/local/shelf/1.0.0"}
+            {"entries/local/r/shelf/1.0.0", "data/shelf", "entries/local/r/shelf/1.0.0"}
           ] do
         assert Files.move(actor, from, to) ==
                  {:error,
@@ -657,51 +656,51 @@ defmodule Arca.FilesTest do
     assert {:ok, %{content: "the plan"}} = Files.read(actor, "notes/plan.md")
   end
 
-  test "components/ is shaped: edits land only inside a local unit, and a shipped unit is never deleted",
+  test "entries/ is shaped: edits land only inside a local unit, and a shipped unit is never deleted",
        %{actor: actor} do
-    assert {:ok, %{tier: :shaped}} = Files.list(actor, "components")
+    assert {:ok, %{tier: :shaped}} = Files.list(actor, "entries")
 
     assert {:ok, %{entries: [%{name: "1.0.0", kind: :dir}]}} =
-             Files.list(actor, "components/reagents/local/shelf")
+             Files.list(actor, "entries/local/r/shelf")
 
     # Outside any unit: nothing lands, whatever the name.
-    assert {:error, {:invalid_argument, msg}} = Files.write(actor, "components/notes.txt", "x")
-    assert msg =~ "outside any component"
-    assert msg =~ "the Components page (in the dev view: Settings, Preferences, Mode)"
+    assert {:error, {:invalid_argument, msg}} = Files.write(actor, "entries/notes.txt", "x")
+    assert msg =~ "outside any entry"
+    assert msg =~ "the Compendium (in the dev view: Settings, Preferences, Mode)"
 
     assert {:error, {:invalid_argument, _}} =
-             Files.write(actor, "components/reagents/local/shelf/README.md", "x")
+             Files.write(actor, "entries/local/r/shelf/README.md", "x")
 
     # Inside the shipped copy: an edit, and the unit is still the shipped one.
-    assert {:ok, %{written: "components/reagents/local/shelf/1.0.0/notes.txt"}} =
-             Files.write(actor, "components/reagents/local/shelf/1.0.0/notes.txt", "mine")
+    assert {:ok, %{written: "entries/local/r/shelf/1.0.0/notes.txt"}} =
+             Files.write(actor, "entries/local/r/shelf/1.0.0/notes.txt", "mine")
 
     assert Arca.Overlay.unit_status(actor, @shipped) == {:ok, :shipped}
     assert {:ok, true} = Arca.Overlay.edited?(actor, @shipped)
 
     # A file inside goes; the unit whole does not.
-    assert {:ok, _} = Files.delete(actor, "components/reagents/local/shelf/1.0.0/notes.txt")
+    assert {:ok, _} = Files.delete(actor, "entries/local/r/shelf/1.0.0/notes.txt")
 
     assert {:error, {:invalid_argument, msg}} =
-             Files.delete(actor, "components/reagents/local/shelf/1.0.0")
+             Files.delete(actor, "entries/local/r/shelf/1.0.0")
 
     assert msg =~ "ships with the server"
 
-    assert {:error, {:invalid_argument, msg}} = Files.delete(actor, "components/reagents")
+    assert {:error, {:invalid_argument, msg}} = Files.delete(actor, "entries/local/r")
     assert msg =~ "holds units"
 
-    # A pulled component is fork-to-modify.
+    # A pulled entry is fork-to-modify.
     assert {:error, {:invalid_argument, msg}} =
-             Files.write(actor, "components/reagents/acme/theirs/1.0.0/notes.txt", "x")
+             Files.write(actor, "entries/acme/r/theirs/1.0.0/notes.txt", "x")
 
     assert msg =~ "fork into local/"
 
-    # A component is created by its own verbs, never laid by writes: a
+    # An entry is created by its own verbs, never laid by writes: a
     # write into one no committed row names is refused, and says so.
     assert {:error, :no_unit} =
              Files.write(
                actor,
-               "components/reagents/local/mine/0.1.0/reagent.wasm",
+               "entries/local/r/mine/0.1.0/reagent.wasm",
                Base.encode64(@valid_wasm),
                "base64"
              )
@@ -712,45 +711,45 @@ defmodule Arca.FilesTest do
     # deleted whole.
     Arca.Test.UnitFixtures.lay_unit!(
       Sanctum.TestContext.local(),
-      ["components", "reagents", "local", "mine", "0.1.0"],
+      ["entries", "local", "r", "mine", "0.1.0"],
       [
         {"reagent.wasm", @valid_wasm},
-        {"cyfr-manifest.json", ~s({"type":"reagent","version":"0.1.0"})}
+        {"cyfr-manifest.json", ~s({"version":"0.1.0"})}
       ]
     )
 
     assert {:ok, _} =
              Files.write(
                actor,
-               "components/reagents/local/mine/0.1.0/cyfr-manifest.json",
-               ~s({"type":"reagent","version":"0.1.0","description":"mine"})
+               "entries/local/r/mine/0.1.0/cyfr-manifest.json",
+               ~s({"version":"0.1.0","description":"mine"})
              )
 
     assert {:ok, %{entries: [%{name: "mine"}, %{name: "shelf"}]}} =
-             Files.list(actor, "components/reagents/local")
+             Files.list(actor, "entries/local/r")
 
-    assert {:ok, %{deleted: "components/reagents/local/mine/0.1.0"}} =
-             Files.delete(actor, "components/reagents/local/mine/0.1.0")
+    assert {:ok, %{deleted: "entries/local/r/mine/0.1.0"}} =
+             Files.delete(actor, "entries/local/r/mine/0.1.0")
   end
 
-  test "an edit inside a component keeps its row in step with the tree", %{
+  test "an edit inside an entry keeps its row in step with the tree", %{
     ctx: ctx,
     actor: actor
   } do
     {:ok, _} = Compendium.Registry.register_from_arca(ctx, @shipped)
-    {:ok, before} = Compendium.Registry.get(ctx, "shelf", "1.0.0")
+    {:ok, before} = Compendium.Registry.get(ctx, "shelf", "1.0.0", "local", "r")
     assert before.description == "shipped"
 
-    manifest = ~s({"type":"reagent","version":"1.0.0","description":"edited here"})
+    manifest = ~s({"version":"1.0.0","description":"edited here"})
 
     assert {:ok, _} =
              Files.write(
                actor,
-               "components/reagents/local/shelf/1.0.0/cyfr-manifest.json",
+               "entries/local/r/shelf/1.0.0/cyfr-manifest.json",
                manifest
              )
 
-    {:ok, row} = Compendium.Registry.get(ctx, "shelf", "1.0.0")
+    {:ok, row} = Compendium.Registry.get(ctx, "shelf", "1.0.0", "local", "r")
     assert row.description == "edited here"
   end
 
@@ -859,27 +858,27 @@ defmodule Arca.FilesTest do
   test "a manifest the validator refuses is not written, and the bytes stay as they were", %{
     actor: actor
   } do
-    manifest = "components/reagents/local/mine/0.1.0/cyfr-manifest.json"
-    good = ~s({"type":"reagent","version":"0.1.0"})
+    manifest = "entries/local/r/mine/0.1.0/cyfr-manifest.json"
+    good = ~s({"version":"0.1.0"})
 
     Arca.Test.UnitFixtures.lay_unit!(
       Sanctum.TestContext.local(),
-      ["components", "reagents", "local", "mine", "0.1.0"],
-      [{"cyfr-manifest.json", ~s({"type":"reagent","version":"0.1.0","description":"first"})}]
+      ["entries", "local", "r", "mine", "0.1.0"],
+      [{"cyfr-manifest.json", ~s({"version":"0.1.0","description":"first"})}]
     )
 
     assert {:ok, _} = Files.write(actor, manifest, good)
 
     # A block validator's sentence, after the file's name.
     assert {:error, {:invalid_argument, message}} =
-             Files.write(actor, manifest, ~s({"type":"reagent","setup":{}}))
+             Files.write(actor, manifest, ~s({"setup":{}}))
 
     assert message =~ "cyfr-manifest.json: Manifest declares unknown top-level key(s): setup"
 
     # A refusal with no sentence of its own names the file, never the
     # validator's term.
     assert {:error, {:invalid_argument, message}} =
-             Files.write(actor, manifest, ~s({"type":"reagent","caps":"nope"}))
+             Files.write(actor, manifest, ~s({"caps":"nope"}))
 
     assert message == "cyfr-manifest.json: its caps are not valid"
 
@@ -888,7 +887,7 @@ defmodule Arca.FilesTest do
              Files.write(
                actor,
                manifest,
-               ~s({"type":"reagent","caps":{"flows":[{"from":"filed","to":"a.example"}]}})
+               ~s({"caps":{"flows":[{"from":"filed","to":"a.example"}]}})
              )
 
     assert message == "cyfr-manifest.json: caps has no key flows"
@@ -914,12 +913,12 @@ defmodule Arca.FilesTest do
     assert {:ok, %{content: ^good}} = Files.read(actor, manifest)
   end
 
-  test "a write under another publisher's component names the fork path", %{actor: actor} do
+  test "a write under another publisher's entry names the fork path", %{actor: actor} do
     assert {:error, {:invalid_argument, message}} =
-             Files.write(actor, "components/reagents/acme/theirs/1.0.0/notes.txt", "x")
+             Files.write(actor, "entries/acme/r/theirs/1.0.0/notes.txt", "x")
 
     assert message ==
-             "'components/reagents/acme/theirs/1.0.0/notes.txt': " <>
+             "'entries/acme/r/theirs/1.0.0/notes.txt': " <>
                Prima.ComponentNamespace.message(:not_local_namespace, "acme")
   end
 
