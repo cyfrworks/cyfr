@@ -371,11 +371,17 @@ defmodule Compendium.OCI.ManifestTest do
   describe "registry_wire.json's oci section" do
     @wire Path.expand("../../../../../tests/fixtures/registry_wire.json", __DIR__)
 
-    # CYFR's reader refuses with a sentence: each refusal the vector names
-    # is one of these, and no sentence is two refusals'.
+    # CYFR's reader (Manifest.parse/1, then entry_layers/2) refuses with a
+    # sentence: each refusal the vector names is one of these, and no
+    # sentence is two refusals'.
     @refusals %{
+      "schema_version_not_2" => ["Unsupported manifest schema version: 1"],
       "no_content_layer" => ["the manifest carries no entry's content layer"],
       "two_content_layers" => ["the manifest carries more than one content layer"],
+      "two_reagent_layers" => [
+        "the manifest carries more than one application/vnd.cyfr.functions.v1+json layer",
+        "the manifest carries more than one application/vnd.cyfr.wit.v1.tar+gzip layer"
+      ],
       "reagent_layer_missing" => ["a reagent's manifest lacks its functions or WIT layer"],
       "tincture_with_reagent_layer" => ["a tincture's manifest carries a reagent's layer"],
       "two_optional_layers" => [
@@ -487,11 +493,11 @@ defmodule Compendium.OCI.ManifestTest do
                @refusals |> Map.keys() |> Enum.sort()
 
       for %{"why" => why, "repository" => repository, "manifest" => manifest} = entry <- invalid do
-        assert {:ok, parsed} = Manifest.parse(Jason.encode!(manifest)), why
+        read =
+          with {:ok, parsed} <- Manifest.parse(Jason.encode!(manifest)),
+               do: Manifest.entry_layers(parsed, repository_kind(repository))
 
-        assert {:error, sentence} = Manifest.entry_layers(parsed, repository_kind(repository)),
-               why
-
+        assert {:error, sentence} = read, why
         assert sentence in Map.fetch!(@refusals, entry["refusal"]), "#{why}: #{sentence}"
       end
     end

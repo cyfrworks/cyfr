@@ -10,7 +10,8 @@ defmodule Compendium.ComponentFeaturesAdmissionTest do
   uses none is admitted. Every component committed to this tree passes
   the same check, except the hostile guests that use a refused feature on
   purpose: refused for its feature, or, for a feature the validator's own
-  defaults leave off, as invalid WebAssembly. That the runtime refuses one
+  defaults leave off, as invalid WebAssembly, as the JSON form's boundary
+  fixture is for its error-context type. That the runtime refuses one
   again before compiling it is the runner's (`apps/locus/runner/tests/engine.rs`).
   """
 
@@ -27,6 +28,12 @@ defmodule Compendium.ComponentFeaturesAdmissionTest do
   # The guests whose feature the validator's defaults leave off, which the
   # check answers as invalid WebAssembly.
   @invalid ~w(stackful_lift async_cancel error_context thread_index legacy_try)
+
+  # The JSON form's boundary fixture (tests/wasm/json_form/build.sh): one
+  # export per type of json_form.json's types cases, error-context among
+  # them, which the validator's defaults leave off. It is compiled by the
+  # runner's boundary tests and never registered.
+  @fixtures_invalid ~w(tests/wasm/json_form/types.wasm)
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -125,10 +132,12 @@ defmodule Compendium.ComponentFeaturesAdmissionTest do
       for path <- found, Path.basename(path, ".wasm") in @refused, do: path
 
     invalid =
-      for path <- found, Path.basename(path, ".wasm") in @invalid, do: path
+      for path <- found,
+          Path.basename(path, ".wasm") in @invalid or path in @fixtures_invalid,
+          do: path
 
     assert length(refused) == length(@refused)
-    assert length(invalid) == length(@invalid)
+    assert length(invalid) == length(@invalid) + length(@fixtures_invalid)
 
     for path <- found, path not in refused and path not in invalid do
       assert Prima.ComponentFeatures.check(File.read!(Path.join(@root, path))) == :ok, path
