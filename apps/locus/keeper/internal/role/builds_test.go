@@ -128,8 +128,8 @@ func deref(n *int) any {
 // with what it accepts, its default and its range.
 func TestTheBuildsRolesVariablesAreTheVectors(t *testing.T) {
 	v := loadBuilds(t).Builds
-	got := make([]map[string]any, len(BuildsVariables))
-	for i, row := range BuildsVariables {
+	got := make([]map[string]any, len(buildsVariables))
+	for i, row := range buildsVariables {
 		got[i] = asRow(row)
 	}
 	want := make([]map[string]any, len(v.Variables))

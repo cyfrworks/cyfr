@@ -119,11 +119,11 @@ func (s Settings) asVector() map[string]any {
 // with what it accepts, its default and its range.
 func TestTheRolesVariablesAreTheVectors(t *testing.T) {
 	v := loadSettings(t)
-	if len(v.Variables) != len(Variables) {
-		t.Fatalf("%d variables for the vector's %d", len(Variables), len(v.Variables))
+	if len(v.Variables) != len(variables) {
+		t.Fatalf("%d variables for the vector's %d", len(variables), len(v.Variables))
 	}
 	for i, want := range v.Variables {
-		got := Variables[i]
+		got := variables[i]
 		var accepted, wantAccepted any = got.Accepted, nil
 		if got.Values != nil {
 			list := make([]any, len(got.Values))

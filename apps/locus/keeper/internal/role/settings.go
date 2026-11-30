@@ -64,8 +64,8 @@ type Variable struct {
 
 // The log's levels and formats, a level naming the least severe line kept.
 var (
-	LogLevels  = []string{"error", "info", "debug", "emergency", "alert", "critical", "warning", "notice"}
-	LogFormats = []string{"text", "json"}
+	logLevels  = []string{"error", "info", "debug", "emergency", "alert", "critical", "warning", "notice"}
+	logFormats = []string{"text", "json"}
 )
 
 // DefaultAttachDir is the attach directory where neither
@@ -77,12 +77,12 @@ const DefaultAttachDir = "/run/locus"
 // among them, so no spelling makes the reader convert more than it holds.
 const maxWholeLength = 12
 
-// Variables are the names the runtime role reads, in the order its reader
+// variables are the names the runtime role reads, in the order its reader
 // reads them: the runtime's, then the log's. The release grace ends at the
 // longest grace the keeper takes (protocol.MaxGraceMs), so no release of
 // the role's is one the keeper refuses. tests/fixtures/locus_settings.json
 // holds each, and Locus.Config is held to the same file.
-var Variables = append([]Variable{
+var variables = append([]Variable{
 	{Name: "LOCUS_RUNTIME_SERVICE_ID", Setting: "service_id", Accepted: "`wrk_` followed by 1 to 64 letters, digits, `_` or `-`", Default: "wrk_local"},
 	{Name: "LOCUS_RUNTIME_KEY", Setting: "service_key", Accepted: "exactly 64 hexadecimal digits (the derived worker key)", Required: true},
 	{Name: "LOCUS_RUNTIME_HOST_API_URL", Setting: "host_url", Accepted: "an http or https URL with a host and no path", Required: true},
@@ -94,12 +94,12 @@ var Variables = append([]Variable{
 	{Name: "LOCUS_RUNTIME_ATTACH_DIR", Setting: "attach_dir", Accepted: "a clean absolute directory path", Default: DefaultAttachDir},
 }, logVariables...)
 
-// BuildsVariables are the names the builds role reads, in the order
+// buildsVariables are the names the builds role reads, in the order
 // Locus.Config reads them: the builds', then the log's. The port is read
 // in any length, as Elixir's Integer.parse/1 reads one.
 // tests/fixtures/locus_settings.json's builds section holds each, and
 // Locus.Config is held to it.
-var BuildsVariables = append([]Variable{
+var buildsVariables = append([]Variable{
 	{Name: "LOCUS_BUILDS_KEY", Setting: "request_key", Accepted: "64 hexadecimal digits (a 32-byte key)", Required: true},
 	{Name: "LOCUS_BUILDS_BIND", Setting: "bind", Accepted: "an IPv4 or IPv6 address", Default: "0.0.0.0"},
 	{Name: "LOCUS_BUILDS_PORT", Setting: "port", Accepted: "a port from 1 to 65535", Default: 4100, Min: 1, Max: 65535},
@@ -110,8 +110,8 @@ var BuildsVariables = append([]Variable{
 
 // logVariables are the log's names, which every role reads after its own.
 var logVariables = []Variable{
-	{Name: "LOCUS_LOG_LEVEL", Setting: "log_level", Values: LogLevels, Default: "info"},
-	{Name: "LOCUS_LOG_FORMAT", Setting: "log_format", Values: LogFormats, Default: "text"},
+	{Name: "LOCUS_LOG_LEVEL", Setting: "log_level", Values: logLevels, Default: "info"},
+	{Name: "LOCUS_LOG_FORMAT", Setting: "log_format", Values: logFormats, Default: "text"},
 }
 
 // controlPlaneOnly are the names only CYFR's control plane may hold: a
@@ -135,14 +135,14 @@ var (
 // LOCUS_RUNTIME_ATTACH_DIR names none, and DefaultAttachDir where neither
 // does.
 func Runtime(environ []string) (Settings, error) {
-	env, err := environment(environ, Variables)
+	env, err := environment(environ, variables)
 	if err != nil {
 		return Settings{}, err
 	}
 	text := func(name string) (string, bool) { return trimmed(env, name) }
-	named := func(name string) Variable { return variable(Variables, name) }
+	named := func(name string) Variable { return variable(variables, name) }
 	malformed := func(name string) error { return errors.New(name + " must be " + named(name).Accepted) }
-	or := func(name string) string { return orDefault(env, Variables, name) }
+	or := func(name string) string { return orDefault(env, variables, name) }
 
 	var s Settings
 	key, ok := text("LOCUS_RUNTIME_KEY")
@@ -240,11 +240,11 @@ func (s BuildsSettings) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s
 // the key, the bind, the port, the timeout, the concurrency, no key at
 // all, the log's level, the log's format.
 func Builds(environ []string) (BuildsSettings, error) {
-	env, err := environment(environ, BuildsVariables)
+	env, err := environment(environ, buildsVariables)
 	if err != nil {
 		return BuildsSettings{}, err
 	}
-	named := func(name string) Variable { return variable(BuildsVariables, name) }
+	named := func(name string) Variable { return variable(buildsVariables, name) }
 
 	var s BuildsSettings
 	text, keyed := trimmed(env, "LOCUS_BUILDS_KEY")
@@ -255,7 +255,7 @@ func Builds(environ []string) (BuildsSettings, error) {
 		}
 		s.RequestKey = builderprotocol.RequestKey(root)
 	}
-	s.Bind = orDefault(env, BuildsVariables, "LOCUS_BUILDS_BIND")
+	s.Bind = orDefault(env, buildsVariables, "LOCUS_BUILDS_BIND")
 	if _, ok := pinned.Family(s.Bind); !ok {
 		return BuildsSettings{}, fmt.Errorf("LOCUS_BUILDS_BIND=%s is not %s.", inspect(s.Bind), named("LOCUS_BUILDS_BIND").Accepted)
 	}
@@ -385,12 +385,12 @@ func integerIn(text string, min, max int) (int, bool) {
 // is unset, or the refusal of one the log does not take.
 func logSettings(env map[string]string) (level, format string, err error) {
 	level = orDefault(env, logVariables, "LOCUS_LOG_LEVEL")
-	if !slices.Contains(LogLevels, level) {
-		return "", "", fmt.Errorf("LOCUS_LOG_LEVEL=%s is not a Logger level; use one of %s.", inspect(level), strings.Join(LogLevels, ", "))
+	if !slices.Contains(logLevels, level) {
+		return "", "", fmt.Errorf("LOCUS_LOG_LEVEL=%s is not a Logger level; use one of %s.", inspect(level), strings.Join(logLevels, ", "))
 	}
 	format = orDefault(env, logVariables, "LOCUS_LOG_FORMAT")
-	if !slices.Contains(LogFormats, format) {
-		return "", "", fmt.Errorf("LOCUS_LOG_FORMAT=%s is not a log format; use %s.", inspect(format), strings.Join(LogFormats, " or "))
+	if !slices.Contains(logFormats, format) {
+		return "", "", fmt.Errorf("LOCUS_LOG_FORMAT=%s is not a log format; use %s.", inspect(format), strings.Join(logFormats, " or "))
 	}
 	return level, format, nil
 }
