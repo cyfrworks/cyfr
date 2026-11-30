@@ -232,7 +232,13 @@ defmodule Compendium.AutoIndexerTest do
       assert result.registered == 1
 
       assert {:ok, %{name: "bundled"}} =
-               Arca.ComponentStorage.get_component(Sanctum.Context.actor(ctx), "bundled", "0.1.0")
+               Arca.ComponentStorage.get_component(
+                 Sanctum.Context.actor(ctx),
+                 "bundled",
+                 "0.1.0",
+                 nil,
+                 "r"
+               )
 
       assert Arca.exists?(
                Sanctum.Context.actor(ctx),
@@ -245,7 +251,13 @@ defmodule Compendium.AutoIndexerTest do
       assert rescan.pruned == 0
 
       assert {:ok, %{name: "bundled"}} =
-               Arca.ComponentStorage.get_component(Sanctum.Context.actor(ctx), "bundled", "0.1.0")
+               Arca.ComponentStorage.get_component(
+                 Sanctum.Context.actor(ctx),
+                 "bundled",
+                 "0.1.0",
+                 nil,
+                 "r"
+               )
     end
   end
 
@@ -255,7 +267,13 @@ defmodule Compendium.AutoIndexerTest do
       {:ok, %{registered: 1}} = AutoIndexer.scan(ctx: ctx)
 
       {:ok, row} =
-        Arca.ComponentStorage.get_component(Sanctum.Context.actor(ctx), "dep-regress", "1.0.0")
+        Arca.ComponentStorage.get_component(
+          Sanctum.Context.actor(ctx),
+          "dep-regress",
+          "1.0.0",
+          nil,
+          "r"
+        )
 
       # The manifest goes dep-broken in the tree; the next scan must not
       # replace the standing row with a failure (refs validate before
@@ -276,7 +294,9 @@ defmodule Compendium.AutoIndexerTest do
                Arca.ComponentStorage.get_component(
                  Sanctum.Context.actor(ctx),
                  "dep-regress",
-                 "1.0.0"
+                 "1.0.0",
+                 nil,
+                 "r"
                )
 
       assert kept.manifest == row.manifest
@@ -313,7 +333,9 @@ defmodule Compendium.AutoIndexerTest do
                Arca.ComponentStorage.get_component(
                  Sanctum.Context.actor(ctx),
                  "outage-survivor",
-                 "1.0.0"
+                 "1.0.0",
+                 nil,
+                 "r"
                )
     end
   end
