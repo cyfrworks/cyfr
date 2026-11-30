@@ -776,6 +776,87 @@ func TestARefusalBeforeTheBodyIsReadByAClientThatWritesItsWholeBodyFirst(t *test
 	}
 }
 
+// A connection kept after a refusal before the body answers its next
+// request whole, as a fresh connection would: a health request names the
+// Rust toolchain its stub answers for, and a valid build is answered its
+// stream to its terminal line. Each round is a connection of its own; the
+// drain's end of the read once raced net/http's background read and
+// cancelled the next request in about one round in ten under the race
+// detector, which keeper-ci runs. 200 rounds take well under a second,
+// and stop at 10 s on a loaded host.
+func TestAConnectionKeptAfterARefusalBeforeTheBodyAnswersItsNextRequestWhole(t *testing.T) {
+	const rounds = 200
+	other, _ := macenvelope.KeyFromBytes(bytes.Repeat([]byte{1}, 32))
+	refused := func(t *testing.T, r *serviceRig, i int) *conn {
+		t.Helper()
+		c := dial(t, r.addr)
+		body := rustBody("ath_a", time.Minute)
+		c.send([]byte(fmt.Sprintf("POST %s HTTP/1.1\r\nHost: b\r\n%s: %s\r\nContent-Length: %d\r\n\r\n%s", builderprotocol.BuildRoute,
+			macenvelope.AuthHeader, signed(t, other, r.s.o.Now().UnixMilli(), fmt.Sprintf("n_refused_%d", i), body), len(body), body)))
+		if status, answer, closes := c.answer(); status != 401 || closes {
+			t.Fatalf("round %d: the refusal answered %d %s, closes %v", i, status, answer, closes)
+		}
+		return c
+	}
+	each := func(t *testing.T, round func(i int)) {
+		t.Helper()
+		start := time.Now()
+		i := 0
+		for ; i < rounds && time.Since(start) < 10*time.Second; i++ {
+			round(i)
+		}
+		t.Logf("%d rounds in %v", i, time.Since(start).Round(time.Millisecond))
+	}
+	t.Run("health", func(t *testing.T) {
+		r := startService(t, nil, nil)
+		health := fmt.Sprintf(`{"version":%d}`, builderprotocol.Version)
+		each(t, func(i int) {
+			c := refused(t, r, i)
+			defer c.c.Close()
+			c.send([]byte(fmt.Sprintf("POST %s HTTP/1.1\r\nHost: b\r\nContent-Length: %d\r\n\r\n%s", builderprotocol.HealthRoute, len(health), health)))
+			status, answer, _ := c.answer()
+			var h struct {
+				Toolchains map[string]struct {
+					Available bool `json:"available"`
+				} `json:"toolchains"`
+			}
+			if status != 200 || json.Unmarshal([]byte(answer), &h) != nil || !h.Toolchains["rust"].Available {
+				t.Fatalf("round %d: health answered %d %s", i, status, answer)
+			}
+		})
+	})
+	t.Run("a build", func(t *testing.T) {
+		r := startService(t, nil, nil)
+		done := make(chan struct{})
+		t.Cleanup(func() { close(done) })
+		go func() {
+			for {
+				select {
+				case sp := <-r.k.spawns:
+					sp.events <- attached()
+					sp.events <- exitedWith(1)
+					sp.events <- released()
+				case <-done:
+					return
+				}
+			}
+		}()
+		failed := refusalBytes(t, builderprotocol.FailedStatus(1))
+		each(t, func(i int) {
+			c := refused(t, r, i)
+			defer c.c.Close()
+			body := rustBody("ath_b", time.Minute)
+			c.send([]byte(fmt.Sprintf("POST %s HTTP/1.1\r\nHost: b\r\n%s: %s\r\nContent-Length: %d\r\n\r\n%s", builderprotocol.BuildRoute,
+				macenvelope.AuthHeader, r.header(body, fmt.Sprintf("n_next_%d", i)), len(body), body)))
+			status, answer, _ := c.answer()
+			lines := strings.Split(strings.TrimSuffix(answer, "\n"), "\n")
+			if status != 200 || lines[len(lines)-1] != failed {
+				t.Fatalf("round %d: the build answered %d %q", i, status, answer)
+			}
+		})
+	})
+}
+
 // A header that did not verify keeps no nonce: the same nonce under a
 // header that verifies is read, and its request answered as it is
 // (builder_service_test.exs:276, its second half).

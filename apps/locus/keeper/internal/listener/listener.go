@@ -122,10 +122,35 @@ func CloseAfter(w http.ResponseWriter) {
 // request. A client that writes its whole body before it reads its answer
 // so reads the refusal, where a connection closed on unread bytes resets
 // under it and loses the answer.
+//
+// Only a body that did not end has its read ended at once. A body read to
+// its end leaves the connection with no deadline of the drain's: net/http
+// reads on in the background once a body ends, to see its client leave,
+// and takes that read timing out for the client gone, which ends the
+// context of every later request on the connection.
 func Drain(w http.ResponseWriter, r *http.Request, max int) {
 	rc := http.NewResponseController(w)
 	_ = rc.Flush()
 	_ = rc.SetReadDeadline(time.Now().Add(ReadTimeout))
-	_, _ = io.CopyN(io.Discard, r.Body, int64(max))
+	body := &endSeen{r: r.Body}
+	_, _ = io.CopyN(io.Discard, body, int64(max))
+	if body.ended {
+		_ = rc.SetReadDeadline(time.Time{})
+		return
+	}
 	_ = rc.SetReadDeadline(time.Now())
+}
+
+// endSeen is a body read, which says whether its end was read.
+type endSeen struct {
+	r     io.Reader
+	ended bool
+}
+
+func (e *endSeen) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err == io.EOF {
+		e.ended = true
+	}
+	return n, err
 }
