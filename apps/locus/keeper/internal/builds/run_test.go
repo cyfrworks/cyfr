@@ -784,6 +784,27 @@ func TestARunsOwnFaultReleasesItAndAnswersNothing(t *testing.T) {
 	})
 }
 
+// A fault of the run's own before its spawn, in the hand of its first
+// line, drops its place once, asks no spawn and answers nothing, one line
+// logged of the fault's class.
+func TestARunsOwnFaultBeforeItsSpawnDropsItsPlaceAndAnswersNothing(t *testing.T) {
+	k := &scripted{sp: newScriptedSpawn()}
+	log := &testLog{}
+	var err error
+	var escaped any
+	func() {
+		defer func() { escaped = recover() }()
+		_, err = Run(context.Background(), k, tincturePlan(t, 10), RunOptions{Place: "build-1", Deadline: time.Now().Add(time.Minute),
+			Hand: func([]byte) error { panic("a fault carrying secret-bytes") }, Log: log})
+	}()
+	if escaped != nil || !unanswered(err, true) || !slicesEqual(k.drops, []string{"build-1"}) || len(k.spawns) != 0 {
+		t.Fatalf("escaped %v, answered %v, drops %v, spawns %v", escaped != nil, err, k.drops, k.spawns)
+	}
+	if lines := log.all(); len(lines) != 1 || !strings.HasPrefix(lines[0], "error a build's run failed: ") || strings.Contains(lines[0], "secret") {
+		t.Fatalf("the log: %q", lines)
+	}
+}
+
 // A client gone before the spawn was asked drops the place and asks
 // nothing.
 func TestAClientGoneBeforeTheSpawnDropsThePlace(t *testing.T) {

@@ -140,16 +140,37 @@ type RunOptions struct {
 // back what it holds on every path before it answers: its spawn released
 // and reported so, its standard input's writer joined, and its place,
 // named by the spawn and freed at the spawn's release, or dropped where no
-// spawn was made.
-func Run(ctx context.Context, k Keeper, plan *Plan, o RunOptions) (Built, error) {
+// spawn was made. A fault of its own, from its first line on, ends that
+// build alone: its spawn released with no grace and waited for, or its
+// place dropped where none was asked, and it answers nothing.
+func Run(ctx context.Context, k Keeper, plan *Plan, o RunOptions) (built Built, err error) {
 	r := &run{ctx: ctx, k: k, plan: plan, o: o, out: newOutputs(plan)}
+	defer func() {
+		if p := recover(); p != nil {
+			o.Log.Error("a build's run failed: %s", fmt.Sprintf("%T", p))
+			if r.sp == nil {
+				r.drop()
+			} else {
+				r.stop(&Unanswered{Failed: true})
+				r.settle()
+			}
+			built, err = Built{}, &Unanswered{Failed: true}
+		}
+		if r.sp != nil {
+			r.stopPump()
+			r.stopFeed()
+			if r.fed != nil {
+				<-r.fed
+			}
+		}
+	}()
 	if !r.say("preparing", "Preparing source files...") || !r.say("compiling", plan.announce) {
-		k.Drop(o.Place)
+		r.drop()
 		return Built{}, &Unanswered{}
 	}
 	sp, err := k.Spawn(protocol.Request{Place: o.Place, Pool: Pool, Argv: plan.argv, Env: plan.env})
 	if err != nil {
-		k.Drop(o.Place)
+		r.drop()
 		var unsendable *keeperclient.Unsendable
 		reason := "channel_lost"
 		if errors.As(err, &unsendable) {
@@ -158,8 +179,11 @@ func Run(ctx context.Context, k Keeper, plan *Plan, o RunOptions) (Built, error)
 		o.Log.Error("a build could not be run: %s", reason)
 		return Built{}, unavailable("cyfr-locus could not run the build (" + reason + ")")
 	}
-	r.sp = sp
-	return r.loop()
+	r.begin(sp)
+	if done := r.wait(); !done {
+		r.settle()
+	}
+	return r.answer()
 }
 
 // run is one build's run, owned by the goroutine that called Run.
@@ -174,6 +198,7 @@ type run struct {
 	log    logLines
 	budget budget
 
+	dropped  bool // the place no spawn named was dropped
 	attachBy time.Time
 	attached bool
 	exit     *protocol.Exited
@@ -215,43 +240,35 @@ func (r *run) say(stage, message string) bool {
 	return true
 }
 
-func (r *run) loop() (built Built, err error) {
+// drop drops the place no spawn named, once.
+func (r *run) drop() {
+	if !r.dropped {
+		r.dropped = true
+		r.k.Drop(r.o.Place)
+	}
+}
+
+// begin starts sp's two goroutines, the feeder of its standard input and
+// the pump of its events, then holds it.
+func (r *run) begin(sp Spawn) {
 	feedCtx, stopFeed := context.WithCancel(context.Background())
 	r.stopFeed = stopFeed
 	r.fed = make(chan error, 1)
-	go func() { r.fed <- feed(feedCtx, r.sp, r.plan.archive) }()
+	go func() { r.fed <- feed(feedCtx, sp, r.plan.archive) }()
 	pumpCtx, stopPump := context.WithCancel(context.Background())
 	r.stopPump = stopPump
 	r.events = make(chan spawnEvent)
-	go r.pump(pumpCtx)
+	go pump(pumpCtx, sp, r.events)
 	r.attachBy = time.Now().Add(attachWait)
-	defer func() {
-		if p := recover(); p != nil {
-			// A fault of the run's own ends that build alone: its spawn
-			// is released and waited for, and it answers nothing.
-			r.o.Log.Error("a build's run failed: %s", fmt.Sprintf("%T", p))
-			r.stop(&Unanswered{Failed: true})
-			r.settle()
-			built, err = Built{}, &Unanswered{Failed: true}
-		}
-		stopPump()
-		stopFeed()
-		if r.fed != nil {
-			<-r.fed
-		}
-	}()
-	if done := r.wait(); !done {
-		r.settle()
-	}
-	return r.answer()
+	r.sp = sp
 }
 
-// pump hands the loop the spawn's events in order, until its last.
-func (r *run) pump(ctx context.Context) {
+// pump hands the run sp's events in order, until its last.
+func pump(ctx context.Context, sp Spawn, events chan<- spawnEvent) {
 	for {
-		e, err := r.sp.Next(ctx)
+		e, err := sp.Next(ctx)
 		select {
-		case r.events <- spawnEvent{e, err}:
+		case events <- spawnEvent{e, err}:
 		case <-ctx.Done():
 			return
 		}
