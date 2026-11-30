@@ -15,7 +15,10 @@ defmodule Compendium.ProvenanceTest do
 
   @valid_wasm Cyfr.Test.Guests.wasm(:reagent)
 
-  @bundled_dir ["components", "reagents", "local", "bundled-tool", "1.0.0"]
+  # The guest's WIT folder as a publish's unit files, under `wit/`.
+  @guest_wit Cyfr.Test.Guests.unit_files(:reagent)
+
+  @bundled_dir ["entries", "local", "r", "bundled-tool", "1.0.0"]
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -28,8 +31,8 @@ defmodule Compendium.ProvenanceTest do
     Application.put_env(:arca, :base_path, Path.join(base, "data"))
     Application.put_env(:arca, :seed_path, Path.join(base, "seed"))
 
-    Arca.Test.UnitFixtures.seed_component!("reagent", "local", "bundled-tool", "1.0.0",
-      manifest: %{"type" => "reagent", "version" => "1.0.0", "description" => "shipped"},
+    Arca.Test.UnitFixtures.seed_component!("r", "local", "bundled-tool", "1.0.0",
+      manifest: %{"version" => "1.0.0", "description" => "shipped"},
       wasm: @valid_wasm
     )
 
@@ -53,24 +56,22 @@ defmodule Compendium.ProvenanceTest do
     :ok = Arca.put(Sanctum.Context.actor(ctx), @bundled_dir ++ ["notes.txt"], "edited")
     assert Provenance.of(ctx, bundled) == {:ok, :bundled}
 
-    # The athanor's own component: tenant bytes, no seed counterpart.
-    own_dir = ["components", "reagents", "local", "own-tool", "0.1.0"]
+    # The athanor's own reagent: tenant bytes, no seed counterpart.
+    own_dir = ["entries", "local", "r", "own-tool", "0.1.0"]
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "reagent", "local", "own-tool", "0.1.0",
-      manifest: %{"type" => "reagent", "version" => "0.1.0"},
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "own-tool", "0.1.0",
+      manifest: %{"version" => "0.1.0"},
       wasm: @valid_wasm
     )
 
     {:ok, own} = Registry.register_from_arca(ctx, own_dir)
     assert Provenance.of(ctx, own) == {:ok, :user}
 
-    # A published/pulled component is remote whatever the tree says.
+    # A published or pulled entry is remote whatever the tree says.
     {:ok, remote} =
-      Registry.publish_bytes(ctx, @valid_wasm, %{
-        name: "remote-tool",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Registry.publish_bytes(ctx, @valid_wasm, %{name: "remote-tool", version: "1.0.0"},
+        unit_files: @guest_wit
+      )
 
     assert Provenance.of(ctx, remote) == {:ok, :remote}
   end
@@ -88,23 +89,34 @@ defmodule Compendium.ProvenanceTest do
   end
 
   test "shipped_versions/2 reads the release catalog from the seed", %{ctx: _ctx} do
-    assert Provenance.shipped_versions("reagent", "bundled-tool") == {:ok, ["1.0.0"]}
-    assert Provenance.shipped_versions("reagent", "nope") == {:ok, []}
+    assert Provenance.shipped_versions("r", "bundled-tool") == {:ok, ["1.0.0"]}
+    assert Provenance.shipped_versions("r", "nope") == {:ok, []}
+  end
+
+  test "shipped_versions/2 reads one kind: a tincture of a reagent's name is its own catalog" do
+    Arca.Test.UnitFixtures.seed_component!("t", "local", "bundled-tool", "2.0.0",
+      manifest: %{"version" => "2.0.0", "tincture" => %{"entry" => "index.html"}},
+      files: [{"index.html", "<html></html>"}]
+    )
+
+    assert Provenance.shipped_versions("r", "bundled-tool") == {:ok, ["1.0.0"]}
+    assert Provenance.shipped_versions("t", "bundled-tool") == {:ok, ["2.0.0"]}
+
+    # A word in place of the letter names no seed directory.
+    assert {:error, {:invalid_kind, _}} = Provenance.shipped_versions("reagent", "bundled-tool")
   end
 
   test "overview/1 answers the whole athanor with catalog and superseded flags", %{ctx: ctx} do
     # The next release ships 1.1.0 beside the registered 1.0.0.
-    Arca.Test.UnitFixtures.seed_component!("reagent", "local", "bundled-tool", "1.1.0",
-      manifest: %{"type" => "reagent", "version" => "1.1.0"},
+    Arca.Test.UnitFixtures.seed_component!("r", "local", "bundled-tool", "1.1.0",
+      manifest: %{"version" => "1.1.0"},
       wasm: @valid_wasm
     )
 
     {:ok, _} =
-      Registry.publish_bytes(ctx, @valid_wasm, %{
-        name: "remote-tool",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Registry.publish_bytes(ctx, @valid_wasm, %{name: "remote-tool", version: "1.0.0"},
+        unit_files: @guest_wit
+      )
 
     {:ok, overview} = Provenance.overview(ctx)
 
@@ -135,14 +147,14 @@ defmodule Compendium.ProvenanceTest do
              Provenance.status(ctx, bundled)
   end
 
-  test "deleting a bundled component refuses — the resurrection bug stays dead", %{
+  test "deleting a bundled reagent refuses — the resurrection bug stays dead", %{
     ctx: ctx,
     bundled: bundled
   } do
-    assert {:error, :bundled} = Registry.delete(ctx, "bundled-tool", "1.0.0")
+    assert {:error, :bundled} = Registry.delete(ctx, "bundled-tool", "1.0.0", "local", "r")
 
     # Row intact, bytes still visible — nothing half-deleted.
-    assert {:ok, _} = Registry.get(ctx, "bundled-tool", "1.0.0")
+    assert {:ok, _} = Registry.get(ctx, "bundled-tool", "1.0.0", "local", "r")
     assert Arca.exists?(Sanctum.Context.actor(ctx), @bundled_dir ++ ["reagent.wasm"])
 
     # And the next scan registers nothing new: there is nothing to resurrect.
@@ -153,46 +165,44 @@ defmodule Compendium.ProvenanceTest do
   test "deleting an edited bundled copy refuses and points at reset", %{ctx: ctx} do
     :ok = Arca.put(Sanctum.Context.actor(ctx), @bundled_dir ++ ["notes.txt"], "edited")
 
-    assert {:error, :bundled} = Registry.delete(ctx, "bundled-tool", "1.0.0")
-    assert {:ok, _} = Registry.get(ctx, "bundled-tool", "1.0.0")
+    assert {:error, :bundled} = Registry.delete(ctx, "bundled-tool", "1.0.0", "local", "r")
+    assert {:ok, _} = Registry.get(ctx, "bundled-tool", "1.0.0", "local", "r")
   end
 
-  test "reset/4 restores a bundled copy to shipped and refuses everything else", %{
+  test "reset/5 restores a bundled copy to shipped and refuses everything else", %{
     ctx: ctx,
     bundled: bundled
   } do
     # An unedited copy resets to itself.
-    assert {:ok, :reset} = Registry.reset(ctx, "bundled-tool", "1.0.0")
+    assert {:ok, :reset} = Registry.reset(ctx, "bundled-tool", "1.0.0", "local", "r")
 
     :ok =
       Arca.put(Sanctum.Context.actor(ctx), @bundled_dir ++ ["reagent.wasm"], @valid_wasm <> <<0>>)
 
     assert {:ok, %{provenance: :bundled_modified}} = Provenance.status(ctx, bundled)
 
-    assert {:ok, :reset} = Registry.reset(ctx, "bundled-tool", "1.0.0")
+    assert {:ok, :reset} = Registry.reset(ctx, "bundled-tool", "1.0.0", "local", "r")
     assert {:ok, %{provenance: :bundled, drift: :pristine}} = Provenance.status(ctx, bundled)
 
     assert {:ok, @valid_wasm} =
              Arca.get(Sanctum.Context.actor(ctx), @bundled_dir ++ ["reagent.wasm"])
 
     # The row survived the revert and matches the pristine bytes again.
-    assert {:ok, row} = Registry.get(ctx, "bundled-tool", "1.0.0")
+    assert {:ok, row} = Registry.get(ctx, "bundled-tool", "1.0.0", "local", "r")
     assert row.source == "filesystem"
 
-    # The athanor's own component has nothing shipped to revert to.
+    # The athanor's own reagent has nothing shipped to revert to.
     {:ok, _} =
-      Registry.publish_bytes(ctx, @valid_wasm, %{
-        name: "remote-tool",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Registry.publish_bytes(ctx, @valid_wasm, %{name: "remote-tool", version: "1.0.0"},
+        unit_files: @guest_wit
+      )
 
-    assert {:error, :not_bundled} = Registry.reset(ctx, "remote-tool", "1.0.0")
+    assert {:error, :not_bundled} = Registry.reset(ctx, "remote-tool", "1.0.0", "local", "r")
   end
 
-  test "a user component at a path a LATER release ships becomes the bundled copy", %{ctx: ctx} do
+  test "a user reagent at a path a LATER release ships becomes the bundled copy", %{ctx: ctx} do
     # The athanor scaffolds mine-first 1.0.0 while no release ships it.
-    own_dir = ["components", "reagents", "local", "mine-first", "1.0.0"]
+    own_dir = ["entries", "local", "r", "mine-first", "1.0.0"]
     # Landed the one way a unit lands: its row publishes it, so it is a
     # complete copy once a release ships the same path.
     {:ok, _written} =
@@ -202,7 +212,8 @@ defmodule Compendium.ProvenanceTest do
         {:files,
          [
            {["reagent.wasm"], @valid_wasm},
-           {["cyfr-manifest.json"], Jason.encode!(%{"type" => "reagent", "version" => "1.0.0"})}
+           {["cyfr-manifest.json"], Jason.encode!(%{"version" => "1.0.0"})}
+           | @guest_wit
          ]},
         cap: :exempt
       )
@@ -211,8 +222,8 @@ defmodule Compendium.ProvenanceTest do
     assert Provenance.of(ctx, own) == {:ok, :user}
 
     # A later release ships the very same name and version.
-    Arca.Test.UnitFixtures.seed_component!("reagent", "local", "mine-first", "1.0.0",
-      manifest: %{"type" => "reagent", "version" => "1.0.0", "description" => "shipped"},
+    Arca.Test.UnitFixtures.seed_component!("r", "local", "mine-first", "1.0.0",
+      manifest: %{"version" => "1.0.0", "description" => "shipped"},
       wasm: @valid_wasm
     )
 
@@ -220,9 +231,9 @@ defmodule Compendium.ProvenanceTest do
     # shipped bytes there.
     assert Provenance.of(ctx, own) == {:ok, :bundled}
     assert {:ok, %{provenance: :bundled_modified}} = Provenance.status(ctx, own)
-    assert {:error, :bundled} = Registry.delete(ctx, "mine-first", "1.0.0")
+    assert {:error, :bundled} = Registry.delete(ctx, "mine-first", "1.0.0", "local", "r")
 
-    assert {:ok, :reset} = Registry.reset(ctx, "mine-first", "1.0.0")
+    assert {:ok, :reset} = Registry.reset(ctx, "mine-first", "1.0.0", "local", "r")
 
     assert {:ok, manifest} =
              Arca.get(Sanctum.Context.actor(ctx), own_dir ++ ["cyfr-manifest.json"])
@@ -236,7 +247,7 @@ defmodule Compendium.ProvenanceTest do
       on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
     end
 
-    test "the component tool's reset refused for ownership answers the ownership refusal and keeps the edit",
+    test "the entry tool's reset refused for ownership answers the ownership refusal and keeps the edit",
          %{ctx: ctx} do
       edited = @valid_wasm <> <<0>>
       :ok = Arca.put(Sanctum.Context.actor(ctx), @bundled_dir ++ ["reagent.wasm"], edited)
@@ -245,17 +256,17 @@ defmodule Compendium.ProvenanceTest do
       assert {:error, :not_owner} =
                Compendium.Providers.Component.handle(ctx, %{
                  "action" => "reset",
-                 "reference" => "reagent:local.bundled-tool:1.0.0"
+                 "reference" => "r:local.bundled-tool:1.0.0"
                })
 
       assert {:ok, ^edited} =
                Arca.get(Sanctum.Context.actor(ctx), @bundled_dir ++ ["reagent.wasm"])
     end
 
-    test "the component tool's pull of a shipped version refused for ownership answers the ownership refusal and copies nothing",
+    test "the entry tool's pull of a shipped version refused for ownership answers the ownership refusal and copies nothing",
          %{ctx: ctx} do
-      Arca.Test.UnitFixtures.seed_component!("reagent", "local", "bundled-tool", "1.1.0",
-        manifest: %{"type" => "reagent", "version" => "1.1.0", "description" => "shipped"},
+      Arca.Test.UnitFixtures.seed_component!("r", "local", "bundled-tool", "1.1.0",
+        manifest: %{"version" => "1.1.0", "description" => "shipped"},
         wasm: @valid_wasm
       )
 
@@ -264,13 +275,13 @@ defmodule Compendium.ProvenanceTest do
       assert {:error, :not_owner} =
                Compendium.Providers.Component.handle(ctx, %{
                  "action" => "pull",
-                 "reference" => "reagent:local.bundled-tool:1.1.0"
+                 "reference" => "r:local.bundled-tool:1.1.0"
                })
 
       refute Arca.exists?(Sanctum.Context.actor(ctx), [
-               "components",
-               "reagents",
+               "entries",
                "local",
+               "r",
                "bundled-tool",
                "1.1.0",
                "reagent.wasm"
@@ -291,11 +302,9 @@ defmodule Compendium.ProvenanceTest do
             }} = Provenance.status(ctx, bundled)
 
     {:ok, remote} =
-      Registry.publish_bytes(ctx, @valid_wasm, %{
-        name: "remote-tool",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Registry.publish_bytes(ctx, @valid_wasm, %{name: "remote-tool", version: "1.0.0"},
+        unit_files: @guest_wit
+      )
 
     assert {:ok, %{provenance: :remote, drift: nil}} = Provenance.status(ctx, remote)
   end
@@ -304,52 +313,64 @@ defmodule Compendium.ProvenanceTest do
     # The upstream line, two versions of it — the fork was cut from 1.0.0.
     for version <- ["1.0.0", "1.1.0"] do
       {:ok, _} =
-        Registry.publish_bytes(ctx, @valid_wasm, %{
-          name: "base",
-          version: version,
-          type: "reagent",
-          publisher: "acme"
-        })
+        Registry.publish_bytes(
+          ctx,
+          @valid_wasm,
+          %{name: "base", version: version, publisher: "acme"},
+          unit_files: @guest_wit
+        )
     end
 
     {:ok, fork} =
-      Registry.publish_bytes(ctx, @valid_wasm, %{
-        name: "my-fork",
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(%{"forked_from" => "reagent:acme.base:1.0.0"})
-      })
+      Registry.publish_bytes(
+        ctx,
+        @valid_wasm,
+        %{
+          name: "my-fork",
+          version: "1.0.0",
+          manifest: Jason.encode!(%{"forked_from" => "r:acme.base:1.0.0"})
+        },
+        unit_files: @guest_wit
+      )
 
     assert %{
-             forked_from: "reagent:acme.base:1.0.0",
+             forked_from: "r:acme.base:1.0.0",
              upstream_versions: ["1.1.0", "1.0.0"],
              upstream_superseded: true
            } = Provenance.upstream_status(ctx, fork)
 
     {:ok, [entry]} = Provenance.annotate(ctx, [fork])
-    assert entry.forked_from == "reagent:acme.base:1.0.0"
+    assert entry.forked_from == "r:acme.base:1.0.0"
     assert entry.upstream_superseded
 
     # A fork cut from the newest known upstream is not superseded.
     {:ok, current_fork} =
-      Registry.publish_bytes(ctx, @valid_wasm, %{
-        name: "current-fork",
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(%{"forked_from" => "reagent:acme.base:1.1.0"})
-      })
+      Registry.publish_bytes(
+        ctx,
+        @valid_wasm,
+        %{
+          name: "current-fork",
+          version: "1.0.0",
+          manifest: Jason.encode!(%{"forked_from" => "r:acme.base:1.1.0"})
+        },
+        unit_files: @guest_wit
+      )
 
     {:ok, [current]} = Provenance.annotate(ctx, [current_fork])
     refute current.upstream_superseded
 
     # Malformed lineage answers nothing, never a raise.
     {:ok, weird} =
-      Registry.publish_bytes(ctx, @valid_wasm, %{
-        name: "weird-fork",
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(%{"forked_from" => "not a ref at all"})
-      })
+      Registry.publish_bytes(
+        ctx,
+        @valid_wasm,
+        %{
+          name: "weird-fork",
+          version: "1.0.0",
+          manifest: Jason.encode!(%{"forked_from" => "not a ref at all"})
+        },
+        unit_files: @guest_wit
+      )
 
     assert Provenance.upstream_status(ctx, weird) == nil
     {:ok, [w]} = Provenance.annotate(ctx, [weird])
@@ -359,8 +380,8 @@ defmodule Compendium.ProvenanceTest do
 
   test "the fork stamp reads through the manifest decode, whatever the shape", %{ctx: ctx} do
     # Decode provenance from valid maps; malformed JSON and non-string values return nil.
-    map_row = %{manifest: %{"forked_from" => "reagent:acme.up:1.0.0"}, name: "x", version: "1"}
-    assert %{forked_from: "reagent:acme.up:1.0.0"} = lineage(ctx, map_row)
+    map_row = %{manifest: %{"forked_from" => "r:acme.up:1.0.0"}, name: "x", version: "1"}
+    assert %{forked_from: "r:acme.up:1.0.0"} = lineage(ctx, map_row)
 
     broken_row = %{manifest: ~s({"forked_from": broken json), name: "x", version: "1"}
     assert lineage(ctx, broken_row) == nil
@@ -390,60 +411,61 @@ defmodule Compendium.ProvenanceTest do
       Arca.put_json(
         Sanctum.Context.actor(ctx),
         @bundled_dir ++ ["cyfr-manifest.json"],
-        Map.put(manifest, "caps", %{"tools" => ["component.list"]})
+        Map.put(manifest, "caps", %{"tools" => ["entry.list"]})
       )
 
     {:ok, _} = Registry.register_from_arca(ctx, @bundled_dir)
-    {:ok, edited} = Registry.get(ctx, "bundled-tool", "1.0.0")
+    {:ok, edited} = Registry.get(ctx, "bundled-tool", "1.0.0", "local", "r")
     refute edited.release_digest == seed_digest
     assert {:ok, ^seed_digest} = Provenance.shipped_release_digest(edited)
   end
 
   test "shipped_release_digest/1 is :not_shipped for a tenant-only unit", %{ctx: ctx} do
-    own_dir = ["components", "reagents", "local", "own-digest", "0.1.0"]
+    own_dir = ["entries", "local", "r", "own-digest", "0.1.0"]
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "reagent", "local", "own-digest", "0.1.0",
-      manifest: %{"type" => "reagent", "version" => "0.1.0"},
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "own-digest", "0.1.0",
+      manifest: %{"version" => "0.1.0"},
       wasm: @valid_wasm
     )
 
     {:ok, own} = Registry.register_from_arca(ctx, own_dir)
     assert {:error, :not_shipped} = Provenance.shipped_release_digest(own)
+  end
 
+  test "shipped_release_digest/1 is :not_wasm_unit for a tincture's row, even at a shipped reagent's name and version",
+       %{bundled: bundled} do
     assert {:error, :not_wasm_unit} =
-             Provenance.shipped_release_digest(%{component_type: "tincture"})
+             Provenance.shipped_release_digest(Map.put(bundled, :kind, "t"))
   end
 
   test "shipped_release_digest/1 refuses a seed manifest that is not an object" do
-    Arca.Test.UnitFixtures.seed_component!("reagent", "local", "listed-manifest", "1.0.0",
+    Arca.Test.UnitFixtures.seed_component!("r", "local", "listed-manifest", "1.0.0",
       manifest: "[]",
       wasm: @valid_wasm
     )
 
     assert {:error, :malformed_manifest} =
              Provenance.shipped_release_digest(%{
-               component_type: "reagent",
+               kind: "r",
                publisher: "local",
                name: "listed-manifest",
                version: "1.0.0"
              })
   end
 
-  test "deleting a user component still deletes outright", %{ctx: ctx} do
+  test "deleting a user reagent still deletes outright", %{ctx: ctx} do
     {:ok, _} =
-      Registry.publish_bytes(ctx, @valid_wasm, %{
-        name: "gone-tool",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Registry.publish_bytes(ctx, @valid_wasm, %{name: "gone-tool", version: "1.0.0"},
+        unit_files: @guest_wit
+      )
 
-    assert {:ok, _} = Registry.delete(ctx, "gone-tool", "1.0.0")
-    assert {:error, :not_found} = Registry.get(ctx, "gone-tool", "1.0.0")
+    assert {:ok, _} = Registry.delete(ctx, "gone-tool", "1.0.0", "local", "r")
+    assert {:error, :not_found} = Registry.get(ctx, "gone-tool", "1.0.0", "local", "r")
 
     refute Arca.exists?(Sanctum.Context.actor(ctx), [
-             "components",
-             "reagents",
+             "entries",
              "local",
+             "r",
              "gone-tool",
              "1.0.0",
              "reagent.wasm"

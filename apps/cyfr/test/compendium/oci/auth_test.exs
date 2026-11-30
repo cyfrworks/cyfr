@@ -119,7 +119,7 @@ defmodule Compendium.OCI.AuthTest do
 
   describe "auth_headers/4" do
     test "returns empty headers when no credential exists (anonymous pull)" do
-      assert {:ok, []} = Auth.auth_headers(@registry, "alice/catalysts/foo", "alice", ctx())
+      assert {:ok, []} = Auth.auth_headers(@registry, "alice/r/foo", "alice", ctx())
     end
 
     test "emits Bearer <push_token> when a push token is stored" do
@@ -127,7 +127,7 @@ defmodule Compendium.OCI.AuthTest do
         CredentialStore.put_push_token(ctx(), @registry, "alice", "cyfr_pt_abc123", "personal")
 
       assert {:ok, [{"authorization", "Bearer cyfr_pt_abc123"}]} =
-               Auth.auth_headers(@registry, "alice/catalysts/foo", "alice", ctx())
+               Auth.auth_headers(@registry, "alice/r/foo", "alice", ctx())
     end
 
     @tag :capture_log
@@ -135,7 +135,7 @@ defmodule Compendium.OCI.AuthTest do
       plant!("alice", ~s({"type":"push_token","token":42}))
 
       assert {:error, {:corrupt, :registry_credential} = reason} =
-               Auth.auth_headers(@registry, "alice/catalysts/foo", "alice", ctx())
+               Auth.auth_headers(@registry, "alice/r/foo", "alice", ctx())
 
       assert %Prima.Refusal{class: :corrupt, message: message} = Prima.Refusal.classify(reason)
 
@@ -153,7 +153,7 @@ defmodule Compendium.OCI.AuthTest do
                 reason: :registry_unavailable,
                 detail: %{credential_store: :unavailable},
                 message: "Your registry credentials could not be read — retry shortly"
-              }} = Auth.auth_headers(@registry, "alice/catalysts/foo", "alice", ctx())
+              }} = Auth.auth_headers(@registry, "alice/r/foo", "alice", ctx())
     end
   end
 end

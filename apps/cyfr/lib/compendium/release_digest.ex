@@ -5,24 +5,24 @@ defmodule Compendium.ReleaseDigest do
   The activation identity of a published release: its artifact bytes bound
   to the security-relevant part of its manifest.
 
-  The plain `digest` column hashes artifact bytes alone, so a component can
+  The plain `digest` column hashes artifact bytes alone, so an entry can
   keep its digest while its manifest declares new capabilities — the
-  manifest is covered by no digest today. A release digest closes that: it
-  hashes the artifact digest together with the canonicalized manifest
-  blocks that decide what the component may do, so any change to declared
-  capability produces a new identity.
+  digest covers no manifest. A release digest closes that: it hashes the
+  artifact digest together with the canonicalized manifest blocks that
+  decide what the entry may do, so any change to declared capability
+  produces a new identity.
 
   ## The security-relevant subset
 
   | Block | Why it is in |
   |---|---|
-  | `dependencies` | which components this one may reach |
+  | `dependencies` | which entries this one may reach |
   | `needs` | named roles the operator satisfies with vault entries |
   | `caps` | the declared capability ask the operator consents to |
 
   Registration rejects `setup`, `oauth` and `wasi` blocks.
 
-  Everything else — description, schema, examples, tags — is presentational
+  Everything else — description, examples, tags — is presentational
   and deliberately excluded, so re-describing a release does not change its
   activation identity. Absent blocks are omitted rather than nulled, since
   the canonical domain has no null (`Prima.JCS`).
@@ -42,7 +42,7 @@ defmodule Compendium.ReleaseDigest do
   @doc """
   Compute the release digest from an artifact digest and a decoded manifest.
 
-  `manifest` may be `nil` (many components ship without one); the subset is
+  `manifest` may be `nil` (an entry may ship without one); the subset is
   then empty and the digest still binds the artifact.
 
   ## Examples

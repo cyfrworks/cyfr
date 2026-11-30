@@ -28,7 +28,7 @@ defmodule Compendium.OCI.PushAuthTest do
     # A loopback registry is reached over http (`Compendium.RegistryHost.base_url/1`),
     # so the stub answers it.
     registry = "localhost:#{stub.port}"
-    ref = %Reference{registry: registry, repository: "#{@namespace}/catalysts/foo", tag: "1.0.0"}
+    ref = %Reference{registry: registry, repository: "#{@namespace}/r/foo", tag: "1.0.0"}
 
     # No manual cleanup: the shared SQL sandbox rolls back the stored
     # credential when the test ends.
