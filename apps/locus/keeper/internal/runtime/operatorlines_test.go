@@ -113,6 +113,66 @@ func TestAKeeperThatCannotBoundARunnersMemoryIsLoggedOnceForEachRunOfRefusals(t 
 	}
 }
 
+// The not-started line is logged once until a runner attaches, whatever
+// other refusal comes between.
+func TestTheNotStartedLineIsLoggedOnceUntilARunnerAttachesThoughAnotherRefusalComesBetween(t *testing.T) {
+	k := newPoolKeeper(t)
+	k.refuseSpawn = &spawnRefusal{code: protocol.CodeMemoryUnavailable}
+	p := startPool(t, k)
+	for _, reason := range []string{protocol.CodeMemoryUnavailable, protocol.CodeCapacity, protocol.CodeMemoryUnavailable} {
+		k.set(func(k *poolKeeper) { k.refuseSpawn = &spawnRefusal{code: reason} })
+		p.waitUntil(reason, func() bool {
+			r := p.pool.Status().Refusal
+			return r != nil && r.Reason == reason
+		})
+	}
+	if got := len(linesWith(p.log, " was not started: ")); got != 1 {
+		t.Fatalf("logged %d times while no runner attached, want 1", got)
+	}
+}
+
+// Nor does a runner's release end the run, though it ends the refusal the
+// pool remembers, nor a spawn the keeper made whose runner ends before it
+// attaches.
+func TestTheNotStartedLineIsLoggedOnceThoughARunnerIsReleasedOrEndsBeforeItAttaches(t *testing.T) {
+	k := newPoolKeeper(t)
+	p := startPool(t, k)
+	notStarted := func() int { return len(linesWith(p.log, " was not started: ")) }
+	releases := func() int { return len(linesWith(p.log, "a runner's release ends the keeper's refusal")) }
+	// The pool remembers the refusal once it has heard it, and logs the
+	// line before it does.
+	refused := func(what string) {
+		p.waitUntil(what, func() bool {
+			r := p.pool.Status().Refusal
+			return r != nil && r.Reason == protocol.CodeMemoryUnavailable
+		})
+	}
+	busy := p.attachedAfter(func() {
+		k.set(func(k *poolKeeper) { k.refuseSpawn = &spawnRefusal{code: protocol.CodeMemoryUnavailable} })
+	}, "ath_a", "exec_1")
+	refused("the first refusal")
+	if n := notStarted(); n != 1 {
+		t.Fatalf("the first refusal logged %d lines", n)
+	}
+
+	p.say(busy, "exit 0")
+	p.waitUntil("the release's end of the refusal", func() bool { return releases() == 1 })
+	refused("a refusal after the release")
+	if n := notStarted(); n != 1 {
+		t.Fatalf("after a release, %d lines", n)
+	}
+
+	k.set(func(k *poolKeeper) { k.refuseSpawn, k.unattached = nil, true })
+	p.waitUntil("a spawn that ended before it attached, released", func() bool { return releases() >= 2 })
+	k.set(func(k *poolKeeper) {
+		k.refuseSpawn, k.unattached = &spawnRefusal{code: protocol.CodeMemoryUnavailable}, false
+	})
+	refused("a refusal after it")
+	if n := notStarted(); n != 1 {
+		t.Fatalf("after a spawn that ended before it attached, %d lines", n)
+	}
+}
+
 // matchesRunner is whether got is format with some runner's id.
 func matchesRunner(got, format string) bool {
 	before, after, _ := strings.Cut(format, "%s")

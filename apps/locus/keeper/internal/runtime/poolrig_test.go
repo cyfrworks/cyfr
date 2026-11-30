@@ -82,6 +82,10 @@ type poolKeeper struct {
 	refusals    int
 	madeRelease chan struct{}
 	lost        bool
+	// unattached makes every spawn one whose runner ends before it
+	// attaches (unattachedSpawn), counted in unattachedSpawns.
+	unattached       bool
+	unattachedSpawns int
 
 	places   map[string]string // each place it made, as "kind athanor"
 	asked    []protocol.Request
@@ -251,6 +255,11 @@ func (k *poolKeeper) Spawn(req protocol.Request) (Spawn, error) {
 		}
 		k.mu.Unlock()
 		return &refusedSpawn{k: k, place: req.Place, code: r.code, spawnID: spawnID, gate: r.gate, release: k.madeRelease}, nil
+	}
+	if k.unattached {
+		k.unattachedSpawns++
+		k.mu.Unlock()
+		return &unattachedSpawn{k: k, place: req.Place, release: make(chan struct{})}, nil
 	}
 	k.mu.Unlock()
 	s, err := k.inner.Spawn(req)
@@ -502,6 +511,46 @@ func (r *refusedSpawn) Next(ctx context.Context) (keeperclient.Event, error) {
 	}
 	return keeperclient.Event{}, keeperclient.ErrSpawnDone
 }
+
+// unattachedSpawn is a spawn the keeper made whose runner ended before it
+// attached: spawned, then exited, then released at its release.
+type unattachedSpawn struct {
+	k       *poolKeeper
+	place   string
+	step    int
+	release chan struct{}
+	once    sync.Once
+}
+
+func (u *unattachedSpawn) Next(ctx context.Context) (keeperclient.Event, error) {
+	id := "unattached-" + u.place
+	u.step++
+	switch u.step {
+	case 1:
+		return keeperclient.Event{Kind: keeperclient.EventSpawned, SpawnID: id}, nil
+	case 2:
+		code := 1
+		return keeperclient.Event{Kind: keeperclient.EventExited, SpawnID: id, Exit: protocolExited(&code)}, nil
+	case 3:
+		select {
+		case <-u.release:
+		case <-ctx.Done():
+			return keeperclient.Event{}, ctx.Err()
+		}
+		u.k.mu.Lock()
+		delete(u.k.places, u.place)
+		u.k.mu.Unlock()
+		return keeperclient.Event{Kind: keeperclient.EventReleased, SpawnID: id}, nil
+	}
+	return keeperclient.Event{}, keeperclient.ErrSpawnDone
+}
+
+func (u *unattachedSpawn) Taken() {}
+func (u *unattachedSpawn) Write(context.Context, byte, []byte) error {
+	return keeperclient.ErrSpawnDone
+}
+func (u *unattachedSpawn) CloseRelay()   {}
+func (u *unattachedSpawn) Release(int64) { u.once.Do(func() { close(u.release) }) }
 
 func (r *refusedSpawn) Taken() {}
 func (r *refusedSpawn) Write(context.Context, byte, []byte) error {

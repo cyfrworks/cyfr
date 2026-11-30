@@ -404,6 +404,10 @@ type poolState struct {
 	backoff  time.Duration
 	seq      int
 	refillAt int // the one refill timer's seq, 0 for none scheduled
+
+	// notStarted says NotStartedLine was logged in a run of refusals that
+	// no runner's attach has ended yet.
+	notStarted bool
 }
 
 func (s *poolState) run() {
@@ -654,8 +658,9 @@ func (s *poolState) on(r *pooled, e HandleEvent, taken bool) {
 // NotStartedLine is the operator's line at error for a runner the keeper
 // did not start because the container cannot bound its memory, naming the
 // runner and the refusal's message (workerapi.KeeperRefusal): logged once
-// for each run of such refusals, which a runner's start or a spawn's
-// release ends (started, released).
+// for each run of such refusals, which only a runner's attach ends
+// (started), not another refusal, nor a release, nor a spawn that ends
+// before it attaches.
 const NotStartedLine = "runner %s was not started: %s"
 
 // onRefused is the keeper's refusal of r. One it made nothing of leaves the
@@ -665,7 +670,8 @@ const NotStartedLine = "runner %s was not started: %s"
 // remembers.
 func (s *poolState) onRefused(r *pooled, e HandleEvent, taken bool) {
 	refusal := keeperRefusal(e.Err)
-	if refusal.Reason == protocol.CodeMemoryUnavailable && (s.refusal == nil || s.refusal.Reason != refusal.Reason) {
+	if refusal.Reason == protocol.CodeMemoryUnavailable && !s.notStarted {
+		s.notStarted = true
 		s.o.Log.Error(NotStartedLine, r.id, refusal.Message)
 	}
 	// A take that waits for the runner's uid makes it taken too: its place
@@ -768,9 +774,10 @@ func (s *poolState) refused(refusal workerapi.Refusal) {
 	}
 }
 
-// started is a runner attached: a refusal the pool remembers ends, and the
-// pool fills.
+// started is a runner attached: a run of refusals ends, a refusal the pool
+// remembers with it, and the pool fills.
 func (s *poolState) started() {
+	s.notStarted = false
 	if s.refusal == nil {
 		return
 	}
