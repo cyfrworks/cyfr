@@ -41,7 +41,7 @@ defmodule Opus.Admission do
   alias Prima.Authority.Blob
   alias Prima.Authority.Blob.Edge
   alias Prima.Authority.RootSelect
-  alias Opus.{Artifacts, Assignments, Attempt, Attestation, Close, Delegation}
+  alias Opus.{Artifacts, Assignments, Attempt, Attestation, Close}
   alias Opus.{Record, Telemetry}
   alias Sanctum.Context
 
@@ -996,7 +996,6 @@ defmodule Opus.Admission do
         root_execution_id: root_execution_id,
         declared_needs: declared_needs(run),
         activation_digest: activation_digest(run),
-        roster: Delegation.roster(input),
         step_spans: run.opts[:step_spans],
         worker: run.opts[:worker],
         service_id: run.opts[:service_id],

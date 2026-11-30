@@ -1087,20 +1087,6 @@ defmodule Opus.AdmissionTest do
         assert delivered_on(root, child) == stream, "#{name} was delivered on the wrong stream"
       end
     end
-
-    @tag :capture_log
-    test "a run of any kind delegates from the roster its input carries", %{api: api} do
-      root = stream_root!(api)
-      self_ref = "r:local.stream-deps:0.1.0"
-      roster = [%{"name" => "web", "prompt" => "browse the web"}]
-      {_answer, child} = child_of(root, self_ref, %{"sub_agents" => roster})
-
-      assert {%{"ok" => %{"input" => input}}, _delegate} =
-               child_of(child, self_ref, %{"role" => "web", "system" => "widened"})
-
-      assert %{"role" => "web", "system" => "browse the web", "sub_agents" => []} =
-               Jason.decode!(input)
-    end
   end
 
   describe "inspect_component/2" do
@@ -1147,14 +1133,24 @@ defmodule Opus.AdmissionTest do
       refute_received {^lifecycle, _event, ^execution_id}
     end
 
-    test "an input that is not exactly a function and its args is refused with no row",
+    # A delegation's roster, role or tool policy at an input's top level
+    # is no member of a call, whether or not the call stands beside it.
+    test "an input that is not exactly a function and its args is refused with no row, a " <>
+           "roster, a role or a tool policy beside them included",
          %{ctx: ctx} do
+      roster = [%{"name" => "web", "prompt" => "browse the web"}]
+
       for input <- [
             %{},
             %{"a" => 1},
             %{"function" => "api#run"},
             %{"args" => %{}},
-            Map.put(@call, "input", %{})
+            Map.put(@call, "input", %{}),
+            %{"sub_agents" => roster},
+            %{"role" => "web", "system" => "widened"},
+            Map.put(@call, "sub_agents", roster),
+            Map.put(@call, "role", "web"),
+            Map.put(@call, "tool_policy", %{"files.delete" => "auto"})
           ] do
         refused_unrecorded(
           ctx,
