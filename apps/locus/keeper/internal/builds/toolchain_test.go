@@ -57,6 +57,27 @@ func TestRustIsAvailableOnlyWhereABuildCanRun(t *testing.T) {
 	}
 }
 
+// A relative PATH names no toolchain: a program found through it is one
+// relative to the role's directory, which LookPath refuses. With cargo,
+// rustc, node and npm in stub and PATH=stub, neither language is available
+// (where Elixir counted JavaScript available, and its Rust probe raised
+// enoent, starting rustc from /); with stub's absolute path, both are.
+func TestARelativePathNamesNoToolchain(t *testing.T) {
+	dir := stubs(t, rustcAnswering(t.TempDir()), "cargo", "rustc", "node", "npm")
+	for _, language := range []string{"rust", "javascript"} {
+		if !available(language) {
+			t.Fatalf("%s unavailable with its programs on an absolute PATH", language)
+		}
+	}
+	t.Chdir(filepath.Dir(dir))
+	t.Setenv("PATH", filepath.Base(dir))
+	for _, language := range []string{"rust", "javascript"} {
+		if available(language) {
+			t.Errorf("%s available on the relative PATH %s", language, filepath.Base(dir))
+		}
+	}
+}
+
 // Rust's target is asked of the default toolchain, whatever directory the
 // role runs in or holds its TMPDIR, and with no RUSTUP_TOOLCHAIN of the
 // role's (builder_test.exs:175): a stub rustc answers the libdir only
