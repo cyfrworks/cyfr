@@ -27,9 +27,9 @@ defmodule Cyfr.SecretAuditTest do
 
   The guest is the runtime's test reagent (`tests/wasm/probe`), run by the
   runtime in a runner over the suite's wire (`Cyfr.Test.TwoServices`):
-  its `api#sizes` reads four field names from its vault at once and
-  answers each answer's size, never a value. Its vault entry holds three
-  fields, and its projection grants two. The audit trail is read the way a
+  its `test:probe/api@0.1.0#sizes` reads four field names from its vault
+  at once and answers each answer's size, never a value. Its vault entry
+  holds three fields, and its projection grants two. The audit trail is read the way a
   deployment's own reads it: by attaching to `[:cyfr, :audit, :recorded]`,
   the one event `Arca.AuditHandler` emits per entry, already sanitized.
   """
@@ -65,7 +65,7 @@ defmodule Cyfr.SecretAuditTest do
   # field name, and a name carrying a control byte. Each is answered by
   # its size alone: the probe never answers a value.
   @reads %{
-    "function" => "api#sizes",
+    "function" => "test:probe/api@0.1.0#sizes",
     "args" => %{
       "ops" => [
         %{"secret" => "PROBE_KEY"},
@@ -527,7 +527,7 @@ defmodule Cyfr.SecretAuditTest do
   # connection `api_key`, read whole, and answers what it was answered.
   defp fetch(url) do
     %{
-      "function" => "api#in-turn",
+      "function" => "test:probe/api@0.1.0#in-turn",
       "args" => %{
         "ops" => [
           %{

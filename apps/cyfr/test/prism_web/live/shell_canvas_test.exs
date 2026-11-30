@@ -3108,7 +3108,7 @@ defmodule PrismWeb.ShellCanvasTest do
       view = shell!(conn)
       main = canvas(view).id
 
-      canvas_verb!(view, main, :grant, %{"ref" => "reagent:local.nobody"})
+      canvas_verb!(view, main, :grant, %{"ref" => "r:local.nobody"})
       canvas_verb!(view, main, :grant, %{"ref" => reagent <> ":9.9.9"})
 
       # Granted through the walk, and needing nothing more: its setup plan
