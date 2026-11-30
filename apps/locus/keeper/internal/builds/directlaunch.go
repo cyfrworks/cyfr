@@ -56,6 +56,16 @@ func (d *DirectLauncher) Place(ctx context.Context, _ protocol.Request) (Placed,
 // Drop has nothing to free: no place is held.
 func (d *DirectLauncher) Drop(string) {}
 
+// Ask answers nothing the direct launcher holds: it keeps no counters, so
+// the pool route's report is refused unavailable, as a keeper that does not
+// answer.
+func (d *DirectLauncher) Ask(ctx context.Context, _ protocol.Request) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return nil, &keeperclient.Refusal{Code: protocol.CodeUnavailable}
+}
+
 // Spawn starts req's build and answers its handle.
 func (d *DirectLauncher) Spawn(req protocol.Request) (Spawn, error) {
 	if len(req.Argv) == 0 {

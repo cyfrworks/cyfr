@@ -53,6 +53,7 @@
 package builds
 
 import (
+	"context"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -163,10 +164,12 @@ type Plan struct {
 }
 
 // Prepare checks req and packs it, running nothing but the toolchain's
-// probe (Locus.Builder.prepare/1): the plan, or a *Refused, malformed for
-// sources that do not make a build of the language and unavailable for a
-// toolchain, a Cargo seed or the WIT this machine lacks.
-func Prepare(req builderprotocol.Request, o Options) (*Plan, error) {
+// probe (Locus.Builder.prepare/1), under ctx: the plan; a *Refused,
+// malformed for sources that do not make a build of the language and
+// unavailable for a toolchain, a Cargo seed or the WIT this machine lacks;
+// or ctx's error, where ctx ended while the probe ran (available): its
+// deadline, context.DeadlineExceeded, or its cancel.
+func Prepare(ctx context.Context, req builderprotocol.Request, o Options) (*Plan, error) {
 	sources := make(map[string][]byte, len(req.Sources))
 	for _, s := range req.Sources {
 		sources[s.Path] = s.Bytes
@@ -174,7 +177,11 @@ func Prepare(req builderprotocol.Request, o Options) (*Plan, error) {
 	if err := required(sources, req.Language); err != nil {
 		return nil, err
 	}
-	if !available(req.Language) {
+	ok, err := available(ctx, req.Language)
+	switch {
+	case err != nil:
+		return nil, err
+	case !ok:
 		return nil, unavailable("the " + req.Language + " toolchain is not installed in this image")
 	}
 	env := environment(os.Getenv)

@@ -89,6 +89,11 @@ func (k *scripted) Drop(id string) {
 	k.drops = append(k.drops, id)
 }
 
+// Ask is refused: the scripted keeper keeps no report.
+func (k *scripted) Ask(context.Context, protocol.Request) (any, error) {
+	return nil, &keeperclient.Refusal{Code: protocol.CodeUnavailable}
+}
+
 // scriptedSpawn is a spawn whose events the test pushes.
 type scriptedSpawn struct {
 	events   chan keeperclient.Event

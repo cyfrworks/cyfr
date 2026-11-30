@@ -220,14 +220,14 @@ func TestADirectBuildPastItsDeadlineIsKilledAndATimeout(t *testing.T) {
 // outputs and its build's environment holding no credential of the role's
 // (builder_test.exs:303, :487; builder_env_test.exs:69).
 func TestATinctureBuildsWithNpm(t *testing.T) {
-	if !available("javascript") {
+	if !availableHere("javascript") {
 		t.Skip("the javascript toolchain is not here: node and npm are not both on PATH")
 	}
 	t.Setenv("LOCUS_BUILDS_KEY", "a-builds-key")
 	t.Setenv("NPM_TOKEN", "an-npm-token")
 	manifest := `{"name":"t","version":"1.0.0","scripts":{"build":"mkdir -p dist && echo hi > dist/index.html && env > dist/env.txt"}}`
 	lock := `{"name":"t","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"t","version":"1.0.0"}}}`
-	plan, err := Prepare(request("javascript", "tincture", false, "package.json", manifest, "package-lock.json", lock), Options{})
+	plan, err := Prepare(context.Background(), request("javascript", "tincture", false, "package.json", manifest, "package-lock.json", lock), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestATinctureBuildsWithNpm(t *testing.T) {
 // the template and the host's WIT, answering its component and the lock it
 // resolved (builder_test.exs:589).
 func TestARustComponentBuildsWithCargo(t *testing.T) {
-	if !available("rust") {
+	if !availableHere("rust") {
 		t.Skip("the rust toolchain is not here: cargo and rustc with the wasm32-wasip2 target")
 	}
 	lib := `wit_bindgen::generate!({ path: "wit", world: "reagent" });
@@ -262,7 +262,7 @@ impl Guest for MyReagent {
     }
 }
 `
-	plan, err := Prepare(request("rust", "reagent", false, "src/lib.rs", lib), Options{})
+	plan, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", lib), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestTwoBuildsHomesCargoHomesAndNpmCachesAreTheirOwnAndGoWithThem(t *testing
 	names := []string{"HOME", "CARGO_HOME", "npm_config_cache"}
 	var builds []map[string]string
 	for range 2 {
-		plan, err := Prepare(request("rust", "reagent", false, "src/lib.rs", "pub fn f() {}"), Options{})
+		plan, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", "pub fn f() {}"), Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -358,7 +358,7 @@ func TestALaunchedBuildReceivesTheThreeNamesAndNoOther(t *testing.T) {
 	t.Setenv("LC_CTYPE", "C.UTF-8")
 	t.Setenv("HTTP_PROXY", "http://proxy.invalid")
 	t.Setenv("LOCUS_BUILDS_KEY", "a-builds-key")
-	plan, err := Prepare(request("rust", "reagent", false, "src/lib.rs", "pub fn f() {}"), Options{})
+	plan, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", "pub fn f() {}"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

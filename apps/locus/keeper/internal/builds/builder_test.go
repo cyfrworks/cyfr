@@ -4,6 +4,7 @@
 package builds
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -71,7 +72,7 @@ func TestSourcesThatMakeNoBuildAreMalformed(t *testing.T) {
 		{request("javascript", "tincture", false, "package.json", "{}"),
 			"a javascript build needs package-lock.json beside package.json: a tincture builds only from its lockfile"},
 	} {
-		_, err := Prepare(c.req, Options{})
+		_, err := Prepare(context.Background(), c.req, Options{})
 		if got := refusalOf(t, err); got != refusalLine(t, builderprotocol.Malformed(c.want)) {
 			t.Errorf("%s: %s", c.want, got)
 		}
@@ -108,7 +109,7 @@ func TestASourcePathThatEndsInASlashIsMalformed(t *testing.T) {
 		if rerr != nil {
 			t.Fatalf("%s: the reader refuses it: %s", c.path, rerr.Sentence())
 		}
-		_, perr := Prepare(req, Options{})
+		_, perr := Prepare(context.Background(), req, Options{})
 		want := builderprotocol.Malformed(c.path + " cannot be a file of the build's source archive")
 		if got := refusalOf(t, perr); got != refusalLine(t, want) {
 			t.Errorf("%s: %s", c.path, got)
@@ -127,7 +128,7 @@ func TestAToolchainThisMachineLacksIsUnavailable(t *testing.T) {
 		{request("rust", "reagent", false, "src/lib.rs", "x"), "rust"},
 		{request("javascript", "tincture", false, "package.json", "{}", "package-lock.json", "{}"), "javascript"},
 	} {
-		_, err := Prepare(c.req, Options{})
+		_, err := Prepare(context.Background(), c.req, Options{})
 		want := builderprotocol.Unavailable("the " + c.language + " toolchain is not installed in this image")
 		if got := refusalOf(t, err); got != refusalLine(t, want) {
 			t.Errorf("%s: %s", c.language, got)
@@ -139,7 +140,7 @@ func TestAToolchainThisMachineLacksIsUnavailable(t *testing.T) {
 // naming the registry it lacks (builder_test.exs:292).
 func TestAConfiguredCargoSeedThatIsMissingIsUnavailable(t *testing.T) {
 	withRust(t)
-	_, err := Prepare(request("rust", "reagent", false, "src/lib.rs", "x"), Options{CargoSeed: "/nonexistent/cargo-seed"})
+	_, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", "x"), Options{CargoSeed: "/nonexistent/cargo-seed"})
 	want := builderprotocol.Unavailable("the Cargo seed /nonexistent/cargo-seed/registry is missing from this image")
 	if got := refusalOf(t, err); got != refusalLine(t, want) {
 		t.Fatal(got)
@@ -148,7 +149,7 @@ func TestAConfiguredCargoSeedThatIsMissingIsUnavailable(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(seed, "registry"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := Prepare(request("rust", "reagent", false, "src/lib.rs", "x"), Options{CargoSeed: seed + "/"})
+	plan, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", "x"), Options{CargoSeed: seed + "/"})
 	if err != nil || plan.argv[5] != seed+"/" {
 		t.Fatalf("a seed that is there: %v, %q", err, plan.argv)
 	}
@@ -186,7 +187,7 @@ func witOf(t *testing.T, targetType string) map[string]string {
 // it carries no Cargo.toml and the host's WIT of its type.
 func TestARustPlanRunsTheComponentScriptOnItsSourcesTheTemplateAndTheWIT(t *testing.T) {
 	withRust(t)
-	plan, err := Prepare(request("rust", "catalyst", false, "src/lib.rs", "pub fn f() {}"), Options{})
+	plan, err := Prepare(context.Background(), request("rust", "catalyst", false, "src/lib.rs", "pub fn f() {}"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +211,7 @@ func TestARustPlanRunsTheComponentScriptOnItsSourcesTheTemplateAndTheWIT(t *test
 func TestARustPlanTakesItsOwnManifestLockAndWIT(t *testing.T) {
 	withRust(t)
 	manifest := "[package]\nname = \"my-crate\"\nversion = \"0.1.0\"\n"
-	plan, err := Prepare(request("rust", "reagent", false, "src/lib.rs", "x", "Cargo.toml", manifest,
+	plan, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", "x", "Cargo.toml", manifest,
 		"Cargo.lock", "# lock", "wit/world.wit", "package a:b;"), Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +223,7 @@ func TestARustPlanTakesItsOwnManifestLockAndWIT(t *testing.T) {
 	if got := archived(t, plan); !maps.Equal(got, want) {
 		t.Fatalf("archive %v", got)
 	}
-	plan, err = Prepare(request("rust", "reagent", true, "src/lib.rs", "x", "Cargo.lock", "# lock"), Options{})
+	plan, err = Prepare(context.Background(), request("rust", "reagent", true, "src/lib.rs", "x", "Cargo.lock", "# lock"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +236,7 @@ func TestARustPlanTakesItsOwnManifestLockAndWIT(t *testing.T) {
 // its file's name, on its sources alone.
 func TestATincturePlanRunsTheTinctureScriptOnItsSources(t *testing.T) {
 	withNode(t)
-	plan, err := Prepare(request("javascript", "tincture", false, "package.json", "{}", "package-lock.json", "{}", "src/a.js", "1"), Options{})
+	plan, err := Prepare(context.Background(), request("javascript", "tincture", false, "package.json", "{}", "package-lock.json", "{}", "src/a.js", "1"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +278,7 @@ func TestAPlanCarriesTheBuildsThreeNamesAlone(t *testing.T) {
 	t.Setenv("LC_CTYPE", "C.UTF-8")
 	t.Setenv("HTTP_PROXY", "http://proxy")
 	t.Setenv("LOCUS_BUILDS_KEY", "a key")
-	plan, err := Prepare(request("javascript", "tincture", false, "package.json", "{}", "package-lock.json", "{}"), Options{})
+	plan, err := Prepare(context.Background(), request("javascript", "tincture", false, "package.json", "{}", "package-lock.json", "{}"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
