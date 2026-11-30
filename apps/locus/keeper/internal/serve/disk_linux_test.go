@@ -156,6 +156,9 @@ func TestASpawnHeldAtItsMeasureHoldsThePersonsScrubOff(t *testing.T) {
 	}
 	rcA := k.accept(t)
 	rcA.readUntil(t, func() bool { return strings.Contains(string(rcA.got[frame.StreamStdout]), "after\n") })
+	// The shell writes after and only then starts its sleep, so the sleep is
+	// waited for; a scrub that ended the spawn leaves none to find.
+	eventually(t, "the held spawn's sleep", func() bool { return len(pidsOf(t, uid, "sleep")) > 0 })
 	if got := pidsOf(t, uid, "sleep"); len(got) != 1 {
 		t.Fatalf("the held spawn's sleep after the other's end: %v", got)
 	}
