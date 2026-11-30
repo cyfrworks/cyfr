@@ -60,6 +60,15 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
 
   defp flash(view, kind), do: :sys.get_state(view.pid).socket.assigns.flash[kind]
 
+  # The page heard the removal's answer: its row is let go.
+  defp settled(view) do
+    wait_until(
+      fn -> :sys.get_state(view.pid).socket.assigns.removing_disk == nil end,
+      5_000,
+      "the page hears the removal's answer"
+    )
+  end
+
   defp mount!(%{ops: ops, own: own}) do
     {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings", own)
     view
@@ -70,7 +79,7 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     |> element(~s([data-test="door-remove-disk"][phx-value-person="#{mira.user_id}"]))
     |> render_click()
 
-    render_async(view, 5_000)
+    settled(view)
   end
 
   defp asked(%{admin: admin, ops: ops}) do
@@ -150,7 +159,7 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     assert_received {:control, "remove_disk", %{"athanor" => ^athanor}, _fields}
 
     send(handler, :go)
-    render_async(view, 5_000)
+    settled(view)
 
     assert flash(view, "info") == "#{who}'s disk is removed."
     assert has_element?(view, ~s([data-test="door-remove-disk"]))
@@ -218,17 +227,19 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     assert_receive {:asking, asking}, 2_000
     said = has_element?(view, ~s([data-test="door-removing-disk"]))
     send(asking, :answer)
-    render_async(view, 5_000)
+    settled(view)
     refute said
   end
 
   test "a call that ended before its answer reached the page lets the row go and says the outcome is unknown",
        %{mira: mira, who: who} do
+    monitor = make_ref()
+
     socket = %Phoenix.LiveView.Socket{
       assigns: %{
         __changed__: %{},
         flash: %{},
-        removing_disk: {mira.user_id, true},
+        removing_disk: {mira.user_id, true, monitor},
         door_entries: [
           %{kind: "person", value: mira.user_id, person: mira.user_id, name: mira.namespace}
         ]
@@ -236,7 +247,10 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     }
 
     assert {:noreply, socket} =
-             PrismWeb.SettingsLive.handle_async(:remove_disk, {:exit, :killed}, socket)
+             PrismWeb.SettingsLive.handle_info(
+               {:DOWN, monitor, :process, self(), :killed},
+               socket
+             )
 
     assert socket.assigns.removing_disk == nil
 

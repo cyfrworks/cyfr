@@ -81,7 +81,7 @@ defmodule CyfrWeb.ContextGuardRosterTest do
     # hosts or Reset folder.
     "live/programs_live.ex" => {1, [{"live/programs_live.ex", :call}]},
     # A person's disk removed, whose answer can take minutes.
-    "live/settings_live.ex" => {1, [{"live/settings_live.ex", :remove_disk}]},
+    "live/settings_live.ex" => {1, [{"live/settings_live.ex", :disk_removal}]},
     # A program's Close from a page that shows its terminal's frame, which
     # waits for its place to be back, answered to the frame's one owner.
     "live/components/terminal_component.ex" =>

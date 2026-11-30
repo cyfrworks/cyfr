@@ -274,7 +274,7 @@ defmodule PrismWeb.SettingsLive do
     door_call(socket, "door/remove", %{"id" => id}, "Entry removed.")
   end
 
-  def handle_event("door_remove_disk", _params, %{assigns: %{removing_disk: {_, _}}} = socket),
+  def handle_event("door_remove_disk", _params, %{assigns: %{removing_disk: {_, _, _}}} = socket),
     do: {:noreply, socket}
 
   def handle_event("door_remove_disk", %{"person" => person}, socket),
@@ -421,24 +421,6 @@ defmodule PrismWeb.SettingsLive do
   def system_layer_repeat({:remove_disk, person}, _tool, _args, socket),
     do: {:noreply, remove_disk(socket, person)}
 
-  @impl true
-  def handle_async(:remove_disk, {:ok, {tag, person, result}}, socket),
-    do:
-      CyfrWeb.ContextGuard.deliver(
-        assign(socket, :removing_disk, nil),
-        tag,
-        &{:noreply, disk_removed(&1, person, result)}
-      )
-
-  # A call that ended before its answer reached the page leaves the
-  # outcome unknown: the row is let go and says so, as the operation does.
-  def handle_async(:remove_disk, {:exit, _reason}, socket) do
-    {person, _confirmed?} = socket.assigns.removing_disk
-    {:uncertain, unknown} = Opus.Programs.unknown_removal(denied_name(socket, person))
-
-    {:noreply, socket |> assign(:removing_disk, nil) |> put_flash(:warning, unknown)}
-  end
-
   defp denied_name(socket, person) do
     Enum.find_value(socket.assigns.door_entries, fn
       %{person: ^person, name: name} -> "@" <> name
@@ -446,7 +428,27 @@ defmodule PrismWeb.SettingsLive do
     end)
   end
 
+  # A removal's answer, delivered under the focus its call was made in.
   @impl true
+  def handle_info({:disk_removal, tag, person, result}, socket),
+    do:
+      CyfrWeb.ContextGuard.deliver(
+        let_row_go(socket),
+        tag,
+        &{:noreply, disk_removed(&1, person, result)}
+      )
+
+  # A removal's call that ended before its answer reached the page leaves
+  # the outcome unknown: the row is let go and says so, as the operation
+  # does. A message, unlike an async answer, has passed the view's hook.
+  def handle_info(
+        {:DOWN, monitor, :process, _pid, _reason},
+        %{assigns: %{removing_disk: {person, _confirmed?, monitor}}} = socket
+      ) do
+    {:uncertain, unknown} = Opus.Programs.unknown_removal(denied_name(socket, person))
+    {:noreply, socket |> assign(:removing_disk, nil) |> put_flash(:warning, unknown)}
+  end
+
   def handle_info(:load, socket) do
     {:noreply,
      socket
@@ -532,28 +534,41 @@ defmodule PrismWeb.SettingsLive do
   # minutes, and one runs at a time. It carries the ask the page holds for
   # it, so a confirmed one is its repeat, and its answer is the layer's to
   # settle. The row says the disk is being removed only for that repeat:
-  # the first call asks for the confirmation and sends nothing.
+  # the first call asks for the confirmation and sends nothing. Its answer
+  # comes back as a message, and the page watches the call's process, so
+  # one that ends unanswered lets the row go.
   defp remove_disk(socket, person) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
     repeat = SystemLayer.repeating(socket, {:remove_disk, person})
     args = %{"person" => person}
+    page = self()
+    logger_metadata = Prima.LoggerContext.capture()
 
-    socket
-    |> assign(:removing_disk, {person, repeat != []})
-    |> start_async(
-      :remove_disk,
-      fn ->
+    {:ok, task} =
+      Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
+        Prima.LoggerContext.restore(logger_metadata)
+
         result =
           PrismWeb.Ops.run_to_end(fn ->
             call_tool(ctx, "mcp_servers/remove_disk", args, repeat)
           end)
 
-        {tag, person, result}
-      end,
-      supervisor: Prism.TaskSupervisor
-    )
+        send(page, {:disk_removal, tag, person, result})
+      end)
+
+    assign(socket, :removing_disk, {person, repeat != [], Process.monitor(task)})
   end
+
+  defp let_row_go(%{assigns: %{removing_disk: {_person, _confirmed?, monitor}}} = socket) do
+    Process.demonitor(monitor, [:flush])
+    assign(socket, :removing_disk, nil)
+  end
+
+  defp let_row_go(socket), do: socket
+
+  defp removing?({person, true, _monitor}, person), do: true
+  defp removing?(_removing, _person), do: false
 
   # Done and still finishing are notices, an answer that did not come a
   # warning, never done and never failed, and any other refusal an error.
@@ -1196,7 +1211,7 @@ defmodule PrismWeb.SettingsLive do
                   Remove disk
                 </.button>
                 <span
-                  :if={e[:person] && @removing_disk == {e.person, true}}
+                  :if={e[:person] && removing?(@removing_disk, e.person)}
                   class="text-sm text-gray-400"
                   data-test="door-removing-disk"
                 >
