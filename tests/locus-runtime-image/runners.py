@@ -216,6 +216,11 @@ with open(os.path.join(ROOT, "tests", "fixtures", "runner_relay.json")) as _rela
 # The window case's page: past one window, its one link at its very end,
 # within the http reagent's own cap on a body it keeps (5 MiB).
 WINDOW_PAGE_BYTES = WINDOW_BYTES + 1_500_000
+with open(os.path.join(ROOT, "tests", "fixtures", "authority_wire.json")) as _authority:
+    # The zero limits (Prima.Limits) as the vectors read them of the zero
+    # authority: a bound node's limits carry exactly their members, which
+    # the worker service refuses a start for missing or adding one.
+    ZERO_LIMITS = next(case["limits"] for case in json.load(_authority)["read"] if case["authority"] == ZERO_AUTHORITY)
 # The authority of the window case: the egress edge above, bound at the
 # reagent's node, keyed by its reference, whose limits admit an answer of
 # three windows.
@@ -225,9 +230,7 @@ WINDOW_AUTHORITY = {
     "cursor": {"bound": WINDOW_NODE},
     "chain": [WINDOW_NODE],
     "policy": {"canonical": "jcs-1", "nodes": {WINDOW_NODE: {"edges": {}, "limits": {
-        "timeout": "30s", "max_memory_bytes": 134_217_728, "max_request_size": 1_048_576,
-        "max_response_size": 3 * WINDOW_BYTES, "rate_limit": {"requests": 100, "window": "1m"},
-        "max_concurrent_tasks": 1}}}},
+        **ZERO_LIMITS, "max_memory_bytes": 134_217_728, "max_response_size": 3 * WINDOW_BYTES}}}},
 }
 # The attached case: the connection `api_key`, which the plane attaches as
 # a bearer token to requests for the egress case's fetch host, and the
@@ -919,7 +922,8 @@ def test_relay_window(stack, plane):
         url = f"http://{EGRESS_HOSTS['fetch']}:{origin.port}/window"
         attempt = plane.mint(stack.boot, REFS["web"], WASM["web"], web("links", url), "ath_window", 30_000,
                              authority=WINDOW_AUTHORITY)
-        expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, f"a reagent reading the links of {url} starts")
+        started = stack.start(attempt)
+        expect(started[1] == {"v": 3, "ok": True}, f"a reagent reading the links of {url} starts", started)
         output = closed_output(plane, attempt, "window")
         expect(output == window_links(url),
                f"window: the reagent read all {WINDOW_PAGE_BYTES} bytes past one window of {WINDOW_BYTES}, to the link at "
@@ -989,7 +993,8 @@ def test_service_bound(stack, plane):
         sampler.start()
         expect(stack.start(parent)[1] == {"v": 3, "ok": True},
                f"a run spawning {BURST_CHILDREN} children in its runner starts")
-        expect(stack.start(reader)[1] == {"v": 3, "ok": True}, f"a reagent reading the links of {url} starts in another runner")
+        started = stack.start(reader)
+        expect(started[1] == {"v": 3, "ok": True}, f"a reagent reading the links of {url} starts in another runner", started)
         wait_until(lambda: len(held) == BURST_CHILDREN and origin.seen()[1], BOOT_S,
                    f"the {BURST_CHILDREN} children's artifacts and the page to be asked for and held", interval=0.1)
         time.sleep(1.0)
