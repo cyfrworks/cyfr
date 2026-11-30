@@ -16,6 +16,11 @@ defmodule Prima.WIT do
 
   @wit_root Path.expand("../../../../wit", __DIR__)
 
+  # Each executable type's files are those its glob finds under wit/.
+  @globs Map.new(Prima.ComponentRef.executable_types(), fn type ->
+           {type, Path.join([@wit_root, type, "**", "*.wit"])}
+         end)
+
   # arca:bypass-ok=C — compile-time embed of the WIT tree. The Path.wildcard
   # + File.read! calls below run only at module compilation; runtime never
   # touches the filesystem for WIT.
@@ -24,10 +29,7 @@ defmodule Prima.WIT do
       type_dir = Path.join(@wit_root, type)
 
       # arca:bypass-ok=C — compile-time embed of the tracked wit/ tree.
-      files =
-        [type_dir, "**", "*.wit"]
-        |> Path.join()
-        |> Path.wildcard()
+      files = Path.wildcard(Map.fetch!(@globs, type))
 
       # Fail the COMPILE, not the first build at runtime: an empty embed
       # means the wit/ tree was absent from the build context, and a release
@@ -42,6 +44,20 @@ defmodule Prima.WIT do
 
   for {_type, _dir, files} <- wit_entries, file <- files do
     @external_resource file
+  end
+
+  @embedded wit_entries |> Enum.flat_map(fn {_type, _dir, files} -> files end) |> Enum.sort()
+
+  @doc false
+  # An edited file recompiles this module through its @external_resource,
+  # but a file added under wit/ is none yet: Mix asks this before each
+  # compile, and a glob that finds other files than were embedded makes the
+  # module stale, so neither the release nor what is generated from it
+  # (`mix cyfr.gen.builder_sources`) keeps an embed without the new file.
+  @spec __mix_recompile__?() :: boolean()
+  def __mix_recompile__? do
+    # arca:bypass-ok=C — Mix's compile-time question of the tracked wit/ tree.
+    @globs |> Map.values() |> Enum.flat_map(&Path.wildcard/1) |> Enum.sort() != @embedded
   end
 
   @wit_files Map.new(wit_entries, fn {type, type_dir, files} ->

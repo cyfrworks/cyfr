@@ -60,6 +60,11 @@ defmodule Mix.Tasks.Cyfr.Gen.BuilderSources do
   @spec types() :: [String.t()]
   def types, do: Enum.sort(Prima.ComponentRef.executable_types())
 
+  # Each type as the template takes it, read from the roster that names it
+  # as an atom, so no module need be loaded first for the atom to exist.
+  defp type_atom(type),
+    do: Enum.find(Prima.ComponentRef.valid_type_atoms(), &(Atom.to_string(&1) == type))
+
   @doc "The file's text."
   @spec render() :: String.t()
   def render do
@@ -111,7 +116,7 @@ defmodule Mix.Tasks.Cyfr.Gen.BuilderSources do
   end
 
   defp template(type),
-    do: Prima.CargoToml.template(String.to_existing_atom(type), include_oauth_wit: false)
+    do: Prima.CargoToml.template(type_atom(type), include_oauth_wit: false)
 
   # A text as Go string literals, one a line joined by +, each continuation
   # indented `depth` tabs as gofmt leaves it.
