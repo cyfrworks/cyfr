@@ -214,3 +214,55 @@ func TestAFramePastTheDeadlineIsTheTimeoutThoughOneReadCarriedIt(t *testing.T) {
 		t.Fatalf("heard %s", got)
 	}
 }
+
+// The keeper's unknown_spawn for the build's spawn, whose relay ended,
+// settles it as retired with no exit reported (keeper_vectors_test.exs:281).
+func TestAnUnknownSpawnSettlesTheBuildAsRetiredWithNoExit(t *testing.T) {
+	r := startRelayRun(t, tincturePlan(t, 10), time.Now().Add(time.Minute), true, nil)
+	r.relay.Close()
+	r.reply(protocol.NewError("", relaySpawnID, protocol.CodeUnknownSpawn))
+	_, err := r.answer()
+	refusalIs(t, err, builderprotocol.Unavailable("cyfr-locus could not run the build (no_exit_reported)"))
+}
+
+// A keeper's lines of the wrong shape are no replies and change nothing:
+// an exit with both a code and a signal, one without its memory, a release
+// naming no spawn; the right exit and release after them are still heard
+// (keeper_vectors_test.exs:303).
+func TestTheKeepersLinesOfTheWrongShapeAreIgnoredAndTheRightOnesHeard(t *testing.T) {
+	r := startRelayRun(t, tincturePlan(t, 10), time.Now().Add(time.Minute), true, nil)
+	r.relay.Close()
+	one := 1
+	for _, wrong := range []struct {
+		reply any
+		set   map[string]any
+		drop  string
+	}{
+		{protocol.NewExited(relaySpawnID, &one, nil, nil), map[string]any{"signal": "SIGKILL"}, ""},
+		{protocol.NewExited(relaySpawnID, &one, nil, nil), nil, "memory"},
+		{protocol.NewReleased(relaySpawnID), nil, "spawn_id"},
+	} {
+		line, err := protocol.Encode(wrong.reply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(line, &fields); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range wrong.set {
+			fields[k] = v
+		}
+		delete(fields, wrong.drop)
+		raw, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.keeper.Write(append(raw, '\n')); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.exitedAndReleased(1)
+	_, err := r.answer()
+	refusalIs(t, err, builderprotocol.FailedStatus(1))
+}

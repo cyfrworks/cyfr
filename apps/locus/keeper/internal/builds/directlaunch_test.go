@@ -282,6 +282,63 @@ impl Guest for MyReagent {
 	}
 }
 
+// Two builds' homes, Cargo homes and npm caches are each their own, under
+// the launcher's root, and go with their build: a stub cargo, the first
+// program the real component script runs once its sources are extracted,
+// says them and leaves a file in its home (builder_env_test.exs:94).
+func TestTwoBuildsHomesCargoHomesAndNpmCachesAreTheirOwnAndGoWithThem(t *testing.T) {
+	stubs := t.TempDir()
+	libdir := t.TempDir()
+	for name, body := range map[string]string{"cargo": "env >&2\ntouch \"$HOME/left-behind\"\nexit 1\n", "rustc": "echo " + libdir + "\n"} {
+		if err := os.WriteFile(filepath.Join(stubs, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", stubs+":/usr/bin:/bin")
+	root := t.TempDir()
+	d := NewDirectLauncher(root)
+	names := []string{"HOME", "CARGO_HOME", "npm_config_cache"}
+	var builds []map[string]string
+	for range 2 {
+		plan, err := Prepare(request("rust", "reagent", false, "src/lib.rs", "pub fn f() {}"), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		_, err = Run(context.Background(), d, plan, RunOptions{Place: "build-direct",
+			Deadline: time.Now().Add(time.Minute), BudgetMs: 60_000, Cap: 2, Log: &testLog{},
+			Hand: func(line []byte) error {
+				var p struct {
+					Stage   string `json:"stage"`
+					Message string `json:"message"`
+				}
+				if json.Unmarshal(line, &p) == nil && p.Stage == "output" {
+					if name, value, ok := strings.Cut(p.Message, "="); ok && slices.Contains(names, name) {
+						got[name] = filepath.Clean(value)
+					}
+				}
+				return nil
+			}})
+		refusalIs(t, err, builderprotocol.FailedStatus(1))
+		builds = append(builds, got)
+	}
+	userHome, _ := os.UserHomeDir()
+	for _, name := range names {
+		first, second := builds[0][name], builds[1][name]
+		if first == "" || first == second || !strings.HasPrefix(first, root+"/") || !strings.HasPrefix(second, root+"/") {
+			t.Fatalf("%s: %q, then %q, under %q", name, first, second, root)
+		}
+		for _, dir := range []string{first, second} {
+			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("%s %q outlived its build: %v", name, dir, err)
+			}
+		}
+	}
+	if builds[0]["HOME"] == userHome {
+		t.Fatalf("a build's home is this process's: %q", userHome)
+	}
+}
+
 // The environment a launched build received is the keeper's five names and
 // the build's three of the role's, nothing else of the role's: a stub
 // cargo, the first program the real component script runs after it has
