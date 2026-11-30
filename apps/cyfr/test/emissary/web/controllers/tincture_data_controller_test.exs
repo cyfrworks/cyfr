@@ -621,6 +621,114 @@ defmodule Emissary.Web.TinctureDataControllerTest do
   # A public tincture's page
   # ---------------------------------------------------------------------------
 
+  describe "a page's call reaches its function" do
+    # A reagent the page declares, published from the suite's guest, whose
+    # functions document names one qualified function; a scripted worker
+    # service runs it, so what its runner receives is the call document
+    # as dispatched.
+    @qualified "model:chat/chat@1.0.0#chat"
+
+    defp chat_dep!(source) do
+      name = "qualified-dep"
+      reference = "r:local.#{name}:#{@version}"
+
+      {:ok, _entry} =
+        Compendium.Registry.publish_bytes(
+          source,
+          Cyfr.Test.Guests.wasm(),
+          %{name: name, version: @version},
+          unit_files: Cyfr.Test.Guests.unit_files()
+        )
+
+      {1, _} =
+        from(e in Arca.Schemas.Component, where: e.name == ^name and e.kind == "r")
+        |> Arca.Repo.update_all(
+          set: [
+            functions:
+              Jason.encode!([
+                %{
+                  "name" => @qualified,
+                  "docs" => "",
+                  "params" => [%{"name" => "request", "type" => "string"}],
+                  "result" => "string",
+                  "json" => true
+                }
+              ])
+          ]
+        )
+
+      previous = Application.get_env(:cyfr, :locus_runtime_workers)
+      on_exit(fn -> Application.put_env(:cyfr, :locus_runtime_workers, previous) end)
+
+      Application.put_env(
+        :cyfr,
+        :locus_runtime_workers,
+        Cyfr.Test.ScriptedWorker.workers(reference, previous)
+      )
+
+      start_supervised!({Cyfr.Test.ScriptedWorker, ref: reference, script: [%{"ran" => true}]})
+      Cyfr.Test.ScriptedWorker.fresh_limits!(source, [reference])
+      Cyfr.Test.Sandbox.stop_work_on_exit()
+      reference
+    end
+
+    # The tincture's owner profile, its head activating the tincture and
+    # the reagent and granting the edge between them.
+    defp owner_profile!(source, node, dep) do
+      {:ok, component, _ref} = Compendium.Component.resolve_component(source, node)
+      {:ok, %{graph: activation}} = Compendium.Activation.resolve_verified(source, component)
+      limits = Prima.Test.AuthorityFixtures.limits_map(%{})
+
+      :ok =
+        Sanctum.Test.ConsentFixtures.seed_head!(
+          source,
+          %{
+            id: "prof_qualified",
+            kind: :owner,
+            source_ref: node,
+            label: "owner",
+            status: :active
+          },
+          %{
+            id: "consent_prof_qualified",
+            revision: 1,
+            scope: :versionless,
+            pinned_version: "",
+            invoke_mode: :open_inert,
+            shape_digest: "sha256:shape-qualified",
+            commit_digest: "sha256:commit-qualified",
+            resolved_policy:
+              Jason.encode!(%{
+                "canonical" => "jcs-1",
+                "nodes" => %{
+                  node => %{"limits" => limits, "edges" => %{"@ingress" => %{}, dep => %{}}},
+                  dep => %{"limits" => limits, "edges" => %{}}
+                }
+              }),
+            activation: activation,
+            vault_refs: []
+          }
+        )
+    end
+
+    test "a qualified function name a frame sends is the call its reagent's run receives, as written",
+         %{source: source} do
+      reference = chat_dep!(source)
+      dep = "r:local.qualified-dep"
+      node = "t:local.qualified-dash"
+      digest = tincture!(source, "qualified-dash", %{}, [%{"ref" => dep, "reason" => "chat"}])
+      owner_profile!(source, node, dep)
+      frame = frame!(source, "qualified-dash", digest, 1)
+
+      args = %{"request" => "hello"}
+      body = TinctureWire.request(:invoke, %{ref: reference, function: @qualified, args: args})
+
+      assert data(:invoke, body, bearer: frame.bearer).status == 200
+      assert [%{input: input}] = Cyfr.Test.ScriptedWorker.calls()
+      assert input == %{"function" => @qualified, "args" => args}
+    end
+  end
+
   describe "a public tincture's page" do
     setup %{source: source} do
       declared!(source, "pub-data")
