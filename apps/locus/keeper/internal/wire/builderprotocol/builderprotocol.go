@@ -88,11 +88,11 @@ const (
 const Label = macenvelope.Domain + "/" + Service
 
 // languages are the toolchain languages, in Prima's order; languageFor
-// pairs each component type with the language it is built from; stages
-// are the stages a progress line names.
+// pairs each build target, a reagent or a tincture, with the language it
+// is built from; stages are the stages a progress line names.
 var (
 	languages   = []string{"rust", "javascript"}
-	languageFor = map[string]string{"reagent": "rust", "catalyst": "rust", "formula": "rust", "tincture": "javascript"}
+	languageFor = map[string]string{"reagent": "rust", "tincture": "javascript"}
 	stages      = []string{"preparing", "compiling", "validating", "output"}
 )
 

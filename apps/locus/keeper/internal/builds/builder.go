@@ -10,21 +10,22 @@
 //
 // Prepare checks a read request and packs it, running nothing but the
 // toolchain's probe: the sources a language needs, the toolchain, the
-// Cargo seed, the WIT a Rust component compiles against. What the wire's
+// Cargo seed, the host's WIT a reagent compiles against. What the wire's
 // reader refused already (the pairing of language and type, sources none
 // or past their bounds, an unsafe path) is not checked again: a Request is
 // what builderprotocol.ReadRequest answered.
 //
 // A build is one POSIX shell script, one of the three files under
 // scripts/, which Locus.Builder reads too while both builders exist. Its
-// sources, for a Rust component with the canonical Cargo.toml
-// (Template) where they carry none of their own and the host's WIT files
-// where they carry no wit/, reach it as a tar archive on its standard
+// sources, for a reagent with the canonical Cargo.toml (Template) where
+// they carry none of their own and cyfr:host's WIT files at
+// wit/deps/cyfr-host/ where they carry none there, reach it as a tar
+// archive on its standard
 // input, extracted into $HOME/src. The toolchain runs there with
 // CARGO_HOME and the npm cache under $HOME, writing to its standard error,
 // which is the build's log (log.go). Its products leave as a ustar archive
-// on its standard output: the component and the Cargo.lock it used, or a
-// tincture's dist/. That archive is untrusted and is read as it arrives
+// on its standard output: the reagent, the Cargo.lock it used and the
+// crate's WIT folder it compiled against, or a tincture's dist/. That archive is untrusted and is read as it arrives
 // (archive.go), a piece at a time, by the output stream (outputs): only
 // its regular files are read, each name a safe relative path, and its
 // files and bytes held to the wire's output bounds, each file's name, the
@@ -69,8 +70,8 @@ import (
 // The build's three scripts, which Locus.Builder reads from the same
 // files: one definition while both builders exist.
 var (
-	// componentScript builds a Rust component: $1 the component's file
-	// name, $2 the Cargo seed ("" for none), $3 "--locked" or "".
+	// componentScript builds a reagent: $1 its WASM's file name, $2 the
+	// Cargo seed ("" for none), $3 "--locked" or "".
 	//go:embed scripts/component.sh
 	componentScript string
 	// tinctureScript builds a tincture: $1 the notices script, $2 the
@@ -150,8 +151,8 @@ type Options struct {
 }
 
 // Plan is a checked and packed build, ready to run: what it runs and with
-// what, its source archive, the component's file name for Rust, and the
-// line its compiling stage is said with.
+// what, its source archive, the reagent's WASM file name, and the line its
+// compiling stage is said with.
 type Plan struct {
 	language   string
 	targetType string
@@ -213,10 +214,10 @@ func has(sources map[string][]byte, path string) bool {
 	return ok
 }
 
-// rustPlan is a Rust component's plan: the sources less their lock when
-// asked to resolve, their own Cargo.toml or the template, the host's WIT
-// where they carry no wit/, the Cargo seed, and the component named after
-// its crate.
+// rustPlan is a reagent's plan: the sources less their lock when asked to
+// resolve, their own Cargo.toml or the template, the host's WIT where they
+// carry none of their own, the Cargo seed, and the WASM named after its
+// crate.
 func rustPlan(req builderprotocol.Request, sources map[string][]byte, env map[string]string, o Options) (*Plan, error) {
 	if req.Resolve {
 		delete(sources, "Cargo.lock")
@@ -230,7 +231,7 @@ func rustPlan(req builderprotocol.Request, sources map[string][]byte, env map[st
 	if has(sources, "Cargo.lock") {
 		locked = "--locked"
 	}
-	wits, err := witFiles(sources, req.TargetType)
+	wits, err := witFiles(sources)
 	if err != nil {
 		return nil, err
 	}
@@ -270,30 +271,30 @@ func packed(sources map[string][]byte) ([]byte, error) {
 // among them, which RE2's \s is not, so the class is written out.
 var crate = regexp.MustCompile(`(?m)^[\t\n\v\f\r ]*name[\t\n\v\f\r ]*=[\t\n\v\f\r ]*"([^"]+)"`)
 
-// crateName is what Cargo names the component after: the crate, with
-// hyphens as underscores, cyfr_component where the manifest names none.
+// crateName is what Cargo names the WASM after: the crate, with hyphens
+// as underscores, cyfr_reagent where the manifest names none.
 func crateName(manifest string) string {
 	m := crate.FindStringSubmatch(manifest)
 	if m == nil {
-		return "cyfr_component"
+		return "cyfr_reagent"
 	}
 	return strings.ReplaceAll(m[1], "-", "_")
 }
 
-// witFiles are the WIT files a Rust component of targetType compiles
-// against, the host's ABI, as this binary was made with them: none where
-// the sources carry their own wit/.
-func witFiles(sources map[string][]byte, targetType string) ([]Source, error) {
+// witFiles are the WIT files of cyfr:host a reagent compiles against, the
+// host's ABI, as this binary was made with them, at wit/deps/cyfr-host/:
+// none where the sources carry that folder themselves. The crate's own
+// world and any other folder of its wit/ are its own.
+func witFiles(sources map[string][]byte) ([]Source, error) {
 	for path := range sources {
-		if strings.HasPrefix(path, "wit/") {
+		if strings.HasPrefix(path, "wit/deps/cyfr-host/") {
 			return nil, nil
 		}
 	}
-	files := wit[targetType]
-	if len(files) == 0 {
-		return nil, unavailable("this release embeds no WIT for a " + targetType)
+	if len(wit) == 0 {
+		return nil, unavailable("this release embeds no WIT for a reagent")
 	}
-	return files, nil
+	return wit, nil
 }
 
 // cargoSeed is the Cargo seed a Rust build copies its registry from: ""
@@ -364,7 +365,7 @@ func (o *outputs) take(piece []byte, say func(stage, message string) error, hand
 	}
 	for _, e := range events {
 		// The archive begins once the build is done compiling: a
-		// component's stage is said then.
+		// reagent's stage is said then.
 		if !o.started {
 			o.started = true
 			if o.plan.language == "rust" {

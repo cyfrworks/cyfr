@@ -34,9 +34,10 @@ const (
 	// envelope and a fetch's head, whose own bounds keep them under the
 	// margin.
 	MaxFrameBytes = 8 << 20
-	// InitialCredit is the credit a fetch starts with: one body of
-	// MaxBodyBytes.
-	InitialCredit = MaxBodyBytes
+	// InitialCredit is the credit a fetch starts with: four chunks of
+	// ChunkBytes, 1 MiB, the most of a fetch's body its runner holds unread
+	// beside its head (Prima.RunnerRelay.initial_credit/0).
+	InitialCredit = 4 * ChunkBytes
 	// MaxHeaders, MaxHeaderNameBytes and MaxHeaderValueBytes bound a
 	// fetch's head, its request's and its answer's: Prima.AttachedRequest's
 	// bounds, wherever a head travels.

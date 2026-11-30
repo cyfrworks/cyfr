@@ -168,45 +168,49 @@ func archived(t *testing.T, plan *Plan) map[string]string {
 	return out
 }
 
-// witOf is the host's WIT a type compiles against, by path.
-func witOf(t *testing.T, targetType string) map[string]string {
+// hostWIT is cyfr:host's WIT a reagent compiles against, by path.
+func hostWIT(t *testing.T) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	for _, w := range wit[targetType] {
+	for _, w := range wit {
+		if !strings.HasPrefix(w.Path, "wit/deps/cyfr-host/") {
+			t.Fatalf("the host's WIT at %s, outside wit/deps/cyfr-host/", w.Path)
+		}
 		out[w.Path] = w.Text
 	}
 	if len(out) == 0 {
-		t.Fatalf("no WIT for a %s", targetType)
+		t.Fatal("no WIT for a reagent")
 	}
 	return out
 }
 
-// A Rust component's plan runs the component script with its file's name,
+// A reagent's plan runs the component script with its WASM's file name,
 // no seed and no lock; its archive holds its sources, the template where
-// it carries no Cargo.toml and the host's WIT of its type.
+// it carries no Cargo.toml and cyfr:host's WIT.
 func TestARustPlanRunsTheComponentScriptOnItsSourcesTheTemplateAndTheWIT(t *testing.T) {
 	withRust(t)
-	plan, err := Prepare(request("rust", "catalyst", false, "src/lib.rs", "pub fn f() {}"), Options{})
+	plan, err := Prepare(request("rust", "reagent", false, "src/lib.rs", "pub fn f() {}"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"/bin/sh", "-c", componentScript, "locus-build", "cyfr_component.wasm", "", ""}; !slices.Equal(plan.argv, want) {
+	if want := []string{"/bin/sh", "-c", componentScript, "locus-build", "cyfr_reagent.wasm", "", ""}; !slices.Equal(plan.argv, want) {
 		t.Fatalf("argv %q", plan.argv[3:])
 	}
-	want := witOf(t, "catalyst")
+	want := hostWIT(t)
 	want["src/lib.rs"] = "pub fn f() {}"
 	want["Cargo.toml"] = Template
 	if got := archived(t, plan); !maps.Equal(got, want) {
 		t.Fatalf("archive holds %v", slices.Sorted(maps.Keys(got)))
 	}
-	if plan.announce != "Compiling catalyst (rust)..." || plan.wasm != "cyfr_component.wasm" {
+	if plan.announce != "Compiling reagent (rust)..." || plan.wasm != "cyfr_reagent.wasm" {
 		t.Fatalf("announce %q, wasm %q", plan.announce, plan.wasm)
 	}
 }
 
-// A project's own Cargo.toml is taken as it is and names the component; a
-// lock builds --locked, and resolve drops it; sources of their own wit/
-// get no host WIT.
+// A project's own Cargo.toml is taken as it is and names the WASM; a lock
+// builds --locked, and resolve drops it; sources with a world of their own
+// get the host's WIT beside it, and sources carrying wit/deps/cyfr-host/
+// get none.
 func TestARustPlanTakesItsOwnManifestLockAndWIT(t *testing.T) {
 	withRust(t)
 	manifest := "[package]\nname = \"my-crate\"\nversion = \"0.1.0\"\n"
@@ -218,15 +222,26 @@ func TestARustPlanTakesItsOwnManifestLockAndWIT(t *testing.T) {
 	if got := plan.argv[4:]; !slices.Equal(got, []string{"my_crate.wasm", "", "--locked"}) {
 		t.Fatalf("argv %q", got)
 	}
-	want := map[string]string{"src/lib.rs": "x", "Cargo.toml": manifest, "Cargo.lock": "# lock", "wit/world.wit": "package a:b;"}
+	want := hostWIT(t)
+	maps.Copy(want, map[string]string{"src/lib.rs": "x", "Cargo.toml": manifest, "Cargo.lock": "# lock", "wit/world.wit": "package a:b;"})
 	if got := archived(t, plan); !maps.Equal(got, want) {
-		t.Fatalf("archive %v", got)
+		t.Fatalf("archive %v", slices.Sorted(maps.Keys(got)))
+	}
+	own := map[string]string{"src/lib.rs": "x", "Cargo.toml": manifest, "wit/world.wit": "package a:b;",
+		"wit/deps/cyfr-host/host.wit": "package cyfr:host@1.0.0;"}
+	plan, err = Prepare(request("rust", "reagent", false, "src/lib.rs", "x", "Cargo.toml", manifest,
+		"wit/world.wit", "package a:b;", "wit/deps/cyfr-host/host.wit", "package cyfr:host@1.0.0;"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := archived(t, plan); !maps.Equal(got, own) {
+		t.Fatalf("its own host WIT: archive %v", got)
 	}
 	plan, err = Prepare(request("rust", "reagent", true, "src/lib.rs", "x", "Cargo.lock", "# lock"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := archived(t, plan); plan.argv[6] != "" || got["Cargo.lock"] != "" || len(got) != len(witOf(t, "reagent"))+2 {
+	if got := archived(t, plan); plan.argv[6] != "" || got["Cargo.lock"] != "" || len(got) != len(hostWIT(t))+2 {
 		t.Fatalf("resolve: argv %q, archive %v", plan.argv[4:], slices.Sorted(maps.Keys(got)))
 	}
 }
@@ -286,20 +301,21 @@ func TestAPlanCarriesTheBuildsThreeNamesAlone(t *testing.T) {
 	}
 }
 
-// The component is named after the crate, as Locus.Builder's PCRE names
-// it: the first `name = "…"` at a line's start, its whitespace ASCII's
-// six, vertical tab among them; hyphens as underscores.
+// The reagent's WASM is named after the crate, as Locus.Builder's PCRE
+// names it: the first `name = "…"` at a line's start, its whitespace
+// ASCII's six, vertical tab among them; hyphens as underscores;
+// cyfr_reagent, the template's crate, where the manifest names none.
 func TestTheComponentIsNamedAfterTheCrate(t *testing.T) {
 	for manifest, want := range map[string]string{
 		"[package]\nname = \"a-b-c\"\n":                                    "a_b_c",
 		"[package]\n\v name\t=\f\"vt\"\n":                                  "vt",
 		"[dependencies]\nname = \"first\"\n[package]\nname = \"second\"\n": "first",
 		"\n\n  name=\"spans\"":                                             "spans",
-		"[package]\nxname = \"no\"\n":                                      "cyfr_component",
-		"[package]\nname = \"\"\n":                                         "cyfr_component",
+		"[package]\nxname = \"no\"\n":                                      "cyfr_reagent",
+		"[package]\nname = \"\"\n":                                         "cyfr_reagent",
 		"[package]\r\nname = \"crlf\"\r\n":                                 "crlf",
 		"name = \"multi\nline\"":                                           "multi\nline",
-		"":                                                                 "cyfr_component",
+		"":                                                                 "cyfr_reagent",
 	} {
 		if got := crateName(manifest); got != want {
 			t.Errorf("%q names %q, want %q", manifest, got, want)
