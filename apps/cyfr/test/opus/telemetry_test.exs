@@ -237,6 +237,7 @@ defmodule Opus.TelemetryTest do
         function: function,
         user_id: "user_row_failed",
         athanor_id: "ath_row_failed",
+        parent_execution_id: nil,
         started_at: @started
       }
     end
@@ -260,6 +261,7 @@ defmodule Opus.TelemetryTest do
                function: @function,
                user_id: "user_row_failed",
                athanor_id: "ath_row_failed",
+               parent_execution_id: nil,
                outcome: :failure,
                error: "Parent execution (exec_p) terminated",
                error_class: :cancelled,
@@ -295,6 +297,53 @@ defmodule Opus.TelemetryTest do
         assert_receive {:telemetry_event, [:cyfr, :opus, :execute, :exception], _,
                         %{function: nil}}
       end
+    end
+  end
+
+  # A root's end fails its open children from outside their runners
+  # (`Opus.Dispatch.settled/1`): the tray counts only the root
+  # (`Cyfr.TelemetryBridge`).
+  describe "a lapsed root and the child its end settled" do
+    setup do
+      ctx = %{Sanctum.TestContext.local(:api) | athanor_id: Prima.UUID7.generate_id("ath")}
+      Arca.Test.Actor.athanor!(ctx.athanor_id)
+      root = Cyfr.Test.AttemptFixtures.attached!(ctx: ctx)
+      on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, root.athanor_id) end)
+      Cyfr.Test.Sandbox.stop_work_on_exit()
+
+      child =
+        Record.new(ctx, "r:local.settled-child:1.0.0", %{"function" => @function, "args" => %{}},
+          function: @function,
+          parent_execution_id: root.execution_id,
+          root_execution_id: root.execution_id
+        )
+
+      {:ok, grant} = Record.inherited_grant(ctx.athanor_id, root.execution_id)
+      :ok = Record.write_started(ctx, child, parent_attempt: root.attempt, grant: grant)
+
+      {:ok, root: root, child: child}
+    end
+
+    test "the root's failure reaches the tray and the child's does not", %{
+      root: root,
+      child: child
+    } do
+      actor = Prima.Actor.in_athanor(root.athanor_id)
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.notify(actor))
+      :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.executions(actor))
+      root_id = root.execution_id
+      child_id = child.id
+
+      assert {:ok, [_]} = Opus.Lapse.boot(root.service, root.boot, [root.attempt])
+
+      assert_receive %Cyfr.Bus.Notify{kind: :execution_failed, payload: %{execution_id: ^root_id}}
+
+      # The bridge delivers each event's messages in order from the emitting
+      # process: the child's notification, were there one, follows its
+      # failed message.
+      assert_receive %Cyfr.Bus.Execution{kind: :failed, execution_id: ^child_id}
+
+      refute_received %Cyfr.Bus.Notify{payload: %{execution_id: ^child_id}}
     end
   end
 
