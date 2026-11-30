@@ -146,10 +146,16 @@ type Spawn struct {
 	controlOpen    bool
 	relayOpen      bool
 	stdinEnded     bool // EndStdin's frame is queued: no stdin write follows it
-	pending        []*write
-	waiting        int
-	writes         chan *write
-	stop           chan struct{}
+	refusedMade    bool // the keeper refused it once made: nothing of it ran
+	// lateAttach runs once DrainBound has passed since the keeper's
+	// `released` of a spawn whose relay has not attached: until then the
+	// release is not told, and a relay that attaches is read to its end
+	// first.
+	lateAttach *time.Timer
+	pending    []*write
+	waiting    int
+	writes     chan *write
+	stop       chan struct{}
 }
 
 type write struct {
@@ -483,6 +489,7 @@ func (s *Spawn) refused(code, spawnID string) {
 	s.spawnID = spawnID
 	s.releaseSent = true
 	s.ending = true
+	s.refusedMade = true
 	s.pushLocked(Event{Kind: EventRefused, Code: code, SpawnID: spawnID})
 	s.mu.Unlock()
 }
@@ -515,7 +522,13 @@ func (s *Spawn) exited(r protocol.Exited) {
 // releasedByKeeper is the keeper's `released`, sent once the relay has
 // ended: what the connection still holds is read to its end and handed to
 // the owner without its word, then the streams' ends, a held exit and the
-// release; a spawn with no connection is released at once.
+// release. A relay can end before this client's handshake of its
+// connection, which the relay never waits for: a spawn whose relay has not
+// attached waits DrainBound for it, its writes refused now, and a relay
+// that attaches in that time is read to its end, then released; one that
+// does not is released at the bound, and a later attach is refused. A
+// spawn the keeper refused once made, of which nothing ran, is released at
+// once.
 func (s *Spawn) releasedByKeeper() {
 	s.mu.Lock()
 	if s.released || s.done {
@@ -531,6 +544,26 @@ func (s *Spawn) releasedByKeeper() {
 		return
 	}
 	s.refuseHeldLocked()
+	if !s.attachedOnce && !s.refusedMade {
+		s.lateAttach = time.AfterFunc(DrainBound, s.noLateAttach)
+		s.mu.Unlock()
+		return
+	}
+	s.pushLocked(Event{Kind: EventReleased, SpawnID: s.spawnID})
+	spawnID := s.spawnID
+	s.mu.Unlock()
+	s.c.forget(s, spawnID)
+}
+
+// noLateAttach is DrainBound passed since the keeper's `released` with no
+// relay attached: the release is told, and the spawn forgotten.
+func (s *Spawn) noLateAttach() {
+	s.mu.Lock()
+	if s.lateAttach == nil || s.attachedOnce || s.done {
+		s.mu.Unlock()
+		return
+	}
+	s.lateAttach = nil
 	s.pushLocked(Event{Kind: EventReleased, SpawnID: s.spawnID})
 	spawnID := s.spawnID
 	s.mu.Unlock()
@@ -556,12 +589,25 @@ func (s *Spawn) channelLost() {
 func (s *Spawn) attached(conn net.Conn) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.done || s.released || s.attachedOnce {
+	if s.done || s.attachedOnce || s.released && s.lateAttach == nil {
 		return false
 	}
 	s.attachedOnce = true
 	s.conn = conn
 	s.relayOpen = s.control
+	if s.released {
+		// A relay that ended before its handshake: what its connection
+		// holds is read to its end without the owner's word, within
+		// DrainBound, then the release is told (connGone). Nothing is
+		// written to a relay that has ended.
+		s.lateAttach.Stop()
+		s.lateAttach = nil
+		s.draining = true
+		_ = conn.SetReadDeadline(time.Now().Add(DrainBound))
+		s.pushLocked(Event{Kind: EventAttached, SpawnID: s.spawnID})
+		go s.readLoop(conn)
+		return true
+	}
 	s.writes = make(chan *write, MaxWaitingWrites+2)
 	s.stop = make(chan struct{})
 	s.pushLocked(Event{Kind: EventAttached, SpawnID: s.spawnID})

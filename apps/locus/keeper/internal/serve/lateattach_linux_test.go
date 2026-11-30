@@ -4,15 +4,20 @@
 package serve
 
 import (
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
+	"github.com/cyfr/locus/keeper/internal/runnerwire"
+	"github.com/cyfr/locus/keeper/internal/runtime"
 )
 
 // standIn is a test's stand-in at a client's attach socket: the one relay
@@ -96,5 +101,63 @@ func TestARelayAttachedAfterItsReleaseStillDeliversItsOutput(t *testing.T) {
 	if string(h.data[frame.StreamStdout]) != "out\n" || string(h.data[frame.StreamStderr]) != "err\n" ||
 		kinds[len(kinds)-1] != evReleased {
 		t.Fatalf("heard %v, stdout %q, stderr %q", kinds, h.data[frame.StreamStdout], h.data[frame.StreamStderr])
+	}
+}
+
+// handleLog is a runtime Logger that keeps its lines.
+type handleLog struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *handleLog) add(f string, a ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, fmt.Sprintf(f, a...))
+}
+func (l *handleLog) Info(f string, a ...any)  { l.add(f, a...) }
+func (l *handleLog) Warn(f string, a ...any)  { l.add(f, a...) }
+func (l *handleLog) Error(f string, a ...any) { l.add(f, a...) }
+func (l *handleLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.lines, "\n")
+}
+
+// A runner that dies at boot faster than the role's handshake of its
+// relay, as the previous test's spawn does: the runtime's handle logs its
+// last lines, then tells its release.
+func TestARunnerThatDiesBeforeItsHandshakeHasItsLastLinesLogged(t *testing.T) {
+	ck := newClientKeeper(t, false)
+	stand := standInAt(t, filepath.Join(filepath.Dir(ck.homes), "client"), ck.c.role.account)
+	events := make(chan runtime.HandleEvent, 32)
+	log := &handleLog{}
+	runtime.StartHandle(runtime.HandleOptions{ID: "rn-late-1", ServiceID: "svc-1", Boot: "boot-1",
+		Keeper: runtime.Keepers(ck.client), Command: []string{"/bin/sh", "-c", "echo the runner could not start >&2; exit 3"},
+		Owner: func(e runtime.HandleEvent) { events <- e }, Events: func(runnerwire.Event) {}, Log: log,
+		WatchdogGrace: time.Second})
+	until := func(kind runtime.HandleEventKind, d time.Duration) bool {
+		deadline := time.After(d)
+		for {
+			select {
+			case e := <-events:
+				if e.Kind == kind {
+					return true
+				}
+			case <-deadline:
+				return false
+			}
+		}
+	}
+	if !until(runtime.RunnerExited, 30*time.Second) {
+		t.Fatalf("the runner's exit was not told: %s", log)
+	}
+	released := until(runtime.RunnerReleased, 2*time.Second)
+	stand.handOn(t)
+	if !released && !until(runtime.RunnerReleased, 30*time.Second) {
+		t.Fatalf("the runner's release was not told: %s", log)
+	}
+	if !strings.Contains(log.String(), `runner rn-late-1: "the runner could not start"`) {
+		t.Fatalf("the runner's last line was not logged:\n%s", log)
 	}
 }

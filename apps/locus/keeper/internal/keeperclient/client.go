@@ -64,7 +64,10 @@
 // exit the keeper reports while the connection is open is held until the
 // connection ends, and at the keeper's `released`, sent once the relay has
 // ended, what is left on the connection is read and handed to the owner
-// without its word. From the spawn's release asked, or its exit reported,
+// without its word. The relay never waits for this client's handshake of
+// its connection, so it can end first: at the keeper's `released` of a
+// spawn whose relay has not attached, the attach is waited for DrainBound,
+// and a relay that attaches then is read to its end before the release. From the spawn's release asked, or its exit reported,
 // an owner that owes its word and takes nothing for DrainBound loses what
 // the connection has not read: the connection is closed, which the log
 // says, so the relay can end.
@@ -137,8 +140,9 @@ const (
 	// that does not take it within the bound has its connection closed.
 	WriteBound = 5 * time.Second
 	// DrainBound is how long an owner that owes its word may take nothing
-	// once its spawn's end began before its connection is closed, and how
-	// long what an ended relay left is read for at its release.
+	// once its spawn's end began before its connection is closed, how long
+	// what an ended relay left is read for at its release, and how long a
+	// relay that has not attached is waited for past the keeper's release.
 	DrainBound = 5 * time.Second
 	// MaxWaitingWrites is how many callers' writes may wait for one
 	// connection: a runner's control writer, its relay's, and two more.
