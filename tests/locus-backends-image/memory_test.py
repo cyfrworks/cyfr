@@ -20,6 +20,7 @@ import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -187,6 +188,20 @@ class Allowance(unittest.TestCase):
         per_spawn = shared["byte_cost"] * shared["keeper_read_bytes"] * shared["keeper_read_copies"]
         added = memory.allowance(memory.SESSIONS) - memory.allowance(0)
         self.assertAlmostEqual(added, memory.SESSIONS * (per_spawn + shared["relay_queue_bytes"]), delta=1)
+
+
+
+class Answering(unittest.TestCase):
+    def test_an_answer_of_another_shape_is_a_failure_kept_not_a_thread_ended(self):
+        answering = memory.Answering("http://127.0.0.1:1", None)
+
+        def health(_base):
+            answering.stopped.set()
+            raise ValueError("an answer that is no JSON")
+        with mock.patch.object(memory, "health", health):
+            answering.run()
+        self.assertEqual(answering.failures, [("raised", "ValueError('an answer that is no JSON')")])
+        self.assertEqual(answering.asked, 0)
 
 
 if __name__ == "__main__":

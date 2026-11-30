@@ -41,10 +41,10 @@ var ErrCredentials = errors.New("runtime: the service's credentials do not read"
 
 // NewCredentials are the credentials of serviceID holding the worker key
 // written as keyHex (64 hexadecimal digits) and reaching CYFR at hostURL,
-// which is kept as workerwire.BaseURL gives it, without a trailing slash.
+// which is kept as workerwire.HostURL gives it, without a trailing slash.
 func NewCredentials(serviceID, keyHex, hostURL string) (Credentials, error) {
 	worker, ok := macenvelope.DecodeRoot(keyHex)
-	base, isBase := workerwire.BaseURL(hostURL)
+	base, isBase := workerwire.HostURL(hostURL)
 	if !ok || !isBase || !macenvelope.Text(serviceID) {
 		return Credentials{}, ErrCredentials
 	}

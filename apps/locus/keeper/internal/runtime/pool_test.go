@@ -136,8 +136,10 @@ func TestACleanCompletionWhosePlaceIsNotWarmAgainEndsItsRunnerAsThePoolHearsIt(t
 // An assign the keeper refuses sends the runner none of its work, and its
 // caller hears the refusal; the place stays as it was.
 func TestARefusedAssignSendsTheRunnerNoneOfItsWork(t *testing.T) {
-	k := newPoolKeeper(t)
+	// The record's folder is made first, so it is removed last: after the
+	// launcher has ended every runner writing to it.
 	record := filepath.Join(t.TempDir(), "lines")
+	k := newPoolKeeper(t)
 	p := startPool(t, k, func(o *PoolOptions) { o.Command = poolRunner(record) })
 	h := p.attached("family@example", "exec_1")
 	k.set(func(k *poolKeeper) { k.refuseRun = true })
@@ -495,7 +497,11 @@ func TestAStartWaitingForTheUidOfARunnerWhoseRefusalForRoomCrossesItsKillIsAnswe
 	p.answer(z)
 }
 
-func TestWithEveryUidHeldByRunnersAtWorkNoRunnerGivesWayAndTheKeepersRefusalAnswersTheStart(t *testing.T) {
+// With every uid held by runners at work no runner gives way, and a take
+// more is answered at once with the keeper's refusal of a spawn for want of
+// a uid: the keeper is asked no spawn past its uids, and the pool remembers
+// no refusal of the keeper's.
+func TestWithEveryUidHeldByRunnersAtWorkNoRunnerGivesWayAndATakeMoreIsRefusedForCapacityAtOnce(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.uids = 2
 	p := startPool(t, k)
@@ -504,12 +510,15 @@ func TestWithEveryUidHeldByRunnersAtWorkNoRunnerGivesWayAndTheKeepersRefusalAnsw
 	b := p.take("ath_b", "exec_b")
 	p.spawnOf(b)
 	equal(t, "the counts", p.counts(), "fresh 0 idle 0 busy 2 tainted 0")
-	k.set(func(k *poolKeeper) { k.refuseSpawn = &spawnRefusal{code: "capacity"} })
-	c := p.take("ath_c", "exec_c")
-	if g := p.gone(c); g.Kind != GoneRefused || g.Refusal.Reason != "capacity" {
-		t.Fatalf("the third start's runner ended %+v", g)
+	h, err := p.answer(p.ask("ath_c", "exec_c", soon()))
+	var refused *KeeperRefused
+	if h != nil || !errors.As(err, &refused) || refused.Refusal.Reason != protocol.CodeCapacity ||
+		refused.Refusal.Message != "cyfr-locus refused to start a runner (capacity)" || refused.Refusal.Held != nil {
+		t.Fatalf("the third take was answered %v (%v)", h, err)
 	}
-	equal(t, "the releases and states", []any{k.released(), p.state(a), p.state(b)}, []any{[]string(nil), "busy", "busy"})
+	equal(t, "the releases, states, spawns and refusal",
+		[]any{k.released(), p.state(a), p.state(b), len(k.spawned()), p.refusing()},
+		[]any{[]string(nil), "busy", "busy", 2, false})
 }
 
 // giveWay is the keeper's ask that h give way, and waits until the pool has
@@ -625,9 +634,9 @@ func TestATakeNamingNoAthanorIsRefused(t *testing.T) {
 }
 
 // Two takes that find every uid held, the one runner being ended waited on
-// by the first: the second never takes the first's wait, and each is
-// answered. (Round one of the review, its M4: without the guard the first
-// is never answered.)
+// by the first: the second never takes the first's wait, and is refused for
+// want of a uid at once; each is answered. (Round one of the review, its
+// M4: without the guard the first is never answered.)
 func TestASecondTakeWaitingForAUidLeavesTheFirstsWaitAndBothAreAnswered(t *testing.T) {
 	k := newPoolKeeper(t)
 	k.uids = 2
@@ -643,7 +652,11 @@ func TestASecondTakeWaitingForAUidLeavesTheFirstsWaitAndBothAreAnswered(t *testi
 		first := p.ask("ath_c", "exec_c", time.Now().Add(time.Second))
 		p.waitUntil("the first take's wait", func() bool { return p.waiting("exec_c") })
 		second := p.ask("ath_d", "exec_d", time.Now().Add(time.Second))
-		_, _ = p.answer(second)
+		h, err := p.answer(second)
+		var refused *KeeperRefused
+		if h != nil || !errors.As(err, &refused) || refused.Refusal.Reason != protocol.CodeCapacity {
+			t.Fatalf("the second take was answered %v (%v)", h, err)
+		}
 		_, _ = p.answer(first)
 	})
 }

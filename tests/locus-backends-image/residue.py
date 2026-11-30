@@ -36,7 +36,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    HOME_ROOT, KEPT_FIRST, KEPT_LAST, KEPT_ROOT, POOL_FIRST, PROBE, RELEASE, RELEASE_BIN, ROLE,
+    HOME_ROOT, KEPT_FIRST, KEPT_LAST, KEPT_ROOT, LIVE, POOL_FIRST, PROBE, RELEASE, RELEASE_BIN, ROLE,
     RUN_DIR, Stack, build_canary, eventually, expect, owner_of, probe, require_docker, run,
 )
 import imagesuite  # noqa: E402
@@ -81,13 +81,16 @@ def ipc_namespace(stack, pid):
 def namespace_holders(stack, namespace):
     """Every process of the container whose IPC namespace is `namespace` or that holds a descriptor of it, read by
     the observer; a namespace no process holds is freed by the kernel with every object in it."""
-    script = f"""
+    script = f"""{LIVE}
       for d in /proc/[0-9]*; do
+        ls "$d/fd" > /dev/null 2>&1 || {{ live "$d" && exit 1; continue; }}
         for l in "$d/ns/ipc" "$d"/fd/*; do
-          [ "$(readlink "$l" 2>/dev/null)" = '{namespace}' ] && echo "${{d#/proc/}}"
+          [ -L "$l" ] || continue
+          if t=$(readlink "$l" 2>/dev/null); then [ "$t" = '{namespace}' ] && echo "${{d#/proc/}}"
+          elif [ -L "$l" ] && live "$d"; then exit 1; fi
         done
-      done | sort -u"""
-    return read_output(stack.observe(script), f"the holders of {namespace}").split()
+      done; true"""
+    return sorted(set(read_output(stack.observe(script), f"the holders of {namespace}").split()))
 
 
 def sync_probe(c, owner):
@@ -130,8 +133,15 @@ def main():
         }, "outside its home a program writes only its space's own /tmp, /var/tmp, /dev/shm and /run", planted)
         for kind in IPC:
             expect(planted[kind] == "ok", f"the backend leaves a {kind} object", planted)
-        mounted = c.tool(owner_of("first"), "probe__run", {"argv": ["touch", MOUNT_QUEUE]})
-        expect(mounted["status"] != 0, "the container's mqueue mount is not in the backend's space", mounted)
+        # touch's own failure is status 1, and a read-only mount there refuses it too: the space's mount table,
+        # read whole (its root mount its control), holds no mount at the mqueue mount's path.
+        mounted = c.tool(owner_of("first"), "probe__run", {"argv": [
+            "sh", "-c", f'touch {MOUNT_QUEUE}; echo "touch $?"; m=$(cat /proc/self/mounts) || exit 3; '
+                        'printf "%s\\n" "$m" | while read -r _ point _; do echo "mount $point"; done']})
+        lines = mounted["stdout"].splitlines()
+        expect(mounted["status"] == 0 and lines[:1] == ["touch 1"] and "mount /" in lines
+               and "mount /dev/mqueue" not in lines,
+               "the container's mqueue mount is not in the backend's space: no mount at its path, and touch refused", mounted)
 
         # The objects are its space's: the backend finds them, in an IPC
         # namespace that is not the container's, and the container's own
@@ -148,6 +158,8 @@ def main():
                "the container's own namespace holds none of the space's IPC objects", held)
         expect(held == [first["home"]], "outside its space the kernel holds for the uid its home alone", held)
 
+        expect(leader[0]["pid"] in [int(pid) for pid in namespace_holders(stack, space)],
+               "the scan for the space's holders finds the backend holding it", namespace_holders(stack, space))
         status, _answer, _ = c.release([owner_of("first")])
         expect(status == 200, "the first owner is released")
         eventually(lambda: not stack.under_uid(UID), f"no process of uid {UID}")

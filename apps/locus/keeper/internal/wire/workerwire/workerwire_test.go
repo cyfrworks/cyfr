@@ -63,6 +63,10 @@ type vectors struct {
 		Text string  `json:"text"`
 		Base *string `json:"base" wire:"null,required"`
 	} `json:"base_urls"`
+	HostURLs []struct {
+		Text string  `json:"text"`
+		Base *string `json:"base" wire:"null,required"`
+	} `json:"host_urls"`
 }
 
 func load(t *testing.T) vectors {
@@ -213,6 +217,24 @@ func TestEveryAnswerAndBodyIsWrittenAsPrimaWritesIt(t *testing.T) {
 		}
 		if got := written(t, w); got != c.Bytes {
 			t.Errorf("%s: %s, want %s", c.Why, got, c.Bytes)
+		}
+	}
+}
+
+// Every address CYFR is called at reads as Prima reads it: a base URL
+// whose host is not written in brackets.
+func TestEveryHostURLReadsAsPrimaReadsIt(t *testing.T) {
+	v := load(t)
+	if len(v.HostURLs) < 10 {
+		t.Fatalf("%d host URLs", len(v.HostURLs))
+	}
+	for _, c := range v.HostURLs {
+		base, ok := HostURL(c.Text)
+		switch {
+		case c.Base == nil && ok:
+			t.Errorf("%q reads as %q", c.Text, base)
+		case c.Base != nil && (!ok || base != *c.Base):
+			t.Errorf("%q reads as %q, %v; want %q", c.Text, base, ok, *c.Base)
 		}
 	}
 }

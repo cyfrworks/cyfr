@@ -203,7 +203,7 @@ func decode(wire map[string]any) (Assignment, bool) {
 	}
 	if r.present("host_url") {
 		url, isText := wire["host_url"].(string)
-		if base, ok := workerwire.BaseURL(url); !isText || !ok || base != url {
+		if base, ok := workerwire.HostURL(url); !isText || !ok || base != url {
 			return Assignment{}, false
 		}
 		a.HostURL = url

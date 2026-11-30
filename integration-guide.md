@@ -1308,7 +1308,9 @@ What a cluster changes for a client and an operator:
   server died is settled by the attempt lease (180 s) and the sweeper.
 - **Every server names its own address.** `CYFR_HOST_API_URL` is the
   address a worker service reaches *this* server's host API at, and a
-  cluster refuses to boot without it. Every assignment a server issues
+  cluster refuses to boot without it. It names a host name or an IPv4
+  address: a worker calls CYFR over IPv4 alone, so an address whose host
+  is an IPv6 literal refuses the boot. Every assignment a server issues
   carries that address and that server's boot, and a worker posts an
   attempt's host calls and its runner's exit report there, naming that
   server in every header. A server that is not the one named refuses the
@@ -1416,7 +1418,9 @@ address on that network, which the runtime's role process alone reaches.
 
 The runtime takes `LOCUS_RUNTIME_SERVICE_ID`, `LOCUS_RUNTIME_KEY` and
 `LOCUS_RUNTIME_HOST_API_URL` as `.env.example` documents them, and the two
-below, which compose fixes for it. Its runners run under the keeper's
+below, which compose fixes for it. The runtime calls CYFR over IPv4 alone:
+`LOCUS_RUNTIME_HOST_API_URL` names a host name or an IPv4 address, and one
+whose host is an IPv6 literal is refused at the role's start. Its runners run under the keeper's
 relay `runner` pool and, as every role and spawn does, under the keeper's
 seccomp profile. CYFR lists the worker in
 `CYFR_LOCUS_RUNTIME_WORKERS` under its service id at the URL of this
