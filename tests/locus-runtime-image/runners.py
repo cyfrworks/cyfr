@@ -960,8 +960,11 @@ def test_service_bound(stack, plane):
            f"of the {allowed} allowed)",
            {"idle": idle, "peak": peak, "allowance": allowed})
     container_after = memory.container_memory(stack)
-    events = [s["events"] for s in sampler.samples if s["events"]]
-    expect(events and events[0] == events[-1] and container_after["events_local"] == container_before["events_local"],
+    # Every sample's counters read, as every sample's use must: an unread one could hide the kill.
+    events = [s["events"] for s in sampler.samples]
+    expect(all(events), f"every sample of the service's group read its counters ({sum(1 for e in events if not e)} of "
+           f"{len(events)} did not)")
+    expect(events[0] == events[-1] and container_after["events_local"] == container_before["events_local"],
            "nothing was killed: neither the service's group nor the container counted an out-of-memory event",
            {"group": [events[0], events[-1]] if events else [], "container": [container_before, container_after]})
     expect(memory.role_identity(stack) == role_before and stack.container_state()["restarts"] == restarts_before,
