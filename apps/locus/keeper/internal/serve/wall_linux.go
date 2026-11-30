@@ -126,7 +126,10 @@ func deviceHeld(path, name string, minor uint32, byGroup bool) string {
 // folder and its record, so the person's programs sign in again in their
 // VM. Nothing turns one form into the other. A retirement that does not
 // finish leaves that disk refusing every session of it (startKeptSpawn).
+// On every machine it then finishes each removal a keeper killed part way
+// left (finishRemovals).
 func (s *server) giveWall() {
+	defer s.finishRemovals()
 	class, why := s.wallOf()
 	// The one place the report's wall is set: handleReport copies it.
 	wall := class == protocol.WallGiven

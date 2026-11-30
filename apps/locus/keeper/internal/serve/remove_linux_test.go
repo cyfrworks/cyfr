@@ -325,7 +325,7 @@ func TestARemovalKilledPartWayIsFinishedAtTheNextStart(t *testing.T) {
 			if err := k.s.loadDisks(); err != nil {
 				t.Fatal(err)
 			}
-			k.s.finishRemovals()
+			k.s.giveWall()
 
 			k.removedWhole(t, "ath_a", "vlt_a1")
 			if got := log.lines("the keeper's start: the disk of uid"); len(got) != 1 || !strings.Contains(got[0], "is removed") {

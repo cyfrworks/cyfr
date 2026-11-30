@@ -997,11 +997,10 @@ func (s *server) run() int {
 // no session ran and no VM stands.
 func (s *server) serve(stop <-chan os.Signal) int {
 	defer s.killRoleGroups()
-	// The wall is decided, and a disk of the directory form retired as its
-	// uid where it is given, and every removal a keeper killed part way left
-	// finished, once the reaper runs and before any role.
+	// The wall is decided, a disk of the directory form retired as its uid
+	// where it is given, and every removal a keeper killed part way left
+	// finished, once the reaper runs and before any role (giveWall).
 	s.giveWall()
-	s.finishRemovals()
 	if !s.bootRoles() {
 		s.markClosing()
 		s.endRoles()

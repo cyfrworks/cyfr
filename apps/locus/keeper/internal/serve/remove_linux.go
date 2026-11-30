@@ -312,8 +312,9 @@ func (s *server) stepped(step string) {
 	}
 }
 
-// finishRemovals finishes, at the keeper's start and before any role, every
-// removal a keeper killed part way left: nothing of anyone runs yet.
+// finishRemovals finishes, at the keeper's start and before any role
+// (giveWall), every removal a keeper killed part way left: nothing of
+// anyone runs yet.
 func (s *server) finishRemovals() {
 	if s.cfg.Kept == nil {
 		return
