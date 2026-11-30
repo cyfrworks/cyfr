@@ -8,7 +8,7 @@
 // this reagent's own. It reads a statement only when it is exactly one of
 // two shapes, each one action, and declines anything else without asking.
 // It does nothing outside itself: a statement allowed is counted as done.
-// CYFR's tests run it, and the component guide shows it as the worked
+// CYFR's tests run it, and the reagent guide shows it as the worked
 // example of asking.
 
 wit_bindgen::generate!({ path: "wit", world: "reagent", generate_all });

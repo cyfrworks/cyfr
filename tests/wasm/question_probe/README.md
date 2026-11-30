@@ -8,7 +8,7 @@ A reagent (`wit/question_probe.wit`, which includes
 is handed, through `cyfr:host/ask`, and reports what it was told. It does
 nothing outside itself: a statement it is allowed to run is reported
 `allowed` and touched no further. CYFR's tests publish it with a manifest
-that declares two actions, and `component-guide.md` ("Asking before an
+that declares two actions, and `reagent-guide.md` ("Asking before an
 action") shows its source as the worked example.
 
 ```jsonc
@@ -52,7 +52,7 @@ a scratch directory whose path is remapped out of what rustc embeds.
 ## Digests
 
 ```
-src/lib.rs          sha256:a35e5d1574e78ebeb6760586626c767074fd67d095251ad2064953998ab50742
+src/lib.rs          sha256:1964b86cd4d7b7c1f7ac9b522e52507d03418b7792108c9e039f5fe5262261af
 Cargo.lock          sha256:2d3cf0870a2747a637eed8a98a675018ea2d92ba1b9a92979d6345fbaf69247c
 question_probe.wasm sha256:d7bf65db6cad7c00f6f709ce3f9fe06dbd343f8efa82456f5e8d8e9957ba2950
 ```

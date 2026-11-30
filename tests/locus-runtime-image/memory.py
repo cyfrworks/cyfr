@@ -405,7 +405,7 @@ def fresh_groups(stack):
 
 def mint(plane, stack, ref, component, document, athanor_id, timeout_ms, **options):
     """An attempt of reagent `ref` whose call document is `document`, as the control plane mints one."""
-    return plane.mint(stack.boot, "reagent", ref, component, document, athanor_id, timeout_ms, **options)
+    return plane.mint(stack.boot, ref, component, document, athanor_id, timeout_ms, **options)
 
 
 class Children:
