@@ -8,6 +8,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -657,4 +658,28 @@ func TestASecondTakeWaitingForAUidLeavesTheFirstsWaitAndBothAreAnswered(t *testi
 		}
 		_, _ = p.answer(first)
 	})
+}
+
+// As many athanors as the pool has uids, each running again and again, keep
+// their own runners: the warm floor's refill takes no kept runner's uid, so a
+// runner is spawned once for each athanor and never again.
+func TestAsManyAthanorsAsUidsEachRunningAgainKeepTheirRunnersAndNoneIsSpawnedAgain(t *testing.T) {
+	k := newPoolKeeper(t)
+	k.uids = 4
+	p := startPool(t, k)
+	athanors := []string{"ath_1", "ath_2", "ath_3", "ath_4"}
+	own := map[string]*Handle{}
+	for round := range 6 {
+		for _, athanor := range athanors {
+			execution := fmt.Sprintf("exec_%s_%d", athanor, round)
+			h := p.take(athanor, execution)
+			if before, ok := own[athanor]; ok && h != before {
+				t.Errorf("round %d: %s's take got another runner than its own", round, athanor)
+			}
+			own[athanor] = h
+			p.complete(h, execution, true)
+			_ = p.pool.Status()
+		}
+	}
+	equal(t, "the spawns asked for 4 athanors running 6 times each on 4 uids", len(k.spawned()), 4)
 }
