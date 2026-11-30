@@ -338,8 +338,8 @@ def test_kept_spaces(stack, run_kept, sessions, uid):
     home, terminal or group, read their own cap and can mount nothing, while two terminals of the folder are open."""
     first, second = sessions
     expect(run_kept(first, ["sh", "-c", "echo first > /tmp/mine"])["status"] == 0, "the first session writes its /tmp")
-    seen = run_kept(second, ["cat", "/tmp/mine"])
-    expect(seen["status"] != 0 and not seen["stdout"], "the second session's /tmp is its own", seen)
+    seen = run_kept(second, ["sh", "-c", "test -e /tmp/mine && echo present || echo absent"])
+    expect(seen["status"] == 0 and seen["stdout"].strip() == "absent", "the second session's /tmp is its own", seen)
     listed = run_kept(second, ["sh", "-c", "for p in /proc/[0-9]*; do cat $p/cmdline | tr '\\0' ' '; echo; done"])
     expect([line.strip() for line in listed["stdout"].splitlines()].count(PROBE) == 1,
            "the second session lists its own program alone", listed)
@@ -350,13 +350,17 @@ def test_kept_spaces(stack, run_kept, sessions, uid):
         expect(own["stdout"].strip() == "own" or killed["stdout"].strip() == "unsignalled",
                f"the second session signals no process of the first, pid {p['pid']} as the container numbers it", killed)
     views = run_kept(second, ["sh", "-c", f"ls -A {KEPT_ROOT}; echo pts:$(ls -A /dev/pts); "
-                                          "echo groups:$(find /sys/fs/cgroup -mindepth 1 -type d | wc -l); "
+                                          "find /sys/fs/cgroup -mindepth 1 -type d > /tmp/groups "
+                                          "&& echo groups:$(wc -l < /tmp/groups) || echo groups:unread; "
                                           "echo cap:$(cat /sys/fs/cgroup/memory.max); "
+                                          "command -v mount > /dev/null || echo no-mount; "
                                           "mount -t tmpfs none /tmp 2>/dev/null && echo mounted || echo unmounted; "
+                                          "command -v unshare > /dev/null || echo no-unshare; "
                                           "unshare -m true 2>/dev/null && echo unshared || echo kept"])
     lines = views["stdout"].splitlines()
-    expect(lines[0] == disk_of(KEPT_OWNER).rsplit("/", 1)[1] and "pts:ptmx" in lines and "groups:0" in lines
-           and "unmounted" in lines and "kept" in lines,
+    expect(views["status"] == 0 and lines[0] == disk_of(KEPT_OWNER).rsplit("/", 1)[1] and "pts:ptmx" in lines
+           and "groups:0" in lines and "unmounted" in lines and "kept" in lines
+           and "no-mount" not in lines and "no-unshare" not in lines,
            "the second session sees the path to its own disk alone, no other terminal or group, and mounts nothing",
            views)
     cap = next((l.split(":", 1)[1] for l in lines if l.startswith("cap:")), "")
@@ -431,8 +435,10 @@ def test_guard_death(image):
         c.tool(owner, "probe__spawn_daemon")
         who = c.tool(owner, "probe__whoami")
         eventually(lambda: stack.outside(who, DAEMON), "the session's daemon to start")
-        control = stack.guard_exec("for p in /proc/[0-9]*; do grep -qa guard-control $p/cmdline 2>/dev/null && echo ${p#/proc/}; done")
-        pids = control.stdout.split()
+        # The probing shell's own command line names guard-control too: it is skipped by its pid.
+        control = stack.guard_exec('for p in /proc/[0-9]*; do [ "${p#/proc/}" = "$$" ] && continue; '
+                                   'grep -qa guard-control $p/cmdline 2>/dev/null && echo ${p#/proc/}; done; true')
+        pids = imagesuite.read_output(control, "the guard's process scan").split()
         expect(pids, "the guard's control runs", control.stdout + control.stderr)
         restarts = stack.inspect(stack.container)["RestartCount"]
         killed = time.monotonic()
@@ -524,8 +530,10 @@ def main():
         fds = inspect_pid(stack, image, f"ls -l /proc/{keeper['pid']}/fd")
         sockets = re.findall(r"socket:\[(\d+)\]", fds.stdout)
         expect(sockets, "cyfr-locus holds its channel socket", fds.stdout + fds.stderr)
-        inet = inspect_pid(stack, image, f"cat /proc/{keeper['pid']}/net/tcp /proc/{keeper['pid']}/net/tcp6 "
-                                         f"/proc/{keeper['pid']}/net/udp /proc/{keeper['pid']}/net/udp6 2>/dev/null").stdout
+        inet = imagesuite.read_output(inspect_pid(stack, image, f"cat /proc/{keeper['pid']}/net/tcp "
+                                                              f"/proc/{keeper['pid']}/net/tcp6 /proc/{keeper['pid']}/net/udp "
+                                                              f"/proc/{keeper['pid']}/net/udp6"),
+                                      "cyfr-locus's inet socket tables")
         unix = inspect_pid(stack, image, f"cat /proc/{keeper['pid']}/net/unix").stdout
         for inode in sockets:
             expect(not re.search(rf"\b{inode}\b", inet) and re.search(rf"\b{inode}\b", unix),
@@ -560,7 +568,9 @@ def main():
                                      "core": {"soft": "1", "hard": "1"},
                                      "fsize": {"soft": "268435456", "hard": "268435456"}},
                    f"{name} runs under the keeper's resource limits", who["limits"])
-            for p in stack.under_uid(who["uid"]):
+            held = stack.under_uid(who["uid"])
+            expect(held, f"{name}'s processes are listed", who["uid"])
+            for p in held:
                 expect(p["cap_eff"] == NO_CAPS and p["no_new_privs"], f"{name}'s process {p['pid']} holds no capability", p)
 
         # The release holds the key in its environment (every signed answer

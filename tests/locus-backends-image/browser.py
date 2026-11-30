@@ -638,6 +638,15 @@ def net_log(text):
     sys.exit(f"FAIL: Chrome's network log is no log: {len(raw)} bytes, beginning {raw[:80]!r}")
 
 
+def net_events(log):
+    """The events of a network log (`net_log`), required: a log that holds none shows nothing leaving, so it is no
+    reading of what did."""
+    events = log.get("events")
+    if not isinstance(events, list) or not events:
+        sys.exit(f"FAIL: Chrome's network log holds no event: {json.dumps(log)[:200]}")
+    return events
+
+
 def check_net_log():
     """`net_log` reads a closed log and one cut after an event, and says of any other text its length and start."""
     closed = '{"constants": {}, "events": [{"type": 1}]}'
@@ -652,6 +661,11 @@ def check_net_log():
         except SystemExit as failed:
             if str(failed.code) != f"FAIL: Chrome's network log is no log: {says}":
                 wrong[name] = str(failed.code)
+    try:
+        wrong["no event"] = net_events(net_log('{"constants": {}, "events": []}'))
+    except SystemExit as failed:
+        if not str(failed.code).startswith("FAIL: Chrome's network log holds no event: "):
+            wrong["no event"] = str(failed.code)
     if wrong:
         sys.exit("FAIL: browser.py does not read a network log, or say what is none, as it should\n"
                  + json.dumps(wrong, indent=2))
@@ -665,7 +679,7 @@ def net_log_leaving(text):
     log = net_log(text)
     names = {number: name for name, number in log["constants"]["logEventTypes"].items()}
     found = set()
-    for event in log.get("events", []):
+    for event in net_events(log):
         kind, params = names.get(event.get("type")), event.get("params") or {}
         if kind == "URL_REQUEST_START_JOB" and "url" in params:
             found.add(("url", params["url"]))
@@ -869,7 +883,7 @@ def net_log_of_pages(text):
     log = net_log(text)
     names = {number: name for name, number in log["constants"]["logEventTypes"].items()}
     left, urls, asked, udp = set(), set(), set(), set()
-    for event in log.get("events", []):
+    for event in net_events(log):
         kind, params = names.get(event.get("type")), event.get("params") or {}
         if kind in ("HOST_RESOLVER_MANAGER_JOB", "HOST_RESOLVER_DNS_TASK", "HOST_RESOLVER_SYSTEM_TASK", "DNS_TRANSACTION",
                     "DNS_TRANSACTION_QUERY", "TCP_CONNECT", "TCP_CONNECT_ATTEMPT", "QUIC_SESSION"):
@@ -1039,7 +1053,7 @@ def request_headers(text, marker):
     `marker` in its path."""
     log = net_log(text)
     sent = []
-    for event in log.get("events", []):
+    for event in net_events(log):
         headers = (event.get("params") or {}).get("headers")
         if isinstance(headers, dict):
             headers = [f"{name}: {value}" for name, value in headers.items()]
@@ -1247,7 +1261,8 @@ def pages(stack, c, uid):
     expect(isinstance(out["worker"], dict) and out["worker"]["get"] == "200 export const v = 42;"
            and out["worker"]["post"] == "rejected TypeError" and "worker" not in senders,
            "proof: a dedicated worker is delivered its window's files and makes no call", out)
-    expect("shared" not in senders, "a shared worker makes no call", [seen, out])
+    expect(isinstance(out["shared"], dict) and "post" in out["shared"] and "shared" not in senders,
+           "a shared worker runs, tries its call, and makes none", [seen, out])
     expect("sandboxed" not in senders and out["sandboxed"] == "rejected TypeError",
            "a call from a sandboxed frame of a put's file, which calls as an opaque origin, is not passed up, and fails",
            [seen, out])

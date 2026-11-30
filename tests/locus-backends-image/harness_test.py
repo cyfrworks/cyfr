@@ -32,6 +32,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import e2e  # noqa: E402
+import egress  # noqa: E402
 import harness  # noqa: E402
 import isolation  # noqa: E402
 import imagesuite  # noqa: E402
@@ -103,6 +104,73 @@ class Processes(Stub):
         self.assertEqual(self.container(stdout=PROCESS_LINE).processes(), [{
             "pid": 4242, "sid": 4000, "uids": [1001] * 4, "cap_eff": "00000000000000e0", "cap_prm": "00000000000000e0",
             "cap_bnd": "00000000000000e0", "no_new_privs": False, "cmd": "beam.smp -- backend"}])
+
+
+    def test_a_process_whose_session_did_not_read_fails_the_listing(self):
+        with self.assertRaises(SystemExit) as failed:
+            self.container(stdout=PROCESS_LINE.replace("4242|4000|", "4242||")).processes()
+        self.assertIn("the session of process 4242 was not read", str(failed.exception.code))
+
+
+class Outside(Stub):
+    """The process of a space, found by the observer's scan of pid namespaces beside the listing."""
+
+    def observed(self, scan):
+        def fake(*args, check=True, **_kw):
+            if "--privileged" in args:
+                return scan
+            return subprocess.CompletedProcess(args, 0, PROCESS_LINE, "")
+        for module in (harness, imagesuite):
+            patch = mock.patch.object(module, "run", fake)
+            patch.start()
+            self.addCleanup(patch.stop)
+        observed = harness.Stack.__new__(harness.Stack)
+        observed.container = CONTAINER
+        return observed
+
+    def test_a_failed_scan_fails_and_is_not_read_as_no_process(self):
+        with self.assertRaises(SystemExit) as failed:
+            self.observed(subprocess.CompletedProcess([], 1, "", OTHER)).outside({"pidns": "pid:[4026531836]"})
+        self.assertIn("the scan for the space's pid namespace", str(failed.exception.code))
+
+    def test_the_process_the_scan_found_is_the_control(self):
+        found = self.observed(subprocess.CompletedProcess([], 0, "4242\n", "")).outside({"pidns": "pid:[4026531836]"})
+        self.assertEqual(found["pid"], 4242)
+
+
+class GuardReads(unittest.TestCase):
+    """The egress suite's reads of the guard: its routes, its connection table and a space's own address."""
+
+    def guard(self, status, stdout):
+        return mock.Mock(guard_exec=lambda _script: subprocess.CompletedProcess([], status, stdout, "daemon error"))
+
+    def test_a_failed_read_of_the_routes_fails_them(self):
+        with self.assertRaises(SystemExit):
+            egress.routes(self.guard(1, ""))
+
+    def test_the_routes_that_were_read_are_the_control(self):
+        self.assertEqual(egress.routes(self.guard(0, "== sp3\n-A CYFR_GUARD_R3 -j REJECT\n")),
+                         {"sp3": ["-A CYFR_GUARD_R3 -j REJECT"]})
+
+    def test_a_failed_read_of_the_connection_table_is_no_kernel_without_one(self):
+        with self.assertRaises(SystemExit):
+            egress.connections_of(self.guard(1, ""), "10.200.0.2")
+        with self.assertRaises(SystemExit):
+            egress.connections_of(self.guard(0, ""), "10.200.0.2")
+
+    def test_the_connection_table_that_was_read_is_the_control(self):
+        self.assertIsNone(egress.connections_of(self.guard(0, "absent\n"), "10.200.0.2"))
+        entry = "ipv4 2 udp 17 29 src=10.200.0.2 dst=1.1.1.1 sport=40000 dport=53"
+        self.assertEqual(egress.connections_of(self.guard(0, f"present\n{entry}\n"), "10.200.0.2"), [entry])
+        self.assertEqual(egress.connections_of(self.guard(0, "present\n"), "10.200.0.2"), [])
+
+    def test_an_address_the_space_did_not_print_fails(self):
+        for printed in ("", "\n", "undefined\n"):
+            with self.subTest(printed=printed), mock.patch.object(egress, "run_in", lambda *_a, **_kw: {"stdout": printed}):
+                with self.assertRaises(SystemExit):
+                    egress.inner_address(None, egress.OPEN)
+        with mock.patch.object(egress, "run_in", lambda *_a, **_kw: {"stdout": "10.200.0.2\n"}):
+            self.assertEqual(egress.inner_address(None, egress.OPEN), "10.200.0.2")
 
 
 class HomeProbe(Stub):

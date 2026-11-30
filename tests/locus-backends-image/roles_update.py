@@ -91,9 +91,11 @@ def opens_on_the_disk(c, stack, uid, what, holds):
     """The row opens on its person's disk, under the disk's uid, never the home of before's, holding `holds`; the
     folder of before is as it was. Answers the disk's uid."""
     seen = whoami(c, OWNER, home_id=HOME)
-    read = sh(c, OWNER, 'cat "$HOME/before.txt" 2>/dev/null; cat "$HOME/after.txt" 2>/dev/null; true', home_id=HOME)
+    # An absent file is read as absent by its test; a file there that does not read says so.
+    read = sh(c, OWNER, 'for f in before.txt after.txt; do if [ -e "$HOME/$f" ]; then cat "$HOME/$f" || echo "unread $f"; '
+                        'fi; done; echo end', home_id=HOME)
     expect(KEPT_FIRST <= seen["uid"] <= KEPT_LAST and seen["uid"] != uid and seen["home"] == home_of(OWNER, HOME)
-           and read["stdout"] == holds,
+           and read["status"] == 0 and read["stdout"] == holds + "end\n",
            f"{what}: the row opens on its person's disk under a uid not the home of before's {uid}", [seen, read])
     before = stack.observe(f'stat -c %u {KEPT_ROOT}/{HOME} && cat {KEPT_ROOT}/{HOME}/before.txt')
     expect(before.stdout == f"{uid}\nmade-before\n",

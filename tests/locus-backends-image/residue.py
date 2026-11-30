@@ -130,8 +130,9 @@ def main():
         }, "outside its home a program writes only its space's own /tmp, /var/tmp, /dev/shm and /run", planted)
         for kind in IPC:
             expect(planted[kind] == "ok", f"the backend leaves a {kind} object", planted)
+        # touch's own failure is status 1; a touch that never ran is not the mount's absence.
         mounted = c.tool(owner_of("first"), "probe__run", {"argv": ["touch", MOUNT_QUEUE]})
-        expect(mounted["status"] != 0, "the container's mqueue mount is not in the backend's space", mounted)
+        expect(mounted["status"] == 1, "the container's mqueue mount is not in the backend's space", mounted)
 
         # The objects are its space's: the backend finds them, in an IPC
         # namespace that is not the container's, and the container's own
@@ -148,6 +149,8 @@ def main():
                "the container's own namespace holds none of the space's IPC objects", held)
         expect(held == [first["home"]], "outside its space the kernel holds for the uid its home alone", held)
 
+        expect(leader[0]["pid"] in [int(pid) for pid in namespace_holders(stack, space)],
+               "the scan for the space's holders finds the backend holding it", namespace_holders(stack, space))
         status, _answer, _ = c.release([owner_of("first")])
         expect(status == 200, "the first owner is released")
         eventually(lambda: not stack.under_uid(UID), f"no process of uid {UID}")

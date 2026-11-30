@@ -219,7 +219,11 @@ def main():
         expect((status, held.get("state")) == (200, "missing"),
                "another person's hold of the same digest finds nothing of theirs", held)
         status, answer = c.open(OTHER, "probe", key="a", home_id=OTHER_HOME, lifetime=lifetime, packs=digest)
-        expect(status != 200, "another person's open naming a generation they never put is refused", answer)
+        expect(status != 200 and isinstance(answer, dict) and answer.get("error") in STATUSES
+               and (status, answer) == refusal(answer["error"]),
+               "another person's open naming a generation they never put is refused by the role", answer)
+        print(f"packs: another person's open of a generation they never put is refused {status} {answer['error']}",
+              flush=True)
         theirs = c.mcp(OTHER, "probe", key="b", home_id=OTHER_HOME)
         seen = run_in(theirs, "ls /run/cyfr/scrolls 2>&1; ls -A " + KEPT_ROOT + " 2>&1; echo done")
         expect("pstack" not in seen["stdout"] and "No such file or directory" in seen["stdout"]
@@ -239,7 +243,11 @@ def main():
         expect((status, held.get("state")) == (200, "missing"),
                "holding a generation of their own, the other person finds nothing of this person's digest", held)
         status, answer = c.open(OTHER, "probe", key="d", home_id=OTHER_HOME, lifetime=lifetime, packs=digest)
-        expect(status != 200, "the other person's open naming this person's digest is refused", answer)
+        expect(status != 200 and isinstance(answer, dict) and answer.get("error") in STATUSES
+               and (status, answer) == refusal(answer["error"]),
+               "the other person's open naming this person's digest is refused by the role", answer)
+        print(f"packs: the other person's open of this person's digest is refused {status} {answer['error']}",
+              flush=True)
         mine = run_in(second, "cat /run/cyfr/scrolls/pstack/skills/poteto-mode/SKILL.md")
         expect(mine["stdout"] == FILES["pstack/skills/poteto-mode/SKILL.md"][0].decode(),
                "this person's session still reads their own packs", mine)

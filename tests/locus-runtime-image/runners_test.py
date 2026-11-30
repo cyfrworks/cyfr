@@ -87,5 +87,26 @@ class NoRoute(unittest.TestCase):
         self.assertIn("a runner is listed", str(failed.exception.code))
 
 
+
+class Since(unittest.TestCase):
+    """What reached the control plane for an execution after a time: its own calls and every refusal the header alone
+    decided, which names no execution."""
+
+    def plane(self, *requests):
+        return types.SimpleNamespace(seen=lambda op=None, execution_id=None: list(requests))
+
+    def test_a_refusal_of_no_execution_after_the_time_is_seen(self):
+        refused = {"t": 2, "op": "fetch_artifact", "refused": "bad_mac"}
+        self.assertEqual(runners.since(STACK, self.plane(refused), "exec_1", 1), [refused])
+
+    def test_the_executions_own_calls_after_the_time_and_no_others(self):
+        own = {"t": 2, "op": "fetch_artifact", "execution_id": "exec_1"}
+        self.assertEqual(runners.since(STACK, self.plane(
+            {"t": 0, "op": "fetch_artifact", "refused": "bad_mac"}, own,
+            {"t": 2, "op": "fetch_artifact", "execution_id": "exec_2"},
+            {"t": 2, "op": "fetch_artifact", "refused": "unsealable", "execution_id": "exec_2"},
+            {"t": 2, "op": "report_events", "report": {}}), "exec_1", 1), [own])
+
+
 if __name__ == "__main__":
     unittest.main()

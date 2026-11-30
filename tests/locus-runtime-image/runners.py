@@ -377,7 +377,11 @@ def exit_reports(plane, attempt, timeout):
 
 
 def since(stack, plane, execution_id, t):
-    return [r for r in plane.seen(None, execution_id) if r["t"] > t]
+    """What reached the control plane after `t` for `execution_id`, and every refusal after `t` recorded with no
+    execution, which the header alone decided before the body naming it was read: an absence of the execution's
+    calls is no absence while a refusal could be one of them."""
+    return [r for r in plane.seen() if r["t"] > t
+            and (r.get("execution_id") == execution_id or ("refused" in r and "execution_id" not in r))]
 
 
 class Origin:
@@ -925,8 +929,12 @@ def test_service_bound(stack, plane):
         sampler.stop()
         origin.stop()
 
-    before = [s["current"] for s in sampler.samples if s["t"] < released and s["current"] is not None]
-    after = [s["current"] for s in sampler.samples if s["t"] >= released and s["current"] is not None]
+    # The service's group stands throughout, so every sample of it read: an unread one could hide its peak.
+    unread = [s for s in sampler.samples if s["current"] is None]
+    expect(not unread, f"every sample of the service's group read ({len(unread)} of {len(sampler.samples)} did not)",
+           unread[:5])
+    before = [s["current"] for s in sampler.samples if s["t"] < released]
+    after = [s["current"] for s in sampler.samples if s["t"] >= released]
     expect(before and after, f"the service's group was read before the release ({len(before)} samples) and after it "
            f"({len(after)})")
     idle, peak = max(before), max(after)
@@ -1033,6 +1041,9 @@ def test_sibling_survives(stack, plane):
 # least a runner of two must.
 PROCESSORS_WINDOW_S = 3.0
 ONE_PROCESSOR_MOST = 1.05
+# Two children spinning in one processor's group fill it: main's runs read 1.000 to 1.001 of it. Below three
+# quarters of it, as TWO_PROCESSORS_LEAST is of two, they did not both spin.
+ONE_PROCESSOR_LEAST = 0.75
 TWO_PROCESSORS_LEAST = 1.5
 
 
@@ -1107,7 +1118,7 @@ def test_runner_processors(stack, plane, processors):
           f"its group's memory.peak {before['peak']} bytes fresh ({memory.mib(before['peak'])}) and {during['peak']} "
           f"({memory.mib(during['peak'])}) with both children; {host_load()}", flush=True)
     if processors == 1:
-        expect(cpu["share"] <= ONE_PROCESSOR_MOST,
+        expect(ONE_PROCESSOR_LEAST < cpu["share"] <= ONE_PROCESSOR_MOST,
                f"{label}: the two children shared one processor ({cpu['share']:.3f} of one over {cpu['wall_s']:.2f} s)",
                {**cpu, **host_load()})
     else:
@@ -1129,7 +1140,14 @@ def test_service_death(stack, plane):
     attempt = plane.mint(stack.boot, "reagent", REFS["spin"], WASM["spin"], {"spin": True}, "ath_death", 30_000)
     expect(stack.start(attempt)[1] == {"v": 3, "ok": True}, "a guest with a long deadline starts")
     runner = attached_runner(stack, plane, attempt)
-    others = [r for r in stack.runner_processes() if r["runner"] != runner["runner"]]
+
+    # The runners checked are every runner the status counts: a listing short of one would leave it unchecked.
+    def listed_whole():
+        listed, counts = stack.runner_processes(), stack.runners()
+        return listed if counts is not None and len(listed) == sum(counts.values()) else None
+    listed = wait_until(listed_whole, BOOT_S, "the runner listing to hold every runner the status counts")
+    expect(any(r["runner"] == runner["runner"] for r in listed), "the busy runner is listed", listed)
+    others = [r for r in listed if r["runner"] != runner["runner"]]
     old_boot, old_homes = stack.boot, stack.homes()
     state = stack.container_state()
     role = stack.service_pid()

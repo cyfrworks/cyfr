@@ -214,7 +214,8 @@ def main():
         expect(theirs["uid"] != a["uid"] and KEPT_FIRST <= theirs["uid"] <= KEPT_LAST
                and theirs["home"] == home_of(NEIGHBOUR, THEIRS),
                "another person's kept program runs on a disk of their own, under another uid", [a, theirs])
-        apart_from = sh(c, NEIGHBOUR, f'command -v their-tool || echo none; ls -A /work | wc -l; '
+        apart_from = sh(c, NEIGHBOUR, f'command -v their-tool || echo none; '
+                                      f'if w=$(ls -A /work); then printf "%s" "$w" | grep -c .; else echo unread; fi; '
                                       f'for p in "{a["home"]}/kept.txt" "{disk_of(OWNER)}/work" "{KEPT_ROOT}/.disks"; do '
                                       f'cat "$p" >/dev/null 2>&1 || ls "$p" >/dev/null 2>&1 && echo "reached $p" || echo "no $p"; done',
                         program="kept", key="t", home_id=THEIRS)
@@ -306,7 +307,7 @@ def main():
         expect(not c.program(OWNER, "capped")["over_cap"], "a reset home is no longer over its cap")
         after = whoami(c, OWNER, "capped", home_id=CAPPED)
         listing = sh(c, OWNER, 'ls -A "$HOME"', program="capped", home_id=CAPPED)
-        expect(after["uid"] == capped["uid"] and "big" not in listing["stdout"].split(),
+        expect(after["uid"] == capped["uid"] and listing["status"] == 0 and "big" not in listing["stdout"].split(),
                "after a reset the home opens again, empty of what it held, under the same uid", [after, listing])
 
         # ————— a sign-in on a pseudo-terminal —————
@@ -363,7 +364,8 @@ def main():
             status, retired, _ = c.home(OWNER["athanor"], row, "retire")
             expect((status, retired["state"]) == (200, "absent"), f"{row}'s home is retired", retired)
         eventually(lambda: not stack.under_uid(a["uid"]), f"no process of uid {a['uid']} once every row is retired")
-        expect(stack.observe(f"test -d {disk_of(OWNER)}/work && ls -A {disk_of(OWNER)}/programs | wc -l").stdout
+        expect(stack.observe(f"test -d {disk_of(OWNER)}/work && p=$(ls -A {disk_of(OWNER)}/programs) "
+                             f"&& printf '%s' \"$p\" | grep -c .").stdout
                == "0\n", "the disk holds no home and keeps its work folder")
         # The service's sweep runs every second and the keeper's sweeper with it: a few of them pass.
         time.sleep(3)  # sleep-ok: the sweeps tick each second, and nothing observable says one has passed

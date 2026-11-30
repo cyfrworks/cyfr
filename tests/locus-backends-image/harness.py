@@ -1251,7 +1251,8 @@ class Stack(imagesuite.Stack):
         for line in listing(self.exec(script, target=target), "the process listing").splitlines():
             pid, sid, uids, eff, prm, bnd, nnp, cmd = line.split("|", 7)
             if uids:
-                out.append({"pid": int(pid), "sid": int(sid or 0), "uids": [int(u) for u in uids.split(",")],
+                sid = imagesuite.required(sid, r"[0-9]+", f"the session of process {pid}").group(0)
+                out.append({"pid": int(pid), "sid": int(sid), "uids": [int(u) for u in uids.split(",")],
                             "cap_eff": eff, "cap_prm": prm, "cap_bnd": bnd, "no_new_privs": nnp == "1",
                             "cmd": cmd.strip()})
         return out
@@ -1265,8 +1266,8 @@ class Stack(imagesuite.Stack):
         the space by its pid namespace, which the observer reads."""
         script = (f"for d in /proc/[0-9]*; do [ \"$(readlink $d/ns/pid 2>/dev/null)\" = '{who['pidns']}' ] && "
                   f"[ \"$(tr '\\0' ' ' < $d/cmdline 2>/dev/null | sed 's/ $//')\" = '{cmd}' ] && echo ${{d#/proc/}}; done; true")
-        found = run("docker", "exec", "--privileged", "-u", "0", target or self.container, "sh", "-c", script,
-                    check=False).stdout.split()
+        found = listing(run("docker", "exec", "--privileged", "-u", "0", target or self.container, "sh", "-c", script,
+                            check=False), "the scan for the space's pid namespace").split()
         procs = {p["pid"]: p for p in self.processes(target)}
         matched = [procs[int(pid)] for pid in found if int(pid) in procs]
         return matched[0] if len(matched) == 1 else None

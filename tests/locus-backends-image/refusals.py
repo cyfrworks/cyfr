@@ -169,7 +169,8 @@ def main():
         run("docker", "restart", stack.container)
         base = stack.published()
         status, answer, new_boot, _ = c.resend(captured, base)
-        expect((status, answer) == refusal("stale_boot") and new_boot != old_boot,
+        expect((status, answer) == refusal("stale_boot") and new_boot is not None and old_boot is not None
+               and new_boot != old_boot,
                "a captured session message sent again after the restart is stale_boot", answer)
         signed_at = int(captured.headers[AUTH_HEADER].split(" ts=")[1].split(" ")[0])
         expect(now_ms() - signed_at < WINDOW_MS, "the resend fell inside the window, so its refusal is the lifetime's")

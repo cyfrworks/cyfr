@@ -407,6 +407,12 @@ class SuiteObservations(unittest.TestCase):
     def test_runtime_memory_cgroup_reads(self):
         self.run_entry("locus-runtime-image", "memory_test.py")
 
+    def test_runtime_runner_observations(self):
+        self.run_entry("locus-runtime-image", "runners_test.py")
+
+    def test_backends_roles_observations(self):
+        self.run_entry("locus-backends-image", "roles_test.py")
+
 
 # Every `.stdout` taken straight from an exec or guard_exec result in the
 # suites, outside their read helpers, by the suite's file and the function
