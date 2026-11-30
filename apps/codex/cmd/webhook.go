@@ -11,7 +11,6 @@ import (
 	"github.com/cyfr/codex/internal/ops"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/cyfr/codex/internal/output"
@@ -27,12 +26,13 @@ func init() {
 	webhookCmd.AddCommand(webhookRevokeCmd)
 	webhookCmd.AddCommand(webhookRotateCmd)
 
-	webhookUpdateCmd.Flags().String("target", "", "New target component reference")
+	webhookUpdateCmd.Flags().String("target", "", "The reagent a delivery calls, by its reference")
+	webhookUpdateCmd.Flags().String("function", "", "The reagent's function a delivery calls (api#on-push)")
 	webhookUpdateCmd.Flags().String("signature-header", "", "New signature header")
 	webhookUpdateCmd.Flags().String("rate-limit", "", "New rate limit")
 	webhookUpdateCmd.Flags().String("description", "", "New description")
-	webhookUpdateCmd.Flags().String("input", "", "New input template (inline JSON object)")
-	webhookUpdateCmd.Flags().String("input-file", "", "Path to JSON file with new input template")
+	webhookUpdateCmd.Flags().String("args", "", "The function's arguments every delivery passes (a JSON object)")
+	webhookUpdateCmd.Flags().String("args-file", "", "A JSON file holding those arguments")
 }
 
 var webhookCmd = &cobra.Command{
@@ -43,16 +43,17 @@ var webhookCmd = &cobra.Command{
 
 Each webhook is a stable URL at /hooks/<slug> that verifies an HMAC-SHA256
 signature against a stored secret, answers as soon as it accepts the
-delivery, and then runs a target component: the answer does not say how
-the run ends. The webhook can carry a static "input_template" (JSON object)
-that gets merged into the invocation payload alongside the request envelope
-(headers, body, metadata) under the reserved key '_webhook'.`,
+delivery, and then calls one function of a reagent: the answer does not say
+how the run ends. The webhook can carry arguments every delivery passes
+(args_template, a JSON object by parameter name); a function with a
+parameter named webhook receives the delivery there: its headers, body and
+metadata.`,
 }
 
 var webhookGetCmd = &cobra.Command{
 	Use:     "get <name>",
 	Short:   "Get webhook info",
-	Long:    "Show metadata for a webhook including target component, the headers it reads (signature, and the timestamp and idempotency headers when set), and input template. The HMAC secret is never returned.",
+	Long:    "Show a webhook: the reagent and function it calls, the headers it reads (signature, and the timestamp and idempotency headers when set), and the arguments every delivery passes. The HMAC secret is never returned.",
 	Example: "  cyfr webhook get github-push",
 	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -73,7 +74,7 @@ var webhookGetCmd = &cobra.Command{
 var webhookListCmd = &cobra.Command{
 	Use:     "list",
 	Short:   "List all webhooks",
-	Long:    "List all webhooks with their names, target components, and URLs. HMAC secrets are never shown.",
+	Long:    "List all webhooks with their names, the reagent each calls, and URLs. HMAC secrets are never shown.",
 	Example: "  cyfr webhook list",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
@@ -93,12 +94,12 @@ var webhookListCmd = &cobra.Command{
 var webhookUpdateCmd = &cobra.Command{
 	Use:   "update <name>",
 	Short: "Update a webhook (no secret rotation)",
-	Long: `Update mutable fields on a webhook: target component, signature header,
-input template, description, or rate limit. The HMAC secret is unchanged —
-use 'cyfr webhook rotate' to replace it. The grant a webhook runs under is
-changed on CYFR's Webhooks page.`,
-	Example: `  cyfr webhook update github-push --target f:local.new-handler
-  cyfr webhook update slack-alerts --input '{"channel":"on-call"}'`,
+	Long: `Update mutable fields on a webhook: the reagent and function it calls, the
+arguments every delivery passes, signature header, description, or rate limit.
+The HMAC secret is unchanged — use 'cyfr webhook rotate' to replace it. The
+grant a webhook runs under is changed on CYFR's Webhooks page.`,
+	Example: `  cyfr webhook update github-push --target r:local.new-handler --function api#on-push
+  cyfr webhook update slack-alerts --args '{"channel":"on-call"}'`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		name := args[0]
@@ -107,6 +108,9 @@ changed on CYFR's Webhooks page.`,
 
 		if target, _ := cmd.Flags().GetString("target"); cmd.Flags().Changed("target") {
 			toolArgs.TargetRef = ops.Value(target)
+		}
+		if function, _ := cmd.Flags().GetString("function"); cmd.Flags().Changed("function") {
+			toolArgs.Function = ops.Value(function)
 		}
 		if sigHeader, _ := cmd.Flags().GetString("signature-header"); cmd.Flags().Changed("signature-header") {
 			toolArgs.SignatureHeader = ops.Value(sigHeader)
@@ -118,21 +122,19 @@ changed on CYFR's Webhooks page.`,
 			toolArgs.Description = ops.Value(description)
 		}
 
-		inputJSON, _ := cmd.Flags().GetString("input")
-		inputFile, _ := cmd.Flags().GetString("input-file")
-		if inputJSON != "" || inputFile != "" {
-			parsed, err := parseInputTemplate(inputJSON, inputFile)
+		argsJSON, _ := cmd.Flags().GetString("args")
+		argsFile, _ := cmd.Flags().GetString("args-file")
+		if argsJSON != "" || argsFile != "" {
+			parsed, err := parseArgsTemplate(argsJSON, argsFile)
 			if err != nil {
-				return fmt.Errorf("Invalid input_template: %w", err)
+				return fmt.Errorf("Invalid args_template: %w", err)
 			}
-			if parsed != nil {
-				toolArgs.InputTemplate = ops.Value(parsed)
-			}
+			toolArgs.ArgsTemplate = ops.Value(parsed)
 		}
 
 		// Reject no-op updates client-side (server will too, but a clearer message helps).
-		if toolArgs.TargetRef.IsZero() && toolArgs.SignatureHeader.IsZero() && toolArgs.RateLimit.IsZero() && toolArgs.Description.IsZero() && toolArgs.InputTemplate.IsZero() {
-			return errors.New("No fields to update. Pass at least one of --target, --signature-header, --rate-limit, --description, --input, or --input-file.")
+		if toolArgs.TargetRef.IsZero() && toolArgs.Function.IsZero() && toolArgs.SignatureHeader.IsZero() && toolArgs.RateLimit.IsZero() && toolArgs.Description.IsZero() && toolArgs.ArgsTemplate.IsZero() {
+			return errors.New("No fields to update. Pass at least one of --target, --function, --signature-header, --rate-limit, --description, --args, or --args-file.")
 		}
 
 		client := newClient()
@@ -206,15 +208,16 @@ var webhookRotateCmd = &cobra.Command{
 // Helpers
 // ============================================================================
 
-// parseInputTemplate accepts either an inline JSON string (--input) or a
-// path to a JSON file (--input-file) and returns a validated map. Returns
-// nil if both inputs are empty.
-func parseInputTemplate(inline, file string) (map[string]any, error) {
+// parseArgsTemplate reads a webhook's arguments, inline (--args) or from a
+// file (--args-file), as a JSON object read strictly (jsonObject). It never
+// names webhook, the parameter a delivery fills. Answers nil when neither
+// is given.
+func parseArgsTemplate(inline, file string) (map[string]any, error) {
 	var raw []byte
 
 	switch {
 	case inline != "" && file != "":
-		return nil, fmt.Errorf("--input and --input-file are mutually exclusive")
+		return nil, fmt.Errorf("--args and --args-file are mutually exclusive")
 	case inline != "":
 		raw = []byte(inline)
 	case file != "":
@@ -227,24 +230,13 @@ func parseInputTemplate(inline, file string) (map[string]any, error) {
 		return nil, nil
 	}
 
-	if strings.TrimSpace(string(raw)) == "" || strings.TrimSpace(string(raw)) == "{}" {
-		return map[string]any{}, nil
+	obj, err := jsonObject(string(raw))
+	if err != nil {
+		return nil, err
 	}
-
-	var decoded any
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return nil, fmt.Errorf("not valid JSON: %w", err)
+	if _, exists := obj["webhook"]; exists {
+		return nil, fmt.Errorf("webhook is the parameter a delivery fills, never a template's")
 	}
-
-	obj, ok := decoded.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("must be a JSON object (not array or scalar)")
-	}
-
-	if _, exists := obj["_webhook"]; exists {
-		return nil, fmt.Errorf("reserved key '_webhook' is not allowed")
-	}
-
 	return obj, nil
 }
 
@@ -311,6 +303,9 @@ func renderWebhookDetail(result map[string]any) {
 	if v, ok := result["target_ref"].(string); ok && v != "" {
 		fmt.Printf("  Target:           %s\n", v)
 	}
+	if v, ok := result["function"].(string); ok && v != "" {
+		fmt.Printf("  Function:         %s\n", v)
+	}
 	if v, ok := result["signature_header"].(string); ok && v != "" {
 		fmt.Printf("  Signature header: %s\n", v)
 	}
@@ -332,9 +327,9 @@ func renderWebhookDetail(result map[string]any) {
 	if v, ok := result["rotated_at"].(string); ok && v != "" {
 		fmt.Printf("  Rotated:          %s\n", v)
 	}
-	if tmpl, ok := result["input_template"].(map[string]any); ok && len(tmpl) > 0 {
+	if tmpl, ok := result["args_template"].(map[string]any); ok && len(tmpl) > 0 {
 		raw, _ := json.MarshalIndent(tmpl, "    ", "  ")
-		fmt.Printf("  Input template:\n    %s\n", string(raw))
+		fmt.Printf("  Arguments:\n    %s\n", string(raw))
 	}
 }
 
@@ -346,7 +341,7 @@ func renderWebhookList(result map[string]any) {
 		return
 	}
 
-	headers := []string{"NAME", "TARGET", "URL", "CREATED"}
+	headers := []string{"NAME", "TARGET", "FUNCTION", "URL", "CREATED"}
 	rows := make([]map[string]string, 0, len(hooksAny))
 	for _, h := range hooksAny {
 		hook, ok := h.(map[string]any)
@@ -355,13 +350,15 @@ func renderWebhookList(result map[string]any) {
 		}
 		name, _ := hook["name"].(string)
 		target, _ := hook["target_ref"].(string)
+		function, _ := hook["function"].(string)
 		url, _ := hook["url"].(string)
 		created, _ := hook["created_at"].(string)
 		rows = append(rows, map[string]string{
-			"NAME":    name,
-			"TARGET":  target,
-			"URL":     url,
-			"CREATED": created,
+			"NAME":     name,
+			"TARGET":   target,
+			"FUNCTION": function,
+			"URL":      url,
+			"CREATED":  created,
 		})
 	}
 	output.Table(headers, rows)

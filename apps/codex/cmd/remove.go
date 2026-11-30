@@ -59,7 +59,7 @@ var removeCmd = &cobra.Command{
 			}
 		}
 
-		result, err := client.CallTool(cmd.Context(), ops.Component, ops.ComponentDeleteArgs{Reference: normalized})
+		result, err := client.CallTool(cmd.Context(), ops.Entry, ops.EntryDeleteArgs{Reference: normalized})
 		if err != nil {
 			return handleToolError(err, "Delete failed")
 		}

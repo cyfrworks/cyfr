@@ -13,6 +13,7 @@ import (
 )
 
 func init() {
+	listCmd.Flags().String("kind", "", "List one kind: r for reagents, t for tinctures")
 	rootCmd.AddCommand(listCmd)
 }
 
@@ -20,14 +21,18 @@ var listCmd = &cobra.Command{
 	Use:     "list",
 	Short:   "List installed entries",
 	GroupID: "entries",
-	Long:    "List the reagents and tinctures installed here, with each one's reference, kind and description.",
+	Long:    "List the reagents and tinctures installed here, with each one's reference, kind and description.\n\n" + ops.Glossary["reference"],
 	Example: `  cyfr list
+  cyfr list --kind r
   cyfr list --json`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		toolArgs := ops.ComponentListArgs{}
-		result, err := client.CallTool(cmd.Context(), ops.Component, toolArgs)
+		toolArgs := ops.EntryListArgs{}
+		if kind, _ := cmd.Flags().GetString("kind"); kind != "" {
+			toolArgs.Kind = ops.Value(kind)
+		}
+		result, err := client.CallTool(cmd.Context(), ops.Entry, toolArgs)
 		if err != nil {
 			return handleToolError(err, "List failed")
 		}

@@ -25,7 +25,7 @@ func TestRegistry_HasNoProbeAndNoClaim(t *testing.T) {
 	}
 }
 
-// `cyfr registry discover <namespace>` asks component.discover for that
+// `cyfr registry discover <namespace>` asks entry.discover for that
 // publisher's namespace alone.
 func TestRegistryDiscover_AsksByNamespace(t *testing.T) {
 	srv := newCLIServer(t, "", `{"entries":[],"total":0}`)
@@ -36,7 +36,7 @@ func TestRegistryDiscover_AsksByNamespace(t *testing.T) {
 	}
 
 	want := map[string]any{"action": "discover", "namespace": "alice"}
-	if name, args := srv.call(0); name != "component" || !reflect.DeepEqual(args, want) {
-		t.Errorf("expected component %v, got %s %v", want, name, args)
+	if name, args := srv.call(0); name != "entry" || !reflect.DeepEqual(args, want) {
+		t.Errorf("expected entry %v, got %s %v", want, name, args)
 	}
 }

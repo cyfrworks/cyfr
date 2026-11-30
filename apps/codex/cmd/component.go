@@ -20,6 +20,7 @@ import (
 
 func init() {
 	searchCmd.Flags().BoolVarP(&flagVersions, "versions", "v", false, "Show all available versions")
+	searchCmd.Flags().String("kind", "", "Search one kind: r for reagents, t for tinctures")
 	rootCmd.AddCommand(searchCmd)
 	inspectCmd.Flags().Bool("readme", false, "Include README.md content in output")
 	rootCmd.AddCommand(inspectCmd)
@@ -38,14 +39,19 @@ var searchCmd = &cobra.Command{
 	Use:     "search <query>",
 	Short:   "Search the Compendium and the registry",
 	GroupID: "entries",
-	Long:    "Search the entries installed here and on the registry by keyword, and list the matching references.",
+	Long:    "Search the entries installed here and on the registry by keyword, and list the matching references.\n\n" + ops.Glossary["reference"],
 	Example: `  cyfr search sentiment
+  cyfr search weather --kind t
   cyfr search supabase --versions
   cyfr search "http client" --json`,
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		result, err := client.CallTool(cmd.Context(), ops.Component, ops.ComponentSearchArgs{Query: ops.Value(strings.Join(args, " "))})
+		searchArgs := ops.EntrySearchArgs{Query: ops.Value(strings.Join(args, " "))}
+		if kind, _ := cmd.Flags().GetString("kind"); kind != "" {
+			searchArgs.Kind = ops.Value(kind)
+		}
+		result, err := client.CallTool(cmd.Context(), ops.Entry, searchArgs)
 		if err != nil {
 			return handleToolError(err, "Search failed")
 		}
@@ -180,11 +186,11 @@ var inspectCmd = &cobra.Command{
 			return err
 		}
 
-		callArgs := ops.ComponentInspectArgs{Reference: normalized}
+		callArgs := ops.EntryInspectArgs{Reference: normalized}
 		if includeReadme, _ := cmd.Flags().GetBool("readme"); cmd.Flags().Changed("readme") {
 			callArgs.IncludeReadme = ops.Value(includeReadme)
 		}
-		result, err := client.CallTool(cmd.Context(), ops.Component, callArgs)
+		result, err := client.CallTool(cmd.Context(), ops.Entry, callArgs)
 		if err != nil {
 			return handleToolError(err, "Inspect failed")
 		}
@@ -220,7 +226,7 @@ var pullCmd = &cobra.Command{
 		}
 		progressID := randomHex(8)
 
-		result, err := client.CallToolWithProgress(cmd.Context(), ops.Component, ops.ComponentPullArgs{Reference: normalized,
+		result, err := client.CallToolWithProgress(cmd.Context(), ops.Entry, ops.EntryPullArgs{Reference: normalized,
 			ProgressId: ops.Value(progressID)}, progressPrinter())
 		if err != nil {
 			return handleToolError(err, "Pull failed")
@@ -254,7 +260,7 @@ lockfile their build installs from.`,
   cyfr new tincture my-dashboard --template react`,
 	Args: cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		componentType, err := newKind(args[0])
+		kind, err := newKind(args[0])
 		if err != nil {
 			return err
 		}
@@ -262,7 +268,7 @@ lockfile their build installs from.`,
 		version, _ := cmd.Flags().GetString("version")
 		template, _ := cmd.Flags().GetString("template")
 
-		toolArgs := ops.ComponentCreateArgs{Type: componentType,
+		toolArgs := ops.EntryCreateArgs{Kind: kind,
 			Name:    name,
 			Version: ops.Value(version)}
 		if template != "" {
@@ -270,7 +276,7 @@ lockfile their build installs from.`,
 		}
 
 		client := newClient()
-		result, err := client.CallTool(cmd.Context(), ops.Component, toolArgs)
+		result, err := client.CallTool(cmd.Context(), ops.Entry, toolArgs)
 		if err != nil {
 			return handleToolError(err, "Scaffold failed")
 		}
@@ -321,7 +327,7 @@ Copies its source, manifest and built files. The entry must carry its source
 			return err
 		}
 
-		toolArgs := ops.ComponentForkArgs{Reference: normalized}
+		toolArgs := ops.EntryForkArgs{Reference: normalized}
 		if name, _ := cmd.Flags().GetString("name"); name != "" {
 			toolArgs.Name = ops.Value(name)
 		}
@@ -329,7 +335,7 @@ Copies its source, manifest and built files. The entry must carry its source
 			toolArgs.Version = ops.Value(version)
 		}
 
-		result, err := client.CallTool(cmd.Context(), ops.Component, toolArgs)
+		result, err := client.CallTool(cmd.Context(), ops.Entry, toolArgs)
 		if err != nil {
 			return handleToolError(err, "Fork failed")
 		}
@@ -382,7 +388,7 @@ var registryDiscoverCmd = &cobra.Command{
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := newClient()
-		result, err := client.CallTool(cmd.Context(), ops.Component, ops.ComponentDiscoverArgs{Namespace: ops.Value(args[0])})
+		result, err := client.CallTool(cmd.Context(), ops.Entry, ops.EntryDiscoverArgs{Namespace: ops.Value(args[0])})
 		if err != nil {
 			return handleToolError(err, "Discover failed")
 		}
@@ -546,11 +552,14 @@ func pluralize(word string, count int) string {
 	return word + "s"
 }
 
-// newKind is the kind cyfr new makes: reagent or tincture.
+// newKind is the letter of the kind cyfr new makes, named by its word:
+// reagent (r) or tincture (t).
 func newKind(word string) (string, error) {
 	switch word {
-	case "reagent", "tincture":
-		return word, nil
+	case "reagent":
+		return "r", nil
+	case "tincture":
+		return "t", nil
 	}
 	return "", fmt.Errorf("cyfr new makes a reagent or a tincture, not %q: cyfr new reagent <name> or cyfr new tincture <name>", word)
 }

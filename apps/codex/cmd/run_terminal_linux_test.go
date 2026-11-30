@@ -136,18 +136,18 @@ func TestRun_CtrlCDuringTheLookupStartsNothing(t *testing.T) {
 	}
 }
 
-// An --input that is not a JSON object is refused before the reference is
+// An --args that is not a JSON object is refused before the reference is
 // looked up: the server is asked nothing.
-func TestRun_ANonObjectInputSendsNothing(t *testing.T) {
+func TestRun_ANonObjectArgsSendsNothing(t *testing.T) {
 	forgetRunFlags(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CYFR_TOKEN", "cyfr-test-session")
 	srv := newLookupServer(t, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{}"}]}}`)
 	onATerminal(t)
 
-	err := runAtTerminal(context.Background(), "run", "r:local.math", "--input", "[1,2]", "--url", srv.URL)
+	err := runAtTerminal(context.Background(), "run", "r:local.math", "api#add", "--args", "[1,2]", "--url", srv.URL)
 
-	if err == nil || err.Error() != `The input must be a JSON object, such as '{"text":"hello"}'.` {
+	if err == nil || err.Error() != "Invalid --args: it must be a JSON object" {
 		t.Fatalf("the array input answered %v", err)
 	}
 	if got := srv.requests(); len(got) != 0 {
@@ -155,18 +155,18 @@ func TestRun_ANonObjectInputSendsNothing(t *testing.T) {
 	}
 }
 
-// --input is read before anything is sent whatever else the line names:
+// --args is read before anything is sent whatever else the line names:
 // with no reference, the picker is never fetched.
-func TestRun_ANonObjectInputWithNoReferenceSendsNothing(t *testing.T) {
+func TestRun_ANonObjectArgsWithNoReferenceSendsNothing(t *testing.T) {
 	forgetRunFlags(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CYFR_TOKEN", "cyfr-test-session")
 	srv := newLookupServer(t, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{}"}]}}`)
 	onATerminal(t)
 
-	err := runAtTerminal(context.Background(), "run", "--input", "[1,2]", "--url", srv.URL)
+	err := runAtTerminal(context.Background(), "run", "--args", "[1,2]", "--url", srv.URL)
 
-	if err == nil || err.Error() != `The input must be a JSON object, such as '{"text":"hello"}'.` {
+	if err == nil || err.Error() != "Invalid --args: it must be a JSON object" {
 		t.Fatalf("the array input answered %v", err)
 	}
 	if got := srv.requests(); len(got) != 0 {

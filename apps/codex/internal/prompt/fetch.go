@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/cyfr/codex/internal/mcp"
 	"github.com/cyfr/codex/internal/ops"
@@ -18,16 +19,20 @@ import (
 // (r:local.http:2.0.0). It asks the local list, which is fast, never the
 // search, which may reach the registry.
 func FetchEntries(ctx context.Context, client *mcp.Client, kind string) ([]Option, error) {
-	result, err := client.CallTool(ctx, ops.Component, ops.ComponentListArgs{})
+	args := ops.EntryListArgs{}
+	if kind != "" {
+		args.Kind = ops.Value(kind)
+	}
+	result, err := client.CallTool(ctx, ops.Entry, args)
 	if err != nil {
 		return nil, fmt.Errorf("fetch entries: %w", err)
 	}
-	return extractEntries(result, kind)
+	return extractEntries(result)
 }
 
-// extractEntries builds options from a list answer's entries, each with
-// entry_ref, kind, name and version.
-func extractEntries(result map[string]any, kind string) ([]Option, error) {
+// extractEntries builds options from a list answer's entries, each by its
+// entry_ref.
+func extractEntries(result map[string]any) ([]Option, error) {
 	raw, ok := result["entries"]
 	if !ok {
 		return nil, nil
@@ -44,7 +49,7 @@ func extractEntries(result map[string]any, kind string) ([]Option, error) {
 			continue
 		}
 		ref, _ := m["entry_ref"].(string)
-		if ref == "" || (kind != "" && m["kind"] != kind) {
+		if ref == "" {
 			continue
 		}
 		opts = append(opts, Option{Label: ref, Value: ref})
@@ -52,10 +57,38 @@ func extractEntries(result map[string]any, kind string) ([]Option, error) {
 	return opts, nil
 }
 
+// FetchFunctions lists the functions of the reagent reference that a JSON
+// call reaches (each with a schema, as entry.inspect answers them), as
+// options whose value is the function's name.
+func FetchFunctions(ctx context.Context, client *mcp.Client, reference string) ([]Option, error) {
+	result, err := client.CallTool(ctx, ops.Entry, ops.EntryInspectArgs{Reference: reference})
+	if err != nil {
+		return nil, fmt.Errorf("fetch functions: %w", err)
+	}
+	functions, _ := result["functions"].([]any)
+	var opts []Option
+	for _, item := range functions {
+		f, ok := item.(map[string]any)
+		if !ok || f["schema"] == nil {
+			continue
+		}
+		name, _ := f["name"].(string)
+		if name == "" {
+			continue
+		}
+		label := name
+		if docs, _ := f["docs"].(string); docs != "" {
+			label += " — " + strings.SplitN(docs, "\n", 2)[0]
+		}
+		opts = append(opts, Option{Label: label, Value: name})
+	}
+	return opts, nil
+}
+
 // FetchVersions lists the versions the search finds of the entry
 // kind:namespace.name, newest first.
 func FetchVersions(ctx context.Context, client *mcp.Client, kind, namespace, name string) ([]string, error) {
-	result, err := client.CallTool(ctx, ops.Component, ops.ComponentSearchArgs{Query: ops.Value(name)})
+	result, err := client.CallTool(ctx, ops.Entry, ops.EntrySearchArgs{Query: ops.Value(name), Kind: ops.Value(kind)})
 	if err != nil {
 		return nil, fmt.Errorf("fetch versions: %w", err)
 	}
@@ -64,7 +97,7 @@ func FetchVersions(ctx context.Context, client *mcp.Client, kind, namespace, nam
 	var versions []string
 	for _, item := range items {
 		m, ok := item.(map[string]any)
-		if !ok || m["kind"] != kind || m["name"] != name || m["publisher"] != namespace {
+		if !ok || m["name"] != name || m["publisher"] != namespace {
 			continue
 		}
 		if v, _ := m["version"].(string); v != "" {

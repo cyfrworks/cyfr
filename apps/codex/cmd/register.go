@@ -33,7 +33,7 @@ open it and choose Grant access.`,
 		client := newClient()
 		registerID := randomHex(8)
 
-		result, err := client.CallToolWithProgress(cmd.Context(), ops.Component, ops.ComponentRegisterArgs{RegisterId: ops.Value(registerID)}, progressPrinter())
+		result, err := client.CallToolWithProgress(cmd.Context(), ops.Entry, ops.EntryRegisterArgs{RegisterId: ops.Value(registerID)}, progressPrinter())
 		if err != nil {
 			return handleToolError(err, "Register failed")
 		}

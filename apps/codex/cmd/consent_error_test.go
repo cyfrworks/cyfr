@@ -885,7 +885,7 @@ func TestRunNamesItsProfileOnARefusedGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cmd.Flags().Set("profile", "") })
-	err := cmd.RunE(&cmd, []string{"r:local.city-greeting"})
+	err := cmd.RunE(&cmd, []string{"r:local.city-greeting", "api#greet"})
 	want := "r:local.city-greeting has not been granted.\n" +
 		"  No page grants a named profile yet: on Compendium (a page of the dev view: Settings, Preferences, Mode), r:local.city-greeting's Grant access makes your default grant, not staging's."
 	if err == nil || err.Error() != want {

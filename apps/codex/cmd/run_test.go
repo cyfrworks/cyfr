@@ -68,7 +68,7 @@ func TestRun_ResultsCrossExactly(t *testing.T) {
 			cases++
 			forgetRunFlags(t)
 			srv := newCLIServer(t, "", `{"status":"completed","execution_id":"exec_1","result":`+string(written)+`}`)
-			out, err := runCLI(t, srv, "run", "r:local.x:1.0.0", "--json")
+			out, err := runCLI(t, srv, "run", "r:local.x:1.0.0", "api#run", "--json")
 			if err != nil {
 				t.Fatalf("%s: cyfr run %s: %v", typ.Why, written, err)
 			}
@@ -94,6 +94,60 @@ func TestAnswers_NumbersPrintAsWritten(t *testing.T) {
 	}
 	if !strings.Contains(out, "consent rev 9007199254740993") {
 		t.Errorf("the revision was not printed as written:\n%s", out)
+	}
+}
+
+// `cyfr run REF FUNCTION --args` asks execution.run for that function with
+// those arguments, and with no --args for the function with none.
+func TestRun_AsksForTheFunctionWithItsArgs(t *testing.T) {
+	forgetRunFlags(t)
+	srv := newCLIServer(t, "", `{"status":"completed","execution_id":"exec_1","result":"hi"}`)
+	if _, err := runCLI(t, srv, "run", "r:local.http:2.0.0", "api#read", "--args", `{"url":"https://example.com"}`); err != nil {
+		t.Fatalf("cyfr run: %v", err)
+	}
+	want := map[string]any{"action": "run", "reference": "r:local.http:2.0.0", "function": "api#read",
+		"args": map[string]any{"url": "https://example.com"}}
+	if name, args := srv.call(0); name != "execution" || !reflect.DeepEqual(args, want) {
+		t.Fatalf("asked %s %v, want execution %v", name, args, want)
+	}
+
+	forgetRunFlags(t)
+	bare := newCLIServer(t, "", `{"status":"completed","execution_id":"exec_2","result":null}`)
+	if _, err := runCLI(t, bare, "run", "r:local.openai:2.0.0", "model:chat/chat@1.0.0#models"); err != nil {
+		t.Fatalf("cyfr run with no --args: %v", err)
+	}
+	want = map[string]any{"action": "run", "reference": "r:local.openai:2.0.0", "function": "model:chat/chat@1.0.0#models"}
+	if name, args := bare.call(0); name != "execution" || !reflect.DeepEqual(args, want) {
+		t.Fatalf("asked %s %v, want execution %v", name, args, want)
+	}
+}
+
+// A reference with no function and no terminal to pick one on is told to
+// name it, and how to list them, before anything runs; a reference with
+// no kind is refused before anything is asked.
+func TestRun_NamesTheFunctionAndTheKind(t *testing.T) {
+	forgetRunFlags(t)
+	srv := newCLIServer(t, "")
+	_, err := runCLI(t, srv, "run", "r:local.http:2.0.0", "--no-interactive")
+	if err == nil || err.Error() != "Name the function to run: cyfr run <reference> <function> --args <json> (cyfr inspect r:local.http:2.0.0 lists them)" {
+		t.Fatalf("a run with no function answered %v", err)
+	}
+	if srv.count() != 0 {
+		t.Fatalf("a run with no function asked the server %d times", srv.count())
+	}
+
+	for ref, want := range map[string]string{
+		"local.http:2.0.0":   "a reference begins with its kind: r: for a reagent, t: for a tincture (r:local.http:2.0.0)",
+		"c:local.http:2.0.0": "c is not a kind: a reference begins with r: for a reagent or t: for a tincture (r:local.http:2.0.0)",
+	} {
+		forgetRunFlags(t)
+		srv := newCLIServer(t, "")
+		if _, err := runCLI(t, srv, "run", ref, "api#read"); err == nil || err.Error() != want {
+			t.Errorf("cyfr run %s answered %v, want %q", ref, err, want)
+		}
+		if srv.count() != 0 {
+			t.Errorf("cyfr run %s asked the server %d times", ref, srv.count())
+		}
 	}
 }
 
@@ -127,26 +181,26 @@ func TestRunList_RunningOnlyAsATable(t *testing.T) {
 	}
 }
 
-// An --input that is JSON but not an object is refused in words before
+// An --args that is JSON but not an object is refused in words before
 // anything is asked of the server.
-func TestRunInput_NotAnObjectIsRefusedInWords(t *testing.T) {
+func TestRunArgs_NotAnObjectIsRefusedInWords(t *testing.T) {
 	for _, input := range []string{`[1,2]`, `"text"`, `3`, `null`} {
 		forgetRunFlags(t)
 		srv := newCLIServer(t, "")
-		_, err := runCLI(t, srv, "run", "r:local.math:0.1.0", "--input", input)
-		if err == nil || err.Error() != `The input must be a JSON object, such as '{"text":"hello"}'.` {
-			t.Fatalf("--input %s answered %v", input, err)
+		_, err := runCLI(t, srv, "run", "r:local.math:0.1.0", "api#add", "--args", input)
+		if err == nil || err.Error() != "Invalid --args: it must be a JSON object" {
+			t.Fatalf("--args %s answered %v", input, err)
 		}
 		if srv.count() != 0 {
-			t.Fatalf("--input %s still asked the server %d times", input, srv.count())
+			t.Fatalf("--args %s still asked the server %d times", input, srv.count())
 		}
 	}
 }
 
-// An --input with a member repeated in any object is refused, naming the
+// An --args with a member repeated in any object is refused, naming the
 // member, before anything is asked of the server: the same text the
 // server's body parser refuses.
-func TestRunInput_RepeatedMemberIsRefused(t *testing.T) {
+func TestRunArgs_RepeatedMemberIsRefused(t *testing.T) {
 	for input, pointer := range map[string]string{
 		`{"a":1,"a":1}`:                   "/a",
 		`{"x":[{"b":{"a":1,"a":2}}]}`:     "/x/0/b/a",
@@ -155,24 +209,24 @@ func TestRunInput_RepeatedMemberIsRefused(t *testing.T) {
 	} {
 		forgetRunFlags(t)
 		srv := newCLIServer(t, "")
-		_, err := runCLI(t, srv, "run", "r:local.math:0.1.0", "--input", input)
-		if err == nil || err.Error() != "Invalid JSON input: repeated member at "+pointer {
-			t.Fatalf("--input %s answered %v", input, err)
+		_, err := runCLI(t, srv, "run", "r:local.math:0.1.0", "api#add", "--args", input)
+		if err == nil || err.Error() != "Invalid --args: repeated member at "+pointer {
+			t.Fatalf("--args %s answered %v", input, err)
 		}
 		if srv.count() != 0 {
-			t.Fatalf("--input %s still asked the server %d times", input, srv.count())
+			t.Fatalf("--args %s still asked the server %d times", input, srv.count())
 		}
 	}
 
 	forgetRunFlags(t)
 	srv := newCLIServer(t, "")
-	if _, err := runCLI(t, srv, "run", "r:local.math:0.1.0", "--input", `{"a":1} {}`); err == nil {
-		t.Fatalf("--input with text after its object was accepted")
+	if _, err := runCLI(t, srv, "run", "r:local.math:0.1.0", "api#add", "--args", `{"a":1} {}`); err == nil {
+		t.Fatalf("--args with text after its object was accepted")
 	}
 }
 
-// An --input integer past 2^53 reaches the server as written.
-func TestRunInput_NumbersCrossExactly(t *testing.T) {
+// An --args integer past 2^53 reaches the server as written.
+func TestRunArgs_NumbersCrossExactly(t *testing.T) {
 	forgetRunFlags(t)
 	var mu sync.Mutex
 	var bodies [][]byte
@@ -188,7 +242,7 @@ func TestRunInput_NumbersCrossExactly(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	input := `{"n":9007199254740993,"m":[-9223372036854775808,18446744073709551615],"f":0.1}`
-	if _, err := runCLI(t, srv, "run", "r:local.math:0.1.0", "--input", input); err != nil {
+	if _, err := runCLI(t, srv, "run", "r:local.math:0.1.0", "api#add", "--args", input); err != nil {
 		t.Fatalf("cyfr run: %v", err)
 	}
 
@@ -200,7 +254,7 @@ func TestRunInput_NumbersCrossExactly(t *testing.T) {
 	var req struct {
 		Params struct {
 			Arguments struct {
-				Input json.RawMessage `json:"input"`
+				Args json.RawMessage `json:"args"`
 			} `json:"arguments"`
 		} `json:"params"`
 	}
@@ -208,8 +262,8 @@ func TestRunInput_NumbersCrossExactly(t *testing.T) {
 		t.Fatalf("unreadable request %s: %v", bodies[0], err)
 	}
 	want := `{"f":0.1,"m":[-9223372036854775808,18446744073709551615],"n":9007199254740993}`
-	if got := string(req.Params.Arguments.Input); got != want {
-		t.Fatalf("sent input %s, want %s", got, want)
+	if got := string(req.Params.Arguments.Args); got != want {
+		t.Fatalf("sent args %s, want %s", got, want)
 	}
 }
 
@@ -234,7 +288,7 @@ func TestRun_CtrlCSaysTheRunGoesOn(t *testing.T) {
 	t.Setenv("CYFR_TOKEN", "cyfr-test-session")
 
 	err := interruptAt(t, asked, func(ctx context.Context) error {
-		_, err := runCommand(t, ctx, "run", "r:local.math:0.1.0", "--url", srv.URL)
+		_, err := runCommand(t, ctx, "run", "r:local.math:0.1.0", "api#add", "--url", srv.URL)
 		return err
 	})
 	wantInterrupted(t, err, "Stopped waiting. A run CYFR already started goes on: "+
