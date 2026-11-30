@@ -14,6 +14,10 @@ defmodule Prima.Json do
     * `decode/1` — `{:ok, term} | {:error, :invalid_json}`. The caller
       decides what a corrupt column means and says so in its own log;
       execution paths fail closed.
+    * `decode_strict!/1` — the reading of a JSON text where it first
+      enters CYFR: the value, or an exception, and a member repeated in
+      any object is refused, never resolved to one of its values. It is
+      the HTTP body parser's decoder (`CyfrWeb.Plugs.RawBodyReader`).
     * `decode_stored/2` — a stored column that may be absent: `{:ok,
       default}` for nil or empty, otherwise `decode/1`'s answer. The owner
       logs a corrupt column under its own prefix and picks its reading.
@@ -38,6 +42,46 @@ defmodule Prima.Json do
   end
 
   def decode(_), do: {:error, :invalid_json}
+
+  @doc """
+  Decode a JSON text arriving from outside, refusing a member repeated in
+  any object: raises `Jason.DecodeError` for text that is not JSON, and
+  `ArgumentError` naming the repeated member's JSON Pointer. The value is
+  what `decode/1` answers for the same text.
+  """
+  @spec decode_strict!(binary()) :: term()
+  def decode_strict!(json) when is_binary(json) do
+    json |> Jason.decode!(objects: :ordered_objects) |> unordered([])
+  end
+
+  # Ordered objects keep every member as written, so a repeat is seen here
+  # rather than resolved by the decoder to its last value. The path is
+  # held reversed and spelled only for a refusal.
+  defp unordered(%Jason.OrderedObject{values: members}, path) do
+    Enum.reduce(members, %{}, fn {key, value}, object ->
+      if Map.has_key?(object, key),
+        do: raise(ArgumentError, "repeated member at " <> pointer([key | path])),
+        else: Map.put(object, key, unordered(value, [key | path]))
+    end)
+  end
+
+  defp unordered(values, path) when is_list(values) do
+    values
+    |> Enum.with_index()
+    |> Enum.map(fn {value, index} -> unordered(value, [index | path]) end)
+  end
+
+  defp unordered(value, _path), do: value
+
+  # RFC 6901, `~` and `/` escaped in a member name.
+  defp pointer(path) do
+    path
+    |> Enum.reverse()
+    |> Enum.map_join(fn
+      index when is_integer(index) -> "/#{index}"
+      key -> "/" <> (key |> String.replace("~", "~0") |> String.replace("/", "~1"))
+    end)
+  end
 
   @doc """
   Decode a stored JSON column that may be absent: nil or the empty string

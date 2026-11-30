@@ -18,7 +18,9 @@
 //!    it. While it runs, its lease is renewed every minute (`watch`);
 //! 4. closes the attempt: `complete` with the guest's output, or `fail`
 //!    with a sentence (`crate::words`), marked `abandoned` when the runner
-//!    stopped the component's call, at its budget or a lost lease.
+//!    stopped the component's call, at its budget or a lost lease. An
+//!    output whose complete is past the host's bound on a call's body
+//!    (`crate::host::MAX_BODY_BYTES`) is closed with `fail` instead.
 //!
 //! A formula's child is an attempt too (`crate::subtree::Tree`), started
 //! from what its admission answered: claimed for this runner as CYFR
@@ -619,22 +621,16 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
         }
         _ => Answer::failed(words::ENDED),
     };
-    let mut outcome = args([
-        ("attempt", Value::String(host.attempt().to_owned())),
-        (
-            "execution_id",
-            Value::String(host.execution_id().to_owned()),
-        ),
-        ("fence", Value::from(host.fence())),
-    ]);
-    outcome.extend(
-        fields
-            .into_iter()
-            .map(|(name, value)| (name.to_owned(), value)),
-    );
-    let answer = host
-        .call(op, args([("outcome", Value::Object(outcome))]))
-        .await;
+    let mut answer = record(host, op, fields).await;
+    // An output past the room a close carries is measured as its complete
+    // is sealed, before anything is posted: the attempt closes failed,
+    // saying so, rather than left open unrecorded.
+    let op = if op == "complete" && matches!(answer, Outcome::TooLarge) {
+        answer = record(host, "fail", failed(words::output_too_large(), false)).await;
+        "fail"
+    } else {
+        op
+    };
     // A complete CYFR answers with the output as recorded, or with a
     // failure it recorded instead; a fail with the failure as recorded. A
     // run the runner stopped is answered as one whose effect is not known.
@@ -663,6 +659,25 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
         unclean: stopped || host.lost(),
     };
     (ended, recorded.unwrap_or(unrecorded))
+}
+
+// Close the attempt with `op` and the outcome's `fields`.
+async fn record(host: &Host, op: &'static str, fields: Vec<(&'static str, Value)>) -> Outcome {
+    let mut outcome = args([
+        ("attempt", Value::String(host.attempt().to_owned())),
+        (
+            "execution_id",
+            Value::String(host.execution_id().to_owned()),
+        ),
+        ("fence", Value::from(host.fence())),
+    ]);
+    outcome.extend(
+        fields
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value)),
+    );
+    host.call(op, args([("outcome", Value::Object(outcome))]))
+        .await
 }
 
 fn failed(sentence: String, abandoned: bool) -> Vec<(&'static str, Value)> {

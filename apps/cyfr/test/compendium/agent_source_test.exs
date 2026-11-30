@@ -79,6 +79,36 @@ defmodule Compendium.AgentSourceTest do
     end
   end
 
+  test "an agent exists only under the local publisher: a lookup naming another names nothing",
+       %{ctx: ctx} do
+    assert {:ok, soul} = Registry.get_latest(ctx, "aqua", "local", "agent")
+    assert Registry.get_latest(ctx, "aqua", nil, "agent") == {:ok, soul}
+
+    for publisher <- ["example.org", "alice"] do
+      assert Registry.get_latest(ctx, "aqua", publisher, "agent") == {:error, :not_found}
+      assert Registry.latest_row(ctx, "aqua", publisher, "agent") == {:error, :not_found}
+    end
+  end
+
+  test "the tools view of an agent reference under another publisher is not found", %{ctx: ctx} do
+    {:ok, %{tools: all}} =
+      Sanctum.Providers.System.handle("tools", ctx, %{"action" => "list"})
+
+    assert Sanctum.Providers.System.handle("tools", ctx, %{
+             "action" => "list",
+             "component_ref" => @soul
+           }) ==
+             {:ok,
+              %{tools: Sanctum.Catalog.in_chain_view(all), component_ref: @soul, filtered: true}}
+
+    other = "agent:example.org.aqua"
+
+    assert Sanctum.Providers.System.handle("tools", ctx, %{
+             "action" => "list",
+             "component_ref" => other
+           }) == {:error, {:not_found, {:component, other}}}
+  end
+
   # The tree's grammar is the roster: a Markdown file whose name the path
   # grammar refuses is plain storage, and never a crew member offered the
   # soul's tools.
