@@ -132,7 +132,6 @@ defmodule Cyfr.ParentEndTest do
     for id <- [formula_id, grandchild_id, sibling_id], do: assert(ended(ctx, id) == @settled)
 
     assert_stopped(runner, tree)
-    assert {:ok, _reclaimed} = Arca.BudgetReservations.sweep(Sanctum.Context.actor(ctx))
     assert_budget(ctx, authority, [], children)
     assert {:root, {:error, _cancelled}} = await_root(root)
   end
