@@ -721,6 +721,37 @@ fn a_release_answered_past_the_depth_bound_ends_its_parents_run_and_leaves_the_r
     assert_eq!(last["clean"], json!(false), "{last}");
 }
 
+#[test]
+fn a_tool_answer_past_the_depth_bound_ends_the_run_asked_once_and_leaves_the_runner_not_clean() {
+    // A tool's answer is read as raw text, never as a tree: one nested
+    // past the bound a document is read to ends the run in the runner's
+    // words, and what CYFR did for the call is not known.
+    let deep = format!(
+        r#"{{"v":4,"ok":{}}}"#,
+        support::nested(cyfr_runner::wire::MAX_DEPTH)
+    );
+    let mut service = Service::start();
+    let job = probe(
+        "in-turn",
+        json!({"ops": [tool("component", "search", &json!({}))]}),
+    );
+    service.assign(
+        &job,
+        Box::new(move |call, job| match call.op.as_str() {
+            "tool_call" => Reply::Plain(deep.clone().into_bytes()),
+            _ => standard(call, job),
+        }),
+    );
+    let last = service.frame(SOON);
+    assert_eq!(last["type"], "complete", "{last}");
+    assert_eq!(last["clean"], json!(false), "{last}");
+    assert_eq!(calls(&service, "tool_call", &job).len(), 1);
+    assert_eq!(
+        calls(&service, "fail", &job)[0].args["outcome"]["error"],
+        words::answer_too_deep("tool_call")
+    );
+}
+
 // ============================================================================
 // What CYFR refuses
 // ============================================================================
@@ -1415,7 +1446,7 @@ fn a_cancelled_child_with_a_fetch_outstanding_closes_abandoned_and_its_sibling_c
     assert_eq!(
         results(&service, &job),
         [
-            uncertain(words::CANCELLED),
+            uncertain("admit_child"),
             json!({"ok": {"text": "\"sibling\""}})
         ]
     );
@@ -1520,7 +1551,7 @@ fn a_cancelled_childs_close_cyfr_refuses_as_lost_ends_nothing() {
     assert_eq!(last["type"], "complete", "{last}");
     assert_eq!(last["clean"], json!(false), "{last}");
     assert_eq!(calls(&service, "fail", &child).len(), 1);
-    assert_eq!(results(&service, &job), [uncertain(words::CANCELLED)]);
+    assert_eq!(results(&service, &job), [uncertain("admit_child")]);
 }
 
 #[test]
@@ -1728,7 +1759,7 @@ fn a_child_admitted_again_while_it_runs_is_left_as_it_is_and_the_runner_not_clea
     results.sort_by_key(Value::to_string);
     let mut expected = vec![
         failed(words::DISPATCH_KIND, words::CALL_FAILED),
-        uncertain(words::CANCELLED),
+        uncertain("admit_child"),
     ];
     expected.sort_by_key(Value::to_string);
     assert_eq!(results, expected);

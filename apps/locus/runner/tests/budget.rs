@@ -27,10 +27,8 @@ fn the_figures_derive_from_the_relays_bounds() {
         budget::HOST_BUDGET_BYTES
     );
     assert_eq!(budget::RESERVE_BYTES, 13_798_912);
-    assert_eq!(
-        std::mem::size_of::<wasmtime::component::Val>() as u64,
-        budget::VAL_BYTES
-    );
+    // At most 16 posts in flight per run, 4 of them fetches (C4).
+    assert_eq!((budget::POSTS, budget::FETCHES), (16, 4));
 }
 
 #[test]

@@ -272,10 +272,6 @@ pub fn service_domain(host: &str) -> String {
     )
 }
 
-/// A method the relay's frame cannot carry, in today's runner's words.
-pub fn unsupported_method(method: &str) -> String {
-    format!("Unsupported HTTP method: {method}")
-}
 /// A URL of `scheme`, or of none, where the runner fetches http and https
 /// alone: no consent admits another.
 pub fn scheme_blocked(scheme: Option<&str>) -> String {
@@ -330,8 +326,7 @@ pub const PROVIDER_NAME: &str = "A provider's name is 1 to 256 bytes";
 pub const CREDENTIALS_UNAVAILABLE: &str = "the credential store is unavailable";
 
 /// An event past its node's `max_request_size`, or past one call.
-pub const EVENT_TOO_LARGE: &str =
-    "Event exceeds the consented max_request_size for this component.";
+pub const EVENT_TOO_LARGE: &str = "Event exceeds the consented max_request_size for this reagent.";
 pub const EMIT_FAILED: &str = "The emit call failed.";
 
 /// A host call CYFR did not answer as one, or refused in no words of its own.

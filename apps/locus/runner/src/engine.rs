@@ -291,14 +291,15 @@ impl Engine {
     ) -> Result<Zeroizing<String>, Failure> {
         let function = crate::boundary::function_name(&input).map_err(refused)?;
         let export = crate::boundary::find(&self.engine, component, &function).map_err(refused)?;
-        let args = crate::boundary::arguments(&export, &input, budget::HOST_BUDGET_BYTES)
+        let arguments = crate::boundary::arguments(&export, &input, budget::HOST_BUDGET_BYTES)
             .map_err(refused)?;
         drop(input);
-        // The call borrows its arguments while it lasts: they are held as a
-        // room of the run's, and its posts reserve what is left.
+        // The call borrows its arguments while it lasts: what the boundary
+        // counted them to hold built is a room of the run's, and its posts
+        // reserve what is left.
         let _arguments = run
             .budget
-            .room(held_bytes(&args))
+            .room(arguments.built)
             .map_err(|_| Failure::Refused(words::arguments_past_budget()))?;
         let mut store = Store::new(&self.engine, Guest::new(run));
         store.limiter(|guest| guest.limiter());
@@ -317,7 +318,7 @@ impl Engine {
         let func = instance
             .get_func(&mut store, export.index)
             .ok_or_else(|| Failure::Refused(words::no_function(&function)))?;
-        let mut args = args;
+        let mut args = arguments.values;
         let mut results = vec![Val::Bool(false); export.ty.results().len()];
         let called = store
             .run_concurrent(async |accessor| {
@@ -363,39 +364,6 @@ fn wipe(values: &mut [Val]) {
             }
             _ => {}
         }
-    }
-}
-
-/// The bytes built arguments hold: a value's own size for every value and
-/// container, every string's bytes, and every list's spare capacity.
-pub fn held_bytes(values: &[Val]) -> u64 {
-    values.iter().map(held).sum()
-}
-
-fn held(value: &Val) -> u64 {
-    let own = budget::VAL_BYTES;
-    match value {
-        Val::String(text) => own + text.len() as u64,
-        Val::List(items) | Val::Tuple(items) => {
-            own + (items.capacity() - items.len()) as u64 * own + held_bytes(items)
-        }
-        Val::Record(fields) => {
-            own + fields
-                .iter()
-                .map(|(name, value)| name.len() as u64 + held(value))
-                .sum::<u64>()
-        }
-        Val::Variant(case, payload) => own + case.len() as u64 + payload.as_deref().map_or(0, held),
-        Val::Enum(case) => own + case.len() as u64,
-        Val::Option(payload) => own + payload.as_deref().map_or(0, held),
-        Val::Result(Ok(payload) | Err(payload)) => own + payload.as_deref().map_or(0, held),
-        Val::Flags(names) => {
-            own + names
-                .iter()
-                .map(|name| name.len() as u64 + own)
-                .sum::<u64>()
-        }
-        _ => own,
     }
 }
 

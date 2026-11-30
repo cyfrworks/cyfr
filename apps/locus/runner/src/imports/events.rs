@@ -77,8 +77,14 @@ fn queued(
             words::EVENT_TOO_LARGE.to_owned(),
         ));
     }
+    // An emit takes its permit and its whole room at the call, admitted
+    // at once: a call waiting in the line waits for it to retire.
     let room = budget::call_room(event.len() as u64, text as u64) + budget::SMALL_ANSWER_BYTES;
-    let ticket = run.ticket(false, room)?;
+    let ticket = super::Ticket {
+        permit: run.budget.permit(false).map_err(super::refused_by)?,
+        room: run.budget.whole_room(room).map_err(super::refused_by)?,
+        opening: run.opening.clone(),
+    };
     let (reply, answered) = tokio::sync::oneshot::channel();
     run.events.push(
         &run.host,

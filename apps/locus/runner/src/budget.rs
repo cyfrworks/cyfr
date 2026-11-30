@@ -29,7 +29,9 @@
 //!
 //! **The waiting line.** A room whose answer does not fit waits in
 //! arrival order, holding its permit and its argument. The head proceeds
-//! when its room fits. When no admitted room is left to retire and the
+//! when its room fits. A room taken whole at its call, an emit's, is
+//! admitted then; the call's own arguments' room, which lasts as long as
+//! the call, never is. When no admitted room is left to retire and the
 //! head still does not fit, the head is refused at once, and its argument
 //! given back. A guest that drops a waiting call removes it, freeing its
 //! argument and permit. So each waiter proceeds or is refused within the
@@ -69,10 +71,6 @@ pub const POSTS: usize = 16;
 
 /// The fetches a run may have in flight, within `POSTS`.
 pub const FETCHES: usize = 4;
-
-/// The size of one `wasmtime::component::Val`, which a lift and a built
-/// argument hold for every value and every container.
-pub const VAL_BYTES: u64 = 48;
 
 /// The size of a header's `(String, String)`, which a typed lift charges
 /// for each element of a header list.
@@ -229,20 +227,31 @@ impl Budget {
 
     /// A room holding `argument` bytes, reserved now or refused.
     pub fn room(self: &Arc<Self>, argument: u64) -> Result<Arc<Room>, Refused> {
+        self.take(argument, false)
+    }
+
+    /// A post's room taken whole at its call, its answer's room within
+    /// `bytes` (an emit's), reserved now and admitted at once, or refused:
+    /// the line waits for it to retire as for any admitted room.
+    pub fn whole_room(self: &Arc<Self>, bytes: u64) -> Result<Arc<Room>, Refused> {
+        self.take(bytes, true)
+    }
+
+    fn take(self: &Arc<Self>, bytes: u64, admitted: bool) -> Result<Arc<Room>, Refused> {
         let mut state = self.lock();
-        if state.reserved.saturating_add(argument) > self.limit {
+        if state.reserved.saturating_add(bytes) > self.limit {
             return Err(Refused::Argument);
         }
-        state.reserved += argument;
+        state.reserved += bytes;
+        if admitted {
+            state.admitted += 1;
+        }
         let id = state.next;
         state.next += 1;
         Ok(Arc::new(Room {
             budget: self.clone(),
             id,
-            held: Arc::new(Mutex::new(Held {
-                bytes: argument,
-                admitted: false,
-            })),
+            held: Arc::new(Mutex::new(Held { bytes, admitted })),
         }))
     }
 

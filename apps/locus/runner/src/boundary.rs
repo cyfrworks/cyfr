@@ -288,10 +288,18 @@ pub fn function_name(input: &[u8]) -> Result<String, Fault> {
     Ok(call.function)
 }
 
-/// The call's arguments, read from the call document `input`, as values in
-/// parameter order. Refused with the fault's path, or `TooLarge` as soon
-/// as what they hold (`held`) passes `limit`.
-pub fn arguments(export: &Export, input: &[u8], limit: u64) -> Result<Vec<Val>, Fault> {
+/// A call's arguments built: its values in parameter order, and what they
+/// hold, `built` as `held` counts it, which the call holds while it lasts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Arguments {
+    pub values: Vec<Val>,
+    pub built: u64,
+}
+
+/// The call's arguments, read from the call document `input`. Refused
+/// with the fault's path, or `TooLarge` as soon as what they hold (`held`)
+/// passes `limit`.
+pub fn arguments(export: &Export, input: &[u8], limit: u64) -> Result<Arguments, Fault> {
     let input_bytes = input.len() as u64;
     if held(input_bytes, 0, 0) > limit {
         return Err(too_large(limit));
@@ -305,7 +313,11 @@ pub fn arguments(export: &Export, input: &[u8], limit: u64) -> Result<Vec<Val>, 
     cx.temp = COUNT_BYTES.saturating_mul(counts.capacity() as u64);
     let params: Vec<(&str, Type)> = export.ty.params().collect();
     let call = read(input, &mut cx, Doc::Build(&params)).map_err(|error| cx.fault(Some(error)))?;
-    call.args.ok_or_else(|| cx.fault(None))
+    let values = call.args.ok_or_else(|| cx.fault(None))?;
+    Ok(Arguments {
+        values,
+        built: cx.built,
+    })
 }
 
 fn too_large(limit: u64) -> Fault {

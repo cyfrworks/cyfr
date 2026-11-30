@@ -99,7 +99,7 @@ fn entry(entry: &Json) -> String {
 /// object is refused already there, at the same place.
 fn build(export: &Export, args: &str) -> Result<Vec<Val>, Fault> {
     let doc = call(&export.name, args);
-    let built = boundary::arguments(export, doc.as_bytes(), u64::MAX);
+    let built = boundary::arguments(export, doc.as_bytes(), u64::MAX).map(|built| built.values);
     match boundary::function_name(doc.as_bytes()) {
         Ok(name) => assert_eq!(name, export.name, "{doc}"),
         Err(fault) => assert_eq!(Err(fault), built.clone().map(|_| ()), "{doc}"),
@@ -348,8 +348,9 @@ fn a_list_u8_argument_passes_at_its_threshold_and_one_byte_more_is_refused() {
             &format!(r#"{{"v":"{}"}}"#, STANDARD.encode(vec![7u8; n as usize])),
         )
     };
-    let vals =
-        boundary::arguments(&bytes, doc(n).as_bytes(), BUDGET).expect("passes at the threshold");
+    let vals = boundary::arguments(&bytes, doc(n).as_bytes(), BUDGET)
+        .expect("passes at the threshold")
+        .values;
     assert!(matches!(&vals[..], [Val::List(list)] if list.len() as u64 == n));
     let fault =
         boundary::arguments(&bytes, doc(n + 1).as_bytes(), BUDGET).expect_err("one byte more");
@@ -394,7 +395,8 @@ fn a_list_of_numbers_passes_at_its_threshold_and_one_more_is_refused() {
         .expect("some fit");
     assert!(peak(n + 1) > BUDGET);
     let vals = boundary::arguments(&numbers, doc(n as usize).as_bytes(), BUDGET)
-        .expect("passes at the threshold");
+        .expect("passes at the threshold")
+        .values;
     assert!(matches!(&vals[..], [Val::List(list)] if list.len() as u64 == n));
     let fault = boundary::arguments(&numbers, doc(n as usize + 1).as_bytes(), BUDGET)
         .expect_err("one more");
@@ -445,12 +447,40 @@ fn each_value_holds_what_the_rule_counts() {
         let export = export(function);
         let doc = call(function, &format!(r#"{{"v":{json}}}"#));
         let least = held(doc.len() as u64, built, temp);
-        assert!(
-            boundary::arguments(&export, doc.as_bytes(), least).is_ok(),
+        // What it is counted to hold built is the room the call reserves
+        // while it lasts.
+        assert_eq!(
+            boundary::arguments(&export, doc.as_bytes(), least).map(|args| args.built),
+            Ok(built),
             "{function} {json} passes at {least}"
         );
         let fault = boundary::arguments(&export, doc.as_bytes(), least - 1).expect_err(json);
         assert_eq!(fault.kind, FaultKind::TooLarge, "{function} {json}");
+    }
+}
+
+#[test]
+fn a_list_of_records_reserves_what_each_field_holds() {
+    // The room a call reserves while it lasts is what its arguments hold
+    // built: each record field its name's `String` beside its value's
+    // slot, its name's text, and its option's payload box and what that
+    // holds.
+    let export = find(&FIXTURES.files, "api#edit").expect("api#edit");
+    let edit = r#"{"action":"insert","start":2,"end":3,"content":"ab"}"#;
+    let names = ["action", "start", "end", "content"].concat().len() as u64;
+    let element = VAL_BYTES + 4 * (STRING_BYTES + VAL_BYTES) + names + 4 * VAL_BYTES + 6 + 2;
+    for n in [1, 1_000] {
+        let edits = vec![edit; n].join(",");
+        let doc = call(
+            "api#edit",
+            &format!(r#"{{"path":"a.txt","edits":[{edits}]}}"#),
+        );
+        let built = 2 * VAL_BYTES + 5 + n as u64 * element;
+        assert_eq!(
+            boundary::arguments(&export, doc.as_bytes(), u64::MAX).map(|args| args.built),
+            Ok(built),
+            "{n} edits"
+        );
     }
 }
 
@@ -525,7 +555,9 @@ fn the_call_document_is_two_members_each_once() {
     // Either order.
     let doc = r#"{"args":{"v":false},"function":"t0"}"#;
     assert_eq!(boundary::function_name(doc.as_bytes()).as_deref(), Ok("t0"));
-    let vals = boundary::arguments(&bool_, doc.as_bytes(), u64::MAX).expect("builds");
+    let vals = boundary::arguments(&bool_, doc.as_bytes(), u64::MAX)
+        .expect("builds")
+        .values;
     assert!(matches!(vals[..], [Val::Bool(false)]));
     // A member named as the parser names a number is a member like any
     // other: the call's function reads, and the member is no parameter.
@@ -727,7 +759,8 @@ fn no_call_text_panics() {
         for variant in variants {
             if let Ok(name) = boundary::function_name(&variant)
                 && let Ok(export) = find(&FIXTURES.types, &name)
-                && let Ok(vals) = boundary::arguments(&export, &variant, 1 << 20)
+                && let Ok(boundary::Arguments { values: vals, .. }) =
+                    boundary::arguments(&export, &variant, 1 << 20)
                 && export.ty.params().len() == 1
                 && export.ty.results().len() == 1
             {

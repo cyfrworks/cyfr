@@ -1971,13 +1971,16 @@ fn an_attached_request_the_relay_refuses_is_refused_as_its_rule_says_naming_the_
         refused("method_blocked", words::SERVICE_METHOD)
     );
     assert_eq!(*ran.result(1), refused("domain_blocked", &domain));
-    assert_eq!(
-        denials(&service),
-        [
-            denial("method_blocked", words::SERVICE_METHOD),
-            denial("domain_blocked", &domain)
-        ]
-    );
+    // Each is reported by its own fetch's watcher after its guest was
+    // answered, so the two reports arrive in either order.
+    let mut reported = denials(&service);
+    reported.sort_by_key(Value::to_string);
+    let mut recorded = vec![
+        denial("method_blocked", words::SERVICE_METHOD),
+        denial("domain_blocked", &domain),
+    ];
+    recorded.sort_by_key(Value::to_string);
+    assert_eq!(reported, recorded);
 }
 
 #[test]
@@ -2523,6 +2526,125 @@ async fn guests_calls_take_no_more_than_their_share_and_the_runners_own_still_fi
         );
     }
     drop(held);
+}
+
+#[tokio::test]
+async fn a_body_held_unread_is_granted_nothing_and_a_read_exactly_what_it_took() {
+    // Credit goes back to the service only as the guest takes the body:
+    // a whole window held unread is granted nothing, and a read of part of
+    // it grants back that part exactly. The relay writes in order, so a
+    // call's frame read after the window was taken in shows every credit
+    // granted before it.
+    use cyfr_runner::host::{Op, Post as _};
+    use cyfr_runner::relay::{Outgoing, Relay, Taken};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let attempt = "att_unread";
+    let (ours, theirs) = tokio::io::duplex(1 << 16);
+    let (reader, writer) = tokio::io::split(theirs);
+    let relay = Relay::start(reader, writer);
+    relay.bind(attempt).await.expect("bound");
+    let (mut service_reads, mut service_writes) = tokio::io::split(ours);
+    let mut wire = Vec::new();
+    let mut next_frame = async move || -> Value {
+        loop {
+            if wire.len() >= 4 {
+                let length = u32::from_be_bytes(wire[..4].try_into().expect("four")) as usize;
+                if wire.len() >= 4 + length {
+                    let frame = serde_json::from_slice(&wire[4..4 + length]).expect("a frame");
+                    wire.drain(..4 + length);
+                    return frame;
+                }
+            }
+            let mut piece = [0u8; 4096];
+            let read = service_reads.read(&mut piece).await.expect("the wire");
+            assert!(read > 0, "the wire ended");
+            wire.extend_from_slice(&piece[..read]);
+        }
+    };
+    let mut seq = 0u64;
+    let mut frame_of = |members: Value| -> Vec<u8> {
+        let mut frame = json!({"v": 1, "attempt": attempt, "seq": seq});
+        seq += 1;
+        frame
+            .as_object_mut()
+            .expect("an object")
+            .extend(members.as_object().expect("an object").clone());
+        let text = frame.to_string();
+        let mut bytes = u32::try_from(text.len())
+            .expect("small")
+            .to_be_bytes()
+            .to_vec();
+        bytes.extend_from_slice(text.as_bytes());
+        bytes
+    };
+    let op = Op::named("renew").expect("a callback");
+    // A call the service answers, or not, on a task of its own.
+    let call = || {
+        let mut poster = relay.poster(attempt);
+        tokio::spawn(async move {
+            let place = poster.place(op).await.expect("a place");
+            poster
+                .post(op, "v1 header".to_owned(), b"body".to_vec(), place)
+                .await
+        })
+    };
+    let mut fetch = relay
+        .fetch(
+            Outgoing::PinnedFetch {
+                attempt: attempt.to_owned(),
+                pin: "pin_1".to_owned(),
+                method: "GET".to_owned(),
+                path: "/events".to_owned(),
+                headers: Vec::new(),
+                body: Vec::new(),
+            },
+            None,
+            None,
+        )
+        .await
+        .expect("sent");
+    let sent = next_frame().await;
+    assert_eq!(sent["kind"], "fetch", "{sent}");
+    let re = sent["seq"].clone();
+    // The whole window, and then the answer to a call made after it.
+    let answered = call();
+    let first = next_frame().await;
+    assert_eq!(first["kind"], "host_call", "{first}");
+    let window = usize::try_from(INITIAL_CREDIT).expect("a size");
+    let mut answer = frame_of(json!({"kind": "fetch_chunk", "re": re, "status": 200,
+                                     "headers": [], "body": ""}));
+    for _ in 0..4 {
+        answer.extend(frame_of(
+            json!({"kind": "fetch_chunk", "re": re, "status": null,
+                                      "headers": null,
+                                      "body": encode_base64(&vec![b'a'; window / 4])}),
+        ));
+    }
+    answer.extend(frame_of(json!({"kind": "host_answer", "re": first["seq"],
+                                  "status": 200, "body": ""})));
+    service_writes.write_all(&answer).await.expect("the answer");
+    assert!(answered.await.expect("the call").is_some());
+    // Held unread: nothing is granted before the next call.
+    let _second = call();
+    assert_eq!(next_frame().await["kind"], "host_call");
+    // A read of 1000 bytes: exactly those are granted, before the call
+    // after it.
+    assert!(matches!(
+        fetch.try_next(usize::MAX),
+        Some(Taken::Head { status: 200, .. })
+    ));
+    let Some(Taken::Body(body)) = fetch.try_next(1000) else {
+        panic!("the body held unread is not there to read");
+    };
+    assert_eq!(body.len(), 1000);
+    let _third = call();
+    let credit = next_frame().await;
+    assert_eq!(
+        (&credit["kind"], &credit["re"], &credit["bytes"]),
+        (&json!("credit"), &re, &json!(1000)),
+        "{credit}"
+    );
+    assert_eq!(next_frame().await["kind"], "host_call");
 }
 
 #[tokio::test]
