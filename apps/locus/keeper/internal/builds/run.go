@@ -331,10 +331,11 @@ func (r *run) wait() bool {
 			r.fed = nil
 			r.fedErr = err
 			// Only a frame the relay did not take within its bound is a
-			// fault: a relay that ended because its build exited without
-			// reading all of it leaves the exit to decide.
-			if err != nil && errors.Is(err, os.ErrDeadlineExceeded) && r.exit == nil {
-				r.stop(unavailable("cyfr-locus could not run the build (stdin_timeout)"))
+			// fault, whatever was heard before it: a relay that ended
+			// because its build exited without reading all of it fails the
+			// write otherwise, and leaves the exit to decide.
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				r.stop(stdinTimeout())
 				return false
 			}
 		case <-timer.C:
@@ -477,6 +478,11 @@ func (r *run) data(e keeperclient.Event) {
 
 var errHandLost = errors.New("builds: a line was not taken")
 
+// stdinTimeout is a stdin frame the relay did not take within its bound.
+func stdinTimeout() error {
+	return unavailable("cyfr-locus could not run the build (stdin_timeout)")
+}
+
 // channelLost is the keeper's channel lost under a build, in the word
 // Locus.Keeper tells a waiting run.
 func channelLost() error {
@@ -552,6 +558,12 @@ func (r *run) answer() (Built, error) {
 	if r.fed != nil {
 		r.fedErr = <-r.fed
 		r.fed = nil
+	}
+	// A stdin frame the relay did not take within its bound is the run's
+	// own end however late the feeder told it: after the exit and the
+	// release among them.
+	if r.failure == nil && errors.Is(r.fedErr, os.ErrDeadlineExceeded) {
+		r.failure = stdinTimeout()
 	}
 	_ = r.log.finish(func(line string) error {
 		if !r.say(stageOutput, line) {

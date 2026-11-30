@@ -7,13 +7,16 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/frame"
+	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 )
@@ -28,6 +31,7 @@ const relaySpawnID = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
 // test is.
 type relayRun struct {
 	t      *testing.T
+	client *testLog // the client's own log
 	keeper net.Conn
 	lines  *bufio.Reader
 	relay  net.Conn
@@ -46,11 +50,22 @@ type relayRun struct {
 // (when not nil) returned for it.
 func startRelayRun(t *testing.T, plan *Plan, deadline time.Time, readStdin bool, hold func(heard string)) *relayRun {
 	t.Helper()
-	c, keeper, lines := channelPeer(t)
-	r := &relayRun{t: t, keeper: keeper, lines: lines, budget: uint64(time.Until(deadline).Milliseconds()), done: make(chan struct{})}
+	return startRelayRunOn(t, nil, plan, deadline, readStdin, hold)
+}
+
+// startRelayRunOn is startRelayRun whose run asks the keeper wrap (when not
+// nil) makes of the client's.
+func startRelayRunOn(t *testing.T, wrap func(Keeper) Keeper, plan *Plan, deadline time.Time, readStdin bool, hold func(heard string)) *relayRun {
+	t.Helper()
+	c, keeper, lines, log := channelPeerLogged(t)
+	r := &relayRun{t: t, client: log, keeper: keeper, lines: lines, budget: uint64(time.Until(deadline).Milliseconds()), done: make(chan struct{})}
+	k := Keepers(c)
+	if wrap != nil {
+		k = wrap(k)
+	}
 	go func() {
 		defer close(r.done)
-		r.built, r.err = Run(context.Background(), Keepers(c), plan, RunOptions{Place: "build-1", Deadline: deadline,
+		r.built, r.err = Run(context.Background(), k, plan, RunOptions{Place: "build-1", Deadline: deadline,
 			BudgetMs: r.budget, Cap: testCap, Log: &testLog{}, Hand: func(line []byte) error {
 				var l struct{ Type, Stage, Path, Message string }
 				if err := json.Unmarshal(line, &l); err != nil {
@@ -282,4 +297,63 @@ func TestABuildThatExitsBeforeItsStdinIsAllWrittenIsAnsweredByItsExit(t *testing
 	if err != nil || len(built.Outputs) != 1 || built.Outputs[0].Path != "index.html" {
 		t.Fatalf("%+v, %v", built, err)
 	}
+}
+
+// heldStdinFault is a keeper whose spawn's stdin write past its bound is
+// told to the run only once the run has heard the keeper's release.
+type heldStdinFault struct {
+	Keeper
+	timedOut, released chan struct{}
+}
+
+type heldStdinSpawn struct {
+	Spawn
+	k *heldStdinFault
+}
+
+func (k *heldStdinFault) Spawn(req protocol.Request) (Spawn, error) {
+	sp, err := k.Keeper.Spawn(req)
+	if err != nil {
+		return nil, err
+	}
+	return heldStdinSpawn{sp, k}, nil
+}
+
+func (s heldStdinSpawn) Write(ctx context.Context, stream byte, data []byte) error {
+	err := s.Spawn.Write(ctx, stream, data)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		close(s.k.timedOut)
+		select {
+		case <-s.k.released:
+		case <-ctx.Done():
+		}
+	}
+	return err
+}
+
+func (s heldStdinSpawn) Next(ctx context.Context) (keeperclient.Event, error) {
+	e, err := s.Spawn.Next(ctx)
+	if err == nil && e.Kind == keeperclient.EventReleased {
+		close(s.k.released)
+	}
+	return e, err
+}
+
+// A stdin frame the relay does not take within its bound ends the build
+// stdin_timeout however late the run hears it: here only after the build's
+// exit 0 and its release, its whole archive read.
+func TestAStdinFramePastItsBoundIsTheAnswerThoughTheExitAndReleaseCameFirst(t *testing.T) {
+	k := &heldStdinFault{timedOut: make(chan struct{}), released: make(chan struct{})}
+	r := startRelayRunOn(t, func(c Keeper) Keeper { k.Keeper = c; return k }, tincturePlan(t, 900<<10), time.Now().Add(time.Minute), false, nil)
+	if _, err := r.relay.Write(framesOf(t, [2]any{frame.StreamStdout, tarOf(true, hdr{name: "dist/a", data: []byte("a")})})); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-k.timedOut:
+	case <-time.After(30 * time.Second):
+		t.Fatal("no stdin write passed its bound")
+	}
+	r.exitedAndReleased(0)
+	_, err := r.answer()
+	refusalIs(t, err, builderprotocol.Unavailable("cyfr-locus could not run the build (stdin_timeout)"))
 }

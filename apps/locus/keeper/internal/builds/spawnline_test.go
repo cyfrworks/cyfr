@@ -29,6 +29,13 @@ import (
 // test's.
 func channelPeer(t *testing.T) (*keeperclient.Client, net.Conn, *bufio.Reader) {
 	t.Helper()
+	c, keeper, lines, _ := channelPeerLogged(t)
+	return c, keeper, lines
+}
+
+// channelPeerLogged is channelPeer with the client's own log.
+func channelPeerLogged(t *testing.T) (*keeperclient.Client, net.Conn, *bufio.Reader, *testLog) {
+	t.Helper()
 	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -50,12 +57,13 @@ func channelPeer(t *testing.T) (*keeperclient.Client, net.Conn, *bufio.Reader) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	c, err := keeperclient.New(channel, dir, &testLog{})
+	log := &testLog{}
+	c, err := keeperclient.New(channel, dir, log)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.Close(); keeper.Close() })
-	return c, keeper, bufio.NewReader(keeper)
+	return c, keeper, bufio.NewReader(keeper), log
 }
 
 // The build's spawn is the vector's build spawn, which names no bound,
