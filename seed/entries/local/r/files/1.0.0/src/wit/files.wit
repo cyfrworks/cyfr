@@ -11,15 +11,26 @@ world reagent {
     /// bytes as base64 text; listing, globbing, searching and a tree. A
     /// directory's path ends in `/`.
     export api: interface {
+        /// Why an operation went wrong: a reason's name, as CYFR's
+        /// refusal names it (`not_found`, `storage_denied`) or the
+        /// reagent's own (`invalid_request`), and a sentence.
+        record problem {
+            reason: string,
+            message: string,
+        }
+
         /// Why an operation did not complete.
         variant failure {
             /// Refused before anything was done: by the run's grant, or as
-            /// malformed. The sentence says why.
-            refused(string),
-            /// Begun, and failed, or perhaps done and its answer lost. The
-            /// sentence says why.
-            failed(string),
-            /// The answer would pass 256,000 bytes; narrow the request.
+            /// malformed.
+            refused(problem),
+            /// Begun, and failed.
+            failed(problem),
+            /// It may have been done; CYFR's answer was lost. Read before
+            /// writing or appending again.
+            uncertain(string),
+            /// A `search`, `grep` or `tree` answer would pass this many
+            /// bytes, more than 256,000; narrow the request.
             too-large(u64),
         }
 
@@ -78,8 +89,10 @@ world reagent {
 
         /// One change to a file's lines, counting from 1.
         record line-edit {
-            action: edit-action,
-            start: u32,
+            /// `replace` when none is given.
+            action: option<edit-action>,
+            /// 1 when none is given.
+            start: option<u32>,
             /// The last line replaced or deleted, inclusive; `start` when
             /// none is given.
             end: option<u32>,
@@ -92,11 +105,14 @@ world reagent {
             total-lines: u32,
         }
 
-        /// Apply edits to a file's lines, in order.
+        /// Apply edits to a file's lines. Every edit's lines are the
+        /// original file's: edits apply from the highest start line down,
+        /// and edits with the same start apply in the order given.
         edit: async func(path: string, edits: list<line-edit>) -> result<edited, failure>;
 
-        /// The paths directly under a directory.
-        %list: async func(path: string) -> result<list<string>, failure>;
+        /// The paths directly under a directory; the storage's root when
+        /// no path is given.
+        %list: async func(path: option<string>) -> result<list<string>, failure>;
 
         /// Delete a file; whether there was one.
         delete: async func(path: string) -> result<bool, failure>;
