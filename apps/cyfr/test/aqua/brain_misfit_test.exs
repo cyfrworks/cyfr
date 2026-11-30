@@ -7,10 +7,10 @@ defmodule Aqua.BrainMisfitTest do
   from the suite's plain reagent (`Cyfr.Test.Guests`' `:reagent`, which
   exports `api#run` alone) in the chat fixture's seed, on an athanor its
   person's first sign-in fills. A turn on it is refused by the runtime at
-  the describe call's function, `model:chat/chat@1.0.0#describe`, and
-  says so; nothing is answered. A misfit that exports model:chat's names
-  with other types is not laid here: the suite holds one `model:chat`
-  package.
+  the describe call's `function` (`model:chat/chat@1.0.0#describe`, which
+  the reagent does not export), and says so; nothing is answered. A
+  misfit that exports model:chat's names with other types is not laid
+  here: the suite holds one `model:chat` package.
   """
 
   use ExUnit.Case, async: false
@@ -23,7 +23,10 @@ defmodule Aqua.BrainMisfitTest do
   @moduletag timeout: 180_000
 
   @turn_ms 90_000
-  @describe "model:chat/chat@1.0.0#describe"
+  # The runtime's fault for a call naming no export, at the call's
+  # `function` member.
+  @refused "The model could not be described: " <>
+             "function: the reagent exports no function by that name"
 
   setup tags do
     Arca.Cache.init()
@@ -63,9 +66,7 @@ defmodule Aqua.BrainMisfitTest do
     await_turn(turn_id)
 
     {:ok, turn} = Tape.turn(ctx, turn_id)
-    assert %{status: "failed", error: error} = turn
-    assert error =~ "The model could not be described: "
-    assert error =~ @describe
+    assert %{status: "failed", error: @refused} = turn
 
     agent = Arca.Schemas.Message.agent_author()
     assert [] = for(%{author: ^agent} = row <- Threads.messages(actor, thread.id), do: row)

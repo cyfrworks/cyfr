@@ -620,19 +620,31 @@ defmodule Opus.ProviderTest do
       )
     end
 
-    # The root's own row reads current from its cache, and its profiles
-    # answer; the index falls behind as they are read, so the graph the
-    # consent is judged against cannot be given. The outage keeps its
-    # class, whatever its subject's words, never an authority error.
+    # The root's own row reads current from its cache and its profiles
+    # answer; the store stops answering before the graph the consent is
+    # judged against is read, so that graph cannot be given. The outage
+    # keeps its class, whatever its subject's words, never an authority
+    # error.
     test "a graph of reagents the store cannot give right now is unavailable, never a setup " <>
            "to make",
          %{ctx: ctx, ref: ref} do
       assert {:ok, _ref, _entry} = Opus.Admission.inspect_component(ctx, ref)
-      behind_at_profiles!(ctx, "r:local.test-math", "local/r/test-math/0.1.0")
+      away_at_graph!("r:local.test-math")
+
+      call = fn ->
+        answer =
+          over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}})
+
+        Arca.Repo.query!(
+          "ALTER TABLE storage_projection_roots_unavailable RENAME TO storage_projection_roots"
+        )
+
+        answer
+      end
 
       failed_tool!(
         ctx,
-        fn -> over_mcp(ctx, %{"reference" => ref, "function" => "api#run", "args" => %{}}) end,
+        call,
         "The graph of reagents this run needs is unavailable — retry shortly",
         "unavailable"
       )
@@ -1339,6 +1351,53 @@ defmodule Opus.ProviderTest do
     on_exit(fn -> :telemetry.detach(handler) end)
   end
 
+  # The entry index's standing (`storage_projection_roots`) stops
+  # answering between a root's inspection and its graph. After `source`'s
+  # profiles are read, the inspection reads the standing twice, its
+  # barrier and its acknowledged epoch, and answers the row it cached at
+  # that epoch; the next read is the graph's own barrier
+  # (`Compendium.Activation.resolve_verified/2`). The router runs a tool
+  # call on a task of this test's, so the reads are this process's or one
+  # it started.
+  defp away_at_graph!(source) do
+    test = self()
+    handler = {__MODULE__, make_ref()}
+    # 0 until the profiles are read, then 1 plus the standing's reads.
+    seen = :counters.new(1, [])
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:arca, :repo, :query],
+        fn _event, _measurements, meta, _config ->
+          if test in [self() | Process.get(:"$callers", [])] do
+            cond do
+              meta[:source] == "profiles" and source in (meta[:params] || []) ->
+                :counters.put(seen, 1, 1)
+
+              meta[:source] == "storage_projection_roots" and :counters.get(seen, 1) > 0 ->
+                :counters.add(seen, 1, 1)
+
+                if :counters.get(seen, 1) == 3 do
+                  :telemetry.detach(handler)
+
+                  Arca.Repo.query!(
+                    "ALTER TABLE storage_projection_roots " <>
+                      "RENAME TO storage_projection_roots_unavailable"
+                  )
+                end
+
+              true ->
+                :ok
+            end
+          end
+        end,
+        nil
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+  end
+
   # The athanor's entry index falls behind (`Arca.StorageProjectionChanges`
   # leaves a change of the unit `unit_key` whose bytes are still moving)
   # the moment `source`'s profiles are read, by the test or a task it
@@ -2000,7 +2059,7 @@ defmodule Opus.ProviderTest do
         })
 
       assert result == {:error, {:not_found, {:component, ref}}}
-      assert err_msg(elem(result, 1)) == "Component not found: #{ref}"
+      assert err_msg(elem(result, 1)) == "Entry not found: #{ref}"
     end
 
     test "handles empty reference gracefully", %{ctx: ctx} do
@@ -2290,7 +2349,6 @@ defmodule Opus.ProviderTest do
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
-      "type" => "reagent",
       "needs" => %{
         "api_key" => %{
           "type" => "api_key:example.com",

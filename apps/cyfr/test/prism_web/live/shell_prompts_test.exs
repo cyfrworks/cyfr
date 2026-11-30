@@ -168,7 +168,7 @@ defmodule PrismWeb.ShellPromptsTest do
                 "minimised" => true
               }
 
-        posture = %{"apps" => apps}
+        posture = %{"tinctures" => apps}
 
         %{
           "id" => id,

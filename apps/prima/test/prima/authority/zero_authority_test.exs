@@ -33,22 +33,20 @@ defmodule Prima.Authority.ZeroAuthorityTest do
       max_request_size: 1_048_576,
       max_response_size: 5_242_880,
       rate_limit: %{requests: 100, window: "1m"},
-      max_concurrent_tasks: 1,
-      batch_timeout: "30s"
+      max_concurrent_tasks: 1
     }
 
     assert Authority.zero_limits() == expected
     assert Authority.limits(Authority.zero()) == expected
   end
 
-  test "zero limits are strictly tighter than type defaults on three fields" do
-    # Limits.defaults/1 is looser on exactly these; zero limits never take
+  test "zero limits are strictly tighter than the defaults on two fields" do
+    # Limits.defaults/0 is looser on exactly these; zero limits never take
     # them from it.
     zero = Authority.zero_limits()
-    default = Prima.Limits.defaults(:reagent)
+    default = Prima.Limits.defaults()
 
-    assert zero.timeout == "30s" and default.timeout == "1m"
-    assert zero.batch_timeout == "30s" and default.batch_timeout == "5m"
+    assert zero.timeout == "30s" and default.timeout == "3m"
     assert zero.max_concurrent_tasks == 1 and default.max_concurrent_tasks == 10
   end
 
@@ -59,6 +57,6 @@ defmodule Prima.Authority.ZeroAuthorityTest do
     assert zero.max_memory_bytes == Limits.default_max_memory_bytes()
     assert zero.max_response_size == Limits.default_max_response_size()
     assert zero.rate_limit == Limits.default_rate_limit()
-    assert Limits.defaults(:reagent).rate_limit == Limits.default_rate_limit()
+    assert Limits.defaults().rate_limit == Limits.default_rate_limit()
   end
 end

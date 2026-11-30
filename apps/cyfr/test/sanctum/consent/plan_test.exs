@@ -2261,7 +2261,7 @@ defmodule Sanctum.Consent.PlanTest do
       assert Plan.plan(ctx, %{ref: ref}) == {:error, {:not_found, {:component, ref}}}
 
       {response, decision} = profile_over_mcp(ctx, %{"action" => "plan", "ref" => ref})
-      assert failed_text(response) == "Component not found: #{ref}"
+      assert failed_text(response) == "Entry not found: #{ref}"
       assert %{admission: :admitted, completion: :failed, completion_class: :not_found} = decision
     end
 
@@ -2374,7 +2374,7 @@ defmodule Sanctum.Consent.PlanTest do
       Arca.Cache.delete_match(:_)
 
       for {verb, {response, decision}} <- answers do
-        assert failed_text(response) == "Components is unavailable — retry shortly", "#{verb}"
+        assert failed_text(response) == "The Compendium is unavailable — retry shortly", "#{verb}"
 
         assert %{admission: :admitted, completion: :failed, completion_class: :unavailable} =
                  decision,
@@ -2412,7 +2412,7 @@ defmodule Sanctum.Consent.PlanTest do
       Sanctum.Consent.Components.install!(real)
 
       assert answer == {:error, {:unavailable, "The Compendium"}}
-      assert failed_text(response) == "Components is unavailable — retry shortly"
+      assert failed_text(response) == "The Compendium is unavailable — retry shortly"
       assert %{completion: :failed, completion_class: :unavailable} = decision
 
       # Answered, the closure resolves, and the dependency's need is named.
@@ -2462,7 +2462,7 @@ defmodule Sanctum.Consent.PlanTest do
       Sanctum.Consent.Components.install!(real)
 
       for {verb, {response, decision}} <- answers do
-        assert failed_text(response) == "Components is unavailable — retry shortly", "#{verb}"
+        assert failed_text(response) == "The Compendium is unavailable — retry shortly", "#{verb}"
 
         assert %{admission: :admitted, completion: :failed, completion_class: :unavailable} =
                  decision,
@@ -2515,7 +2515,9 @@ defmodule Sanctum.Consent.PlanTest do
           :atomics.put(counter, 1, 0)
           {response, decision} = profile_over_mcp(ctx, args)
 
-          assert failed_text(response) == "Components is unavailable — retry shortly", "#{verb}"
+          assert failed_text(response) == "The Compendium is unavailable — retry shortly",
+                 "#{verb}"
+
           assert %{completion: :failed, completion_class: :unavailable} = decision, "#{verb}"
           assert Sanctum.Consent.head_consent(ctx, profile_id) == {:ok, head}, "#{verb}"
         end
@@ -2557,7 +2559,7 @@ defmodule Sanctum.Consent.PlanTest do
       Sanctum.Consent.Components.install!(real)
 
       for {verb, {response, decision}} <- answers do
-        assert failed_text(response) == "Components is unavailable — retry shortly", "#{verb}"
+        assert failed_text(response) == "The Compendium is unavailable — retry shortly", "#{verb}"
         assert %{completion: :failed, completion_class: :unavailable} = decision, "#{verb}"
       end
 

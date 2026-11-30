@@ -612,10 +612,11 @@ defmodule PrismWeb.VaultLiveTest do
 
       {view, _html} = mount_athanor(conn, "/vault")
 
+      # By source, then label.
       assert texts(view, row(grok) <> ~s( [data-test="entry-use"])) == [
+               "Used by chat",
                "Used by grok",
-               "Used by grok (work)",
-               "Used by chat"
+               "Used by grok (work)"
              ]
 
       refute has_element?(view, row(grok) <> ~s( [data-test="entry-unused"]))

@@ -119,7 +119,9 @@ defmodule Sanctum.WebhookEntriesTest do
 
       # The same template without it goes on to the target's read.
       assert {:error, message} = create(ctx, %{args_template: %{"channel" => "alerts"}})
-      assert message =~ "Cannot use target_ref"
+
+      assert message ==
+               "Reagent 'r:local.hook-target' is not in the Compendium. Register or pull it first."
     end
 
     test "a target that is not a reagent is refused", %{ctx: ctx} do
