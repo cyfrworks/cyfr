@@ -132,6 +132,9 @@ pub struct Host {
     notes: std::sync::Mutex<std::collections::BTreeMap<&'static str, u64>>,
     /// The attempt's fetches whose answers are still to be recorded.
     watchers: std::sync::Mutex<Vec<Arc<crate::imports::http::Watcher>>>,
+    /// The answers of the children its guest stopped by dropping their
+    /// calls, each sent once that child has closed.
+    stopped: std::sync::Mutex<Vec<tokio::sync::oneshot::Receiver<Answer>>>,
 }
 
 impl Host {
@@ -143,6 +146,7 @@ impl Host {
             lost: std::sync::atomic::AtomicBool::new(false),
             notes: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             watchers: std::sync::Mutex::new(Vec::new()),
+            stopped: std::sync::Mutex::new(Vec::new()),
         }
     }
 
@@ -309,6 +313,24 @@ impl Host {
             .clone();
         for watcher in watchers {
             watcher.settle(self).await;
+        }
+    }
+
+    /// Keep the answer to come of a child its guest stopped: the attempt
+    /// closes only once that child has.
+    pub fn awaiting(&self, answer: tokio::sync::oneshot::Receiver<Answer>) {
+        self.stopped
+            .lock()
+            .expect("the attempt's stopped children")
+            .push(answer);
+    }
+
+    /// Wait until every child the guest stopped has closed.
+    async fn settle_children(&self) {
+        let stopped =
+            std::mem::take(&mut *self.stopped.lock().expect("the attempt's stopped children"));
+        for answer in stopped {
+            let _ = answer.await;
         }
     }
 
@@ -695,6 +717,9 @@ async fn fetch(host: &Host, digest: &str) -> Result<Vec<u8>, String> {
 }
 
 async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
+    // A child ends before its parent: the children the guest stopped have
+    // closed before the parent closes.
+    host.settle_children().await;
     host.settle_fetches().await;
     let (op, fields, stopped) = match outcome {
         Run_::Output(mut output) => (

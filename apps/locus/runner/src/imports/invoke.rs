@@ -262,7 +262,14 @@ async fn run_child(
         guard.disarm();
         return unstarted(run, &key, &start, why).await.map(Err);
     }
-    let answer = answered.await.ok();
+    // Dropped before its answer, the call hands the answer to come to its
+    // attempt, whose close waits for it: a child ends before its parent.
+    let mut awaited = Awaited {
+        answer: Some(answered),
+        host: run.host.clone(),
+    };
+    let answer = awaited.answer.as_mut().expect("the answer").await.ok();
+    awaited.answer = None;
     guard.disarm();
     Ok(match answer {
         // The child's output moves into the guest's string, never copied.
@@ -420,6 +427,21 @@ impl Drop for Carried<'_> {
     fn drop(&mut self) {
         if let Some(attempt) = &self.attempt {
             self.relay.retire(attempt);
+        }
+    }
+}
+
+/// A started child's answer while its call waits for it: dropped first,
+/// the call hands it to its attempt, which waits for it before it closes.
+struct Awaited {
+    answer: Option<tokio::sync::oneshot::Receiver<Answer>>,
+    host: std::sync::Arc<crate::attempt::Host>,
+}
+
+impl Drop for Awaited {
+    fn drop(&mut self) {
+        if let Some(answer) = self.answer.take() {
+            self.host.awaiting(answer);
         }
     }
 }
