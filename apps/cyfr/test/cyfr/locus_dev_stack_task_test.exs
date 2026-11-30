@@ -629,6 +629,12 @@ defmodule Mix.Tasks.Cyfr.Locus.DevStackTest do
              "does not declare the runtime's id and callback address, and the guard's one port"},
             {&put_in(&1, ["services", "locus", "environment"], %{}),
              "does not declare the runtime's id and callback address"},
+            # The runtime refuses a callback whose host is an IPv6 literal, so the task does too.
+            {&put_in(
+               &1,
+               ["services", "locus", "environment", "LOCUS_RUNTIME_HOST_API_URL"],
+               "http://[fd00::1]:4300"
+             ), "does not declare the runtime's callback as http://<gateway>:<port>"},
             {&put_in(&1, ["services", "locus-guard", "networks"], %{}),
              "builds' ports, fixed on locus"},
             {&put_in(&1, ["services", "locus-guard", "expose"], ["4101", "4200"]),
@@ -652,6 +658,23 @@ defmodule Mix.Tasks.Cyfr.Locus.DevStackTest do
       File.write!(".env", "CYFR_PORT=4000\n")
 
       refused("CYFR_PORT is 4000, and the dev stack needs 4555", fn ->
+        DevStack.run(["endpoint", "stack.json", @domain])
+      end)
+    end
+
+    test "refuses a callback its runtime refuses, an IPv6 literal" do
+      File.write!(
+        "stack.json",
+        Jason.encode!(
+          put_in(
+            declarations(),
+            ["services", "locus", "environment", "LOCUS_RUNTIME_HOST_API_URL"],
+            "http://[fd00::1]:4300"
+          )
+        )
+      )
+
+      refused("does not declare the runtime's callback as http://<gateway>:<port>", fn ->
         DevStack.run(["endpoint", "stack.json", @domain])
       end)
     end

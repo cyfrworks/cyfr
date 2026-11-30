@@ -166,7 +166,7 @@ defmodule Prima.Assignment do
     service: :id,
     boot: :id,
     member: :id,
-    host_url: {:optional, :base_url},
+    host_url: {:optional, :host_url},
     issued_at: :time,
     claim_by: :time,
     execution_id: :id,
@@ -361,10 +361,10 @@ defmodule Prima.Assignment do
   defp read(:id, value) when is_binary(value), do: matching(@id, value)
 
   # The address is carried exactly as a route is appended to it, so the
-  # only form that verifies is the one `Prima.WorkerWire.base_url/1`
+  # only form that verifies is the one `Prima.WorkerWire.host_url/1`
   # answers: a trailing slash or a path is refused rather than trimmed.
-  defp read(:base_url, value) do
-    if Prima.WorkerWire.base_url(value) == {:ok, value}, do: {:ok, value}, else: :error
+  defp read(:host_url, value) do
+    if Prima.WorkerWire.host_url(value) == {:ok, value}, do: {:ok, value}, else: :error
   end
 
   defp read(:digest, value) when is_binary(value), do: matching(@digest, value)

@@ -44,6 +44,7 @@ type memKeeper struct {
 	refuseCode string // refuse every spawn with it
 	refuseMade bool   // once made, its release following
 	refusals   int
+	pastUids   int               // spawns asked with every uid held, whatever it answered
 	runAth     map[string]string // each place's athanor, as its first run assign named it
 	runs       int               // run assigns
 	cross      []string
@@ -126,6 +127,11 @@ func (k *memKeeper) Spawn(req protocol.Request) (Spawn, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	s := &memSpawn{k: k, id: req.Place, signal: make(chan struct{}, 1)}
+	// Counted against what holds a uid as it is asked, whatever the keeper
+	// answers it.
+	if len(k.spawns) >= k.uids {
+		k.pastUids++
+	}
 	switch {
 	case k.refuseCode != "" && k.refuseMade:
 		k.refusals++
@@ -343,11 +349,12 @@ func ordersLine(m runnerwire.Message) []byte {
 // closes, deaths, give-ways, idle expiries, places held, answered and
 // refused, spawns refused, releases held and given, withdrawals, cancels and
 // children breaks the pool's rules: no runner is given for two athanors, and
-// no place runs for two; a runner is given again only after its last
-// subtree ended cleanly and before any end of it was heard; every take is
-// answered once, by its deadline and a second; every place or spawn the
-// keeper holds is still the pool's; each subtree's end is told once. Twenty
-// seeds of 1,000 steps each, at four processors and at one.
+// no place runs for two; no spawn is asked past the keeper's uids; a runner
+// is given again only after its last subtree ended cleanly and before any
+// end of it was heard; every take is answered once, by its deadline and a
+// second; every place or spawn the keeper holds is still the pool's; each
+// subtree's end is told once. Twenty seeds of 1,000 steps each, at four
+// processors and at one.
 func TestNoOrderOfEventsBreaksThePoolsRules(t *testing.T) {
 	for _, procs := range []int{4, 1} {
 		t.Run(fmt.Sprintf("%d processors", procs), func(t *testing.T) {
@@ -675,10 +682,13 @@ func ordersRun(t *testing.T, seed uint64, steps int) {
 	allIns := append([]ordersIn(nil), ins...)
 	recMu.Unlock()
 	k.mu.Lock()
-	cross, runs := append([]string(nil), k.cross...), k.runs
+	cross, runs, pastUids := append([]string(nil), k.cross...), k.runs, k.pastUids
 	k.mu.Unlock()
 	if len(cross) > 0 {
 		t.Fatalf("the keeper saw a place run for two athanors: %v", cross)
+	}
+	if pastUids > 0 {
+		t.Fatalf("the pool asked %d spawns past the keeper's uids", pastUids)
 	}
 	if runs == 0 {
 		t.Fatal("no run assign reached the keeper: the keeper's check of athanors checked nothing")

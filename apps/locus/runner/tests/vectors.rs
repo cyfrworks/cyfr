@@ -1233,6 +1233,35 @@ fn assignment_json(read: &Assignment) -> Value {
     object
 }
 
+/// Every address CYFR is called at reads as Prima reads it
+/// (`worker_api.json`'s `host_urls`), taken only in the form that is its
+/// own base: a host not written in brackets, so no IPv6 literal.
+#[test]
+fn host_urls_read_as_prima_reads_them() {
+    // worker_api.json nests some of its other vectors thousands deep: only
+    // this section is read, and the reader skips the others whole.
+    #[derive(serde::Deserialize)]
+    struct Sections {
+        host_urls: Value,
+    }
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fixtures/worker_api.json");
+    let text = std::fs::read_to_string(&path).expect("worker_api.json");
+    let read = serde_json::from_str::<Sections>(&text).expect("worker_api.json's host_urls");
+    // Indexed as every other section is read here.
+    let section = serde_json::json!({ "host_urls": read.host_urls });
+    let urls = cases(&section["host_urls"], "host_urls");
+    assert!(urls.len() >= 10, "{} host URLs", urls.len());
+    for case in urls {
+        let text = s(&case["text"]);
+        assert_eq!(
+            wire::is_host_url(text),
+            case["base"].as_str() == Some(text),
+            "{text:?}"
+        );
+    }
+}
+
 #[test]
 fn auth_every_assignment_read_reads_as_its_payload_or_is_refused_with_its_reason() {
     let v = fixture("worker_auth.json");

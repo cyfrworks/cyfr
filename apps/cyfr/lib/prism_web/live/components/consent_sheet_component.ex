@@ -168,7 +168,7 @@ defmodule PrismWeb.ConsentSheetComponent do
       answer_map: 5,
       candidates_of: 1,
       choices_of: 2,
-      decisions: 4,
+      decisions: 5,
       declared?: 1,
       dep_row: 3,
       field: 2,
@@ -1206,9 +1206,15 @@ defmodule PrismWeb.ConsentSheetComponent do
       socket.assigns.ref,
       socket.assigns.label,
       socket.assigns.subset,
-      socket.assigns.choices
+      socket.assigns.choices,
+      head_decisions(socket.assigns.plan)
     )
   end
+
+  # What a re-grant's head decided that the sheet offers no choice of
+  # (`profile.plan`'s `head_decisions`), sent so the grant renews it.
+  defp head_decisions(%{head_decisions: %{} = held}), do: held
+  defp head_decisions(_first_grant), do: %{}
 
   # ---------------------------------------------------------------------------
   # The plan's needs
@@ -1456,7 +1462,7 @@ defmodule PrismWeb.ConsentSheetComponent do
           </p>
 
           <div
-            :if={@approving? and removed(@preview) != []}
+            :if={@approving? and (removed(@preview) != [] or gone_servers(@plan) != [])}
             class="consent-sheet__removed"
             data-test="grant-removed"
           >
@@ -1469,6 +1475,9 @@ defmodule PrismWeb.ConsentSheetComponent do
               data-binding={item["binding_key"]}
             >
               {removal_line(item, @word)}
+            </p>
+            <p :for={name <- gone_servers(@plan)} class="consent-sheet__removal" data-server={name}>
+              Removes tool server {name}: this athanor can no longer grant it
             </p>
           </div>
 
@@ -2604,6 +2613,10 @@ defmodule PrismWeb.ConsentSheetComponent do
 
   # The bindings of the profile's head the previewed grant removes.
   defp removed(preview), do: List.wrap(field(preview, :removed))
+
+  # The head's tool servers the athanor can no longer grant, which a
+  # re-grant renews without (`profile.plan`'s `head_tool_servers_gone`).
+  defp gone_servers(plan), do: List.wrap(field(plan, :head_tool_servers_gone))
 
   # One removed binding in one line: the need it was bound for (on a
   # dependency's edge, of which dependency and from which node), its

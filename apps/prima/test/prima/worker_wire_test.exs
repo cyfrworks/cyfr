@@ -230,6 +230,15 @@ defmodule Prima.WorkerWireTest do
       end
     end
 
+    test "every address CYFR is called at reads as its base, or is none: no bracketed host" do
+      assert length(@worker["host_urls"]) >= 10
+
+      for %{"text" => text, "base" => base} <- @worker["host_urls"] do
+        expected = if base, do: {:ok, base}, else: :error
+        assert WorkerWire.host_url(text) === expected, inspect(text)
+      end
+    end
+
     test "a report names at most the vectors' count of attempts" do
       assert WorkerWire.max_report_attempts() === @worker["max_report_attempts"]
     end

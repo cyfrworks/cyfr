@@ -147,7 +147,7 @@ func (rr *runtimeRole) ask(t *testing.T, c *client, line string) {
 // spawnLine is a spawn of `/bin/sh -c script` in the role's pool at the
 // place of its own id, attaching in the role's run folder.
 func (rr *runtimeRole) spawnLine(id, script string) string {
-	return `{"v":9,"type":"spawn","id":"` + id + `","place":"` + id + `","pool":"` + rr.r.pool.Name + `","argv":["/bin/sh","-c","` + script + `"],"attach":{"path":"` +
+	return `{"v":10,"type":"spawn","id":"` + id + `","place":"` + id + `","pool":"` + rr.r.pool.Name + `","argv":["/bin/sh","-c","` + script + `"],"attach":{"path":"` +
 		filepath.Join(rr.r.runDir, "attach.sock") + `","token":"` + testToken + `"}}`
 }
 
@@ -184,7 +184,7 @@ func ended(t *testing.T, c *client) {
 func TestAGoRoleThatLosesItsChannelEndsAndStartsAgainAlone(t *testing.T) {
 	rr := newRuntimeRole(t, pool.ReachRelay)
 	first := rr.standing()
-	rr.ask(t, first, `{"v":9,"type":"place","id":"s1","kind":"`+protocol.KindRun+`"}`)
+	rr.ask(t, first, `{"v":10,"type":"place","id":"s1","kind":"`+protocol.KindRun+`"}`)
 	rr.s.handleSpawn(first, parsed(t, rr.spawnLine("s1", "exec sleep 600")))
 	var held *spawn
 	rr.s.mu.Lock()
@@ -234,7 +234,7 @@ func TestAGoRoleThatLosesItsChannelPastItsEndsBoundEndsTheKeeper(t *testing.T) {
 	var once sync.Once
 	release := func() { once.Do(func() { close(hold) }) }
 	t.Cleanup(release)
-	rr.ask(t, first, `{"v":9,"type":"place","id":"s1","kind":"`+protocol.KindRun+`"}`)
+	rr.ask(t, first, `{"v":10,"type":"place","id":"s1","kind":"`+protocol.KindRun+`"}`)
 	go rr.s.handleSpawn(first, parsed(t, rr.spawnLine("s1", "exec sleep 600")))
 	for deadline := time.Now().Add(20 * time.Second); !admitted(rr.guard); {
 		if time.Now().After(deadline) {

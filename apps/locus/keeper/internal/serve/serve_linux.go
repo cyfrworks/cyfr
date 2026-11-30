@@ -893,7 +893,15 @@ type server struct {
 	// measuring is called at a kept home's measure, under its uid's lock:
 	// tests hold a kept spawn's start there.
 	measuring func(path string)
-	waiters   map[int]*child
+	// retiring stands in for `cyfr-locus retire` (runRetire) where a test
+	// runs as the one uid its disks are given, which a real retirement
+	// would end; nil in production.
+	retiring func(acct Account, paths []string, grace time.Duration) int
+	// removalStep, nil in production, is called as a disk's removal passes
+	// each of its steps (removeDisk, retireDisk), named: tests hold one
+	// there.
+	removalStep func(step string)
+	waiters     map[int]*child
 	// keptLive counts the live spawns of each disk's uid; keptOps holds
 	// each such uid's lock, which a spawn's start, the uid's full
 	// retirement and a home request's helper take, so none of them
@@ -921,6 +929,15 @@ type server struct {
 	homeDisk        map[string]string
 	keptWithheld    map[int]bool // a uid whose disk's record did not read back after a failed write (putDisk)
 	diskOps         map[string]*homeLock
+	// removals holds each person's disk's removal, by its athanor, so one
+	// runs at a time (removeDisk, finishRemoval); taken before any home's
+	// lock.
+	removals map[string]*homeLock
+	// named counts the places of each person, by athanor, that a spawn of a
+	// kept role named: each a start of theirs in flight or a session, from
+	// its claim (claimPlace) to its place's freeing (freePlace), the two
+	// steps that change it, under s.mu.
+	named map[string]int
 	// writeDisk writes a disk's record, home.Kept.WriteDisk when nil: tests
 	// fail it.
 	writeDisk func(home.Disk) error
@@ -986,8 +1003,9 @@ func (s *server) run() int {
 // no session ran and no VM stands.
 func (s *server) serve(stop <-chan os.Signal) int {
 	defer s.killRoleGroups()
-	// The wall is decided, and a disk of the directory form retired as its
-	// uid where it is given, once the reaper runs and before any role.
+	// The wall is decided, a disk of the directory form retired as its uid
+	// where it is given, and every removal a keeper killed part way left
+	// finished, once the reaper runs and before any role (giveWall).
 	s.giveWall()
 	if !s.bootRoles() {
 		s.markClosing()
@@ -1364,6 +1382,8 @@ func (s *server) handle(c *client, req *protocol.Request) {
 		s.handleHome(c, req)
 	case protocol.TypeHomeList:
 		s.handleHomeList(c, req)
+	case protocol.TypeDiskRemove:
+		s.handleDiskRemove(c, req)
 	case protocol.TypeReport:
 		s.handleReport(c, req)
 	case protocol.TypePacksHold, protocol.TypePacksPut:
@@ -1513,6 +1533,10 @@ func (s *server) handleSpawn(c *client, req *protocol.Request) {
 		s.log.Warn("spawn %s refused: its packs are not its place's athanor's, or role %s keeps none", req.ID, c.role.spec.Name)
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeBadRequest))
 		return
+	case claimRemoving:
+		s.log.Warn("spawn %s refused: its person's disk is being removed", req.ID)
+		s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
+		return
 	}
 	made, code := s.startSpawn(c, req, limits)
 	switch {
@@ -1615,8 +1639,8 @@ func (s *server) startSpawn(c *client, req *protocol.Request, limits admission.L
 		s.log.Error("spawn %s on uid %d: %v", req.ID, uid, err)
 		return sp, code
 	}
-	if !s.hold(sp) {
-		return sp, protocol.CodeInternal
+	if code := s.hold(sp); code != "" {
+		return sp, code
 	}
 	s.log.Info("spawn %s: uid %d, leader pid %d", sp.id, uid, sp.leader.pid)
 	s.send(c, protocol.NewSpawned(req.ID, sp.id, uid, sp.leader.pid))
@@ -1654,18 +1678,26 @@ func (s *server) owns(c *client) bool {
 // before anything of it reached its stage.
 var errNotOwned = errors.New("its role's process, or the keeper, ended as it started")
 
-// hold makes a started spawn one its client holds, unless that client's
-// end has begun, which retires everything it held: such a spawn is refused
-// and retired as any refused once made is.
-func (s *server) hold(sp *spawn) bool {
+// hold makes a started spawn one its client holds, and answers the code it
+// is refused with instead: CodeInternal once that client's end has begun,
+// which retires everything it held, and CodeUnavailable for a session of a
+// person whose disk is being removed, a start claimed before the mark
+// that reads it again here, where the spawn would become the person's
+// (removeDisk). Either is refused and retired as any refused once made is,
+// and its place's freeing asks the removal's finish (freePlace).
+func (s *server) hold(sp *spawn) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if sp.client.ended {
 		s.log.Warn("spawn %s refused: role %s's process ended as it started", sp.id, sp.client.role.spec.Name)
-		return false
+		return protocol.CodeInternal
+	}
+	if a := s.personOf(sp); a != "" && s.removing(a) {
+		s.log.Warn("spawn %s refused: its person's disk is being removed", sp.id)
+		return protocol.CodeUnavailable
 	}
 	s.spawns[sp.id] = sp
-	return true
+	return ""
 }
 
 // launch starts the spawn's stage (startStage) and then releases it with
@@ -1766,7 +1798,10 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 	packs := ""
 	if req.Packs != nil {
 		path, empty, release, err := s.packs.Acquire(req.Packs.Athanor, req.Packs.Digest)
-		if err != nil {
+		switch {
+		case errors.Is(err, packview.ErrClosed):
+			return protocol.CodeUnavailable, fmt.Errorf("its packs: %w", err)
+		case err != nil:
 			return protocol.CodeBadRequest, fmt.Errorf("its packs: %w", err)
 		}
 		sp.packs = release
@@ -2250,6 +2285,9 @@ func (s *server) scrub(acct Account, grace time.Duration, paths []string, except
 // runRetire runs `cyfr-locus retire` as the account and returns its exit
 // status, or -1 when it could not be run or did not exit.
 func (s *server) runRetire(acct Account, paths []string, grace time.Duration) int {
+	if s.retiring != nil {
+		return s.retiring(acct, paths, grace)
+	}
 	spec, err := json.Marshal(retire.Spec{UID: acct.UID, GraceMs: grace.Milliseconds(), Paths: paths})
 	if err != nil {
 		return -1
