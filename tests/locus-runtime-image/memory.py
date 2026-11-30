@@ -633,8 +633,11 @@ def fresh_runners_booted(stack, first_seen, settle_s=4.0, busy=0):
             and len(booted) >= imagesuite.FLOOR_RUNNERS + busy)
 
 
-def reuse_uid(stack, plane, hostile, tries=12):
-    """Runs subtrees of new athanors until a runner is given the hostile runner's uid; that runner, its home and group."""
+def reuse_uid(stack, plane, hostile, tries=POOL_LAST - POOL_FIRST + 5):
+    """Runs subtrees of new athanors until a runner is given the hostile runner's uid; that runner, its home and group.
+
+    The keeper gives the uid free longest, so a retired uid comes back once every other uid of the pool has been given:
+    the subtrees are bounded by the image's whole range, which no count of runners passes, and end at the reuse."""
     for n in range(tries):
         for process in stack.runner_processes():
             if process["uid"] == hostile["uid"]:
