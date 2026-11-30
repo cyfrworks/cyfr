@@ -83,13 +83,15 @@ defmodule PrismWeb.ComponentDetailLive do
   # (`left/2`).
   @impl true
   def handle_params(%{"ref" => ref}, _uri, socket) do
-    {:noreply, socket |> left(ref) |> read_entry()}
+    {:noreply, socket |> left(ref) |> read_entry(nil)}
   end
 
-  # The entry as the Compendium holds it now, and its permissions: a page
-  # read again shows what a reload shows, an entry no longer held as not
-  # found.
-  defp read_entry(%{assigns: %{ref: ref}} = socket) do
+  # The entry as the Compendium holds it now, and its permissions: an entry
+  # the Compendium no longer holds shows as not found at once, as a reload
+  # shows it. A read that fails for another reason, the registry's index
+  # unavailable for a moment among them, leaves `kept`: what the page
+  # showed when it reads again, nothing on its first read.
+  defp read_entry(%{assigns: %{ref: ref}} = socket, kept) do
     component =
       case call_tool(socket, "entry/inspect", %{
              "reference" => ref,
@@ -98,9 +100,12 @@ defmodule PrismWeb.ComponentDetailLive do
         {:ok, comp} ->
           comp
 
+        {:error, {:not_found, _entry}} ->
+          nil
+
         other ->
           Logger.warning("[ComponentDetailLive] entry/inspect failed: #{inspect(other)}")
-          nil
+          kept
       end
 
     socket
@@ -348,7 +353,8 @@ defmodule PrismWeb.ComponentDetailLive do
   # permissions, since a removal takes the entry and the person's answers
   # for it, and a new version may declare other actions.
   @impl true
-  def handle_info(%Cyfr.Bus.Components{}, socket), do: {:noreply, read_entry(socket)}
+  def handle_info(%Cyfr.Bus.Components{}, socket),
+    do: {:noreply, read_entry(socket, socket.assigns.component)}
 
   def handle_info({:report_component, :submitted}, socket) do
     {:noreply, put_flash(socket, :info, "Report submitted. Thanks.")}

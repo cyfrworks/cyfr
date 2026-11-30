@@ -447,6 +447,38 @@ defmodule PrismWeb.ComponentDetailLiveTest do
       assert has_element?(view, ~s([data-glossary="reference"]))
     end
 
+    test "a refresh whose read fails keeps the entry, its functions and Run", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      {view, _html} = mount_athanor(conn, @page)
+      assert has_element?(view, ~s([data-test="function"][data-name="api#run"]))
+
+      # A change of the entry's unit still moving: the registry's read
+      # answers unavailable, which says nothing of whether the entry is there.
+      actor = Sanctum.Context.actor(ctx)
+
+      {:ok, _pending} =
+        Arca.StorageProjectionChanges.begin_edit(actor, "entries", "local/r/run-probe/0.1.0")
+
+      assert {:error, {:unavailable, "Entry index"}} =
+               PrismWeb.Ops.call_tool(ctx, "entry/inspect", %{
+                 "reference" => "r:local.run-probe:0.1.0"
+               })
+
+      Cyfr.Bus.broadcast(
+        actor,
+        Cyfr.Bus.components(actor),
+        Cyfr.Bus.Components.new(actor, :changed)
+      )
+
+      html = render(view)
+
+      refute html =~ "Entry not found"
+      assert has_element?(view, ~s([data-test="function"][data-name="api#run"]))
+      assert has_element?(view, "#run-form")
+    end
+
     # WIT writes a result four ways, by which of its sides has a type; the
     # page shows each signature as WIT does, from the functions document
     # the entry stores (`Prima.JsonForm`).
