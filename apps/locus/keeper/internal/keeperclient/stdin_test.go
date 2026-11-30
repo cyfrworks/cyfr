@@ -17,9 +17,9 @@ import (
 // A spawn's standard input: what a build's run writes, its end, and why a
 // write of it failed.
 
-// EndStdin is a zero-length stdin frame written after every write queued
-// before it, the first of them held for the relay's attach among them, and
-// no stdin write is taken after it.
+// EndStdin is a zero-length stdin frame written after the write queued
+// before it, on a relay that attached first, and no stdin write, nor a
+// second end, is taken after it.
 func TestEndStdinEndsStdinAfterTheWritesBeforeIt(t *testing.T) {
 	c, p, _ := newPeer(t)
 	sp, relay := attachedProgram(t, c, p)
