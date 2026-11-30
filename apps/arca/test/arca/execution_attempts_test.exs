@@ -7,7 +7,7 @@ defmodule Arca.ExecutionAttemptsTest do
   and closing match the attempt and the pointer; the sweeper retires a
   lapsed attempt on the lease it observed; a takeover retires the
   predecessor, opens the successor and moves the pointer in one
-  transaction; running time is accounted once per interval. A child is
+  transaction. A child is
   admitted under its parent's attempt only while that attempt owns its
   running parent, running with no cancel asked of it.
   """
@@ -50,7 +50,6 @@ defmodule Arca.ExecutionAttemptsTest do
 
     assert attempt.fence == 1
     assert attempt.state == "running"
-    assert %DateTime{} = attempt.running_since
     assert execution.current_attempt == attempt.attempt
     assert reload(execution.id).current_attempt == attempt.attempt
     assert %{attempt: a} = ExecutionAttempts.current(actor, execution.id)
@@ -64,7 +63,7 @@ defmodule Arca.ExecutionAttemptsTest do
     assert {:ok, ^until} =
              ExecutionAttempts.renew(attempt.attempt, until, Arca.Test.Actor.stored())
 
-    assert {:ok, _ran} =
+    assert :ok =
              ExecutionAttempts.close(
                actor,
                attempt.attempt,
@@ -85,25 +84,21 @@ defmodule Arca.ExecutionAttemptsTest do
              )
   end
 
-  test "pause and resume account each running interval once, and close works from paused", %{
+  test "pause and resume each move the owner once, and close works from paused", %{
     actor: actor
   } do
     {_execution, attempt} = admit!(actor)
-    # sleep-ok: a running interval of at least 20 ms for the pause to account (ran >= 20)
-    Process.sleep(20)
 
-    {:ok, ran} =
-      Arca.Repo.transaction(fn ->
-        ExecutionAttempts.pause!(actor, attempt.attempt)
-      end)
+    assert {:ok, 1} =
+             Arca.Repo.transaction(fn ->
+               ExecutionAttempts.pause!(actor, attempt.attempt)
+             end)
 
-    assert ran >= 20
     paused = ExecutionAttempts.get(actor, attempt.attempt)
     assert paused.state == "paused"
-    assert is_nil(paused.running_since)
 
     # Not the running owner any more: a second pause moves nothing.
-    assert {:ok, nil} =
+    assert {:ok, 0} =
              Arca.Repo.transaction(fn ->
                ExecutionAttempts.pause!(actor, attempt.attempt)
              end)
@@ -122,7 +117,6 @@ defmodule Arca.ExecutionAttemptsTest do
 
     resumed = ExecutionAttempts.get(actor, attempt.attempt)
     assert resumed.state == "running"
-    assert %DateTime{} = resumed.running_since
     assert DateTime.compare(resumed.lease_until, until) == :eq
 
     {:ok, _} =
@@ -130,7 +124,7 @@ defmodule Arca.ExecutionAttemptsTest do
         ExecutionAttempts.pause!(actor, attempt.attempt)
       end)
 
-    assert {:ok, 0} =
+    assert :ok =
              ExecutionAttempts.close(
                actor,
                attempt.attempt,
@@ -169,7 +163,7 @@ defmodule Arca.ExecutionAttemptsTest do
     # check (`Arca.SchemaVocabularyTest`) refuses any value but the three.
     {execution, attempt} = admit!(actor)
 
-    {:ok, _} =
+    :ok =
       ExecutionAttempts.close(actor, attempt.attempt, "failed", "error", Arca.Test.Actor.stored())
 
     assert %{state: "failed", ended_by: nil} = ExecutionAttempts.current(actor, execution.id)
@@ -192,10 +186,9 @@ defmodule Arca.ExecutionAttemptsTest do
     # A renewal that landed after the scan changes the lease; the sweep's
     # observed value then matches nothing.
     later = DateTime.add(DateTime.utc_now(), 300, :second)
-    assert {:ok, nil} = ExecutionAttempts.lapse(attempt.attempt, later, Arca.Test.Actor.stored())
+    assert {:ok, 0} = ExecutionAttempts.lapse(attempt.attempt, later, Arca.Test.Actor.stored())
 
-    assert {:ok, ran} = ExecutionAttempts.lapse(attempt.attempt, lapsed, Arca.Test.Actor.stored())
-    assert is_integer(ran)
+    assert {:ok, 1} = ExecutionAttempts.lapse(attempt.attempt, lapsed, Arca.Test.Actor.stored())
 
     assert %{state: "lapsed", outcome: "uncertain"} =
              ExecutionAttempts.get(actor, attempt.attempt)
@@ -367,7 +360,7 @@ defmodule Arca.ExecutionAttemptsTest do
     test "is refused once the parent closed, lapsed, was cancelled or taken over", %{actor: actor} do
       ended = [
         fn parent, attempt ->
-          {:ok, _} =
+          :ok =
             ExecutionAttempts.close(
               actor,
               attempt.attempt,
@@ -394,7 +387,7 @@ defmodule Arca.ExecutionAttemptsTest do
             )
         end,
         fn _parent, attempt ->
-          {:ok, _} =
+          :ok =
             ExecutionAttempts.close(
               actor,
               attempt.attempt,

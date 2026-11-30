@@ -953,7 +953,6 @@ defmodule Arca.SecurityTransitions do
         from(a in ExecutionAttempt, where: a.state in ^attempt_from, select: a.attempt),
         state: "lapsed",
         outcome: "uncertain",
-        running_since: nil,
         ended_at: now
       )
 

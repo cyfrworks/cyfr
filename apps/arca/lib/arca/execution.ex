@@ -1454,15 +1454,13 @@ defmodule Arca.Execution do
         do: Arca.Repo.rollback(:missing_grant)
 
       if owner &&
-           is_nil(
-             Arca.ExecutionAttempts.close!(
-               Prima.Actor.in_athanor(execution.athanor_id),
-               owner,
-               attempt_state,
-               outcome,
-               grant
-             )
-           ),
+           Arca.ExecutionAttempts.close!(
+             Prima.Actor.in_athanor(execution.athanor_id),
+             owner,
+             attempt_state,
+             outcome,
+             grant
+           ) == 0,
          do: Arca.Repo.rollback(stamp_refusal(execution.athanor_id, owner, grant))
 
       commit_payloads!(Map.get(attrs, :payloads, []), owner)
@@ -1566,7 +1564,7 @@ defmodule Arca.Execution do
     case Keyword.get(fence, :lease_until) do
       %DateTime{} = seen ->
         ended_by = Keyword.get(fence, :ended_by)
-        is_integer(Arca.ExecutionAttempts.lapse!(attempt, seen, grant, ended_by))
+        Arca.ExecutionAttempts.lapse!(attempt, seen, grant, ended_by) == 1
 
       nil ->
         close_failed(execution, attempt, grant)
@@ -1574,15 +1572,13 @@ defmodule Arca.Execution do
   end
 
   defp close_failed(execution, attempt, grant) do
-    not is_nil(
-      Arca.ExecutionAttempts.close!(
-        Prima.Actor.in_athanor(execution.athanor_id),
-        attempt,
-        "failed",
-        "error",
-        grant
-      )
-    )
+    Arca.ExecutionAttempts.close!(
+      Prima.Actor.in_athanor(execution.athanor_id),
+      attempt,
+      "failed",
+      "error",
+      grant
+    ) == 1
   end
 
   @doc """

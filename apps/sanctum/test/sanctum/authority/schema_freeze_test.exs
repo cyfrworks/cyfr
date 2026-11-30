@@ -63,18 +63,9 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
   end
 
   test "the transition vocabulary is frozen" do
-    assert Transition.guest_functions() == [
-             :call,
-             :spawn,
-             :await,
-             :await_all,
-             :await_any,
-             :poll,
-             :cancel,
-             :emit
-           ]
+    assert Transition.guest_functions() == [:call, :emit]
 
-    assert Transition.target_tags() == [:invoke, :tool, :external_tool, :task, :tasks, :event]
+    assert Transition.target_tags() == [:invoke, :tool, :external_tool, :event]
     assert Transition.cursor_tags() == [:bound, :unbound]
 
     assert Transition.outcome_tags() == [
@@ -82,12 +73,11 @@ defmodule Sanctum.Authority.SchemaFreezeTest do
              :child_zero,
              :deny,
              :allow_tool,
-             :allow_async,
              :allow_emit,
              :invalid
            ]
 
-    assert map_size(Transition.relation()) == 96
+    assert map_size(Transition.relation()) == 16
   end
 
   test "the ZeroAuthority constants and depth cap are frozen" do

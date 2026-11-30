@@ -453,6 +453,11 @@ defmodule Prima.TinctureWireTest do
     for name <- names["invalid"], do: refute(TinctureWire.function_name?(name), inspect(name))
     refute TinctureWire.function_name?(nil)
     refute TinctureWire.function_name?(:api)
+
+    max = TinctureWire.max_function_name_bytes()
+    assert max == 512
+    assert TinctureWire.function_name?(String.duplicate("a", max))
+    refute TinctureWire.function_name?(String.duplicate("a", max + 1))
   end
 
   test "a grant names exactly one entry reference, a reagent's or a tincture's, at a version or none" do

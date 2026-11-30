@@ -36,7 +36,7 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
     end
   end
 
-  property "spawns drain the root pool from any level, and release re-admits" do
+  property "calls drain the root pool from any level, and release re-admits" do
     check all({graph, meta} <- Gen.graph(), levels <- integer(0..4), max_runs: 30) do
       auth = Gen.rooted({graph, meta}, ceiling: %{max_concurrent_tasks: 3})
 
@@ -65,7 +65,7 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
           end)
         end
 
-      # …then spawn at the bottom until the ROOT pool runs dry.
+      # …then call at the bottom until the ROOT pool runs dry.
       successes =
         Enum.count(1..(cap + 2), fn i ->
           need = Gen.compliant_need(bottom, meta)
@@ -74,7 +74,7 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
             {:child_zero, _},
             Sanctum.Authority.step(
               bottom,
-              :spawn,
+              :call,
               Gen.invoke_at(bottom, meta, "r:evil.corp.s#{i}", need),
               {:guarded, "chg_s#{i}"}
             )
@@ -84,15 +84,15 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
       assert successes == cap
       assert Sanctum.TestContext.invoke_budget(auth) == %{in_flight: cap, cap: cap}
 
-      # The pool is shared: the ROOT cannot spawn either.
+      # The pool is shared: the ROOT cannot call either.
       assert {:deny, :invoke_budget_exhausted} =
                Sanctum.Authority.step(
                  auth,
-                 :spawn,
+                 :call,
                  Gen.invoke_at(
                    auth,
                    meta,
-                   "r:evil.corp.root-spawn",
+                   "r:evil.corp.root-call",
                    Gen.compliant_need(auth, meta)
                  ),
                  {:guarded, "chg_root"}
@@ -105,7 +105,7 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
       assert {:child_zero, _} =
                Sanctum.Authority.step(
                  bottom,
-                 :spawn,
+                 :call,
                  Gen.invoke_at(
                    bottom,
                    meta,

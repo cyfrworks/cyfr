@@ -14,11 +14,6 @@ defmodule Arca.ExecutionAttempts do
   `takeover/3`, in the same transaction that retires its predecessor and
   moves the pointer, so two attempts are never both running.
 
-  Running time is accounted per interval: `running_since` is set when an
-  attempt starts or resumes and cleared when it pauses, ends or lapses;
-  each of those answers the milliseconds the interval ran, and a caller
-  that keeps a total adds each interval once.
-
   Functions ending in `!` run inside a caller's transaction and raise on
   a store error so the caller's transaction rolls back; the others are
   entry points and answer `{:error, :database_error}` when the store
@@ -212,8 +207,7 @@ defmodule Arca.ExecutionAttempts do
         boot_id: Keyword.fetch!(opts, :boot_id),
         lease_until: Keyword.fetch!(opts, :lease_until),
         state: "running",
-        started_at: now,
-        running_since: now
+        started_at: now
       })
 
     point!(athanor_id, execution_id, attempt.attempt)
@@ -846,15 +840,14 @@ defmodule Arca.ExecutionAttempts do
 
   @doc """
   Pause a running attempt inside the caller's transaction: `running →
-  paused`, the running interval closed. Answers the milliseconds it ran,
-  or `nil` when the attempt was not the running owner (the caller rolls
-  back).
+  paused`. Answers the rows moved (1, or 0 when the attempt was not the
+  running owner; the caller rolls back).
   """
-  @spec pause!(Prima.Actor.t(), String.t()) :: non_neg_integer() | nil
+  @spec pause!(Prima.Actor.t(), String.t()) :: non_neg_integer()
   # arca:db-raise-ok inside the caller's transaction
   def pause!(%Prima.Actor{athanor_id: athanor_id}, attempt)
       when is_binary(athanor_id) and athanor_id != "" do
-    close_interval!(athanor_id, attempt, "running", "paused", nil, nil)
+    move_owner!(athanor_id, attempt, "running", "paused", nil, nil)
   end
 
   def pause!(%Prima.Actor{}, _attempt),
@@ -862,8 +855,8 @@ defmodule Arca.ExecutionAttempts do
 
   @doc """
   Resume a paused attempt inside the caller's transaction with a fresh
-  lease: `paused → running`, a new running interval opened, on the attempt
-  stamped with `grant`'s generation, whose check the caller asked first.
+  lease: `paused → running`, on the attempt stamped with `grant`'s
+  generation, whose check the caller asked first.
   Answers the rows moved (1, or 0 when the attempt was not the paused
   owner under that stamp).
   """
@@ -883,9 +876,7 @@ defmodule Arca.ExecutionAttempts do
         where: a.athanor_generation == ^generation,
         where: a.attempt in subquery(owner(attempt))
       )
-      |> Arca.Repo.update_all(
-        set: [state: "running", lease_until: until, running_since: DateTime.utc_now()]
-      )
+      |> Arca.Repo.update_all(set: [state: "running", lease_until: until])
 
     count
   end
@@ -897,12 +888,11 @@ defmodule Arca.ExecutionAttempts do
   Close an open attempt inside the caller's transaction as
   `completed | failed | cancelled` with its `outcome`, on the attempt
   stamped with `grant`'s generation, whose check the caller asked first.
-  Answers the milliseconds its last running interval ran (0 when it was
-  paused), or `nil` when the attempt was not the open owner under that
-  stamp.
+  Answers the rows moved (1, or 0 when the attempt was not the open owner
+  under that stamp).
   """
   @spec close!(Prima.Actor.t(), String.t(), String.t(), String.t(), Prima.ExecutionGrant.t()) ::
-          non_neg_integer() | nil
+          non_neg_integer()
   # arca:db-raise-ok inside the caller's transaction
   def close!(
         %Prima.Actor{athanor_id: athanor_id},
@@ -914,7 +904,7 @@ defmodule Arca.ExecutionAttempts do
       when is_binary(athanor_id) and athanor_id != "" and
              state in @closes and
              outcome in @outcomes do
-    close_interval!(athanor_id, attempt, @open_states, state, outcome, DateTime.utc_now(), grant)
+    move_owner!(athanor_id, attempt, @open_states, state, outcome, DateTime.utc_now(), grant)
   end
 
   def close!(%Prima.Actor{}, _attempt, _state, _outcome, _grant),
@@ -922,12 +912,12 @@ defmodule Arca.ExecutionAttempts do
 
   @doc """
   Entry-point form of `close!/5` under the attempt's grant (`grant:` and
-  `verify:`, `Arca.ExecutionStanding`): `{:ok, ran_ms}`,
+  `verify:`, `Arca.ExecutionStanding`): `:ok`,
   `{:error, :attempt_not_owner}` when the attempt is not the open owner,
   or the check's refusal.
   """
   @spec close(Prima.Actor.t(), String.t(), String.t(), String.t(), keyword()) ::
-          {:ok, non_neg_integer()} | {:error, atom()}
+          :ok | {:error, atom()}
   def close(%Prima.Actor{athanor_id: athanor_id} = actor, attempt, state, outcome, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_list(opts) do
     Arca.Repo.Errors.with_db_rescue("Arca.ExecutionAttempts.close", fn ->
@@ -937,11 +927,15 @@ defmodule Arca.ExecutionAttempts do
           Arca.ExecutionStanding.verify!(grant, verify)
 
           case close!(actor, attempt, state, outcome, grant) do
-            nil -> Arca.Repo.rollback(:attempt_not_owner)
-            ran -> ran
+            0 -> Arca.Repo.rollback(:attempt_not_owner)
+            1 -> :ok
           end
         end
         |> Arca.Repo.locking_transaction()
+        |> case do
+          {:ok, :ok} -> :ok
+          {:error, reason} -> {:error, reason}
+        end
       end
     end)
     |> Arca.Data.project()
@@ -955,18 +949,18 @@ defmodule Arca.ExecutionAttempts do
   between the scan and this write matches nothing, and on the attempt's
   stamp (`grant:` and `verify:`, `Arca.ExecutionStanding`; a lapse is a
   retirement, so its check need not find the grant standing). Answers
-  `{:ok, ran_ms}` when the attempt was retired, `{:ok, nil}` when it was
-  not, or the check's refusal.
+  the rows moved, `{:ok, 1}` when the attempt was retired and `{:ok, 0}`
+  when it was not, or the check's refusal.
   """
   @spec lapse(String.t(), DateTime.t(), keyword()) ::
-          {:ok, non_neg_integer() | nil} | {:error, term()}
+          {:ok, non_neg_integer()} | {:error, term()}
   def lapse(attempt, %DateTime{} = seen, opts) when is_binary(attempt) and is_list(opts) do
     Arca.Repo.Errors.with_db_rescue("Arca.ExecutionAttempts.lapse", fn ->
       stored = fn -> Arca.ExecutionStanding.stored(:any, attempt) end
 
       case Arca.ExecutionStanding.inputs(opts, stored) do
         {:ok, nil, _verify} ->
-          {:ok, nil}
+          {:ok, 0}
 
         {:ok, grant, verify} ->
           Arca.Repo.locking_transaction(fn ->
@@ -987,7 +981,7 @@ defmodule Arca.ExecutionAttempts do
           DateTime.t(),
           Prima.ExecutionGrant.t(),
           :cap | :machine | :either | nil
-        ) :: non_neg_integer() | nil
+        ) :: non_neg_integer()
   # `lapse/3` inside a caller's transaction that already asked the check.
   # `ended_by` is what ended the attempt's runner for memory, written in
   # the same write that lapses it: one of the three causes, or nil.
@@ -1005,25 +999,21 @@ defmodule Arca.ExecutionAttempts do
 
     case Arca.Repo.one(lapsing) do
       nil ->
-        nil
+        0
 
       %ExecutionAttempt{} = a ->
-        upto = DateTime.add(seen, -lease_seconds(), :second)
-        ran = interval_ms(a.running_since, upto)
-
         {1, _} =
           Arca.Repo.update_all(lapsing,
             set: [
               state: "lapsed",
               outcome: "uncertain",
-              running_since: nil,
               ended_at: DateTime.utc_now(),
               ended_by: ended_by && Atom.to_string(ended_by)
             ]
           )
 
         settle_pending!(a.athanor_id, attempt, "lapsed")
-        ran
+        1
     end
   end
 
@@ -1041,23 +1031,18 @@ defmodule Arca.ExecutionAttempts do
   failure a successor may take up; any other row rolls the transaction
   back as `{:execution_not_in, ["running", "paused", "failed"]}`, the
   statuses `Prima.ExecutionState` lets a successor put back to `running`.
-  Answers `%{previous: t | nil, attempt: t, ran_ms: n}`
-  where `ran_ms` is the predecessor's unaccounted running interval (0
-  when it had none).
+  Answers `%{previous: t | nil, attempt: t}`.
   """
   @spec takeover!(Prima.Actor.t(), String.t(), keyword()) :: %{
           previous: ExecutionAttempt.t() | nil,
-          attempt: ExecutionAttempt.t(),
-          ran_ms: non_neg_integer()
+          attempt: ExecutionAttempt.t()
         }
   # arca:db-raise-ok inside the caller's transaction
   def takeover!(%Prima.Actor{athanor_id: athanor_id}, execution_id, opts)
       when is_binary(athanor_id) and athanor_id != "" do
-    # The cell's clock, so the interval this retires is measured against
-    # the same clock the lease it replaces was written on: `upto` below
-    # is derived from the predecessor's `lease_until`, which is database
-    # time, and reading `now` off the member would fold its own skew into
-    # the running time it accounts.
+    # The cell's clock, the one the leases are written on, so the
+    # predecessor's end and the successor's start never carry a member's
+    # own skew.
     now = Arca.ServerMetaStorage.now!()
 
     %Prima.ExecutionGrant{athanor_id: ^athanor_id, generation: generation} =
@@ -1089,30 +1074,19 @@ defmodule Arca.ExecutionAttempts do
     if previous && previous.athanor_generation != generation,
       do: Arca.Repo.rollback(:not_standing)
 
-    ran =
-      case previous do
-        %ExecutionAttempt{state: state, running_since: since} when state in @open_states ->
-          upto =
-            if state == "running",
-              do: DateTime.add(previous.lease_until, -lease_seconds(), :second),
-              else: nil
+    case previous do
+      %ExecutionAttempt{state: state} when state in @open_states ->
+        {1, _} =
+          from(a in ExecutionAttempt,
+            where: a.athanor_id == ^athanor_id and a.attempt == ^previous.attempt
+          )
+          |> Arca.Repo.update_all(set: [state: "lapsed", outcome: "uncertain", ended_at: now])
 
-          ms = interval_ms(since, upto)
+        settle_pending!(athanor_id, previous.attempt, "taken_over")
 
-          {1, _} =
-            from(a in ExecutionAttempt,
-              where: a.athanor_id == ^athanor_id and a.attempt == ^previous.attempt
-            )
-            |> Arca.Repo.update_all(
-              set: [state: "lapsed", outcome: "uncertain", running_since: nil, ended_at: now]
-            )
-
-          settle_pending!(athanor_id, previous.attempt, "taken_over")
-          ms
-
-        _ ->
-          0
-      end
+      _ ->
+        :ok
+    end
 
     fence =
       Arca.Repo.one(
@@ -1133,12 +1107,11 @@ defmodule Arca.ExecutionAttempts do
         boot_id: Keyword.fetch!(opts, :boot_id),
         lease_until: Keyword.fetch!(opts, :lease_until),
         state: "running",
-        started_at: now,
-        running_since: now
+        started_at: now
       })
 
     point!(athanor_id, execution_id, attempt.attempt)
-    %{previous: previous, attempt: attempt, ran_ms: ran}
+    %{previous: previous, attempt: attempt}
   end
 
   def takeover!(%Prima.Actor{}, _execution_id, _opts),
@@ -1265,13 +1238,11 @@ defmodule Arca.ExecutionAttempts do
   """
   def lease_until, do: DateTime.add(Arca.ServerMetaStorage.now!(), lease_seconds(), :second)
 
-  # Close the running interval of the owner attempt in `from_states`,
-  # moving it to `to` with `outcome` (nil keeps the column) and
-  # `ended_at`; with a grant, only the attempt stamped with its
-  # generation. Answers the interval's milliseconds, or nil when no row
-  # moved.
+  # Move the owner attempt in `from_states` to `to` with `outcome` (nil
+  # keeps the column) and `ended_at`; with a grant, only the attempt
+  # stamped with its generation. Answers the rows moved, 1 or 0.
   # arca:db-raise-ok inside the caller's transaction
-  defp close_interval!(athanor_id, attempt, from_states, to, outcome, ended_at, grant \\ nil) do
+  defp move_owner!(athanor_id, attempt, from_states, to, outcome, ended_at, grant \\ nil) do
     from_states = List.wrap(from_states)
 
     owner =
@@ -1286,13 +1257,11 @@ defmodule Arca.ExecutionAttempts do
 
     case row do
       nil ->
-        nil
+        0
 
       %ExecutionAttempt{} = a ->
-        ran = interval_ms(a.running_since, nil)
-
         sets =
-          [state: to, running_since: nil, ended_at: ended_at] ++
+          [state: to, ended_at: ended_at] ++
             if(outcome, do: [outcome: outcome], else: [])
 
         {1, _} =
@@ -1302,7 +1271,7 @@ defmodule Arca.ExecutionAttempts do
           |> Arca.Repo.update_all(set: sets)
 
         settle_pending!(athanor_id, attempt, to)
-        ran
+        1
     end
   end
 
@@ -1653,14 +1622,5 @@ defmodule Arca.ExecutionAttempts do
 
   defp current_of(execution_id) do
     from(e in Arca.Schemas.Execution, where: e.id == ^execution_id, select: e.current_attempt)
-  end
-
-  # The milliseconds from `since` to `upto` (now when nil), never negative;
-  # 0 when the interval never opened.
-  defp interval_ms(nil, _upto), do: 0
-
-  defp interval_ms(%DateTime{} = since, upto) do
-    upto = upto || DateTime.utc_now()
-    max(DateTime.diff(upto, since, :millisecond), 0)
   end
 end

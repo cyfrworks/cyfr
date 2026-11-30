@@ -112,9 +112,12 @@ defmodule Aqua.SeedContractTest do
     assert dropped == [], "caps name actions no provider serves: #{inspect(dropped)}"
     assert length(granted) == length(caps)
 
+    # A launch is Aqua's own to run (`Aqua.Launch`), never the in-chain
+    # catalog's: the loop hands an `execution.run` to it.
     refused =
       for key <- granted,
           {tool, action} = split(key),
+          not Aqua.Launch.launch_action?(tool, action),
           not Sanctum.Catalog.chain_reachable?(tool, action),
           do: key
 
@@ -410,6 +413,7 @@ defmodule Aqua.SeedContractTest do
       if(not MapSet.member?(granted, key), do: "is not in the manifest caps"),
       if(
         match?({:ok, _}, Sanctum.Catalog.get_tool(tool)) and
+          not Aqua.Launch.launch_action?(tool, action) and
           not Sanctum.Catalog.chain_reachable?(tool, action),
         do: "is not reachable from a chain"
       )
