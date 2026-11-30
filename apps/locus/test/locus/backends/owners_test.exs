@@ -171,9 +171,22 @@ defmodule Locus.Backends.OwnersTest do
       end
     end
 
+    # A list the test holds once it has read is told to the test with what
+    # it read, and answered when the test says so: an answer that arrives
+    # after the homes it read have changed.
     def home_list(agent) do
       held(agent, :home_list)
-      Locus.DirectLauncher.home_list(root(agent))
+      read = Locus.DirectLauncher.home_list(root(agent))
+
+      if test = Agent.get(agent, &Map.get(&1, :list_read)) do
+        send(test, {:list_read, self(), read})
+
+        receive do
+          :answer -> :ok
+        end
+      end
+
+      read
     end
 
     def home_reset(agent, id), do: home_change(agent, :home_reset, id)
@@ -1691,7 +1704,7 @@ defmodule Locus.Backends.OwnersTest do
     do:
       Enum.any?(
         :sys.get_state(owners).pending,
-        &match?({_ref, %{continuation: {:measured, _home_id}}}, &1)
+        &match?({_ref, %{continuation: {:measured, _home_id, _mark}}}, &1)
       )
 
   describe "places" do
@@ -2111,6 +2124,32 @@ defmodule Locus.Backends.OwnersTest do
                open(owners, "a", {1, 1}, "kept", home_id: @home, key: "after")
     end
 
+    test "a measure answered after its home was retired and opened again leaves the new " <>
+           "home's session running",
+         ctx do
+      owners = start_owners(ctx)
+      kept = [program("kept", @idle, home: :kept, home_max_bytes: 1_048_576)]
+      assert {:ok, _} = sync(owners, "a", {1, 1}, kept)
+      assert {:ok, _} = open(owners, "a", {1, 1}, "kept", home_id: @home)
+      test = self()
+      Agent.update(ctx.stub, &Map.put(&1, :measure, {:held, test}))
+      :ok = LeaseSweeper.sweep(owners)
+      assert_receive {:measure_held, measure}, 2_000
+
+      retire = %{type: :home, op: :retire, athanor: @athanor, home_id: @home}
+      assert {:ok, %{state: :absent}} = control(owners, 1, retire)
+      Agent.update(ctx.stub, &Map.delete(&1, :measure))
+
+      assert {:ok, %{session: fresh}} =
+               open(owners, "a", {1, 1}, "kept", home_id: @home, key: "fresh")
+
+      pid = session_pid(owners, "a", {1, 1}, fresh)
+      # As a measure the launcher could not take over the whole home.
+      send(measure, {:answer, {:error, {:refused, "internal"}}})
+      wait_until(fn -> map_size(:sys.get_state(owners).pending) == 0 end, 5_000)
+      assert Backend.recv(pid, 0, 0).running
+    end
+
     for {op, state, there?} <- [{:retire, :absent, false}, {:reset, :empty, true}] do
       @tag op: op, answered: state, there?: there?
       test "a home's #{op} is conflict at once while any open prepares in it, and succeeds when asked again",
@@ -2465,36 +2504,29 @@ defmodule Locus.Backends.OwnersTest do
              }
     end
 
-    test "checks none of its athanor's homes against the launcher's list while it runs", ctx do
+    test "a list of homes asked before it and answered after it ends no session opened since",
+         ctx do
       owners = start_owners(ctx)
       assert {:ok, _} = sync(owners, "a", {1, 1}, [program("kept", @idle, home: :kept)])
-      assert {:ok, %{session: id}} = open(owners, "a", {1, 1}, "kept", home_id: @home)
-      pid = session_pid(owners, "a", {1, 1}, id)
+      assert {:ok, _} = open(owners, "a", {1, 1}, "kept", home_id: @home)
       test = self()
+      Agent.update(ctx.stub, &Map.put(&1, :home_held, test))
+      :ok = LeaseSweeper.sweep(owners)
+      assert_receive {:home_held, :home_list, list}, 2_000
 
-      beside = fn ->
-        # A list begun now is held where the launcher would answer it.
-        Agent.update(ctx.stub, &Map.put(&1, :home_held, test))
-        :ok = LeaseSweeper.sweep(owners)
+      Agent.update(ctx.stub, &(&1 |> Map.delete(:home_held) |> Map.put(:list_read, test)))
+      assert {:ok, %{state: :removed}} = control(owners, 1, @remove)
+      send(list, :go)
+      # The list read the disk's homes gone, and is answered only now.
+      assert_receive {:list_read, ^list, {:ok, []}}, 2_000
 
-        listing =
-          Enum.any?(
-            :sys.get_state(owners).pending,
-            &match?({_ref, %{continuation: {:present, _running}}}, &1)
-          )
+      assert {:ok, %{session: fresh}} =
+               open(owners, "a", {1, 1}, "kept", home_id: @home, key: "fresh")
 
-        Agent.update(ctx.stub, &Map.delete(&1, :home_held))
-
-        if listing do
-          assert_receive {:home_held, :home_list, list}, 2_000
-          send(list, :go)
-        end
-
-        listing
-      end
-
-      assert beside_removal(owners, pid, beside) ==
-               {false, {:ok, %{athanor: @athanor, state: :removed}}}
+      pid = session_pid(owners, "a", {1, 1}, fresh)
+      send(list, :answer)
+      wait_until(fn -> map_size(:sys.get_state(owners).pending) == 0 end, 5_000)
+      assert Backend.recv(pid, 0, 0).running
     end
 
     # What `beside` answers while the removal, admitted, is still stopping

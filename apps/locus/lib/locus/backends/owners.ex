@@ -209,14 +209,18 @@ defmodule Locus.Backends.Owners do
   or its disk's removal. A measure fails closed: one that fails, or that
   the launcher could not take over the whole home, ends the home's
   sessions and leaves it unmeasurable, refused `home_over_cap` alike until
-  a reset. A measure answered for a home forgotten while it ran, retired
-  or its disk removed, changes nothing.
+  a reset.
 
   Every running kept home is also checked on the same interval against the
   homes the launcher lists (`Locus.Launcher.home_list/1`): a session whose
   home's folder is gone is ended, never left running under a uid the
   launcher may give another home. A `homes` control message is answered
   with that list.
+
+  An answer to either changes only what was there when it was asked: a
+  measure the home it was asked of, while the home lives (not reset,
+  retired or its disk removed since), and a list the sessions that ran
+  then. A session opened since in a home made again is left running.
 
   ## Sleeping on nothing
 
@@ -843,7 +847,7 @@ defmodule Locus.Backends.Owners do
         {:open, _froms, %{athanor: ^athanor}} -> true
         {:home, _from, %{athanor: ^athanor}} -> true
         {:remove_disk, _from, %{athanor: ^athanor}} -> true
-        {:measured, home_id} -> match?(%{athanor: ^athanor}, state.homes[home_id])
+        {:measured, home_id, _mark} -> match?(%{athanor: ^athanor}, state.homes[home_id])
         _other -> false
       end
     end) or
@@ -1053,7 +1057,8 @@ defmodule Locus.Backends.Owners do
   defp continue(state, {:adopted}, {:ok, tags}) when is_list(tags), do: adopted(state, tags)
   defp continue(state, {:adopted}, _failed), do: %{state | adopting: false}
 
-  defp continue(state, {:measured, home_id}, result), do: measured(state, home_id, result)
+  defp continue(state, {:measured, home_id, mark}, result),
+    do: measured(state, home_id, mark, result)
 
   defp continue(state, {:homes, from}, result) do
     reply =
@@ -1066,20 +1071,20 @@ defmodule Locus.Backends.Owners do
     state
   end
 
+  # A home the list lacks ends the sessions that ran in it when the list was
+  # asked, each that still runs: its process, not its home's id, names it.
   defp continue(state, {:present, running}, {:ok, ids}) when is_list(ids) do
     listed = MapSet.new(ids)
 
-    Enum.reduce(running, state, fn home_id, state ->
-      if MapSet.member?(listed, home_id) do
-        state
-      else
-        Logger.warning(
-          "[Locus.Backends.Owners] a kept home's folder is gone; ending its sessions"
-        )
+    for {home_id, pids} <- running, not MapSet.member?(listed, home_id) do
+      Logger.warning("[Locus.Backends.Owners] a kept home's folder is gone; ending its sessions")
 
-        end_home(state, home_id, "home_absent")
-      end
-    end)
+      for pid <- pids,
+          match?({:ok, _owner, _id, %{running: true}}, locate(state, pid)),
+          do: Backend.end_session(pid, "home_absent")
+    end
+
+    state
   end
 
   # A list that did not answer tells nothing of any home: the next interval
@@ -2100,6 +2105,9 @@ defmodule Locus.Backends.Owners do
 
   # ————— homes —————
 
+  # `measuring` is the mark of the measure asked of this home, nil while
+  # none is: a home reset, retired or forgotten with its disk is another
+  # entry, holding no mark of a measure asked before it.
   defp new_home,
     do: %{
       athanor: nil,
@@ -2107,7 +2115,7 @@ defmodule Locus.Backends.Owners do
       over_cap: false,
       bytes: nil,
       busy: false,
-      measuring: false,
+      measuring: nil,
       measured_at: nil,
       unmeasurable: false
     }
@@ -2120,8 +2128,9 @@ defmodule Locus.Backends.Owners do
 
   # Every capped home a session runs in, measured once its interval has
   # passed, one measure at a time each, but none whose disk is being
-  # removed: the removal admits no measure of its homes and stops their
-  # sessions itself.
+  # removed: the launcher is never asked to measure a home beside its
+  # disk's removal, as no removal is admitted beside a measure
+  # (`disk_busy?/2`).
   defp measure_homes(state) do
     now = state.clock.()
 
@@ -2136,14 +2145,15 @@ defmodule Locus.Backends.Owners do
     Enum.reduce(running, state, fn home_id, state ->
       home = Map.get(state.homes, home_id, new_home())
 
-      if home.cap != nil and not home.measuring and not home.over_cap and
+      if home.cap != nil and home.measuring == nil and not home.over_cap and
            (home.measured_at == nil or now - home.measured_at >= state.measure_interval_ms) and
            not removing?(state, home.athanor) do
         %{launcher: launcher, launcher_server: server} = state
-        state = put_home(state, home_id, &%{&1 | measuring: true})
+        mark = make_ref()
+        state = put_home(state, home_id, &%{&1 | measuring: mark})
 
         {_ref, state} =
-          run(state, {:measured, home_id}, @home_timeout_ms, fn ->
+          run(state, {:measured, home_id, mark}, @home_timeout_ms, fn ->
             launcher.home_measure(server, home_id)
           end)
 
@@ -2162,25 +2172,23 @@ defmodule Locus.Backends.Owners do
 
   # Every running kept home, checked once an interval against the homes
   # the launcher lists, so a home whose folder vanished under its sessions
-  # ends them; none whose disk is being removed, whose sessions the removal
-  # stops itself and whose folders it takes, so a list answered after it
-  # ends no session opened afresh in one of them.
+  # ends them: the sessions running in it as the list is asked, by process.
   defp check_homes(state) do
     now = state.clock.()
 
     running =
       for {_id, owner} <- state.owners,
           owner.state == :running,
-          not removing?(state, owner.athanor),
-          {_sid, %{running: true, home_id: home_id}} <- owner.sessions,
-          home_id != nil,
-          uniq: true,
-          do: home_id
+          {_sid, %{running: true, home_id: home_id, pid: pid}} <- owner.sessions,
+          home_id != nil and pid != nil,
+          reduce: %{} do
+        running -> Map.update(running, home_id, [pid], &[pid | &1])
+      end
 
     due? =
       state.homes_checked_at == nil or now - state.homes_checked_at >= state.measure_interval_ms
 
-    if running != [] and due? do
+    if map_size(running) > 0 and due? do
       %{launcher: launcher, launcher_server: server} = state
       state = %{state | homes_checked_at: now}
 
@@ -2193,18 +2201,26 @@ defmodule Locus.Backends.Owners do
     end
   end
 
-  # A home retired, or whose disk was removed, while it was measured stays
-  # forgotten: a later open makes and measures it afresh.
-  defp measured(%{homes: homes} = state, home_id, _result) when not is_map_key(homes, home_id),
-    do: state
+  # A measure's answer is its home's only while the home holds its mark: a
+  # home reset, retired or forgotten with its disk since it was asked is
+  # another home or none, left as it is, and a later open makes and
+  # measures it afresh.
+  defp measured(state, home_id, mark, result) do
+    case state.homes[home_id] do
+      %{measuring: ^mark} = home ->
+        measured_home(
+          state,
+          home_id,
+          %{home | measuring: nil, measured_at: state.clock.()},
+          result
+        )
 
-  defp measured(state, home_id, result) do
-    home = %{
-      state.homes[home_id]
-      | measuring: false,
-        measured_at: state.clock.()
-    }
+      _another ->
+        state
+    end
+  end
 
+  defp measured_home(state, home_id, home, result) do
     case result do
       {:ok, bytes} when home.cap != nil and bytes >= home.cap ->
         Logger.warning(
