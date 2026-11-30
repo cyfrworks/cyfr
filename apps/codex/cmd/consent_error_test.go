@@ -679,15 +679,15 @@ func TestFormatConsentError_AnAddressOnlyWhereItOpensThisGrant(t *testing.T) {
 		{"pinned", &mcp.ConsentError{Tag: "setup_required",
 			Payload: map[string]any{"node_ref": "r:local.shelf:1.0.1", "need": "SHELF_KEY"}},
 			"Setup required: r:local.shelf:1.0.1 needs a vault entry for \"SHELF_KEY\".\n" +
-				"  On Compendium (a page of the dev view: Settings, Preferences, Mode), r:local.shelf's Grant access grants what its newest version asks, which is this grant only if 1.0.1 is the newest.", 0},
+				"  On Compendium (a page of the dev view: Settings, Preferences, Mode), Grant access for r:local.shelf grants what its newest version asks, which is this grant only if 1.0.1 is the newest.", 0},
 		{"pinned, with build metadata", &mcp.ConsentError{Tag: "setup_required",
 			Payload: map[string]any{"node_ref": "r:local.shelf:1.0.1+b.2"}},
 			"Setup required: r:local.shelf:1.0.1+b.2 is not ready.\n" +
-				"  On Compendium (a page of the dev view: Settings, Preferences, Mode), r:local.shelf's Grant access grants what its newest version asks, which is this grant only if 1.0.1+b.2 is the newest.", 0},
+				"  On Compendium (a page of the dev view: Settings, Preferences, Mode), Grant access for r:local.shelf grants what its newest version asks, which is this grant only if 1.0.1+b.2 is the newest.", 0},
 		{"a named profile", &mcp.ConsentError{Tag: "consent_required", Profile: "staging",
 			Payload: map[string]any{"cause": "shape_moved", "ref": "r:local.shelf", "current_revision": json.Number("3")}},
 			"r:local.shelf asks for more than your grant holds (consent rev 3).\n" +
-				"  No page grants a named profile yet: " + on + "r:local.shelf's Grant access makes your default grant, not staging's.", 0},
+				"  No page grants a named profile yet: " + on + "Grant access for r:local.shelf makes your default grant, not one for the profile staging.", 0},
 		{"the profile named default", &mcp.ConsentError{Tag: "consent_required", Profile: "default",
 			Payload: map[string]any{"cause": "no_grant", "ref": "r:local.shelf"}},
 			"r:local.shelf has not been granted.\n" +
@@ -887,7 +887,7 @@ func TestRunNamesItsProfileOnARefusedGrant(t *testing.T) {
 	t.Cleanup(func() { _ = cmd.Flags().Set("profile", "") })
 	err := cmd.RunE(&cmd, []string{"r:local.city-greeting", "api#greet"})
 	want := "r:local.city-greeting has not been granted.\n" +
-		"  No page grants a named profile yet: on Compendium (a page of the dev view: Settings, Preferences, Mode), r:local.city-greeting's Grant access makes your default grant, not staging's."
+		"  No page grants a named profile yet: on Compendium (a page of the dev view: Settings, Preferences, Mode), Grant access for r:local.city-greeting makes your default grant, not one for the profile staging."
 	if err == nil || err.Error() != want {
 		t.Errorf("got:\n%v\nwant:\n%s", err, want)
 	}
