@@ -1156,6 +1156,7 @@ def test_service_death(stack, plane):
     again = wait_until(lambda: (lambda pid: pid if pid not in (None, role) else None)(stack.service_pid()), 60,
                        "the runtime role to start again")
     stack.wait_listener()
+    required(stack.boot, r"boot_[0-9a-f-]+", "the new boot")
     expect(stack.boot != old_boot and stack.container_state()["restarts"] == state["restarts"],
            f"detection: the runtime role started again alone (pid {again}), a new boot ({stack.boot}) in the same container",
            stack.container_state())
@@ -1168,6 +1169,7 @@ def test_service_death(stack, plane):
            and [r for r in plane.seen("runner_exited") if r["t"] > t_cut] == [],
            "settlement: nothing of the old boot reached the control plane after it died", plane.seen())
     fresh = stack.runner_processes()
+    expect(len(fresh) >= FLOOR_RUNNERS, f"cleanup: the new boot's floor of {FLOOR_RUNNERS} runner(s) is listed", fresh)
     expect(sorted(stack.homes()) == sorted(os.path.basename(r["home"]) for r in fresh) and not set(old_homes) & set(stack.homes()),
            "cleanup: the home root holds only the new boot's fresh homes", {"before": old_homes, "after": stack.homes()})
     expect({r["runner"] for r in fresh}.isdisjoint({runner["runner"]} | {o["runner"] for o in others}),
@@ -1279,7 +1281,7 @@ def test_abandoned_stream(stack, plane):
     expect(all(any(wanted in line for line in logs.splitlines()) for wanted in uncertain),
            f"detection: the runner answered each of the {len(STUB_EVENTS)} emits uncertain",
            [line for line in logs.splitlines() if attempt["execution_id"] in line][-10:])
-    expect(sampler.max_of("tainted") >= 1 or gone,
+    expect(sampler.max_of("tainted") >= 1,
            f"detection: the runner was tainted (at most {sampler.max_of('tainted')} counted at once) and ended {ms(gone - complete['at'])} ms after the attempt closed",
            samples[-5:])
     output = complete["args"]["outcome"]["output"]

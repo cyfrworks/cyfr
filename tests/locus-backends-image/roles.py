@@ -112,8 +112,11 @@ BOUNDS = {
 # What a build and a program try of the other roles, from their own spaces,
 # each printing `<what>:<answer>`: the other roles' run folders, homes and the
 # kept root, the role processes and their keys, IPC objects, and each role's
-# port at Locus's address.
+# port at Locus's address. Beside each its positive control, what the same read
+# finds of the space's own: its home listed, its own processes' command lines
+# and environments read, and the three IPC tables' headers.
 REACH = (
+    'if ls -A "$HOME" >/dev/null 2>&1; then echo "own:listed"; else echo "own:refused"; fi\n'
     "for p in " + " ".join([role["run_dir"] for role in ROLES.values()] + [role["home_root"] for role in ROLES.values()]
                            + [ROLES["backends"]["kept_root"]]) + "; do\n"
     '  if ls -A "$p" >/dev/null 2>&1; then echo "path $p:listed"; else echo "path $p:refused"; fi\n'
@@ -122,6 +125,9 @@ REACH = (
     '| grep -c -E "beam[.]smp|cyfr-locus rol[e] ")"\n'
     "echo \"keys:$(cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c '^LOCUS_.*_KEY=')\"\n"
     "echo \"ipc:$(cat /proc/sysvipc/shm /proc/sysvipc/sem /proc/sysvipc/msg 2>/dev/null | grep -vc '^ *key')\"\n"
+    'echo "cmdlines:$(for f in /proc/[0-9]*/cmdline; do tr "\\0" " " 2>/dev/null < "$f"; echo; done | grep -c .)"\n'
+    "echo \"environ:$(cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c .)\"\n"
+    "echo \"ipc_headers:$(cat /proc/sysvipc/shm /proc/sysvipc/sem /proc/sysvipc/msg 2>/dev/null | grep -c '^ *key')\"\n"
     "for port in " + " ".join(str(role["port"]) for role in ROLES.values()) + "; do\n"
     f'  if curl -s -o /dev/null --max-time 3 "http://{RELEASE["service"]}:$port/"; then echo "port $port:reached"; '
     'else echo "port $port:refused"; fi\n'
@@ -220,6 +226,9 @@ def reach_lines(text):
 
 def judge_reach(where, got, own):
     """`got` from a spawn of the role `own`, which sees its own home under its role's home root and nothing else."""
+    expect(got.get("own") == "listed" and int(got.get("cmdlines") or 0) >= 1 and int(got.get("environ") or 0) >= 1
+           and got.get("ipc_headers") == "3",
+           f"from {where}, the reads find the space's own: its home, its processes and environments, the IPC tables", got)
     paths = {key: value for key, value in got.items() if key.startswith("path ")}
     others = {key: value for key, value in paths.items() if key != f"path {ROLES[own]['home_root']}"}
     expect(len(paths) == 7 and all(value == "refused" for value in others.values()),
@@ -270,9 +279,9 @@ def effective_bounds(chain):
     """A process's bounds from its group's chain, its own group first: each memory file's least value and the
     processors' least share, as the kernel holds the process to them, in cgroup v2's own words."""
     def least(file):
-        values = [int(entry[file]) for entry in chain if entry[file] not in ("max", "root")]
+        values = [int(entry[file]) for entry in chain if entry[file] != "max"]
         return str(min(values)) if values else "max"
-    cpus = [entry["cpu.max"] for entry in chain if not entry["cpu.max"].startswith(("max", "root"))]
+    cpus = [entry["cpu.max"] for entry in chain if not entry["cpu.max"].startswith("max")]
     cpu = min(cpus, key=lambda v: int(v.split()[0]) / int(v.split()[1])) if cpus else "max 100000"
     return [least("memory.max"), least("memory.swap.max"), cpu]
 
@@ -284,20 +293,18 @@ def test_bounds(stack, pids):
     files = ("memory.max", "memory.swap.max", "cpu.max")
     for name, want in BOUNDS.items():
         # Its own group, then each group up to the container's, at most eight.
-        # The hierarchy's root holds no limit files, which reads as `root`; in every other group a limit is a
-        # required reading, so a file that does not read is `unread` and fails, never the unlimited it expects.
+        # Each limit is a required reading in every group up to the container's own, where the keeper refuses to
+        # boot without them: a file that does not read is `unread` and fails, never the unlimited it expects.
         script = (f"g=$(sed -n 's/^0:://p' /proc/{pids[name]}/cgroup); echo \"$g\"; d=/sys/fs/cgroup${{g%/}}\n"
                   "for _ in 1 2 3 4 5 6 7 8; do for f in " + " ".join(files) + "; do\n"
-                  "  if [ \"$d\" = /sys/fs/cgroup ] && [ ! -e \"$d/$f\" ]; then v=root\n"
-                  "  else v=$(cat \"$d/$f\" 2>/dev/null) || v=unread; fi\n"
+                  "  v=$(cat \"$d/$f\" 2>/dev/null) || v=unread\n"
                   "  printf '%s=%s;' \"$f\" \"$v\"; done; echo\n"
                   "  [ \"$d\" = /sys/fs/cgroup ] && break; d=$(dirname \"$d\"); done")
         lines = imagesuite.read_output(stack.exec(script), f"{name}'s process's groups").strip().split("\n")
         group, chain = lines[0], [dict(kv.split("=", 1) for kv in line.strip(";").split(";")) for line in lines[1:]]
         for depth, entry in enumerate(chain):
-            root = depth == len(chain) - 1
             for file in files:
-                limit = (r"max [0-9]+|[0-9]+ [0-9]+" if file == "cpu.max" else r"max|[0-9]+") + ("|root" if root else "")
+                limit = r"max [0-9]+|[0-9]+ [0-9]+" if file == "cpu.max" else r"max|[0-9]+"
                 imagesuite.required(entry.get(file), limit, f"{file} of {name}'s group {depth} above its own")
         leaf = imagesuite.service_leaf(ROLES[name]).removeprefix(imagesuite.CGROUP)
         expect(group == leaf, f"the {name} role's process runs in the {name} role's leaf, {leaf}", group)

@@ -32,6 +32,7 @@ does not depend on the service come from tests/imagesuite.py.
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -45,7 +46,7 @@ if os.path.join(ROOT, "tests") not in sys.path:
 
 import imagesuite  # noqa: E402
 import worker_auth as auth  # noqa: E402
-from imagesuite import listing, read_output, run  # noqa: E402
+from imagesuite import listing, read_output, required, run  # noqa: E402
 
 imagesuite.stop_on_signals()
 # The keeper's seccomp profile, which the image carries too.
@@ -297,7 +298,7 @@ class Stack(imagesuite.Stack):
             uid="$(printf '%s\n' "$s" | awk '/^Uid:/ {print $2}')"
             [ "$uid" -ge FIRST ] && [ "$uid" -le LAST ] || continue
             tr '\0' ' ' < "$d/cmdline" 2>/dev/null | grep -q 'cyfr-runner' || continue
-            env="$(tr '\0' '\n' < "$d/environ" 2>/dev/null)"
+            env="$(tr '\0' '\n' < "$d/environ" 2>/dev/null)" || { [ -e "$d" ] && echo "${d#/proc/}|$uid|unread|unread"; continue; }
             runner="$(printf '%s\n' "$env" | sed -n 's/^RUNTIME_RUNNER_ID=//p')"
             home="$(printf '%s\n' "$env" | sed -n 's/^HOME=//p')"
             printf '%s|%s|%s|%s\n' "${d#/proc/}" "$uid" "$runner" "$home"
@@ -308,6 +309,10 @@ class Stack(imagesuite.Stack):
                 continue
             pid, uid, runner, home = line.split("|", 3)
             if pid.isdigit() and uid.isdigit():
+                # The runner id and the home every proof keys a runner by are required readings: an unread
+                # environment would leave both empty, which matches every process and no home.
+                required(runner, r"[A-Za-z0-9_-]+", f"runner {pid}'s id")
+                required(home, re.escape(HOME_ROOT) + r"/[^/]+", f"runner {pid}'s home")
                 out.append({"pid": int(pid), "uid": int(uid), "runner": runner, "home": home})
         return out
 

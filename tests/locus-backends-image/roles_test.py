@@ -67,7 +67,7 @@ class Apart(unittest.TestCase):
 class Bounds:
     """A container whose role processes `PIDS` run in their leaves, every read of a limit answered by the shell
     functions the second review's stand-in gave: `memory` is what memory.max reads (None: it fails at every
-    level), and the hierarchy's root holds no limit files."""
+    level), up to the container's own group."""
 
     def __init__(self, memory="max"):
         self.memory = memory
@@ -79,20 +79,18 @@ class Bounds:
         prelude = f"""
 sed() {{ echo '{leaf}'; }}
 cat() {{ case "$1" in
-    /sys/fs/cgroup/memory.max|/sys/fs/cgroup/memory.swap.max|/sys/fs/cgroup/cpu.max) return 1;;
     */memory.max) {memory};;
     */memory.swap.max) echo 0;;
-    */cpu.max) echo '{roles.BOUNDS[name][2]}';;
+    /sys/fs/cgroup/service/*/cpu.max) echo '{roles.BOUNDS[name][2]}';;
+    */cpu.max) echo 'max 100000';;
     *) return 1;;
 esac; }}
 """
-        # The root's files are absent here, as at the hierarchy's root: `[ -e ]` is the shell's own.
-        command = command.replace('[ ! -e "$d/$f" ]', '[ "$d" = /sys/fs/cgroup ]')
         return subprocess.run(["sh", "-c", prelude + command], capture_output=True, text=True)
 
 
 class RoleBounds(unittest.TestCase):
-    def test_limits_read_in_every_group_and_none_at_the_root_pass(self):
+    def test_limits_read_in_every_group_pass(self):
         roles.test_bounds(Bounds(), PIDS)
 
     def test_a_memory_limit_that_did_not_read_fails_where_it_once_read_as_unlimited(self):
@@ -103,6 +101,28 @@ class RoleBounds(unittest.TestCase):
     def test_a_limit_read_elsewhere_than_its_shape_fails(self):
         with self.assertRaises(SystemExit):
             roles.test_bounds(Bounds(memory="a lot"), PIDS)
+
+
+class Reach(unittest.TestCase):
+    """What a space reaches of the others is read beside what the same reads find of its own: a read that found
+    nothing of its own read nothing of the others' either."""
+
+    def got(self, **change):
+        got = {"own": "listed", "cmdlines": "3", "environ": "12", "ipc_headers": "3", "roles": "0", "keys": "0", "ipc": "0",
+               **{f"path {p}": "refused" for p in [r["run_dir"] for r in roles.ROLES.values()]
+                  + [r["home_root"] for r in roles.ROLES.values()] + [roles.ROLES["backends"]["kept_root"]]},
+               **{f"port {r['port']}": "refused" for r in roles.ROLES.values()}}
+        return {**got, **change}
+
+    def test_nothing_of_the_others_and_all_of_its_own_passes(self):
+        roles.judge_reach("a program", self.got(), "backends")
+
+    def test_reads_that_found_nothing_of_its_own_fail(self):
+        for change in ({"own": "refused"}, {"cmdlines": "0"}, {"environ": "0"}, {"ipc_headers": "0"}, {"ipc_headers": None}):
+            with self.subTest(change=change):
+                with self.assertRaises(SystemExit) as failed:
+                    roles.judge_reach("a program", self.got(**change), "backends")
+                self.assertIn("the reads find the space's own", str(failed.exception.code))
 
 
 if __name__ == "__main__":

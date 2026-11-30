@@ -40,22 +40,26 @@ UID = stack.POOL_FIRST
 RUNNER = {"pid": 4242, "uid": UID, "home": os.path.join(stack.HOME_ROOT, "runner-a1"), "runner": "a1"}
 
 
-def docker(group, status=0):
+def docker(group, status=0, before=None):
     """`run` standing in for docker. The keeper group is `absent` or `present`, or `failed`: the exec itself exits
-    `status` and prints nothing. A probe exits as `test -e` does, and prints its word when it is written with one,
-    so the same container reads the same whichever form the code runs. Every other exec succeeds with an empty listing.
-    A checked call exits as imagesuite.run's does."""
+    `status` and prints nothing; `before` is what the first probe finds, when it differs. A probe exits as `test -e`
+    does, and prints its word when it is written with one, so the same container reads the same whichever form the
+    code runs. Every other exec succeeds with an empty listing. A checked call exits as imagesuite.run's does."""
+    probes = []
 
     def run(*args, check=True, env=None, timeout=None):
         script = args[-1]
+        group_now = before if before and "test -e" in script and not probes else group
+        if "test -e" in script:
+            probes.append(script)
         if "test -e" not in script:
             code, out = 0, ""
-        elif group == "failed":
+        elif group_now == "failed":
             code, out = status, ""
         elif "echo absent" in script:
-            code, out = 0, "present\n" if group == "present" else "absent\n"
+            code, out = 0, "present\n" if group_now == "present" else "absent\n"
         else:
-            code, out = (0 if group == "present" else 1), ""
+            code, out = (0 if group_now == "present" else 1), ""
         if check and code != 0:
             sys.exit(f"FAIL: {' '.join(args)} exited {code}")
         return subprocess.CompletedProcess(args, code, out, "" if code == 0 else "daemon error")
@@ -71,8 +75,8 @@ def settle(predicate, timeout, what, interval=None):
 
 
 class KillRunner(unittest.TestCase):
-    def kill(self, group, status=0):
-        fake = docker(group, status)
+    def kill(self, group, status=0, before="present"):
+        fake = docker(group, status, before)
         for module in (stack, imagesuite):
             patch = mock.patch.object(module, "run", fake)
             patch.start()
@@ -86,6 +90,11 @@ class KillRunner(unittest.TestCase):
 
     def test_an_absent_group_ends_the_kill(self):
         self.kill("absent")
+
+    def test_a_group_absent_before_the_kill_fails_it(self):
+        with self.assertRaises(SystemExit) as failed:
+            self.kill("absent", before="absent")
+        self.assertIn("is there before the kill", str(failed.exception.code))
 
     def test_a_present_group_does_not_end_the_kill(self):
         with self.assertRaises(SystemExit):
@@ -115,7 +124,7 @@ class RunnerFacts(unittest.TestCase):
         with self.assertRaises(SystemExit):
             namespace.runner_facts(self.observed(1, ""), {"pid": 4242, "uid": UID})
 
-    IDENTITIES = "net=net:[21]\nuser=user:[31]\nipc=ipc:[41]\n"
+    IDENTITIES = "net=net:[21]\nuser=user:[31]\nipc=ipc:[41]\nroutes=0\n"
 
     def test_the_facts_that_were_read_are_the_control(self):
         facts = namespace.runner_facts(self.observed(0, f"uid_map={UID} {UID} 1\n{self.IDENTITIES}fd=3 socket:[9]\n"),
@@ -126,6 +135,7 @@ class RunnerFacts(unittest.TestCase):
     def test_an_identity_or_a_descriptor_target_that_did_not_read_fails_naming_it(self):
         for output, unread in ((self.IDENTITIES.replace("user:[31]", ""), "user namespace"),
                                (self.IDENTITIES.replace("net=net:[21]\n", ""), "net namespace"),
+                               (self.IDENTITIES.replace("routes=0\n", ""), "routes"),
                                (self.IDENTITIES + "fd=3 socket:[9]\nfd=5 \n", "descriptor 5 was not read")):
             with self.subTest(unread=unread):
                 with self.assertRaises(SystemExit) as failed:

@@ -102,6 +102,22 @@ class Listings(unittest.TestCase):
         with self.assertRaises(SystemExit):
             runners.os_cleanup(observed, {"uid": UID, "home": HOME}, "retired runner")
 
+    def test_a_runner_whose_environment_did_not_read_fails_the_listing(self):
+        class Observed(stack.Stack):
+            def __init__(self, rows):
+                self.rows = rows
+
+            def observe(self, script):
+                return subprocess.CompletedProcess([], 0, self.rows, "")
+
+        good = f"4242|{UID}|run_01a1|{HOME}\n"
+        self.assertEqual(Observed(good).runner_processes(), [{"pid": 4242, "uid": UID, "runner": "run_01a1", "home": HOME}])
+        for rows in (f"4242|{UID}|unread|unread\n", f"4242|{UID}||\n", f"4242|{UID}|run_01a1|/tmp\n"):
+            with self.subTest(rows=rows):
+                with self.assertRaises(SystemExit) as failed:
+                    Observed(rows).runner_processes()
+                self.assertIn("was not read", str(failed.exception.code))
+
     def test_a_stopped_container_holds_no_process_and_no_home(self):
         observed = self.container(NOT_RUNNING, container_state=STOPPED)
         self.assertEqual(observed.processes(), [])

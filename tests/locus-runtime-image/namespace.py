@@ -374,14 +374,14 @@ def test_connect(image):
                'curl -sv --max-time 3 "http://$t/" 2>&1 | grep -q "Network is unreachable" && n=$((n+1)); done; '
                'start=$(date +%s%N); getent hosts cyfr >/dev/null 2>&1 && exit 3; '
                '[ $(( ($(date +%s%N) - start) / 1000000 )) -lt 1000 ] || exit 4; '
-               '[ "$(readlink /proc/self/ns/ipc)" != "$IPC" ] || exit 5; '
+               'i=$(readlink /proc/self/ns/ipc) && [ -n "$i" ] && [ "$i" != "$IPC" ] || exit 5; '
                '[ $n -eq 2 ] && exit 42; exit $n')
     request = spawn_line("1", ["/bin/sh", "-c", command], env={"TARGET": "@ADDR@", "IPC": "@IPC@"})
     assert "'" not in request
     client = ('addr=$(awk \'/\\|-- / {a = $2} /\\/32 host LOCAL/ && a !~ /^127\\./ {print a; exit}\' /proc/net/fib_trie); '
               'for t in 127.0.0.1:9 "$addr:9"; do '
               'echo "own $t:$(curl -sv --max-time 3 "http://$t/" 2>&1 | grep -o "Connection refused\\|Network is unreachable" | head -n1)"; done; '
-              'ipc=$(readlink /proc/self/ns/ipc); '
+              'ipc=$(readlink /proc/self/ns/ipc) && [ -n "$ipc" ] || exit 9; '
               + PLACE_FIRST + f"printf '%s\\n' \"$(printf '%s' '{request}' | sed \"s/@ADDR@/$addr/; s/@IPC@/$ipc/\")\" >&3; "
               'read -r line <&3; echo "reply:$line"; read -r line <&3; echo "reply:$line"')
     ran = keeper_run(image, client)
@@ -1071,7 +1071,7 @@ def runner_facts(stack, runner):
               f"echo net=$(readlink /proc/{pid}/ns/net); echo user=$(readlink /proc/{pid}/ns/user); "
               f"echo ipc=$(readlink /proc/{pid}/ns/ipc); "
               f"echo interfaces=$(tail -n +3 /proc/{pid}/net/dev | cut -d: -f1 | tr -d \" \" | tr \"\\n\" \" \"); "
-              f"echo routes=$(tail -n +2 /proc/{pid}/net/route | wc -l); "
+              f"r=$(cat /proc/{pid}/net/route) && echo routes=$(printf '%s\\n' \"$r\" | tail -n +2 | wc -l); "
               f"for fd in /proc/{pid}/fd/*; do echo \"fd=${{fd##*/}} $(readlink $fd)\"; done")
     facts = {"fds": {}}
     for line in read_output(stack.observe(script), f"the facts of runner uid {runner['uid']}").splitlines():
@@ -1085,6 +1085,7 @@ def runner_facts(stack, runner):
         imagesuite.required(facts.get(ns), rf"{ns}:\[[0-9]+\]", f"runner uid {runner['uid']}'s {ns} namespace")
     for number, target in facts["fds"].items():
         imagesuite.required(target, r"\S+", f"the target of runner uid {runner['uid']}'s descriptor {number}")
+    imagesuite.required(facts.get("routes"), r"[0-9]+", f"runner uid {runner['uid']}'s routes")
     return facts
 
 
@@ -1175,6 +1176,7 @@ def test_descriptors(stack):
 
 
 def kill_runner(stack, runner, label):
+    expect(not group_removed(stack, runner["uid"]), f"{label}: the group of uid {runner['uid']} is there before the kill")
     stack.exec(f"kill -9 {runner['pid']}")
     wait_until(lambda: stack.uid_processes(runner["uid"]) == [], 20, f"{label}: uid {runner['uid']} to hold no process")
     wait_until(lambda: os.path.basename(runner["home"]) not in stack.homes(), 20, f"{label}: the home of uid {runner['uid']} to be scrubbed")

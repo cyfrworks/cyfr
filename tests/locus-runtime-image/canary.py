@@ -128,7 +128,7 @@ while read -r range perms _offset _device _inode path; do
       [ "$from" -lt "$end" ] && [ "$to" -gt "$start" ] || continue
       [ "$from" -ge "$start" ] || from=$start
       [ "$to" -le "$end" ] || to=$end
-      read_range "$from" "$to" || :
+      read_range "$from" "$to" || { omitted=$((omitted + 1)); echo "omitted $now $now_perms $path" >&2; }
     done < /proc/$pid/maps
   fi
 done <<EOF
@@ -291,8 +291,8 @@ def observe(command, needles, chunk_size=1 << 20):
 
 def kernel_omission(path):
     """Whether /proc/PID/mem refuses, of its own accord, a mapping of `path` mapped readable: the kernel's own
-    pages and a device's mapping."""
-    return path in KERNEL_PAGES or path.startswith("/dev/")
+    pages and a device's mapping. Shared memory is no device's: /dev/zero's and a /dev/shm file's read."""
+    return path in KERNEL_PAGES or (path.startswith("/dev/") and not path.startswith(("/dev/zero", "/dev/shm/")))
 
 
 def memory_verdict(status, total, said, floor=MIN_DUMP_BYTES):
