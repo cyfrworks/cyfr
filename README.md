@@ -16,31 +16,29 @@ A prompt can tell a model what not to do, but you can only hope it obeys. CYFR c
 
 # What is CYFR
 
-CYFR is a self-hosted runtime and control plane for agents that call APIs, use data, and run workflows. If AI models are the new electricity (model proposes an action), CYFR is your electrical system that routes that power through controlled circuits (CYFR checks it against policies and permission granted by you) and run the appliances (sandboxed component performs the action if allowed). **The brain is rented; the keys stay with you.**
+CYFR is a self-hosted runtime and control plane for agents that call APIs, use data, and run workflows. If AI models are the new electricity (model proposes an action), CYFR is your electrical system that routes that power through controlled circuits (CYFR checks it against policies and permission granted by you) and run the appliances (a sandboxed program performs the action if allowed). **The brain is rented; the keys stay with you.**
 
-When a task comes, search the registry or create your own reusable component for super fast execution instead of asking and waiting for a model to figure it out, especially when tasks become routine. **Pay for intelligence, not repetition.**
+When a task comes, search the registry or create your own reusable program for super fast execution instead of asking and waiting for a model to figure it out, especially when tasks become routine. **Pay for intelligence, not repetition.**
 
 > **License:** CYFR is **Fair Source** (source available) — the Sanctum subsystem is FSL-1.1-Apache-2.0, everything else is Apache-2.0. See [License](#license).
 
 ## How CYFR works
 
-CYFR exposes components to agents as structured tools over [MCP](https://modelcontextprotocol.io/), avoiding brittle UI automation while the runtime handles credentials, consent enforcement, and execution records.
+CYFR exposes reagents to agents as structured tools over [MCP](https://modelcontextprotocol.io/), avoiding brittle UI automation while the runtime handles credentials, consent enforcement, and execution records. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it.
 
-Components are the appliances in that system — purpose-built, sandboxed, and composable units:
+- **Reagent** (`r:`) — WebAssembly built from Rust that exports typed functions, which agents, pages and the command line call with JSON: a pure transform, a call to an outside API with a credential CYFR attaches, or a workflow that runs other reagents side by side
+- **Tincture** (`t:`) — A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it. It is written in HTML, JavaScript and CSS and served by CYFR inside Prism
 
-- **Reagent** — pure compute, no I/O (transforms, validation, scoring)
-- **Catalyst** — I/O with the outside world (HTTP APIs, databases, secrets)
-- **Formula** — compositions that chain Reagents, Catalysts and other Formulas into workflows
-- **Tincture** — A tincture is a page that runs in its own sealed frame on your screen, with only what you grant it. It is written in HTML, JavaScript and CSS and served by CYFR inside Prism
+The Compendium is the catalogue of everything you can run or open here. An entry is anything in the Compendium: a reagent or a tincture. An entry's name begins with its kind: r: for a reagent, t: for a tincture.
 
-Formulas support **execution event streaming** — long-running formulas (like agentic loops) push intermediate events (`emit`) so frontends see progressive updates in real-time via SSE or PubSub.
+A long-running reagent (an agentic loop, say) pushes intermediate events (`emit`) so frontends see progressive updates in real time via SSE or PubSub. What a reagent returns is its result, an error case of its own type included; only CYFR's own errors, a failed build, a trap, a timeout, a bound or a refusal, fail a run.
 
 ### Interfaces
 
 CYFR exposes two surfaces over the same runtime:
 
-- **Codex** — the `cyfr` command-line client. Scriptable; talks to a running CYFR instance over MCP. Run it locally (or on the box CYFR runs on) for project setup, builds, component management, and CI.
-- **Prism** — the web face, served by CYFR on its one endpoint (`:4000`, or `/` behind Tailscale Serve or Caddy) and installable as a PWA: your desktop and the tinctures over it, your own **Aqua** — your friendly assistant — in a panel beside it, the chat of the shared threads you talk in with other people, the settings behind a gear, your athanor's Aqua page, and the developer views — executions, components, builds, activities, enforcements, the vault, API keys, schedules, programs, tinctures.
+- **Codex** — the `cyfr` command-line client. Scriptable; talks to a running CYFR instance over MCP. Run it locally (or on the box CYFR runs on) for project setup, builds, managing your reagents and tinctures, and CI.
+- **Prism** — the web face, served by CYFR on its one endpoint (`:4000`, or `/` behind Tailscale Serve or Caddy) and installable as a PWA: your desktop and the tinctures over it, your own **Aqua** — your friendly assistant — in a panel beside it, the chat of the shared threads you talk in with other people, the settings behind a gear, your athanor's Aqua page, and the developer views — executions, the Compendium, builds, activities, enforcements, the vault, API keys, schedules, programs, tinctures.
 
 The **CYFR app** shows Prism in a window of its own on Linux, macOS and Windows, connected to a CYFR that runs elsewhere, with no Docker on your computer: **Connect to a CYFR**, then sign in with your passkey (macOS and Windows) or with the computer's own key under its PIN or passphrase ([devices guide](devices-guide.md#the-cyfr-app)). Each release carries it for every system ([Install the CYFR app](#install-the-cyfr-app)). Its first screen also sets CYFR up on the computer itself, with Docker: it says what Docker needs and shows each step ([devices guide](devices-guide.md#the-cyfr-app)).
 
@@ -113,25 +111,25 @@ cyfr up
 # makes you its first person and its administrator. Prism, your
 # athanor's chat, is there from then on.
 
-# Grant a component the vault entries it needs: on Components (a page
-# of the dev view: Settings, Preferences, Mode), open c:local.claude and
+# Grant a reagent the vault entries it needs: on Compendium (a page
+# of the dev view: Settings, Preferences, Mode), open r:local.openai and
 # choose Grant access
 
 # This command line calls CYFR with an API key: make one on the API Keys
-# page (the preset "Build components" also registers and builds)
+# page (the preset "Build reagents and tinctures" also registers and builds)
 export CYFR_TOKEN=cyfr_sk_...
 
-# Scan bundled components and auto-pull their dependencies
+# Scan bundled entries and auto-pull their dependencies
 cyfr register
 
-# Run what you granted
-cyfr run c:local.claude
+# Run what you granted: a reference, one of its functions, its arguments
+cyfr run r:local.openai model:chat/chat@1.0.0#models
 
 # Learn more about other commands
 cyfr -h
 ```
 
-`cyfr init` downloads your project files and pulls the server images: `docker-compose.yml`, `Caddyfile`, `keeper.seccomp.json` and `container.seccomp.json` (the seccomp profiles Locus and every other service run under), `.env.example` and Locus's own env example, WIT interface definitions, the `aqua/` soul and scrolls, and the included guides ([configuration-guide.md](configuration-guide.md), [integration-guide.md](integration-guide.md), [component-guide.md](component-guide.md), [tincture-guide.md](tincture-guide.md), [identity-guide.md](identity-guide.md), [devices-guide.md](devices-guide.md)). A scroll is a set of written instructions Aqua follows. It asks nothing about how CYFR is reached: it writes `.env` from `.env.example` for a CYFR reached from this machine, and mints the stack's keys into it: `CYFR_SECRET_KEY_BASE`, `CYFR_LOCUS_BACKENDS_KEY`, the runtime root `CYFR_LOCUS_RUNTIME_ROOT` with the `LOCUS_RUNTIME_KEY` derived from it, and `CYFR_LOCUS_BUILDS_KEY`, so builds are on, and the setup token `CYFR_SETUP_TOKEN`. It then prints the setup link, `<CYFR address>/setup#<token>`, which sets CYFR up once `cyfr up` has started it: the page signs you in with your account, or creates one, and that makes you its first person (see [Signing in, and what a first sign-in needs](#signing-in-and-what-a-first-sign-in-needs)). [`cyfr access browser`](#how-cyfr-is-reached) reaches it from your other devices or the internet later. Pass `--no-interactive` to ask nothing. On Ubuntu 26.04 LTS it installs Docker first when the machine lacks it, as above; on other systems it does not install Docker. The scaffolded `docker-compose.yml` is the full self-hosted stack — `cyfr` (the one endpoint on `:4000`: Prism, API, MCP, tinctures), `locus` (the one Locus: its runtime role runs components, its builds role is behind `cyfr build compile`, and its backends role runs programs: MCP servers and the harnesses people and brains drive) behind its egress guard `locus-guard`, and the proxy that lets other devices reach CYFR: `tailscale` (Tailscale Serve, for a tailnet address) or `caddy` (TLS and the reverse proxy at `:80`/`:443`, for a domain address); `cyfr up` brings up the first three, and the proxy CYFR's browser address selects. See [Deploy to a Server](#deploy-to-a-server) for the same stack on a VPS.
+`cyfr init` downloads your project files and pulls the server images: `docker-compose.yml`, `Caddyfile`, `keeper.seccomp.json` and `container.seccomp.json` (the seccomp profiles Locus and every other service run under), `.env.example` and Locus's own env example, WIT interface definitions, the `aqua/` soul and scrolls, and the included guides ([configuration-guide.md](configuration-guide.md), [integration-guide.md](integration-guide.md), [reagent-guide.md](reagent-guide.md), [tincture-guide.md](tincture-guide.md), [identity-guide.md](identity-guide.md), [devices-guide.md](devices-guide.md)). A scroll is a set of written instructions Aqua follows. It asks nothing about how CYFR is reached: it writes `.env` from `.env.example` for a CYFR reached from this machine, and mints the stack's keys into it: `CYFR_SECRET_KEY_BASE`, `CYFR_LOCUS_BACKENDS_KEY`, the runtime root `CYFR_LOCUS_RUNTIME_ROOT` with the `LOCUS_RUNTIME_KEY` derived from it, and `CYFR_LOCUS_BUILDS_KEY`, so builds are on, and the setup token `CYFR_SETUP_TOKEN`. It then prints the setup link, `<CYFR address>/setup#<token>`, which sets CYFR up once `cyfr up` has started it: the page signs you in with your account, or creates one, and that makes you its first person (see [Signing in, and what a first sign-in needs](#signing-in-and-what-a-first-sign-in-needs)). [`cyfr access browser`](#how-cyfr-is-reached) reaches it from your other devices or the internet later. Pass `--no-interactive` to ask nothing. On Ubuntu 26.04 LTS it installs Docker first when the machine lacks it, as above; on other systems it does not install Docker. The scaffolded `docker-compose.yml` is the full self-hosted stack — `cyfr` (the one endpoint on `:4000`: Prism, API, MCP, tinctures), `locus` (the one Locus: its runtime role runs reagents, its builds role is behind `cyfr build compile`, and its backends role runs programs: MCP servers and the harnesses people and brains drive) behind its egress guard `locus-guard`, and the proxy that lets other devices reach CYFR: `tailscale` (Tailscale Serve, for a tailnet address) or `caddy` (TLS and the reverse proxy at `:80`/`:443`, for a domain address); `cyfr up` brings up the first three, and the proxy CYFR's browser address selects. See [Deploy to a Server](#deploy-to-a-server) for the same stack on a VPS.
 
 ## Prism — the web face
 
@@ -140,14 +138,14 @@ cyfr -h
 Around the desktop:
 
 - **Chat** — on the shelf along the bottom: your pairs and your shared threads, with how many hold messages you have not read: a panel on a desk, a sheet that fills the screen on a phone. A thread opens in place. **New thread with people** names a title and people. A shared thread's header holds its people, adding someone by name, an invitation link, rename, leave and archive. The athanor's **Aqua** page at `/a/<athanor>/aqua` holds the soul, its crew, its scrolls, the pinned page and the notes drawer. A scroll Aqua proposes waits in its thread as a card until you press **Save as scroll**, and a file it proposes beside a scroll of yours, a script or a reference, until you press **Save file**: the card shows the whole file, or a file that is not text by its size and digest, and marks a script as one that runs in your programs' sessions. What Aqua keeps out of a thread is a note — the `notes` tool's `keep`, `pin`, `list`, `read`, `search` and `forget` — and a schedule with `keep_outcome` in its metadata files each run's output as one.
-- **The crew** — who Aqua hands a job to. A crew member is a file under `aqua/crew/`: a brain (a model's catalyst, or a coding harness such as Claude Code, which runs as itself in its program's folder on your own plan), what it is good at and what to avoid, and the brain's options from what the brain itself declares. It has no prompt of its own: CYFR tells every member how a job arrives and where its reply goes, and the job Aqua hands it names the scroll to follow. A crew file that still holds instructions below its header is refused, and Aqua's page says how to keep them as a scroll. Aqua's prompt lists the members whose brain is ready, and `crew.ask` hands one a job: the member works it in a thread of its own under yours, holding every tool Aqua holds, and what it replies comes back to Aqua on your thread. You speak to Aqua alone: name a member for a job and Aqua hands it to that member, and a member's thread is there to read, not to write in, and its **Stop** ends the job the member works and those waiting behind it: Aqua reads that you stopped them, and nothing starts because of it. Aqua and a crew member may make, change, pause and remove a schedule from a turn as you do on the **Schedules** page: one that holds a line for Aqua, at one time (`at`) or by cron, fires in the thread it was set from as Aqua's turn, whose line names who set it, and Aqua hands that member the job again; one set in a daily thread fires in the daily thread of the day it fires. The **Schedules** page names who set each schedule and where it fires, and you change or remove it as your own. How a job is done is a scroll any of them reads, named by its pack and its name: CYFR's own pack, `cyfr`, ships `cyfr:builder`, `cyfr:artisan`, `cyfr:planner`, `cyfr:research` and `cyfr:web` beside `cyfr:canvas` and `cyfr:capability-acquisition` (**Scrolls**, below). No crew member ships: **Set up Aqua** on the Aqua page offers one for each brain you connect that no member runs on yet, made when you pick its model from the brain's own list, its effort where that model lists efforts and, for a coding harness that offers more than one, its **Access**, and press **Make**; a member is its brain, model, effort and access together, and what it is good at and what to avoid are yours to write there or on its card; **+ New crew member** makes more, several on one brain if you like. Making a member and choosing the one Aqua runs on ask nothing: every member works under Aqua's grant. A member on Claude Code, OpenAI Codex, Antigravity, OpenCode or Cursor runs its program in the program row named `claude-code`, `openai-codex`, `antigravity`, `opencode` or `cursor` (**Installing a harness**, under Programs). OpenAI Codex takes CYFR's tools when it first works in a thread and keeps those for that thread: a tool added to the soul's list later reaches it in a thread it starts afresh, and one taken off is still refused. Once it starts a helper agent of its own, its usage is counted as partial, since Codex does not say whether its count holds the helper's. A post it had taken when it stopped may be missing from what it kept: the thread then says that post is not handed to it again. Aqua and every crew member are offered the tools the soul's file lists (`tools` in `aqua/aqua.md`), one action an entry (`files.read`, the provider's own search `native_search`, or an outside server's `server:tool`) and no wildcard: for every action of a tool, list each one, and add a new action yourself when a later release brings it. The Aqua page shows that list as **What Aqua may use**, in groups: each of your MCP servers with its tools, then its resources and its prompts, each off until you switch it on there, then each of CYFR's own tool families by its name, Browser, Search and Scrolls. A group's switch turns all of it on or off at once, an entry no brain would be handed says why, and any switch asks for Aqua's grant again before its next turn. Opening the page asks each MCP server that is on what it offers, starting one that is not running, and a server that does not answer says so in its group, with **Ask again**. An outside server's tool is offered like CYFR's own, to a member on an API brain or a coding harness alike, as `server__tool`, and each of its calls goes through CYFR, which holds the server's credentials: Aqua's grant names each server the list names, with exactly the tools listed of it, shown on its sheet and not chosen there. A server's tool is handed only while that server lists it and the grant covers the server as it is set up now, and only when every brain can carry it whole: names of letters, digits, `_` and `-` (neither holding `__`, the server not ending in `_` nor named `mcp`, the tool not beginning with `_` nor named `resources` or `prompts`), 64 characters in all as `server__tool`, a description of at most 16,384 characters, a definition of at most 131,071 bytes, and no argument named `result`, `error`, `action` or one CYFR stamps on a call. A server's resources and prompts are two more of its entries, `server:@resources` and `server:@prompts`, offered as `server__resources`, which lists the server's resources with their templates and reads one by its uri, and `server__prompts`, which lists its prompts and gets one with its arguments: each is handed only while the server declares it, a binary resource is named by its type and size rather than read out, and each is granted only by naming it, whole, so a grant of a server's tools by `*` covers neither, and a server's resources are granted all or none, its prompts likewise. The **Aqua** page sets each member's brain, options and lines. A member on a coding harness has an **Access**, one of the choices the harness's driver offers, named in its words and shown only where the driver offers two or more; today each harness offers one (Claude Code its default mode, OpenAI Codex, Antigravity, OpenCode and Cursor full access with no approvals), so no Access is shown and the member runs with that one. Access is the harness's own setting, not a limit of CYFR's: CYFR answers the harness's permission questions with allow, and every member, on a harness or an API brain, can use every tool it is offered. A member on Claude Code, OpenAI Codex, Antigravity, OpenCode or Cursor also has the MCP servers you set up in that program itself, beside CYFR's tools: they are the program's own, so their calls do not go through CYFR, and neither the soul's list, a grant nor a member's access decides what they do. Aqua has no brain of its own: it runs on the crew member its card names under **Runs on**, with that member's brain, model and options, and a new athanor's Aqua runs on no one until you choose one there or in **Set up Aqua**. The member Aqua runs on still takes jobs of its own under its own name.
+- **The crew** — who Aqua hands a job to. A crew member is a file under `aqua/crew/`: a brain (a model reagent, or a coding harness such as Claude Code, which runs as itself in its program's folder on your own plan), what it is good at and what to avoid, and the brain's options from what the brain itself declares. It has no prompt of its own: CYFR tells every member how a job arrives and where its reply goes, and the job Aqua hands it names the scroll to follow. A crew file that still holds instructions below its header is refused, and Aqua's page says how to keep them as a scroll. Aqua's prompt lists the members whose brain is ready, and `crew.ask` hands one a job: the member works it in a thread of its own under yours, holding every tool Aqua holds, and what it replies comes back to Aqua on your thread. You speak to Aqua alone: name a member for a job and Aqua hands it to that member, and a member's thread is there to read, not to write in, and its **Stop** ends the job the member works and those waiting behind it: Aqua reads that you stopped them, and nothing starts because of it. Aqua and a crew member may make, change, pause and remove a schedule from a turn as you do on the **Schedules** page: one that holds a line for Aqua, at one time (`at`) or by cron, fires in the thread it was set from as Aqua's turn, whose line names who set it, and Aqua hands that member the job again; one set in a daily thread fires in the daily thread of the day it fires. The **Schedules** page names who set each schedule and where it fires, and you change or remove it as your own. How a job is done is a scroll any of them reads, named by its pack and its name: CYFR's own pack, `cyfr`, ships `cyfr:builder`, `cyfr:artisan`, `cyfr:planner`, `cyfr:research` and `cyfr:web` beside `cyfr:canvas` and `cyfr:capability-acquisition` (**Scrolls**, below). No crew member ships: **Set up Aqua** on the Aqua page offers one for each brain you connect that no member runs on yet, made when you pick its model from the brain's own list, its effort where that model lists efforts and, for a coding harness that offers more than one, its **Access**, and press **Make**; a member is its brain, model, effort and access together, and what it is good at and what to avoid are yours to write there or on its card; **+ New crew member** makes more, several on one brain if you like. Making a member and choosing the one Aqua runs on ask nothing: every member works under Aqua's grant. A member on Claude Code, OpenAI Codex, Antigravity, OpenCode or Cursor runs its program in the program row named `claude-code`, `openai-codex`, `antigravity`, `opencode` or `cursor` (**Installing a harness**, under Programs). OpenAI Codex takes CYFR's tools when it first works in a thread and keeps those for that thread: a tool added to the soul's list later reaches it in a thread it starts afresh, and one taken off is still refused. Once it starts a helper agent of its own, its usage is counted as partial, since Codex does not say whether its count holds the helper's. A post it had taken when it stopped may be missing from what it kept: the thread then says that post is not handed to it again. Aqua and every crew member are offered the tools the soul's file lists (`tools` in `aqua/aqua.md`), one action an entry (`files.read`, the provider's own search `native_search`, or an outside server's `server:tool`) and no wildcard: for every action of a tool, list each one, and add a new action yourself when a later release brings it. The Aqua page shows that list as **What Aqua may use**, in groups: each of your MCP servers with its tools, then its resources and its prompts, each off until you switch it on there, then each of CYFR's own tool families by its name, Browser, Search and Scrolls. A group's switch turns all of it on or off at once, an entry no brain would be handed says why, and any switch asks for Aqua's grant again before its next turn. Opening the page asks each MCP server that is on what it offers, starting one that is not running, and a server that does not answer says so in its group, with **Ask again**. An outside server's tool is offered like CYFR's own, to a member on an API brain or a coding harness alike, as `server__tool`, and each of its calls goes through CYFR, which holds the server's credentials: Aqua's grant names each server the list names, with exactly the tools listed of it, shown on its sheet and not chosen there. A server's tool is handed only while that server lists it and the grant covers the server as it is set up now, and only when every brain can carry it whole: names of letters, digits, `_` and `-` (neither holding `__`, the server not ending in `_` nor named `mcp`, the tool not beginning with `_` nor named `resources` or `prompts`), 64 characters in all as `server__tool`, a description of at most 16,384 characters, a definition of at most 131,071 bytes, and no argument named `result`, `error`, `action` or one CYFR stamps on a call. A server's resources and prompts are two more of its entries, `server:@resources` and `server:@prompts`, offered as `server__resources`, which lists the server's resources with their templates and reads one by its uri, and `server__prompts`, which lists its prompts and gets one with its arguments: each is handed only while the server declares it, a binary resource is named by its type and size rather than read out, and each is granted only by naming it, whole, so a grant of a server's tools by `*` covers neither, and a server's resources are granted all or none, its prompts likewise. The **Aqua** page sets each member's brain, options and lines. A member on a coding harness has an **Access**, one of the choices the harness's driver offers, named in its words and shown only where the driver offers two or more; today each harness offers one (Claude Code its default mode, OpenAI Codex, Antigravity, OpenCode and Cursor full access with no approvals), so no Access is shown and the member runs with that one. Access is the harness's own setting, not a limit of CYFR's: CYFR answers the harness's permission questions with allow, and every member, on a harness or an API brain, can use every tool it is offered. A member on Claude Code, OpenAI Codex, Antigravity, OpenCode or Cursor also has the MCP servers you set up in that program itself, beside CYFR's tools: they are the program's own, so their calls do not go through CYFR, and neither the soul's list, a grant nor a member's access decides what they do. Aqua has no brain of its own: it runs on the crew member its card names under **Runs on**, with that member's brain, model and options, and a new athanor's Aqua runs on no one until you choose one there or in **Set up Aqua**. The member Aqua runs on still takes jobs of its own under its own name.
 - **Scrolls** — A scroll is a set of written instructions Aqua follows. Scrolls are procedures kept in packs, each pack a folder under `aqua/scrolls/` as its author published it, in the Agent Skills layout (`skills/<name>/SKILL.md` and the files beside it), and each scroll named by its pack and its name, `mine:release-notes`. The Aqua page's **Scrolls** shows the packs as cards: `cyfr`, CYFR's own, which follows CYFR's update and changes only with it; packs you bring in; and packs of your own, `mine` first, where the scrolls you made before packs now live. **Bring in a pack** takes a `.zip` or `.tar.gz` you upload, such as a skill pack from a GitHub repository, and shows one sheet first: its scrolls, scripts, hooks, agents, commands and the MCP servers it would start, and what its scripts can reach in your programs' sessions; **Bring in** keeps exactly the files the sheet showed, and a brought pack is kept as published until you bring in an update, which shows what changed, scripts and hooks first. **New pack** makes a pack of your own with its first scroll; in a pack of your own a scroll has **Edit** and **Delete**, files beside a scroll are written through Files (`aqua/scrolls/<pack>/…`, the same writes the page makes), and a file that begins with `#!` runs. A scroll of a brought pack has **Copy to my pack**. Each card has a switch: a pack switched off is in no index and no program's folder. **Download** gives any pack back as the archive it would be brought in by, to publish wherever you like. Aqua reads the scrolls of the packs switched on with `aqua.skill_get`, from an index in its instructions, and a scroll its author kept from the model (`disable-model-invocation: true`) is left out of Aqua's index and read when a job or another scroll names it. Aqua or a member on Claude Code or OpenAI Codex gets no index: its program loads the packs as its own skills (**Installing a harness**, under Programs).
-- **The gear** — on the shelf: the settings, the Dashboard's pages, opened over the desktop while its tinctures keep running, with the drawer (the top bar's menu, on every screen size) listing them: **Aqua**, **Files**, **Vault**, **Schedules**, **Webhooks**, **API Keys**, **Programs**, **Settings**, **Tips**, **Legal**. The × goes back to the desktop. **Tips** holds short answers to what the first screen leaves out — changing the desktop and asking Aqua to change it, the two modes, letting people in, API keys and scripts, where a failure is explained — each with a "Show me" that opens the page or the desktop it talks about. Connect a model to Aqua in **Aqua**'s setup, which opens while Aqua has none: it lists every installed brain with what it needs, a key someone shared with you first; each brain you tick is one step, its grant sheet taking your key, and CYFR then asks the brain for its models and shows what the provider answered. The shipped model catalysts name their connection on each request; CYFR attaches the key in the host, and the catalyst receives no key.
-- **Canvases** — A canvas is the tincture beneath the others: your desktop page. The desktop (`/a/<athanor>`) shows your canvases, each your own page, written in HTML, CSS and JavaScript like any tincture and showing what it reads, with the tinctures you open over them, each a window, a tile at an edge or full, arranged as you leave it. Move between canvases with the dots on the shelf along the bottom, Ctrl+Alt+1 to 8, Ctrl+Alt+←/→ while no tincture is active, or a swipe on the shelf; only the canvas you are looking at reads and acts. A canvas changes nothing in CYFR, and what it reads can leave your browser as any tincture's can. Ask Aqua for a canvas and it writes one (`canvas.write`) as a new version; your browser validates the version before it shows it, keeping the version it replaces. A **feed** runs one operation of an installed component on an interval, and a canvas reads its results by the feed's name; Aqua can bind one, and the **Schedules** page lists and removes them. A canvas that does not start, or whose page stops, is replaced by the standard canvas while your windows and Aqua stay as they are, with one line offering to try it again or restore its last working version.
-- **`lite` / `dev`** — a per-person preference in Settings, not an edition. `dev` adds the developer views — **Executions**, **Activities**, **Enforcements**, **Components**, **Builds**, **Registry**, **Reports** — in a sidebar with live indicators; in `lite` their pages open by their address alone (`/a/<athanor>/components`): its menu and Search leave them out. `lite` is everyone's default but the administrator's, who starts in `dev`.
+- **The gear** — on the shelf: the settings, the Dashboard's pages, opened over the desktop while its tinctures keep running, with the drawer (the top bar's menu, on every screen size) listing them: **Aqua**, **Files**, **Vault**, **Schedules**, **Webhooks**, **API Keys**, **Programs**, **Settings**, **Tips**, **Legal**. The × goes back to the desktop. **Tips** holds short answers to what the first screen leaves out — changing the desktop and asking Aqua to change it, the two modes, letting people in, API keys and scripts, where a failure is explained — each with a "Show me" that opens the page or the desktop it talks about. Connect a model to Aqua in **Aqua**'s setup, which opens while Aqua has none: it lists every installed brain with what it needs, a key someone shared with you first; each brain you tick is one step, its grant sheet taking your key, and CYFR then asks the brain for its models and shows what the provider answered. The shipped model reagents name their connection on each request; CYFR attaches the key in the host, and the reagent receives no key.
+- **Canvases** — A canvas is the tincture beneath the others: your desktop page. The desktop (`/a/<athanor>`) shows your canvases, each your own page, written in HTML, CSS and JavaScript like any tincture and showing what it reads, with the tinctures you open over them, each a window, a tile at an edge or full, arranged as you leave it. Move between canvases with the dots on the shelf along the bottom, Ctrl+Alt+1 to 8, Ctrl+Alt+←/→ while no tincture is active, or a swipe on the shelf; only the canvas you are looking at reads and acts. A canvas changes nothing in CYFR, and what it reads can leave your browser as any tincture's can. Ask Aqua for a canvas and it writes one (`canvas.write`) as a new version; your browser validates the version before it shows it, keeping the version it replaces. A **feed** runs one function of an installed reagent on an interval, and a canvas reads its results by the feed's name; Aqua can bind one, and the **Schedules** page lists and removes them. A canvas that does not start, or whose page stops, is replaced by the standard canvas while your windows and Aqua stay as they are, with one line offering to try it again or restore its last working version.
+- **`lite` / `dev`** — a per-person preference in Settings, not an edition. `dev` adds the developer views — **Executions**, **Activities**, **Enforcements**, **Compendium**, **Builds**, **Registry**, **Reports** — in a sidebar with live indicators; in `lite` their pages open by their address alone (`/a/<athanor>/compendium`): its menu and Search leave them out. `lite` is everyone's default but the administrator's, who starts in `dev`.
 - **⌘⇧K** — the command palette, also from the drawer's Search… row.
 
-Tinctures are private by default: they open inside Prism, for the people signed in to your CYFR. No page in Prism, the CYFR app or the command line makes a tincture public yet. The `profile` tool's publish walk ([integration-guide.md](integration-guide.md)) does, under a person's own signed-in session, which none of them hands to a program; an API key cannot finish it. A public app is served at `<address>/t/@<namespace>/<publisher>/<name>` to anyone, and revoking its last active public profile makes it private again.
+Tinctures are private by default: they open inside Prism, for the people signed in to your CYFR. No page in Prism, the CYFR app or the command line makes a tincture public yet. The `profile` tool's publish walk ([integration-guide.md](integration-guide.md)) does, under a person's own signed-in session, which none of them hands to a program; an API key cannot finish it. A public tincture is served at `<address>/t/@<namespace>/<publisher>/<name>` to anyone, and revoking its last active public profile makes it private again.
 
 ## Project Layout
 
@@ -157,7 +155,7 @@ After `cyfr init`, your project looks like this:
 your-project/
 ├── configuration-guide.md # Every setting the server reads, with its default
 ├── integration-guide.md   # How to use CYFR as your app backend
-├── component-guide.md      # Full guide to building components
+├── reagent-guide.md        # Full guide to building reagents
 ├── tincture-guide.md       # Guide to building tinctures
 ├── identity-guide.md       # Your account at every CYFR: name, keys, recovery code, signing in
 ├── devices-guide.md        # Adding devices to your account and confirming sensitive changes
@@ -171,10 +169,7 @@ your-project/
 ├── .env.locus.example      # Locus's own settings, one file for every role (copy to .env.locus)
 ├── .gitignore
 ├── LICENSE, LICENSES/, FAIR_SOURCE.md   # The license notices
-├── wit/                    # WIT interface definitions for WASM components (developer reference)
-│   ├── reagent/
-│   ├── catalyst/
-│   └── formula/
+├── wit/                    # host.wit: cyfr:host, what CYFR offers a reagent (developer reference)
 ├── aqua/                   # The Aqua template every athanor is given: aqua.md (the soul), skills/
 └── data/                   # ALL runtime state — one directory, .gitignored
     ├── cyfr.db             # Vault entries, consents, execution records
@@ -183,23 +178,22 @@ your-project/
     ├── shared/             # One tree per shared thread: its attachments
     └── athanors/           # One tree per athanor — each person's own
         └── <athanor id>/
-            ├── components/ # {type}s/{publisher}/{name}/{version}/
-            │   ├── catalysts/   # Bundled: files, http, claude, openai, gemini, grok, openrouter
-            │   ├── reagents/    # Your local reagents
-            │   ├── formulas/    # Bundled formulas: list-models
-            │   └── tinctures/   # Bundled example tinctures + your own
+            ├── entries/    # {publisher}/{kind}/{name}/{version}/, the kind its letter
+            │   └── local/
+            │       ├── r/       # Bundled reagents: files, http, openai, openrouter, and your own
+            │       └── t/       # Bundled tinctures: the canvas, the desktops, the examples, and your own
             ├── aqua/       # The athanor's own Aqua: the soul, its crew, its packs of scrolls
             ├── threads/  # Chat attachment files
             ├── notes/      # What was kept out of a thread — host-only, no guest scope
             ├── payloads/   # Retained execution inputs and results — host-only, by digest
             ├── staging/    # Content staged for a fenced publication — host-only, by digest
             ├── objects/    # Each guest object's generations — host-only, read through its row
-            └── data/       # Files WASM components store — their `data/` scope, and yours
+            └── data/       # Files reagents store — their `data/` scope, and yours
 ```
 
 > Every folder exists from the moment the athanor is provisioned. The Files
 > page (and the `file` tool) shows the tree the way a phone shows its files:
-> `data/` is yours to fill and clear, `components/` and `aqua/` hold shaped
+> `data/` is yours to fill and clear, `entries/` and `aqua/` hold shaped
 > units whose files you edit in place, `threads/` holds the files of Aqua's
 > threads, which you may read and delete there, `notes/` is read there and
 > managed on its own page, and the server's own storage
@@ -216,56 +210,59 @@ Inbox shows copies still landing and a notice when delivery fails.
 > The seed bundle every athanor starts from rides inside the container image
 > (under `CYFR_SEED_PATH`, mounted so `./aqua` replaces its `aqua/` root) and
 > is copied into each athanor when it is provisioned — a scaffolded project
-> carries no `components/` directory. Your athanor's copies of the bundle and
-> your own components live together in its tree under `components/`.
+> carries no `entries/` directory. Your athanor's copies of the bundle and
+> your own reagents and tinctures live together in its tree under `entries/`.
 
-## Using Components
+## Using Reagents and Tinctures
 
-Components use the format `type:publisher.name:version`. The type can be a shorthand (`c:`, `r:`, `f:`, `t:`) or full name (`catalyst:`, `reagent:`, `formula:`, `tincture:`). Version is optional — omit it and the server resolves to the latest installed version.
+An entry's reference is `kind:publisher.name:version`. The kind is one letter, `r` for a reagent or `t` for a tincture, and there is no other spelling; a reagent and a tincture may share a name. The version is optional — omit it and the server resolves to the latest installed version.
+
+A reagent is called by one of its functions, with its arguments as a JSON object. A function's name is the interface it is exported from, `#`, and the function: `api#read`, or `model:chat/chat@1.0.0#chat` for a function of a published interface. `cyfr inspect` lists a reagent's functions, each with the schema of its arguments and its result.
 
 ```bash
 # Versionless (recommended) — resolves to latest installed version
-cyfr run c:local.claude
+cyfr run r:local.http api#read --args '{"url": "https://example.com"}'
 
 # Tinctures use the same reference format
-cyfr inspect t:local.weather-lookup:0.1.0
+cyfr inspect t:local.weather-lookup:0.2.0
 
 # Pinned to a specific version
-cyfr run c:local.claude:1.4.4
+cyfr run r:local.http:2.0.0 api#metadata --args '{"url": "https://example.com"}'
 
-# Search for available components in the registry
+# Search for available reagents and tinctures in the registry
 cyfr search <query>
 
-# Pull a component and its dependencies from the registry
-cyfr pull c:acme.claude
+# Pull an entry and its dependencies from the registry
+cyfr pull r:acme.weather
 ```
 
-Generic catalysts, formulas, and example tinctures ship bundled under the
-`local` publisher: each athanor gets its own copy when it is provisioned,
-and a newer shipped version is offered on the Components page and pulled
-with `cyfr pull c:local.<name>`. Components from other publishers arrive from
-the registry with `cyfr pull`. Use `cyfr list` / `cyfr search`
-to see what's available, then grant one on the Components page: open
-it and choose **Grant access**.
+Reagents and tinctures ship bundled under the `local` publisher: the files,
+http, openai and openrouter reagents, the canvas, its desktops and example
+tinctures. Each athanor gets its own copy when it is provisioned, and a
+newer shipped version is offered on the Compendium page and pulled with
+`cyfr pull r:local.<name>`. Entries from other publishers arrive from the
+registry with `cyfr pull`. Use `cyfr list` / `cyfr search` to see what's
+available (`--kind r` or `--kind t` narrows either), then grant one on the
+Compendium page: open it and choose **Grant access**.
 
 ```bash
 # Run what you granted
-cyfr run c:local.claude
+cyfr run r:local.http api#links --args '{"url": "https://example.com"}'
 
-# Install another component from the registry
-cyfr pull c:acme.supabase
+# Install another reagent from the registry
+cyfr pull r:acme.supabase
 ```
 
-The grant sheet walks the consent flow: it shows what the component asks
+The grant sheet walks the consent flow: it shows what the reagent asks
 for, lets you pick a vault entry for each need, renders exactly what you
 are approving, and records it as an immutable consent revision. A grant
-covers every release of that component line. The component's grants
-are listed under it on Components, each with **Revoke**, which takes it
-back, effective on the next run; `cyfr profile list <ref>` shows them too.
+covers every release of that reagent line. Its grants are listed under it
+on the Compendium page, each with **Revoke**, which takes it back,
+effective on the next run; `cyfr profile list <ref>` shows them too.
 
 The **Vault** page stores each entry with the hosts, scheme, port, methods
 and paths it may be sent to. Entries are attach-only by default; disclose
-one only when a component must read its fields. A provider's default
+one only when a reagent must read its fields. A provider's default
 suggests a choice on the grant sheet and binds nothing by itself. Each
 binding has its own lifetime: standing, until a time, or once under one
 root run. **Share** offers an attach-only API key or bundle whose
@@ -279,32 +276,31 @@ shared with everyone is what a new person's Aqua uses at first sign-in when
 it fits. Entering or rotating a key, sharing one, or widening who it is
 shared with requires fresh confirmation.
 
-## Build Your Own Component
+## Build Your Own
 
-CYFR supports both WASM components and tinctures. The fastest path is to scaffold and iterate locally, then use the packaging or publishing workflow that fits your component type.
+CYFR builds reagents and tinctures. The fastest path is to scaffold and iterate locally, then push what you made to the registry.
 
-### WASM Components
+### Reagents
 
 ```bash
-# Scaffold a new component (creates directory, manifest, WIT files, starter Rust source)
-cyfr new catalyst my-api
-# Creates the scaffold inside your athanor's storage: data/athanors/<athanor>/components/catalysts/local/my-api/<version>
-# Also: cyfr new reagent my-transform, cyfr new formula my-workflow
+# Scaffold a new reagent (creates directory, manifest, WIT, starter Rust source)
+cyfr new reagent my-api
+# Creates the scaffold inside your athanor's storage: data/athanors/<athanor>/entries/local/r/my-api/<version>
 
-# Compile (auto-registers the component and auto-pulls any dependencies)
-cyfr build compile c:local.my-api:0.1.0
+# Compile (auto-registers the reagent and auto-pulls any dependencies)
+cyfr build compile r:local.my-api:0.1.0
 
-# Run it
-cyfr run c:local.my-api
+# Run one of its functions
+cyfr run r:local.my-api api#run --args '{}'
 ```
 
-The development loop is: **edit source → `cyfr build compile <ref>` → `cyfr run <ref>`**. Each compile saves the `.wasm` binary, auto-registers the component, cleans build artifacts, and pulls any missing dependencies. A Rust build is locked to the component's `Cargo.lock` after its first build; compile with `--resolve` after changing a dependency.
+The development loop is: **edit source → `cyfr build compile <ref>` → `cyfr run <ref> <function>`**. A reagent is a plain Cargo crate for `wasm32-wasip2` that imports what it uses of `cyfr:host` and exports typed functions of its own; each compile saves `reagent.wasm` with the crate's `wit/` folder, auto-registers the reagent with its functions, cleans build artifacts, and pulls any missing dependencies. A Rust build is locked to the reagent's `Cargo.lock` after its first build; compile with `--resolve` after changing a dependency.
 
-A version's **Push** on the Components page pushes a local component to the registry under your **personal namespace**, the name your account holds at cyfr.run ([identity-guide.md](identity-guide.md)) — `c:local.my-api` is pushed as `c:<your-name>.my-api`. **Sync push tokens** on the Registry page mints and stores your push tokens by a request you sign with your passkey in a new tab. A sign-in mints none: it asks the registry only for the name your account holds, while this CYFR has no name for you, and stands whatever the answer. A push whose namespace has no stored token, or whose token the registry revoked, refuses and says to sync your push tokens on the Registry page.
+A version's **Push** on the Compendium page pushes a local entry to the registry under your **personal namespace**, the name your account holds at cyfr.run ([identity-guide.md](identity-guide.md)) — `r:local.my-api` is pushed as `r:<your-name>.my-api`. **Sync push tokens** on the Registry page mints and stores your push tokens by a request you sign with your passkey in a new tab. A sign-in mints none: it asks the registry only for the name your account holds, while this CYFR has no name for you, and stands whatever the answer. A push whose namespace has no stored token, or whose token the registry revoked, refuses and says to sync your push tokens on the Registry page.
 
 ### Tinctures
 
-Tinctures are CYFR's frontend component type — sandboxed HTML/JS/CSS pages managed by the runtime. They run inside Prism (private, authenticated — over your canvases in **Canvas**).
+Tinctures are CYFR's frontend kind of entry — sandboxed HTML/JS/CSS pages managed by the runtime. They run inside Prism (private, authenticated — over your canvases in **Canvas**).
 
 ```bash
 # Scaffold a static HTML/JS/CSS tincture
@@ -323,13 +319,13 @@ open http://h-xxxxxxxxxxxxxxxx.localhost:4000/a/@alice/canvas   # your CYFR's pr
 cyfr tincture visibility get local stock-dashboard
 ```
 
-**Data.** Tinctures are self-contained frontends — CYFR serves their web content, not a database. Pull backend data at runtime by calling formulas or catalysts through the injected `cyfr` SDK; if you need static seed data, ship a JSON file (or any served type) as a static asset and read it client-side.
+**Data.** Tinctures are self-contained frontends — CYFR serves their web content, not a database. Pull backend data at runtime by calling reagents through the injected `cyfr` SDK; if you need static seed data, ship a JSON file (or any served type) as a static asset and read it client-side.
 
 **SDK.** The `cyfr` SDK is injected into every tincture's entry page — no script tag needed. The shell hands each frame a credential of its own; the SDK sends it to the endpoint as a bearer, and reaches only what the manifest declares:
 
 ```javascript
-// Invoke a declared component: it runs with {"operation": "quote", "params": {...}}
-const { status, output } = await cyfr.invoke("c:local.my-api", "quote", { symbol: "AAPL" });
+// Call a declared reagent's function with its arguments
+const { status, output } = await cyfr.invoke("r:local.my-api", "api#quote", { symbol: "AAPL" });
 
 // A declared system action, and a declared stream (close() ends it)
 await cyfr.action("tool.action", {});
@@ -344,29 +340,29 @@ cyfr.ready();
 
 The [Tincture Guide](tincture-guide.md) is the full reference.
 
-Vanilla tinctures are simple static frontends; the React template gives you Vite + TypeScript out of the box. If you make file changes outside the normal build flow, run `cyfr register` to rescan local components.
+Vanilla tinctures are simple static frontends; the React template gives you Vite + TypeScript out of the box. If you make file changes outside the normal build flow, run `cyfr register` to rescan local entries.
 
-### Fork a Component
+### Fork an Entry
 
 ```bash
-# Pull a published component into your local cache
-cyfr pull c:acme.sentiment:1.0.0
+# Pull a published reagent into your local cache
+cyfr pull r:acme.sentiment:1.0.0
 
 # Fork it into your local namespace
-cyfr fork c:acme.sentiment:1.0.0 --name my-sentiment
+cyfr fork r:acme.sentiment:1.0.0 --name my-sentiment
 
 # Same idea for tinctures
 cyfr fork t:acme.stock-dashboard:1.0.0
 
 # Rebuild your local fork
-cyfr build compile c:local.my-sentiment:1.0.0
+cyfr build compile r:local.my-sentiment:1.0.0
 ```
 
-Forking is useful when you want to customize an existing component instead of starting from scratch. Pull the component first, and make sure the published component includes source code. For tinctures, the fork starts from the source files rather than any local runtime `data.db`.
+Forking is useful when you want to customize an existing reagent or tincture instead of starting from scratch. Pull it first, and make sure the published entry includes source code. For tinctures, the fork starts from the source files rather than any local runtime `data.db`.
 
-If you prefer a guided workflow, you can also use **Prism**'s **Aqua chat** to build components interactively. Aqua has access to component guides, file operations, build/execution tools, and component setup flows, so with a capable model configured it can handle a large share of the scaffolding and iteration for you quickly.
+If you prefer a guided workflow, you can also use **Prism**'s **Aqua chat** to build reagents and tinctures interactively. Aqua has access to the guides, file operations, build/execution tools, and setup flows, so with a capable model configured it can handle a large share of the scaffolding and iteration for you quickly.
 
-> See [component-guide.md](component-guide.md) and [tincture-guide.md](tincture-guide.md) for the full guides on building catalysts, reagents, formulas, and tinctures. See [integration-guide.md](integration-guide.md) for app-backend patterns and tincture data flows.
+> See [reagent-guide.md](reagent-guide.md) and [tincture-guide.md](tincture-guide.md) for the full guides on building reagents and tinctures. See [integration-guide.md](integration-guide.md) for app-backend patterns and tincture data flows.
 
 ## External MCP Servers
 
@@ -382,7 +378,7 @@ cyfr mcp list
 # Server tools appear as github:tool_name in your tool list
 ```
 
-A component's chain calls a server's tools by those names once its grant covers the server. From outside a chain, by `cyfr call github:tool_name`, the API or `/mcp`, a server's tools are reached only when its config sets `"console": true`; without it the call is refused and names the setting.
+A reagent's chain calls a server's tools by those names once its grant covers the server. From outside a chain, by `cyfr call github:tool_name`, the API or `/mcp`, a server's tools are reached only when its config sets `"console": true`; without it the call is refused and names the setting.
 
 Header values support vault references (`vault:ENTRY_NAME`, or with a scheme,
 `Bearer vault:ENTRY_NAME`) — the named vault entry's single field is resolved at request
@@ -399,7 +395,7 @@ CYFR is self-hosted as a small `docker compose` stack:
 | service | what it is |
 |---|---|
 | `cyfr` | the one endpoint on `:4000`: Prism (chat + console, a PWA), API, MCP, tinctures; its host API on `:4300` takes the runtime's host calls, signed with a runtime worker's key, from the `locus` network alone |
-| `locus` | the one Locus, built from `Dockerfile.locus` as the `cyfr-locus` image: its keeper, `cyfr-locus`, starts a role process for each role whose key `.env` holds, each under a user of its own, in a space of its own, with its own run folder, its own memory and processor bounds and a channel to the keeper that reaches its own spawns alone. The **runtime** (`:4200`) runs WASM components as cyfr assigns them, each subtree in a runner, the Rust program `cyfr-runner`, under a uid of its own, holding one derived key and no tenant state; see [Execution workers](#execution-workers). The **builds** role (`:4100`) compiles components and tinctures, each build under a uid and a memory bound of its own, whenever `CYFR_LOCUS_BUILDS_KEY` is set, as `cyfr init` writes it; see [Builds](#builds). The **backends** role (`:4101`) runs the programs an athanor defines — `npx` MCP servers (filesystem, github, …) and the harnesses people and brains drive — each process under a uid and a memory bound of its own, its lines going to and from CYFR; the `homes` volume holds the folders programs keep; see [Programs](#programs). No role sees another's key, processes, files, port or spawns. A role that dies has its spawns retired and starts again alone; the keeper's own end, or its guard's loss, ends all three roles and every spawn, and the container starts again |
+| `locus` | the one Locus, built from `Dockerfile.locus` as the `cyfr-locus` image: its keeper, `cyfr-locus`, starts a role process for each role whose key `.env` holds, each under a user of its own, in a space of its own, with its own run folder, its own memory and processor bounds and a channel to the keeper that reaches its own spawns alone. The **runtime** (`:4200`) runs reagents as cyfr assigns them, each subtree in a runner, the Rust program `cyfr-runner`, under a uid of its own, holding one derived key and no tenant state; see [Execution workers](#execution-workers). The **builds** role (`:4100`) compiles reagents and tinctures, each build under a uid and a memory bound of its own, whenever `CYFR_LOCUS_BUILDS_KEY` is set, as `cyfr init` writes it; see [Builds](#builds). The **backends** role (`:4101`) runs the programs an athanor defines — `npx` MCP servers (filesystem, github, …) and the harnesses people and brains drive — each process under a uid and a memory bound of its own, its lines going to and from CYFR; the `homes` volume holds the folders programs keep; see [Programs](#programs). No role sees another's key, processes, files, port or spawns. A role that dies has its spawns retired and starts again alone; the keeper's own end, or its guard's loss, ends all three roles and every spawn, and the container starts again |
 | `locus-guard` | Locus's egress guard: the same `cyfr-locus` image running `cyfr-locus guard-control`, holding `NET_ADMIN` alone, in a network namespace of its own that `locus` shares, and the one member of the `locus` network beside cyfr, under the name `locus`. It makes each role process's, each build's and each program session's one route out of its space before it starts, so a build reaches public hosts and the private hosts `CYFR_PRIVATE_EGRESS_TARGETS` names, a program the hosts its row names or, with none, public hosts and those private hosts, the runtime's role process cyfr's host API, and none of them another space; `locus` starts only once the guard is healthy, with every rule installed |
 | `caddy` *(profile: `domain`)* | TLS terminator and reverse proxy of a domain address, forwarding to cyfr's proxy listener. Started only when `CYFR_BROWSER=domain` in `.env` |
 | `tailscale` *(profile: `tailnet`)* | Tailscale Serve for a tailnet address: HTTPS at the machine's tailnet name, forwarding to cyfr's proxy listener; its loopback SOCKS5 proxy lets this device's own browser reach that address. Started only when `CYFR_BROWSER=tailnet` in `.env` |
@@ -422,7 +418,7 @@ There is **no censorship-circumvention layer** here — Tailscale and Caddy give
 - A Linux VPS (or any Docker host) with Docker + the Compose plugin: **Docker Engine 28 or later on a cgroup v2 host**. On Ubuntu 26.04 LTS at a terminal, `cyfr init` installs them from Ubuntu's archive when your account cannot reach Docker. Locus holds every runner, build and backend to bounds of its own, and all of them together to one memory bound, in cgroups `cyfr-locus` makes, which needs the container's `security_opt: writable-cgroups=true` (in the shipped `docker-compose.yml`; it adds no capability). Without it — an older engine, a cgroup v1 host, or the option removed — nothing runs unbounded and nothing runs: `cyfr-locus` refuses to start, saying it can make no cgroup group for a role, and the container restart-loops, so no component runs, every build is refused as `unavailable`, and no program starts.
 - A core limit of 1 for every container: the shipped `docker-compose.yml` gives each service `ulimits: core: 1`, soft and hard, at which a crashing process's memory reaches neither a core file nor the host's core collector where the host's `kernel.core_pattern` is a pipe (Ubuntu's apport, systemd-coredump); at a limit of 0 a pipe is given its whole memory. `cyfr-locus` and its guard set the same limit first at their start. Where the container's hard core limit is 0, which they cannot raise (a `ulimits: core: 0` of your own, the engine's `default-ulimits` in `daemon.json`, or `LimitCORE=0` in the engine's unit), each refuses to start, saying so, and the container restart-loops: start the container with a core limit of 1. Where the host's `kernel.core_pattern` names a socket (`@…`), no core limit keeps a crashing program's memory from the host's collector: `cyfr-locus` warns of it at its start, and a pipe or file form of the host's pattern keeps it from the collector; a pattern it cannot read is logged as unread.
 - A host that allows unprivileged user namespaces, and Locus under the shipped seccomp profile: every role process, runner, build and program session gets a user, network and IPC namespace of its own (see [Execution workers](#execution-workers)).
-- Size: 2 processor cores, 4 GB of memory and 20 GB of free disk run CYFR for a few people. Idle, the stack holds under 1 GB of memory. Under load cyfr grows up to its bound of 2 GB, and all of Locus's work shares one bound: the machine's memory less a reserve of 2304 MiB for CYFR itself (the cyfr container and the screen) and 800 MiB for Locus's services, so a machine that builds components and runs several programs at once wants 8 GB or more ([configuration-guide.md](configuration-guide.md#compose-only-variables)). A machine of about 4 GB runs programs and components, and builds only where its kernel reports at least 3,944 MiB of memory (`MemTotal` in `/proc/meminfo`): a build needs 800 MiB, and one that reports 3,712 MiB has 568 MiB for builds and programs beside the warm runner. Their processor bounds are 4 cores for cyfr, 4 for the runtime and 2 for builds; more cores let more run at once. Each runner has one processor, which a run's children share; `LOCUS_RUNTIME_RUNNER_PROCESSORS` gives each runner more, up to what the machine and the runtime's share hold. A release's images take about 3 GB; `cyfr update` pulls the next release's beside them and leaves the old ones (`docker image prune -a` removes them once no container uses them), and the data grows with what people keep.
+- Size: 2 processor cores, 4 GB of memory and 20 GB of free disk run CYFR for a few people. Idle, the stack holds under 1 GB of memory. Under load cyfr grows up to its bound of 2 GB, and all of Locus's work shares one bound: the machine's memory less a reserve of 2304 MiB for CYFR itself (the cyfr container and the screen) and 800 MiB for Locus's services, so a machine that builds reagents and runs several programs at once wants 8 GB or more ([configuration-guide.md](configuration-guide.md#compose-only-variables)). A machine of about 4 GB runs programs and reagents, and builds only where its kernel reports at least 3,944 MiB of memory (`MemTotal` in `/proc/meminfo`): a build needs 800 MiB, and one that reports 3,712 MiB has 568 MiB for builds and programs beside the warm runner. Their processor bounds are 4 cores for cyfr, 4 for the runtime and 2 for builds; more cores let more run at once. Each runner has one processor, which a run's children share; `LOCUS_RUNTIME_RUNNER_PROCESSORS` gives each runner more, up to what the machine and the runtime's share hold. A release's images take about 3 GB; `cyfr update` pulls the next release's beside them and leaves the old ones (`docker image prune -a` removes them once no container uses them), and the data grows with what people keep.
 - For a domain address: a domain pointing at the VPS. For a tailnet address: a Tailscale account. For your own proxy: the proxy, on this machine, forwarding to CYFR's proxy listener. With no browser address: nothing extra.
 - Firewall: **domain** opens `80/tcp`, `443/tcp` (+ `443/udp` for HTTP/3). Whatever the kind, CYFR publishes `4000/tcp` on `127.0.0.1` only (`CYFR_PORT` changes it). With **proxy**, it also publishes its proxy listener at `CYFR_PROXY_PUBLISH`, an IPv4 loopback address, and opens no port to other machines: your proxy does. With **tailnet**, CYFR also publishes SOCKS5 `1055/tcp` on `127.0.0.1` only, for the device's own browser; it opens no port to other machines. This is a general proxy on this machine's loopback for the device's own browser; a program on this machine can reach through it whatever the sidecar can reach. The link publishes and opens no port: it connects out to Tailscale's relays, over `443/tcp` and STUN on `3478/udp`.
 
@@ -599,7 +595,7 @@ Over MCP, the same program is `mcp_servers.create` with `{"transport":"program",
 
 **Bounds.** Every program's process is held to the same memory bound, which no one sets or types: half of the memory CYFR keeps for the work it runs, and never under 384 MiB. A program's row may set a kept folder's disk bound (`home_max_bytes`; without one the `homes` volume is the only bound); `/work` has none but the volume's, which every person's disk shares. The programs share the pool's memory with all of Locus's work (`LOCUS_CORE_RESERVE_BYTES` in `.env`), which admits each in turn: a program is counted at the larger of what it uses and 384 MiB for its first ten seconds, then at what it uses (in a person's own computer, below, the computer is counted for its programs), and one athanor's within the `athanor_program_memory_bytes` setting (unset, no ceiling but the pool's). A program that finds no room waits up to 17 seconds, while idle work gives way, and is then refused as busy; one that could never fit is refused at once. A kept folder is measured every 10 s while its program runs: at its bound, or when it cannot be measured whole, its processes are ended and the folder refuses to start a program until it is reset.
 
-Defining or changing a program — `mcp_servers.create` and `update` — takes a person signed in on the screen, in Prism or on the box, and a fresh confirmation as above. A definition decides what runs and where it sends the vault entries it names, which is a person's decision like granting a vault entry to a component. An API key holding `admin` can list, inspect, test, refresh, restart, enable, disable and delete programs and tool servers, but defines none; removing a program asks the key's person to confirm it, and only a person signs a program in.
+Defining or changing a program — `mcp_servers.create` and `update` — takes a person signed in on the screen, in Prism or on the box, and a fresh confirmation as above. A definition decides what runs and where it sends the vault entries it names, which is a person's decision like granting a vault entry to a reagent. An API key holding `admin` can list, inspect, test, refresh, restart, enable, disable and delete programs and tool servers, but defines none; removing a program asks the key's person to confirm it, and only a person signs a program in.
 
 How it holds together:
 
@@ -608,24 +604,24 @@ How it holds together:
 - **Sessions.** Each running process is a session for one key, with a numbered buffer of the lines it writes (each at most 1 MiB, 8 MiB held), read again by number when an answer is lost. A session that ends — its program exited, was idle, or was retired — answers so, and the next use starts the program again; CYFR's MCP client then initializes it afresh.
 - **Idle programs stop.** A session with no line sent or read for 15 minutes (`CYFR_LOCUS_BACKENDS_IDLE_MS` sets it) is ended and its pool slot freed; the next use starts it again — for an `npx -y` package, downloading it again unless it keeps its folder.
 - **Isolation.** Each process of a scratch program runs under a pooled uid of its own (`locus-backend01`…`32`) with a private home directory that is scrubbed when it ends; a kept program's process runs under its person's disk's uid. Each runs with an environment built only from its server's env and no capability. A server's requests reach only its own programs, and every line is masked with that server's credentials. Each process is held to its memory bound, ended there alone, and may use two CPUs. Each session runs in a space of its own: its own loopback and one route out, its own processes, `/tmp` and home directory, and nothing of another session's; only its own session's processes read its command line, and none its environment. A credential the program reads from its env stays there; a command that expands a vault-bound env name places the value on its command line, and CYFR saves such a definition and warns about it (see the [integration guide](integration-guide.md#programs)).
-- **A computer of each person's own.** On a Linux machine that can run virtual machines, each person's programs, kept and scratch, run in a small computer of their own, a virtual machine that holds their disk and runs on a kernel of its own: another person's programs and CYFR itself are outside it. Inside it each session has its space as on the machine, a kept one under the person's disk's uid and a scratch one under a uid of the computer's own, and the computer's one route out allows what the person's running sessions together may reach. It starts with the person's first program and ends once it has run none for ten minutes, or sooner when someone else's program needs its memory, and whenever Locus stops, as `cyfr down` and `cyfr update` stop it: before it ends it writes to the person's disk what their programs wrote. Where Locus is killed instead, or the machine loses power, what a program wrote in its last 40 seconds or so without syncing it can be lost. While it starts it is counted at 340 MiB and 20 MiB for each GiB of the memory CYFR keeps for the work it runs, beside its first program's 384 MiB, which is about 434 MiB on a machine with 8 GiB of memory (one whose kernel reports 7,936 MiB); then at what it uses, its programs inside it, and within its athanor's `athanor_program_memory_bytes`. **Reset folder** and removing a program's row start the person's computer where none runs, even where the person's own ceiling is below its size, and from then on it counts toward that ceiling. Where the machine has no room for it, **Reset folder** is refused, changing nothing, and works when asked again once there is room, and a removed program's folder goes once there is room; the first of them after a new release may be refused while the programs the computer runs from are prepared, and works when asked again. The machine needs KVM's device `/dev/kvm`, read and written by a group other than root's, and the tun device `/dev/net/tun`, read and written by everyone, which cyfr finds and writes to `.env` (`CYFR_LOCUS_KVM`, `CYFR_LOCUS_TUN`): `cyfr init` for a CYFR it makes, `cyfr update` for one that exists, and `cyfr restore` as this machine ran them; the kernel modules `sch_ingress`, `cls_flower` and `act_gact`, which Linux loads when Locus first asks for them; and room for a first program and its computer beside the warm runner. Where any of these is missing, as on Docker Desktop, each program runs in its own space on the machine as above, and the keeper's start line in the `locus` service's log says why; on a machine that ran them before, a program whose folder was made in a person's computer does not start (below). Settings tells the administrator which of the two this machine gives, as Locus found it at its start. cyfr reads the devices of its own machine, so where Docker runs on another, as Docker Desktop on Linux does, or rootless, they may not be the ones Docker has. The first start that runs programs in these computers removes every kept folder made before it, with its sign-in and what it saved: each person's programs sign in again. In a CYFR that exists only `cyfr update` writes the devices that do so, and it says so and asks before it changes anything; `cyfr init` run again and `cyfr restore` never do, and say that `cyfr update` does. Where a person's disk was made for these computers already, as on a machine that ran them before, that start removes nothing of theirs, though `cyfr update` says it removes every kept folder. A machine that stops giving one of them (virtualisation turned off in its firmware, or KVM's module gone) does not start Locus, which runs every program and component, after a reboot until `cyfr update` has run, which writes what the machine has; `cyfr up`, `cyfr backup` and `cyfr access` refuse to start it meanwhile, naming `cyfr update`. From then on the kept programs of each person whose disk was made for a computer of their own are refused, with their **Reset folder** and removal, until the machine gives the devices again and `cyfr update` has run. To start them afresh on this machine instead, remove that person's disk as above, its record in `.disks` and its image beside it: their programs sign in again on a new disk. A person whose programs have all been scratch has no disk between their computers: their first program makes it and it goes when their computer ends. A person who has ever had a kept program keeps their disk, its work folder and its uid, and removing their athanor does not yet remove them.
+- **A computer of each person's own.** On a Linux machine that can run virtual machines, each person's programs, kept and scratch, run in a small computer of their own, a virtual machine that holds their disk and runs on a kernel of its own: another person's programs and CYFR itself are outside it. Inside it each session has its space as on the machine, a kept one under the person's disk's uid and a scratch one under a uid of the computer's own, and the computer's one route out allows what the person's running sessions together may reach. It starts with the person's first program and ends once it has run none for ten minutes, or sooner when someone else's program needs its memory, and whenever Locus stops, as `cyfr down` and `cyfr update` stop it: before it ends it writes to the person's disk what their programs wrote. Where Locus is killed instead, or the machine loses power, what a program wrote in its last 40 seconds or so without syncing it can be lost. While it starts it is counted at 340 MiB and 20 MiB for each GiB of the memory CYFR keeps for the work it runs, beside its first program's 384 MiB, which is about 434 MiB on a machine with 8 GiB of memory (one whose kernel reports 7,936 MiB); then at what it uses, its programs inside it, and within its athanor's `athanor_program_memory_bytes`. **Reset folder** and removing a program's row start the person's computer where none runs, even where the person's own ceiling is below its size, and from then on it counts toward that ceiling. Where the machine has no room for it, **Reset folder** is refused, changing nothing, and works when asked again once there is room, and a removed program's folder goes once there is room; the first of them after a new release may be refused while the programs the computer runs from are prepared, and works when asked again. The machine needs KVM's device `/dev/kvm`, read and written by a group other than root's, and the tun device `/dev/net/tun`, read and written by everyone, which cyfr finds and writes to `.env` (`CYFR_LOCUS_KVM`, `CYFR_LOCUS_TUN`): `cyfr init` for a CYFR it makes, `cyfr update` for one that exists, and `cyfr restore` as this machine ran them; the kernel modules `sch_ingress`, `cls_flower` and `act_gact`, which Linux loads when Locus first asks for them; and room for a first program and its computer beside the warm runner. Where any of these is missing, as on Docker Desktop, each program runs in its own space on the machine as above, and the keeper's start line in the `locus` service's log says why; on a machine that ran them before, a program whose folder was made in a person's computer does not start (below). Settings tells the administrator which of the two this machine gives, as Locus found it at its start. cyfr reads the devices of its own machine, so where Docker runs on another, as Docker Desktop on Linux does, or rootless, they may not be the ones Docker has. The first start that runs programs in these computers removes every kept folder made before it, with its sign-in and what it saved: each person's programs sign in again. In a CYFR that exists only `cyfr update` writes the devices that do so, and it says so and asks before it changes anything; `cyfr init` run again and `cyfr restore` never do, and say that `cyfr update` does. Where a person's disk was made for these computers already, as on a machine that ran them before, that start removes nothing of theirs, though `cyfr update` says it removes every kept folder. A machine that stops giving one of them (virtualisation turned off in its firmware, or KVM's module gone) does not start Locus, which runs every program and reagent, after a reboot until `cyfr update` has run, which writes what the machine has; `cyfr up`, `cyfr backup` and `cyfr access` refuse to start it meanwhile, naming `cyfr update`. From then on the kept programs of each person whose disk was made for a computer of their own are refused, with their **Reset folder** and removal, until the machine gives the devices again and `cyfr update` has run. To start them afresh on this machine instead, remove that person's disk as above, its record in `.disks` and its image beside it: their programs sign in again on a new disk. A person whose programs have all been scratch has no disk between their computers: their first program makes it and it goes when their computer ends. A person who has ever had a kept program keeps their disk, its work folder and its uid, and removing their athanor does not yet remove them.
 - **Changes take effect at once.** Updating, disabling, deleting or restarting a server, or rotating, revoking or renaming a vault entry its env names, ends its sessions before anything else can reach them; the next use starts them again with the new definition. `mcp_servers.get` shows each program's status, sessions, crashes, a masked stderr tail (for a kept folder, only its length) and its folder's measured bytes; **Restart** on the expanded row starts an MCP program's processes afresh. A disabled program reads as stopped: nothing runs it until it is enabled.
 - Programs are not available when `CYFR_CLUSTER` is on.
 
 ### Execution workers
 
-Components run on a worker service, not in `cyfr`: Locus's runtime role runs each in a runner, the WASM engine `cyfr-runner`, and `cyfr` reaches it over HTTP to start and kill runs while the service carries its runners' host calls to `cyfr`'s host API for everything a run needs (its attempt, its credentials, its stream, its children). Every request and host call is authenticated with keys derived from one root, which only `cyfr` holds.
+Reagents run on a worker service, not in `cyfr`: Locus's runtime role runs each in a runner, the WASM engine `cyfr-runner`, and `cyfr` reaches it over HTTP to start and kill runs while the service carries its runners' host calls to `cyfr`'s host API for everything a run needs (its attempt, its credentials, its stream, its children). Every request and host call is authenticated with keys derived from one root, which only `cyfr` holds.
 
 - **Two keys.** `CYFR_LOCUS_RUNTIME_ROOT` (32 random bytes as 64 hex digits) is the root, in `.env` and read by `cyfr` alone. `LOCUS_RUNTIME_KEY` is the key derived from it for the worker's service id, `LOCUS_RUNTIME_SERVICE_ID` (`wrk_locus` by default; another id is named in `CYFR_LOCUS_RUNTIME_WORKERS` too), and compose hands the id and the key to `locus`, whose keeper hands them to the runtime's role process alone, from `.env`. `cyfr init` mints the root and derives the key; by hand, the root is `openssl rand -hex 32`, and `CYFR_LOCUS_RUNTIME_ROOT=… mix cyfr.locus.runtime_key wrk_locus` prints the key from a source checkout, or `printf 'cyfr-locus/v1/runtime\nwrk_locus' | openssl dgst -sha256 -mac HMAC -macopt hexkey:$CYFR_LOCUS_RUNTIME_ROOT` is the same HMAC without one. The runtime never sees the root, the keyring or the database; it refuses to start with any of them in its environment, or with the builds or backends key beside its own. Changing the root ends every run in flight and needs every service key derived again: remove `LOCUS_RUNTIME_KEY` beside the new root and `cyfr init` derives it.
 - **Who is where.** `CYFR_LOCUS_RUNTIME_WORKERS` lists the worker services `cyfr` dispatches to as `<service_id>=<url>` entries, tried in order; compose sets `wrk_locus=http://locus:4200`. `cyfr`'s host API listens at `CYFR_HOST_API_BIND:CYFR_HOST_API_PORT` (default `127.0.0.1:4300`; compose binds `cyfr`'s own address on the `locus` network, so it answers on that network alone, and serves only calls signed with a runtime worker's key) and `LOCUS_RUNTIME_HOST_API_URL` tells the worker where that is. An attempt's host calls go to the server that admitted it: the assignment carries that server's address, `CYFR_HOST_API_URL`, and the worker posts them there. With one server the address is the worker's own `LOCUS_RUNTIME_HOST_API_URL` and nothing more is set. `cyfr` asks each worker for its status every `CYFR_LOCUS_RUNTIME_WATCH_POLL_MS` and, after `CYFR_LOCUS_RUNTIME_WATCH_MISSES` misses in a row or when a worker comes back as a new boot, closes the runs that boot held as lapsed. The runtime's own settings are in `.env.locus` (copy `.env.locus.example`), one file for every Locus role.
 - **Runners.** In Locus, `cyfr-locus` — the keeper binary every Locus role runs under — starts the runtime's role process, its own `role runtime`, as the `locus-runtime` user with no capability, in a space of its own, and runs every subtree in a runner: the runner program `cyfr-runner` as a process of its own under a pooled uid (`locus-runner01`…`08`) with a private home directory on a tmpfs, holding no key, reached by the service alone over a control channel. The service runs only under `cyfr-locus`, which hands it the keeper channel: started any other way, it refuses to boot, naming `cyfr-locus`, and no setting chooses another launcher. The service keeps one fresh runner spawned ahead; a runner that completes cleanly is kept idle for its athanor for up to `LOCUS_RUNTIME_IDLE_TTL_MS` (15 minutes), and gives way sooner when the machine needs its memory or another run its uid; one that was killed, lost a host answer or exited with attempts open is tainted, never assigned again, and retired — every process of its uid killed and its home directory scrubbed before the uid is reused — with `LOCUS_RUNTIME_RELEASE_GRACE_MS` to report what it held; a guest is stopped at its deadline by its runner, and a runner still holding its subtree `LOCUS_RUNTIME_WATCHDOG_GRACE_MS` past the deadline, its close unanswered, is released by the service and reported. `tests/locus-runtime-image/` runs each of these against the shipped image.
 - **No network in a runner.** `cyfr-locus` clones every runner into a user namespace that maps only its own uid and gid, holding no capability, an IPC namespace of its own, and a network namespace of its own whose loopback is down, with no resolver, and which has no route: a runner reaches neither `cyfr`, nor the service's listener, nor the container's loopback, nor anything outside. What a run needs from outside leaves through the runner's relay, a socket to the service: its host calls, which the service verifies against the run's attempt and posts to `cyfr`'s host API, and its guests' outbound requests, for which the service takes the request from the run's rate and connects to the address `cyfr` pinned. Its guard routes the runtime's role process to `cyfr`'s host API and the private addresses a run's egress may reach, and enters its port from the `locus` network alone.
 - **The seccomp profile and the host.** Docker's default seccomp profile denies the clone that makes those namespaces, so Locus runs under `keeper.seccomp.json` (Docker's default with that clone allowed, `unshare`, `setns` and `socketcall` denied, `socket`'s and `socketpair`'s domain and `personality`'s persona compared by their low 32 bits, as the kernel reads them, and every 32-bit and x32 call killed; the image carries it as `/etc/cyfr/keeper.json`). No 32-bit program runs in Locus. The shipped `docker-compose.yml` names it as `security_opt: seccomp=./keeper.seccomp.json`, which compose reads from the project directory: `cyfr init` and `cyfr update` write it there, and a source checkout copies `apps/locus/keeper/seccomp/keeper.json` there. The host must allow unprivileged user namespaces: `user.max_user_namespaces` above 0, and where AppArmor restricts them (`kernel.apparmor_restrict_unprivileged_userns=1`, as on Ubuntu 24.04 and later) the container runs under the AppArmor profile above, which allows them and the mounts that build a space's files; an unconfined container, a privileged one included, gets a namespace without the ids its runner needs. Without the profiles or the host's allowance `cyfr-locus` refuses to start, naming what to check, the service never starts and the container restart-loops. Every other service, `cyfr`, the guard, `caddy` and `tailscale`, and the container `cyfr access` joins a tailnet with, run under `container.seccomp.json`, shipped beside the compose file and written there as the keeper's is: Docker's default (taken from Docker 29.1.3) with only those comparisons corrected, `socketcall` denied and every 32-bit and x32 call killed, since Docker's own compares a socket's domain whole and so makes an AF_VSOCK socket for a domain whose low 32 bits are AF_VSOCK's. `keeper.seccomp.json` is that profile and the keeper's three differences: the clone that makes a space's namespaces, the space's mounts, and `unshare` and `setns` denied.
-- **Memory.** Every runner is held to half of the pool's memory, never under 400 MiB, which holds a component at the platform's memory ceiling beside its runner, and nothing sets it: its process, every guest's linear memory, its home directory and the kernel memory charged to it, together. A runner that reaches it is ended whole by the kernel, the runs it held are reported, and it is never reused; a sibling is untouched. Each runner may use one CPU. The runners share the pool's memory with all of Locus's work (`LOCUS_CORE_RESERVE_BYTES` in `.env`), beside the rest of it so builds and programs never reach the warm runner's memory. The bound needs the [Docker requirement](#prerequisites) above.
+- **Memory.** Every runner is held to half of the pool's memory, never under 416 MiB, which holds a reagent at the platform's memory ceiling beside its runner and the host's room for its calls in flight, and nothing sets it: its process, every guest's linear memory, its home directory and the kernel memory charged to it, together. A runner that reaches it is ended whole by the kernel, the runs it held are reported, and it is never reused; a sibling is untouched. Each runner may use one CPU. The runners share the pool's memory with all of Locus's work (`LOCUS_CORE_RESERVE_BYTES` in `.env`), beside the rest of it so builds and programs never reach the warm runner's memory. The bound needs the [Docker requirement](#prerequisites) above.
 - **One versioned wire.** Every request, host call, answer and exit report carries the wire's version, `"v": 3`, as its first field, and every `x-cyfr-auth` header begins with its version token, `v1`. A listener refuses a header at another version as `unknown_version` before it reads the body, and a body without `v` or at another version as `unknown_version` before it reads the operation, so a worker and a `cyfr` at different versions of the wire refuse each other's work rather than misread it.
 - **`cyfr` pins every outbound address.** The engine resolves no name. Before a run's outbound request its runner asks `cyfr` for the address (`egress_pin`), and `cyfr` resolves the host and decides the address under the run's admitted consent: a metadata address is refused before any policy, a private one only under the consent's `egress.private_ips`, and `CYFR_PRIVATE_EGRESS_TARGETS`, the server's own private targets, never applies to a run. The service connects to exactly the pinned address for the runner, keeping the host for TLS and the `Host` header, and streams the answer back through the relay. A redirect's next hop is pinned from the request it came from, and a hop to another scheme or host is refused (`redirect_credentials`), so a request's credentials never follow it to another origin.
 - **Nothing on disk.** The worker keeps no state. A run's identity, budget, credentials and output live in `cyfr`; the worker holds only what it was assigned, sealed for its key, and reports a runner that exits. A worker restart ends its runs, which `cyfr` closes as lapsed.
-- **A runner's operator events are its word.** The `[:cyfr, :locus, :runtime, …]` telemetry events, emitted by `cyfr` for your own handler, are what each runner reports and its worker forwards: an event only when every execution it names is of the subtree that runner holds or held last, one that names none (`http.request`, `storage.call`, `formula.await`) only while the runner holds a subtree, and within the runner's budget, 256 at once regaining 128 a second, which the runner itself spends before it writes an event, logging once an attempt how many it did not write; the worker drops the rest, logging the first as it drops it and how many as each subtree begins and ends and as the runner ends. Their strings (a component reference, a tool's action, a host name) are a guest's, cut to 256 bytes, and may hold any byte. The worker sends them in batches of 64, one at a time, and holds at most 1,024 while `cyfr` cannot take them, dropping the oldest and logging how many; a batch whose answer was lost is not sent again, so a handler may miss events.
+- **A runner's operator events are its word.** The `[:cyfr, :locus, :runtime, …]` telemetry events, emitted by `cyfr` for your own handler, are what each runner reports and its worker forwards: an event only when every execution it names is of the subtree that runner holds or held last, one that names none (`http.request`, `storage.call`) only while the runner holds a subtree, and within the runner's budget, 256 at once regaining 128 a second, which the runner itself spends before it writes an event, logging once an attempt how many it did not write; the worker drops the rest, logging the first as it drops it and how many as each subtree begins and ends and as the runner ends. Their strings (an entry reference, a tool's action, a host name) are a guest's, cut to 256 bytes, and may hold any byte. The worker sends them in batches of 64, one at a time, and holds at most 1,024 while `cyfr` cannot take them, dropping the oldest and logging how many; a batch whose answer was lost is not sent again, so a handler may miss events.
 
 ### Builds
 
@@ -642,7 +638,7 @@ Builds are on after `cyfr init`: it writes `CYFR_LOCUS_BUILDS_KEY` into `.env`, 
 
 ### Operator notes for shared servers and open sign-in
 
-- **The seed `local.http` catalyst asks for wildcard egress** (`domains: ["*"]`, http+https; private IPs stay denied) and first-run provisioning consents the bundle automatically — on a server whose allowlist is `*`, that is a consented HTTP relay per signed-in stranger. The minted grant is pinned byte-for-byte by `apps/cyfr/test/sanctum/consent/bootstrap_golden_test.exs`, so widening or narrowing it is always a reviewed diff; narrow the seed manifest before opening sign-in to everyone if that posture is too generous for your deployment.
+- **The seed reagent `r:local.http` asks for wildcard egress** (`domains: ["*"]`, http+https; private IPs stay denied) and first-run provisioning consents the bundle automatically — on a server whose allowlist is `*`, that is a consented HTTP relay per signed-in stranger. The minted grant is pinned byte-for-byte by `apps/cyfr/test/sanctum/consent/bootstrap_golden_test.exs`, so widening or narrowing it is always a reviewed diff; narrow the seed manifest before opening sign-in to everyone if that posture is too generous for your deployment.
 - **The audit trail carries identity fields.** The allowlist's refusal telemetry carries the person and the identifier it turned away (that is the audit content — who was turned away), and `Prima.Sanitizer` deliberately does not redact identity fields on the audit plane. Every entry is logged, and is also emitted once as the `[:cyfr, :audit, :recorded]` telemetry event carrying the sanitized `Arca.Audit.Event`: attach your own handler there to write the trail to a SIEM or an object store, and only to one that may hold PII.
 - **Sign-in reads the account service; the registry serves what CYFR does not ship.** Every sign-in checks the account's keys at the account service this CYFR names (`CYFR_DIRECTORY_URL`, cyfr.run by default), within the freshness bound ([identity-guide.md](identity-guide.md#when-the-account-service-cannot-be-reached)). The person and their own athanor are minted at their first admission. The sign-in that follows copies in what CYFR ships and grants it, the desktop's canvas among it, before the person reaches the desktop; the athanor's fill then finishes in the background from the shipped bundle alone, since every dependency a shipped component declares, the Aqua formula's provider catalysts among them, ships with it, so a fresh athanor's fill pulls nothing. The bundle sync that runs again at each boot also reads the components installed since, and pulls from the registry a dependency one of them declares that is not present, such as one an interrupted install left behind. A fill that fails is retried on the next sign-in, with the cause in the server log and the `[:cyfr, :sanctum, :provisioning, :failed]` telemetry event, and Aqua stays unavailable until a retry succeeds. Every CYFR names a registry and calls it ([configuration-guide.md](configuration-guide.md)): an install cut off from the internet names one of its own. The registry is asked for a person's name at sign-in and for the components a person installs or publishes; when the one a CYFR names cannot be reached, those answer that the registry is unavailable, and the fill does not wait on it. Push tokens are needed only to publish (a version's **Push**, above), never to sign in.
 - **A webhook's replay store is part of its delivery.** A webhook configured with an idempotency key header runs a delivery only once its claim is recorded; when the store cannot answer the claim, the delivery answers 503 `unavailable` with `Retry-After: 5` and runs nothing, and the `[:cyfr, :emissary, :webhook, :dedup_unavailable]` telemetry event is the alarm for the outage. The sender's retry runs it once the store answers.
@@ -775,11 +771,11 @@ offered it; or with **Finish your name** in Settings.
 Every admission at this server (setup, an invitation or the open admission)
 makes the person with their own athanor, and an invitation adds the thread
 seat it names. The athanor is seeded and baseline-consented
-(the bundled `catalyst:local.http`
+(the bundled `r:local.http`
 is granted `egress.domains ["*"]` for public hosts, GET/POST/HEAD, 60/min;
 private addresses it cannot reach at all — its manifest declares no
 `egress.private_ips`, which is the only private-address grant `cyfr` reads
-when it pins a running component's outbound address, so a LAN device is
+when it pins a running reagent's outbound address, so a LAN device is
 reachable from a chain as an MCP server on `CYFR_PRIVATE_EGRESS_TARGETS`,
 which is the server's own, and not as a URL to fetch). Signing in does not
 need the registry: the athanor's registry pulls run in the background (see
@@ -907,7 +903,7 @@ boots only with all seven of:
   `CYFR_CLUSTER_DNS_QUERY` with `CYFR_CLUSTER_NODE_BASENAME` for a
   headless service.
 - **A shared worker root** — `CYFR_LOCUS_RUNTIME_ROOT`, identical on every
-  server. A server without one runs no component.
+  server. A server without one runs no reagent.
 - **This server's own address** — `CYFR_HOST_API_URL`, the address a
   worker service reaches this server's host API at. Every assignment a
   server issues carries its own address, and a worker posts that
@@ -972,7 +968,7 @@ own tmp roots):
 ```bash
 CYFR_DATA_PATH=data                     # the one storage root
 CYFR_SEED_PATH=seed                     # the seed tree, read in place: the
-                                        # component bundle under components/ and
+                                        # entry bundle under entries/ and
                                         # the Aqua template under aqua/
                                         # (the image points it at /app/seed)
 CYFR_DATABASE_PATH=data/cyfr.db         # the SQLite file; defaults to
@@ -1025,7 +1021,7 @@ All four required vars must be set or the server refuses to start.
 - The rate limits, stream limits and execution concurrency caps are
   platform settings ([configuration-guide.md](configuration-guide.md) has
   each with its default and range). The container CPU quota
-  (`CYFR_CPU_LIMIT`, default 4) bounds the `cyfr` container's CPU use; components run
+  (`CYFR_CPU_LIMIT`, default 4) bounds the `cyfr` container's CPU use; reagents run
   in Locus's runtime role, which has its own bound (`LOCUS_RUNTIME_CPU_LIMIT`).
 
 ### Backup and restore
@@ -1034,7 +1030,7 @@ What to back up depends on the backends you configured:
 
 | Backend | What holds state | Backup |
 |---|---|---|
-| SQLite (default) | `./data` (database, encrypted secrets, every athanor's components and files, caches) | `cyfr backup`, which stops a running stack for the snapshot and starts it again. Copying `./data` while the stack runs risks a torn SQLite snapshot. |
+| SQLite (default) | `./data` (database, encrypted secrets, every athanor's entries and files, caches) | `cyfr backup`, which stops a running stack for the snapshot and starts it again. Copying `./data` while the stack runs risks a torn SQLite snapshot. |
 | Postgres | your database + `./data` for files | `cyfr backup`, which dumps the database with `pg_dump` beside the `./data` copy |
 | S3 | the bucket + the database | enable bucket versioning/replication; `cyfr backup` holds the database but not the bucket |
 
@@ -1111,8 +1107,8 @@ could still do before it admits anything: every session ends; API keys
 and webhook secrets are suspended until their person re-enables each from
 the system layer's checklist under a fresh confirmation; every device
 connected there is suspended and its certificate revoked, and comes back
-by connecting again as it did the first time; every component grant asks
-for consent again; components' standing permissions, unused once-bindings and pending
+by connecting again as it did the first time; every grant of an entry asks
+for consent again; reagents' standing permissions, unused once-bindings and pending
 confirmations are dropped; every invitation link still open and every
 share are revoked; every stored credential is unusable until it is rotated
 where it came from and entered again; and runs open at the backup end
@@ -1186,23 +1182,23 @@ Commands marked with `[i]` support interactive selection when run without argume
 | `cyfr status` | Check system health (includes CLI version) |
 | `cyfr athanor get` | Your athanor: show it (whether it is provisioned, its settings, which you change on the **Settings** page, and the step a failed provisioning stopped at, which the Aqua panel's **Retry** retries) |
 
-### Components
+### Entries
 
 | Command | Description |
 |---------|-------------|
-| `cyfr new <type> <name>` | Scaffold a new component project |
-| `cyfr build compile <ref>` | Compile a component (auto-registers and auto-pulls dependencies) |
+| `cyfr new reagent\|tincture <name>` | Scaffold a new reagent or tincture project |
+| `cyfr build compile <ref>` | Compile a reagent or tincture (auto-registers and auto-pulls dependencies) |
 | `cyfr build validate <base64>` | Validate a base64-encoded WASM binary |
 | `cyfr build toolchains` | List available build toolchains |
-| `cyfr search <query>` | Search the component registry |
-| `cyfr list` | List installed components |
-| `cyfr inspect <ref>` | Show component details, declared needs/caps, and dependency tree `[i]` |
-| `cyfr pull <ref>` | Fetch a component and its dependencies from the registry |
-| `cyfr register` | Scan and register all local components (auto-pulls dependencies) |
-| `cyfr profile list <ref>` | Show a component's profiles and consent revisions; **Revoke** on a grant in **Components** takes one back |
-| `cyfr run <ref>` | Execute a component `[i]` |
-| `cyfr fork [type] <reference>` | Copy a published component into your local namespace for customization |
-| `cyfr remove <ref>` | Remove a component `[i]` |
+| `cyfr search <query>` | Search the registry, `--kind r` or `--kind t` for one kind |
+| `cyfr list` | List installed entries, `--kind r` or `--kind t` for one kind |
+| `cyfr inspect <ref>` | Show an entry's details, a reagent's functions with their schemas, declared needs/caps, and dependency tree `[i]` |
+| `cyfr pull <ref>` | Fetch an entry and its dependencies from the registry |
+| `cyfr register` | Scan and register all local entries (auto-pulls dependencies) |
+| `cyfr profile list <ref>` | Show an entry's profiles and consent revisions; **Revoke** on a grant in **Compendium** takes one back |
+| `cyfr run <ref> <function> --args <json>` | Run one function of a reagent with its arguments, a JSON object `[i]` |
+| `cyfr fork <reference>` | Copy a published entry into your local namespace for customization |
+| `cyfr remove <ref>` | Remove an entry `[i]` |
 | `cyfr schedule list/get/update/pause/resume/delete` | Manage cron schedules for recurring execution, which the **Schedules** page makes `[i]`; `"keep_outcome": true` in a schedule's metadata files each run's output as a note in its athanor |
 
 ### Tinctures
@@ -1229,7 +1225,7 @@ Commands marked with `[i]` support interactive selection when run without argume
 |---------|-------------|
 | `cyfr call vault '{"action":"list",…}'` | Manage vault entries (encrypted credentials): create/rename/rotate/rebind/revoke/delete, `authorize` for OAuth — also in the console's Vault page |
 | `cyfr key create/list/get/revoke/rotate` | Manage API keys `[i]` |
-| `cyfr call oauth '{"action":"set_client",…}'` | Store an OAuth app's client credentials per provider; user grants run through the grant sheet on **Components** and the console's Vault page |
+| `cyfr call oauth '{"action":"set_client",…}'` | Store an OAuth app's client credentials per provider; user grants run through the grant sheet on **Compendium** and the console's Vault page |
 
 ### Administration
 
@@ -1240,13 +1236,13 @@ Commands marked with `[i]` support interactive selection when run without argume
 | `cyfr retention show/set/cleanup` | Manage data retention policies |
 | `cyfr aqua list/get/status/skills` | Read the Aqua soul, crew, guides and scrolls, and see which files are shipped, edited or yours; Aqua's restore puts the shipped files back `[i]` |
 | `file offer/offers/accept/decline/withdraw` (MCP) | Offer a snapshot of a file to someone you share a thread with, list the offers, and accept, decline or withdraw them |
-| `file list/read/write/delete` (MCP) | The athanor's files as the Files page shows them — `data/` open, `components/` and `aqua/` shaped, `threads/` read and delete, `notes/` read-only |
+| `file list/read/write/delete` (MCP) | The athanor's files as the Files page shows them — `data/` open, `entries/` and `aqua/` shaped, `threads/` read and delete, `notes/` read-only |
 | `cyfr registry whoami` | Show registry identity (push tokens, claimed namespaces) |
 | `cyfr registry get-namespace <slug>` | Inspect a cyfr.run namespace |
 | `cyfr registry tokens list <ns>` | List a namespace's push tokens; the **Registry** page issues and revokes them |
 | `cyfr registry members list <ns>` | List a publisher namespace's members; the **Registry** page adds, changes and removes them |
-| `cyfr registry discover <namespace>` | List a publisher's components on the registry |
-| `cyfr webhook get/list/update/revoke/rotate` | Manage inbound HMAC-signed webhooks that trigger a component, which the **Webhooks** page makes `[i]` |
+| `cyfr registry discover <namespace>` | List a publisher's entries on the registry |
+| `cyfr webhook get/list/update/revoke/rotate` | Manage inbound HMAC-signed webhooks that call a reagent's function, which the **Webhooks** page makes `[i]` |
 | `cyfr notify <event> <target>` | Send a webhook notification |
 | `cyfr context list/set/add` | Manage server connections (local only) |
 | `cyfr call <tool> [json-args]` | Invoke any MCP tool directly |
@@ -1255,7 +1251,7 @@ Commands marked with `[i]` support interactive selection when run without argume
 
 ### Interactive Mode
 
-Commands marked `[i]` support interactive selection — run them without arguments to get a picker. For example, `cyfr run` with no ref will prompt you to choose from installed components.
+Commands marked `[i]` support interactive selection — run them without arguments to get a picker. For example, `cyfr run` with no ref will prompt you to choose from installed reagents.
 
 Use `--no-interactive` or set `CYFR_NO_INTERACTIVE=1` to disable interactive prompts (useful for scripts and CI).
 
@@ -1275,7 +1271,7 @@ Each part of CYFR has one name, and the name is its directory, its binary or ima
 | Arca | persistence: rows, blobs, cache, leases, retention kinds, the records and file entry points | `apps/arca` | the `cyfr` release | — | — | — | `arca` | `[Arca…]` |
 | Sanctum | decisions and the gate: identity, tenancy, authority, consent, vault, caps, the operation table, admission and dispatch, the request log and decision record | `apps/sanctum` | the `cyfr` release | — | — | — | `sanctum` | `[Sanctum…]` |
 | Cyfr | the host: boot, ownership, bus, telemetry, configuration and settings, the endpoint and every other admission path, wiring | `apps/cyfr/lib/cyfr`, `apps/cyfr/lib/cyfr_web` | the `cyfr` release, image `cyfr` | `cyfr`, with `caddy` in front for a domain address and `tailscale` in front for a tailnet address, with a loopback SOCKS5 proxy for this device's browser, and `link` beside it for the CYFR app | `CYFR_` | — | — | `[Cyfr…]` |
-| Compendium | components: kinds, manifests, registry, activation, provenance, builds over Locus, the tincture rules | `apps/cyfr/lib/compendium` | the `cyfr` release | — | — | — | `compendium` | `[Compendium…]` |
+| Compendium | entries: reagents and tinctures, manifests, registry, activation, provenance, builds over Locus, the tincture rules | `apps/cyfr/lib/compendium` | the `cyfr` release | — | — | — | `compendium` | `[Compendium…]` |
 | Aqua | the assistant: a person's own threads, its crew and their child threads, turns, notes, attachments, memory, saying a line aloud into a shared thread, its providers | `apps/cyfr/lib/aqua` | the `cyfr` release | — | — | — | `aqua` | `[Aqua…]` |
 | Opus | execution: admission, attempts, HostAPI, WorkerAPI, guest egress, schedules | `apps/cyfr/lib/opus` | the `cyfr` release | — | `CYFR_OPUS_`, `CYFR_HOST_API_` | — | `opus` | `[Opus…]` |
 | Emissary | external application protocol adapters: MCP in both directions (external MCP servers over HTTP or through Locus), the HTTP API and its event streams, health, webhooks, the vault's OAuth callback, tinctures' files and data routes | `apps/cyfr/lib/emissary`, `apps/cyfr/lib/emissary/web` | the `cyfr` release | — | — | — | `emissary` | `[Emissary…]` |
@@ -1315,7 +1311,7 @@ Every setting of the control plane is a `CYFR_` variable; a part named with a pr
 |----------|-------------|
 | [Configuration Guide](configuration-guide.md) | Every deployment variable and platform setting, with its default |
 | [Integration Guide](integration-guide.md) | How to use CYFR as your application backend |
-| [Component Guide](component-guide.md) | Practical guide to building catalysts, reagents, and formulas |
+| [Reagent Guide](reagent-guide.md) | Practical guide to building reagents |
 | [Tincture Guide](tincture-guide.md) | Practical guide to building tinctures |
 | [Identity Guide](identity-guide.md) | Your account at every CYFR: its name, identifier, keys and recovery code, the account pages, signing in and invitations, and what each loss costs |
 | [Devices Guide](devices-guide.md) | Adding a device to your account by approval, how it stays connected at each CYFR, and confirming a sensitive change with a key of yours |
