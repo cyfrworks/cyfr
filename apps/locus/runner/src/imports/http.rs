@@ -809,7 +809,7 @@ async fn pinned(
         }
         None => members.push(("purpose", Value::String(PURPOSE.to_owned()))),
     }
-    let outcome = run.host.post("egress_pin", args(members), ticket).await;
+    let (outcome, _opening) = run.host.post("egress_pin", args(members), ticket).await;
     ended("egress_pin", &outcome)?;
     let host = &asked.host;
     let pin = match outcome {
@@ -1401,7 +1401,7 @@ pub(super) async fn record(
     if !refused.recorded() {
         return Ok(());
     }
-    let outcome = host
+    let (outcome, _opening) = host
         .post(
             "record_denial",
             args([
@@ -1428,7 +1428,10 @@ pub struct Watcher {
     host: String,
     limits: Limits,
     watch: Watch,
-    ticket: Ticket,
+    /// The request's permits and room, for the report it makes: let go
+    /// once everything of the fetch is recorded, so a fetch that ended
+    /// holds none of its run's posts while its attempt runs on.
+    ticket: Mutex<Option<Ticket>>,
 }
 
 impl Watcher {
@@ -1443,7 +1446,7 @@ impl Watcher {
             host: host.to_owned(),
             limits: run.limits.clone(),
             watch: sent.fetch.watch(),
-            ticket,
+            ticket: Mutex::new(Some(ticket)),
         });
         run.host.watch(watcher.clone());
         let attempt = Arc::downgrade(&run.host);
@@ -1487,11 +1490,13 @@ impl Watcher {
         if !self.evented.swap(true, Ordering::SeqCst) {
             self.fields.send(host, Meta::text("error")).await;
         }
-        if let Some(refused) = refused {
+        let ticket = self.ticket.lock().expect("a watcher's ticket").take();
+        if let (Some(refused), Some(ticket)) = (refused, &ticket) {
             // A report whose answer is too deep ends nothing here: the
             // attempt's own calls meet the same answer.
-            let _ = record(host, &refused, &self.ticket).await;
+            let _ = record(host, &refused, ticket).await;
         }
+        drop(ticket);
         // Settled once everything of it is recorded, not when it began.
         self.settled.store(true, Ordering::SeqCst);
         true

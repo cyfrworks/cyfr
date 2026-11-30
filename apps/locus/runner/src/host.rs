@@ -72,6 +72,18 @@ const CALLBACKS: [(&str, Retry, u64); 16] = [
     ("question_wait", Retry::Idempotent, 30_000),
 ];
 
+/// The callbacks whose answer may be large: a storage operation's (a
+/// read's contents, a list's names) and a tool's result, each up to a host
+/// answer's bound. Their answers are read as raw text, never as a tree
+/// (`crate::wire::raw_ok`): a tree of an answer of tiny elements holds about
+/// thirty times its text. Every other callback's answer is CYFR's own small
+/// object (a pin, a token, a question's answer, a child's admission of a
+/// few strings, an emit's replies), whose tree holds about its text, at
+/// most a host answer's small ceiling of it, which one opening's fixed term
+/// (`crate::budget::OPENING_BYTES`) holds many times over: those keep the
+/// tree reading.
+const LARGE_ANSWERS: [&str; 2] = ["storage", "tool_call"];
+
 /// The callbacks a guest's import makes on its behalf.
 const GUEST_CALLS: [&str; 9] = [
     "push_deltas",
@@ -144,6 +156,11 @@ impl Op {
     /// component, a denial's report, a release) from a place.
     pub fn guest(self) -> bool {
         GUEST_CALLS.contains(&self.name())
+    }
+
+    /// Whether its answer is read as raw text (`LARGE_ANSWERS`).
+    pub fn large(self) -> bool {
+        LARGE_ANSWERS.contains(&self.name())
     }
 
     /// How long an answer is waited for before the try is lost.
@@ -264,6 +281,12 @@ pub struct Caller {
 pub enum Reading {
     /// The answer's value.
     Ok(Json),
+    /// A large answer's value, as its text: the answer's opened text, and
+    /// where in it the value is (`crate::wire::raw_ok`).
+    Raw {
+        text: Zeroizing<Vec<u8>>,
+        at: std::ops::Range<usize>,
+    },
     /// A refusal by its name.
     Refused(&'static str),
     /// A guest error: its type and message, and its remediation when it
@@ -284,6 +307,7 @@ impl std::fmt::Debug for Reading {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Reading::Ok(_) => f.write_str("Ok(..)"),
+            Reading::Raw { .. } => f.write_str("Raw(..)"),
             Reading::Refused(name) => f.debug_tuple("Refused").field(name).finish(),
             Reading::GuestError { .. } => f.write_str("GuestError(..)"),
             Reading::SetupRequired(_) => f.write_str("SetupRequired(..)"),
@@ -385,15 +409,20 @@ async fn placed(
 
 fn read(caller: &Caller, op: Op, fields: &CallFields, reached: Reached) -> Try {
     match reached.status {
-        200 => match open_call(&caller.keys.seal, Direction::Answer, fields, &reached.body) {
-            Ok(plain) => match answered(op, &plain) {
-                Ok(reading) => Try::Final(Outcome::Answered(reading)),
-                Err(Unanswered::OtherVersion) => Try::Final(Outcome::Lost),
-                Err(Unanswered::TooDeep) => Try::Final(Outcome::TooDeep),
-                Err(Unanswered::Lost) => Try::Lost,
-            },
-            Err(_) => Try::Lost,
-        },
+        200 => {
+            let opened = open_call(&caller.keys.seal, Direction::Answer, fields, &reached.body);
+            // The sealed text goes as soon as it is opened.
+            drop(reached);
+            match opened {
+                Ok(plain) => match answered(op, plain) {
+                    Ok(reading) => Try::Final(Outcome::Answered(reading)),
+                    Err(Unanswered::OtherVersion) => Try::Final(Outcome::Lost),
+                    Err(Unanswered::TooDeep) => Try::Final(Outcome::TooDeep),
+                    Err(Unanswered::Lost) => Try::Lost,
+                },
+                Err(_) => Try::Lost,
+            }
+        }
         413 => Try::Final(Outcome::TooLarge),
         // A listener that cannot read the header answers plain, at its own
         // version.
@@ -421,9 +450,18 @@ pub enum Unanswered {
     TooDeep,
 }
 
-/// The reading of `op`'s opened answer `plain`.
-pub fn answered(op: Op, plain: &[u8]) -> Result<Reading, Unanswered> {
-    let answer = match wire::read(plain) {
+/// The reading of `op`'s opened answer `plain`: a large answer's value as
+/// its text, any other answer as a tree.
+pub fn answered(op: Op, plain: Zeroizing<Vec<u8>>) -> Result<Reading, Unanswered> {
+    if op.large() {
+        match wire::raw_ok(&plain) {
+            Ok(Some(at)) => return Ok(Reading::Raw { text: plain, at }),
+            Ok(None) => {}
+            Err(Unread::TooDeep) => return Err(Unanswered::TooDeep),
+            Err(Unread::Malformed) => return Err(Unanswered::Lost),
+        }
+    }
+    let answer = match wire::read(&plain) {
         Ok(json) => read_answer(json).ok_or(Unanswered::Lost)?,
         Err(Unread::TooDeep) => return Err(Unanswered::TooDeep),
         Err(Unread::Malformed) => return Err(Unanswered::Lost),

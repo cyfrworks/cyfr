@@ -50,16 +50,15 @@ impl<U: Send + 'static> ask::HostWithStore<U> for HasSelf<Guest> {
         let Ok(ticket) = run.ticket(false, room) else {
             return Ok(Answer::None(Unanswered::Unavailable));
         };
-        if ticket
-            .admit(budget::answer_room(budget::SMALL_ANSWER_BYTES))
-            .await
-            .is_err()
-        {
+        if ticket.admit(budget::SMALL_ANSWER_BYTES).await.is_err() {
             return Ok(Answer::None(Unanswered::Unavailable));
         }
         let host = &run.host;
         loop {
-            let outcome = host.post("question_ask", call.clone(), &ticket).await;
+            let (outcome, opening) = host.post("question_ask", call.clone(), &ticket).await;
+            // A question's answer is small and read at once: the opening
+            // goes before any wait the answer asks for.
+            drop(opening);
             ended("question_ask", &outcome)?;
             let Outcome::Answered(Reading::Ok(asked)) = &outcome else {
                 return Ok(unanswered(&outcome));
@@ -96,7 +95,8 @@ async fn wait(
             ("ask_no", Value::from(ask_no)),
             ("max_wait_ms", Value::from(MAX_QUESTION_WAIT_MS)),
         ]);
-        let outcome = host.post("question_wait", call, ticket).await;
+        let (outcome, opening) = host.post("question_wait", call, ticket).await;
+        drop(opening);
         ended("question_wait", &outcome)?;
         let Outcome::Answered(Reading::Ok(waited)) = &outcome else {
             return Ok(unanswered(&outcome));

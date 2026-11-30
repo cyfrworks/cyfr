@@ -2036,9 +2036,10 @@ pub fn read_refusal(opener: &Opener, header: &str, body: &[u8]) -> Ended {
     else {
         return Ended::Unread;
     };
-    // An attached fetch's answer reads as any call's but a pin's.
-    let op = Op::named("storage").expect("a callback");
-    match crate::host::answered(op, &plain) {
+    // An attached fetch's refusal reads as any small call's answer but a
+    // pin's.
+    let op = Op::named("release_child").expect("a callback");
+    match crate::host::answered(op, Zeroizing::new(plain.to_vec())) {
         Ok(crate::host::Reading::GuestError { kind, message, .. }) => {
             let named = crate::wire::parse(&plain).and_then(|answer| {
                 answer

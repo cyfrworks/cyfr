@@ -331,6 +331,8 @@ pub fn storage_past_call(max: usize) -> String {
 }
 
 pub const STORAGE_UNAVAILABLE: &str = "Storage refused: the execution store is unavailable.";
+pub const LIST_TOO_LARGE: &str =
+    "Storage refused: the list names more than one answer holds; list a narrower prefix";
 pub const STORAGE_NOT_CURRENT: &str = "Storage refused: the execution attempt is not current.";
 
 /// A token call naming no provider, or one past its bound.

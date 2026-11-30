@@ -19,10 +19,14 @@ fn the_figures_derive_from_the_relays_bounds() {
         budget::BODY_BYTES + 2 * budget::HEAD_BYTES
     );
     assert_eq!(budget::HOST_BUDGET_BYTES, 24 * 1024 * 1024);
+    // One opening in progress: the opened text of an answer at the
+    // largest ceiling, inside the budget, beside one crossing.
+    assert_eq!(budget::OPENING_BYTES, 3 * 1024 * 1024 + 768 * 1024);
     assert_eq!(
-        budget::RESERVE_BYTES + budget::CROSSING_BYTES,
+        budget::RESERVE_BYTES + budget::CROSSING_BYTES + budget::OPENING_BYTES,
         budget::HOST_BUDGET_BYTES
     );
+    assert_eq!(budget::RESERVE_BYTES, 13_798_912);
     assert_eq!(
         std::mem::size_of::<wasmtime::component::Val>() as u64,
         budget::VAL_BYTES
@@ -137,4 +141,30 @@ async fn a_dropped_waiter_leaves_the_line_freeing_its_argument_and_the_next_proc
     assert_eq!(run.in_flight().2, 850);
     drop((ahead, behind));
     assert_eq!(run.in_flight().2, 0);
+}
+
+/// How many rooms of `each` the posts' share holds at once.
+fn at_once(each: u64) -> u64 {
+    budget::RESERVE_BYTES / each
+}
+
+#[test]
+fn the_share_holds_twelve_children_two_reads_and_the_examples_that_fit() {
+    // Rooms as the imports take them for small arguments: a child's and a
+    // tool's call text of a few hundred bytes, a read's path.
+    let child = budget::call_room(256, 512) + budget::CHILD_ANSWER_BYTES;
+    let tool = budget::call_room(256, 512) + budget::LARGE_ANSWER_BYTES;
+    let read = budget::call_room(64, 128) + budget::LARGE_ANSWER_BYTES;
+    // A fetch's answer: its head beside the wire's credit of 1 MiB
+    // (`runner_relay.json`, which the switch's wires bring).
+    let fetch = budget::fetch_room(1024) + budget::HEAD_BYTES + 1024 * 1024;
+    assert_eq!(at_once(child), 12);
+    assert_eq!(at_once(read), 2);
+    assert_eq!(at_once(tool), 2);
+    // Examples that fit together, and the plan's first, which does not: a
+    // fetch holds its head beside its credit until its guest takes it.
+    assert!(read + 3 * fetch + child <= budget::RESERVE_BYTES);
+    assert!(read + 7 * child <= budget::RESERVE_BYTES);
+    assert!(2 * read + fetch <= budget::RESERVE_BYTES);
+    assert!(read + 4 * fetch + 6 * child > budget::RESERVE_BYTES);
 }

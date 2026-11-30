@@ -223,10 +223,7 @@ async fn run_child(
     call: Map<String, Value>,
     ticket: Ticket,
 ) -> wasmtime::Result<Result<String, Error>> {
-    if let Err(refusal) = ticket
-        .admit(budget::answer_room(budget::CHILD_ANSWER_BYTES))
-        .await
-    {
+    if let Err(refusal) = ticket.admit(budget::CHILD_ANSWER_BYTES).await {
         return Ok(Err(refusal));
     }
     let key = call
@@ -234,7 +231,10 @@ async fn run_child(
         .and_then(Value::as_str)
         .expect("a child key")
         .to_owned();
-    let outcome = run.host.post("admit_child", call, &ticket).await;
+    let (outcome, opening) = run.host.post("admit_child", call, &ticket).await;
+    // The admission is read at once: the opening goes before the child
+    // runs.
+    drop(opening);
     ended("admit_child", &outcome)?;
     let answer = match outcome {
         Outcome::Answered(Reading::Ok(answer)) => answer,
@@ -265,10 +265,10 @@ async fn run_child(
     let answer = answered.await.ok();
     guard.disarm();
     Ok(match answer {
-        Some(Answer::Output(output)) => match String::from_utf8(output.to_vec()) {
-            Ok(text) => Ok(text),
-            Err(_) => Err(call_failed()),
-        },
+        // The child's output moves into the guest's string, never copied.
+        Some(Answer::Output(mut output)) => {
+            String::from_utf8(std::mem::take(&mut *output)).map_err(|_| call_failed())
+        }
         Some(Answer::Uncertain(message)) => Err(super::Error::Uncertain(message.to_string())),
         Some(Answer::Failed(message)) => Err(failed(words::CHILD_KIND, message.as_str())),
         None => Err(failed(words::CHILD_KIND, words::ENDED)),
@@ -460,16 +460,17 @@ async fn tool_call(
     call: Map<String, Value>,
     ticket: Ticket,
 ) -> wasmtime::Result<Result<String, Error>> {
-    if let Err(refusal) = ticket
-        .admit(budget::answer_room(budget::LARGE_ANSWER_BYTES))
-        .await
-    {
+    if let Err(refusal) = ticket.admit(budget::LARGE_ANSWER_BYTES).await {
         return Ok(Err(refusal));
     }
-    let outcome = run.host.post("tool_call", call, &ticket).await;
+    let (outcome, _opening) = run.host.post("tool_call", call, &ticket).await;
     ended("tool_call", &outcome)?;
+    // A tool's result is handed on as CYFR wrote it, read with no tree
+    // built of it (`crate::host::Op::large`), under the run's opening.
     Ok(match outcome {
-        Outcome::Answered(Reading::Ok(result)) => Ok(crate::wire::to_text(result.value())),
+        Outcome::Answered(Reading::Raw { text, at }) => {
+            String::from_utf8(text[at].to_vec()).map_err(|_| call_failed())
+        }
         other => Err(host_refusal(run, "tool_call", other)),
     })
 }

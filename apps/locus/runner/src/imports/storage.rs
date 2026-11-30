@@ -26,12 +26,13 @@ use serde_json::Value;
 use wasmtime::component::{Accessor, HasSelf};
 
 use super::bindings::cyfr::host::storage;
-use super::{Error, Guest, Run, Ticket, args, ended, refused, run_of};
+use super::{Error, Guest, Opening, Run, Ticket, args, ended, refused, run_of};
 use crate::budget;
 use crate::control::{Event, Meta};
 use crate::host::{Outcome, Reading};
 use crate::wire::{decode_base64, encode_base64};
 use crate::words;
+use zeroize::Zeroizing;
 
 impl storage::Host for Guest {}
 
@@ -42,12 +43,7 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
     ) -> wasmtime::Result<Result<Vec<u8>, Error>> {
         let run = run_of(accessor);
         let answer = operate(&run, "read", path, None).await?;
-        Ok(answer.and_then(|mut members| {
-            let content = members
-                .take_member("content")
-                .and_then(|content| content.value().as_str().and_then(decode_base64));
-            content.ok_or_else(not_current)
-        }))
+        Ok(answer.and_then(|stored| stored.content()))
     }
 
     async fn write(
@@ -57,7 +53,7 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
     ) -> wasmtime::Result<Result<u64, Error>> {
         let run = run_of(accessor);
         let answer = operate(&run, "write", path, Some(contents)).await?;
-        Ok(answer.and_then(|members| size(&members)))
+        Ok(answer.and_then(|stored| stored.small("size", Value::as_u64)))
     }
 
     async fn append(
@@ -67,7 +63,7 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
     ) -> wasmtime::Result<Result<u64, Error>> {
         let run = run_of(accessor);
         let answer = operate(&run, "append", path, Some(contents)).await?;
-        Ok(answer.and_then(|members| size(&members)))
+        Ok(answer.and_then(|stored| stored.small("size", Value::as_u64)))
     }
 
     async fn list(
@@ -76,16 +72,7 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
     ) -> wasmtime::Result<Result<Vec<String>, Error>> {
         let run = run_of(accessor);
         let answer = operate(&run, "list", prefix, None).await?;
-        Ok(
-            answer.and_then(|members| match members.value().get("files") {
-                Some(Value::Array(files)) => files
-                    .iter()
-                    .map(|file| file.as_str().map(str::to_owned))
-                    .collect::<Option<Vec<String>>>()
-                    .ok_or_else(not_current),
-                _ => Err(not_current()),
-            }),
-        )
+        Ok(answer.and_then(|stored| stored.files()))
     }
 
     async fn delete(
@@ -94,7 +81,7 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
     ) -> wasmtime::Result<Result<bool, Error>> {
         let run = run_of(accessor);
         let answer = operate(&run, "delete", path, None).await?;
-        Ok(answer.and_then(|members| flag(&members, "deleted")))
+        Ok(answer.and_then(|stored| stored.small("deleted", Value::as_bool)))
     }
 
     async fn exists(
@@ -103,17 +90,76 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
     ) -> wasmtime::Result<Result<bool, Error>> {
         let run = run_of(accessor);
         let answer = operate(&run, "exists", path, None).await?;
-        Ok(answer.and_then(|members| flag(&members, "exists")))
+        Ok(answer.and_then(|stored| stored.small("exists", Value::as_bool)))
     }
 }
 
-/// The answer's room of `action`: a read's or a list's is a host answer's
-/// bound, any other a small acknowledgement.
+/// CYFR's answer to a storage call, read under the run's opening, which it
+/// holds until its typed value is made: its value's text, read with no
+/// tree built of it (`crate::host::Op::large`), and where its members are.
+struct Stored {
+    text: Zeroizing<Vec<u8>>,
+    members: Vec<(String, std::ops::Range<usize>)>,
+    _opening: Opening,
+}
+
+impl Stored {
+    /// The first member named `name`, as its text.
+    fn member(&self, name: &str) -> Option<&[u8]> {
+        self.members
+            .iter()
+            .find(|(member, _)| member == name)
+            .map(|(_, at)| &self.text[at.clone()])
+    }
+
+    /// A small member, read as a value.
+    fn small<T>(&self, name: &str, read: impl Fn(&Value) -> Option<T>) -> Result<T, Error> {
+        self.member(name)
+            .and_then(|text| serde_json::from_slice::<Value>(text).ok())
+            .and_then(|value| read(&value))
+            .ok_or_else(not_current)
+    }
+
+    /// A read's contents: its base64 text decoded straight from the
+    /// answer's text, which base64 needs no escape in.
+    fn content(&self) -> Result<Vec<u8>, Error> {
+        let text = self.member("content").ok_or_else(not_current)?;
+        let quoted = text.len() >= 2 && text[0] == b'"' && !text.contains(&b'\\');
+        if !quoted {
+            return Err(not_current());
+        }
+        std::str::from_utf8(&text[1..text.len() - 1])
+            .ok()
+            .and_then(decode_base64)
+            .ok_or_else(not_current)
+    }
+
+    /// A list's names, made only when what they hold as the typed value
+    /// fits the answer's room.
+    fn files(&self) -> Result<Vec<String>, Error> {
+        let text = self.member("files").ok_or_else(not_current)?;
+        let names = crate::wire::elements(text).ok_or_else(not_current)?;
+        let held = names
+            .iter()
+            .map(|at| budget::name_bytes(at.len() as u64))
+            .sum::<u64>();
+        if held > budget::LARGE_ANSWER_BYTES {
+            return Err(super::failed(
+                words::STORAGE_KIND,
+                words::LIST_TOO_LARGE.to_owned(),
+            ));
+        }
+        serde_json::from_slice::<Vec<String>>(text).map_err(|_| not_current())
+    }
+}
+
+/// The answer's room of `action`: a read's (its contents) and a list's
+/// (its names) are a large answer's ceiling, any other a small one's.
 fn answer_room(action: &str) -> u64 {
-    budget::answer_room(match action {
+    match action {
         "read" | "list" => budget::LARGE_ANSWER_BYTES,
         _ => budget::SMALL_ANSWER_BYTES,
-    })
+    }
 }
 
 /// Run `action` on `path`, with `contents` for a write or an append: CYFR's
@@ -124,7 +170,7 @@ async fn operate(
     action: &'static str,
     path: String,
     contents: Option<Vec<u8>>,
-) -> wasmtime::Result<Result<crate::wire::Json, Error>> {
+) -> wasmtime::Result<Result<Stored, Error>> {
     let started = Instant::now();
     let answer = match first_poll(run, action, path, contents) {
         Err(refusal) => Ok(Err(refusal)),
@@ -190,18 +236,26 @@ async fn asked(
     action: &'static str,
     call: serde_json::Map<String, Value>,
     ticket: Ticket,
-) -> wasmtime::Result<Result<crate::wire::Json, Error>> {
+) -> wasmtime::Result<Result<Stored, Error>> {
     if let Err(refusal) = ticket.admit(answer_room(action)).await {
         return Ok(Err(refusal));
     }
-    let outcome = run.host.post("storage", call, &ticket).await;
+    let (outcome, opening) = run.host.post("storage", call, &ticket).await;
     ended("storage", &outcome)?;
-    Ok(stored(outcome))
-}
-
-fn stored(outcome: Outcome) -> Result<crate::wire::Json, Error> {
-    match outcome {
-        Outcome::Answered(Reading::Ok(members)) if members.value().is_object() => Ok(members),
+    Ok(match outcome {
+        Outcome::Answered(Reading::Raw { text, at }) => {
+            match crate::wire::members(&text[at.clone()]) {
+                Some(members) => Ok(Stored {
+                    members: members
+                        .into_iter()
+                        .map(|(name, span)| (name, at.start + span.start..at.start + span.end))
+                        .collect(),
+                    text,
+                    _opening: opening,
+                }),
+                None => Err(not_current()),
+            }
+        }
         Outcome::Answered(Reading::GuestError {
             kind,
             message,
@@ -213,29 +267,11 @@ fn stored(outcome: Outcome) -> Result<crate::wire::Json, Error> {
         )),
         Outcome::Uncertain => Err(super::uncertain("storage")),
         _ => Err(not_current()),
-    }
+    })
 }
 
 fn not_current() -> Error {
     super::failed(words::STORAGE_KIND, words::STORAGE_NOT_CURRENT)
-}
-
-// A write's or append's size, as CYFR answered it.
-fn size(members: &crate::wire::Json) -> Result<u64, Error> {
-    members
-        .value()
-        .get("size")
-        .and_then(Value::as_u64)
-        .ok_or_else(not_current)
-}
-
-// A flag of CYFR's answer.
-fn flag(members: &crate::wire::Json, name: &str) -> Result<bool, Error> {
-    members
-        .value()
-        .get(name)
-        .and_then(Value::as_bool)
-        .ok_or_else(not_current)
 }
 
 /// Milliseconds since `started`.

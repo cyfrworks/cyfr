@@ -671,6 +671,162 @@ pub fn read_answer(mut answer: Json) -> Option<Answer> {
     })
 }
 
+/// Where an answer's `ok` value is in its text, read as `read_answer`
+/// reads the answer but with no tree built of it: the text is one JSON
+/// document within `MAX_DEPTH`, an object whose first `v` is this version
+/// and whose distinct members are `v` and `ok`, the first `ok` taken (a
+/// member given twice is its first). None for any other answer, an error
+/// form among them, which the tree reading reads. A large answer is read so
+/// (`crate::host::Op::large`): a tree of an answer of tiny elements holds
+/// many times its text.
+pub fn raw_ok(bytes: &[u8]) -> Result<Option<std::ops::Range<usize>>, Unread> {
+    let scanned = scan(bytes);
+    if scanned.depth > MAX_DEPTH {
+        return Err(Unread::TooDeep);
+    }
+    if scanned.control.is_some() || !well_formed(bytes) {
+        return Err(Unread::Malformed);
+    }
+    let members = members(bytes).ok_or(Unread::Malformed)?;
+    let version = members
+        .iter()
+        .find(|(name, _)| name == "v")
+        .and_then(|(_, at)| serde_json::from_slice::<Value>(&bytes[at.clone()]).ok())
+        .and_then(|v| integer(&v));
+    if version != Some(Integer::Whole(VERSION)) {
+        return Ok(None);
+    }
+    let names: std::collections::BTreeSet<&str> =
+        members.iter().map(|(name, _)| name.as_str()).collect();
+    if names.len() != 2 || !names.contains("ok") {
+        return Ok(None);
+    }
+    Ok(members
+        .into_iter()
+        .find(|(name, _)| name == "ok")
+        .map(|(_, at)| at))
+}
+
+/// The members of the object `bytes` spell, which are well-formed JSON, in
+/// order, each its name and its value's span; none when the document is no
+/// object. Every member is listed, a repeated one each time.
+pub fn members(bytes: &[u8]) -> Option<Vec<(String, std::ops::Range<usize>)>> {
+    let mut at = skip_space(bytes, 0);
+    if bytes.get(at) != Some(&b'{') {
+        return None;
+    }
+    at += 1;
+    let mut members = Vec::new();
+    loop {
+        at = skip_space(bytes, at);
+        match bytes.get(at)? {
+            b'}' => return Some(members),
+            b',' => {
+                at += 1;
+                continue;
+            }
+            _ => {}
+        }
+        let name_end = skip_value(bytes, at);
+        let name = &bytes[at..name_end];
+        // A name with no escape is its own text; one with is read as the
+        // parser reads it.
+        let name = if name.contains(&b'\\') {
+            serde_json::from_slice::<String>(name).ok()?
+        } else {
+            std::str::from_utf8(&name[1..name.len() - 1])
+                .ok()?
+                .to_owned()
+        };
+        at = skip_space(bytes, name_end);
+        if bytes.get(at) != Some(&b':') {
+            return None;
+        }
+        let value = skip_space(bytes, at + 1);
+        at = skip_value(bytes, value);
+        members.push((name, value..at));
+    }
+}
+
+/// The elements of the array `bytes` spell, which are well-formed JSON,
+/// each its value's span; none when the document is no array.
+pub fn elements(bytes: &[u8]) -> Option<Vec<std::ops::Range<usize>>> {
+    let mut at = skip_space(bytes, 0);
+    if bytes.get(at) != Some(&b'[') {
+        return None;
+    }
+    at += 1;
+    let mut elements = Vec::new();
+    loop {
+        at = skip_space(bytes, at);
+        match bytes.get(at)? {
+            b']' => return Some(elements),
+            b',' => {
+                at += 1;
+                continue;
+            }
+            _ => {}
+        }
+        let value = at;
+        at = skip_value(bytes, value);
+        elements.push(value..at);
+    }
+}
+
+// Whether `bytes` are one well-formed JSON document, read with nothing kept.
+fn well_formed(bytes: &[u8]) -> bool {
+    let mut reader = serde_json::Deserializer::from_slice(bytes);
+    reader.disable_recursion_limit();
+    serde::de::IgnoredAny::deserialize(&mut reader).is_ok() && reader.end().is_ok()
+}
+
+fn skip_space(bytes: &[u8], mut at: usize) -> usize {
+    while bytes
+        .get(at)
+        .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+    {
+        at += 1;
+    }
+    at
+}
+
+// The end of the well-formed value that starts at `at`, without recursion.
+fn skip_value(bytes: &[u8], mut at: usize) -> usize {
+    let mut level = 0usize;
+    let mut string = false;
+    let mut escaped = false;
+    while let Some(&byte) = bytes.get(at) {
+        at += 1;
+        if string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                string = false;
+                if level == 0 {
+                    return at;
+                }
+            }
+            continue;
+        }
+        match byte {
+            b'"' => string = true,
+            b'[' | b'{' => level += 1,
+            // A scalar ends where its container or its member does.
+            b']' | b'}' | b',' | b' ' | b'\t' | b'\n' | b'\r' if level == 0 => return at - 1,
+            b']' | b'}' => {
+                level -= 1;
+                if level == 0 {
+                    return at;
+                }
+            }
+            _ => {}
+        }
+    }
+    at
+}
+
 // ============================================================================
 // URLs
 // ============================================================================

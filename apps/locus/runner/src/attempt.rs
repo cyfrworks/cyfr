@@ -184,8 +184,8 @@ impl Host {
     /// guest's output or content) are cleared once the call has ended: one
     /// of the runner's own, which takes none of its run's permits.
     pub async fn call(&self, op: &'static str, args: Map<String, Value>) -> Outcome {
-        let poster = self.relay.poster(&self.caller.keys.attempt.attempt);
-        self.posted(op, args, poster).await
+        let mut poster = self.relay.poster(&self.caller.keys.attempt.attempt);
+        self.posted(op, args, &mut poster).await
     }
 
     /// Make the host call `op` with `args` for a guest's import, under the
@@ -194,12 +194,17 @@ impl Host {
     /// arrives, whoever waits for it. A try asked again is another post,
     /// under another permit of the run's, taken then or the try is not
     /// posted.
+    ///
+    /// Its answer is opened and read under the run's one opening, taken when
+    /// the answer arrives and never while the call waits for it: the
+    /// opening is answered beside the outcome, for the import to hold until
+    /// it hands its typed value to Wasmtime.
     pub async fn post(
         &self,
         op: &'static str,
         args: Map<String, Value>,
         ticket: &Ticket,
-    ) -> Outcome {
+    ) -> (Outcome, crate::imports::Opening) {
         self.post_batch(op, args, vec![ticket.clone()]).await
     }
 
@@ -210,23 +215,25 @@ impl Host {
         op: &'static str,
         args: Map<String, Value>,
         tickets: Vec<Ticket>,
-    ) -> Outcome {
-        let poster = Ticketed {
+    ) -> (Outcome, crate::imports::Opening) {
+        let mut poster = Ticketed {
             poster: self.relay.poster(&self.caller.keys.attempt.attempt),
+            opening: tickets.first().map(|ticket| ticket.opening.clone()),
             tickets: Some(tickets),
             tried: false,
+            turn: None,
         };
-        self.posted(op, args, poster).await
+        let outcome = self.posted(op, args, &mut poster).await;
+        (outcome, poster.turn.take())
     }
 
     async fn posted(
         &self,
         op: &'static str,
         args: Map<String, Value>,
-        mut poster: impl Post,
+        poster: &mut impl Post,
     ) -> Outcome {
         let op = Op::named(op).expect("a callback of the host API");
-        let poster = &mut poster;
         let args = Json::from_value(Value::Object(args));
         let Value::Object(members) = args.value() else {
             unreachable!("an object")
@@ -342,6 +349,10 @@ struct Ticketed {
     tickets: Option<Vec<Ticket>>,
     /// Whether its first try was placed: a later one is a retry.
     tried: bool,
+    /// The run's opening, and this call's turn at it once an answer has
+    /// arrived.
+    opening: Option<Arc<tokio::sync::Mutex<()>>>,
+    turn: crate::imports::Opening,
 }
 
 impl Post for Ticketed {
@@ -361,6 +372,7 @@ impl Post for Ticketed {
                                 Ticket {
                                     permit,
                                     room: ticket.room.clone(),
+                                    opening: ticket.opening.clone(),
                                 }
                             } else {
                                 ticket.clone()
@@ -391,7 +403,21 @@ impl Post for Ticketed {
         body: Vec<u8>,
         place: host::Place,
     ) -> impl std::future::Future<Output = Option<host::Reached>> {
-        self.poster.post(op, header, body, place)
+        let posted = self.poster.post(op, header, body, place);
+        let opening = self.opening.clone();
+        let turn = &mut self.turn;
+        // A try asked again holds no turn of the last while it waits.
+        *turn = None;
+        async move {
+            let reached = posted.await?;
+            // The answer has arrived: it waits for the run's one opening,
+            // holding only its sealed text, which its room counts. A call
+            // dropped before this is never opened.
+            if let Some(opening) = opening {
+                *turn = Some(opening.lock_owned().await);
+            }
+            Some(reached)
+        }
     }
 }
 
@@ -469,6 +495,7 @@ async fn attempt(
         sleeping: std::sync::atomic::AtomicBool::new(false),
         hops: std::sync::Mutex::new(std::collections::VecDeque::new()),
         events: crate::imports::events::Queue::new(),
+        opening: Arc::new(tokio::sync::Mutex::new(())),
     });
     // The reagent's work runs on a worker thread; its budget, lease and
     // stop are watched here, on the runner's thread, and whichever ends

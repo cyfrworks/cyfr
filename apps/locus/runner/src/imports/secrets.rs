@@ -78,16 +78,13 @@ impl<U: Send + 'static> secrets::HostWithStore<U> for HasSelf<Guest> {
             Ok(ticket) => ticket,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        if let Err(refusal) = ticket
-            .admit(budget::answer_room(budget::SMALL_ANSWER_BYTES))
-            .await
-        {
+        if let Err(refusal) = ticket.admit(budget::SMALL_ANSWER_BYTES).await {
             return Ok(Err(refusal));
         }
         run.host.note(reason, || {
             format!("{component} was refused a vault field ({reason})")
         });
-        let outcome = run.host.post("record_denial", report, &ticket).await;
+        let (outcome, _opening) = run.host.post("record_denial", report, &ticket).await;
         ended("record_denial", &outcome)?;
         if !matches!(outcome, Outcome::Answered(_)) {
             run.host.note("an unanswered denial report", || {
@@ -114,13 +111,10 @@ impl<U: Send + 'static> secrets::HostWithStore<U> for HasSelf<Guest> {
             Ok(ticket) => ticket,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        if let Err(refusal) = ticket
-            .admit(budget::answer_room(budget::SMALL_ANSWER_BYTES))
-            .await
-        {
+        if let Err(refusal) = ticket.admit(budget::SMALL_ANSWER_BYTES).await {
             return Ok(Err(refusal));
         }
-        let outcome = run.host.post("oauth_token", call, &ticket).await;
+        let (outcome, _opening) = run.host.post("oauth_token", call, &ticket).await;
         ended("oauth_token", &outcome)?;
         Ok(match outcome {
             Outcome::Answered(Reading::Ok(token)) => match token.value() {

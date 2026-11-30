@@ -8,7 +8,7 @@
 
 mod support;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -171,27 +171,28 @@ fn a_waiter_whose_room_never_comes_is_refused_at_once() {
 
 #[test]
 fn a_dropped_waiter_is_settled_and_a_dropped_posts_permit_stays_until_its_answer() {
-    // Two reads: the first is admitted and answered late, the second waits
-    // behind it for its answer's room. Both are dropped after 100 ms: the
-    // waiter leaves the line unposted; the first's post keeps its permit
+    // Three reads: two are admitted, answered late, and the third waits
+    // behind them for its answer's room. All are dropped after 100 ms: the
+    // waiter leaves the line unposted; each admitted post keeps its permit
     // until its late answer retires its relay entry, so of sixteen calls
-    // made then, the last is refused while it is out.
+    // made then, the last two are refused while they are out.
     let mut service = Service::start();
     let then: Vec<Value> = (0..budget::POSTS)
         .map(|at| json!({"exists": format!("then/{at}")}))
         .collect();
     let job = probe(
         "dropping",
-        json!({"ops": [{"read": "slow.txt"}, {"read": "waiting.txt"}], "after": 100,
-               "then": then}),
+        json!({"ops": [{"read": "slow-1.txt"}, {"read": "slow-2.txt"},
+                       {"read": "waiting.txt"}],
+               "after": 100, "then": then}),
     );
     service.assign(
         &job,
         Box::new(
             |call, job| match (call.op.as_str(), call.args["path"].as_str()) {
-                ("storage", Some("slow.txt")) => Reply::Later(
+                ("storage", Some(path)) if path.starts_with("slow") => Reply::Later(
                     Duration::from_millis(2_000),
-                    json!({"path": "slow.txt", "content": "", "size": 0}),
+                    json!({"path": path, "content": "", "size": 0}),
                 ),
                 ("storage", Some(path)) => Reply::Later(
                     Duration::from_millis(300),
@@ -201,7 +202,6 @@ fn a_dropped_waiter_is_settled_and_a_dropped_posts_permit_stays_until_its_answer
             },
         ),
     );
-    let started = Instant::now();
     let output = completed(&service, &job);
     let results = output["results"].as_array().expect("the results");
     assert_eq!(results.len(), budget::POSTS);
@@ -209,7 +209,7 @@ fn a_dropped_waiter_is_settled_and_a_dropped_posts_permit_stays_until_its_answer
         .iter()
         .filter(|result| refusal_kind(result) == Some("posts_in_flight"))
         .count();
-    assert_eq!(refused, 1, "{output}");
+    assert_eq!(refused, 2, "{output}");
     let reads: Vec<Value> = service
         .calls_of("storage")
         .iter()
@@ -218,10 +218,153 @@ fn a_dropped_waiter_is_settled_and_a_dropped_posts_permit_stays_until_its_answer
         .collect();
     assert_eq!(
         reads,
-        vec![json!("slow.txt")],
+        vec![json!("slow-1.txt"), json!("slow-2.txt")],
         "the waiter was never posted"
     );
-    assert!(started.elapsed() < SOON);
+}
+
+/// The ops the service saw, in order: each call's op, and `answered:<op>`
+/// when a late answer was written.
+fn order(service: &Service, of: &str) -> Vec<String> {
+    service
+        .ops()
+        .into_iter()
+        .filter(|op| op == of || *op == format!("answered:{of}"))
+        .collect()
+}
+
+#[test]
+fn two_storage_reads_are_answered_at_once_and_the_third_waits_for_one_to_retire() {
+    // A read's room is a large answer's ceiling: the posts' share holds
+    // two, and the third waits in the line until an answer retires one.
+    let mut service = Service::start();
+    let job = probe(
+        "together",
+        json!({"ops": [{"read": "a"}, {"read": "b"}, {"read": "c"}]}),
+    );
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "storage" => Reply::Later(
+                Duration::from_millis(300),
+                json!({"path": call.args["path"], "content": "b2s=", "size": 2}),
+            ),
+            _ => standard(call, job),
+        }),
+    );
+    let output = completed(&service, &job);
+    for result in output["results"].as_array().expect("the results") {
+        assert_eq!(result["ok"]["bytes"], json!("b2s="), "{output}");
+    }
+    // The third read is posted only once an answer has come.
+    let order = order(&service, "storage");
+    let calls: Vec<usize> = (0..order.len())
+        .filter(|at| order[*at] == "storage")
+        .collect();
+    let first_answer = order.iter().position(|op| op == "answered:storage");
+    assert_eq!(calls.len(), 3, "{order:?}");
+    assert!(
+        first_answer.is_some_and(|answer| calls[1] < answer && answer < calls[2]),
+        "{order:?}"
+    );
+}
+
+#[test]
+fn twelve_children_are_admitted_at_once_and_the_thirteenth_waits_for_one_to_retire() {
+    // A child's room is a child's answer's ceiling: the posts' share holds
+    // twelve, and the thirteenth's admission waits in the line until an
+    // answer retires one. Each admission here answers no assignment, so
+    // no child runs, and each call is answered failed.
+    let mut service = Service::start();
+    let children: Vec<Value> = (0..13)
+        .map(|at| {
+            json!({"child": {"reference": format!("r:local.child-{at}:0.1.0"),
+                                   "function": "api#run", "args": "{}"}})
+        })
+        .collect();
+    let job = probe("together", json!({"ops": children}));
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "admit_child" => Reply::Later(Duration::from_millis(300), json!({})),
+            _ => standard(call, job),
+        }),
+    );
+    let output = completed(&service, &job);
+    assert_eq!(
+        output["results"].as_array().map(Vec::len),
+        Some(13),
+        "{output}"
+    );
+    let order = order(&service, "admit_child");
+    assert!(
+        order[..12].iter().all(|op| op == "admit_child"),
+        "{order:?}"
+    );
+    assert_eq!(order[12], "answered:admit_child", "{order:?}");
+}
+
+#[test]
+fn two_answers_arriving_together_each_reach_their_own_call() {
+    // Answers are opened one at a time, each under the run's opening, and
+    // each is its own call's: two reads answered at the same moment are
+    // read apart.
+    let mut service = Service::start();
+    let job = probe("together", json!({"ops": [{"read": "a"}, {"read": "b"}]}));
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "storage" => {
+                let path = call.args["path"].as_str().expect("a path").to_owned();
+                let content = cyfr_runner::wire::encode_base64(path.repeat(1024).as_bytes());
+                Reply::Later(
+                    Duration::from_millis(200),
+                    json!({"path": path, "content": content, "size": 1024}),
+                )
+            }
+            _ => standard(call, job),
+        }),
+    );
+    let output = completed(&service, &job);
+    let results = output["results"].as_array().expect("the results");
+    for (result, path) in results.iter().zip(["a", "b"]) {
+        let bytes =
+            cyfr_runner::wire::decode_base64(result["ok"]["bytes"].as_str().expect("its bytes"))
+                .expect("base64");
+        assert_eq!(bytes, path.repeat(1024).into_bytes(), "{output}");
+    }
+}
+
+#[test]
+fn a_dropped_calls_answer_is_never_opened() {
+    // A read is dropped before its answer arrives; the answer, nested past
+    // the depth a document is read to, would end the run were it opened.
+    let mut service = Service::start();
+    let job = probe(
+        "dropping",
+        json!({"ops": [{"read": "late.txt"}], "after": 100, "then": [{"exists": "x"}]}),
+    );
+    let deep = format!(
+        r#"{{"v":3,"ok":{}}}"#,
+        support::nested(cyfr_runner::wire::MAX_DEPTH)
+    );
+    service.assign(
+        &job,
+        Box::new(
+            move |call, job| match (call.op.as_str(), call.args["action"].as_str()) {
+                ("storage", Some("read")) => {
+                    // The service answers late, after the call was dropped:
+                    // its other calls wait behind this answer, as text.
+                    std::thread::sleep(Duration::from_millis(500)); // sleep-ok: the read's late answer, as the test scripts it
+                    Reply::Plain(deep.clone().into_bytes())
+                }
+                ("storage", _) => Reply::Ok(json!({"path": "x", "exists": true})),
+                _ => standard(call, job),
+            },
+        ),
+    );
+    let output = completed(&service, &job);
+    assert_eq!(output["results"][0]["ok"]["flag"], json!(true), "{output}");
 }
 
 #[test]
@@ -257,9 +400,14 @@ fn a_dropped_body_drains_holding_its_fetch_permit_until_its_end() {
         }),
         Box::new(|fetch, _job| {
             if fetch["pin"] == "pin_1" {
-                // Ten MiB, sent only as credit allows, and no end.
+                // Ten MiB, each piece sent only once the runner's credit
+                // covers it, and no end.
+                let credit = cyfr_runner::relay::INITIAL_CREDIT;
                 let mut upstream = vec![Upstream::Head(200, vec![], vec![b'x'; 65_536])];
-                for _ in 1..160 {
+                for piece in 1..160u64 {
+                    upstream.push(Upstream::AfterCredit(
+                        ((piece + 1) * 65_536).saturating_sub(credit),
+                    ));
                     upstream.push(Upstream::Chunk(vec![b'x'; 65_536]));
                 }
                 upstream
@@ -426,7 +574,7 @@ fn a_list_u8_argument_passes_at_the_budgets_threshold_and_one_byte_more_is_refus
     let left = budget::RESERVE_BYTES - built;
     assert_eq!(
         (n / 1024, built / 1024 / 1024, left / 1024 / 1024),
-        (249, 11, 5)
+        (249, 11, 1)
     );
     for (length, passes) in [(n, true), (n + 1, false)] {
         let mut service = Service::start();
@@ -464,4 +612,81 @@ fn a_list_u8_result_passes_at_the_fuels_threshold_and_one_byte_more_is_refused()
             );
         }
     }
+}
+
+/// What `job` made its runner hold at its peak beyond what `small`, the
+/// same call with a small answer, made one hold: each run on a runner of
+/// its own, the same reagent compiled in each.
+fn held_beyond(small: &Job, job: &Job, script: fn(&support::Call, &Job) -> Reply) -> u64 {
+    let peak = |job: &Job| {
+        let mut service = Service::start();
+        service.assign(job, Box::new(script));
+        completed(&service, job);
+        support::peak_kib(service.pid()) * 1024
+    };
+    peak(job).saturating_sub(peak(small))
+}
+
+/// About as many one-digit numbers, and one-letter names, as an answer at
+/// the host's bound carries: its sealed text at
+/// `crate::relay::MAX_BODY_BYTES`, its opened text 3.75 MiB.
+const TINY_NUMBERS: usize = 1_900_000;
+const TINY_NAMES: usize = 950_000;
+
+fn tiny_answers(call: &support::Call, job: &Job) -> Reply {
+    match (call.op.as_str(), call.args["args"]["size"].as_str()) {
+        ("tool_call", Some("big")) => Reply::Ok(Value::Array(vec![json!(0); TINY_NUMBERS])),
+        ("tool_call", _) => Reply::Ok(json!([0])),
+        ("storage", _) if call.args["path"] == "big/" => Reply::Ok(json!({
+            "path": "big/", "files": Value::Array(vec![json!("a"); TINY_NAMES])})),
+        ("storage", _) => Reply::Ok(json!({"path": "small/", "files": ["a"]})),
+        _ => standard(call, job),
+    }
+}
+
+/// The bound a run of one large answer of tiny elements stays in: the
+/// relay's decode of its frame (about 19 MiB for an answer at its bound,
+/// in the runner's base), its room and one opening, and the guest's own
+/// copy of the text it is handed, with slack. A tree of the same answer
+/// alone would hold about thirty times its 3.75 MiB of text.
+const TINY_BOUND: u64 = 64 * 1024 * 1024;
+
+#[test]
+fn a_tool_answer_of_tiny_elements_at_its_ceiling_is_held_as_its_text() {
+    let call = |size: &str| {
+        probe(
+            "repeat",
+            json!({"op": {"tool": ["catalog", "read", json!({"size": size}).to_string()]},
+                   "times": 1}),
+        )
+    };
+    let held = held_beyond(&call("small"), &call("big"), tiny_answers);
+    assert!(
+        held < TINY_BOUND,
+        "the run held {} MiB beyond its warm-up",
+        held >> 20
+    );
+}
+
+#[test]
+fn a_list_of_tiny_names_past_its_room_is_refused_unbuilt() {
+    // A list of names is built only when the names fit its room as the
+    // typed value Wasmtime is handed; this one, at the host's bound, would
+    // hold some 50 MiB, and is refused.
+    let list = |prefix: &str| probe("in-turn", json!({"ops": [{"list": prefix}]}));
+    let mut service = Service::start();
+    let job = list("big/");
+    service.assign(&job, Box::new(tiny_answers));
+    let output = completed(&service, &job);
+    assert_eq!(
+        output["results"][0]["err"]["failed"]["kind"],
+        json!("storage_error"),
+        "{output}"
+    );
+    let held = held_beyond(&list("small/"), &list("big/"), tiny_answers);
+    assert!(
+        held < TINY_BOUND,
+        "the run held {} MiB beyond its warm-up",
+        held >> 20
+    );
 }

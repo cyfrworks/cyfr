@@ -36,16 +36,28 @@
 //! time the posts ahead of it take to retire, and each of those is bounded
 //! by its own timeout.
 //!
+//! **Openings.** An answer that arrives at its import waits for the run's
+//! one opening (`crate::attempt`'s lock, held from its arrival until its
+//! typed value is handed to Wasmtime, never while a post waits for its
+//! answer): its sealed text is opened, let go, and its value read, a large
+//! answer's as raw text (`crate::host::Op::large`). A post's room is its
+//! answer's class's ceiling: the sealed text while it waits for its turn,
+//! then the typed value. What one opening holds beyond that, the opened
+//! text of an answer at the largest ceiling, is one fixed term of the run
+//! (`OPENING_BYTES`).
+//!
 //! **The derivation.** One crossing in progress, the typed lift of an
 //! import's arguments before its first poll can refuse it, is at most
 //! `CROSSING_BYTES`: the largest body a pinned request carries, and its
 //! head at twice its fuel (a lift of tiny elements holds about twice what
 //! it is charged, from the allocator). The run's host budget is
 //! `HOST_BUDGET_BYTES`, and what its posts may reserve together is the
-//! budget less one crossing (`RESERVE_BYTES`). The start phase (the input,
-//! its built arguments, their copy and a decode) and the end phase (the
-//! result's lift and its encoding) each stay within the budget, since no
-//! post is admitted before the first or after the export returns.
+//! budget less one crossing and one opening (`RESERVE_BYTES`): raising the
+//! budget by `OPENING_BYTES` gives the posts the share of a budget with no
+//! opening term. The start phase (the input, its built arguments, their
+//! copy and a decode) and the end phase (the result's lift and its
+//! encoding) each stay within the budget, since no post is admitted before
+//! the first or after the export returns.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -87,27 +99,34 @@ pub const CROSSING_BYTES: u64 = BODY_BYTES + 2 * HEAD_BYTES;
 /// The run's host budget.
 pub const HOST_BUDGET_BYTES: u64 = 24 * 1024 * 1024;
 
-/// What a run's admitted posts may reserve together: the budget less one
-/// crossing in progress.
-pub const RESERVE_BYTES: u64 = HOST_BUDGET_BYTES - CROSSING_BYTES;
-
-/// The ceiling of a host answer's value once opened: a storage read's, a
-/// list's or a tool's (`crate::relay::MAX_BODY_BYTES`).
+/// The ceiling of a large answer's sealed text: a storage operation's or a
+/// tool's (`crate::relay::MAX_BODY_BYTES`, the host answer's bound).
 pub const LARGE_ANSWER_BYTES: u64 = relay::MAX_BODY_BYTES as u64;
 
+/// What one opening holds beyond its post's room: the opened text of an
+/// answer at the largest ceiling, its sealed text being base64url, a third
+/// more.
+pub const OPENING_BYTES: u64 = LARGE_ANSWER_BYTES / 4 * 3;
+
+/// What a run's admitted posts may reserve together: the budget less one
+/// crossing and one opening in progress.
+pub const RESERVE_BYTES: u64 = HOST_BUDGET_BYTES - CROSSING_BYTES - OPENING_BYTES;
+
 /// The ceiling of a child's answer: its admission (its call document at a
-/// host call's bound) or its output (a close's room), one after the other.
+/// host call's bound) or its output (a close's room), one after the other,
+/// each read whole.
 pub const CHILD_ANSWER_BYTES: u64 = crate::host::MAX_BODY_BYTES as u64 + 64 * 1024;
 
-/// The ceiling of any other host answer: a pin, a token, a question, a
-/// write's or an emit's acknowledgement.
-pub const SMALL_ANSWER_BYTES: u64 = 64 * 1024;
-
-/// A host call's answer room for an answer of `ceiling` bytes: the answer
-/// as it is opened, and its reading, held together for a moment.
-pub const fn answer_room(ceiling: u64) -> u64 {
-    2 * ceiling
+/// What a listed name holds as the typed value Wasmtime is handed: its
+/// `String` and its text in an allocation of at least 32 bytes. A list of
+/// names past its room is refused, never built.
+pub const fn name_bytes(text: u64) -> u64 {
+    24 + if text + 8 > 32 { text + 8 } else { 32 }
 }
+
+/// The ceiling of any other host answer: a pin, a token, a question, an
+/// emit's acknowledgement.
+pub const SMALL_ANSWER_BYTES: u64 = 64 * 1024;
 
 /// A host call's argument room: what was lifted, and six times the JSON
 /// text of its args, which together hold no more than that: the args, the

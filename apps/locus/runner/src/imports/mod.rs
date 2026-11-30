@@ -119,6 +119,9 @@ pub struct Run {
     pub hops: std::sync::Mutex<std::collections::VecDeque<http::Hop>>,
     /// The run's events, one batch in flight.
     pub events: events::Queue,
+    /// The run's one opening: an answer that arrives at its import is
+    /// opened and read under it, one at a time (`crate::budget`).
+    pub opening: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Run {
@@ -128,17 +131,27 @@ impl Run {
     pub fn ticket(&self, fetch: bool, argument: u64) -> Result<Ticket, Error> {
         let permit = self.budget.permit(fetch).map_err(refused_by)?;
         let room = self.budget.room(argument).map_err(refused_by)?;
-        Ok(Ticket { permit, room })
+        Ok(Ticket {
+            permit,
+            room,
+            opening: self.opening.clone(),
+        })
     }
 }
 
 /// One post's permit and room, shared by the import that took them and
-/// the relay entry its post sits in.
+/// the relay entry its post sits in, and the run's opening its answer
+/// waits for.
 #[derive(Clone)]
 pub struct Ticket {
     pub permit: Arc<Permit>,
     pub room: Arc<Room>,
+    pub opening: Arc<tokio::sync::Mutex<()>>,
 }
+
+/// An answer's turn at its run's opening, held until its typed value is
+/// handed to Wasmtime: the import keeps it to its return.
+pub type Opening = Option<tokio::sync::OwnedMutexGuard<()>>;
 
 impl Ticket {
     /// Wait in the run's line for the answer's `bytes`: refused when they

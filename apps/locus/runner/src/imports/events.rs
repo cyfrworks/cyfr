@@ -77,8 +77,7 @@ fn queued(
             words::EVENT_TOO_LARGE.to_owned(),
         ));
     }
-    let room = budget::call_room(event.len() as u64, text as u64)
-        + budget::answer_room(budget::SMALL_ANSWER_BYTES);
+    let room = budget::call_room(event.len() as u64, text as u64) + budget::SMALL_ANSWER_BYTES;
     let ticket = run.ticket(false, room)?;
     let (reply, answered) = tokio::sync::oneshot::channel();
     run.events.push(
@@ -193,7 +192,7 @@ async fn post(host: &Host, batch: Vec<Queued>) {
         })
         .collect();
     let tickets: Vec<Ticket> = batch.iter().map(|queued| queued.ticket.clone()).collect();
-    let outcome = host
+    let (outcome, _opening) = host
         .post_batch(
             "push_deltas",
             args([("deltas", Value::Array(deltas))]),
