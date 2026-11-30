@@ -36,7 +36,7 @@ other statement, two statements joined, a clause it does not read, is
 
 The binary is checked in; rebuild whenever `src/lib.rs` or `Cargo.lock`
 changes, or the `catalyst` world it is built against (`wit/catalyst`,
-`Prima.CargoToml`'s catalyst scaffold), and record the digests the build
+the canonical `Cargo.toml`, `Prima.CargoToml`), and record the digests the build
 prints below.
 
 ```sh
@@ -46,14 +46,13 @@ tests/wasm/question_probe/build.sh --check  # build and compare
 
 `build.sh` runs `apps/cyfr/test/support/test_wasm/build-fixture.sh`, the
 suites' one recipe for a Rust fixture, which
-lays the crate out with the canonical catalyst `Cargo.toml`
-(`Prima.CargoToml.template(:catalyst)`) and the catalyst world's WIT, and
+lays the crate out with the canonical `Cargo.toml` (`Prima.CargoToml.template()`) and the catalyst world's WIT, and
 is the one pin of the toolchain.
 
 ## Digests
 
 ```
-src/lib.rs          sha256:3aefab417cab1ecf83c694599c8c32c9ae9f9179c0e0f626ad55e7ef6d714d46
-Cargo.lock          sha256:695ceaa15daafe0e307ee5bb4497e044c8bcae806665f8923f015b8b86c6a1b2
-question_probe.wasm sha256:cbe4c4beba99c2c8b491574794ac253fcb5fc64434a5d544b949cc489e956888
+src/lib.rs          sha256:47a6ab7676eefe361b1d437cb5cedbbf1259b51d17f0f0e7fec2aba320befd49
+Cargo.lock          sha256:ffbbca29e41fa0f156304471e038055c13740c2e9b3d9dbdcded59be5d168054
+question_probe.wasm sha256:24733ad42020a0a6d9f986800c80e7fde3dae5283d6f4914640ad0683dd1c0b6
 ```

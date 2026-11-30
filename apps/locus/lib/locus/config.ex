@@ -73,7 +73,7 @@ defmodule Locus.Config do
   # so a build that exhausts its budget ends here as timed out.
   @default_timeout_ms 270_000
 
-  # A `cargo component build` or npm bundle occupies a CPU core and hundreds
+  # A `cargo build` or npm bundle occupies a CPU core and hundreds
   # of MB for minutes, so a builder accepts a couple at once.
   @defaults [
     bind: {0, 0, 0, 0},

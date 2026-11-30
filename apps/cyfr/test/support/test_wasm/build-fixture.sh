@@ -4,10 +4,10 @@
 #
 # Build a Rust test fixture, NAME.wasm in OUT_DIR, from OUT_DIR's
 # src/lib.rs and Cargo.lock: the crate is laid out in a scratch directory
-# with the canonical WIT_KIND Cargo.toml (`Prima.CargoToml`) and that
-# world's WIT (`wit/WIT_KIND`), built `--locked`, and the scratch directory
-# and the Cargo home are remapped out of the paths rustc embeds, so the
-# bytes carry nothing of where they were built.
+# with the canonical Cargo.toml (`Prima.CargoToml`) and the WIT_KIND
+# world's WIT (`wit/WIT_KIND`), built with plain Cargo `--locked`, and the
+# scratch directory and the Cargo home are remapped out of the paths rustc
+# embeds, so the bytes carry nothing of where they were built.
 #
 # Usage, from anywhere in the repository; each fixture's build.sh calls it
 # with its own NAME, WIT_KIND and directory:
@@ -25,7 +25,6 @@
 set -euo pipefail
 
 rustc_version=1.93.0
-cargo_component_version=0.21.1
 target=wasm32-wasip2
 
 usage() { echo "usage: $0 NAME WIT_KIND OUT_DIR [--check]" >&2; exit 2; }
@@ -33,8 +32,7 @@ usage() { echo "usage: $0 NAME WIT_KIND OUT_DIR [--check]" >&2; exit 2; }
 [ "$#" -eq 3 ] || [ "$#" -eq 4 ] || usage
 name=$1
 kind=$2
-# The kind is spliced into the Elixir below and the name into a path, so
-# each is a bare word.
+# The kind and the name are spliced into paths, so each is a bare word.
 [[ "$name" =~ ^[a-z_]+$ && "$kind" =~ ^[a-z]+$ ]] || usage
 case "${4:-}" in
   --check | "") ;;
@@ -47,10 +45,7 @@ case "$(rustc --version 2>/dev/null)" in
   "rustc $rustc_version "*) ;;
   *) refuse "rustc $rustc_version" ;;
 esac
-case "$(cargo component --version 2>/dev/null)" in
-  "cargo-component"*" $cargo_component_version" | "cargo-component"*" $cargo_component_version "*) ;;
-  *) refuse "cargo-component $cargo_component_version" ;;
-esac
+command -v cargo >/dev/null || refuse "cargo"
 [ -d "$(rustc --print sysroot)/lib/rustlib/$target" ] || refuse "rustc's $target target"
 
 cargo_home="$(cd "${CARGO_HOME:-$HOME/.cargo}" 2>/dev/null && pwd -P)" ||
@@ -73,10 +68,10 @@ cp "$out/Cargo.lock" "$work/Cargo.lock"
 cp -R "$root/wit/$kind" "$work/wit"
 
 (cd "$root" && CARGO_TOML="$work/Cargo.toml" MIX_ENV=test mix run --no-start -e \
-  "File.write!(System.fetch_env!(\"CARGO_TOML\"), Prima.CargoToml.template(:$kind))" >&2)
+  "File.write!(System.fetch_env!(\"CARGO_TOML\"), Prima.CargoToml.template())" >&2)
 
 (cd "$work" && RUSTFLAGS="--remap-path-prefix=$work=/${name//_/-} --remap-path-prefix=$cargo_home=/cargo" \
-  cargo component build --release --target "$target" --locked >&2)
+  cargo build --release --target "$target" --locked >&2)
 
 built="$work/target/$target/release/cyfr_component.wasm"
 digest() { shasum -a 256 "$1" | cut -d' ' -f1; }

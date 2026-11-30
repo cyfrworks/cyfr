@@ -19,8 +19,6 @@ defmodule PrismWeb.Nav do
   the router serves.
   """
 
-  alias Prism.Labels
-
   @type item :: %{
           key: String.t(),
           label: String.t(),
@@ -50,7 +48,7 @@ defmodule PrismWeb.Nav do
     },
     %{
       key: "executions",
-      label: :executions,
+      label: "Executions",
       path: "/executions",
       icon: "cube",
       section: :observability,
@@ -74,7 +72,7 @@ defmodule PrismWeb.Nav do
     },
     %{
       key: "components",
-      label: :components,
+      label: "Components",
       path: "/components",
       icon: "cube",
       section: :components,
@@ -172,19 +170,19 @@ defmodule PrismWeb.Nav do
     {:other, "Other"}
   ]
 
-  @doc "The pages a mode offers, in that mode's order, labels resolved."
+  @doc "The pages a mode offers, in that mode's order."
   @spec items(String.t()) :: [item()]
   def items(mode) do
-    mode = Labels.mode(mode)
+    mode = Prism.Mode.mode(mode)
 
     case mode do
       "lite" ->
         for key <- @lite_order,
             item = Enum.find(@items, &(&1.key == key)),
-            do: resolve(item, mode)
+            do: item
 
       _ ->
-        for item <- @items, mode in item.modes, do: resolve(item, mode)
+        for item <- @items, mode in item.modes, do: item
     end
   end
 
@@ -194,7 +192,7 @@ defmodule PrismWeb.Nav do
   """
   @spec sections(String.t()) :: [{String.t() | nil, [item()]}]
   def sections(mode) do
-    case Labels.mode(mode) do
+    case Prism.Mode.mode(mode) do
       "lite" ->
         [{nil, items("lite")}]
 
@@ -259,9 +257,4 @@ defmodule PrismWeb.Nav do
   # name, so the page it forwards to is the target, never the stub.
   defp redirect_stub?(live) when is_atom(live),
     do: live |> Atom.to_string() |> String.ends_with?("RedirectLive")
-
-  defp resolve(%{label: noun} = item, mode) when is_atom(noun),
-    do: resolve(%{item | label: Labels.label(noun, mode)}, mode)
-
-  defp resolve(item, _mode), do: item
 end

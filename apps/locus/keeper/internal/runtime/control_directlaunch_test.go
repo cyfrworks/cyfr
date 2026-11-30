@@ -144,19 +144,28 @@ func TestTheTestControlReadsRunnersRetiresTheBusyAndAwaitsReports(t *testing.T) 
 	a := r.attempt(component(t, "echo.wasm"))
 	h := r.running(a)
 	addr := strings.TrimPrefix(r.url, "http://")
-	got := postTo(t, addr, ControlPrefix+"runners")
+	type listedRunner struct {
+		ID          string  `json:"id"`
+		State       string  `json:"state"`
+		PID         int     `json:"pid"`
+		Athanor     *string `json:"athanor"`
+		ExecutionID *string `json:"execution_id"`
+	}
+	var got answered
 	var runners struct {
-		Ok []struct {
-			ID          string  `json:"id"`
-			State       string  `json:"state"`
-			PID         int     `json:"pid"`
-			Athanor     *string `json:"athanor"`
-			ExecutionID *string `json:"execution_id"`
-		} `json:"ok"`
+		Ok []listedRunner `json:"ok"`
 	}
-	if got.status != 200 || json.Unmarshal([]byte(got.body), &runners) != nil {
-		t.Fatalf("runners was answered %+v", got)
-	}
+	// A runner's pid is listed once its handle has read the keeper's
+	// spawned event, which may come after the pool made it busy: until
+	// then the control lists it 0, as the vector says.
+	r.waitUntil("the busy runner's pid", func() bool {
+		got = postTo(t, addr, ControlPrefix+"runners")
+		runners.Ok = nil
+		if got.status != 200 || json.Unmarshal([]byte(got.body), &runners) != nil {
+			t.Fatalf("runners was answered %+v", got)
+		}
+		return slices.ContainsFunc(runners.Ok, func(p listedRunner) bool { return p.State == "busy" && p.PID > 0 })
+	})
 	busy := 0
 	for _, p := range runners.Ok {
 		if p.State == "busy" {

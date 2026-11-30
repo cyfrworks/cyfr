@@ -148,11 +148,11 @@
         },
         "rust": {
           "available": true,
-          "command": "cargo-component",
-          "description": "Rust -> WASM Component Model (cargo-component)"
+          "command": "cargo",
+          "description": "Rust -> WASM Component Model (cargo)"
         }
       },
-      "body": "{\"toolchains\":{\"javascript\":{\"available\":false,\"command\":\"npm\",\"description\":\"JavaScript/React -> static bundle (npm + Vite)\"},\"rust\":{\"available\":true,\"command\":\"cargo-component\",\"description\":\"Rust -> WASM Component Model (cargo-component)\"}},\"type\":\"health\",\"version\":4}"
+      "body": "{\"toolchains\":{\"javascript\":{\"available\":false,\"command\":\"npm\",\"description\":\"JavaScript/React -> static bundle (npm + Vite)\"},\"rust\":{\"available\":true,\"command\":\"cargo\",\"description\":\"Rust -> WASM Component Model (cargo)\"}},\"type\":\"health\",\"version\":4}"
     },
     "refusals": [
       {
@@ -834,22 +834,22 @@
       "name": "refusal_mismatch_client_zero"
     },
     {
-      "body": "{\"toolchains\":{\"javascript\":{\"available\":false,\"command\":\"npm\",\"description\":\"JavaScript/React -> static bundle (npm + Vite)\"},\"rust\":{\"available\":true,\"command\":\"cargo-component\",\"description\":\"Rust -> WASM Component Model (cargo-component)\"}},\"type\":\"health\",\"uptime\":1,\"version\":4}",
+      "body": "{\"toolchains\":{\"javascript\":{\"available\":false,\"command\":\"npm\",\"description\":\"JavaScript/React -> static bundle (npm + Vite)\"},\"rust\":{\"available\":true,\"command\":\"cargo\",\"description\":\"Rust -> WASM Component Model (cargo)\"}},\"type\":\"health\",\"uptime\":1,\"version\":4}",
       "error": "unknown_field",
       "name": "health_unknown_field"
     },
     {
-      "body": "{\"toolchains\":{\"rust\":{\"available\":true,\"command\":\"cargo-component\",\"description\":\"Rust -> WASM Component Model (cargo-component)\"}},\"type\":\"health\",\"version\":4}",
+      "body": "{\"toolchains\":{\"rust\":{\"available\":true,\"command\":\"cargo\",\"description\":\"Rust -> WASM Component Model (cargo)\"}},\"type\":\"health\",\"version\":4}",
       "error": "missing_field",
       "name": "health_missing_toolchain"
     },
     {
-      "body": "{\"toolchains\":{\"javascript\":{\"available\":false,\"command\":\"npm\",\"description\":\"JavaScript/React -> static bundle (npm + Vite)\"},\"rust\":{\"available\":\"yes\",\"command\":\"cargo-component\",\"description\":\"Rust -> WASM Component Model (cargo-component)\"}},\"type\":\"health\",\"version\":4}",
+      "body": "{\"toolchains\":{\"javascript\":{\"available\":false,\"command\":\"npm\",\"description\":\"JavaScript/React -> static bundle (npm + Vite)\"},\"rust\":{\"available\":\"yes\",\"command\":\"cargo\",\"description\":\"Rust -> WASM Component Model (cargo)\"}},\"type\":\"health\",\"version\":4}",
       "error": "invalid_field",
       "name": "health_toolchain_available_not_boolean"
     },
     {
-      "body": "{\"release\":\"0.6.0\",\"toolchains\":{\"javascript\":{\"available\":false,\"command\":\"npm\",\"description\":\"JavaScript/React -> static bundle (npm + Vite)\"},\"rust\":{\"available\":true,\"command\":\"cargo-component\",\"description\":\"Rust -> WASM Component Model (cargo-component)\"}},\"type\":\"health\",\"version\":4}",
+      "body": "{\"release\":\"0.6.0\",\"toolchains\":{\"javascript\":{\"available\":false,\"command\":\"npm\",\"description\":\"JavaScript/React -> static bundle (npm + Vite)\"},\"rust\":{\"available\":true,\"command\":\"cargo\",\"description\":\"Rust -> WASM Component Model (cargo)\"}},\"type\":\"health\",\"version\":4}",
       "error": "unknown_field",
       "name": "health_with_release"
     },

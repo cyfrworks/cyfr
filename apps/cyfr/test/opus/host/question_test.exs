@@ -79,7 +79,6 @@ defmodule Opus.Host.QuestionTest do
 
     assert shown_rust == source
     assert section =~ "import cyfr:question/ask@0.1.0;"
-    assert section =~ ~s("cyfr:question" = { path = "wit/deps/cyfr-question" })
   end
 
   test "only the catalyst world imports the package" do
@@ -91,11 +90,6 @@ defmodule Opus.Host.QuestionTest do
     assert worlds["catalyst"] =~ "import cyfr:question/ask@0.1.0;"
     refute worlds["reagent"] =~ "cyfr:question"
     refute worlds["formula"] =~ "cyfr:question"
-
-    assert Prima.CargoToml.template(:catalyst) =~
-             ~s("cyfr:question" = { path = "wit/deps/cyfr-question" })
-
-    refute Prima.CargoToml.template(:reagent) =~ "cyfr:question"
   end
 
   test "args that do not read are lost, and a wait past the longest one is lost", %{ctx: ctx} do

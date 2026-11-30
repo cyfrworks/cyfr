@@ -17,7 +17,7 @@ defmodule Cyfr.Integration.Locus.CompileLockTest do
   alias Compendium.ComponentPath
   alias Cyfr.Test.LocusService
 
-  @moduletag :requires_cargo_component
+  @moduletag :requires_rust
   # Each real build starts with a fresh Cargo home: a cold registry download
   # can outlast the repo's ownership timeout while this test holds its connection.
   @timeout_ms 900_000
@@ -26,13 +26,12 @@ defmodule Cyfr.Integration.Locus.CompileLockTest do
   @reference "reagent:local.locker:0.1.0"
   @src ComponentPath.version_dir("reagent", "local", "locker", "0.1.0") ++ ["src"]
   @lib_rs """
-  #[allow(warnings)]
-  mod bindings;
+  wit_bindgen::generate!({ path: "wit", world: "reagent" });
 
-  use bindings::exports::cyfr::reagent::compute::Guest;
+  use exports::cyfr::reagent::compute::Guest;
 
   struct Locker;
-  bindings::export!(Locker with_types_in bindings);
+  export!(Locker);
 
   impl Guest for Locker {
       fn compute(input: String) -> String {
@@ -78,7 +77,7 @@ defmodule Cyfr.Integration.Locus.CompileLockTest do
 
     assert {:ok, %{status: "compiled"}} = compile(ctx)
     assert {:ok, first_lock} = Arca.get(Sanctum.Context.actor(ctx), @src ++ ["Cargo.lock"])
-    assert first_lock =~ ~s(name = "wit-bindgen-rt")
+    assert first_lock =~ ~s(name = "wit-bindgen"\nversion = "0.63.0"\n)
     refute first_lock =~ ~s(name = "smallvec")
 
     {:ok, cargo_toml} = Arca.get(Sanctum.Context.actor(ctx), @src ++ ["Cargo.toml"])

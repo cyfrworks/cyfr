@@ -23,12 +23,12 @@ defmodule PrismWeb.TopbarLive do
   | Rate        | mcp_log/stats          | bus:requests          |
   | Schedules   | schedule/list          | bus:schedule_runs     |
   | Builds      | telemetry-only         | bus:builds            |
-  | Apps        | telemetry-only         | bus:tinctures         |
+  | Tinctures   | telemetry-only         | bus:tinctures         |
   | User        | the session            |                         |
 
   A turn's root announces no execution, so Executions is read again when
   the person's list of threads (`Cyfr.Bus.threads/2`) tells a post or a
-  turn's end. Builds and Apps hide entirely when there's nothing to show,
+  turn's end. Builds and Tinctures hide entirely when there's nothing to show,
   so the bar stays compact in normal operation. `lite` shows none of them.
   """
 
@@ -54,7 +54,7 @@ defmodule PrismWeb.TopbarLive do
   @impl true
   def mount(_params, session, socket) do
     ctx = socket.assigns.context
-    ui_mode = Prism.Labels.mode(session["ui_mode"], ctx)
+    ui_mode = Prism.Mode.mode(session["ui_mode"], ctx)
 
     if connected?(socket) do
       if ctx.platform_admin,
@@ -221,8 +221,8 @@ defmodule PrismWeb.TopbarLive do
     {:noreply, socket}
   end
 
-  # A recent app call's row names the app as a person does, by its name;
-  # a call that names no app shows its request.
+  # A recent tincture call's row names the tincture as a person does, by
+  # its name; a call that names no tincture shows its request.
   defp app_name(call) do
     ref = call.tincture_ref || call.reference
 
@@ -446,7 +446,7 @@ defmodule PrismWeb.TopbarLive do
   defp source_class("schedule"), do: "bg-amber-900/30 text-amber-300"
   defp source_class(_), do: "bg-blue-900/30 text-blue-300"
 
-  defp source_label("tincture"), do: "App"
+  defp source_label("tincture"), do: "Tincture"
   defp source_label("schedule"), do: "Cron"
   defp source_label(_), do: "MCP"
 
@@ -596,11 +596,11 @@ defmodule PrismWeb.TopbarLive do
             name="tinctures"
             open={@open_popover == "tinctures"}
             label={@tincture_text}
-            title={"Apps run recently: #{@tincture_text}"}
+            title={"Tinctures run recently: #{@tincture_text}"}
             icon="palette"
           >
             <:popover>
-              <h4 class="text-xs font-medium text-gray-400 mb-2">Recent app calls</h4>
+              <h4 class="text-xs font-medium text-gray-400 mb-2">Recent tincture calls</h4>
               <ul class="space-y-1 text-sm">
                 <%= for t <- @recent_tinctures do %>
                   <li class="flex items-center gap-2">

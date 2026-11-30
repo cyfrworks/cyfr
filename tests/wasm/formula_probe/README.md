@@ -28,7 +28,7 @@ The functions are `call`, `spawn`, `await`, `await-all`, `await-any`,
 
 The binary is checked in; rebuild whenever `src/lib.rs` or `Cargo.lock`
 changes, or the `formula` world it is built against (`wit/formula`,
-`Prima.CargoToml`'s formula scaffold), and record the digests the build
+the canonical `Cargo.toml`, `Prima.CargoToml`), and record the digests the build
 prints below.
 
 ```sh
@@ -38,13 +38,13 @@ tests/wasm/formula_probe/build.sh --check  # build and compare
 
 `build.sh` runs `apps/cyfr/test/support/test_wasm/build-fixture.sh`, the
 suites' one recipe for a Rust fixture, which lays the crate out with the
-canonical formula `Cargo.toml` (`Prima.CargoToml.template(:formula)`) and
+canonical `Cargo.toml` (`Prima.CargoToml.template()`) and
 the formula world's WIT, and is the one pin of the toolchain.
 
 ## Digests
 
 ```
-src/lib.rs         sha256:f79d41d4531c84d6fee068dfd6b8567acd99059ded1f7e503fce142baddce11a
-Cargo.lock         sha256:695ceaa15daafe0e307ee5bb4497e044c8bcae806665f8923f015b8b86c6a1b2
-formula_probe.wasm sha256:2fb26932b56435e3e4fa35cbff7890c13f8fec56232599661aabdd87dc0cd958
+src/lib.rs         sha256:52ff74f29c4e4899ba1ab8002b748a1938e794cbc0f4b0faa83bc008d90c7cc9
+Cargo.lock         sha256:ffbbca29e41fa0f156304471e038055c13740c2e9b3d9dbdcded59be5d168054
+formula_probe.wasm sha256:0ce86a5ad63dedee78a905382c8d892bb468dbf792fc599182724af67ca4fd78
 ```
