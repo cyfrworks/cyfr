@@ -590,6 +590,45 @@ defmodule Opus.Programs.DiskRemovalTest do
     end
   end
 
+  describe "the transcript cleanups owed when the removal is asked go with it" do
+    test "so after an allow one cleanup tick opens no old program on the new disk",
+         %{admin: admin, mira: mira, athanor: athanor, fake: fake} do
+      {actor, _thread} = kept_session!(mira, "1b0c3b1e-2f43-4c5e-9d8a-1f6e2a7c9b30")
+      {:ok, row} = Arca.McpServerStorage.get(actor, "claude")
+
+      # Forgotten as a reset of the program's folder forgets it, which owes
+      # its transcript's cleanup.
+      assert {:ok, [_owed]} = Arca.ThreadStorage.forget_sessions(actor, row.id)
+      deny!(mira)
+      assert {:ok, %{disk: "removed"}} = confirmed_removal(admin, mira.id)
+      assert {:ok, _} = Users.allow(mira)
+
+      Scripted.refuse_once(fake, "open", "unavailable")
+      assert {:ok, %{}} = Opus.Brain.Cleanup.drain(athanor)
+      refute_received {:session, "open", _message, _fields}
+    end
+
+    test "and one owed since stays owed", %{admin: admin, mira: mira, fake: fake} do
+      deny!(mira)
+      Scripted.hold(fake, "remove_disk", 10_000)
+      removal = Task.async(fn -> confirmed_removal(admin, mira.id) end)
+      assert_receive {:held, "remove_disk", responder}, 5_000
+
+      {:ok, _} = Users.allow(mira)
+      {actor, _thread} = kept_session!(mira, "2c1d4c2f-3054-4d6f-8e9b-2a7f3b8d0c41", "claude-new")
+      {:ok, row} = Arca.McpServerStorage.get(actor, "claude-new")
+      assert {:ok, [_owed]} = Arca.ThreadStorage.forget_sessions(actor, row.id)
+      send(responder, :go)
+
+      assert {:ok, %{disk: "removed"}} = Task.await(removal)
+
+      assert {:ok, [%{snapshot: %{"row_id" => owed_for}}]} =
+               Arca.Outbox.pending(actor, Opus.Brain.Cleanup.consumer(), "brain_forget")
+
+      assert owed_for == row.id
+    end
+  end
+
   describe "an answer that did not come is unknown, never done and never failed" do
     defp unknown!(result, who) do
       assert {:error, {:uncertain, sentence} = reason} = result

@@ -301,7 +301,7 @@ defmodule Opus.Programs do
 
   What in this CYFR points at the disk is fixed as the removal is asked
   (`pointers/1`): each thread's saved brain session of each of the
-  athanor's program rows. On `:removed`, `:removing` and `:unanswered`
+  athanor's program rows, and each transcript cleanup owed for one. On `:removed`, `:removing` and `:unanswered`
   those, and only those, are cleared (`clear_pointers/2`) by the box,
   which hears the answer, so a caller that stops waiting leaves none
   resuming onto a disk that may be gone, and a session saved since, the
@@ -443,16 +443,19 @@ defmodule Opus.Programs do
 
   # What in this CYFR points at the athanor's disk as its removal is
   # asked: each thread's saved brain session of each of its program rows
-  # (`Arca.ThreadStorage.saved_sessions/2`). Fixed here, so the clearing
-  # clears these and nothing saved since; `:unread` where the store did
-  # not answer, which clears nothing.
+  # (`Arca.ThreadStorage.saved_sessions/2`), and each cleanup of a
+  # transcript owed for one (`Opus.Brain.Cleanup.owed/2`), which would
+  # open its program on whatever disk the person has next. Fixed here, so
+  # the clearing clears these and nothing saved or owed since; `:unread`
+  # where the store did not answer, which clears nothing.
   defp pointers(athanor_id) do
     actor = Prima.Actor.in_athanor(athanor_id)
 
     with {:ok, rows} <- Arca.McpServerStorage.list(actor),
-         {:ok, sessions} <-
-           Arca.ThreadStorage.saved_sessions(actor, program_ids(rows)) do
-      {:ok, %{sessions: sessions}}
+         ids = program_ids(rows),
+         {:ok, sessions} <- Arca.ThreadStorage.saved_sessions(actor, ids),
+         {:ok, cleanups} <- Opus.Brain.Cleanup.owed(athanor_id, ids) do
+      {:ok, %{sessions: sessions, cleanups: cleanups}}
     else
       _unread -> :unread
     end
@@ -464,14 +467,18 @@ defmodule Opus.Programs do
   # Clear what pointed at the athanor's disk as its removal was asked
   # (`pointers/1`), once the disk is removed or may be: each of those
   # sessions while its thread still holds it
-  # (`Arca.ThreadStorage.clear_sessions/2`), and no program asked to
-  # remove a transcript the disk took. `Opus.Programs.Box` runs it when
-  # it hears the answer, and a caller whose box ended before then.
+  # (`Arca.ThreadStorage.clear_sessions/2`), no program asked to remove a
+  # transcript the disk took, and each of those cleanups settled as the
+  # removal's (`Opus.Brain.Cleanup.gone/2`). `Opus.Programs.Box` runs it
+  # when it hears the answer, and a caller whose box ended before then.
   @spec clear_pointers(String.t(), {:ok, map()} | :unread) :: :forgotten | :unforgotten
-  def clear_pointers(athanor_id, {:ok, %{sessions: sessions}}) do
-    case Arca.ThreadStorage.clear_sessions(Prima.Actor.in_athanor(athanor_id), sessions) do
-      {:ok, _cleared} -> :forgotten
-      {:error, _unanswered} -> :unforgotten
+  def clear_pointers(athanor_id, {:ok, %{sessions: sessions, cleanups: cleanups}}) do
+    with {:ok, _cleared} <-
+           Arca.ThreadStorage.clear_sessions(Prima.Actor.in_athanor(athanor_id), sessions),
+         :ok <- Opus.Brain.Cleanup.gone(athanor_id, cleanups) do
+      :forgotten
+    else
+      {:error, _unsettled} -> :unforgotten
     end
   end
 
