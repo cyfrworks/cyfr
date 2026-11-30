@@ -126,8 +126,10 @@ defmodule Opus.Attempt do
   parent's end, which settles it in its own transaction
   (`Arca.Execution.settle_descendants!/2`). The attempt owns what follows
   for itself: whoever ended the row tells it (`stop_ended/1`), and its own
-  check reads its row each second, so a closer that died after its commit
-  leaves nothing held. One path decides, however the attempt hears. It
+  check reads its row each second and acts at the second reading that
+  finds it ended, so a closer that died after its commit leaves nothing
+  held, and one that lives, which stops what waits on the run before it
+  tells the attempt, is never overtaken. One path decides, however the attempt hears. It
   asks its worker service to kill what runs the run (`c:Prima.WorkerAPI.kill/1`),
   once, unless the run is still queued or never took its slot, and counts
   a kill that found a runner against the athanor (`note_unreaped/2`); it
@@ -261,6 +263,7 @@ defmodule Opus.Attempt do
                 roster: [],
                 held_invoke: nil,
                 runner_killed: false,
+                ended_seen: false,
                 secrets: %{},
                 disclosed: false,
                 tokens: [],
@@ -1111,11 +1114,18 @@ defmodule Opus.Attempt do
   defp answer_waiter(state), do: state
 
   # The check each second reads the attempt's own row, which only another's
-  # write ends while the attempt lives; a runner it killed is waited for.
+  # write ends while the attempt lives, and acts at the second reading that
+  # finds it ended: a closer that is alive tells the attempt itself, once
+  # it has stopped what waits on the run, and the check is for a closer
+  # that is gone. A runner it killed is waited for.
   defp checked(%__MODULE__{runner_killed: :killed} = state), do: {:noreply, state}
 
   defp checked(state) do
-    if own_row_ended?(state), do: row_ended(state), else: {:noreply, state}
+    cond do
+      not own_row_ended?(state) -> {:noreply, state}
+      state.ended_seen -> row_ended(state)
+      true -> {:noreply, %{state | ended_seen: true}}
+    end
   end
 
   defp own_row_ended?(state) do

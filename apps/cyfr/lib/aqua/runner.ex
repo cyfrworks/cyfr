@@ -408,25 +408,43 @@ defmodule Aqua.Runner do
   Stop what still runs of turns storage cancelled with their thread, as
   a crew thread's retirement (`Aqua.Tape.retire/2`) or a room's deletion
   (`Aqua.Tape.delete_thread/2`) answers them: `%{turn_id, thread_id,
-  steps}`. The thread's runner on this boot aborts each through the path
-  a cancel takes for an ended turn — its loop and every worker under it,
-  then each dispatched step's child execution and catalog handler
-  (`Aqua.Loop.abort_ended/4`) — and stops once its thread is gone. A turn
-  a peer member holds was taken from it by the cancellation's fence and
-  released claim, as a takeover takes one.
+  steps, settled}`. The thread's runner on this boot aborts each through
+  the path a cancel takes for an ended turn — its loop and every worker
+  under it, then each dispatched step's child execution and catalog
+  handler (`Aqua.Loop.abort_ended/4`) — and stops once its thread is gone.
+  A turn a peer member holds was taken from it by the cancellation's
+  fence and released claim, as a takeover takes one. Then the
+  descendants each turn's end settled are stopped
+  (`Opus.descendants_settled/1`): after the runtime that waits on them, so
+  nothing their end wakes is stopped in the middle of what it does.
   """
-  @spec stop_cancelled([%{turn_id: String.t(), thread_id: String.t(), steps: [map()]}]) ::
+  @spec stop_cancelled([
+          %{
+            :turn_id => String.t(),
+            :thread_id => String.t(),
+            :steps => [map()],
+            optional(:settled) => [map()],
+            optional(atom()) => term()
+          }
+        ]) ::
           :ok | {:error, term()}
   def stop_cancelled(cancelled) when is_list(cancelled) do
-    cancelled
-    |> Enum.group_by(& &1.thread_id)
-    |> Enum.reduce(:ok, fn {thread_id, entries}, result ->
-      stopped =
-        if pid = whereis(thread_id), do: safe_call(pid, {:stop_cancelled, entries}), else: :ok
+    stopped =
+      cancelled
+      |> Enum.group_by(& &1.thread_id)
+      |> Enum.reduce(:ok, fn {thread_id, entries}, result ->
+        stopped =
+          if pid = whereis(thread_id), do: safe_call(pid, {:stop_cancelled, entries}), else: :ok
 
-      if result == :ok, do: stopped, else: result
-    end)
+        if result == :ok, do: stopped, else: result
+      end)
+
+    descendants_settled(cancelled)
+    stopped
   end
+
+  defp descendants_settled(cancelled),
+    do: Opus.descendants_settled(Enum.flat_map(cancelled, &Map.get(&1, :settled, [])))
 
   @doc "A consent granted mid-turn applies to future roots: the turn is cut and the sender asked to re-send."
   @spec restart_for_consent(Context.t(), String.t(), map()) :: :ok | {:error, term()}
@@ -1457,10 +1475,12 @@ defmodule Aqua.Runner do
   # this runner holds of it, and a page's calls queued here, which the
   # stop refuses. Answers the turns of the crew threads under it, whose
   # runners the caller stops.
+  # The turns this runner holds are stopped here, and then the descendants
+  # their ends settled; the caller stops the rest (`stop_cancelled/1`).
   defp stop_work(state, ctx) do
     with {:ok, %{cancelled: cancelled}} <- Tape.stop_work(ctx, state.id),
          {own, elsewhere} = Enum.split_with(cancelled, &(&1.thread_id == state.id)),
-         {:ok, stopped} <- stop_entries(state, own) do
+         {:ok, stopped} <- stop_entries(state, own) |> settled_after(own) do
       {:reply, {:ok, elsewhere}, drop_pages(stopped, Tape.stopped())}
     else
       # A runtime that could not stop what it held retires, as does one
@@ -1475,6 +1495,11 @@ defmodule Aqua.Runner do
       {:error, reason} ->
         {:reply, {:error, reason}, state}
     end
+  end
+
+  defp settled_after(stopped, entries) do
+    descendants_settled(entries)
+    stopped
   end
 
   defp stop_entries(state, entries) do
