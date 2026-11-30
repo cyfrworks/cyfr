@@ -7,8 +7,9 @@ defmodule Opus.Host.QuestionTest do
   request's digest reproduces `tests/fixtures/host_api.json`'s
   `question_cases` vectors; an ask or a wait whose args do not read, or a
   wait asking past `Prima.HostAPI.max_question_wait_ms/0`, is lost; and a
-  run whose attempt is no longer live is answered lost, ask and wait
-  alike, with nothing recorded. The decision itself is
+  run whose row another write ended while its runner held it is answered
+  `ended`, whether it asks or waits, with nothing recorded. The decision
+  itself is
   `Sanctum.Questions`'; the runner's loop and the run's ends are proved end
   to end (`Cyfr.QuestionTest`).
   """
@@ -36,7 +37,7 @@ defmodule Opus.Host.QuestionTest do
   setup tags do
     Arca.Cache.init()
     Cyfr.Test.Sandbox.setup!(tags)
-    # The catalyst these tests ship is laid in a seed tree of their own:
+    # The reagent these tests ship is laid in a seed tree of their own:
     # the run's shared one stays empty, so a later fill finds no bundle.
     Cyfr.Test.SeedBundle.isolate!()
     Prima.Test.RateLimiter.reset!()
@@ -60,36 +61,24 @@ defmodule Opus.Host.QuestionTest do
     refute Question.request_digest("ab", "c", "") == Question.request_digest("a", "bc", "")
   end
 
-  test "the component guide shows the interface and the worked example as they are built" do
-    guide = File.read!(Path.join(@repo, "component-guide.md"))
+  test "the reagent guide shows the interface and the worked example as they are built" do
+    guide = File.read!(Path.join(@repo, "reagent-guide.md"))
 
     [section] =
-      Regex.run(~r/### `cyfr:question\/ask`.*?(?=\n### )/s, guide)
+      Regex.run(~r/### `cyfr:host\/ask`.*?(?=\n### )/s, guide)
 
     [shown_wit] = Regex.run(~r/```wit\n(.*?)```/s, section, capture: :all_but_first)
     [shown_rust] = Regex.run(~r/```rust\n(.*?)```/s, section, capture: :all_but_first)
 
-    wit = File.read!(Path.join(@repo, "wit/catalyst/deps/cyfr-question/ask.wit"))
-
-    assert shown_wit ==
-             wit |> String.split("\n", parts: 4) |> List.last() |> String.trim_leading()
+    # The ask interface as `wit/host.wit` writes it, its doc comment first.
+    host = File.read!(Path.join(@repo, "wit/host.wit"))
+    [ask] = Regex.run(~r/\/\/\/ Ask a person.*?\ninterface ask \{\n.*?\n\}\n/s, host)
+    assert shown_wit == ask
 
     source =
       File.read!(Path.join(@repo, "tests/wasm/question_probe/src/lib.rs"))
 
     assert shown_rust == source
-    assert section =~ "import cyfr:question/ask@0.1.0;"
-  end
-
-  test "only the catalyst world imports the package" do
-    worlds =
-      Map.new(~w(catalyst reagent formula), fn type ->
-        {type, File.read!(Path.join(@repo, "wit/#{type}/world.wit"))}
-      end)
-
-    assert worlds["catalyst"] =~ "import cyfr:question/ask@0.1.0;"
-    refute worlds["reagent"] =~ "cyfr:question"
-    refute worlds["formula"] =~ "cyfr:question"
   end
 
   test "args that do not read are lost, and a wait past the longest one is lost", %{ctx: ctx} do
@@ -119,56 +108,56 @@ defmodule Opus.Host.QuestionTest do
     assert no_questions?(ctx)
   end
 
-  test "an attempt no longer live is answered lost, its ask and its wait, and nothing is recorded",
+  test "an attempt whose row a cancel ended is answered ended, its ask and its wait, and " <>
+         "nothing is recorded",
        %{ctx: ctx} do
     fixture = AttemptFixtures.attached!(ctx: ctx)
     assert {:ok, _} = Opus.cancel(ctx, fixture.execution_id)
 
-    assert %{"error" => "lost"} = AttemptFixtures.call(fixture, "question_ask", @ask)
+    assert AttemptFixtures.call(fixture, "question_ask", @ask) == %{"v" => 4, "error" => "ended"}
 
-    assert %{"error" => "lost"} =
-             AttemptFixtures.call(fixture, "question_wait", %{"ask_no" => 1, "max_wait_ms" => 0})
+    assert AttemptFixtures.call(fixture, "question_wait", %{"ask_no" => 1, "max_wait_ms" => 0}) ==
+             %{"v" => 4, "error" => "ended"}
 
     assert no_questions?(ctx)
   end
 
   # ---------------------------------------------------------------------------
-  # A live attempt of a catalyst that declares its actions
+  # A live attempt of a reagent that declares its actions
   # ---------------------------------------------------------------------------
 
-  @node "catalyst:local.tables"
+  @node "r:local.tables"
   @asks [%{"name" => "delete_table", "title" => "delete a table"}]
 
-  # The catalyst shipped in the person's athanor, and an attached attempt
+  # The reagent shipped in the person's athanor, and an attached attempt
   # of it admitted at its release, as admission hands an attempt the
   # release it selected the artifact from.
   defp asking!(ctx) do
-    component = ship!(ctx)
+    entry = ship!(ctx)
 
     AttemptFixtures.attached!(
       ctx: ctx,
       component_ref: @node <> ":1.0.0",
-      release_digest: component.release_digest
+      release_digest: entry.release_digest
     )
   end
 
-  # The catalyst, shipped in the person's athanor with its declared actions.
+  # The reagent, shipped in the person's athanor with its declared actions.
   defp ship!(ctx) do
     manifest = %{
       "name" => "tables",
-      "type" => "catalyst",
       "version" => "1.0.0",
       "publisher" => "local",
       "asks" => @asks
     }
 
-    {:ok, component} =
-      Arca.Test.UnitFixtures.ship_and_register!(ctx, "catalyst", "local", "tables", "1.0.0",
+    {:ok, entry} =
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "tables", "1.0.0",
         manifest: manifest,
-        wasm: Cyfr.Test.Guests.wasm("catalyst")
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
-    component
+    entry
   end
 
   defp spent(ctx, fixture) do
@@ -197,7 +186,7 @@ defmodule Opus.Host.QuestionTest do
     end
   end
 
-  test "a wait whose attempt ends while it waits is handed lost, never the allow written meanwhile",
+  test "a wait whose attempt's row ends while it waits is handed ended, never the allow written meanwhile",
        %{ctx: ctx} do
     fixture = asking!(ctx)
     caller = AttemptFixtures.caller(fixture)
@@ -231,7 +220,7 @@ defmodule Opus.Host.QuestionTest do
              )
 
     :sys.resume(fixture.pid)
-    assert Task.await(waiting, 15_000) == {:error, :lost}
+    assert Task.await(waiting, 15_000) == {:error, :ended}
   end
 
   test "two admissions of one key at once take the allowance once and open one question", %{
@@ -263,7 +252,7 @@ defmodule Opus.Host.QuestionTest do
   end
 
   for decision <- ~w(allowed denied) do
-    test "a retry that waited for its key while the run ended is handed lost, never the #{decision} its row holds",
+    test "a retry that waited for its key while the run ended is handed ended, never the #{decision} its row holds",
          %{ctx: ctx} do
       fixture = asking!(ctx)
 
@@ -298,14 +287,14 @@ defmodule Opus.Host.QuestionTest do
       # row's decision is found.
       assert {:ok, _ended} = end!(ctx, fixture)
       true = :global.del_lock(lock, [node()])
-      assert Task.await(retry, 15_000) == {:error, :lost}
+      assert Task.await(retry, 15_000) == {:error, :ended}
     end
   end
 
   test "a child's question its parent's end closes is closed and announced withdrawn, once", %{
     ctx: ctx
   } do
-    component = ship!(ctx)
+    entry = ship!(ctx)
     test = self()
     events = for stage <- [:opened, :withdrawn, :expired], do: [:cyfr, :sanctum, :question, stage]
 
@@ -320,7 +309,7 @@ defmodule Opus.Host.QuestionTest do
 
     on_exit(fn -> :telemetry.detach({__MODULE__, test}) end)
 
-    # A formula's root, and a catalyst child of it running and asking.
+    # A root, and a reagent child of it running and asking.
     %{parent_execution_id: parent} = AttemptFixtures.lineage!(ctx)
     child = Prima.UUID7.execution_id()
     {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)
@@ -334,7 +323,7 @@ defmodule Opus.Host.QuestionTest do
           reference: @node <> ":1.0.0",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "catalyst",
+          function: "api#run",
           origin: :interactive
         },
         boot_id: Opus.Record.boot_id(),
@@ -347,8 +336,8 @@ defmodule Opus.Host.QuestionTest do
       execution_id: child,
       attempt_id: attempt.attempt,
       root_execution_id: parent,
-      component_ref: @node <> ":1.0.0",
-      release_digest: component.release_digest,
+      reagent_ref: @node <> ":1.0.0",
+      release_digest: entry.release_digest,
       caller: "person",
       deadline: DateTime.add(DateTime.utc_now(), 600, :second)
     }
@@ -384,7 +373,6 @@ defmodule Opus.Host.QuestionTest do
     reworded =
       Jason.encode!(%{
         "name" => "tables",
-        "type" => "catalyst",
         "version" => "1.0.0",
         "publisher" => "local",
         "asks" => [%{"name" => "delete_table", "title" => "tidy a table"}]

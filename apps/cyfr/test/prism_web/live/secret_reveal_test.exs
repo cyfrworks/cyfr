@@ -110,18 +110,16 @@ defmodule PrismWeb.SecretRevealTest do
     ctx = person(user)
     name = "reveal-hook-#{System.unique_integer([:positive])}"
 
-    wasm = Cyfr.Test.Guests.wasm(:reagent)
-
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, wasm, %{
-        name: "reveal-echo",
-        version: "0.1.0",
-        type: "reagent",
-        description: "webhook target"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: "reveal-echo", version: "0.1.0", description: "webhook target"},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     # A webhook fires under a bound profile's consent, so it needs one.
-    profile_id = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "reagent:local.reveal-echo")
+    profile_id = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.reveal-echo")
 
     # Created under the confirmation its person proved
     # (`Sanctum.TestContext.create_webhook/2`).
@@ -129,7 +127,8 @@ defmodule PrismWeb.SecretRevealTest do
       Sanctum.TestContext.create_webhook(ctx, %{
         name: name,
         replay_protection: "none",
-        target_ref: "reagent:local.reveal-echo",
+        target_ref: "r:local.reveal-echo",
+        function: "api#run",
         profile_id: profile_id
       })
 

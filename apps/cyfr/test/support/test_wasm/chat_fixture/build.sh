@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Build chat_fixture.wasm from src/lib.rs and Cargo.lock as the catalyst
-# world's component, with ../build-fixture.sh (which says how).
+# Build chat_fixture.wasm from src/lib.rs, Cargo.lock and wit/, with
+# ../build-fixture.sh (which says how).
 #
 # Usage, from anywhere in the repository:
 #   build.sh            build, write chat_fixture.wasm, print the digests
@@ -19,4 +19,4 @@ case "$#:${1:-}" in
     ;;
 esac
 here="$(dirname "$0")"
-exec "$here/../build-fixture.sh" chat_fixture catalyst "$here" "$@"
+exec "$here/../build-fixture.sh" chat_fixture "$here" "$@"

@@ -71,7 +71,7 @@ defmodule Arca.SubtreeReadRevisionTest do
   end
 
   test "a subtree read keeps the revision it resolved across a whole-unit commit", %{actor: actor} do
-    unit = ["components", "reagents", "local", "astra-read-revision", "1.0.0"]
+    unit = ["entries", "local", "r", "astra-read-revision", "1.0.0"]
 
     files = fn version ->
       for name <- ["a.txt", "b.txt", "cyfr-manifest.json"], do: {[name], version}

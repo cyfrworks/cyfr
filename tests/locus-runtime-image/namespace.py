@@ -60,11 +60,12 @@ runner's own uid, outside that namespace, may not):
   answers a reading above zero under that owner. Its place is assigned
   `run` for an athanor, each assign answered `assigned` under its own id,
   and only then is the runner sent real work of that athanor on its
-  control stream: an attempt the scripted control plane minted, running
-  hog.wasm (memory.py's), whose every host call the runner makes on its
-  relay this machine posts to the plane and answers with the plane's
-  answer. While the work holds the 64 MiB its emit `hog.holding` says it
-  holds (the plane holds that emit's answer), a reading the keeper took
+  control stream: an attempt the scripted control plane minted, the probe
+  reagent's call that takes all the memory its run may have (memory.py's
+  `holding`), whose every host call the runner makes on its relay this
+  machine posts to the plane and answers with the plane's answer. While
+  the work holds its 64 MiB, once its emit `memory.holding` says so (the
+  plane holds that emit's answer), a reading the keeper took
   after it is `run` of that athanor and holds at least half of those
   bytes more than the reading before the work was sent; the work then
   closes its attempt completed and the runner says on its control stream
@@ -134,7 +135,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from control_plane import ControlPlane  # noqa: E402
-from memory import CHILD_BYTES as HOG_BYTES, HOG, HOG_REF, wasm  # noqa: E402
+from memory import CHILD_BYTES as HOLD_BYTES, PROBE, PROBE_REF, holding, wasm  # noqa: E402
 from stack import (HOME_ROOT, POOL_FIRST, POOL_LAST, PROFILE, RELEASE, ROLE, RUN_DIR, SERVICE, SERVICE_UID,  # noqa: E402
                    SERVICE_USER, Stack, expect, run, wait_until)
 import imagesuite  # noqa: E402
@@ -460,9 +461,15 @@ class Attach:
     def mount(self):
         return f"{self.dir}:{self.MOUNT}"
 
+    # The most one frame carries (the keeper's frame.MaxPayload, apps/locus/keeper/internal/frame/frame.go): the
+    # keeper refuses a longer one and ends the connection, so a writer splits larger data.
+    MAX_PAYLOAD = 64 << 10
+
     @staticmethod
     def send(conn, stream, payload=b""):
-        conn.sendall(bytes([stream]) + struct.pack(">I", len(payload)) + payload)
+        """`payload` on `stream`, in frames of at most MAX_PAYLOAD bytes; an empty payload is the stream's one end frame."""
+        pieces = [payload[i : i + Attach.MAX_PAYLOAD] for i in range(0, len(payload), Attach.MAX_PAYLOAD)] or [b""]
+        conn.sendall(b"".join(bytes([stream]) + struct.pack(">I", len(piece)) + piece for piece in pieces))
 
     @staticmethod
     def read(conn):
@@ -878,8 +885,8 @@ def judge_places(read, detail):
                and reading(got[-1], kind, athanor),
                f"measure: {what}, the runner is read above zero under that owner ({kind}, {athanor or 'no athanor'})", detail)
     work, before = steps[WORKING][-1], steps["assigned"][-1]
-    expect(work["age_ms"] < SETTLE_MS and work["bytes"] - before["bytes"] >= HOG_BYTES // 2,
-           f"measure: the reading at the work was taken while the work held its {HOG_BYTES >> 20} MiB ({work['age_ms']} ms old, "
+    expect(work["age_ms"] < SETTLE_MS and work["bytes"] - before["bytes"] >= HOLD_BYTES // 2,
+           f"measure: the reading at the work was taken while the work held its {HOLD_BYTES >> 20} MiB ({work['age_ms']} ms old, "
            f"read {SETTLE_MS} ms after it said so), and holds at least half of them more than the reading before the work was sent",
            detail)
     _, kind, athanor, _ = OWNERS[-1]
@@ -896,7 +903,17 @@ def judge_places(read, detail):
 
 # The work's host calls, in order, as the plane answers them, and the events its two emits carry.
 WORK_CALLS = ("attach", "fetch_artifact", "push_deltas", "push_deltas", "complete")
-WORK_EVENTS = [[{"type": "hog.ready"}], [{"type": "hog.holding", "bytes": HOG_BYTES}]]
+WORK_EVENTS = [[{"type": "memory.ready"}], [{"type": "memory.holding"}]]
+
+
+def held_output(output):
+    """Whether `output` is the probe's answer to `holding()`: its three ops answered in turn, the two emits with nothing
+    and the fill with the bytes it took, at least half of what the run may hold, and the call's milliseconds."""
+    results = output.get("results") if isinstance(output, dict) else None
+    return (isinstance(results, list) and len(results) == 3 and results[0] == results[2] == {"ok": "nothing"}
+            and isinstance(results[1], dict) and isinstance(results[1].get("ok"), dict)
+            and isinstance(results[1]["ok"].get("size"), int) and results[1]["ok"]["size"] >= HOLD_BYTES // 2
+            and set(output) == {"results", "millis"} and isinstance(output["millis"], int))
 
 
 def judge_work(served, calls, attempt):
@@ -905,11 +922,11 @@ def judge_work(served, calls, attempt):
            "measure: every host call of the work came on the runner's relay, which this machine posted to the plane", served)
     expect([(call["op"], call.get("answered"), call.get("runner")) for call in calls] == [(op, "ok", RUNNER) for op in WORK_CALLS]
            and [call.get("events") for call in calls if call["op"] == "push_deltas"] == WORK_EVENTS and calls[3].get("let") is True
-           and calls[4]["args"]["outcome"]["output"] == {"status": 200, "data": {"held": HOG_BYTES}},
-           f"measure: the runner attached, fetched hog.wasm, ran it to its answer while its emit of holding {HOG_BYTES >> 20} MiB "
+           and held_output(calls[4]["args"]["outcome"]["output"]),
+           f"measure: the runner attached, fetched the probe, ran it to its answer while its emit of holding {HOLD_BYTES >> 20} MiB "
            "was held until the client had read it, and closed the attempt completed", calls)
     entered = {"v": 1, "type": "event", "name": "engine.authority_entered", "measurements": {},
-               "metadata": {"execution_id": attempt["execution_id"], "reference": HOG_REF}}
+               "metadata": {"execution_id": attempt["execution_id"], "reference": PROBE_REF}}
     complete = {"v": 1, "type": "complete", "execution_id": attempt["execution_id"], "clean": True}
     expect(served.get("control") == [json.dumps(frame, separators=(",", ":")) for frame in (entered, complete)],
            "measure: the runner said on its control stream that it entered the work's authority and that the work's subtree "
@@ -1012,7 +1029,7 @@ def serve_work(attach, plane, attempt):
 
 
 def held_until_measured(plane, attach):
-    """The work's `push_deltas`, as the plane answers it: `hog.ready` at once; `hog.holding`, which the work sends once it
+    """The work's `push_deltas`, as the plane answers it: `memory.ready` at once; `memory.holding`, which the work sends once it
     holds its memory, marked `holding` and answered once the client has read the runner and marked `measured`."""
 
     def answer(args, caller, entry):
@@ -1030,7 +1047,7 @@ def test_measure(image):
     plane = ControlPlane(secrets.token_bytes(32), SERVICE).serve()
     marks = ClientMarks()
     attach = Attach(marks)
-    attempt = plane.mint(RUNNER_ENV["RUNTIME_BOOT_ID"], "catalyst", HOG_REF, wasm(HOG), {}, ATHANOR, WORK_TIMEOUT_MS)
+    attempt = plane.mint(RUNNER_ENV["RUNTIME_BOOT_ID"], PROBE_REF, wasm(PROBE), holding(), ATHANOR, WORK_TIMEOUT_MS)
     plane.script("push_deltas", held_until_measured(plane, attach), attempt["execution_id"])
     serving = threading.Thread(target=serve_work, args=(attach, plane, attempt), daemon=True)
     serving.start()

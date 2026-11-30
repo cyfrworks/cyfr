@@ -6,7 +6,7 @@ defmodule Sanctum.RequestLog do
   The MCP request log's rows, as projections of admission decisions.
 
   One row per recorded call, so a chain is legible: the `execution.run`
-  an ingress received, and each tool the running component reached from
+  an ingress received, and each tool the running reagent reached from
   inside the sandbox. `id` is the call — the decision's call id — and
   `request_id` is the ingress request they share.
 

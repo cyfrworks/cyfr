@@ -9,6 +9,10 @@ defmodule Opus.RecordTest do
   alias Opus.Record
   alias Sanctum.Context
 
+  @ref "r:local.test:0.1.0"
+  @function "api#run"
+  @chat "model:chat/chat@1.0.0#chat"
+
   setup tags do
     # Use a test-specific base path to avoid state leaking between tests
     test_path = Path.join(System.tmp_dir!(), "exec_record_test_#{:rand.uniform(100_000)}")
@@ -57,22 +61,22 @@ defmodule Opus.RecordTest do
   describe "the origin a root records" do
     test "a root whose context names no origin is refused, with nothing written", %{ctx: ctx} do
       unnamed = Sanctum.TestContext.via(ctx, nil)
-      record = Record.new(unnamed, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(unnamed)
 
       assert {:error, :no_origin} = Record.write_started(unnamed, record)
       refute Arca.Repo.get(Arca.Schemas.Execution, record.id)
 
-      named = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      named = reagent_run(ctx)
       assert :ok = Record.write_started(ctx, named)
       assert %{origin: "programmatic"} = Arca.Repo.get!(Arca.Schemas.Execution, named.id)
     end
 
     test "a root reads its origin, and a child none, alike at admission and from its row",
          %{ctx: ctx} do
-      root = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      root = reagent_run(ctx)
       :ok = Record.write_started(ctx, root)
 
-      child = Record.new(ctx, "reagent:local.test:0.1.0", %{}, parent_execution_id: root.id)
+      child = reagent_run(ctx, parent_execution_id: root.id)
       :ok = Record.write_started(ctx, child, grant: inherited!(ctx, root.id))
 
       # The child's row stores its parent's origin; the record does not
@@ -100,7 +104,7 @@ defmodule Opus.RecordTest do
       ctx: ctx
     } do
       for {text, starter, opts} <- starters(ctx) do
-        record = Record.new(starter, "reagent:local.test:0.1.0", %{}, opts)
+        record = reagent_run(starter, opts)
         assert :ok = Record.write_started(starter, record)
 
         assert Arca.Repo.get!(Arca.Schemas.Execution, record.id).caller == text,
@@ -113,20 +117,16 @@ defmodule Opus.RecordTest do
     end
 
     test "a turn's own root is its agent's, over the person who asked", %{ctx: ctx} do
-      turn =
-        Record.new(ctx, "agent:local.web", %{},
-          component_type: :agent,
-          kind: "turn",
-          turn_id: "turn_rec"
-        )
+      turn = Record.new(ctx, "agent:local.web", %{}, kind: "turn", turn_id: "turn_rec")
 
       assert :ok = Record.write_started(ctx, turn)
       assert Arca.Repo.get!(Arca.Schemas.Execution, turn.id).caller == "agent:web"
 
       # The turn's brain is a child of its root, and reads the root's.
       brain =
-        Record.new(ctx, "catalyst:local.brain:1.0.0", %{},
-          component_type: :catalyst,
+        reagent_run(ctx,
+          ref: "r:local.brain:1.0.0",
+          function: @chat,
           parent_execution_id: turn.id,
           root_execution_id: turn.id
         )
@@ -138,13 +138,13 @@ defmodule Opus.RecordTest do
     end
 
     test "a child records none, whatever its context, and reads its root's", %{ctx: ctx} do
-      root = Record.new(ctx, "formula:local.parent:1.0.0", %{}, component_type: :formula)
+      root = reagent_run(ctx, ref: "r:local.parent:1.0.0")
       :ok = Record.write_started(ctx, root)
 
       key = %{ctx | auth_method: :api_key, api_key_id: "key_rec"}
 
       child =
-        Record.new(key, "reagent:local.test:0.1.0", %{},
+        reagent_run(key,
           parent_execution_id: root.id,
           root_execution_id: root.id,
           caller: {:webhook, "wh_rec"}
@@ -161,18 +161,14 @@ defmodule Opus.RecordTest do
     test "a listing reads each row's caller as a read of the row does", %{ctx: ctx} do
       ids =
         for {_text, starter, opts} <- starters(ctx) do
-          record = Record.new(starter, "reagent:local.test:0.1.0", %{}, opts)
+          record = reagent_run(starter, opts)
           :ok = Record.write_started(starter, record)
           record.id
         end
 
       root = List.first(ids)
 
-      child =
-        Record.new(ctx, "reagent:local.test:0.1.0", %{},
-          parent_execution_id: root,
-          root_execution_id: root
-        )
+      child = reagent_run(ctx, parent_execution_id: root, root_execution_id: root)
 
       :ok = Record.write_started(ctx, child, grant: inherited!(ctx, root))
 
@@ -205,19 +201,19 @@ defmodule Opus.RecordTest do
             :person,
             {:key, "key_rec"},
             {:tincture, ""},
-            {:tincture, "tincture:local.page"},
+            {:tincture, "t:local.page"},
             {:tincture, %{publisher: "", name: "page"}},
             {:webhook, ""},
             "agent:x"
           ] do
         assert_raise ArgumentError, fn ->
-          Record.new(ctx, "reagent:local.test:0.1.0", %{}, caller: handed)
+          reagent_run(ctx, caller: handed)
         end
       end
     end
 
     test "a stored caller the codec refuses is damage", %{ctx: ctx} do
-      id = insert_row!(ctx, kind: "component", component_type: "reagent", caller: "any")
+      id = insert_row!(ctx, reference: @ref, kind: "reagent", function: @function, caller: "any")
 
       assert {:error, {:corrupt, {:execution, ^id}}} =
                ExUnit.CaptureLog.with_log(fn -> Record.get(ctx, id) end) |> elem(0)
@@ -226,7 +222,7 @@ defmodule Opus.RecordTest do
 
   describe "new/4" do
     test "creates a record with UUID execution_id", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
 
       assert String.starts_with?(record.id, "exec_")
       uuid_part = String.replace_prefix(record.id, "exec_", "")
@@ -240,58 +236,50 @@ defmodule Opus.RecordTest do
 
     test "captures request_id from context", %{ctx: ctx} do
       ctx_with_request = %{ctx | request_id: "req_test-123"}
-      record = Record.new(ctx_with_request, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx_with_request)
 
       assert record.request_id == "req_test-123"
     end
 
     test "captures user_id from context", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
 
       assert record.user_id == ctx.user_id
     end
 
-    test "defaults to :reagent component type", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+    test "is a reagent's run by default, naming the function its call names", %{ctx: ctx} do
+      record = Record.new(ctx, @ref, call(@function, %{}), function: @function)
 
-      assert record.component_type == :reagent
+      assert {record.kind, record.function} == {"reagent", @function}
     end
 
-    test "accepts :catalyst component type", %{ctx: ctx} do
-      record =
-        Record.new(ctx, "reagent:local.test:0.1.0", %{}, component_type: :catalyst)
+    test "a turn's root is of kind turn and names no function", %{ctx: ctx} do
+      record = Record.new(ctx, "agent:local.aqua", %{}, kind: "turn")
 
-      assert record.component_type == :catalyst
-    end
-
-    test "accepts :formula component type", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{}, component_type: :formula)
-
-      assert record.component_type == :formula
+      assert {record.kind, record.function} == {"turn", nil}
     end
 
     test "accepts parent_execution_id option", %{ctx: ctx} do
-      record =
-        Record.new(ctx, "reagent:local.test:0.1.0", %{}, parent_execution_id: "exec_parent-123")
+      record = reagent_run(ctx, parent_execution_id: "exec_parent-123")
 
       assert record.parent_execution_id == "exec_parent-123"
     end
 
     test "parent_execution_id defaults to nil", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
 
       assert record.parent_execution_id == nil
     end
 
     test "sets status to :running", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
 
       assert record.status == :running
     end
 
     test "captures started_at timestamp", %{ctx: ctx} do
       before = DateTime.utc_now()
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       after_time = DateTime.utc_now()
 
       assert DateTime.compare(record.started_at, before) in [:gt, :eq]
@@ -305,14 +293,14 @@ defmodule Opus.RecordTest do
 
   describe "complete/2" do
     test "sets status to :completed", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       completed = Record.complete(record, %{"result" => 42})
 
       assert completed.status == :completed
     end
 
     test "captures output", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       output = %{"result" => 42, "data" => [1, 2, 3]}
       completed = Record.complete(record, output)
 
@@ -320,7 +308,7 @@ defmodule Opus.RecordTest do
     end
 
     test "sets completed_at timestamp", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       completed = Record.complete(record, %{})
 
       assert %DateTime{} = completed.completed_at
@@ -328,7 +316,7 @@ defmodule Opus.RecordTest do
     end
 
     test "calculates duration_ms", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       # sleep-ok: 10 ms of run, so duration_ms is at least 10
       :timer.sleep(10)
       completed = Record.complete(record, %{})
@@ -339,28 +327,28 @@ defmodule Opus.RecordTest do
 
   describe "fail/2" do
     test "sets status to :failed", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       failed = Record.fail(record, "Something went wrong")
 
       assert failed.status == :failed
     end
 
     test "captures error message", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
-      failed = Record.fail(record, "Component crashed")
+      record = reagent_run(ctx)
+      failed = Record.fail(record, "Reagent crashed")
 
-      assert failed.error == "Component crashed"
+      assert failed.error == "Reagent crashed"
     end
 
     test "sets completed_at timestamp", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       failed = Record.fail(record, "error")
 
       assert %DateTime{} = failed.completed_at
     end
 
     test "calculates duration_ms", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       # sleep-ok: 10 ms of run, so duration_ms is at least 10
       :timer.sleep(10)
       failed = Record.fail(record, "error")
@@ -375,7 +363,7 @@ defmodule Opus.RecordTest do
 
   describe "write_started/2" do
     test "writes execution start to SQLite", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{"a" => 1})
+      record = reagent_run(ctx, args: %{"a" => 1})
       :ok = Record.write_started(ctx, record)
 
       # Verify record exists in SQLite
@@ -386,48 +374,47 @@ defmodule Opus.RecordTest do
       assert db_record.status == "running"
 
       # Reference is stored as a plain string (not JSON)
-      assert db_record.reference == "reagent:local.test:0.1.0"
+      assert db_record.reference == @ref
 
       # The row keeps an envelope of the input, never the input: what ran,
       # a digest to tell inputs apart, sizes and keys.
+      sent = call(@function, %{"a" => 1})
       {:ok, input} = Jason.decode(db_record.input)
-      assert input["envelope"] == "v1"
-      assert input["reference"] == "reagent:local.test:0.1.0"
-      assert input["keys"] == ["a"]
-      assert input["bytes"] == byte_size(Jason.encode!(%{"a" => 1}))
-      assert input["input_hash"] == Arca.Execution.hash_input(%{"a" => 1})
+
+      assert input == %{
+               "envelope" => "v1",
+               "reference" => @ref,
+               "keys" => ["args", "function"],
+               "bytes" => byte_size(Jason.encode!(sent)),
+               "input_hash" => Arca.Execution.hash_input(sent)
+             }
+
       assert db_record.input_hash == input["input_hash"]
-      refute Map.has_key?(input, "a")
     end
 
-    test "attachments persist as digests, never as bytes", %{ctx: ctx} do
+    test "the input's envelope reads no member of the reagent's arguments", %{ctx: ctx} do
       data = Base.encode64("secret bytes")
 
-      record =
-        Record.new(ctx, "formula:local.demo:1.0.0", %{
-          "task" => "look at this",
-          "attachments" => [
-            %{"filename" => "a.txt", "media_type" => "text/plain", "data" => data}
-          ]
-        })
+      args = %{
+        "task" => "look at this",
+        "attachments" => [%{"filename" => "a.txt", "media_type" => "text/plain", "data" => data}]
+      }
 
+      record = reagent_run(ctx, args: args)
       :ok = Record.write_started(ctx, record)
       {:ok, input} = Jason.decode(Arca.Repo.get(Arca.Schemas.Execution, record.id).input)
 
-      assert [%{"filename" => "a.txt", "media_type" => "text/plain", "bytes" => _, "digest" => _}] =
-               input["attachments"]
+      assert Enum.sort(Map.keys(input)) == ~w(bytes envelope input_hash keys reference)
 
-      refute String.contains?(Jason.encode!(input), data)
-      refute String.contains?(Jason.encode!(input), "look at this")
+      assert input["keys"] == ["args", "function"]
+
+      for said <- [data, "look at this", "a.txt", "attachments"],
+          do: refute(String.contains?(Jason.encode!(input), said))
     end
 
     test "every output is an envelope on the row and bytes in the payload store, read back joined",
          %{ctx: ctx} do
-      root =
-        Record.new(ctx, "agent:local.aqua", %{"turn" => "trn_1"},
-          kind: "turn",
-          component_type: :agent
-        )
+      root = Record.new(ctx, "agent:local.aqua", %{"turn" => "trn_1"}, kind: "turn")
 
       # A child is admitted under the grant its parent's attempt stores:
       # the root is a row, admitted with no payload of its own.
@@ -438,15 +425,19 @@ defmodule Opus.RecordTest do
             reference: "agent:local.aqua",
             user_id: ctx.user_id,
             athanor_id: ctx.athanor_id,
-            component_type: "agent",
             kind: "turn",
             origin: :programmatic
           },
           Cyfr.Test.AttemptFixtures.standing(ctx.athanor_id)
         )
 
+      request = %{"request" => %{"model" => "m", "messages" => []}}
+
       child =
-        Record.new(ctx, "catalyst:moonmoon69.claude:1.0.0", %{"messages" => []},
+        reagent_run(ctx,
+          ref: "r:local.openai:2.0.0",
+          function: @chat,
+          args: request,
           parent_execution_id: root.id
         )
 
@@ -456,14 +447,13 @@ defmodule Opus.RecordTest do
           grant: inherited!(ctx, root.id)
         )
 
-      # A `model/chat@1` answer, as its catalyst completes it: the usage is
-      # the answer's data's.
+      # A model's result, its usage among it: the row's envelope reads
+      # nothing of it.
       reply = %{
-        "status" => 200,
-        "data" => %{
-          "content" => [%{"type" => "text", "text" => "the reply"}],
-          "stop_reason" => "end_turn",
-          "usage" => %{"input_tokens" => 9, "output_tokens" => 2}
+        "ok" => %{
+          "content" => [%{"text" => "the reply"}],
+          "stop-reason" => "end-turn",
+          "usage" => %{"input-tokens" => 9, "output-tokens" => 2}
         }
       }
 
@@ -472,10 +462,11 @@ defmodule Opus.RecordTest do
 
       {:ok, output} = Jason.decode(Arca.Repo.get(Arca.Schemas.Execution, child.id).output)
 
-      assert output["envelope"] == "v1"
-      assert output["usage"] == %{"input_tokens" => 9, "output_tokens" => 2}
-      assert output["output_hash"] == Prima.Digest.sha256(Jason.encode!(reply))
-      refute String.contains?(Jason.encode!(output), "the reply")
+      assert output == %{
+               "envelope" => "v1",
+               "output_hash" => Prima.Digest.sha256(Jason.encode!(reply)),
+               "bytes" => byte_size(Jason.encode!(reply))
+             }
 
       # The bytes are the attempt's payload, under the run's class; the
       # input was kept with admission.
@@ -488,7 +479,7 @@ defmodule Opus.RecordTest do
       assert {:ok, _, input} =
                Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), child.id, "input")
 
-      assert Jason.decode!(input) == %{"messages" => []}
+      assert Jason.decode!(input) == call(@chat, request)
 
       # A read joins them back; swept, the envelope alone answers.
       assert {:ok, %{output: ^reply}} = Record.get(ctx, child.id)
@@ -501,39 +492,33 @@ defmodule Opus.RecordTest do
       assert {:ok, %{output: %{"envelope" => "v1"}}} = Record.get(ctx, child.id)
     end
 
-    test "usage is what a model answer's data carries: a field another output names so is its own",
+    test "the row's envelope reads nothing of a result: a declined model answer's is the same shape",
          %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{"a" => 1})
-      :ok = Record.write_started(ctx, record)
-
-      {:ok, _read_threads} =
-        Record.write_completed(
-          Record.complete(record, %{"usage" => %{"input_tokens" => 9}}),
-          retention_class: "api"
+      record =
+        reagent_run(ctx,
+          ref: "r:local.openai:2.0.0",
+          function: @chat,
+          args: %{"request" => %{"model" => "m", "messages" => []}}
         )
 
-      assert {:ok, %{"envelope" => "v1", "usage" => nil}} =
-               Jason.decode(Arca.Repo.get(Arca.Schemas.Execution, record.id).output)
-    end
-
-    test "a refused model answer carries no usage", %{ctx: ctx} do
-      record = Record.new(ctx, "catalyst:moonmoon69.claude:1.0.0", %{"messages" => []})
       :ok = Record.write_started(ctx, record)
 
-      refused = %{
-        "status" => 429,
-        "error" => %{"type" => "rate_limited", "message" => "slow down"}
+      declined = %{
+        "err" => %{"kind" => "rate-limited", "message" => "slow down", "provider" => nil}
       }
 
       {:ok, _read_threads} =
-        Record.write_completed(Record.complete(record, refused), retention_class: "api")
+        Record.write_completed(Record.complete(record, declined), retention_class: "api")
 
-      assert {:ok, %{"envelope" => "v1", "usage" => nil}} =
-               Jason.decode(Arca.Repo.get(Arca.Schemas.Execution, record.id).output)
+      assert Jason.decode!(Arca.Repo.get(Arca.Schemas.Execution, record.id).output) == %{
+               "envelope" => "v1",
+               "output_hash" => Prima.Digest.sha256(Jason.encode!(declined)),
+               "bytes" => byte_size(Jason.encode!(declined))
+             }
     end
 
-    test "any other component's output is the same shape, under its own class", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{"a" => 1})
+    test "any other reagent's output is the same shape, under its own class", %{ctx: ctx} do
+      record = reagent_run(ctx, args: %{"a" => 1})
       assert Record.default_retention_class(ctx) == "api"
       :ok = Record.write_started(ctx, record)
 
@@ -554,7 +539,7 @@ defmodule Opus.RecordTest do
 
     test "a result that cannot be kept closes the attempt result_lost, never as completed",
          %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{"a" => 1})
+      record = reagent_run(ctx, args: %{"a" => 1})
       :ok = Record.write_started(ctx, record)
 
       Application.put_env(:arca, :execution_payload_store, __MODULE__.RefusingStore)
@@ -573,24 +558,26 @@ defmodule Opus.RecordTest do
                Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), record.id)
 
       # An input that cannot be kept admits nothing.
-      other = Record.new(ctx, "reagent:local.test:0.1.0", %{"b" => 2})
+      other = reagent_run(ctx, args: %{"b" => 2})
       assert {:error, {:payload_not_retained, :disk_full}} = Record.write_started(ctx, other)
       assert Arca.Repo.get(Arca.Schemas.Execution, other.id) == nil
     end
 
-    test "includes component_type in record", %{ctx: ctx} do
-      record =
-        Record.new(ctx, "reagent:local.test:0.1.0", %{}, component_type: :catalyst)
-
+    test "stores the function a reagent's run calls, and none for a turn's root", %{ctx: ctx} do
+      record = reagent_run(ctx, function: @chat)
       :ok = Record.write_started(ctx, record)
 
-      db_record = Arca.Repo.get(Arca.Schemas.Execution, record.id)
-      assert db_record.component_type == "catalyst"
+      assert %{kind: "reagent", function: @chat} =
+               Arca.Repo.get(Arca.Schemas.Execution, record.id)
+
+      turn = Record.new(ctx, "agent:local.aqua", %{}, kind: "turn")
+      :ok = Record.write_started(ctx, turn)
+      assert %{kind: "turn", function: nil} = Arca.Repo.get(Arca.Schemas.Execution, turn.id)
     end
 
     test "includes component_digest in record", %{ctx: ctx} do
       digest = "sha256:abc123def456"
-      record = %{Record.new(ctx, "reagent:local.test:0.1.0", %{}) | component_digest: digest}
+      record = %{reagent_run(ctx) | component_digest: digest}
       :ok = Record.write_started(ctx, record)
 
       db_record = Arca.Repo.get(Arca.Schemas.Execution, record.id)
@@ -600,8 +587,7 @@ defmodule Opus.RecordTest do
     test "includes parent_execution_id in record", %{ctx: ctx} do
       parent = parent!(ctx)
 
-      record =
-        Record.new(ctx, "reagent:local.test:0.1.0", %{}, parent_execution_id: parent)
+      record = reagent_run(ctx, parent_execution_id: parent)
 
       :ok = Record.write_started(ctx, record, grant: inherited!(ctx, parent))
 
@@ -614,7 +600,7 @@ defmodule Opus.RecordTest do
     end
 
     test "parent_execution_id nil when not set", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       :ok = Record.write_started(ctx, record)
 
       db_record = Arca.Repo.get(Arca.Schemas.Execution, record.id)
@@ -625,7 +611,7 @@ defmodule Opus.RecordTest do
   describe "the read round-trip" do
     test "get/2 restores the stamped activation graph; list/2 omits payloads by design",
          %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{"a" => 1})
+      record = reagent_run(ctx, args: %{"a" => 1})
       graph = ~s({"canonical":"jcs-1","nodes":{}})
       record = %{record | activation_graph: graph}
 
@@ -645,7 +631,7 @@ defmodule Opus.RecordTest do
   describe "a row's stored JSON" do
     test "a NULL host policy and output read as absent, beside the input's envelope",
          %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{"a" => 1})
+      record = reagent_run(ctx, args: %{"a" => 1})
       :ok = Record.write_started(ctx, record)
 
       assert {:ok, %{input: %{"envelope" => "v1"}, host_policy: nil, output: nil}} =
@@ -656,7 +642,7 @@ defmodule Opus.RecordTest do
       @tag capture_log: true
       test "a row whose #{column} is stored as bytes that are not JSON is refused as damaged",
            %{ctx: ctx} do
-        record = Record.new(ctx, "reagent:local.test:0.1.0", %{"a" => 1})
+        record = reagent_run(ctx, args: %{"a" => 1})
         :ok = Record.write_started(ctx, record)
         id = record.id
 
@@ -693,7 +679,7 @@ defmodule Opus.RecordTest do
 
   describe "write_completed/2" do
     test "updates record with completion data", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       :ok = Record.write_started(ctx, record)
 
       completed = Record.complete(record, %{"result" => 42})
@@ -709,7 +695,7 @@ defmodule Opus.RecordTest do
     end
 
     test "answers the run's read threads as its terminal write read them", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       :ok = Record.write_started(ctx, record)
 
       :ok =
@@ -722,7 +708,7 @@ defmodule Opus.RecordTest do
     end
 
     test "rejects non-completed records", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       result = Record.write_completed(record, retention_class: "api")
 
       assert {:error, _} = result
@@ -731,19 +717,19 @@ defmodule Opus.RecordTest do
 
   describe "write_failed/1" do
     test "updates record with failure data", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       :ok = Record.write_started(ctx, record)
 
-      failed = Record.fail(record, "Component crashed")
+      failed = Record.fail(record, "Reagent crashed")
       :ok = Record.write_failed(failed)
 
       db_record = Arca.Repo.get(Arca.Schemas.Execution, record.id)
       assert db_record.status == "failed"
-      assert db_record.error_message == "Component crashed"
+      assert db_record.error_message == "Reagent crashed"
     end
 
     test "updates record with cancelled status", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       :ok = Record.write_started(ctx, record)
 
       {:ok, cancelled} = Record.cancel(ctx, record.id)
@@ -754,7 +740,7 @@ defmodule Opus.RecordTest do
     end
 
     test "rejects non-failed/cancelled records", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       result = Record.write_failed(record)
 
       assert {:error, _} = result
@@ -769,8 +755,7 @@ defmodule Opus.RecordTest do
     test "write_started and get roundtrip preserves parent_execution_id", %{ctx: ctx} do
       parent = parent!(ctx)
 
-      record =
-        Record.new(ctx, "reagent:local.test:0.1.0", %{}, parent_execution_id: parent)
+      record = reagent_run(ctx, parent_execution_id: parent)
 
       :ok = Record.write_started(ctx, record, grant: inherited!(ctx, parent))
 
@@ -779,7 +764,7 @@ defmodule Opus.RecordTest do
     end
 
     test "nil parent_execution_id roundtrips correctly", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       :ok = Record.write_started(ctx, record)
 
       {:ok, loaded} = Record.get(ctx, record.id)
@@ -789,7 +774,7 @@ defmodule Opus.RecordTest do
 
   describe "crash detection" do
     test "record with only started has :running status", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       :ok = Record.write_started(ctx, record)
 
       # Load record - should show as running (crashed/interrupted)
@@ -800,7 +785,7 @@ defmodule Opus.RecordTest do
     end
 
     test "record with started and completed has :completed status", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       :ok = Record.write_started(ctx, record)
 
       completed = Record.complete(record, %{"result" => 42})
@@ -813,7 +798,7 @@ defmodule Opus.RecordTest do
     end
 
     test "record with started and failed has :failed status", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       :ok = Record.write_started(ctx, record)
 
       failed = Record.fail(record, "boom")
@@ -834,7 +819,7 @@ defmodule Opus.RecordTest do
     test "multiple concurrent executions have unique IDs", %{ctx: ctx} do
       records =
         for _ <- 1..10 do
-          Record.new(ctx, "reagent:local.test:0.1.0", %{})
+          reagent_run(ctx)
         end
 
       ids = Enum.map(records, & &1.id)
@@ -846,7 +831,7 @@ defmodule Opus.RecordTest do
     test "concurrent writes don't conflict", %{ctx: ctx} do
       records =
         for i <- 1..5 do
-          Record.new(ctx, "reagent:local.test-#{i}:0.1.0", %{"i" => i})
+          reagent_run(ctx, ref: "r:local.test-#{i}:0.1.0", args: %{"i" => i})
         end
 
       # Write all started records concurrently
@@ -883,7 +868,7 @@ defmodule Opus.RecordTest do
       # Create records with small delays to ensure different timestamps
       records =
         for i <- 1..3 do
-          record = Record.new(ctx, "reagent:local.test-#{i}:0.1.0", %{})
+          record = reagent_run(ctx, ref: "r:local.test-#{i}:0.1.0")
           :ok = Record.write_started(ctx, record)
           # sleep-ok: the clock ticks between starts, so the three started_at values order the
           # list
@@ -900,7 +885,7 @@ defmodule Opus.RecordTest do
 
     test "respects limit option", %{ctx: ctx} do
       for i <- 1..5 do
-        record = Record.new(ctx, "reagent:local.test-#{i}:0.1.0", %{})
+        record = reagent_run(ctx, ref: "r:local.test-#{i}:0.1.0")
         :ok = Record.write_started(ctx, record)
       end
 
@@ -911,10 +896,10 @@ defmodule Opus.RecordTest do
 
     test "filters by status", %{ctx: ctx} do
       # Create one running and one completed
-      running = Record.new(ctx, "reagent:local.running:0.1.0", %{})
+      running = reagent_run(ctx, ref: "r:local.running:0.1.0")
       :ok = Record.write_started(ctx, running)
 
-      completed_record = Record.new(ctx, "reagent:local.completed:0.1.0", %{})
+      completed_record = reagent_run(ctx, ref: "r:local.completed:0.1.0")
       :ok = Record.write_started(ctx, completed_record)
       completed = Record.complete(completed_record, %{})
       {:ok, _read_threads} = Record.write_completed(completed, retention_class: "api")
@@ -938,7 +923,7 @@ defmodule Opus.RecordTest do
   describe "lifecycle events" do
     test "every write appends its row, numbered in order, and a lost result is its own kind",
          %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{"a" => 1})
+      record = reagent_run(ctx, args: %{"a" => 1})
       :ok = Record.write_started(ctx, record)
 
       {:ok, _read_threads} =
@@ -957,7 +942,7 @@ defmodule Opus.RecordTest do
       assert attempt == record.attempt
       assert %{"status" => "completed"} = Arca.ExecutionEvents.data(List.last(rows))
 
-      failed = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      failed = reagent_run(ctx)
       :ok = Record.write_started(ctx, failed)
       :ok = Record.write_failed(Record.fail(failed, "boom"))
 
@@ -966,7 +951,7 @@ defmodule Opus.RecordTest do
 
       assert %{"error" => "boom"} = Arca.ExecutionEvents.data(row)
 
-      lost = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      lost = reagent_run(ctx)
       :ok = Record.write_started(ctx, lost)
       Application.put_env(:arca, :execution_payload_store, __MODULE__.RefusingStore)
       on_exit(fn -> Application.delete_env(:arca, :execution_payload_store) end)
@@ -986,7 +971,7 @@ defmodule Opus.RecordTest do
     test "an unavailable execution table returns the storage refusal without cancelling", %{
       ctx: ctx
     } do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       :ok = Record.write_started(ctx, record)
 
       # DDL stays inside this synchronous test's sandbox transaction.
@@ -1008,7 +993,7 @@ defmodule Opus.RecordTest do
     end
 
     test "cancels a running execution", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       :ok = Record.write_started(ctx, record)
 
       {:ok, cancelled} = Record.cancel(ctx, record.id)
@@ -1017,7 +1002,7 @@ defmodule Opus.RecordTest do
     end
 
     test "returns error for completed execution", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
       :ok = Record.write_started(ctx, record)
       completed = Record.complete(record, %{})
       {:ok, _read_threads} = Record.write_completed(completed, retention_class: "api")
@@ -1040,67 +1025,65 @@ defmodule Opus.RecordTest do
 
   describe "reference normalization" do
     test "string reference is stored as-is", %{ctx: ctx} do
-      ref = "catalyst:local.gemini:0.1.0"
-      record = Record.new(ctx, ref, %{})
+      record = reagent_run(ctx, ref: "r:local.openrouter:0.1.0")
       :ok = Record.write_started(ctx, record)
 
       db_record = Arca.Repo.get(Arca.Schemas.Execution, record.id)
-      assert db_record.reference == "catalyst:local.gemini:0.1.0"
+      assert db_record.reference == "r:local.openrouter:0.1.0"
     end
 
     test "string reference roundtrips through a read", %{ctx: ctx} do
-      ref = "formula:local.list-models:0.1.0"
-      record = Record.new(ctx, ref, %{})
+      record = reagent_run(ctx, ref: "r:local.list-models:0.1.0")
       :ok = Record.write_started(ctx, record)
 
       {:ok, loaded} = Record.get(ctx, record.id)
-      assert loaded.reference == "formula:local.list-models:0.1.0"
+      assert loaded.reference == "r:local.list-models:0.1.0"
     end
   end
 
-  describe "executable_type/1" do
-    test "names each executable type by its atom" do
-      for type <- Prima.ComponentRef.executable_types() do
-        assert {:ok, atom} = Record.executable_type(type)
-        assert Atom.to_string(atom) == type
-      end
-    end
+  describe "a row's kind" do
+    test "a read-back row carries its kind and function: a reagent's run its function, a " <>
+           "turn's root none",
+         %{ctx: ctx} do
+      run = reagent_run(ctx, ref: "r:local.demo:1.0.0")
+      :ok = Record.write_started(ctx, run)
+      assert {:ok, %{kind: "reagent", function: @function}} = Record.get(ctx, run.id)
 
-    test "is :error for a turn root, a tincture, an unknown type and an empty column" do
-      for type <- ["agent", "tincture", "widget", nil, :catalyst] do
-        assert Record.executable_type(type) == :error
-      end
-    end
-
-    test "a read-back row carries its executable type, a turn root :agent", %{ctx: ctx} do
-      formula = Record.new(ctx, "formula:local.demo:1.0.0", %{}, component_type: :formula)
-      :ok = Record.write_started(ctx, formula)
-      assert {:ok, %{component_type: :formula}} = Record.get(ctx, formula.id)
-
-      root = Record.new(ctx, "agent:local.aqua", %{}, component_type: :agent, kind: "turn")
+      root = Record.new(ctx, "agent:local.aqua", %{}, kind: "turn")
       :ok = Record.write_started(ctx, root)
-      assert {:ok, %{component_type: :agent}} = Record.get(ctx, root.id)
+      assert {:ok, %{kind: "turn", function: nil}} = Record.get(ctx, root.id)
+
+      assert {:ok, listed} = Record.list(ctx)
+
+      assert Map.new(listed, &{&1.id, {&1.kind, &1.function}}) ==
+               %{run.id => {"reagent", @function}, root.id => {"turn", nil}}
     end
 
-    test "an MCP tool call's row reads back as :tool_server, with nothing logged", %{ctx: ctx} do
-      id = insert_row!(ctx, component_type: "tool_server", kind: "tool_call")
+    test "an MCP tool call's row reads back as a tool_call naming no function, with nothing " <>
+           "logged",
+         %{ctx: ctx} do
+      id = insert_row!(ctx, kind: "tool_call")
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
-          assert {:ok, %{component_type: :tool_server}} = Record.get(ctx, id)
+          assert {:ok, %{kind: "tool_call", function: nil}} = Record.get(ctx, id)
           assert {:ok, records} = Record.list(ctx)
-          assert [%{component_type: :tool_server}] = Enum.filter(records, &(&1.id == id))
+          assert [%{kind: "tool_call", function: nil}] = Enum.filter(records, &(&1.id == id))
         end)
 
-      refute log =~ "component type"
+      refute log =~ "stored damaged"
     end
 
-    @tag capture_log: true
-    test "a row whose type is outside the stored set is refused as damaged", %{ctx: ctx} do
-      id = insert_row!(ctx, component_type: "widget")
+    for kind <- ["component", "widget"] do
+      @tag capture_log: true
+      test "a row of kind #{inspect(kind)}, outside Arca.Execution.kinds/0, reads as damaged",
+           %{ctx: ctx} do
+        refute unquote(kind) in Arca.Execution.kinds()
+        id = insert_row!(ctx, kind: unquote(kind))
 
-      assert {:error, {:corrupt, {:execution, ^id}}} = Record.get(ctx, id)
-      assert {:error, {:corrupt, {:execution, ^id}}} = Record.list(ctx)
+        assert {:error, {:corrupt, {:execution, ^id}}} = Record.get(ctx, id)
+        assert {:error, {:corrupt, {:execution, ^id}}} = Record.list(ctx)
+      end
     end
   end
 
@@ -1187,7 +1170,7 @@ defmodule Opus.RecordTest do
 
   describe "correlation ID format" do
     test "execution_id follows exec_<uuid> format", %{ctx: ctx} do
-      record = Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = reagent_run(ctx)
 
       assert String.starts_with?(record.id, "exec_")
 
@@ -1200,8 +1183,8 @@ defmodule Opus.RecordTest do
     end
 
     test "execution IDs are unique", %{ctx: ctx} do
-      record1 = Record.new(ctx, "reagent:local.test1:0.1.0", %{})
-      record2 = Record.new(ctx, "reagent:local.test2:0.1.0", %{})
+      record1 = reagent_run(ctx, ref: "r:local.test1:0.1.0")
+      record2 = reagent_run(ctx, ref: "r:local.test2:0.1.0")
 
       assert record1.id != record2.id
     end
@@ -1222,10 +1205,11 @@ defmodule Opus.RecordTest do
   describe "a retained input" do
     test "is what the store keeps, while the row's hash and envelope describe the input sent",
          %{ctx: ctx} do
-      sent = %{"operation" => "chat", "params" => %{"text" => "hello", "transient" => "ROOM"}}
-      kept = %{"operation" => "chat", "params" => %{"text" => "hello"}}
+      sent = call(@function, %{"text" => "hello", "transient" => "ROOM"})
+      kept = call(@function, %{"text" => "hello"})
 
-      record = Record.new(ctx, "reagent:local.test:0.1.0", sent)
+      record = reagent_run(ctx, args: sent["args"])
+      assert record.input == sent
       :ok = Record.write_started(ctx, record, retained_input: kept)
 
       assert {:ok, _payload, bytes} =
@@ -1235,22 +1219,33 @@ defmodule Opus.RecordTest do
 
       row = Arca.Repo.get(Arca.Schemas.Execution, record.id)
       assert row.input_hash == Arca.Execution.hash_input(sent)
-      assert %{"keys" => keys} = Jason.decode!(row.input)
-      assert "params" in keys
+      assert %{"keys" => ["args", "function"]} = Jason.decode!(row.input)
     end
   end
 
-  # A parent row, admitted with its attempt: a child inherits the grant it
-  # stores.
   # The stamp a child of `parent` is admitted under, as admission names it.
   defp inherited!(ctx, parent) do
     {:ok, grant} = Record.inherited_grant(ctx.athanor_id, parent)
     grant
   end
 
+  # A parent row, admitted with its attempt: a child inherits the grant it
+  # stores.
   defp parent!(ctx) do
-    parent = Record.new(ctx, "formula:local.parent:1.0.0", %{}, component_type: :formula)
+    parent = reagent_run(ctx, ref: "r:local.parent:1.0.0")
     :ok = Record.write_started(ctx, parent)
     parent.id
   end
+
+  # A reagent's run of `@ref` (`:ref` another), its input the call document
+  # of `:function` (default `@function`) with `:args` (default none), the
+  # rest of `opts` the record's own.
+  defp reagent_run(ctx, opts \\ []) do
+    {ref, opts} = Keyword.pop(opts, :ref, @ref)
+    {function, opts} = Keyword.pop(opts, :function, @function)
+    {args, opts} = Keyword.pop(opts, :args, %{})
+    Record.new(ctx, ref, call(function, args), [function: function] ++ opts)
+  end
+
+  defp call(function, args), do: %{"function" => function, "args" => args}
 end

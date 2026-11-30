@@ -15,17 +15,17 @@ defmodule Compendium.Resolver do
 
   | Input | Resolution |
   |-------|-----------|
-  | `c:local.claude:0.1.0` | Pass-through (already pinned) |
-  | `c:local.claude` | Resolve to latest version |
-  | `local.claude` | Error — type prefix required |
+  | `r:local.weather:0.1.0` | Pass-through (already pinned) |
+  | `r:local.weather` | Resolve to latest version |
+  | `local.weather` | Error — the kind's letter is required |
 
   ## Resolution Metadata
 
   Every resolution returns metadata for audit/telemetry:
 
       %{
-        resolved_from: "c:local.claude",
-        resolved_to: "catalyst:local.claude:0.1.0",
+        resolved_from: "r:local.weather",
+        resolved_to: "r:local.weather:0.1.0",
         was_resolved: true,
         resolved_at: ~U[...],
         digest: "sha256:abc..."
@@ -45,10 +45,10 @@ defmodule Compendium.Resolver do
         }
 
   @doc """
-  Resolve a component reference to a pinned (exact-version) reference.
+  Resolve an entry's reference to a pinned (exact-version) reference.
 
-  Accepts both flexible refs (`c:local.claude`) and already-pinned refs
-  (`catalyst:local.claude:0.1.0`). Type prefix is always required.
+  Accepts both versionless refs (`r:local.weather`) and already-pinned
+  refs (`r:local.weather:0.1.0`). The kind's letter is always required.
 
   Returns `{:ok, resolved_ref_string, metadata}` or `{:error, reason}`.
   """
@@ -59,12 +59,7 @@ defmodule Compendium.Resolver do
       {:ok, %ComponentRef{version: nil}} ->
         with {:ok, component, resolved} <- Compendium.Component.resolve_component(ctx, ref) do
           resolved_to =
-            ComponentRef.to_string(%ComponentRef{
-              type: resolved.type,
-              namespace: resolved.namespace,
-              name: resolved.name,
-              version: resolved.version
-            })
+            ComponentRef.build(resolved.kind, resolved.namespace, resolved.name, resolved.version)
 
           {:ok, resolved_to,
            %{

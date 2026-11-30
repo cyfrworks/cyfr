@@ -227,20 +227,31 @@ defmodule Cyfr.Test.SandboxTest do
                "the fill ran on after the sweep cut the connection: #{inspect(Map.values(reports))}"
       end)
 
-      # A seed of one catalyst, put back after the owner has gone like the
+      # A seed of one reagent, put back after the owner has gone like the
       # collector above.
       dir = Path.join(System.tmp_dir!(), "sandbox_fill_#{System.unique_integer([:positive])}")
       on_exit(fn -> File.rm_rf!(dir) end)
-      unit = Path.join([dir, "seed", "components", "catalysts", "local", "foo", "1.0.0"])
+
+      unit =
+        Path.join([
+          dir,
+          "seed" | Compendium.ComponentPath.version_dir("r", "local", "foo", "1.0.0")
+        ])
+
       File.mkdir_p!(unit)
-      File.write!(Path.join(unit, "catalyst.wasm"), Cyfr.Test.Guests.wasm(:catalyst))
+      File.write!(Path.join(unit, "reagent.wasm"), Cyfr.Test.Guests.wasm(:reagent))
+
+      for {segments, bytes} <- Cyfr.Test.Guests.unit_files(:reagent) do
+        path = Path.join([unit | segments])
+        File.mkdir_p!(Path.dirname(path))
+        File.write!(path, bytes)
+      end
 
       File.write!(
         Path.join(unit, "cyfr-manifest.json"),
         Jason.encode!(%{
           "name" => "foo",
           "version" => "1.0.0",
-          "type" => "catalyst",
           "caps" => %{"egress" => %{"domains" => []}}
         })
       )
@@ -286,7 +297,8 @@ defmodule Cyfr.Test.SandboxTest do
           handler,
           Arca.StorageProjectionChanges.event(),
           fn _event, _measurements, metadata, _config ->
-            if metadata.athanor_id == athanor_id and metadata.root == "components" and
+            if metadata.athanor_id == athanor_id and
+                 metadata.root == Compendium.ComponentPath.root() and
                  :atomics.compare_exchange(once, 1, 0, 1) == :ok do
               Process.flag(:priority, :high)
               send(test, {:parked, self()})

@@ -144,7 +144,7 @@ defmodule CyfrWeb.ApiErrorTest do
   end
 
   test "a consent signal carries its data" do
-    payload = %{"cause" => "revoked", "ref" => "reagent:local.weather"}
+    payload = %{"cause" => "revoked", "ref" => "r:local.weather"}
     conn = answer(conn(:get, "/"), {:consent_required, payload})
 
     assert conn.status == 403
@@ -152,7 +152,7 @@ defmodule CyfrWeb.ApiErrorTest do
     assert body(conn) == %{
              "code" => "consent_required",
              "message" =>
-               "Consent required: the grant for reagent:local.weather was revoked — " <>
+               "Consent required: the grant for r:local.weather was revoked — " <>
                  "grant it again to run it",
              "data" => %{"tag" => "consent_required", "payload" => payload}
            }

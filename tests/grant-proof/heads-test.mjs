@@ -167,11 +167,11 @@ const preview = {
   v: 1, commit_digest: first.commit_digest, expected_consent_revision: 1, removed: [],
   proof: PROOF_TOKEN,
   rows: [
-    { kind: "egress", node: "tincture:local.grant-probe", narrowed: true,
+    { kind: "egress", node: "t:local.grant-probe", narrowed: true,
       values: { domains: [KEPT], methods: ["GET"], schemes: ["https"], private_ips: [] } },
-    { kind: "storage", node: "tincture:local.grant-probe", narrowed: true,
+    { kind: "storage", node: "t:local.grant-probe", narrowed: true,
       values: { paths: ["data/probe/notes/"], actions: ["read"] } },
-    { kind: "frame", node: "tincture:local.grant-probe", narrowed: false,
+    { kind: "frame", node: "t:local.grant-probe", narrowed: false,
       values: { capabilities: [], background: false } },
   ],
 };
@@ -297,7 +297,7 @@ test("a revocation's answer with a field changed, missing or added is refused", 
 const window = { from: "2026-10-31T10:00:00.000000Z", to: "2026-10-31T10:00:05.000000Z", today: "2026-10-31" };
 const inside = "2026-10-31T10:00:01.123456Z";
 const binding = {
-  consent_id: id("cons", 4), athanor_id: "ath_recipient", share_id: "shr_1", binding_key: "tincture:local.grant-probe|@ingress|default",
+  consent_id: id("cons", 4), athanor_id: "ath_recipient", share_id: "shr_1", binding_key: "t:local.grant-probe|@ingress|default",
   vault_entry_id: null, via_label: null, binding_digest: digest("5"), lifetime_kind: "standing", expires_at: null,
   consumed_by_root: null,
 };

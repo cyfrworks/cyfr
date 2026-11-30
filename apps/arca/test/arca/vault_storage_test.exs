@@ -60,7 +60,7 @@ defmodule Arca.VaultStorageTest do
     {:ok, profile} =
       Arca.Test.Writers.put_profile(%{
         athanor_id: athanor,
-        source_ref: source_ref || "formula:local.consumer-#{System.unique_integer([:positive])}",
+        source_ref: source_ref || "r:local.consumer-#{System.unique_integer([:positive])}",
         kind: "owner",
         label: "default",
         status: "active"
@@ -85,7 +85,7 @@ defmodule Arca.VaultStorageTest do
         },
         [
           %{
-            binding_key: "formula:local.consumer|@ingress|default",
+            binding_key: "r:local.consumer|@ingress|default",
             vault_entry_id: entry_id,
             binding_digest: "sha256:d0"
           }
@@ -571,7 +571,7 @@ defmodule Arca.VaultStorageTest do
     test "a revoked profile beside a live one of its identity stays revoked; the live one is blocked",
          %{actor: actor} do
       entry = put!(actor, %{binding_digest: "sha256:d0"})
-      source = "formula:local.shared-#{System.unique_integer([:positive])}"
+      source = "r:local.shared-#{System.unique_integer([:positive])}"
       old = dependent_profile!(actor, entry.id, source)
       :ok = Arca.ProfileStorage.revoke_by_person(actor, old.id)
       live = dependent_profile!(actor, entry.id, source)

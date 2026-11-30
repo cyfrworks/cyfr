@@ -31,8 +31,8 @@ defmodule PrismWeb.AquaLive do
 
   This is also where a person sets Aqua up, at the top of the page
   (`/a/<athanor>/aqua?setup=1` opens it, and it is open while Aqua's
-  brain is not connected), in three steps. The programs and keys: every
-  installed catalyst that speaks `model/chat@1` (`Aqua.providers/1`), a
+  brain is not connected), in three steps. The programs and keys: each
+  installed model reagent of Aqua's fixed brain list (`Aqua.providers/1`), a
   key someone shared with the person first, then each program brain CYFR
   ships (`Opus.Programs.Definition.brains/0`), with what each needs; one
   step for each one ticked — its grant, asked in the page's system layer
@@ -102,7 +102,7 @@ defmodule PrismWeb.AquaLive do
       |> assign(:provenance, %{})
       |> assign(:stale_consents, {:ok, []})
       |> assign(:models_by_provider, %{})
-      |> assign(:catalyst_refs, %{})
+      |> assign(:brain_refs, %{})
       # What a provider that listed no models said instead, by provider:
       # one that refused the key, and any other.
       |> assign(:model_refused, %{})
@@ -116,7 +116,7 @@ defmodule PrismWeb.AquaLive do
       |> assign(:answered_at, %{})
       |> assign(:models_loaded, false)
       # The grant prompt this page asked its system layer for: its id and
-      # the component it grants, and the count prompt ids are numbered by.
+      # the entry it grants, and the count prompt ids are numbered by.
       |> assign(:grant_prompt, nil)
       |> assign(:prompt_seq, 0)
       # Aqua's setup: whether the address asked for it and for whom, the
@@ -172,7 +172,7 @@ defmodule PrismWeb.AquaLive do
 
   # The button pressed says what its grant is for: a source's own (the
   # banner's Grant again, Aqua's grant line) sends `source`, a brain's
-  # (its setup step, its key) does not. A component can be both, so the
+  # (its setup step, its key) does not. An entry can be both, so the
   # ref alone cannot tell.
   #
   # The banner's Grant again names the grant its row compared: opened by
@@ -265,7 +265,7 @@ defmodule PrismWeb.AquaLive do
   @impl true
   # Everything the load needs is queued from this one message: the
   # provenance is read here, each section's read is the `send_update/3`
-  # message its component serves, and `:loaded` is queued last. Queued at
+  # message its section serves, and `:loaded` is queued last. Queued at
   # once, so a render asked for after this message is served is behind
   # them all — the settled page — while each read is still its own message,
   # so a child LiveView's mount (the topbar, the panel) is answered between
@@ -331,10 +331,10 @@ defmodule PrismWeb.AquaLive do
   def handle_info({:setup_answer, tag, ref, result}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &answered(&1, ref, result))
 
-  # A model catalyst arrived (or did not): the agents section reads its
+  # A model reagent arrived (or did not): the agents section reads its
   # status again either way, and the picker's kept catalogue is dropped so
   # the new provider is offered.
-  def handle_info({:catalyst_installed, tag, ref, result}, socket),
+  def handle_info({:brain_installed, tag, ref, result}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &installed(&1, ref, result))
 
   # The athanor's row changed. A fill completing mints the consents the
@@ -458,14 +458,14 @@ defmodule PrismWeb.AquaLive do
       |> update(:answered_at, &Map.put(&1, provider, at))
       |> then(fn socket ->
         if match?({:ok, _}, answer),
-          do: update(socket, :catalyst_refs, &Map.put(&1, provider, identity(ref))),
+          do: update(socket, :brain_refs, &Map.put(&1, provider, identity(ref))),
           else: socket
       end)
     end
   end
 
   # The picker's name for the brain `ref`: the provider the setup lists, or
-  # the catalogue last named, for the same component. nil when neither
+  # the catalogue last named, for the same reagent. nil when neither
   # names it, and then the picker is left as it is.
   defp provider_of(socket, ref) do
     id = identity(ref)
@@ -476,12 +476,12 @@ defmodule PrismWeb.AquaLive do
         _unread -> []
       end
 
-    Enum.find_value(listed ++ Map.to_list(socket.assigns.catalyst_refs), fn {provider, named} ->
+    Enum.find_value(listed ++ Map.to_list(socket.assigns.brain_refs), fn {provider, named} ->
       if id != nil and identity(named) == id, do: provider
     end)
   end
 
-  # A component's identity: its reference without a version.
+  # An entry's identity: its reference without a version.
   defp identity(ref) when is_binary(ref) do
     case Prima.ComponentRef.to_name_ref(ref) do
       {:ok, name_ref} -> name_ref
@@ -523,7 +523,7 @@ defmodule PrismWeb.AquaLive do
     at = socket.assigns.answered_at
 
     parts =
-      [models_by_provider: parsed.models, catalyst_refs: parsed.refs] ++
+      [models_by_provider: parsed.models, brain_refs: parsed.refs] ++
         [model_errors: parsed.errors, model_refused: parsed.refused]
 
     named =
@@ -894,7 +894,7 @@ defmodule PrismWeb.AquaLive do
   # asks for, named by its source: each of its own actions by the words it
   # is declared with and what leaving it out does (an action is refused
   # when called; the provider's Search is not asked of the model at all),
-  # each component it runs on by its name, and how to add them: the
+  # each reagent it runs on by its name, and how to add them: the
   # grant's sheet, opened again, opens them unticked and marked not in the
   # grant.
   defp consent_warning(%{ref: ref, state: :narrowed, gaps: gaps}) do
@@ -916,7 +916,7 @@ defmodule PrismWeb.AquaLive do
 
   defp consent_warning(%{ref: ref, state: :stale}) do
     "What #{short_ref(ref)} uses changed since this athanor consented — a capability, the " <>
-      "model it runs on or a component it calls — so it cannot run until you consent again."
+      "model it runs on or a reagent it calls — so it cannot run until you consent again."
   end
 
   defp action_clause([]), do: []
@@ -934,18 +934,18 @@ defmodule PrismWeb.AquaLive do
 
   defp part_clause([part]),
     do: [
-      "part of what its component #{part_name(part)} asks for, so a call that needs it is " <>
+      "part of what its reagent #{part_name(part)} asks for, so a call that needs it is " <>
         "refused"
     ]
 
   defp part_clause(parts),
     do: [
-      "part of what its components #{Enum.map_join(parts, " and ", &part_name/1)} ask for, " <>
+      "part of what its reagents #{Enum.map_join(parts, " and ", &part_name/1)} ask for, " <>
         "so a call that needs them is refused"
     ]
 
   # One thing left out, or several; one box to tick, or several: a
-  # component's part is folders and actions, more than one box.
+  # reagent's part is folders and actions, more than one box.
   defp them([_one], [], []), do: "it"
   defp them([], [_search], []), do: "it"
   defp them([], [], [_part]), do: "it"
@@ -955,7 +955,7 @@ defmodule PrismWeb.AquaLive do
   defp boxes([], [_search], []), do: "box"
   defp boxes(_actions, _search, _parts), do: "boxes"
 
-  # A component by its own name, the last of its ref's segments.
+  # An entry by its own name, the last of its ref's segments.
   defp part_name(ref) do
     case String.split(ref, ":") do
       [_type, name | _version] -> name |> String.split(".", parts: 2) |> List.last()
@@ -991,7 +991,7 @@ defmodule PrismWeb.AquaLive do
 
   @doc """
   What the athanor's consent status says: one row per agent, or local
-  component that declares dependencies or tools, whose consent no longer
+  entry that declares dependencies or tools, whose consent no longer
   answers or leaves out actions it asks for, each with its Grant again,
   which opens its grant, or —
   when the status could not be read — one line that says so and offers
@@ -1020,7 +1020,7 @@ defmodule PrismWeb.AquaLive do
     assigns = assign(assigns, :stale, stale)
 
     ~H"""
-    <%!-- A capability, the model or a component a source calls moves the
+    <%!-- A capability, the model or a reagent a source calls moves the
           shape it was consented against, so recovery is per source; the
           grant opened again is the one the row compared. --%>
     <div
@@ -1080,7 +1080,7 @@ defmodule PrismWeb.AquaLive do
   attr :models_loaded, :boolean, required: true
   attr :agents_read, :any, required: true
   attr :models_by_provider, :map, required: true
-  attr :catalyst_refs, :map, required: true
+  attr :brain_refs, :map, required: true
   attr :member_draft, :map, required: true
   attr :athanor, :any, required: true
   attr :admin_next, :boolean, required: true
@@ -1132,7 +1132,7 @@ defmodule PrismWeb.AquaLive do
         :crew_brains,
         AgentsComponent.brains(
           assigns.models_by_provider,
-          assigns.catalyst_refs,
+          assigns.brain_refs,
           assigns.runnable,
           assigns.providers
         )
@@ -1222,7 +1222,7 @@ defmodule PrismWeb.AquaLive do
                 class="text-amber-300"
               >
                 its consent is damaged: revoke it on
-                <.link navigate={PrismWeb.Focus.path(@athanor, "/components")} class="underline">Components</.link>
+                <.link navigate={PrismWeb.Focus.path(@athanor, "/compendium")} class="underline">the Compendium</.link>
                 and grant it again
               </span>
               <span
@@ -1462,7 +1462,7 @@ defmodule PrismWeb.AquaLive do
 
   # A program brain ticked is a step while its program is to install, or
   # stands and is not known signed in. Its tick is kept apart from the
-  # catalysts', which may share a name.
+  # model reagents', which may share a name.
   defp program_step?(%{state: :program_missing} = program, assigns),
     do: MapSet.member?(assigns.ticked, program_tick(program))
 
@@ -1622,7 +1622,7 @@ defmodule PrismWeb.AquaLive do
 
   # Why a member on a key cannot work, in its brain's row's words; nil
   # for a member on a program, or whose brain's row reads none of them.
-  defp down_line(%{"catalyst_ref" => ref}, providers) when is_binary(ref) do
+  defp down_line(%{"brain_ref" => ref}, providers) when is_binary(ref) do
     with %{provider: provider} = brain <-
            Enum.find(providers, &(identity(&1.ref) == identity(ref))),
          true <- brain.state == :ready do
@@ -1641,7 +1641,7 @@ defmodule PrismWeb.AquaLive do
 
   defp source?(params), do: params["source"] == "true"
 
-  # A local source, an agent or a component of any kind, by its name.
+  # A local source, an agent or an entry of either kind, by its name.
   defp short_ref(ref) do
     case String.split(ref, ":local.", parts: 2) do
       [_kind, name] -> name
@@ -1707,7 +1707,7 @@ defmodule PrismWeb.AquaLive do
         models_loaded={@models_loaded}
         agents_read={@agents_read}
         models_by_provider={@models_by_provider}
-        catalyst_refs={@catalyst_refs}
+        brain_refs={@brain_refs}
         member_draft={@member_draft}
         athanor={@athanor}
         admin_next={@admin_next}
@@ -1721,7 +1721,7 @@ defmodule PrismWeb.AquaLive do
         athanor={@athanor}
         provenance={@provenance}
         models_by_provider={@models_by_provider}
-        catalyst_refs={@catalyst_refs}
+        brain_refs={@brain_refs}
         standing={@standing}
         rendered={@rendered}
         program_listings={@shown}
@@ -1741,7 +1741,7 @@ defmodule PrismWeb.AquaLive do
       />
 
       <%!-- A grant is asked here, the one place a consent is shown: a
-            model's key, a formula consented again. --%>
+            model's key, a reagent consented again. --%>
       <.live_component
         module={SystemLayer}
         id={SystemLayer.layer_id()}

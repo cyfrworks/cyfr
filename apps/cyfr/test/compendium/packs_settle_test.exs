@@ -31,7 +31,7 @@ defmodule Compendium.PacksSettleTest do
     def creates_by_write?(_unit), do: true
   end
 
-  @locators %{"aqua" => AquaPath, "components" => Compendium.ComponentPath}
+  @locators %{"aqua" => AquaPath, "entries" => Compendium.ComponentPath}
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -72,13 +72,12 @@ defmodule Compendium.PacksSettleTest do
     end
   end
 
-  # A shipped scroll's bytes as an earlier release's seed shipped them:
-  # `planner`'s, which this release did not change.
+  # A shipped scroll's bytes as the layout before packs held them:
+  # `planner`'s as the seed last shipped it under `aqua/skills/`. The
+  # release's own copy is not one: a scroll edited since packs never
+  # shipped in that layout.
   defp shipped_planner,
-    do:
-      File.read!(
-        Path.expand("../../../../seed/aqua/scrolls/cyfr/skills/planner/SKILL.md", __DIR__)
-      )
+    do: File.read!(Path.expand("../support/fixtures/planner_before_packs.md", __DIR__))
 
   test "the program view withholds a pack retained past the pack size bound", %{
     actor: actor,

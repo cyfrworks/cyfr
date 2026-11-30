@@ -9,14 +9,20 @@ defmodule Prima.Glossary do
   """
 
   @sentences %{
+    reagent:
+      "A reagent is a small program CYFR runs for you in a sealed sandbox; " <>
+        "it reaches only what you grant it.",
     tincture:
       "A tincture is a page that runs in its own sealed frame on your screen, " <>
         "with only what you grant it.",
     canvas: "A canvas is the tincture beneath the others: your desktop page.",
-    scroll: "A scroll is a set of written instructions Aqua follows."
+    scroll: "A scroll is a set of written instructions Aqua follows.",
+    entry: "An entry is anything in the Compendium: a reagent or a tincture.",
+    compendium: "The Compendium is the catalogue of everything you can run or open here.",
+    reference: "An entry's name begins with its kind: r: for a reagent, t: for a tincture."
   }
 
-  @type word :: :tincture | :canvas | :scroll
+  @type word :: :reagent | :tincture | :canvas | :scroll | :entry | :compendium | :reference
 
   @doc "The plain sentence for `word`."
   @spec sentence(word()) :: String.t()

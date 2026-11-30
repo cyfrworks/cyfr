@@ -3,22 +3,38 @@
 
 defmodule PrismWeb.ComponentDetailLive do
   @moduledoc """
-  One component: what it is, a run of it, its grants, its README and its
-  dependencies, and for a catalyst its permissions.
+  One entry of the Compendium: what it is, its functions and a run of one,
+  its grants, its README and its dependencies, and for a reagent its
+  permissions.
 
-  The permissions are the actions the component's manifest says it asks
+  The functions are the reagent's exports as `entry.inspect` answers them
+  (`Prima.JsonForm`'s functions document, each with its schema): each
+  canonical name with its docs, parameters and result. A function with a
+  JSON form can be run from the page; one without is listed and callable
+  only by another reagent.
+
+  The run form names one function and its arguments, a JSON object keyed
+  by parameter name, read strictly where the text first enters CYFR
+  (`Prima.Json.decode_strict!/1`): a member repeated anywhere is refused
+  with its path and nothing runs. The call is `execution.run(reference,
+  function, args)`, and its result is the reagent's own, shown whatever
+  its case.
+
+  The permissions are the actions the reagent's manifest says it asks
   about before doing them (`asks`, read from the registry row's manifest,
   `Prima.Manifest.Asks`), worded as the developer's claim, each with the
-  person's answers that stand for it (`question.answers`). A person sets
-  one before any question has asked (`question.set`), for anyone who
-  starts it or for a caller its questions have had, changes it by setting
-  it again, and removes it (`question.forget`). An allow given under a
-  title the component has since reworded is marked: it no longer covers
-  the action, which asks again. An answer for an action the component no
-  longer declares is listed apart, to be removed. Allowing an action
-  always, for anyone, needs a fresh confirmation: the page asks for it
-  through its system layer (`PrismWeb.SystemLayer.call/5`) and sets the
-  answer again, once, when it is confirmed.
+  person's answers that stand for it (`question.answers`). Only a reagent
+  asks, so a tincture's page has none; the panel is absent too when the
+  reagent declares no action and keeps no answer. A person sets one
+  before any question has asked (`question.set`), for anyone who starts
+  it or for a caller its questions have had, changes it by setting it
+  again, and removes it (`question.forget`). An allow given under a title
+  the reagent has since reworded is marked: it no longer covers the
+  action, which asks again. An answer for an action the reagent no longer
+  declares is listed apart, to be removed. Allowing an action always, for
+  anyone, needs a fresh confirmation: the page asks for it through its
+  system layer (`PrismWeb.SystemLayer.call/5`) and sets the answer again,
+  once, when it is confirmed.
   """
 
   use PrismWeb, :live_view
@@ -44,11 +60,13 @@ defmodule PrismWeb.ComponentDetailLive do
 
     {:ok,
      socket
-     |> assign(:page_title, "Component: #{ref}")
+     |> assign(:page_title, "Entry: #{ref}")
      |> assign(:ref, ref)
+     |> assign(:kind, kind(ref))
      |> assign(:component, nil)
      |> assign(:readme, nil)
-     |> assign(:input, "")
+     |> assign(:function, nil)
+     |> assign(:args, "")
      |> assign(:run, nil)
      |> assign(:run_error, nil)
      |> assign(:running, false)
@@ -58,16 +76,17 @@ defmodule PrismWeb.ComponentDetailLive do
      |> assign(:loading, true)}
   end
 
-  # `component.inspect` answers string keys
-  # (`Compendium.Component.inspect_component/2`), its README among them.
-  # The page follows a patch to another component: its reference, and a
-  # run form free of the run the last one started (`left/2`).
+  # `entry.inspect` answers string keys
+  # (`Compendium.Component.inspect_component/2`), its README and its
+  # functions among them. The page follows a patch to another entry: its
+  # reference, and a run form free of the run the last one started
+  # (`left/2`).
   @impl true
   def handle_params(%{"ref" => ref}, _uri, socket) do
     socket = left(socket, ref)
 
     component =
-      case call_tool(socket, "component/inspect", %{
+      case call_tool(socket, "entry/inspect", %{
              "reference" => ref,
              "include_readme" => true
            }) do
@@ -75,7 +94,7 @@ defmodule PrismWeb.ComponentDetailLive do
           comp
 
         other ->
-          Logger.warning("[ComponentDetailLive] component/inspect failed: #{inspect(other)}")
+          Logger.warning("[ComponentDetailLive] entry/inspect failed: #{inspect(other)}")
           nil
       end
 
@@ -89,18 +108,20 @@ defmodule PrismWeb.ComponentDetailLive do
      |> load_permissions()}
   end
 
-  # A run is shown only on the page of the component it was started for
-  # (`run_for`): a patch to another component lets go of the run here, and
-  # its result is on Executions alone, even if the page comes back to that
-  # component while it still goes. The run itself goes on to its end.
+  # A run is shown only on the page of the entry it was started for
+  # (`run_for`): a patch to another entry lets go of the run here, and its
+  # result is on Executions alone, even if the page comes back to that
+  # entry while it still goes. The run itself goes on to its end.
   defp left(%{assigns: %{ref: ref}} = socket, ref), do: socket
 
   defp left(socket, ref),
     do:
       assign(socket,
         ref: ref,
-        page_title: "Component: #{ref}",
-        input: "",
+        kind: kind(ref),
+        page_title: "Entry: #{ref}",
+        function: nil,
+        args: "",
         run: nil,
         run_error: nil,
         running: false,
@@ -108,10 +129,21 @@ defmodule PrismWeb.ComponentDetailLive do
         permission_error: nil
       )
 
-  # A catalyst's declared actions and the person's answers that stand for
-  # them; nothing for any other component, or one that declares none and
-  # keeps none.
-  defp load_permissions(%{assigns: %{component: %{"type" => "catalyst"} = component}} = socket) do
+  # The entry's kind, the letter its reference begins with: `r` for a
+  # reagent, `t` for a tincture; nil for a reference that does not read,
+  # which the Compendium does not hold either.
+  defp kind(ref) do
+    case Prima.ComponentRef.parse(ref) do
+      {:ok, %{kind: kind}} -> kind
+      {:error, _unread} -> nil
+    end
+  end
+
+  # A reagent's declared actions and the person's answers that stand for
+  # them; nothing for a tincture, which never asks, or for a reagent that
+  # declares none and keeps none. Sanctum keys the answers by publisher
+  # and name, the kind being a reagent's.
+  defp load_permissions(%{assigns: %{kind: "r", component: %{} = component}} = socket) do
     with {:ok, %{namespace: publisher, name: name}} <-
            Prima.ComponentRef.parse(socket.assigns.ref),
          {:ok, manifest} <- Prima.Manifest.decode_strict(component["manifest"]),
@@ -147,10 +179,20 @@ defmodule PrismWeb.ComponentDetailLive do
     end
   end
 
-  # The run form's input is JSON, an object, as `execution.run` declares
-  # it; an empty form runs with none. Input that is not an object is told
-  # here and runs nothing. A run that completes shows its result on the
-  # page; the run is also on Executions.
+  # The functions `entry.inspect` lists, in its order; none for a
+  # tincture or an entry that could not be read.
+  defp listed(%{"functions" => functions}) when is_list(functions), do: functions
+  defp listed(_component), do: []
+
+  # The functions a JSON caller can run: those with a JSON form.
+  defp runnable(component), do: Enum.filter(listed(component), &(&1["json"] == true))
+
+  # The run form names a function and its arguments, a JSON object keyed
+  # by parameter name; an empty box runs the function with none. The
+  # arguments are read strictly, as text first entering CYFR
+  # (`PrismWeb.Ops.read_call/2`): text that is not JSON, a member repeated
+  # in any object, or anything but an object is told here and runs nothing. A run that completes shows its result
+  # on the page, whatever the result says; the run is also on Executions.
   #
   # The run is made off the page's event and run to its end (`run/2`): a
   # run may wait on its person, and the card it waits on is drawn by this
@@ -160,12 +202,12 @@ defmodule PrismWeb.ComponentDetailLive do
   def handle_event("execute", _params, %{assigns: %{running: true}} = socket),
     do: {:noreply, socket}
 
-  def handle_event("execute", %{"input" => input}, socket) do
-    socket = assign(socket, :input, input)
+  def handle_event("execute", %{"function" => function, "args" => args}, socket) do
+    socket = assign(socket, function: function, args: args)
 
-    case run_input(input) do
-      {:ok, run_input} ->
-        {:noreply, run(socket, Map.merge(%{"reference" => socket.assigns.ref}, run_input))}
+    case read_call(function, args) do
+      {:ok, call} ->
+        {:noreply, run(socket, Map.put(call, "reference", socket.assigns.ref))}
 
       {:error, sentence} ->
         {:noreply, socket |> assign(:run, nil) |> assign(:run_error, sentence)}
@@ -257,7 +299,7 @@ defmodule PrismWeb.ComponentDetailLive do
   def system_layer_report(_id, _outcome, _socket), do: :pass
 
   # A run's answer reaches the page only while the page still holds that
-  # run: a page moved to another component since (`left/2`) drops it.
+  # run: a page moved to another entry since (`left/2`) drops it.
   @impl true
   def handle_async(:run, {:ok, {tag, run_for, result}}, %{assigns: %{run_for: run_for}} = socket),
     do:
@@ -300,7 +342,7 @@ defmodule PrismWeb.ComponentDetailLive do
       |> assign(:run, nil)
       |> assign(:run_error, "The run failed: #{error_message(reason)}")
 
-  # The registry changed: the component is read again, and with it its
+  # The registry changed: the entry is read again, and with it its
   # permissions, since a removal takes the person's answers for it and a
   # new version may declare other actions.
   @impl true
@@ -308,7 +350,7 @@ defmodule PrismWeb.ComponentDetailLive do
     ref = socket.assigns.ref
 
     component =
-      case call_tool(socket, "component/inspect", %{"reference" => ref}) do
+      case call_tool(socket, "entry/inspect", %{"reference" => ref}) do
         {:ok, comp} -> comp
         _ -> socket.assigns.component
       end
@@ -325,29 +367,9 @@ defmodule PrismWeb.ComponentDetailLive do
     {:noreply, socket}
   end
 
-  defp run_input(input) do
-    case String.trim(input) do
-      "" ->
-        {:ok, %{}}
-
-      text ->
-        case Jason.decode(text) do
-          {:ok, %{} = object} ->
-            {:ok, %{"input" => object}}
-
-          {:ok, _other} ->
-            {:error,
-             "The input must be a JSON object, such as {\"url\": \"https://example.com\"}."}
-
-          {:error, _invalid} ->
-            {:error, "The input is not valid JSON."}
-        end
-    end
-  end
-
   defp result_json(result), do: Jason.encode!(result, pretty: true)
 
-  # The grants are a component's, whatever version the page shows.
+  # The grants are an entry's, whatever version the page shows.
   defp name_ref(ref) do
     case Prima.ComponentRef.to_name_ref(ref) do
       {:ok, name_ref} -> name_ref
@@ -362,18 +384,27 @@ defmodule PrismWeb.ComponentDetailLive do
       <div class="flex items-start justify-between gap-4">
         <div>
           <a
-            href={PrismWeb.Focus.path(@athanor_route, "/components")}
+            href={PrismWeb.Focus.path(@athanor_route, "/compendium")}
             class="text-sm text-gray-500 hover:text-gray-300"
           >
-            &larr; Back to Components
+            &larr; Back to the Compendium
           </a>
           <h2 class="text-lg font-semibold text-white mt-1">{@ref}</h2>
+          <p :if={@kind == "r"} class="mt-1 text-sm text-gray-400" data-glossary="reagent">
+            {Prima.Glossary.sentence(:reagent)}
+          </p>
+          <p :if={@kind == "t"} class="mt-1 text-sm text-gray-400" data-glossary="tincture">
+            {Prima.Glossary.sentence(:tincture)}
+          </p>
+          <p class="text-sm text-gray-500" data-glossary="reference">
+            {Prima.Glossary.sentence(:reference)}
+          </p>
         </div>
         <button
           :if={!@loading && @component}
           phx-click="open_report"
           class="shrink-0 px-3 py-1.5 text-xs rounded border border-gray-700 bg-gray-800 text-gray-300 hover:bg-red-900/40 hover:text-red-200 hover:border-red-800"
-          title="Report this component to the registry's moderators"
+          title="Report this entry to the registry's moderators"
         >
           Report
         </button>
@@ -420,16 +451,36 @@ defmodule PrismWeb.ComponentDetailLive do
           </p>
         </.card>
 
+        <!-- Functions -->
+        <.card :if={listed(@component) != []}>
+          <.functions functions={listed(@component)} />
+        </.card>
+
         <!-- Run -->
-        <.card>
+        <.card :if={runnable(@component) != []}>
           <h3 class="text-sm font-medium text-gray-400 mb-3">Run</h3>
           <form id="run-form" phx-submit="execute" class="space-y-3">
+            <label class="block text-sm text-gray-300">
+              Function
+              <select
+                name="function"
+                class="mt-1 block w-full rounded-lg bg-gray-800 border border-gray-700 px-3 py-2 font-mono text-sm text-white"
+              >
+                <option
+                  :for={function <- runnable(@component)}
+                  value={function["name"]}
+                  selected={function["name"] == @function}
+                >
+                  {function["name"]}
+                </option>
+              </select>
+            </label>
             <textarea
-              name="input"
+              name="args"
               rows="4"
-              placeholder="Input as JSON (optional), such as {&quot;url&quot;: &quot;https://example.com&quot;}"
+              placeholder="Arguments as a JSON object keyed by parameter name (optional), such as {&quot;city&quot;: &quot;Lisbon&quot;}"
               class="w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-2 font-mono text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-            >{@input}</textarea>
+            >{@args}</textarea>
             <.button type="submit" disabled={@running}>
               {if @running, do: "Running…", else: "Run"}
             </.button>
@@ -483,7 +534,7 @@ defmodule PrismWeb.ComponentDetailLive do
       </div>
 
       <div :if={!@loading && !@component}>
-        <.empty_state message="Component not found" />
+        <.empty_state message="Entry not found" />
       </div>
 
       <.live_component module={SystemLayer} id={SystemLayer.layer_id()} context={@context} />
@@ -648,11 +699,84 @@ defmodule PrismWeb.ComponentDetailLive do
   defp when_words(caller), do: "when #{Question.caller_words(caller)} starts it"
 
   # An allow given under a title the action no longer has: it covers
-  # nothing, and the component asks again. A deny stays whatever the title.
+  # nothing, and the reagent asks again. A deny stays whatever the title.
   defp reworded?(%{effect: "allow", declaration_digest: digest}, %{} = declared),
     do: digest != Asks.digest(declared)
 
   defp reworded?(_answer, _declared), do: false
+
+  attr :functions, :list, required: true
+
+  # Each function as WIT writes its signature, with its docs; one without
+  # a JSON form says who can call it, and one with shows its arguments'
+  # schema.
+  defp functions(assigns) do
+    ~H"""
+    <section id="functions" class="space-y-3" data-test="functions">
+      <h3 class="text-sm font-medium text-gray-400">Functions</h3>
+      <div
+        :for={function <- @functions}
+        class="space-y-1 rounded border border-gray-800 p-3"
+        data-test="function"
+        data-name={function["name"]}
+      >
+        <p class="font-mono text-sm text-white break-all">{signature(function)}</p>
+        <p :if={function["docs"] not in [nil, ""]} class="text-sm text-gray-300 whitespace-pre-wrap">
+          {function["docs"]}
+        </p>
+        <p :if={function["json"] != true} class="text-xs text-gray-500" data-test="function-no-json">
+          It has no JSON form, so only another reagent can call it.
+        </p>
+        <details :if={is_map(function["schema"])} class="text-xs text-gray-400">
+          <summary class="cursor-pointer">Its arguments as JSON</summary>
+          <pre class="mt-2 max-h-64 overflow-auto rounded bg-gray-950 p-2 text-gray-300 whitespace-pre-wrap">{result_json(function["schema"]["args"])}</pre>
+        </details>
+      </div>
+    </section>
+    """
+  end
+
+  # `name(param: type, …) -> result`, the result left out when there is
+  # none (`Prima.JsonForm`'s functions document).
+  defp signature(function) do
+    params =
+      Enum.map_join(function["params"] || [], ", ", &"#{&1["name"]}: #{type_text(&1["type"])}")
+
+    case function["result"] do
+      nil -> "#{function["name"]}(#{params})"
+      result -> "#{function["name"]}(#{params}) -> #{type_text(result)}"
+    end
+  end
+
+  # A type in the functions document's notation as WIT spells it: a
+  # primitive by its name, a named type (record, variant, enum, flags,
+  # resource) by its name, the rest by their constructor.
+  defp type_text(type) when is_binary(type), do: type
+  defp type_text(nil), do: "_"
+  defp type_text(%{"list" => inner}), do: "list<#{type_text(inner)}>"
+  defp type_text(%{"option" => inner}), do: "option<#{type_text(inner)}>"
+  defp type_text(%{"tuple" => types}), do: "tuple<#{Enum.map_join(types, ", ", &type_text/1)}>"
+
+  # WIT's four results: `result`, `result<T>`, `result<_, E>` and
+  # `result<T, E>`; `_` stands only for an ok side that has no type.
+  defp type_text(%{"result" => %{"ok" => nil, "err" => nil}}), do: "result"
+  defp type_text(%{"result" => %{"ok" => ok, "err" => nil}}), do: "result<#{type_text(ok)}>"
+
+  defp type_text(%{"result" => %{"ok" => ok, "err" => err}}),
+    do: "result<#{type_text(ok)}, #{type_text(err)}>"
+
+  defp type_text(%{"own" => name}), do: "own<#{name}>"
+  defp type_text(%{"borrow" => name}), do: "borrow<#{name}>"
+  defp type_text(%{"resource" => name}), do: name
+  defp type_text(%{"stream" => nil}), do: "stream"
+  defp type_text(%{"stream" => inner}), do: "stream<#{type_text(inner)}>"
+  defp type_text(%{"future" => nil}), do: "future"
+  defp type_text(%{"future" => inner}), do: "future<#{type_text(inner)}>"
+
+  defp type_text(%{} = named) when map_size(named) == 1,
+    do: named |> Map.values() |> hd() |> name()
+
+  defp name(%{"name" => name}), do: name
 
   # The inspection's dependencies are a tree of nodes
   # (`Compendium.DependencyResolver.resolve_tree/3`): each names its ref,

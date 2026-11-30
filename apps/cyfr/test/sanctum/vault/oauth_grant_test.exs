@@ -810,18 +810,22 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       wasm = Cyfr.Test.Guests.wasm(:reagent)
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, wasm, %{
-          name: "grant-bound",
-          version: "1.0.0",
-          type: "reagent"
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          wasm,
+          %{
+            name: "grant-bound",
+            version: "1.0.0"
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       view = idp_entry!(ctx, "G2")
 
-      {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: "reagent:local.grant-bound"})
+      {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: "r:local.grant-bound"})
 
       decisions = %{
-        ref: "reagent:local.grant-bound",
+        ref: "r:local.grant-bound",
         bindings: [%{need: "@ingress", entry_id: view.id, scopes: @scopes}]
       }
 
@@ -852,7 +856,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       assert Jason.decode!(after_entry.oauth_scopes) |> Enum.sort() == Enum.sort(wider)
 
       {:ok, [profile]} =
-        Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "reagent:local.grant-bound")
+        Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), "r:local.grant-bound")
 
       assert profile.status == :needs_consent
       # The scopes moved; the endpoints did not.

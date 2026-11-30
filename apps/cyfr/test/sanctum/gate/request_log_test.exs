@@ -587,7 +587,7 @@ defmodule Sanctum.Gate.RequestLogTest do
     end
 
     defp granting(tool_action) do
-      node = "formula:local.request-log-probe"
+      node = "r:local.request-log-probe"
 
       graph = %{
         "canonical" => "jcs-1",
@@ -958,18 +958,19 @@ defmodule Sanctum.Gate.RequestLogTest do
       Sanctum.Test.ComponentHelpers.register_test_component(
         component,
         "1.0.0",
-        "formula",
+        "r",
         %{},
         ctx
       )
 
-      target = "f:local.#{component}"
+      target = "r:local.#{component}"
       profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, target)
 
       {:ok, %{secret: secret}} =
         Sanctum.TestContext.create_webhook(ctx, %{
           name: "shape-hook",
           target_ref: target,
+          function: "api#on-push",
           profile_id: profile,
           replay_protection: "none"
         })

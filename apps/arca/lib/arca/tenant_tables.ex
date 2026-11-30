@@ -69,7 +69,7 @@ defmodule Arca.TenantTables do
     "storage_staging",
     "storage_commits",
     "storage_units",
-    "components",
+    "entries",
     "questions",
     "executions",
     "mcp_logs",

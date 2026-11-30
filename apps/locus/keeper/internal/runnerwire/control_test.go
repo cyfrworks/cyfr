@@ -405,7 +405,7 @@ func TestEveryTypeHasAValidVectorAndEveryReasonAnInvalidOne(t *testing.T) {
 	for _, c := range validCases(t, v.Valid, 7) {
 		types[controlMessage(t, c.Message).Type()] = true
 	}
-	for _, c := range eventCases(t, v.Events.Valid, 15) {
+	for _, c := range eventCases(t, v.Events.Valid, 11) {
 		types[controlMessage(t, c.Message).Type()] = true
 	}
 	for _, ty := range Types() {
@@ -457,7 +457,7 @@ func memberType(t *testing.T, raw json.RawMessage) MemberType {
 	wiretest.Decode(t, raw, &m, nil)
 	switch {
 	case m.Type != nil && m.OneOf == nil && m.Or == nil:
-		kinds := map[string]MemberKind{"integer": MemberInteger, "string": MemberString, "string_or_null": MemberStringOrNull}
+		kinds := map[string]MemberKind{"integer": MemberInteger, "string": MemberString}
 		if kinds[*m.Type] == 0 {
 			t.Fatalf("a member of type %q", *m.Type)
 		}
@@ -497,7 +497,7 @@ func orderedMembers(t *testing.T, raw json.RawMessage) []EventMember {
 func TestTheRosterIsTheVectorsEventByEventAndMemberByMemberInWireOrder(t *testing.T) {
 	v := loadControl(t)
 	var want []EventEntry
-	for _, raw := range wiretest.Cases(t, v.Events.Roster, 9) {
+	for _, raw := range wiretest.Cases(t, v.Events.Roster, 5) {
 		var e struct {
 			Name         string          `json:"name"`
 			Measurements json.RawMessage `json:"measurements"`
@@ -514,7 +514,7 @@ func TestTheRosterIsTheVectorsEventByEventAndMemberByMemberInWireOrder(t *testin
 func TestEveryValidEventEncodesToItsLineAndDecodesToItsMessage(t *testing.T) {
 	v := loadControl(t)
 	names := map[string]bool{}
-	for _, c := range eventCases(t, v.Events.Valid, 15) {
+	for _, c := range eventCases(t, v.Events.Valid, 11) {
 		want := eventMessage(t, c.Message)
 		names[want.Name] = true
 		if !strings.HasSuffix(c.Line, "\n") || len(c.Line)-1 > MaxEventLineBytes {
@@ -540,7 +540,7 @@ func TestEveryValidEventEncodesToItsLineAndDecodesToItsMessage(t *testing.T) {
 func TestSystemTimeIsMicrosecondsSinceTheEpoch(t *testing.T) {
 	v := loadControl(t)
 	times := 0
-	for _, c := range eventCases(t, v.Events.Valid, 15) {
+	for _, c := range eventCases(t, v.Events.Valid, 11) {
 		if at, ok := eventMessage(t, c.Message).Measurements["system_time"]; ok {
 			times++
 			if at <= 1_767_225_600_000_000 || at > macenvelope.MaxInteger {
@@ -557,7 +557,7 @@ func TestSystemTimeIsMicrosecondsSinceTheEpoch(t *testing.T) {
 func TestEveryInvalidEventLineIsRefusedWithItsRefusal(t *testing.T) {
 	v := loadControl(t)
 	refusals := map[Refusal]bool{}
-	for _, raw := range wiretest.Cases(t, v.Events.Invalid, 39) {
+	for _, raw := range wiretest.Cases(t, v.Events.Invalid, 35) {
 		var c struct {
 			Why     string `json:"why"`
 			Line    string `json:"line"`
@@ -579,7 +579,7 @@ func TestEveryInvalidEventLineIsRefusedWithItsRefusal(t *testing.T) {
 	}
 	for _, r := range []Refusal{{InvalidField, "name"}, {UnknownField, "measurements.bytes"}, {UnknownField, "metadata.authority"},
 		{MissingField, "measurements.system_time"}, {MissingField, "metadata.status"}, {WrongType, "measurements.duration_ms"},
-		{WrongType, "metadata.component_ref"}, {InvalidField, "measurements.duration_ms"}, {InvalidField, "measurements.system_time"},
+		{WrongType, "metadata.entry_ref"}, {InvalidField, "measurements.duration_ms"}, {InvalidField, "measurements.system_time"},
 		{InvalidField, "metadata.status"}, {Oversize, "metadata.action"}, {OversizeLine, ""}} {
 		if !refusals[r] {
 			t.Errorf("no event line refused %v", r)
@@ -590,7 +590,7 @@ func TestEveryInvalidEventLineIsRefusedWithItsRefusal(t *testing.T) {
 func TestEveryCutEventEncodesWithItsLongStringsCutOnACharacterBoundary(t *testing.T) {
 	v := loadControl(t)
 	long, inside := false, false
-	for _, c := range eventCases(t, v.Events.Cut, 7) {
+	for _, c := range eventCases(t, v.Events.Cut, 6) {
 		want := eventMessage(t, c.Message)
 		if got, err := Encode(want); err != nil || string(got) != c.Line {
 			t.Errorf("%s: encodes to %q, %v", c.Why, got, err)
@@ -747,7 +747,7 @@ func TestAnInputAndAnExitAtTheirBoundRoundTripAndOnePastIsRefused(t *testing.T) 
 
 func storageEvent() Event {
 	return Event{Name: "storage.call", Measurements: map[string]uint64{"duration_ms": 3},
-		Metadata: map[string]any{"component_ref": "formula:local.daily-report", "action": "read", "status": "ok"}}
+		Metadata: map[string]any{"entry_ref": "r:local.daily-report", "action": "read", "status": "ok"}}
 }
 
 // Encode refuses what Decode would refuse, naming the member as Decode
@@ -773,7 +773,7 @@ func TestEncodeRefusesWhatDecodeWouldRefuse(t *testing.T) {
 	}
 	http := func(status any) Event {
 		return Event{Name: "http.request", Measurements: map[string]uint64{"duration_ms": 1, "system_time": 1},
-			Metadata: map[string]any{"component_ref": "c", "method": "GET", "hostname": "h", "status": status}}
+			Metadata: map[string]any{"entry_ref": "c", "method": "GET", "hostname": "h", "status": status}}
 	}
 	for _, status := range []any{uint64(100), uint64(599), 200, "timeout"} {
 		if _, err := Encode(http(status)); err != nil {
@@ -828,7 +828,7 @@ func TestEncodeRefusesWhatDecodeWouldRefuse(t *testing.T) {
 func TestAnEventPastTheLineBoundOnceCutIsRefusedAndOneWithinItIsWritten(t *testing.T) {
 	escaped := strings.Repeat("\x01", MaxEventStringBytes)
 	e := Event{Name: "http.request", Measurements: map[string]uint64{"duration_ms": 1, "system_time": 1},
-		Metadata: map[string]any{"component_ref": escaped, "method": escaped, "hostname": escaped, "status": uint64(200)}}
+		Metadata: map[string]any{"entry_ref": escaped, "method": escaped, "hostname": escaped, "status": uint64(200)}}
 	if _, err := Encode(e); refusal(err) != (Refusal{OversizeLine, ""}) {
 		t.Errorf("a line past the bound: %v", err)
 	}
@@ -843,7 +843,7 @@ func TestAnEventPastTheLineBoundOnceCutIsRefusedAndOneWithinItIsWritten(t *testi
 func TestAnEventNamesTheExecutionsItsMetadataCarries(t *testing.T) {
 	v := loadControl(t)
 	named := 0
-	for _, c := range eventCases(t, v.Events.Valid, 15) {
+	for _, c := range eventCases(t, v.Events.Valid, 11) {
 		e := eventMessage(t, c.Message)
 		var want []string
 		for _, name := range []string{"execution_id", "parent_execution_id"} {

@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -39,11 +40,10 @@ var (
 
 var rootCmd = &cobra.Command{
 	Use:   "cyfr",
-	Short: "CYFR CLI — sandboxed component runtime for AI agents",
+	Short: "CYFR CLI — sandboxed reagents and tinctures for AI agents",
 	Long: `cyfr is the command-line interface for CYFR — a sandboxed runtime
-where AI agents execute WASM tools and serve tincture frontends via MCP.
-Use cyfr to manage components, vault entries, consents, and executions
-from the terminal or scripts.
+where AI agents run reagents and open tinctures via MCP. Use cyfr to manage
+entries, vault entries, consents and runs from the terminal or scripts.
 
 Exit status: 0 on success; 1 on a failure; 3 when cyfr up, update,
 restore or access started CYFR on this machine only, because
@@ -96,7 +96,7 @@ func init() {
 	rootCmd.AddGroup(
 		&cobra.Group{ID: "server", Title: "Server:"},
 		&cobra.Group{ID: "identity", Title: "Identity:"},
-		&cobra.Group{ID: "component", Title: "Components:"},
+		&cobra.Group{ID: "entries", Title: "Entries:"},
 		&cobra.Group{ID: "security", Title: "Security:"},
 		&cobra.Group{ID: "admin", Title: "Administration:"},
 	)
@@ -321,9 +321,9 @@ func explainConsentError(err error) (string, bool) {
 }
 
 // formatConsentError is ce as a person reads it. page answers the address
-// that opens a component's grant, "" when it cannot say (grantPage); only
+// that opens an entry's grant, "" when it cannot say (grantPage); only
 // a refusal whose next step is that page asks it. A refusal that names
-// no component is the server's own sentence.
+// no entry is the server's own sentence.
 func formatConsentError(ce *mcp.ConsentError, page func(ref string) string) string {
 	tag, payload := ce.Tag, ce.Payload
 	switch tag {
@@ -339,7 +339,7 @@ func formatConsentError(ce *mcp.ConsentError, page func(ref string) string) stri
 		return fmt.Sprintf("Setup required: %s is not ready.\n  %s", ref, grantHint(ref, ce.Profile, page))
 
 	case "consent_required":
-		// The payload names its cause and the component (Sanctum.Consent's
+		// The payload names its cause and the entry (Sanctum.Consent's
 		// errors), so each refusal reads as itself.
 		ref, _ := payload["ref"].(string)
 		if ref == "" {
@@ -351,14 +351,14 @@ func formatConsentError(ce *mcp.ConsentError, page func(ref string) string) stri
 		case "revoked":
 			return fmt.Sprintf("Your grant for %s was revoked.\n  %s", ref, grantHint(ref, ce.Profile, page))
 		default:
-			rev, _ := payload["current_revision"].(float64)
-			return fmt.Sprintf("%s asks for more than your grant holds (consent rev %.0f).\n  %s", ref, rev, grantHint(ref, ce.Profile, page))
+			rev, _ := payload["current_revision"].(json.Number)
+			return fmt.Sprintf("%s asks for more than your grant holds (consent rev %s).\n  %s", ref, revision(rev), grantHint(ref, ce.Profile, page))
 		}
 
 	case "consent_conflict":
 		cause, _ := payload["cause"].(string)
-		actual, _ := payload["actual_revision"].(float64)
-		return fmt.Sprintf("Consent changed while you were deciding (%s; current revision %.0f).\n  Re-run the grant to decide against what is true now.", cause, actual)
+		actual, _ := payload["actual_revision"].(json.Number)
+		return fmt.Sprintf("Consent changed while you were deciding (%s; current revision %s).\n  Re-run the grant to decide against what is true now.", cause, revision(actual))
 
 	case "confirmation_required":
 		// Never a success: nothing was changed. The payload's id is this
@@ -384,11 +384,20 @@ func formatConsentError(ce *mcp.ConsentError, page func(ref string) string) stri
 	return ""
 }
 
-// componentsPage names the page that grants, for a person in either
-// view: the everyday view's menu and Search leave Components out.
-const componentsPage = "Components (a page of the dev view: Settings, Preferences, Mode)"
+// revision is a consent revision as a refusal names it, exactly as CYFR
+// wrote it.
+func revision(n json.Number) string {
+	if n == "" {
+		return "unknown"
+	}
+	return n.String()
+}
 
-// grantHint is the next step for a component the person has not granted:
+// compendiumPage names the page that grants, for a person in either
+// view: the everyday view's menu and Search leave the Compendium out.
+const compendiumPage = "Compendium (a page of the dev view: Settings, Preferences, Mode)"
+
+// grantHint is the next step for an entry the person has not granted:
 // the grant sheet, on the screen, since the command line grants nothing.
 // It gives the sheet's own address, which opens in either view, where that
 // address opens this grant: a reference with no version, under the
@@ -405,21 +414,21 @@ func grantHint(ref, profile string, page func(ref string) string) string {
 	}
 	switch {
 	case profile != "" && profile != "default":
-		return "No page grants a named profile yet: on " + componentsPage + ", " + name + "'s Grant access makes your default grant, not " + profile + "'s."
+		return "No page grants a named profile yet: on " + compendiumPage + ", Grant access for " + name + " makes your default grant, not one for the profile " + profile + "."
 	case version != "":
-		return "On " + componentsPage + ", " + name + "'s Grant access grants what its newest version asks, which is this grant only if " + version + " is the newest."
+		return "On " + compendiumPage + ", Grant access for " + name + " grants what its newest version asks, which is this grant only if " + version + " is the newest."
 	}
 	if at := page(ref); at != "" {
 		return "Grant it in CYFR: open " + at + " and choose what to grant."
 	}
-	return "Grant it in CYFR: on " + componentsPage + ", open " + ref + " and choose Grant access."
+	return "Grant it in CYFR: on " + compendiumPage + ", open " + ref + " and choose Grant access."
 }
 
 // grantPageDeadline bounds the one read a refused grant's hint makes.
 const grantPageDeadline = 5 * time.Second
 
 // grantPage is the address that opens ref's grant sheet at the CYFR that
-// refused: the Components page of the caller's athanor, whose route
+// refused: the Compendium page of the caller's athanor, whose route
 // athanor.get answers there (ConsentError.Read). The address is that
 // CYFR's scheme, host and port alone, never a URL's user information.
 // "" when the route cannot be read.
@@ -437,7 +446,7 @@ func grantPage(ce *mcp.ConsentError, ref string) string {
 		return ""
 	}
 	query := strings.ReplaceAll(url.Values{"ref": {ref}}.Encode(), "%3A", ":")
-	return asked.Scheme + "://" + asked.Host + "/a/" + url.PathEscape(route) + "/components?" + query + "&setup=true"
+	return asked.Scheme + "://" + asked.Host + "/a/" + url.PathEscape(route) + "/compendium?" + query + "&setup=true"
 }
 
 // The terminal a wait for a fresh confirmation talks to: whether there is

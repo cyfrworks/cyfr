@@ -31,14 +31,14 @@ defmodule Aqua.Launch do
   was recorded for and the arguments its `tool_call` row holds — runs
   what the row says, and refuses, with nothing run, a decision made on
   any other call. Its arguments are held to rules of their own: the
-  assistant itself is never launched, a wrapped catalyst is a hand, and
+  assistant itself is never launched, a wrapped reagent is a hand, and
   a caller's lineage is dropped.
 
   A launch naming an account (`connection`) runs under the account its
   proposal bound, or not at all: the account its name resolved to when
   the run was decided (`vault_entry`) and the name as its binding stored
   it. Before anything runs the name is resolved again, as the person,
-  from the app's stored head (`Sanctum.Consent.Accounts.resolve/4`, the
+  from the reagent's stored head (`Sanctum.Consent.Accounts.resolve/4`, the
   one read the assistant's policy resolves it by), and a different
   entry, a name the head no longer binds or now stores otherwise, or an
   account the proposal did not bind is refused as stale, a conflict that
@@ -59,7 +59,7 @@ defmodule Aqua.Launch do
   pre-minted id, seeded with the turn's read threads as its row holds them
   when the launch is dispatched (`Opus.Admission`), so a thread the turn
   read is a thread the launched run read. Whatever grant the root loads
-  decides what it reaches; for a component with no grant the gate
+  decides what it reaches; for a reagent with no grant the gate
   answers `consent_required`. The run's root never takes a seed or an id
   from anything a caller sends.
   """
@@ -88,14 +88,6 @@ defmodule Aqua.Launch do
         }
 
   @launch_actions ~w(run run_stream)
-
-  @doc """
-  Whether `tool.action` launches what it names when that is a component:
-  `execution.run` and `execution.run_stream`.
-  """
-  @spec launch_action?(String.t(), String.t()) :: boolean()
-  def launch_action?("execution", action), do: action in @launch_actions
-  def launch_action?(_tool, _action), do: false
 
   @doc """
   Run a launch: what `decided` read is what runs, as the turn's person,
@@ -232,7 +224,7 @@ defmodule Aqua.Launch do
        "the call this run was decided on is not the one its step recorded, so nothing ran"}
 
   # The proposal, as the model wrote it and the decision read it. The
-  # assistant itself is never launched, and a wrapped catalyst is a hand,
+  # assistant itself is never launched, and a wrapped reagent is a hand,
   # not a launch — both are decided again at this last door, whatever the
   # proposal said.
   defp launch_args(%{"tool" => "execution", "action" => action, "args" => args})
@@ -246,7 +238,7 @@ defmodule Aqua.Launch do
       Prima.AgentRef.agent_ref?(reference) ->
         {:error, {:invalid_argument, "an agent is not a tool to run"}}
 
-      Aqua.Hands.hand_catalyst?(reference) ->
+      Aqua.Hands.hand_reagent?(reference) ->
         {:error, {:invalid_argument, "#{reference} is a hand, not a launch"}}
 
       true ->
@@ -310,7 +302,7 @@ defmodule Aqua.Launch do
   defp root_id(_step), do: Prima.UUID7.execution_id()
 
   # The entry the account an `execution.run` names resolves to on the
-  # app's own profile, by the one read of it; none for a launch naming no
+  # reagent's own profile, by the one read of it; none for a launch naming no
   # account, and for a stream, which declares none and is refused naming
   # one by the gate.
   defp launch_account(person, %{"action" => "run", "connection" => name} = args)

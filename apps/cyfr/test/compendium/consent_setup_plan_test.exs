@@ -33,16 +33,20 @@ defmodule Compendium.ConsentSetupPlanTest do
 
   defp publish!(ctx, name) do
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: name,
+          version: "1.0.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     component
   end
 
-  @dep "reagent:local.plan-dep"
+  @dep "r:local.plan-dep"
 
   @limits %{
     "timeout" => "1m",
@@ -55,15 +59,19 @@ defmodule Compendium.ConsentSetupPlanTest do
 
   defp publish_manifest!(ctx, name, manifest_extra) do
     manifest =
-      Map.merge(%{"name" => name, "version" => "1.0.0", "type" => "reagent"}, manifest_extra)
+      Map.merge(%{"name" => name, "version" => "1.0.0"}, manifest_extra)
 
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: name,
+          version: "1.0.0",
+          manifest: Jason.encode!(manifest)
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     component
   end
@@ -205,13 +213,13 @@ defmodule Compendium.ConsentSetupPlanTest do
     publish!(ctx, "plan-outage")
     Arca.Repo.query!("ALTER TABLE profiles RENAME TO profiles_unavailable")
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, "reagent:local.plan-outage")
+    {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.plan-outage")
 
     # Said as a head the store cannot answer is: a retry, never a grant.
     assert %{
              profile_status: :unavailable,
              head_state: "unavailable",
-             reason: "this component's consent cannot be read right now — try again",
+             reason: "this entry's consent cannot be read right now — try again",
              ready: false
            } = plan.consent
 
@@ -231,10 +239,10 @@ defmodule Compendium.ConsentSetupPlanTest do
         disclose: true
       })
 
-    grant!(ctx, "reagent:local.plan-damaged", [%{need: "@ingress", entry_id: entry.id}])
+    grant!(ctx, "r:local.plan-damaged", [%{need: "@ingress", entry_id: entry.id}])
 
     {:ok, [%{id: profile_id}]} =
-      Sanctum.Consent.profiles(ctx, "reagent:local.plan-damaged")
+      Sanctum.Consent.profiles(ctx, "r:local.plan-damaged")
 
     Arca.Repo.update_all(
       Ecto.Query.from(p in Arca.Schemas.Profile,
@@ -243,7 +251,7 @@ defmodule Compendium.ConsentSetupPlanTest do
       set: [kind: "sideways"]
     )
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, "reagent:local.plan-damaged")
+    {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.plan-damaged")
 
     # Said as a damaged head is: the profile to revoke, never a grant.
     assert %{
@@ -269,7 +277,7 @@ defmodule Compendium.ConsentSetupPlanTest do
   test "a profile whose head is missing, damaged or unreadable says which, and what to do",
        %{ctx: ctx} do
     publish!(ctx, "plan-head")
-    ref = "reagent:local.plan-head"
+    ref = "r:local.plan-head"
     id = "prof_#{ref}"
 
     section = fn ->
@@ -320,7 +328,7 @@ defmodule Compendium.ConsentSetupPlanTest do
   test "a component never granted, and one whose grant was revoked, is not ready and says so",
        %{ctx: ctx} do
     publish!(ctx, "plan-no-profile")
-    ref = "reagent:local.plan-no-profile"
+    ref = "r:local.plan-no-profile"
 
     unset = fn state, reason ->
       %{
@@ -339,7 +347,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
 
     assert plan.consent ==
-             unset.("missing", "this component has not been granted yet — grant it to run it")
+             unset.("missing", "this entry has not been granted yet — grant it to run it")
 
     assert plan.needs == []
     assert plan.ready == false
@@ -352,7 +360,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
 
     assert plan.consent ==
-             unset.("revoked", "this component's grant was revoked — grant it again to run it")
+             unset.("revoked", "this entry's grant was revoked — grant it again to run it")
 
     assert plan.ready == false
   end
@@ -363,7 +371,7 @@ defmodule Compendium.ConsentSetupPlanTest do
   test "a revoked owner beside a public twin is not ready, as its run has no grant",
        %{ctx: ctx} do
     publish!(ctx, "plan-twin")
-    ref = "reagent:local.plan-twin"
+    ref = "r:local.plan-twin"
     %{profile_id: owner} = grant!(ctx, ref, [])
 
     {:ok, staged} = Commit.stage_publish(ctx, %{profile_id: owner})
@@ -390,7 +398,7 @@ defmodule Compendium.ConsentSetupPlanTest do
              profile_kind: nil,
              profile_status: nil,
              head_state: "revoked",
-             reason: "this component's grant was revoked — grant it again to run it",
+             reason: "this entry's grant was revoked — grant it again to run it",
              revision: nil,
              scope: nil,
              needs: [],
@@ -404,7 +412,7 @@ defmodule Compendium.ConsentSetupPlanTest do
   test "two active owner grants under different labels are not ready, as a run refuses the ambiguity",
        %{ctx: ctx} do
     publish!(ctx, "plan-two")
-    ref = "reagent:local.plan-two"
+    ref = "r:local.plan-two"
     %{profile_id: first} = walk!(ctx, %{ref: ref})
     %{profile_id: second} = walk!(ctx, %{ref: ref, label: "second"})
     ids = Enum.sort([first, second])
@@ -417,7 +425,7 @@ defmodule Compendium.ConsentSetupPlanTest do
              profile_status: nil,
              head_state: "ambiguous",
              reason:
-               "this component has several active grants (#{Enum.join(ids, ", ")}) — " <>
+               "this entry has several active grants (#{Enum.join(ids, ", ")}) — " <>
                  "name one to run it, or revoke the others",
              revision: nil,
              scope: nil,
@@ -433,23 +441,26 @@ defmodule Compendium.ConsentSetupPlanTest do
   # so its plan is not ready either, whatever its bindings.
   test "a release whose shape moved since the grant is not ready, as its run is refused",
        %{ctx: ctx} do
-    ref = "reagent:local.plan-moved"
+    ref = "r:local.plan-moved"
 
     asking = fn version, domains ->
       manifest = %{
         "name" => "plan-moved",
         "version" => version,
-        "type" => "reagent",
         "caps" => %{"egress" => %{"domains" => domains}}
       }
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, @wasm, %{
-          name: "plan-moved",
-          version: version,
-          type: "reagent",
-          manifest: Jason.encode!(manifest)
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @wasm,
+          %{
+            name: "plan-moved",
+            version: version,
+            manifest: Jason.encode!(manifest)
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
     end
 
     asking.("1.0.0", ["a.example"])
@@ -463,8 +474,7 @@ defmodule Compendium.ConsentSetupPlanTest do
              head_state: "present",
              revision: 1,
              needs: [],
-             reason:
-               "this component asks for more than its grant holds — grant it again to run it",
+             reason: "this entry asks for more than its grant holds — grant it again to run it",
              ready: false
            } = plan.consent
 
@@ -484,9 +494,9 @@ defmodule Compendium.ConsentSetupPlanTest do
         disclose: true
       })
 
-    grant!(ctx, "reagent:local.plan-granted", [%{need: "@ingress", entry_id: entry.id}])
+    grant!(ctx, "r:local.plan-granted", [%{need: "@ingress", entry_id: entry.id}])
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, "reagent:local.plan-granted")
+    {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.plan-granted")
 
     assert plan.consent.revision == 1
     assert plan.consent.profile_kind == :owner
@@ -509,11 +519,11 @@ defmodule Compendium.ConsentSetupPlanTest do
       })
 
     _committed =
-      grant!(ctx, "reagent:local.#{name}", [
+      grant!(ctx, "r:local.#{name}", [
         %{need: "@ingress", entry_id: entry.id, lifetime: lifetime}
       ])
 
-    {:ok, [profile]} = Sanctum.Consent.profiles(ctx, "reagent:local.#{name}")
+    {:ok, [profile]} = Sanctum.Consent.profiles(ctx, "r:local.#{name}")
     {:ok, head} = Sanctum.Consent.head_consent(ctx, profile.id)
 
     row =
@@ -521,7 +531,7 @@ defmodule Compendium.ConsentSetupPlanTest do
         where: r.athanor_id == ^ctx.athanor_id and r.consent_id == ^head.id
       )
 
-    {"reagent:local.#{name}", row}
+    {"r:local.#{name}", row}
   end
 
   test "a binding whose until has passed makes the plan not ready, as its attach refuses it", %{
@@ -581,7 +591,7 @@ defmodule Compendium.ConsentSetupPlanTest do
         disclose: true
       })
 
-    grant!(ctx, "reagent:local.plan-rebound", [%{need: "@ingress", entry_id: entry.id}])
+    grant!(ctx, "r:local.plan-rebound", [%{need: "@ingress", entry_id: entry.id}])
     # A disclosed field added is its person's to confirm.
     {:ok, _} =
       Sanctum.TestContext.confirming(
@@ -589,7 +599,7 @@ defmodule Compendium.ConsentSetupPlanTest do
         &Vault.rebind(&1, %{id: entry.id, field_names: ["k", "region"]})
       )
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, "reagent:local.plan-rebound")
+    {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.plan-rebound")
 
     assert [%{satisfied: false, detail: detail}] = plan.consent.needs
     assert detail =~ "rebound"
@@ -609,10 +619,10 @@ defmodule Compendium.ConsentSetupPlanTest do
         disclose: true
       })
 
-    grant!(ctx, "reagent:local.plan-revoked", [%{need: "@ingress", entry_id: entry.id}])
+    grant!(ctx, "r:local.plan-revoked", [%{need: "@ingress", entry_id: entry.id}])
     {:ok, _} = Vault.revoke(ctx, entry.id)
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, "reagent:local.plan-revoked")
+    {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.plan-revoked")
 
     assert [%{satisfied: false, detail: detail}] = plan.consent.needs
     assert detail =~ "revoked"
@@ -625,7 +635,7 @@ defmodule Compendium.ConsentSetupPlanTest do
 
   @tag :capture_log
   test "an own bound entry the store cannot answer is said as one to read again", %{ctx: ctx} do
-    ref = "reagent:local.plan-entry-unread"
+    ref = "r:local.plan-entry-unread"
     publish!(ctx, "plan-entry-unread")
 
     {:ok, entry} =
@@ -682,7 +692,7 @@ defmodule Compendium.ConsentSetupPlanTest do
 
     test "after Alice leaves the thread Terry shared with, her grant is no longer ready",
          %{alice: alice, traders: traders, share: share} do
-      ref = "reagent:local.plan-shared"
+      ref = "r:local.plan-shared"
       publish_manifest!(alice.ctx, "plan-shared", @shared_need)
       walk!(alice.ctx, %{ref: ref, bindings: [%{need: "api_key", share_id: share.id}]})
 
@@ -710,7 +720,7 @@ defmodule Compendium.ConsentSetupPlanTest do
 
     test "a key its owner rebound since the grant asks to re-approve",
          %{alice: alice, terry: terry, entry: entry, share: share} do
-      ref = "reagent:local.plan-shared-rebound"
+      ref = "r:local.plan-shared-rebound"
       publish_manifest!(alice.ctx, "plan-shared-rebound", @shared_need)
       walk!(alice.ctx, %{ref: ref, bindings: [%{need: "api_key", share_id: share.id}]})
       assert {:ok, %{ready: true}} = Compendium.Component.setup_plan(alice.ctx, ref)
@@ -723,8 +733,8 @@ defmodule Compendium.ConsentSetupPlanTest do
 
     test "a key a dependency's profile lends is held as its share, and said as it",
          %{alice: alice, traders: traders, share: share} do
-      dep = "reagent:local.plan-shared-dep"
-      app = "reagent:local.plan-shared-app"
+      dep = "r:local.plan-shared-dep"
+      app = "r:local.plan-shared-app"
       publish_manifest!(alice.ctx, "plan-shared-dep", @shared_need)
 
       publish_manifest!(alice.ctx, "plan-shared-app", %{
@@ -751,7 +761,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     @tag :capture_log
     test "a shared key the store cannot answer is said as one to read again",
          %{alice: alice, share: share} do
-      ref = "reagent:local.plan-shared-unread"
+      ref = "r:local.plan-shared-unread"
       publish_manifest!(alice.ctx, "plan-shared-unread", @shared_need)
       walk!(alice.ctx, %{ref: ref, bindings: [%{need: "api_key", share_id: share.id}]})
       assert {:ok, %{ready: true}} = Compendium.Component.setup_plan(alice.ctx, ref)
@@ -779,8 +789,8 @@ defmodule Compendium.ConsentSetupPlanTest do
     test "a key a dependency's profile lends that the store cannot answer is said as one to " <>
            "read again",
          %{alice: alice, share: share} do
-      dep = "reagent:local.plan-shared-unread-dep"
-      app = "reagent:local.plan-shared-unread-app"
+      dep = "r:local.plan-shared-unread-dep"
+      app = "r:local.plan-shared-unread-app"
       unread = "the shared key the default profile lends cannot be read right now — try again"
       publish_manifest!(alice.ctx, "plan-shared-unread-dep", @shared_need)
 
@@ -872,7 +882,7 @@ defmodule Compendium.ConsentSetupPlanTest do
         ]
       })
 
-      ref = "reagent:local.plan-borrower"
+      ref = "r:local.plan-borrower"
       walk!(ctx, %{ref: ref, selections: [%{dep: @dep, label: "default"}]})
 
       {:ok, [borrower]} = Sanctum.Consent.profiles(ctx, ref)
@@ -913,7 +923,7 @@ defmodule Compendium.ConsentSetupPlanTest do
 
     test "pinned by the walk, reads ready from the lender's entry, and not ready once it moves",
          %{ctx: ctx, entry: entry} do
-      ref = "reagent:local.plan-borrower"
+      ref = "r:local.plan-borrower"
       walk!(ctx, %{ref: ref, selections: [%{dep: @dep, label: "default"}]})
 
       {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
@@ -940,7 +950,7 @@ defmodule Compendium.ConsentSetupPlanTest do
 
     test "unpinned, resolves as a run resolves it, and a label no profile has is not ready",
          %{ctx: ctx, entry: entry} do
-      ref = "reagent:local.plan-loose"
+      ref = "r:local.plan-loose"
 
       seed_selection!(ctx, ref, %{"label" => "default"})
       {:ok, plan} = Compendium.Component.setup_plan(ctx, ref)
@@ -960,7 +970,7 @@ defmodule Compendium.ConsentSetupPlanTest do
 
     test "a lender with no grant, and one whose head is damaged, each say what to do",
          %{ctx: ctx, entry: entry} do
-      ref = "reagent:local.plan-loose"
+      ref = "r:local.plan-loose"
       seed_selection!(ctx, ref, %{"label" => "default"})
       lender = lender!(ctx)
 
@@ -998,7 +1008,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     test "a lender whose head's bytes fail their digest or do not parse names the profile " <>
            "to revoke",
          %{ctx: ctx, entry: entry} do
-      ref = "reagent:local.plan-loose"
+      ref = "r:local.plan-loose"
       seed_selection!(ctx, ref, %{"label" => "default"})
       lender = lender!(ctx)
 
@@ -1031,7 +1041,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     test "a damaged lending profile row names the profile to revoke, and approving again " <>
            "does not repair it",
          %{ctx: ctx, entry: entry} do
-      ref = "reagent:local.plan-loose"
+      ref = "r:local.plan-loose"
       seed_selection!(ctx, ref, %{"label" => "default"})
       lender = lender!(ctx)
       set_profile!(ctx, lender, kind: "sideways")
@@ -1056,7 +1066,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     @tag :capture_log
     test "a lender the store cannot answer is said to be unreadable, never absent",
          %{ctx: ctx} do
-      ref = "reagent:local.plan-loose"
+      ref = "r:local.plan-loose"
       unreadable = "the default profile it borrows from cannot be read right now — try again"
 
       for table <- ~w(profiles consents) do
@@ -1077,7 +1087,7 @@ defmodule Compendium.ConsentSetupPlanTest do
   test "an attach-only entry the component would read itself is not ready, and the remedy " <>
          "is the update or disclosing it",
        %{ctx: ctx} do
-    ref = "reagent:local.plan-reads"
+    ref = "r:local.plan-reads"
     publish!(ctx, "plan-reads")
 
     {:ok, view} =
@@ -1156,9 +1166,9 @@ defmodule Compendium.ConsentSetupPlanTest do
     })
 
     publish_manifest!(ctx, "plan-app", %{
-      "dependencies" => %{"static" => [%{"ref" => "reagent:local.plan-db"}]},
+      "dependencies" => %{"static" => [%{"ref" => "r:local.plan-db"}]},
       "provides" => %{
-        "reagent:local.plan-db" => %{
+        "r:local.plan-db" => %{
           "database" => %{
             "destination" => %{"hosts" => ["abc.supabase.co"]},
             "values" => %{"anon_key" => "eyJ-public"}
@@ -1167,8 +1177,8 @@ defmodule Compendium.ConsentSetupPlanTest do
       }
     })
 
-    walk!(Sanctum.TestContext.via(ctx, :prism), %{ref: "reagent:local.plan-app"})
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, "reagent:local.plan-app")
+    walk!(Sanctum.TestContext.via(ctx, :prism), %{ref: "r:local.plan-app"})
+    {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.plan-app")
 
     assert plan.consent.needs == []
     assert plan.consent.ready
@@ -1177,9 +1187,9 @@ defmodule Compendium.ConsentSetupPlanTest do
   test "a consent binding nothing is ready — an egress-only grant is complete",
        %{ctx: ctx} do
     publish!(ctx, "plan-bare")
-    grant!(ctx, "reagent:local.plan-bare", [])
+    grant!(ctx, "r:local.plan-bare", [])
 
-    {:ok, plan} = Compendium.Component.setup_plan(ctx, "reagent:local.plan-bare")
+    {:ok, plan} = Compendium.Component.setup_plan(ctx, "r:local.plan-bare")
 
     assert plan.consent.needs == []
     assert plan.ready
@@ -1195,18 +1205,18 @@ defmodule Compendium.ConsentSetupPlanTest do
       set: [manifest: "{not json"]
     )
 
-    damage = {:corrupt, {:manifest, "reagent:local.plan-torn:1.0.0"}}
+    damage = {:corrupt, {:manifest, "r:local.plan-torn:1.0.0"}}
 
-    assert {:error, ^damage} = Compendium.Component.setup_plan(ctx, "reagent:local.plan-torn")
+    assert {:error, ^damage} = Compendium.Component.setup_plan(ctx, "r:local.plan-torn")
 
     assert {:error, ^damage} =
-             Compendium.Component.inspect_component(ctx, "reagent:local.plan-torn")
+             Compendium.Component.inspect_component(ctx, "r:local.plan-torn")
   end
 
   @tag :capture_log
   test "an installed dependency whose stored manifest does not decode is damage to the inspect",
        %{ctx: ctx} do
-    child = "reagent:local.plan-torn-child:1.0.0"
+    child = "r:local.plan-torn-child:1.0.0"
     publish!(ctx, "plan-torn-child")
 
     publish_manifest!(ctx, "plan-whole-root", %{
@@ -1214,7 +1224,7 @@ defmodule Compendium.ConsentSetupPlanTest do
     })
 
     assert {:ok, %{"dependencies" => [%{dependency_ref: ^child}], "all_satisfied" => true}} =
-             Compendium.Component.inspect_component(ctx, "reagent:local.plan-whole-root")
+             Compendium.Component.inspect_component(ctx, "r:local.plan-whole-root")
 
     Arca.Repo.update_all(
       Ecto.Query.from(c in Arca.Schemas.Component, where: c.name == "plan-torn-child"),
@@ -1222,6 +1232,6 @@ defmodule Compendium.ConsentSetupPlanTest do
     )
 
     assert {:error, {:corrupt, {:manifest, ^child}}} =
-             Compendium.Component.inspect_component(ctx, "reagent:local.plan-whole-root")
+             Compendium.Component.inspect_component(ctx, "r:local.plan-whole-root")
   end
 end

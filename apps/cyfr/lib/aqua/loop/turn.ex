@@ -10,7 +10,7 @@ defmodule Aqua.Loop.Turn do
   capability digest must equal the
   one the turn started under — the roster, the member's options and the
   set it is offered (`Aqua.Offered`), the same on every job, the resolved
-  model catalyst with its capabilities
+  brain reagent with its capabilities
   and the request size its consent caps it at (`request_cap`), the brain
   options — the agent file's own, over which a crew request's
   (`options["brain_options"]`) set theirs — the system prompt (the
@@ -41,8 +41,8 @@ defmodule Aqua.Loop.Turn do
   @rooms Tape.room_kinds()
   @probe_timeout_ms 60_000
   @soul_name Prima.AgentRef.soul_name()
-  # A catalyst's refusal that its key is not there to use.
-  @key_refusals ~w(secret_denied)
+  # A brain's `declined` kinds that say its key is not there to use.
+  @key_refusals ~w(secret-denied)
 
   @type t :: %__MODULE__{}
 
@@ -58,14 +58,16 @@ defmodule Aqua.Loop.Turn do
     # (`Aqua.Loop.Policy`).
     :offered,
     :authority,
-    # The grant a catalyst brain's model calls run under: the brain's own,
+    # The grant a reagent brain's model calls run under: the brain's own,
     # never Aqua's, as the turn's row pinned it (`brain_pin/5`). Nil for a
     # program brain and for a turn that asks no model.
     :brain_authority,
-    :catalyst,
+    # The release a reagent brain runs on (`Aqua.Models.release/2`), or
+    # nil for a program brain.
+    :brain_ref,
     # The program row a program brain runs on, `%{row, epoch, name,
     # driver}`, the driver its command names
-    # (`Arca.McpServerStorage.driver/1`), or nil for a catalyst's brain.
+    # (`Arca.McpServerStorage.driver/1`), or nil for a reagent brain.
     :program,
     :model,
     :capabilities,
@@ -92,7 +94,7 @@ defmodule Aqua.Loop.Turn do
   it, reads them again for what it hands, within its pinned grant, and
   asks nothing).
 
-  A catalyst brain's own grant is the one the turn's row pinned with its
+  A reagent brain's own grant is the one the turn's row pinned with its
   start (`brain_pin/5`), and nothing else: a turn whose row pins none
   asks no model (a page's call, a server's line that no longer stands),
   so no brain grant is loaded or checked, its brain is not described and
@@ -103,15 +105,16 @@ defmodule Aqua.Loop.Turn do
   Refuses Aqua whose crew member does not stand (`{:aqua_runs_on,
   state, member}`, `Compendium.AquaAgent.seated/2`), a program brain
   whose row does not (`{:crew_unready, title, state}`), an agent that
-  names no model (`:no_model`), a catalyst the
-  athanor does not hold or that does not speak `model/chat@1`, and a
-  model its catalyst cannot describe (`Aqua.Models.capabilities/5`; a
-  typed refusal is `{:model_refused, catalyst, error}`, and a catalyst
-  whose consent lacks its key `{:setup_required, catalyst}`), a catalyst
-  whose own grant is missing, revoked or stale (`{:setup_required,
-  catalyst}`), a catalyst whose own grant is damaged or cannot be read
-  (`{:crew_unready, title, state}`), and a pinned brain grant whose head
-  moved (`:consent_moved`).
+  names no model (`:no_model`), a brain that is none of Aqua's brains
+  (`{:not_a_brain, ref}`, `Aqua.Models.brains/0`) or has no such release
+  installed (`{:brain_not_installed, ref}`), a model its brain cannot
+  describe (`Aqua.Models.capabilities/5`; its `declined` is
+  `{:model_refused, release, declined}`, and a brain whose consent lacks
+  its key `{:setup_required, release}`), a brain whose own grant is
+  missing, revoked or stale (`{:setup_required, release}`), a brain whose
+  own grant is damaged or cannot be read (`{:crew_unready, title,
+  state}`), and a pinned brain grant whose head moved
+  (`:consent_moved`).
   """
   @spec build(Context.t(), Tape.turn(), keyword()) :: {:ok, t()} | {:error, term()}
   def build(%Context{} = ctx, turn, opts) do
@@ -126,15 +129,15 @@ defmodule Aqua.Loop.Turn do
          brain_options = Map.merge(agent["options"] || %{}, options["brain_options"] || %{}),
          offered = Aqua.Offered.resolve(agent["tools"], Aqua.BrowserSetting.allowed?(ctx)),
          {:ok, brain, model} <- model(ctx, turn, agent),
-         {catalyst, program} = brain,
+         {brain_ref, program} = brain,
          {:ok, turn, brain_authority} <- brain(ctx, turn, agent, brain),
          asks? = brain_authority != nil,
          {:ok, capabilities} <-
            brain_said(
              ctx,
              agent,
-             catalyst,
-             asked(asks?, ctx, brain_authority, catalyst, model, turn)
+             brain_ref,
+             asked(asks?, ctx, brain_authority, brain_ref, model, turn)
            ),
          :ok <- if(asks?, do: brain_options(agent, brain_options, capabilities), else: :ok) do
       spec = %__MODULE__{
@@ -148,11 +151,11 @@ defmodule Aqua.Loop.Turn do
         offered: offered,
         authority: authority,
         brain_authority: brain_authority,
-        catalyst: catalyst,
+        brain_ref: brain_ref,
         program: program,
         model: model,
         capabilities: capabilities,
-        request_cap: request_cap(brain_authority, catalyst),
+        request_cap: request_cap(brain_authority, brain_ref),
         tools:
           ctx
           |> tools(offered, authority, Keyword.get(opts, :reading), Aqua.Reader.mark(thread.id))
@@ -304,7 +307,7 @@ defmodule Aqua.Loop.Turn do
       "avoid" => parsed.avoid,
       "prompt" => parsed.prompt,
       "tools" => parsed.tools,
-      "catalyst_ref" => parsed.catalyst_ref,
+      "brain_ref" => parsed.brain_ref,
       "program" => Map.get(parsed, :program),
       "model" => parsed.model,
       "options" => parsed.options
@@ -319,18 +322,19 @@ defmodule Aqua.Loop.Turn do
   # program row, exactly that row, read by its id, in recovery too; before,
   # the row of the name the agent names, resolved once here and pinned
   # after (`Aqua.Loop`), so a row replaced under that name is the next
-  # turn's and never a pinned one's. A catalyst brain: once its row pins
-  # one, exactly that release; before, the agent's catalyst resolved
-  # against the working athanor's listing. It must be installed and speak
-  # `model/chat@1`. A switch of the agent's brain reaches the next turn;
-  # what a turn already sent to its provider stays that provider's.
+  # turn's and never a pinned one's. A reagent brain: once its row pins
+  # one, exactly that release while it is installed; before, the agent's
+  # brain at its newest installed release. It must be one of Aqua's
+  # brains (`Aqua.Models.brains/0`). A switch of the agent's brain reaches
+  # the next turn; what a turn already sent to its provider stays that
+  # provider's.
   defp model(ctx, %{program: row_id} = turn, agent) when is_binary(row_id),
     do: program_model(turn, agent, Aqua.Models.pinned_program(ctx, row_id))
 
   defp model(ctx, turn, %{"program" => name} = agent) when is_binary(name),
     do: program_model(turn, agent, Aqua.Models.program(ctx, name))
 
-  defp model(ctx, turn, agent), do: catalyst_model(ctx, turn, agent)
+  defp model(ctx, turn, agent), do: reagent_model(ctx, turn, agent)
 
   # The program row a program brain runs on, as it stands now: its epoch
   # is the one the turn's `program.start` names, which `Opus.Brain` holds
@@ -350,20 +354,34 @@ defmodule Aqua.Loop.Turn do
   defp program_model(_turn, agent, {:error, state}),
     do: {:error, {:crew_unready, brain_title(agent), state}}
 
-  defp catalyst_model(ctx, turn, agent) do
-    listing =
-      case Aqua.AgentConfig.catalyst_listing(ctx) do
-        {:ok, listing} -> listing
-        {:error, _} -> []
-      end
-
-    with {:ok, catalyst, model} <- catalyst(listing, turn, agent),
-         :ok <- speaks_chat(listing, catalyst) do
-      if is_binary(model), do: {:ok, {catalyst, nil}, model}, else: {:error, :no_model}
+  defp reagent_model(ctx, turn, agent) do
+    with {:ok, release, model} <- release(ctx, turn, agent) do
+      if is_binary(model), do: {:ok, {release, nil}, model}, else: {:error, :no_model}
     end
   end
 
-  @doc "A catalyst's refusal types that say its key is not there to use."
+  # The release a reagent brain runs on: the one the turn's row pins,
+  # else the agent's brain's newest (`Aqua.Models.release/2`). A reference
+  # none of Aqua's brains names is not a brain, whatever it exports; one
+  # of them with no such release installed, or whose release could not be
+  # read, is not installed here.
+  defp release(ctx, %{brain_ref: pinned} = turn, agent) when is_binary(pinned),
+    do: released(Aqua.Models.release(ctx, pinned), pinned, turn.model || agent["model"])
+
+  defp release(ctx, turn, %{"brain_ref" => ref} = agent) when is_binary(ref),
+    do: released(Aqua.Models.release(ctx, ref), ref, turn.model || agent["model"])
+
+  defp release(_ctx, _turn, agent), do: {:error, {:not_a_brain, agent["brain_ref"]}}
+
+  defp released({:ok, release}, _ref, model), do: {:ok, release, model}
+
+  defp released({:error, _absent_or_unread}, ref, _model) do
+    if Aqua.Models.brain?(ref),
+      do: {:error, {:brain_not_installed, ref}},
+      else: {:error, {:not_a_brain, ref}}
+  end
+
+  @doc "A brain's `declined` kinds that say its key is not there to use."
   @spec key_refusals() :: [String.t()]
   def key_refusals, do: @key_refusals
 
@@ -374,20 +392,7 @@ defmodule Aqua.Loop.Turn do
 
   defp title(agent), do: agent["title"] || agent["name"]
 
-  defp catalyst(listing, %{catalyst_ref: pinned} = turn, agent) when is_binary(pinned) do
-    if Enum.any?(listing, &(&1["component_ref"] == pinned)),
-      do: {:ok, pinned, turn.model || agent["model"]},
-      else: {:error, {:catalyst_not_in_athanor, pinned}}
-  end
-
-  defp catalyst(listing, turn, agent) do
-    case Aqua.AgentConfig.resolve_catalyst(listing, agent["catalyst_ref"]) do
-      {:ok, catalyst} -> {:ok, catalyst, turn.model || agent["model"]}
-      {:error, _} -> {:error, {:catalyst_not_in_athanor, agent["catalyst_ref"]}}
-    end
-  end
-
-  # The grant a catalyst brain's model calls run under: the brain's own,
+  # The grant a reagent brain's model calls run under: the brain's own,
   # its key, network and limits, never Aqua's, which names no brain. The
   # host loads it from the brain the agent names in the authenticated
   # athanor, never from anything a caller sends; each call is the brain's
@@ -406,20 +411,19 @@ defmodule Aqua.Loop.Turn do
   @doc """
   The brain `turn`, about to start, pins with its start
   (`Tape.start_turn/3`, in the write that holds Aqua's pin): for a turn
-  that asks its model (`asks?`) on a catalyst brain, the release the
-  agent's catalyst (`parsed`, the agent as its snapshot resolved it, with
+  that asks its model (`asks?`) on a reagent brain, the release the
+  agent's brain (`parsed`, the agent as its snapshot resolved it, with
   the model the turn's post names over the agent's, as `build/3` reads
   them) resolves to and the brain's own grant, loaded with the
-  turn's reservation `budget_id`, as `%{catalyst_ref, brain_profile_id,
+  turn's reservation `budget_id`, as `%{brain_ref, brain_profile_id,
   brain_consent_id}`; nothing (`%{}`) for a turn that asks no model or a
   program brain. This is the one decision of the brain a turn that asks
   its model runs on: `build/3` reads it from the row and resolves no
   other. Aqua whose crew member does not stand is refused as `build/3`
   refuses it (`{:aqua_runs_on, state, member}`). A brain that cannot be
-  used, or that the athanor's listing does
-  not resolve to a release, is refused as the brain (`{:crew_unready,
-  title, state}`); an agent that names no model, or whose catalyst does
-  not speak the chat contract, is refused as `build/3` refuses it.
+  used, that is none of Aqua's brains, or that has no release
+  installed, is refused as the brain (`{:crew_unready, title, state}`);
+  an agent that names no model is refused as `build/3` refuses it.
   """
   @spec brain_pin(
           Context.t(),
@@ -440,13 +444,13 @@ defmodule Aqua.Loop.Turn do
 
     with :ok <- held(agent),
          %{"program" => nil} <- agent,
-         {:ok, {catalyst, nil}, _model} <-
-           catalyst_model(ctx, %{catalyst_ref: nil, model: turn.model}, agent),
+         {:ok, {release, nil}, _model} <-
+           reagent_model(ctx, %{brain_ref: nil, model: turn.model}, agent),
          {:ok, authority} <-
-           brain_said(ctx, agent, catalyst, default_brain(ctx, catalyst, budget_id)) do
+           brain_said(ctx, agent, release, default_brain(ctx, release, budget_id)) do
       {:ok,
        %{
-         catalyst_ref: catalyst,
+         brain_ref: release,
          brain_profile_id: authority.profile_id,
          brain_consent_id: authority.consent_id
        }}
@@ -454,7 +458,7 @@ defmodule Aqua.Loop.Turn do
       %{"program" => program} when is_binary(program) ->
         {:ok, %{}}
 
-      {:error, {:catalyst_not_in_athanor, _ref}} ->
+      {:error, {unresolved, _ref}} when unresolved in [:brain_not_installed, :not_a_brain] ->
         {:error, {:crew_unready, brain_title(agent), unresolved(ctx, agent)}}
 
       {:error, _refused} = refused ->
@@ -464,9 +468,9 @@ defmodule Aqua.Loop.Turn do
 
   def brain_pin(%Context{}, _turn, _parsed, _budget_id, false = _asks?), do: {:ok, %{}}
 
-  # A brain the listing did not resolve, as its card reads it; one its
-  # card reads ready is one that cannot be read now, to retry.
-  defp unresolved(ctx, %{"catalyst_ref" => ref}) when is_binary(ref) do
+  # A brain that did not resolve, as its card reads it; one its card
+  # reads ready is one that cannot be read now, to retry.
+  defp unresolved(ctx, %{"brain_ref" => ref}) when is_binary(ref) do
     with {:ok, _name_ref} <- Prima.ComponentRef.to_name_ref(ref),
          state when state != :ready <- brain_state(ctx, ref) do
       state
@@ -478,7 +482,7 @@ defmodule Aqua.Loop.Turn do
   defp unresolved(_ctx, _agent), do: :no_brain
 
   # The brain the turn runs on, from its row: a program brain's row,
-  # pinned once; a catalyst brain's own grant, exactly the one the row
+  # pinned once; a reagent brain's own grant, exactly the one the row
   # pinned. A turn whose row pins no brain grant asks no model (a page's
   # call, a server's line that no longer stands): it loads and checks none,
   # recovered or not.
@@ -488,9 +492,9 @@ defmodule Aqua.Loop.Turn do
     with {:ok, turn} <- Tape.pin_program(ctx, turn, row), do: {:ok, turn, nil}
   end
 
-  defp brain(ctx, %{brain_profile_id: profile_id} = turn, agent, {catalyst, nil})
+  defp brain(ctx, %{brain_profile_id: profile_id} = turn, agent, {release, nil})
        when is_binary(profile_id) do
-    with {:ok, authority} <- brain_said(ctx, agent, catalyst, pinned_brain(ctx, turn, catalyst)),
+    with {:ok, authority} <- brain_said(ctx, agent, release, pinned_brain(ctx, turn, release)),
          do: {:ok, turn, authority}
   end
 
@@ -499,16 +503,16 @@ defmodule Aqua.Loop.Turn do
   # The brain's owner profile labelled "default", selected as a lender's
   # edge selects it (`Prima.Authority.RootSelect`'s `{:owner_label, _}`),
   # never a public profile that carries the same label.
-  defp default_brain(ctx, catalyst, budget_id) do
-    with {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(catalyst) do
+  defp default_brain(ctx, release, budget_id) do
+    with {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(release) do
       ctx
       |> Opus.authority_for({:owner_label, @brain_label}, name_ref, budget_id: budget_id)
-      |> classified(catalyst)
+      |> classified(release)
     end
   end
 
-  defp pinned_brain(ctx, turn, catalyst) do
-    with {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(catalyst) do
+  defp pinned_brain(ctx, turn, release) do
+    with {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(release) do
       case Opus.authority_for(ctx, {:id, turn.brain_profile_id}, name_ref,
              budget_id: turn.budget_id
            ) do
@@ -521,8 +525,8 @@ defmodule Aqua.Loop.Turn do
         # The pinned grant no longer loads because it was taken back or is
         # gone: the turn moved on, as one whose grant was bound again.
         error ->
-          case classified(error, catalyst) do
-            {:error, {:setup_required, ^catalyst}} -> {:error, :consent_moved}
+          case classified(error, release) do
+            {:error, {:setup_required, ^release}} -> {:error, :consent_moved}
             damaged_or_unread -> damaged_or_unread
           end
       end
@@ -530,14 +534,14 @@ defmodule Aqua.Loop.Turn do
   end
 
   # A brain whose own grant is missing, revoked or stale is the brain's to
-  # set up (`{:setup_required, catalyst}`); one whose grant is damaged or
+  # set up (`{:setup_required, release}`); one whose grant is damaged or
   # cannot be read is the brain's state too (`{:brain_unready, state}`):
   # both said as the brain (`brain_said/4`).
-  defp classified({:ok, _authority} = loaded, _catalyst), do: loaded
+  defp classified({:ok, _authority} = loaded, _release), do: loaded
 
-  defp classified({:error, reason}, catalyst) do
+  defp classified({:error, reason}, release) do
     case Aqua.ConsentStatus.classify_refusal(reason) do
-      {:ok, _absent_or_stale} -> {:error, {:setup_required, catalyst}}
+      {:ok, _absent_or_stale} -> {:error, {:setup_required, release}}
       {:error, :corrupt} -> {:error, {:brain_unready, :consent_damaged}}
       {:error, _unread} -> {:error, {:brain_unready, :unavailable}}
     end
@@ -550,17 +554,17 @@ defmodule Aqua.Loop.Turn do
   # refusal the turn's line says, pointing at the Aqua page. A grant that
   # stands but holds no key is read against the brain's own setup before
   # anything runs, since a run with no key would only meet its provider's
-  # refusal; a catalyst that says its key is not there is a key to enter.
-  defp brain_said(ctx, agent, catalyst, {:ok, %Authority{resources: %{vault: nil}}} = loaded) do
-    case brain_state(ctx, catalyst) do
+  # refusal; a brain that declines for want of its key is a key to enter.
+  defp brain_said(ctx, agent, release, {:ok, %Authority{resources: %{vault: nil}}} = loaded) do
+    case brain_state(ctx, release) do
       :ready -> loaded
       state -> {:error, {:crew_unready, brain_title(agent), state}}
     end
   end
 
-  defp brain_said(ctx, agent, catalyst, {:error, {:setup_required, catalyst}}) do
+  defp brain_said(ctx, agent, release, {:error, {:setup_required, release}}) do
     state =
-      case brain_state(ctx, catalyst) do
+      case brain_state(ctx, release) do
         # Read ready, yet its grant did not stand a moment ago: one that
         # cannot be read now, to retry.
         :ready -> :unavailable
@@ -572,32 +576,32 @@ defmodule Aqua.Loop.Turn do
 
   # A brain's own grant that is damaged or cannot be read is the brain's
   # state too, said as its card says it.
-  defp brain_said(_ctx, agent, _catalyst, {:error, {:brain_unready, state}}),
+  defp brain_said(_ctx, agent, _release, {:error, {:brain_unready, state}}),
     do: {:error, {:crew_unready, brain_title(agent), state}}
 
-  defp brain_said(_ctx, agent, catalyst, {:error, {:model_refused, catalyst, %{"type" => type}}})
-       when type in @key_refusals,
+  defp brain_said(_ctx, agent, release, {:error, {:model_refused, release, %{"kind" => kind}}})
+       when kind in @key_refusals,
        do: {:error, {:crew_unready, brain_title(agent), :no_key}}
 
-  defp brain_said(_ctx, _agent, _catalyst, answered), do: answered
+  defp brain_said(_ctx, _agent, _release, answered), do: answered
 
-  defp brain_state(ctx, catalyst) do
-    {:ok, name_ref} = Prima.ComponentRef.to_name_ref(catalyst)
-    brain = [%{"name" => "brain", "catalyst_ref" => name_ref}]
+  defp brain_state(ctx, release) do
+    {:ok, name_ref} = Prima.ComponentRef.to_name_ref(release)
+    brain = [%{"name" => "brain", "brain_ref" => name_ref}]
     Aqua.Crew.unready(Aqua.Models.model_status(ctx, brain)["brain"])
   end
 
-  # The request size the consent graph caps the catalyst at, or nil. Read
+  # The request size the consent graph caps the brain at, or nil. Read
   # by name, without the version: the spec carries a versioned ref because
   # that is what resolved, but the graph keys every node by name
   # (`Opus.Admission` steps by name), so a versioned key finds nothing and
   # a cap of nil is a check that never fires. A program brain has no
-  # catalyst, and so no cap.
-  defp request_cap(nil, _catalyst), do: nil
+  # reagent, and so no cap.
+  defp request_cap(nil, _release), do: nil
   defp request_cap(_authority, nil), do: nil
 
-  defp request_cap(authority, catalyst) do
-    with {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(catalyst),
+  defp request_cap(authority, release) do
+    with {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(release),
          {:ok, %Prima.Limits{max_request_size: cap}} <-
            Prima.Authority.node_limits(authority, name_ref) do
       cap
@@ -606,54 +610,46 @@ defmodule Aqua.Loop.Turn do
     end
   end
 
-  defp speaks_chat(listing, catalyst) do
-    row = Enum.find(listing, &(&1["component_ref"] == catalyst)) || %{}
+  defp asked(false, _ctx, _authority, _release, _model, _turn), do: {:ok, Aqua.Models.none()}
 
-    if Prima.Model.speaks_chat?(row["manifest"]),
-      do: :ok,
-      else: {:error, {:catalyst_not_chat, catalyst}}
-  end
+  defp asked(true, ctx, authority, release, model, turn),
+    do: capabilities(ctx, authority, release, model, turn)
 
-  defp asked(false, _ctx, _authority, _catalyst, _model, _turn), do: {:ok, Aqua.Models.none()}
-
-  defp asked(true, ctx, authority, catalyst, model, turn),
-    do: capabilities(ctx, authority, catalyst, model, turn)
-
-  defp capabilities(ctx, authority, catalyst, model, turn) do
-    case Aqua.Models.capabilities(ctx, catalyst, model, authority.consent_id,
-           run: capability_probe(ctx, authority, catalyst, turn)
+  defp capabilities(ctx, authority, release, model, turn) do
+    case Aqua.Models.capabilities(ctx, release, model, authority.consent_id,
+           run: capability_probe(ctx, authority, release, turn)
          ) do
       {:ok, capabilities} -> {:ok, capabilities}
-      {:error, {:model_refused, error}} -> {:error, {:model_refused, catalyst, error}}
-      {:error, {:describe_failed, {:setup_required, _}}} -> {:error, {:setup_required, catalyst}}
+      {:error, {:model_refused, declined}} -> {:error, {:model_refused, release, declined}}
+      {:error, {:describe_failed, {:setup_required, _}}} -> {:error, {:setup_required, release}}
       {:error, _} = error -> error
     end
   end
 
-  # The catalyst's own answers about itself, run as a child of the turn
-  # in a worker: the calling process holds the root, and a child slot
-  # taken on it would displace the root's. A live child, it is charged to
-  # the turn's root under the turn's attempt, slot and row.
-  defp capability_probe(ctx, authority, catalyst, turn) do
+  # The brain's own answers about itself, started by the host as a child
+  # of the turn in a worker, under the brain's pinned grant: the calling
+  # process holds the root, and a child slot taken on it would displace
+  # the root's. A live child, it is charged to the turn's root under the
+  # turn's attempt, slot and row. A completed run answers its result's
+  # JSON form; a run that broke answers CYFR's error.
+  defp capability_probe(ctx, authority, release, turn) do
     guest = Context.enter_guest(ctx)
 
-    fn input ->
+    fn call ->
       task =
         Aqua.Loop.Worker.async(fn ->
-          Opus.run_child(authority, catalyst, nil, input,
+          Opus.run_child(authority, release, nil, call,
             ctx: guest,
             parent_execution_id: turn.root_execution_id,
             root_execution_id: turn.root_execution_id,
             attempt: turn.attempt,
             declared_needs: [],
-            retention_class: "chat_step",
-            envelope: true
+            retention_class: "chat_step"
           )
         end)
 
       case Aqua.Loop.Worker.yield(task, @probe_timeout_ms) || Aqua.Loop.Worker.shutdown(task) do
         {:ok, {:ok, %{output: output}}} -> {:ok, output}
-        {:ok, {:ok, output}} -> {:ok, output}
         {:ok, {:error, _} = error} -> error
         _ -> {:error, :probe_failed}
       end

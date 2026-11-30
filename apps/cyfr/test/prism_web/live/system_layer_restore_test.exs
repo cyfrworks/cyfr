@@ -128,7 +128,7 @@ defmodule PrismWeb.SystemLayerRestoreTest do
     insert!(Arca.Schemas.Profile, %{
       id: Prima.UUID7.generate_id("prf"),
       athanor_id: athanor_id,
-      source_ref: "local:acme/restored-#{uniq()}",
+      source_ref: "r:acme.restored-#{uniq()}",
       kind: "owner",
       label: "default",
       status: "active",
@@ -142,7 +142,8 @@ defmodule PrismWeb.SystemLayerRestoreTest do
       id: Prima.UUID7.generate_id("whk"),
       name: "hook-#{uniq()}",
       slug: "hook-#{uniq()}",
-      target_ref: "local:acme/tool",
+      target_ref: "r:acme.tool",
+      function: "api#run",
       secret_encrypted: "sealed-webhook-secret",
       athanor_id: athanor_id,
       profile_id: profile_id,
@@ -280,7 +281,7 @@ defmodule PrismWeb.SystemLayerRestoreTest do
       consent =
         PrismWeb.Focus.path(
           athanor,
-          "/components?" <> URI.encode_query(%{"ref" => profile.source_ref, "setup" => "true"})
+          "/compendium?" <> URI.encode_query(%{"ref" => profile.source_ref, "setup" => "true"})
         )
 
       assert has_element?(view, ~s([data-test="restore-checklist-consent"][href="#{consent}"]))

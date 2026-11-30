@@ -53,13 +53,12 @@ defmodule PrismWeb.ShellFrameTest do
   defp tincture!(ctx, name, frame \\ %{}, opts \\ []) do
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => %{"entry" => "index.html", "frame" => frame}
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", name, "1.0.0",
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
       manifest: manifest,
       files: [{"index.html", "<html><head></head><body>#{name}</body></html>"}]
     )
@@ -73,7 +72,7 @@ defmodule PrismWeb.ShellFrameTest do
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",
-        component_type: "tincture",
+        kind: "t",
         description: name,
         tags: "[]",
         digest: digest,
@@ -101,16 +100,16 @@ defmodule PrismWeb.ShellFrameTest do
   # over them from the units the fixtures commit.
   defp acknowledged!(ctx) do
     actor = Sanctum.Context.actor(ctx)
-    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "components")
+    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "entries")
 
     {:ok, :acknowledged} =
-      Arca.StorageProjectionChanges.replace(actor, "components", token, fn -> :acknowledged end)
+      Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
 
     :ok
   end
 
   defp owner_profile!(ctx, name, revision) do
-    policy = ConsentFixtures.empty_policy("tincture:local.#{name}")
+    policy = ConsentFixtures.empty_policy("t:local.#{name}")
 
     :ok =
       ConsentFixtures.seed_head!(
@@ -118,7 +117,7 @@ defmodule PrismWeb.ShellFrameTest do
         %{
           id: "prof_frame_#{name}",
           kind: :owner,
-          source_ref: "tincture:local.#{name}",
+          source_ref: "t:local.#{name}",
           label: "owner",
           status: :active
         },
@@ -132,7 +131,7 @@ defmodule PrismWeb.ShellFrameTest do
           commit_digest: "sha256:commit",
           blob_digest: Prima.Digest.sha256(policy),
           resolved_policy: policy,
-          activation: %{"tincture:local.#{name}" => "sha256:act"}
+          activation: %{"t:local.#{name}" => "sha256:act"}
         }
       )
   end

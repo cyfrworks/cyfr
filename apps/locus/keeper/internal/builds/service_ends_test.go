@@ -41,11 +41,11 @@ func typeOf(t *testing.T, line string) string {
 	return l.Type
 }
 
-// outputOf is a component's output archive, its WASM of n bytes named
-// after the template's crate.
+// outputOf is a reagent's output archive, its WASM of n bytes named after
+// the template's crate.
 func outputOf(t *testing.T, n int) []byte {
 	t.Helper()
-	archive, err := pack(map[string][]byte{"cyfr_component.wasm": make([]byte, n), "Cargo.lock": []byte("# lock\n")})
+	archive, err := pack(map[string][]byte{crateName(Template) + ".wasm": make([]byte, n), "Cargo.lock": []byte("# lock\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,13 +162,14 @@ func TestABuildThatFailsAfterItsOutputsChunksGivesBackWhatItHeld(t *testing.T) {
 }
 
 // A build whose output names more files than the wire carries is refused,
-// never cut to fit (builder_service_test.exs:569).
+// never cut to fit: a reagent's WASM, its lock and more WIT files than the
+// rest of the wire's count (builder_service_test.exs:569).
 func TestABuildThatLeavesMoreFilesThanTheWireCarriesIsRefused(t *testing.T) {
 	r := startService(t, nil, nil)
 	c, sp := r.running("ath_a", time.Minute)
-	files := map[string][]byte{"component.wasm": {0}, "Cargo.lock": {0}}
+	files := map[string][]byte{crateName(Template) + ".wasm": {0}, "Cargo.lock": {0}}
 	for i := range builderprotocol.MaxOutputFiles {
-		files["extra/"+strings.Repeat("f", 1+i%40)+string(rune('a'+i%26))+string(rune('a'+i/26))] = []byte{1}
+		files[fmt.Sprintf("%s/w%d.wit", builderprotocol.ReagentWit, i)] = []byte{1}
 	}
 	archive, err := pack(files)
 	if err != nil {

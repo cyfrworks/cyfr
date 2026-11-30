@@ -1,42 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 //
-// question-probe: a catalyst that asks its person before each statement it
-// is handed (`cyfr:question/ask`), and runs a statement only when the
-// answer is `allowed`. Its manifest declares the actions it asks about
-// under `asks`; which action a statement is, and the words the person
-// reads, are this component's own. It reads a statement only when it is
-// exactly one of two shapes, each one action, and declines anything else
-// without asking. It does nothing outside itself: a statement allowed is
-// counted as done. CYFR's tests run it, and the component guide shows it
-// as the worked example of asking.
+// question-probe: a reagent that asks its person before each statement it
+// is handed (`cyfr:host/ask`), and runs a statement only when the answer
+// is `allowed`. Its manifest declares the actions it asks about under
+// `asks`; which action a statement is, and the words the person reads, are
+// this reagent's own. It reads a statement only when it is exactly one of
+// two shapes, each one action, and declines anything else without asking.
+// It does nothing outside itself: a statement allowed is counted as done.
+// CYFR's tests run it, and the reagent guide shows it as the worked
+// example of asking.
 
-wit_bindgen::generate!({ path: "wit", world: "catalyst", generate_all });
+wit_bindgen::generate!({ path: "wit", world: "reagent", generate_all });
 
-use cyfr::question::ask::{ask, Answer, Request, Unanswered};
-use exports::cyfr::catalyst::run::Guest;
-
-use serde_json::{json, Value};
+use cyfr::host::ask::{ask, Answer, Request, Unanswered};
+use exports::api::{Asked, Guest, Outcome};
 
 struct Component;
 
 impl Guest for Component {
-    // Input: {"operation": "run", "params": {"statements": ["DROP TABLE users", …]}}.
     // Each statement is read, asked about on its own and run, in order.
-    fn run(input: String) -> String {
-        let parsed: Value = serde_json::from_str(&input).unwrap_or(Value::Null);
-        let statements = parsed
-            .pointer("/params/statements")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-
-        let mut results = Vec::new();
-        for statement in statements.iter().filter_map(Value::as_str) {
-            results.push(json!({"statement": statement, "answer": run_one(statement)}));
+    async fn run(statements: Vec<String>) -> Vec<Asked> {
+        let mut results = Vec::with_capacity(statements.len());
+        for statement in statements {
+            let answer = run_one(&statement).await;
+            results.push(Asked { statement, answer });
         }
-
-        json!({"status": 200, "data": {"results": results}}).to_string()
+        results
     }
 }
 
@@ -51,12 +41,12 @@ enum Statement<'a> {
 }
 
 // Ask before one statement, and run it only when it is allowed.
-fn run_one(statement: &str) -> &'static str {
+async fn run_one(statement: &str) -> Outcome {
     // A statement of any other shape (two statements, a clause the probe
     // does not read, a word it does not know) could be an action it would
     // not ask about: it is declined, and nobody is asked.
     let Some(parsed) = parse(statement) else {
-        return "declined";
+        return Outcome::Declined;
     };
 
     let request = match parsed {
@@ -72,17 +62,17 @@ fn run_one(statement: &str) -> &'static str {
         },
     };
 
-    match ask(&request) {
+    match ask(request).await {
         // Only here may the statement run. This probe touches nothing, so
         // running it is reporting that it was allowed.
-        Answer::Allowed => "allowed",
+        Answer::Allowed => Outcome::Allowed,
         // Denied, by the person or by a permission of theirs: do nothing.
-        Answer::Denied => "denied",
+        Answer::Denied => Outcome::Denied,
         // Nobody could be asked, the request or its action was wrong, or
         // CYFR could not ask just now: do nothing, and say why.
-        Answer::None(Unanswered::Unattended) => "unattended",
-        Answer::None(Unanswered::Invalid) => "invalid",
-        Answer::None(Unanswered::Unavailable) => "unavailable",
+        Answer::None(Unanswered::Unattended) => Outcome::Unattended,
+        Answer::None(Unanswered::Invalid) => Outcome::Invalid,
+        Answer::None(Unanswered::Unavailable) => Outcome::Unavailable,
     }
 }
 

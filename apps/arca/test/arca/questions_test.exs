@@ -3,12 +3,12 @@
 
 defmodule Arca.QuestionsTest do
   @moduledoc """
-  Component questions and their standing answers in storage: a keyed
+  Reagent questions and their standing answers in storage: a keyed
   admission that a run's end refuses, an answer under the run's lock and
-  the question's, the identity of a standing answer and a deny for any
-  caller, every read bound to its athanor and person, and the writes that
-  end a run, a declared restore and retention each settling a run's own
-  questions.
+  the question's, the identity of a standing answer, its entry's kind
+  included, and a deny for any caller, every read bound to its athanor
+  and person, and the writes that end a run, a declared restore and
+  retention each settling a run's own questions.
   """
 
   use ExUnit.Case, async: false
@@ -42,10 +42,10 @@ defmodule Arca.QuestionsTest do
       %{
         id: id,
         root_execution_id: if(parent, do: parent.root, else: id),
-        reference: "catalyst:acme.tables:1.0.0",
+        reference: "r:acme.tables:1.0.0",
         user_id: @person,
         athanor_id: athanor,
-        component_type: "catalyst",
+        function: "api#run",
         origin: :interactive
       }
       |> then(fn attrs ->
@@ -74,7 +74,7 @@ defmodule Arca.QuestionsTest do
         root_execution_id: run.root,
         ask_no: 1,
         request_digest: @digest,
-        component_ref: "catalyst:acme.tables:1.0.0",
+        reagent_ref: "r:acme.tables:1.0.0",
         release_digest: Prima.Digest.sha256("release"),
         action: "delete_table",
         title: "delete a table",
@@ -98,6 +98,7 @@ defmodule Arca.QuestionsTest do
     Map.merge(
       %{
         publisher: "acme",
+        kind: "r",
         name: "tables",
         action: "delete_table",
         declaration_digest: @digest,
@@ -268,15 +269,15 @@ defmodule Arca.QuestionsTest do
     # 255, on either adapter.
     test "a caller and a component reference past 255 characters are stored whole" do
       publisher = Enum.map_join(~w(a b c d), ".", &String.duplicate(&1, 60))
-      ref = "catalyst:#{publisher}.tables:1.0.0"
+      ref = "r:#{publisher}.tables:1.0.0"
       caller = "tincture:" <> String.duplicate("t", 300)
       assert {:ok, _} = Prima.ComponentRef.parse(ref)
       assert String.length(ref) > 255
 
       run = run!()
-      row = admit!(run, %{caller: caller, component_ref: ref})
-      assert %{caller: ^caller, component_ref: ^ref} = row
-      assert {:ok, [^caller]} = Questions.callers(actor(), @person, publisher, "tables")
+      row = admit!(run, %{caller: caller, reagent_ref: ref})
+      assert %{caller: ^caller, reagent_ref: ^ref} = row
+      assert {:ok, [^caller]} = Questions.callers(actor(), @person, publisher, "r", "tables")
 
       assert {:ok, %{caller: ^caller}} =
                Questions.put_standing(actor(), standing(%{caller: caller}), verify: &ok/0)
@@ -286,12 +287,12 @@ defmodule Arca.QuestionsTest do
       assert {:ok, %{caller: ^caller}} =
                Arca.Test.Writers.record_start(%{
                  id: id,
-                 reference: "catalyst:acme.tables:1.0.0",
+                 reference: "r:acme.tables:1.0.0",
                  user_id: @person,
                  athanor_id: @athanor,
                  started_at: DateTime.utc_now(),
                  status: "running",
-                 component_type: "catalyst",
+                 function: "api#run",
                  caller: caller
                })
     end
@@ -307,8 +308,8 @@ defmodule Arca.QuestionsTest do
         assert {:error, :not_found} = Questions.get(other, row.ref)
         assert {:error, :not_found} = Questions.by_key(other, run.attempt, 1)
         assert {:ok, []} = Questions.list_open(other, other.user_id)
-        assert {:ok, []} = Questions.standing(other, other.user_id, "acme", "tables")
-        assert {:ok, []} = Questions.callers(other, other.user_id, "acme", "tables")
+        assert {:ok, []} = Questions.standing(other, other.user_id, "acme", "r", "tables")
+        assert {:ok, []} = Questions.callers(other, other.user_id, "acme", "r", "tables")
 
         assert {:error, :not_found} =
                  Questions.answer(other, row.ref, "allowed", nil, verify: &ok/0)
@@ -343,7 +344,7 @@ defmodule Arca.QuestionsTest do
                )
 
       assert {:ok, [%{effect: "deny", caller: "any", question_ref: ref}]} =
-               Questions.standing(actor(), @person, "acme", "tables")
+               Questions.standing(actor(), @person, "acme", "r", "tables")
 
       assert ref == row.ref
     end
@@ -401,7 +402,7 @@ defmodule Arca.QuestionsTest do
       assert {:ok, deny} =
                Questions.put_standing(actor(), standing(%{effect: "deny"}), verify: &ok/0)
 
-      assert {:ok, [^deny]} = Questions.standing(actor(), @person, "acme", "tables")
+      assert {:ok, [^deny]} = Questions.standing(actor(), @person, "acme", "r", "tables")
       refute deny.id == allow.id
     end
 
@@ -422,7 +423,7 @@ defmodule Arca.QuestionsTest do
 
       {:ok, _} = Questions.put_standing(actor(), standing(%{effect: "deny"}), verify: &ok/0)
 
-      assert {:ok, rows} = Questions.standing(actor(), @person, "acme", "tables")
+      assert {:ok, rows} = Questions.standing(actor(), @person, "acme", "r", "tables")
 
       assert Enum.map(rows, &{&1.action, &1.caller, &1.effect}) == [
                {"delete_rows", "key:key_1", "allow"},
@@ -432,12 +433,48 @@ defmodule Arca.QuestionsTest do
 
       # An allow for one caller added after it stands.
       {:ok, _} = Questions.put_standing(actor(), standing(%{caller: "key:key_1"}), verify: &ok/0)
-      assert {:ok, after_rows} = Questions.standing(actor(), @person, "acme", "tables")
+      assert {:ok, after_rows} = Questions.standing(actor(), @person, "acme", "r", "tables")
 
       assert {"delete_table", "key:key_1", "allow"} in Enum.map(
                after_rows,
                &{&1.action, &1.caller, &1.effect}
              )
+    end
+
+    test "an answer given for r:alice.x is not found for t:alice.x's question, and neither kind's answers replace, sweep or remove the other's" do
+      reagent = standing(%{publisher: "alice", kind: "r", name: "x"})
+      tincture = %{reagent | kind: "t"}
+
+      assert {:ok, given} = Questions.put_standing(actor(), reagent, verify: &ok/0)
+
+      assert {:ok, single} =
+               Questions.put_standing(actor(), %{reagent | caller: "key:key_1"}, verify: &ok/0)
+
+      assert {:ok, []} = Questions.standing(actor(), @person, "alice", "t", "x")
+      assert {:ok, [^given, ^single]} = Questions.standing(actor(), @person, "alice", "r", "x")
+
+      # The same publisher, name, action and caller under the other kind
+      # is another identity: a deny for any caller of t:alice.x neither
+      # replaces r:alice.x's answer nor sweeps its allow for one caller.
+      assert {:ok, denied} =
+               Questions.put_standing(actor(), %{tincture | effect: "deny"}, verify: &ok/0)
+
+      assert {:ok, [^denied]} = Questions.standing(actor(), @person, "alice", "t", "x")
+      assert {:ok, [^given, ^single]} = Questions.standing(actor(), @person, "alice", "r", "x")
+
+      # The removal of the last t:alice.x takes its answers alone.
+      assert {:ok, 1} =
+               Arca.Repo.transaction(fn ->
+                 Questions.delete_component!(Prima.Actor.in_athanor(@athanor), "alice", "t", "x")
+               end)
+
+      assert {:ok, []} = Questions.standing(actor(), @person, "alice", "t", "x")
+      assert {:ok, [^given, ^single]} = Questions.standing(actor(), @person, "alice", "r", "x")
+
+      # A question r:alice.x asked is r:alice.x's caller, never t:alice.x's.
+      admit!(run!(), %{caller: "key:key_1", reagent_ref: "r:alice.x:1.0.0"})
+      assert {:ok, ["key:key_1"]} = Questions.callers(actor(), @person, "alice", "r", "x")
+      assert {:ok, []} = Questions.callers(actor(), @person, "alice", "t", "x")
     end
 
     test "the closure's refusal rolls the write back, the replaced answer standing" do
@@ -448,7 +485,7 @@ defmodule Arca.QuestionsTest do
                  verify: fn -> {:error, :no_proof} end
                )
 
-      assert {:ok, [^allow]} = Questions.standing(actor(), @person, "acme", "tables")
+      assert {:ok, [^allow]} = Questions.standing(actor(), @person, "acme", "r", "tables")
     end
 
     test "a row outside the table's rules is refused" do
@@ -456,7 +493,9 @@ defmodule Arca.QuestionsTest do
             %{caller: nil},
             %{caller: "robot:1"},
             %{effect: "maybe"},
-            %{declaration_digest: "x"}
+            %{declaration_digest: "x"},
+            %{kind: nil},
+            %{kind: "reagent"}
           ] do
         assert {:error, {:invalid, _}} =
                  Questions.put_standing(actor(), standing(attrs), verify: &ok/0)
@@ -482,11 +521,16 @@ defmodule Arca.QuestionsTest do
 
       assert {:ok, 2} =
                Arca.Repo.transaction(fn ->
-                 Questions.delete_component!(Prima.Actor.in_athanor(@athanor), "acme", "tables")
+                 Questions.delete_component!(
+                   Prima.Actor.in_athanor(@athanor),
+                   "acme",
+                   "r",
+                   "tables"
+                 )
                end)
 
-      assert {:ok, [%{name: "rows"}]} = Questions.standing(actor(), @person, "acme", "rows")
-      assert {:ok, [_]} = Questions.standing(actor(@other), @person, "acme", "tables")
+      assert {:ok, [%{name: "rows"}]} = Questions.standing(actor(), @person, "acme", "r", "rows")
+      assert {:ok, [_]} = Questions.standing(actor(@other), @person, "acme", "r", "tables")
     end
 
     test "callers answers the distinct callers of the person's questions for a component" do
@@ -494,10 +538,10 @@ defmodule Arca.QuestionsTest do
       admit!(run, %{ask_no: 1, caller: "key:key_1"})
       admit!(run, %{ask_no: 2, caller: "key:key_1"})
       admit!(run, %{ask_no: 3, caller: "person"})
-      admit!(run, %{ask_no: 4, caller: "agent:x", component_ref: "catalyst:acme.rows:1.0.0"})
+      admit!(run, %{ask_no: 4, caller: "agent:x", reagent_ref: "r:acme.rows:1.0.0"})
 
       assert {:ok, ["key:key_1", "person"]} =
-               Questions.callers(actor(), @person, "acme", "tables")
+               Questions.callers(actor(), @person, "acme", "r", "tables")
     end
   end
 

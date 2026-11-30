@@ -15,7 +15,7 @@ defmodule Arca.ProfileStorage do
 
   A revocation names its cause and is written by one verb per cause:
   `revoke_by_person/2`, for `profile.revoke`, and `revoke_for_source/2`,
-  for the removal of a component's last version. `transition/4` writes no
+  for the removal of an entry's last version. `transition/4` writes no
   revocation.
   """
 
@@ -183,7 +183,7 @@ defmodule Arca.ProfileStorage do
   @doc """
   Revoke every profile of a name-level source ref that is not already
   revoked, within the actor's athanor, in one conditional write stamped
-  when it writes (`stamped/1`), recording the removal of the component's
+  when it writes (`stamped/1`), recording the removal of the entry's
   last version as the cause: this is what that removal does, and nothing
   else calls it. Only a row not revoked at the write is revoked, so a
   profile already revoked keeps its cause and its stamp, a person's

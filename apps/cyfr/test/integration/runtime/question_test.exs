@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
+Code.require_file("support/nested_execution_helper.exs", __DIR__)
+
 defmodule Cyfr.QuestionTest do
   @moduledoc """
-  A catalyst's ask, end to end: the question probe
-  (`test_wasm/question_probe` of the runtime's suite) run by the runtime in a runner
-  of its own, over the suite's wire (`Cyfr.Test.TwoServices`), through
-  CYFR's host (`Opus.Host.Question`) to `Sanctum.Questions`, and answered
-  by its person through `question.answer`.
+  A reagent's ask, end to end: the question probe
+  (`tests/wasm/question_probe`) run by the runtime in a runner of its own,
+  over the suite's wire (`Cyfr.Test.TwoServices`), through CYFR's host
+  (`Opus.Host.Question`) to `Sanctum.Questions`, and answered by its
+  person through `question.answer`.
 
   The probe asks before each statement it is handed and reports what it
   was told. A person's allow and deny reach it; a run nobody can be asked
@@ -20,14 +22,17 @@ defmodule Cyfr.QuestionTest do
   allow hands the ended attempt nothing. A stop, a lapse and the run's
   deadline each end the wait and announce the fact that ended it, and the
   deadline a question carries is never later than the runner's end of the
-  run. A dispensed credential is masked in the summary and the operation.
+  run. A child asks under its own release and spends its root's
+  allowance, however deep it runs. A dispensed credential is masked in the
+  summary and the operation.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query
 
-  alias Cyfr.Test.{AttemptFixtures, TwoServices}
+  alias Cyfr.Test.{AttemptFixtures, Guests, TwoServices}
+  alias Cyfr.Test.NestedExecution, as: Probe
   alias Sanctum.Consent.{Commit, Plan}
 
   @moduletag timeout: 300_000
@@ -36,6 +41,7 @@ defmodule Cyfr.QuestionTest do
            "../../../../../tests/wasm/question_probe/question_probe.wasm",
            __DIR__
          )
+  @probe_wit Path.expand("../../../../../tests/wasm/question_probe/wit", __DIR__)
 
   @asks [
     %{"name" => "delete_table", "title" => "delete a table"},
@@ -123,7 +129,7 @@ defmodule Cyfr.QuestionTest do
     %{ctx: Sanctum.TestContext.via(ctx, :prism)}
   end
 
-  # The probe, published as the person's own catalyst declaring its two
+  # The probe, published as the person's own reagent declaring its two
   # actions, and consented; `needs` and `caps` as `opts` name them.
   defp publish!(ctx, name, opts \\ []) do
     name = "#{name}-#{System.unique_integer([:positive])}"
@@ -132,7 +138,6 @@ defmodule Cyfr.QuestionTest do
       %{
         "name" => name,
         "version" => "1.0.0",
-        "type" => "catalyst",
         "publisher" => "local",
         "asks" => Keyword.get(opts, :asks, @asks),
         "needs" => Keyword.get(opts, :needs, %{}),
@@ -143,15 +148,15 @@ defmodule Cyfr.QuestionTest do
           )
       }
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, File.read!(@probe), %{
-        name: name,
-        version: "1.0.0",
-        type: "catalyst",
-        manifest: Jason.encode!(manifest)
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        File.read!(@probe),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+        unit_files: Probe.wit_unit_files(@probe_wit)
+      )
 
-    ref = "catalyst:local." <> name
+    ref = "r:local." <> name
     if Keyword.get(opts, :consent, true), do: consent!(ctx, ref)
     ref
   end
@@ -174,7 +179,7 @@ defmodule Cyfr.QuestionTest do
   # A root of the probe handed `statements`, run by the runtime in a task:
   # its id and the task, which answers what `Opus.run_root/5` answered.
   defp start!(ctx, ref, statements) when is_list(statements),
-    do: start!(ctx, ref, %{"operation" => "run", "params" => %{"statements" => statements}})
+    do: start!(ctx, ref, run_call(statements))
 
   defp start!(ctx, ref, input) when is_map(input) do
     id = Prima.UUID7.execution_id()
@@ -189,20 +194,24 @@ defmodule Cyfr.QuestionTest do
     {id, task}
   end
 
+  # The call document of the probe's `api#run`, asking before each of
+  # `statements`.
+  defp run_call(statements),
+    do: %{"function" => "api#run", "args" => %{"statements" => statements}}
+
   # A reference pinned at 1.0.0, unless it names its version.
   defp pinned(ref) do
     if length(String.split(ref, ":")) == 3, do: ref, else: ref <> ":1.0.0"
   end
 
-  # What the probe reported for each statement, once its run completed.
+  # What the probe reported for each statement, as its runner completed
+  # its run.
   defp answers!(id, task) do
     Task.await(task, 120_000)
     TwoServices.settled!()
 
-    assert [%{args: %{"outcome" => %{"output" => %{"status" => 200, "data" => data}}}}] =
-             TwoServices.calls(:complete, id)
-
-    Enum.map(data["results"], & &1["answer"])
+    assert [%{args: %{"outcome" => %{"output" => output}}}] = TwoServices.calls(:complete, id)
+    Enum.map(output, & &1["answer"])
   end
 
   defp opened! do
@@ -269,7 +278,7 @@ defmodule Cyfr.QuestionTest do
   # Answers
   # ---------------------------------------------------------------------------
 
-  test "the person's allow and deny reach the component, each on its own card", %{
+  test "the person's allow and deny reach the reagent, each on its own card", %{
     ctx: ctx,
     ref: ref
   } do
@@ -289,7 +298,7 @@ defmodule Cyfr.QuestionTest do
     assert one.operation == "DROP TABLE users"
     assert one.caller == "person"
     refute one.masked
-    assert one.component_ref == ref <> ":1.0.0"
+    assert one.reagent_ref == ref <> ":1.0.0"
     assert one.release_digest =~ ~r/\Asha256:[0-9a-f]{64}\z/
     assert one.decided_by == ctx.user_id
   end
@@ -367,7 +376,7 @@ defmodule Cyfr.QuestionTest do
        %{ctx: ctx, ref: ref} do
     id = Prima.UUID7.execution_id()
     fill_allowance!(ctx, id, 1_000)
-    input = %{"operation" => "run", "params" => %{"statements" => ["DROP TABLE users"]}}
+    input = run_call(["DROP TABLE users"])
     callers = [self() | Process.get(:"$callers", [])]
 
     task =
@@ -450,7 +459,8 @@ defmodule Cyfr.QuestionTest do
     # The person allows and stops the run inside the host's wait: right
     # after the wait's first read of its open question, in the wait's own
     # process, so its next read finds the allow and the stop already
-    # made. The wait finds the allow, and is answered lost.
+    # made. The wait finds the allow under a run the stop ended while its
+    # runner held it, and is answered ended.
     :ok =
       :telemetry.attach(
         handler,
@@ -473,13 +483,14 @@ defmodule Cyfr.QuestionTest do
 
     answers = wait_answers(id)
     refute Enum.any?(answers, &match?(%{"ok" => %{"answer" => "allowed"}}, &1)), inspect(answers)
-    assert %{"error" => "lost"} = List.first(answers)
+    assert %{"error" => "ended"} = List.first(answers)
 
     # The guest, told it cannot ask, may finish before its runner is
     # killed and its completion be forwarded: none carries an allow.
     completed =
-      for %{args: args} <- TwoServices.calls(:complete, id),
-          result <- get_in(args, ["outcome", "output", "data", "results"]) || [],
+      for %{args: %{"outcome" => %{"output" => output}}} <- TwoServices.calls(:complete, id),
+          is_list(output),
+          result <- output,
           do: result["answer"]
 
     refute "allowed" in completed, inspect(completed)
@@ -569,19 +580,12 @@ defmodule Cyfr.QuestionTest do
   # Children
   # ---------------------------------------------------------------------------
 
-  @nested Path.expand("support/test_wasm/nested_probe/nested_probe.wasm", __DIR__)
-
-  # The nested probe published as a formula of the person's own under
-  # `name` and `version`, naming `static` as its static dependencies, and
-  # consented: its reference.
-  defp formula!(ctx, name, version, static) do
+  # The nested probe published as a reagent of the person's own under
+  # `name`, naming `static` as its static dependencies, and consented: its
+  # reference.
+  defp nested!(ctx, name, static) do
     manifest =
-      %{
-        "name" => name,
-        "version" => version,
-        "type" => "formula",
-        "caps" => %{"tools" => ["execution.run"]}
-      }
+      %{"name" => name, "version" => "1.0.0"}
       |> then(fn manifest ->
         if static == [],
           do: manifest,
@@ -589,30 +593,22 @@ defmodule Cyfr.QuestionTest do
             Map.put(manifest, "dependencies", %{"static" => Enum.map(static, &%{"ref" => &1})})
       end)
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, File.read!(@nested), %{
-        name: name,
-        version: version,
-        type: "formula",
-        manifest: Jason.encode!(manifest)
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Guests.wasm(:nested_probe),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+        unit_files: Guests.unit_files(:nested_probe)
+      )
 
-    app = "formula:local." <> name
+    app = "r:local." <> name
     consent!(ctx, app)
     app
   end
 
-  # The formula's call that runs the probe on one statement.
-  defp probe_call(probe) do
-    %{
-      "tool" => "execution",
-      "action" => "run",
-      "args" => %{
-        "reference" => probe <> ":1.0.0",
-        "input" => %{"operation" => "run", "params" => %{"statements" => ["DROP TABLE users"]}}
-      }
-    }
-  end
+  # The nested probe's step that runs the probe on one statement.
+  defp probe_call(probe),
+    do: %{"call" => Probe.run(run_call(["DROP TABLE users"]), reference: probe <> ":1.0.0")}
 
   # The probe's question, asked `depth` runs below `root`: its row names
   # the probe's own release and the root, it spends the root's allowance
@@ -620,11 +616,11 @@ defmodule Cyfr.QuestionTest do
   defp asked_below!(ctx, probe, root, task, depth) do
     question = opened!()
     row = question!(question)
-    {:ok, _ref, _type, component} = Opus.Admission.inspect_component(ctx, probe <> ":1.0.0")
+    {:ok, _entry_ref, entry} = Opus.Admission.inspect_component(ctx, probe <> ":1.0.0")
 
     assert row.root_execution_id == root
-    assert row.release_digest == component["release_digest"]
-    assert row.component_ref == probe <> ":1.0.0"
+    assert row.release_digest == entry["release_digest"]
+    assert row.reagent_ref == probe <> ":1.0.0"
     assert row.caller == "person"
     assert ancestors(row.execution_id) |> length() == depth
     assert List.last(ancestors(row.execution_id)) == root
@@ -635,10 +631,9 @@ defmodule Cyfr.QuestionTest do
     Task.await(task, 120_000)
     TwoServices.settled!()
 
-    assert [%{args: %{"outcome" => %{"output" => %{"data" => data}}}}] =
+    assert [%{args: %{"outcome" => %{"output" => [%{"answer" => "allowed"}]}}}] =
              TwoServices.calls(:complete, row.execution_id)
 
-    assert [%{"answer" => "allowed"}] = data["results"]
     assert [_completed] = TwoServices.calls(:complete, root)
   end
 
@@ -650,21 +645,21 @@ defmodule Cyfr.QuestionTest do
     end
   end
 
-  test "a formula's static child asks under its own release, and spends its root's allowance", %{
+  test "a reagent's static child asks under its own release, and spends its root's allowance", %{
     ctx: ctx,
     ref: probe
   } do
-    app = formula!(ctx, "question-app-#{System.unique_integer([:positive])}", "1.0.0", [probe])
-    {root, task} = start!(ctx, app, %{"op" => "call", "request" => probe_call(probe)})
+    app = nested!(ctx, "question-app-#{System.unique_integer([:positive])}", [probe])
+    {root, task} = start!(ctx, app, Probe.steps([probe_call(probe)]))
     asked_below!(ctx, probe, root, task, 1)
   end
 
-  test "a catalyst a formula dispatches dynamically asks under its own release", %{
+  test "a child its parent's dependencies do not name asks under its own release", %{
     ctx: ctx,
     ref: probe
   } do
-    app = formula!(ctx, "question-app-#{System.unique_integer([:positive])}", "1.0.0", [])
-    {root, task} = start!(ctx, app, %{"op" => "call", "request" => probe_call(probe)})
+    app = nested!(ctx, "question-app-#{System.unique_integer([:positive])}", [])
+    {root, task} = start!(ctx, app, Probe.steps([probe_call(probe)]))
     asked_below!(ctx, probe, root, task, 1)
   end
 
@@ -672,12 +667,13 @@ defmodule Cyfr.QuestionTest do
     ctx: ctx,
     ref: probe
   } do
-    # The nested probe calls itself by this reference, one level down,
-    # and that child runs the probe.
-    app = formula!(ctx, "nested-probe", "0.1.0", [])
+    # The nested probe runs itself one level down, and that child runs the
+    # probe.
+    app = nested!(ctx, "question-app-#{System.unique_integer([:positive])}", [])
+    nested = Probe.steps([probe_call(probe)])
 
     {root, task} =
-      start!(ctx, app <> ":0.1.0", %{"op" => "chain", "depth" => 1, "leaf" => probe_call(probe)})
+      start!(ctx, app, Probe.steps([%{"call" => Probe.run(nested, reference: app <> ":1.0.0")}]))
 
     asked_below!(ctx, probe, root, task, 2)
   end

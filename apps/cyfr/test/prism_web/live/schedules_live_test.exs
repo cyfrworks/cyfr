@@ -4,6 +4,9 @@
 defmodule PrismWeb.SchedulesLiveTest do
   use PrismWeb.ConnCase, async: false
 
+  # The test guest's WIT folder, as a publish carries it beside the binary.
+  @wit Cyfr.Test.Guests.unit_files(:reagent)
+
   setup %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
@@ -12,15 +15,19 @@ defmodule PrismWeb.SchedulesLiveTest do
     wasm = Cyfr.Test.Guests.wasm(:reagent)
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, wasm, %{
-        name: "schedule-target",
-        version: "0.1.0",
-        type: "reagent",
-        description: "Schedule target"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        wasm,
+        %{
+          name: "schedule-target",
+          version: "0.1.0",
+          description: "Schedule target"
+        },
+        unit_files: @wit
+      )
 
     profile_id =
-      Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "reagent:local.schedule-target")
+      Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.schedule-target")
 
     {view, _html} = mount_athanor(conn, "/schedules")
     render_click(view, "toggle_create")
@@ -28,10 +35,11 @@ defmodule PrismWeb.SchedulesLiveTest do
 
     params = %{
       "name" => "console-schedule-#{System.unique_integer([:positive])}",
-      "reference" => "reagent:local.schedule-target",
+      "reference" => "r:local.schedule-target",
       "profile_id" => profile_id,
       "cron_custom" => "0 0 1 1 *",
-      "input" => ~s({"count":0,"enabled":false})
+      "function" => "api#run",
+      "args" => ~s({"trap":false})
     }
 
     {:ok, conn: conn, view: view, ctx: ctx, params: params}
@@ -40,7 +48,7 @@ defmodule PrismWeb.SchedulesLiveTest do
   # The profile's grant, made again through the walk as the grant sheet
   # commits it.
   defp grant!(ctx) do
-    ref = "reagent:local.schedule-target"
+    ref = "r:local.schedule-target"
     {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: ref})
     decisions = %{ref: ref}
     {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
@@ -60,11 +68,12 @@ defmodule PrismWeb.SchedulesLiveTest do
 
   defp grant_open?(view), do: has_element?(view, ~s(#system-layer-dialog [data-kind="grant"]))
 
-  test "creation binds the explicitly entered profile and preserves JSON values", %{
-    view: view,
-    ctx: ctx,
-    params: params
-  } do
+  test "creation binds the explicitly entered profile and holds the call document, its values kept",
+       %{
+         view: view,
+         ctx: ctx,
+         params: params
+       } do
     assert has_element?(view, "input[name=profile_id][required]")
     render_submit(view, "create", params)
 
@@ -72,19 +81,34 @@ defmodule PrismWeb.SchedulesLiveTest do
              Arca.CronSchedule.get_by_id_or_name(Sanctum.Context.actor(ctx), params["name"])
 
     assert schedule.profile_id == params["profile_id"]
-    assert Jason.decode!(schedule.input) == %{"count" => 0, "enabled" => false}
+
+    assert Jason.decode!(schedule.input) == %{
+             "function" => "api#run",
+             "args" => %{"trap" => false}
+           }
+
     refute :sys.get_state(view.pid).socket.assigns.show_create
   end
 
-  test "malformed and non-object JSON refuse without creating a schedule", %{
-    view: view,
-    ctx: ctx,
-    params: params
-  } do
-    for input <- ["{broken", "[]", "null", "false", "1"] do
-      submitted = Map.put(params, "input", input)
+  # The arguments' text first enters CYFR here: a repeated member is
+  # refused with its path, never resolved to one of its values.
+  test "malformed, non-object and repeated-member arguments refuse without creating a schedule",
+       %{
+         view: view,
+         ctx: ctx,
+         params: params
+       } do
+    for {args, said} <- [
+          {"{broken", "The arguments are not valid JSON."},
+          {"[]", "The arguments must be a JSON object"},
+          {"null", "The arguments must be a JSON object"},
+          {"false", "The arguments must be a JSON object"},
+          {"1", "The arguments must be a JSON object"},
+          {~s({"trap": false, "trap": true}), "repeated member at /trap"}
+        ] do
+      submitted = Map.put(params, "args", args)
       html = render_submit(view, "create", submitted)
-      assert html =~ "Input must be a valid JSON object"
+      assert html =~ Phoenix.HTML.html_escape(said) |> Phoenix.HTML.safe_to_string()
 
       assert {:error, :not_found} =
                Arca.CronSchedule.get_by_id_or_name(Sanctum.Context.actor(ctx), params["name"])
@@ -125,13 +149,14 @@ defmodule PrismWeb.SchedulesLiveTest do
   end
 
   describe "a line for Aqua" do
-    test "the form takes a line in place of a component, a profile and input, and the schedule holds it",
+    test "the form takes a line in place of a reagent, a profile and a call, and the schedule holds it",
          %{view: view, ctx: ctx, params: params} do
       render_change(view, "target_change", %{"target" => "aqua"})
 
       assert has_element?(view, "textarea[name=line][required]")
       refute has_element?(view, "input[name=profile_id]")
-      refute has_element?(view, "input[name=input]")
+      refute has_element?(view, "input[name=function]")
+      refute has_element?(view, "input[name=args]")
 
       render_submit(view, "create", %{
         "name" => params["name"],
@@ -456,8 +481,8 @@ defmodule PrismWeb.SchedulesLiveTest do
       for shown <- [
             "btc",
             feed.id,
-            "catalyst:local.markets",
-            "quote",
+            "r:local.markets",
+            "api#quote",
             "Every 5 minutes",
             "Refresh"
           ],
@@ -480,8 +505,8 @@ defmodule PrismWeb.SchedulesLiveTest do
       Prima.Feed.Binding.validate(%{
         "name" => name,
         "label" => "Feed #{name}",
-        "reference" => "catalyst:local.markets",
-        "operation" => "quote",
+        "reference" => "r:local.markets",
+        "function" => "api#quote",
         "args" => %{"symbol" => "SECRET-ARG"},
         "interval_minutes" => 5,
         "result_shape" => %{"type" => "json"},
@@ -491,7 +516,7 @@ defmodule PrismWeb.SchedulesLiveTest do
     {:ok, feed} =
       Arca.CronSchedule.create_feed(actor, %{
         binding: binding,
-        resolved_reference: "catalyst:local.markets:1.0.0",
+        resolved_reference: "r:local.markets:1.0.0",
         profile_id: "prof_schedules_page",
         cap: 1_000
       })
@@ -530,7 +555,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       end
     end
 
-    test "Edit opens the one form prefilled, and Save changes the name, the time, the input and the missed runs",
+    test "Edit opens the one form prefilled, and Save changes the name, the time, the call and the missed runs",
          %{view: view, ctx: ctx, params: params} do
       before = made!(view, ctx, params)
       edit!(view, before.id)
@@ -542,11 +567,12 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert assigns.form.params ==
                %{
                  "name" => params["name"],
-                 "target" => "component",
+                 "target" => "reagent",
                  "line" => "",
-                 "reference" => "reagent:local.schedule-target",
+                 "reference" => "r:local.schedule-target",
                  "profile_id" => params["profile_id"],
-                 "input" => ~s({"count":0,"enabled":false}),
+                 "function" => "api#run",
+                 "args" => ~s({"trap":false}),
                  "missed_runs" => "skip",
                  "catch_up_limit" => ""
                }
@@ -554,7 +580,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       # The schedule's unversioned reference is offered though the list names versions.
       assert has_element?(
                view,
-               ~s(#schedule-form select[name=reference] option[value="reagent:local.schedule-target"][selected])
+               ~s(#schedule-form select[name=reference] option[value="r:local.schedule-target"][selected])
              )
 
       assert has_element?(view, ~s(#schedule-form [data-test="schedule-editing"]), params["name"])
@@ -568,7 +594,7 @@ defmodule PrismWeb.SchedulesLiveTest do
           params
           | "name" => renamed,
             "cron_custom" => "0 0 2 2 *",
-            "input" => ~s({"count":1})
+            "args" => ~s({"trap":true})
         }
         |> Map.merge(%{"missed_runs" => "catch_up", "catch_up_limit" => "2"})
       )
@@ -583,47 +609,51 @@ defmodule PrismWeb.SchedulesLiveTest do
              } =
                now
 
-      assert Jason.decode!(now.input) == %{"count" => 1}
+      assert Jason.decode!(now.input) == %{"function" => "api#run", "args" => %{"trap" => true}}
       assert %DateTime{month: 2, day: 2, hour: 0, minute: 0} = now.next_run_at
       same_but(before, now, [:name, :cron_expression, :input, :missed_runs, :catch_up_limit])
       refute :sys.get_state(view.pid).socket.assigns.show_create
       assert :sys.get_state(view.pid).socket.assigns.flash == %{"info" => "Schedule saved"}
 
-      # An emptied input clears it.
+      # Emptied arguments call the function with none.
       edit!(view, before.id)
-      render_submit(view, "save", %{params | "name" => renamed, "input" => ""})
+      render_submit(view, "save", %{params | "name" => renamed, "args" => ""})
       {:ok, cleared} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), before.id)
-      assert cleared.input == nil
+      assert Jason.decode!(cleared.input) == %{"function" => "api#run", "args" => %{}}
     end
 
-    test "what it runs moves to a component the new profile's grant covers",
+    test "what it runs moves to a reagent the new profile's grant covers",
          %{view: view, ctx: ctx, params: params} do
       before = made!(view, ctx, params)
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: "other-target",
-          version: "0.1.0",
-          type: "reagent",
-          description: "Another target"
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: "other-target",
+            version: "0.1.0",
+            description: "Another target"
+          },
+          unit_files: @wit
+        )
 
       other_profile =
-        Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "reagent:local.other-target")
+        Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.other-target")
 
       edit!(view, before.id)
 
       render_submit(view, "save", %{
         params
-        | "reference" => "reagent:local.other-target:0.1.0",
+        | "reference" => "r:local.other-target:0.1.0",
           "profile_id" => other_profile
       })
 
       {:ok, now} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), before.id)
 
       assert %{
-               reference: "reagent:local.other-target:0.1.0",
-               resolved_reference: "reagent:local.other-target:0.1.0",
+               reference: "r:local.other-target:0.1.0",
+               resolved_reference: "r:local.other-target:0.1.0",
                profile_id: ^other_profile
              } = now
 
@@ -635,15 +665,19 @@ defmodule PrismWeb.SchedulesLiveTest do
       before = made!(view, ctx, params)
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: "uncovered",
-          version: "0.1.0",
-          type: "reagent",
-          description: "No grant covers it"
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: "uncovered",
+            version: "0.1.0",
+            description: "No grant covers it"
+          },
+          unit_files: @wit
+        )
 
       edit!(view, before.id)
-      repoint = %{params | "reference" => "reagent:local.uncovered:0.1.0"}
+      repoint = %{params | "reference" => "r:local.uncovered:0.1.0"}
       render_submit(view, "save", repoint)
 
       assert form_error(view) =~ "profile binding refused"
@@ -693,7 +727,7 @@ defmodule PrismWeb.SchedulesLiveTest do
       same_but(now, unchanged, [])
     end
 
-    test "a component's schedule becomes a line for Aqua and back, binding a profile again",
+    test "a reagent's schedule becomes a line for Aqua and back, binding a profile again",
          %{view: view, ctx: ctx, params: params} do
       before = made!(view, ctx, params)
 
@@ -719,11 +753,11 @@ defmodule PrismWeb.SchedulesLiveTest do
 
       assert Jason.decode!(aqua.input) == %{"line" => "what changed overnight"}
 
-      # Back to a component: the profile is asked for, then bound.
+      # Back to a reagent: the profile is asked for, then bound.
       edit!(view, before.id)
       assert :sys.get_state(view.pid).socket.assigns.form.params["target"] == "aqua"
-      render_change(view, "target_change", %{"target" => "component"})
-      back = Map.put(params, "target", "component")
+      render_change(view, "target_change", %{"target" => "reagent"})
+      back = Map.put(params, "target", "reagent")
       render_submit(view, "save", %{back | "profile_id" => ""})
       assert form_error(view) =~ "Please enter the profile"
       {:ok, still} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), before.id)
@@ -763,7 +797,8 @@ defmodule PrismWeb.SchedulesLiveTest do
                  "name" => gone.id,
                  "cron_expression" => "0 0 1 1 *",
                  "reference" => params["reference"],
-                 "profile_id" => params["profile_id"]
+                 "profile_id" => params["profile_id"],
+                 "input" => %{"function" => "api#run", "args" => %{"trap" => false}}
                })
 
       assert said =~ "may not begin with sched_ or feed_"
@@ -775,7 +810,7 @@ defmodule PrismWeb.SchedulesLiveTest do
           "cron_expression" => "0 0 1 1 *",
           "reference" => params["reference"],
           "profile_id" => params["profile_id"],
-          "input" => %{"keep" => true}
+          "input" => %{"function" => "api#run", "args" => %{"trap" => false}}
         })
 
       {:ok, before} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), other.schedule_id)
@@ -792,22 +827,26 @@ defmodule PrismWeb.SchedulesLiveTest do
       edit!(view, opened.id)
 
       {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-          name: "replacement",
-          version: "0.1.0",
-          type: "reagent",
-          description: "Another target"
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          Cyfr.Test.Guests.wasm(:reagent),
+          %{
+            name: "replacement",
+            version: "0.1.0",
+            description: "Another target"
+          },
+          unit_files: @wit
+        )
 
-      profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "reagent:local.replacement")
+      profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.replacement")
 
       {:ok, _} =
         Opus.Schedules.Provider.handle("schedule", ctx, %{
           "action" => "update",
           "schedule_id" => opened.id,
-          "reference" => "reagent:local.replacement:0.1.0",
+          "reference" => "r:local.replacement:0.1.0",
           "profile_id" => profile,
-          "input" => %{"replacement" => true}
+          "input" => %{"function" => "api#run", "args" => %{"trap" => true}}
         })
 
       {:ok, changed} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), opened.id)
@@ -819,9 +858,10 @@ defmodule PrismWeb.SchedulesLiveTest do
 
       # The form now holds the schedule as it is, and saves against it.
       assigns = :sys.get_state(view.pid).socket.assigns
-      assert assigns.form.params["reference"] == "reagent:local.replacement:0.1.0"
+      assert assigns.form.params["reference"] == "r:local.replacement:0.1.0"
       assert assigns.form.params["profile_id"] == profile
-      assert assigns.form.params["input"] == ~s({"replacement":true})
+      assert assigns.form.params["function"] == "api#run"
+      assert assigns.form.params["args"] == ~s({"trap":true})
 
       render_submit(view, "save", Map.put(assigns.form.params, "cron_custom", "0 0 2 2 *"))
 
@@ -860,8 +900,8 @@ defmodule PrismWeb.SchedulesLiveTest do
       assert assigns.form.params["line"] == "made elsewhere"
       assert has_element?(view, "#schedule-form textarea[name=line]", "made elsewhere")
 
-      # And back: the Aqua form, saved after the schedule became a component's.
-      {:ok, component} =
+      # And back: the Aqua form, saved after the schedule became a reagent's.
+      {:ok, reagent} =
         Arca.CronSchedule.update(
           actor,
           opened.id,
@@ -869,7 +909,7 @@ defmodule PrismWeb.SchedulesLiveTest do
             reference: opened.reference,
             resolved_reference: opened.resolved_reference,
             profile_id: opened.profile_id,
-            input: ~s({"n":1})
+            input: ~s({"function":"api#run","args":{"trap":true}})
           },
           by_person: true
         )
@@ -884,11 +924,12 @@ defmodule PrismWeb.SchedulesLiveTest do
 
       assert form_error(view) =~ "This schedule changed since you opened it"
       {:ok, now} = Arca.CronSchedule.get(actor, opened.id)
-      same_but(component, now, [])
+      same_but(reagent, now, [])
 
       assigns = :sys.get_state(view.pid).socket.assigns
-      assert assigns.form.params["target"] == "component"
-      assert assigns.form.params["input"] == ~s({"n":1})
+      assert assigns.form.params["target"] == "reagent"
+      assert assigns.form.params["function"] == "api#run"
+      assert assigns.form.params["args"] == ~s({"trap":true})
       assert has_element?(view, "#schedule-form input[name=profile_id]")
     end
 
@@ -948,7 +989,7 @@ defmodule PrismWeb.SchedulesLiveTest do
     assigns = :sys.get_state(view.pid).socket.assigns
     assert assigns.show_create
 
-    for field <- ~w(name reference profile_id input) do
+    for field <- ~w(name reference profile_id function args) do
       assert assigns.form.params[field] == params[field]
     end
 

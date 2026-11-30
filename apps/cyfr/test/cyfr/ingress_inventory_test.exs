@@ -34,7 +34,7 @@ defmodule Cyfr.IngressInventoryTest do
     # A press of a feed's action (`feed.press`), behind the gate call that
     # asked for it, rooted at the feed binding's own profile.
     "apps/cyfr/lib/opus/feeds.ex" => :feed,
-    # Formula children run under the authority CYFR holds for the parent's
+    # A reagent's children run under the authority CYFR holds for the parent's
     # attempt, never their own, admitted for the parent's runner.
     "apps/cyfr/lib/opus/host/children.ex" => :in_chain,
     # The agent loop: the turn's root is claimed without a guest, and every
@@ -109,7 +109,7 @@ defmodule Cyfr.IngressInventoryTest do
     apps/cyfr/lib/opus/feeds.ex
   )
 
-  # Where execution is defined, and where a formula's children are
+  # Where execution is defined, and where a reagent's children are
   # admitted under their parent's authority.
   @engine_internals ~w(
     apps/cyfr/lib/opus.ex

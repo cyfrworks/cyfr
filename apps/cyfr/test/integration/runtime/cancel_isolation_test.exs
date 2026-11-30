@@ -25,12 +25,12 @@ defmodule Cyfr.CancelIsolationTest do
       {:ok, _} =
         Writers.record_start(%{
           id: exec_id,
-          reference: "catalyst:local.test:1.0.0",
+          reference: "r:local.test:1.0.0",
           user_id: "user_b",
           athanor_id: "ath_b",
           started_at: DateTime.utc_now(),
           status: "running",
-          component_type: "catalyst"
+          function: "api#run"
         })
 
       # A live process registered under the id, as if the execution were running.
@@ -73,12 +73,12 @@ defmodule Cyfr.CancelIsolationTest do
       {:ok, _} =
         Writers.record_start(%{
           id: exec_id,
-          reference: "catalyst:local.test:1.0.0",
+          reference: "r:local.test:1.0.0",
           user_id: "user_b",
           athanor_id: "ath_b",
           started_at: DateTime.utc_now(),
           status: "running",
-          component_type: "catalyst"
+          function: "api#run"
         })
 
       target = register_fake_execution(exec_id)

@@ -7,6 +7,8 @@ package runtime
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -17,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
@@ -67,21 +70,22 @@ const (
 type loadRig struct {
 	*serviceRig
 	count *count.Count
-	// fetch is the request JSON of a fetch of the upstream.
+	// fetch is the call document of a fetch of the upstream: the probe's
+	// test:probe/api@0.1.0#in-turn with one fetch, its body read whole.
 	fetch string
 
 	mu sync.Mutex
 	// closes is where each attempt's complete goes, by attempt.
 	closes map[string]chan map[string]any
-	// formulas are the formulas whose children the host admits, by attempt.
-	formulas map[string]runtimetest.Attempt
+	// parents are the runs whose children the host admits, by attempt.
+	parents map[string]runtimetest.Attempt
 	// peak is the most the count held at once.
 	peak atomic.Int64
 	// gate holds the case's first fetches until its figure is held at once.
 	gate *fetchGate
-	// The cases' components: a catalyst that fetches once, the formula
-	// probe and the question probe.
-	fetcher, formulaProbe, questionProbe []byte
+	// The cases' reagents: the probe, which fetches once or calls its
+	// children, and the question probe.
+	probe, questionProbe []byte
 }
 
 // fetchGate holds every fetch that reaches the upstream until figure of
@@ -138,9 +142,10 @@ func (g *fetchGate) openLocked(reached bool) {
 	}
 }
 
-// startLoad starts a service whose pool holds runners, with a loopback
-// upstream that holds its first fetches until figure are held at once and
-// then answers each fetch after upstreamThinks.
+// startLoad starts a service whose pool holds runners, and the warm
+// floor's beside them, with a loopback upstream that holds its first
+// fetches until figure are held at once and then answers each fetch after
+// upstreamThinks.
 func startLoad(t *testing.T, runners int, figure int64) *loadRig {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -170,13 +175,17 @@ func startLoad(t *testing.T, runners int, figure int64) *loadRig {
 
 	var answering *count.Count
 	r := startService(t, realRunners, func(o *ServiceOptions) {
-		o.Keeper.(*poolKeeper).uids = runners
+		// The floor is counted beside the loops' runners, or each refill of it
+		// has a kept runner give way and most runs start on a fresh runner
+		// that compiles its reagent anew.
+		o.Keeper.(*poolKeeper).uids = runners + admission.FloorRunners
 		answering = o.Count
 	})
 	lr.serviceRig, lr.count = r, answering
-	lr.fetch = fmt.Sprintf(`{"method":"GET","url":"http://api.test:%d/page"}`, ln.Addr().(*net.TCPAddr).Port)
-	lr.closes, lr.formulas = map[string]chan map[string]any{}, map[string]runtimetest.Attempt{}
-	lr.fetcher, lr.formulaProbe = component(t, "hostile/attached_header_probe.wasm"), component(t, "formula_probe/formula_probe.wasm")
+	lr.fetch = fmt.Sprintf(`{"function":"test:probe/api@0.1.0#in-turn","args":{"ops":[{"fetch":{"method":"get","url":"http://api.test:%d/page",`+
+		`"headers":[],"body":"","fill":0,"end":true}}]}}`, ln.Addr().(*net.TCPAddr).Port)
+	lr.closes, lr.parents = map[string]chan map[string]any{}, map[string]runtimetest.Attempt{}
+	lr.probe = component(t, "probe/probe.wasm")
 	lr.questionProbe = component(t, "question_probe/question_probe.wasm")
 	r.host.Pins(map[string]string{"api.test": "127.0.0.1"}, time.Hour)
 	r.host.Script("complete", func(args map[string]any, call runtimetest.Call) runtimetest.Answer {
@@ -196,14 +205,16 @@ func startLoad(t *testing.T, runners int, figure int64) *loadRig {
 	r.host.Script("admit_child", func(args map[string]any, call runtimetest.Call) runtimetest.Answer {
 		attempt, _ := call.Fields["attempt"].(string)
 		lr.mu.Lock()
-		parent, ok := lr.formulas[attempt]
+		parent, ok := lr.parents[attempt]
 		lr.mu.Unlock()
-		input, _ := wirejson.Write(args["input"])
+		// The child's input is its call document: the function and args
+		// its parent called it with.
+		input, _ := wirejson.Write(map[string]any{"function": args["function"], "args": args["args"]})
 		if !ok || input == nil {
-			return runtimetest.Refuse("guest_error", map[string]any{"type": "dispatch_error", "message": "no formula of the case's"})
+			return runtimetest.Refuse("guest_error", map[string]any{"type": "dispatch_error", "message": "no parent of the case's"})
 		}
-		child := r.host.Attempt(runtimetest.AttemptOptions{Parent: &parent, Component: lr.fetcher,
-			Type: "catalyst", Input: input, Egress: openEgress})
+		child := r.host.Attempt(runtimetest.AttemptOptions{Parent: &parent, Component: lr.probe,
+			Input: input, Egress: openEgress})
 		return runtimetest.Admitted(offTest{t}, parent, child)
 	})
 	return lr
@@ -212,29 +223,40 @@ func startLoad(t *testing.T, runners int, figure int64) *loadRig {
 // fetching is an attempt of athanor's that holds one fetch of the upstream
 // and answers the upstream's page.
 func (lr *loadRig) fetching(athanor string) runtimetest.Attempt {
-	return lr.attempt(lr.fetcher, func(o *runtimetest.AttemptOptions) {
-		o.Type, o.Input, o.Egress, o.AthanorID = "catalyst", []byte(lr.fetch), openEgress, athanor
+	return lr.attempt(lr.probe, func(o *runtimetest.AttemptOptions) {
+		o.Input, o.Egress, o.AthanorID = []byte(lr.fetch), openEgress, athanor
 	})
 }
 
-// formula is an attempt of athanor's: a formula that spawns children
-// children, each a run holding one fetch of the upstream, and awaits them
-// all: the shape that lost runs while a held fetch could take the room
-// host-call answers wait for.
-func (lr *loadRig) formula(athanor string, children int) runtimetest.Attempt {
-	var steps, tasks []string
-	for i := 1; i <= children; i++ {
-		steps = append(steps, `{"fn":"spawn","arg":{"tool":"execution","action":"run","args":{"reference":"catalyst:local.fetch:0.1.0","input":`+lr.fetch+`}}}`)
-		tasks = append(tasks, fmt.Sprintf(`"task_%d"`, i))
+// parent is an attempt of athanor's: a reagent that calls children
+// children together, each a run holding one fetch of the upstream, and
+// waits for them all: the shape that lost runs while a held fetch could
+// take the room host-call answers wait for.
+func (lr *loadRig) parent(athanor string, children int) runtimetest.Attempt {
+	// Read as the wire reads it, so the fetch's integers stay integers
+	// wirejson writes (encoding/json would make them floats it refuses).
+	fetch, err := wirejson.Object([]byte(lr.fetch))
+	if err != nil {
+		lr.t.Fatal(err)
 	}
-	steps = append(steps, `{"fn":"await-all","arg":{"task_ids":[`+strings.Join(tasks, ",")+`]}}`)
-	a := lr.attempt(lr.formulaProbe, func(o *runtimetest.AttemptOptions) {
-		o.Type, o.AthanorID, o.Intercepted = "formula", athanor, []string{"execution.run"}
-		o.Input = []byte(`{"steps":[` + strings.Join(steps, ",") + `]}`)
-		o.Limits = map[string]any{"max_concurrent_tasks": children}
+	args, err := wirejson.Write(fetch["args"])
+	if err != nil {
+		lr.t.Fatal(err)
+	}
+	child := map[string]any{"child": map[string]any{"reference": "r:local.fetch:0.1.0", "function": fetch["function"], "args": string(args)}}
+	ops := make([]any, children)
+	for i := range ops {
+		ops[i] = child
+	}
+	input, err := wirejson.Write(map[string]any{"function": "test:probe/api@0.1.0#together", "args": map[string]any{"ops": ops}})
+	if err != nil {
+		lr.t.Fatal(err)
+	}
+	a := lr.attempt(lr.probe, func(o *runtimetest.AttemptOptions) {
+		o.AthanorID, o.Input = athanor, input
 	})
 	lr.mu.Lock()
-	lr.formulas[a.Assignment.Attempt] = a
+	lr.parents[a.Assignment.Attempt] = a
 	lr.mu.Unlock()
 	return a
 }
@@ -243,8 +265,8 @@ func (lr *loadRig) formula(athanor string, children int) runtimetest.Attempt {
 // answered after the host holds its wait questionHeld.
 func (lr *loadRig) question(athanor string) runtimetest.Attempt {
 	return lr.attempt(lr.questionProbe, func(o *runtimetest.AttemptOptions) {
-		o.Type, o.AthanorID = "catalyst", athanor
-		o.Input = []byte(`{"operation":"run","params":{"statements":["DROP TABLE users"]}}`)
+		o.AthanorID = athanor
+		o.Input = []byte(`{"function":"api#run","args":{"statements":["DROP TABLE users"]}}`)
 	})
 }
 
@@ -362,31 +384,37 @@ func closedClean(want func(output any) bool) func(map[string]any) string {
 // page is what the upstream answers each fetch.
 var page = strings.Repeat("x", pageBytes)
 
-// pageAnswered is a fetch run's output: the upstream's page whole, answered
-// 200.
+// pageAnswered is a fetch run's output: the probe's one fetch answered
+// 200 with the upstream's page whole.
 func pageAnswered(output any) bool {
 	o, _ := output.(map[string]any)
-	body, _ := o["body"].(string)
-	return o != nil && fmt.Sprint(o["status"]) == "200" && body == page
+	results, _ := o["results"].([]any)
+	if len(results) != 1 {
+		return false
+	}
+	r, _ := results[0].(map[string]any)
+	ok, _ := r["ok"].(map[string]any)
+	fetched, _ := ok["fetched"].(map[string]any)
+	body, _ := fetched["body"].(string)
+	got, err := base64.StdEncoding.DecodeString(body)
+	return fetched != nil && fmt.Sprint(fetched["status"]) == "200" && err == nil && string(got) == page
 }
 
-// awaitedAll is a formula's output whose await answered every child
-// completed with the upstream's page.
-func awaitedAll(children int) func(any) bool {
+// calledAll is a parent's output whose every child answered with the
+// upstream's page.
+func calledAll(children int) func(any) bool {
 	return func(output any) bool {
 		o, _ := output.(map[string]any)
-		answers, _ := o["answers"].([]any)
-		if len(answers) != children+1 {
-			return false
-		}
-		all, _ := answers[children].(map[string]any)
-		results, _ := all["results"].([]any)
+		results, _ := o["results"].([]any)
 		if len(results) != children {
 			return false
 		}
 		for _, r := range results {
 			r, _ := r.(map[string]any)
-			if r["status"] != "completed" || !pageAnswered(r["output"]) {
+			ok, _ := r["ok"].(map[string]any)
+			text, _ := ok["text"].(string)
+			var child any
+			if json.Unmarshal([]byte(text), &child) != nil || !pageAnswered(child) {
 				return false
 			}
 		}
@@ -516,13 +544,14 @@ func TestTheCountUnderLoadKeepsFortyEightRunnersEachHoldingAFetch(t *testing.T) 
 	lr.load(fetchLoops(lr))
 }
 
-// Four loops of a formula spawning eight children, each child holding one
-// fetch the upstream answers after a second, 32 fetches held at once: none
-// is lost, and each loop completes a formula at least every 5 s.
-func TestTheCountUnderLoadKeepsFourFormulasOfEightFetchingChildren(t *testing.T) {
+// Four loops of a reagent calling eight children together, each child
+// holding one fetch the upstream answers after a second, 32 fetches held
+// at once: none is lost, and each loop completes a parent at least every
+// 5 s.
+func TestTheCountUnderLoadKeepsFourParentsOfEightFetchingChildren(t *testing.T) {
 	lr := startLoad(t, 4, 32)
-	lr.load(group{name: "formula", loops: 4, mint: func(athanor string) runtimetest.Attempt { return lr.formula(athanor, 8) },
-		check: closedClean(awaitedAll(8)), gap: loadGap})
+	lr.load(group{name: "children", loops: 4, mint: func(athanor string) runtimetest.Attempt { return lr.parent(athanor, 8) },
+		check: closedClean(calledAll(8)), gap: loadGap})
 }
 
 // The 48 fetching loops beside 16 question runs whose question_wait the

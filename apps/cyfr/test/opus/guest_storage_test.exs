@@ -12,14 +12,17 @@ defmodule Opus.GuestStorageTest do
   @moduledoc """
   What a guest's storage operation may reach is decided on CYFR: the
   athanor it runs in, the actions and paths its consent edge grants, the
-  guest scopes of the athanor's tree and never the host's, the unit grammar
-  and publisher of a component write, path safety, the node's size limits,
-  the public quota and the per-scope file ceiling. A write runs only
+  guest scopes of the athanor's tree (`data/` and `entries/`) and never
+  the host's, the unit grammar and publisher of an entry write, path
+  safety, the node's size limits and the room one host answer carries
+  back, the public quota and the per-scope file ceiling. A write runs only
   through the attempt's hold, and a refused hold writes nothing. Every
   refusal is a typed error for the guest, never a raise.
   """
 
   use ExUnit.Case, async: false
+
+  import ExUnit.CaptureLog, only: [capture_log: 1]
 
   alias Prima.Authority
   alias Prima.Authority.Blob.Edge
@@ -287,7 +290,7 @@ defmodule Opus.GuestStorageTest do
       assert {:ok, %{"path" => "", "files" => files}} =
                run(ctx, edge(["*"]), %{"action" => "list", "path" => ""})
 
-      assert Enum.sort(files) == ["components/", "data/"]
+      assert Enum.sort(files) == ["data/", "entries/"]
 
       assert {:ok, %{"exists" => true}} =
                run(ctx, edge(["*"]), %{"action" => "exists", "path" => ""})
@@ -299,7 +302,7 @@ defmodule Opus.GuestStorageTest do
             %{"action" => "append", "content" => Base.encode64("x")},
             %{"action" => "delete"}
           ],
-          path <- ["", "data", "components"] do
+          path <- ["", "data", "entries"] do
         assert {"storage_path_denied", _} =
                  refused(run(ctx, edge(["*"]), Map.put(request, "path", path)))
       end
@@ -382,11 +385,11 @@ defmodule Opus.GuestStorageTest do
     end
 
     test "several prefixes each allow their own scope", %{ctx: ctx} do
-      grants = edge(["data/", "components/catalysts/"], ["read"])
-      unit = ["components", "catalysts", "test", "pkg", "0.1.0", "output.json"]
+      grants = edge(["data/", "entries/test/"], ["read"])
+      unit = ["entries", "test", "r", "pkg", "0.1.0", "output.json"]
 
-      Arca.Test.UnitFixtures.lay_unit!(ctx, ["components", "catalysts", "test", "pkg", "0.1.0"], [
-        {"cyfr-manifest.json", ~s({"type":"catalyst"})},
+      Arca.Test.UnitFixtures.lay_unit!(ctx, ["entries", "test", "r", "pkg", "0.1.0"], [
+        {"cyfr-manifest.json", "{}"},
         {"output.json", "{}"}
       ])
 
@@ -423,11 +426,17 @@ defmodule Opus.GuestStorageTest do
     end
 
     test "a path outside the guest scopes is refused", %{ctx: ctx} do
-      for path <- ["secrets/key.json", "agent/file.txt", "artifacts/build.wasm", "*"] do
+      for path <- [
+            "secrets/key.json",
+            "agent/file.txt",
+            "artifacts/build.wasm",
+            "components/catalysts/local/x/0.1.0/catalyst.wasm",
+            "*"
+          ] do
         assert {"storage_path_denied", message} =
                  refused(run(ctx, edge(["*"]), %{"action" => "read", "path" => path}))
 
-        assert message =~ "must start with 'components/' or 'data/'"
+        assert message == "Path must start with 'data/' or 'entries/'. Got: '#{path}'"
       end
     end
 
@@ -460,7 +469,8 @@ defmodule Opus.GuestStorageTest do
             "data",
             "data/",
             "data/notes.txt",
-            "components",
+            "entries",
+            "entries/local/r/x/0.1.0/reagent.wasm",
             "components/catalysts/local/x/0.1.0/catalyst.wasm",
             "aqua/agent.json",
             "threads/thread_1",
@@ -498,12 +508,12 @@ defmodule Opus.GuestStorageTest do
     end
   end
 
-  describe "component writes" do
+  describe "entry writes" do
     setup %{test_dir: test_dir} do
       seed = Path.join(test_dir, "seed_fixture")
-      bundle = Path.join([seed, "components", "catalysts", "local", "bundled", "1.0.0"])
+      bundle = Path.join([seed, "entries", "local", "r", "bundled", "1.0.0"])
       File.mkdir_p!(bundle)
-      File.write!(Path.join(bundle, "cyfr-manifest.json"), ~s({"type":"catalyst"}))
+      File.write!(Path.join(bundle, "cyfr-manifest.json"), "{}")
       File.write!(Path.join(bundle, "config.json"), ~s({"seeded":true}))
 
       prev_seed = Application.get_env(:arca, :seed_path)
@@ -521,42 +531,36 @@ defmodule Opus.GuestStorageTest do
     test "a guest reads a shipped bundle file the athanor holds", %{ctx: ctx} do
       :ok =
         Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), [
-          "components",
-          "catalysts",
+          "entries",
           "local",
+          "r",
           "bundled",
           "1.0.0"
         ])
 
-      grants = edge(["components/"], ["read", "list"])
+      grants = edge(["entries/"], ["read", "list"])
 
       assert {:ok, %{"content" => content}} =
                run(ctx, grants, %{
                  "action" => "read",
-                 "path" => "components/catalysts/local/bundled/1.0.0/config.json"
+                 "path" => "entries/local/r/bundled/1.0.0/config.json"
                })
 
       assert Base.decode64!(content) == ~s({"seeded":true})
 
       assert {:ok, %{"files" => ["1.0.0/"]}} =
-               run(ctx, grants, %{
-                 "action" => "list",
-                 "path" => "components/catalysts/local/bundled"
-               })
+               run(ctx, grants, %{"action" => "list", "path" => "entries/local/r/bundled"})
     end
 
     test "a guest write into a shipped copy lands as an edit", %{ctx: ctx} do
-      unit = ["components", "catalysts", "local", "bundled", "1.0.0"]
+      unit = ["entries", "local", "r", "bundled", "1.0.0"]
       :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
 
       assert {:ok, %{"written" => true}} =
                run(
                  ctx,
-                 edge(["components/"]),
-                 write(
-                   "components/catalysts/local/bundled/1.0.0/config.json",
-                   ~s({"seeded":false})
-                 )
+                 edge(["entries/"]),
+                 write("entries/local/r/bundled/1.0.0/config.json", ~s({"seeded":false}))
                )
 
       assert {:ok, ~s({"seeded":false})} =
@@ -571,57 +575,37 @@ defmodule Opus.GuestStorageTest do
     test "a mutation above the unit grammar is refused; data/ at the same depth is not", %{
       ctx: ctx
     } do
-      grants = edge(["data/", "components/"])
+      grants = edge(["data/", "entries/"])
 
       assert {"storage_path_denied", message} =
-               refused(run(ctx, grants, write("components/junk.txt", "junk")))
+               refused(run(ctx, grants, write("entries/junk.txt", "junk")))
 
-      assert message =~ "version directory"
+      assert message ==
+               "Entry writes must land inside a version directory " <>
+                 "(entries/{publisher}/{kind}/{name}/{version}/...). Got: 'entries/junk.txt'"
+
       assert {:ok, %{"written" => true}} = run(ctx, grants, write("data/junk.txt", "fine"))
     end
 
-    test "a write under a pulled publisher is refused; under local/ a component the athanor " <>
+    test "a write under a pulled publisher is refused; under local/ an entry the athanor " <>
            "made is written into, and one it has not made is not laid by writes",
          %{ctx: ctx} do
-      grants = edge(["data/", "components/"])
+      grants = edge(["data/", "entries/"])
 
-      assert {"storage_path_denied", message} =
-               refused(
-                 run(
-                   ctx,
-                   grants,
-                   write("components/catalysts/moonmoon69/x/1.0.0/catalyst.wasm", "evil")
-                 )
-               )
-
+      pulled = write("entries/moonmoon69/r/x/1.0.0/reagent.wasm", "evil")
+      assert {"storage_path_denied", message} = refused(run(ctx, grants, pulled))
       assert message =~ "fork into local/"
 
-      # A component is created by its own verbs, never laid by writes.
-      assert {"storage_path_denied", message} =
-               refused(
-                 run(
-                   ctx,
-                   grants,
-                   write("components/catalysts/local/mine/0.1.0/output.json", ~s({"ok":true}))
-                 )
-               )
-
+      # An entry is created by its own verbs, never laid by writes.
+      into_mine = write("entries/local/r/mine/0.1.0/output.json", ~s({"ok":true}))
+      assert {"storage_path_denied", message} = refused(run(ctx, grants, into_mine))
       assert message =~ "scaffold, pull, fork or publish"
 
-      Arca.Test.UnitFixtures.lay_unit!(
-        ctx,
-        ["components", "catalysts", "local", "mine", "0.1.0"],
-        [
-          {"cyfr-manifest.json", ~s({"type":"catalyst"})}
-        ]
-      )
+      Arca.Test.UnitFixtures.lay_unit!(ctx, ["entries", "local", "r", "mine", "0.1.0"], [
+        {"cyfr-manifest.json", "{}"}
+      ])
 
-      assert {:ok, %{"written" => true}} =
-               run(
-                 ctx,
-                 grants,
-                 write("components/catalysts/local/mine/0.1.0/output.json", ~s({"ok":true}))
-               )
+      assert {:ok, %{"written" => true}} = run(ctx, grants, into_mine)
     end
   end
 
@@ -650,18 +634,29 @@ defmodule Opus.GuestStorageTest do
                )
     end
 
-    test "a read or listing past max_response_size is refused", %{ctx: ctx} do
-      :ok = Arca.put(Sanctum.Context.actor(ctx), ["data", "big.txt"], String.duplicate("y", 64))
+    test "a read at max_response_size is answered whole and one byte past it is refused; a " <>
+           "listing past it is refused",
+         %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      :ok = Arca.put(actor, ["data", "at.txt"], String.duplicate("y", 16))
+      :ok = Arca.put(actor, ["data", "up.txt"], String.duplicate("y", 17))
 
-      assert {"response_too_large", _} =
+      assert {:ok, %{"size" => 16, "content" => content}} =
+               run(ctx, edge(["data/"]), %{"action" => "read", "path" => "data/at.txt"},
+                 limits: small_limits()
+               )
+
+      assert Base.decode64!(content) == String.duplicate("y", 16)
+
+      assert {"response_too_large", "Storage read (17 bytes) exceeds limit (16 bytes)"} =
                refused(
-                 run(ctx, edge(["data/"]), %{"action" => "read", "path" => "data/big.txt"},
+                 run(ctx, edge(["data/"]), %{"action" => "read", "path" => "data/up.txt"},
                    limits: small_limits()
                  )
                )
 
       for name <- ["a-long-file-name.txt", "another-long-name.txt"],
-          do: :ok = Arca.put(Sanctum.Context.actor(ctx), ["data", "listed", name], "x")
+          do: :ok = Arca.put(actor, ["data", "listed", name], "x")
 
       assert {"response_too_large", _} =
                refused(
@@ -670,6 +665,70 @@ defmodule Opus.GuestStorageTest do
                  )
                )
     end
+
+    test "a read whose answer one host answer carries is answered whole, and one byte more is " <>
+           "refused, whatever max_response_size allows",
+         %{ctx: ctx} do
+      actor = Sanctum.Context.actor(ctx)
+      n = largest_whole_read("data/at.bin")
+      refute whole_read?("data/up.bin", n + 1)
+      limits = %{Prima.Limits.defaults() | max_response_size: n + 1}
+
+      :ok = Arca.put(actor, ["data", "at.bin"], :binary.copy("y", n))
+      :ok = Arca.put(actor, ["data", "up.bin"], :binary.copy("y", n + 1))
+
+      assert {:ok, %{"size" => ^n} = answer} =
+               run(ctx, edge(["data/"]), %{"action" => "read", "path" => "data/at.bin"},
+                 limits: limits
+               )
+
+      assert Base.decode64!(answer["content"]) == :binary.copy("y", n)
+      assert sealed_answer_bytes(answer) <= max_answer_bytes()
+
+      assert {"response_too_large", message} =
+               refused(
+                 run(ctx, edge(["data/"]), %{"action" => "read", "path" => "data/up.bin"},
+                   limits: limits
+                 )
+               )
+
+      assert message == "Storage read (#{n + 1} bytes) exceeds what one answer carries back"
+    end
+  end
+
+  # The bound every host answer has on its way back to the runner: CYFR's
+  # and the relay frame's.
+  defp max_answer_bytes,
+    do: min(Prima.HostAPI.max_answer_bytes(), Prima.RunnerRelay.max_answer_body_bytes())
+
+  # What `answer` takes on the wire: answered as the host call answers it,
+  # then sealed.
+  defp sealed_answer_bytes(answer),
+    do: Prima.WorkerAuth.sealed_bytes(byte_size(Jason.encode!(Prima.WorkerWire.ok(answer))))
+
+  # Whether the answer to a read of `n` bytes at `path` seals within
+  # `max_answer_bytes/0`.
+  defp whole_read?(path, n) do
+    answer = %{
+      "path" => path,
+      "content" => Base.encode64(:binary.copy("y", n)),
+      "size" => n,
+      "encoding" => "base64"
+    }
+
+    sealed_answer_bytes(answer) <= max_answer_bytes()
+  end
+
+  # The longest file at `path` a read answers whole.
+  defp largest_whole_read(path), do: largest(0, max_answer_bytes(), &whole_read?(path, &1))
+
+  # The largest n in lo..hi that `fits?` holds for, given it holds at lo
+  # and, past the first n it fails for, holds for no larger one.
+  defp largest(lo, hi, _fits?) when lo >= hi, do: lo
+
+  defp largest(lo, hi, fits?) do
+    mid = div(lo + hi + 1, 2)
+    if fits?.(mid), do: largest(mid, hi, fits?), else: largest(lo, mid - 1, fits?)
   end
 
   describe "the public quota" do
@@ -757,23 +816,19 @@ defmodule Opus.GuestStorageTest do
       assert message =~ "file quota"
     end
 
-    test "the incoming size is the decoded content, and components/ counts too", %{ctx: ctx} do
+    test "the incoming size is the decoded content, and entries/ counts too", %{ctx: ctx} do
       assert {:ok, _} = quota_write(ctx, "data/exact.txt", 90, %{max_bytes: 100, max_files: 50})
 
-      grants = ["data/", "components/"]
-      unit = "components/catalysts/local/pkg/0.1.0/"
+      grants = ["data/", "entries/"]
+      unit = "entries/local/r/pkg/0.1.0/"
 
-      # The component the guest writes into exists first; what it holds is
+      # The entry the guest writes into exists first; what it holds is
       # counted already, and the quota leaves room for one write of 60.
-      Arca.Test.UnitFixtures.lay_unit!(
-        ctx,
-        ["components", "catalysts", "local", "pkg", "0.1.0"],
-        [
-          {"cyfr-manifest.json", ~s({"type":"catalyst"})}
-        ]
-      )
+      Arca.Test.UnitFixtures.lay_unit!(ctx, ["entries", "local", "r", "pkg", "0.1.0"], [
+        {"cyfr-manifest.json", "{}"}
+      ])
 
-      {:ok, %{bytes: held}} = Arca.usage(Sanctum.Context.actor(ctx), ["components"])
+      {:ok, %{bytes: held}} = Arca.usage(Sanctum.Context.actor(ctx), ["entries"])
       quota = %{max_bytes: held + 100, max_files: 50}
 
       assert {:ok, _} = quota_write(ctx, unit <> "a.txt", 60, quota, grants)
@@ -787,11 +842,11 @@ defmodule Opus.GuestStorageTest do
     @tag :capture_log
     test "an unreadable usage refuses the public write as storage_unavailable, and nothing is written",
          %{ctx: ctx} do
-      unreadable_usage!(ctx, "components")
-      unit = "components/catalysts/local/pkg/0.1.0/"
+      unreadable_usage!(ctx, "entries")
+      unit = "entries/local/r/pkg/0.1.0/"
 
       assert_unavailable(
-        quota_write(ctx, unit <> "a.txt", 10, %{max_bytes: 100, max_files: 50}, ["components/"])
+        quota_write(ctx, unit <> "a.txt", 10, %{max_bytes: 100, max_files: 50}, ["entries/"])
       )
 
       refute Arca.exists?(Sanctum.Context.actor(ctx), String.split(unit <> "a.txt", "/"))
@@ -851,10 +906,10 @@ defmodule Opus.GuestStorageTest do
   @tag :capture_log
   test "an unreadable file count refuses the scope write as storage_unavailable, and nothing is written",
        %{ctx: ctx} do
-    unreadable_usage!(ctx, "components")
-    path = "components/catalysts/local/pkg/0.1.0/unread.txt"
+    unreadable_usage!(ctx, "entries")
+    path = "entries/local/r/pkg/0.1.0/unread.txt"
 
-    assert_unavailable(run(ctx, edge(["components/"]), write(path, "x")))
+    assert_unavailable(run(ctx, edge(["entries/"]), write(path, "x")))
     refute Arca.exists?(Sanctum.Context.actor(ctx), String.split(path, "/"))
   end
 
@@ -990,7 +1045,8 @@ defmodule Opus.GuestStorageTest do
     end
 
     @tag :capture_log
-    test "an uncertain write is storage_uncertain, never written and never lost", %{ctx: ctx} do
+    test "an uncertain write is answered nothing, never written, never lost and never refused",
+         %{ctx: ctx} do
       requests = [
         write("data/u.txt", "x"),
         %{"action" => "append", "path" => "data/u.txt", "content" => Base.encode64("x")},
@@ -999,24 +1055,18 @@ defmodule Opus.GuestStorageTest do
 
       for reason <- [:hold_lost, :unknown_outcome, :io_crashed, :unconfirmed],
           request <- requests do
-        assert {"storage_uncertain", message} =
-                 refused(
-                   run(ctx, edge(["data/"]), request,
-                     hold: fn _write -> {:ok, {:uncertain, reason}} end
-                   )
-                 )
+        log =
+          capture_log(fn ->
+            assert {:error, :unanswered} ==
+                     run(ctx, edge(["data/"]), request,
+                       hold: fn _write -> {:ok, {:uncertain, reason}} end
+                     )
+          end)
 
-        assert message =~ "data/u.txt"
+        # A race the intent's row records is not logged; a store that
+        # could not say what it did is.
+        assert log =~ "is uncertain: #{reason}" == reason in [:unknown_outcome, :io_crashed]
       end
-
-      assert {"storage_uncertain", lost} =
-               refused(
-                 run(ctx, edge(["data/"]), write("data/u.txt", "x"),
-                   hold: fn _ -> {:ok, {:uncertain, :hold_lost}} end
-                 )
-               )
-
-      assert lost =~ "stopped being current"
     end
 
     @tag :capture_log

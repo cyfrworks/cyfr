@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
+Code.require_file("support/nested_execution_helper.exs", __DIR__)
+
 defmodule Cyfr.MemoryBoundTest do
   @moduledoc """
   The engine bounds a guest's memory by its consent, in the runner, before
@@ -14,9 +16,11 @@ defmodule Cyfr.MemoryBoundTest do
   runner the first took, which the pool reuses only after a clean
   completion, and no runner is tainted.
 
-  The guests are `test_wasm/hostile/` of the runtime's suite, run by the
-  runtime over the suite's wire; what happened is read from the rows, the
-  results and the status the service answers.
+  The guests are `tests/wasm/hostile/` of the runtime's suite, reagents of
+  its `hostile` world whose one function, `compute`, takes and answers a
+  text, registered with that world's WIT folder and run by the runtime
+  over the suite's wire; what happened is read from the rows, the results
+  and the status the service answers.
   """
 
   use ExUnit.Case, async: false
@@ -67,21 +71,27 @@ defmodule Cyfr.MemoryBoundTest do
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
+    wit = Cyfr.Test.NestedExecution.wit_unit_files(Path.join(@dir, "wit"))
+
     for name <- ["extra_memory", "wide_table", "grower"] do
-      {:ok, _component} =
-        Compendium.Registry.publish_bytes(ctx, File.read!(Path.join(@dir, "#{name}.wasm")), %{
-          name: node_name(name),
-          version: "0.1.0",
-          type: "reagent",
-          description: "A guest that pushes against the engine's bounds"
-        })
+      {:ok, _entry} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          File.read!(Path.join(@dir, "#{name}.wasm")),
+          %{
+            name: node_name(name),
+            version: "0.1.0",
+            description: "A guest that pushes against the engine's bounds"
+          },
+          unit_files: wit
+        )
     end
 
     {:ok, ctx: ctx}
   end
 
   defp node_name(name), do: "hostile-" <> String.replace(name, "_", "-")
-  defp node_ref(name), do: "reagent:local." <> node_name(name)
+  defp node_ref(name), do: "r:local." <> node_name(name)
 
   defp authority(name, max_memory_bytes) do
     {:ok, blob} =
@@ -124,8 +134,10 @@ defmodule Cyfr.MemoryBoundTest do
     id = Prima.UUID7.execution_id()
 
     result =
-      Opus.Dispatch.run(ctx, node_ref(name) <> ":0.1.0", %{"hostile" => true},
-        type: "reagent",
+      Opus.Dispatch.run(
+        ctx,
+        node_ref(name) <> ":0.1.0",
+        %{"function" => "compute", "args" => %{"input" => "hostile"}},
         authority: authority(name, max_memory_bytes),
         execution_id: id
       )
@@ -154,9 +166,8 @@ defmodule Cyfr.MemoryBoundTest do
     # refused past both; the guest goes on and completes, in the same
     # runner, which the pool handed back only because it completed clean.
     for max <- [128 * @mib, 64 * @mib] do
-      assert {{:ok, %{output: %{"pages" => pages, "table" => 20_000}}}, row, ^runner} =
-               run!(ctx, "grower", max)
-
+      assert {{:ok, %{output: grown}}, row, ^runner} = run!(ctx, "grower", max)
+      assert %{"pages" => pages, "table" => 20_000} = Jason.decode!(grown)
       assert pages * 65_536 == max
       assert row.status == "completed"
     end

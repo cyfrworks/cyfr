@@ -11,7 +11,7 @@ defmodule Cyfr.ParentEndTest do
   stops what runs each and gives each live budget slot back once, by its
   charge (`Opus.Dispatch.settled/1`).
 
-  Each path is checked with the real runner: a formula's cancel and
+  Each path is checked with the real runner: a run's cancel and
   completion, a root's lapse and a turn's end; a grandchild whose
   admission reaches CYFR after its grandparent ended; the closer gone
   between its commit and its stop; the parent ended while a child's stop
@@ -23,8 +23,8 @@ defmodule Cyfr.ParentEndTest do
   root's budget, counted on this node, in its reservation and by its
   charge rows, with the children's execution slots, at its full size.
 
-  The formulas are the `nested-probe`, their children the probe again,
-  each held at a host call on the suite's wire.
+  The runs are the `nested-probe`, their children the probe again, each
+  held at a host call on the suite's wire.
   """
 
   use ExUnit.Case, async: false
@@ -41,7 +41,7 @@ defmodule Cyfr.ParentEndTest do
   @moduletag timeout: 180_000
   @moduletag :capture_log
 
-  @probe_node "formula:local.nested-probe"
+  @probe_node "r:local.nested-probe"
   @terminal Arca.ExecutionEvents.terminal_types()
   @slots Opus.Slots
   @tasks 3
@@ -88,7 +88,7 @@ defmodule Cyfr.ParentEndTest do
   # The four terminal writes
   # ---------------------------------------------------------------------------
 
-  test "a formula's cancel ends its children and grandchildren and holds nothing", %{
+  test "a root's cancel ends its children and grandchildren and holds nothing", %{
     ctx: ctx,
     children: children
   } do
@@ -96,29 +96,25 @@ defmodule Cyfr.ParentEndTest do
     hold_tools!(root_id)
 
     root =
-      start_root(
-        ctx,
-        root_id,
-        steps([
-          %{"spawn" => run(steps([%{"spawn" => run(held())}, %{"await" => 0}]))},
-          %{"spawn" => run(held())},
-          %{"await" => 0}
-        ])
-      )
+      start_root(ctx, root_id, [
+        %{"start" => Probe.run(Probe.steps([%{"start" => Probe.run(held())}, %{"wait" => 0}]))},
+        %{"start" => Probe.run(held())},
+        %{"wait" => 0}
+      ])
 
-    # The grandchild under the spawned formula and the root's second child
-    # are each held at their catalog call.
+    # The grandchild under the root's first child and the root's second
+    # child are each held at their catalog call.
     held = for _ <- 1..2, do: held_id()
-    [formula_id, sibling_id] = admitted(root_id)
-    [grandchild_id] = admitted(formula_id)
+    {middle_id, sibling_id} = middle_and_sibling(root_id, held)
+    [grandchild_id] = children_of(middle_id)
     assert Enum.sort(held) == Enum.sort([grandchild_id, sibling_id])
 
     authority = TwoServices.entered(root_id)
     runner = runner_of(ctx, root_id)
-    tree = [root_id, formula_id, grandchild_id, sibling_id]
+    tree = [root_id, middle_id, grandchild_id, sibling_id]
     assert Enum.all?(tree, &(runner_of(ctx, &1) == runner))
 
-    assert_budget(ctx, authority, [formula_id, grandchild_id, sibling_id], children)
+    assert_budget(ctx, authority, [middle_id, grandchild_id, sibling_id], children)
 
     assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, root_id)
 
@@ -129,7 +125,7 @@ defmodule Cyfr.ParentEndTest do
              terminal: ["execution.cancelled"]
            }
 
-    for id <- [formula_id, grandchild_id, sibling_id], do: assert(ended(ctx, id) == @settled)
+    for id <- [middle_id, grandchild_id, sibling_id], do: assert(ended(ctx, id) == @settled)
 
     assert_stopped(runner, tree)
     assert tree(root_id) == Enum.sort(tree)
@@ -137,35 +133,34 @@ defmodule Cyfr.ParentEndTest do
     assert {:root, {:error, _cancelled}} = await_root(root)
   end
 
-  test "a formula's completion ends a child whose admission's answers were both lost, and its root's budget is whole again",
+  test "a child's completion ends a grandchild whose admission's answers were both lost, and its root's budget is whole again",
        %{ctx: ctx, children: children} do
     root_id = Prima.UUID7.execution_id()
 
-    # The root's own admission of the formula reaches its runner; the
-    # formula's admission of its child is answered twice and both answers
-    # are lost: CYFR admitted the child, and its runner never learns it.
+    # The root's own admission of its child reaches its runner; the
+    # child's admission of its own child is answered twice and both
+    # answers are lost: CYFR admitted the grandchild, and its runner never
+    # learns it.
     TwoServices.plan!(:admit_child, [:forward, :forward_then_drop, :forward_then_drop])
 
-    # The formula then completes; the root runs as many children as its
-    # budget holds after it.
+    # The child waits on that admission and then completes; the root then
+    # runs as many children at once as its budget holds.
     root =
       start_root(
         ctx,
         root_id,
-        steps(
-          [%{"call" => run(steps([%{"spawn" => run(echo())}]))}] ++
-            List.duplicate(%{"spawn" => run(echo())}, @tasks) ++
-            [%{"await_all" => Enum.to_list(1..@tasks)}]
-        )
+        [%{"call" => Probe.run(Probe.steps([%{"call" => Probe.run(Probe.echo())}]))}] ++
+          List.duplicate(%{"start" => Probe.run(Probe.echo())}, @tasks) ++
+          Enum.map(1..@tasks, &%{"wait" => &1})
       )
 
     assert {:root, {:ok, %{status: :completed, output: output}}} = await_root(root)
     authority = TwoServices.entered(root_id)
-    [formula_id | spawned] = admitted(root_id)
-    assert length(spawned) == @tasks
+    [middle_id | started] = admitted(root_id)
+    assert length(started) == @tasks
 
-    # The formula's child, admitted under the key its runner sent twice.
-    assert [lost_id] = children_of(formula_id)
+    # The child's child, admitted under the key its runner sent twice.
+    assert [lost_id] = children_of(middle_id)
 
     assert TwoServices.seen(:admit_child) |> Enum.take(3) == [
              :forward,
@@ -173,20 +168,36 @@ defmodule Cyfr.ParentEndTest do
              :forward_then_drop
            ]
 
-    assert %{status: "completed", attempt: {"completed", "ok"}} = ended(ctx, formula_id)
+    assert %{status: "completed", attempt: {"completed", "ok"}} = ended(ctx, middle_id)
     assert ended(ctx, lost_id) == @settled
 
-    # Every one of the root's children ran: none was refused for a slot the
-    # lost child held.
-    %{"op" => "steps", "results" => [_formula | results]} = decoded(output)
-    spawns = results |> Enum.take(@tasks) |> Enum.map(&Jason.decode!/1)
-    assert Enum.all?(spawns, &match?(%{"task_id" => _}, &1)), inspect(spawns)
+    # The child's guest was answered that its call failed, and the child
+    # completed with that answer.
+    [%{"ok" => middle_output} | results] = output
 
-    for id <- spawned,
+    assert Jason.decode!(middle_output) == [
+             %{
+               "err" => %{
+                 "failed" => %{
+                   "kind" => "dispatch_error",
+                   "message" => "The call failed.",
+                   "remediation" => nil
+                 }
+               }
+             }
+           ]
+
+    # Every one of the root's children ran: none was refused for a slot the
+    # lost grandchild held.
+    {begun, waited} = Enum.split(results, @tasks)
+    assert begun == List.duplicate(%{"ok" => nil}, @tasks)
+    assert Enum.map(waited, &echoed/1) == List.duplicate("{}", @tasks), inspect(waited)
+
+    for id <- started,
         do: assert(%{status: "completed", attempt: {"completed", "ok"}} = ended(ctx, id))
 
-    assert_stopped(runner_of(ctx, root_id), [root_id, formula_id, lost_id | spawned])
-    assert tree(root_id) == Enum.sort([root_id, formula_id, lost_id | spawned])
+    assert_stopped(runner_of(ctx, root_id), [root_id, middle_id, lost_id | started])
+    assert tree(root_id) == Enum.sort([root_id, middle_id, lost_id | started])
     assert_budget(ctx, authority, [], children)
   end
 
@@ -253,34 +264,30 @@ defmodule Cyfr.ParentEndTest do
        %{ctx: ctx, children: children} do
     root_id = Prima.UUID7.execution_id()
 
-    # The formula's admission of its child is held on the wire: the
-    # root's own admission of the formula names the root.
+    # The child's admission of its own child is held on the wire: the
+    # root's own admission of the child names the root.
     TwoServices.hold!(:admit_child, fn row, _call ->
       row != nil and row.parent_execution_id == root_id
     end)
 
     root =
-      start_root(
-        ctx,
-        root_id,
-        steps([
-          %{"spawn" => run(steps([%{"spawn" => run(held())}, %{"await" => 0}]))},
-          %{"await" => 0}
-        ])
-      )
+      start_root(ctx, root_id, [
+        %{"start" => Probe.run(Probe.steps([%{"start" => Probe.run(held())}, %{"wait" => 0}]))},
+        %{"wait" => 0}
+      ])
 
-    assert_receive {:held, formula_id, admission}, 30_000
+    assert_receive {:held, middle_id, admission}, 30_000
     authority = TwoServices.entered(root_id)
     runner = runner_of(ctx, root_id)
 
     assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, root_id)
-    assert ended(ctx, formula_id) == @settled
+    assert ended(ctx, middle_id) == @settled
 
     TwoServices.release!(admission)
 
-    assert_stopped(runner, [root_id, formula_id])
-    assert children_of(formula_id) == []
-    assert tree(root_id) == Enum.sort([root_id, formula_id])
+    assert_stopped(runner, [root_id, middle_id])
+    assert children_of(middle_id) == []
+    assert tree(root_id) == Enum.sort([root_id, middle_id])
     assert_budget(ctx, authority, [], children)
     assert {:root, {:error, _cancelled}} = await_root(root)
   end
@@ -289,7 +296,7 @@ defmodule Cyfr.ParentEndTest do
        %{ctx: ctx, children: children} do
     root_id = Prima.UUID7.execution_id()
     hold_tools!(root_id)
-    root = start_root(ctx, root_id, steps([%{"spawn" => run(held())}, %{"await" => 0}]))
+    root = start_root(ctx, root_id, [%{"start" => Probe.run(held())}, %{"wait" => 0}])
     child_id = held_id()
     authority = TwoServices.entered(root_id)
     runner = runner_of(ctx, root_id)
@@ -316,7 +323,7 @@ defmodule Cyfr.ParentEndTest do
     assert rows == []
 
     # The child's attempt reads its row ended and stops what runs it, and
-    # its next host call finds its attempt fenced, whichever comes first.
+    # its next host call is answered ended, whichever comes first.
     release_held!()
 
     assert_stopped(runner, [root_id, child_id])
@@ -332,10 +339,11 @@ defmodule Cyfr.ParentEndTest do
 
     # The root's admission of its child is answered twice and both answers
     # are lost: CYFR admitted the child, and its runner never learns it.
-    # The root is held at its completion, so the cancel finds it running.
+    # The root waits on that admission, and is then held at its
+    # completion, so the cancel finds it running.
     TwoServices.plan!(:admit_child, [:forward_then_drop, :forward_then_drop])
     TwoServices.hold!(:complete, root_id, once: true)
-    root = start_root(ctx, root_id, steps([%{"spawn" => run(echo())}]))
+    root = start_root(ctx, root_id, [%{"call" => Probe.run(Probe.echo())}])
     assert_receive {:held, ^root_id, close}, 30_000
     assert [child_id] = children_of(root_id)
     assert TwoServices.seen(:admit_child) == [:forward_then_drop, :forward_then_drop]
@@ -378,27 +386,26 @@ defmodule Cyfr.ParentEndTest do
     # by its callback.
     hold_calls!(root_id, [:tool_call, :fail])
 
-    # The root cancels its child's task while the child is held at its
-    # catalog call, and is then held at a catalog call of its own.
+    # The root drops its child's call once the child is held at its
+    # catalog call, which stops the child, and is then held at a catalog
+    # call of its own.
     root =
-      start_root(
-        ctx,
-        root_id,
-        steps([
-          %{"spawn" => run(held())},
-          %{"cancel" => "task_1"},
-          %{"call" => held()["request"]}
-        ])
-      )
+      start_root(ctx, root_id, [
+        %{"start" => Probe.run(held())},
+        %{"call" => Probe.search()},
+        %{"drop" => 0},
+        %{"call" => Probe.search()}
+      ])
 
-    # The child's close as abandoned and the root's own call: the root has
-    # cancelled the child's task by then. A catalog call the child reached
-    # first is let go, so its stop goes on to its close.
-    {close, root_call} = stop_under_way(root_id, nil, nil)
-    [child_id] = admitted(root_id)
-    assert {:fail, ^child_id, _conn} = close
-    assert {:tool_call, ^root_id, _conn} = root_call
-    held = [elem(close, 2), elem(root_call, 2)]
+    first = held_by!(:tool_call, root_id)
+    assert_receive {:held_by, :tool_call, child_id, child_call} when child_id != root_id, 30_000
+    assert children_of(root_id) == [child_id]
+
+    # The root drops the call: the child's close as abandoned, and the
+    # root's own next call.
+    TwoServices.release!(first)
+    close = held_by!(:fail, child_id)
+    root_call = held_by!(:tool_call, root_id)
 
     authority = TwoServices.entered(root_id)
     runner = runner_of(ctx, root_id)
@@ -408,8 +415,9 @@ defmodule Cyfr.ParentEndTest do
     assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, root_id)
     assert ended(ctx, child_id) == @settled
 
-    # The child's own close, and the root's call, land after the end.
-    Enum.each(held, &TwoServices.release!/1)
+    # The child's own close, its catalog call and the root's call land
+    # after the end.
+    Enum.each([close, child_call, root_call], &TwoServices.release!/1)
 
     assert_stopped(runner, [root_id, child_id])
     assert tree(root_id) == Enum.sort([root_id, child_id])
@@ -424,49 +432,45 @@ defmodule Cyfr.ParentEndTest do
     hold_tools!(root_id)
 
     root =
-      start_root(
-        ctx,
-        root_id,
-        steps([
-          %{"spawn" => run(steps([%{"spawn" => run(held())}, %{"await" => 0}]))},
-          %{"spawn" => run(held())},
-          %{"await" => 0},
-          %{"await" => 1}
-        ])
-      )
+      start_root(ctx, root_id, [
+        %{"start" => Probe.run(Probe.steps([%{"start" => Probe.run(held())}, %{"wait" => 0}]))},
+        %{"start" => Probe.run(held())},
+        %{"wait" => 0},
+        %{"wait" => 1}
+      ])
 
     held = for _ <- 1..2, do: held_id()
-    [formula_id, sibling_id] = admitted(root_id)
-    [grandchild_id] = admitted(formula_id)
+    {middle_id, sibling_id} = middle_and_sibling(root_id, held)
+    [grandchild_id] = children_of(middle_id)
     assert Enum.sort(held) == Enum.sort([grandchild_id, sibling_id])
 
     authority = TwoServices.entered(root_id)
     runner = runner_of(ctx, root_id)
     %{current_attempt: grandchild_attempt} = Arca.Repo.get!(Arca.Schemas.Execution, grandchild_id)
-    assert_budget(ctx, authority, [formula_id, grandchild_id, sibling_id], children)
+    assert_budget(ctx, authority, [middle_id, grandchild_id, sibling_id], children)
 
-    # The formula alone is cancelled: its child is settled with it, both
-    # give back their budget slots and charges at once, and the root's other
-    # child runs on, holding its own. The two attempts stopped inside the
-    # runner are stopped by a report of their runner's end: until then each
-    # holds its execution slot alone.
-    assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, formula_id)
+    # The middle child alone is cancelled: its child is settled with it,
+    # both give back their budget slots and charges at once, and the
+    # root's other child runs on, holding its own. The two attempts
+    # stopped inside the runner are stopped by a report of their runner's
+    # end: until then each holds its execution slot alone.
+    assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, middle_id)
     assert ended(ctx, grandchild_id) == @settled
     assert_budget(ctx, authority, [sibling_id], children + 2)
 
     # A late report of an exit naming them stops both attempts, each
     # releasing its execution slot and its budget slot a second time, by
     # its charge, which gives back nothing.
-    %{current_attempt: formula_attempt} = Arca.Repo.get!(Arca.Schemas.Execution, formula_id)
+    %{current_attempt: middle_attempt} = Arca.Repo.get!(Arca.Schemas.Execution, middle_id)
 
     assert {200, %{"ok" => true}} =
              exit_report(RuntimeService.service(), RuntimeService.boot(), runner, [
-               formula_attempt,
+               middle_attempt,
                grandchild_attempt
              ])
 
     wait_until(fn ->
-      Attempt.whereis(grandchild_id) == nil and Attempt.whereis(formula_id) == nil
+      Attempt.whereis(grandchild_id) == nil and Attempt.whereis(middle_id) == nil
     end)
 
     assert ended(ctx, grandchild_id) == @settled
@@ -476,19 +480,17 @@ defmodule Cyfr.ParentEndTest do
     # The root's last child finishes, and the root with it.
     release_held!()
     assert {:root, {:ok, %{status: :completed}}} = await_root(root)
-    assert_stopped(runner, [root_id, formula_id, grandchild_id, sibling_id])
+    assert_stopped(runner, [root_id, middle_id, grandchild_id, sibling_id])
     assert_budget(ctx, authority, [], children)
   end
 
-  test "a cancel racing the formula's completion leaves exactly one terminal outcome", %{
-    ctx: ctx
-  } do
+  test "a cancel racing the run's completion leaves exactly one terminal outcome", %{ctx: ctx} do
     # The cancel lands at staggered points of the run's last moments: while
     # its close crosses the wire, as CYFR records it, and after its row closed.
     for delay <- [0, 1, 2, 3, 4, 5, 6, 8, 12, 20, 80] do
       root_id = Prima.UUID7.execution_id()
       TwoServices.hold!(:complete, root_id, once: true)
-      root = start_root(ctx, root_id, echo())
+      root = start_root(ctx, root_id, Probe.echo())
       assert_receive {:held, ^root_id, close}, 30_000
 
       test_pid = self()
@@ -523,7 +525,11 @@ defmodule Cyfr.ParentEndTest do
   # The tree
   # ---------------------------------------------------------------------------
 
-  # A root run of the probe in a process of its own, which waits on it.
+  # A root run of the probe in a process of its own, which waits on it:
+  # `input` is its call document, or the steps it runs.
+  defp start_root(ctx, root_id, steps) when is_list(steps),
+    do: start_root(ctx, root_id, Probe.steps(steps))
+
   defp start_root(ctx, root_id, input) do
     test_pid = self()
 
@@ -546,20 +552,11 @@ defmodule Cyfr.ParentEndTest do
     end
   end
 
-  defp steps(steps), do: %{"op" => "steps", "steps" => steps}
-
-  defp decoded(output) when is_binary(output), do: Jason.decode!(output)
-  defp decoded(output) when is_map(output), do: output
   defp held, do: Probe.held_input()
-  defp echo, do: %{"op" => "echo"}
 
-  defp run(input) do
-    %{
-      "tool" => "execution",
-      "action" => "run",
-      "args" => %{"reference" => Probe.probe_ref(), "input" => input, "type" => "formula"}
-    }
-  end
+  # What an echo child answered its parent's call: the JSON text of its
+  # result, itself the JSON text the probe's `api#echo` answers.
+  defp echoed(%{"ok" => answer}), do: Jason.decode!(answer)
 
   # Every catalog call of the tree under `root_id` is held on the wire,
   # each told as `{:held, id, conn}`.
@@ -586,26 +583,10 @@ defmodule Cyfr.ParentEndTest do
     :ok
   end
 
-  # Collect the root's child's close and the root's own catalog call,
-  # letting go of a catalog call of the child's.
-  defp stop_under_way(root_id, close, root_call) when is_nil(close) or is_nil(root_call) do
-    case held_by_callback() do
-      {:fail, _id, _conn} = held ->
-        stop_under_way(root_id, held, root_call)
-
-      {:tool_call, ^root_id, _conn} = held ->
-        stop_under_way(root_id, close, held)
-
-      {:tool_call, _child, conn} ->
-        TwoServices.release!(conn) && stop_under_way(root_id, close, root_call)
-    end
-  end
-
-  defp stop_under_way(_root_id, close, root_call), do: {close, root_call}
-
-  defp held_by_callback do
-    assert_receive {:held_by, callback, id, conn}, 30_000
-    {callback, id, conn}
+  # The held call of `callback` that `id` made.
+  defp held_by!(callback, id) do
+    assert_receive {:held_by, ^callback, ^id, conn}, 30_000
+    conn
   end
 
   defp held_id do
@@ -620,6 +601,13 @@ defmodule Cyfr.ParentEndTest do
     :ok
   end
 
+  # The root's two children: the one whose own child is held, and the one
+  # held itself.
+  defp middle_and_sibling(root_id, held) do
+    {[middle_id], [sibling_id]} = root_id |> children_of() |> Enum.split_with(&(&1 not in held))
+    {middle_id, sibling_id}
+  end
+
   # A child of `root`, the probe held at its catalog call, run under
   # `authority` by a waiter of its own, as a chain's child is.
   defp held_child!(ctx, authority, root) do
@@ -628,7 +616,7 @@ defmodule Cyfr.ParentEndTest do
 
     task =
       Task.async(fn ->
-        TwoServices.spawn_child!(ctx, authority, root, Probe.probe_ref(), held(),
+        TwoServices.run_child!(ctx, authority, root, Probe.probe_ref(), held(),
           execution_id: child_id
         )
       end)
@@ -660,7 +648,6 @@ defmodule Cyfr.ParentEndTest do
           reference: "agent:local.aqua",
           user_id: actor.user_id,
           athanor_id: actor.athanor_id,
-          component_type: "agent",
           kind: "turn",
           turn_id: turn.id,
           origin: :interactive
@@ -682,8 +669,8 @@ defmodule Cyfr.ParentEndTest do
     started
   end
 
-  # The children `parent_id` was admitted, in the order its runner asked,
-  # as the admissions' answers crossed the wire.
+  # The children `parent_id` was admitted, in the order their admissions'
+  # answers crossed the wire.
   defp admitted(parent_id) do
     for %{fields: %{execution_id: ^parent_id}, answer: %{"ok" => %{"assignment" => token}}} <-
           TwoServices.calls(),

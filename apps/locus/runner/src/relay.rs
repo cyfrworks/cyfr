@@ -49,8 +49,9 @@ pub const MAX_BODY_BYTES: usize = 5_242_880;
 /// The most bytes a frame's JSON spans, its length prefix excluded.
 pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 
-/// The credit a fetch starts with: one body of `MAX_BODY_BYTES`.
-pub const INITIAL_CREDIT: u64 = MAX_BODY_BYTES as u64;
+/// The credit a fetch starts with, 1 MiB: four of the keeper's 256 KiB
+/// chunks, which bounds what a fetch's inbox holds beside its head (C4).
+pub const INITIAL_CREDIT: u64 = 1_048_576;
 
 /// The most headers a fetch's answer carries, and the bounds of each.
 pub const MAX_HEADERS: usize = 128;
@@ -502,7 +503,7 @@ impl Channel {
             json.extend_from_slice(b",\"");
             json.extend_from_slice(name.as_bytes());
             json.extend_from_slice(b"\":");
-            json.extend_from_slice(value.as_bytes());
+            value.write_into(&mut json);
         }
         json.push(b'}');
         debug_assert_eq!(json.len(), 4 + length);
@@ -734,10 +735,48 @@ fn spend(fetch: &mut Open, bytes: usize) -> Result<(), Refusal> {
 
 /// A frame's members as written: each name and its JSON, in wire order,
 /// cleared when dropped.
-type Members = Vec<(&'static str, Zeroizing<String>)>;
+type Members<'a> = Vec<(&'static str, Member<'a>)>;
+
+/// A member's value as it is written: JSON text, or a body, which is
+/// written as base64 straight into the frame, so a frame never holds its
+/// body a third time as a text of its own.
+enum Member<'a> {
+    Text(Zeroizing<String>),
+    Body(&'a [u8]),
+}
+
+impl Member<'_> {
+    /// How many bytes it takes in the frame.
+    fn len(&self) -> usize {
+        match self {
+            Member::Text(text) => text.len(),
+            Member::Body(body) => body.len().div_ceil(3) * 4 + 2,
+        }
+    }
+
+    /// Write it at the end of `frame`, which has room for it.
+    fn write_into(&self, frame: &mut Vec<u8>) {
+        match self {
+            Member::Text(text) => frame.extend_from_slice(text.as_bytes()),
+            Member::Body(body) => {
+                frame.push(b'"');
+                let at = frame.len();
+                frame.resize(at + body.len().div_ceil(3) * 4, 0);
+                crate::wire::encode_base64_slice(body, &mut frame[at..]);
+                frame.push(b'"');
+            }
+        }
+    }
+}
+
+impl From<Zeroizing<String>> for Member<'_> {
+    fn from(text: Zeroizing<String>) -> Self {
+        Member::Text(text)
+    }
+}
 
 /// A frame's attempt, kind and members as written, in wire order.
-fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members), Invalid> {
+fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members<'_>), Invalid> {
     let attempt = match frame {
         Outgoing::HostCall { attempt, .. }
         | Outgoing::PinnedFetch { attempt, .. }
@@ -755,9 +794,9 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members), Invalid> {
                 attempt,
                 "host_call",
                 vec![
-                    ("op", text(op.name())),
-                    ("header", text(header)),
-                    ("body", body_text(body)?),
+                    ("op", text(op.name()).into()),
+                    ("header", text(header).into()),
+                    ("body", body_member(body)?),
                 ],
             )
         }
@@ -776,11 +815,11 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members), Invalid> {
                 attempt,
                 "fetch",
                 vec![
-                    ("pin", text(pin)),
-                    ("method", text(method)),
-                    ("path", text(path)),
-                    ("headers", headers_text(headers)?),
-                    ("body", body_text(body)?),
+                    ("pin", text(pin).into()),
+                    ("method", text(method).into()),
+                    ("path", text(path).into()),
+                    ("headers", headers_text(headers)?.into()),
+                    ("body", body_member(body)?),
                 ],
             )
         }
@@ -806,13 +845,13 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members), Invalid> {
                 attempt,
                 "fetch",
                 vec![
-                    ("call_id", text(call_id)),
-                    ("connection", text(connection)),
-                    ("purpose", text(purpose)),
-                    ("method", text(method)),
-                    ("url", text(url)),
-                    ("headers", headers_text(headers)?),
-                    ("body", body_text(body)?),
+                    ("call_id", text(call_id).into()),
+                    ("connection", text(connection).into()),
+                    ("purpose", text(purpose).into()),
+                    ("method", text(method).into()),
+                    ("url", text(url).into()),
+                    ("headers", headers_text(headers)?.into()),
+                    ("body", body_member(body)?),
                 ],
             )
         }
@@ -823,14 +862,14 @@ fn written(frame: &Outgoing) -> Result<(&str, &'static str, Members), Invalid> {
                 attempt,
                 "credit",
                 vec![
-                    ("re", Zeroizing::new(re.to_string())),
-                    ("bytes", Zeroizing::new(bytes.to_string())),
+                    ("re", Zeroizing::new(re.to_string()).into()),
+                    ("bytes", Zeroizing::new(bytes.to_string()).into()),
                 ],
             )
         }
         Outgoing::Close { reason, .. } => {
             check(is_code(reason), "reason")?;
-            (attempt, "close", vec![("reason", text(reason))])
+            (attempt, "close", vec![("reason", text(reason).into())])
         }
     })
 }
@@ -924,16 +963,12 @@ fn signed_header(text: &str) -> bool {
     text.len() <= MAX_SIGNED_HEADER_BYTES && is_signed_header(text)
 }
 
-fn body_text(body: &[u8]) -> Result<Zeroizing<String>, Invalid> {
+fn body_member(body: &[u8]) -> Result<Member<'_>, Invalid> {
     if body.len() > MAX_BODY_BYTES {
         return Err(Invalid("body"));
     }
     // Base64 needs no escaping: it is quoted as it is written.
-    let mut written = Zeroizing::new(String::with_capacity(body.len().div_ceil(3) * 4 + 2));
-    written.push('"');
-    crate::wire::encode_base64_into(body, &mut written);
-    written.push('"');
-    Ok(written)
+    Ok(Member::Body(body))
 }
 
 fn headers_text(headers: &[Header]) -> Result<Zeroizing<String>, Invalid> {
@@ -1142,7 +1177,9 @@ impl Reader<'_> {
 /// a `close` naming its code; that, the service's own `close`, the stream's
 /// end or a failed write closes the relay: every call still waiting is
 /// answered as lost, every fetch still open ends `Ended::Closed`, and
-/// `closed` says so, which ends the runner.
+/// `closed` says so, which ends the runner; all of it only once what was
+/// queued before the close, that `close` among them, is written or a write
+/// failed.
 #[derive(Clone)]
 pub struct Relay {
     commands: tokio::sync::mpsc::UnboundedSender<Command>,
@@ -1180,10 +1217,8 @@ enum Command {
     Fetch {
         frame: Box<Outgoing>,
         opener: Option<Box<Opener>>,
+        held: Option<Box<dyn std::any::Any + Send + Sync>>,
         reply: tokio::sync::oneshot::Sender<Result<Fetch, Unfetched>>,
-    },
-    Room {
-        reply: tokio::sync::oneshot::Sender<bool>,
     },
     Credit {
         re: u64,
@@ -1214,9 +1249,12 @@ pub enum Ended {
     /// The service ended it early with this code
     /// (`Prima.RunnerRelay.fetch_end_codes/0`, or a transport's own).
     Code(String),
-    /// CYFR answered it with a guest error of its own: its refusal of an
-    /// attached request, verified, or an attached answer's `error` frame.
-    Cyfr { kind: String, message: String },
+    /// CYFR refused the attached request before it made it: its refusal,
+    /// verified (`read_refusal`).
+    Refused { kind: String, message: String },
+    /// An attached answer's `error` frame: CYFR's failure of the request
+    /// it made.
+    Failed { kind: String, message: String },
     /// CYFR answered an attached request `lost`: what it did is unknown.
     Lost,
     /// An attached answer, or CYFR's refusal of it, that does not read, or
@@ -1334,6 +1372,18 @@ impl Watch {
 }
 
 impl Fetch {
+    /// The next of the answer as it stands, at most `most` bytes of its
+    /// body, without waiting: none when nothing is there yet. A body piece
+    /// taken is granted back to the service.
+    pub fn try_next(&mut self, most: usize) -> Option<Taken> {
+        self.take(most)
+    }
+
+    /// A receiver that sees each change of the inbox from now on.
+    pub fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.shared.changed.subscribe()
+    }
+
     /// One who watches this fetch's inbox.
     pub fn watch(&self) -> Watch {
         Watch {
@@ -1344,20 +1394,13 @@ impl Fetch {
 
     /// The next of the answer, at most `most` bytes of its body at once,
     /// waiting at most `wait` for one; none when nothing arrived. Each body
-    /// piece taken is granted back to the service. A reader of `text` takes
-    /// the valid text before an invalid byte apart from it, so what came
-    /// before is not lost to what follows.
-    pub async fn next(
-        &mut self,
-        most: usize,
-        text: bool,
-        wait: std::time::Duration,
-    ) -> Option<Taken> {
+    /// piece taken is granted back to the service.
+    pub async fn next(&mut self, most: usize, wait: std::time::Duration) -> Option<Taken> {
         let mut changed = self.shared.changed.subscribe();
         let until = tokio::time::Instant::now() + wait;
         loop {
             changed.borrow_and_update();
-            if let Some(taken) = self.take(most, text) {
+            if let Some(taken) = self.take(most) {
                 return Some(taken);
             }
             if tokio::time::timeout_at(until, changed.changed())
@@ -1369,7 +1412,7 @@ impl Fetch {
         }
     }
 
-    fn take(&mut self, most: usize, text: bool) -> Option<Taken> {
+    fn take(&mut self, most: usize) -> Option<Taken> {
         let taken = {
             let mut inbox = self.shared.inbox.lock().expect("a fetch's inbox");
             if !inbox.head_read
@@ -1379,9 +1422,7 @@ impl Fetch {
                 return Some(Taken::Head { status, headers });
             }
             if !inbox.body.is_empty() {
-                let ended = inbox.end.is_some();
-                // Nothing yet, when a character waits for its rest.
-                take_front(&mut inbox.body, most, text, ended).map(Taken::Body)
+                take_front(&mut inbox.body, most).map(Taken::Body)
             } else {
                 inbox.end.clone().map(Taken::End)
             }
@@ -1396,30 +1437,12 @@ impl Fetch {
     }
 }
 
-// The first `most` bytes of `body`; for a reader of text, cut where it
-// stops being text. When some of the bytes at the front read as UTF-8 and
-// those up to the cut do not, exactly the valid part is taken: before an
-// invalid byte, and before a character unfinished, whether by the stream or
-// by the read's size, so a whole event is never lost to what follows it.
-// When none at the front does, an invalid sequence is taken alone, so the
-// text after it is not lost with it; and an unfinished character waits for
-// its rest (none is taken) while the stream has not ended, and is taken as
-// it is once it has. The bytes after the cut move down and the places they
-// leave are cleared, so the buffer never moves.
-fn take_front(
-    body: &mut Vec<u8>,
-    most: usize,
-    text: bool,
-    ended: bool,
-) -> Option<Zeroizing<Vec<u8>>> {
-    let mut cut = body.len().min(most.max(4));
-    if text && let Err(error) = std::str::from_utf8(&body[..cut]) {
-        match (error.valid_up_to(), error.error_len()) {
-            (0, Some(invalid)) => cut = invalid,
-            (0, None) if !ended => return None,
-            (0, None) => {}
-            (valid, _) => cut = valid,
-        }
+// The first `most` bytes of `body`. The bytes after them move down and
+// the places they leave are cleared, so the buffer never moves.
+fn take_front(body: &mut Vec<u8>, most: usize) -> Option<Zeroizing<Vec<u8>>> {
+    let cut = body.len().min(most);
+    if cut == 0 {
+        return None;
     }
     let taken = Zeroizing::new(body[..cut].to_vec());
     let held = body.len();
@@ -1450,14 +1473,15 @@ impl Relay {
         let (closed_tx, closed) = tokio::sync::watch::channel(false);
         let (bytes, outbox) = tokio::sync::mpsc::unbounded_channel::<Zeroizing<Vec<u8>>>();
         let (write_failed_tx, write_failed) = tokio::sync::oneshot::channel::<()>();
+        let (written_tx, written) = tokio::sync::oneshot::channel::<()>();
         let places = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CALLS));
-        tokio::spawn(write_frames(writer, outbox, write_failed_tx));
+        tokio::spawn(write_frames(writer, outbox, write_failed_tx, written_tx));
         tokio::spawn(serve(
             reader,
             inbox,
             commands.clone(),
             bytes,
-            write_failed,
+            (write_failed, written),
             closed_tx,
             places.clone(),
         ));
@@ -1526,19 +1550,17 @@ impl Relay {
         answer.await.unwrap_or(false)
     }
 
-    /// Whether another fetch may be sent now: fewer than `MAX_FETCHES` are
-    /// open on an open relay.
-    pub async fn room(&self) -> bool {
-        let (reply, answer) = tokio::sync::oneshot::channel();
-        if self.commands.send(Command::Room { reply }).is_err() {
-            return false;
-        }
-        answer.await.unwrap_or(false)
-    }
-
     /// Send `frame`, a pinned or an attached fetch, and own it; an attached
-    /// fetch's answer is opened by `opener` as it arrives.
-    pub async fn fetch(&self, frame: Outgoing, opener: Option<Opener>) -> Result<Fetch, Unfetched> {
+    /// fetch's answer is opened by `opener` as it arrives. The fetch's entry
+    /// keeps `held` (the permits and room of the run that sent it,
+    /// `crate::budget`) until the fetch ends, whether or not its owner still
+    /// reads it.
+    pub async fn fetch(
+        &self,
+        frame: Outgoing,
+        opener: Option<Opener>,
+        held: Option<Box<dyn std::any::Any + Send + Sync>>,
+    ) -> Result<Fetch, Unfetched> {
         debug_assert!(matches!(
             frame,
             Outgoing::PinnedFetch { .. } | Outgoing::AttachedFetch { .. }
@@ -1547,6 +1569,7 @@ impl Relay {
         let command = Command::Fetch {
             frame: Box::new(frame),
             opener: opener.map(Box::new),
+            held,
             reply,
         };
         if self.commands.send(command).is_err() {
@@ -1640,31 +1663,41 @@ impl crate::host::Post for Poster {
     }
 }
 
+/// Write the frames queued on `outbox` in order until the relay's task, its
+/// one sender, lets it go as the relay closes, then tell it they are
+/// `written`. A write that fails tells the relay's task, which closes, and
+/// what is queued after it is dropped unwritten.
 async fn write_frames<W>(
     mut writer: W,
     mut outbox: tokio::sync::mpsc::UnboundedReceiver<Zeroizing<Vec<u8>>>,
     failed: tokio::sync::oneshot::Sender<()>,
+    written: tokio::sync::oneshot::Sender<()>,
 ) where
     W: tokio::io::AsyncWrite + Unpin,
 {
     use tokio::io::AsyncWriteExt as _;
+    let mut failed = Some(failed);
     while let Some(bytes) = outbox.recv().await {
-        if writer.write_all(&bytes).await.is_err() || writer.flush().await.is_err() {
+        if failed.is_some()
+            && (writer.write_all(&bytes).await.is_err() || writer.flush().await.is_err())
+            && let Some(failed) = failed.take()
+        {
             let _ = failed.send(());
-            return;
         }
     }
+    let _ = written.send(());
 }
 
 /// A fetch as the relay holds it: the attempt it is of and its name, its
-/// call id or its pin's id; its inbox; and how much of its answer it
-/// received and granted back.
+/// call id or its pin's id; its inbox; how much of its answer it received
+/// and granted back; and what its sender holds until it ends.
 struct Owned {
     attempt: String,
     name: String,
     shared: std::sync::Arc<Shared>,
     received: u64,
     granted: u64,
+    _held: Option<Box<dyn std::any::Any + Send + Sync>>,
 }
 
 /// A host call sent and not yet answered: who waits for its answer, and the
@@ -1740,6 +1773,7 @@ impl Serving {
         &mut self,
         frame: Outgoing,
         opener: Option<Opener>,
+        held: Option<Box<dyn std::any::Any + Send + Sync>>,
         reply: tokio::sync::oneshot::Sender<Result<Fetch, Unfetched>>,
     ) -> Result<(), Ends> {
         let Some(open) = self.channel.as_mut() else {
@@ -1797,6 +1831,7 @@ impl Serving {
                 shared: shared.clone(),
                 received: 0,
                 granted: 0,
+                _held: held,
             },
         );
         let fetch = Fetch {
@@ -1896,7 +1931,7 @@ impl Serving {
                 self.arrived(re, frame.len(), None)
             }
             Some(Ok(crate::auth::AnswerFrame::Error { kind, message })) => {
-                self.ends(re, Ended::Cyfr { kind, message });
+                self.ends(re, Ended::Failed { kind, message });
                 self.arrived(re, frame.len(), None)
             }
             Some(Err(_unread)) => {
@@ -2042,9 +2077,10 @@ pub fn read_refusal(opener: &Opener, header: &str, body: &[u8]) -> Ended {
     else {
         return Ended::Unread;
     };
-    // An attached fetch's answer reads as any call's but a pin's.
-    let op = Op::named("storage").expect("a callback");
-    match crate::host::answered(op, &plain) {
+    // An attached fetch's refusal reads as any small call's answer but a
+    // pin's.
+    let op = Op::named("release_child").expect("a callback");
+    match crate::host::answered(op, Zeroizing::new(plain.to_vec())) {
         Ok(crate::host::Reading::GuestError { kind, message, .. }) => {
             let named = crate::wire::parse(&plain).and_then(|answer| {
                 answer
@@ -2054,7 +2090,7 @@ pub fn read_refusal(opener: &Opener, header: &str, body: &[u8]) -> Ended {
                     .map(str::to_owned)
             });
             if named.as_deref() == Some(opener.frames.call_id()) {
-                Ended::Cyfr {
+                Ended::Refused {
                     kind: kind.to_string(),
                     message: message.to_string(),
                 }
@@ -2072,7 +2108,10 @@ async fn serve<R>(
     mut inbox: tokio::sync::mpsc::UnboundedReceiver<Command>,
     commands: tokio::sync::mpsc::UnboundedSender<Command>,
     outbox: tokio::sync::mpsc::UnboundedSender<Zeroizing<Vec<u8>>>,
-    mut write_failed: tokio::sync::oneshot::Receiver<()>,
+    (mut write_failed, written): (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    ),
     closed: tokio::sync::watch::Sender<bool>,
     places: std::sync::Arc<tokio::sync::Semaphore>,
 ) where
@@ -2138,19 +2177,11 @@ async fn serve<R>(
                         let _ = reply.send(idle);
                         Ok(())
                     }
-                    Command::Room { reply } => {
-                        let room = serving
-                            .channel
-                            .as_ref()
-                            .is_some_and(|open| open.open_fetches() < MAX_FETCHES);
-                        let _ = reply.send(room);
-                        Ok(())
-                    }
                     Command::Call { attempt, op, header, body, place, reply } => {
                         serving.call(attempt, op, header, body, place, reply)
                     }
-                    Command::Fetch { frame, opener, reply } => {
-                        serving.fetch(*frame, opener.map(|opener| *opener), reply)
+                    Command::Fetch { frame, opener, held, reply } => {
+                        serving.fetch(*frame, opener.map(|opener| *opener), held, reply)
                     }
                     Command::Credit { re, bytes } => serving.grant(re, bytes),
                     Command::Abandon { re } => serving.abandon(re),
@@ -2197,20 +2228,36 @@ async fn serve<R>(
             _ = &mut write_failed => break,
         }
     }
-    // No call takes a place again; every call still waiting hears that no
-    // answer will come, and every fetch still open that it has ended.
+    // No call takes a place again.
     places.close();
-    for (_seq, waiting) in std::mem::take(&mut serving.waiting) {
+    drop(buffer);
+    // What was queued before the close, a refused frame's `close` among
+    // them, is written before anything hears the relay closed, whose
+    // hearing may end the runner: the frames' one sender goes, and the
+    // writer writes the rest, or drops it after a failed write, and says so
+    // (`write_frames`). The wait for the service to read is not bounded, as
+    // the control channel's `exit` line's is not (`crate::control::Writer`):
+    // a service that goes away fails the write.
+    let Serving {
+        waiting,
+        owned,
+        outbox,
+        ..
+    } = serving;
+    drop(outbox);
+    let _ = written.await;
+    // Every call still waiting hears that no answer will come, and every
+    // fetch still open that it has ended.
+    for (_seq, waiting) in waiting {
         let _ = waiting.reply.send(None);
     }
-    for (_re, owned) in std::mem::take(&mut serving.owned) {
+    for (_re, owned) in owned {
         owned.shared.with(|inbox| {
             if inbox.end.is_none() {
                 inbox.end = Some(Ended::Closed);
             }
         });
     }
-    drop(buffer);
     let _ = closed.send(true);
     // Commands sent after the close are answered as the closed relay's.
     inbox.close();
@@ -2219,7 +2266,7 @@ async fn serve<R>(
             Command::Bind { reply, .. } => {
                 let _ = reply.send(Err(Rebind::Busy));
             }
-            Command::Idle { reply } | Command::Room { reply } | Command::Admit { reply, .. } => {
+            Command::Idle { reply } | Command::Admit { reply, .. } => {
                 let _ = reply.send(false);
             }
             Command::Carried { reply } => {

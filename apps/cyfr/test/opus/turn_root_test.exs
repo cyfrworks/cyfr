@@ -43,7 +43,7 @@ defmodule Opus.TurnRootTest do
       end
     end)
 
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
 
     ctx = Sanctum.TestContext.local(:prism)
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
@@ -139,7 +139,7 @@ defmodule Opus.TurnRootTest do
 
     row = execution(claim.execution_id)
     assert row.kind == "turn"
-    assert row.component_type == "agent"
+    assert row.function == nil
     assert row.reference =~ "agent:local.aqua"
     assert row.profile_id == claim.authority.profile_id
     assert is_binary(row.activation_digest)
@@ -504,7 +504,7 @@ defmodule Opus.TurnRootTest do
     assert roots() == before + 1
 
     # The attempt is retired underneath the holder.
-    {:ok, _} =
+    :ok =
       ExecutionAttempts.close(
         Sanctum.Context.actor(ctx),
         claim.attempt,
@@ -552,7 +552,7 @@ defmodule Opus.TurnRootTest do
     assert_receive {:resumed, resumed}, 10_000
     assert roots() == before + 1
 
-    {:ok, _} =
+    :ok =
       ExecutionAttempts.close(
         Sanctum.Context.actor(ctx),
         resumed.attempt,

@@ -135,7 +135,7 @@ defmodule Emissary.Web.FrameAdmission do
   # The version the credential names, when its release digest is still
   # the credential's; any other answer opens nothing.
   defp version(ctx, %{publisher: publisher, name: name, version: version}, digest) do
-    reference = Prima.ComponentRef.build("tincture", publisher, name, version)
+    reference = Prima.ComponentRef.build("t", publisher, name, version)
 
     case Compendium.inspect_component(ctx, reference) do
       {:ok, %{"release_digest" => ^digest} = row} -> {:ok, decode_manifest(row["manifest"])}
@@ -150,7 +150,7 @@ defmodule Emissary.Web.FrameAdmission do
   # credential's: a version that reads more than the grant names, or a
   # tincture with no grant, waits for the person and reaches nothing.
   defp grant_revision(ctx, %{publisher: publisher, name: name, version: version}, revision) do
-    reference = Prima.ComponentRef.build("tincture", publisher, name, version)
+    reference = Prima.ComponentRef.build("t", publisher, name, version)
 
     case Sanctum.Consent.tincture_grant(ctx, reference) do
       {:ok, %{revision: ^revision}} ->

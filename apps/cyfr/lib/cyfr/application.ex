@@ -38,7 +38,7 @@ defmodule Cyfr.Application do
     # from the term written here, and an uninstalled port raises where it
     # is asked rather than answering as though nothing were there. The
     # storage and counted caps, asked on the first tenant byte; the
-    # component facts a consent rests on; the proxied `server:tool` tools
+    # entry facts a consent rests on; the proxied `server:tool` tools
     # the table resolves on a miss and a grant names; and the overlaid
     # roots' unit locators, asserted against the layout here before
     # Bootstrap or the tincture registry scans the union.
@@ -48,10 +48,10 @@ defmodule Cyfr.Application do
 
     Arca.Storage.UnitLocator.install!(%{
       "aqua" => Compendium.AquaPath,
-      "components" => Compendium.ComponentPath
+      Compendium.ComponentPath.root() => Compendium.ComponentPath
     })
 
-    # The validator every component passes before it is stored as
+    # The validator every reagent passes before it is stored as
     # runnable: checked here, so a member that cannot validate does not
     # start.
     :ok = Prima.ComponentFeatures.install!()
@@ -759,7 +759,7 @@ defmodule Cyfr.Application do
       # its slot without bookkeeping.
       CyfrWeb.SSE.Registry,
       # The domains' subtrees, in order: the gate's handlers, the
-      # component athanor, execution, the assistant, then the MCP surface.
+      # Compendium, execution, the assistant, then the MCP surface.
       Sanctum.Gate.Supervisor,
       Compendium.Supervisor,
       # The slots' caps and the host API's bind and port
@@ -792,7 +792,7 @@ defmodule Cyfr.Application do
            end)
          )},
       Emissary.Supervisor,
-      # Recurring component executions: the runs the scheduler fires are
+      # Recurring runs: the runs the scheduler fires are
       # tasks of their own, monitored by it. Last among the domains, so a
       # fire never reaches a tree that is not up, and the first to stop at
       # shutdown. 30 s: the longest run it lets finish.

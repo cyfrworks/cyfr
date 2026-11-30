@@ -29,7 +29,7 @@ defmodule Sanctum.SharesTest do
   @destination %{"hosts" => ["api.example.com"], "methods" => ["GET"], "paths" => ["/v1/"]}
   @inside "https://api.example.com/v1/quotes"
   @take {:field, "MARKET_KEY", "KEY"}
-  @source "catalyst:local.stock-watcher"
+  @source "r:local.stock-watcher"
   @everyone %{audience: "everyone", thread_id: nil}
 
   setup tags do

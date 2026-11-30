@@ -9,7 +9,7 @@ defmodule Arca.CanvasVersions do
 
   A canvas's document is a fenced document,
   `{:document, athanor_id, "canvases/<name>"}`, `name` being the canvas's
-  component name (`Prima.ComponentRef.validate_name/1`). It reads
+  entry name (`Prima.ComponentRef.validate_name/1`). It reads
 
       %{version: 1, allocated: v | nil, working: v | nil, kept: v | nil,
         failed: %{version: v, outcome: "not_ready" | "died", at: iso8601} | nil}
@@ -130,7 +130,7 @@ defmodule Arca.CanvasVersions do
   `{:error, :not_found}` where none was ever published (read it as
   revision 0); `:corrupt` where the stored bytes no longer read as a
   document or no longer hold the digest their reference records;
-  `:invalid_name` for a name outside the component-name grammar;
+  `:invalid_name` for a name outside the entry-name grammar;
   `:no_athanor` for an actor naming none; `:database_error` or
   `{:storage, reason}` when the store cannot answer.
   """

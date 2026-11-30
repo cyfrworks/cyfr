@@ -69,7 +69,7 @@ pub const MAX_INTEGER_CHARS: usize = 1024;
 /// Standard base64 with its padding, as every body and input crosses. It
 /// reads what Prima's decoder reads: the padding is required, and bits
 /// past the last byte are ignored.
-const BASE64: GeneralPurpose = GeneralPurpose::new(
+pub(crate) const BASE64: GeneralPurpose = GeneralPurpose::new(
     &alphabet::STANDARD,
     GeneralPurposeConfig::new()
         .with_decode_padding_mode(DecodePaddingMode::RequireCanonical)
@@ -116,6 +116,15 @@ pub fn decode_base64url(text: impl AsRef<[u8]>) -> Option<Vec<u8>> {
 /// `text`.
 pub fn encode_base64_into(bytes: &[u8], text: &mut String) {
     BASE64.encode_string(bytes, text);
+}
+
+/// `bytes` in padded standard base64, written into `out`, which is exactly
+/// their encoded length.
+pub fn encode_base64_slice(bytes: &[u8], out: &mut [u8]) {
+    let written = BASE64
+        .encode_slice(bytes, out)
+        .expect("room for the encoded bytes");
+    debug_assert_eq!(written, out.len());
 }
 
 /// `bytes` in unpadded base64url.
@@ -253,10 +262,6 @@ fn wipe(value: Value) {
 /// a deeper one is refused before the parser, which recurses once a level,
 /// reads it.
 pub const MAX_DEPTH: usize = 4096;
-
-/// The deepest a guest's output is read to: one level under `MAX_DEPTH`,
-/// so CYFR's answer recording it (`{"v": 4, "ok": output}`) reads too.
-pub const MAX_OUTPUT_DEPTH: usize = MAX_DEPTH - 1;
 
 /// The stack every thread that parses runs on: the runner's runtime and a
 /// guest's fiber. The parser takes about 0.55 KiB a level built for
@@ -595,6 +600,12 @@ pub fn to_bytes(value: &Value) -> Zeroizing<Vec<u8>> {
     bytes
 }
 
+/// `value` as JSON text, for a guest: a value it is handed is its own to
+/// hold, so it is not cleared.
+pub fn to_text(value: &Value) -> String {
+    serde_json::to_string(value).expect("a JSON value is written")
+}
+
 /// How many bytes `value` is as JSON, counted without writing it.
 pub fn json_len<T: serde::Serialize + ?Sized>(value: &T) -> usize {
     struct Count(usize);
@@ -654,6 +665,220 @@ pub fn read_answer(mut answer: Json) -> Option<Answer> {
         name,
         fields: answer,
     })
+}
+
+/// Where an answer's `ok` value is in its text, read as `read_answer`
+/// reads the answer but with no tree built of it: the text is one JSON
+/// document within `MAX_DEPTH`, an object whose first `v` is this version
+/// and whose distinct members are `v` and `ok`, the first `ok` taken (a
+/// member given twice is its first). None for any other answer, an error
+/// form among them, which the tree reading reads. A large answer is read so
+/// (`crate::host::Op::large`): a tree of an answer of tiny elements holds
+/// many times its text.
+pub fn raw_ok(bytes: &[u8]) -> Result<Option<std::ops::Range<usize>>, Unread> {
+    let scanned = scan(bytes);
+    if scanned.depth > MAX_DEPTH {
+        return Err(Unread::TooDeep);
+    }
+    if scanned.control.is_some() || !well_formed(bytes) {
+        return Err(Unread::Malformed);
+    }
+    let members = members(bytes).ok_or(Unread::Malformed)?;
+    let version = members
+        .iter()
+        .find(|(name, _)| name == "v")
+        .and_then(|(_, at)| serde_json::from_slice::<Value>(&bytes[at.clone()]).ok())
+        .and_then(|v| integer(&v));
+    if version != Some(Integer::Whole(VERSION)) {
+        return Ok(None);
+    }
+    let names: std::collections::BTreeSet<&str> =
+        members.iter().map(|(name, _)| name.as_str()).collect();
+    if names.len() != 2 || !names.contains("ok") {
+        return Ok(None);
+    }
+    Ok(members
+        .into_iter()
+        .find(|(name, _)| name == "ok")
+        .map(|(_, at)| at))
+}
+
+/// The members of the object `bytes` spell, which are well-formed JSON, in
+/// order, each its name and its value's span; none when the document is no
+/// object. Every member is listed, a repeated one each time.
+pub fn members(bytes: &[u8]) -> Option<Vec<(String, std::ops::Range<usize>)>> {
+    let mut at = skip_space(bytes, 0);
+    if bytes.get(at) != Some(&b'{') {
+        return None;
+    }
+    at += 1;
+    let mut members = Vec::new();
+    loop {
+        at = skip_space(bytes, at);
+        match bytes.get(at)? {
+            b'}' => return Some(members),
+            b',' => {
+                at += 1;
+                continue;
+            }
+            _ => {}
+        }
+        let name_end = skip_value(bytes, at);
+        let name = &bytes[at..name_end];
+        // A name with no escape is its own text; one with is read as the
+        // parser reads it.
+        let name = if name.contains(&b'\\') {
+            serde_json::from_slice::<String>(name).ok()?
+        } else {
+            std::str::from_utf8(&name[1..name.len() - 1])
+                .ok()?
+                .to_owned()
+        };
+        at = skip_space(bytes, name_end);
+        if bytes.get(at) != Some(&b':') {
+            return None;
+        }
+        let value = skip_space(bytes, at + 1);
+        at = skip_value(bytes, value);
+        members.push((name, value..at));
+    }
+}
+
+/// The elements of the array `bytes` spell, which are well-formed JSON,
+/// each its value's span; none when the document is no array.
+pub fn elements(bytes: &[u8]) -> Option<Vec<std::ops::Range<usize>>> {
+    let mut at = skip_space(bytes, 0);
+    if bytes.get(at) != Some(&b'[') {
+        return None;
+    }
+    at += 1;
+    let mut elements = Vec::new();
+    loop {
+        at = skip_space(bytes, at);
+        match bytes.get(at)? {
+            b']' => return Some(elements),
+            b',' => {
+                at += 1;
+                continue;
+            }
+            _ => {}
+        }
+        let value = at;
+        at = skip_value(bytes, value);
+        elements.push(value..at);
+    }
+}
+
+// Whether `bytes` are one JSON document as Prima's reader reads one, its
+// numbers held to `number`'s rule, read with nothing kept.
+fn well_formed(bytes: &[u8]) -> bool {
+    let mut reader = serde_json::Deserializer::from_slice(bytes);
+    reader.disable_recursion_limit();
+    Checked::deserialize(&mut reader).is_ok() && reader.end().is_ok()
+}
+
+/// A document read and checked as `read` checks one, with nothing kept.
+struct Checked;
+
+impl<'de> de::Deserialize<'de> for Checked {
+    fn deserialize<D: Deserializer<'de>>(reader: D) -> Result<Checked, D::Error> {
+        reader.deserialize_any(Checked)
+    }
+}
+
+impl<'de> Visitor<'de> for Checked {
+    type Value = Checked;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a JSON value")
+    }
+
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Checked, E> {
+        Ok(Checked)
+    }
+
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Checked, E> {
+        Ok(Checked)
+    }
+
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Checked, E> {
+        Ok(Checked)
+    }
+
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Checked, E> {
+        Ok(Checked)
+    }
+
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Checked, E> {
+        Ok(Checked)
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Checked, E> {
+        Ok(Checked)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Checked, A::Error> {
+        while items.next_element::<Checked>()?.is_some() {}
+        Ok(Checked)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<Checked, A::Error> {
+        while let Some(key) = members.next_key_seed(KeySeed)? {
+            if let Key::Number = key {
+                let text = members.next_value::<String>()?;
+                return number(&text).map(|_| Checked);
+            }
+            members.next_value::<Checked>()?;
+        }
+        Ok(Checked)
+    }
+}
+
+fn skip_space(bytes: &[u8], mut at: usize) -> usize {
+    while bytes
+        .get(at)
+        .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+    {
+        at += 1;
+    }
+    at
+}
+
+// The end of the well-formed value that starts at `at`, without recursion.
+fn skip_value(bytes: &[u8], mut at: usize) -> usize {
+    let mut level = 0usize;
+    let mut string = false;
+    let mut escaped = false;
+    while let Some(&byte) = bytes.get(at) {
+        at += 1;
+        if string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                string = false;
+                if level == 0 {
+                    return at;
+                }
+            }
+            continue;
+        }
+        match byte {
+            b'"' => string = true,
+            b'[' | b'{' => level += 1,
+            // A scalar ends where its container or its member does.
+            b']' | b'}' | b',' | b' ' | b'\t' | b'\n' | b'\r' if level == 0 => return at - 1,
+            b']' | b'}' => {
+                level -= 1;
+                if level == 0 {
+                    return at;
+                }
+            }
+            _ => {}
+        }
+    }
+    at
 }
 
 // ============================================================================

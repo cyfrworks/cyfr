@@ -6,7 +6,22 @@ defmodule Sanctum.Webhook do
   Inbound webhook management for CYFR.
 
   A webhook is a stable URL (`/hooks/:slug`) that accepts external POSTs,
-  verifies an HMAC-SHA256 signature, and invokes a target component.
+  verifies an HMAC-SHA256 signature, and calls a function of a target
+  reagent.
+
+  ## What a delivery calls
+
+  A webhook stores its target, an `r:` reference, the canonical name of
+  the function a delivery calls (`Prima.TinctureWire.function_name?/1`),
+  and an args template, a JSON object of that function's arguments by
+  parameter name. A function that declares a parameter `webhook` of
+  `cyfr:host/types.webhook-request` receives the delivery there, beside
+  the template's arguments; any other is called with the template alone.
+  A template never names `webhook`, so a template field never stands in
+  for delivery data: one that does is refused at creation and at update,
+  and the dispatch refuses it again (`Emissary`'s webhook controller).
+  Whether the target exports the function is asked at each delivery, as
+  the reference itself is resolved there.
 
   Unlike API keys (which are hashed for indexed lookup), webhook secrets must
   be reproducible at verification time — every inbound POST recomputes the
@@ -46,8 +61,9 @@ defmodule Sanctum.Webhook do
 
   @slug_random_bytes 18
 
-  @max_input_template_bytes 16 * 1024
-  @reserved_input_keys ~w(_webhook)
+  @max_args_template_bytes 16 * 1024
+  # The parameter a delivery fills (`cyfr:host/types.webhook-request`).
+  @delivery_param "webhook"
 
   # After a rotation the outgoing secret keeps verifying for this long so
   # in-flight requests aren't dropped while the sender is updated. 24h is a
@@ -67,24 +83,32 @@ defmodule Sanctum.Webhook do
   that commits after the request was verified writes nothing, and answers
   `{:error, :not_standing}`.
 
-  Required: `name`, `target_ref`, `profile_id` (deliveries fire under the
-  bound profile's consent). Optional: `input_template` (map; default
-  `%{}`), `signature_header` (default `x-cyfr-signature`), `description`,
-  `rate_limit`.
+  Required: `name`, `target_ref` (an `r:` reference), `function` (the
+  function's canonical name), `profile_id` (deliveries fire under the
+  bound profile's consent). Optional: `args_template` (an object of
+  arguments by parameter name, never naming `webhook`; default `%{}`),
+  `signature_header` (default `x-cyfr-signature`), `description`,
+  `rate_limit`. The arguments are checked before anything is read, then
+  the target's existence, then the profile binding.
 
   Replay protection must be explicit: set `timestamp_header` or
   `idempotency_key_header`, or use `replay_protection: "none"` to accept
   replays. Configured headers must be supplied by the sender.
   """
   @spec create(Context.t(), map()) :: {:ok, map()} | {:error, term()}
-  def create(%Context{} = ctx, %{name: name, target_ref: target_ref} = opts)
+  def create(
+        %Context{} = ctx,
+        %{name: name, target_ref: target_ref, function: function} = opts
+      )
       when is_binary(name) and is_binary(target_ref) do
     athanor_id = athanor!(ctx)
 
     with :ok <- check_replay_decision(opts),
-         :ok <- validate_target_ref(ctx, target_ref),
+         {:ok, ref} <- target(target_ref),
+         :ok <- validate_function(function),
+         {:ok, args_template_json} <- encode_args_template(Map.get(opts, :args_template, %{})),
+         :ok <- target_exists(ctx, ref, target_ref),
          :ok <- authorize_profile_binding(ctx, target_ref, Map.get(opts, :profile_id)),
-         {:ok, input_template_json} <- encode_input_template(Map.get(opts, :input_template, %{})),
          {:ok, hold} <- Sanctum.Issuance.device_hold(ctx),
          :ok <-
            Sanctum.Consent.Authz.confirm(ctx, :credential_issuance, %{
@@ -104,7 +128,7 @@ defmodule Sanctum.Webhook do
              target_ref,
              slug,
              secret_encrypted,
-             input_template_json,
+             args_template_json,
              opts
            ),
          :ok <- WebhookStorage.create_webhook(attrs, hold) do
@@ -117,10 +141,11 @@ defmodule Sanctum.Webhook do
          secret: secret,
          url: build_url(slug),
          target_ref: target_ref,
-         # A round-trip of the JSON `encode_input_template/1` just produced,
+         function: function,
+         # A round-trip of the JSON `encode_args_template/1` just produced,
          # not a read of a stored column: the template as every reader sees
-         # it. The bang is safe because the value was encoded two lines up.
-         input_template: Jason.decode!(input_template_json),
+         # it. The bang is safe because the value was encoded above.
+         args_template: Jason.decode!(args_template_json),
          signature_header: attrs.signature_header,
          replay_protection: replay_protection(attrs),
          created_at: now
@@ -128,7 +153,7 @@ defmodule Sanctum.Webhook do
     end
   end
 
-  def create(_ctx, _opts), do: {:error, "name and target_ref are required"}
+  def create(_ctx, _opts), do: {:error, "name, target_ref and function are required"}
 
   # A signature proves the body came from someone holding the secret. It
   # says nothing about WHEN, so on its own it stays valid for a captured
@@ -195,14 +220,16 @@ defmodule Sanctum.Webhook do
   @doc """
   Update mutable webhook fields without rotating the secret.
 
-  Allowed fields: `target_ref`, `profile_id`, `signature_header`,
-  `input_template`, `description`, `rate_limit`. Unknown fields are ignored.
+  Allowed fields: `target_ref`, `function`, `profile_id`,
+  `signature_header`, `args_template`, `description`, `rate_limit`, each
+  checked as `create/2` checks it. Unknown fields are ignored.
   """
   @spec update(Context.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def update(%Context{} = ctx, name, attrs) when is_binary(name) and is_map(attrs) do
     athanor_id = athanor!(ctx)
 
     with {:ok, normalized} <- normalize_update_attrs(attrs),
+         :ok <- maybe_validate_function(normalized),
          :ok <- maybe_validate_target_ref(ctx, normalized),
          :ok <- maybe_authorize_profile_binding(ctx, name, athanor_id, normalized),
          :ok <- check_replay_transition(athanor_id, name, normalized, attrs),
@@ -297,12 +324,12 @@ defmodule Sanctum.Webhook do
 
   @doc """
   Soft-disable every enabled webhook in the caller's athanor whose target
-  is the component `target_ref` names, at any version — what removing the
-  last version of a component does to the registrations that point at it.
+  is the reagent `target_ref` names, at any version — what removing the
+  last version of a reagent does to the registrations that point at it.
 
   The disable is one write: every targeted webhook is disabled, or — when
   the store fails — none is, so an outage never leaves some of a
-  component's registrations live and others not. Answers the ids disabled;
+  reagent's registrations live and others not. Answers the ids disabled;
   one another caller disabled first is not among them. A ref that does not
   parse names no target, so nothing is disabled.
   """
@@ -541,6 +568,7 @@ defmodule Sanctum.Webhook do
        slug: row.slug,
        url: build_url(row.slug),
        target_ref: row.target_ref,
+       function: row.function,
        description: row.description,
        enabled: row.enabled,
        suspended: row.suspended == true,
@@ -680,12 +708,16 @@ defmodule Sanctum.Webhook do
   end
 
   @doc """
-  Decode the stored JSON `input_template` to a map. Used by the controller
-  to merge with the POST envelope at invoke time.
+  Decode the stored JSON `args_template` to a map: the arguments a
+  delivery's call carries, read by the webhook controller at dispatch.
+  A template naming the delivery's parameter is refused
+  `:delivery_param_in_template`, as creation refuses it, so a row written
+  past creation never has a template field stand in for the delivery.
   """
-  @spec decode_input_template(String.t()) :: {:ok, map()} | {:error, atom()}
-  def decode_input_template(json) when is_binary(json) do
+  @spec decode_args_template(String.t()) :: {:ok, map()} | {:error, atom()}
+  def decode_args_template(json) when is_binary(json) do
     case Jason.decode(json) do
+      {:ok, %{@delivery_param => _}} -> {:error, :delivery_param_in_template}
       {:ok, %{} = map} -> {:ok, map}
       {:ok, _} -> {:error, :not_an_object}
       {:error, _} -> {:error, :invalid_json}
@@ -696,39 +728,66 @@ defmodule Sanctum.Webhook do
   # Internal
   # ============================================================================
 
-  # A webhook must never be registered against a ref that does not exist —
-  # otherwise it goes live the moment anyone publishes that name (delivery
-  # resolves the ref at request time). Mirrors the cron schedule gate.
-  # Existence only; the ref is stored as given and still resolves per
-  # delivery, matching update semantics for components.
-  #
-  # The row is read through the component-facts port
-  # (`Sanctum.Consent.Components`), which answers the exact version a
-  # pinned ref names and the newest otherwise — so a pinned target whose
-  # own version is gone is refused rather than admitted on its name.
-  defp validate_target_ref(ctx, target_ref) do
+  # A webhook calls a reagent: its target is an `r:` reference, pinned or
+  # at its name.
+  defp target(target_ref) do
     case ComponentRef.normalize_flexible(target_ref) do
-      {:ok, ref} ->
-        case Components.get_component(ctx, ref.name, ref.version, ref.namespace, ref.type) do
-          {:ok, _row} ->
-            :ok
+      {:ok, %ComponentRef{kind: "r"} = ref} ->
+        {:ok, ref}
 
-          {:error, :not_found} ->
-            {:error,
-             "Component '#{ComponentRef.to_string(ref)}' not found in registry. " <>
-               "Register or pull it first."}
-
-          {:error, reason} ->
-            {:error, "Cannot use target_ref '#{target_ref}': #{Prima.Refusal.message(reason)}"}
-        end
+      {:ok, _not_a_reagent} ->
+        {:error,
+         {:invalid_argument,
+          "Cannot use target_ref '#{target_ref}': a webhook calls a reagent, " <>
+            "whose reference begins with r:"}}
 
       {:error, reason} ->
         {:error, "Cannot use target_ref '#{target_ref}': #{reason}"}
     end
   end
 
-  defp maybe_validate_target_ref(ctx, %{target_ref: target_ref}) when is_binary(target_ref),
-    do: validate_target_ref(ctx, target_ref)
+  # The function a delivery calls, by its canonical name.
+  defp validate_function(function) do
+    if Prima.TinctureWire.function_name?(function),
+      do: :ok,
+      else:
+        {:error,
+         {:invalid_argument,
+          "function must name one function of the reagent, as interface#function " <>
+            "or a function the reagent exports itself"}}
+  end
+
+  defp maybe_validate_function(%{function: function}), do: validate_function(function)
+  defp maybe_validate_function(_attrs), do: :ok
+
+  # A webhook must never be registered against a ref that does not exist —
+  # otherwise it goes live the moment anyone publishes that name (delivery
+  # resolves the ref at request time). Mirrors the cron schedule gate.
+  # Existence only; the ref is stored as given and still resolves per
+  # delivery, matching update semantics for reagents.
+  #
+  # The row is read through the entry-facts port
+  # (`Sanctum.Consent.Components`), which answers the exact version a
+  # pinned ref names and the newest otherwise — so a pinned target whose
+  # own version is gone is refused rather than admitted on its name.
+  defp target_exists(ctx, ref, target_ref) do
+    case Components.get_component(ctx, ref.name, ref.version, ref.namespace, ref.kind) do
+      {:ok, _row} ->
+        :ok
+
+      {:error, :not_found} ->
+        {:error,
+         "Reagent '#{ComponentRef.to_string(ref)}' is not in the Compendium. " <>
+           "Register or pull it first."}
+
+      {:error, reason} ->
+        {:error, "Cannot use target_ref '#{target_ref}': #{Prima.Refusal.message(reason)}"}
+    end
+  end
+
+  defp maybe_validate_target_ref(ctx, %{target_ref: target_ref}) when is_binary(target_ref) do
+    with {:ok, ref} <- target(target_ref), do: target_exists(ctx, ref, target_ref)
+  end
 
   defp maybe_validate_target_ref(_ctx, _attrs), do: :ok
 
@@ -739,18 +798,19 @@ defmodule Sanctum.Webhook do
          target_ref,
          slug,
          secret_encrypted,
-         input_template_json,
+         args_template_json,
          opts
        ) do
     %{
       name: name,
       slug: slug,
       target_ref: target_ref,
+      function: Map.fetch!(opts, :function),
       secret_encrypted: secret_encrypted,
       signature_header: signature_header_value(opts),
       timestamp_header: timestamp_header_value(opts),
       idempotency_key_header: idempotency_key_header_value(opts),
-      input_template: input_template_json,
+      args_template: args_template_json,
       description: Map.get(opts, :description),
       rate_limit: Map.get(opts, :rate_limit),
       profile_id: Map.get(opts, :profile_id),
@@ -825,16 +885,17 @@ defmodule Sanctum.Webhook do
       attrs
       |> Map.take([
         :target_ref,
+        :function,
         :signature_header,
         :timestamp_header,
         :idempotency_key_header,
-        :input_template,
+        :args_template,
         :description,
         :rate_limit,
         :profile_id
       ])
 
-    with {:ok, fields} <- maybe_encode_input_template_attr(fields) do
+    with {:ok, fields} <- maybe_encode_args_template_attr(fields) do
       fields =
         fields
         |> maybe_normalize_signature_header()
@@ -845,14 +906,14 @@ defmodule Sanctum.Webhook do
     end
   end
 
-  defp maybe_encode_input_template_attr(%{input_template: template} = fields) do
-    case encode_input_template(template) do
-      {:ok, json} -> {:ok, Map.put(fields, :input_template, json)}
+  defp maybe_encode_args_template_attr(%{args_template: template} = fields) do
+    case encode_args_template(template) do
+      {:ok, json} -> {:ok, Map.put(fields, :args_template, json)}
       {:error, _} = error -> error
     end
   end
 
-  defp maybe_encode_input_template_attr(fields), do: {:ok, fields}
+  defp maybe_encode_args_template_attr(fields), do: {:ok, fields}
 
   defp maybe_normalize_signature_header(%{signature_header: header} = fields)
        when is_binary(header) do
@@ -881,28 +942,22 @@ defmodule Sanctum.Webhook do
 
   defp maybe_normalize_idempotency_key_header(fields), do: fields
 
-  defp encode_input_template(nil), do: {:ok, "{}"}
-  defp encode_input_template(map) when map_size(map) == 0, do: {:ok, "{}"}
+  defp encode_args_template(nil), do: {:ok, "{}"}
+  defp encode_args_template(map) when map_size(map) == 0, do: {:ok, "{}"}
 
-  defp encode_input_template(map) when is_map(map) do
-    cond do
-      has_reserved_key?(map) ->
-        {:error, :reserved_key}
+  # A template naming the delivery's parameter is refused: a template field
+  # never stands in for delivery data.
+  defp encode_args_template(%{@delivery_param => _}), do: {:error, :delivery_param_in_template}
 
-      true ->
-        case Jason.encode(map) do
-          {:ok, json} when byte_size(json) <= @max_input_template_bytes -> {:ok, json}
-          {:ok, _} -> {:error, :input_template_too_large}
-          {:error, _} -> {:error, :invalid_input_template}
-        end
+  defp encode_args_template(map) when is_map(map) do
+    case Jason.encode(map) do
+      {:ok, json} when byte_size(json) <= @max_args_template_bytes -> {:ok, json}
+      {:ok, _} -> {:error, :args_template_too_large}
+      {:error, _} -> {:error, :invalid_args_template}
     end
   end
 
-  defp encode_input_template(_), do: {:error, :invalid_input_template}
-
-  # Refused up front for a clean error rather than left for the
-  # controller's `Map.put("_webhook", envelope)` to overwrite.
-  defp has_reserved_key?(map), do: Enum.any?(@reserved_input_keys, &Map.has_key?(map, &1))
+  defp encode_args_template(_), do: {:error, :invalid_args_template}
 
   defp generate_secret, do: {:ok, Prima.CredentialShape.mint(:webhook_secret)}
 
@@ -919,10 +974,11 @@ defmodule Sanctum.Webhook do
       slug: slug,
       url: build_url(slug),
       target_ref: row.target_ref,
+      function: row.function,
       signature_header: row.signature_header,
       timestamp_header: row.timestamp_header,
       idempotency_key_header: row.idempotency_key_header,
-      input_template: decode_template_safely(row.input_template, slug),
+      args_template: decode_template_safely(row.args_template, slug),
       description: row.description,
       enabled: row.enabled,
       suspended: row.suspended == true,
@@ -933,13 +989,13 @@ defmodule Sanctum.Webhook do
   end
 
   defp decode_template_safely(json, slug) do
-    case decode_input_template(json) do
+    case decode_args_template(json) do
       {:ok, map} ->
         map
 
       {:error, reason} ->
         Logger.error(
-          "[Sanctum.Webhook] corrupted input_template for slug=#{inspect(slug)} reason=#{inspect(reason)} — falling back to empty map"
+          "[Sanctum.Webhook] corrupted args_template for slug=#{inspect(slug)} reason=#{inspect(reason)} — falling back to empty map"
         )
 
         %{}

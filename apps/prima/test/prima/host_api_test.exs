@@ -9,14 +9,18 @@ defmodule Prima.HostAPITest do
 
   Every host call of `tests/fixtures/host_api.json` reproduces from its
   fields and the vector keys: its sealed body, its header over the sealed
-  bytes and its sealed answer, and it verifies at the vector standing. Each
+  bytes and its sealed answer, and it verifies at the vector standing; a
+  call that may be refused `lost` may be refused `ended`, sealed for
+  `complete` and `fail` as their answers are. Each
   header a listener refuses before the body is refused with its error, in
   `Prima.WorkerAuth`'s order; the report verifies under its service's
   dispatch key and names its member, and carries the memory limit its
   runner was ended at as one of three words, any other refused; a report
   of events verifies the same way, names no member and reads whole, a
   record off the runner's roster refusing the batch; a retried call is the same body under
-  a fresh header; a child's `connection` is an optional member of its
+  a fresh header; a child is admitted with the call document of its
+  `function` and `args`, whose bytes its assignment's `input_digest` signs;
+  a child's `connection` is an optional member of its
   `admit_child` args, an account its edge lacks is refused
   `connection_not_granted`, and a key repeated naming another connection
   is refused `invalid_request`; and every `egress_pin` case's args and answer
@@ -196,8 +200,29 @@ defmodule Prima.HostAPITest do
         for %{"answer" => refused, "why" => why} <- call["refusals"] do
           assert {:error, name, _fields} = WorkerWire.read_answer(Jason.decode!(refused))
           assert is_binary(why) and why != ""
-          assert name in ["lost", "unavailable"] or refusal_of?(call["callback"], name), why
+
+          assert name in ["lost", "ended", "unavailable"] or refusal_of?(call["callback"], name),
+                 why
         end
+      end
+    end
+
+    test "refuse a call on an attempt another write already ended as ended, " <>
+           "complete's and fail's sealed as their answers are" do
+      for call <- @vectors["calls"] do
+        names = Enum.map(call["refusals"], &(&1["answer"] |> Jason.decode!() |> Map.get("error")))
+        assert "ended" in names == "lost" in names, call["callback"]
+      end
+
+      for callback <- ~w(complete fail) do
+        [call] = Enum.filter(@vectors["calls"], &(&1["callback"] == callback))
+        assert [ended] = Enum.filter(call["refusals"], &Map.has_key?(&1, "answer_sealed"))
+
+        {fields, _args, _answer} = reproduces(call)
+        opened = sealed_answer(ended, keys!(fields), fields)
+
+        assert opened == Jason.encode!(WorkerWire.error(:ended))
+        assert {:error, "ended", %{}} = opened |> Jason.decode!() |> WorkerWire.read_answer()
       end
     end
 
@@ -406,7 +431,15 @@ defmodule Prima.HostAPITest do
       %{"omitted" => omitted, "named" => named, "reused" => reused} = played
 
       refute Map.has_key?(omitted.args, "connection")
-      assert {:ok, %{"assignment" => _}} = omitted.answer
+      assert {:ok, %{"assignment" => token, "input" => input}} = omitted.answer
+
+      # The child is one call: the call document of its function and args,
+      # the bytes its assignment signs.
+      assert Prima.Call.decode(input) ==
+               Prima.Call.new(omitted.args["function"], omitted.args["args"])
+
+      assert {:ok, %{input_digest: digest}} = Prima.Assignment.read(token)
+      assert digest == Prima.Digest.sha256(input)
 
       assert named.args["connection"] == "Work"
       assert named.args["child_key"] != omitted.args["child_key"]
@@ -733,6 +766,14 @@ defmodule Prima.HostAPITest do
       assert fits <= HostAPI.max_answer_bytes()
       assert fits <= RunnerRelay.max_answer_body_bytes()
       assert over > min(HostAPI.max_answer_bytes(), RunnerRelay.max_answer_body_bytes())
+    end
+
+    test "an answer's text bound is the longest whose seal fits every bound on its way" do
+      text = HostAPI.max_answer_text_bytes()
+      bound = min(HostAPI.max_answer_bytes(), RunnerRelay.max_answer_body_bytes())
+
+      assert WorkerAuth.sealed_bytes(text) <= bound
+      assert WorkerAuth.sealed_bytes(text + 1) > bound
     end
   end
 

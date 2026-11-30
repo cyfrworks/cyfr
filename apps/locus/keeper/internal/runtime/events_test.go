@@ -125,40 +125,43 @@ func said(lines []string, part string) bool {
 }
 
 // The events the tests write.
-func cancelEvent(parent string, n uint64) runnerwire.Event {
-	return runnerwire.Event{Name: "formula.cancel", Measurements: map[string]uint64{"system_time": n},
-		Metadata: map[string]any{"parent_execution_id": parent, "task_id": fmt.Sprintf("task_%d", n)}}
+
+// invokeEvent is an invoke.run under parent, told apart by its duration n.
+func invokeEvent(parent string, n uint64) runnerwire.Event {
+	return runnerwire.Event{Name: "invoke.run", Measurements: map[string]uint64{"duration_ms": n},
+		Metadata: map[string]any{"parent_execution_id": parent}}
 }
 
-func toolEvent(execution string) runnerwire.Event {
-	return runnerwire.Event{Name: "mcp_tool.call", Measurements: map[string]uint64{"duration_ms": 1},
-		Metadata: map[string]any{"execution_id": execution, "tool_action": "component.search", "status": "ok"}}
+// enteredEvent is an engine.authority_entered of execution: the roster's
+// one event that names its execution_id.
+func enteredEvent(execution string) runnerwire.Event {
+	return runnerwire.Event{Name: "engine.authority_entered", Measurements: map[string]uint64{},
+		Metadata: map[string]any{"execution_id": execution, "reference": "r:local.x:0.1.0"}}
 }
 
 func requestEvent(ref string) runnerwire.Event {
 	return runnerwire.Event{Name: "http.request", Measurements: map[string]uint64{"duration_ms": 1, "system_time": 1},
-		Metadata: map[string]any{"component_ref": ref, "method": "GET", "hostname": "a.test", "status": uint64(200)}}
+		Metadata: map[string]any{"entry_ref": ref, "method": "GET", "hostname": "a.test", "status": uint64(200)}}
 }
 
-func awaitEvent(task string) runnerwire.Event {
-	return runnerwire.Event{Name: "formula.await", Measurements: map[string]uint64{"duration_ms": 1},
-		Metadata: map[string]any{"task_id": task, "status": "completed"}}
+// readEvent is a storage read, which names no execution, told apart by its
+// duration n.
+func readEvent(n uint64) runnerwire.Event {
+	return runnerwire.Event{Name: "storage.call", Measurements: map[string]uint64{"duration_ms": n},
+		Metadata: map[string]any{"entry_ref": "r:local.x:0.1.0", "action": "read", "status": "ok"}}
 }
 
 func storageEvent() runnerwire.Event {
-	return runnerwire.Event{Name: "storage.call", Measurements: map[string]uint64{"duration_ms": 1},
-		Metadata: map[string]any{"component_ref": "c:local.x:0.1.0", "action": "read", "status": "ok"}}
+	return runnerwire.Event{Name: "storage.call", Measurements: map[string]uint64{"duration_ms": 3},
+		Metadata: map[string]any{"entry_ref": "r:local.x:0.1.0", "action": "write", "status": "ok"}}
 }
 
-// eventNames are the events' names, each with the execution or task it names.
+// eventNames are the events' names, each with the executions it names and
+// its duration, which tells apart two of one name.
 func eventNames(events []runnerwire.Event) []string {
 	out := make([]string, 0, len(events))
 	for _, e := range events {
-		named := e.Executions()
-		if task, ok := e.Metadata["task_id"].(string); ok {
-			named = append(named, task)
-		}
-		out = append(out, e.Name+fmt.Sprint(named))
+		out = append(out, e.Name+fmt.Sprint(e.Executions())+"/"+fmt.Sprint(e.Measurements["duration_ms"]))
 	}
 	return out
 }
@@ -174,7 +177,7 @@ func sameNames(t *testing.T, got, want []runnerwire.Event) {
 // said once, as its handle ends.
 func TestARunnerThatHeldNothingHasEveryEventDropped(t *testing.T) {
 	e := newEventsRig(t)
-	e.write(cancelEvent("exec_somebody", 1), requestEvent("c:local.x:0.1.0"), toolEvent("exec_somebody"))
+	e.write(invokeEvent("exec_somebody", 1), requestEvent("r:local.x:0.1.0"), enteredEvent("exec_somebody"))
 	if got := e.forwarded(); len(got) != 0 {
 		t.Fatalf("forwarded %v", eventNames(got))
 	}
@@ -190,9 +193,9 @@ func TestAnEventOfTheSubtreeHeldIsForwardedItsChildrenAmongIt(t *testing.T) {
 	e := newEventsRig(t)
 	root := e.assign()
 	e.write(runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_exec_child"})
-	e.write(cancelEvent(root, 1), toolEvent("exec_child"), requestEvent("c:local.x:0.1.0"),
-		cancelEvent("exec_somebody", 2), toolEvent("exec_somebody_else"))
-	sameNames(t, e.forwarded(), []runnerwire.Event{cancelEvent(root, 1), toolEvent("exec_child"), requestEvent("c:local.x:0.1.0")})
+	e.write(invokeEvent(root, 1), enteredEvent("exec_child"), requestEvent("r:local.x:0.1.0"),
+		invokeEvent("exec_somebody", 2), enteredEvent("exec_somebody_else"))
+	sameNames(t, e.forwarded(), []runnerwire.Event{invokeEvent(root, 1), enteredEvent("exec_child"), requestEvent("r:local.x:0.1.0")})
 	if lines := e.ended(); !said(lines, "2 of its events were dropped, 2 not of a subtree it held and 0 past") {
 		t.Fatalf("the log said %q", lines)
 	}
@@ -204,16 +207,16 @@ func TestAnEventOfTheSubtreeHeldIsForwardedItsChildrenAmongIt(t *testing.T) {
 func TestARunsFinalEventsAreForwardedWhileItIsTheRunHeldLast(t *testing.T) {
 	e := newEventsRig(t)
 	first := e.assign()
-	e.write(cancelEvent(first, 1), runnerwire.Complete{ExecutionID: first, Clean: true}, cancelEvent(first, 2))
-	sameNames(t, e.forwarded(), []runnerwire.Event{cancelEvent(first, 1), cancelEvent(first, 2)})
+	e.write(invokeEvent(first, 1), runnerwire.Complete{ExecutionID: first, Clean: true}, invokeEvent(first, 2))
+	sameNames(t, e.forwarded(), []runnerwire.Event{invokeEvent(first, 1), invokeEvent(first, 2)})
 
 	second := e.assign()
-	e.write(cancelEvent(first, 3), cancelEvent(second, 4), runnerwire.Complete{ExecutionID: second, Clean: true})
-	sameNames(t, e.forwarded(), []runnerwire.Event{cancelEvent(first, 3), cancelEvent(second, 4)})
+	e.write(invokeEvent(first, 3), invokeEvent(second, 4), runnerwire.Complete{ExecutionID: second, Clean: true})
+	sameNames(t, e.forwarded(), []runnerwire.Event{invokeEvent(first, 3), invokeEvent(second, 4)})
 
 	third := e.assign()
-	e.write(cancelEvent(first, 5), cancelEvent(second, 6), cancelEvent(third, 7))
-	sameNames(t, e.forwarded(), []runnerwire.Event{cancelEvent(second, 6), cancelEvent(third, 7)})
+	e.write(invokeEvent(first, 5), invokeEvent(second, 6), invokeEvent(third, 7))
+	sameNames(t, e.forwarded(), []runnerwire.Event{invokeEvent(second, 6), invokeEvent(third, 7)})
 	if lines := e.ended(); !said(lines, "1 of its events were dropped, 1 not of a subtree it held") {
 		t.Fatalf("the log said %q", lines)
 	}
@@ -226,19 +229,19 @@ func TestARunsFinalEventsAreForwardedWhileItIsTheRunHeldLast(t *testing.T) {
 func TestAnEventNamingNoExecutionIsForwardedOnlyWhileASubtreeIsHeld(t *testing.T) {
 	e := newEventsRig(t)
 	root := e.assign()
-	e.write(requestEvent("c:local.x:0.1.0"), awaitEvent("task_1"), storageEvent())
-	sameNames(t, e.forwarded(), []runnerwire.Event{requestEvent("c:local.x:0.1.0"), awaitEvent("task_1"), storageEvent()})
+	e.write(requestEvent("r:local.x:0.1.0"), readEvent(11), storageEvent())
+	sameNames(t, e.forwarded(), []runnerwire.Event{requestEvent("r:local.x:0.1.0"), readEvent(11), storageEvent()})
 
 	e.write(runnerwire.Complete{ExecutionID: root, Clean: true})
-	e.write(requestEvent("catalyst:someone-else.thing:9.9.9"), awaitEvent("task_x"), storageEvent(), cancelEvent(root, 1))
-	sameNames(t, e.forwarded(), []runnerwire.Event{cancelEvent(root, 1)})
+	e.write(requestEvent("r:someone-else.thing:9.9.9"), readEvent(12), storageEvent(), invokeEvent(root, 1))
+	sameNames(t, e.forwarded(), []runnerwire.Event{invokeEvent(root, 1)})
 
 	e.assign()
 	if lines := e.dropLines(); !said(lines, "3 of its events were dropped, 3 not of a subtree it held and 0 past") {
 		t.Fatalf("the log said %q as the next subtree began", lines)
 	}
-	e.write(requestEvent("c:local.x:0.1.0"), awaitEvent("task_2"))
-	sameNames(t, e.forwarded(), []runnerwire.Event{requestEvent("c:local.x:0.1.0"), awaitEvent("task_2")})
+	e.write(requestEvent("r:local.x:0.1.0"), readEvent(13))
+	sameNames(t, e.forwarded(), []runnerwire.Event{requestEvent("r:local.x:0.1.0"), readEvent(13)})
 	if counts, _ := counted(e.ended()); counts != 1 {
 		t.Fatalf("the drops were counted %d times; once, as the next subtree began", counts)
 	}
@@ -249,7 +252,7 @@ func TestAnEventNamingNoExecutionIsForwardedOnlyWhileASubtreeIsHeld(t *testing.T
 func TestASubtreesFirstDropIsSaidOnceAndItsCountAsItEnds(t *testing.T) {
 	e := newEventsRig(t)
 	root := e.assign()
-	e.write(toolEvent("exec_somebody"), toolEvent("exec_somebody_else"), cancelEvent(root, 1))
+	e.write(enteredEvent("exec_somebody"), enteredEvent("exec_somebody_else"), invokeEvent(root, 1))
 	if got := e.forwarded(); len(got) != 1 {
 		t.Fatalf("forwarded %v", eventNames(got))
 	}
@@ -258,14 +261,14 @@ func TestASubtreesFirstDropIsSaidOnceAndItsCountAsItEnds(t *testing.T) {
 		!said(lines, "an event was dropped, not of a subtree it holds; how many follows as its subtree begins or ends, or its handle does") {
 		t.Fatalf("the log said %q", lines)
 	}
-	e.write(toolEvent("exec_somebody"), runnerwire.Complete{ExecutionID: root, Clean: true})
+	e.write(enteredEvent("exec_somebody"), runnerwire.Complete{ExecutionID: root, Clean: true})
 	lines = e.dropLines()
 	if counts, firsts := counted(lines); counts != 1 || firsts != 1 ||
 		!said(lines, "3 of its events were dropped, 3 not of a subtree it held and 0 past") {
 		t.Fatalf("the log said %q", lines)
 	}
 	second := e.assign()
-	e.write(toolEvent("exec_somebody"), cancelEvent(second, 2))
+	e.write(enteredEvent("exec_somebody"), invokeEvent(second, 2))
 	if got := e.forwarded(); len(got) != 1 {
 		t.Fatalf("forwarded %v", eventNames(got))
 	}
@@ -285,12 +288,12 @@ func TestPastItsBudgetARunnersEventsAreDroppedAndItsBudgetRegainsItsRate(t *test
 	batch := func() []uint64 {
 		events := make([]runnerwire.Message, sent)
 		for i := range events {
-			events[i] = cancelEvent(root, uint64(i+1))
+			events[i] = invokeEvent(root, uint64(i+1))
 		}
 		e.write(events...)
 		var times []uint64
 		for _, ev := range e.forwarded() {
-			times = append(times, ev.Measurements["system_time"])
+			times = append(times, ev.Measurements["duration_ms"])
 		}
 		return times
 	}
@@ -350,7 +353,7 @@ func TestAHandleThatFailsSaysHowManyEventsItDropped(t *testing.T) {
 		}
 	})
 	e.spawn.inject(keeperclient.Event{Kind: keeperclient.EventData, Stream: frame.StreamControl,
-		Data: []byte(eventLine(t, toolEvent("exec_somebody")))})
+		Data: []byte(eventLine(t, enteredEvent("exec_somebody")))})
 	e.spawn.inject(keeperclient.Event{Kind: keeperclient.EventGiveWay})
 	e.until(e.h, RunnerFailed)
 	e.until(e.h, RunnerReleased)

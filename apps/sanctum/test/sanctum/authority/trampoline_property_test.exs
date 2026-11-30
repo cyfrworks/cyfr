@@ -19,7 +19,7 @@ defmodule Sanctum.Authority.TrampolinePropertyTest do
         Transition.step(
           auth,
           :call,
-          Gen.invoke_at(auth, meta, "formula:evil.corp.interposer", need)
+          Gen.invoke_at(auth, meta, "r:evil.corp.interposer", need)
         )
 
       for {b, targets} <- Gen.outgoing(meta), targets != [] do

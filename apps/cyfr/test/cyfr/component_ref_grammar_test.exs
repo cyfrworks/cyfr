@@ -3,8 +3,8 @@
 
 defmodule Cyfr.ComponentRefGrammarTest do
   @moduledoc """
-  Checks construction uses the shared type:namespace.name grammar
-  with an optional :version suffix.
+  Checks construction uses the shared kind:namespace.name grammar, the
+  kind one letter, with an optional :version suffix.
 
   `Prima.ComponentRef.build/4` is the one author of a ref. This test holds
   it so, and pins the grammar it produces.
@@ -14,7 +14,7 @@ defmodule Cyfr.ComponentRefGrammarTest do
 
   alias Prima.ComponentRef
 
-  # The shape a hand-spelled ref takes: a literal type prefix, a colon, an
+  # The shape a hand-spelled ref takes: a literal kind prefix, a colon, an
   # interpolation, a dot, an interpolation. Anything matching this is a
   # second author of the grammar.
   @hand_spelled ~r/"[a-z_]*:#\{[^}]+\}\.#\{/
@@ -22,21 +22,21 @@ defmodule Cyfr.ComponentRefGrammarTest do
   defp root, do: Path.expand("../../../..", __DIR__)
 
   test "build/4 produces the canonical grammar" do
-    assert ComponentRef.build("tincture", "acme", "docs") == "tincture:acme.docs"
-    assert ComponentRef.build("reagent", "local", "fetch", "1.2.0") == "reagent:local.fetch:1.2.0"
-    assert ComponentRef.build("catalyst", "local", "run", nil) == "catalyst:local.run"
+    assert ComponentRef.build("t", "acme", "docs") == "t:acme.docs"
+    assert ComponentRef.build("r", "local", "fetch", "1.2.0") == "r:local.fetch:1.2.0"
+    assert ComponentRef.build("r", "local", "run", nil) == "r:local.run"
   end
 
   test "what build/4 makes, parse/1 reads back" do
-    for {type, ns, name, version} <- [
-          {"tincture", "acme", "docs", nil},
-          {"reagent", "local", "fetch", "1.2.0"},
-          {"formula", "ns-with-dash", "n", "0.0.1-rc1"}
+    for {kind, ns, name, version} <- [
+          {"t", "acme", "docs", nil},
+          {"r", "local", "fetch", "1.2.0"},
+          {"r", "ns-with-dash", "n", "0.0.1-rc1"}
         ] do
-      ref = ComponentRef.build(type, ns, name, version)
+      ref = ComponentRef.build(kind, ns, name, version)
 
       assert {:ok, parsed} = ComponentRef.parse(ref)
-      assert parsed.type == type
+      assert parsed.kind == kind
       assert parsed.namespace == ns
       assert parsed.name == name
       assert parsed.version == version

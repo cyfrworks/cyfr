@@ -17,7 +17,7 @@ defmodule Prima.Remediation do
         }
 
   @doc """
-  Analyze a failed sub-component execution into operator remediation.
+  Analyze a failed run of an entry into operator remediation.
   """
   @spec analyze(String.t() | tuple()) ::
           {:setup_required, remediation()} | :not_setup_error
@@ -28,7 +28,7 @@ defmodule Prima.Remediation do
     need = payload[:need] || payload["need"] || ""
 
     base = %{
-      "component_ref" => component_ref,
+      "entry_ref" => component_ref,
       "message" => setup_message(component_ref, need),
       "profile_id" => payload[:profile_id] || payload["profile_id"]
     }
@@ -60,7 +60,7 @@ defmodule Prima.Remediation do
 
     {:setup_required,
      %{
-       "component_ref" => component_ref,
+       "entry_ref" => component_ref,
        "profile_id" => payload[:profile_id] || payload["profile_id"],
        "message" => consent_message(component_ref, cause),
        "issues" => [
@@ -97,7 +97,7 @@ defmodule Prima.Remediation do
       "#{subject(ref)} asks for more than its grant holds; review and grant it again to continue"
 
   # A sentence's subject: the reference it is about, or, for a payload that
-  # names none, the component the failed run asked for.
-  defp subject(""), do: "This component"
+  # names none, the entry the failed run asked for.
+  defp subject(""), do: "This entry"
   defp subject(ref), do: ref
 end

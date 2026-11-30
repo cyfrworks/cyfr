@@ -291,27 +291,37 @@ func TestATinctureBuildsWithNpm(t *testing.T) {
 	}
 }
 
-// A Rust component builds for real with plain Cargo for wasm32-wasip2, from
-// the template and the host's WIT, answering its component and the lock it
-// resolved (builder_test.exs:589).
-func TestARustComponentBuildsWithCargo(t *testing.T) {
+// A reagent builds for real with plain Cargo for wasm32-wasip2, from the
+// template, its own world and cyfr:host's WIT, answering its WASM, the lock
+// it resolved and the WIT folder it compiled against
+// (builder_test.exs:713).
+func TestAReagentBuildsWithCargo(t *testing.T) {
 	if !availableHere("rust") {
 		t.Skip("the rust toolchain is not here: cargo and rustc with the wasm32-wasip2 target")
 	}
-	lib := `wit_bindgen::generate!({ path: "wit", world: "reagent" });
+	world := `package test:echo@0.1.0;
 
-use exports::cyfr::reagent::compute::Guest;
+world reagent {
+    include cyfr:host/reagent@1.0.0;
 
-struct MyReagent;
-export!(MyReagent);
+    /// Answers what it is given.
+    export api: interface {
+        echo: async func(input: string) -> string;
+    }
+}
+`
+	lib := `wit_bindgen::generate!({ path: "wit", world: "reagent", generate_all });
 
-impl Guest for MyReagent {
-    fn compute(input: String) -> String {
+struct Echo;
+export!(Echo);
+
+impl exports::api::Guest for Echo {
+    async fn echo(input: String) -> String {
         input
     }
 }
 `
-	plan, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", lib), Options{})
+	plan, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", lib, "wit/world.wit", world), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,11 +333,23 @@ impl Guest for MyReagent {
 	for _, o := range built.Outputs {
 		paths = append(paths, o.Path)
 	}
-	// A component's preamble: the WASM magic and the component layer.
-	if !slices.Equal(paths, []string{"component.wasm", "Cargo.lock"}) ||
-		!strings.HasPrefix(files["component.wasm"], "\x00asm\x0d\x00\x01\x00") ||
-		!strings.Contains(files["Cargo.lock"], "name = \"wit-bindgen\"\nversion = \"0.63.0\"\n") {
-		t.Fatalf("built %v, a component of %d bytes", paths, len(files["component.wasm"]))
+	// The WIT folder the build compiled against, in byte order after the
+	// WASM and the lock: the reagent's own world and cyfr:host's, as the
+	// builder placed it.
+	wits := hostWIT(t)
+	wits["wit/world.wit"] = world
+	want := append([]string{builderprotocol.ReagentWasm, builderprotocol.ReagentLockfile}, slices.Sorted(maps.Keys(wits))...)
+	wasm := files[builderprotocol.ReagentWasm]
+	// A Component Model binary's preamble: the WASM magic and the
+	// component layer.
+	if !slices.Equal(paths, want) || !strings.HasPrefix(wasm, "\x00asm\x0d\x00\x01\x00") ||
+		!strings.Contains(files[builderprotocol.ReagentLockfile], "name = \"wit-bindgen\"\nversion = \"0.63.0\"\n") {
+		t.Fatalf("built %v, a WASM of %d bytes", paths, len(wasm))
+	}
+	for path, text := range wits {
+		if files[path] != text {
+			t.Errorf("%s: built %q", path, files[path])
+		}
 	}
 }
 

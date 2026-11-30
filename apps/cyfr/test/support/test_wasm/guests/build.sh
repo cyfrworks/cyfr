@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Build the reagent, the catalyst and the formula guest from their .wat, in
-# a scratch directory, with `_tools/wasm-tools` at the version
-# scripts/wasm-tools.sh pins, and nothing else: each core module parsed and
-# stripped of its custom sections, its world's WIT from wit/ embedded and
-# the component made, which records the version of the tool that made it.
+# Build each guest from its .wat, in a scratch directory, with
+# `_tools/wasm-tools` at the version scripts/wasm-tools.sh pins, and nothing
+# else: each core module parsed and stripped of its custom sections, the
+# world it is named for embedded from its own WIT folder (wit/<guest>/,
+# which a test publishes beside the binary) and the component made, which
+# records the version of the tool that made it.
 #
 # Usage, from anywhere in the repository:
 #   build.sh            build and write each .wasm
@@ -40,7 +41,7 @@ case "$("$wasm_tools" --version 2>/dev/null)" in
 esac
 
 # Each guest is named for the world it is a component of.
-guests="reagent catalyst formula"
+guests="reagent echo"
 
 # Every source and binary here is a guest's, so none goes unbuilt.
 for file in "$here"/*.wat "$here"/*.wasm; do
@@ -63,7 +64,7 @@ trap 'exit 130' INT
 for world in $guests; do
   "$wasm_tools" parse "$here/$world.wat" -o "$work/$world.parsed.wasm"
   "$wasm_tools" strip --all "$work/$world.parsed.wasm" -o "$work/$world.core.wasm"
-  "$wasm_tools" component embed "$root/wit/$world" --world "$world" "$work/$world.core.wasm" \
+  "$wasm_tools" component embed "$here/wit/$world" --world "$world" "$work/$world.core.wasm" \
     -o "$work/$world.embedded.wasm"
   "$wasm_tools" component new "$work/$world.embedded.wasm" -o "$work/$world.wasm"
 done

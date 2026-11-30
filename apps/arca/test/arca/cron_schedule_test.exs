@@ -62,8 +62,8 @@ defmodule Arca.CronScheduleTest do
         athanor_id: @athanor,
         name: "test-schedule-#{:rand.uniform(100_000)}",
         cron_expression: "*/5 * * * *",
-        reference: "reagent:local.test:1.0.0",
-        resolved_reference: "reagent:local.test:1.0.0",
+        reference: "r:local.test:1.0.0",
+        resolved_reference: "r:local.test:1.0.0",
         profile_id: "prof_test",
         cap: 1_000
       },
@@ -126,7 +126,7 @@ defmodule Arca.CronScheduleTest do
       assert {:error, {:validation, %{resolved_reference: _}}} =
                CronSchedule.update(actor, schedule.id, %{resolved_reference: nil})
 
-      assert {:ok, %{resolved_reference: "reagent:local.test:1.0.0"}} =
+      assert {:ok, %{resolved_reference: "r:local.test:1.0.0"}} =
                CronSchedule.get(actor, schedule.id)
     end
 
@@ -267,7 +267,7 @@ defmodule Arca.CronScheduleTest do
 
       for change <- [
             %{cron_expression: "*/10 * * * *"},
-            %{reference: "reagent:local.other:1.0.0"},
+            %{reference: "r:local.other:1.0.0"},
             %{profile_id: "prof_other"},
             %{input: ~s({"n":2})},
             %{missed_runs: "catch_up", catch_up_limit: 2}
@@ -484,8 +484,8 @@ defmodule Arca.CronScheduleTest do
                athanor_id: @athanor,
                name: "btc",
                cron_expression: "*/5 * * * *",
-               reference: "catalyst:local.markets",
-               resolved_reference: "catalyst:local.markets:1.0.0",
+               reference: "r:local.markets",
+               resolved_reference: "r:local.markets:1.0.0",
                profile_id: "prof_feed",
                concurrency: "forbid",
                feed_fire_seq: 0,
@@ -530,7 +530,7 @@ defmodule Arca.CronScheduleTest do
 
       base = %{
         binding: binding,
-        resolved_reference: "catalyst:local.markets:1.0.0",
+        resolved_reference: "r:local.markets:1.0.0",
         profile_id: "prof_feed",
         cap: 10
       }
@@ -801,8 +801,8 @@ defmodule Arca.CronScheduleTest do
       Prima.Feed.Binding.validate(%{
         "name" => name,
         "label" => "Feed #{name}",
-        "reference" => "catalyst:local.markets",
-        "operation" => "quote",
+        "reference" => "r:local.markets",
+        "function" => "api#quote",
         "args" => %{"symbol" => "BTC"},
         "interval_minutes" => 5,
         "result_shape" => %{
@@ -823,7 +823,7 @@ defmodule Arca.CronScheduleTest do
   defp feed!(actor, %Prima.Feed.Binding{} = binding, cap) do
     CronSchedule.create_feed(actor, %{
       binding: binding,
-      resolved_reference: "catalyst:local.markets:1.0.0",
+      resolved_reference: "r:local.markets:1.0.0",
       profile_id: "prof_feed",
       cap: cap
     })
@@ -966,8 +966,8 @@ defmodule Arca.CronScheduleTakeoverTest do
         athanor_id: actor.athanor_id,
         name: "cron-fence-#{System.unique_integer([:positive])}",
         cron_expression: "*/5 * * * *",
-        reference: "reagent:local.test:1.0.0",
-        resolved_reference: "reagent:local.test:1.0.0",
+        reference: "r:local.test:1.0.0",
+        resolved_reference: "r:local.test:1.0.0",
         profile_id: "prof_test",
         cap: 1_000
       })
@@ -1192,8 +1192,8 @@ defmodule Arca.CronScheduleRaceTest do
       user_id: actor.user_id,
       name: name,
       cron_expression: "*/5 * * * *",
-      reference: "reagent:local.test:1.0.0",
-      resolved_reference: "reagent:local.test:1.0.0",
+      reference: "r:local.test:1.0.0",
+      resolved_reference: "r:local.test:1.0.0",
       profile_id: "prof_test",
       cap: cap
     })

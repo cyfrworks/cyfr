@@ -19,7 +19,8 @@ defmodule Aqua.Loop.ProgramAccessTest do
   alias Cyfr.Test.ScriptedWorker
   alias Sanctum.Consent.Bootstrap
 
-  @api "catalyst:local.claude"
+  @api "r:local.openai"
+  @chat Aqua.ModelChat.functions().chat
   @root :crypto.strong_rand_bytes(32)
   @session "4b0c3b1e-2f43-4c5e-9d8a-1f6e2a7c9b30"
 
@@ -44,15 +45,20 @@ defmodule Aqua.Loop.ProgramAccessTest do
       end
     end)
 
-    # The shipped brains, a key-only catalyst among them.
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    # The shipped brains, a key-only reagent among them.
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
+    # Filled, as a person's athanor is before the runner admits a turn of
+    # theirs: a crew request is delivered only into a filled athanor
+    # (`Sanctum.Provisioning.ready/1`), so no first-need fill is left to
+    # land under the test.
+    Sanctum.TestContext.ready!(ctx.athanor_id)
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _} = Compendium.AgentIndex.sync(ctx)
     {:ok, _} = Bootstrap.run(ctx)
-    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @api, %{"ANTHROPIC_API_KEY" => "sk-test"})
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @api, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@api])
 
     {:ok, room} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
@@ -73,7 +79,7 @@ defmodule Aqua.Loop.ProgramAccessTest do
       {:ok, ended} = Tape.turn(ctx, turn.id)
       assert %{status: "failed", error: ^sentence} = ended
       assert Tape.steps(ctx, ended) == {:ok, []}
-      refute Enum.any?(ScriptedWorker.calls(), &(&1.input["operation"] == "chat"))
+      refute Enum.any?(ScriptedWorker.calls(), &(&1.input["function"] == @chat))
       assert lines(ctx, thread, turn) == [{ctx.user_id, "person", "text", "what is in notes?"}]
     end
   end
@@ -169,10 +175,10 @@ defmodule Aqua.Loop.ProgramAccessTest do
 
       [_first, second, _third] = chat_messages()
 
-      assert [%{"is_error" => true, "content" => refused}] =
+      assert [%{"is-error" => true, "content" => refused}] =
                for(
                  %{"content" => content} <- second,
-                 %{"type" => "tool_result", "tool_call_id" => "a1"} = result <- List.wrap(content),
+                 %{"tool-result" => %{"tool-call-id" => "a1"} = result} <- content,
                  do: result
                )
 
@@ -240,13 +246,13 @@ defmodule Aqua.Loop.ProgramAccessTest do
   # The crew
 
   # A crew member the person makes on the Aqua page.
-  defp member!(ctx, name, title, catalyst, model) do
+  defp member!(ctx, name, title, brain, model) do
     {:ok, _} =
       Cyfr.Test.AquaTool.call(ctx, %{
         "action" => "create",
         "name" => name,
         "title" => title,
-        "catalyst_ref" => catalyst,
+        "brain_ref" => brain,
         "model" => model
       })
   end
@@ -306,9 +312,10 @@ defmodule Aqua.Loop.ProgramAccessTest do
       "usage" => %{"input_tokens" => 4, "output_tokens" => 2}
     }
 
-  # The messages of each chat request the model was sent, in order.
+  # The messages of each chat request the model was sent, in order, in
+  # the interface's JSON form.
   defp chat_messages do
-    for %{input: %{"operation" => "chat", "params" => %{"messages" => messages}}} <-
+    for %{input: %{"function" => @chat, "args" => %{"request" => %{"messages" => messages}}}} <-
           ScriptedWorker.calls(),
         do: messages
   end
@@ -334,7 +341,7 @@ defmodule Aqua.Loop.ProgramAccessTest do
              message_id: turn.message_id,
              status: "completed",
              error: nil,
-             catalyst_ref: nil,
+             brain_ref: nil,
              program: row.id,
              paused_reason: nil,
              launch_step_id: nil
@@ -352,7 +359,7 @@ defmodule Aqua.Loop.ProgramAccessTest do
         :message_id,
         :status,
         :error,
-        :catalyst_ref,
+        :brain_ref,
         :program,
         :paused_reason,
         :launch_step_id

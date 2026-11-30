@@ -3,7 +3,7 @@
 
 defmodule Opus.Artifacts do
   @moduledoc """
-  A component's artifact bytes, by the digest its registry row records:
+  A reagent's artifact bytes, by the digest its registry row records:
   checked at admission (`Opus.Admission`) and answered to the
   attempt's runner (the `fetch_artifact` host call,
   `Opus.Host.Storage`).
@@ -21,7 +21,7 @@ defmodule Opus.Artifacts do
   @ttl_ms :timer.minutes(10)
 
   @doc """
-  The bytes of the artifact with `digest`, read in `ctx` for the component
+  The bytes of the artifact with `digest`, read in `ctx` for the reagent
   `reference`. Answers `{:ok, bytes}`, or `{:error, reason}` with
   `:blob_not_found`, `{:corrupt, {:artifact, digest}}` when the stored
   bytes do not hash to `digest`, or the store's own reason.
@@ -76,7 +76,7 @@ defmodule Opus.Artifacts do
   defp verify(expected, actual, reference) do
     Logger.error(
       "[Opus.Artifacts] the bytes of #{reference} hash to #{actual}, not the " <>
-        "recorded #{expected}; the component may have been modified"
+        "recorded #{expected}; the reagent may have been modified"
     )
 
     {:error, {:corrupt, {:artifact, expected}}}

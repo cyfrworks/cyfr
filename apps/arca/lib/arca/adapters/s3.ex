@@ -16,7 +16,7 @@ defmodule Arca.Adapters.S3 do
   `Arca.Storage.physical_segments/2` under one root, so a key generated
   against one decodes identically against the other —
   `<prefix>/athanors/{athanor_id}/<scope>/<rest>` for every tenant scope
-  in `Arca.Storage.tenant_roots/0` (`components/`, `data/`, `aqua/`, …)
+  in `Arca.Storage.tenant_roots/0` (`entries/`, `data/`, `aqua/`, …)
   and the globals `<prefix>/cache/<rest>`, `<prefix>/system/<rest>`,
   `<prefix>/shared/<rest>`.
 
@@ -79,7 +79,7 @@ defmodule Arca.Adapters.S3 do
 
   A guest's write whose outcome is unknown is never settled `failed`
   (`Arca.ExecutionAttempts.while_held/5`) and never answered as refused:
-  the guest is told `storage_uncertain` and reads the path back.
+  the guest's call ends uncertain, and the guest reads the path back.
 
   ## Conditional writes
 
@@ -774,7 +774,7 @@ defmodule Arca.Adapters.S3 do
 
   # ListObjectsV2 caps each response at 1000 keys, so every enumeration must
   # follow NextContinuationToken until IsTruncated goes false — otherwise
-  # component scans and tree deletions silently stop at the first page. The
+  # entry scans and tree deletions silently stop at the first page. The
   # parser is the only thing the two enumerations (bare keys; key+size
   # entries) do differently. The tokens already followed are the keys of a
   # plain map: Dialyzer reads a MapSet carried down the recursion as a

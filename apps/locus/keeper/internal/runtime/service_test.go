@@ -79,7 +79,7 @@ func TestAStartWhoseInputOrKeysAreNotItsOwnOrWhoseExecutionRunsIsMalformed(t *te
 	other := r.attempt(echo)
 	stranger := runtimetest.NewServiceKey(t, testService)
 	for why, args := range map[string]map[string]any{
-		"another input":           with(r.startArgs(a), "input", `{"fixture":false}`),
+		"another input":           with(r.startArgs(a), "input", `{"function":"compute","args":{"input":"other"}}`),
 		"another attempt's keys":  with(r.startArgs(a), "sealed_keys", runtimetest.SealedKeys(t, r.key, other)),
 		"keys of another service": with(r.startArgs(a), "sealed_keys", runtimetest.SealedKeys(t, stranger, a)),
 		"keys not sealed":         with(r.startArgs(a), "sealed_keys", "not sealed"),
@@ -433,121 +433,50 @@ func TestAKillOfARootEndsItsRunnerWithTheGraceItsEndIsReportedOnceAndItIsOkAgain
 	}
 }
 
-// A child's cancel, then its runner's unclean completion, is reported once,
-// naming the child, under the runner the service assigned.
-func TestAChildsCancelThenItsRunnersUncleanCompletionIsReportedNamingIt(t *testing.T) {
-	r := startService(t)
-	a := r.attempt(component(t, "echo.wasm"))
-	h := r.running(a)
-	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"})
-	r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), "att_child") })
-	if status, answer := r.kill("exec_child"); status != 200 || answer != okAnswer {
-		t.Fatalf("the kill was answered %d %s", status, answer)
-	}
-	r.waitUntil("the cancel written", func() bool { return len(r.cancels(h)) == 1 })
-	r.frame(h, runnerwire.Complete{ExecutionID: a.Assignment.ExecutionID, Clean: false})
-	report := r.report()
-	equal(t, "the report's attempts", sorted(attemptsOf(report)), sorted([]string{a.Assignment.Attempt, "att_child"}))
-	equal(t, "the report's runner", report["runner"], h.ID())
-	r.waitUntil("nothing held", func() bool { return len(r.attempts()) == 0 })
-}
-
 func sorted(s []string) []string {
 	out := append([]string(nil), s...)
 	slices.Sort(out)
 	return out
 }
 
-// A child cancelled only by the offer to every busy runner, its word not yet
-// come when the kill was, is reported too.
-func TestAChildCancelledOnlyByTheOfferToEveryBusyRunnerIsReported(t *testing.T) {
-	r := startService(t)
-	a := r.attempt(component(t, "echo.wasm"))
-	h := r.running(a)
-	if status, answer := r.kill("exec_child"); status != 200 || answer != notFoundAnswer {
-		t.Fatalf("the kill was answered %d %s", status, answer)
-	}
-	r.waitUntil("the cancel offered", func() bool { return len(r.cancels(h)) == 1 })
-	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"},
-		runnerwire.Complete{ExecutionID: a.Assignment.ExecutionID, Clean: false})
-	equal(t, "the report's attempts", sorted(attemptsOf(r.report())), sorted([]string{a.Assignment.Attempt, "att_child"}))
-}
-
-// A thousand kills of what no runner holds are each not_found and leave a
-// runner's cancelled children its own: a child it holds, killed three
-// times, is its one cancelled child, and its unclean completion is
-// reported naming it.
-func TestAThousandKillsOfWhatNoRunnerHoldsLeaveARunnersCancelledChildrenItsOwn(t *testing.T) {
-	r := startService(t)
-	a := r.attempt(component(t, "echo.wasm"))
-	h := r.running(a)
-	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"})
-	r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), "att_child") })
-	for i := 0; i < 1000; i++ {
-		if status, answer := r.kill("exec_nobody_ran_" + itoa(i)); status != 200 || answer != notFoundAnswer {
-			t.Fatalf("kill %d was answered %d %s", i, status, answer)
-		}
-	}
-	for i := 0; i < 3; i++ {
-		if status, answer := r.kill("exec_child"); status != 200 || answer != okAnswer {
-			t.Fatalf("the child's kill was answered %d %s", status, answer)
-		}
-	}
-	r.frame(h, runnerwire.Complete{ExecutionID: a.Assignment.ExecutionID, Clean: false})
-	equal(t, "the report's attempts", sorted(attemptsOf(r.report())), sorted([]string{a.Assignment.Attempt, "att_child"}))
-}
-
-// A runner's complete is its subtree's end whatever execution it names:
-// the pool tells one end of a subtree, so one naming another execution ends
-// what the service holds for it, reported as any unclean completion after a
-// cancel is.
-func TestACompleteNamingAnotherExecutionEndsTheRunnersSubtree(t *testing.T) {
-	r := startService(t)
-	a := r.attempt(component(t, "echo.wasm"))
-	h := r.running(a)
-	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"})
-	r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), "att_child") })
-	if status, answer := r.kill("exec_child"); status != 200 || answer != okAnswer {
-		t.Fatalf("the kill was answered %d %s", status, answer)
-	}
-	r.frame(h, runnerwire.Complete{ExecutionID: "exec_someone_else", Clean: false})
-	equal(t, "the report's attempts", sorted(attemptsOf(r.report())), sorted([]string{a.Assignment.Attempt, "att_child"}))
-	r.waitUntil("nothing held", func() bool { return len(r.attempts()) == 0 })
-}
-
-// A kill offered before a runner was assigned is never that runner's
-// cancelled child: its unclean completion is not reported.
-func TestAKillOfferedBeforeARunnerWasAssignedIsNeverItsCancelledChild(t *testing.T) {
+// A kill of what no runner holds is offered to every busy runner, and one
+// offered before a runner was assigned leaves that runner's end as any
+// other: its unclean completion is reported, naming the child it started
+// under the offered execution.
+func TestAKillOfferedBeforeARunnerWasAssignedLeavesItsUncleanCompletionReported(t *testing.T) {
 	r := startService(t)
 	echo := component(t, "echo.wasm")
-	r.running(r.attempt(echo, func(o *runtimetest.AttemptOptions) { o.AthanorID = "ath_first" }))
+	first := r.running(r.attempt(echo, func(o *runtimetest.AttemptOptions) { o.AthanorID = "ath_first" }))
 	if status, answer := r.kill("exec_x"); status != 200 || answer != notFoundAnswer {
 		t.Fatalf("the kill was answered %d %s", status, answer)
 	}
+	r.waitUntil("the cancel offered", func() bool { return len(r.cancels(first)) == 1 })
+	equal(t, "the cancels offered to the busy runner", r.cancels(first), []string{"exec_x"})
 	later := r.attempt(echo, func(o *runtimetest.AttemptOptions) { o.AthanorID = "ath_later" })
 	h := r.running(later)
 	r.frame(h, runnerwire.Child{ExecutionID: "exec_x", Attempt: "att_x"})
 	r.waitUntil("the child held", func() bool { return slices.Contains(r.attempts(), "att_x") })
 	r.frame(h, runnerwire.Complete{ExecutionID: later.Assignment.ExecutionID, Clean: false})
-	r.waitUntil("the later subtree ended", func() bool { return !slices.Contains(r.attempts(), "att_x") })
-	r.awaitReports()
-	if got := r.reports(); len(got) != 0 {
-		t.Fatalf("the host saw %v", got)
-	}
+	report := r.report()
+	equal(t, "the report's attempts", sorted(attemptsOf(report)), sorted([]string{later.Assignment.Attempt, "att_x"}))
+	equal(t, "the report's runner", report["runner"], h.ID())
 }
 
-// An unclean completion with no child cancelled is not reported.
-func TestAnUncleanCompletionWithNoChildCancelledIsNotReported(t *testing.T) {
+// An unclean completion is reported, naming its root and every child the
+// runner said it started, under the runner the service assigned, though the
+// service cancelled none: a close CYFR answered ended leaves its attempt
+// open at CYFR as a cancel does.
+func TestAnUncleanCompletionIsReportedThoughNoChildWasCancelled(t *testing.T) {
 	r := startService(t)
 	a := r.attempt(component(t, "echo.wasm"))
 	h := r.running(a)
 	r.frame(h, runnerwire.Child{ExecutionID: "exec_child", Attempt: "att_child"},
 		runnerwire.Complete{ExecutionID: a.Assignment.ExecutionID, Clean: false})
+	report := r.report()
+	equal(t, "the report's attempts", sorted(attemptsOf(report)), sorted([]string{a.Assignment.Attempt, "att_child"}))
+	equal(t, "the report's runner", report["runner"], h.ID())
+	equal(t, "the report's member", report["member"], r.host.Member)
 	r.waitUntil("nothing held", func() bool { return len(r.attempts()) == 0 })
-	r.awaitReports()
-	if got := r.reports(); len(got) != 0 {
-		t.Fatalf("the host saw %v", got)
-	}
 }
 
 // A runner that ends without an exit is reported holding its root and its

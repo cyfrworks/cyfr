@@ -358,7 +358,7 @@ defmodule Prima.Slots do
   def refusal(:key_unreaped),
     do:
       "Athanor has too many recently timed-out executions whose CPU could not be " <>
-        "reclaimed. Wait a few minutes, and check for components that never yield."
+        "reclaimed. Wait a few minutes, and check for reagents that never yield."
 
   def refusal(:unavailable),
     do: "Execution slots are not being handed out right now. Retry later."

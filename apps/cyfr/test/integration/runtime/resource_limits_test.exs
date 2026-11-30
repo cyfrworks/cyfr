@@ -7,8 +7,10 @@ defmodule Cyfr.ResourceLimitsTest do
   alias Prima.Authority
   alias Prima.Authority.Blob
 
-  @test_ref "reagent:local.test-math:0.1.0"
-  @test_node "reagent:local.test-math"
+  # The echo guest declares one 64 KiB page of linear memory.
+  @test_ref "r:local.limits-echo:0.1.0"
+  @test_node "r:local.limits-echo"
+  @call %{"function" => "api#echo", "args" => %{"number" => 10, "count" => 3, "flag" => true}}
 
   setup tags do
     test_path = Path.join(System.tmp_dir!(), "runtime_limits_test_#{:rand.uniform(100_000)}")
@@ -19,15 +21,13 @@ defmodule Cyfr.ResourceLimitsTest do
 
     ctx = Sanctum.TestContext.local(:api)
 
-    wasm_bytes = Cyfr.Test.Guests.wasm(:reagent)
-
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, wasm_bytes, %{
-        name: "test-math",
-        version: "0.1.0",
-        type: "reagent",
-        description: "Test math component"
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:echo),
+        %{name: "limits-echo", version: "0.1.0", description: "Answers its arguments"},
+        unit_files: Cyfr.Test.Guests.unit_files(:echo)
+      )
 
     on_exit(fn ->
       File.rm_rf!(test_path)
@@ -82,11 +82,10 @@ defmodule Cyfr.ResourceLimitsTest do
       auth = authority_with_limits(8 * 1024 * 1024)
       assert Authority.limits(auth).max_memory_bytes == 8 * 1024 * 1024
 
-      assert {:ok, %{output: %{"ran" => true}}} =
-               Opus.Dispatch.run(ctx, ref, %{"a" => 10, "b" => 10},
-                 type: "reagent",
-                 authority: auth
-               )
+      assert {:ok, %{output: %{"number" => number, "count" => 3, "flag" => true}}} =
+               Opus.Dispatch.run(ctx, ref, @call, authority: auth)
+
+      assert number == 10
 
       {:ok, records} = Opus.Record.list(ctx)
       assert Enum.any?(records, &(&1.status == :completed))
@@ -94,14 +93,9 @@ defmodule Cyfr.ResourceLimitsTest do
 
     test "the memory limit reaches the runtime: one below the guest's one page refuses the run",
          %{ctx: ctx, ref: ref} do
-      # The guest declares one 64 KiB page of linear memory.
       auth = authority_with_limits(32 * 1024)
 
-      assert {:error, error_msg} =
-               Opus.Dispatch.run(ctx, ref, %{"a" => 3, "b" => 7},
-                 type: "reagent",
-                 authority: auth
-               )
+      assert {:error, error_msg} = Opus.Dispatch.run(ctx, ref, @call, authority: auth)
 
       assert error_msg ==
                "Component instantiation failed: memory minimum size of 1 pages exceeds memory limits"

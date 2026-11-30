@@ -20,28 +20,28 @@ defmodule PrismWeb.VaultLive do
   endpoints.
 
   The create form makes an entry of whatever the person names, whether
-  or not a component is installed: a name, its kind (`API key` or `Bundle
+  or not an entry is installed: a name, its kind (`API key` or `Bundle
   of fields`; an OAuth entry is made through the OAuth form), an optional
   label, its fields as `FIELD=value` lines under any name the person
   types, and where its material may go. What a need is offered is decided
   by its hosts against the entry's destination; the label only ranks an
   entry for a need of that provider and names the default an entry
   becomes. The label input suggests the providers the installed
-  components' `api_key` and `bundle` needs name, read when the form opens
-  from each component's grant plan (`profile.plan` on its name-level
-  ref): its own needs and its dependencies' at the versions it pins. A
-  component list or plan that cannot be read, or a list cut at the most
+  entries' `api_key` and `bundle` needs name, read when the form opens
+  from each entry's grant plan (`profile.plan` on its name-level
+  ref): its own needs and its dependencies' at the versions it pins. An
+  entry list or plan that cannot be read, or a list cut at the most
   one read answers, suggests fewer and blocks nothing.
 
   Every new entry names where its material may go — the destination's
   hosts, and optionally its scheme, port, methods and paths — and whether
-  a component may read it. Neither is prefilled: the person types the
+  a reagent may read it. Neither is prefilled: the person types the
   destination, and disclosure is off until they turn it on
   (`PrismWeb.SystemLayer.destination_params/1`). Each entry's row shows
-  where it goes and whether components may read it, and Change
+  where it goes and whether reagents may read it, and Change
   destination moves both through `vault.rebind`, which asks a fresh
   confirmation when it widens what the entry admits: an attach-only
-  entry's value is never handed to a component, and CYFR attaches it to
+  entry's value is never handed to a reagent, and CYFR attaches it to
   requests bound for the entry's destination. Each entry the athanor uses
   by default for its provider (`vault.list`'s `defaults`) says so, and
   any other active entry naming a provider offers Make default
@@ -54,7 +54,7 @@ defmodule PrismWeb.VaultLive do
   list they saw. A list that cannot be read is no empty list: the form
   says it cannot tell who reads the entry, and nothing is renamed until a
   read succeeds. Each
-  row names the grants that use it, `Used by <component>` for each active
+  row names the grants that use it, `Used by <entry>` for each active
   grant whose head binds it (`vault.list`'s `used_by`), with the grant's
   label when it is not `default`, or `Nothing uses it yet.`; when those
   grants cannot be read the page says so once above the rows and says
@@ -169,7 +169,7 @@ defmodule PrismWeb.VaultLive do
   # ---------------------------------------------------------------------------
 
   # The create form reads the labels it suggests each time it opens, so a
-  # component installed since is suggested and one removed is not.
+  # entry installed since is suggested and one removed is not.
   @impl true
   def handle_event("show_add", %{"mode" => mode} = params, socket) do
     shown = if socket.assigns.show_add == mode, do: nil, else: mode
@@ -304,7 +304,7 @@ defmodule PrismWeb.VaultLive do
     {:noreply, assign(socket, :pending_grant, nil)}
   end
 
-  # Where an entry's material may go and whether components may read it,
+  # Where an entry's material may go and whether reagents may read it,
   # moved by `vault.rebind`. It carries no typed secret, so a rebind that
   # asks a fresh confirmation is started again here once it is given.
   def handle_event("show_rebind", %{"id" => id}, socket) do
@@ -792,19 +792,19 @@ defmodule PrismWeb.VaultLive do
 
   defp form_kinds, do: @form_kinds
 
-  # The most component rows one `component.list` answers.
+  # The most rows one `entry.list` answers.
   @list_limit 1000
 
   # The labels the create form suggests: the provider of each `api_key`
   # and `bundle` need the grant plan (`profile.plan`) of each installed
-  # component answers, by its name-level ref as the grant prompt asks it,
+  # entry answers, by its name-level ref as the grant prompt asks it,
   # its own needs and, under `dependency_needs`, each dependency's at the
-  # version the component pins. Each label once, sorted. A list or a plan
+  # version the entry pins. Each label once, sorted. A list or a plan
   # that cannot be read suggests what the rest name, and blocks nothing:
   # a label is never required.
   defp fetch_labels(socket) do
     labels =
-      case fetch_list(socket, "component/list", :components, %{"limit" => @list_limit}) do
+      case fetch_list(socket, "entry/list", :entries, %{"limit" => @list_limit}) do
         {:ok, rows} ->
           rows
           |> name_refs()
@@ -813,18 +813,18 @@ defmodule PrismWeb.VaultLive do
           |> Enum.sort()
 
         {:error, message} ->
-          Logger.warning("[VaultLive] the installed components could not be read: #{message}")
+          Logger.warning("[VaultLive] the installed entries could not be read: #{message}")
           []
       end
 
     assign(socket, :labels, labels)
   end
 
-  # Each component once, by its name-level ref.
+  # Each entry once, by its name-level ref.
   defp name_refs(rows) do
     rows
     |> Enum.flat_map(fn row ->
-      with ref when is_binary(ref) <- row[:component_ref],
+      with ref when is_binary(ref) <- row[:entry_ref],
            {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(ref) do
         [name_ref]
       else
@@ -853,7 +853,7 @@ defmodule PrismWeb.VaultLive do
   end
 
   # The providers of the plan's need rows of the kinds this form makes:
-  # the component's own and its dependencies'. The `@ingress` row of a
+  # the entry's own and its dependencies'. The `@ingress` row of a
   # manifest declaring no needs names no kind, so it suggests nothing.
   defp form_labels(plan) do
     own = List.wrap(plan[:needs])
@@ -1327,9 +1327,9 @@ defmodule PrismWeb.VaultLive do
               data-test="entry-disclosure"
             >
               {if entry.attach_only == false,
-                do: "disclosed: components read it",
+                do: "disclosed: reagents read it",
                 else:
-                  "attach-only: never handed to a component; CYFR attaches it to requests " <>
+                  "attach-only: never handed to a reagent; CYFR attaches it to requests " <>
                     "bound for its destination"}
             </div>
           </:col>
@@ -1601,7 +1601,7 @@ defmodule PrismWeb.VaultLive do
         </form>
       </.card>
 
-      <!-- Rebind form: where an entry may go, and whether components read it -->
+      <!-- Rebind form: where an entry may go, and whether reagents read it -->
       <.card :if={@rebinding}>
         <% entry = Enum.find(@entries, &(&1.id == @rebinding)) %>
         <form
@@ -1780,27 +1780,27 @@ defmodule PrismWeb.VaultLive do
           data-test={"#{@prefix}-disclose"}
         />
         <span>
-          Let components read the value itself. Left off, the value is never handed to a
-          component: CYFR attaches it to requests bound for the entry's destination, and a
-          component asking for it is refused.
+          Let reagents read the value itself. Left off, the value is never handed to a
+          reagent: CYFR attaches it to requests bound for the entry's destination, and a
+          reagent asking for it is refused.
         </span>
       </label>
     </fieldset>
     """
   end
 
-  # A grant that binds an entry: the component it is for, by name, and
-  # its label when it is not the default one.
+  # A grant that binds an entry: what it is for, by name, and its label
+  # when it is not the default one.
   defp use_words(use) do
-    component =
+    named =
       case Prima.ComponentRef.parse(use[:source_ref] || "") do
         {:ok, %{name: name}} when is_binary(name) -> name
         _unparsed -> use[:source_ref]
       end
 
     case use[:label] do
-      label when label in [nil, "", "default"] -> component
-      label -> "#{component} (#{label})"
+      label when label in [nil, "", "default"] -> named
+      label -> "#{named} (#{label})"
     end
   end
 

@@ -44,7 +44,7 @@ defmodule Arca.EnsureRootsTest do
     assert {:error, :forbidden} = Arca.ensure_dir(actor, ["scratch"])
 
     assert {:error, :forbidden} =
-             Arca.ensure_dir(actor, ["seed", "components", "x"])
+             Arca.ensure_dir(actor, ["seed", "entries", "x"])
 
     assert {:error, :forbidden} = Arca.ensure_dir(actor, ["cache", "oci"])
     assert {:error, :invalid_path} = Arca.ensure_dir(actor, [])

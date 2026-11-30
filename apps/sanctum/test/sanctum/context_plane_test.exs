@@ -68,7 +68,7 @@ defmodule Sanctum.ContextPlaneTest do
       guest =
         Context.enter_guest(Context.build(%{user_id: "u", permissions: [:execute, :vault_read]}))
 
-      for permission <- [:execute, :vault_read, :component_read] do
+      for permission <- [:execute, :vault_read, :entry_read] do
         assert {:error, _} = Context.require_permission(guest, permission)
       end
     end

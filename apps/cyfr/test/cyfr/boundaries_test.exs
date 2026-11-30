@@ -2206,7 +2206,7 @@ defmodule Cyfr.BoundariesTest do
                {"Sanctum.Consent.Components", Compendium.ConsentFacts},
                {"Sanctum.Proxy", Emissary.External.Proxy},
                {"Arca.Storage.UnitLocator",
-                %{"aqua" => Compendium.AquaPath, "components" => Compendium.ComponentPath}}
+                %{"aqua" => Compendium.AquaPath, "entries" => Compendium.ComponentPath}}
              ]
     end
   end

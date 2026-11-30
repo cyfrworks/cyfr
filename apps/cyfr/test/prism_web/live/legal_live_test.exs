@@ -87,7 +87,7 @@ defmodule PrismWeb.LegalLiveTest do
                "questions and the context Aqua uses to answer them, including other people's " <>
                "words it reads in shared threads, go to the model provider whose key Aqua " <>
                "uses. The policy below is #{Sanctum.registry_url()}'s, for your account and " <>
-               "the components you publish there."
+               "the entries you publish there."
 
     PrismWeb.Vocabulary.refute_vocabulary(view |> element("#who-reads") |> render())
   end

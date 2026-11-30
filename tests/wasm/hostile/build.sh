@@ -4,9 +4,10 @@
 #
 # Build each guest of this directory from its .wat, in a scratch
 # directory, with `_tools/wasm-tools` at the version scripts/wasm-tools.sh
-# pins, and nothing else: a core module parsed and stripped of its custom
-# sections, its world's WIT embedded and the component made; or, for a
-# guest whose `.wat` is a whole component (`text`), parsed as it stands.
+# pins, and nothing else: a core module (`core`) parsed and stripped of its
+# custom sections, the world of wit/ embedded and the component made; or,
+# for a guest whose `.wat` is a whole component (`text`), parsed as it
+# stands.
 # The component records the version of the tool that made it, so the
 # pinned version gives the same bytes on every host.
 #
@@ -43,8 +44,9 @@ case "$("$wasm_tools" --version 2>/dev/null)" in
     ;;
 esac
 
-# Each guest and the world it is a component of, or `text`.
-guests="extra_memory:reagent wide_table:reagent grower:reagent vault_probe:catalyst attached_header_probe:catalyst credential_canary:catalyst trapper:reagent exhaust:reagent exhaust_declared:reagent async_lift:text sync_lift:text gc_alloc:text exception_throw:text externref_table:text wide_arithmetic:text socket_probe:text stackful_lift:text async_cancel:text error_context:text thread_index:text legacy_try:text nested_output:text storage_flood:catalyst vault_log_flood:catalyst slow_validate:text stream_once:catalyst stream_flood:catalyst fetch_twice:catalyst stream_hold:catalyst stream_aside:catalyst stream_closed:catalyst stream_late:catalyst stream_pile:catalyst fetch_garbage:catalyst stream_twice:catalyst stream_until:catalyst stream_emit:catalyst cli_probe:text http_probe:text many_tables:text many_instances:text atomic_fence:text shared_memory:text big_integer:text"
+# Each guest and how it is built: `core`, a core module made a component of
+# wit/'s world, or `text`, a whole component.
+guests="extra_memory:core wide_table:core grower:core trapper:core exhaust:core exhaust_declared:core async_lift:text sync_lift:text gc_alloc:text exception_throw:text externref_table:text wide_arithmetic:text socket_probe:text stackful_lift:text async_cancel:text error_context:text thread_index:text legacy_try:text nested_output:text slow_validate:text cli_probe:text http_probe:text many_tables:text many_instances:text atomic_fence:text shared_memory:text big_integer:text"
 
 digest() { shasum -a 256 "$1" | cut -d' ' -f1; }
 
@@ -77,14 +79,14 @@ trap 'exit 130' INT
 
 for entry in $guests; do
   name="${entry%%:*}"
-  world="${entry##*:}"
-  if [ "$world" = text ]; then
+  how="${entry##*:}"
+  if [ "$how" = text ]; then
     "$wasm_tools" parse "$here/$name.wat" -o "$work/$name.wasm"
     continue
   fi
   "$wasm_tools" parse "$here/$name.wat" -o "$work/$name.parsed.wasm"
   "$wasm_tools" strip --all "$work/$name.parsed.wasm" -o "$work/$name.core.wasm"
-  "$wasm_tools" component embed "$root/wit/$world" --world "$world" "$work/$name.core.wasm" \
+  "$wasm_tools" component embed "$here/wit" --world hostile "$work/$name.core.wasm" \
     -o "$work/$name.embedded.wasm"
   "$wasm_tools" component new "$work/$name.embedded.wasm" -o "$work/$name.wasm"
 done

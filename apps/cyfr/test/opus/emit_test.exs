@@ -5,10 +5,11 @@ defmodule Opus.EmitTest do
   @moduledoc """
   A guest's events reach its stream masked of every credential passed in,
   including one split across two streamed deltas; only a tail that could
-  begin a credential is held back, and it goes out when its stream ends or
-  when the emitter is flushed, masked with the set as it stands then; every
-  stream under one root shares one emit budget; an oversized or malformed
-  event is refused without stopping anything.
+  begin a credential is held back, and it goes out when its stream ends
+  (`stop` or `declined`, never another event) or when the emitter is
+  flushed, masked with the set as it stands then; every stream under one
+  root shares one emit budget; an oversized or malformed event is refused
+  without stopping anything.
   """
 
   use ExUnit.Case, async: false
@@ -154,6 +155,54 @@ defmodule Opus.EmitTest do
     assert length(events) - 1 - last_delta_at < ends_at
   end
 
+  test "a declined stream sends what it holds ahead of the declined event, and holds nothing",
+       %{ctx: ctx, stream_id: stream_id} do
+    {_reply, emitter} =
+      emit(
+        new(ctx, stream_id),
+        [
+          %{"type" => "text.delta", "text" => "the key is sk-li"},
+          %{"type" => "tool_call.delta", "index" => 1, "arguments" => ~s({"k":"sk-li)}
+        ],
+        [@secret]
+      )
+
+    assert [%{"text" => "the key is "}, %{"arguments" => ~s({"k":")}] =
+             Enum.sort_by(received(), &Map.has_key?(&1, "arguments"))
+
+    declined = %{
+      "type" => "declined",
+      "declined" => %{"kind" => "rate-limited", "message" => "slow down", "provider" => nil}
+    }
+
+    assert {%{"sequence" => _}, emitter} = emit(emitter, declined, [@secret])
+    assert emitter.held == %{}
+
+    assert [
+             %{"type" => "text.delta", "text" => "sk-li"},
+             %{"type" => "tool_call.delta", "index" => 1, "arguments" => "sk-li"},
+             ^declined
+           ] = received()
+  end
+
+  test "an error event ends no stream: the text held stays held past it",
+       %{ctx: ctx, stream_id: stream_id} do
+    {head, tail} = String.split_at(@secret, 10)
+
+    {_reply, emitter} =
+      emit(new(ctx, stream_id), %{"type" => "text.delta", "text" => "key: " <> head}, [@secret])
+
+    assert [%{"text" => "key: "}] = received()
+
+    error = %{"type" => "error", "error" => %{"message" => "upstream"}}
+    assert {%{"sequence" => _}, emitter} = emit(emitter, error, [@secret])
+    assert [^error] = received()
+    assert map_size(emitter.held) == 1
+
+    emit(emitter, %{"type" => "text.delta", "text" => tail <> " done"}, [@secret])
+    assert [%{"type" => "text.delta", "text" => "[REDACTED] done"}] = received()
+  end
+
   test "without credentials nothing is held", %{ctx: ctx, stream_id: stream_id} do
     assert {%{"sequence" => _}, _emitter} =
              emit(new(ctx, stream_id), %{"type" => "text.delta", "text" => "Hel"})
@@ -237,11 +286,11 @@ defmodule Opus.EmitTest do
              Prima.RateLimiter.check({:emit, ctx.athanor_id, root}, 5, :timer.minutes(1))
   end
 
-  test "an event below the platform ceiling names the component's exceeded request limit", %{
+  test "an event below the platform ceiling names the reagent's exceeded request limit", %{
     ctx: ctx,
     stream_id: stream_id
   } do
-    ref = "formula:local.emit-size"
+    ref = "r:local.emit-size"
     limits = Prima.Test.AuthorityFixtures.limits_map(%{"max_request_size" => 64})
 
     {:ok, blob} =
@@ -275,7 +324,7 @@ defmodule Opus.EmitTest do
     assert %{
              "error" => %{
                "type" => "resource_limit",
-               "message" => "emit event exceeds the component's request size limit"
+               "message" => "emit event exceeds the reagent's request size limit"
              }
            } = Jason.decode!(answer)
 

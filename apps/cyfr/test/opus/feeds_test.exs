@@ -5,18 +5,18 @@ defmodule Opus.FeedsTest do
   @moduledoc """
   A feed's engine: a feed fires through the scheduler as a schedule does,
   from its first occurrence on, under a seq it claims at fire. Its result
-  is the data of the run's 2xx envelope, kept only when it is JSON, within
-  its bound and shape, claimed after the result it replaces, and written
-  by a member that still owns its slot; any other output is refused as an
-  error named only by its status. A feed's writes are held to its athanor,
-  and a feed announces no schedule completion and no schedule update. A
-  fire publishes an accepted result on the athanor's feeds topic once its
-  accept committed, and a refused, stale or fenced-off result publishes
-  nothing. A press of a picked action runs with the value it was pressed
-  with, and is refused without one.
+  is the run's output as the run answered it, nothing unwrapped, kept only
+  when it is JSON, within its bound and shape, claimed after the result it
+  replaces, and written by a member that still owns its slot; a refused
+  result is named by its reason and path, never by its content. A feed's
+  writes are held to its athanor, and a feed announces no schedule
+  completion and no schedule update. A fire publishes an accepted result
+  on the athanor's feeds topic once its accept committed, and a refused,
+  stale or fenced-off result publishes nothing. A press of a picked action
+  runs with the value it was pressed with, and is refused without one.
 
   The fires run through the real scheduler path with the scripted worker
-  service the scheduler's own suite uses: everything but the component is
+  service the scheduler's own suite uses: everything but the reagent is
   real.
   """
 
@@ -38,9 +38,15 @@ defmodule Opus.FeedsTest do
   alias Prima.Test.AuthorityFixtures
   alias Sanctum.Test.ConsentFixtures
 
-  @reference "catalyst:local.markets"
-  @pinned "catalyst:local.markets:1.0.0"
+  @reference "r:local.markets"
+  @pinned "r:local.markets:1.0.0"
   @profile_id "prof_feeds"
+  # The shape of the bound function's result.
+  @price %{
+    "type" => "object",
+    "fields" => %{"price" => %{"type" => "number"}},
+    "required" => ["price"]
+  }
   @vectors_path Path.expand("../../../../tests/fixtures/feed.json", __DIR__)
   @external_resource @vectors_path
 
@@ -107,7 +113,7 @@ defmodule Opus.FeedsTest do
       assert {:ok, %{feed_fire_seq: 1, feed_result_seq: 1, run_count: 1} = row} =
                CronSchedule.get_feed(actor, feed.id)
 
-      # The result is the data of the run's 2xx envelope.
+      # The result is the run's output, as the run answered it.
       assert {:ok, %{"price" => 42.5}} == Prima.Json.decode(row.feed_result)
       assert %DateTime{} = row.feed_result_at
       # The claim moved the cursor along the feed's cron.
@@ -118,8 +124,8 @@ defmodule Opus.FeedsTest do
 
       assert id == feed.id
 
-      # The run is the binding's operation and arguments, under its pinned
-      # version, as a scheduled fire.
+      # The run is the binding's call, its function and arguments, under its
+      # pinned version, as a scheduled fire.
       assert Enum.any?(ScriptedWorker.calls(), &(&1.input == Prima.Feed.input(binding)))
       [%{execution_id: execution_id}] = occurrences(actor, feed.id)
 
@@ -175,6 +181,12 @@ defmodule Opus.FeedsTest do
                 error_count: 1
               }} = CronSchedule.get_feed(actor, feed.id)
 
+      # The run itself completed: the refusal is the feed's.
+      [%{execution_id: execution_id}] = occurrences(actor, feed.id)
+
+      assert [%{status: "completed"}] =
+               Arca.Repo.all(from(e in Arca.Schemas.Execution, where: e.id == ^execution_id))
+
       assert {:invalid_argument, sentence} = reason
       assert sentence =~ ~s(type at "/price")
       refute inspect(reason) =~ "a secret quote"
@@ -183,12 +195,11 @@ defmodule Opus.FeedsTest do
       refute log =~ "a secret quote"
     end
 
-    test "an error envelope fails its run, as any component's error does, and writes no result",
+    test "a failed run fails its occurrence, as any run's failure does, and writes no result",
          %{actor: actor} do
-      # A fire runs with a schedule's options, so the execution layer
-      # (`Opus.Close`) fails a run whose output holds `error` before the
-      # feed's acceptance sees it: the run's failure is the occurrence's.
-      script!([{:refuse, %{"type" => "rate_limited", "message" => "slow down"}}])
+      # A run that fails has no result for the feed's acceptance to see: the
+      # run's failure is the occurrence's.
+      script!([{:error, "slow down"}])
       watch_outcomes(actor)
       {:ok, feed} = bind(actor, feed_binding("btc"))
 
@@ -211,59 +222,6 @@ defmodule Opus.FeedsTest do
 
       assert_receive {:schedule_outcome, [:cyfr, :schedules, :failed], %{reason: reason}}, 10_000
       refute match?({:invalid_argument, "feed result refused" <> _}, reason)
-    end
-
-    # The `"error"` reason is named by its sentence, never by its code.
-    for {label, output, named} <- [
-          {"a non-2xx data envelope", %{"status" => 503, "data" => %{"price" => "a secret"}},
-           "the operation answered an error, or no envelope (status 503)"},
-          {"an envelope with a key besides status and data",
-           %{"status" => 200, "data" => %{"price" => 1}, "note" => "a secret"},
-           "the operation answered an error, or no envelope (status 200)"},
-          {"an output that is no envelope", %{"price" => 1, "note" => "a secret"},
-           "the operation answered an error, or no envelope"}
-        ] do
-      test "#{label} completes its run and is refused as the occurrence's error, by status only",
-           %{actor: actor} do
-        script!([{:output, unquote(Macro.escape(output))}])
-        watch_outcomes(actor)
-        {:ok, feed} = bind(actor, feed_binding("btc"))
-
-        # The refusal is logged, then announced, after the occurrence's end
-        # committed: the capture holds until the announcement.
-        {reason, log} =
-          with_log(fn ->
-            scheduler!()
-            wait_until(fn -> match?([%{state: "failed"}], occurrences(actor, feed.id)) end)
-
-            assert_receive {:schedule_outcome, [:cyfr, :schedules, :failed], %{reason: reason}},
-                           10_000
-
-            reason
-          end)
-
-        assert {:ok,
-                %{
-                  feed_fire_seq: 1,
-                  feed_result_seq: 0,
-                  feed_result: nil,
-                  run_count: 0,
-                  error_count: 1
-                }} = CronSchedule.get_feed(actor, feed.id)
-
-        # The run itself completed: the refusal is the feed's.
-        [%{execution_id: execution_id}] = occurrences(actor, feed.id)
-
-        assert [%{status: "completed"}] =
-                 Arca.Repo.all(from(e in Arca.Schemas.Execution, where: e.id == ^execution_id))
-
-        assert {:invalid_argument, "feed result refused: " <> named} = reason
-        assert named == unquote(named)
-        refute inspect(reason) =~ "a secret"
-
-        assert log =~ "feed result refused: " <> unquote(named)
-        refute log =~ "a secret"
-      end
     end
 
     test "an earlier-started result never replaces a later one", %{ctx: ctx, actor: actor} do
@@ -686,17 +644,18 @@ defmodule Opus.FeedsTest do
       {:ok, feed} = bind(actor, feed_binding("btc"))
       {:ok, slot} = Arca.ControlPlane.member_slot()
       {:ok, seq} = CronSchedule.claim_feed_seq(actor, feed.id)
-      # The bound is the data's, not the envelope's.
+      # The bound is the result's.
       pad = String.duplicate("x", Prima.Feed.result_max_bytes())
-      oversized = envelope(%{"price" => 1, "pad" => pad})
+      oversized = %{"price" => 1, "pad" => pad}
 
+      # A binary is a JSON string result, never text to decode, and a
+      # number a number: each is held to the shape as it is.
       for {output, refusal} <- [
-            {~s({"status":200,"data":{"price":"high"}}), %{path: "/price", reason: "type"}},
-            {envelope(%{"price" => 1, "extra" => true}),
-             %{path: "/extra", reason: "unknown_field"}},
-            {envelope(%{}), %{path: "/price", reason: "required"}},
-            {"not json", %{path: "", reason: "json"}},
-            {42, %{path: "", reason: "json"}},
+            {%{"price" => "high"}, %{path: "/price", reason: "type"}},
+            {%{"price" => 1, "extra" => true}, %{path: "/extra", reason: "unknown_field"}},
+            {%{}, %{path: "/price", reason: "required"}},
+            {"not json", %{path: "", reason: "type"}},
+            {42, %{path: "", reason: "type"}},
             {answer({1, 2}), %{path: "", reason: "json"}},
             {oversized, %{path: "", reason: "size"}}
           ] do
@@ -709,57 +668,42 @@ defmodule Opus.FeedsTest do
       # A seq nobody claimed is refused as it is, and writes nothing.
       assert {:error, :unclaimed} = Feeds.accept(ctx, feed.id, seq + 1, answer(1), slot)
 
-      # JSON text and a decoded value are the same output, and the result
-      # is its envelope's data.
+      # The result is the output as the run answered it.
       assert {:ok, %{"revision" => ^seq, "result" => %{"price" => 3}}} =
-               Feeds.accept(ctx, feed.id, seq, ~s({"status":201,"data":{"price":3}}), slot)
+               Feeds.accept(ctx, feed.id, seq, answer(3), slot)
 
       assert {:ok, %{result: %{"price" => 3}, feed_result_seq: ^seq}} = listed(ctx, feed.id)
       assert {:error, :stale} = Feeds.accept(ctx, feed.id, seq, answer(4), slot)
     end
 
-    test "an output that is not a 2xx envelope is refused as an error, named only by its status",
+    test "a result is kept as answered: one shaped like an envelope is held to the shape",
          %{ctx: ctx, actor: actor} do
       {:ok, feed} = bind(actor, feed_binding("btc"))
       {:ok, slot} = Arca.ControlPlane.member_slot()
       {:ok, seq} = CronSchedule.claim_feed_seq(actor, feed.id)
-      error = %{"type" => "rate_limited", "message" => "a secret refusal"}
 
-      for {output, refusal} <- [
-            # A status outside 2xx, with data or with an error.
-            {%{"status" => 503, "data" => %{"price" => 1}}, error_refusal(503)},
-            {%{"status" => 199, "data" => %{"price" => 1}}, error_refusal(199)},
-            {%{"status" => 300, "data" => %{"price" => 1}}, error_refusal(300)},
-            {%{"status" => 429, "error" => error}, error_refusal(429)},
-            # An error envelope, whatever its status, or with none.
-            {%{"error" => error}, error_refusal()},
-            {%{"status" => 200, "error" => error}, error_refusal(200)},
-            # An envelope with a key besides `status` and `data`.
-            {Map.put(answer(1), "note", "a secret note"), error_refusal(200)},
-            {Map.put(answer(1), "error", error), error_refusal(200)},
-            # No envelope at all: the data alone, a scalar, a list, a
-            # status that is not an integer, or one with no data.
-            {%{"price" => 1}, error_refusal()},
-            {~s("a secret string"), error_refusal()},
-            {~s(42), error_refusal()},
-            {[answer(1)], error_refusal()},
-            {%{"status" => "200", "data" => %{"price" => 1}}, error_refusal()},
-            {%{"status" => 200.0, "data" => %{"price" => 1}}, error_refusal()},
-            {%{"status" => 200}, error_refusal(200)},
-            {%{}, error_refusal()}
+      # Nothing unwraps a result: an object of `status` and `data` is a
+      # result like any other, refused by the shape alone, whatever its
+      # status.
+      for output <- [
+            %{"status" => 503, "data" => %{"price" => 1}},
+            %{"status" => 200, "data" => %{"price" => 1}}
           ] do
-        assert {:error, {:refused, ^refusal}} = Feeds.accept(ctx, feed.id, seq, output, slot),
-               "#{inspect(output)} was not refused as #{inspect(refusal)}"
+        assert {:error, {:refused, %{path: "/data", reason: "unknown_field"}}} =
+                 Feeds.accept(ctx, feed.id, seq, output, slot),
+               "#{inspect(output)} was not refused by its shape"
       end
 
       assert {:ok, %{feed_result_seq: 0, feed_result: nil, feed_result_at: nil}} =
                CronSchedule.get_feed(actor, feed.id)
 
-      # 200 and 299 bound the range.
-      assert {:ok, _envelope} =
-               Feeds.accept(ctx, feed.id, seq, envelope(%{"price" => 2}, 299), slot)
-
-      assert {:ok, %{result: %{"price" => 2}}} = listed(ctx, feed.id)
+      # Under a shape that takes any JSON, the same object is the result,
+      # kept whole.
+      kept = %{"status" => 503, "data" => %{"price" => 1}}
+      {:ok, whole} = bind(actor, feed_binding("whole", %{"type" => "json"}))
+      {:ok, 1} = CronSchedule.claim_feed_seq(actor, whole.id)
+      assert {:ok, %{"result" => ^kept}} = Feeds.accept(ctx, whole.id, 1, kept, slot)
+      assert {:ok, %{result: ^kept}} = listed(ctx, whole.id)
     end
 
     test "a stale member writes no result", %{ctx: ctx, actor: actor} do
@@ -899,27 +843,26 @@ defmodule Opus.FeedsTest do
   end
 
   describe "the outputs of tests/fixtures/feed.json" do
-    test "every row answers as it states, given as JSON text and as the decoded value", %{
+    test "every row answers as it states, its output given as the run's result", %{
       ctx: ctx,
       actor: actor
     } do
       %{"bindings" => %{"valid" => bindings}, "outputs" => %{"binding" => index, "rows" => rows}} =
         @vectors_path |> File.read!() |> Jason.decode!()
 
-      # The section holds what it is said to: an accepted 2xx envelope, and
-      # refusals both naming a status and naming none.
+      # The section holds what it is said to: an accepted result and a
+      # refused one.
       assert Enum.any?(rows, &Map.has_key?(&1, "accepted"))
-      assert Enum.any?(rows, &match?(%{"refused" => %{"reason" => "error", "status" => _}}, &1))
-      assert Enum.any?(rows, &(&1["refused"] == %{"path" => "", "reason" => "error"}))
+      assert Enum.any?(rows, &Map.has_key?(&1, "refused"))
 
       {:ok, binding} = Prima.Feed.Binding.validate(Enum.at(bindings, index)["binding"])
       {:ok, feed} = bind(actor, binding)
       {:ok, slot} = Arca.ControlPlane.member_slot()
 
-      for %{"why" => why, "output" => output} = row <- rows, given <- given_forms(output) do
+      for %{"why" => why, "output" => output} = row <- rows do
         {:ok, seq} = CronSchedule.claim_feed_seq(actor, feed.id)
         {:ok, before} = CronSchedule.get_feed(actor, feed.id)
-        answer = Feeds.accept(ctx, feed.id, seq, given, slot)
+        answer = Feeds.accept(ctx, feed.id, seq, output, slot)
 
         case row do
           %{"accepted" => data} ->
@@ -1052,11 +995,15 @@ defmodule Opus.FeedsTest do
 
   defp consented!(ctx) do
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-        name: "markets",
-        version: "1.0.0",
-        type: "catalyst"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "markets",
+          version: "1.0.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     profile = %{
       id: @profile_id,
@@ -1090,62 +1037,40 @@ defmodule Opus.FeedsTest do
       })
   end
 
-  defp feed_binding(name) do
+  defp feed_binding(name, result_shape \\ @price) do
     {:ok, binding} =
       Prima.Feed.Binding.validate(%{
         "name" => name,
         "label" => "Feed #{name}",
         "reference" => @reference,
-        "operation" => "quote",
+        "function" => "api#quote",
         "args" => %{"symbol" => String.upcase(name)},
         "interval_minutes" => 5,
-        # The data of the run's 2xx envelope.
-        "result_shape" => %{
-          "type" => "object",
-          "fields" => %{"price" => %{"type" => "number"}},
-          "required" => ["price"]
-        },
+        "result_shape" => result_shape,
         "actions" => [%{"name" => "refresh", "label" => "Refresh", "kind" => "refresh"}]
       })
 
     binding
   end
 
-  # A run's answer of `price`: the envelope a scripted run completes with.
-  defp answer(price), do: envelope(%{"price" => price})
+  # A run's answer of `price`: the result a scripted run completes with.
+  defp answer(price), do: %{"price" => price}
 
-  defp envelope(data, status \\ 200), do: %{"status" => status, "data" => data}
+  defp vector_refusal(%{"path" => path, "reason" => reason}), do: %{path: path, reason: reason}
 
-  # A vector row's output as a run hands it over, its JSON text, and an
-  # object or a list also as the decoded value `accept/5` takes as it is.
-  defp given_forms(output) do
-    {:ok, text} = Prima.Json.encode(output)
-    if is_map(output) or is_list(output), do: [text, output], else: [text]
-  end
-
-  defp vector_refusal(%{"path" => path, "reason" => reason} = refused) do
-    case refused do
-      %{"status" => status} -> %{path: path, reason: reason, status: status}
-      _none -> %{path: path, reason: reason}
-    end
-  end
-
-  # Outputs each refused for its own bytes when slot and seq hold: not
-  # JSON, no 2xx envelope, past the bound, outside the shape.
+  # Outputs each refused for its own bytes when slot and seq hold: past
+  # the bound, outside the shape, a string or an object shaped like an
+  # envelope among them.
   defp invalid_outputs do
     pad = String.duplicate("x", Prima.Feed.result_max_bytes())
 
     [
       "not json",
       %{"status" => 503, "data" => %{"price" => 1}},
-      %{"price" => 1},
-      envelope(%{"price" => 1, "pad" => pad}),
-      envelope(%{"price" => "high"})
+      %{"price" => 1, "pad" => pad},
+      %{"price" => "high"}
     ]
   end
-
-  defp error_refusal, do: %{path: "", reason: "error"}
-  defp error_refusal(status), do: %{path: "", reason: "error", status: status}
 
   defp bind(actor, binding, cap \\ 1_000) do
     CronSchedule.create_feed(actor, %{
@@ -1166,6 +1091,8 @@ defmodule Opus.FeedsTest do
         reference: @pinned,
         resolved_reference: @pinned,
         profile_id: @profile_id,
+        # A reagent's schedule holds its call as its input.
+        input: ~s({"function":"api#quote","args":{}}),
         next_run_at: DateTime.add(DateTime.utc_now(), -5, :second),
         cap: 1_000
       })
@@ -1179,7 +1106,8 @@ defmodule Opus.FeedsTest do
       "profile_id" => @profile_id,
       "name" => name,
       "cron_expression" => "0 * * * *",
-      "reference" => @pinned
+      "reference" => @pinned,
+      "input" => %{"function" => "api#quote", "args" => %{}}
     }
   end
 
@@ -1312,7 +1240,7 @@ defmodule Opus.FeedsRaceTest do
 
           CronSchedule.create_feed(actor, %{
             binding: feed_binding(name),
-            resolved_reference: "catalyst:local.markets:1.0.0",
+            resolved_reference: "r:local.markets:1.0.0",
             profile_id: "prof_race",
             cap: cap
           })
@@ -1352,8 +1280,8 @@ defmodule Opus.FeedsRaceTest do
       Prima.Feed.Binding.validate(%{
         "name" => name,
         "label" => "Feed #{name}",
-        "reference" => "catalyst:local.markets",
-        "operation" => "quote",
+        "reference" => "r:local.markets",
+        "function" => "api#quote",
         "args" => %{},
         "interval_minutes" => 5,
         "result_shape" => %{"type" => "json"},

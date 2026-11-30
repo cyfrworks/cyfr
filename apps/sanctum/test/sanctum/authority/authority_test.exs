@@ -6,8 +6,8 @@ defmodule Sanctum.AuthorityTest do
   alias Prima.Authority
   alias Prima.Authority.Blob
 
-  @formula "formula:local.daily-report"
-  @catalyst "catalyst:supabase.com.database"
+  @formula "r:local.daily-report"
+  @catalyst "r:supabase.com.database"
 
   defp limits_map(overrides \\ %{}) do
     Map.merge(

@@ -25,7 +25,7 @@ defmodule Sanctum.Providers.OAuth do
     alias Prima.{Arg, Operation}
     # External only, like every other credential write (key.create,
     # vault.create, webhook.create). This one writes the operator's
-    # OAuth *client* secret, so a component reaching it from inside
+    # OAuth *client* secret, so a reagent reaching it from inside
     # the sandbox would be the widest of the set, not the narrowest.
     #
     # The mutations are interactive for the same reason `vault.*` is:

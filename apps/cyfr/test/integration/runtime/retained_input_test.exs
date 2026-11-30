@@ -5,8 +5,8 @@ defmodule Cyfr.RetainedInputTest do
   @moduledoc """
   A child run's `retained_input` rides the real path — `Opus`,
   admission, the worker service's runner, the record — to the payload
-  store: the catalyst receives the input as sent, the store keeps the
-  retained form, and the row's hash describes what was sent.
+  store: the brain's reagent receives the call as sent, the store keeps
+  the retained call, and the row's hash describes what was sent.
   """
 
   use ExUnit.Case, async: false
@@ -14,6 +14,8 @@ defmodule Cyfr.RetainedInputTest do
   alias Sanctum.Consent.{Bootstrap}
 
   @soul "agent:local.aqua"
+  @brain "r:local.openai"
+  @describe "model:chat/chat@1.0.0#describe"
 
   setup tags do
     Arca.Cache.init()
@@ -34,7 +36,7 @@ defmodule Cyfr.RetainedInputTest do
       end
     end)
 
-    Cyfr.Test.SeedBundle.lay!(~w(claude files http))
+    Cyfr.Test.SeedBundle.lay!(~w(openai files http))
 
     ctx = Sanctum.TestContext.local(:prism)
     :ok = Sanctum.TestContext.shipped!(ctx.athanor_id)
@@ -45,52 +47,18 @@ defmodule Cyfr.RetainedInputTest do
     {:ok, ctx: ctx}
   end
 
-  # The soul's edge selects the key bound on claude's own profile; a child
-  # run needs one bound, even for a keyless `describe`.
-  defp bind_claude!(ctx) do
-    {:ok, entry} =
-      Sanctum.TestContext.create_vault(ctx, %{
-        name: "claude key",
-        kind: "api_key",
-        # The provider claude's need names.
-        provider_hint: "anthropic.com",
-        fields: %{"ANTHROPIC_API_KEY" => "sk-test-claude"},
-        # The run reads the key itself, so the entry is disclosed.
-        destination: %{"hosts" => ["api.anthropic.com"]},
-        disclose: true
-      })
-
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: "catalyst:local.claude"})
-
-    decisions = %{
-      ref: "catalyst:local.claude",
-      bindings: [%{need: "api_key", entry_id: entry.id}]
-    }
-
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-    {:ok, _} =
-      Sanctum.Consent.Commit.commit(ctx, %{
-        decisions: decisions,
-        plan_token: plan.plan_token,
-        proof: preview.proof,
-        commit_digest: preview.commit_digest,
-        expected_consent_revision: plan.expected_consent_revision
-      })
-
-    :ok
-  end
-
   test "the store keeps the retained form of a child run's input", %{ctx: ctx} do
-    :ok = bind_claude!(ctx)
+    # The soul's edge selects the key bound on the brain's own profile; a
+    # child run needs one bound, even for a `describe` that reads no key.
+    Sanctum.Test.ConsentFixtures.bind_key!(ctx, @brain, %{"OPENAI_API_KEY" => "sk-test-openai"})
     {:ok, authority} = Opus.authority_for(ctx, :default, @soul)
     id = Prima.UUID7.execution_id()
 
-    sent = %{"operation" => "describe", "params" => %{"marker" => "SENT-ONLY"}}
-    kept = %{"operation" => "describe", "params" => %{}}
+    sent = %{"function" => @describe, "args" => %{"model" => "SENT-ONLY"}}
+    kept = %{"function" => @describe, "args" => %{}}
 
     assert {:ok, _} =
-             Opus.run_child(authority, "catalyst:local.claude", nil, sent,
+             Opus.run_child(authority, @brain, nil, sent,
                ctx: Sanctum.Context.enter_guest(ctx),
                execution_id: id,
                parent_execution_id: Cyfr.Test.AttemptFixtures.lineage!(ctx).parent_execution_id,

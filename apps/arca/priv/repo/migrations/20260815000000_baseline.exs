@@ -54,7 +54,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     server()
     cell()
     platform_settings()
-    components()
+    entries()
     storage_units()
     storage_projections()
     fenced_publication()
@@ -889,7 +889,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     create table(:rate_windows, primary_key: false) do
       add :id, :string, primary_key: true, null: false
       add :athanor_id, :string, null: false
-      # The bucket within the athanor: a component reference, or a platform
+      # The bucket within the athanor: an entry's reference, or a platform
       # bucket's name.
       add :bucket, :string, null: false
       # The current window's start on database time, and the width the
@@ -910,15 +910,19 @@ defmodule Arca.Repo.Migrations.Baseline do
   end
 
   # ==========================================================================
-  # Components and builds
+  # Entries and builds
   # ==========================================================================
 
-  defp components do
-    create table(:components, primary_key: false) do
+  # An entry of the Compendium, keyed by its publisher, kind, name and
+  # version: the kind is its letter (`Prima.ComponentRef.kinds/0`), `r` a
+  # reagent and `t` a tincture, so a reagent and a tincture may share a
+  # name.
+  defp entries do
+    create table(:entries, primary_key: false) do
       add :id, :string, primary_key: true, null: false
       add :name, :string, null: false
       add :version, :string, null: false
-      add :component_type, :string, null: false
+      add :kind, :string, null: false
       # Use text columns for values that may exceed 255 characters.
       add :description, :text
       add :tags, :text
@@ -927,6 +931,11 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :digest, :string, null: false
       add :size, :integer
       add :exports, :text
+      # A reagent's functions document (`Prima.JsonForm`'s form) and the
+      # JSON list of its top-level import names (`Prima.Wasm`'s
+      # `imports`), as JSON text; null for a tincture.
+      add :functions, :text
+      add :imports, :text
       add :publisher_id, :string
       add :publisher, :string, null: false, default: "local"
       add :source, :string, null: false, default: "published"
@@ -942,16 +951,16 @@ defmodule Arca.Repo.Migrations.Baseline do
       timestamps(type: :utc_datetime_usec)
     end
 
-    create index(:components, [:name])
-    create index(:components, [:component_type])
-    create index(:components, [:publisher])
-    create index(:components, [:source])
-    create index(:components, [:digest])
+    create index(:entries, [:name])
+    create index(:entries, [:kind])
+    create index(:entries, [:publisher])
+    create index(:entries, [:source])
+    create index(:entries, [:digest])
 
-    create unique_index(:components, [:athanor_id, :publisher, :name, :version, :component_type])
+    create unique_index(:entries, [:athanor_id, :publisher, :kind, :name, :version])
 
     # Build status as rows; the artifacts are blobs under the athanor's
-    # components/ tree.
+    # entries/ tree.
     create table(:build_records, primary_key: false) do
       add :id, :string, primary_key: true, null: false
       add :athanor_id, :string, null: false
@@ -971,7 +980,7 @@ defmodule Arca.Repo.Migrations.Baseline do
   # Storage units
   # ==========================================================================
 
-  # A unit under a seeded root — a component version directory, an aqua
+  # A unit under a seeded root — an entry's version directory, an aqua
   # agent or skill (`Arca.Storage.UnitLocator`) — is published by a row:
   # the pointer names the committed, immutable revision readers see, and
   # the journal records every commit. A complete object set under the
@@ -1187,7 +1196,9 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :kind, :string, null: false
       add :revision_digest, :string, null: false
       add :capability_digest, :string, null: false
-      add :catalyst_ref, :string
+      # The reagent release a brain that is a reagent names, by its
+      # reference.
+      add :brain_ref, :string
       # The program row a brain that is a program names, the other way an
       # agent names its brain: exactly one of the two is set.
       add :program, :string
@@ -1240,8 +1251,10 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :reference, :string, null: false
       add :input_hash, :string
       add :user_id, :string, null: false
-      add :component_type, :string, default: "reagent"
       add :component_digest, :string
+      # The canonical name of the function a reagent's run calls
+      # (`Prima.Call`); null for a turn or a tool call.
+      add :function, :string
       add :started_at, :utc_datetime_usec, null: false
       add :completed_at, :utc_datetime_usec
       add :duration_ms, :integer
@@ -1277,8 +1290,8 @@ defmodule Arca.Repo.Migrations.Baseline do
       # The turn an execution belongs to, and the schedule that fired it.
       add :turn_id, :string
       add :schedule_id, :string
-      # component | turn | tool_call
-      add :kind, :string, null: false, default: "component"
+      # reagent | turn | tool_call
+      add :kind, :string, null: false, default: "reagent"
       # The attempt that currently owns the row (`execution_attempts`).
       add :current_attempt, :string
       # The durable event counter, allocated in the writer's transaction.
@@ -1389,7 +1402,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :state, :string, null: false, check: if(sqlite?, do: attempt_state)
       add :outcome, :string, check: if(sqlite?, do: attempt_outcome)
       add :started_at, :utc_datetime_usec, null: false
-      add :running_since, :utc_datetime_usec
       add :ended_at, :utc_datetime_usec
       add :ended_by, :string, check: if(sqlite?, do: attempt_ended_by)
     end
@@ -1584,16 +1596,16 @@ defmodule Arca.Repo.Migrations.Baseline do
   end
 
   # ==========================================================================
-  # Component questions
+  # Reagent questions
   # ==========================================================================
 
-  # A run's ask before an action its component declares (`Arca.Questions`,
+  # A run's ask before an action its reagent declares (`Arca.Questions`,
   # read by `Sanctum.Questions` alone): one row per admitted ask, keyed by
   # the attempt and the ask's number in the run, written with its first
   # state and ended by the write that ends its run. Its key to the run is
   # the attempts' own, so a run's questions go with it. A standing answer
-  # is a person's answer that stands for one action of one component,
-  # named by its publisher and name, for one caller's text or `any`.
+  # is a person's answer that stands for one action of one entry, named
+  # by its publisher, kind and name, for one caller's text or `any`.
   defp questions do
     sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
 
@@ -1621,12 +1633,12 @@ defmodule Arca.Repo.Migrations.Baseline do
       # SHA-256 of the request before masking, lowercase hexadecimal: a
       # retry under the same key with other content is refused by it.
       add :request_digest, :string, null: false
-      add :component_ref, :text, null: false
+      add :reagent_ref, :text, null: false
       # The registry's spelling, `sha256:<hexadecimal>`, kept verbatim.
       add :release_digest, :string, null: false
       add :action, :string, null: false
       add :title, :string, null: false
-      # The component's words, masked of the run's credentials.
+      # The reagent's words, masked of the run's credentials.
       add :summary, :text, null: false
       add :operation, :text, null: false
       add :masked, :boolean, null: false
@@ -1648,7 +1660,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     create index(:questions, [:athanor_id, :user_id, :state])
     create index(:questions, [:execution_id])
 
-    # The identity is the athanor, person, component, action and caller;
+    # The identity is the athanor, person, entry, action and caller;
     # `caller` is `any` for every caller, never null, so the key holds on
     # both adapters. Named, since Ecto's default name passes Postgres's 63
     # bytes; `Arca.Questions` declares the constraint under both spellings.
@@ -1657,6 +1669,9 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :athanor_id, :string, null: false
       add :user_id, :string, null: false
       add :publisher, :string, null: false
+      # The entry's kind, its letter: an answer given for `r:alice.x`
+      # never answers `t:alice.x`.
+      add :kind, :string, null: false
       add :name, :string, null: false
       add :action, :string, null: false
       add :declaration_digest, :string, null: false
@@ -1673,11 +1688,11 @@ defmodule Arca.Repo.Migrations.Baseline do
 
     create unique_index(
              :question_answers,
-             [:athanor_id, :user_id, :publisher, :name, :action, :caller],
+             [:athanor_id, :user_id, :publisher, :kind, :name, :action, :caller],
              name: :question_answers_identity_index
            )
 
-    create index(:question_answers, [:athanor_id, :publisher, :name])
+    create index(:question_answers, [:athanor_id, :publisher, :kind, :name])
   end
 
   # ==========================================================================
@@ -1722,8 +1737,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :user_id, :string, null: false
       add :timestamp, :utc_datetime_usec, null: false
       add :event_type, :string, null: false
-      add :component_ref, :string
-      add :component_type, :string
+      add :entry_ref, :string
       add :decision, :string
       add :host_policy_snapshot, :text
       add :decision_reason, :text
@@ -1822,7 +1836,7 @@ defmodule Arca.Repo.Migrations.Baseline do
     profile_status = known("profiles_status_known", "status", ~w(active needs_consent revoked))
 
     # Who revoked a profile (`Arca.Schemas.Profile.revocation_causes/0`):
-    # its person, or the removal of its component's last version. A revoked
+    # its person, or the removal of its entry's last version. A revoked
     # row names one, and a row in any other status names none. NULL IN (...)
     # is NULL, which a CHECK passes, so a revoked row's cause is required
     # explicitly.
@@ -2254,7 +2268,10 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :target_ref, :string, null: false
       add :secret_encrypted, :binary, null: false
       add :signature_header, :string, null: false, default: "x-cyfr-signature"
-      add :input_template, :text, null: false, default: "{}"
+      # The canonical name of the target's function a delivery calls, and
+      # the JSON object of its arguments.
+      add :function, :string, null: false
+      add :args_template, :text, null: false, default: "{}"
       add :description, :text
       add :enabled, :boolean, null: false, default: true
       add :rate_limit, :string
@@ -2341,7 +2358,7 @@ defmodule Arca.Repo.Migrations.Baseline do
           "AND (catch_up_left = 0 OR catch_up_until IS NOT NULL)"
     }
 
-    # A schedule fires a component under the profile it binds, or holds a
+    # A schedule fires a reagent under the profile it binds, or holds a
     # line for Aqua (`agent:local.aqua`), whose turn runs under Aqua's own
     # consent and binds none. A feed always binds one.
     profile_bound = %{
@@ -2360,7 +2377,7 @@ defmodule Arca.Repo.Migrations.Baseline do
 
     sqlite? = repo().__adapter__() == Ecto.Adapters.SQLite3
 
-    # A feed (`kind = 'feed'`) is a schedule of one component operation whose
+    # A feed (`kind = 'feed'`) is a schedule of one reagent function whose
     # row id is its binding id: `feed_spec` is the binding's JSON text,
     # `feed_fire_seq` the last seq a run claimed, and `feed_result` the
     # accepted result's JSON text, written at `feed_result_at` by the run
@@ -2818,8 +2835,9 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :agent_capability_digest, :string
       add :budget_id, :string
       add :model, :string
-      # The exact catalyst release the turn runs on, pinned at its first build.
-      add :catalyst_ref, :string
+      # The exact brain release the turn runs on, a reagent's reference,
+      # pinned at its first build.
+      add :brain_ref, :string
       # The brain's own grant its model calls run under, pinned with the
       # release: the profile and its consent at the pin.
       add :brain_profile_id, :string
@@ -2829,7 +2847,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :options, :text
       # The consumption boundary: the transcript a turn reads.
       add :window_upto_seq, :integer
-      add :active_ms, :integer, null: false, default: 0
       add :paused_at, :utc_datetime_usec
       # launch
       add :paused_reason, :string

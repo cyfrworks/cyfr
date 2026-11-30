@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors pinning Prima.Feed, read by apps/prima/test/prima/feed_test.exs. Every row is plain JSON. Every valid binding reads and writes back as its `json`, its result shape normalized; every invalid binding is refused at `path`, an RFC 6901 pointer into it, for `reason`, one of `reasons`. `inputs` are the component inputs a binding (by index) or its run action (by index) runs with, a run action that names a `pick` with the value a press picked (the row's `pick`) set as the argument it names, and `crons` each interval's cron expression. Each binding's `results` pass or are refused at `path` for `reason`. Each envelope is the stream payload for its binding id, binding, revision, time and result: it names the binding and the feed and never the operation, args, reference or interval. A binding's args and a result are bounded by the bytes of their JSON text: `args_max_bytes` and `result_max_bytes`. `bounds` pins the byte bounds on the binding at index `binding`, each row stating `bytes`, the length of its value's Prima.Json text: a result of `result_max_bytes` is accepted and one of a byte more is refused at `path` for `reason`, `size`, even when the value also breaks the shape, whose own refusal `shape_refusal` names; args of `args_max_bytes` are accepted and one byte more is refused `size` at `/args`. `outputs` pins what a feed keeps of a run's output (`Opus.Feeds.accept/5`), read by apps/cyfr/test/opus/feeds_test.exs, which hands each row's `output` to a feed bound to the binding at index `binding`, as its JSON text and, for an object or a list, also as the decoded value. A run's output, whatever the component's kind, is an envelope: an object of exactly `status`, an integer, and `data`, or an object holding `error`. The result is the `data` of an envelope whose `status` is 200 to 299, kept as `accepted` once the binding's result shape holds, and data outside that shape is refused at `path`, a pointer into the data, for `reason`. Every other output is refused at the root for `error`, naming the output's `status` when it carries an integer one and nothing else of it.",
+  "comment": "The vectors pinning Prima.Feed, read by apps/prima/test/prima/feed_test.exs. Every row is plain JSON. Every valid binding reads and writes back as its `json`, its result shape normalized; every invalid binding is refused at `path`, an RFC 6901 pointer into it, for `reason`, one of `reasons`. `inputs` are the calls (`Prima.Call`'s document, `{function, args}`) a binding (by index) or its run action (by index) runs with, a run action that names a `pick` with the value a press picked (the row's `pick`) set as the argument it names, and `crons` each interval's cron expression. Each binding's `results` pass or are refused at `path` for `reason`. Each envelope is the stream payload for its binding id, binding, revision, time and result: it names the binding and the feed and never the function, args, reference or interval. A binding's args and a result are bounded by the bytes of their JSON text: `args_max_bytes` and `result_max_bytes`. `bounds` pins the byte bounds on the binding at index `binding`, each row stating `bytes`, the length of its value's Prima.Json text: a result of `result_max_bytes` is accepted and one of a byte more is refused at `path` for `reason`, `size`, even when the value also breaks the shape, whose own refusal `shape_refusal` names; args of `args_max_bytes` are accepted and one byte more is refused `size` at `/args`. `outputs` pins what a feed keeps of a run's output (`Opus.Feeds.accept/5`), read by apps/cyfr/test/opus/feeds_test.exs, which hands each row's `output`, the run's result itself, to a feed bound to the binding at index `binding`. A run's output is the reagent's result, which the feed keeps as `accepted` once the binding's result shape holds; a result outside that shape is refused at `path`, a pointer into it, for `reason`.",
   "intervals": [
     1,
     2,
@@ -31,243 +31,243 @@
     "duplicate": "a value repeated where values are distinct",
     "depth": "a shape deeper than its limit",
     "text": "a label outside its code-point range or with a control character",
-    "reference": "not a canonically spelt, versionless reference to a WebAssembly component",
+    "reference": "not a canonically spelt, versionless reference to a reagent",
     "size": "JSON text longer than its bound",
     "json": "a value Prima.Json.encode/1 cannot write as JSON text"
   },
   "bindings": {
     "valid": [
       {
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
-        "json": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "nullable": false, "fields": {"symbol": {"type": "string", "nullable": false, "max": 16}, "price": {"type": "number", "nullable": false}, "change": {"type": "number", "nullable": true}, "at": {"type": "time", "nullable": false}, "candles": {"type": "list", "nullable": false, "max": 500, "of": {"type": "object", "nullable": false, "fields": {"t": {"type": "time", "nullable": false}, "o": {"type": "number", "nullable": false}, "h": {"type": "number", "nullable": false}, "l": {"type": "number", "nullable": false}, "c": {"type": "number", "nullable": false}}, "required": ["c", "h", "l", "o", "t"]}}}, "required": ["at", "price", "symbol"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]}
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
+        "json": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "nullable": false, "fields": {"symbol": {"type": "string", "nullable": false, "max": 16}, "price": {"type": "number", "nullable": false}, "change": {"type": "number", "nullable": true}, "at": {"type": "time", "nullable": false}, "candles": {"type": "list", "nullable": false, "max": 500, "of": {"type": "object", "nullable": false, "fields": {"t": {"type": "time", "nullable": false}, "o": {"type": "number", "nullable": false}, "h": {"type": "number", "nullable": false}, "l": {"type": "number", "nullable": false}, "c": {"type": "number", "nullable": false}}, "required": ["c", "h", "l", "o", "t"]}}}, "required": ["at", "price", "symbol"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]}
       },
       {
-        "binding": {"name": "lisbon-weather", "label": "Lisbon", "reference": "formula:example.com.weather", "operation": "today", "args": {}, "interval_minutes": 60, "result_shape": {"type": "object", "fields": {"temperature": {"type": "number"}, "summary": {"type": "string", "max": 80}}, "required": ["temperature"]}, "actions": []},
-        "json": {"name": "lisbon-weather", "label": "Lisbon", "reference": "formula:example.com.weather", "operation": "today", "args": {}, "interval_minutes": 60, "result_shape": {"type": "object", "nullable": false, "fields": {"temperature": {"type": "number", "nullable": false}, "summary": {"type": "string", "nullable": false, "max": 80}}, "required": ["temperature"]}, "actions": []}
+        "binding": {"name": "lisbon-weather", "label": "Lisbon", "reference": "r:example.com.weather", "function": "api#today", "args": {}, "interval_minutes": 60, "result_shape": {"type": "object", "fields": {"temperature": {"type": "number"}, "summary": {"type": "string", "max": 80}}, "required": ["temperature"]}, "actions": []},
+        "json": {"name": "lisbon-weather", "label": "Lisbon", "reference": "r:example.com.weather", "function": "api#today", "args": {}, "interval_minutes": 60, "result_shape": {"type": "object", "nullable": false, "fields": {"temperature": {"type": "number", "nullable": false}, "summary": {"type": "string", "nullable": false, "max": 80}}, "required": ["temperature"]}, "actions": []}
       },
       {
-        "binding": {"name": "vpn", "label": "VPN", "reference": "catalyst:local.vpn", "operation": "status", "args": {}, "interval_minutes": 1, "result_shape": {"type": "object", "fields": {"connected": {"type": "boolean"}, "servers": {"type": "list", "max": 32, "of": {"type": "string", "max": 64}}}, "required": ["connected", "servers"]}, "actions": [{"name": "connect", "label": "Connect", "kind": "run", "operation": "connect", "args": {"protocol": "wireguard"}, "pick": "server"}, {"name": "disconnect", "label": "Disconnect", "kind": "run", "operation": "disconnect", "args": {}}]},
-        "json": {"name": "vpn", "label": "VPN", "reference": "catalyst:local.vpn", "operation": "status", "args": {}, "interval_minutes": 1, "result_shape": {"type": "object", "nullable": false, "fields": {"connected": {"type": "boolean", "nullable": false}, "servers": {"type": "list", "nullable": false, "max": 32, "of": {"type": "string", "nullable": false, "max": 64}}}, "required": ["connected", "servers"]}, "actions": [{"name": "connect", "label": "Connect", "kind": "run", "operation": "connect", "args": {"protocol": "wireguard"}, "pick": "server"}, {"name": "disconnect", "label": "Disconnect", "kind": "run", "operation": "disconnect", "args": {}}]}
+        "binding": {"name": "vpn", "label": "VPN", "reference": "r:local.vpn", "function": "api#status", "args": {}, "interval_minutes": 1, "result_shape": {"type": "object", "fields": {"connected": {"type": "boolean"}, "servers": {"type": "list", "max": 32, "of": {"type": "string", "max": 64}}}, "required": ["connected", "servers"]}, "actions": [{"name": "connect", "label": "Connect", "kind": "run", "function": "api#connect", "args": {"protocol": "wireguard"}, "pick": "server"}, {"name": "disconnect", "label": "Disconnect", "kind": "run", "function": "api#disconnect", "args": {}}]},
+        "json": {"name": "vpn", "label": "VPN", "reference": "r:local.vpn", "function": "api#status", "args": {}, "interval_minutes": 1, "result_shape": {"type": "object", "nullable": false, "fields": {"connected": {"type": "boolean", "nullable": false}, "servers": {"type": "list", "nullable": false, "max": 32, "of": {"type": "string", "nullable": false, "max": 64}}}, "required": ["connected", "servers"]}, "actions": [{"name": "connect", "label": "Connect", "kind": "run", "function": "api#connect", "args": {"protocol": "wireguard"}, "pick": "server"}, {"name": "disconnect", "label": "Disconnect", "kind": "run", "function": "api#disconnect", "args": {}}]}
       },
       {
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "reagent:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
-        "json": {"name": "btc", "label": "Bitcoin", "reference": "reagent:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "nullable": false, "fields": {"symbol": {"type": "string", "nullable": false, "max": 16}, "price": {"type": "number", "nullable": false}, "change": {"type": "number", "nullable": true}, "at": {"type": "time", "nullable": false}, "candles": {"type": "list", "nullable": false, "max": 500, "of": {"type": "object", "nullable": false, "fields": {"t": {"type": "time", "nullable": false}, "o": {"type": "number", "nullable": false}, "h": {"type": "number", "nullable": false}, "l": {"type": "number", "nullable": false}, "c": {"type": "number", "nullable": false}}, "required": ["c", "h", "l", "o", "t"]}}}, "required": ["at", "price", "symbol"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]}
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
+        "json": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "nullable": false, "fields": {"symbol": {"type": "string", "nullable": false, "max": 16}, "price": {"type": "number", "nullable": false}, "change": {"type": "number", "nullable": true}, "at": {"type": "time", "nullable": false}, "candles": {"type": "list", "nullable": false, "max": 500, "of": {"type": "object", "nullable": false, "fields": {"t": {"type": "time", "nullable": false}, "o": {"type": "number", "nullable": false}, "h": {"type": "number", "nullable": false}, "l": {"type": "number", "nullable": false}, "c": {"type": "number", "nullable": false}}, "required": ["c", "h", "l", "o", "t"]}}}, "required": ["at", "price", "symbol"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]}
       }
     ],
     "invalid": [
       {
         "why": "a binding is an object",
-        "binding": [{"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]}],
+        "binding": [{"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]}],
         "path": "",
         "reason": "type"
       },
       {
         "why": "a binding carries no id: its id is its row's",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}], "id": "feed_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d"},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}], "id": "feed_01a09fee-2e4f-7a5b-9c6d-7e8f9a0b1c2d"},
         "path": "/id",
         "reason": "unknown_key"
       },
       {
         "why": "every field is required",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}},
         "path": "/actions",
         "reason": "required"
       },
       {
         "why": "a name outside the feed-name grammar",
-        "binding": {"name": "BTC", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
+        "binding": {"name": "BTC", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
         "path": "/name",
         "reason": "name"
       },
       {
         "why": "a name beginning with a hyphen",
-        "binding": {"name": "-btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
+        "binding": {"name": "-btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
         "path": "/name",
         "reason": "name"
       },
       {
         "why": "a name past 48 characters",
-        "binding": {"name": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
+        "binding": {"name": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
         "path": "/name",
         "reason": "name"
       },
       {
         "why": "an empty label",
-        "binding": {"name": "btc", "label": "", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
+        "binding": {"name": "btc", "label": "", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
         "path": "/label",
         "reason": "text"
       },
       {
         "why": "a label past 80 code points",
-        "binding": {"name": "btc", "label": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
+        "binding": {"name": "btc", "label": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
         "path": "/label",
         "reason": "text"
       },
       {
         "why": "a label with a control character",
-        "binding": {"name": "btc", "label": "Bit\ncoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
+        "binding": {"name": "btc", "label": "Bit\ncoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
         "path": "/label",
         "reason": "text"
       },
       {
-        "why": "a shorthand reference",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "c:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
+        "why": "a long-form reference",
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "reagent:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
         "path": "/reference",
         "reason": "reference"
       },
       {
         "why": "a padded reference",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": " catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": " r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
         "path": "/reference",
         "reason": "reference"
       },
       {
         "why": "a pinned reference",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets:1.0.0", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets:1.0.0", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
         "path": "/reference",
         "reason": "reference"
       },
       {
         "why": "a tincture cannot be bound",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "tincture:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "t:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
         "path": "/reference",
         "reason": "reference"
       },
       {
-        "why": "an empty operation",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
-        "path": "/operation",
+        "why": "an empty function name",
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
+        "path": "/function",
         "reason": "name"
       },
       {
-        "why": "an operation past 64 code points",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
-        "path": "/operation",
+        "why": "a function name past 512 bytes",
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
+        "path": "/function",
         "reason": "name"
       },
       {
-        "why": "an operation with a control character",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quo\tte", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
-        "path": "/operation",
+        "why": "a function name with a control character",
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "quo\tte", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
+        "path": "/function",
         "reason": "name"
       },
       {
         "why": "args are an object",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": ["BTC"], "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": ["BTC"], "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
         "path": "/args",
         "reason": "type"
       },
       {
         "why": "args past 4096 bytes of JSON text",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"pad": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"pad": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
         "path": "/args",
         "reason": "size"
       },
       {
         "why": "an interval of 7 does not divide an hour",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 7, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 7, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
         "path": "/interval_minutes",
         "reason": "enum"
       },
       {
         "why": "an interval is a whole number",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": "5", "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": "5", "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
         "path": "/interval_minutes",
         "reason": "type"
       },
       {
         "why": "a result shape outside the grammar",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "decimal"}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "decimal"}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}}]},
         "path": "/result_shape/type",
         "reason": "unknown_type"
       },
       {
         "why": "nine actions",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "a0", "label": "Refresh", "kind": "refresh"}, {"name": "a1", "label": "Refresh", "kind": "refresh"}, {"name": "a2", "label": "Refresh", "kind": "refresh"}, {"name": "a3", "label": "Refresh", "kind": "refresh"}, {"name": "a4", "label": "Refresh", "kind": "refresh"}, {"name": "a5", "label": "Refresh", "kind": "refresh"}, {"name": "a6", "label": "Refresh", "kind": "refresh"}, {"name": "a7", "label": "Refresh", "kind": "refresh"}, {"name": "a8", "label": "Refresh", "kind": "refresh"}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "a0", "label": "Refresh", "kind": "refresh"}, {"name": "a1", "label": "Refresh", "kind": "refresh"}, {"name": "a2", "label": "Refresh", "kind": "refresh"}, {"name": "a3", "label": "Refresh", "kind": "refresh"}, {"name": "a4", "label": "Refresh", "kind": "refresh"}, {"name": "a5", "label": "Refresh", "kind": "refresh"}, {"name": "a6", "label": "Refresh", "kind": "refresh"}, {"name": "a7", "label": "Refresh", "kind": "refresh"}, {"name": "a8", "label": "Refresh", "kind": "refresh"}]},
         "path": "/actions",
         "reason": "range"
       },
       {
         "why": "actions are a list",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": {"refresh": {"name": "refresh", "label": "Refresh", "kind": "refresh"}}},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": {"refresh": {"name": "refresh", "label": "Refresh", "kind": "refresh"}}},
         "path": "/actions",
         "reason": "type"
       },
       {
-        "why": "a run action lacking its operation",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "buy", "label": "Buy", "kind": "run", "args": {}}]},
-        "path": "/actions/0/operation",
+        "why": "a run action lacking its function",
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "buy", "label": "Buy", "kind": "run", "args": {}}]},
+        "path": "/actions/0/function",
         "reason": "required"
       },
       {
         "why": "a run action lacking its args",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "buy", "label": "Buy", "kind": "run", "operation": "order"}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "buy", "label": "Buy", "kind": "run", "function": "api#order"}]},
         "path": "/actions/0/args",
         "reason": "required"
       },
       {
         "why": "a run action's args past 4096 bytes",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "buy", "label": "Buy", "kind": "run", "operation": "order", "args": {"pad": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "buy", "label": "Buy", "kind": "run", "function": "api#order", "args": {"pad": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}]},
         "path": "/actions/0/args",
         "reason": "size"
       },
       {
-        "why": "a refresh action carrying an operation",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh", "operation": "quote"}]},
-        "path": "/actions/0/operation",
+        "why": "a refresh action carrying a function",
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh", "function": "api#quote"}]},
+        "path": "/actions/0/function",
         "reason": "unknown_key"
       },
       {
         "why": "a refresh action carrying args",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh", "args": {}}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh", "args": {}}]},
         "path": "/actions/0/args",
         "reason": "unknown_key"
       },
       {
         "why": "a refresh action carrying a pick",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh", "pick": "venue"}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh", "pick": "venue"}]},
         "path": "/actions/0/pick",
         "reason": "unknown_key"
       },
       {
         "why": "a run action's pick an argument its args already hold",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"side": "buy", "size": 0.01}, "pick": "side"}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"side": "buy", "size": 0.01}, "pick": "side"}]},
         "path": "/actions/0/pick",
         "reason": "duplicate"
       },
       {
         "why": "a run action's pick outside the argument grammar",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "buy", "label": "Buy 0.01", "kind": "run", "operation": "order", "args": {"size": 0.01}, "pick": "Side"}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "buy", "label": "Buy 0.01", "kind": "run", "function": "api#order", "args": {"size": 0.01}, "pick": "Side"}]},
         "path": "/actions/0/pick",
         "reason": "name"
       },
       {
         "why": "an action of another kind",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "delete"}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "delete"}]},
         "path": "/actions/0/kind",
         "reason": "enum"
       },
       {
         "why": "an action key no action takes",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh", "confirm": true}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh", "confirm": true}]},
         "path": "/actions/0/confirm",
         "reason": "unknown_key"
       },
       {
         "why": "an action's label past 40 code points",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr", "kind": "refresh"}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr", "kind": "refresh"}]},
         "path": "/actions/0/label",
         "reason": "text"
       },
       {
         "why": "an action's name outside the grammar",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "Refresh", "label": "Refresh", "kind": "refresh"}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "Refresh", "label": "Refresh", "kind": "refresh"}]},
         "path": "/actions/0/name",
         "reason": "name"
       },
       {
         "why": "two actions of one name",
-        "binding": {"name": "btc", "label": "Bitcoin", "reference": "catalyst:local.markets", "operation": "quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "refresh", "label": "Buy", "kind": "run", "operation": "order", "args": {}}]},
+        "binding": {"name": "btc", "label": "Bitcoin", "reference": "r:local.markets", "function": "api#quote", "args": {"symbol": "BTC", "depth": 2.5, "venue": null}, "interval_minutes": 5, "result_shape": {"type": "object", "fields": {"symbol": {"type": "string", "max": 16}, "price": {"type": "number"}, "change": {"type": "number", "nullable": true}, "at": {"type": "time"}, "candles": {"type": "list", "max": 500, "of": {"type": "object", "fields": {"t": {"type": "time"}, "o": {"type": "number"}, "h": {"type": "number"}, "l": {"type": "number"}, "c": {"type": "number"}}, "required": ["t", "o", "h", "l", "c"]}}}, "required": ["symbol", "price", "at"]}, "actions": [{"name": "refresh", "label": "Refresh", "kind": "refresh"}, {"name": "refresh", "label": "Buy", "kind": "run", "function": "api#order", "args": {}}]},
         "path": "/actions/1/name",
         "reason": "duplicate"
       }
@@ -314,8 +314,8 @@
       "why": "a binding's input",
       "binding": 0,
       "input": {
-        "operation": "quote",
-        "params": {"symbol": "BTC", "depth": 2.5, "venue": null}
+        "function": "api#quote",
+        "args": {"symbol": "BTC", "depth": 2.5, "venue": null}
       }
     },
     {
@@ -323,16 +323,16 @@
       "binding": 0,
       "action": 1,
       "input": {
-        "operation": "order",
-        "params": {"side": "buy", "size": 0.01}
+        "function": "api#order",
+        "args": {"side": "buy", "size": 0.01}
       }
     },
     {
       "why": "a binding with no args",
       "binding": 1,
       "input": {
-        "operation": "today",
-        "params": {}
+        "function": "api#today",
+        "args": {}
       }
     },
     {
@@ -341,8 +341,8 @@
       "action": 0,
       "pick": "lisbon",
       "input": {
-        "operation": "connect",
-        "params": {"protocol": "wireguard", "server": "lisbon"}
+        "function": "api#connect",
+        "args": {"protocol": "wireguard", "server": "lisbon"}
       }
     }
   ],
@@ -2050,16 +2050,13 @@
     "binding": 0,
     "rows": [
       {
-        "why": "a 200 envelope: its data is the result",
+        "why": "a result inside its shape is kept",
         "output": {
-          "status": 200,
-          "data": {
-            "symbol": "BTC",
-            "price": 42000.5,
-            "change": -0.75,
-            "at": "2026-10-04T12:00:00Z",
-            "candles": []
-          }
+          "symbol": "BTC",
+          "price": 42000.5,
+          "change": -0.75,
+          "at": "2026-10-04T12:00:00Z",
+          "candles": []
         },
         "accepted": {
           "symbol": "BTC",
@@ -2070,273 +2067,13 @@
         }
       },
       {
-        "why": "a 299 envelope: every 2xx status is a result",
+        "why": "a result outside its shape, refused at the pointer into it",
         "output": {
-          "status": 299,
-          "data": {
-            "symbol": "BTC",
-            "price": 42001.25,
-            "change": -0.75,
-            "at": "2026-10-04T12:00:00Z",
-            "candles": []
-          }
-        },
-        "accepted": {
-          "symbol": "BTC",
-          "price": 42001.25,
-          "change": -0.75,
-          "at": "2026-10-04T12:00:00Z",
-          "candles": []
-        }
-      },
-      {
-        "why": "a 2xx envelope whose data is outside its shape, refused at the pointer into the data",
-        "output": {
-          "status": 200,
-          "data": {
-            "symbol": "BTC"
-          }
+          "symbol": "BTC"
         },
         "refused": {
           "path": "/at",
           "reason": "required"
-        }
-      },
-      {
-        "why": "a non-2xx data envelope",
-        "output": {
-          "status": 503,
-          "data": {
-            "symbol": "BTC",
-            "price": 42000.5,
-            "change": -0.75,
-            "at": "2026-10-04T12:00:00Z",
-            "candles": []
-          }
-        },
-        "refused": {
-          "path": "",
-          "reason": "error",
-          "status": 503
-        }
-      },
-      {
-        "why": "a status below 200",
-        "output": {
-          "status": 199,
-          "data": {
-            "symbol": "BTC",
-            "price": 42000.5,
-            "change": -0.75,
-            "at": "2026-10-04T12:00:00Z",
-            "candles": []
-          }
-        },
-        "refused": {
-          "path": "",
-          "reason": "error",
-          "status": 199
-        }
-      },
-      {
-        "why": "a status of 300",
-        "output": {
-          "status": 300,
-          "data": {
-            "symbol": "BTC",
-            "price": 42000.5,
-            "change": -0.75,
-            "at": "2026-10-04T12:00:00Z",
-            "candles": []
-          }
-        },
-        "refused": {
-          "path": "",
-          "reason": "error",
-          "status": 300
-        }
-      },
-      {
-        "why": "an error envelope with a status",
-        "output": {
-          "status": 429,
-          "error": {
-            "type": "rate_limited",
-            "message": "slow down"
-          }
-        },
-        "refused": {
-          "path": "",
-          "reason": "error",
-          "status": 429
-        }
-      },
-      {
-        "why": "an error envelope without a status",
-        "output": {
-          "error": {
-            "type": "rate_limited",
-            "message": "slow down"
-          }
-        },
-        "refused": {
-          "path": "",
-          "reason": "error"
-        }
-      },
-      {
-        "why": "an error envelope whose status is 2xx",
-        "output": {
-          "status": 200,
-          "error": "boom"
-        },
-        "refused": {
-          "path": "",
-          "reason": "error",
-          "status": 200
-        }
-      },
-      {
-        "why": "a 2xx envelope with a key besides status and data",
-        "output": {
-          "status": 200,
-          "data": {
-            "symbol": "BTC",
-            "price": 42000.5,
-            "change": -0.75,
-            "at": "2026-10-04T12:00:00Z",
-            "candles": []
-          },
-          "note": "kept nowhere"
-        },
-        "refused": {
-          "path": "",
-          "reason": "error",
-          "status": 200
-        }
-      },
-      {
-        "why": "a 2xx envelope that also holds an error",
-        "output": {
-          "status": 200,
-          "data": {
-            "symbol": "BTC",
-            "price": 42000.5,
-            "change": -0.75,
-            "at": "2026-10-04T12:00:00Z",
-            "candles": []
-          },
-          "error": {
-            "type": "rate_limited",
-            "message": "slow down"
-          }
-        },
-        "refused": {
-          "path": "",
-          "reason": "error",
-          "status": 200
-        }
-      },
-      {
-        "why": "a status with no data",
-        "output": {
-          "status": 200
-        },
-        "refused": {
-          "path": "",
-          "reason": "error",
-          "status": 200
-        }
-      },
-      {
-        "why": "a status that is a string is no envelope",
-        "output": {
-          "status": "200",
-          "data": {
-            "symbol": "BTC",
-            "price": 42000.5,
-            "change": -0.75,
-            "at": "2026-10-04T12:00:00Z",
-            "candles": []
-          }
-        },
-        "refused": {
-          "path": "",
-          "reason": "error"
-        }
-      },
-      {
-        "why": "a status that is not an integer is no envelope",
-        "output": {
-          "status": 200.5,
-          "data": {
-            "symbol": "BTC",
-            "price": 42000.5,
-            "change": -0.75,
-            "at": "2026-10-04T12:00:00Z",
-            "candles": []
-          }
-        },
-        "refused": {
-          "path": "",
-          "reason": "error"
-        }
-      },
-      {
-        "why": "the data alone, with no envelope",
-        "output": {
-          "symbol": "BTC",
-          "price": 42000.5,
-          "change": -0.75,
-          "at": "2026-10-04T12:00:00Z",
-          "candles": []
-        },
-        "refused": {
-          "path": "",
-          "reason": "error"
-        }
-      },
-      {
-        "why": "an empty object",
-        "output": {},
-        "refused": {
-          "path": "",
-          "reason": "error"
-        }
-      },
-      {
-        "why": "a list holding an envelope",
-        "output": [
-          {
-            "status": 200,
-            "data": {
-              "symbol": "BTC",
-              "price": 42000.5,
-              "change": -0.75,
-              "at": "2026-10-04T12:00:00Z",
-              "candles": []
-            }
-          }
-        ],
-        "refused": {
-          "path": "",
-          "reason": "error"
-        }
-      },
-      {
-        "why": "a number",
-        "output": 42,
-        "refused": {
-          "path": "",
-          "reason": "error"
-        }
-      },
-      {
-        "why": "null",
-        "output": null,
-        "refused": {
-          "path": "",
-          "reason": "error"
         }
       }
     ]

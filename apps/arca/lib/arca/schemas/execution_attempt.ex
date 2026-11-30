@@ -10,10 +10,8 @@ defmodule Arca.Schemas.ExecutionAttempt do
   `outcome` records what a terminal attempt established:
   `ok | error | result_lost | cancelled | uncertain`. `claimed_by` names
   the runner that attached to the attempt (`Arca.ExecutionAttempts.claim/4`)
-  and stays nil until then; a turn root is never claimed. `running_since`
-  is set while the attempt runs and cleared when it pauses or ends, so
-  running time is accounted once per interval. `athanor_generation` is
-  the athanor standing the attempt was admitted under
+  and stays nil until then; a turn root is never claimed.
+  `athanor_generation` is the athanor standing the attempt was admitted under
   (`Prima.ExecutionGrant`), inherited unchanged by a successor and never
   written after insert. `ended_by` is what ended a lapsed attempt's runner
   for memory, `cap`, `machine` or `either` (the kernel's counts, which a
@@ -40,7 +38,6 @@ defmodule Arca.Schemas.ExecutionAttempt do
     field :state, :string
     field :outcome, :string
     field :started_at, :utc_datetime_usec
-    field :running_since, :utc_datetime_usec
     field :ended_at, :utc_datetime_usec
     field :ended_by, :string
   end

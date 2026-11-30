@@ -32,7 +32,7 @@ defmodule Prima.ManifestTinctureTest do
     "streams" => [%{"name" => "executions.deltas", "subject" => "*"}]
   }
 
-  defp manifest(tincture), do: %{"type" => "tincture", "tincture" => tincture}
+  defp manifest(tincture), do: %{"tincture" => tincture}
 
   defp refused(tincture) do
     assert {:error, {:invalid_tincture, sentence}} = Tincture.from_manifest(manifest(tincture))
@@ -66,7 +66,7 @@ defmodule Prima.ManifestTinctureTest do
     assert {:ok, %Tincture{frame: %Frame{capabilities: []}, streams: [], actions: []}} =
              Tincture.from_manifest(manifest(%{"entry" => "index.html"}))
 
-    assert {:ok, %Tincture{}} = Tincture.from_manifest(%{"type" => "catalyst"})
+    assert {:ok, %Tincture{}} = Tincture.from_manifest(%{"name" => "db"})
     refute Tincture.declared?(manifest(%{"entry" => "index.html"}))
     refute Tincture.declared?(%{})
     assert Tincture.declared?(manifest(%{"actions" => []}))
@@ -660,9 +660,9 @@ defmodule Prima.ManifestTinctureTest do
     end
   end
 
-  describe "an app's subjects" do
-    test "are kinds of run, thread, schedule, component and file, each once, and declare nothing" do
-      assert Tincture.subject_kinds() == ~w(run thread schedule component file)
+  describe "a tincture's subjects" do
+    test "are kinds of run, thread, schedule, entry and file, each once, and declare nothing" do
+      assert Tincture.subject_kinds() == ~w(run thread schedule entry file)
       app = %{"subjects" => ["run", "file"]}
 
       assert {:ok, %Tincture{subjects: ["run", "file"]} = decl} =
@@ -680,7 +680,7 @@ defmodule Prima.ManifestTinctureTest do
       assert decl.desktop == nil
 
       assert refused(%{"subjects" => ["note"]}) =~
-               "kinds of run, thread, schedule, component, file"
+               "kinds of run, thread, schedule, entry, file"
 
       assert refused(%{"subjects" => ["run", "run"]}) == "tincture.subjects names each kind once"
 

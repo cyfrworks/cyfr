@@ -357,7 +357,7 @@ defmodule Prima.WorkerAuthTest do
       %{"refused" => refused, "read" => read, "carried" => carried} =
         @vectors["assignment_service_reads"]
 
-      assert length(refused) >= 12 and length(carried) >= 8 and length(read) >= 4
+      assert length(refused) >= 15 and length(carried) >= 8 and length(read) >= 4
 
       # Each case is its why and token; the one marker, go, is on a read
       # case alone, and names the Go reader's refusal.
@@ -428,7 +428,6 @@ defmodule Prima.WorkerAuthTest do
     component =
       %{
         "ref" => read.component.ref,
-        "type" => read.component.type,
         "digest" => read.component.digest,
         "declared_needs" => read.component.declared_needs,
         "activation_digest" => read.component.activation_digest

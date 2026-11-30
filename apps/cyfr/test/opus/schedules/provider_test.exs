@@ -11,6 +11,13 @@ defmodule Opus.Schedules.ProviderTest do
 
   @valid_wasm Cyfr.Test.Guests.wasm(:reagent)
 
+  # The call a reagent's schedule runs: its input (`Prima.Call`).
+  @call %{"function" => "api#run", "args" => %{}}
+
+  # How a refused input is told (`Opus.Schedules.Provider`).
+  @call_input "A reagent's schedule takes its call as its input: " <>
+                "{\"function\": name, \"args\": {…}}, its function a canonical name"
+
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
@@ -21,20 +28,22 @@ defmodule Opus.Schedules.ProviderTest do
 
     ctx = Sanctum.TestContext.local()
 
-    # Register the test component so existence checks pass
-    Compendium.Registry.publish_bytes(ctx, @valid_wasm, %{
-      name: "test",
-      version: "1.0.0",
-      type: "reagent",
-      description: "Test component for cron tests"
-    })
+    # Register the test reagent so existence checks pass
+    Compendium.Registry.publish_bytes(
+      ctx,
+      @valid_wasm,
+      %{
+        name: "test",
+        version: "1.0.0",
+        description: "Test reagent for cron tests"
+      },
+      unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+    )
 
     # A schedule binds a consented profile at create; seed one owner
     # profile for the target these tests point at.
 
-    Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "reagent:local.test",
-      profile_id: "prof-cron"
-    )
+    Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.test", profile_id: "prof-cron")
 
     on_exit(fn ->
       Application.put_env(:arca, :base_path, prev_base)
@@ -45,7 +54,7 @@ defmodule Opus.Schedules.ProviderTest do
   end
 
   describe "the answer" do
-    test "names the profile a component's schedule fires under, and none for a line for Aqua",
+    test "names the profile a reagent's schedule fires under, and none for a line for Aqua",
          %{ctx: ctx} do
       {:ok, %{schedule_id: id, profile_id: "prof-cron"}} =
         Provider.handle("schedule", ctx, %{
@@ -53,7 +62,8 @@ defmodule Opus.Schedules.ProviderTest do
           "profile_id" => "prof-cron",
           "name" => "answer-profile",
           "cron_expression" => "*/5 * * * *",
-          "reference" => "reagent:local.test:1.0.0"
+          "reference" => "r:local.test:1.0.0",
+          "input" => @call
         })
 
       assert {:ok, %{profile_id: "prof-cron"}} =
@@ -71,7 +81,8 @@ defmodule Opus.Schedules.ProviderTest do
           "profile_id" => "prof-cron",
           "name" => "answer-definition",
           "cron_expression" => "*/5 * * * *",
-          "reference" => "reagent:local.test:1.0.0"
+          "reference" => "r:local.test:1.0.0",
+          "input" => @call
         })
 
       {:ok, row} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), id)
@@ -97,11 +108,11 @@ defmodule Opus.Schedules.ProviderTest do
                Provider.handle("schedule", ctx, %{"action" => "get", "schedule_id" => id})
 
       # A stale definition is the answer before anything said of the
-      # schedule as it now is: a line for Aqua given to a component's
+      # schedule as it now is: a line for Aqua given to a reagent's
       # schedule, a reference or a profile the schedule's grant refuses.
       for stale <- [
             %{"input" => %{"line" => "x"}, "reference" => "agent:local.aqua"},
-            %{"reference" => "reagent:local.nothing:9.9.9"},
+            %{"reference" => "r:local.nothing:9.9.9"},
             %{"profile_id" => "prof-none"},
             %{"cron_expression" => "not a time"}
           ] do
@@ -126,7 +137,8 @@ defmodule Opus.Schedules.ProviderTest do
             "profile_id" => "prof-cron",
             "name" => "missed-#{System.unique_integer([:positive])}",
             "cron_expression" => "*/5 * * * *",
-            "reference" => "reagent:local.test:1.0.0"
+            "reference" => "r:local.test:1.0.0",
+            "input" => @call
           },
           extra
         )
@@ -171,7 +183,7 @@ defmodule Opus.Schedules.ProviderTest do
                  "profile_id" => "prof-cron",
                  "name" => "sometimes",
                  "cron_expression" => "*/5 * * * *",
-                 "reference" => "reagent:local.test:1.0.0",
+                 "reference" => "r:local.test:1.0.0",
                  "missed_runs" => "sometimes"
                })
 
@@ -227,7 +239,8 @@ defmodule Opus.Schedules.ProviderTest do
         "profile_id" => "prof-cron",
         "name" => "test-create",
         "cron_expression" => "*/5 * * * *",
-        "reference" => "reagent:local.test:1.0.0"
+        "reference" => "r:local.test:1.0.0",
+        "input" => @call
       }
 
       assert {:ok, result} = Provider.handle("schedule", ctx, args)
@@ -243,13 +256,13 @@ defmodule Opus.Schedules.ProviderTest do
         "profile_id" => "prof-cron",
         "name" => "test-with-input",
         "cron_expression" => "0 * * * *",
-        "reference" => "reagent:local.test:1.0.0",
-        "input" => %{"key" => "value"},
+        "reference" => "r:local.test:1.0.0",
+        "input" => %{"function" => "api#run", "args" => %{"trap" => false}},
         "metadata" => %{"env" => "test"}
       }
 
       assert {:ok, result} = Provider.handle("schedule", ctx, args)
-      assert result.input == %{"key" => "value"}
+      assert result.input == %{"function" => "api#run", "args" => %{"trap" => false}}
       assert result.metadata == %{"env" => "test"}
     end
 
@@ -259,7 +272,8 @@ defmodule Opus.Schedules.ProviderTest do
         "profile_id" => "prof-cron",
         "name" => "bad-cron",
         "cron_expression" => "bad",
-        "reference" => "reagent:local.test:1.0.0"
+        "reference" => "r:local.test:1.0.0",
+        "input" => @call
       }
 
       assert {:error, {:invalid_argument, "Invalid cron" <> _}} =
@@ -334,6 +348,144 @@ defmodule Opus.Schedules.ProviderTest do
     end
   end
 
+  describe "a reagent's call" do
+    test "a create without a call, or with input that is not exactly one, is refused and writes no schedule",
+         %{ctx: ctx} do
+      inputs = [
+        :none,
+        %{"key" => "value"},
+        %{"function" => "api#run"},
+        %{"args" => %{}},
+        %{"function" => "api#run", "args" => %{}, "extra" => true},
+        %{"line" => "Good morning"}
+      ]
+
+      for {input, n} <- Enum.with_index(inputs) do
+        name = "uncalled-#{n}"
+
+        args =
+          if input == :none,
+            do: Map.delete(schedule_args(name), "input"),
+            else: Map.put(schedule_args(name), "input", input)
+
+        assert {:ok, _} = cast(args)
+
+        assert Provider.handle("schedule", ctx, args) ==
+                 {:error, {:invalid_argument, @call_input}},
+               inspect(input)
+
+        assert {:error, :not_found} =
+                 Arca.CronSchedule.get_by_id_or_name(Context.actor(ctx), name)
+      end
+    end
+
+    test "a create whose call names its function by no canonical name is refused and writes no schedule",
+         %{ctx: ctx} do
+      sentence =
+        "function must be a canonical function name: an interface's name, '#', then " <>
+          "the function (e.g. 'api#fetch'), or a function's name alone"
+
+      for {function, n} <- Enum.with_index(["api#read_text", "api#", 42]) do
+        name = "misnamed-#{n}"
+        args = Map.put(schedule_args(name), "input", %{"function" => function, "args" => %{}})
+
+        assert Provider.handle("schedule", ctx, args) == {:error, {:invalid_argument, sentence}},
+               inspect(function)
+
+        assert {:error, :not_found} =
+                 Arca.CronSchedule.get_by_id_or_name(Context.actor(ctx), name)
+      end
+    end
+
+    test "a call is stored as given, and get reads it back as that call", %{ctx: ctx} do
+      call = %{"function" => "api#run", "args" => %{"trap" => true}}
+
+      {:ok, created} =
+        Provider.handle("schedule", ctx, Map.put(schedule_args("called"), "input", call))
+
+      assert created.input == call
+
+      {:ok, read} =
+        Provider.handle("schedule", ctx, %{
+          "action" => "get",
+          "schedule_id" => created.schedule_id
+        })
+
+      assert read.input == call
+
+      {:ok, row} = Arca.CronSchedule.get_by_id_or_name(Context.actor(ctx), created.schedule_id)
+      assert Prima.Call.decode(row.input) == {:ok, call}
+    end
+
+    test "an update that names its input null is refused, and the schedule keeps its call",
+         %{ctx: ctx} do
+      {:ok, %{schedule_id: id}} = Provider.handle("schedule", ctx, schedule_args("kept-call"))
+      update = %{"action" => "update", "schedule_id" => id, "input" => nil}
+
+      assert {:ok, _} = cast(update)
+
+      assert Provider.handle("schedule", ctx, update) ==
+               {:error, {:invalid_argument, @call_input}}
+
+      {:ok, read} = Provider.handle("schedule", ctx, %{"action" => "get", "schedule_id" => id})
+      assert read.input == @call
+    end
+
+    test "turning a line for Aqua into a reagent's schedule without a call is refused, and the line stands",
+         %{ctx: ctx} do
+      {:ok, %{schedule_id: id}} =
+        Provider.handle("schedule", ctx, %{
+          "action" => "create",
+          "name" => "a-line",
+          "cron_expression" => "0 * * * *",
+          "reference" => "agent:local.aqua",
+          "input" => %{"line" => "Good morning"}
+        })
+
+      turn = %{
+        "action" => "update",
+        "schedule_id" => id,
+        "reference" => "r:local.test:1.0.0",
+        "profile_id" => "prof-cron"
+      }
+
+      assert Provider.handle("schedule", ctx, turn) == {:error, {:invalid_argument, @call_input}}
+
+      {:ok, line} = Provider.handle("schedule", ctx, %{"action" => "get", "schedule_id" => id})
+
+      assert {line.reference, line.profile_id, line.input} ==
+               {"agent:local.aqua", nil, %{"line" => "Good morning"}}
+
+      # Naming its call, the same update turns it.
+      assert {:ok, turned} = Provider.handle("schedule", ctx, Map.put(turn, "input", @call))
+
+      assert {turned.reference, turned.profile_id, turned.input} ==
+               {"r:local.test:1.0.0", "prof-cron", @call}
+    end
+  end
+
+  # A schedule is made or changed from inside a run only by a turn's own
+  # call: one that names no turn is a reagent's, a key's run of one among
+  # them, and is refused in its own class and sentence with nothing
+  # written.
+  describe "a call from inside a run that names no turn" do
+    test "is a reagent's, which cannot make or change a schedule", %{ctx: ctx} do
+      chain = %{ctx | plane: :guest, authenticated: true}
+
+      assert {:error, :schedule_by_reagent} =
+               refused = Provider.handle("schedule", chain, schedule_args("from-a-reagent"))
+
+      assert Map.take(Prima.Refusal.classify(elem(refused, 1)), [:class, :message]) == %{
+               class: :forbidden,
+               message:
+                 "A reagent cannot make or change a schedule; Aqua or one of its members " <>
+                   "does, in its own turn"
+             }
+
+      assert {:ok, []} = Arca.CronSchedule.list(Sanctum.Context.actor(ctx), kind: "schedule")
+    end
+  end
+
   describe "a member that lost its slot" do
     # Switches the claimant on and takes a slot through `Arca.ControlPlane`,
     # the process-wide standing record and the application environment;
@@ -404,7 +556,8 @@ defmodule Opus.Schedules.ProviderTest do
         "profile_id" => "prof-cron",
         "name" => "list-test",
         "cron_expression" => "0 * * * *",
-        "reference" => "reagent:local.test:1.0.0"
+        "reference" => "r:local.test:1.0.0",
+        "input" => @call
       })
 
       assert {:ok, result} = Provider.handle("schedule", ctx, %{"action" => "list"})
@@ -421,7 +574,8 @@ defmodule Opus.Schedules.ProviderTest do
           "profile_id" => "prof-cron",
           "name" => "get-test",
           "cron_expression" => "0 * * * *",
-          "reference" => "reagent:local.test:1.0.0"
+          "reference" => "r:local.test:1.0.0",
+          "input" => @call
         })
 
       assert {:ok, result} =
@@ -439,7 +593,8 @@ defmodule Opus.Schedules.ProviderTest do
         "profile_id" => "prof-cron",
         "name" => "get-by-name",
         "cron_expression" => "0 * * * *",
-        "reference" => "reagent:local.test:1.0.0"
+        "reference" => "r:local.test:1.0.0",
+        "input" => @call
       })
 
       assert {:ok, result} =
@@ -468,7 +623,8 @@ defmodule Opus.Schedules.ProviderTest do
           "profile_id" => "prof-cron",
           "name" => "pause-test",
           "cron_expression" => "0 * * * *",
-          "reference" => "reagent:local.test:1.0.0"
+          "reference" => "r:local.test:1.0.0",
+          "input" => @call
         })
 
       assert {:ok, paused} =
@@ -499,7 +655,8 @@ defmodule Opus.Schedules.ProviderTest do
           "profile_id" => "prof-cron",
           "name" => "cap-pause-0",
           "cron_expression" => "0 * * * *",
-          "reference" => "reagent:local.test:1.0.0"
+          "reference" => "r:local.test:1.0.0",
+          "input" => @call
         })
 
       for i <- 1..2 do
@@ -509,7 +666,8 @@ defmodule Opus.Schedules.ProviderTest do
                    "profile_id" => "prof-cron",
                    "name" => "cap-pause-#{i}",
                    "cron_expression" => "0 * * * *",
-                   "reference" => "reagent:local.test:1.0.0"
+                   "reference" => "r:local.test:1.0.0",
+                   "input" => @call
                  })
       end
 
@@ -525,7 +683,8 @@ defmodule Opus.Schedules.ProviderTest do
                  "profile_id" => "prof-cron",
                  "name" => "cap-pause-3",
                  "cron_expression" => "0 * * * *",
-                 "reference" => "reagent:local.test:1.0.0"
+                 "reference" => "r:local.test:1.0.0",
+                 "input" => @call
                })
 
       assert msg =~ "limit reached"
@@ -551,7 +710,8 @@ defmodule Opus.Schedules.ProviderTest do
             "action" => "create",
             "profile_id" => "prof-cron",
             "name" => "once-#{System.unique_integer([:positive])}",
-            "reference" => "reagent:local.test:1.0.0",
+            "reference" => "r:local.test:1.0.0",
+            "input" => @call,
             "at" => at
           },
           extra
@@ -695,7 +855,8 @@ defmodule Opus.Schedules.ProviderTest do
           "profile_id" => "prof-cron",
           "name" => "delete-test",
           "cron_expression" => "0 * * * *",
-          "reference" => "reagent:local.test:1.0.0"
+          "reference" => "r:local.test:1.0.0",
+          "input" => @call
         })
 
       assert {:ok, result} =
@@ -717,14 +878,15 @@ defmodule Opus.Schedules.ProviderTest do
 
   describe "profile binding" do
     # A line for Aqua binds no profile, so the declaration leaves
-    # `profile_id` to the handler, which refuses a component's schedule
+    # `profile_id` to the handler, which refuses a reagent's schedule
     # without one before it resolves anything.
-    test "create of a component's schedule without a profile_id is refused", %{ctx: ctx} do
+    test "create of a reagent's schedule without a profile_id is refused", %{ctx: ctx} do
       args = %{
         "action" => "create",
         "name" => "unbound",
         "cron_expression" => "0 * * * *",
-        "reference" => "reagent:local.test:1.0.0"
+        "reference" => "r:local.test:1.0.0",
+        "input" => @call
       }
 
       assert {:ok, ^args} = cast(args)
@@ -743,12 +905,16 @@ defmodule Opus.Schedules.ProviderTest do
 
     test "update that re-points the reference re-runs the binding gate", %{ctx: ctx} do
       # Revalidate profile binding when a schedule target changes, even without a profile_id update.
-      Compendium.Registry.publish_bytes(ctx, @valid_wasm, %{
-        name: "unblessed",
-        version: "1.0.0",
-        type: "reagent",
-        description: "No profile is bound to this one"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @valid_wasm,
+        %{
+          name: "unblessed",
+          version: "1.0.0",
+          description: "No profile is bound to this one"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
       {:ok, created} =
         Provider.handle("schedule", ctx, %{
@@ -756,24 +922,25 @@ defmodule Opus.Schedules.ProviderTest do
           "profile_id" => "prof-cron",
           "name" => "repoint-gate",
           "cron_expression" => "0 * * * *",
-          "reference" => "reagent:local.test:1.0.0"
+          "reference" => "r:local.test:1.0.0",
+          "input" => @call
         })
 
       assert {:error, {:invalid_argument, message}} =
                Provider.handle("schedule", ctx, %{
                  "action" => "update",
                  "schedule_id" => created.schedule_id,
-                 "reference" => "reagent:local.unblessed:1.0.0"
+                 "reference" => "r:local.unblessed:1.0.0"
                })
 
       assert message ==
-               "profile binding refused: the profile belongs to another component"
+               "profile binding refused: the profile belongs to another reagent"
 
       # The row was not moved.
       {:ok, row} =
         Arca.CronSchedule.get_by_id_or_name(Sanctum.Context.actor(ctx), created.schedule_id)
 
-      assert row.resolved_reference == "reagent:local.test:1.0.0"
+      assert row.resolved_reference == "r:local.test:1.0.0"
     end
 
     test "update re-pointing within the profile's authorized target passes", %{ctx: ctx} do
@@ -783,17 +950,18 @@ defmodule Opus.Schedules.ProviderTest do
           "profile_id" => "prof-cron",
           "name" => "repoint-ok",
           "cron_expression" => "0 * * * *",
-          "reference" => "reagent:local.test:1.0.0"
+          "reference" => "r:local.test:1.0.0",
+          "input" => @call
         })
 
       assert {:ok, updated} =
                Provider.handle("schedule", ctx, %{
                  "action" => "update",
                  "schedule_id" => created.schedule_id,
-                 "reference" => "reagent:local.test:1.0.0"
+                 "reference" => "r:local.test:1.0.0"
                })
 
-      assert updated.resolved_reference == "reagent:local.test:1.0.0"
+      assert updated.resolved_reference == "r:local.test:1.0.0"
     end
   end
 
@@ -811,7 +979,8 @@ defmodule Opus.Schedules.ProviderTest do
       "profile_id" => "prof-cron",
       "name" => "refused-bind",
       "cron_expression" => "*/5 * * * *",
-      "reference" => "reagent:local.test:1.0.0"
+      "reference" => "r:local.test:1.0.0",
+      "input" => @call
     }
 
     @tag :capture_log
@@ -858,7 +1027,7 @@ defmodule Opus.Schedules.ProviderTest do
       %{
         "action" => "update",
         "schedule_id" => created.schedule_id,
-        "reference" => "reagent:local.test:1.0.0",
+        "reference" => "r:local.test:1.0.0",
         "profile_id" => "prof-cron",
         "cron_expression" => "*/7 * * * *"
       }
@@ -918,13 +1087,14 @@ defmodule Opus.Schedules.ProviderTest do
   end
 
   describe "create action - resolution failures" do
-    test "rejects create with version-less ref to nonexistent component", %{ctx: ctx} do
+    test "rejects create with version-less ref to nonexistent reagent", %{ctx: ctx} do
       args = %{
         "action" => "create",
         "profile_id" => "prof-cron",
         "name" => "bad-resolve",
         "cron_expression" => "0 * * * *",
-        "reference" => "c:local.nonexistent-component"
+        "reference" => "r:local.nonexistent-reagent",
+        "input" => @call
       }
 
       assert {:error, msg} = Provider.handle("schedule", ctx, args)
@@ -932,36 +1102,38 @@ defmodule Opus.Schedules.ProviderTest do
       assert msg =~ "failed to resolve"
     end
 
-    test "create with already-pinned ref fails when component not in registry", %{ctx: ctx} do
+    test "create with already-pinned ref fails when reagent not in the Compendium", %{ctx: ctx} do
       args = %{
         "action" => "create",
         "profile_id" => "prof-cron",
         "name" => "pinned-ref-test",
         "cron_expression" => "0 * * * *",
-        "reference" => "reagent:local.nonexistent:1.0.0"
+        "reference" => "r:local.nonexistent:1.0.0",
+        "input" => @call
       }
 
       assert {:error, msg} = Provider.handle("schedule", ctx, args)
-      assert msg =~ "not found in registry"
+      assert msg =~ "not found in the Compendium"
     end
   end
 
   describe "update action - resolution failures" do
-    test "rejects update with version-less ref to nonexistent component", %{ctx: ctx} do
+    test "rejects update with version-less ref to nonexistent reagent", %{ctx: ctx} do
       {:ok, created} =
         Provider.handle("schedule", ctx, %{
           "action" => "create",
           "profile_id" => "prof-cron",
           "name" => "update-resolve-test",
           "cron_expression" => "0 * * * *",
-          "reference" => "reagent:local.test:1.0.0"
+          "reference" => "r:local.test:1.0.0",
+          "input" => @call
         })
 
       assert {:error, msg} =
                Provider.handle("schedule", ctx, %{
                  "action" => "update",
                  "schedule_id" => created.schedule_id,
-                 "reference" => "c:local.nonexistent-component"
+                 "reference" => "r:local.nonexistent-reagent"
                })
 
       assert msg =~ "Cannot update schedule reference"
@@ -970,7 +1142,7 @@ defmodule Opus.Schedules.ProviderTest do
   end
 
   describe "a target whose installed dependency's stored manifest is damaged" do
-    @torn_child "reagent:local.torn-child:1.0.0"
+    @torn_child "r:local.torn-child:1.0.0"
 
     defp publish_torn_target!(ctx) do
       for {name, manifest} <- [
@@ -978,18 +1150,20 @@ defmodule Opus.Schedules.ProviderTest do
             {"torn-root", %{"dependencies" => %{"static" => [%{"ref" => @torn_child}]}}}
           ] do
         {:ok, _} =
-          Compendium.Registry.publish_bytes(ctx, @valid_wasm, %{
-            name: name,
-            version: "1.0.0",
-            type: "reagent",
-            manifest:
-              Jason.encode!(
-                Map.merge(%{"name" => name, "version" => "1.0.0", "type" => "reagent"}, manifest)
-              )
-          })
+          Compendium.Registry.publish_bytes(
+            ctx,
+            @valid_wasm,
+            %{
+              name: name,
+              version: "1.0.0",
+              manifest:
+                Jason.encode!(Map.merge(%{"name" => name, "version" => "1.0.0"}, manifest))
+            },
+            unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+          )
       end
 
-      Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "reagent:local.torn-root",
+      Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.torn-root",
         profile_id: "prof-torn"
       )
     end
@@ -1012,7 +1186,8 @@ defmodule Opus.Schedules.ProviderTest do
           "profile_id" => "prof-torn",
           "name" => "torn-target",
           "cron_expression" => "0 * * * *",
-          "reference" => "reagent:local.torn-root:1.0.0"
+          "reference" => "r:local.torn-root:1.0.0",
+          "input" => @call
         })
 
       {:ok, other} =
@@ -1021,7 +1196,8 @@ defmodule Opus.Schedules.ProviderTest do
           "profile_id" => "prof-cron",
           "name" => "torn-other",
           "cron_expression" => "0 * * * *",
-          "reference" => "reagent:local.test:1.0.0"
+          "reference" => "r:local.test:1.0.0",
+          "input" => @call
         })
 
       tear_child!()
@@ -1033,7 +1209,8 @@ defmodule Opus.Schedules.ProviderTest do
                  "profile_id" => "prof-torn",
                  "name" => "torn-again",
                  "cron_expression" => "0 * * * *",
-                 "reference" => "reagent:local.torn-root:1.0.0"
+                 "reference" => "r:local.torn-root:1.0.0",
+                 "input" => @call
                })
 
       assert {:error, ^damage} =
@@ -1046,18 +1223,18 @@ defmodule Opus.Schedules.ProviderTest do
                Provider.handle("schedule", ctx, %{
                  "action" => "update",
                  "schedule_id" => other.schedule_id,
-                 "reference" => "reagent:local.torn-root:1.0.0"
+                 "reference" => "r:local.torn-root:1.0.0"
                })
 
       actor = Sanctum.Context.actor(ctx)
       assert {:error, :not_found} = Arca.CronSchedule.get_by_id_or_name(actor, "torn-again")
 
       {:ok, torn} = Arca.CronSchedule.get_by_id_or_name(actor, created.schedule_id)
-      assert torn.resolved_reference == "reagent:local.torn-root:1.0.0"
+      assert torn.resolved_reference == "r:local.torn-root:1.0.0"
 
       {:ok, untouched} = Arca.CronSchedule.get_by_id_or_name(actor, other.schedule_id)
-      assert untouched.reference == "reagent:local.test:1.0.0"
-      assert untouched.resolved_reference == "reagent:local.test:1.0.0"
+      assert untouched.reference == "r:local.test:1.0.0"
+      assert untouched.resolved_reference == "r:local.test:1.0.0"
     end
   end
 
@@ -1078,12 +1255,13 @@ defmodule Opus.Schedules.ProviderTest do
           "profile_id" => "prof-cron",
           "name" => "re-resolve-fail",
           "cron_expression" => "0 * * * *",
-          "reference" => "reagent:local.test:1.0.0"
+          "reference" => "r:local.test:1.0.0",
+          "input" => @call
         })
 
       # Manually set reference to a version-less ref that can't resolve
       Arca.CronSchedule.update(Sanctum.Context.actor(ctx), created.schedule_id, %{
-        reference: "c:local.nonexistent-component"
+        reference: "r:local.nonexistent-reagent"
       })
 
       assert {:error, msg} =
@@ -1103,7 +1281,8 @@ defmodule Opus.Schedules.ProviderTest do
           "profile_id" => "prof-cron",
           "name" => "re-resolve-rebinds",
           "cron_expression" => "0 * * * *",
-          "reference" => "reagent:local.test:1.0.0"
+          "reference" => "r:local.test:1.0.0",
+          "input" => @call
         })
 
       # A schedule bound to an authorized target still re-resolves: the two
@@ -1114,7 +1293,7 @@ defmodule Opus.Schedules.ProviderTest do
                  "schedule_id" => created.schedule_id
                })
 
-      assert after_.resolved_reference == "reagent:local.test:1.0.0"
+      assert after_.resolved_reference == "r:local.test:1.0.0"
 
       # And the row kept its binding rather than being re-pointed unbound.
       {:ok, row} =
@@ -1219,7 +1398,8 @@ defmodule Opus.Schedules.ProviderTest do
       "profile_id" => "prof-cron",
       "name" => name,
       "cron_expression" => "0 * * * *",
-      "reference" => "reagent:local.test:1.0.0"
+      "reference" => "r:local.test:1.0.0",
+      "input" => @call
     }
   end
 
@@ -1228,8 +1408,8 @@ defmodule Opus.Schedules.ProviderTest do
       Prima.Feed.Binding.validate(%{
         "name" => name,
         "label" => "Feed #{name}",
-        "reference" => "catalyst:local.markets",
-        "operation" => "quote",
+        "reference" => "r:local.markets",
+        "function" => "api#quote",
         "args" => %{},
         "interval_minutes" => 5,
         "result_shape" => %{"type" => "json"},
@@ -1238,7 +1418,7 @@ defmodule Opus.Schedules.ProviderTest do
 
     Arca.CronSchedule.create_feed(Context.actor(ctx), %{
       binding: binding,
-      resolved_reference: "catalyst:local.markets:1.0.0",
+      resolved_reference: "r:local.markets:1.0.0",
       profile_id: "prof-cron",
       cap: 1_000
     })

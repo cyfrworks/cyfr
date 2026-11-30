@@ -9,8 +9,8 @@ line (`Prima.MacEnvelope`); a header is `v1 kind=<kind> name=value … body=<hex
 mac=<b64url>` signed over the envelope's canonical string; a sealed value is
 `base64url(iv ‖ tag ‖ ciphertext)` under AES-256-GCM with the label and
 fields as additional data; an assignment token is `base64url(jcs) "."
-base64url(mac)` under the assign key. AES-GCM is written out here rather
-than imported, so the suite runs wherever `python3` does.
+base64url(mac)` under the assign key. AES-GCM is the system's libcrypto
+(OpenSSL 3) through ctypes, so the suite takes no third-party package.
 
 The wire (`Prima.WorkerWire`) is versioned: a header's first token is the
 version token `v1`, and one spelling another version (`v` and a decimal
@@ -34,6 +34,8 @@ otherwise. `python3 worker_auth.py --self-check` runs it.
 """
 
 import base64
+import ctypes
+import ctypes.util
 import hashlib
 import hmac
 import ipaddress
@@ -630,125 +632,79 @@ def header_rosters(v):
 # ---------------------------------------------------------------------------
 # AES-256-GCM (NIST SP 800-38D), for the sealed values
 # ---------------------------------------------------------------------------
+#
+# The system's libcrypto (OpenSSL 3's EVP interface) through ctypes: an
+# answer at a reagent's bound is megabytes, which an AES written in Python
+# seals in seconds per megabyte, past a host call's window; libcrypto seals
+# it in milliseconds, and ctypes releases the interpreter lock while it
+# does, so answers released together are sealed side by side.
 
-_SBOX = [0] * 256
-_INV = [0] * 256
-
-
-def _build_sbox():
-    p = q = 1
-    while True:
-        # p * 3 in GF(2^8), q / 3
-        p = p ^ ((p << 1) & 0xFF) ^ (0x1B if p & 0x80 else 0)
-        q ^= q << 1
-        q ^= q << 2
-        q ^= q << 4
-        q &= 0xFF
-        if q & 0x80:
-            q ^= 0x09
-        x = q ^ (q << 1) ^ (q << 2) ^ (q << 3) ^ (q << 4)
-        x = (x ^ (x >> 8) ^ 0x63) & 0xFF
-        _SBOX[p] = x
-        _INV[x] = p
-        if p == 1:
-            break
-    _SBOX[0] = 0x63
-    _INV[0x63] = 0
+_EVP_CTRL_GCM_GET_TAG = 0x10
+_EVP_CTRL_GCM_SET_TAG = 0x11
 
 
-_build_sbox()
+def _libcrypto():
+    name = ctypes.util.find_library("crypto")
+    if name is None:
+        raise RuntimeError("worker_auth: no libcrypto (OpenSSL 3) for AES-256-GCM")
+    lib = ctypes.CDLL(name)
+    vp, cp, ip = ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)
+    lib.EVP_CIPHER_CTX_new.restype = vp
+    lib.EVP_CIPHER_CTX_new.argtypes = []
+    lib.EVP_CIPHER_CTX_free.restype = None
+    lib.EVP_CIPHER_CTX_free.argtypes = [vp]
+    lib.EVP_aes_256_gcm.restype = vp
+    lib.EVP_aes_256_gcm.argtypes = []
+    for op in ("Encrypt", "Decrypt"):
+        init, update = getattr(lib, f"EVP_{op}Init_ex"), getattr(lib, f"EVP_{op}Update")
+        final = getattr(lib, f"EVP_{op}Final_ex")
+        init.restype, init.argtypes = ctypes.c_int, [vp, vp, vp, cp, cp]
+        update.restype, update.argtypes = ctypes.c_int, [vp, vp, ip, cp, ctypes.c_int]
+        final.restype, final.argtypes = ctypes.c_int, [vp, vp, ip]
+    lib.EVP_CIPHER_CTX_ctrl.restype = ctypes.c_int
+    lib.EVP_CIPHER_CTX_ctrl.argtypes = [vp, ctypes.c_int, ctypes.c_int, vp]
+    return lib
 
 
-def _xtime(b):
-    return ((b << 1) ^ 0x1B) & 0xFF if b & 0x80 else b << 1
-
-
-def _expand_key(key):
-    words = [list(key[i : i + 4]) for i in range(0, 32, 4)]
-    rcon = 1
-    for i in range(8, 60):
-        word = list(words[i - 1])
-        if i % 8 == 0:
-            word = word[1:] + word[:1]
-            word = [_SBOX[b] for b in word]
-            word[0] ^= rcon
-            rcon = _xtime(rcon)
-        elif i % 8 == 4:
-            word = [_SBOX[b] for b in word]
-        words.append([a ^ b for a, b in zip(words[i - 8], word)])
-    return [sum(words[r * 4 : r * 4 + 4], []) for r in range(15)]
-
-
-def _encrypt_block(round_keys, block):
-    state = [b ^ k for b, k in zip(block, round_keys[0])]
-    for r in range(1, 15):
-        state = [_SBOX[b] for b in state]
-        state = [state[(i + 4 * (i % 4)) % 16] for i in range(16)]
-        if r != 14:
-            mixed = []
-            for c in range(4):
-                a = state[c * 4 : c * 4 + 4]
-                t = a[0] ^ a[1] ^ a[2] ^ a[3]
-                mixed += [
-                    a[0] ^ t ^ _xtime(a[0] ^ a[1]),
-                    a[1] ^ t ^ _xtime(a[1] ^ a[2]),
-                    a[2] ^ t ^ _xtime(a[2] ^ a[3]),
-                    a[3] ^ t ^ _xtime(a[3] ^ a[0]),
-                ]
-            state = mixed
-        state = [b ^ k for b, k in zip(state, round_keys[r])]
-    return bytes(state)
-
-
-def _gf_mul(x, y):
-    r = 0
-    v = x
-    for i in range(128):
-        if (y >> (127 - i)) & 1:
-            r ^= v
-        v = (v >> 1) ^ (0xE1 << 120) if v & 1 else v >> 1
-    return r
-
-
-def _ghash(h, aad, ciphertext):
-    def blocks(data):
-        for i in range(0, len(data), 16):
-            yield int.from_bytes(data[i : i + 16].ljust(16, b"\0"), "big")
-
-    y = 0
-    for block in list(blocks(aad)) + list(blocks(ciphertext)):
-        y = _gf_mul(y ^ block, h)
-    length = ((len(aad) * 8) << 64) | (len(ciphertext) * 8)
-    return _gf_mul(y ^ length, h)
+_CRYPTO = _libcrypto()
 
 
 def aes_gcm(key, iv, data, aad, encrypt):
     """AES-256-GCM with a 96-bit IV and a 128-bit tag: encrypt answers
     (ciphertext, tag); decrypt takes (ciphertext, tag) as `data` and answers
     the plaintext or None."""
-    round_keys = _expand_key(key)
-    h = int.from_bytes(_encrypt_block(round_keys, bytes(16)), "big")
-    j0 = iv + b"\0\0\0\1"
-    base = int.from_bytes(j0, "big")
-
-    def keystream(n):
-        out = b""
-        for i in range(n):
-            counter = (base & ~0xFFFFFFFF) | ((base + 1 + i) & 0xFFFFFFFF)
-            out += _encrypt_block(round_keys, counter.to_bytes(16, "big"))
-        return out
-
-    if encrypt:
-        stream = keystream((len(data) + 15) // 16)
-        ciphertext = bytes(a ^ b for a, b in zip(data, stream))
-        tag = _ghash(h, aad, ciphertext) ^ int.from_bytes(_encrypt_block(round_keys, j0), "big")
-        return ciphertext, tag.to_bytes(16, "big")
-    ciphertext, tag = data
-    expected = _ghash(h, aad, ciphertext) ^ int.from_bytes(_encrypt_block(round_keys, j0), "big")
-    if not hmac.compare_digest(expected.to_bytes(16, "big"), tag):
-        return None
-    stream = keystream((len(ciphertext) + 15) // 16)
-    return bytes(a ^ b for a, b in zip(ciphertext, stream))
+    assert len(key) == 32 and len(iv) == 12, "AES-256-GCM: a 32-byte key and a 12-byte IV"
+    op = "Encrypt" if encrypt else "Decrypt"
+    text, tag = (data, None) if encrypt else data
+    lib = _CRYPTO
+    ctx = lib.EVP_CIPHER_CTX_new()
+    if not ctx:
+        raise MemoryError("EVP_CIPHER_CTX_new")
+    try:
+        n = ctypes.c_int(0)
+        out = ctypes.create_string_buffer(len(text) + 16)
+        ok = getattr(lib, f"EVP_{op}Init_ex")(ctx, lib.EVP_aes_256_gcm(), None, bytes(key), bytes(iv)) == 1
+        ok = ok and (not aad or getattr(lib, f"EVP_{op}Update")(ctx, None, ctypes.byref(n), bytes(aad), len(aad)) == 1)
+        ok = ok and getattr(lib, f"EVP_{op}Update")(ctx, out, ctypes.byref(n), bytes(text), len(text)) == 1
+        if not ok or n.value != len(text):
+            raise RuntimeError(f"EVP_{op}: refused")
+        if encrypt:
+            tail = ctypes.c_int(0)
+            tag_out = ctypes.create_string_buffer(16)
+            if lib.EVP_EncryptFinal_ex(ctx, None, ctypes.byref(tail)) != 1 or \
+                    lib.EVP_CIPHER_CTX_ctrl(ctx, _EVP_CTRL_GCM_GET_TAG, 16, tag_out) != 1:
+                raise RuntimeError("EVP_Encrypt: no tag")
+            return out.raw[: len(text)], tag_out.raw
+        if len(tag) != 16:
+            return None
+        if lib.EVP_CIPHER_CTX_ctrl(ctx, _EVP_CTRL_GCM_SET_TAG, 16, ctypes.create_string_buffer(bytes(tag), 16)) != 1:
+            raise RuntimeError("EVP_Decrypt: tag refused")
+        tail = ctypes.c_int(0)
+        if lib.EVP_DecryptFinal_ex(ctx, None, ctypes.byref(tail)) != 1:
+            return None
+        return out.raw[: len(text)]
+    finally:
+        lib.EVP_CIPHER_CTX_free(ctx)
 
 
 def seal(key, label, names, fields, plaintext, iv=None):

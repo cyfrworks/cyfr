@@ -19,9 +19,9 @@ defmodule Aqua do
   - `Aqua.Launch` — the one dispatcher of a launch, run as a person.
   - `Aqua.Prompt` — the one composer of the system prompt, from the
     resolved agent and the turn's pinned authority.
-  - `Aqua.Hands` — the pseudo-tools that run on the bundled catalysts, and
+  - `Aqua.Hands` — the pseudo-tools that run on the bundled reagents, and
     the console intents (`Aqua.Intents`).
-  - `Aqua.AgentConfig` — the soul's and the crew's definitions and their catalysts;
+  - `Aqua.AgentConfig` — the soul's and the crew's definitions;
     `Aqua.Roster` — who is on its threads.
   - `Aqua.Models` — what a model can do, the model listing, an agent's
     brain options, whether each agent's brain is ready and what is known
@@ -133,6 +133,18 @@ defmodule Aqua do
       _undeclared -> tool
     end
   end
+
+  @doc """
+  Whether a turn is offered `tool.action`, which is what the Aqua page
+  lists for Aqua: an action a running chain reaches
+  (`Sanctum.Catalog.chain_reachable?/2`), or `execution.run`, the launch
+  the loop hands to `Aqua.Launch` to run outside the chain. The loop
+  launches `execution.run_stream` too when a soul's own file names it, but
+  it is not offered.
+  """
+  @spec turn_reachable?(String.t(), String.t()) :: boolean()
+  def turn_reachable?("execution", "run"), do: true
+  def turn_reachable?(tool, action), do: Sanctum.Catalog.chain_reachable?(tool, action)
 
   defp declared_words(tool, action) do
     case Sanctum.Catalog.operations() do

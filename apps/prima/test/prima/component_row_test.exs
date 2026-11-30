@@ -9,11 +9,11 @@ defmodule Prima.ComponentRowTest do
   doctest Prima.ComponentRow
 
   test "a row is read by its atom keys alone" do
-    row = %{component_type: "catalyst", publisher: nil, name: "files"}
-    assert ComponentRow.node_key(row) == "catalyst:local.files"
+    row = %{kind: "r", publisher: nil, name: "files"}
+    assert ComponentRow.node_key(row) == "r:local.files"
 
-    decoded = %{"component_type" => "catalyst", "publisher" => nil, "name" => "files"}
-    refute ComponentRow.node_key(decoded) == "catalyst:local.files"
+    decoded = %{"kind" => "r", "publisher" => nil, "name" => "files"}
+    refute ComponentRow.node_key(decoded) == "r:local.files"
   end
 
   test "the semver-latest row wins, inserted_at breaking a tie" do

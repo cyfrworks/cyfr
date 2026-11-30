@@ -55,7 +55,7 @@ defmodule Sanctum.Providers.TinctureVisibility do
     # Dispatch enforces auth + :storage_read; the tenant residual keeps an
     # athanor-less context out of the profile store.
     with :ok <- Context.tenant_ok(ctx) do
-      ref = Prima.ComponentRef.build("tincture", publisher, name)
+      ref = Prima.ComponentRef.build("t", publisher, name)
 
       case Arca.ConsentStorage.profile_entries(Context.actor(ctx), ref) do
         {:ok, entries} ->

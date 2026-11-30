@@ -4,9 +4,10 @@
 #
 # Check, build or name the WASM runner's crate (apps/locus/runner):
 #   scripts/runner.sh check   rustfmt's check, clippy with every warning an
-#                             error, the crate's tests, and its formula
-#                             tests again with each runner held to one
-#                             processor (taskset), a runner's default
+#                             error, the crate's tests, and its tests of a
+#                             run's posts in flight together again with each
+#                             runner held to one processor (taskset), a
+#                             runner's default
 #   scripts/runner.sh build   the release binary and its stamp beside it,
 #                             the pair; prints the binary's path
 #   scripts/runner.sh stamp   prints the stamp of the checkout's sources
@@ -74,7 +75,7 @@ case "$1" in
     cargo fmt --check || exit
     cargo clippy --locked --all-targets -- -D warnings || exit
     cargo test --locked || exit
-    CYFR_TEST_RUNNER_CPUS=1 cargo test --locked --test formula
+    CYFR_TEST_RUNNER_CPUS=1 cargo test --locked --test posts
     ;;
   build)
     built=$(stamp) || exit

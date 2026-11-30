@@ -3,9 +3,9 @@
 
 defmodule Prima.Manifest.AsksTest do
   @moduledoc """
-  A catalyst's `asks` block is held to its grammar at the one manifest
-  validator, refused on every other type, and each declaration has the
-  digest the plan's byte format fixes.
+  A reagent's `asks` block is held to its grammar at the one manifest
+  validator, refused on a manifest of any other kind (`Prima.Manifest.kind/1`),
+  and each declaration has the digest the plan's byte format fixes.
   """
 
   use ExUnit.Case, async: true
@@ -15,7 +15,7 @@ defmodule Prima.Manifest.AsksTest do
 
   defp validate(manifest), do: Manifest.validate(manifest, fn _path -> true end)
 
-  defp catalyst(asks), do: %{"name" => "db", "type" => "catalyst", "asks" => asks}
+  defp reagent(asks), do: %{"name" => "db", "asks" => asks}
 
   defp entry(name, title), do: %{"name" => name, "title" => title}
 
@@ -27,7 +27,7 @@ defmodule Prima.Manifest.AsksTest do
   describe "a valid list" do
     test "passes the manifest's validator, and reads back in its order" do
       manifest =
-        catalyst([
+        reagent([
           entry("delete_table", "delete a table"),
           entry("delete_rows", "delete rows from a table"),
           entry("drop_v2", "Tabelle löschen - 2 Schritte")
@@ -43,13 +43,13 @@ defmodule Prima.Manifest.AsksTest do
     end
 
     test "an empty list, sixteen entries, a 64-character name and an 80-character title pass" do
-      assert :ok = validate(catalyst([]))
-      assert :ok = validate(catalyst(for i <- 1..16, do: entry("a#{i}", "act #{i}")))
+      assert :ok = validate(reagent([]))
+      assert :ok = validate(reagent(for i <- 1..16, do: entry("a#{i}", "act #{i}")))
 
       long_name = "a" <> String.duplicate("b_9", 21)
       assert String.length(long_name) == 64
       # 80 code points, 160 bytes: the bound is code points.
-      assert :ok = validate(catalyst([entry(long_name, String.duplicate("ö", 80))]))
+      assert :ok = validate(reagent([entry(long_name, String.duplicate("ö", 80))]))
     end
 
     test "asks is a key of the roster" do
@@ -57,33 +57,33 @@ defmodule Prima.Manifest.AsksTest do
     end
 
     test "a stored block part valid and part invalid declares none, not its valid part" do
-      manifest = catalyst([entry("delete_table", "delete a table"), entry("Drop", "drop it")])
+      manifest = reagent([entry("delete_table", "delete a table"), entry("Drop", "drop it")])
       assert {:error, _} = validate(manifest)
       assert Asks.from_manifest(manifest) == []
     end
 
     test "a manifest without the block declares none" do
-      assert Asks.from_manifest(%{"type" => "catalyst"}) == []
+      assert Asks.from_manifest(%{"name" => "db"}) == []
       assert Asks.from_manifest(nil) == []
     end
   end
 
   describe "refused" do
     test "an unknown field, or a missing one, in an entry" do
-      assert refused(catalyst([Map.put(entry("drop", "drop it"), "reason", "x")])) =~
+      assert refused(reagent([Map.put(entry("drop", "drop it"), "reason", "x")])) =~
                "exactly name and title"
 
-      assert refused(catalyst([%{"name" => "drop"}])) =~ "exactly name and title"
-      assert refused(catalyst(["drop"])) =~ "exactly name and title"
-      assert refused(catalyst([nil])) =~ "exactly name and title"
+      assert refused(reagent([%{"name" => "drop"}])) =~ "exactly name and title"
+      assert refused(reagent(["drop"])) =~ "exactly name and title"
+      assert refused(reagent([nil])) =~ "exactly name and title"
     end
 
     test "a block that is not a list" do
-      assert refused(catalyst(%{"drop" => "drop it"})) =~ "must be a list"
+      assert refused(reagent(%{"drop" => "drop it"})) =~ "must be a list"
     end
 
     test "a duplicate name" do
-      assert refused(catalyst([entry("drop", "drop it"), entry("drop", "drop again")])) =~
+      assert refused(reagent([entry("drop", "drop it"), entry("drop", "drop again")])) =~
                ~s(asks names "drop" more than once)
     end
 
@@ -98,7 +98,7 @@ defmodule Prima.Manifest.AsksTest do
             "a" <> String.duplicate("b", 64),
             7
           ] do
-        assert refused(catalyst([entry(name, "drop it")])) =~ "asks names are lowercase",
+        assert refused(reagent([entry(name, "drop it")])) =~ "asks names are lowercase",
                "#{inspect(name)} was not refused"
       end
     end
@@ -119,25 +119,23 @@ defmodule Prima.Manifest.AsksTest do
             <<0xFF>>,
             nil
           ] do
-        assert refused(catalyst([entry("drop", title)])) =~ "asks.drop: a title",
+        assert refused(reagent([entry("drop", title)])) =~ "asks.drop: a title",
                "#{inspect(title)} was not refused"
       end
     end
 
     test "a seventeenth entry" do
-      assert refused(catalyst(for i <- 1..17, do: entry("a#{i}", "act #{i}"))) =~
+      assert refused(reagent(for i <- 1..17, do: entry("a#{i}", "act #{i}"))) =~
                "at most 16 actions"
     end
 
-    test "asks on a reagent, a formula, any other type and a manifest with no type, even empty" do
-      for type <- ["reagent", "formula", "tincture", "agent", nil],
+    test "asks on a tincture's manifest or an agent's, even empty" do
+      for blocks <- [%{"tincture" => %{}}, %{"agent" => %{}}],
           asks <- [[], [entry("drop", "drop it")]] do
-        manifest =
-          %{"name" => "db", "asks" => asks}
-          |> Map.merge(if type, do: %{"type" => type}, else: %{})
+        manifest = Map.merge(%{"name" => "db", "asks" => asks}, blocks)
 
-        assert refused(manifest) == "asks is only valid on type catalyst",
-               "#{inspect(type)} with #{inspect(asks)} was not refused"
+        assert refused(manifest) == "asks is only valid on a reagent's manifest",
+               "#{inspect(blocks)} with #{inspect(asks)} was not refused"
 
         assert Asks.from_manifest(manifest) == []
       end

@@ -106,16 +106,11 @@ func payloadOf(a Assignment) map[string]any {
 	for _, n := range a.Component.DeclaredNeeds {
 		needs = append(needs, n)
 	}
-	component := map[string]any{"ref": a.Component.Ref, "type": a.Component.Type, "digest": a.Component.Digest, "declared_needs": needs}
+	component := map[string]any{"ref": a.Component.Ref, "digest": a.Component.Digest, "declared_needs": needs}
 	if a.Component.ActivationDigest != "" {
 		component["activation_digest"] = a.Component.ActivationDigest
 	}
 	p["component"] = component
-	intercepted := []any{}
-	for _, n := range a.Intercepted {
-		intercepted = append(intercepted, n)
-	}
-	p["intercepted"] = intercepted
 	return p
 }
 
@@ -202,7 +197,7 @@ func TestEveryAssignmentReadsAsTheServiceReadsIt(t *testing.T) {
 			t.Errorf("%s: %v, want %s", c.Why, err, c.Reason)
 		}
 	}
-	for _, c := range cases(t, service.Refused, 12, []string{"why", "token"}, false) {
+	for _, c := range cases(t, service.Refused, 15, []string{"why", "token"}, false) {
 		if _, err := Read(c.Token); !errors.Is(err, ErrMalformed) {
 			t.Errorf("%s: %v, want malformed", c.Why, err)
 		}

@@ -148,17 +148,20 @@ defmodule Prima.OperationTest do
     end
   end
 
-  test "host interception survives materialization and cannot admit catalog in-chain calls" do
-    op =
+  # Nothing intercepts a catalog call on the host's behalf: an action
+  # declares no host, and its annotations carry none.
+  test "an operation declares no host interception" do
+    assert_raise ArgumentError, "unknown operation annotations", fn ->
       Operation.new("execution", "run", "Run", [],
         kind: :execute,
         planes: [:external],
         host: :intercepted
       )
+    end
 
-    assert Operation.tool([op]).annotations.actions["run"].host == :intercepted
-    assert_raise ArgumentError, fn -> Operation.tool([%{op | planes: [:in_chain]}]) end
-    assert_raise ArgumentError, fn -> Operation.schema([%{op | host: :unknown}]) end
+    op = Operation.new("execution", "run", "Run", [], kind: :execute, planes: [:external])
+    refute Map.has_key?(op, :host)
+    refute Map.has_key?(Operation.tool([op]).annotations.actions["run"], :host)
   end
 
   test "materialization validates modified declarations before publishing their views" do

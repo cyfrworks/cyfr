@@ -3,18 +3,21 @@
 
 defmodule Arca.ComponentStorage do
   @moduledoc """
-  Storage operations for component registry metadata.
+  Storage operations for the Compendium's entries.
 
-  Provides CRUD operations for the `components` table via the
-  `Arca.Schemas.Component` schema. Reads return each row as a plain map
-  (`Arca.Data`); the `Compendium` layer normalizes them into its own
-  document representation (which it also builds from remote-registry
-  responses).
+  Provides CRUD operations for the `entries` table via the
+  `Arca.Schemas.Component` schema. An entry is keyed by its publisher,
+  kind, name and version; the kind is its letter
+  (`Prima.ComponentRef.kinds/0`), `"r"` a reagent and `"t"` a tincture,
+  and every read, write and removal that names a kind names that letter.
+  Reads return each row as a plain map (`Arca.Data`); the `Compendium`
+  layer normalizes them into its own document representation (which it
+  also builds from remote-registry responses).
 
   All public functions take a `%Prima.Actor{}` as the first argument
   to enforce tenant isolation via `where_tenant/3`.
 
-  The rows are the `components` root's projection: what the tree derives
+  The rows are the `entries` root's projection: what the tree derives
   is written by `replace_projection/3`, against a snapshot of that root,
   and acknowledged in the same transaction. `put_component/3`,
   `insert_component/3` and `delete_component/5` are the direct writes of
@@ -37,37 +40,39 @@ defmodule Arca.ComponentStorage do
   alias Arca.Schemas.Component
   alias Arca.StorageProjectionChanges
 
+  # The entry tree's root, which names its projection root.
+  @entries_root hd(Prima.ComponentPath.base_prefix())
+
   @typedoc """
-  Which rows a projection removes: every row of one publisher, name and
-  version, narrowed to one `component_type` and to one `source` when
-  either is given.
+  Which rows a projection removes: every row of one kind, publisher, name
+  and version, narrowed to one `source` when it is given. A removal always
+  names its kind: a name and version can stand under both kinds.
   """
   @type removal :: %{
+          required(:kind) => String.t(),
           required(:publisher) => String.t(),
           required(:name) => String.t(),
           required(:version) => String.t(),
-          optional(:component_type) => String.t() | nil,
           optional(:source) => String.t() | nil
         }
 
   @doc """
-  Get a component by name and version, with optional publisher and component_type filters.
+  Get an entry of `kind` by name and version, of `publisher` when one is
+  given (nil for any publisher).
 
   Returns `{:ok, row}` or `{:error, :not_found}`.
   """
-  def get_component(actor, name, version, publisher \\ nil, component_type \\ nil)
-
   def get_component(
         %Prima.Actor{athanor_id: athanor_id} = actor,
         name,
         version,
         publisher,
-        component_type
+        kind
       )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(name) and is_binary(version) do
-    # `limit: 1` over a filter that may match two rows (the same
-    # name:version can exist as two component_types) — the order_by keeps
-    # the pick deterministic on every adapter.
+    # `limit: 1` over a filter that may match two rows (one kind's
+    # name:version under two publishers, when no publisher is given) — the
+    # order_by keeps the pick deterministic on every adapter.
     query =
       from(c in Component,
         where: c.name == ^name and c.version == ^version,
@@ -77,11 +82,7 @@ defmodule Arca.ComponentStorage do
       |> where_tenant(actor)
 
     query = if publisher, do: from(c in query, where: c.publisher == ^publisher), else: query
-
-    query =
-      if component_type,
-        do: from(c in query, where: c.component_type == ^component_type),
-        else: query
+    query = from(c in query, where: c.kind == ^kind)
 
     rescuing_db("get_component", fn ->
       case Arca.Repo.one(query) do
@@ -91,15 +92,17 @@ defmodule Arca.ComponentStorage do
     end)
   end
 
-  def get_component(%Prima.Actor{}, _name, _version, _publisher, _component_type),
+  def get_component(%Prima.Actor{}, _name, _version, _publisher, _kind),
     do: {:error, :no_athanor}
 
   @doc """
-  Hold an installed catalyst release of `publisher`.`name` in the actor's
-  athanor that declares the action `action` under exactly `digest`
-  (`Prima.Manifest.Asks.digest/1` of its name and title), inside the
-  caller's transaction and until it ends: `:ok` when one does,
-  `{:error, :not_found}` when none does, whatever else is installed.
+  Hold an installed release of the entry `publisher`, `kind` and `name`
+  in the actor's athanor that declares the action `action` under exactly
+  `digest` (`Prima.Manifest.Asks.digest/1` of its name and title), inside
+  the caller's transaction and until it ends: `:ok` when one does,
+  `{:error, :not_found}` when none does, whatever else is installed. Any
+  reagent may declare actions (`Prima.Manifest.Asks`), so a kind whose
+  manifests declare none holds nothing.
 
   A standing answer is written only while this holds, inside its own
   write (`Arca.Questions.put_standing/3`'s and `Arca.Questions.answer/5`'s
@@ -107,29 +110,37 @@ defmodule Arca.ComponentStorage do
   release's coordinates, so a release removed, or removed and published
   again under the same version with other words, fails it. A removal
   that comes while the answer is written waits for it and then sees what
-  it wrote, which it deletes with the last catalyst release. PostgreSQL
-  reads the releases `FOR SHARE` (`Arca.QueryHelpers.for_share/1`), the
-  read and the hold one statement; SQLite's immediate transaction already
-  holds its one write lock. A removal waits for the answer's component
-  lock before it reaches a release (`Arca.Questions.lock_component!/3`);
-  the share lock holds the release against a publication, which rewrites
-  a release in place under no component lock.
+  it wrote, which it deletes with the last release of its kind.
+  PostgreSQL reads the releases `FOR SHARE`
+  (`Arca.QueryHelpers.for_share/1`), the read and the hold one statement;
+  SQLite's immediate transaction already holds its one write lock. A
+  removal waits for the answer's lock before it reaches a release
+  (`Arca.Questions.lock_component!/3`); the share lock holds the release
+  against a publication, which rewrites a release in place under no such
+  lock.
   """
-  @spec hold_declaring(Prima.Actor.t(), String.t(), String.t(), String.t(), String.t()) ::
-          :ok | {:error, :not_found}
+  @spec hold_declaring(
+          Prima.Actor.t(),
+          String.t(),
+          String.t(),
+          String.t(),
+          String.t(),
+          String.t()
+        ) :: :ok | {:error, :not_found}
   # arca:db-raise-ok inside the caller's transaction
   def hold_declaring(
         %Prima.Actor{athanor_id: athanor_id} = actor,
         publisher,
+        kind,
         name,
         action,
         digest
       )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(publisher) and
-             is_binary(name) and is_binary(action) and is_binary(digest) do
+             is_binary(kind) and is_binary(name) and is_binary(action) and is_binary(digest) do
     query =
       from(c in Component,
-        where: c.name == ^name and c.publisher == ^publisher and c.component_type == "catalyst",
+        where: c.name == ^name and c.publisher == ^publisher and c.kind == ^kind,
         select: c.manifest
       )
       |> where_tenant(actor)
@@ -155,10 +166,10 @@ defmodule Arca.ComponentStorage do
   end
 
   @doc """
-  Get a component by its WASM digest (SHA256 hash).
+  Get an entry by its artifact's digest (SHA256 hash).
 
   Returns `{:ok, row}` or `{:error, :not_found}`.
-  This is a direct index lookup, avoiding O(n) scan of all components.
+  This is a direct index lookup, avoiding O(n) scan of all entries.
   """
   def get_by_digest(%Prima.Actor{athanor_id: athanor_id} = actor, digest)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(digest) do
@@ -177,12 +188,13 @@ defmodule Arca.ComponentStorage do
   def get_by_digest(%Prima.Actor{}, _digest), do: {:error, :no_athanor}
 
   @doc """
-  Save or update a component.
+  Save or update an entry.
 
-  Uses ON CONFLICT for upsert behavior on id. Persists already-validated
-  attributes — component-identity validation is the registry's responsibility
-  (`Compendium.Registry`), not the storage layer's. Ensures tenant fields from
-  the context.
+  Uses ON CONFLICT for upsert behavior on the entry's key (publisher,
+  kind, name and version). Persists already-validated attributes —
+  entry-identity validation is the registry's responsibility
+  (`Compendium.Registry`), not the storage layer's. Ensures tenant fields
+  from the context.
   """
   def put_component(actor, attrs, opts \\ [])
 
@@ -232,6 +244,8 @@ defmodule Arca.ComponentStorage do
            :release_digest,
            :size,
            :exports,
+           :functions,
+           :imports,
            :manifest,
            :publisher_id,
            :source,
@@ -240,7 +254,7 @@ defmodule Arca.ComponentStorage do
            :signer_issuer,
            :updated_at
          ]},
-      conflict_target: [:athanor_id, :publisher, :name, :version, :component_type]
+      conflict_target: [:athanor_id, :publisher, :kind, :name, :version]
     )
     |> case do
       {1, _} -> {:ok, attrs}
@@ -250,13 +264,14 @@ defmodule Arca.ComponentStorage do
   end
 
   @doc """
-  Replace the rows the `components` root's projection derives, against
+  Replace the rows the `entries` root's projection derives, against
   `token`, that root's snapshot (`Arca.StorageProjectionChanges.snapshot/3`):
   in one transaction the rows each `delete:` removal names go, each
   `put:` row is written (an upsert on its identity, as `put_component/3`),
-  the standing answers of each catalyst left with no installed release
-  go, as `delete_component/5`'s do, and every unit the token names that
-  is ready is acknowledged — the root's epoch too, when all of them are.
+  the standing answers of each entry left with no installed release of
+  its kind go, as `delete_component/5`'s do, and every unit the token
+  names that is ready is acknowledged — the root's epoch too, when all of
+  them are.
   Removals are made before puts.
 
   The transaction holds the root's row and the token's unit rows first
@@ -293,7 +308,7 @@ defmodule Arca.ComponentStorage do
       )
 
     rescuing_db("replace_projection", fn ->
-      StorageProjectionChanges.replace(actor, "components", token, fn ->
+      StorageProjectionChanges.replace(actor, @entries_root, token, fn ->
         Arca.Questions.lock_components!(actor, Enum.map(removals, &{&1.publisher, &1.name}))
         deleted = Enum.flat_map(removals, &remove_matching!(actor, &1))
         Enum.each(puts, &do_put_component/1)
@@ -306,18 +321,18 @@ defmodule Arca.ComponentStorage do
   def replace_projection(%Prima.Actor{}, _token, _rows), do: {:error, :no_athanor}
 
   # The rows as they stood, then gone.
-  defp remove_matching!(actor, %{publisher: publisher, name: name, version: version} = removal) do
+  defp remove_matching!(
+         actor,
+         %{kind: kind, publisher: publisher, name: name, version: version} = removal
+       )
+       when is_binary(kind) do
     query =
       from(c in Component,
-        where: c.publisher == ^publisher and c.name == ^name and c.version == ^version
+        where:
+          c.kind == ^kind and c.publisher == ^publisher and c.name == ^name and
+            c.version == ^version
       )
       |> where_tenant(actor)
-
-    query =
-      case Map.get(removal, :component_type) do
-        nil -> query
-        type -> from(c in query, where: c.component_type == ^type)
-      end
 
     query =
       case Map.get(removal, :source) do
@@ -337,11 +352,11 @@ defmodule Arca.ComponentStorage do
   end
 
   @doc """
-  Insert a new component, failing if it already exists.
+  Insert a new entry, failing if it already exists.
 
   Uses `ON CONFLICT DO NOTHING` to atomically detect duplicates.
   Returns `{:ok, attrs}` on success, `{:error, :already_exists}` if the
-  athanor/publisher/name/version/type combination already exists.
+  athanor/publisher/kind/name/version combination already exists.
   """
   def insert_component(actor, attrs, opts \\ [])
 
@@ -373,7 +388,7 @@ defmodule Arca.ComponentStorage do
 
     unless source in Prima.ComponentSource.values() do
       raise ArgumentError,
-            "unknown component source #{Prima.LoggerContext.shape(source)}; " <>
+            "unknown entry source #{Prima.LoggerContext.shape(source)}; " <>
               "the roster is #{inspect(Prima.ComponentSource.values())}"
     end
 
@@ -381,19 +396,17 @@ defmodule Arca.ComponentStorage do
   end
 
   @doc """
-  Delete a component by name and version, with optional publisher and
-  component_type filters, in one transaction with the standing answers of
-  each catalyst whose last installed release it removes
-  (`Arca.Questions.delete_component!/3`).
+  Delete an entry of `kind` by name and version, of `publisher` when one
+  is given (nil for any publisher), in one transaction with the standing
+  answers of each entry whose last installed release of its kind it
+  removes (`Arca.Questions.delete_component!/4`).
   """
-  def delete_component(actor, name, version, publisher \\ nil, component_type \\ nil)
-
   def delete_component(
         %Prima.Actor{athanor_id: athanor_id} = actor,
         name,
         version,
         publisher,
-        component_type
+        kind
       )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(name) and is_binary(version) do
     query =
@@ -401,11 +414,7 @@ defmodule Arca.ComponentStorage do
       |> where_tenant(actor)
 
     query = if publisher, do: from(c in query, where: c.publisher == ^publisher), else: query
-
-    query =
-      if component_type,
-        do: from(c in query, where: c.component_type == ^component_type),
-        else: query
+    query = from(c in query, where: c.kind == ^kind)
 
     rescuing_db("delete_component", fn ->
       {:ok, :ok} =
@@ -422,18 +431,21 @@ defmodule Arca.ComponentStorage do
     end)
   end
 
-  def delete_component(%Prima.Actor{}, _name, _version, _publisher, _component_type),
+  def delete_component(%Prima.Actor{}, _name, _version, _publisher, _kind),
     do: {:error, :no_athanor}
 
   @doc """
-  Check if any versions of a component exist for the given name, publisher, and tenant.
-  Used during component removal to determine if name-level grants/policies should be cleaned up.
+  Check if any versions of an entry exist for the given name, publisher,
+  kind and tenant. Used during an entry's removal to determine if its
+  name-level grants/policies, which its kind keys too, should be cleaned
+  up.
   """
-  def has_remaining_versions?(%Prima.Actor{athanor_id: athanor_id} = actor, name, publisher)
-      when is_binary(athanor_id) and athanor_id != "" and is_binary(name) and is_binary(publisher) do
+  def has_remaining_versions?(%Prima.Actor{athanor_id: athanor_id} = actor, name, publisher, kind)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(name) and
+             is_binary(publisher) and is_binary(kind) do
     query =
       from(c in Component,
-        where: c.name == ^name and c.publisher == ^publisher,
+        where: c.name == ^name and c.publisher == ^publisher and c.kind == ^kind,
         select: c.id,
         limit: 1
       )
@@ -446,10 +458,10 @@ defmodule Arca.ComponentStorage do
     end)
   end
 
-  def has_remaining_versions?(%Prima.Actor{}, _name, _publisher),
-    do: Arca.QueryHelpers.no_athanor!("Arca.ComponentStorage.has_remaining_versions?/3")
+  def has_remaining_versions?(%Prima.Actor{}, _name, _publisher, _kind),
+    do: Arca.QueryHelpers.no_athanor!("Arca.ComponentStorage.has_remaining_versions?/4")
 
-  # A removal's first step: the lock of every component it may remove a
+  # A removal's first step: the lock of every name it may remove a
   # release of (`Arca.Questions.lock_component!/3`, which says why), before
   # it reads a release. A removal that names no publisher reads which
   # publishers it matches to name them, then reads its rows again under
@@ -468,29 +480,28 @@ defmodule Arca.ComponentStorage do
     publishers
   end
 
-  # A removal's last step, under the components' locks, once its removals
-  # and the puts of the same transaction are applied: a catalyst's standing answers go when no
-  # catalyst release of its publisher and name is installed, so a reagent
-  # of the same name keeps none, and a release replaced in the same
-  # transaction by another keeps them. Nothing commits between the
-  # removal and this read, so a release published again after it finds no
-  # answer of the one removed.
+  # A removal's last step, under the names' locks, once its removals and
+  # the puts of the same transaction are applied: an entry's standing
+  # answers go when no release of its publisher, kind and name is
+  # installed, so an entry of another kind and the same name keeps its
+  # own, and a release replaced in the same transaction by another keeps
+  # them. Nothing commits between the removal and this read, so a release
+  # published again after it finds no answer of the one removed.
   # arca:db-raise-ok inside the caller's transaction
   defp forget_answers!(actor, removed) do
     removed
-    |> Enum.filter(&(&1.component_type == "catalyst"))
-    |> Enum.map(&{&1.publisher, &1.name})
+    |> Enum.map(&{&1.publisher, &1.kind, &1.name})
     |> Enum.uniq()
-    |> Enum.reject(fn {publisher, name} -> catalyst_installed?(actor, publisher, name) end)
-    |> Enum.each(fn {publisher, name} ->
-      Arca.Questions.delete_component!(actor, publisher, name)
+    |> Enum.reject(fn {publisher, kind, name} -> installed?(actor, publisher, kind, name) end)
+    |> Enum.each(fn {publisher, kind, name} ->
+      Arca.Questions.delete_component!(actor, publisher, kind, name)
     end)
   end
 
   # arca:db-raise-ok inside the caller's transaction
-  defp catalyst_installed?(actor, publisher, name) do
+  defp installed?(actor, publisher, kind, name) do
     from(c in Component,
-      where: c.name == ^name and c.publisher == ^publisher and c.component_type == "catalyst",
+      where: c.name == ^name and c.publisher == ^publisher and c.kind == ^kind,
       select: c.id,
       limit: 1
     )
@@ -500,12 +511,12 @@ defmodule Arca.ComponentStorage do
   end
 
   @doc """
-  List components with optional filters.
+  List entries with optional filters.
 
   ## Options
 
   - `:name` - Filter by exact name
-  - `:component_type` - Filter by type (catalyst, reagent, formula)
+  - `:kind` - Filter by kind, its letter (`"r"` a reagent, `"t"` a tincture)
   - `:query` - Text search in name/description
   - `:category` - Filter by category
   - `:limit` - Max results (default 100); `:none` returns every row —
@@ -544,8 +555,8 @@ defmodule Arca.ComponentStorage do
       end
 
     query =
-      if type = Keyword.get(opts, :component_type) do
-        from(c in query, where: c.component_type == ^type)
+      if kind = Keyword.get(opts, :kind) do
+        from(c in query, where: c.kind == ^kind)
       else
         query
       end
@@ -599,25 +610,24 @@ defmodule Arca.ComponentStorage do
   def list_components(%Prima.Actor{}, _opts), do: {:error, :no_athanor}
 
   @doc """
-  Check if a component exists by name and version, with optional publisher and component_type filters.
+  Check if an entry of `kind` exists by name and version, of `publisher`
+  when one is given (nil for any publisher).
   """
-  def exists?(actor, name, version, publisher \\ nil, component_type \\ nil)
-
   def exists?(
         %Prima.Actor{athanor_id: athanor_id} = actor,
         name,
         version,
         publisher,
-        component_type
+        kind
       )
       when is_binary(athanor_id) and athanor_id != "" do
-    case get_component(actor, name, version, publisher, component_type) do
+    case get_component(actor, name, version, publisher, kind) do
       {:ok, _} -> true
       {:error, _} -> false
     end
   end
 
-  def exists?(%Prima.Actor{}, _name, _version, _publisher, _component_type),
+  def exists?(%Prima.Actor{}, _name, _version, _publisher, _kind),
     do: Arca.QueryHelpers.no_athanor!("Arca.ComponentStorage.exists?/5")
 
   # The row's athanor is the context's; a caller cannot write into another.

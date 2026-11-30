@@ -28,11 +28,11 @@ defmodule Arca.BuildRecordsTest do
     do: %Prima.Actor{athanor_id: athanor_id, user_id: user_id, authenticated: true}
 
   test "a build's lifecycle round-trips as the status tool's map", %{actor: actor} do
-    :ok = BuildRecords.record_started(actor, "build_x", "reagent:local.demo:0.1.0")
+    :ok = BuildRecords.record_started(actor, "build_x", "r:local.demo:0.1.0")
 
     assert {:ok, started} = BuildRecords.get(actor, "build_x")
     assert started["build_id"] == "build_x"
-    assert started["reference"] == "reagent:local.demo:0.1.0"
+    assert started["reference"] == "r:local.demo:0.1.0"
     assert started["status"] == "started"
     assert is_binary(started["started_at"])
     refute Map.has_key?(started, "finished_at")
@@ -46,7 +46,7 @@ defmodule Arca.BuildRecordsTest do
   end
 
   test "a failure records its error string", %{actor: actor} do
-    :ok = BuildRecords.record_started(actor, "build_f", "reagent:local.demo:0.1.0")
+    :ok = BuildRecords.record_started(actor, "build_f", "r:local.demo:0.1.0")
     :ok = BuildRecords.record_finished(actor, "build_f", "failed", "cargo exploded")
 
     assert {:ok, record} = BuildRecords.get(actor, "build_f")
@@ -58,7 +58,7 @@ defmodule Arca.BuildRecordsTest do
   test "registration outcome lands on the finished row, and a missing row is a no-op", %{
     actor: actor
   } do
-    :ok = BuildRecords.record_started(actor, "build_r", "reagent:local.demo:0.1.0")
+    :ok = BuildRecords.record_started(actor, "build_r", "r:local.demo:0.1.0")
 
     :ok =
       BuildRecords.record_finished(actor, "build_r", "compiled", %{
@@ -77,7 +77,7 @@ defmodule Arca.BuildRecordsTest do
   end
 
   test "records are tenant-scoped", %{actor: actor} do
-    :ok = BuildRecords.record_started(actor, "build_t", "reagent:local.demo:0.1.0")
+    :ok = BuildRecords.record_started(actor, "build_t", "r:local.demo:0.1.0")
 
     other = actor("ath_other_#{:rand.uniform(100_000)}")
     assert {:error, :not_found} = BuildRecords.get(other, "build_t")
@@ -89,7 +89,7 @@ defmodule Arca.BuildRecordsTest do
 
   test "a foreign start cannot overwrite another athanor's record", %{actor: actor} do
     # Caller-supplied build ids must be scoped to the caller's athanor.
-    :ok = BuildRecords.record_started(actor, "build_shared", "reagent:local.demo:0.1.0")
+    :ok = BuildRecords.record_started(actor, "build_shared", "r:local.demo:0.1.0")
 
     :ok =
       BuildRecords.record_finished(actor, "build_shared", "compiled", %{"digest" => "sha256:a"})
@@ -97,31 +97,31 @@ defmodule Arca.BuildRecordsTest do
     other = actor("ath_other_#{:rand.uniform(100_000)}")
 
     assert {:error, :not_found} =
-             BuildRecords.record_started(other, "build_shared", "reagent:evil.x:9.9.9")
+             BuildRecords.record_started(other, "build_shared", "r:evil.x:9.9.9")
 
     assert {:ok, mine} = BuildRecords.get(actor, "build_shared")
     assert mine["status"] == "compiled"
     assert mine["result"] == %{"digest" => "sha256:a"}
-    assert mine["reference"] == "reagent:local.demo:0.1.0"
+    assert mine["reference"] == "r:local.demo:0.1.0"
 
     # ...and the foreign athanor got no row of its own out of the attempt.
     assert {:error, :not_found} = BuildRecords.get(other, "build_shared")
   end
 
   test "restarting a build of one's own id still overwrites the stale row", %{actor: actor} do
-    :ok = BuildRecords.record_started(actor, "build_retry", "reagent:local.demo:0.1.0")
+    :ok = BuildRecords.record_started(actor, "build_retry", "r:local.demo:0.1.0")
     :ok = BuildRecords.record_finished(actor, "build_retry", "failed", "boom")
 
-    :ok = BuildRecords.record_started(actor, "build_retry", "reagent:local.demo:0.2.0")
+    :ok = BuildRecords.record_started(actor, "build_retry", "r:local.demo:0.2.0")
 
     assert {:ok, again} = BuildRecords.get(actor, "build_retry")
     assert again["status"] == "started"
-    assert again["reference"] == "reagent:local.demo:0.2.0"
+    assert again["reference"] == "r:local.demo:0.2.0"
     refute Map.has_key?(again, "error")
   end
 
   test "a registration outcome cannot be written onto another athanor's row", %{actor: actor} do
-    :ok = BuildRecords.record_started(actor, "build_reg", "reagent:local.demo:0.1.0")
+    :ok = BuildRecords.record_started(actor, "build_reg", "r:local.demo:0.1.0")
 
     :ok =
       BuildRecords.record_finished(actor, "build_reg", "compiled", %{
@@ -143,12 +143,12 @@ defmodule Arca.BuildRecordsTest do
 
     for n <- 1..3 do
       id = "build_p#{n}"
-      :ok = BuildRecords.record_started(actor, id, "reagent:local.demo:0.#{n}.0")
+      :ok = BuildRecords.record_started(actor, id, "r:local.demo:0.#{n}.0")
       :ok = BuildRecords.record_finished(actor, id, "compiled", %{"digest" => "sha256:#{n}"})
       backdate(actor, id, DateTime.add(base, n, :second))
     end
 
-    :ok = BuildRecords.record_started(other, "build_theirs", "reagent:local.demo:9.9.9")
+    :ok = BuildRecords.record_started(other, "build_theirs", "r:local.demo:9.9.9")
     :ok = BuildRecords.record_finished(other, "build_theirs", "compiled", %{"digest" => "x"})
     backdate(other, "build_theirs", base)
 
@@ -183,7 +183,7 @@ defmodule Arca.BuildRecordsTest do
       end
 
       assert_raise FunctionClauseError, fn ->
-        BuildRecords.record_started(not_actor, "build_ctx", "reagent:local.demo:0.1.0")
+        BuildRecords.record_started(not_actor, "build_ctx", "r:local.demo:0.1.0")
       end
 
       assert_raise FunctionClauseError, fn ->
@@ -205,7 +205,7 @@ defmodule Arca.BuildRecordsTest do
       end
 
       assert_raise FunctionClauseError, fn ->
-        apply(BuildRecords, :record_started, ["ath_ctx", "build_ctx", "reagent:local.demo:0.1.0"])
+        apply(BuildRecords, :record_started, ["ath_ctx", "build_ctx", "r:local.demo:0.1.0"])
       end
 
       assert_raise FunctionClauseError, fn -> apply(BuildRecords, :prune, ["ath_ctx", 10]) end
@@ -227,7 +227,7 @@ defmodule Arca.BuildRecordsTest do
       assert {:error, :no_athanor} = BuildRecords.get(nobody, "build_x")
 
       assert {:error, :no_athanor} =
-               BuildRecords.record_started(nobody, "build_x", "reagent:local.demo:0.1.0")
+               BuildRecords.record_started(nobody, "build_x", "r:local.demo:0.1.0")
 
       assert {:error, :no_athanor} =
                BuildRecords.record_finished(nobody, "build_x", "failed", "no")
@@ -248,7 +248,7 @@ defmodule Arca.BuildRecordsTest do
       assert {:error, :no_athanor} = BuildRecords.get(empty, "build_x")
 
       assert {:error, :no_athanor} =
-               BuildRecords.record_started(empty, "build_x", "reagent:local.demo:0.1.0")
+               BuildRecords.record_started(empty, "build_x", "r:local.demo:0.1.0")
 
       assert {:error, :no_athanor} =
                BuildRecords.record_finished(empty, "build_x", "failed", "no")

@@ -6,16 +6,17 @@ defmodule Opus.Close do
   How an admitted execution ends: its terminal row, its lifecycle
   telemetry and the answer its caller receives.
 
-  `complete/3` closes a run with its output: the output is masked, checked
-  for an application error (unless the run's answer is its catalyst
-  envelope) and against the node's response size, and written with its
-  result payload. `fail/3` closes a run with a reason. Every terminal
+  `complete/3` closes a run with its output, the reagent's result in its
+  JSON form: the output is masked, checked against the node's response
+  size, and written with its result payload. A reagent's result completes
+  its run whatever its type says, an `err` case included: nothing here
+  reads its shape. `fail/3` closes a run with CYFR's own error. Every terminal
   write fails the descendants still open under the run in its own
   transaction, and stops them after it commits (`Opus.Record`,
   `Opus.Dispatch.settled/1`). Every text that
   leaves here — the output, the failure message on the row, the terminal
   event and the answer handed to the caller (an MCP client, a parent
-  formula's guest, a tincture response, a webhook log) — is masked with the
+  reagent's guest, a tincture response, a webhook log) — is masked with the
   `secrets` passed in: the masking set of the run's
   `Opus.Attempt`, which calls these functions from its own
   process. A refusal before the attempt opens (`Opus.Admission`)
@@ -50,8 +51,7 @@ defmodule Opus.Close do
     :step_spans,
     :setup_stream,
     signature_verified: false,
-    started: false,
-    envelope: false
+    started: false
   ]
 
   @typedoc """
@@ -59,10 +59,8 @@ defmodule Opus.Close do
   node's, set once policy was enforced; `step_spans` the caller's clock;
   `setup_stream` the stream a setup refusal is announced on (the run's root,
   else its parent); `signature_verified` the registry's attestation flag;
-  `started` whether the row was admitted; `envelope` whether the output is
-  the component's catalyst envelope (`Prima.Model.decode_envelope/1`),
-  whose error is a refusal the component answers rather than a failure of
-  the run; `admission` what the run's admission settled, which every
+  `started` whether the row was admitted; `admission` what the run's
+  admission settled, which every
   write of its row names (`Opus.Record.write_started/3`): its `:grant`,
   its payloads' `:retention_class` and `:retained_input`, and the barriers
   (`:charge`, `:step`, `:occurrence_id`) a row admitted only on failure
@@ -76,7 +74,6 @@ defmodule Opus.Close do
           setup_stream: String.t() | nil,
           signature_verified: boolean(),
           started: boolean(),
-          envelope: boolean(),
           admission: keyword()
         }
 
@@ -91,13 +88,13 @@ defmodule Opus.Close do
     do: %{close | record: %{record | uncertain_posts: uncertain}}
 
   @doc """
-  Close a run that returned `output`, masked with `secrets`.
+  Close a run that returned `output`, the reagent's result in its JSON
+  form, masked with `secrets`.
 
-  An output that carries an application error (`"error"`) closes the run
-  failed instead, unless the close's `envelope` says the output is the
-  component's catalyst envelope, whose error is its refusal: that run
-  completes with the refusal as its output. An output that exceeds the
-  node's `max_response_size` or cannot be encoded closes the run failed. Answers the result — `%{status: :completed, output: masked,
+  The run completes with that result, whatever case it holds: an `err`
+  the reagent returns is its result, never read for a failure. Only a
+  bound of CYFR's fails it: an output that exceeds the node's
+  `max_response_size` or cannot be encoded closes the run failed. Answers the result — `%{status: :completed, output: masked,
   metadata: map, read_threads: [String.t()]}`, `read_threads` the run's
   read threads as the terminal transaction itself read them — or
   `{:error, message}`. A cancel, lapse or takeover that closed the row
@@ -114,8 +111,7 @@ defmodule Opus.Close do
   def complete(%__MODULE__{} = close, secrets, output) do
     masked_output = SecretMasker.mask(output, secrets)
 
-    with :ok <- check_application_error(close, secrets, masked_output),
-         :ok <- check_response_size(close, secrets, masked_output),
+    with :ok <- check_response_size(close, secrets, masked_output),
          completed_record = Record.complete(close.record, masked_output),
          {:written, write_result, threads} <- completed_write(close, completed_record) do
       if write_result == {:error, :not_running},
@@ -249,7 +245,7 @@ defmodule Opus.Close do
     do: uncertain(close, Opus.Lapse.ended_for_memory(cause))
 
   @doc """
-  Close a run its runtime abandoned at its time budget: the component was
+  Close a run its runtime abandoned at its time budget: the reagent was
   killed, and its native work may still run, so what the run did is not
   known. It closes as `lost/1` closes, failed with its attempt's outcome
   `uncertain`, under the runtime's message masked with `secrets`, and
@@ -343,7 +339,7 @@ defmodule Opus.Close do
 
   @doc """
   The sentence a vault setup refusal's reason is recorded as: a
-  JSON-encodable value, since the typed payload crosses the error envelope.
+  JSON-encodable value, since the typed payload crosses the host wire.
   A reason carrying detail is recorded by its shape alone — the vault
   reader's details can quote the material that failed
   (`{:invalid_payload, payload}`), and a row's message outlives the call.
@@ -355,15 +351,6 @@ defmodule Opus.Close do
   def setup_reason(reason) when is_atom(reason), do: reason
   def setup_reason(reason) when is_tuple(reason) and is_atom(elem(reason, 0)), do: elem(reason, 0)
   def setup_reason(_reason), do: :vault_refused
-
-  defp check_application_error(%__MODULE__{envelope: true}, _secrets, _masked_output), do: :ok
-
-  defp check_application_error(close, secrets, masked_output) do
-    case application_error(masked_output) do
-      nil -> :ok
-      error -> close_failed(close, secrets, error)
-    end
-  end
 
   # The limits are set when policy is enforced; a close without them was
   # never admitted, and matching raises rather than substituting a ceiling.
@@ -385,51 +372,6 @@ defmodule Opus.Close do
       {:error, _} ->
         close_failed(close, secrets, "Output could not be serialized to JSON")
     end
-  end
-
-  # A component's own error lands in `executions.error_message`, a row that
-  # outlives the call and that the console and the wire read back. The
-  # guest's words are kept, but bounded: 1 024 bytes is room for any
-  # sentence a component means a person to read and small enough that a
-  # component cannot make its row the size of its output.
-  @application_error_bytes 1_024
-
-  @doc """
-  The message an application-level error a component reports in its
-  output is recorded as, or nil when the output reports none.
-
-  A string is the component's own words; anything else is its JSON with
-  the values under sensitive keys redacted (`Prima.Sanitizer`), never an
-  Elixir rendering. Either is cut to #{@application_error_bytes} bytes on
-  a character boundary.
-  """
-  @spec application_error(term()) :: String.t() | nil
-  def application_error(%{"error" => %{"message" => msg}}), do: bounded(msg)
-  def application_error(%{"error" => err}) when is_binary(err) or is_map(err), do: bounded(err)
-  def application_error(_output), do: nil
-
-  defp bounded(message) when is_binary(message), do: cap(message)
-
-  defp bounded(term) do
-    case Jason.encode(Prima.Sanitizer.sanitize(term)) do
-      {:ok, json} -> cap(json)
-      {:error, _} -> "The component reported an error that is not JSON."
-    end
-  end
-
-  defp cap(text) when byte_size(text) <= @application_error_bytes, do: text
-
-  defp cap(text) do
-    whole = binary_part(text, 0, @application_error_bytes - byte_size("…"))
-    valid_prefix(whole) <> "…"
-  end
-
-  # The longest prefix that is valid UTF-8: the cut may land inside a
-  # character, and the row is text.
-  defp valid_prefix(bytes) do
-    if String.valid?(bytes),
-      do: bytes,
-      else: valid_prefix(binary_part(bytes, 0, byte_size(bytes) - 1))
   end
 
   defp audit_error(_record, :ok), do: nil
@@ -466,7 +408,7 @@ defmodule Opus.Close do
     %{
       execution_id: record.id,
       duration_ms: record.duration_ms,
-      component_type: record.component_type,
+      function: record.function,
       component_digest: record.component_digest,
       user_id: close.ctx.user_id,
       reference: record.reference,
@@ -585,7 +527,7 @@ defmodule Opus.Close do
             stream_id,
             %{
               "kind" => "setup_required",
-              "component_ref" => remediation["component_ref"],
+              "entry_ref" => remediation["entry_ref"],
               "issues" => remediation["issues"],
               "message" => failure_message(typed)
             },

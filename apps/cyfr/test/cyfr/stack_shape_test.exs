@@ -2094,7 +2094,7 @@ defmodule Cyfr.StackShapeTest do
     dockerfile = read!("Dockerfile")
     dockerignore = read!(".dockerignore")
 
-    assert dockerfile =~ ~r/^COPY seed\/components\/ \/app\/seed\/components\/$/m
+    assert dockerfile =~ ~r/^COPY seed\/entries\/ \/app\/seed\/entries\/$/m
     assert dockerfile =~ ~r/^ENV CYFR_SEED_PATH=\/app\/seed$/m
 
     # A checkout's runtime data stays out of the build context.

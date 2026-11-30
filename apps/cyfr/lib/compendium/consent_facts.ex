@@ -3,35 +3,34 @@
 
 defmodule Compendium.ConsentFacts do
   @moduledoc """
-  What the component domain answers consent with: the implementation of
-  `Sanctum.Consent.Components`.
+  What the Compendium answers consent with: the implementation of
+  `Sanctum.Consent.Components`, the facts port.
 
-  Consent decides what a component may do; deciding it means reading what
+  Consent decides what an entry may do; deciding it means reading what
   the athanor holds, which is this domain's to know. Most answers are one
   call each — the activation, the verified activation, the row a ref
-  names, the athanor's agents, the newest shipped version, and a
-  tincture's kind, desktop or app, under the frame's rules. `shipped_nodes/2`
-  is the seed-vouching fact the consent bootstrap mints over: the release
-  digest the **install media** ships at a row's path, never the athanor's
-  copy. Its three cases are this domain's own layout — an agent file under
-  the seed's Aqua tree, a tincture whose artifact is its directory and
-  must be unedited, a WASM unit whose seed release is recomputed from the
-  media — and consent must not learn any of them.
+  names (its kind given as the reference's letter), the athanor's
+  agents, the newest shipped version, and a tincture's kind, desktop or
+  app, under the frame's rules. `shipped_nodes/2` is the seed-vouching
+  fact the consent bootstrap mints over: the release digest the **install
+  media** ships at a row's path, never the athanor's copy. Its three cases
+  are this domain's own layout — an agent file under the seed's Aqua tree,
+  a tincture whose artifact is its directory and must be unedited, a
+  reagent whose seed release is recomputed from the media — and consent
+  must not learn any of them.
 
   A row the seed does not ship, or ships in a form that cannot be read, is
   simply absent from the map: absent means "not vouched for by the
   operator", which is what the bootstrap walk does with it.
 
   `fill/3` is the one answer that writes: filling an athanor with its
-  components, which `Compendium.Provisioning.request/3` does.
+  entries, which `Compendium.Provisioning.request/3` does.
   """
 
   @behaviour Sanctum.Consent.Components
 
   alias Compendium.{Activation, AgentSource, ComponentPath, Provenance, Registry}
   alias Sanctum.Context
-
-  @wasm_types ~w(catalyst reagent formula)
 
   @impl Sanctum.Consent.Components
   def resolve(%Context{} = ctx, component), do: Activation.resolve(ctx, component)
@@ -44,11 +43,11 @@ defmodule Compendium.ConsentFacts do
   # consent refuses that as corrupt (`{:corrupt, {:manifest, ref}}`), where
   # a manifest read as none would derive the empty ask.
   @impl Sanctum.Consent.Components
-  def get_component(%Context{} = ctx, name, nil, publisher, type),
-    do: Registry.get_latest(ctx, name, publisher, type)
+  def get_component(%Context{} = ctx, name, nil, publisher, kind),
+    do: Registry.get_latest(ctx, name, publisher, kind)
 
-  def get_component(%Context{} = ctx, name, version, publisher, type),
-    do: Registry.get(ctx, name, version, publisher, type)
+  def get_component(%Context{} = ctx, name, version, publisher, kind),
+    do: Registry.get(ctx, name, version, publisher, kind)
 
   @impl Sanctum.Consent.Components
   def agent_rows(%Context{} = ctx), do: AgentSource.rows(ctx)
@@ -99,16 +98,14 @@ defmodule Compendium.ConsentFacts do
     end
   end
 
-  defp agent_type, do: Prima.AgentRef.type()
-
   defp shipped_digest(ctx, row) do
-    type = to_string(Map.get(row, :component_type))
+    agent = Prima.AgentRef.type()
 
-    cond do
-      type == agent_type() -> seed_agent_digest(ctx, Map.get(row, :name))
-      type == "tincture" -> pristine_tincture_digest(ctx, row)
-      type in @wasm_types -> Provenance.shipped_release_digest(row)
-      true -> :error
+    case Map.get(row, :kind) do
+      ^agent -> seed_agent_digest(ctx, Map.get(row, :name))
+      "t" -> pristine_tincture_digest(ctx, row)
+      "r" -> Provenance.shipped_release_digest(row)
+      _other -> :error
     end
   end
 
@@ -126,7 +123,7 @@ defmodule Compendium.ConsentFacts do
   defp pristine_tincture_digest(ctx, row) do
     unit =
       ComponentPath.version_dir(
-        "tincture",
+        "t",
         Map.get(row, :publisher),
         Map.get(row, :name),
         Map.get(row, :version)

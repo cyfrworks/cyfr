@@ -3,7 +3,7 @@
 
 defmodule Prima.Manifest.SeedManifestsTest do
   @moduledoc """
-  Every manifest CYFR ships under `seed/components/` parses under the one
+  Every manifest CYFR ships under `seed/entries/` parses under the one
   manifest grammar, attaching and disclosing included: a shipped version
   is immutable, so a need its manifest declares without `attach` is read
   as disclose-only by that same grammar, and no shipped manifest is
@@ -15,7 +15,7 @@ defmodule Prima.Manifest.SeedManifestsTest do
   alias Prima.Manifest
   alias Prima.Manifest.{Caps, Needs, Provides}
 
-  @seed Path.expand("../../../../../seed/components", __DIR__)
+  @seed Path.expand("../../../../../seed/entries", __DIR__)
   @manifests @seed |> Path.join("**/cyfr-manifest.json") |> Path.wildcard() |> Enum.sort()
 
   for path <- @manifests, do: @external_resource(path)
@@ -25,8 +25,8 @@ defmodule Prima.Manifest.SeedManifestsTest do
   defp guest_path?(path), do: path == "data" or String.starts_with?(path, "data/")
 
   test "the seed holds the shipped manifests" do
-    assert length(@manifests) >= 13
-    assert Enum.any?(@manifests, &String.contains?(&1, "/catalysts/local/openai/"))
+    assert length(@manifests) >= 7
+    assert Enum.any?(@manifests, &String.contains?(&1, "/local/r/openai/"))
   end
 
   for path <- @manifests do
@@ -52,16 +52,16 @@ defmodule Prima.Manifest.SeedManifestsTest do
     end
   end
 
-  test "the shipped model catalysts' keys are attached, not disclosed" do
+  test "the shipped model reagents' keys are attached, not disclosed" do
     needs =
       @manifests
-      |> Enum.filter(&String.contains?(&1, "/catalysts/local/"))
+      |> Enum.filter(&String.contains?(&1, "/local/r/"))
       |> Enum.flat_map(fn path ->
         path |> File.read!() |> Jason.decode!() |> Needs.from_manifest() || []
       end)
       |> Enum.filter(&(&1.kind == "api_key"))
 
-    assert length(needs) >= 5
+    assert length(needs) >= 2
     assert Enum.all?(needs, &(not Needs.disclose_only?(&1)))
   end
 end

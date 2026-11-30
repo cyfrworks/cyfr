@@ -1,15 +1,26 @@
 {
-  "comment": "The vectors pinning what model/chat@1 lets a caller set per brain (Prima.Model): the options describe declares and a chat request's options. option_kinds are the kinds an option may be. valid_describes are describe answers whose options read as they are (absent reads as none); invalid_describes are refused naming member, the first member that breaks the option shape (options[i] for the entry, options[i].<member> for one of its members, an unknown member by its own name). valid_chat_requests and invalid_chat_requests are requests checked against declared, the options a describe declared; a request's other members are the catalyst's to read and are not checked here. Read by apps/prima/test/prima/model_test.exs.",
-  "option_kinds": ["enum", "string", "integer", "boolean"],
+  "comment": "The vectors of CYFR's chat grammar (Prima.Model) and of the calls Aqua makes of its brains. option_kinds, valid_describes, invalid_describes, valid_chat_requests and invalid_chat_requests pin what a caller sets per brain in Prima.Model's grammar: valid_describes are describe answers whose options read as they are (absent reads as none); invalid_describes are refused naming member, the first member that breaks the option shape (options[i] for the entry, options[i].<member> for one of its members, an unknown member by its own name); valid_chat_requests and invalid_chat_requests are requests checked against declared, the options a describe declared, a request's other members not checked there. Read by apps/prima/test/prima/model_test.exs. calls and results are JSON-form documents (tests/fixtures/json_form.json) of the shipped model reagents' own interface, model:chat/chat@1.0.0, whose WIT is seed/entries/local/r/openai/2.0.0/src/wit/chat.wit: calls are what Aqua sends, each a function's canonical name and its args, every one of which a model reagent's function must accept; results are what a model reagent answers and Aqua must read, each the JSON form of a function's result. normalizations are how a message in Prima.Model's grammar is written in the interface's JSON form: the interface takes a message's content as blocks only, so text content is one text block, and a JSON value the grammar holds as an object (a tool call's arguments, its provider_data) is that object's JSON text. An integer option's value is an s64 there. Aqua normalizes before it calls; a model reagent reads one shape. Aqua's tests and the model crate's cargo test --lib read calls, results and normalizations, and the runner's tests/model_reagents.rs runs both shipped model reagents' builds through the runner on every call.",
+  "option_kinds": [
+    "enum",
+    "string",
+    "integer",
+    "boolean"
+  ],
   "valid_describes": [
     {
       "why": "no options member declares none",
-      "describe": {"contracts": ["model/chat@1"], "provider": "p", "streaming": true},
+      "describe": {
+        "provider": "p",
+        "streaming": true
+      },
       "options": []
     },
     {
       "why": "an empty list declares none",
-      "describe": {"provider": "p", "options": []},
+      "describe": {
+        "provider": "p",
+        "options": []
+      },
       "options": []
     },
     {
@@ -17,124 +28,1077 @@
       "describe": {
         "provider": "p",
         "options": [
-          {"name": "effort", "kind": "enum", "values": ["low", "medium", "high"], "default": "medium"},
-          {"name": "permission_mode", "kind": "enum", "values": ["ask", "auto"]},
-          {"name": "system_prefix", "kind": "string", "default": ""},
-          {"name": "thinking_budget", "kind": "integer", "default": 0},
-          {"name": "verbose", "kind": "boolean", "default": false},
-          {"name": "label", "kind": "string"}
+          {
+            "name": "effort",
+            "kind": "enum",
+            "values": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "default": "medium"
+          },
+          {
+            "name": "permission_mode",
+            "kind": "enum",
+            "values": [
+              "ask",
+              "auto"
+            ]
+          },
+          {
+            "name": "system_prefix",
+            "kind": "string",
+            "default": ""
+          },
+          {
+            "name": "thinking_budget",
+            "kind": "integer",
+            "default": 0
+          },
+          {
+            "name": "verbose",
+            "kind": "boolean",
+            "default": false
+          },
+          {
+            "name": "label",
+            "kind": "string"
+          }
         ]
       },
       "options": [
-        {"name": "effort", "kind": "enum", "values": ["low", "medium", "high"], "default": "medium"},
-        {"name": "permission_mode", "kind": "enum", "values": ["ask", "auto"]},
-        {"name": "system_prefix", "kind": "string", "default": ""},
-        {"name": "thinking_budget", "kind": "integer", "default": 0},
-        {"name": "verbose", "kind": "boolean", "default": false},
-        {"name": "label", "kind": "string"}
+        {
+          "name": "effort",
+          "kind": "enum",
+          "values": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "default": "medium"
+        },
+        {
+          "name": "permission_mode",
+          "kind": "enum",
+          "values": [
+            "ask",
+            "auto"
+          ]
+        },
+        {
+          "name": "system_prefix",
+          "kind": "string",
+          "default": ""
+        },
+        {
+          "name": "thinking_budget",
+          "kind": "integer",
+          "default": 0
+        },
+        {
+          "name": "verbose",
+          "kind": "boolean",
+          "default": false
+        },
+        {
+          "name": "label",
+          "kind": "string"
+        }
       ]
     }
   ],
   "invalid_describes": [
-    {"why": "options that is not a list", "describe": {"options": {"effort": "low"}}, "member": "options"},
-    {"why": "options that is null", "describe": {"options": null}, "member": "options"},
-    {"why": "an entry that is not an object", "describe": {"options": ["effort"]}, "member": "options[0]"},
-    {"why": "an entry with no name", "describe": {"options": [{"kind": "string"}]}, "member": "options[0].name"},
-    {"why": "an empty name", "describe": {"options": [{"name": "", "kind": "string"}]}, "member": "options[0].name"},
-    {"why": "a name that is not a string", "describe": {"options": [{"name": 1, "kind": "string"}]}, "member": "options[0].name"},
+    {
+      "why": "options that is not a list",
+      "describe": {
+        "options": {
+          "effort": "low"
+        }
+      },
+      "member": "options"
+    },
+    {
+      "why": "options that is null",
+      "describe": {
+        "options": null
+      },
+      "member": "options"
+    },
+    {
+      "why": "an entry that is not an object",
+      "describe": {
+        "options": [
+          "effort"
+        ]
+      },
+      "member": "options[0]"
+    },
+    {
+      "why": "an entry with no name",
+      "describe": {
+        "options": [
+          {
+            "kind": "string"
+          }
+        ]
+      },
+      "member": "options[0].name"
+    },
+    {
+      "why": "an empty name",
+      "describe": {
+        "options": [
+          {
+            "name": "",
+            "kind": "string"
+          }
+        ]
+      },
+      "member": "options[0].name"
+    },
+    {
+      "why": "a name that is not a string",
+      "describe": {
+        "options": [
+          {
+            "name": 1,
+            "kind": "string"
+          }
+        ]
+      },
+      "member": "options[0].name"
+    },
     {
       "why": "a name declared twice",
-      "describe": {"options": [{"name": "a", "kind": "string"}, {"name": "a", "kind": "boolean"}]},
+      "describe": {
+        "options": [
+          {
+            "name": "a",
+            "kind": "string"
+          },
+          {
+            "name": "a",
+            "kind": "boolean"
+          }
+        ]
+      },
       "member": "options[1].name"
     },
-    {"why": "an entry with no kind", "describe": {"options": [{"name": "a"}]}, "member": "options[0].kind"},
-    {"why": "an unknown kind", "describe": {"options": [{"name": "a", "kind": "number"}]}, "member": "options[0].kind"},
-    {"why": "an enum with no values", "describe": {"options": [{"name": "a", "kind": "enum"}]}, "member": "options[0].values"},
-    {"why": "an enum with empty values", "describe": {"options": [{"name": "a", "kind": "enum", "values": []}]}, "member": "options[0].values"},
-    {"why": "an enum value that is not a string", "describe": {"options": [{"name": "a", "kind": "enum", "values": ["x", 2]}]}, "member": "options[0].values"},
-    {"why": "an empty enum value", "describe": {"options": [{"name": "a", "kind": "enum", "values": [""]}]}, "member": "options[0].values"},
-    {"why": "an enum value listed twice", "describe": {"options": [{"name": "a", "kind": "enum", "values": ["x", "x"]}]}, "member": "options[0].values"},
-    {"why": "values on a kind that is not an enum", "describe": {"options": [{"name": "a", "kind": "string", "values": ["x"]}]}, "member": "options[0].values"},
-    {"why": "an enum default outside its values", "describe": {"options": [{"name": "a", "kind": "enum", "values": ["x"], "default": "y"}]}, "member": "options[0].default"},
-    {"why": "a string default that is not a string", "describe": {"options": [{"name": "a", "kind": "string", "default": 1}]}, "member": "options[0].default"},
-    {"why": "an integer default that is fractional", "describe": {"options": [{"name": "a", "kind": "integer", "default": 1.5}]}, "member": "options[0].default"},
-    {"why": "an integer default that is a string", "describe": {"options": [{"name": "a", "kind": "integer", "default": "1"}]}, "member": "options[0].default"},
-    {"why": "a boolean default that is not a boolean", "describe": {"options": [{"name": "a", "kind": "boolean", "default": "true"}]}, "member": "options[0].default"},
-    {"why": "a null default", "describe": {"options": [{"name": "a", "kind": "string", "default": null}]}, "member": "options[0].default"},
-    {"why": "an unknown member", "describe": {"options": [{"name": "a", "kind": "string", "label": "A"}]}, "member": "options[0].label"}
+    {
+      "why": "an entry with no kind",
+      "describe": {
+        "options": [
+          {
+            "name": "a"
+          }
+        ]
+      },
+      "member": "options[0].kind"
+    },
+    {
+      "why": "an unknown kind",
+      "describe": {
+        "options": [
+          {
+            "name": "a",
+            "kind": "number"
+          }
+        ]
+      },
+      "member": "options[0].kind"
+    },
+    {
+      "why": "an enum with no values",
+      "describe": {
+        "options": [
+          {
+            "name": "a",
+            "kind": "enum"
+          }
+        ]
+      },
+      "member": "options[0].values"
+    },
+    {
+      "why": "an enum with empty values",
+      "describe": {
+        "options": [
+          {
+            "name": "a",
+            "kind": "enum",
+            "values": []
+          }
+        ]
+      },
+      "member": "options[0].values"
+    },
+    {
+      "why": "an enum value that is not a string",
+      "describe": {
+        "options": [
+          {
+            "name": "a",
+            "kind": "enum",
+            "values": [
+              "x",
+              2
+            ]
+          }
+        ]
+      },
+      "member": "options[0].values"
+    },
+    {
+      "why": "an empty enum value",
+      "describe": {
+        "options": [
+          {
+            "name": "a",
+            "kind": "enum",
+            "values": [
+              ""
+            ]
+          }
+        ]
+      },
+      "member": "options[0].values"
+    },
+    {
+      "why": "an enum value listed twice",
+      "describe": {
+        "options": [
+          {
+            "name": "a",
+            "kind": "enum",
+            "values": [
+              "x",
+              "x"
+            ]
+          }
+        ]
+      },
+      "member": "options[0].values"
+    },
+    {
+      "why": "values on a kind that is not an enum",
+      "describe": {
+        "options": [
+          {
+            "name": "a",
+            "kind": "string",
+            "values": [
+              "x"
+            ]
+          }
+        ]
+      },
+      "member": "options[0].values"
+    },
+    {
+      "why": "an enum default outside its values",
+      "describe": {
+        "options": [
+          {
+            "name": "a",
+            "kind": "enum",
+            "values": [
+              "x"
+            ],
+            "default": "y"
+          }
+        ]
+      },
+      "member": "options[0].default"
+    },
+    {
+      "why": "a string default that is not a string",
+      "describe": {
+        "options": [
+          {
+            "name": "a",
+            "kind": "string",
+            "default": 1
+          }
+        ]
+      },
+      "member": "options[0].default"
+    },
+    {
+      "why": "an integer default that is fractional",
+      "describe": {
+        "options": [
+          {
+            "name": "a",
+            "kind": "integer",
+            "default": 1.5
+          }
+        ]
+      },
+      "member": "options[0].default"
+    },
+    {
+      "why": "an integer default that is a string",
+      "describe": {
+        "options": [
+          {
+            "name": "a",
+            "kind": "integer",
+            "default": "1"
+          }
+        ]
+      },
+      "member": "options[0].default"
+    },
+    {
+      "why": "a boolean default that is not a boolean",
+      "describe": {
+        "options": [
+          {
+            "name": "a",
+            "kind": "boolean",
+            "default": "true"
+          }
+        ]
+      },
+      "member": "options[0].default"
+    },
+    {
+      "why": "a null default",
+      "describe": {
+        "options": [
+          {
+            "name": "a",
+            "kind": "string",
+            "default": null
+          }
+        ]
+      },
+      "member": "options[0].default"
+    },
+    {
+      "why": "an unknown member",
+      "describe": {
+        "options": [
+          {
+            "name": "a",
+            "kind": "string",
+            "label": "A"
+          }
+        ]
+      },
+      "member": "options[0].label"
+    }
   ],
   "valid_chat_requests": [
     {
       "why": "no options",
       "declared": [],
-      "request": {"model": "m", "messages": [{"role": "user", "content": "hi"}]}
+      "request": {
+        "model": "m",
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ]
+      }
     },
     {
       "why": "an empty options object",
       "declared": [],
-      "request": {"model": "m", "messages": [], "options": {}}
+      "request": {
+        "model": "m",
+        "messages": [],
+        "options": {}
+      }
     },
     {
       "why": "every kind set",
       "declared": [
-        {"name": "effort", "kind": "enum", "values": ["low", "high"], "default": "low"},
-        {"name": "prefix", "kind": "string"},
-        {"name": "budget", "kind": "integer"},
-        {"name": "verbose", "kind": "boolean"}
+        {
+          "name": "effort",
+          "kind": "enum",
+          "values": [
+            "low",
+            "high"
+          ],
+          "default": "low"
+        },
+        {
+          "name": "prefix",
+          "kind": "string"
+        },
+        {
+          "name": "budget",
+          "kind": "integer"
+        },
+        {
+          "name": "verbose",
+          "kind": "boolean"
+        }
       ],
       "request": {
         "model": "m",
         "messages": [],
-        "options": {"effort": "high", "prefix": "", "budget": -1, "verbose": true}
+        "options": {
+          "effort": "high",
+          "prefix": "",
+          "budget": -1,
+          "verbose": true
+        }
       }
     },
     {
       "why": "a subset of the declared options",
       "declared": [
-        {"name": "effort", "kind": "enum", "values": ["low", "high"]},
-        {"name": "verbose", "kind": "boolean"}
+        {
+          "name": "effort",
+          "kind": "enum",
+          "values": [
+            "low",
+            "high"
+          ]
+        },
+        {
+          "name": "verbose",
+          "kind": "boolean"
+        }
       ],
-      "request": {"model": "m", "messages": [], "options": {"verbose": false}}
+      "request": {
+        "model": "m",
+        "messages": [],
+        "options": {
+          "verbose": false
+        }
+      }
     }
   ],
   "invalid_chat_requests": [
-    {"why": "options that is not an object", "declared": [], "request": {"model": "m", "messages": [], "options": ["effort"]}, "member": "options"},
-    {"why": "a null options", "declared": [], "request": {"model": "m", "messages": [], "options": null}, "member": "options"},
+    {
+      "why": "options that is not an object",
+      "declared": [],
+      "request": {
+        "model": "m",
+        "messages": [],
+        "options": [
+          "effort"
+        ]
+      },
+      "member": "options"
+    },
+    {
+      "why": "a null options",
+      "declared": [],
+      "request": {
+        "model": "m",
+        "messages": [],
+        "options": null
+      },
+      "member": "options"
+    },
     {
       "why": "an option the brain does not declare",
-      "declared": [{"name": "effort", "kind": "enum", "values": ["low"]}],
-      "request": {"model": "m", "messages": [], "options": {"temperature_mode": "x"}},
+      "declared": [
+        {
+          "name": "effort",
+          "kind": "enum",
+          "values": [
+            "low"
+          ]
+        }
+      ],
+      "request": {
+        "model": "m",
+        "messages": [],
+        "options": {
+          "temperature_mode": "x"
+        }
+      },
       "member": "options.temperature_mode"
     },
     {
       "why": "an enum value outside its values",
-      "declared": [{"name": "effort", "kind": "enum", "values": ["low"]}],
-      "request": {"model": "m", "messages": [], "options": {"effort": "max"}},
+      "declared": [
+        {
+          "name": "effort",
+          "kind": "enum",
+          "values": [
+            "low"
+          ]
+        }
+      ],
+      "request": {
+        "model": "m",
+        "messages": [],
+        "options": {
+          "effort": "max"
+        }
+      },
       "member": "options.effort"
     },
     {
       "why": "a string option that is not a string",
-      "declared": [{"name": "prefix", "kind": "string"}],
-      "request": {"model": "m", "messages": [], "options": {"prefix": 1}},
+      "declared": [
+        {
+          "name": "prefix",
+          "kind": "string"
+        }
+      ],
+      "request": {
+        "model": "m",
+        "messages": [],
+        "options": {
+          "prefix": 1
+        }
+      },
       "member": "options.prefix"
     },
     {
       "why": "an integer option that is fractional",
-      "declared": [{"name": "budget", "kind": "integer"}],
-      "request": {"model": "m", "messages": [], "options": {"budget": 2.5}},
+      "declared": [
+        {
+          "name": "budget",
+          "kind": "integer"
+        }
+      ],
+      "request": {
+        "model": "m",
+        "messages": [],
+        "options": {
+          "budget": 2.5
+        }
+      },
       "member": "options.budget"
     },
     {
       "why": "a boolean option that is not a boolean",
-      "declared": [{"name": "verbose", "kind": "boolean"}],
-      "request": {"model": "m", "messages": [], "options": {"verbose": 1}},
+      "declared": [
+        {
+          "name": "verbose",
+          "kind": "boolean"
+        }
+      ],
+      "request": {
+        "model": "m",
+        "messages": [],
+        "options": {
+          "verbose": 1
+        }
+      },
       "member": "options.verbose"
     },
     {
       "why": "a null option value",
-      "declared": [{"name": "prefix", "kind": "string"}],
-      "request": {"model": "m", "messages": [], "options": {"prefix": null}},
+      "declared": [
+        {
+          "name": "prefix",
+          "kind": "string"
+        }
+      ],
+      "request": {
+        "model": "m",
+        "messages": [],
+        "options": {
+          "prefix": null
+        }
+      },
       "member": "options.prefix"
+    }
+  ],
+  "calls": [
+    {
+      "why": "a chat with every block, a tool, a provider tool, every option kind and the bounds set",
+      "function": "model:chat/chat@1.0.0#chat",
+      "args": {
+        "request": {
+          "model": "gpt-5.2",
+          "system": "You are Aqua.",
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "text": "What is in this picture and this file?"
+                },
+                {
+                  "image": {
+                    "media-type": "image/png",
+                    "data": "iVBORw0KGgo="
+                  }
+                },
+                {
+                  "document": {
+                    "media-type": "application/pdf",
+                    "data": "JVBERi0xLjc=",
+                    "filename": "notes.pdf"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "text": "I will read it."
+                },
+                {
+                  "tool-call": {
+                    "id": "call_1",
+                    "name": "files.read",
+                    "arguments": "{\"path\":\"data/notes.md\"}",
+                    "provider-data": "{\"item\":\"fc_1\"}"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": [
+                {
+                  "tool-result": {
+                    "tool-call-id": "call_1",
+                    "name": "files.read",
+                    "content": "# Notes",
+                    "is-error": false
+                  }
+                }
+              ]
+            }
+          ],
+          "tools": [
+            {
+              "name": "files.read",
+              "description": "Read a file",
+              "parameters": "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}"
+            }
+          ],
+          "provider-tools": [
+            "web_search"
+          ],
+          "max-tokens": 4096,
+          "temperature": 0.2,
+          "options": [
+            {
+              "name": "effort",
+              "value": {
+                "string": "high"
+              }
+            },
+            {
+              "name": "budget",
+              "value": {
+                "integer": 2048
+              }
+            },
+            {
+              "name": "verbose",
+              "value": {
+                "boolean": false
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "why": "the least chat: one user message, every optional member left out",
+      "function": "model:chat/chat@1.0.0#chat",
+      "args": {
+        "request": {
+          "model": "gpt-5.2",
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "text": "hi"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "why": "every optional member written as null",
+      "function": "model:chat/chat@1.0.0#chat",
+      "args": {
+        "request": {
+          "model": "gpt-5.2",
+          "system": null,
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "text": "hi"
+                }
+              ]
+            }
+          ],
+          "tools": null,
+          "provider-tools": null,
+          "max-tokens": null,
+          "temperature": null,
+          "options": null
+        }
+      }
+    },
+    {
+      "why": "a tool result whose is-error is left out, which is false",
+      "function": "model:chat/chat@1.0.0#chat",
+      "args": {
+        "request": {
+          "model": "gpt-5.2",
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "text": "Read it."
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "tool-call": {
+                    "id": "call_1",
+                    "name": "files.read",
+                    "arguments": "{}"
+                  }
+                }
+              ]
+            },
+            {
+              "role": "tool",
+              "content": [
+                {
+                  "tool-result": {
+                    "tool-call-id": "call_1",
+                    "name": "files.read",
+                    "content": "ok"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "why": "describe without a model, the argument left out",
+      "function": "model:chat/chat@1.0.0#describe",
+      "args": {}
+    },
+    {
+      "why": "describe without a model, the argument null",
+      "function": "model:chat/chat@1.0.0#describe",
+      "args": {
+        "model": null
+      }
+    },
+    {
+      "why": "describe one model",
+      "function": "model:chat/chat@1.0.0#describe",
+      "args": {
+        "model": "gpt-5.2"
+      }
+    },
+    {
+      "why": "the models the key reaches",
+      "function": "model:chat/chat@1.0.0#models",
+      "args": {}
+    }
+  ],
+  "results": [
+    {
+      "why": "a chat answered with text and a tool call, ended for the tool call",
+      "function": "model:chat/chat@1.0.0#chat",
+      "result": {
+        "ok": {
+          "model": "gpt-5.2-2026-10-01",
+          "content": [
+            {
+              "text": "Reading the file."
+            },
+            {
+              "tool-call": {
+                "id": "call_2",
+                "name": "files.read",
+                "arguments": "{\"path\":\"data/a.md\"}",
+                "provider-data": null
+              }
+            }
+          ],
+          "stop-reason": "tool-call",
+          "usage": {
+            "input-tokens": 1200,
+            "output-tokens": 40,
+            "cache-read-tokens": 1024,
+            "cache-write-tokens": 0
+          }
+        }
+      }
+    },
+    {
+      "why": "a chat answered with text, ended at its turn",
+      "function": "model:chat/chat@1.0.0#chat",
+      "result": {
+        "ok": {
+          "model": "gpt-5.2",
+          "content": [
+            {
+              "text": "Done."
+            }
+          ],
+          "stop-reason": "end-turn",
+          "usage": {
+            "input-tokens": 10,
+            "output-tokens": 2,
+            "cache-read-tokens": 0,
+            "cache-write-tokens": 0
+          }
+        }
+      }
+    },
+    {
+      "why": "the provider refused the key: the model declined, which is the reagent's result",
+      "function": "model:chat/chat@1.0.0#chat",
+      "result": {
+        "err": {
+          "kind": "authentication",
+          "message": "Incorrect API key provided",
+          "provider": "{\"error\":{\"code\":\"invalid_api_key\"}}"
+        }
+      }
+    },
+    {
+      "why": "the stream ended before its closing signal",
+      "function": "model:chat/chat@1.0.0#chat",
+      "result": {
+        "err": {
+          "kind": "incomplete-stream",
+          "message": "the stream ended before the response completed",
+          "provider": null
+        }
+      }
+    },
+    {
+      "why": "what the reagent can do, with options of every kind",
+      "function": "model:chat/chat@1.0.0#describe",
+      "result": {
+        "ok": {
+          "provider": "openai",
+          "tools": true,
+          "provider-tools": [
+            "web_search"
+          ],
+          "media-types": [
+            "image/png",
+            "application/pdf"
+          ],
+          "streaming": true,
+          "default-max-tokens": 8192,
+          "options": [
+            {
+              "name": "effort",
+              "kind": {
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              "default": {
+                "string": "medium"
+              }
+            },
+            {
+              "name": "prefix",
+              "kind": "string",
+              "default": null
+            },
+            {
+              "name": "budget",
+              "kind": "integer",
+              "default": {
+                "integer": 0
+              }
+            },
+            {
+              "name": "verbose",
+              "kind": "boolean",
+              "default": {
+                "boolean": false
+              }
+            }
+          ],
+          "model": null
+        }
+      }
+    },
+    {
+      "why": "one model's limits",
+      "function": "model:chat/chat@1.0.0#describe",
+      "result": {
+        "ok": {
+          "provider": "openrouter",
+          "tools": true,
+          "provider-tools": [],
+          "media-types": [
+            "image/png"
+          ],
+          "streaming": true,
+          "default-max-tokens": null,
+          "options": null,
+          "model": {
+            "id": "anthropic/claude-opus-5",
+            "context-window": 1000000,
+            "max-output-tokens": 128000,
+            "max-input-tokens": null
+          }
+        }
+      }
+    },
+    {
+      "why": "a model the reagent does not know",
+      "function": "model:chat/chat@1.0.0#describe",
+      "result": {
+        "err": {
+          "kind": "unknown-model",
+          "message": "'gpt-0' is not a model this reagent knows",
+          "provider": null
+        }
+      }
+    },
+    {
+      "why": "the models the key reaches",
+      "function": "model:chat/chat@1.0.0#models",
+      "result": {
+        "ok": [
+          {
+            "id": "gpt-5.2",
+            "name": "gpt-5.2",
+            "context-window": 400000,
+            "max-output-tokens": 128000
+          },
+          {
+            "id": "gpt-5.2-mini",
+            "name": "gpt-5.2-mini",
+            "context-window": null,
+            "max-output-tokens": null
+          }
+        ]
+      }
+    }
+  ],
+  "normalizations": [
+    {
+      "why": "text content is one text block",
+      "grammar": {
+        "role": "user",
+        "content": "hi"
+      },
+      "json_form": {
+        "role": "user",
+        "content": [
+          {
+            "text": "hi"
+          }
+        ]
+      }
+    },
+    {
+      "why": "blocks keep their order, each block's members spelt as WIT spells them",
+      "grammar": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Reading."
+          },
+          {
+            "type": "tool_call",
+            "id": "call_1",
+            "name": "files.read",
+            "arguments": {
+              "path": "a.md"
+            },
+            "provider_data": {
+              "item": "fc_1"
+            }
+          }
+        ]
+      },
+      "json_form": {
+        "role": "assistant",
+        "content": [
+          {
+            "text": "Reading."
+          },
+          {
+            "tool-call": {
+              "id": "call_1",
+              "name": "files.read",
+              "arguments": "{\"path\":\"a.md\"}",
+              "provider-data": "{\"item\":\"fc_1\"}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "why": "a tool result's is_error left out stays left out, which is false",
+      "grammar": {
+        "role": "tool",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_call_id": "call_1",
+            "name": "files.read",
+            "content": "ok"
+          }
+        ]
+      },
+      "json_form": {
+        "role": "tool",
+        "content": [
+          {
+            "tool-result": {
+              "tool-call-id": "call_1",
+              "name": "files.read",
+              "content": "ok"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "why": "an image block's data stays base64 text",
+      "grammar": {
+        "role": "user",
+        "content": [
+          {
+            "type": "image",
+            "media_type": "image/png",
+            "data": "iVBORw0KGgo="
+          }
+        ]
+      },
+      "json_form": {
+        "role": "user",
+        "content": [
+          {
+            "image": {
+              "media-type": "image/png",
+              "data": "iVBORw0KGgo="
+            }
+          }
+        ]
+      }
     }
   ]
 }

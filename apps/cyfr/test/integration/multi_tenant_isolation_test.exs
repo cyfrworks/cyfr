@@ -57,12 +57,12 @@ defmodule MultiTenantIsolationTest do
     # Webhook creation validates target_ref existence athanor-scoped, so the
     # target must be registered in each athanor — and binds a consented
     # profile, seeded per athanor (the consent source partitions by athanor).
-    Sanctum.Test.ComponentHelpers.register_test_component("h", "1.0.0", "formula", %{}, ctx_a)
-    Sanctum.Test.ComponentHelpers.register_test_component("h", "1.0.0", "formula", %{}, ctx_b)
+    Sanctum.Test.ComponentHelpers.register_test_component("h", "1.0.0", "r", %{}, ctx_a)
+    Sanctum.Test.ComponentHelpers.register_test_component("h", "1.0.0", "r", %{}, ctx_b)
     # A profile id is a primary key: each athanor's profile is its own row
     # with its own id, and a webhook names the one in its own tenant.
-    prof_a = Sanctum.Test.ConsentFixtures.bindable_profile(ctx_a, "f:local.h")
-    prof_b = Sanctum.Test.ConsentFixtures.bindable_profile(ctx_b, "f:local.h")
+    prof_a = Sanctum.Test.ConsentFixtures.bindable_profile(ctx_a, "r:local.h")
+    prof_b = Sanctum.Test.ConsentFixtures.bindable_profile(ctx_b, "r:local.h")
 
     {:ok, a: ctx_a, b: ctx_b, prof_a: prof_a, prof_b: prof_b}
   end
@@ -74,7 +74,8 @@ defmodule MultiTenantIsolationTest do
         Sanctum.TestContext.create_webhook(ctx_a, %{
           name: "hk_a",
           replay_protection: "none",
-          target_ref: "f:local.h",
+          target_ref: "r:local.h",
+          function: "api#run",
           profile_id: prof_a
         })
 
@@ -82,7 +83,8 @@ defmodule MultiTenantIsolationTest do
         Sanctum.TestContext.create_webhook(ctx_b, %{
           name: "hk_b",
           replay_protection: "none",
-          target_ref: "f:local.h",
+          target_ref: "r:local.h",
+          function: "api#run",
           profile_id: prof_b
         })
 
@@ -105,7 +107,8 @@ defmodule MultiTenantIsolationTest do
         Sanctum.TestContext.create_webhook(ctx_b, %{
           name: "private",
           replay_protection: "none",
-          target_ref: "f:local.h",
+          target_ref: "r:local.h",
+          function: "api#run",
           profile_id: prof_b
         })
 
@@ -118,7 +121,8 @@ defmodule MultiTenantIsolationTest do
                Sanctum.TestContext.create_webhook(ctx_a, %{
                  name: "shared",
                  replay_protection: "none",
-                 target_ref: "f:local.h",
+                 target_ref: "r:local.h",
+                 function: "api#run",
                  profile_id: prof_a
                })
 
@@ -126,7 +130,8 @@ defmodule MultiTenantIsolationTest do
                Sanctum.TestContext.create_webhook(ctx_b, %{
                  name: "shared",
                  replay_protection: "none",
-                 target_ref: "f:local.h",
+                 target_ref: "r:local.h",
+                 function: "api#run",
                  profile_id: prof_b
                })
 
@@ -190,24 +195,24 @@ defmodule MultiTenantIsolationTest do
       {:ok, _} =
         Arca.Test.Writers.record_start(%{
           id: "exec_t1_" <> Integer.to_string(System.unique_integer([:positive])),
-          reference: "f:local.h",
+          reference: "r:local.h",
           input_hash: "ih1",
           user_id: common_user,
           athanor_id: ctx_a.athanor_id,
           status: "running",
-          component_type: "formula",
+          function: "api#run",
           started_at: DateTime.utc_now() |> DateTime.truncate(:microsecond)
         })
 
       {:ok, _} =
         Arca.Test.Writers.record_start(%{
           id: "exec_t2_" <> Integer.to_string(System.unique_integer([:positive])),
-          reference: "f:local.h",
+          reference: "r:local.h",
           input_hash: "ih2",
           user_id: common_user,
           athanor_id: ctx_b.athanor_id,
           status: "running",
-          component_type: "formula",
+          function: "api#run",
           started_at: DateTime.utc_now() |> DateTime.truncate(:microsecond)
         })
 
@@ -308,11 +313,11 @@ defmodule MultiTenantIsolationTest do
       refute Arca.exists?(Sanctum.Context.actor(ctx_b), ["data", "secret.txt"])
     end
 
-    test "the components tree is tenant-relative: the same spelling is each athanor's own",
+    test "the entries tree is tenant-relative: the same spelling is each athanor's own",
          %{a: ctx_a, b: ctx_b} do
-      # A component lands as a committed unit, the one way a unit lands.
+      # An entry lands as a committed unit, the one way a unit lands.
       unit =
-        UnitFixtures.tenant_component!(ctx_a, "catalyst", "local", "tool", "1.0.0",
+        UnitFixtures.tenant_component!(ctx_a, "r", "local", "tool", "1.0.0",
           files: [{"x.txt", "compiled"}]
         )
 
@@ -328,7 +333,7 @@ defmodule MultiTenantIsolationTest do
       # b's own unit at the same spelling is b's alone, and b's write
       # inside it reaches no byte of a's.
       assert ^unit =
-               UnitFixtures.tenant_component!(ctx_b, "catalyst", "local", "tool", "1.0.0",
+               UnitFixtures.tenant_component!(ctx_b, "r", "local", "tool", "1.0.0",
                  files: [{"x.txt", "b's first"}]
                )
 
@@ -338,7 +343,7 @@ defmodule MultiTenantIsolationTest do
     end
 
     test "the seed bundle is readable only by the system", %{a: ctx_a} do
-      path = ["seed", "components", "catalysts", "local", "seed", "1.0.0", "manifest.json"]
+      path = ["seed", "entries", "local", "r", "seed", "1.0.0", "manifest.json"]
       assert {:error, :forbidden} = Arca.get(Sanctum.Context.actor(ctx_a), path)
       assert {:error, :seed_read_only} = Arca.put(Sanctum.Context.actor(ctx_a), path, "{}")
     end
@@ -407,7 +412,8 @@ defmodule MultiTenantIsolationTest do
         Sanctum.Webhook.create(ctx, %{
           name: "wh",
           replay_protection: "none",
-          target_ref: "f:local.h"
+          target_ref: "r:local.h",
+          function: "api#run"
         })
       end
     end

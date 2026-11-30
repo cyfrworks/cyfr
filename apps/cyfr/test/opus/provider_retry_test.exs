@@ -5,14 +5,14 @@ defmodule Opus.ProviderRetryTest do
   @moduledoc """
   `execution.retry` through the gate: a failed run of the caller's athanor
   that a schedule or a feed started runs again as a new root with the
-  same pinned component, input and profile, at the consent revision it
+  same pinned reagent, call and profile, at the consent revision it
   ran at, as the caller's own run, answered accepted once it starts and
   ending as the run's own events say. Another athanor's run, a run that did
   not fail, one started anywhere but a schedule or a feed, one whose input
   is no longer kept and one whose grant has changed since are refused,
   and nothing runs.
 
-  Runs use the scripted worker service: everything but the component is
+  Runs use the scripted worker service: everything but the reagent is
   real.
   """
 
@@ -28,11 +28,13 @@ defmodule Opus.ProviderRetryTest do
   alias Prima.Test.AuthorityFixtures
   alias Sanctum.Test.ConsentFixtures
 
-  @reference "catalyst:local.retried"
-  @pinned "catalyst:local.retried:1.0.0"
+  @reference "r:local.retried"
+  @pinned "r:local.retried:1.0.0"
   @profile_id "prof_retry_tool"
   @consent "consent-#{@profile_id}"
-  @input %{"city" => "Lisbon", "days" => 3}
+  # The run's call document; its args set, so a rerun that dropped them
+  # would not read as this one.
+  @input %{"function" => "api#run", "args" => %{"trap" => false}}
 
   setup do
     Arca.Cache.init()
@@ -74,7 +76,7 @@ defmodule Opus.ProviderRetryTest do
   end
 
   describe "a retry" do
-    test "runs a scheduled run that failed again with its component, input and grant", %{
+    test "runs a scheduled run that failed again with its reagent, call and grant", %{
       ctx: ctx
     } do
       failed = scheduled_failure!(ctx)
@@ -95,7 +97,7 @@ defmodule Opus.ProviderRetryTest do
                status: :completed,
                reference: @pinned,
                parent_execution_id: nil,
-               kind: "component",
+               kind: "reagent",
                profile_id: @profile_id,
                schedule_id: nil
              } = rerun
@@ -484,11 +486,15 @@ defmodule Opus.ProviderRetryTest do
 
   defp published!(ctx) do
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-        name: "retried",
-        version: "1.0.0",
-        type: "catalyst"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "retried",
+          version: "1.0.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     component.release_digest
   end

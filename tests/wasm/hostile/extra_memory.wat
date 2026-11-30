@@ -15,7 +15,7 @@
     (local.set $ptr (global.get $heap))
     (global.set $heap (i32.add (global.get $heap) (i32.add (local.get $new_size) (i32.const 8))))
     (local.get $ptr))
-  (func (export "cyfr:reagent/compute@0.1.0#compute") (param $ptr i32) (param $len i32) (result i32)
+  (func (export "compute") (param $ptr i32) (param $len i32) (result i32)
     (i32.store8 $second (i32.const 0) (i32.const 1))
     (i32.store (i32.const 8) (local.get $ptr))
     (i32.store (i32.const 12) (local.get $len))

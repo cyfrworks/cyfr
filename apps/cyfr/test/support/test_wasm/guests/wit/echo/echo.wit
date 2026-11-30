@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+/// A guest built from `echo.wat` by `build.sh`.
+package local:echo@0.1.0;
+
+/// A reagent that answers the arguments it received: a call's JSON reaches
+/// its typed parameters as the boundary reads it, and comes back as the
+/// result's JSON form.
+world echo {
+    include cyfr:host/reagent@1.0.0;
+
+    export api: interface {
+        /// The arguments, as received.
+        record received {
+            number: f64,
+            count: option<u32>,
+            flag: option<bool>,
+        }
+
+        /// Answer the arguments, each as it arrived.
+        echo: func(number: f64, count: option<u32>, flag: option<bool>) -> received;
+    }
+}

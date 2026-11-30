@@ -38,7 +38,7 @@ defmodule Prima.LayoutTest do
     do: %{"tincture" => tincture, "placement" => "full", "order" => order, "minimised" => false}
 
   defp desk(apps),
-    do: document([canvas("main", "tincture:local.canvas", %{"desk" => %{"apps" => apps}})])
+    do: document([canvas("main", "t:local.canvas", %{"desk" => %{"tinctures" => apps}})])
 
   describe "the fixture" do
     test "the valid document reads, writes back and hashes as the fixture says" do
@@ -54,12 +54,12 @@ defmodule Prima.LayoutTest do
     test "each placement reads as the struct with exactly its own fields set" do
       {:ok, layout} = Layout.validate(vectors()["valid"])
 
-      assert {:ok, [%{id: "main", tincture: "tincture:local.canvas", apps: apps}, markets]} =
+      assert {:ok, [%{id: "main", tincture: "t:local.canvas", apps: apps}, markets]} =
                Layout.arrangement(layout, "desk")
 
       assert apps == [
                %{
-                 tincture: "tincture:local.weather-look",
+                 tincture: "t:local.weather-look",
                  placement: :tile,
                  order: 0,
                  geometry: nil,
@@ -68,7 +68,7 @@ defmodule Prima.LayoutTest do
                  minimised: false
                },
                %{
-                 tincture: "tincture:example.com.not-installed",
+                 tincture: "t:example.com.not-installed",
                  placement: :tile,
                  order: 1,
                  geometry: nil,
@@ -77,7 +77,7 @@ defmodule Prima.LayoutTest do
                  minimised: true
                },
                %{
-                 tincture: "tincture:local.weather-lookup",
+                 tincture: "t:local.weather-lookup",
                  placement: :window,
                  order: 2,
                  geometry: %{x: 4700, y: 4400, w: 2300, h: 5000},
@@ -86,7 +86,7 @@ defmodule Prima.LayoutTest do
                  minimised: false
                },
                %{
-                 tincture: "tincture:local.vault",
+                 tincture: "t:local.vault",
                  placement: :full,
                  order: 3,
                  geometry: nil,
@@ -96,12 +96,12 @@ defmodule Prima.LayoutTest do
                }
              ]
 
-      assert markets == %{id: "markets", tincture: "tincture:local.markets", apps: []}
+      assert markets == %{id: "markets", tincture: "t:local.markets", apps: []}
     end
 
     test "a tincture nobody installed is kept" do
       {:ok, layout} = Layout.validate(vectors()["valid"])
-      assert "tincture:example.com.not-installed" in Layout.tinctures(layout)
+      assert "t:example.com.not-installed" in Layout.tinctures(layout)
     end
 
     test "every refused document is refused, with a sentence" do
@@ -138,9 +138,9 @@ defmodule Prima.LayoutTest do
   describe "the shape" do
     test "apps are held in {order, tincture} order, so the digest ignores the list's order" do
       apps = [
-        window("tincture:local.vault", 1),
-        full("tincture:local.timer", 0),
-        window("tincture:local.clock", 1)
+        window("t:local.vault", 1),
+        full("t:local.timer", 0),
+        window("t:local.clock", 1)
       ]
 
       {:ok, forward} = Layout.validate(desk(apps))
@@ -149,7 +149,7 @@ defmodule Prima.LayoutTest do
       {:ok, [%{apps: held}]} = Layout.arrangement(forward, "desk")
 
       assert Enum.map(held, & &1.tincture) ==
-               ~w(tincture:local.timer tincture:local.clock tincture:local.vault)
+               ~w(t:local.timer t:local.clock t:local.vault)
 
       assert Layout.digest(forward) == Layout.digest(reversed)
     end
@@ -158,10 +158,10 @@ defmodule Prima.LayoutTest do
       {:ok, layout} =
         Layout.validate(
           document([
-            canvas("main", "tincture:local.canvas", %{
-              "desk" => %{"apps" => [full("tincture:local.vault", 0)]}
+            canvas("main", "t:local.canvas", %{
+              "desk" => %{"tinctures" => [full("t:local.vault", 0)]}
             }),
-            canvas("markets", "tincture:local.markets")
+            canvas("markets", "t:local.markets")
           ])
         )
 
@@ -169,10 +169,10 @@ defmodule Prima.LayoutTest do
               [
                 %{
                   id: "main",
-                  tincture: "tincture:local.canvas",
-                  apps: [%{tincture: "tincture:local.vault", placement: :full, order: 0}]
+                  tincture: "t:local.canvas",
+                  apps: [%{tincture: "t:local.vault", placement: :full, order: 0}]
                 },
-                %{id: "markets", tincture: "tincture:local.markets", apps: []}
+                %{id: "markets", tincture: "t:local.markets", apps: []}
               ]} = Layout.arrangement(layout, "desk")
 
       assert {:ok, [%{id: "main", apps: []}, %{id: "markets", apps: []}]} =
@@ -192,13 +192,13 @@ defmodule Prima.LayoutTest do
 
       assert default == %Layout{
                version: 3,
-               canvases: [%{id: "main", tincture: "tincture:local.canvas", postures: %{}}]
+               canvases: [%{id: "main", tincture: "t:local.canvas", postures: %{}}]
              }
 
-      assert Layout.tinctures(default) == ["tincture:local.canvas"]
+      assert Layout.tinctures(default) == ["t:local.canvas"]
 
       for name <- Layout.postures() do
-        assert {:ok, [%{id: "main", tincture: "tincture:local.canvas", apps: []}]} =
+        assert {:ok, [%{id: "main", tincture: "t:local.canvas", apps: []}]} =
                  Layout.arrangement(default, name)
       end
 
@@ -206,20 +206,20 @@ defmodule Prima.LayoutTest do
     end
 
     test "eight canvases and 32 apps are held, and one more of either is not" do
-      canvases = fn n -> for i <- 1..n//1, do: canvas("c#{i}", "tincture:local.canvas-#{i}") end
-      apps = fn n -> desk(for i <- 1..n//1, do: window("tincture:local.app-#{i}", i)) end
+      canvases = fn n -> for i <- 1..n//1, do: canvas("c#{i}", "t:local.canvas-#{i}") end
+      apps = fn n -> desk(for i <- 1..n//1, do: window("t:local.app-#{i}", i)) end
 
       assert {:ok, _} = Layout.validate(document(canvases.(8)))
       assert {:error, {:invalid_layout, _}} = Layout.validate(document(canvases.(9)))
       assert {:ok, _} = Layout.validate(apps.(32))
       assert {:error, {:invalid_layout, sentence}} = Layout.validate(apps.(33))
-      assert sentence =~ "at most 32 apps"
+      assert sentence =~ "at most 32 tinctures"
     end
 
     test "a window's geometry and a tile's share hold their bounds at both ends" do
       geometry = fn x, y, w, h ->
         desk([
-          Map.put(window("tincture:local.vault"), "geometry", %{
+          Map.put(window("t:local.vault"), "geometry", %{
             "x" => x,
             "y" => y,
             "w" => w,
@@ -231,7 +231,7 @@ defmodule Prima.LayoutTest do
       tile = fn share ->
         desk([
           %{
-            "tincture" => "tincture:local.vault",
+            "tincture" => "t:local.vault",
             "placement" => "tile",
             "order" => 0,
             "side" => "left",
@@ -254,7 +254,7 @@ defmodule Prima.LayoutTest do
 
     test "a refusal names the placement whose keys an app breaks" do
       assert {:error, {:invalid_layout, sentence}} =
-               Layout.validate(desk([Map.put(window("tincture:local.vault"), "side", "left")]))
+               Layout.validate(desk([Map.put(window("t:local.vault"), "side", "left")]))
 
       assert sentence =~ "placed as a window"
       assert sentence =~ "side"
@@ -264,7 +264,7 @@ defmodule Prima.LayoutTest do
       document = %{
         "version" => 2,
         "canvases" => [
-          canvas("main", "tincture:local.canvas", %{"desk" => %{"apps" => [], "floating" => []}})
+          canvas("main", "t:local.canvas", %{"desk" => %{"tinctures" => [], "floating" => []}})
         ]
       }
 
@@ -273,7 +273,7 @@ defmodule Prima.LayoutTest do
     end
 
     test "stored bytes of this version that do not read, or name no whole-number version, are refused" do
-      broken = Jason.encode!(desk([Map.delete(window("tincture:local.vault"), "geometry")]))
+      broken = Jason.encode!(desk([Map.delete(window("t:local.vault"), "geometry")]))
 
       assert {:error, {:invalid_layout, _}} = Layout.decode(broken)
       assert {:error, {:invalid_layout, _}} = Layout.decode(~s({"version":"2","canvases":[]}))
@@ -282,10 +282,11 @@ defmodule Prima.LayoutTest do
     end
 
     test "a reference is spelt canonically" do
+      # A reference that reads with space around it is one spelling too many.
       assert {:error, {:invalid_layout, sentence}} =
-               Layout.validate(document([canvas("main", "t:local.canvas")]))
+               Layout.validate(document([canvas("main", " t:local.canvas")]))
 
-      assert sentence =~ "tincture:local.canvas"
+      assert sentence =~ "must be spelt t:local.canvas"
     end
 
     test "what is not an object, or not JSON, is refused" do

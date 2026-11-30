@@ -75,8 +75,7 @@ defmodule Compendium.Providers.Canvas do
           [
             Arg.new("name", :string,
               required: true,
-              description:
-                "write: the canvas's name, a component name; a new name is a new canvas"
+              description: "write: the canvas's name, an entry's name; a new name is a new canvas"
             ),
             Arg.new("template", :string,
               required: true,

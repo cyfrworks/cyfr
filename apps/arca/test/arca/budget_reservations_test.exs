@@ -27,10 +27,10 @@ defmodule Arca.BudgetReservationsTest do
       Arca.Execution.admit(
         %{
           id: "exec_root_#{System.unique_integer([:positive])}",
-          reference: "formula:local.demo:1.0.0",
+          reference: "r:local.demo:1.0.0",
           user_id: actor.user_id,
           athanor_id: actor.athanor_id,
-          component_type: "formula",
+          function: "api#run",
           origin: :programmatic
         },
         reservation: %{budget_id: budget_id, cap: 3},
@@ -64,10 +64,10 @@ defmodule Arca.BudgetReservationsTest do
       Arca.Execution.admit(
         %{
           id: id,
-          reference: "catalyst:local.files:0.1.0",
+          reference: "r:local.files:0.1.0",
           user_id: actor.user_id,
           athanor_id: actor.athanor_id,
-          component_type: "catalyst",
+          function: "api#run",
           parent_execution_id: root.id,
           root_execution_id: root.id
         },
@@ -201,7 +201,7 @@ defmodule Arca.BudgetReservationsTest do
     budget: budget,
     attempt: attempt
   } do
-    {:ok, _} =
+    :ok =
       ExecutionAttempts.close(actor, attempt.attempt, "completed", "ok", Arca.Test.Actor.stored())
 
     assert :stale_attempt = charge(actor, budget, attempt.attempt, "c1")
@@ -249,7 +249,7 @@ defmodule Arca.BudgetReservationsTest do
     assert charged(actor, budget) == 1
 
     # The holder ends: its failed release is repaired by the sweep.
-    {:ok, _} =
+    :ok =
       ExecutionAttempts.close(
         actor,
         child_attempt.attempt,
@@ -290,7 +290,7 @@ defmodule Arca.BudgetReservationsTest do
     assert {:ok, [%{id: "call_live"}]} =
              BudgetReservations.charges(actor, budget)
 
-    {:ok, _} = ExecutionAttempts.close(actor, a, "completed", "ok", Arca.Test.Actor.stored())
+    :ok = ExecutionAttempts.close(actor, a, "completed", "ok", Arca.Test.Actor.stored())
     assert {:ok, 1} = BudgetReservations.sweep(actor)
     assert charged(actor, budget) == 0
   end
@@ -344,10 +344,10 @@ defmodule Arca.BudgetReservationsRaceTest do
         Arca.Execution.admit(
           %{
             id: id,
-            reference: "formula:local.demo:1.0.0",
+            reference: "r:local.demo:1.0.0",
             user_id: actor.user_id,
             athanor_id: actor.athanor_id,
-            component_type: "formula",
+            function: "api#run",
             origin: :programmatic
           },
           reservation: %{budget_id: budget, cap: 3},

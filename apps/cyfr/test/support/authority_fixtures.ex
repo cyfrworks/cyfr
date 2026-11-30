@@ -27,7 +27,7 @@ defmodule Sanctum.Test.AuthorityFixtures do
           reference: "#{AuthorityFixtures.formula_ref()}:1.0.0",
           user_id: "usr_wire",
           athanor_id: athanor_id,
-          component_type: "formula",
+          function: "api#run",
           origin: origin
         },
         reservation: %{budget_id: auth.budget.id, cap: auth.budget.cap},

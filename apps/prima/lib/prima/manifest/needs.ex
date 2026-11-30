@@ -3,12 +3,12 @@
 
 defmodule Prima.Manifest.Needs do
   @moduledoc """
-  The manifest `needs` block: named roles a component asks the operator
+  The manifest `needs` block: named roles a reagent asks the operator
   to satisfy with vault entries.
 
   Two vocabularies meet only at consent — the developer names *roles*
   (`source`, `dest`, `api_key`); the operator names *credentials*;
-  consent maps them. A component never writes or learns a vault entry
+  consent maps them. A reagent never writes or learns a vault entry
   name.
 
   ## Shape
@@ -25,21 +25,20 @@ defmodule Prima.Manifest.Needs do
   The need name is the slot key (`ref|need` in blob edge keys), so the
   edge-key grammar constrains it: lowercase, no `@` prefix, no `|`.
   `type` is `kind:qualifier` — a credential kind (`api_key`, `oauth`,
-  `bundle`) or a component type for component-typed needs; a credential
+  `bundle`) or `reagent` for a need that names a reagent; a credential
   type's qualifier is the provider label an entry ranks by, never what
   decides whether it can serve the need. `reason` is
   the prose the operator sees instead of the developer's key names.
   `fields` are the guest-visible read keys, served from the bound entry's
-  material as the projection — the names the binary already passes to
-  `cyfr:vault/read.get`, so no interface changes. `scopes` applies to
-  OAuth kinds only.
+  material as the projection — the names the reagent passes to
+  `cyfr:host/secrets`' `get`. `scopes` applies to OAuth kinds only.
 
   ## Attaching and disclosing
 
   A credential need may declare, beside those:
 
     * `attach` — how the control plane attaches the value to a request
-      the component names this need on: `{"in": "header" | "query",
+      the reagent names this need on: `{"in": "header" | "query",
       "name": ..., "template": ...}` (`t:attach/0`). The template holds
       `{value}` exactly once; a header's name is an RFC 9110 token, a
       query key unreserved URI characters, and a header is none of the
@@ -58,26 +57,23 @@ defmodule Prima.Manifest.Needs do
       entries can serve the need (`fit/2`), and a surface prefills a new
       entry's destination from them. `Prima.Manifest.Caps` holds the
       hosts within the manifest's egress domains.
-    * `disclose` — `true` when the component must hold the material
-      itself (`cyfr:vault/read`, `cyfr:oauth/token`); `false` by default.
+    * `disclose` — `true` when the reagent must hold the material
+      itself (`cyfr:host/secrets`' `get` and `token`); `false` by default.
 
   **A need that declares no `attach` is disclose-only**, OAuth included,
-  and is satisfied by a disclosed entry alone: the shape of every catalyst
-  published before attaching existed, valid under this grammar, and
-  nothing opts such a need into attachment. A need may both attach and
-  disclose. A component-typed need names a dependency, not a credential,
-  and refuses all four.
+  and is satisfied by a disclosed entry alone: nothing opts such a need
+  into attachment. A need may both attach and disclose. A `reagent` need
+  names a dependency, not a credential, and refuses all four.
 
   A consent binds a credential need to an entry; `binding_kinds/0` are
-  their kinds, and every other kind names a component.
+  their kinds, and the other kind, `reagent`, names a reagent.
   """
 
   @name_re ~r/^[a-z][a-z0-9_-]{0,31}$/
   @type_re ~r/^[a-z_]+:[a-z0-9._-]+$/
-  # Needs accept credential kinds and the executable types defined by
-  # Prima.ComponentRef.
+  # Needs accept the credential kinds and `reagent`, a reagent to invoke.
   @credential_kinds Prima.CredentialKinds.all()
-  @kinds @credential_kinds ++ Prima.ComponentRef.executable_types()
+  @kinds @credential_kinds ++ ["reagent"]
   @credential_only_keys ~w(attach hosts paths disclose)
   @entry_keys ~w(type reason fields scopes required) ++ @credential_only_keys
 
@@ -172,7 +168,7 @@ defmodule Prima.Manifest.Needs do
 
   @doc """
   The kinds of need a consent binds: the credential kinds, each met by
-  an entry. Every other kind names a component.
+  an entry. The other kind, `reagent`, names a reagent.
   """
   @spec binding_kinds() :: [String.t()]
   def binding_kinds, do: @credential_kinds
@@ -277,7 +273,7 @@ defmodule Prima.Manifest.Needs do
 
   defp kind_of(entry), do: entry["type"] |> String.split(":", parts: 2) |> hd()
 
-  # A component-typed need names a dependency to invoke, not a credential:
+  # A `reagent` need names a dependency to invoke, not a credential:
   # nothing is attached to its requests or disclosed to it.
   defp credential_only(name, entry) do
     if kind_of(entry) in @credential_kinds do
@@ -362,7 +358,7 @@ defmodule Prima.Manifest.Needs do
   defp valid_template?(_template), do: false
 
   # A credential need names the hosts it calls; `credential_only/2` has
-  # already refused hosts on a component-typed need.
+  # already refused hosts on a reagent need.
   defp validate_hosts(name, kind, nil) when kind in @credential_kinds,
     do: {:error, {:invalid_needs, {:hosts_required, name}}}
 

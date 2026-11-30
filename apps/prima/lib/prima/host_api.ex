@@ -20,7 +20,10 @@ defmodule Prima.HostAPI do
   `c:attach/2`, checks that the attempt row is current, running, at the
   header's fence, on the header's boot and claimed by the header's runner.
   A call that fails any of those checks is answered `:lost`, and the
-  runner stops the attempt's work.
+  runner stops the attempt's work; a call on an attempt whose row another
+  write already ended (a cancel, a lapse, its parent's close) is answered
+  `:ended`, `c:complete/2` and `c:fail/2` above all, and is never asked
+  again.
 
   A callback receives the verified header as its `t:caller/0`. The tenant,
   execution, attempt and runner a call acts for come from the caller, never
@@ -64,8 +67,8 @@ defmodule Prima.HostAPI do
 
   ## An ask
 
-  `c:question_ask/3` and `c:question_wait/3` carry a catalyst's ask before
-  an action its manifest declares (`cyfr:question/ask`): the person's
+  `c:question_ask/3` and `c:question_wait/3` carry a reagent's ask before
+  an action its manifest declares (`cyfr:host/ask`): the person's
   answer, or a permission's. The runner takes `ask_no` once for each call
   of the guest's `ask`, and the ask is keyed by the signed attempt and that
   number, so a repeat after a lost answer is answered what the first
@@ -76,7 +79,7 @@ defmodule Prima.HostAPI do
   `max_question_wait_ms/0`, less than the request timeout. The runner
   loops itself, since a client repeats a lost answer once and never an
   answer CYFR gave: it stops when CYFR answers `:lost`, its attempt no
-  longer live, or when the run's deadline ends the component. An answer
+  longer live, or when the run's deadline ends the run. An answer
   crosses as `answer_to_wire/1` writes it.
   """
 
@@ -426,24 +429,32 @@ defmodule Prima.HostAPI do
   def max_answer_bytes, do: Prima.Limits.default_max_response_size()
 
   @doc """
-  The most bytes a component may have and still reach its runner, which
-  fetches it as one `c:fetch_artifact/2` answer: the bytes in standard
-  base64 as the answer's `ok` value (`Prima.WorkerWire.ok/1`), sealed
-  (`Prima.WorkerAuth.sealed_bytes/1`), held to every bound on its way:
-  `max_answer_bytes/0` as CYFR answers it, and the body its runner's
-  relay frame carries (`Prima.RunnerRelay.max_answer_body_bytes/0`).
-  Registration admits no larger component (`Prima.Wasm`).
+  The most bytes a host call's answer text may have and still reach its
+  runner: sealed (`Prima.WorkerAuth.sealed_bytes/1`), it is held to every
+  bound on its way, `max_answer_bytes/0` as CYFR answers it and the body
+  its runner's relay frame carries
+  (`Prima.RunnerRelay.max_answer_body_bytes/0`).
   """
-  @spec max_artifact_bytes() :: pos_integer()
-  def max_artifact_bytes do
+  @spec max_answer_text_bytes() :: pos_integer()
+  def max_answer_text_bytes do
     max = min(max_answer_bytes(), Prima.RunnerRelay.max_answer_body_bytes())
-    opening = byte_size(Jason.encode!(Prima.WorkerWire.ok("")))
 
     # Sealing only lengthens an answer, so the longest whose seal fits is
     # at most three quarters of the bound.
-    answer = Enum.find(div(3 * max, 4)..0//-1, &(Prima.WorkerAuth.sealed_bytes(&1) <= max))
+    Enum.find(div(3 * max, 4)..0//-1, &(Prima.WorkerAuth.sealed_bytes(&1) <= max))
+  end
 
-    div(answer - opening, 4) * 3
+  @doc """
+  The most bytes a reagent may have and still reach its runner, which
+  fetches it as one `c:fetch_artifact/2` answer: the bytes in standard
+  base64 as the answer's `ok` value (`Prima.WorkerWire.ok/1`), within
+  `max_answer_text_bytes/0`. Registration admits no larger reagent
+  (`Prima.Wasm`).
+  """
+  @spec max_artifact_bytes() :: pos_integer()
+  def max_artifact_bytes do
+    opening = byte_size(Jason.encode!(Prima.WorkerWire.ok("")))
+    div(max_answer_text_bytes() - opening, 4) * 3
   end
 
   alias Prima.Assignment
@@ -457,16 +468,19 @@ defmodule Prima.HostAPI do
   @typedoc """
   A refusal every runner call may answer. `:lost`: the attempt is not
   current, running, at the caller's fence and claimed by the caller's
-  runner, and the runner stops its work. `:unavailable`: CYFR's store could
-  not answer; the runner may retry, and keeps working only while the lease
-  it last held still holds.
+  runner, and the runner stops its work. `:ended`: another write already
+  ended the attempt's row (a cancel, a lapse, its parent's close), which
+  recorded its end; final, so the call is never asked again.
+  `:unavailable`: CYFR's store could not answer; the runner may retry, and
+  keeps working only while the lease it last held still holds.
   """
-  @type refusal :: :lost | :unavailable
+  @type refusal :: :lost | :ended | :unavailable
 
   @typedoc """
-  A refusal the runner hands its guest: the type and message of the WIT
-  error envelope (`Prima.WitResponse.encode_error/2`), and for a
-  `setup_required` refusal its remediation (`Prima.Remediation`).
+  A refusal the runner hands its guest: its type and sentence, and for a
+  `setup_required` refusal its remediation (`Prima.Remediation`). The
+  runner hands them on as the `kind`, `message` and `remediation` of its
+  error's refusal record (`cyfr:host/types.refusal`).
   """
   @type guest_error ::
           {:guest_error, type :: String.t(), message :: String.t()}
@@ -523,14 +537,14 @@ defmodule Prima.HostAPI do
   @typedoc """
   An admitted child: its assignment, already claimed for the calling
   runner, its attempt's keys (sealed with the calling attempt's seal key on
-  the wire, `Prima.WorkerAuth.seal_attempt_keys/3`), the input it was
-  admitted with (its JSON on the wire, which the assignment's
-  `input_digest` binds) and its secrets.
+  the wire, `Prima.WorkerAuth.seal_attempt_keys/3`), the call document it
+  was admitted with (`Prima.Call`; its JSON text on the wire, the bytes
+  the assignment's `input_digest` binds) and its secrets.
   """
   @type child :: %{
           assignment: Assignment.token(),
           attempt_keys: WorkerAuth.attempt_keys(),
-          input: map(),
+          input: Prima.Call.t(),
           secrets: secrets()
         }
 
@@ -588,12 +602,14 @@ defmodule Prima.HostAPI do
   @doc """
   Deliver the caller's guest events, in the order they were emitted. A
   runner keeps one `push_deltas` in flight per attempt and batches the
-  events that arrive meanwhile. Answers one reply per delta, in order: the
-  JSON the guest's `emit` returns, naming the sequence CYFR assigned the
-  last event that delta released, acknowledging an event held back whole,
-  or refusing it. A delta carries no identity, so a batch is never sent
-  again (`:never`): one whose answer was lost may already be on the
-  stream and charged, and each of its emits is answered uncertain.
+  events that arrive meanwhile. Answers one reply per delta, in order, a
+  JSON text (`Prima.WitResponse`): `{"ok": true, "sequence": seq}` naming
+  the sequence CYFR assigned the last event that delta released,
+  `{"ok": true}` acknowledging an event held back whole, or the refusal
+  `{"error": {"type", "message"}}`, which the runner hands its guest's
+  `emit` as its error's refusal record. A delta carries no identity, so a batch is never sent again
+  (`:never`): one whose answer was lost may already be on the stream and
+  charged, and each of its emits is answered uncertain.
   """
   @callback push_deltas(caller(), [Delta.t()]) :: {:ok, [String.t()]} | {:error, refusal()}
 
@@ -607,12 +623,12 @@ defmodule Prima.HostAPI do
 
   @doc """
   Take one request from the caller's consented rate for `bucket` (such as
-  `http:<component ref>`), before the runner makes the request it limits.
+  `http:<reagent ref>`), before the runner makes the request it limits.
   """
   @callback take_rate(caller(), bucket :: String.t()) ::
               :ok | {:error, refusal() | guest_error()}
 
-  @doc "The bytes of the component artifact with `digest`, for a runner whose cache lacks it."
+  @doc "The bytes of the reagent's artifact with `digest`, for a runner whose cache lacks it."
   @callback fetch_artifact(caller(), digest :: String.t()) ::
               {:ok, binary()} | {:error, refusal() | :not_found}
 
@@ -620,21 +636,29 @@ defmodule Prima.HostAPI do
   Run the caller's guest storage operation in the caller's athanor: `args`
   are the guest request's members other than `action`. CYFR checks the
   path, the consented storage scope and the athanor's usage. Answers the
-  success response's members.
+  success response's members. A write, append or delete that may have
+  landed is `:unanswered`: the runner is given no answer, so the guest's
+  call ends with `cyfr:host`'s own error case `uncertain`, never a refusal
+  that says nothing was written.
   """
   @callback storage(caller(), storage_op(), args :: map()) ::
-              {:ok, map()} | {:error, refusal() | guest_error()}
+              {:ok, map()} | {:error, refusal() | guest_error() | :unanswered}
 
   @doc """
-  Admit a child the caller's guest starts with `guest_fn` on `ref`, through
-  the edge named `need`, with `input`. CYFR steps the authority it holds
-  for the caller's attempt, checks the delegation roster its admitted input
-  carries, charges the root budget for the child, called or spawned,
-  applies limits, rates, policy and attestation, writes the child's row
-  under the caller's attempt, claims the child for the caller's runner and
-  unseals its secrets. The child runs in the caller's runner, which closes its attempt;
-  what the child holds goes back at its terminal write. The caller's
-  attempt must be live: no cancel asked of it and its execution running.
+  Admit a child the caller's guest runs (`invoke.run`): the reagent `ref`,
+  through the edge named `need`, called with `function`, its canonical
+  name (`Prima.TinctureWire.function_name?/1`), and `args`, a JSON object.
+  The input CYFR admits for the child is the call document of `function`
+  and `args` (`Prima.Call`); a `function` that is not a canonical name, or
+  `args` that are not an object, is refused as the guest error
+  `invalid_request`. CYFR steps the authority it holds for the caller's
+  attempt, charges the root budget for the child, applies limits, rates,
+  policy and attestation, writes the child's row under the caller's
+  attempt, claims the child for the caller's runner and unseals its
+  secrets. A child is one async call: its guest awaits it or drops it.
+  The child runs in the caller's runner, which closes its attempt; what
+  the child holds goes back at its terminal write. The caller's attempt
+  must be live: no cancel asked of it and its execution running.
 
   `child_key` is the runner's key for this child (`t:child_key/0`). A
   repeat under the caller's attempt with the same key answers the child
@@ -656,26 +680,29 @@ defmodule Prima.HostAPI do
               caller(),
               ref :: String.t(),
               need :: String.t() | nil,
-              input :: map(),
-              guest_fn :: :call | :spawn,
+              function :: String.t(),
+              args :: map(),
               child_key(),
               connection()
             ) :: {:ok, child()} | {:error, refusal() | guest_error()}
 
   @doc """
-  Run the catalog tool `name` with `args` for the caller's guest, which
-  made it with `guest_fn`, on the in-chain plane under the authority CYFR
-  holds for the caller's attempt, with the caller's execution and attempt
-  as its lineage. The caller's attempt must be live: no cancel asked of it
-  and its execution running.
+  Run the catalog tool `name` with `args` for the caller's guest
+  (`invoke.tool`), on the in-chain plane under the authority CYFR holds
+  for the caller's attempt, with the caller's execution and attempt as its
+  lineage. The caller's attempt must be live: no cancel asked of it and
+  its execution running. A call whose handler stopped once it may have
+  acted is `:unanswered`: the runner is given no answer, so the guest's
+  call ends with `cyfr:host`'s own error case `uncertain`, never a refusal
+  that says nothing was done.
   """
-  @callback tool_call(caller(), name :: String.t(), args :: map(), guest_fn :: :call | :spawn) ::
-              {:ok, term()} | {:error, refusal() | guest_error()}
+  @callback tool_call(caller(), name :: String.t(), args :: map()) ::
+              {:ok, term()} | {:error, refusal() | guest_error() | :unanswered}
 
   @doc """
-  Record a denial the runner made for the caller's component, as `attrs`'
+  Record a denial the runner made for the caller's reagent, as `attrs`'
   `type` and `message`: a refusal of the runner's own egress checks, by
-  its WIT error type and sentence, or a field denial (`field_denials/0`):
+  its refusal's kind and sentence, or a field denial (`field_denials/0`):
   `secret_denied`, whose message is the vault field name the guest asked
   for outside its consented projection, or `disclosure_refused`, whose
   message is the field of an entry CYFR attaches and never discloses
@@ -750,7 +777,8 @@ defmodule Prima.HostAPI do
   Wait up to `max_wait_ms` (at most `max_question_wait_ms/0`) for the
   caller's ask `ask_no` to be decided: its answer, or `:pending`. The
   attempt must be live before the wait and after it, so an attempt
-  stopped while it waited is `:lost` and is handed no answer.
+  stopped while it waited is `:lost`, or `:ended` when another write
+  ended its row, and is handed no answer.
   """
   @callback question_wait(caller(), ask_no :: pos_integer(), max_wait_ms :: non_neg_integer()) ::
               {:ok, {:answer, question_answer()} | :pending} | {:error, refusal()}

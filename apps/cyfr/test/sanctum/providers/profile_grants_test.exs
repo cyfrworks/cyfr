@@ -44,7 +44,7 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
     "max_concurrent_tasks" => 5
   }
 
-  @dep "reagent:local.grants-dep"
+  @dep "r:local.grants-dep"
 
   setup tags do
     Arca.Cache.init()
@@ -138,7 +138,7 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
 
   defp grant!(ctx, name, policy, opts \\ []) do
     id = "prof_#{name}"
-    ref = "reagent:local.#{name}"
+    ref = "r:local.#{name}"
 
     :ok =
       ConsentFixtures.seed_head!(
@@ -159,7 +159,7 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
     id
   end
 
-  defp grant!(ctx, name), do: grant!(ctx, name, policy("reagent:local.#{name}", %{}))
+  defp grant!(ctx, name), do: grant!(ctx, name, policy("r:local.#{name}", %{}))
 
   defp ids(%{grants: grants}), do: Enum.map(grants, & &1.profile_id)
 
@@ -187,7 +187,7 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
   # `selection` (`via`), and grants a domain beside it. Its revision's row
   # for that edge names the label it borrows and the digest it pins.
   defp borrower!(ctx, name, %{"via" => via} = selection, opts \\ []) do
-    ref = "reagent:local.#{name}"
+    ref = "r:local.#{name}"
     edge = Map.put(egress(["borrow.example"]), "vault", selection)
 
     row = %{
@@ -242,7 +242,7 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
   # What `Sanctum.Consent.Loader.load_root/3` carries on the borrower's
   # edge to `@dep`.
   defp loaded_vault(ctx, name) do
-    ref = "reagent:local.#{name}"
+    ref = "r:local.#{name}"
     activation = %{ref => "sha256:act"}
     {:ok, digest} = Prima.JCS.hash(activation)
 
@@ -271,17 +271,17 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
   describe "a domain" do
     test "is reached as egress pins a host, wildcards included, on every edge", %{ctx: ctx} do
       pattern =
-        grant!(ctx, "g-pattern", policy("reagent:local.g-pattern", egress(["*.a.example"])))
+        grant!(ctx, "g-pattern", policy("r:local.g-pattern", egress(["*.a.example"])))
 
       dependency =
         grant!(
           ctx,
           "g-dependency",
-          policy("reagent:local.g-dependency", %{}, %{"api" => egress(["API.a.example"])})
+          policy("r:local.g-dependency", %{}, %{"api" => egress(["API.a.example"])})
         )
 
       _elsewhere =
-        grant!(ctx, "g-elsewhere", policy("reagent:local.g-elsewhere", egress(["b.example"])))
+        grant!(ctx, "g-elsewhere", policy("r:local.g-elsewhere", egress(["b.example"])))
 
       assert {:ok, answer} = grants(ctx, %{"domain" => "api.a.example"})
       assert answer.resource == %{kind: "domain", value: "api.a.example"}
@@ -291,21 +291,21 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
       by_id = Map.new(answer.grants, &{&1.profile_id, &1})
 
       assert %{
-               source_ref: "reagent:local.g-pattern",
+               source_ref: "r:local.g-pattern",
                kind: "owner",
                label: "default",
                consent_id: "cons_g-pattern",
                revision: 1,
                edges: [
                  %{
-                   node: "reagent:local.g-pattern",
+                   node: "r:local.g-pattern",
                    edge: "@ingress",
                    egress: %{domains: ["*.a.example"], methods: ["GET"], schemes: ["https"]}
                  }
                ]
              } = by_id[pattern]
 
-      assert [%{node: "reagent:local.g-dependency", edge: @dep <> "|api"}] =
+      assert [%{node: "r:local.g-dependency", edge: @dep <> "|api"}] =
                by_id[dependency].edges
 
       # The pattern names every host below it and not the domain itself.
@@ -314,16 +314,16 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
 
     test "needs a method and a scheme, since egress admits nothing without them", %{ctx: ctx} do
       _no_method =
-        grant!(ctx, "g-no-method", policy("reagent:local.g-no-method", egress(["c.example"], [])))
+        grant!(ctx, "g-no-method", policy("r:local.g-no-method", egress(["c.example"], [])))
 
       _no_scheme =
         grant!(
           ctx,
           "g-no-scheme",
-          policy("reagent:local.g-no-scheme", egress(["c.example"], ["GET"], []))
+          policy("r:local.g-no-scheme", egress(["c.example"], ["GET"], []))
         )
 
-      whole = grant!(ctx, "g-whole", policy("reagent:local.g-whole", egress(["c.example"])))
+      whole = grant!(ctx, "g-whole", policy("r:local.g-whole", egress(["c.example"])))
 
       assert {:ok, answer} = grants(ctx, %{"domain" => "c.example"})
       assert ids(answer) == [whole]
@@ -332,13 +332,13 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
 
   describe "a storage path" do
     test "is reached as the storage door reads a grant, with an action", %{ctx: ctx} do
-      notes = grant!(ctx, "g-notes", policy("reagent:local.g-notes", storage(["data/notes/"])))
-      everything = grant!(ctx, "g-all", policy("reagent:local.g-all", storage(["*"], ["list"])))
+      notes = grant!(ctx, "g-notes", policy("r:local.g-notes", storage(["data/notes/"])))
+      everything = grant!(ctx, "g-all", policy("r:local.g-all", storage(["*"], ["list"])))
 
       _no_action =
-        grant!(ctx, "g-no-action", policy("reagent:local.g-no-action", storage(["data/"], [])))
+        grant!(ctx, "g-no-action", policy("r:local.g-no-action", storage(["data/"], [])))
 
-      _file = grant!(ctx, "g-file", policy("reagent:local.g-file", storage(["data/notes.md"])))
+      _file = grant!(ctx, "g-file", policy("r:local.g-file", storage(["data/notes.md"])))
 
       # Read as the doors read it: relative to the root, empty segments
       # trimmed.
@@ -360,10 +360,10 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
     test "an exact file reaches the one file it names, and beside a folder is not under it",
          %{ctx: ctx} do
       file =
-        grant!(ctx, "g-file-only", policy("reagent:local.g-file-only", storage(["data/a.md"])))
+        grant!(ctx, "g-file-only", policy("r:local.g-file-only", storage(["data/a.md"])))
 
       folder =
-        grant!(ctx, "g-folder", policy("reagent:local.g-folder", storage(["data/secrets/"])))
+        grant!(ctx, "g-folder", policy("r:local.g-folder", storage(["data/secrets/"])))
 
       assert {:ok, %{grants: [%{profile_id: ^file}]}} = grants(ctx, %{"path" => "data/a.md"})
       assert {:ok, %{grants: []}} = grants(ctx, %{"path" => "data/a.md/b"})
@@ -379,7 +379,7 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
             {"g-absolute", "/data/secrets/"},
             {"g-backslash", "data\\secrets/"}
           ] do
-        ref = "reagent:local.#{name}"
+        ref = "r:local.#{name}"
         id = grant!(ctx, name, policy(ref, storage([pattern])))
         profile = %{id: id, kind: :owner, source_ref: ref, label: "default", status: :active}
 
@@ -390,7 +390,7 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
     end
 
     test "outside every guest scope answers empty, and an unsafe one is refused", %{ctx: ctx} do
-      _everything = grant!(ctx, "g-all-2", policy("reagent:local.g-all-2", storage(["*"])))
+      _everything = grant!(ctx, "g-all-2", policy("r:local.g-all-2", storage(["*"])))
 
       assert {:ok, %{resource: %{value: "cache/x"}, grants: [], count: 0, truncated: false}} =
                grants(ctx, %{"path" => "cache/x"})
@@ -411,18 +411,18 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
         grant!(
           ctx,
           "g-bound",
-          policy("reagent:local.g-bound", vault(entry, "reagent:local.g-bound", "@ingress")),
-          vault_refs: [entry_ref("reagent:local.g-bound", "@ingress", entry)]
+          policy("r:local.g-bound", vault(entry, "r:local.g-bound", "@ingress")),
+          vault_refs: [entry_ref("r:local.g-bound", "@ingress", entry)]
         )
 
       lent =
         grant!(
           ctx,
           "g-lent",
-          policy("reagent:local.g-lent", %{}, %{
-            "key" => vault(entry, "reagent:local.g-lent", borrowed_edge())
+          policy("r:local.g-lent", %{}, %{
+            "key" => vault(entry, "r:local.g-lent", borrowed_edge())
           }),
-          vault_refs: [entry_ref("reagent:local.g-lent", borrowed_edge(), entry)]
+          vault_refs: [entry_ref("r:local.g-lent", borrowed_edge(), entry)]
         )
 
       assert {:ok, answer} = grants(ctx, %{"entry_id" => entry})
@@ -450,15 +450,15 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
 
     test "of another athanor, or of none, is refused as unknown", %{ctx: ctx, theirs: theirs} do
       entry = "vlt_theirs_#{System.unique_integer([:positive])}"
-      ref = entry_ref("reagent:local.g-theirs-vault", "@ingress", entry)
+      ref = entry_ref("r:local.g-theirs-vault", "@ingress", entry)
 
       _theirs =
         grant!(
           theirs,
           "g-theirs-vault",
           policy(
-            "reagent:local.g-theirs-vault",
-            vault(entry, "reagent:local.g-theirs-vault", "@ingress")
+            "r:local.g-theirs-vault",
+            vault(entry, "r:local.g-theirs-vault", "@ingress")
           ),
           vault_refs: [ref]
         )
@@ -488,7 +488,7 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
 
       # The borrower's row says it borrows, and through which label, and
       # reads under its lender's field map.
-      assert [%{node: "reagent:local.g-borrower", vault: vault} = edge] = by_id[borrower].edges
+      assert [%{node: "r:local.g-borrower", vault: vault} = edge] = by_id[borrower].edges
       assert edge.edge == borrowed_edge()
 
       assert vault == %{
@@ -630,16 +630,16 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
 
   describe "which grants count" do
     test "only an active profile's: a revoked or waiting one is absent", %{ctx: ctx} do
-      reaching = policy("reagent:local.g-active", egress(["d.example"]))
+      reaching = policy("r:local.g-active", egress(["d.example"]))
       active = grant!(ctx, "g-active", reaching)
 
       _revoked =
-        grant!(ctx, "g-revoked", policy("reagent:local.g-revoked", egress(["d.example"])),
+        grant!(ctx, "g-revoked", policy("r:local.g-revoked", egress(["d.example"])),
           status: :revoked
         )
 
       _waiting =
-        grant!(ctx, "g-waiting", policy("reagent:local.g-waiting", egress(["d.example"])),
+        grant!(ctx, "g-waiting", policy("r:local.g-waiting", egress(["d.example"])),
           status: :needs_consent
         )
 
@@ -665,7 +665,7 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
            "damaged head, by domain and by entry",
          %{ctx: ctx} do
       entry = "vlt_damaged_#{System.unique_integer([:positive])}"
-      ref = "reagent:local.g-damaged"
+      ref = "r:local.g-damaged"
 
       damaged =
         grant!(
@@ -720,8 +720,8 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
       entry = "vlt_refused_#{System.unique_integer([:positive])}"
 
       mismatched =
-        grant!(ctx, "g-mismatched", policy("reagent:local.g-mismatched", canonical),
-          vault_refs: [entry_ref("reagent:local.g-mismatched", "@ingress", entry)]
+        grant!(ctx, "g-mismatched", policy("r:local.g-mismatched", canonical),
+          vault_refs: [entry_ref("r:local.g-mismatched", "@ingress", entry)]
         )
 
       reads = [
@@ -737,7 +737,7 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
       # Out of the read once revoked; then a pinned revision that names no
       # version.
       set_profile!(ctx, mismatched, status: "revoked", revoked_by: "person")
-      invalid = grant!(ctx, "g-invalid", policy("reagent:local.g-invalid", canonical))
+      invalid = grant!(ctx, "g-invalid", policy("r:local.g-invalid", canonical))
       ConsentFixtures.hand_edit_head!(ctx, invalid, scope: "pinned")
 
       for args <- reads do
@@ -746,7 +746,7 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
 
       # And a blob carrying an entry its references do not name.
       set_profile!(ctx, invalid, status: "revoked", revoked_by: "person")
-      ref = "reagent:local.g-blob-only"
+      ref = "r:local.g-blob-only"
 
       blob_only =
         grant!(
@@ -762,7 +762,7 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
 
     test "a head whose blob spells a storage path other than the door reaches it is damage",
          %{ctx: ctx} do
-      ref = "reagent:local.g-unusable"
+      ref = "r:local.g-unusable"
       edge = Map.merge(egress(["refused.example"]), storage(["data//secrets/"]))
       unusable = grant!(ctx, "g-unusable", policy(ref, edge))
       profile = %{id: unusable, kind: :owner, source_ref: ref, label: "default", status: :active}
@@ -782,7 +782,7 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
     test "heads the store cannot answer refuse the read as unavailable, by domain and by entry",
          %{ctx: ctx} do
       entry = "vlt_unanswered_#{System.unique_integer([:positive])}"
-      ref = "reagent:local.g-unanswered"
+      ref = "r:local.g-unanswered"
 
       _unanswered =
         grant!(
@@ -808,7 +808,7 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
     test "reads at most a thousand heads, and says when the athanor holds more", %{ctx: ctx} do
       reaching = fn n ->
         name = "g-cap-" <> String.pad_leading(Integer.to_string(n), 4, "0")
-        grant!(ctx, name, policy("reagent:local.#{name}", egress(["cap.example"])))
+        grant!(ctx, name, policy("r:local.#{name}", egress(["cap.example"])))
       end
 
       Enum.each(1..1_000, reaching)
@@ -826,7 +826,7 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
 
     test "never another athanor's", %{ctx: ctx, theirs: theirs} do
       theirs_id =
-        grant!(theirs, "g-theirs", policy("reagent:local.g-theirs", egress(["f.example"])))
+        grant!(theirs, "g-theirs", policy("r:local.g-theirs", egress(["f.example"])))
 
       assert {:ok, %{grants: [], count: 0}} = grants(ctx, %{"domain" => "f.example"})
       assert {:ok, answer} = grants(theirs, %{"domain" => "f.example"})
@@ -835,28 +835,31 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
 
     test "a narrowed grant reaches only its narrowing",
          %{ctx: ctx} do
-      ref = "reagent:local.grants-narrow"
+      ref = "r:local.grants-narrow"
 
       {:ok, _component} =
-        Compendium.Registry.publish_bytes(ctx, @wasm, %{
-          name: "grants-narrow",
-          version: "1.0.0",
-          type: "reagent",
-          manifest:
-            Jason.encode!(%{
-              "name" => "grants-narrow",
-              "version" => "1.0.0",
-              "type" => "reagent",
-              "caps" => %{
-                "egress" => %{
-                  "domains" => ["api.one.example", "api.two.example"],
-                  "methods" => ["GET"],
-                  "schemes" => ["https"]
-                },
-                "storage" => %{"paths" => ["data/"], "actions" => ["read"]}
-              }
-            })
-        })
+        Compendium.Registry.publish_bytes(
+          ctx,
+          @wasm,
+          %{
+            name: "grants-narrow",
+            version: "1.0.0",
+            manifest:
+              Jason.encode!(%{
+                "name" => "grants-narrow",
+                "version" => "1.0.0",
+                "caps" => %{
+                  "egress" => %{
+                    "domains" => ["api.one.example", "api.two.example"],
+                    "methods" => ["GET"],
+                    "schemes" => ["https"]
+                  },
+                  "storage" => %{"paths" => ["data/"], "actions" => ["read"]}
+                }
+              })
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       subset = %{
         ref => %{
@@ -898,7 +901,6 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
-      "type" => "reagent",
       "needs" => %{
         "api_key" => %{
           "type" => "api_key:example.com",
@@ -911,12 +913,16 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
     }
 
     {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: name,
+          version: "1.0.0",
+          manifest: Jason.encode!(manifest)
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     [default, one, other] =
       for label <- ["default", "one", "other"] do
@@ -933,7 +939,7 @@ defmodule Sanctum.Providers.ProfileGrantsTest do
         view
       end
 
-    ref = "reagent:local." <> name
+    ref = "r:local." <> name
     decisions = %{ref: ref, bindings: [%{need: "api_key", entry_id: default.id}]}
     {:ok, plan} = Plan.plan(ctx, %{ref: ref})
     {:ok, preview} = Commit.preview(ctx, decisions)

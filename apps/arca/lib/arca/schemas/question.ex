@@ -3,7 +3,7 @@
 
 defmodule Arca.Schemas.Question do
   @moduledoc """
-  One run's ask about one action its component declares, keyed by the
+  One run's ask about one action its reagent declares, keyed by the
   asking attempt and the ask's number in the run (`ask_no`). The row is
   written with its first state and the state only ever leaves `open`:
   `allowed` or `denied` by a person (`decided_by`) or by a standing answer
@@ -34,7 +34,7 @@ defmodule Arca.Schemas.Question do
     field :root_execution_id, :string
     field :ask_no, :integer
     field :request_digest, :string
-    field :component_ref, :string
+    field :reagent_ref, :string
     field :release_digest, :string
     field :action, :string
     field :title, :string
@@ -60,7 +60,7 @@ defmodule Arca.Schemas.Question do
     :root_execution_id,
     :ask_no,
     :request_digest,
-    :component_ref,
+    :reagent_ref,
     :release_digest,
     :action,
     :title,

@@ -35,8 +35,8 @@
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report",
-          "formula:evil.corp.tool"
+          "r:local.daily-report",
+          "r:evil.corp.tool"
         ],
         "cursor": "unbound",
         "depth": 1,
@@ -59,25 +59,25 @@
       "why": "a bound root whose node's limits differ from the defaults in every field, its ingress granting nothing: resources an empty edge",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -91,7 +91,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {}
               },
@@ -112,7 +112,7 @@
         "profile_id": "prof_01a09fee-0000-7000-8000-000000000001",
         "profile_kind": "owner",
         "resources": {},
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "limits": {
         "max_concurrent_tasks": 4,
@@ -131,25 +131,25 @@
       "why": "a bound authority whose resources are absent: read as none, its node's limits still its own",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -163,7 +163,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {}
               },
@@ -183,7 +183,7 @@
         },
         "profile_id": "prof_01a09fee-0000-7000-8000-000000000001",
         "profile_kind": "owner",
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "limits": {
         "max_concurrent_tasks": 4,
@@ -202,25 +202,25 @@
       "why": "a vault entry whose projection names two fields, which CYFR attaches by the names the component reads",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -234,7 +234,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -254,7 +254,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -307,7 +307,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -325,7 +325,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "limits": {
         "max_concurrent_tasks": 30,
@@ -347,25 +347,25 @@
       "why": "named accounts beside the default, each with its own projected fields, and one (Third) projecting none",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -379,7 +379,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "vault": {
@@ -389,7 +389,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-default",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -405,7 +405,7 @@
                           "template": "Bearer {value}"
                         },
                         "binding_digest": "sha256:bind-second",
-                        "binding_key": "formula:local.daily-report|@ingress|name:Second",
+                        "binding_key": "r:local.daily-report|@ingress|name:Second",
                         "destination": {
                           "hosts": [
                             "prod.supabase.co"
@@ -424,7 +424,7 @@
                       },
                       "Third": {
                         "binding_digest": "sha256:bind-third",
-                        "binding_key": "formula:local.daily-report|@ingress|name:Third",
+                        "binding_key": "r:local.daily-report|@ingress|name:Third",
                         "destination": {
                           "hosts": [
                             "prod.supabase.co"
@@ -473,7 +473,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-default",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -489,7 +489,7 @@
                   "template": "Bearer {value}"
                 },
                 "binding_digest": "sha256:bind-second",
-                "binding_key": "formula:local.daily-report|@ingress|name:Second",
+                "binding_key": "r:local.daily-report|@ingress|name:Second",
                 "destination": {
                   "hosts": [
                     "prod.supabase.co"
@@ -508,7 +508,7 @@
               },
               "Third": {
                 "binding_digest": "sha256:bind-third",
-                "binding_key": "formula:local.daily-report|@ingress|name:Third",
+                "binding_key": "r:local.daily-report|@ingress|name:Third",
                 "destination": {
                   "hosts": [
                     "prod.supabase.co"
@@ -532,7 +532,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "limits": {
         "max_concurrent_tasks": 30,
@@ -554,26 +554,26 @@
       "why": "a bound child through an edge with named accounts: it holds the default binding alone, and its node's limits",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report",
-          "catalyst:supabase.com.database"
+          "r:local.daily-report",
+          "r:supabase.com.database"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "catalyst:supabase.com.database"
+          "bound": "r:supabase.com.database"
         },
         "depth": 1,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -587,10 +587,10 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {},
-                "catalyst:supabase.com.database|source": {
+                "r:supabase.com.database|source": {
                   "vault": {
                     "attach": {
                       "in": "header",
@@ -598,7 +598,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-default",
-                    "binding_key": "formula:local.daily-report|catalyst:supabase.com.database|source|default",
+                    "binding_key": "r:local.daily-report|r:supabase.com.database|source|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -614,7 +614,7 @@
                           "template": "Bearer {value}"
                         },
                         "binding_digest": "sha256:bind-second",
-                        "binding_key": "formula:local.daily-report|catalyst:supabase.com.database|source|name:Second",
+                        "binding_key": "r:local.daily-report|r:supabase.com.database|source|name:Second",
                         "destination": {
                           "hosts": [
                             "prod.supabase.co"
@@ -633,7 +633,7 @@
                       },
                       "Third": {
                         "binding_digest": "sha256:bind-third",
-                        "binding_key": "formula:local.daily-report|catalyst:supabase.com.database|source|name:Third",
+                        "binding_key": "r:local.daily-report|r:supabase.com.database|source|name:Third",
                         "destination": {
                           "hosts": [
                             "prod.supabase.co"
@@ -682,7 +682,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-default",
-            "binding_key": "formula:local.daily-report|catalyst:supabase.com.database|source|default",
+            "binding_key": "r:local.daily-report|r:supabase.com.database|source|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -699,7 +699,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "limits": {
         "max_concurrent_tasks": 4,
@@ -720,26 +720,26 @@
       "why": "a bound child whose call picked the named account Second: that binding alone",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report",
-          "catalyst:supabase.com.database"
+          "r:local.daily-report",
+          "r:supabase.com.database"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "catalyst:supabase.com.database"
+          "bound": "r:supabase.com.database"
         },
         "depth": 1,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -753,10 +753,10 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {},
-                "catalyst:supabase.com.database|source": {
+                "r:supabase.com.database|source": {
                   "vault": {
                     "attach": {
                       "in": "header",
@@ -764,7 +764,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-default",
-                    "binding_key": "formula:local.daily-report|catalyst:supabase.com.database|source|default",
+                    "binding_key": "r:local.daily-report|r:supabase.com.database|source|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -780,7 +780,7 @@
                           "template": "Bearer {value}"
                         },
                         "binding_digest": "sha256:bind-second",
-                        "binding_key": "formula:local.daily-report|catalyst:supabase.com.database|source|name:Second",
+                        "binding_key": "r:local.daily-report|r:supabase.com.database|source|name:Second",
                         "destination": {
                           "hosts": [
                             "prod.supabase.co"
@@ -799,7 +799,7 @@
                       },
                       "Third": {
                         "binding_digest": "sha256:bind-third",
-                        "binding_key": "formula:local.daily-report|catalyst:supabase.com.database|source|name:Third",
+                        "binding_key": "r:local.daily-report|r:supabase.com.database|source|name:Third",
                         "destination": {
                           "hosts": [
                             "prod.supabase.co"
@@ -848,7 +848,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-second",
-            "binding_key": "formula:local.daily-report|catalyst:supabase.com.database|source|name:Second",
+            "binding_key": "r:local.daily-report|r:supabase.com.database|source|name:Second",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -866,7 +866,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "limits": {
         "max_concurrent_tasks": 4,
@@ -888,25 +888,25 @@
       "why": "a vault selected from another profile (via) projects none",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -920,7 +920,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "vault": {
@@ -955,7 +955,7 @@
             }
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "limits": {
         "max_concurrent_tasks": 30,
@@ -974,25 +974,25 @@
       "why": "a publisher's provided configuration projects none",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -1006,7 +1006,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "vault": {
@@ -1065,7 +1065,7 @@
             }
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "limits": {
         "max_concurrent_tasks": 30,
@@ -1084,25 +1084,25 @@
       "why": "a node consenting no memory at all: read as zero, which the runner refuses to run before it fetches the component",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -1116,7 +1116,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {}
               },
@@ -1136,7 +1136,7 @@
         },
         "profile_id": "prof_01a09fee-0000-7000-8000-000000000001",
         "profile_kind": "owner",
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "limits": {
         "max_concurrent_tasks": 4,
@@ -1155,25 +1155,25 @@
       "why": "durations in each spelling Prima's parser reads: whole seconds with no unit, milliseconds, and a leading plus",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -1187,7 +1187,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {}
               },
@@ -1207,7 +1207,7 @@
         },
         "profile_id": "prof_01a09fee-0000-7000-8000-000000000001",
         "profile_kind": "owner",
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "limits": {
         "max_concurrent_tasks": 4,
@@ -1228,25 +1228,25 @@
       "why": "a bound cursor naming no node of the policy",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.ghost"
+          "bound": "r:local.ghost"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -1260,7 +1260,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -1280,7 +1280,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -1333,7 +1333,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -1351,7 +1351,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
@@ -1363,7 +1363,7 @@
         },
         "chain": [],
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert"
@@ -1373,14 +1373,14 @@
       "why": "a cursor of another shape: the word bound alone",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": "bound",
@@ -1389,7 +1389,7 @@
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -1403,7 +1403,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -1423,7 +1423,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -1476,7 +1476,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -1494,21 +1494,21 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a cursor of another shape: a bound naming the empty ref",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
@@ -1519,7 +1519,7 @@
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -1533,7 +1533,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -1553,7 +1553,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -1606,7 +1606,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -1624,21 +1624,21 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a cursor of another shape: a bound naming a number",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
@@ -1649,7 +1649,7 @@
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -1663,7 +1663,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -1683,7 +1683,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -1736,7 +1736,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -1754,33 +1754,33 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a cursor of another shape: a list",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": [
           "bound",
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -1794,7 +1794,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -1814,7 +1814,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -1867,7 +1867,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -1885,21 +1885,21 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a cursor of another shape: absent",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "depth": 0,
@@ -1907,7 +1907,7 @@
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -1921,7 +1921,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -1941,7 +1941,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -1994,7 +1994,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -2012,32 +2012,32 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a node's limits missing a field",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -2051,7 +2051,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -2071,7 +2071,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -2123,7 +2123,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -2141,32 +2141,32 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a limit of the wrong JSON type: a byte count as text",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -2180,7 +2180,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -2200,7 +2200,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -2253,7 +2253,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -2271,32 +2271,32 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a limit of the wrong JSON type: a timeout as a number",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -2310,7 +2310,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -2330,7 +2330,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -2383,7 +2383,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -2401,32 +2401,32 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a limit of the wrong JSON type: a rate limit's requests as a fraction",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -2440,7 +2440,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -2460,7 +2460,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -2513,7 +2513,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -2531,32 +2531,32 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a timeout that is no duration",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -2570,7 +2570,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {}
               },
@@ -2590,32 +2590,32 @@
         },
         "profile_id": "prof_01a09fee-0000-7000-8000-000000000001",
         "profile_kind": "owner",
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a negative timeout",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -2629,7 +2629,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {}
               },
@@ -2649,32 +2649,32 @@
         },
         "profile_id": "prof_01a09fee-0000-7000-8000-000000000001",
         "profile_kind": "owner",
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a duration with two units",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -2688,7 +2688,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {}
               },
@@ -2708,32 +2708,32 @@
         },
         "profile_id": "prof_01a09fee-0000-7000-8000-000000000001",
         "profile_kind": "owner",
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a rate limit's window of zero: no window to count in",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -2747,7 +2747,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {}
               },
@@ -2767,32 +2767,32 @@
         },
         "profile_id": "prof_01a09fee-0000-7000-8000-000000000001",
         "profile_kind": "owner",
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a node's limits carrying a member Prima does not know",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -2806,7 +2806,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {}
               },
@@ -2827,32 +2827,32 @@
         },
         "profile_id": "prof_01a09fee-0000-7000-8000-000000000001",
         "profile_kind": "owner",
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a node's limits carrying batch_timeout, a limit Prima no longer has",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -2866,7 +2866,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {}
               },
@@ -2887,32 +2887,32 @@
         },
         "profile_id": "prof_01a09fee-0000-7000-8000-000000000001",
         "profile_kind": "owner",
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a rate limit carrying a member Prima does not know",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -2926,7 +2926,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {}
               },
@@ -2947,32 +2947,32 @@
         },
         "profile_id": "prof_01a09fee-0000-7000-8000-000000000001",
         "profile_kind": "owner",
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a negative byte count",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -2986,7 +2986,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {}
               },
@@ -3006,32 +3006,32 @@
         },
         "profile_id": "prof_01a09fee-0000-7000-8000-000000000001",
         "profile_kind": "owner",
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a byte count one past 2^53 - 1, the bound of every integer a canonical blob holds",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -3045,7 +3045,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {}
               },
@@ -3065,32 +3065,32 @@
         },
         "profile_id": "prof_01a09fee-0000-7000-8000-000000000001",
         "profile_kind": "owner",
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "a rate limit's requests one past 2^53 - 1",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -3104,7 +3104,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {}
               },
@@ -3124,32 +3124,32 @@
         },
         "profile_id": "prof_01a09fee-0000-7000-8000-000000000001",
         "profile_kind": "owner",
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       }
     },
     {
       "why": "the resources' vault whose projection's fields are not an object",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -3163,7 +3163,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -3183,7 +3183,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -3236,7 +3236,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -3254,7 +3254,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "unread_by_service": true
     },
@@ -3262,25 +3262,25 @@
       "why": "a named account whose projection's fields are not an object",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -3294,7 +3294,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "vault": {
@@ -3304,7 +3304,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-default",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -3320,7 +3320,7 @@
                           "template": "Bearer {value}"
                         },
                         "binding_digest": "sha256:bind-second",
-                        "binding_key": "formula:local.daily-report|@ingress|name:Second",
+                        "binding_key": "r:local.daily-report|@ingress|name:Second",
                         "destination": {
                           "hosts": [
                             "prod.supabase.co"
@@ -3339,7 +3339,7 @@
                       },
                       "Third": {
                         "binding_digest": "sha256:bind-third",
-                        "binding_key": "formula:local.daily-report|@ingress|name:Third",
+                        "binding_key": "r:local.daily-report|@ingress|name:Third",
                         "destination": {
                           "hosts": [
                             "prod.supabase.co"
@@ -3388,7 +3388,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-default",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -3404,7 +3404,7 @@
                   "template": "Bearer {value}"
                 },
                 "binding_digest": "sha256:bind-second",
-                "binding_key": "formula:local.daily-report|@ingress|name:Second",
+                "binding_key": "r:local.daily-report|@ingress|name:Second",
                 "destination": {
                   "hosts": [
                     "prod.supabase.co"
@@ -3420,7 +3420,7 @@
               },
               "Third": {
                 "binding_digest": "sha256:bind-third",
-                "binding_key": "formula:local.daily-report|@ingress|name:Third",
+                "binding_key": "r:local.daily-report|@ingress|name:Third",
                 "destination": {
                   "hosts": [
                     "prod.supabase.co"
@@ -3444,7 +3444,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "unread_by_service": true
     }
@@ -3644,25 +3644,25 @@
     {
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -3676,7 +3676,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -3696,7 +3696,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -3755,7 +3755,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -3773,7 +3773,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "egress": {
         "domains": [
@@ -3796,25 +3796,25 @@
     {
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -3828,7 +3828,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -3848,7 +3848,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -3897,7 +3897,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -3915,7 +3915,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "egress": {
         "domains": [],
@@ -3930,25 +3930,25 @@
     {
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -3962,7 +3962,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -3982,7 +3982,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -4026,7 +4026,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -4044,7 +4044,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "egress": {
         "domains": [],
@@ -4057,25 +4057,25 @@
     {
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -4089,7 +4089,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -4109,7 +4109,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -4162,7 +4162,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -4180,7 +4180,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "egress": {
         "domains": [
@@ -4199,25 +4199,25 @@
     {
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -4231,7 +4231,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -4251,7 +4251,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -4294,7 +4294,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -4312,7 +4312,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "egress": {
         "domains": [],
@@ -4325,25 +4325,25 @@
     {
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -4357,7 +4357,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -4377,7 +4377,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -4421,7 +4421,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -4439,7 +4439,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "egress": null,
       "why": "an egress of null"
@@ -4447,25 +4447,25 @@
     {
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -4479,7 +4479,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -4499,7 +4499,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -4545,7 +4545,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -4563,7 +4563,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "egress": null,
       "why": "an egress that is a list"
@@ -4571,25 +4571,25 @@
     {
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -4603,7 +4603,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -4623,7 +4623,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -4669,7 +4669,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -4687,7 +4687,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "egress": null,
       "why": "a list that is a string"
@@ -4695,25 +4695,25 @@
     {
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -4727,7 +4727,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -4747,7 +4747,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -4796,7 +4796,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -4814,7 +4814,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "egress": null,
       "why": "a list holding a number"
@@ -4822,25 +4822,25 @@
     {
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -4854,7 +4854,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -4874,7 +4874,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -4922,7 +4922,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -4940,7 +4940,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "egress": null,
       "why": "a list holding null"
@@ -4948,25 +4948,25 @@
     {
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report"
+          "bound": "r:local.daily-report"
         },
         "depth": 0,
         "invoke_mode": "open_inert",
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -4980,7 +4980,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -5000,7 +5000,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -5049,7 +5049,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -5067,7 +5067,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "egress": null,
       "why": "a member no egress has"
@@ -5076,18 +5076,18 @@
       "why": "a bound cursor with a member more than its node, read past",
       "authority": {
         "activation": {
-          "catalyst:supabase.com.database": "sha256:act-catalyst",
-          "formula:local.daily-report": "sha256:act-formula"
+          "r:supabase.com.database": "sha256:act-catalyst",
+          "r:local.daily-report": "sha256:act-formula"
         },
         "budget": {
           "id": "bgt_AAAAAAAAAAHKmY6r"
         },
         "chain": [
-          "formula:local.daily-report"
+          "r:local.daily-report"
         ],
         "consent_id": "cns_01a09fee-0000-7000-8000-000000000002",
         "cursor": {
-          "bound": "formula:local.daily-report",
+          "bound": "r:local.daily-report",
           "note": "example"
         },
         "depth": 0,
@@ -5095,7 +5095,7 @@
         "policy": {
           "canonical": "jcs-1",
           "nodes": {
-            "catalyst:supabase.com.database": {
+            "r:supabase.com.database": {
               "edges": {},
               "limits": {
                 "max_concurrent_tasks": 4,
@@ -5109,7 +5109,7 @@
                 "timeout": "45s"
               }
             },
-            "formula:local.daily-report": {
+            "r:local.daily-report": {
               "edges": {
                 "@ingress": {
                   "egress": {
@@ -5129,7 +5129,7 @@
                       "template": "Bearer {value}"
                     },
                     "binding_digest": "sha256:bind-source",
-                    "binding_key": "formula:local.daily-report|@ingress|default",
+                    "binding_key": "r:local.daily-report|@ingress|default",
                     "destination": {
                       "hosts": [
                         "prod.supabase.co"
@@ -5182,7 +5182,7 @@
               "template": "Bearer {value}"
             },
             "binding_digest": "sha256:bind-source",
-            "binding_key": "formula:local.daily-report|@ingress|default",
+            "binding_key": "r:local.daily-report|@ingress|default",
             "destination": {
               "hosts": [
                 "prod.supabase.co"
@@ -5200,7 +5200,7 @@
             "scope": "athanor"
           }
         },
-        "source_ref": "formula:local.daily-report"
+        "source_ref": "r:local.daily-report"
       },
       "egress": {
         "domains": [

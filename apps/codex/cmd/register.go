@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
 	"github.com/cyfr/codex/internal/ops"
 	"os"
@@ -19,13 +20,12 @@ func init() {
 
 var registerCmd = &cobra.Command{
 	Use:     "register",
-	Short:   "Scan and register all local components",
-	GroupID: "component",
-	Long: `Scan the athanor's component storage for local components (catalysts, reagents,
-formulas, and tinctures) and register them, making them available for search
-and execution. A component runs once you grant its declared needs in CYFR: on
-Components (a page of the dev view: Settings, Preferences, Mode), open it and
-choose Grant access.`,
+	Short:   "Scan and register all local entries",
+	GroupID: "entries",
+	Long: `Scan the athanor's entries for local reagents and tinctures and register
+them, making them available for search, running and opening. A reagent runs
+once you grant what it declares it needs in CYFR: on ` + compendiumPage + `,
+open it and choose Grant access.`,
 	Example: `  cyfr register
   cyfr register --json`,
 	Args: cobra.NoArgs,
@@ -33,7 +33,7 @@ choose Grant access.`,
 		client := newClient()
 		registerID := randomHex(8)
 
-		result, err := client.CallToolWithProgress(cmd.Context(), ops.Component, ops.ComponentRegisterArgs{RegisterId: ops.Value(registerID)}, progressPrinter())
+		result, err := client.CallToolWithProgress(cmd.Context(), ops.Entry, ops.EntryRegisterArgs{RegisterId: ops.Value(registerID)}, progressPrinter())
 		if err != nil {
 			return handleToolError(err, "Register failed")
 		}
@@ -43,16 +43,14 @@ choose Grant access.`,
 			output.KeyValue(result)
 			printRegisterDependencyInfo(result)
 		}
-		// A scan that refused a component found it: its refusal is printed
+		// A scan that refused an entry found it: its refusal is printed
 		// above, and the hint is for a scan that found nothing at all.
-		total, _ := result["total"].(float64)
-		refused, _ := result["errors"].(float64)
-		if total == 0 && refused == 0 {
+		if result["total"] == json.Number("0") && result["errors"] == json.Number("0") {
 			fmt.Fprintln(os.Stderr)
-			fmt.Fprintln(os.Stderr, "No components found. Check that:")
-			fmt.Fprintln(os.Stderr, "  - the server can reach your athanor's component storage (under data/)")
-			fmt.Fprintln(os.Stderr, "  - Each version dir has cyfr-manifest.json and {type}.wasm")
-			fmt.Fprintln(os.Stderr, "  - Structure: {type}s/{publisher}/{name}/{version}/ inside the athanor's components")
+			fmt.Fprintln(os.Stderr, "No entries found. Check that:")
+			fmt.Fprintln(os.Stderr, "  - the server can reach your athanor's entries (under data/)")
+			fmt.Fprintln(os.Stderr, "  - each version folder has cyfr-manifest.json, and a reagent's its reagent.wasm and wit/")
+			fmt.Fprintln(os.Stderr, "  - the folders are entries/local/{r|t}/{name}/{version}/ in the athanor")
 			if dirs, ok := result["scanned_dirs"]; ok {
 				fmt.Fprintf(os.Stderr, "  - Server scanned: %v\n", dirs)
 			}
@@ -87,7 +85,7 @@ func printRegisterDependencyInfo(result map[string]any) {
 			for _, r := range refs {
 				fmt.Fprintf(os.Stderr, "  - %s\n", r)
 			}
-			fmt.Fprintln(os.Stderr, "Create these in the athanor's component storage (under data/) and re-run 'cyfr register'.")
+			fmt.Fprintln(os.Stderr, "Create these in the athanor's entries (under data/) and re-run 'cyfr register'.")
 		}
 	}
 

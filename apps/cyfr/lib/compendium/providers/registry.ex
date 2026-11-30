@@ -60,7 +60,7 @@ defmodule Compendium.Providers.Registry do
           kind: :external,
           consent: :interactive,
           planes: [:external],
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new(
           "registry",
@@ -76,7 +76,7 @@ defmodule Compendium.Providers.Registry do
           kind: :external,
           consent: :interactive,
           planes: [:external],
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new(
           "registry",
@@ -92,7 +92,7 @@ defmodule Compendium.Providers.Registry do
           kind: :external,
           consent: :interactive,
           planes: [:external, :in_chain],
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new(
           "registry",
@@ -123,7 +123,7 @@ defmodule Compendium.Providers.Registry do
           kind: :external,
           consent: :interactive,
           planes: [:external],
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new(
           "registry",
@@ -142,7 +142,7 @@ defmodule Compendium.Providers.Registry do
           kind: :destructive,
           consent: :interactive,
           planes: [:external, :in_chain],
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new(
           "registry",
@@ -179,7 +179,7 @@ defmodule Compendium.Providers.Registry do
           kind: :external,
           consent: :interactive,
           planes: [:external],
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new(
           "registry",
@@ -203,7 +203,7 @@ defmodule Compendium.Providers.Registry do
           kind: :external,
           consent: :interactive,
           planes: [:external],
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new(
           "registry",
@@ -222,7 +222,7 @@ defmodule Compendium.Providers.Registry do
           kind: :destructive,
           consent: :interactive,
           planes: [:external],
-          permission: :component_manage
+          permission: :entry_manage
         ),
         Operation.new("registry", "whoami", "Whoami registry", [],
           kind: :read,
@@ -269,11 +269,11 @@ defmodule Compendium.Providers.Registry do
             ),
             Arg.new("target_namespace", :string,
               description:
-                "Namespace being reported (for report action; required if no target_component_ref)"
+                "Namespace being reported (for report action; required if no target_entry_ref)"
             ),
-            Arg.new("target_component_ref", :string,
+            Arg.new("target_entry_ref", :string,
               description:
-                "Component reference being reported (for report action; required if no target_namespace)"
+                "The reported entry's reference, r: a reagent or t: a tincture (for report action; required if no target_namespace)"
             ),
             Arg.new("attestations_signed", :boolean,
               description:
@@ -332,7 +332,7 @@ defmodule Compendium.Providers.Registry do
             Arg.new("action_ref", :string,
               required: true,
               description:
-                "Appeal action_ref — the component's id, or your identifier for a ban (for appeal action)"
+                "Appeal action_ref — the entry's id, or your identifier for a ban (for appeal action)"
             ),
             Arg.new("argument", :string,
               required: true,
@@ -401,7 +401,7 @@ defmodule Compendium.Providers.Registry do
 
   # User-side abuse report submission. Auth: any push token belonging to the
   # caller — the head of the caller's stored push tokens. At
-  # least one of target_namespace or target_component_ref must be set.
+  # least one of target_namespace or target_entry_ref must be set.
   # A copyright claim (`dmca`) is the one category the registry asks a
   # signed statement of: it is refused here, before the registry, unless
   # the person ticked the report sheet's acknowledgements, and no other
@@ -409,20 +409,20 @@ defmodule Compendium.Providers.Registry do
   def handle(%Context{} = ctx, %{"action" => "report"} = args) do
     category = Map.get(args, "category", "")
     target_namespace = Map.get(args, "target_namespace")
-    target_component_ref = Map.get(args, "target_component_ref")
+    target_entry_ref = Map.get(args, "target_entry_ref")
     details = Map.get(args, "details", "")
 
     with :ok <- ensure_present(category, "category"),
          :ok <- ensure_present(details, "details"),
-         :ok <- ensure_target(target_namespace, target_component_ref),
+         :ok <- ensure_target(target_namespace, target_entry_ref),
          {:ok, attested} <- statement(category, Map.get(args, "attestations_signed")),
-         {:ok, component_id} <- resolve_component_id(target_component_ref),
+         {:ok, entry_id} <- resolve_entry_id(target_entry_ref),
          {:ok, bearer} <- any_push_token(ctx),
          {:ok, body} <-
            Compendium.Registry.Client.create_abuse_report(
              category,
              target_namespace,
-             component_id,
+             entry_id,
              details,
              attested,
              bearer
@@ -653,26 +653,27 @@ defmodule Compendium.Providers.Registry do
   defp ensure_target(nil, nil),
     do:
       {:error,
-       {:invalid_argument, "at least one of target_namespace or target_component_ref required"}}
+       {:invalid_argument, "at least one of target_namespace or target_entry_ref required"}}
 
   defp ensure_target("", ""), do: ensure_target(nil, nil)
   defp ensure_target(nil, ""), do: ensure_target(nil, nil)
   defp ensure_target("", nil), do: ensure_target(nil, nil)
   defp ensure_target(_, _), do: :ok
 
-  # MCP report action accepts a component ref (user-friendly). Server wants a
-  # UUID. We resolve via the index — GET /v1/components/:type/:slug/:name/:ver.
+  # MCP report action accepts an entry's reference (user-friendly). Server
+  # wants a UUID. We resolve via the index —
+  # GET /v1/entries/:namespace/:kind/:name/:version.
   # Nil ref is fine (namespace-only report); empty string same.
-  defp resolve_component_id(nil), do: {:ok, nil}
-  defp resolve_component_id(""), do: {:ok, nil}
+  defp resolve_entry_id(nil), do: {:ok, nil}
+  defp resolve_entry_id(""), do: {:ok, nil}
 
-  defp resolve_component_id(ref) when is_binary(ref) do
+  defp resolve_entry_id(ref) when is_binary(ref) do
     with {:ok, %Prima.ComponentRef{} = r} <- Prima.ComponentRef.parse(ref),
          :ok <- Shared.ensure_fully_qualified(r),
          {:ok, comp} <-
            Compendium.Registry.Client.get_component(
              Sanctum.system_context(),
-             r.type,
+             r.kind,
              r.namespace,
              r.name,
              r.version

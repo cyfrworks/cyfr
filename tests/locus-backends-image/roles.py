@@ -99,7 +99,7 @@ runtime_stack = load("runtime_stack", os.path.join(ROOT, "tests", "locus-runtime
 OWNER = owner_of("roles")
 SERVICE_ID = "wrk_roles"
 ECHO = os.path.join(ROOT, "tests", "wasm", "echo.wasm")
-ECHO_REF = "reagent:local.echo:0.1.0"
+ECHO_REF = "r:local.echo:0.1.0"
 # Each role's process's bounds in its leaf, outside the pool's work: no
 # memory bound, no swap, and its service's share of the role's processors as
 # cgroup v2's `cpu.max` reads them (the lesser of half the role's
@@ -270,10 +270,10 @@ def test_run(stack, plane):
                         "the runtime to answer a signed status", timeout_s=90)
     boot = status[1]["ok"]["boot"]
     with open(ECHO, "rb") as f:
-        attempt = plane.mint(boot, "reagent", ECHO_REF, f.read(), {"roles": "one"}, "ath_roles", 30_000)
+        attempt = plane.mint(boot, ECHO_REF, f.read(), {"function": "compute", "args": {"input": "one"}}, "ath_roles", 30_000)
     expect(plane.start(base, attempt)[1] == {"v": 4, "ok": True}, "a run starts in the runtime role")
     complete = plane.wait_seen("complete", attempt["execution_id"], 90)[0]
-    expect(complete["args"]["outcome"]["output"] == {"roles": "one"}, "the run completes with its answer", complete)
+    expect(complete["args"]["outcome"]["output"] == "one", "the run completes with echo's answer, its input", complete)
 
 
 def effective_bounds(chain):

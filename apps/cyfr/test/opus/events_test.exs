@@ -19,10 +19,10 @@ defmodule Opus.EventsTest do
       Arca.Execution.admit(
         %{
           id: Prima.UUID7.execution_id(),
-          reference: "reagent:local.evt:0.1.0",
+          reference: "r:local.evt:0.1.0",
           user_id: "usr_evt",
           athanor_id: athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           origin: :programmatic
         },
         Cyfr.Test.AttemptFixtures.standing(athanor_id)
@@ -215,15 +215,10 @@ defmodule Opus.EventsTest do
     # the kill its worker service is sent.
     @tag :capture_log
     test "a cancel while the table is absent still fails the run's children and kills its runner" do
-      start_supervised!({ScriptedWorker, ref: "reagent:local.unscripted", script: []})
+      start_supervised!({ScriptedWorker, ref: "r:local.unscripted", script: []})
       ctx = Sanctum.TestContext.local(:api)
 
-      parent =
-        AttemptFixtures.attached!(
-          ctx: ctx,
-          component_type: :formula,
-          worker: ScriptedWorker.endpoint()
-        )
+      parent = AttemptFixtures.attached!(ctx: ctx, worker: ScriptedWorker.endpoint())
 
       :ok = Opus.Attempt.hand_over(parent.pid)
       child = child!(parent)
@@ -249,10 +244,10 @@ defmodule Opus.EventsTest do
       Arca.Execution.admit(
         %{
           id: Prima.UUID7.execution_id(),
-          reference: "reagent:local.evt-child:0.1.0",
+          reference: "r:local.evt-child:0.1.0",
           user_id: parent.ctx.user_id,
           athanor_id: parent.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           parent_execution_id: parent.execution_id,
           root_execution_id: parent.execution_id
         },

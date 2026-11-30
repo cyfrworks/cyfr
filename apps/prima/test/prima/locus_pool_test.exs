@@ -79,18 +79,18 @@ defmodule Prima.LocusPoolTest do
              {800 * mib, 384 * mib}
 
     assert LocusPool.build_cap_bytes() == 1024 * mib
-    # A runner's least holds a component at the hard ceiling beside a base of
-    # its own, 144 MiB: the most the runner holds of its own while such a
-    # component runs, not its allowance.
+    # A runner's least holds a reagent at the hard ceiling beside a base of
+    # its own, 160 MiB: the most the runner holds of its own while such a
+    # reagent runs, its run's host budget included, not its allowance.
     ceiling = Prima.Limits.Ceiling.lowered(%{}).max_memory_bytes
     assert ceiling == 256 * mib
-    assert LocusPool.least_cap_bytes(:runner) - ceiling == 144 * mib
-    assert LocusPool.least_cap_bytes(:runner) == 400 * mib
-    assert LocusPool.least_cap_bytes(:runner) == 419_430_400
+    assert LocusPool.least_cap_bytes(:runner) - ceiling == 160 * mib
+    assert LocusPool.least_cap_bytes(:runner) == 416 * mib
+    assert LocusPool.least_cap_bytes(:runner) == 436_207_616
     assert LocusPool.least_cap_bytes(:session) == LocusPool.allowance_bytes(:session)
 
     assert {LocusPool.cap_bytes(:runner, 608 * mib), LocusPool.cap_bytes(:runner, 4832 * mib)} ==
-             {400 * mib, 2416 * mib}
+             {416 * mib, 2416 * mib}
 
     assert {LocusPool.cap_bytes(:session, 608 * mib), LocusPool.cap_bytes(:build, 4832 * mib)} ==
              {384 * mib, 1024 * mib}

@@ -132,7 +132,7 @@ defmodule Arca.Test.Shares do
     {:ok, profile} =
       Arca.Test.Writers.put_profile(%{
         athanor_id: athanor_id,
-        source_ref: "formula:local.consumer-#{uniq()}",
+        source_ref: "r:local.consumer-#{uniq()}",
         kind: "owner",
         label: "default",
         status: "active"
@@ -156,7 +156,7 @@ defmodule Arca.Test.Shares do
   @spec share_ref(String.t(), String.t(), map()) :: map()
   def share_ref(share_id, digest \\ "sha256:d0", admitted \\ everyone()) do
     %{
-      binding_key: "formula:local.consumer|@ingress|default",
+      binding_key: "r:local.consumer|@ingress|default",
       share_id: share_id,
       binding_digest: digest,
       admitted: admitted

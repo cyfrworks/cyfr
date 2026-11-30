@@ -18,7 +18,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   the occurrence is left to recovery.
 
   The fires run through the real scheduler path with the scripted worker
-  service the scheduler's own suite uses: everything but the component is
+  service the scheduler's own suite uses: everything but the reagent is
   real.
   """
 
@@ -40,7 +40,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   alias Prima.Test.AuthorityFixtures
   alias Sanctum.Test.ConsentFixtures
 
-  @reference "reagent:local.test"
+  @reference "r:local.test"
   @profile_id "prof_test"
 
   @keys [
@@ -1275,16 +1275,20 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
   # ---- helpers -------------------------------------------------------------------
 
-  # The scheduled component, registered, and the profile schedules name
-  # with its head consent: the component's node under the fixture limits.
+  # The scheduled reagent, registered, and the profile schedules name
+  # with its head consent: the reagent's node under the fixture limits.
   # The grant admits the runs a schedule starts and the person's own.
   defp consented!(ctx) do
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "test",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "test",
+          version: "1.0.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     profile = %{
       id: @profile_id,
@@ -1330,8 +1334,10 @@ defmodule Opus.Schedules.OwnershipFenceTest do
         athanor_id: ctx.athanor_id,
         name: "fence-#{System.unique_integer([:positive])}",
         cron_expression: Cyfr.Test.Cron.hourly_away(),
-        reference: "reagent:local.test:1.0.0",
-        resolved_reference: "reagent:local.test:1.0.0",
+        reference: "r:local.test:1.0.0",
+        resolved_reference: "r:local.test:1.0.0",
+        # The call each fire runs (`Prima.Call`).
+        input: ~s({"function":"api#run","args":{}}),
         profile_id: @profile_id,
         next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
         cap: 1_000
@@ -1562,7 +1568,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       Arca.Repo.insert!(%Arca.Schemas.Execution{
         id: root,
         root_execution_id: root,
-        reference: "reagent:local.test:1.0.0",
+        reference: "r:local.test:1.0.0",
         user_id: ctx.user_id,
         athanor_id: ctx.athanor_id,
         started_at: DateTime.utc_now(),
@@ -1603,7 +1609,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
           Arca.Repo.insert!(%Arca.Schemas.Execution{
             id: root,
             root_execution_id: root,
-            reference: "reagent:local.test:1.0.0",
+            reference: "r:local.test:1.0.0",
             user_id: ctx.user_id,
             athanor_id: ctx.athanor_id,
             started_at: DateTime.utc_now(),
@@ -1850,7 +1856,7 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
   slot over. The task ends `{:shutdown, :left_to_recovery}`, so the
   scheduler, still believing it holds its slot, asks for the pass due two
   ticks after the exit. The fires run through the real scheduler path with
-  the markets catalyst's feed fixtures and the scripted worker service.
+  the markets reagent's feed fixtures and the scripted worker service.
   """
 
   # Starts the scheduler, takes a slot through `Arca.ControlPlane` and
@@ -1866,8 +1872,8 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
   alias Prima.Test.AuthorityFixtures
   alias Sanctum.Test.ConsentFixtures
 
-  @reference "catalyst:local.markets"
-  @pinned "catalyst:local.markets:1.0.0"
+  @reference "r:local.markets"
+  @pinned "r:local.markets:1.0.0"
   @profile_id "prof_feeds"
 
   @keys [
@@ -1969,15 +1975,19 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
 
   defp due_after(instant), do: instant + 2 * @tick_ms + Arca.ControlPlane.margin_ms()
 
-  # The feed fixtures: the markets catalyst registered, and the profile
+  # The feed fixtures: the markets reagent registered, and the profile
   # feeds name with its head consent, admitting scheduled runs.
   defp consented!(ctx) do
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-        name: "markets",
-        version: "1.0.0",
-        type: "catalyst"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "markets",
+          version: "1.0.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     profile = %{
       id: @profile_id,
@@ -2017,7 +2027,7 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
         "name" => name,
         "label" => "Feed #{name}",
         "reference" => @reference,
-        "operation" => "quote",
+        "function" => "api#quote",
         "args" => %{"symbol" => String.upcase(name)},
         "interval_minutes" => 5,
         "result_shape" => %{

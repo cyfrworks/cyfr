@@ -5,18 +5,18 @@ defmodule Compendium.Activation do
   The resolved code identity of an execution graph: every node it can reach
   statically, mapped to the release digest actually installed.
 
-  A consent governs the *shape* of what a component may do; an activation
+  A consent governs the *shape* of what an entry may do; an activation
   records the exact code that shape was granted to. Recording it per
   execution is what makes "the same version, different bytes" detectable
   after the fact — a version string cannot say that, and the artifact
   digest alone says nothing about declared capability.
 
-  Nodes are keyed by **name-level ref** (`type:namespace.name`, no version),
+  Nodes are keyed by **name-level ref** (`kind:namespace.name`, no version),
   matching `Prima.Authority.Blob`'s node-key grammar — code identity lives
   in the digest, never in the key.
 
   Only static dependencies are walked. Dynamic dispatch is deliberately
-  outside the graph: a dynamically reached component holds no authority, so
+  outside the graph: a dynamically reached reagent holds no authority, so
   there is nothing for an activation to attest about it.
 
   Resolution is **all or nothing** over what the manifest requires. A node
@@ -30,7 +30,7 @@ defmodule Compendium.Activation do
   dependency that is not installed, or of the node whose dependencies
   cannot be read. A dependency the manifest marks
   `optional` and that is not installed is simply absent from the graph:
-  the attestation covers what can run, and when the component arrives the
+  the attestation covers what can run, and when the dependency arrives the
   graph — and so the digest — changes with it. Only a dependency the
   registry answers `:not_found` for is not installed; any other answer —
   a store that cannot answer, a registry projection not yet caught up —
@@ -43,7 +43,7 @@ defmodule Compendium.Activation do
   block, recompute the digest it was published with and verify as
   intact.
 
-  The rows are the `components` root's projection, so a resolution first
+  The rows are the `entries` root's projection, so a resolution first
   waits for it (`Compendium.ProjectionReconciler.await/2`), before its
   cache is asked: `{:error, :projection_unavailable}` rather than a graph
   of rows the tree has moved past.
@@ -87,7 +87,7 @@ defmodule Compendium.Activation do
   """
   @spec resolve(Context.t(), map()) :: {:ok, t()} | {:error, error()}
   def resolve(%Context{} = ctx, component) when is_map(component) do
-    with :ok <- Compendium.ProjectionReconciler.await(ctx, "components"),
+    with :ok <- Compendium.ProjectionReconciler.await(ctx, "entries"),
          do: resolve_current(ctx, component)
   end
 
@@ -168,7 +168,7 @@ defmodule Compendium.Activation do
           {:ok, %{digest: String.t(), graph: graph(), nodes: %{String.t() => verified_node()}}}
           | {:error, error()}
   def resolve_verified(%Context{} = ctx, component) when is_map(component) do
-    with :ok <- Compendium.ProjectionReconciler.await(ctx, "components"),
+    with :ok <- Compendium.ProjectionReconciler.await(ctx, "entries"),
          {:ok, rows} <- walk(ctx, component, %{}, 0),
          graph = graph_from_rows(rows),
          {:ok, digest} <- hash_graph(graph) do
@@ -261,18 +261,18 @@ defmodule Compendium.Activation do
         dep.dep_name,
         dep.dep_version,
         dep.dep_namespace,
-        dep.dep_type
+        dep.dep_kind
       )
     else
       # A versionless dep must resolve to the same release everywhere — the
       # activation digest is computed from this row, so "latest" is the
       # registry's semver-aware pick, never adapter row order.
-      Compendium.Registry.latest_row(ctx, dep.dep_name, dep.dep_namespace, dep.dep_type)
+      Compendium.Registry.latest_row(ctx, dep.dep_name, dep.dep_namespace, dep.dep_kind)
     end
   end
 
   # The name-level ref a dependency names, as a graph keys its node.
-  defp dep_ref(dep), do: Prima.ComponentRef.build(dep.dep_type, dep.dep_namespace, dep.dep_name)
+  defp dep_ref(dep), do: Prima.ComponentRef.build(dep.dep_kind, dep.dep_namespace, dep.dep_name)
 
   defp release_digest(component), do: field(component, :release_digest)
 

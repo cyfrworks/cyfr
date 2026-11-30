@@ -234,7 +234,7 @@ defmodule Sanctum.Gate.HandlerUncertaintyTest do
   # A chain whose authority grants both probe actions, calling from its
   # root's admitted execution and the attempt that owns it, as the host
   # stamps them.
-  @node "formula:local.uncertainty"
+  @node "r:local.uncertainty"
   @athanor "ath_test"
   @user "uncertainty_user"
 
@@ -279,7 +279,7 @@ defmodule Sanctum.Gate.HandlerUncertaintyTest do
           reference: "#{@node}:1.0.0",
           user_id: @user,
           athanor_id: @athanor,
-          component_type: "formula",
+          function: "api#run",
           origin: :programmatic
         },
         reservation: %{budget_id: authority.budget.id, cap: 1},

@@ -68,11 +68,11 @@ defmodule Sanctum.Consent.VersionShapeCacheRaceTest do
     n = System.unique_integer([:positive])
     leaf = "shape-leaf-#{n}"
     root = "shape-root-#{n}"
-    source = "formula:local.#{root}"
-    publish!(ctx, "reagent", leaf, "1.0.0", %{})
+    source = "r:local.#{root}"
+    publish!(ctx, leaf, "1.0.0", %{})
 
-    publish!(ctx, "formula", root, "1.0.0", %{
-      "dependencies" => %{"static" => [%{"ref" => "reagent:local.#{leaf}"}]}
+    publish!(ctx, root, "1.0.0", %{
+      "dependencies" => %{"static" => [%{"ref" => "r:local.#{leaf}"}]}
     })
 
     {:ok, before_input} = ShapeDerivation.shape_input(ctx, source, "1.0.0")
@@ -89,7 +89,7 @@ defmodule Sanctum.Consent.VersionShapeCacheRaceTest do
 
     assert_receive {:old_closure_read, parked}, 5_000
     # A real publish runs the registry's invalidation before answering.
-    publish!(ctx, "reagent", leaf, "1.0.1", %{
+    publish!(ctx, leaf, "1.0.1", %{
       "needs" => %{
         "key" => %{
           "type" => "api_key:example.com",
@@ -109,19 +109,18 @@ defmodule Sanctum.Consent.VersionShapeCacheRaceTest do
     assert {:ok, fresh_digest} == ShapeDerivation.version_digest(ctx, source, "1.0.0")
   end
 
-  defp publish!(ctx, type, name, version, extra) do
+  defp publish!(ctx, name, version, extra) do
     manifest =
       Map.merge(extra, %{
         "name" => name,
-        "type" => type,
         "version" => version,
         "publisher" => "local"
       })
 
     {:ok, row} =
-      Arca.Test.UnitFixtures.ship_and_register!(ctx, type, "local", name, version,
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, version,
         manifest: manifest,
-        wasm: Cyfr.Test.Guests.wasm(type)
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
     row

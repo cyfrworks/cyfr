@@ -73,7 +73,6 @@ defmodule Aqua.Providers.ThreadsTest do
           reference: "agent:local.aqua",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "agent",
           kind: "turn",
           turn_id: turn.id,
           origin: :interactive
@@ -104,7 +103,7 @@ defmodule Aqua.Providers.ThreadsTest do
   # A chain authority granting the two reads, the shape the consent blob
   # mints from a manifest's `caps.tools`.
   defp granting do
-    node = "formula:local.reader"
+    node = "r:local.reader"
 
     {:ok, blob} =
       Blob.parse(%{
@@ -141,7 +140,7 @@ defmodule Aqua.Providers.ThreadsTest do
     auth
   end
 
-  # A call through the gate from a component's run: a real execution's
+  # A call through the gate from a reagent's run: a real execution's
   # attempt, which the host names in the lineage, and no turn's.
   defp in_chain(ctx, args) do
     authority = granting()
@@ -360,7 +359,7 @@ defmodule Aqua.Providers.ThreadsTest do
     assert threads(%{me | user_id: nil}, read, turn) == {:error, :not_in_a_turn}
   end
 
-  test "a component granted the reads, started by a key or a webhook, is refused; the turn's own run is answered",
+  test "a reagent granted the reads, started by a key or a webhook, is refused; the turn's own run is answered",
        %{me: me, other: other, thread: thread, run: run, budget: budget} do
     say(other, thread, "ship friday")
     read = %{"action" => "read", "thread" => thread.id}

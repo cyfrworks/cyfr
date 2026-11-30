@@ -3,11 +3,11 @@
 
 defmodule Opus.GuestStorage do
   @moduledoc """
-  A running component's storage operations, in its athanor, under the
+  A running reagent's storage operations, in its athanor, under the
   storage its consent edge grants: the checks and the store calls behind
-  the `storage` host call (`Opus.Host.Storage`). A runner parses
-  its guest's `cyfr:storage/files` request into an operation and its
-  arguments and hands the answer back to the guest; every decision about
+  the `storage` host call (`Opus.Host.Storage`). A runner turns its
+  guest's `cyfr:host/storage` call into an operation and its arguments
+  and hands the answer back to the guest; every decision about
   what the operation may reach is taken here.
 
   ## Operations
@@ -26,10 +26,10 @@ defmodule Opus.GuestStorage do
     1. The context names an athanor (`Arca.Storage.athanor_ready?/1`).
     2. The edge's `storage.actions` name the operation (case-insensitive).
     3. The path starts with a guest scope (`Arca.Storage.valid_guest_path?/1`:
-       `data/` or `components/`, or `""` for the scope listing).
+       `data/` or `entries/`, or `""` for the scope listing).
     4. A write, append or delete names a file inside a scope; inside an
        overlaid scope it lands inside a unit (`Arca.Storage.locate/1`), and
-       under a component publisher (`Prima.ComponentPath.publisher/1`) only
+       under an entry's publisher (`Prima.ComponentPath.publisher/1`) only
        `local/` (`Prima.ComponentNamespace.require_local_guest_write/1`).
     5. The path is relative, with no traversal (`Prima.PathSafety`).
     6. The edge's `storage.paths` allow the path
@@ -63,8 +63,14 @@ defmodule Opus.GuestStorage do
   reads what an earlier run wrote holds the threads that run read. A
   write a delete fenced is `storage_conflict` and wrote nothing.
 
-  A read or listing answers at most the node's `max_response_size` bytes.
-  The athanor's byte cap is `Arca`'s own write gate.
+  A read or listing answers at most the node's `max_response_size` bytes,
+  and no more than its answer carries back to the runner: the answer's
+  text, as the host call answers it (`Prima.WorkerWire.ok/1`), is held to
+  `Prima.HostAPI.max_answer_text_bytes/0`, the bound every host answer's
+  text has on its way. A read past that room, about 2.8 MiB of content at
+  the default bounds, is refused here as `response_too_large`, whatever
+  `max_response_size` says, and never fails in transport. The athanor's
+  byte cap is `Arca`'s own write gate.
 
   ## Holding the attempt
 
@@ -82,7 +88,7 @@ defmodule Opus.GuestStorage do
   | `{:error, :unavailable}`: the database could not say; nothing was recorded or written | `{:error, :unavailable}` |
   | `{:ok, {:confirmed, :ok}}` | the operation's members |
   | `{:ok, {:failed, {:error, reason}}}`: the store wrote nothing | the refusal of that reason: `not_found`, `storage_quota_exceeded` past the athanor's cap, `storage_unavailable` when its usage could not be read, `storage_conflict` for an append that kept losing to concurrent writers, else `storage_error` |
-  | `{:ok, {:uncertain, reason}}`: the write may or may not be in the store | `storage_uncertain`, saying whether the attempt lost its row or the store could not say |
+  | `{:ok, {:uncertain, reason}}`: the write may or may not be in the store, the attempt having lost its row while it was in flight or the store unable to say | nothing: `{:error, :unanswered}` |
 
   ## Answers
 
@@ -90,11 +96,15 @@ defmodule Opus.GuestStorage do
   refusal the guest is handed: `storage_path_denied`, `action_denied`,
   `request_too_large`, `response_too_large`, `storage_quota_exceeded`,
   `storage_unavailable`, `not_found`, `invalid_request`, `invalid_base64`,
-  `storage_conflict`, `storage_uncertain` or `storage_error`. Every refusal but
-  `storage_uncertain` wrote nothing; after `storage_uncertain` the guest
-  reads the path back before it writes it again. A store fault is logged
-  and answered by the verb that failed; a raise below this module is logged
-  and answered `Internal storage error.`.
+  `storage_conflict` or `storage_error`. Every refusal wrote nothing. A
+  write, append or delete that may have landed is `{:error, :unanswered}`:
+  any answer would reach the guest as refused or failed, which say nothing
+  was written, so the host call is given none. The runner never asks a
+  storage call again, so it ends the guest's call with `cyfr:host`'s own
+  error case `uncertain`, naming `storage`, and its close names the call;
+  the intent's row records why. A store fault is logged and answered by
+  the verb that failed; a raise below this module is logged and answered
+  `Internal storage error.`.
   """
 
   require Logger
@@ -133,8 +143,11 @@ defmodule Opus.GuestStorage do
           hold: hold()
         }
 
-  @typedoc "A refusal handed to the guest, or the attempt's loss of its row."
-  @type refusal :: {:guest_error, String.t(), String.t()} | :lost | :unavailable
+  @typedoc """
+  A refusal handed to the guest, the attempt's loss of its row, or no
+  answer for a write that may have landed.
+  """
+  @type refusal :: {:guest_error, String.t(), String.t()} | :lost | :unavailable | :unanswered
 
   @mutating [:write, :append, :delete]
   @writing [:write, :append]
@@ -266,8 +279,8 @@ defmodule Opus.GuestStorage do
       :above_unit ->
         guest_error(
           :storage_path_denied,
-          "Component writes must land inside a version directory " <>
-            "(components/{type}s/{publisher}/{name}/{version}/...). Got: '#{path}'"
+          "Entry writes must land inside a version directory " <>
+            "(entries/{publisher}/{kind}/{name}/{version}/...). Got: '#{path}'"
         )
 
       {:file, unit} ->
@@ -283,7 +296,7 @@ defmodule Opus.GuestStorage do
 
   # A unit's publisher is read the way the athanor's files read it
   # (`Arca.Files`), so both doors refuse the same writes. A unit outside
-  # the component tree has no publisher.
+  # the entry tree has no publisher.
   defp unit_publisher(unit) do
     case Prima.ComponentPath.publisher(unit) do
       {:ok, publisher} -> local_publisher(publisher)
@@ -443,14 +456,16 @@ defmodule Opus.GuestStorage do
   defp dispatch(:read, path, _content, scope) do
     case read(scope, segments(path)) do
       {:ok, content} ->
-        with :ok <- response_size(scope.limits, "read", byte_size(content)) do
-          {:ok,
-           %{
-             "path" => path,
-             "content" => Base.encode64(content),
-             "size" => byte_size(content),
-             "encoding" => "base64"
-           }}
+        answer = %{
+          "path" => path,
+          "content" => Base.encode64(content),
+          "size" => byte_size(content),
+          "encoding" => "base64"
+        }
+
+        with :ok <- response_size(scope.limits, "read", byte_size(content)),
+             :ok <- answer_room(answer, "read", byte_size(content)) do
+          {:ok, answer}
         end
 
       {:error, :not_found} ->
@@ -478,8 +493,12 @@ defmodule Opus.GuestStorage do
             {name, :file} -> name
           end)
 
-        with :ok <- response_size(scope.limits, "listing", byte_size(Enum.join(files, "\n"))) do
-          {:ok, %{"path" => path, "files" => files}}
+        answer = %{"path" => path, "files" => files}
+        size = byte_size(Enum.join(files, "\n"))
+
+        with :ok <- response_size(scope.limits, "listing", size),
+             :ok <- answer_room(answer, "listing", size) do
+          {:ok, answer}
         end
 
       {:error, reason} ->
@@ -546,7 +565,7 @@ defmodule Opus.GuestStorage do
       {:ok, {:failed, {:error, :not_found}}} -> guest_error(:not_found, "File not found: #{path}")
       {:ok, {:failed, {:error, :dead}}} -> dead("delete", path)
       {:ok, {:failed, {:error, reason}}} -> store_fault("delete file", reason)
-      {:ok, {:uncertain, reason}} -> uncertain("delete", path, reason)
+      {:ok, {:uncertain, reason}} -> uncertain("delete", reason)
       {:error, refusal} -> {:error, refusal}
     end
   end
@@ -583,8 +602,8 @@ defmodule Opus.GuestStorage do
 
   defp written({:ok, {:failed, {:error, reason}}}, op, path, _size), do: refused(op, path, reason)
 
-  defp written({:ok, {:uncertain, reason}}, op, path, _size),
-    do: uncertain(Atom.to_string(op), path, reason)
+  defp written({:ok, {:uncertain, reason}}, op, _path, _size),
+    do: uncertain(Atom.to_string(op), reason)
 
   defp written({:error, refusal}, _op, _path, _size), do: {:error, refusal}
 
@@ -601,7 +620,7 @@ defmodule Opus.GuestStorage do
 
   defp refused(op, path, :dead), do: dead(Atom.to_string(op), path)
 
-  # Nothing lands inside a component before the component exists: a guest
+  # Nothing lands inside an entry before the entry exists: a guest
   # writes into a unit its verbs made, never lays one by writes.
   defp refused(_op, _path, :no_unit),
     do: guest_error(:storage_path_denied, Prima.Refusal.message(:no_unit))
@@ -625,32 +644,18 @@ defmodule Opus.GuestStorage do
     )
   end
 
-  # The write may or may not be in the store: never answered as written,
-  # never as refused.
-  defp uncertain(verb, path, :hold_lost) do
-    guest_error(
-      :storage_uncertain,
-      "The execution attempt stopped being current while the #{verb} of '#{path}' was in " <>
-        "flight; whether it landed is recorded as uncertain."
-    )
-  end
+  # The write may or may not be in the store: answered nothing, never as
+  # written and never as refused or failed, so the guest meets the WIT's
+  # own `uncertain` (the moduledoc's "Answers"). An attempt that lost its
+  # row while the write was in flight, or a store that reached it and
+  # could not confirm it, is a race the intent's row records; any other
+  # reason is the store's fault, and logged.
+  defp uncertain(_verb, reason) when reason in [:hold_lost, :unconfirmed],
+    do: {:error, :unanswered}
 
-  defp uncertain(verb, path, :unconfirmed) do
-    guest_error(
-      :storage_uncertain,
-      "The #{verb} of '#{path}' reached the store but could not be confirmed for the " <>
-        "execution attempt; read the path before writing it again."
-    )
-  end
-
-  defp uncertain(verb, path, reason) do
+  defp uncertain(verb, reason) do
     Logger.error("[Opus.GuestStorage] a #{verb} is uncertain: #{reason}")
-
-    guest_error(
-      :storage_uncertain,
-      "The store could not say whether the #{verb} of '#{path}' landed; read the path " <>
-        "before writing it again."
-    )
+    {:error, :unanswered}
   end
 
   defp response_size(%Limits{max_response_size: max}, what, size) when size > max do
@@ -661,6 +666,22 @@ defmodule Opus.GuestStorage do
   end
 
   defp response_size(%Limits{}, _what, _size), do: :ok
+
+  # The answer crosses back to the runner as one host answer, sealed, so
+  # its text is held to the bound every host answer's is
+  # (`Prima.HostAPI.max_answer_text_bytes/0`).
+  defp answer_room(answer, what, size) do
+    text = byte_size(Jason.encode!(Prima.WorkerWire.ok(answer)))
+
+    if text <= Prima.HostAPI.max_answer_text_bytes() do
+      :ok
+    else
+      guest_error(
+        :response_too_large,
+        "Storage #{what} (#{size} bytes) exceeds what one answer carries back"
+      )
+    end
+  end
 
   # An adapter's reason names the backend and how it failed: the guest is
   # told only the verb.

@@ -11,7 +11,7 @@ defmodule Opus.Host.Storage do
   `Opus.Attempt` runs it with `run/2` once the call is checked,
   in its own process, so an operation and the attempt's close never
   interleave. Everything an operation acts for — the athanor, the edge, the
-  limits, the component and its digest — is the attempt's, never the
+  limits, the reagent and its digest — is the attempt's, never the
   call's.
 
   | Operation | `args` | `ok` |
@@ -24,12 +24,13 @@ defmodule Opus.Host.Storage do
   under the attempt's hold as `Arca.ExecutionAttempts.while_held/5`
   specifies: one the attempt does not hold its row for is `lost` and
   touches nothing; one whose attempt lost its row while the store call was
-  in flight, or whose store could not say what it did, is the
-  `storage_uncertain` guest error, never `written` and never `lost`.
+  in flight, or whose store could not say what it did, is answered nothing
+  (`:unanswered`), never `written`, never `lost` and never a refusal, so
+  its guest meets `cyfr:host`'s own `uncertain` (`Opus.GuestStorage`).
   `fetch_artifact` names only the digest of the attempt's
-  own component; any other digest, and bytes the store does not hold or
+  own reagent; any other digest, and bytes the store does not hold or
   that do not match it, are `not_found`. `record_denial` records a
-  policy-driven egress denial of the attempt's component
+  policy-driven egress denial of the attempt's reagent
   (`Sanctum.Policy.Enforcement.record/1`), audits a field denial
   (`Prima.HostAPI.field_denials/0`) as `[:cyfr, :opus, :secret, :denied]`
   with the field name its guest asked for — a `secret_denied` one, a field
@@ -83,9 +84,9 @@ defmodule Opus.Host.Storage do
 
   @typedoc """
   What the attempt runs an operation with: its guest-plane context, its
-  admission context, its authority, its node's limits, its component's
+  admission context, its authority, its node's limits, its reagent's
   reference and digest, the identity an audit entry of it carries (its
-  athanor and person, execution, attempt, fence, component, consent,
+  athanor and person, execution, attempt, fence, reagent, consent,
   claiming runner and worker service) and its hold on its row
   (`t:Opus.GuestStorage.hold/0`).
   """
@@ -134,7 +135,12 @@ defmodule Opus.Host.Storage do
   @spec run(op(), attempt()) ::
           :ok
           | {:ok, term()}
-          | {:error, :lost | :unavailable | :not_found | {:guest_error, String.t(), String.t()}}
+          | {:error,
+             :lost
+             | :unavailable
+             | :not_found
+             | :unanswered
+             | {:guest_error, String.t(), String.t()}}
   def run({:storage, action, args}, attempt) do
     attempt.ctx
     |> GuestStorage.scope(attempt.authority, attempt.limits, attempt.hold)
@@ -185,8 +191,7 @@ defmodule Opus.Host.Storage do
       {:ok, event_type} ->
         Sanctum.Policy.Enforcement.record(%{
           ctx: attempt.ctx,
-          component_ref: attempt.component_ref,
-          component_type: :catalyst,
+          entry_ref: attempt.component_ref,
           event_type: event_type,
           decision: :denied,
           decision_reason: String.slice(message, 0, @message_max)

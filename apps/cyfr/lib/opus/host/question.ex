@@ -3,15 +3,15 @@
 
 defmodule Opus.Host.Question do
   @moduledoc """
-  The host's side of a catalyst's ask (`cyfr:question/ask`):
+  The host's side of a reagent's ask (`cyfr:host/ask`):
   `question_ask` and `question_wait` (`Prima.HostAPI`), decided by
   `Sanctum.Questions`.
 
   `Opus.Host` verifies each call and reads its args before it reaches
   here. Every step runs under the calling runner's live attempt
   (`Opus.Attempt.call/3` with `{:question, texts}`): an attempt with a
-  cancel asked of it, or whose run has ended, is `lost` and is asked
-  nothing.
+  cancel asked of it is `lost`, one whose row another write ended is
+  `ended` (`Opus.Attempt.ended?/1`), and either is asked nothing.
 
   ## An ask
 
@@ -36,16 +36,16 @@ defmodule Opus.Host.Question do
   An answer is `{answer}`, or `{pending: true}` while its question is
   open. Whatever is answered, a held row's decision, a fresh one or a
   pace, the attempt is checked live again before it leaves: an ask that
-  waited for its key while its run ended is `lost`, never handed what its
-  row holds.
+  waited for its key while its run ended is `ended` (`lost` when its
+  claim is gone), never handed what its row holds.
 
   ## A wait
 
   `Sanctum.Questions.wait/4` by the same key, at most
   `Prima.HostAPI.max_question_wait_ms/0`. The attempt is checked live
   before the wait and again after it, under a nonce of this step's own
-  derived from the header's: an attempt stopped while it waited is `lost`,
-  and is handed no allow.
+  derived from the header's: an attempt stopped while it waited is
+  `ended` (`lost` when its claim is gone), and is handed no allow.
 
   Nothing a request carries is logged.
   """
@@ -130,7 +130,7 @@ defmodule Opus.Host.Question do
           execution_id: run.execution_id,
           attempt_id: run.attempt,
           root_execution_id: run.root_execution_id,
-          component_ref: run.component_ref,
+          reagent_ref: run.component_ref,
           release_digest: run.release_digest,
           caller: caller,
           deadline: run.deadline

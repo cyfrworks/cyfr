@@ -114,7 +114,7 @@ defmodule Cyfr.RuntimeConfig do
   def release?, do: System.get_env("RELEASE_ROOT") != nil
 
   @doc """
-  Whether this server builds components: it does exactly when Locus's
+  Whether this server builds reagents: it does exactly when Locus's
   builds role is configured, its URL and its key both (`locus_builds_url/0`,
   `locus_builds_key/0`). A server without one refuses every build and
   runs no toolchain of its own.
@@ -154,10 +154,10 @@ defmodule Cyfr.RuntimeConfig do
     do: Application.fetch_env!(:cyfr, :prometheus_metrics_enabled)
 
   @doc """
-  Whether unsigned OCI components are refused. Read at both ends of a
-  component's life — `Compendium.OCI.Client` refuses the pull, and
+  Whether unsigned OCI entries are refused. Read at both ends of an
+  entry's life — `Compendium.OCI.Client` refuses the pull, and
   `Opus.Admission` refuses to run a row that carries no verified
-  signature (a component pulled before the knob was set).
+  signature (an entry pulled before the knob was set).
   """
   @spec require_signed_pulls?() :: boolean()
   def require_signed_pulls?, do: Application.get_env(:cyfr, :require_signed_pulls, false)
@@ -220,7 +220,7 @@ defmodule Cyfr.RuntimeConfig do
 
     * `CYFR_DATA_PATH` — the one runtime storage root (default `"data"`)
     * `CYFR_SEED_PATH` — the seed tree every athanor is provisioned from:
-      the component bundle under `components/` and the Aqua template under
+      the shipped entries under `entries/` and the Aqua template under
       `aqua/`
       (default `"seed"`)
     * `CYFR_DATABASE_PATH` — the SQLite file (default `cyfr.db` under the
@@ -403,7 +403,7 @@ defmodule Cyfr.RuntimeConfig do
   (`Prima.WorkerAuth.worker_key/2`), and a URL is the base URL of its
   listener (`Prima.WorkerWire.base_url/1`). Answers the
   `t:Prima.WorkerAPI.endpoint/0` entries in order, each running any
-  component; a malformed entry or a repeated id is an error naming it.
+  reagent; a malformed entry or a repeated id is an error naming it.
   """
   @spec resolve_workers(getenv) :: {:ok, [Prima.WorkerAPI.endpoint()]} | {:error, String.t()}
   def resolve_workers(getenv) when is_function(getenv, 1) do

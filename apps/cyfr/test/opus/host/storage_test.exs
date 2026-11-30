@@ -61,15 +61,17 @@ defmodule Opus.Host.StorageTest do
   for its attempt, never for what the call names: a validly signed storage
   write outside the attempt's consented scope is refused on CYFR and writes
   nothing, an artifact is answered only by the attempt's own digest, and a
-  denial is recorded for the attempt's component in its athanor.
+  denial is recorded for the attempt's reagent, by its reference, in its
+  athanor, and a field denial is audited under it.
 
   A storage write is accepted only while the attempt holds its row, decided
   with the record of its intent: a cancel or takeover that commits first
-  refuses it and leaves no bytes and no intent. One that commits while the
-  store call is in flight never waits for the store: it settles the intent
-  uncertain with its own row, and the guest is answered `storage_uncertain`,
-  as it is when the store cannot say what it did. A store's refusal and an
-  append's exhausted conflict are failed intents and their own guest errors.
+  refuses it, `ended`, and leaves no bytes and no intent. One that commits
+  while the store call is in flight never waits for the store: it settles
+  the intent uncertain with its own row, and the call is answered nothing
+  (`:unanswered`), as it is when the store cannot say what it did. A
+  store's refusal and an append's exhausted conflict are failed intents and
+  their own guest errors.
   """
 
   use ExUnit.Case, async: false
@@ -139,7 +141,7 @@ defmodule Opus.Host.StorageTest do
             {"/data/reports/x.txt", "storage_path_denied"},
             {"aqua/agent.json", "storage_path_denied"},
             {"threads/thread_1/x.txt", "storage_path_denied"},
-            {"components/catalysts/moonmoon69/x/1.0.0/catalyst.wasm", "storage_path_denied"}
+            {"entries/moonmoon69/r/x/1.0.0/reagent.wasm", "storage_path_denied"}
           ] do
         assert %{"error" => "guest_error", "type" => ^type} =
                  storage(fixture, write(path, "forged"))
@@ -153,7 +155,7 @@ defmodule Opus.Host.StorageTest do
             ["data", "reports", "x.txt"],
             ["aqua", "agent.json"],
             ["threads", "thread_1", "x.txt"],
-            ["components", "catalysts", "moonmoon69", "x", "1.0.0", "catalyst.wasm"]
+            ["entries", "moonmoon69", "r", "x", "1.0.0", "reagent.wasm"]
           ],
           do: refute(Arca.exists?(Sanctum.Context.actor(fixture.ctx), segments))
 
@@ -179,7 +181,7 @@ defmodule Opus.Host.StorageTest do
       assert %{"ok" => %{"written" => true}} = storage(fixture, write("data/a.txt", "still held"))
     end
 
-    test "after a cancel or a takeover a write is lost and leaves no bytes" do
+    test "after a cancel or a takeover a write is ended and leaves no bytes" do
       cancelled = attached(["data/"])
 
       assert %{"ok" => %{"written" => true}} =
@@ -193,7 +195,7 @@ defmodule Opus.Host.StorageTest do
             write("data/before.txt", "overwritten"),
             %{"action" => "delete", "path" => "data/before.txt"}
           ] do
-        assert %{"error" => "lost"} = storage(cancelled, args)
+        assert %{"v" => 4, "error" => "ended"} == storage(cancelled, args)
       end
 
       taken = attached(["data/"])
@@ -208,7 +210,7 @@ defmodule Opus.Host.StorageTest do
           verify: &Sanctum.ExecutionStanding.verify/1
         )
 
-      assert %{"error" => "lost"} = storage(taken, write("data/stale.txt", "late"))
+      assert %{"v" => 4, "error" => "ended"} == storage(taken, write("data/stale.txt", "late"))
 
       refute Arca.exists?(Sanctum.Context.actor(cancelled.ctx), ["data", "after.txt"])
       refute Arca.exists?(Sanctum.Context.actor(cancelled.ctx), ["data", "stale.txt"])
@@ -220,10 +222,10 @@ defmodule Opus.Host.StorageTest do
     test "a cancel that commits after a write's checks and before the write refuses it" do
       # A unit's file is counted by the store's own walk, which the gate
       # holds (`data/` is counted from its rows).
-      fixture = attached(["components/"])
+      fixture = attached(["entries/"])
       gated_adapter()
       Process.register(self(), :host_storage_usage_gate)
-      path = "components/catalysts/local/pkg/0.1.0/between.txt"
+      path = "entries/local/r/pkg/0.1.0/between.txt"
 
       writer = Task.async(fn -> storage(fixture, write(path, "late")) end)
 
@@ -236,7 +238,9 @@ defmodule Opus.Host.StorageTest do
       Process.unregister(:host_storage_usage_gate)
       send(walker, {:release, :host_storage_usage_gate})
 
-      assert %{"error" => "lost"} = Task.await(writer)
+      # The cancel ended the row under the runner's claim, so the write's
+      # hold, read at the store, answers it ended.
+      assert %{"v" => 4, "error" => "ended"} == Task.await(writer)
       refute Arca.exists?(Sanctum.Context.actor(fixture.ctx), String.split(path, "/"))
       assert row(fixture).status == "cancelled"
     end
@@ -265,15 +269,13 @@ defmodule Opus.Host.StorageTest do
 
       send(putter, {:release, :host_storage_put_gate})
 
-      assert %{"error" => "guest_error", "type" => "storage_uncertain", "message" => message} =
-               Task.await(writer)
-
-      assert message =~ "data/in-flight.txt"
+      assert :unanswered == Task.await(writer)
       assert [%{state: "uncertain", reason: "cancelled"}] = intents(fixture)
       assert row(fixture).status == "cancelled"
 
-      # The attempt no longer holds its row: its next write is lost.
-      assert %{"error" => "lost"} = storage(fixture, write("data/next.txt", "late"))
+      # The attempt no longer holds its row, which the cancel ended: its
+      # next write is ended.
+      assert %{"v" => 4, "error" => "ended"} == storage(fixture, write("data/next.txt", "late"))
       refute Arca.exists?(Sanctum.Context.actor(fixture.ctx), ["data", "next.txt"])
     end
 
@@ -297,7 +299,7 @@ defmodule Opus.Host.StorageTest do
 
       send(putter, {:release, :host_storage_put_gate})
 
-      assert %{"error" => "guest_error", "type" => "storage_uncertain"} = Task.await(writer)
+      assert :unanswered == Task.await(writer)
       assert [%{state: "uncertain", reason: "taken_over", fence: 1}] = intents(fixture)
     end
 
@@ -307,11 +309,8 @@ defmodule Opus.Host.StorageTest do
       Application.put_env(:arca, :storage_adapter, AnsweringAdapter)
       append = &%{"action" => "append", "path" => &1, "content" => Base.encode64("x")}
 
-      assert %{"error" => "guest_error", "type" => "storage_uncertain"} =
-               storage(fixture, write("data/unknown.txt", "x"))
-
-      assert %{"error" => "guest_error", "type" => "storage_uncertain"} =
-               storage(fixture, append.("data/unknown.txt"))
+      assert :unanswered == storage(fixture, write("data/unknown.txt", "x"))
+      assert :unanswered == storage(fixture, append.("data/unknown.txt"))
 
       assert %{"error" => "guest_error", "type" => "storage_conflict"} =
                storage(fixture, append.("data/contended.txt"))
@@ -362,13 +361,13 @@ defmodule Opus.Host.StorageTest do
               assert [%{state: "confirmed"}] = intents(fixture)
               :landed
 
-            %{"error" => "lost"} ->
+            %{"error" => refused} when refused in ["lost", "ended"] ->
               refute existed_at_cancel
               refute Arca.exists?(Sanctum.Context.actor(fixture.ctx), path)
               assert [] = intents(fixture)
               :refused
 
-            %{"error" => "guest_error", "type" => "storage_uncertain"} ->
+            :unanswered ->
               assert [%{state: "uncertain", reason: "cancelled"}] = intents(fixture)
               :uncertain
           end
@@ -379,16 +378,17 @@ defmodule Opus.Host.StorageTest do
   end
 
   describe "fetch_artifact" do
-    test "answers the bytes of the attempt's own component, and nothing by another digest" do
+    test "answers the bytes of the attempt's own reagent, and nothing by another digest" do
       ctx = Sanctum.TestContext.local(:api)
       wasm = Cyfr.Test.Guests.wasm(:reagent)
 
-      {:ok, _component} =
-        Compendium.Registry.publish_bytes(ctx, wasm, %{
-          name: "host-storage-artifact",
-          version: "0.1.0",
-          type: "reagent"
-        })
+      {:ok, _entry} =
+        Compendium.Registry.publish_bytes(
+          ctx,
+          wasm,
+          %{name: "host-storage-artifact", version: "0.1.0"},
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
 
       digest = Prima.Digest.sha256(wasm)
       fixture = AttemptFixtures.attached!(ctx: ctx, digest: digest)
@@ -417,10 +417,10 @@ defmodule Opus.Host.StorageTest do
   describe "record_denial" do
     defp rows(fixture) do
       {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 50)
-      Enum.filter(rows, &(&1.component_ref == fixture.component_ref))
+      Enum.filter(rows, &(&1.entry_ref == fixture.component_ref))
     end
 
-    test "records a policy refusal for the attempt's component, bounded, and ignores any other" do
+    test "records a policy refusal for the attempt's reagent, bounded, and ignores any other" do
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
 
       assert %{"ok" => true} =
@@ -438,7 +438,6 @@ defmodule Opus.Host.StorageTest do
       assert [row] = rows(fixture)
       assert row.event_type == "denied"
       assert row.decision == "denied"
-      assert row.component_type == "catalyst"
       assert String.length(row.decision_reason) == 1_024
 
       assert %{"error" => "lost"} =
@@ -469,8 +468,13 @@ defmodule Opus.Host.StorageTest do
 
       assert_received {:denied, %{field: "API_KEY", reason: "disclosure_refused"} = refused}
       assert refused.execution_id == fixture.execution_id
+      assert refused.entry_ref == fixture.component_ref
       assert_received {:denied, secret}
       assert secret.field == "API_KEY" and not Map.has_key?(secret, :reason)
+      assert secret.entry_ref == fixture.component_ref
+
+      for audit <- [refused, secret],
+          do: refute(Map.has_key?(audit, :component_ref))
 
       # The same field-name bound as a secret denial: a name that is no
       # field name is lost and audits nothing.

@@ -44,7 +44,6 @@ apps/cyfr/test/integration/runtime/retained_input_test.exs	1	pending
 apps/cyfr/test/integration/runtime/runner_reuse_test.exs	1	pending
 apps/cyfr/test/integration/runtime/secret_audit_test.exs	1	pending
 apps/cyfr/test/integration/runtime/security_test.exs	1	pending
-apps/cyfr/test/integration/runtime/seed_model_catalysts_test.exs	2	pending
 apps/cyfr/test/integration/runtime/timeout_test.exs	1	pending
 apps/cyfr/test/integration/runtime/worker_service_test.exs	1	pending
 apps/cyfr/test/integration/shared_limits_test.exs	3	pending

@@ -53,10 +53,10 @@ func startForwarderRig(t *testing.T, wait time.Duration) *forwarderRig {
 	return r
 }
 
-// event n is a formula.cancel whose system_time is n.
+// event n is an invoke.run whose duration_ms is n.
 func event(n int) runnerwire.Event {
-	return runnerwire.Event{Name: "formula.cancel", Measurements: map[string]uint64{"system_time": uint64(n)},
-		Metadata: map[string]any{"parent_execution_id": "exec_p", "task_id": "task_t"}}
+	return runnerwire.Event{Name: "invoke.run", Measurements: map[string]uint64{"duration_ms": uint64(n)},
+		Metadata: map[string]any{"parent_execution_id": "exec_p"}}
 }
 
 func (r *forwarderRig) forward(from, to int) {
@@ -91,7 +91,7 @@ func (p posted) is(t *testing.T, from, to int) {
 	t.Helper()
 	got := make([]int, len(p.events))
 	for i, e := range p.events {
-		got[i] = int(e.Measurements["system_time"])
+		got[i] = int(e.Measurements["duration_ms"])
 	}
 	var want []int
 	for n := from; n <= to; n++ {
@@ -287,7 +287,7 @@ func batches(host *runtimetest.Host) [][]int {
 		}
 		var batch []int
 		for _, e := range req.Args["events"].([]any) {
-			n, _ := wirejson.Uint(e.(map[string]any)["measurements"].(map[string]any)["system_time"], wirejson.MaxSafeInteger)
+			n, _ := wirejson.Uint(e.(map[string]any)["measurements"].(map[string]any)["duration_ms"], wirejson.MaxSafeInteger)
 			batch = append(batch, int(n))
 		}
 		out = append(out, batch)

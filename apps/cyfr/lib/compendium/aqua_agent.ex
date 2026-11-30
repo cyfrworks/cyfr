@@ -22,17 +22,17 @@ defmodule Compendium.AquaAgent do
       ---
       title: Explorer
       description: Deep web research — several searches, cross-checked
-      avoid: Changing the athanor's files or components
-      catalyst_ref: catalyst:local.gemini
-      model: gemini-pro-latest
+      avoid: Changing the athanor's files or entries
+      brain_ref: r:local.openrouter
+      model: google/gemini-2.5-pro
       options:
         effort: high
       ---
 
   A crew member's keys: `title`; `description`, what the member is good
   at, which the soul reads when it hands a job; `avoid`, what to hand it
-  never; the brain its turns run on, named once, as a catalyst
-  (`catalyst_ref`) or as a program (`program`, the name of the athanor's
+  never; the brain its turns run on, named once, as a reagent at its name
+  (`brain_ref`) or as a program (`program`, the name of the athanor's
   program row it runs in, unique in the athanor, so a shipped file names
   the same row in every athanor), and `model`, the model it asks for
   (for a program, one its harness lists); `options`, the brain
@@ -93,7 +93,7 @@ defmodule Compendium.AquaAgent do
           description: String.t(),
           avoid: String.t(),
           disabled: boolean(),
-          catalyst_ref: String.t() | nil,
+          brain_ref: String.t() | nil,
           program: String.t() | nil,
           model: String.t() | nil,
           options: %{String.t() => option_value()},
@@ -120,7 +120,7 @@ defmodule Compendium.AquaAgent do
 
   # What a member's file says of its brain, which the soul's never does:
   # the soul runs on the brain of the member it names.
-  @brain_keys ~w(catalyst_ref program model options)
+  @brain_keys ~w(brain_ref program model options)
 
   # ---------------------------------------------------------------------------
   # Format
@@ -136,7 +136,7 @@ defmodule Compendium.AquaAgent do
   member's file (`:crew_has_no_tools`), anything below a crew member's
   frontmatter (`:crew_has_no_prompt`), `options` that are not a flat map
   of strings, integers and booleans (`:options_invalid`), or a brain
-  named both as a catalyst and as a program (`:catalyst_and_program`,
+  named both as a reagent and as a program (`:reagent_and_program`,
   `check_brain/1`) refuse the whole file with its typed reason rather
   than parsing to something the runtime would have to guess at.
 
@@ -161,7 +161,7 @@ defmodule Compendium.AquaAgent do
            description: string_or(meta["description"], ""),
            avoid: string_or(meta["avoid"], ""),
            disabled: meta["disabled"] == true,
-           catalyst_ref: blank_to_nil(meta["catalyst_ref"]),
+           brain_ref: blank_to_nil(meta["brain_ref"]),
            program: blank_to_nil(meta["program"]),
            model: blank_to_nil(meta["model"]),
            options: options,
@@ -176,15 +176,15 @@ defmodule Compendium.AquaAgent do
   end
 
   @doc """
-  Whether `agent` names its brain at most once: a catalyst
-  (`catalyst_ref`) or a program (`program`), never both. The one rule the
+  Whether `agent` names its brain at most once: a reagent
+  (`brain_ref`) or a program (`program`), never both. The one rule the
   file parser and the `aqua` tool door both apply, so no write lands a
   file that would not parse back.
   """
-  @spec check_brain(map()) :: :ok | {:error, :catalyst_and_program}
+  @spec check_brain(map()) :: :ok | {:error, :reagent_and_program}
   def check_brain(agent) when is_map(agent) do
-    if named?(Map.get(agent, :catalyst_ref)) and named?(Map.get(agent, :program)),
-      do: {:error, :catalyst_and_program},
+    if named?(Map.get(agent, :brain_ref)) and named?(Map.get(agent, :program)),
+      do: {:error, :reagent_and_program},
       else: :ok
   end
 
@@ -219,7 +219,7 @@ defmodule Compendium.AquaAgent do
   The soul seated on its member, as `holder` read it: `{:ok, member}`, the
   member's file parsed, or `:none`, `:invalid`, `:missing` or
   `{:refused, reason}`. A
-  member in the crew gives the soul its brain (a catalyst or a program),
+  member in the crew gives the soul its brain (a reagent or a program),
   model and options. Anything else leaves the soul with no brain, and
   says why in its `holder` (`t:holder/0`). The soul keeps its own title, prompt and tools.
   Pure, so the seed's soul and an athanor's resolve alike.
@@ -227,13 +227,13 @@ defmodule Compendium.AquaAgent do
   @spec seated(t(), {:ok, t()} | :none | :invalid | :missing | {:refused, term()}) :: t()
   def seated(%{name: name} = soul, holder) do
     true = AquaPath.soul?(name)
-    unheld = %{soul | catalyst_ref: nil, program: nil, model: nil, options: %{}}
+    unheld = %{soul | brain_ref: nil, program: nil, model: nil, options: %{}}
 
     case holder do
       {:ok, %{disabled: false} = member} ->
         %{
           soul
-          | catalyst_ref: member.catalyst_ref,
+          | brain_ref: member.brain_ref,
             program: member.program,
             model: member.model,
             options: member.options,
@@ -340,7 +340,7 @@ defmodule Compendium.AquaAgent do
           {"title", agent.title},
           {"description", blank_to_nil(agent.description)},
           {"avoid", blank_to_nil(Map.get(agent, :avoid))},
-          {"catalyst_ref", agent.catalyst_ref},
+          {"brain_ref", agent.brain_ref},
           {"program", Map.get(agent, :program)},
           {"model", agent.model},
           {"disabled", if(agent.disabled, do: true)}
@@ -490,7 +490,7 @@ defmodule Compendium.AquaAgent do
 
   @doc """
   The security-relevant subset of an agent, as a manifest: what it is
-  (soul or crew), which brain (a catalyst or a program row) and model run
+  (soul or crew), which brain (a reagent or a program row) and model run
   it with which options, its access among them, whether it is disabled
   and the tools it is offered (a crew member's are the soul's; the
   soul's brain and options are those of the crew member it runs on,
@@ -516,7 +516,7 @@ defmodule Compendium.AquaAgent do
       "disabled" => agent.disabled == true,
       "tools" => Map.get(agent, :tools) || []
     }
-    |> Prima.MapUtil.put_present("catalyst_ref", agent.catalyst_ref)
+    |> Prima.MapUtil.put_present("brain_ref", agent.brain_ref)
     |> Prima.MapUtil.put_present("program", Map.get(agent, :program))
     |> Prima.MapUtil.put_present("model", agent.model)
     |> Prima.MapUtil.put_present("options", if(options == %{}, do: nil, else: options))

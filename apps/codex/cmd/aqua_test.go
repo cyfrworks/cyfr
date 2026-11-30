@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -40,9 +41,13 @@ func TestAquaCommandTree(t *testing.T) {
 }
 
 // TestAquaHelpVocabulary keeps the help in the athanor's words — the soul,
-// its crew, the scrolls, the guides — across every string cobra prints.
+// its crew, the scrolls, the guides — across every string cobra prints. A
+// banned word is matched as a word: "reagent" holds "agent" and is CYFR's.
 func TestAquaHelpVocabulary(t *testing.T) {
 	banned := []string{"agent", "orchestrator", "sub-agent"}
+	asWord := func(lower, word string) bool {
+		return regexp.MustCompile(`(^|[^a-z])` + regexp.QuoteMeta(word) + `($|[^a-z])`).MatchString(lower)
+	}
 	var walk func(c *cobra.Command)
 	walk = func(c *cobra.Command) {
 		texts := []string{c.Use, c.Short, c.Long, c.Example}
@@ -50,7 +55,7 @@ func TestAquaHelpVocabulary(t *testing.T) {
 		for _, text := range texts {
 			lower := strings.ToLower(text)
 			for _, word := range banned {
-				if strings.Contains(lower, word) {
+				if asWord(lower, word) {
 					t.Errorf("%q help says %q: %q", c.CommandPath(), word, text)
 				}
 			}
@@ -78,7 +83,7 @@ func TestAquaGetExamplesNameWhatShips(t *testing.T) {
 	if _, err := os.Stat(filepath.Join("..", "..", "..", "seed", "aqua", "crew")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the seed ships a crew directory (%v); no crew member ships", err)
 	}
-	names := map[string]bool{"aqua": true, "component-guide": true, "tincture-guide": true, "integration-guide": true}
+	names := map[string]bool{"aqua": true, "reagent-guide": true, "tincture-guide": true, "integration-guide": true}
 
 	examples := 0
 	for _, line := range strings.Split(findCommand(t, "aqua get").Example, "\n") {
@@ -101,7 +106,7 @@ func TestRenderAquaList(t *testing.T) {
 		"guides": []any{
 			map[string]any{"name": "aqua", "title": "Aqua", "type": "soul", "description": "The athanor's assistant"},
 			map[string]any{"name": "explorer", "title": "Explorer", "type": "crew", "description": "Researches the web"},
-			map[string]any{"name": "component-guide", "title": "Component Guide", "type": "doc", "description": "Building WASM components"},
+			map[string]any{"name": "reagent-guide", "title": "Reagent Guide", "type": "doc", "description": "Building reagents"},
 		},
 		"skills": []any{
 			map[string]any{"name": "release-notes", "title": "release-notes", "description": "How to write release notes"},
@@ -114,7 +119,7 @@ func TestRenderAquaList(t *testing.T) {
 	ordered := []string{
 		"Soul", "aqua ", "Aqua — The athanor's assistant",
 		"Crew", "explorer", "Explorer — Researches the web",
-		"Guides", "component-guide", "Component Guide — Building WASM components",
+		"Guides", "reagent-guide", "Reagent Guide — Building reagents",
 		"Scrolls", "release-notes", "How to write release notes",
 	}
 	last := -1

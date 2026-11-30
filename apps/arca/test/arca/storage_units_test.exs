@@ -14,12 +14,12 @@ defmodule Arca.StorageUnitsTest do
   alias Arca.Schemas.StorageUnit
   alias Arca.StorageUnits
 
-  @root "components"
+  @root "entries"
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
 
-    key = "catalysts/local/unit-#{System.unique_integer([:positive])}/1.0.0"
+    key = "local/r/unit-#{System.unique_integer([:positive])}/1.0.0"
     {:ok, actor: actor("ath_a"), other: actor("ath_b"), key: key}
   end
 
@@ -470,15 +470,15 @@ defmodule Arca.StorageUnitsTest do
       assert %{state: "retired", current_revision: "rev_1"} = row(draft.id)
 
       assert {:error, :not_found} =
-               Arca.Test.StorageJournal.journal(actor, @root, "catalysts/local/none/9.9.9")
+               Arca.Test.StorageJournal.journal(actor, @root, "local/r/none/9.9.9")
 
-      assert :ok = retire_unit(actor, @root, "catalysts/local/none/9.9.9")
+      assert :ok = retire_unit(actor, @root, "local/r/none/9.9.9")
 
       assert {:ok, []} =
-               Arca.Test.StorageJournal.journal(actor, @root, "catalysts/local/none/9.9.9")
+               Arca.Test.StorageJournal.journal(actor, @root, "local/r/none/9.9.9")
 
       assert {:error, :not_found} =
-               StorageUnits.current(actor, @root, "catalysts/local/none/9.9.9")
+               StorageUnits.current(actor, @root, "local/r/none/9.9.9")
 
       # A draft that outlived its lifetime is a dead writer's, and no bar.
       {:ok, revived} = StorageUnits.register_draft(actor, @root, key, "wrt_3")

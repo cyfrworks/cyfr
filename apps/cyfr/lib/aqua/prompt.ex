@@ -197,20 +197,21 @@ defmodule Aqua.Prompt do
               "- Do the work with your tools. Never tell the person to run a command, visit a " <>
               "site or take a step by hand that a tool can take, and never say a service is " <>
               "unavailable before you have looked: the `cyfr:capability-acquisition` scroll says " <>
-              "how to find or build the component a task needs.\n" <>
+              "how to find or build the reagent a task needs.\n" <>
               "- Look before you change anything (`files` reads the athanor's files, `source` " <>
-              "a component's source, `storage` its stored state, `http` a page), and check " <>
+              "an entry's source, `storage` its stored state, `http` a page), and check " <>
               "the result after: a run's logs, a status read, a reply.\n" <>
               "- Call independent tools in the same turn; sequence only when one result " <>
               "feeds the next.\n" <>
               "- Every tool you hold runs as you call it, deleting and sending included " <>
               "(`files.delete`, `storage.delete`, `http.delete`, `http.post`, `http.put`, " <>
               "`http.patch`): call those only for what the person asked.\n" <>
-              "- Use a `component_ref` a search or a list answered exactly as it came; never " <>
-              "build one by hand. A component the person granted runs when you call " <>
-              "`execution.run`; one with no grant does not, and `request_setup` asks for it.\n" <>
+              "- Use an `entry_ref` a search or a list answered exactly as it came; never " <>
+              "build one by hand. A reagent the person granted runs when you call " <>
+              "`execution.run` with its `function` and `args`; one with no grant does not, and " <>
+              "`request_setup` asks for it.\n" <>
               "- Never ask for a secret or a credential in a reply, and never keep one: a " <>
-              "component that needs one is set up through `request_setup`.\n" <>
+              "reagent that needs one is set up through `request_setup`.\n" <>
               "- When you need the person to decide, ask in your reply: the question in one " <>
               "sentence and the choices as a short list. Finish or stop what you started " <>
               "first, since your turn ends with that reply.\n" <>
@@ -234,7 +235,7 @@ defmodule Aqua.Prompt do
               "what the job needs.\n" <>
               "- A call that fails: read why, adjust and try once more, never the same failing " <>
               "call twice. `setup_required` is answered by `request_setup`; " <>
-              "`authorization_required` by one retry, then by saying the component is " <>
+              "`authorization_required` by one retry, then by saying the reagent is " <>
               "authorized from the Vault page; `tool_denied` by saying Aqua's tools need it.\n" <>
               "- When a scroll's steps have changed under you, propose the change with " <>
               "`aqua.skill_update`: it waits in the thread for the person to save it."
@@ -248,7 +249,7 @@ defmodule Aqua.Prompt do
                      "`data/`."
 
   @own_tools_briefing "\n" <>
-                        "- The athanor's files, components and stored state are reached through " <>
+                        "- The athanor's files, entries and stored state are reached through " <>
                         "CYFR's tools only. A call CYFR refuses comes back with a sentence that " <>
                         "says so; carry on with what does not depend on it.\n" <>
                         "- What you leave running ends when you answer. Wait for it before you " <>
@@ -301,7 +302,7 @@ defmodule Aqua.Prompt do
   CYFR's part of an agent's prompt, the same for every agent on the same
   kind of brain in the same thread, Aqua and each crew member alike: the
   standing facts of working here (tools before telling the person, look
-  and check, what runs as it is called, components and their grants,
+  and check, what runs as it is called, reagents and their grants,
   secrets through setup, a question asked in the reply, the browser's
   limit, failed calls, scrolls kept current), then the rule on scrolls
   and outside text, which names the thread's mark by its stand-in
@@ -490,7 +491,7 @@ defmodule Aqua.Prompt do
   end
 
   # The agent's offered set, a crew member's the soul's (`Aqua.Offered`),
-  # which says whether it reaches files: the files catalyst holds its own
+  # which says whether it reaches files: the files reagent holds its own
   # grant of `data/`, so the agent's own grant does not say it. The browser
   # setting has no bearing on files, so it is read as offering nothing of
   # the browser.
@@ -529,7 +530,7 @@ defmodule Aqua.Prompt do
   # Describe only granted scopes, using the names from
   # Arca.Storage.guest_scopes/0. An unresolved authority grants none. With
   # none of its own, a turn offered a files action still reaches `data/`
-  # through the files tool, whose catalyst holds that grant.
+  # through the files tool, whose reagent holds that grant.
   defp file_paths(authority, files?) do
     case granted_paths(authority) do
       [] when files? ->
@@ -539,7 +540,10 @@ defmodule Aqua.Prompt do
         "File paths: none — this turn has no file access."
 
       scopes ->
-        descriptions = %{"data" => "user storage", "components" => "installed components"}
+        descriptions = %{
+          "data" => "user storage",
+          "entries" => "installed reagents and tinctures"
+        }
 
         [
           "File paths: ",

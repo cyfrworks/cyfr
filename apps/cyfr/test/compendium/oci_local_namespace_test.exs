@@ -11,16 +11,16 @@ defmodule Compendium.OCILocalNamespaceTest do
     {:ok, ctx: Sanctum.TestContext.local()}
   end
 
-  # Both spellings resolve to the `local` namespace. The first skips
-  # component_tool's friendly check because it contains a "/"; the second
-  # additionally names the canonical registry host.
+  # Every spelling resolves to the `local` namespace. The first skips the
+  # entry tool's friendly check because it contains a "/"; the others
+  # additionally name the canonical registry host, one for each kind.
   defp refused do
     host = Compendium.RegistryHost.canonical_host()
 
     [
-      "local/reagents/sneaky:1.0.0",
-      "#{host}/local/formulas/sneaky:1.0.0",
-      "#{host}/local/catalysts/sneaky:0.1.0"
+      "local/r/sneaky:1.0.0",
+      "#{host}/local/r/sneaky:1.0.0",
+      "#{host}/local/t/sneaky:0.1.0"
     ]
   end
 
@@ -42,7 +42,7 @@ defmodule Compendium.OCILocalNamespaceTest do
       assert {:error, message} =
                OCI.Client.pull(
                  ctx,
-                 "#{Compendium.RegistryHost.canonical_host()}/local/reagents/sneaky:1.0.0"
+                 "#{Compendium.RegistryHost.canonical_host()}/local/r/sneaky:1.0.0"
                )
 
       assert message =~ "local namespace"
@@ -54,7 +54,7 @@ defmodule Compendium.OCILocalNamespaceTest do
       # Pure check on the same predicate the gate applies — no network.
       {:ok, ref} =
         OCI.Reference.parse(
-          "#{Compendium.RegistryHost.canonical_host()}/moonmoon69/reagents/thing:1.0.0"
+          "#{Compendium.RegistryHost.canonical_host()}/moonmoon69/r/thing:1.0.0"
         )
 
       {:ok, component_ref} = OCI.Reference.to_component_ref(ref)
@@ -63,7 +63,7 @@ defmodule Compendium.OCILocalNamespaceTest do
       refute Compendium.ComponentPath.local_publisher?(component_ref.namespace)
     end
 
-    test "both refused spellings really do resolve to the local namespace" do
+    test "every refused spelling really does resolve to the local namespace" do
       for spelling <- refused() do
         {:ok, ref} = OCI.Reference.parse(spelling)
         {:ok, component_ref} = OCI.Reference.to_component_ref(ref)
@@ -74,12 +74,12 @@ defmodule Compendium.OCILocalNamespaceTest do
     end
   end
 
-  describe "the component tool's early check" do
+  describe "the entry tool's early check" do
     test "refuses a bare local ref with an actionable message", %{ctx: ctx} do
       assert {:error, message} =
                Compendium.Providers.Component.handle(ctx, %{
                  "action" => "pull",
-                 "reference" => "reagent:local.thing:1.0.0"
+                 "reference" => "r:local.thing:1.0.0"
                })
 
       assert message =~ "not a version the server ships"

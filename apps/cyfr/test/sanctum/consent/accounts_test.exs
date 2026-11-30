@@ -45,7 +45,6 @@ defmodule Sanctum.Consent.AccountsTest do
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
-      "type" => "reagent",
       "needs" => %{
         "api_key" => %{
           "type" => "api_key:example.com",
@@ -58,14 +57,18 @@ defmodule Sanctum.Consent.AccountsTest do
     }
 
     {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest: Jason.encode!(manifest)
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: name,
+          version: "1.0.0",
+          manifest: Jason.encode!(manifest)
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
-    "reagent:local." <> name
+    "r:local." <> name
   end
 
   defp entry!(ctx, name) do

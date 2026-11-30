@@ -3,7 +3,7 @@
 
 defmodule Opus.Feeds do
   @moduledoc """
-  An athanor's feeds: each binds one component operation, fixed arguments,
+  An athanor's feeds: each binds one reagent's function, fixed arguments,
   an interval and labelled actions (`Prima.Feed.Binding`), and is a row of
   the schedules' table of kind `feed` whose id is its binding id
   (`Arca.CronSchedule`). The scheduler fires it as it fires a schedule
@@ -19,9 +19,9 @@ defmodule Opus.Feeds do
       `t:feed/0`, a row's stored binding read back through its grammar.
     * `accept/5` takes a run's output for the seq the run claimed: it
       checks the member's slot and the seq first, writing nothing, then
-      decodes the output, unwraps its envelope, holds the data to the
-      binding's result bound and shape (`Prima.Feed.check_result/2`) and
-      writes its JSON text fenced (`Arca.CronSchedule.accept_feed_result/5`).
+      holds the output, the function's result, to the binding's result
+      bound and shape (`Prima.Feed.check_result/2`) and writes its JSON
+      text fenced (`Arca.CronSchedule.accept_feed_result/5`).
       A refused result writes nothing. An accepted one is answered as the
       envelope a feed's stream carries (`Prima.Feed.envelope/5`), built
       from the row the write committed.
@@ -48,8 +48,8 @@ defmodule Opus.Feeds do
   caller's athanor is `not_found`, so a control drawn for a binding
   removed or rebound since never presses the new one. A `refresh`
   claims a fresh seq and accepts the run's result as a fire does, and
-  publishes it; a `run` runs its own operation of the binding's
-  component, with the arguments the binding fixed, and publishes
+  publishes it; a `run` calls its own function of the binding's
+  reagent, with the arguments the action fixed, and publishes
   nothing. A press carries a picked value exactly when its action names a
   pick, which a refresh never does, and the value fills the argument the
   pick names (`Prima.Feed.input/2`); any other press is `invalid_argument`
@@ -59,17 +59,15 @@ defmodule Opus.Feeds do
   operation is external only, and a canvas's code has no verb that binds,
   changes or refreshes a feed.
 
-  ## The envelope
+  ## The result
 
-  A run's output, whatever the component's kind, is an envelope: a
-  JSON object of exactly `status` (an integer) and `data`, or an object
-  holding `error` (with `status` optional). A feed's result is the `data`
-  of an envelope whose `status` is 200 to 299, and the binding's result
-  shape describes that data. Every other output is refused with reason
-  `"error"`, naming only its `status` when it carries an integer one: a
-  status outside 2xx, an `error` envelope, an envelope with a key besides
-  `status` and `data`, and an output that is no envelope at all. No output
-  is taken as it is.
+  A run of a feed is a call of the binding's function (`Prima.Feed.input/1`,
+  a call document), and its output is the function's result in its JSON
+  form, whatever that holds: nothing wraps it and nothing here unwraps
+  it. The binding's result shape describes that result, and a feed keeps
+  a result only when it holds to the shape. That is the feed's own
+  reading, as the caller it is: the run completed either way, and a
+  result it refuses leaves the run as it is.
 
   A feed's arguments and results are JSON text, never digested; nothing
   here logs a result or a binding's content.
@@ -82,10 +80,6 @@ defmodule Opus.Feeds do
   alias Sanctum.Context
 
   require Logger
-
-  # The sentence of the reason `"error"`, which is this module's and not
-  # one of `Prima.Feed.reasons/0`.
-  @error_sentence "the operation answered an error, or no envelope"
 
   @typedoc """
   A live feed: its binding id, its binding, the seq and time of its
@@ -101,24 +95,13 @@ defmodule Opus.Feeds do
         }
 
   @typedoc """
-  Why a result is refused: where in it, and the reason — one of
-  `Prima.Feed.reasons/0`, or `"error"` for an output that is not a 2xx
-  envelope, which also names the output's integer `status` when it has
-  one, and nothing else of it.
+  Why a result is refused: where in it, and the reason, one of
+  `Prima.Feed.reasons/0`.
   """
-  @type refusal :: %{
-          required(:path) => String.t(),
-          required(:reason) => String.t(),
-          optional(:status) => integer()
-        }
+  @type refusal :: %{path: String.t(), reason: String.t()}
 
-  @doc """
-  The sentence a refused result's reason reads as: `Prima.Feed.reasons/0`'s,
-  and for `"error"`, an output that is not a 2xx envelope, "#{@error_sentence}".
-  """
+  @doc "The sentence a refused result's reason reads as: `Prima.Feed.reasons/0`'s."
   @spec reason_sentence(String.t()) :: String.t()
-  def reason_sentence("error"), do: @error_sentence
-
   def reason_sentence(reason) when is_binary(reason),
     do: Map.get(Prima.Feed.reasons(), reason, reason)
 
@@ -128,9 +111,9 @@ defmodule Opus.Feeds do
 
     1. `reference` is resolved to its pinned installed version
        (`Compendium.resolve/2`); one not installed is `not_found`.
-    2. The pinned version's manifest declares `results[operation]`, the
-       shape of the operation's data, which the binding copies; an
-       operation that declares none is `invalid_argument`.
+    2. The pinned version's manifest declares `results[function]`, the
+       shape of the function's result, which the binding copies; a
+       function that declares none is `invalid_argument`.
     3. The binding holds (`Prima.Feed.Binding.validate/1`); a refusal is
        `invalid_argument` naming its pointer and reason, never a value.
     4. The caller may bind the profile to the pinned version
@@ -147,7 +130,7 @@ defmodule Opus.Feeds do
     profile_id = Map.get(args, "profile_id")
 
     with {:ok, pinned} <- resolve(ctx, reference),
-         {:ok, shape} <- result_shape(ctx, pinned, reference, Map.get(args, "operation")),
+         {:ok, shape} <- result_shape(ctx, pinned, reference, Map.get(args, "function")),
          {:ok, binding} <- binding(args, shape),
          :ok <- authorize_profile(ctx, pinned, profile_id),
          {:ok, row} <- create(ctx, binding, pinned, profile_id) do
@@ -264,22 +247,20 @@ defmodule Opus.Feeds do
   output's size and shape. The slot and the sequence are checked first,
   writing nothing (`Arca.CronSchedule.check_feed_acceptance/4`), so a
   member that lost its slot is answered `:not_owner` and an earlier seq
-  `:stale` whatever the output holds. Then a binary output is decoded as
-  JSON text, and a map or list is taken as the decoded value; anything
-  else is not JSON. The decoded output must be a 2xx envelope (the
-  moduledoc's), whose `data` is the result. The result is held to the
-  binding's bound and shape (`Prima.Feed.check_result/2`) and written as
-  its `Prima.Json.encode/1` text, fenced, the slot and the sequence checked
-  again in the write's own transaction.
+  `:stale` whatever the output holds. The output is the function's result
+  in its JSON form, a binary among them a JSON string, never text to
+  decode. It is held to the binding's bound and shape
+  (`Prima.Feed.check_result/2`) and written as its `Prima.Json.encode/1`
+  text, fenced, the slot and the sequence checked again in the write's own
+  transaction.
 
   Answers `{:ok, envelope}` once written, the envelope
   (`Prima.Feed.envelope/5`) of the row the write committed: its binding
   id, binding, accepted seq and time, and the result its text decodes to.
   Answers `{:error, :stale}` when a later-claimed
-  result was already accepted; `{:error, {:refused, refusal}}` for an
-  output that is not JSON (`"json"`) or not a 2xx envelope (`"error"`,
-  with its `status` when it has one), or a result past its bound
-  (`"size"`) or outside its shape, which writes nothing; and the storage
+  result was already accepted; `{:error, {:refused, refusal}}` for a
+  result that has no JSON text (`"json"`), past its bound (`"size"`) or
+  outside its shape, which writes nothing; and the storage
   layer's
   `:not_found` (a feed removed, a schedule's or another athanor's id),
   `:not_owner` (a member that lost its slot), `:unclaimed`, `:no_athanor`
@@ -302,9 +283,7 @@ defmodule Opus.Feeds do
     with :ok <- CronSchedule.check_feed_acceptance(actor, binding_id, seq, slot),
          {:ok, row} <- CronSchedule.get_feed(actor, binding_id),
          {:ok, binding} <- stored_binding(row),
-         {:ok, decoded} <- decoded(output),
-         {:ok, result} <- unwrapped(decoded),
-         {:ok, text} <- checked(binding, result),
+         {:ok, text} <- checked(binding, output),
          {:ok, written} <- CronSchedule.accept_feed_result(actor, binding_id, seq, text, slot) do
       {:ok,
        Prima.Feed.envelope(
@@ -324,29 +303,29 @@ defmodule Opus.Feeds do
   defp resolve(ctx, reference) do
     case Compendium.resolve(ctx, reference) do
       {:ok, pinned, _metadata} -> {:ok, pinned}
-      {:error, {:not_found, _what}} -> {:error, {:not_found, "Component", reference}}
+      {:error, {:not_found, _what}} -> {:error, {:not_found, "Reagent", reference}}
       {:error, reason} -> {:error, reason}
     end
   end
 
-  # The shape of the operation's data, as the pinned version's manifest
+  # The shape of the function's result, as the pinned version's manifest
   # declares it.
-  defp result_shape(ctx, pinned, reference, operation) do
+  defp result_shape(ctx, pinned, reference, function) do
     case Compendium.inspect_component(ctx, pinned) do
       {:ok, row} ->
         case Prima.Manifest.decode_strict(Map.get(row, "manifest")) do
-          {:ok, %{"results" => %{} = results}} when is_map_key(results, operation) ->
-            {:ok, Map.fetch!(results, operation)}
+          {:ok, %{"results" => %{} = results}} when is_map_key(results, function) ->
+            {:ok, Map.fetch!(results, function)}
 
           {:ok, _declares_none} ->
-            {:error, {:invalid_argument, "#{operation} declares no result shape"}}
+            {:error, {:invalid_argument, "#{function} declares no result shape"}}
 
           {:error, :malformed_manifest} ->
-            {:error, {:unavailable, "Component"}}
+            {:error, {:unavailable, "Reagent"}}
         end
 
       {:error, {:not_found, _what}} ->
-        {:error, {:not_found, "Component", reference}}
+        {:error, {:not_found, "Reagent", reference}}
 
       {:error, reason} ->
         {:error, reason}
@@ -358,7 +337,7 @@ defmodule Opus.Feeds do
       "name" => Map.get(args, "name"),
       "label" => Map.get(args, "label"),
       "reference" => Map.get(args, "reference"),
-      "operation" => Map.get(args, "operation"),
+      "function" => Map.get(args, "function"),
       "args" => Map.get(args, "args"),
       "interval_minutes" => Map.get(args, "interval_minutes"),
       "result_shape" => shape,
@@ -436,7 +415,7 @@ defmodule Opus.Feeds do
   end
 
   # A binding's actions as a canvas and a person see them: never the
-  # operation or arguments a `run` carries.
+  # function or arguments a `run` carries.
   defp actions(%Binding{actions: actions}) do
     Enum.map(actions, fn %Action{name: name, label: label, kind: kind} ->
       %{name: name, label: label, kind: Atom.to_string(kind)}
@@ -546,17 +525,9 @@ defmodule Opus.Feeds do
     )
   end
 
-  # Named by its pointer, its reason's sentence and any status, never by
-  # the result.
-  defp refused(%{path: path, reason: reason} = refusal) do
-    status =
-      case refusal do
-        %{status: status} when is_integer(status) -> " (status #{status})"
-        _none -> ""
-      end
-
-    "the result was refused at #{inspect(path)}: #{reason_sentence(reason)}#{status}"
-  end
+  # Named by its pointer and its reason's sentence, never by the result.
+  defp refused(%{path: path, reason: reason}),
+    do: "the result was refused at #{inspect(path)}: #{reason_sentence(reason)}"
 
   defp store_refusal(:not_found, binding_id), do: {:not_found, "Feed", binding_id}
   defp store_refusal(reason, _binding_id) when reason in [:not_owner, :no_athanor], do: reason
@@ -638,32 +609,6 @@ defmodule Opus.Feeds do
     end
   end
 
-  defp decoded(output) when is_binary(output) do
-    case Prima.Json.decode(output) do
-      {:ok, result} -> {:ok, result}
-      {:error, :invalid_json} -> not_json()
-    end
-  end
-
-  defp decoded(output) when (is_map(output) and not is_struct(output)) or is_list(output),
-    do: {:ok, output}
-
-  defp decoded(_output), do: not_json()
-
-  defp not_json, do: {:error, {:refused, %{path: "", reason: "json"}}}
-
-  # The result is the `data` of a 2xx envelope of exactly `status` and
-  # `data`. Anything else is refused as an error, named by its integer
-  # `status` when it has one and by nothing else it holds.
-  defp unwrapped(%{"status" => status, "data" => data} = envelope)
-       when is_integer(status) and status in 200..299 and map_size(envelope) == 2,
-       do: {:ok, data}
-
-  defp unwrapped(%{"status" => status}) when is_integer(status),
-    do: {:error, {:refused, %{path: "", reason: "error", status: status}}}
-
-  defp unwrapped(_output), do: {:error, {:refused, %{path: "", reason: "error"}}}
-
   # The result's JSON text, once its bound and shape hold.
   defp checked(binding, result) do
     with :ok <- Prima.Feed.check_result(binding, result),
@@ -671,7 +616,7 @@ defmodule Opus.Feeds do
       {:ok, text}
     else
       {:error, %{path: _, reason: _} = refusal} -> {:error, {:refused, refusal}}
-      {:error, :unencodable} -> not_json()
+      {:error, :unencodable} -> {:error, {:refused, %{path: "", reason: "json"}}}
     end
   end
 end

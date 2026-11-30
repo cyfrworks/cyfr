@@ -37,10 +37,12 @@ defmodule Compendium.Builds.Client do
   `:malformed`. What the output lines carried is kept only once a result
   names it: a refusal, a malformed line or an answer that ends early
   keeps nothing of them. A result is then verified here before it is
-  answered: it must be of the language and type asked for, a component's
+  answered: it must be of the language and type asked for, a reagent's
   bytes must validate (`Prima.Wasm`) and its digest, size and exports are
-  derived from that validation, never taken from the builder; a
-  tincture's digest is `Prima.Digest.file_set/1` of the files read.
+  derived from that validation, never taken from the builder, and the WIT
+  files its crate was built against are handed on as they came, for
+  registration to compare with the bytes (`Prima.JsonForm.functions/2`);
+  a tincture's digest is `Prima.Digest.file_set/1` of the files read.
 
   ## How a build ends
 
@@ -66,7 +68,7 @@ defmodule Compendium.Builds.Client do
       carry.
     * `{:malformed, reason}` — the answer is not the protocol's, or its
       result did not verify.
-    * `{:too_large, size, max}` — the component built is larger than a
+    * `{:too_large, size, max}` — the reagent built is larger than a
       runner can fetch (`Prima.Wasm`).
 
   ## Cancellation
@@ -116,9 +118,10 @@ defmodule Compendium.Builds.Client do
         }
 
   @typedoc """
-  A verified build. A component's carries its bytes, the lock the build
-  left (or nil) and what validating the bytes derived; a tincture's its
-  files and their file-set digest.
+  A verified build. A reagent's carries its bytes, the lock the build left
+  (or nil), the WIT files its crate was built against, by their paths
+  under its `wit/` folder, and what validating the bytes derived; a
+  tincture's its files and their file-set digest.
   """
   @type built :: %{
           required(:digest) => String.t(),
@@ -129,6 +132,7 @@ defmodule Compendium.Builds.Client do
           required(:diagnostics) => [String.t()],
           optional(:wasm_bytes) => binary(),
           optional(:lockfile) => binary() | nil,
+          optional(:wit_files) => %{String.t() => binary()},
           optional(:output_files) => %{String.t() => binary()}
         }
 
@@ -582,9 +586,9 @@ defmodule Compendium.Builds.Client do
     do: {:error, {:malformed, {:another_build, language, type}}}
 
   defp verify_outputs(:rust, %{outputs: outputs} = result) do
-    wasm = Map.fetch!(outputs, BuilderProtocol.component_wasm())
+    wasm = Map.fetch!(outputs, BuilderProtocol.reagent_wasm())
 
-    with {:ok, lockfile} <- lockfile(Map.get(outputs, BuilderProtocol.component_lockfile())),
+    with {:ok, lockfile} <- lockfile(Map.get(outputs, BuilderProtocol.reagent_lockfile())),
          {:ok, validation} <- validate(wasm) do
       {:ok,
        result
@@ -592,6 +596,7 @@ defmodule Compendium.Builds.Client do
        |> Map.merge(%{
          wasm_bytes: wasm,
          lockfile: lockfile,
+         wit_files: wit_files(outputs),
          digest: validation.digest,
          size: validation.size,
          exports: validation.exports
@@ -606,6 +611,15 @@ defmodule Compendium.Builds.Client do
      result
      |> described()
      |> Map.merge(%{output_files: outputs, digest: digest, size: size, exports: []})}
+  end
+
+  # The WIT files among a reagent build's outputs, by their paths below
+  # `wit/`: the reader admitted only `.wit` files there
+  # (`Prima.BuilderProtocol.reagent_output?/1`).
+  defp wit_files(outputs) do
+    prefix = BuilderProtocol.reagent_wit() <> "/"
+
+    for {^prefix <> path, bytes} <- outputs, into: %{}, do: {path, bytes}
   end
 
   defp described(%{language: language, target_type: type, diagnostics: diagnostics}) do

@@ -3,21 +3,22 @@
 
 defmodule Opus.Host.Children do
   @moduledoc """
-  The host calls a formula's runner makes for its guest's children and
-  catalog tools: `admit_child`, `tool_call` and `release_child`
-  (`Prima.HostAPI`).
+  The host calls a reagent's runner makes for its guest's children
+  (`invoke.run`) and catalog tools (`invoke.tool`): `admit_child`,
+  `tool_call` and `release_child` (`Prima.HostAPI`).
 
   `Opus.Host` verifies the call, decodes its body
   (`operation/2`) and checks its nonce before `call/2` acts. Each acts under
   what CYFR holds for the calling attempt (`Opus.Attempt`): the
   authority its run was admitted under, the context its guest's calls run
   in, its root, the declared needs and activation digest the resolver gave
-  its component, and the delegation roster its admitted input carries. The
-  runner's copy of the authority, of the formula's input and of its
-  lineage is never read: nothing in a body stands in for them, and the
-  lineage is the verified header's. The calling attempt must be held by
+  its reagent. The runner's copy of the authority, of the run's input and
+  of its lineage is never read: nothing in a body stands in for them, and
+  the lineage is the verified header's. The calling attempt must be held by
   the calling runner and live, with no cancel asked of it and its execution
-  running (`Arca.ExecutionAttempts.live?/4`); otherwise the call is `lost`.
+  running (`Arca.ExecutionAttempts.live?/4`): a call on an attempt whose
+  row another write ended under the caller's claim is `ended`
+  (`Opus.Attempt.ended?/1`), and any other is `lost`.
 
   ## A run that can read its credential
 
@@ -31,21 +32,24 @@ defmodule Opus.Host.Children do
 
   ## admit_child
 
-  The body names the child's `child_key`, the key the runner minted for
-  it (`t:Prima.HostAPI.child_key/0`); a body without one, or with a
-  malformed one, is refused as a guest error before anything is read, and
-  so is a `connection` that is not an account's name. The body's
-  `connection` names the account the child asks its edge for: the
-  formula's authority is stepped with it, so the child holds that
+  The body names the child's `reference`, the `function` its guest calls,
+  a canonical name, and its `args`, a JSON object: the child's input is
+  their call document (`Prima.Call`), and a `function` that is not a
+  canonical name, or `args` that are not an object, is refused as the
+  guest error `invalid_request`. The body names the child's `child_key`,
+  the key the runner minted for it (`t:Prima.HostAPI.child_key/0`); a
+  body without one, or with a malformed one, is refused as a guest error
+  before anything is read, and so is a `connection` that is not an
+  account's name. The body's `connection` names the account the child
+  asks its edge for: the caller's authority is stepped with it, so the child holds that
   account's binding, or the edge's default when the body names none, and
   an account the edge does not bind is refused `connection_not_granted`,
-  setup required, with no default in its place. The child's input is
-  checked against the formula's roster
-  (`Opus.Delegation.input/4`), then the child is admitted for the
-  calling runner under that key (`Opus.admit_child/5`): the
-  formula's authority is stepped, the child's charge is taken, the child's
+  setup required, with no default in its place. The child is admitted
+  with that call document for the calling runner under that key
+  (`Opus.admit_child/5`): the
+  caller's authority is stepped, the child's charge is taken, the child's
   limits, rates, policy and attestation are applied, its row is admitted
-  under the formula attempt's barrier carrying the key, and its attempt is
+  under the calling attempt's barrier carrying the key, and its attempt is
   claimed for the calling runner, and what its vault edge discloses is
   handed to that runner: a disclosed entry's fields or a publisher's
   provided values, never an attach-only, instance or shared entry's, which
@@ -54,8 +58,9 @@ defmodule Opus.Host.Children do
   (`Prima.Origin`), read where it is admitted: a child of a scheduled root
   is `schedule`, whatever the body says. The answer carries the child's
   signed assignment, its attempt's keys sealed with the calling attempt's
-  seal key (`Prima.WorkerAuth.seal_attempt_keys/3`), the JSON of the input
-  it was admitted with, which its assignment's `input_digest` binds, and
+  seal key (`Prima.WorkerAuth.seal_attempt_keys/3`), the bytes of the call
+  document it was admitted with (`Prima.Call.encode/1`), which its
+  assignment's `input_digest` binds, and
   the vault fields its edge discloses. The child runs in the calling
   runner, which closes its attempt; its execution slot, invoke-budget slot
   and charge row go back at its terminal write.
@@ -77,6 +82,14 @@ defmodule Opus.Host.Children do
   root's origin — with the header's execution as its parent, the attempt's root
   and the header's attempt as its lineage. A setup refusal is announced on
   the root's event stream. The answer is the tool's result.
+
+  A call whose handler stopped once it may have acted
+  (`Sanctum.Dispatch`'s `{:uncertain, sentence}`) gets no answer at all
+  (`:unanswered`): its effect may stand, and an answer would reach the
+  guest as refused or failed. The runner never asks a tool call again, so
+  it ends the guest's call with `cyfr:host`'s own error case `uncertain`,
+  naming `tool_call`, and its close names the call among its uncertain
+  calls. The handler's sentence stays in CYFR's log.
 
   A catalog action's answer that carries a thread's posts reaches the
   guest only once the run's read threads hold that thread
@@ -100,8 +113,8 @@ defmodule Opus.Host.Children do
 
   ## Refusals
 
-  A refusal of the child or of the tool is answered as the error a
-  formula's invoke functions hand their guest:
+  A refusal of the child or of the tool is answered as the error the
+  runner hands its guest's `invoke.run` or `invoke.tool`:
   `{:guest_error, type, message}`, and
   `{:guest_error, "setup_required", message, remediation}` for a setup
   refusal (`Prima.Remediation`). An internal term never reaches a message.
@@ -109,11 +122,10 @@ defmodule Opus.Host.Children do
 
   require Logger
 
-  alias Opus.{Attempt, Delegation, Events, Keys}
+  alias Opus.{Attempt, Events, Keys}
   alias Prima.WorkerAuth
 
   @attempt_fields [:athanor_id, :execution_id, :attempt, :fence, :generation, :service]
-  @guest_fns %{"call" => :call, "spawn" => :spawn}
   @not_started "Execution refused: its runner could not start"
   @not_sealed "Execution refused: its keys could not be sealed for its runner"
 
@@ -123,12 +135,12 @@ defmodule Opus.Host.Children do
            %{
              reference: String.t(),
              need: term(),
-             input: map(),
-             guest_fn: :call | :spawn,
+             function: term(),
+             args: term(),
              child_key: Prima.HostAPI.child_key(),
              connection: Prima.HostAPI.connection()
            }}
-          | {:tool_call, %{name: String.t(), args: map(), guest_fn: :call | :spawn}}
+          | {:tool_call, %{name: String.t(), args: map()}}
           | {:release_child, Prima.HostAPI.child_key()}
 
   @doc """
@@ -136,34 +148,30 @@ defmodule Opus.Host.Children do
   for one that is not an operation (a `release_child` whose `child_key` is
   not a child key among them), or the guest error an `admit_child`
   without a well-formed `child_key`, or naming a `connection` that is not
-  an account's name, is refused with.
+  an account's name, is refused with. Its `function` and `args` are read
+  as a call where it is admitted (`call/2`).
   """
   @spec operation(String.t(), map()) ::
           {:ok, op()} | {:error, :lost | Prima.HostAPI.guest_error()}
-  def operation("admit_child", %{"reference" => reference, "input" => %{} = input} = args)
-      when is_binary(reference) do
-    with {:ok, guest_fn} <- guest_fn(args),
-         {:ok, child_key} <- child_key(args),
+  def operation("admit_child", %{"reference" => reference} = args) when is_binary(reference) do
+    with {:ok, child_key} <- child_key(args),
          {:ok, connection} <- connection(args) do
       {:ok,
        {:admit_child,
         %{
           reference: reference,
           need: Map.get(args, "need"),
-          input: input,
-          guest_fn: guest_fn,
+          function: Map.get(args, "function"),
+          args: Map.get(args, "args"),
           child_key: child_key,
           connection: connection
         }}}
     end
   end
 
-  def operation("tool_call", %{"name" => name, "args" => %{} = tool_args} = args)
-      when is_binary(name) do
-    with {:ok, guest_fn} <- guest_fn(args) do
-      {:ok, {:tool_call, %{name: name, args: tool_args, guest_fn: guest_fn}}}
-    end
-  end
+  def operation("tool_call", %{"name" => name, "args" => %{} = tool_args})
+      when is_binary(name),
+      do: {:ok, {:tool_call, %{name: name, args: tool_args}}}
 
   def operation("release_child", %{"child_key" => key}) do
     if Prima.HostAPI.valid_child_key?(key),
@@ -173,10 +181,20 @@ defmodule Opus.Host.Children do
 
   def operation(_op, _args), do: {:error, :lost}
 
-  defp guest_fn(%{"guest_fn" => name}) when is_map_key(@guest_fns, name),
-    do: {:ok, Map.fetch!(@guest_fns, name)}
+  # The child's call document: its function's canonical name and its
+  # args, an object, as `Prima.Call` reads them.
+  defp call_document(%{function: function, args: args}) do
+    case Prima.Call.new(function, args) do
+      {:ok, call} ->
+        {:ok, call}
 
-  defp guest_fn(_args), do: {:error, :lost}
+      {:error, :function} ->
+        {:error, guest_error(:invalid_request, "Invalid function: not a canonical function name")}
+
+      {:error, :args} ->
+        {:error, guest_error(:invalid_request, "Invalid args: the arguments are an object")}
+    end
+  end
 
   # The key is the runner's, so a runner that sends none, or one outside
   # the contract's shape, is told so rather than losing its attempt.
@@ -206,13 +224,18 @@ defmodule Opus.Host.Children do
 
   @doc """
   Run a decoded operation for `caller`, the verified header of a host call
-  from the formula's runner. Answers `{:ok, value}` for the host call's
-  answer, a guest error refusal, or `{:error, :lost | :unavailable}`.
+  from the reagent's runner. Answers `{:ok, value}` for the host call's
+  answer, a guest error refusal, `{:error, :ended | :lost | :unavailable}`,
+  or, for a tool call whose handler stopped once it may have acted,
+  `{:error, :unanswered}`.
   """
   @spec call(Attempt.caller(), op()) :: {:ok, term()} | {:error, term()}
   def call(caller, {:admit_child, child}) do
-    with {:ok, chain} <- Attempt.call(caller.execution_id, caller, :chain),
+    with {:ok, call} <- call_document(child),
+         {:ok, chain} <- Attempt.call(caller.execution_id, caller, :chain),
          :ok <- not_holder(chain) do
+      child = Map.put(child, :call, call)
+
       case admit(caller, chain, child) do
         {:ok, claimed} -> answer_child(caller, claimed)
         {:error, reason} when reason in [:lost, :unavailable] -> {:error, reason}
@@ -337,38 +360,36 @@ defmodule Opus.Host.Children do
   # The answer's input is the one CYFR admitted the child with: on a
   # repeat under the key, the one recorded, not what the retry carries.
   defp admit(caller, chain, child) do
-    with {:ok, input} <-
-           Delegation.input(child.reference, child.input, chain.component_ref, chain.roster) do
-      Opus.admit_child(chain.authority, child.reference, child.need, input,
-        ctx: chain.ctx,
-        parent_execution_id: caller.execution_id,
-        root_execution_id: chain.root_execution_id,
-        attempt: caller.attempt,
-        guest_fn: child.guest_fn,
-        child_key: child.child_key,
-        connection: child.connection,
-        declared_needs: chain.declared_needs,
-        activation_digest: chain.activation_digest,
-        runner: caller.runner,
-        service_id: caller.service,
-        boot_id: caller.boot,
-        worker: chain.worker,
-        parent_deadline: chain.deadline
-      )
-    end
+    Opus.admit_child(chain.authority, child.reference, child.need, child.call,
+      ctx: chain.ctx,
+      parent_execution_id: caller.execution_id,
+      root_execution_id: chain.root_execution_id,
+      attempt: caller.attempt,
+      child_key: child.child_key,
+      connection: child.connection,
+      declared_needs: chain.declared_needs,
+      activation_digest: chain.activation_digest,
+      runner: caller.runner,
+      service_id: caller.service,
+      boot_id: caller.boot,
+      worker: chain.worker,
+      parent_deadline: chain.deadline
+    )
   end
 
   # The child's keys cross sealed under the calling attempt's seal key,
   # which only CYFR and the calling runner hold. Its input crosses as the
-  # bytes its assignment's digest binds.
+  # bytes its assignment's digest binds: its call document's
+  # (`Prima.Call.encode/1`).
   defp answer_child(caller, claimed) do
     with {:ok, keys} <- Keys.attempt_keys(Map.take(caller, @attempt_fields)),
-         {:ok, sealed} <- WorkerAuth.seal_attempt_keys(keys.seal, claimed.attempt_keys) do
+         {:ok, sealed} <- WorkerAuth.seal_attempt_keys(keys.seal, claimed.attempt_keys),
+         {:ok, input} <- Prima.Call.encode(claimed.input) do
       {:ok,
        %{
          "assignment" => claimed.assignment,
          "attempt_keys" => sealed,
-         "input" => Jason.encode!(claimed.input),
+         "input" => input,
          "secrets" => claimed.secrets
        }}
     else
@@ -387,9 +408,6 @@ defmodule Opus.Host.Children do
 
   # The chain's authority refused: its own sentence
   # (`Prima.Authority.Transition.deny_message/1`), never the reason's name.
-  defp child_refusal({:delegation_refused, _why} = refusal),
-    do: guest_error(:tool_denied, "Invocation denied: " <> deny_message(refusal))
-
   defp child_refusal({:invoke_denied, reason})
        when reason in [:depth_cap, :invoke_budget_exhausted],
        do: guest_error(:resource_limit, "Invocation denied: " <> deny_message(reason))
@@ -445,7 +463,6 @@ defmodule Opus.Host.Children do
 
     result =
       Sanctum.Gate.call_in_chain(tool.name, chain.ctx, tool.args, chain.authority,
-        guest_fn: tool.guest_fn,
         lineage: lineage
       )
 
@@ -453,6 +470,7 @@ defmodule Opus.Host.Children do
       :ok ->
         case result do
           {:ok, result} -> tool_result(result)
+          {:error, {:uncertain, sentence}} -> unanswered(caller, sentence)
           {:error, reason} -> {:error, tool_refusal(reason, chain)}
         end
 
@@ -496,14 +514,22 @@ defmodule Opus.Host.Children do
     end
   end
 
-  # The typed setup and consent refusals carry their structural cause, so
-  # they are analyzed before they are rendered. A call whose handler
-  # stopped once it may have acted is `uncertain`, never a failure: its
-  # effect may stand, and a guest that read `dispatch_error` would repeat
-  # it.
-  defp tool_refusal({:uncertain, _message} = reason, _chain),
-    do: guest_error(:uncertain, render(reason))
+  # A call whose handler stopped once it may have acted is answered
+  # nothing: a guest error would reach the guest as refused or failed,
+  # which says nothing was done or that it failed, and a guest that read
+  # either might repeat the call. With no answer the runner ends the call
+  # with the WIT's own uncertain case.
+  defp unanswered(caller, sentence) do
+    Logger.warning(
+      "[Opus.Host.Children] tool_call of #{caller.execution_id} answered nothing: " <>
+        Prima.Sanitizer.sanitize(sentence)
+    )
 
+    {:error, :unanswered}
+  end
+
+  # The typed setup and consent refusals carry their structural cause, so
+  # they are analyzed before they are rendered.
   defp tool_refusal(reason, chain) do
     message = render(reason)
 
@@ -523,7 +549,7 @@ defmodule Opus.Host.Children do
         chain.root_execution_id,
         %{
           "kind" => "setup_required",
-          "component_ref" => remediation["component_ref"],
+          "entry_ref" => remediation["entry_ref"],
           "issues" => remediation["issues"],
           "message" => message
         },

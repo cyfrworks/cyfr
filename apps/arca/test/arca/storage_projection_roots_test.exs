@@ -38,47 +38,47 @@ defmodule Arca.StorageProjectionRootsTest do
   describe "advance!/3" do
     test "raises the root's epoch by one and stamps the unit's change at it", %{actor: actor} do
       assert {:ok, %{epoch: 0, acknowledged_epoch: 0}} =
-               StorageProjectionRoots.epoch(actor, "components")
+               StorageProjectionRoots.epoch(actor, "entries")
 
-      first = advance(actor, "components", change("catalysts/local/a/1.0.0"))
-      second = advance(actor, "components", change("catalysts/local/b/1.0.0", %{ready: true}))
+      first = advance(actor, "entries", change("local/r/a/1.0.0"))
+      second = advance(actor, "entries", change("local/r/b/1.0.0", %{ready: true}))
 
       assert second == first + 1
 
       assert {:ok, %{epoch: ^second, acknowledged_epoch: 0}} =
-               StorageProjectionRoots.epoch(actor, "components")
+               StorageProjectionRoots.epoch(actor, "entries")
 
       assert {:ok, %{epoch: ^second, units: units}} =
-               StorageProjectionChanges.snapshot(actor, "components")
+               StorageProjectionChanges.snapshot(actor, "entries")
 
       assert [
-               %{unit_key: "catalysts/local/a/1.0.0", generation: ^first, ready: false},
-               %{unit_key: "catalysts/local/b/1.0.0", generation: ^second, ready: true}
+               %{unit_key: "local/r/a/1.0.0", generation: ^first, ready: false},
+               %{unit_key: "local/r/b/1.0.0", generation: ^second, ready: true}
              ] = units
     end
 
     test "counts each athanor and each root on its own", %{actor: actor} do
       other = %{actor | athanor_id: actor.athanor_id <> "_other"}
 
-      a = advance(actor, "components", change("catalysts/local/a/1.0.0"))
+      a = advance(actor, "entries", change("local/r/a/1.0.0"))
       aqua = advance(actor, "aqua", change("crew/a.md"))
-      theirs = advance(other, "components", change("catalysts/local/a/1.0.0"))
+      theirs = advance(other, "entries", change("local/r/a/1.0.0"))
 
       assert aqua == a
       assert theirs == a
-      assert {:ok, %{epoch: ^a}} = StorageProjectionRoots.epoch(actor, "components")
-      assert {:ok, %{epoch: ^a}} = StorageProjectionRoots.epoch(other, "components")
+      assert {:ok, %{epoch: ^a}} = StorageProjectionRoots.epoch(actor, "entries")
+      assert {:ok, %{epoch: ^a}} = StorageProjectionRoots.epoch(other, "entries")
     end
 
     test "a later change of a unit takes a newer generation and keeps what was acknowledged",
          %{actor: actor, athanor: athanor} do
-      key = "catalysts/local/a/1.0.0"
-      first = advance(actor, "components", change(key, %{ready: true}))
+      key = "local/r/a/1.0.0"
+      first = advance(actor, "entries", change(key, %{ready: true}))
 
-      {:ok, token} = StorageProjectionChanges.snapshot(actor, "components")
-      {:ok, :done} = StorageProjectionChanges.replace(actor, "components", token, fn -> :done end)
+      {:ok, token} = StorageProjectionChanges.snapshot(actor, "entries")
+      {:ok, :done} = StorageProjectionChanges.replace(actor, "entries", token, fn -> :done end)
 
-      second = advance(actor, "components", change(key, %{tombstone: true}))
+      second = advance(actor, "entries", change(key, %{tombstone: true}))
       assert second > first
 
       assert %{generation: ^second, acknowledged_generation: ^first, tombstone: true} =
@@ -91,41 +91,41 @@ defmodule Arca.StorageProjectionRootsTest do
 
     test "runs only inside a transaction, and only for an actor with an athanor", %{actor: actor} do
       assert_raise ArgumentError, ~r/inside the transaction/, fn ->
-        StorageProjectionRoots.advance!(actor, "components", change("catalysts/local/a/1.0.0"))
+        StorageProjectionRoots.advance!(actor, "entries", change("local/r/a/1.0.0"))
       end
 
       nobody = %Prima.Actor{athanor_id: nil}
 
       assert_raise ArgumentError, ~r/resolved athanor/, fn ->
         Arca.Repo.locking_transaction(fn ->
-          StorageProjectionRoots.advance!(nobody, "components", change("catalysts/local/a/1.0.0"))
+          StorageProjectionRoots.advance!(nobody, "entries", change("local/r/a/1.0.0"))
         end)
       end
 
-      assert {:error, :no_athanor} = StorageProjectionRoots.epoch(nobody, "components")
+      assert {:error, :no_athanor} = StorageProjectionRoots.epoch(nobody, "entries")
 
       assert {:error, :no_athanor} =
                StorageProjectionRoots.epoch(%{nobody | athanor_id: ""}, "aqua")
     end
 
     test "a change that rolls back takes its epoch back with it", %{actor: actor} do
-      before = advance(actor, "components", change("catalysts/local/a/1.0.0"))
+      before = advance(actor, "entries", change("local/r/a/1.0.0"))
 
       assert {:error, :refused} =
                Arca.Repo.locking_transaction(fn ->
                  StorageProjectionRoots.advance!(
                    actor,
-                   "components",
-                   change("catalysts/local/b/1.0.0")
+                   "entries",
+                   change("local/r/b/1.0.0")
                  )
 
                  Arca.Repo.rollback(:refused)
                end)
 
-      assert {:ok, %{epoch: ^before}} = StorageProjectionRoots.epoch(actor, "components")
+      assert {:ok, %{epoch: ^before}} = StorageProjectionRoots.epoch(actor, "entries")
 
-      assert {:ok, %{units: [%{unit_key: "catalysts/local/a/1.0.0"}]}} =
-               StorageProjectionChanges.snapshot(actor, "components")
+      assert {:ok, %{units: [%{unit_key: "local/r/a/1.0.0"}]}} =
+               StorageProjectionChanges.snapshot(actor, "entries")
     end
   end
 
@@ -230,7 +230,7 @@ defmodule Arca.StorageProjectionRootsTest do
         1..6
         |> Enum.map(fn i ->
           Task.async(fn ->
-            unboxed(fn -> advance(actor, "components", change("catalysts/local/u#{i}/1.0.0")) end)
+            unboxed(fn -> advance(actor, "entries", change("local/r/u#{i}/1.0.0")) end)
           end)
         end)
         |> Task.await_many(30_000)
@@ -238,7 +238,7 @@ defmodule Arca.StorageProjectionRootsTest do
       assert generations |> Enum.uniq() |> length() == 6
 
       assert {:ok, %{epoch: epoch}} =
-               unboxed(fn -> StorageProjectionRoots.epoch(actor, "components") end)
+               unboxed(fn -> StorageProjectionRoots.epoch(actor, "entries") end)
 
       assert epoch == Enum.max(generations)
     end

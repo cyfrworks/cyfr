@@ -15,7 +15,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
   alias Prima.Authority.Blob
   alias Sanctum.Context
 
-  @node "formula:local.charge-row"
+  @node "r:local.charge-row"
   @athanor "ath_test"
   @user "charge_row_user"
 
@@ -63,7 +63,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
           reference: "#{@node}:1.0.0",
           user_id: @user,
           athanor_id: @athanor,
-          component_type: "formula",
+          function: "api#run",
           origin: :programmatic
         },
         reservation: %{budget_id: auth.budget.id, cap: 1},
@@ -101,7 +101,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
       ctx,
       %{"action" => "get", "publisher" => "local", "name" => "no-such-tincture"},
       auth,
-      [guest_fn: :spawn, charge: charge, lineage: lineage] ++ opts
+      [charge: charge, lineage: lineage] ++ opts
     )
   end
 
@@ -272,28 +272,6 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
              Arca.BudgetReservations.charges(Prima.Actor.in_athanor(@athanor), auth.budget.id)
   end
 
-  test "a target the guest function cannot take is the table's rostered refusal", %{
-    auth: auth,
-    ctx: ctx,
-    lineage: lineage
-  } do
-    assert {:error,
-            %Prima.Refusal{
-              stage: :admission,
-              class: :forbidden,
-              reason: {:invoke_invalid, {:malformed_target, :await, :tool}},
-              message: "The chain named a target that does not exist."
-            }} =
-             Sanctum.Gate.call_in_chain(
-               "tincture_visibility",
-               ctx,
-               %{"action" => "get", "publisher" => "local", "name" => "no-such-tincture"},
-               auth,
-               guest_fn: :await,
-               lineage: lineage
-             )
-  end
-
   test "a call under the chain's attempt with no identity of its own holds a row of its own", %{
     auth: auth,
     ctx: ctx,
@@ -306,7 +284,6 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
         ctx,
         %{"action" => "get", "publisher" => "local", "name" => "no-such-tincture"},
         auth,
-        guest_fn: :spawn,
         lineage: lineage
       )
 
@@ -337,7 +314,6 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
                ctx,
                %{"action" => "get", "publisher" => "local", "name" => "no-such-tincture"},
                auth,
-               guest_fn: :spawn,
                lineage: lineage
              )
 

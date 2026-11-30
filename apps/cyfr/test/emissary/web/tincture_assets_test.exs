@@ -26,15 +26,15 @@ defmodule Emissary.Web.TinctureAssetsTest do
     root =
       Path.join(System.tmp_dir!(), "tincture_assets_test_#{System.unique_integer([:positive])}")
 
-    # Tinctures are routed via the `components/` Arca prefix. Pointing the
+    # Tinctures are routed via the `entries/` Arca prefix. Pointing the
     # storage root (`:base_path`) at a tmp dir gives us an isolated sandbox.
-    # Component reads are pinned per athanor, so the fixture files live in
-    # the test context's athanor's components subtree.
+    # Entry reads are pinned per athanor, so the fixture files live in
+    # the test context's athanor's entries subtree.
     prev = Application.get_env(:arca, :base_path)
     Application.put_env(:arca, :base_path, root)
 
     ctx = Sanctum.TestContext.local()
-    base = Arca.Adapters.Local.build_path(Sanctum.Context.actor(ctx), ["components"])
+    base = Arca.Adapters.Local.build_path(Sanctum.Context.actor(ctx), ["entries"])
     File.mkdir_p!(base)
     File.write!(Path.join(base, "index.html"), "<html></html>")
     File.write!(Path.join(base, "app.js"), "console.log('hi')")
@@ -55,9 +55,9 @@ defmodule Emissary.Web.TinctureAssetsTest do
       if prev, do: Application.put_env(:arca, :base_path, prev), else: :ok
     end)
 
-    # The version's files sit at the athanor's `components/` root, so the
+    # The version's files sit at the athanor's `entries/` root, so the
     # tincture row names that as its segments.
-    %{base: base, ctx: ctx, tincture: %{segments: ["components"], manifest: %{}}}
+    %{base: base, ctx: ctx, tincture: %{segments: ["entries"], manifest: %{}}}
   end
 
   defp serve(ctx, tincture, file, opts \\ []) do
@@ -106,7 +106,7 @@ defmodule Emissary.Web.TinctureAssetsTest do
   end
 
   describe "what is never served" do
-    test "the reserved files, each the component domain's", %{ctx: ctx, tincture: t} do
+    test "the reserved files, each the Compendium's", %{ctx: ctx, tincture: t} do
       for reserved <- Compendium.tincture_asset_rules().reserved_files do
         assert_not_found(serve(ctx, t, [reserved]))
       end
@@ -283,7 +283,7 @@ defmodule Emissary.Web.TinctureAssetsTest do
         }
       }
 
-      conn = serve(ctx, %{segments: ["components"], manifest: manifest}, ["index.html"])
+      conn = serve(ctx, %{segments: ["entries"], manifest: manifest}, ["index.html"])
       nonce = csp_nonce(conn)
 
       {:ok, sandbox} = Compendium.tincture_sandbox_tokens(["pointer_lock", "fullscreen"])
@@ -321,7 +321,7 @@ defmodule Emissary.Web.TinctureAssetsTest do
     test "a declaration the rules refuse serves no page", %{ctx: ctx, base: base} do
       page!(base, "index.html", "<html><head></head></html>")
       manifest = %{"tincture" => %{"frame" => %{"capabilities" => ["camera"]}}}
-      refused = %{segments: ["components"], manifest: manifest}
+      refused = %{segments: ["entries"], manifest: manifest}
 
       # Its placement cannot be read, so it is held as a canvas: its entry
       # is not found, and a script of it is still answered as its type.
@@ -345,7 +345,7 @@ defmodule Emissary.Web.TinctureAssetsTest do
       # A manifest that did not decode to an object reads, to the
       # declaration's parse, as an empty declaration; it holds no pages.
       for manifest <- [nil, [], "{"] do
-        unread = %{segments: ["components"], manifest: manifest}
+        unread = %{segments: ["entries"], manifest: manifest}
         assert_not_found(serve(ctx, unread, ["index.html"]))
 
         script = serve(ctx, unread, ["app.js"])
@@ -392,7 +392,7 @@ defmodule Emissary.Web.TinctureAssetsTest do
       assert @sdk =~ "window.cyfr"
 
       page!(base, "two-heads.html", "<html><head></head><body><head></head></body></html>")
-      t = %{segments: ["components"], manifest: %{"tincture" => %{"entry" => "two-heads.html"}}}
+      t = %{segments: ["entries"], manifest: %{"tincture" => %{"entry" => "two-heads.html"}}}
       conn = serve(ctx, t, ["two-heads.html"])
 
       assert conn.status == 200
@@ -415,7 +415,7 @@ defmodule Emissary.Web.TinctureAssetsTest do
 
     test "the base names the entry's own directory, escaped", %{ctx: ctx, base: base} do
       page!(base, "dist/index.html", "<html><head></head><body>Built</body></html>")
-      t = %{segments: ["components"], manifest: %{"tincture" => %{"entry" => "dist/index.html"}}}
+      t = %{segments: ["entries"], manifest: %{"tincture" => %{"entry" => "dist/index.html"}}}
 
       built = serve(ctx, t, ["dist", "index.html"], base: "/_s/cred/local/app/1.0.0/")
       assert built.resp_body =~ ~s(<base href="/_s/cred/local/app/1.0.0/dist/">)
@@ -451,7 +451,7 @@ defmodule Emissary.Web.TinctureAssetsTest do
     end
 
     test "an entry the store does not hold is a 404", %{ctx: ctx} do
-      t = %{segments: ["components"], manifest: %{"tincture" => %{"entry" => "missing.html"}}}
+      t = %{segments: ["entries"], manifest: %{"tincture" => %{"entry" => "missing.html"}}}
       assert_not_found(serve(ctx, t, ["missing.html"]))
     end
   end

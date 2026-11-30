@@ -12,7 +12,8 @@ defmodule Cyfr.AuthorityPlumbingTest do
   alias Cyfr.Test.TwoServices
   alias Sanctum.Context
 
-  @test_ref "reagent:local.authority-plumb:0.1.0"
+  @test_ref "r:local.authority-plumb:0.1.0"
+  @call %{"function" => "api#run", "args" => %{}}
 
   setup tags do
     Arca.Cache.init()
@@ -32,15 +33,18 @@ defmodule Cyfr.AuthorityPlumbingTest do
     }
 
     admin_ctx = Sanctum.TestContext.local()
-    wasm_bytes = Cyfr.Test.Guests.wasm(:reagent)
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(admin_ctx, wasm_bytes, %{
-        name: "authority-plumb",
-        version: "0.1.0",
-        type: "reagent",
-        description: "Authority plumbing sentinel component"
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        admin_ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "authority-plumb",
+          version: "0.1.0",
+          description: "Authority plumbing sentinel reagent"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     on_exit(fn ->
       File.rm_rf!(test_path)
@@ -73,8 +77,7 @@ defmodule Cyfr.AuthorityPlumbingTest do
     execution_id = "exec_auth_plumb_#{System.unique_integer([:positive])}"
 
     _result =
-      Opus.Dispatch.run(ctx, @test_ref, %{"a" => 1, "b" => 2},
-        type: "reagent",
+      Opus.Dispatch.run(ctx, @test_ref, @call,
         execution_id: execution_id,
         authority: authority
       )
@@ -86,7 +89,7 @@ defmodule Cyfr.AuthorityPlumbingTest do
     # Admission raises for a missing authority, and the raise closes the
     # run failed before it reaches the runtime.
     assert {:error, message} =
-             Opus.Dispatch.run(ctx, @test_ref, %{"a" => 1, "b" => 2}, type: "reagent")
+             Opus.Dispatch.run(ctx, @test_ref, @call)
 
     assert message =~ "without an authority is not a thing"
     refute attached?()

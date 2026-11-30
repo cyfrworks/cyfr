@@ -5,7 +5,7 @@ defmodule Aqua.StatusTest do
   @moduledoc """
   The status watch: a refresh of `system.changes` has it keep the
   athanor, and it tells the athanor's system topic a status only when it
-  moved — on its tick, a settled burst of vault entries or components, or
+  moved — on its tick, a settled burst of vault entries or Compendium entries, or
   a later refresh that read a newer one — and drops an athanor whose
   opening expired. The status is moved by the storage reserve's latch,
   which every read sees at once.
@@ -90,7 +90,7 @@ defmodule Aqua.StatusTest do
     assert back.revision > told.revision
   end
 
-  test "a burst of vault entries or components is read once, a second after it began", %{
+  test "a burst of vault entries or Compendium entries is read once, a second after it began", %{
     ctx: ctx,
     actor: actor
   } do

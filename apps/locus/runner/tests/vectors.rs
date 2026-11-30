@@ -182,7 +182,6 @@ fn message_json(message: &Message) -> Value {
                     let value = match value {
                         control::Meta::Text(text) => Value::from(text.as_str()),
                         control::Meta::Integer(integer) => Value::from(*integer),
-                        control::Meta::Null => Value::Null,
                     };
                     ((*name).to_owned(), value)
                 })
@@ -210,7 +209,6 @@ fn event_from(json: &Value) -> control::Event {
             .map(|(field, _)| {
                 let value = match &json["metadata"][field] {
                     Value::String(text) => control::Meta::Text(text.clone()),
-                    Value::Null => control::Meta::Null,
                     number => control::Meta::Integer(n(number)),
                 };
                 (*field, value)
@@ -367,8 +365,6 @@ fn field_json(field: control::Field) -> Value {
     };
     match field {
         control::Field::Text => serde_json::json!({"type": "string"}),
-        control::Field::TextOrNull => serde_json::json!({"type": "string_or_null"}),
-        control::Field::Integer => serde_json::json!({"type": "integer"}),
         control::Field::Words(set) => serde_json::json!({"one_of": words(set)}),
         control::Field::StatusOrWords(set) => {
             serde_json::json!({"one_of": words(set), "or": "http_status"})
@@ -409,13 +405,9 @@ fn control_events_roster_and_bounds_are_the_vectors() {
 /// One event of the roster's, as a guest's call causes it.
 fn awaited() -> control::Event {
     control::Event {
-        name: "formula.await_all",
+        name: "invoke.run",
         measurements: vec![("duration_ms", 0)],
-        metadata: vec![
-            ("parent_execution_id", control::Meta::text("exec_1")),
-            ("count", control::Meta::Integer(1)),
-            ("timed_out", control::Meta::Integer(0)),
-        ],
+        metadata: vec![("parent_execution_id", control::Meta::text("exec_1"))],
     }
 }
 
@@ -524,8 +516,8 @@ fn control_an_event_no_line_carries_is_not_written() {
     }
 }
 
-// A guest shapes an event's strings: a host name, a method, an action, a
-// tool's name. Whatever their length and their characters (control bytes
+// A guest shapes an event's strings: a host name, a method, an action.
+// Whatever their length and their characters (control bytes
 // and quotes the line escapes, characters of every width), the runner
 // writes a line its decoder, held to the same vectors as the service's,
 // reads back with each string cut on a character boundary, or writes
@@ -579,30 +571,25 @@ fn control_any_guest_shaped_event_is_written_as_a_line_its_reader_reads_or_not_a
                 text(next)
             }
         };
-        let (name, metadata) = match round % 3 {
+        let (name, metadata) = match round % 2 {
             0 => (
                 "http.request",
                 vec![
-                    ("component_ref", control::Meta::Text(text(&mut next))),
+                    ("entry_ref", control::Meta::Text(text(&mut next))),
                     ("method", control::Meta::Text(text(&mut next))),
                     ("hostname", control::Meta::Text(text(&mut next))),
                     ("status", control::Meta::Integer(100 + next(500))),
                 ],
             ),
-            1 => (
+            _ => (
                 "storage.call",
                 vec![
-                    ("component_ref", control::Meta::Text(text(&mut next))),
+                    ("entry_ref", control::Meta::Text(text(&mut next))),
                     ("action", control::Meta::Text(text(&mut next))),
-                    ("status", control::Meta::text("ok")),
-                ],
-            ),
-            _ => (
-                "mcp_tool.call",
-                vec![
-                    ("execution_id", control::Meta::Text(text(&mut next))),
-                    ("tool_action", control::Meta::Text(text(&mut next))),
-                    ("status", control::Meta::text("error")),
+                    (
+                        "status",
+                        control::Meta::text(if round % 4 == 1 { "ok" } else { "error" }),
+                    ),
                 ],
             ),
         };
@@ -1205,9 +1192,9 @@ fn assignment_json(read: &Assignment) -> Value {
         "attempt": read.attempt, "fence": read.fence, "root_execution_id": read.root_execution_id,
         "athanor_id": read.athanor_id, "actor": read.actor.value(), "authority": read.authority.value(),
         "input_digest": read.input_digest, "timeout_ms": read.timeout_ms, "deadline": read.deadline,
-        "lease_until": read.lease_until, "intercepted": read.intercepted,
+        "lease_until": read.lease_until,
         "component": {
-            "ref": read.component.reference, "type": read.component.kind, "digest": read.component.digest,
+            "ref": read.component.reference, "digest": read.component.digest,
             "declared_needs": read.component.declared_needs,
         },
     });
@@ -1280,15 +1267,14 @@ fn auth_every_assignment_read_reads_as_its_payload_or_is_refused_with_its_reason
         let read = assignment::read(s(&case["token"])).unwrap_or_else(|r| panic!("{why}: {r:?}"));
         assert_eq!(assignment_json(&read), case["payload"], "{why}");
     }
-    // Each list is taken at its bound, and refused one past it.
+    // The declared needs are taken at their bound, and refused one past it.
     let at_bound = cases(&reads["valid"], "valid").iter().any(|case| {
-        case["payload"]["intercepted"].as_array().map(Vec::len) == Some(assignment::MAX_LIST)
-            && case["payload"]["component"]["declared_needs"]
-                .as_array()
-                .map(Vec::len)
-                == Some(assignment::MAX_LIST)
+        case["payload"]["component"]["declared_needs"]
+            .as_array()
+            .map(Vec::len)
+            == Some(assignment::MAX_LIST)
     });
-    assert!(at_bound, "no valid assignment holds lists at MAX_LIST");
+    assert!(at_bound, "no valid assignment holds its needs at MAX_LIST");
     let invalid = cases(&reads["invalid"], "invalid");
     assert!(invalid.len() >= 50, "{} invalid assignments", invalid.len());
     for case in invalid {
@@ -1369,10 +1355,20 @@ fn host_fields(fields: &Value) -> CallFields {
     }
 }
 
-/// A reading as the vectors write one.
+/// `op`'s reading of the opened answer `plain`.
+fn answered(op: Op, plain: &[u8]) -> Result<Reading, cyfr_runner::host::Unanswered> {
+    cyfr_runner::host::answered(op, zeroize::Zeroizing::new(plain.to_vec()))
+}
+
+/// A reading as the vectors write one: a large answer's value read from
+/// its text.
 fn reading_json(reading: &Reading) -> Value {
     match reading {
         Reading::Ok(value) => serde_json::json!({ "ok": value.value() }),
+        Reading::Raw { text, at } => {
+            let value: Value = serde_json::from_slice(&text[at.clone()]).expect("its value");
+            serde_json::json!({ "ok": value })
+        }
         Reading::Refused(name) => serde_json::json!({ "refused": name }),
         Reading::GuestError {
             kind,
@@ -1465,8 +1461,7 @@ fn host_every_call_a_runner_makes_crosses_as_the_vectors_write_it() {
         let opened = opened.expect("opened");
         assert_eq!(&opened[..], s(&case["answer"]).as_bytes(), "{callback}");
         let answer: Value = serde_json::from_str(s(&case["answer"])).expect("JSON");
-        let reading =
-            host::answered(op, &opened).unwrap_or_else(|why| panic!("{callback}: {why:?}"));
+        let reading = answered(op, &opened).unwrap_or_else(|why| panic!("{callback}: {why:?}"));
         assert_eq!(
             reading_json(&reading),
             serde_json::json!({ "ok": answer["ok"] }),
@@ -1478,7 +1473,7 @@ fn host_every_call_a_runner_makes_crosses_as_the_vectors_write_it() {
         for refusal in cases(&case["refusals"], "refusals") {
             let text = s(&refusal["answer"]);
             let refused: Value = serde_json::from_str(text).expect("JSON");
-            match host::answered(op, text.as_bytes()) {
+            match answered(op, text.as_bytes()) {
                 Ok(reading) => assert_eq!(
                     answer_of(&reading_json(&reading)),
                     refused,
@@ -1534,7 +1529,7 @@ fn host_every_connection_case_crosses_as_the_vectors_write_it() {
         .expect("opened");
         assert_eq!(&opened[..], s(&case["answer"]).as_bytes(), "{name}");
         let answer: Value = serde_json::from_str(s(&case["answer"])).expect("JSON");
-        let reading = host::answered(op, &opened).unwrap_or_else(|why| panic!("{name}: {why:?}"));
+        let reading = answered(op, &opened).unwrap_or_else(|why| panic!("{name}: {why:?}"));
         assert_eq!(answer_of(&reading_json(&reading)), answer, "{name}");
     }
     assert_eq!(names, ["omitted", "named", "reused"]);
@@ -1578,7 +1573,7 @@ fn host_every_question_case_crosses_as_the_vectors_write_it() {
         .expect("opened");
         assert_eq!(&opened[..], s(&case["answer"]).as_bytes(), "{name}");
         let answer: Value = serde_json::from_str(s(&case["answer"])).expect("JSON");
-        let reading = host::answered(op, &opened).unwrap_or_else(|why| panic!("{name}: {why:?}"));
+        let reading = answered(op, &opened).unwrap_or_else(|why| panic!("{name}: {why:?}"));
         assert_eq!(answer_of(&reading_json(&reading)), answer, "{name}");
     }
     assert_eq!(
@@ -1885,7 +1880,7 @@ fn holding_no_debug_or_error_form_prints_a_token_an_input_a_key_or_a_disclosed_f
         format!(r#"{{"v":4,"error":"setup_required","payload":{{"m":"{MARKER}"}}}}"#),
         format!(r#"{{"v":4,"error":"failed","message":"{MARKER}"}}"#),
     ] {
-        let reading = host::answered(op, answer.as_bytes()).expect("an answer");
+        let reading = answered(op, answer.as_bytes()).expect("an answer");
         no_marker(&answer, format!("{:?}", Outcome::Answered(reading)));
     }
     no_marker(
@@ -1955,8 +1950,8 @@ fn wire_a_member_named_as_the_parser_names_a_number_is_a_member_and_an_integer_i
     let answer = format!(r#"{{"v":4,"ok":{{"{private}":"1"}}}}"#);
     let op = Op::named("tool_call").expect("a callback");
     assert!(matches!(
-        host::answered(op, answer.as_bytes()),
-        Ok(Reading::Ok(_))
+        answered(op, answer.as_bytes()),
+        Ok(Reading::Raw { .. })
     ));
     let whole =
         wire::parse(br#"{"n":18446744073709551617,"m":-18446744073709551617}"#).expect("JSON");
@@ -2112,7 +2107,7 @@ impl<'de> serde::de::Visitor<'de> for NameVisitor {
 
 fn every_document_reads_as_prima_reads_it() {
     // The one reader of every JSON document the runner takes, a guest's
-    // bound for CYFR among them (its output, a formula's request, a
+    // bound for CYFR among them (its output, a child's call, a
     // storage or HTTP request), held to the documents Prima's reader is.
     let v = {
         use serde::Deserialize as _;
@@ -2219,7 +2214,7 @@ fn wire_a_host_answers_numbers_keep_their_digits_and_only_an_exponent_is_respell
     let op = Op::named("tool_call").expect("a callback");
     let past = format!(r#"{{"v":4,"ok":{long}9}}"#);
     assert_eq!(
-        host::answered(op, past.as_bytes()).err(),
+        answered(op, past.as_bytes()).err(),
         Some(host::Unanswered::Lost),
         "an integer past the bound is no answer, as Jason reads none"
     );
@@ -2239,7 +2234,7 @@ fn wire_a_host_answers_numbers_keep_their_digits_and_only_an_exponent_is_respell
         ("0e0", "0e+0"),
     ] {
         let answer = format!(r#"{{"v":4,"ok":{written}}}"#);
-        let reading = host::answered(op, answer.as_bytes()).expect("an answer");
+        let reading = answered(op, answer.as_bytes()).expect("an answer");
         let out = reading_json(&reading)["ok"].to_string();
         assert_eq!(out, handed_on, "{written}");
         assert_eq!(exact(&out), exact(written), "{written}: the value changed");
@@ -2275,21 +2270,19 @@ fn exact(number: &str) -> (bool, String, i64) {
 }
 
 /// The deepest body a runner sends is the deepest a service reads: a
-/// guest's output, read to `MAX_OUTPUT_DEPTH`, sits three levels into
-/// `complete`'s body (`crate::attempt`'s close), and no other part of a
-/// guest's document a call carries sits deeper, so the relay's bound is the
-/// input's and two.
+/// guest's document a call carries, a child's or a tool's args, read to
+/// `MAX_DEPTH`, sits two levels into its body (`crate::imports::invoke`);
+/// a reagent's output, the boundary's own text, nests no deeper than the
+/// component model's types, so the relay's bound is the input's and two.
 #[test]
 fn relay_the_deepest_body_a_runner_sends_is_the_services_bound() {
     let v = fixture("runner_relay.json");
     let max = n(&v["max_call_depth"]) as usize;
     assert_eq!(max, wire::MAX_DEPTH + 2);
-    let mut outcome = Map::new();
-    outcome.insert("output".to_owned(), Value::Array(Vec::new()));
     let mut args = Map::new();
-    args.insert("outcome".to_owned(), Value::Object(outcome));
-    let around = wire::scan(wire::request_body("complete", &args).as_bytes()).depth - 1;
-    assert_eq!(wire::MAX_OUTPUT_DEPTH + around, max);
+    args.insert("args".to_owned(), Value::Array(Vec::new()));
+    let around = wire::scan(wire::request_body("tool_call", &args).as_bytes()).depth - 1;
+    assert_eq!(wire::MAX_DEPTH + around, max);
 }
 
 #[test]
@@ -2323,7 +2316,7 @@ fn requests_every_fetch_end_code_answers_the_guest_in_a_type_of_its_interface() 
     use cyfr_runner::imports::http;
     let v = fixture("runner_relay.json");
     let types = fixture("guest_error.json");
-    let fetch: Vec<&str> = cases(&types["fetch_types"]["cyfr:http/fetch"], "fetch")
+    let fetch: Vec<&str> = cases(&types["fetch_types"], "fetch_types")
         .iter()
         .map(s)
         .collect();
@@ -2357,29 +2350,83 @@ fn requests_every_fetch_end_code_answers_the_guest_in_a_type_of_its_interface() 
             "pin_{why} is no fetch_end code"
         );
     }
-    // The types the runner answers on each interface are the vector's
-    // exactly: none it answers is missing, and none listed goes unanswered.
-    // An attached request CYFR refuses carries CYFR's own type besides.
-    let streaming: Vec<&str> = cases(&types["fetch_types"]["cyfr:http/streaming"], "streaming")
-        .iter()
-        .map(s)
-        .collect();
-    let on_fetch: BTreeSet<&str> = http::Kind::ALL
-        .iter()
-        .filter(|(_, on_fetch, _)| *on_fetch)
-        .map(|(kind, _, _)| kind.name())
-        .collect();
-    let on_stream: BTreeSet<&str> = http::Kind::ALL
-        .iter()
-        .filter(|(_, _, on_stream)| *on_stream)
-        .map(|(kind, _, _)| kind.name())
-        .collect();
-    assert_eq!(on_fetch, fetch.into_iter().collect(), "cyfr:http/fetch");
+    // Every type the runner answers a request with is one the vector
+    // lists for a request.
+    let own: BTreeSet<&str> = http::Kind::ALL.iter().map(|kind| kind.name()).collect();
+    let listed: BTreeSet<&str> = fetch.into_iter().collect();
+    assert!(own.is_subset(&listed), "{:?}", own.difference(&listed));
+}
+
+#[test]
+fn guest_error_the_kinds_the_runner_gives_a_call_itself_are_the_vectors() {
+    // The kinds the runner names a refusal or failure with, as `words`
+    // spells them, held to the vector's sections, so a kind renamed on
+    // either side fails here: any import's before it reaches CYFR, each
+    // interface's own, and a child's or tool's, which with those CYFR
+    // alone renders and the runner hands on are the invoke types exactly.
+    use cyfr_runner::words;
+    let types = fixture("guest_error.json");
+    let listed = |section: &Value, name: &str| -> BTreeSet<String> {
+        cases(section, name)
+            .iter()
+            .map(|kind| s(kind).to_owned())
+            .collect()
+    };
+    let named = |kinds: &[&str]| -> BTreeSet<String> {
+        kinds.iter().map(|kind| (*kind).to_owned()).collect()
+    };
     assert_eq!(
-        on_stream,
-        streaming.into_iter().collect(),
-        "cyfr:http/streaming"
+        listed(&types["any_types"], "any_types"),
+        named(&[words::POSTS_KIND, words::ROOM_KIND])
     );
+    let imports = &types["import_types"];
+    let interfaces = [
+        (
+            "storage",
+            named(&[words::TOO_LARGE_KIND, words::STORAGE_KIND]),
+        ),
+        (
+            "secrets",
+            named(&[
+                words::INVALID_KIND,
+                words::CREDENTIALS_KIND,
+                words::DISCLOSURE_KIND,
+                words::SECRET_DENIED_KIND,
+            ]),
+        ),
+        (
+            "events",
+            named(&[words::TOO_LARGE_KIND, words::DISPATCH_KIND]),
+        ),
+        ("clock", named(&[words::SLEEP_KIND])),
+    ];
+    for (interface, kinds) in &interfaces {
+        assert_eq!(
+            listed(&imports[*interface], interface),
+            *kinds,
+            "{interface}"
+        );
+    }
+    assert_eq!(
+        imports.as_object().map(serde_json::Map::len),
+        Some(interfaces.len())
+    );
+    let invoke = listed(&types["invoke_types"], "invoke_types");
+    let passed_on = listed(&types["invoke_passed_on"], "invoke_passed_on");
+    let own = named(&[
+        words::INVALID_KIND,
+        words::TOO_LARGE_KIND,
+        words::DISPATCH_KIND,
+        words::CHILD_KIND,
+    ]);
+    assert!(own.is_disjoint(&passed_on), "{own:?} and {passed_on:?}");
+    assert_eq!(
+        own.union(&passed_on).cloned().collect::<BTreeSet<_>>(),
+        invoke
+    );
+    // A setup CYFR asks for is its own refusal, which the runner hands on
+    // under this kind.
+    assert!(passed_on.contains(words::SETUP_KIND));
 }
 
 #[test]
@@ -2493,34 +2540,4 @@ fn requests_a_pin_is_read_as_prima_reads_one() {
 
 fn cases_of(value: &Value) -> &Vec<Value> {
     value.as_array().expect("a list of cases")
-}
-
-// ============================================================================
-// guest_error.json: a formula's invoke
-// ============================================================================
-
-#[test]
-fn formula_the_types_its_invoke_answers_are_the_invoke_types() {
-    // What a formula's invoke can be answered: the types the runner makes
-    // itself, and those CYFR alone renders for the guest and the runner
-    // hands on as they are (`invoke_passed_on`). Together they are the
-    // invoke types exactly, and no type is both.
-    let types = fixture("guest_error.json");
-    let invoke: BTreeSet<&str> = cases(&types["invoke_types"], "invoke_types")
-        .iter()
-        .map(s)
-        .collect();
-    let passed_on: BTreeSet<&str> = cases(&types["invoke_passed_on"], "invoke_passed_on")
-        .iter()
-        .map(s)
-        .collect();
-    let own: BTreeSet<&str> = cyfr_runner::imports::formula::Kind::ALL
-        .iter()
-        .map(|kind| kind.name())
-        .collect();
-    assert!(own.is_disjoint(&passed_on), "{own:?} and {passed_on:?}");
-    assert_eq!(
-        own.union(&passed_on).copied().collect::<BTreeSet<_>>(),
-        invoke
-    );
 }

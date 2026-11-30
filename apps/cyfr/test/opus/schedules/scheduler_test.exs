@@ -17,8 +17,10 @@ defmodule Opus.Schedules.SchedulerTest do
   alias Prima.Test.AuthorityFixtures
   alias Sanctum.Test.ConsentFixtures
 
-  @reference "reagent:local.test"
+  @reference "r:local.test"
   @profile_id "prof_test"
+  # The call a schedule of the test reagent runs: its input (`Prima.Call`).
+  @call %{"function" => "api#run", "args" => %{}}
   @crash_email "planted-email-3f1a@example.test"
   @crash_input "planted-input-9c2e"
 
@@ -60,15 +62,19 @@ defmodule Opus.Schedules.SchedulerTest do
     {:ok, ctx: ctx, component: component}
   end
 
-  # The scheduled component, registered, and the profile schedules name
-  # with its head consent: the component's node under the fixture limits.
+  # The scheduled reagent, registered, and the profile schedules name
+  # with its head consent: the reagent's node under the fixture limits.
   defp consented!(ctx) do
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
-        name: "test",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "test",
+          version: "1.0.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     granted!(ctx, component)
     component
@@ -123,8 +129,9 @@ defmodule Opus.Schedules.SchedulerTest do
             athanor_id: ctx.athanor_id,
             name: "sched-#{System.unique_integer([:positive])}",
             cron_expression: hourly_away(),
-            reference: "reagent:local.test:1.0.0",
-            resolved_reference: "reagent:local.test:1.0.0",
+            reference: "r:local.test:1.0.0",
+            resolved_reference: "r:local.test:1.0.0",
+            input: Jason.encode!(@call),
             profile_id: @profile_id,
             next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
             cap: 1_000
@@ -583,6 +590,75 @@ defmodule Opus.Schedules.SchedulerTest do
     assert row.last_execution_id == execution_id
   end
 
+  describe "a schedule's call" do
+    test "a fire's run is admitted with the call its schedule stores as its input", %{ctx: ctx} do
+      script!([%{"ran" => true}])
+      call = %{"function" => "api#run", "args" => %{"trap" => false}}
+
+      schedule =
+        due!(create_schedule(ctx, %{cron_expression: hourly_away(), input: Jason.encode!(call)}))
+
+      scheduler!()
+      wait_until(fn -> match?([%{state: "completed"}], occurrences(ctx, schedule)) end)
+      assert [%{execution_id: execution_id}] = occurrences(ctx, schedule)
+
+      # The input the run was admitted with, kept as its payload, and the
+      # input its runner was handed.
+      assert {:ok, _row, bytes} =
+               Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), execution_id, "input")
+
+      assert Jason.decode!(bytes) == call
+      assert [%{execution_id: ^execution_id, input: ^call}] = ScriptedWorker.calls()
+    end
+
+    @tag :capture_log
+    test "a due schedule whose stored input is JSON but no call is skipped, saying its input does not read, and runs nothing",
+         %{ctx: ctx} do
+      script!([%{"ran" => true}])
+
+      inputs = [
+        ~s({"key":"value"}),
+        ~s({"function":"api#run","args":{},"extra":true}),
+        ~s({"function":"api#read_text","args":{}})
+      ]
+
+      schedules =
+        for input <- inputs do
+          schedule = due!(create_schedule(ctx, %{cron_expression: hourly_away()}))
+
+          # Damaged on the row itself, past every write's check.
+          {1, _} =
+            Arca.Repo.update_all(from(s in ScheduleRow, where: s.id == ^schedule.id),
+              set: [input: input]
+            )
+
+          schedule
+        end
+
+      scheduler!()
+
+      wait_until(fn ->
+        Enum.all?(schedules, fn schedule ->
+          match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+        end)
+      end)
+
+      for schedule <- schedules do
+        assert {:ok, row} = CronSchedule.get_for_daemon(schedule.id)
+
+        assert {row.run_count, row.last_error, row.last_execution_id} ==
+                 {0, "Last run did not start: The schedule's input does not read", nil}
+
+        # Skipped before its claim: the cursor stays and no occurrence is made.
+        assert DateTime.compare(row.next_run_at, schedule.next_run_at) == :eq
+        assert occurrences(ctx, schedule) == []
+      end
+
+      assert ScriptedWorker.calls() == []
+      assert [] = Arca.Repo.all(Arca.Schemas.Execution)
+    end
+  end
+
   describe "the schedule's announcements" do
     # A payload as a canvas reads it on `stream`: projected by its grant,
     # passed through JSON, and checked against the declared shape.
@@ -950,10 +1026,10 @@ defmodule Opus.Schedules.SchedulerTest do
       Arca.Execution.admit(
         %{
           id: "exec_lapsed",
-          reference: "reagent:local.test:1.0.0",
+          reference: "r:local.test:1.0.0",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           schedule_id: schedule.id,
           origin: :schedule
         },
@@ -1022,10 +1098,10 @@ defmodule Opus.Schedules.SchedulerTest do
       Arca.Execution.admit(
         %{
           id: "exec_restored",
-          reference: "reagent:local.test:1.0.0",
+          reference: "r:local.test:1.0.0",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           schedule_id: schedule.id,
           origin: :schedule
         },
@@ -1237,7 +1313,7 @@ defmodule Opus.Schedules.SchedulerTest do
               %{
                 run_count: 1,
                 error_count: 1,
-                last_error: "Last run did not start: Invalid JSON input",
+                last_error: "Last run did not start: The schedule's input does not read",
                 last_execution_id: nil
               }} = CronSchedule.get_for_daemon(schedule.id)
     end
@@ -1316,10 +1392,10 @@ defmodule Opus.Schedules.SchedulerTest do
       Arca.Execution.admit(
         %{
           id: execution_id,
-          reference: "reagent:local.test:1.0.0",
+          reference: "r:local.test:1.0.0",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           schedule_id: schedule.id,
           origin: :schedule
         },
@@ -1829,8 +1905,8 @@ defmodule Opus.Schedules.SchedulerTest do
                  athanor_id: ctx.athanor_id,
                  name: "over-#{System.unique_integer([:positive])}",
                  cron_expression: "0 * * * *",
-                 reference: "reagent:local.test:1.0.0",
-                 resolved_reference: "reagent:local.test:1.0.0",
+                 reference: "r:local.test:1.0.0",
+                 resolved_reference: "r:local.test:1.0.0",
                  profile_id: @profile_id,
                  missed_runs: "catch_up",
                  catch_up_limit: Scheduler.max_catch_up() + 1,
@@ -2057,18 +2133,16 @@ defmodule Opus.Schedules.SchedulerTest do
     end
   end
 
-  @attached_probe Path.expand(
-                    "../../../../../tests/wasm/hostile/attached_header_probe.wasm",
-                    __DIR__
-                  )
+  @attached_probe Path.expand("../../../../../tests/wasm/probe/probe.wasm", __DIR__)
   @attached_secret "sk-scheduled-e7-canary-41d9b0"
 
   describe "a scheduled attached request" do
-    # The probe of the runtime's hostile guests that sends its input as its one
-    # request, published as a component of the person's own whose need
-    # `api_key` CYFR attaches by header, its entry bound until `until` under
-    # a consent that admits scheduled runs. Answers its reference and the
-    # profile schedules name.
+    # The runner's test reagent, whose `test:probe/api@0.1.0#in-turn` makes
+    # the fetch its call names and answers what the fetch answered, published as a
+    # reagent of the person's own whose need `api_key` CYFR attaches by
+    # header, its entry bound until
+    # `until` under a consent that admits scheduled runs. Answers its
+    # reference and the profile schedules name.
     defp attached_probe!(ctx, port, until) do
       walk = Sanctum.TestContext.via(ctx, :prism)
       name = "scheduled-probe-#{System.unique_integer([:positive])}"
@@ -2076,7 +2150,6 @@ defmodule Opus.Schedules.SchedulerTest do
       manifest = %{
         "name" => name,
         "version" => "1.0.0",
-        "type" => "catalyst",
         "needs" => %{
           "api_key" => %{
             "type" => "api_key:upstream.test",
@@ -2097,12 +2170,16 @@ defmodule Opus.Schedules.SchedulerTest do
       }
 
       {:ok, _component} =
-        Compendium.Registry.publish_bytes(walk, File.read!(@attached_probe), %{
-          name: name,
-          version: "1.0.0",
-          type: "catalyst",
-          manifest: Jason.encode!(manifest)
-        })
+        Compendium.Registry.publish_bytes(
+          walk,
+          File.read!(@attached_probe),
+          %{
+            name: name,
+            version: "1.0.0",
+            manifest: Jason.encode!(manifest)
+          },
+          unit_files: probe_unit_files()
+        )
 
       {:ok, entry} =
         Sanctum.TestContext.create_vault(walk, %{
@@ -2113,7 +2190,7 @@ defmodule Opus.Schedules.SchedulerTest do
           destination: %{"hosts" => ["127.0.0.1"], "scheme" => "http", "port" => port}
         })
 
-      ref = "catalyst:local." <> name
+      ref = "r:local." <> name
 
       decisions = %{
         ref: ref,
@@ -2141,6 +2218,15 @@ defmodule Opus.Schedules.SchedulerTest do
       {ref <> ":1.0.0", profile_id}
     end
 
+    # The probe's WIT folder, as its unit carries it beside the component:
+    # registration derives its functions from the two together.
+    defp probe_unit_files do
+      root = Path.join(Path.dirname(@attached_probe), "wit")
+
+      for path <- Enum.sort(Path.wildcard(Path.join(root, "**/*.wit"))),
+          do: {["wit" | Path.split(Path.relative_to(path, root))], File.read!(path)}
+    end
+
     # What the guest of `execution_id` answered as its runner closed it,
     # read once the suite's wire has recorded that call.
     defp scheduled_answer(execution_id) do
@@ -2166,10 +2252,24 @@ defmodule Opus.Schedules.SchedulerTest do
       until = DateTime.utc_now() |> DateTime.add(600, :second) |> DateTime.truncate(:second)
       {reference, profile_id} = attached_probe!(ctx, port, until)
 
-      input = %{
-        "connection" => "api_key",
-        "method" => "GET",
-        "url" => "http://127.0.0.1:#{port}/scheduled"
+      # One fetch naming the need CYFR attaches the key for, read whole.
+      call = %{
+        "function" => "test:probe/api@0.1.0#in-turn",
+        "args" => %{
+          "ops" => [
+            %{
+              "fetch" => %{
+                "method" => "get",
+                "url" => "http://127.0.0.1:#{port}/scheduled",
+                "headers" => [],
+                "body" => "",
+                "fill" => 0,
+                "connection" => "api_key",
+                "end" => true
+              }
+            }
+          ]
+        }
       }
 
       # Its cadence's next time is half an hour away: only the fires this
@@ -2181,7 +2281,7 @@ defmodule Opus.Schedules.SchedulerTest do
             reference: reference,
             resolved_reference: reference,
             profile_id: profile_id,
-            input: Jason.encode!(input)
+            input: Jason.encode!(call)
           })
         )
 
@@ -2191,7 +2291,15 @@ defmodule Opus.Schedules.SchedulerTest do
       # attaches the key to its request.
       wait_until(fn -> match?([%{state: "completed"}], occurrences(ctx, schedule)) end, 30_000)
       assert [%{execution_id: first}] = occurrences(ctx, schedule)
-      assert %{"status" => 200, "body" => "scheduled upstream"} = scheduled_answer(first)
+
+      assert %{
+               "results" => [%{"ok" => %{"fetched" => %{"status" => 200, "body" => body}}}],
+               "millis" => millis
+             } = scheduled_answer(first)
+
+      assert is_integer(millis)
+
+      assert Base.decode64!(body) == "scheduled upstream"
       assert_receive {:upstream, sent}, 5_000
       assert sent.path == "/scheduled" and {"x-api-key", @attached_secret} in sent.headers
 
@@ -2204,15 +2312,26 @@ defmodule Opus.Schedules.SchedulerTest do
       ConsentFixtures.lapse_bindings!(ctx, profile_id)
 
       # After it: the next fire is admitted and its request refused before
-      # any upstream request.
+      # any upstream request. The refusal is what the reagent's fetch
+      # answered, so it is the reagent's result, and the run completes.
       _ = due!(schedule)
       send(pid, {:fire, schedule.id})
 
-      wait_until(fn -> Enum.any?(occurrences(ctx, schedule), &(&1.state == "failed")) end, 30_000)
-      [%{execution_id: second}] = Enum.filter(occurrences(ctx, schedule), &(&1.state == "failed"))
+      wait_until(fn -> length(occurrences(ctx, schedule)) == 2 end, 30_000)
 
-      assert %{"error" => %{"type" => "grant_expired", "message" => message}} =
-               scheduled_answer(second)
+      wait_until(
+        fn -> Enum.all?(occurrences(ctx, schedule), &(&1.state == "completed")) end,
+        30_000
+      )
+
+      [%{execution_id: second}] =
+        Enum.reject(occurrences(ctx, schedule), &(&1.execution_id == first))
+
+      assert %{
+               "results" => [
+                 %{"err" => %{"refused" => %{"kind" => "grant_expired", "message" => message}}}
+               ]
+             } = scheduled_answer(second)
 
       assert message == Prima.Refusal.message(:grant_expired)
       refute_received {:upstream, _sent}

@@ -32,6 +32,7 @@ defmodule Arca.QuestionsOverlapTest do
   defp standing(effect) do
     %{
       publisher: "acme",
+      kind: "r",
       name: "tables",
       action: "delete_table",
       declaration_digest: String.duplicate("a", 64),
@@ -99,6 +100,6 @@ defmodule Arca.QuestionsOverlapTest do
     # The later deny stands alone: it replaced the allow for any caller and
     # deleted the allow for a single caller.
     assert {:ok, [^deny]} =
-             unboxed(fn -> Questions.standing(actor, @person, "acme", "tables") end)
+             unboxed(fn -> Questions.standing(actor, @person, "acme", "r", "tables") end)
   end
 end

@@ -52,10 +52,10 @@ defmodule Arca.ExecutionAttemptsWriteTest do
       Arca.Execution.admit(
         %{
           id: "exec_write_#{System.unique_integer([:positive])}",
-          reference: "catalyst:local.write:0.1.0",
+          reference: "r:local.write:0.1.0",
           user_id: actor.user_id,
           athanor_id: actor.athanor_id,
-          component_type: "catalyst",
+          function: "api#run",
           input: "{}",
           origin: :programmatic
         },
@@ -337,8 +337,7 @@ defmodule Arca.ExecutionAttemptsWriteTest do
     test "a lapse between the intent and the settlement is uncertain", test do
       io = fn ->
         lease = attempt_row(test).lease_until
-        assert {:ok, ran} = ExecutionAttempts.lapse(test.attempt, lease, Arca.Test.Actor.stored())
-        assert is_integer(ran)
+        assert {:ok, 1} = ExecutionAttempts.lapse(test.attempt, lease, Arca.Test.Actor.stored())
         put(test).()
       end
 

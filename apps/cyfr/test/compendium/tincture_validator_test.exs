@@ -56,36 +56,12 @@ defmodule Compendium.TinctureValidatorTest do
       assert {:error, "invalid manifest JSON:" <> _} = TinctureValidator.validate(dir)
     end
 
-    test "returns error for wrong type", %{base: base} do
-      dir = Path.join(base, "wrong-type")
-      File.mkdir_p!(dir)
-
-      manifest = %{"name" => "test", "type" => "catalyst", "version" => "1.0.0"}
-      File.write!(Path.join(dir, "cyfr-manifest.json"), Jason.encode!(manifest))
-      File.write!(Path.join(dir, "index.html"), "<html></html>")
-
-      assert {:error, "expected type 'tincture', got 'catalyst'"} =
-               TinctureValidator.validate(dir)
-    end
-
-    test "returns error for missing type field", %{base: base} do
-      dir = Path.join(base, "no-type")
-      File.mkdir_p!(dir)
-
-      manifest = %{"name" => "test", "version" => "1.0.0"}
-      File.write!(Path.join(dir, "cyfr-manifest.json"), Jason.encode!(manifest))
-      File.write!(Path.join(dir, "index.html"), "<html></html>")
-
-      assert {:error, "manifest missing 'type' field"} = TinctureValidator.validate(dir)
-    end
-
     test "returns error for missing entry file", %{base: base} do
       dir = Path.join(base, "no-entry")
       File.mkdir_p!(dir)
 
       manifest = %{
         "name" => "test",
-        "type" => "tincture",
         "version" => "1.0.0",
         "tincture" => %{"entry" => "app.html"}
       }
@@ -101,7 +77,6 @@ defmodule Compendium.TinctureValidatorTest do
 
       manifest = %{
         "name" => "test",
-        "type" => "tincture",
         "version" => "1.0.0",
         "tincture" => %{"entry" => "../etc/passwd"}
       }
@@ -117,7 +92,6 @@ defmodule Compendium.TinctureValidatorTest do
 
       manifest = %{
         "name" => "test",
-        "type" => "tincture",
         "version" => "1.0.0",
         "tincture" => %{"entry" => "/etc/passwd"}
       }
@@ -175,11 +149,9 @@ defmodule Compendium.TinctureValidatorTest do
 
     manifest = %{
       "name" => "test-tincture",
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
-      "tincture" => %{"entry" => "index.html", "icon" => "palette"},
-      "schema" => %{"tables" => %{}, "queries" => %{}}
+      "tincture" => %{"entry" => "index.html", "icon" => "palette"}
     }
 
     File.write!(Path.join(dir, "cyfr-manifest.json"), Jason.encode!(manifest))
@@ -196,7 +168,7 @@ defmodule Compendium.TinctureValidatorTest do
 
       manifest =
         Map.merge(
-          %{"name" => name, "type" => "tincture", "version" => "1.0.0", "publisher" => "local"},
+          %{"name" => name, "version" => "1.0.0", "publisher" => "local"},
           manifest_extra
         )
 
@@ -251,7 +223,7 @@ defmodule Compendium.TinctureValidatorTest do
     test "the readme, the source tree, dotfiles and the manifest are not served files",
          %{base: base} do
       dir =
-        write_tree(base, "carried", %{"schema" => %{}}, [
+        write_tree(base, "carried", %{}, [
           {"index.html", "<html></html>"},
           {"README.md", "# readme"},
           {"src/lib.ts", "export {}"},
@@ -360,7 +332,7 @@ defmodule Compendium.TinctureValidatorCeilingTest do
 
     File.write!(
       Path.join(dir, "cyfr-manifest.json"),
-      Jason.encode!(%{"name" => "big", "type" => "tincture", "version" => "1.0.0"})
+      Jason.encode!(%{"name" => "big", "version" => "1.0.0"})
     )
 
     File.write!(Path.join(dir, "index.html"), "<html></html>")

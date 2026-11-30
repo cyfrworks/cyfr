@@ -1066,7 +1066,7 @@ defmodule Emissary.External.Provider do
   and its settings: the folder (a kept program's is the row's own,
   `"new"` until it is made; a scratch program's is `"scratch"`), the
   hosts, and the disk bound; and beside it the mark. A change to a stored
-  row also names `grants`, the components whose grant stands on the row
+  row also names `grants`, the entries whose grant stands on the row
   and asks again (`Sanctum.Mount.granted_to/2`), `nil` for an add of a
   new row. A program made a tool server elsewhere names `becomes`, the row
   it becomes: its address and each header by its name with the entry it

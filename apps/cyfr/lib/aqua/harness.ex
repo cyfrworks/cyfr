@@ -4,7 +4,7 @@
 defmodule Aqua.Harness do
   @moduledoc """
   The boundary between the thread engine (`Aqua.Loop`) and what answers a
-  turn: a model through a catalyst (`Aqua.Harness.Api`), or a program
+  turn: a model through a brain reagent (`Aqua.Harness.Api`), or a program
   (`Aqua.Harness.Program`). Every turn but one a page's call opened has
   one, and the engine never asks which it holds.
   The engine keeps the fence, the intake, the reading of rows, every
@@ -64,10 +64,9 @@ defmodule Aqua.Harness do
   built (`spec`) and as the loop holds it (the fence the loop acquired),
   the step that admitted the harness's start or nil before it, the
   member's title and what the work runs with, the tools it is handed (an
-  ask is decided only if it names one of them), `active_ms`, which reads
-  the turn's active time, and `history`, the turn's rows a predicate keeps
-  with the rows handed over beside them, joined to the turn in one join
-  and with their reading (`Aqua.Reader.join/5`).
+  ask is decided only if it names one of them), and `history`, the turn's
+  rows a predicate keeps with the rows handed over beside them, joined to
+  the turn in one join and with their reading (`Aqua.Reader.join/5`).
   """
   @type work :: %{
           required(:ctx) => Sanctum.Context.t(),
@@ -76,7 +75,6 @@ defmodule Aqua.Harness do
           required(:spec) => Turn.t(),
           required(:admitted) => map() | nil,
           required(:tools) => [map()],
-          required(:active_ms) => (-> non_neg_integer()),
           required(:history) => ((map() -> boolean()), [map()] -> {:ok, map()} | {:error, term()}),
           optional(atom()) => term()
         }
@@ -109,7 +107,7 @@ defmodule Aqua.Harness do
   @doc """
   The harness of a turn, the one place that picks it from the turn's pin:
   a program row's turn is the program's, and every other turn's is the
-  model's through its catalyst (`Aqua.Harness.Api`). A test build may
+  model's through its brain reagent (`Aqua.Harness.Api`). A test build may
   stand a harness of its own in for the program's
   (`Prima.TestSeam.value/2`), to show that the engine holds for a harness
   it does not know.

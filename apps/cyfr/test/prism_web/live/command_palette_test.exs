@@ -24,24 +24,19 @@ defmodule PrismWeb.CommandPaletteTest do
     :ok
   end
 
-  test "an installed component is offered by its reference, not as a blank row",
+  test "an installed entry is offered by its reference, not as a blank row",
        %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
 
-    # The developer's lookups, components among them, are offered in dev.
+    # The developer's lookups, entries among them, are offered in dev.
     {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
     {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "dev"})
     athanor = seated_athanor()
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
-    {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-        name: "palette-probe",
-        version: "0.1.0",
-        type: "catalyst",
-        description: "Test catalyst"
-      })
+    entry_row!(ctx, "palette-probe", DateTime.utc_now() |> DateTime.truncate(:microsecond))
+    acknowledged!(ctx)
 
     {view, _html} = mount_athanor(conn, "/settings")
 
@@ -50,12 +45,17 @@ defmodule PrismWeb.CommandPaletteTest do
       |> with_target("#command-palette")
       |> render_click("toggle", %{})
 
-    assert html =~ "catalyst:local.palette-probe:0.1.0"
-    assert has_element?(view, ~s(#command-palette [phx-value-to*="palette-probe"]))
-    assert has_element?(view, ~s(#command-palette input[placeholder^="Search pages, components"]))
+    assert html =~ "r:local.palette-probe:0.1.0"
+
+    assert has_element?(
+             view,
+             ~s(#command-palette [phx-value-to="/compendium/r:local.palette-probe:0.1.0"])
+           )
+
+    assert has_element?(view, ~s(#command-palette input[placeholder^="Search pages, entries"]))
   end
 
-  test "Search's own line names what the lite view searches, and no component", %{conn: conn} do
+  test "Search's own line names what the lite view searches, and no entry", %{conn: conn} do
     conn = log_in_user(conn, test_user())
     seated_athanor()
 
@@ -77,13 +77,12 @@ defmodule PrismWeb.CommandPaletteTest do
 
     manifest = %{
       "name" => "palette-app",
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => %{"entry" => "index.html"}
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", "palette-app", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "palette-app", "1.0.0",
       manifest: manifest,
       files: [{"index.html", "<!doctype html><title>palette-app</title>"}]
     )
@@ -108,10 +107,9 @@ defmodule PrismWeb.CommandPaletteTest do
     athanor = seated_athanor()
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", "palette-word", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "palette-word", "1.0.0",
       manifest: %{
         "name" => "palette-word",
-        "type" => "tincture",
         "version" => "1.0.0",
         "publisher" => "local",
         "tincture" => %{"entry" => "index.html"}
@@ -145,10 +143,9 @@ defmodule PrismWeb.CommandPaletteTest do
     athanor = seated_athanor()
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", "palette-bird", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "palette-bird", "1.0.0",
       manifest: %{
         "name" => "palette-bird",
-        "type" => "tincture",
         "version" => "1.0.0",
         "publisher" => "local",
         "description" => "A game of a small bird flying between pipes",
@@ -157,10 +154,9 @@ defmodule PrismWeb.CommandPaletteTest do
       files: [{"index.html", "<!doctype html><title>palette-bird</title>"}]
     )
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", "api-kit", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "api-kit", "1.0.0",
       manifest: %{
         "name" => "api-kit",
-        "type" => "tincture",
         "version" => "1.0.0",
         "publisher" => "local",
         "tincture" => %{"entry" => "index.html"}
@@ -213,10 +209,9 @@ defmodule PrismWeb.CommandPaletteTest do
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
     for publisher <- ["local", "acme"] do
-      Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", publisher, "twin-dash", "1.0.0",
+      Arca.Test.UnitFixtures.tenant_component!(ctx, "t", publisher, "twin-dash", "1.0.0",
         manifest: %{
           "name" => "twin-dash",
-          "type" => "tincture",
           "version" => "1.0.0",
           "publisher" => publisher,
           "tincture" => %{"entry" => "index.html"}
@@ -240,15 +235,15 @@ defmodule PrismWeb.CommandPaletteTest do
     end
   end
 
-  # A component row as the registry writes one, `inserted_at` naming how new
+  # An entry row as the registry writes one, `inserted_at` naming how new
   # it is.
-  defp component_row!(ctx, name, inserted_at, description \\ nil, type \\ "catalyst") do
+  defp entry_row!(ctx, name, inserted_at, description \\ nil, kind \\ "r") do
     {:ok, _} =
       Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}",
         name: name,
         version: "0.1.0",
-        component_type: type,
+        kind: kind,
         description: description || name,
         tags: "[]",
         digest: "sha256:" <> Base.encode16(:crypto.hash(:sha256, name), case: :lower),
@@ -265,7 +260,20 @@ defmodule PrismWeb.CommandPaletteTest do
       })
   end
 
-  test "an installed component is found by its name past every listing's bound",
+  # The rows these tests write are the registry's: the root's projection is
+  # told it holds them, so a read derives nothing over them.
+  defp acknowledged!(ctx) do
+    actor = Sanctum.Context.actor(ctx)
+    projection = hd(Prima.ComponentPath.base_prefix())
+    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, projection)
+
+    {:ok, :acknowledged} =
+      Arca.StorageProjectionChanges.replace(actor, projection, token, fn -> :acknowledged end)
+
+    :ok
+  end
+
+  test "an installed entry is found by its name past every listing's bound",
        %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
@@ -276,27 +284,23 @@ defmodule PrismWeb.CommandPaletteTest do
 
     # `http` first, and the 1,000 a list answers at most newer than it.
     start = DateTime.utc_now() |> DateTime.add(-3_600) |> DateTime.truncate(:microsecond)
-    component_row!(ctx, "http", start)
-    component_row!(ctx, "fetcher", DateTime.add(start, 1), "Fetches pages, v1.2 and later")
-    for n <- 1..1_000, do: component_row!(ctx, "newer-#{n}", DateTime.add(start, n + 1))
+    entry_row!(ctx, "http", start)
+    entry_row!(ctx, "fetcher", DateTime.add(start, 1), "Fetches pages, v1.2 and later")
+    for n <- 1..1_000, do: entry_row!(ctx, "newer-#{n}", DateTime.add(start, n + 1))
 
-    actor = Sanctum.Context.actor(ctx)
-    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "components")
-
-    {:ok, :acknowledged} =
-      Arca.StorageProjectionChanges.replace(actor, "components", token, fn -> :acknowledged end)
+    acknowledged!(ctx)
 
     {view, _html} = mount_athanor(conn, "/settings")
     view |> with_target("#command-palette") |> render_click("toggle", %{})
 
     # By its plain name, by a kind and publisher before the start of its
     # name, and by the whole label it is shown by.
-    for typed <- ["http", "catalyst:local.ht", "catalyst:local.http:0.1.0"] do
+    for typed <- ["http", "r:local.ht", "r:local.http:0.1.0"] do
       view |> element("#command-palette input") |> render_keyup(%{"value" => typed})
 
       assert has_element?(
                view,
-               ~s(#command-palette [phx-value-to="/components/catalyst:local.http:0.1.0"])
+               ~s(#command-palette [phx-value-to="/compendium/r:local.http:0.1.0"])
              ),
              typed
 
@@ -309,15 +313,15 @@ defmodule PrismWeb.CommandPaletteTest do
 
     assert has_element?(
              view,
-             ~s(#command-palette [phx-value-to="/components/catalyst:local.fetcher:0.1.0"])
+             ~s(#command-palette [phx-value-to="/compendium/r:local.fetcher:0.1.0"])
            )
 
     # A reference of another kind finds nothing of this one.
-    view |> element("#command-palette input") |> render_keyup(%{"value" => "reagent:local.http"})
-    refute has_element?(view, ~s(#command-palette [phx-value-to*="catalyst:local.http"]))
+    view |> element("#command-palette input") |> render_keyup(%{"value" => "t:local.http"})
+    refute has_element?(view, ~s(#command-palette [phx-value-to*="r:local.http"]))
   end
 
-  test "an installed component's row in Dev mode names each kind by its own word",
+  test "an installed entry's row in Dev mode names each kind by its own word",
        %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
@@ -327,24 +331,21 @@ defmodule PrismWeb.CommandPaletteTest do
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
     at = DateTime.utc_now() |> DateTime.truncate(:microsecond)
-    component_row!(ctx, "hinted-app", at, nil, "tincture")
-    component_row!(ctx, "hinted-cat", DateTime.add(at, 1))
+    entry_row!(ctx, "hinted-app", at, nil, "t")
+    entry_row!(ctx, "hinted-tool", DateTime.add(at, 1))
 
-    actor = Sanctum.Context.actor(ctx)
-    {:ok, token} = Arca.StorageProjectionChanges.snapshot(actor, "components")
-
-    {:ok, :acknowledged} =
-      Arca.StorageProjectionChanges.replace(actor, "components", token, fn -> :acknowledged end)
+    acknowledged!(ctx)
 
     {view, _html} = mount_athanor(conn, "/settings")
     view |> with_target("#command-palette") |> render_click("toggle", %{})
     view |> element("#command-palette input") |> render_keyup(%{"value" => "hinted"})
 
-    app = ~s(#command-palette [phx-value-to="/components/tincture:local.hinted-app:0.1.0"])
-    cat = ~s(#command-palette [phx-value-to="/components/catalyst:local.hinted-cat:0.1.0"])
+    app = ~s(#command-palette [phx-value-to="/compendium/t:local.hinted-app:0.1.0"])
+    tool = ~s(#command-palette [phx-value-to="/compendium/r:local.hinted-tool:0.1.0"])
     assert view |> element(app) |> render() =~ ~r{>\s*tincture\s*</span>}
     refute view |> element(app) |> render() =~ ~r{>\s*app\s*</span>}
-    assert view |> element(cat) |> render() =~ ~r{>\s*catalyst\s*</span>}
+    assert view |> element(tool) |> render() =~ ~r{>\s*reagent\s*</span>}
+    assert view |> element(tool) |> render() =~ ~r{>\s*Entry\s*</span>}
   end
 
   test "a desktop is offered as the chooser of desktops, by the shell's key", %{conn: conn} do
@@ -355,13 +356,12 @@ defmodule PrismWeb.CommandPaletteTest do
 
     manifest = %{
       "name" => "palette-desk",
-      "type" => "tincture",
       "version" => "1.0.0",
       "publisher" => "local",
       "tincture" => %{"entry" => "index.html", "desktop" => %{}}
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "tincture", "local", "palette-desk", "1.0.0",
+    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "palette-desk", "1.0.0",
       manifest: manifest,
       files: [{"index.html", "<!doctype html><title>palette-desk</title>"}]
     )

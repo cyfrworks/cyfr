@@ -12,7 +12,7 @@ defmodule PrismWeb.Ops do
 
   ## Mutation scope
 
-  Component, execution, schedule, credential, webhook, connection,
+  Entry, execution, schedule, credential, webhook, connection,
   admission and chat changes, a message's attachments among them, use the
   operation catalog and its authorization gate.
 
@@ -180,6 +180,47 @@ defmodule PrismWeb.Ops do
   def error_message(reason)
   def error_message(:no_context), do: "Not signed in."
   def error_message(reason), do: Sanctum.Refusals.render(reason)
+
+  @doc """
+  The call document a page's form names: `function`, and `text`, the
+  arguments as the person wrote them, a JSON object keyed by parameter
+  name, or nothing for none. The text is read strictly, as text first
+  entering CYFR (`Prima.Json.decode_strict!/1`), then held to the call
+  document's grammar (`Prima.Call.new/2`). Answers `{:ok, call}` or
+  `{:error, sentence}`: text that is not JSON, a member repeated in any
+  object (named by its path), anything but an object, or a function that
+  is not a canonical name.
+  """
+  @spec read_call(term(), String.t()) :: {:ok, Prima.Call.t()} | {:error, String.t()}
+  def read_call(function, text) when is_binary(text) do
+    with {:ok, args} <- read_args(String.trim(text)) do
+      case Prima.Call.new(function, args) do
+        {:ok, call} -> {:ok, call}
+        {:error, :function} -> {:error, "Choose one of the reagent's functions to run."}
+      end
+    end
+  end
+
+  defp read_args(""), do: {:ok, %{}}
+
+  defp read_args(text) do
+    case Prima.Json.decode_strict!(text) do
+      %{} = object ->
+        {:ok, object}
+
+      _other ->
+        {:error,
+         "The arguments must be a JSON object keyed by parameter name, " <>
+           "such as {\"city\": \"Lisbon\"}."}
+    end
+  rescue
+    Jason.DecodeError ->
+      {:error, "The arguments are not valid JSON."}
+
+    # `Prima.Json` names the repeat and its path: "repeated member at /city".
+    error in ArgumentError ->
+      {:error, "The arguments have a #{error.message}: write each member once."}
+  end
 
   defp normalize_tool_call(tool_name, args) do
     case String.split(tool_name, "/", parts: 2) do

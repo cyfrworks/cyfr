@@ -28,7 +28,7 @@ defmodule Compendium.ReleaseDigestTest do
       described =
         Map.merge(base, %{
           "description" => "A different description",
-          "schema" => %{"input" => %{}},
+          "license" => "Apache-2.0",
           "examples" => [%{"name" => "one"}],
           "tags" => ["x"],
           "name" => "thing",
@@ -40,7 +40,7 @@ defmodule Compendium.ReleaseDigestTest do
 
     test "every security block changes the identity" do
       blocks = %{
-        "dependencies" => %{"static" => [%{"ref" => "catalyst:local.http"}]},
+        "dependencies" => %{"static" => [%{"ref" => "r:local.http"}]},
         "needs" => %{
           "api_key" => %{
             "type" => "api_key:anthropic.com",
@@ -117,7 +117,7 @@ defmodule Compendium.ReleaseDigestTest do
 
   describe "bundled and vendored manifests" do
     @manifests Prima.Test.SourceTree.files!(
-                 Path.join([__DIR__, "../../../../seed/components/**/cyfr-manifest.json"])
+                 Path.join([__DIR__, "../../../../seed/entries/**/cyfr-manifest.json"])
                )
 
     test "every checked-in manifest yields a release digest" do

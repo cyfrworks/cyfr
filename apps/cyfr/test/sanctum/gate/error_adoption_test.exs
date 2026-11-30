@@ -53,13 +53,24 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
   # module path => string-returning `{:error, "…"}` sites remaining.
   # Ordered by size, which is also the order worth converting them in.
   @worklist %{
+    # The frame wire's decode sentences (`decode_request/2`,
+    # `decode_message/1`, `decode_shell_message/1`), each naming what of a
+    # page's message is malformed, rendered by the tincture data
+    # controller, the frame socket, Aqua's page calls and the shell. None
+    # is new: the scan reaches the module because the feed tool reads
+    # `Prima.TinctureWire.max_function_name_bytes/0`, the one definition of
+    # that ceiling. The number may only go down.
+    "apps/prima/lib/prima/tincture_wire.ex" => 47,
     # A malformed blob's `{:invalid_resource, node, edge, kind, message}`
     # says what is wrong with the stored resource, and nothing branches on
     # the sentence; a vault binding's scope, binding key, destination,
     # attach rule, field map, named accounts, provided configuration,
     # lender and flows each say theirs, and so does a tool server's record.
     "apps/prima/lib/prima/authority/blob.ex" => 25,
-    "apps/prima/lib/prima/component_ref.ex" => 19,
+    # The reference grammar's sentences, each naming the fix, among them
+    # the refusals of a long-form reference, of s: and of a kindless one:
+    # one grammar, one error shape.
+    "apps/prima/lib/prima/component_ref.ex" => 21,
     # An external MCP server's own faults, said to the operator: among
     # them a session id it issued that is not visible ASCII or too short
     # to keep, and a listing of more pages than the client reads. A connect
@@ -71,8 +82,10 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     "apps/cyfr/lib/opus/schedules/provider.ex" => 3,
     "apps/cyfr/lib/opus/provider.ex" => 9,
     # An upstream registry's own diagnostics, which are its words and not
-    # this vocabulary's.
-    "apps/cyfr/lib/compendium/oci/client.ex" => 10,
+    # this vocabulary's, among them a pulled reagent's WIT layer that names
+    # an unsafe path and a layer that is not a gzip or tar archive: what the
+    # registry served, which no caller branches on.
+    "apps/cyfr/lib/compendium/oci/client.ex" => 14,
     # What is wrong with a cron expression, said in the expression's own
     # terms.
     "apps/cyfr/lib/opus/schedules/cron.ex" => 10,
@@ -93,7 +106,7 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     "apps/prima/lib/prima/decision.ex" => 13,
     "apps/cyfr/lib/compendium/component.ex" => 3,
     "apps/cyfr/lib/compendium/providers/shared.ex" => 3,
-    "apps/cyfr/lib/compendium/registry.ex" => 4,
+    "apps/cyfr/lib/compendium/registry.ex" => 3,
     # The build orchestration behind `Compendium.Builds.Provider`, which
     # the scan reaches by following a tool module into what it calls.
     "apps/cyfr/lib/compendium/builds.ex" => 3,

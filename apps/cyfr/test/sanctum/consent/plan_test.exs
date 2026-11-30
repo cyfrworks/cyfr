@@ -18,8 +18,8 @@ defmodule Sanctum.Consent.PlanTest do
   alias Sanctum.Test.ConsentFixtures
 
   @wasm Cyfr.Test.Guests.wasm(:reagent)
-  @dep "reagent:local.plan-dep"
-  @source "reagent:local.plan-source"
+  @dep "r:local.plan-dep"
+  @source "r:local.plan-source"
   # The plan binds no commit digest; decoding its rows as a preview needs one.
   @placeholder_digest "sha256:" <> String.duplicate("0", 64)
 
@@ -62,13 +62,12 @@ defmodule Sanctum.Consent.PlanTest do
     manifest =
       Map.merge(manifest, %{
         "name" => name,
-        "type" => "reagent",
         "version" => version,
         "publisher" => "local"
       })
 
     {:ok, component} =
-      Arca.Test.UnitFixtures.ship_and_register!(ctx, "reagent", "local", name, version,
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, version,
         manifest: manifest,
         wasm: @wasm
       )
@@ -81,7 +80,6 @@ defmodule Sanctum.Consent.PlanTest do
   defp tincture!(ctx, name, version, declaration) do
     manifest = %{
       "name" => name,
-      "type" => "tincture",
       "version" => version,
       "publisher" => "local",
       "tincture" => Map.put(declaration, "entry", "index.html")
@@ -96,7 +94,7 @@ defmodule Sanctum.Consent.PlanTest do
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: version,
-        component_type: "tincture",
+        kind: "t",
         description: name,
         tags: "[]",
         digest: digest,
@@ -113,7 +111,7 @@ defmodule Sanctum.Consent.PlanTest do
       })
 
     Arca.Cache.delete_match(:_)
-    "tincture:local.#{name}"
+    "t:local.#{name}"
   end
 
   defp decode!(rows) do
@@ -254,16 +252,16 @@ defmodule Sanctum.Consent.PlanTest do
       })
   end
 
-  describe "what the closure's catalysts say they ask" do
+  describe "what the closure's reagents say they ask" do
     setup %{ctx: ctx} do
-      ship!(ctx, "catalyst", "plan-asker", %{"asks" => [ask("delete_table"), ask("delete_rows")]})
-      ship!(ctx, "catalyst", "plan-quiet", %{})
+      ship!(ctx, "plan-asker", %{"asks" => [ask("delete_table"), ask("delete_rows")]})
+      ship!(ctx, "plan-quiet", %{})
 
-      ship!(ctx, "formula", "plan-asking-app", %{
+      ship!(ctx, "plan-asking-app", %{
         "dependencies" => %{
           "static" => [
-            %{"ref" => "catalyst:local.plan-quiet"},
-            %{"ref" => "catalyst:local.plan-asker"}
+            %{"ref" => "r:local.plan-quiet"},
+            %{"ref" => "r:local.plan-asker"}
           ]
         }
       })
@@ -273,19 +271,18 @@ defmodule Sanctum.Consent.PlanTest do
 
     defp ask(name), do: %{"name" => name, "title" => String.replace(name, "_", " ")}
 
-    defp ship!(ctx, type, name, manifest, version \\ "1.0.0") do
+    defp ship!(ctx, name, manifest, version \\ "1.0.0") do
       manifest =
         Map.merge(manifest, %{
           "name" => name,
-          "type" => type,
           "version" => version,
           "publisher" => "local"
         })
 
       {:ok, component} =
-        Arca.Test.UnitFixtures.ship_and_register!(ctx, type, "local", name, version,
+        Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, version,
           manifest: manifest,
-          wasm: Cyfr.Test.Guests.wasm(type)
+          wasm: Cyfr.Test.Guests.wasm(:reagent)
         )
 
       component
@@ -294,75 +291,75 @@ defmodule Sanctum.Consent.PlanTest do
     defp asked(node, names),
       do: for(name <- names, do: %{node: node, name: name, title: String.replace(name, "_", " ")})
 
-    test "a catalyst's own, in its manifest's order, under its node", %{ctx: ctx} do
-      {:ok, plan} = Plan.plan(ctx, %{ref: "catalyst:local.plan-asker"})
-      assert plan.asks == asked("catalyst:local.plan-asker", ["delete_table", "delete_rows"])
+    test "a reagent's own, in its manifest's order, under its node", %{ctx: ctx} do
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.plan-asker"})
+      assert plan.asks == asked("r:local.plan-asker", ["delete_table", "delete_rows"])
     end
 
     test "a dependency's, under the dependency, and none for a node that declares none",
          %{ctx: ctx} do
-      {:ok, plan} = Plan.plan(ctx, %{ref: "formula:local.plan-asking-app"})
-      assert plan.asks == asked("catalyst:local.plan-asker", ["delete_table", "delete_rows"])
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.plan-asking-app"})
+      assert plan.asks == asked("r:local.plan-asker", ["delete_table", "delete_rows"])
 
-      {:ok, quiet} = Plan.plan(ctx, %{ref: "catalyst:local.plan-quiet"})
+      {:ok, quiet} = Plan.plan(ctx, %{ref: "r:local.plan-quiet"})
       assert quiet.asks == []
     end
 
     test "the source's own first, then each dependency's by ref, each in its manifest's order",
          %{ctx: ctx} do
-      ship!(ctx, "catalyst", "plan-ask-zeta", %{"asks" => [ask("zeta_two"), ask("zeta_one")]})
-      ship!(ctx, "catalyst", "plan-ask-beta", %{"asks" => [ask("beta_two"), ask("beta_one")]})
+      ship!(ctx, "plan-ask-zeta", %{"asks" => [ask("zeta_two"), ask("zeta_one")]})
+      ship!(ctx, "plan-ask-beta", %{"asks" => [ask("beta_two"), ask("beta_one")]})
 
-      ship!(ctx, "catalyst", "plan-ask-source", %{
+      ship!(ctx, "plan-ask-source", %{
         "asks" => [ask("source_two"), ask("source_one")],
         "dependencies" => %{
           "static" => [
-            %{"ref" => "catalyst:local.plan-ask-zeta"},
-            %{"ref" => "catalyst:local.plan-quiet"},
-            %{"ref" => "catalyst:local.plan-ask-beta"}
+            %{"ref" => "r:local.plan-ask-zeta"},
+            %{"ref" => "r:local.plan-quiet"},
+            %{"ref" => "r:local.plan-ask-beta"}
           ]
         }
       })
 
-      {:ok, plan} = Plan.plan(ctx, %{ref: "catalyst:local.plan-ask-source"})
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.plan-ask-source"})
       assert plan.unresolved == nil
 
       assert plan.asks ==
-               asked("catalyst:local.plan-ask-source", ["source_two", "source_one"]) ++
-                 asked("catalyst:local.plan-ask-beta", ["beta_two", "beta_one"]) ++
-                 asked("catalyst:local.plan-ask-zeta", ["zeta_two", "zeta_one"])
+               asked("r:local.plan-ask-source", ["source_two", "source_one"]) ++
+                 asked("r:local.plan-ask-beta", ["beta_two", "beta_one"]) ++
+                 asked("r:local.plan-ask-zeta", ["zeta_two", "zeta_one"])
     end
 
     test "a closure that does not resolve shows none, the source's own among them", %{ctx: ctx} do
-      ship!(ctx, "catalyst", "plan-ask-orphan", %{
+      ship!(ctx, "plan-ask-orphan", %{
         "asks" => [ask("delete_table")],
-        "dependencies" => %{"static" => [%{"ref" => "catalyst:local.plan-ask-absent"}]}
+        "dependencies" => %{"static" => [%{"ref" => "r:local.plan-ask-absent"}]}
       })
 
-      {:ok, plan} = Plan.plan(ctx, %{ref: "catalyst:local.plan-ask-orphan"})
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.plan-ask-orphan"})
       assert %{reason: "unresolvable_dependency"} = plan.unresolved
       assert plan.asks == []
     end
 
     test "two releases that differ only in asks have one shape, commit and release digest",
          %{ctx: ctx} do
-      quiet = ship!(ctx, "catalyst", "plan-ask-pair", %{}, "1.0.0")
+      quiet = ship!(ctx, "plan-ask-pair", %{}, "1.0.0")
 
       asking =
-        ship!(ctx, "catalyst", "plan-ask-pair", %{"asks" => [ask("delete_table")]}, "1.0.1")
+        ship!(ctx, "plan-ask-pair", %{"asks" => [ask("delete_table")]}, "1.0.1")
 
       assert quiet.release_digest == asking.release_digest
 
       [quiet_plan, asking_plan] =
         for version <- ["1.0.0", "1.0.1"] do
-          ref = "catalyst:local.plan-ask-pair:" <> version
+          ref = "r:local.plan-ask-pair:" <> version
           {:ok, plan} = Plan.plan(ctx, %{ref: ref})
           {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, %{ref: ref})
           Map.put(plan, :commit_digest, preview.commit_digest)
         end
 
       assert quiet_plan.asks == []
-      assert asking_plan.asks == asked("catalyst:local.plan-ask-pair", ["delete_table"])
+      assert asking_plan.asks == asked("r:local.plan-ask-pair", ["delete_table"])
       assert asking_plan.rows == quiet_plan.rows
       assert asking_plan.shape_digest == quiet_plan.shape_digest
       assert asking_plan.commit_digest == quiet_plan.commit_digest
@@ -372,7 +369,7 @@ defmodule Sanctum.Consent.PlanTest do
   describe "what the head holds" do
     test "a first grant has no head: no bindings of its own and no delta", %{ctx: ctx} do
       publish!(ctx, "plan-first", "1.0.0", %{})
-      {:ok, plan} = Plan.plan(ctx, %{ref: "reagent:local.plan-first"})
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.plan-first"})
       assert plan.head_bindings == []
       assert plan.shape_diff == []
       assert plan.head_narrowing == %{}
@@ -383,7 +380,7 @@ defmodule Sanctum.Consent.PlanTest do
     test "a re-grant answers the narrowing its head holds, and a method newly asked for " <>
            "falls outside it",
          %{ctx: ctx} do
-      ref = "reagent:local.plan-narrowed"
+      ref = "r:local.plan-narrowed"
 
       ask = fn methods ->
         %{"caps" => %{"egress" => %{"domains" => ["api.narrowed.example"], "methods" => methods}}}
@@ -421,7 +418,7 @@ defmodule Sanctum.Consent.PlanTest do
     # unknown: planned as none, a re-grant would open wider than its head.
     test "a stored policy that cannot be read refuses the plan as the damaged profile it is",
          %{ctx: ctx} do
-      ref = "reagent:local.plan-unread-policy"
+      ref = "r:local.plan-unread-policy"
       publish!(ctx, "plan-unread-policy", "1.0.0", %{})
       commit!(ctx, ref, %{})
       {:ok, [%{id: profile_id}]} = Sanctum.Consent.profiles(ctx, ref)
@@ -453,7 +450,7 @@ defmodule Sanctum.Consent.PlanTest do
     test "a stored policy that fails its digest or does not parse refuses the plan as the " <>
            "damaged profile it is",
          %{ctx: ctx} do
-      ref = "reagent:local.plan-damaged-head"
+      ref = "r:local.plan-damaged-head"
 
       publish!(ctx, "plan-damaged-head", "1.0.0", %{
         "caps" => %{
@@ -521,7 +518,7 @@ defmodule Sanctum.Consent.PlanTest do
     test "a rate limit re-grants as the overlap of the head's and the ask's, no wider than " <>
            "either",
          %{ctx: ctx} do
-      ref = "reagent:local.plan-rate"
+      ref = "r:local.plan-rate"
 
       ask = fn rate ->
         %{
@@ -577,8 +574,8 @@ defmodule Sanctum.Consent.PlanTest do
     # dropped.
     test "a dependency added, asking more, or dropped opens no wider and is listed under its node",
          %{ctx: ctx} do
-      dep = "reagent:local.plan-added-dep"
-      ref = "reagent:local.plan-adding"
+      dep = "r:local.plan-added-dep"
+      ref = "r:local.plan-adding"
 
       dep_ask = fn methods ->
         %{
@@ -716,7 +713,7 @@ defmodule Sanctum.Consent.PlanTest do
     # revision of another.
     test "a head damaged at any point of a plan answers as its one read found it",
          %{ctx: ctx} do
-      ref = "reagent:local.plan-racing"
+      ref = "r:local.plan-racing"
 
       publish!(ctx, "plan-racing", "1.0.0", %{
         "caps" => %{"egress" => %{"domains" => ["api.racing.example"], "methods" => ~w(GET POST)}}
@@ -768,7 +765,7 @@ defmodule Sanctum.Consent.PlanTest do
 
     test "a re-grant names what changed against the head as the person narrowed it",
          %{ctx: ctx} do
-      ref = "reagent:local.plan-head"
+      ref = "r:local.plan-head"
       ask = fn domains -> %{"caps" => %{"egress" => %{"domains" => domains}}} end
       publish!(ctx, "plan-head", "1.0.0", ask.(["a.example", "b.example"]))
 
@@ -792,7 +789,7 @@ defmodule Sanctum.Consent.PlanTest do
 
     test "a sub-folder picked inside a folder still asked for is not reported as dropped",
          %{ctx: ctx} do
-      ref = "reagent:local.plan-picked"
+      ref = "r:local.plan-picked"
 
       ask = fn domains ->
         %{
@@ -884,7 +881,7 @@ defmodule Sanctum.Consent.PlanTest do
   end
 
   describe "OAuth candidates and the needs they meet" do
-    @mail_ref "reagent:local.plan-mail"
+    @mail_ref "r:local.plan-mail"
 
     setup %{ctx: ctx} do
       publish!(ctx, "plan-mail", "1.0.0", %{
@@ -961,7 +958,7 @@ defmodule Sanctum.Consent.PlanTest do
   end
 
   describe "each need's choice" do
-    @keyed "reagent:local.plan-keyed"
+    @keyed "r:local.plan-keyed"
     @attach %{"in" => "header", "name" => "Authorization", "template" => "Bearer {value}"}
     @inference ~s({"hosts":["api.openai.com"],"methods":["POST"],"paths":["/v1/"],"scheme":"https"})
     @anthropic_inference ~s({"hosts":["api.anthropic.com"],"methods":["POST"],"paths":["/v1/"],"scheme":"https"})
@@ -1135,7 +1132,7 @@ defmodule Sanctum.Consent.PlanTest do
         "caps" => %{"egress" => %{"domains" => hosts}}
       })
 
-      ref = "reagent:local.plan-two-hosts"
+      ref = "r:local.plan-two-hosts"
       own!(ctx, "openai.com")
       shared!(shares)
 
@@ -1202,8 +1199,8 @@ defmodule Sanctum.Consent.PlanTest do
       publish!(ctx, "plan-v1", "1.0.0", keyed_manifest(keyed_need(%{"paths" => ["/v1/chat"]})))
       publish!(ctx, "plan-v2", "1.0.0", keyed_manifest(keyed_need(%{"paths" => ["/v2/chat"]})))
 
-      {_plan, v1} = need_row!(ctx, "reagent:local.plan-v1", "api_key")
-      {_plan, v2} = need_row!(ctx, "reagent:local.plan-v2", "api_key")
+      {_plan, v1} = need_row!(ctx, "r:local.plan-v1", "api_key")
+      {_plan, v2} = need_row!(ctx, "r:local.plan-v2", "api_key")
       assert [%{share_id: ^id}] = v1.candidates
       assert v2.candidates == []
     end
@@ -1247,7 +1244,7 @@ defmodule Sanctum.Consent.PlanTest do
       # A need CYFR attaches takes the attach-only entry, and so holds
       # nothing back.
       publish!(ctx, "plan-attached", "1.0.0", keyed_manifest())
-      {_plan, row} = need_row!(ctx, "reagent:local.plan-attached", "api_key")
+      {_plan, row} = need_row!(ctx, "r:local.plan-attached", "api_key")
       assert length(row.candidates) == 3
       assert row.attach_only_held == false
     end
@@ -1258,15 +1255,15 @@ defmodule Sanctum.Consent.PlanTest do
       publish!(ctx, "plan-offer-dep", "1.0.0", keyed_manifest())
 
       publish!(ctx, "plan-offer-app", "1.0.0", %{
-        "dependencies" => %{"static" => [%{"ref" => "reagent:local.plan-offer-dep"}]}
+        "dependencies" => %{"static" => [%{"ref" => "r:local.plan-offer-dep"}]}
       })
 
       unlabelled = own!(ctx, "")
       _elsewhere = own!(ctx, "openai.com", %{destination: %{"hosts" => ["api.anthropic.com"]}})
       offered = shared!(shares, %{provider_hint: "anthropic.com"})
 
-      {:ok, plan} = Plan.plan(ctx, %{ref: "reagent:local.plan-offer-app"})
-      assert [%{dep: "reagent:local.plan-offer-dep", needs: [need]}] = plan.dependency_needs
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.plan-offer-app"})
+      assert [%{dep: "r:local.plan-offer-dep", needs: [need]}] = plan.dependency_needs
 
       assert Enum.map(need.candidates, &{&1[:entry_id] || &1[:share_id], &1.fit}) == [
                {unlabelled.id, "exact"},
@@ -1323,7 +1320,7 @@ defmodule Sanctum.Consent.PlanTest do
       half = disclosed.(%{"KEY" => "k"})
       solo = disclosed.(%{"API key" => "k"})
 
-      {_plan, row} = need_row!(ctx, "reagent:local.plan-paired", "pair")
+      {_plan, row} = need_row!(ctx, "r:local.plan-paired", "pair")
       by_id = Map.new(row.candidates, &{&1.entry_id, &1.fields})
 
       assert by_id == %{
@@ -1379,9 +1376,7 @@ defmodule Sanctum.Consent.PlanTest do
       publish!(ctx, "plan-keyed", "1.0.0", keyed_manifest(Map.delete(keyed_need(), "attach")))
 
       # The release ships a newer version the athanor has not pulled.
-      Arca.Test.UnitFixtures.seed_component!("reagent", "local", "plan-keyed", "1.1.0",
-        wasm: @wasm
-      )
+      Arca.Test.UnitFixtures.seed_component!("r", "local", "plan-keyed", "1.1.0", wasm: @wasm)
 
       own!(ctx, "openai.com")
       shared!(shares)
@@ -1394,7 +1389,7 @@ defmodule Sanctum.Consent.PlanTest do
 
       assert Enum.filter(plan.warnings, &(&1 =~ "The api_key credential")) == [
                "The api_key credential needs a disclosed API key for api.openai.com: the " <>
-                 "component reads the value itself, and the vault has no disclosed one yet, " <>
+                 "reagent reads the value itself, and the vault has no disclosed one yet, " <>
                  "or update to version 1.1.0, which the release ships."
              ]
 
@@ -1431,8 +1426,8 @@ defmodule Sanctum.Consent.PlanTest do
 
       provides = fn needs ->
         %{
-          "dependencies" => %{"static" => [%{"ref" => "reagent:local.plan-db"}]},
-          "provides" => %{"reagent:local.plan-db" => needs}
+          "dependencies" => %{"static" => [%{"ref" => "r:local.plan-db"}]},
+          "provides" => %{"r:local.plan-db" => needs}
         }
       end
 
@@ -1442,9 +1437,9 @@ defmodule Sanctum.Consent.PlanTest do
       }
 
       publish!(ctx, "plan-app", "1.0.0", provides.(%{"database" => entry}))
-      {:ok, plan} = Plan.plan(ctx, %{ref: "reagent:local.plan-app"})
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.plan-app"})
 
-      assert [%{dep: "reagent:local.plan-db", needs: needs}] = plan.dependency_needs
+      assert [%{dep: "r:local.plan-db", needs: needs}] = plan.dependency_needs
       database = Enum.find(needs, &(&1.need == "database"))
       signing = Enum.find(needs, &(&1.need == "signing"))
 
@@ -1457,7 +1452,7 @@ defmodule Sanctum.Consent.PlanTest do
       # A need the dependency does not declare, or declares disclose-only,
       # is provided nothing: said, and left to its candidates.
       publish!(ctx, "plan-app", "1.1.0", provides.(%{"signing" => entry, "absent" => entry}))
-      {:ok, plan} = Plan.plan(ctx, %{ref: "reagent:local.plan-app"})
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.plan-app"})
       [%{needs: needs}] = plan.dependency_needs
       assert Enum.find(needs, &(&1.need == "signing")).source == nil
 
@@ -1471,8 +1466,8 @@ defmodule Sanctum.Consent.PlanTest do
   end
 
   describe "what a surface prefills, the head's bindings and what a lender lends" do
-    @prefill_app "reagent:local.plan-prefill-app"
-    @prefill_dep "reagent:local.plan-prefill-dep"
+    @prefill_app "r:local.plan-prefill-app"
+    @prefill_dep "r:local.plan-prefill-dep"
     @bearer %{"in" => "header", "name" => "Authorization", "template" => "Bearer {value}"}
 
     defp prefill_closure!(ctx) do
@@ -1538,7 +1533,7 @@ defmodule Sanctum.Consent.PlanTest do
       # A manifest declaring no needs has the slot the component reads
       # itself, which names no kind or provider and declares nothing.
       publish!(ctx, "plan-prefill-none", "1.0.0", %{})
-      {:ok, plan} = Plan.plan(ctx, %{ref: "reagent:local.plan-prefill-none"})
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.plan-prefill-none"})
       assert [slot] = plan.needs
       assert %{need: "@ingress", hosts: nil, paths: nil, disclose: false} = slot
       refute Map.has_key?(slot, :kind)
@@ -1548,7 +1543,7 @@ defmodule Sanctum.Consent.PlanTest do
     test "the head's bindings name each key, what it binds, its lifetime and whether a root " <>
            "consumed its once",
          %{ctx: ctx} do
-      ref = "reagent:local.plan-keyed"
+      ref = "r:local.plan-keyed"
 
       publish!(ctx, "plan-keyed", "1.0.0", keyed_manifest(keyed_need(%{"attach" => @bearer})))
 
@@ -1636,7 +1631,7 @@ defmodule Sanctum.Consent.PlanTest do
       @tag projection: projection
       test "a head whose named account's projection is #{projection} is refused as damaged",
            %{ctx: ctx, projection: projection} do
-        ref = "reagent:local.plan-keyed"
+        ref = "r:local.plan-keyed"
         publish!(ctx, "plan-keyed", "1.0.0", keyed_manifest())
 
         {:ok, entry} =
@@ -1687,7 +1682,7 @@ defmodule Sanctum.Consent.PlanTest do
     end
 
     test "head bindings carry the map the head holds", %{ctx: ctx} do
-      ref = "reagent:local.plan-keyed"
+      ref = "r:local.plan-keyed"
       publish!(ctx, "plan-keyed", "1.0.0", keyed_manifest())
 
       # Two fields, neither the need's: the person chose each map, and the
@@ -1753,7 +1748,7 @@ defmodule Sanctum.Consent.PlanTest do
     test "a head binding of a share names that share, and an edge a lending profile fills " <>
            "names the profile's label, never an entry",
          %{ctx: ctx} do
-      ref = "reagent:local.plan-head-offered"
+      ref = "r:local.plan-head-offered"
       # A share is bound in the person's own athanor.
       shares = traders!()
       person = shares.alice.ctx
@@ -1778,8 +1773,8 @@ defmodule Sanctum.Consent.PlanTest do
                }
              ]
 
-      dep = "reagent:local.plan-head-lend-dep"
-      app = "reagent:local.plan-head-lend-app"
+      dep = "r:local.plan-head-lend-dep"
+      app = "r:local.plan-head-lend-app"
       publish!(ctx, "plan-head-lend-dep", "1.0.0", keyed_manifest())
 
       publish!(ctx, "plan-head-lend-app", "1.0.0", %{
@@ -1822,16 +1817,16 @@ defmodule Sanctum.Consent.PlanTest do
       })
 
       publish!(ctx, "plan-lend-app", "1.0.0", %{
-        "dependencies" => %{"static" => [%{"ref" => "reagent:local.plan-lend-dep"}]}
+        "dependencies" => %{"static" => [%{"ref" => "r:local.plan-lend-dep"}]}
       })
 
       mail = oauth_entry!(ctx, ["gmail.readonly"])
 
-      commit!(ctx, "reagent:local.plan-lend-dep", %{
+      commit!(ctx, "r:local.plan-lend-dep", %{
         bindings: [%{need: "mail", entry_id: mail.id}]
       })
 
-      {:ok, plan} = Plan.plan(ctx, %{ref: "reagent:local.plan-lend-app"})
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.plan-lend-app"})
       assert [%{candidates: [lender]}] = plan.dependency_needs
 
       assert %{label: "default", entry_id: id, fields: %{}, scopes: ["gmail.readonly"]} = lender
@@ -1842,7 +1837,7 @@ defmodule Sanctum.Consent.PlanTest do
       publish!(ctx, "plan-lend-key", "1.0.0", keyed_manifest(keyed_need(%{"attach" => @bearer})))
 
       publish!(ctx, "plan-lend-key-app", "1.0.0", %{
-        "dependencies" => %{"static" => [%{"ref" => "reagent:local.plan-lend-key"}]}
+        "dependencies" => %{"static" => [%{"ref" => "r:local.plan-lend-key"}]}
       })
 
       {:ok, key} =
@@ -1854,11 +1849,11 @@ defmodule Sanctum.Consent.PlanTest do
           destination: %{"hosts" => ["api.openai.com"]}
         })
 
-      commit!(ctx, "reagent:local.plan-lend-key", %{
+      commit!(ctx, "r:local.plan-lend-key", %{
         bindings: [%{need: "api_key", entry_id: key.id}]
       })
 
-      {:ok, plan} = Plan.plan(ctx, %{ref: "reagent:local.plan-lend-key-app"})
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.plan-lend-key-app"})
       assert [%{candidates: [key_lender]}] = plan.dependency_needs
       assert %{fields: %{"OPENAI_API_KEY" => "API key"}, scopes: []} = key_lender
     end
@@ -1872,8 +1867,8 @@ defmodule Sanctum.Consent.PlanTest do
     # lender would tell the person to set up a key over a profile that
     # lends one. A dependency with no profile, or whose profile has no
     # head, lends nothing.
-    @lend_dep "reagent:local.plan-lend-read-dep"
-    @lend_app "reagent:local.plan-lend-read-app"
+    @lend_dep "r:local.plan-lend-read-dep"
+    @lend_app "r:local.plan-lend-read-app"
     @unreadable "A profile that lends a key here cannot be read right now — try again."
 
     defp lending_closure!(ctx) do
@@ -2250,7 +2245,7 @@ defmodule Sanctum.Consent.PlanTest do
 
   # A registered component whose stored manifest no longer decodes.
   defp damage_manifest!(name) do
-    Arca.Repo.query!("UPDATE components SET manifest = '{not json' WHERE name = '#{name}'")
+    Arca.Repo.query!("UPDATE entries SET manifest = '{not json' WHERE name = '#{name}'")
     Arca.Cache.delete_match(:_)
   end
 
@@ -2259,14 +2254,14 @@ defmodule Sanctum.Consent.PlanTest do
     # `profile.plan`: the sentence of its class, and that class in the
     # call's decision. An outage never reads as a component that is not
     # there, and none of them as an internal error.
-    @refused "reagent:local.plan-refused"
+    @refused "r:local.plan-refused"
 
     test "a component the athanor does not hold is not found", %{ctx: ctx} do
-      ref = "reagent:local.plan-never-installed"
+      ref = "r:local.plan-never-installed"
       assert Plan.plan(ctx, %{ref: ref}) == {:error, {:not_found, {:component, ref}}}
 
       {response, decision} = profile_over_mcp(ctx, %{"action" => "plan", "ref" => ref})
-      assert failed_text(response) == "Component not found: #{ref}"
+      assert failed_text(response) == "Entry not found: #{ref}"
       assert %{admission: :admitted, completion: :failed, completion_class: :not_found} = decision
     end
 
@@ -2275,7 +2270,7 @@ defmodule Sanctum.Consent.PlanTest do
       publish!(ctx, "plan-refused", "1.0.0", keyed_manifest())
 
       for {table, store} <- [
-            {"components", "Components"},
+            {"entries", "The Compendium"},
             {"profiles", "Consent profiles"},
             {"vault_entries", "Vault"},
             {"vault_defaults", "Vault"}
@@ -2347,7 +2342,7 @@ defmodule Sanctum.Consent.PlanTest do
 
       {:ok, %{revision: revision}} = Sanctum.Consent.head_consent(ctx, profile_id)
 
-      Arca.Repo.query!("ALTER TABLE components RENAME TO components_unavailable")
+      Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
       Arca.Cache.delete_match(:_)
 
       answers = [
@@ -2375,25 +2370,25 @@ defmodule Sanctum.Consent.PlanTest do
       {:error, sheet} =
         PrismWeb.Ops.call_tool(ctx, "profile/preview", %{"decisions" => %{"ref" => @refused}})
 
-      Arca.Repo.query!("ALTER TABLE components_unavailable RENAME TO components")
+      Arca.Repo.query!("ALTER TABLE entries_unavailable RENAME TO entries")
       Arca.Cache.delete_match(:_)
 
       for {verb, {response, decision}} <- answers do
-        assert failed_text(response) == "Components is unavailable — retry shortly", "#{verb}"
+        assert failed_text(response) == "The Compendium is unavailable — retry shortly", "#{verb}"
 
         assert %{admission: :admitted, completion: :failed, completion_class: :unavailable} =
                  decision,
                "#{verb}"
       end
 
-      assert sheet == {:unavailable, "Components"}
+      assert sheet == {:unavailable, "The Compendium"}
       assert {:ok, %{revision: ^revision}} = Sanctum.Consent.head_consent(ctx, profile_id)
 
-      # A component never installed keeps its answer at the preview.
+      # An entry never installed keeps its answer at the preview.
       assert Sanctum.Providers.Profile.handle(ctx, %{
                "action" => "preview",
-               "decisions" => %{"ref" => "reagent:local.plan-never-installed"}
-             }) == {:error, "component_not_found"}
+               "decisions" => %{"ref" => "r:local.plan-never-installed"}
+             }) == {:error, "entry_not_found"}
     end
 
     # A closure the store could not answer while it was walked is an
@@ -2403,8 +2398,8 @@ defmodule Sanctum.Consent.PlanTest do
     test "an outage while the closure is walked refuses the plan as the components " <>
            "unavailable, never unresolved",
          %{ctx: ctx} do
-      dep = "reagent:local.plan-unanswered-dep"
-      app = "reagent:local.plan-unanswered-app"
+      dep = "r:local.plan-unanswered-dep"
+      app = "r:local.plan-unanswered-app"
       publish!(ctx, "plan-unanswered-dep", "1.0.0", keyed_manifest())
 
       publish!(ctx, "plan-unanswered-app", "1.0.0", %{
@@ -2416,8 +2411,8 @@ defmodule Sanctum.Consent.PlanTest do
       {response, decision} = profile_over_mcp(ctx, %{"action" => "plan", "ref" => app})
       Sanctum.Consent.Components.install!(real)
 
-      assert answer == {:error, {:unavailable, "Components"}}
-      assert failed_text(response) == "Components is unavailable — retry shortly"
+      assert answer == {:error, {:unavailable, "The Compendium"}}
+      assert failed_text(response) == "The Compendium is unavailable — retry shortly"
       assert %{completion: :failed, completion_class: :unavailable} = decision
 
       # Answered, the closure resolves, and the dependency's need is named.
@@ -2433,8 +2428,8 @@ defmodule Sanctum.Consent.PlanTest do
     test "an outage while the preview, the commit or the grant resolves the closure refuses " <>
            "it as the components unavailable, and nothing is written",
          %{ctx: ctx} do
-      dep = "reagent:local.plan-verified-dep"
-      app = "reagent:local.plan-verified-app"
+      dep = "r:local.plan-verified-dep"
+      app = "r:local.plan-verified-app"
       publish!(ctx, "plan-verified-dep", "1.0.0", %{})
 
       publish!(ctx, "plan-verified-app", "1.0.0", %{
@@ -2467,14 +2462,14 @@ defmodule Sanctum.Consent.PlanTest do
       Sanctum.Consent.Components.install!(real)
 
       for {verb, {response, decision}} <- answers do
-        assert failed_text(response) == "Components is unavailable — retry shortly", "#{verb}"
+        assert failed_text(response) == "The Compendium is unavailable — retry shortly", "#{verb}"
 
         assert %{admission: :admitted, completion: :failed, completion_class: :unavailable} =
                  decision,
                "#{verb}"
       end
 
-      assert sheet == {:unavailable, "Components"}
+      assert sheet == {:unavailable, "The Compendium"}
       assert {:ok, %{revision: ^revision}} = Sanctum.Consent.head_consent(ctx, profile_id)
     end
 
@@ -2490,7 +2485,7 @@ defmodule Sanctum.Consent.PlanTest do
       @tag shape_read: shape_read, outage: outage
       test "a #{outage} during the shape's #{shape_read} read refuses every grant verb",
            %{ctx: ctx, shape_read: shape_read, outage: outage} do
-        app = "reagent:local.plan-shape-outage"
+        app = "r:local.plan-shape-outage"
         publish!(ctx, "plan-shape-outage", "1.0.0", %{})
         commit!(ctx, app, %{})
         {:ok, [%{id: profile_id}]} = Sanctum.Consent.profiles(ctx, app)
@@ -2520,14 +2515,16 @@ defmodule Sanctum.Consent.PlanTest do
           :atomics.put(counter, 1, 0)
           {response, decision} = profile_over_mcp(ctx, args)
 
-          assert failed_text(response) == "Components is unavailable — retry shortly", "#{verb}"
+          assert failed_text(response) == "The Compendium is unavailable — retry shortly",
+                 "#{verb}"
+
           assert %{completion: :failed, completion_class: :unavailable} = decision, "#{verb}"
           assert Sanctum.Consent.head_consent(ctx, profile_id) == {:ok, head}, "#{verb}"
         end
 
         :atomics.put(counter, 1, 0)
 
-        assert {:error, {:unavailable, "Components"}} =
+        assert {:error, {:unavailable, "The Compendium"}} =
                  PrismWeb.Ops.call_tool(ctx, "profile/preview", %{"decisions" => %{"ref" => app}})
 
         Sanctum.Consent.Components.install!(real)
@@ -2542,8 +2539,8 @@ defmodule Sanctum.Consent.PlanTest do
     test "a dependency row the store cannot answer refuses the plan, the preview and the " <>
            "commit as the components unavailable",
          %{ctx: ctx} do
-      dep = "reagent:local.plan-row-dep"
-      app = "reagent:local.plan-row-app"
+      dep = "r:local.plan-row-dep"
+      app = "r:local.plan-row-app"
       publish!(ctx, "plan-row-dep", "1.0.0", %{})
 
       publish!(ctx, "plan-row-app", "1.0.0", %{
@@ -2562,7 +2559,7 @@ defmodule Sanctum.Consent.PlanTest do
       Sanctum.Consent.Components.install!(real)
 
       for {verb, {response, decision}} <- answers do
-        assert failed_text(response) == "Components is unavailable — retry shortly", "#{verb}"
+        assert failed_text(response) == "The Compendium is unavailable — retry shortly", "#{verb}"
         assert %{completion: :failed, completion_class: :unavailable} = decision, "#{verb}"
       end
 
@@ -2644,10 +2641,10 @@ defmodule Sanctum.Consent.PlanTest do
   describe "a closure that cannot be resolved" do
     test "a closure whose source's stored manifest does not decode is refused as that damage",
          %{ctx: ctx} do
-      ref = "reagent:local.plan-damaged-source"
+      ref = "r:local.plan-damaged-source"
 
       source = %{
-        component_type: "reagent",
+        kind: "r",
         publisher: "local",
         name: "plan-damaged-source",
         release_digest: "sha256:damaged",
@@ -2665,8 +2662,8 @@ defmodule Sanctum.Consent.PlanTest do
     test "a dependency whose stored manifest is damaged leaves the closure unresolved, and " <>
            "nothing is previewed or committed over it",
          %{ctx: ctx} do
-      dep = "reagent:local.plan-damaged-dep"
-      app = "reagent:local.plan-damaged-dep-app"
+      dep = "r:local.plan-damaged-dep"
+      app = "r:local.plan-damaged-dep-app"
       publish!(ctx, "plan-damaged-dep", "1.0.0", keyed_manifest())
 
       publish!(ctx, "plan-damaged-dep-app", "1.0.0", %{
@@ -2727,15 +2724,15 @@ defmodule Sanctum.Consent.PlanTest do
 
     test "is unresolved, naming what is missing, with no rows and no selection", %{ctx: ctx} do
       publish!(ctx, "plan-orphan", "1.0.0", %{
-        "dependencies" => %{"static" => [%{"ref" => "reagent:local.plan-absent"}]},
+        "dependencies" => %{"static" => [%{"ref" => "r:local.plan-absent"}]},
         "caps" => %{"egress" => %{"domains" => ["api.orphan.example"]}}
       })
 
-      {:ok, plan} = Plan.plan(ctx, %{ref: "reagent:local.plan-orphan"})
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.plan-orphan"})
 
       assert plan.unresolved == %{
                reason: "unresolvable_dependency",
-               missing: "reagent:local.plan-absent"
+               missing: "r:local.plan-absent"
              }
 
       # The source's own rows are not the ask: none is drawn.
@@ -2745,17 +2742,17 @@ defmodule Sanctum.Consent.PlanTest do
       # The preview refuses it, naming the same missing ref.
       assert {:error,
               {:activation_unresolvable, {:incomplete, {:unresolvable_dependency, missing}}}} =
-               Sanctum.Consent.Commit.preview(ctx, %{ref: "reagent:local.plan-orphan"})
+               Sanctum.Consent.Commit.preview(ctx, %{ref: "r:local.plan-orphan"})
 
-      assert missing == "reagent:local.plan-absent"
+      assert missing == "r:local.plan-absent"
 
       assert {:error, message} =
                Sanctum.Providers.Profile.handle(ctx, %{
                  "action" => "preview",
-                 "decisions" => %{"ref" => "reagent:local.plan-orphan"}
+                 "decisions" => %{"ref" => "r:local.plan-orphan"}
                })
 
-      assert message =~ "reagent:local.plan-absent"
+      assert message =~ "r:local.plan-absent"
     end
 
     # With no ask to hold it against, the head is still read as every head's
@@ -2764,8 +2761,8 @@ defmodule Sanctum.Consent.PlanTest do
     test "the head of a closure that does not resolve is still read, and one whose bytes fail " <>
            "their digest is the damaged profile",
          %{ctx: ctx} do
-      app = "reagent:local.plan-unheld"
-      absent = "reagent:local.plan-unheld-absent"
+      app = "r:local.plan-unheld"
+      absent = "r:local.plan-unheld-absent"
       publish!(ctx, "plan-unheld", "1.0.0", %{})
       commit!(ctx, app, %{})
       {:ok, [%{id: profile_id}]} = Sanctum.Consent.profiles(ctx, app)
@@ -2785,7 +2782,7 @@ defmodule Sanctum.Consent.PlanTest do
 
     test "a resolved closure is not unresolved", %{ctx: ctx} do
       publish!(ctx, "plan-alone", "1.0.0", %{})
-      {:ok, plan} = Plan.plan(ctx, %{ref: "reagent:local.plan-alone"})
+      {:ok, plan} = Plan.plan(ctx, %{ref: "r:local.plan-alone"})
       assert plan.unresolved == nil
       assert [_limits] = plan.rows
     end

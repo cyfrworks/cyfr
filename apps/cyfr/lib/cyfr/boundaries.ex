@@ -42,7 +42,7 @@ defmodule Cyfr.Boundaries do
     * `surfaces/0` — the directed reaches inside an application, which a
       dependency graph cannot express: which Sanctum namespaces the
       console may name, what the auth domain may name of the transport,
-      what reaches back up into the component domain, and which storage
+      what reaches back up into the Compendium, and which storage
       modules hold security rows only Sanctum may read
       (`sanctum_only_storage/0`). Beside them, `http_free/0` names the
       domain trees no line of which names an HTTP type, `bus_free/0`
@@ -423,7 +423,7 @@ defmodule Cyfr.Boundaries do
         "`Sanctum.Provisioning` is the first-need hook and the half of filling an " <>
           "athanor that is identity's: the claim it runs under, the baseline consents, " <>
           "the readiness and failure writes on the row. `Compendium.Provisioning` owns " <>
-          "the component work and calls down into it. OCI and registry transports " <>
+          "the work on entries and calls down into it. OCI and registry transports " <>
           "use Sanctum.Network and Sanctum.Egress for validated outbound requests. " <>
           "A person's push tokens are sealed and read by `Sanctum.RegistryCredentials`, " <>
           "which also decides the fresh confirmation issuing another one needs. " <>
@@ -432,7 +432,7 @@ defmodule Cyfr.Boundaries do
           "namespace a token mint names recorded by it (`record_namespace/2`), and the " <>
           "caller's standing read again by `Sanctum.Caller` (`revalidate_session/1`) " <>
           "before the answer's tokens are stored. " <>
-          "Removing a component's last version revokes its profiles " <>
+          "Removing an entry's last version revokes its profiles " <>
           "(`Sanctum.Consent.revoke_source/2`) and disables its webhooks " <>
           "(`Sanctum.Webhook.disable_for_component/2`). " <>
           "`Sanctum.TinctureAuth` is a canvas activation's spend of the validation " <>
@@ -441,7 +441,7 @@ defmodule Cyfr.Boundaries do
           "mints them. A frame's grant revision is read through `Sanctum.Consent`'s own " <>
           "entries (`profiles/2`, `head_consent/2`). `Compendium` never names " <>
           "`Sanctum.Tenancy`. " <>
-          "`Sanctum.Gate` is the gate the component domain's own calls pass. " <>
+          "`Sanctum.Gate` is the gate the Compendium's own calls pass. " <>
           "`Sanctum.RunningTasks` is where `aqua.wait`'s handler says it waits, past " <>
           "its own checks, so the gate answers the wait early only then (`waiting/0`). " <>
           "`Sanctum.Catalog` is the stream declarations a tincture's and a canvas's " <>
@@ -511,7 +511,7 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.RunningTasks` is where `program.wait`'s handler (`Opus.Programs`) " <>
           "says it waits, past its own checks, so the gate answers the wait early only " <>
           "then (`waiting/0`). " <>
-          "`Sanctum.Questions` decides a catalyst's ask and its wait for the host's side " <>
+          "`Sanctum.Questions` decides a reagent's ask and its wait for the host's side " <>
           "of the call (`Opus.Host.Question`: `find/4`, `ask/4`, `wait/4`), which checks " <>
           "the attempt is live and paces the asks, and hears the questions a write that " <>
           "ended a run closed (`ended/3`, from `Opus.Record`). " <>
@@ -611,7 +611,7 @@ defmodule Cyfr.Boundaries do
           "`Sanctum.TinctureAuth`, and a canvas's validation " <>
           "(`Prism.CanvasValidation`) mints its validation credential there " <>
           "(`mint_validation_credential/5`); the grant revision a credential binds is " <>
-          "read through the component domain (`Compendium.tincture_grant_revision/2`). " <>
+          "read through the Compendium (`Compendium.tincture_grant_revision/2`). " <>
           "Boundary's exports are global, and `Sanctum` exports more than this roster to " <>
           "every boundary that lists it, so no declaration can say it."
     },
@@ -703,7 +703,7 @@ defmodule Cyfr.Boundaries do
         "the consent WRITE plane stays behind Sanctum's own surface: the athanor " <>
           "filler mints its baseline consents through `Sanctum.Provisioning`, never " <>
           "`Sanctum.Consent.Bootstrap`. `Sanctum.Consent.Components` is the " <>
-          "component-facts port — naming a behaviour one implements is the opposite " <>
+          "entry-facts port — naming a behaviour one implements is the opposite " <>
           "of reaching into the write plane. `Sanctum.Consent` itself is the read " <>
           "and revoke entries the setup plan and the removal cascade call. " <>
           "`Sanctum.Consent` is no boundary of its own, and `Sanctum`'s exports, which are " <>
@@ -767,7 +767,7 @@ defmodule Cyfr.Boundaries do
       allow: [],
       reason:
         "the overlay's locators are wired through `Arca.Storage.UnitLocator` so the " <>
-          "storage layer does not compile against the component domain; the closed " <>
+          "storage layer does not compile against the Compendium; the closed " <>
           "`source` roster it enforces on write is `Prima.ComponentSource`. " <>
           "A foundation's build does not see the host's boundaries: its pruned code path " <>
           "makes a call an undefined-module warning that names no boundary, and a bare name " <>
@@ -803,7 +803,7 @@ defmodule Cyfr.Boundaries do
       allow: ~w(Compendium),
       reason:
         "the assistant reads its agents, their snapshots and consent rows, its skills " <>
-          "and its model catalysts through the component domain's root facade alone, " <>
+          "and its brains through the Compendium's root facade alone, " <>
           "and the agent-reference and version vocabularies it reads are Prima's. " <>
           "Boundary's exports are global, and `Compendium` exports its two paths, " <>
           "`ConsentFacts`, `Providers.Component` and `Supervisor` beside its root to every " <>
@@ -814,9 +814,9 @@ defmodule Cyfr.Boundaries do
       into: "Compendium",
       allow: ~w(Compendium),
       reason:
-        "execution resolves, inspects and activates what it runs through the component " <>
-          "domain's root facade alone: the reference, the manifest, the activation graph " <>
-          "and an artifact's bytes are component facts Compendium answers, and the " <>
+        "execution resolves, inspects and activates what it runs through the " <>
+          "Compendium's root facade alone: the reference, the manifest, the activation graph " <>
+          "and an artifact's bytes are entry facts Compendium answers, and the " <>
           "source and agent-reference vocabularies it reads are Prima's. " <>
           "Boundary's exports are global, and `Compendium` exports its two paths, " <>
           "`ConsentFacts`, `Providers.Component` and `Supervisor` beside its root to every " <>
@@ -892,13 +892,13 @@ defmodule Cyfr.Boundaries do
       into: "Compendium",
       allow: ~w(Compendium),
       reason:
-        "Emissary reaches the component domain's root facade alone: tinctures' files " <>
+        "Emissary reaches the Compendium's root facade alone: tinctures' files " <>
           "and data routes are its adapters, and they read a tincture's entry and " <>
           "declaration, what it invokes, the version an asset credential names, the " <>
           "served types, a document's policy and sandbox and a canvas page's policy " <>
           "through it (`Compendium.tincture_asset_rules/0`, " <>
           "`Compendium.inspect_component/2`, `Compendium.tincture_frame_policy/2`, " <>
-          "`Compendium.tincture_canvas_page_csp/1`). Every component operation MCP serves " <>
+          "`Compendium.tincture_canvas_page_csp/1`). Every entry operation MCP serves " <>
           "is a gate operation, reached through the operation table. " <>
           "Boundary's exports are global, and `Compendium` exports its two paths, " <>
           "`ConsentFacts`, `Providers.Component` and `Supervisor` beside its root to every " <>
@@ -933,8 +933,8 @@ defmodule Cyfr.Boundaries do
       into: "Compendium",
       allow: ~w(Compendium),
       reason:
-        "the console reads components, agents, path grammars, the projection epoch " <>
-          "and the registry's legal pages through the component domain's root facade, " <>
+        "the console reads entries, agents, path grammars, the projection epoch " <>
+          "and the registry's legal pages through the Compendium's root facade, " <>
           "and the sign-in page completes a registry request a passkey signed there " <>
           "(`Compendium.complete_registry/2`), whose request was minted through the " <>
           "gate; a " <>
@@ -972,7 +972,7 @@ defmodule Cyfr.Boundaries do
       into: "Compendium",
       allow: [],
       reason:
-        "the host names nothing of the component domain: the seed offer " <>
+        "the host names nothing of the Compendium: the seed offer " <>
           "(`Cyfr.SeedOffer`) runs the work the composition root hands it " <>
           "(`Compendium.sync_seeds/0`), and the composition root is excepted. " <>
           "The composition router and the endpoint this row reads are boundaries whose deps " <>
@@ -1046,7 +1046,7 @@ defmodule Cyfr.Boundaries do
       into: "Compendium",
       allow: [],
       reason:
-        "everything consent reads about a component comes through the " <>
+        "everything consent reads about an entry comes through the " <>
           "`Sanctum.Consent.Components` port, and the one question a sign-in asks the " <>
           "registry, the account's name, is Sanctum's own request (`Sanctum.Handle`). " <>
           "A foundation's build does not see the host's boundaries: its pruned code path " <>
@@ -1491,7 +1491,7 @@ defmodule Cyfr.Boundaries do
       functions: [:get, :list_recursive],
       reason:
         "the shell discovers an athanor's tinctures from the files under its " <>
-          "components and reads each manifest, under the caller's actor through the " <>
+          "entries and reads each manifest, under the caller's actor through the " <>
           "storage facade's tenant-relative reads."
     },
     %{
@@ -1932,7 +1932,6 @@ defmodule Cyfr.Boundaries do
       configured_providers: 0,
       follows_setting?: 2,
       get_tool: 1,
-      host_intercepted_actions: 0,
       list_tools: 0,
       load!: 0,
       lookup_stream: 1,
@@ -1960,7 +1959,7 @@ defmodule Cyfr.Boundaries do
     ],
     # A tincture version's frame opens, and its data routes answer, under
     # the grant held to that version by the decision a run is held to.
-    # A component's setup plan reads whether each binding its grant carries
+    # An entry's setup plan reads whether each binding its grant carries
     # is still live, as a run's attach reads its lifetime, without using it.
     # A person's attention stream lists their open confirmations by ref,
     # operation and opening alone. A frame's request is shown the person
@@ -2123,7 +2122,7 @@ defmodule Cyfr.Boundaries do
       waiting: 0,
       wake: 1
     ],
-    # A catalyst's ask is decided and waited on for the host's side of the
+    # A reagent's ask is decided and waited on for the host's side of the
     # call (`Opus.Host.Question`), and a run's end announces the questions
     # it closed (`Opus.Record`); a person's open questions are attention's
     # refresh (`Cyfr.Providers.Attention`).
@@ -2230,7 +2229,7 @@ defmodule Cyfr.Boundaries do
     ],
     "Sanctum.Visibility" => [external_tools: 1, filter_for_context: 2],
     "Sanctum.Webhook" => [
-      decode_input_template: 1,
+      decode_args_template: 1,
       disable_for_component: 2,
       resolve_ingress: 1,
       verify_with_grace: 4
@@ -2750,8 +2749,8 @@ defmodule Cyfr.Boundaries do
     %{
       behaviour: "Sanctum.Consent.Components",
       what:
-        "component facts for consent and the gate's stream admission, " <>
-          "and filling an athanor with its components",
+        "entry facts for consent and the gate's stream admission, " <>
+          "and filling an athanor with its entries",
       declared_by: :sanctum,
       implemented_by: "Compendium.ConsentFacts",
       written_at_boot_by: @boot_writer
@@ -3093,7 +3092,7 @@ defmodule Cyfr.Boundaries do
       modules: ~w(Arca.StorageProjectionChanges Compendium.ProjectionReconciler),
       check: "Arca.StorageProjectionChanges.pending_athanors/2",
       reason:
-        "the component registry and the agent index must catch up with a change whose " <>
+        "the athanor's entries and the agent index must catch up with a change whose " <>
           "writer died or whose notification was lost, and nobody is asking yet: the " <>
           "reconciler's recovery reads, under the platform-scope actor alone, which " <>
           "athanors hold a seeded root whose projection is behind its epoch — one column of " <>

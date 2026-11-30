@@ -39,11 +39,15 @@ defmodule Sanctum.ProviderVaultProfileTest do
 
   test "the whole walk works over the wire shape — string keys end to end", %{ctx: ctx} do
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: "mcp-walk",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: "mcp-walk",
+          version: "1.0.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     # vault.create over wire args, under the confirmation entering a
     # credential needs (`Sanctum.TestContext.confirming/2`)
@@ -68,13 +72,13 @@ defmodule Sanctum.ProviderVaultProfileTest do
     {:ok, plan} =
       Sanctum.Provider.handle("profile", ctx, %{
         "action" => "plan",
-        "ref" => "reagent:local.mcp-walk"
+        "ref" => "r:local.mcp-walk"
       })
 
     assert plan.expected_consent_revision == 0
 
     decisions = %{
-      "ref" => "reagent:local.mcp-walk",
+      "ref" => "r:local.mcp-walk",
       "bindings" => [
         %{
           "need" => "@ingress",
@@ -104,7 +108,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
     {:ok, %{profiles: [profile]}} =
       Sanctum.Provider.handle("profile", ctx, %{
         "action" => "list",
-        "ref" => "reagent:local.mcp-walk"
+        "ref" => "r:local.mcp-walk"
       })
 
     assert profile.head_revision == 1
@@ -127,7 +131,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
   @tag :capture_log
   test "profile.list says whether each head is present, missing, damaged or unavailable",
        %{ctx: ctx} do
-    ref = "reagent:local.list-heads"
+    ref = "r:local.list-heads"
 
     :ok =
       Sanctum.Test.ConsentFixtures.seed_head!(
@@ -180,7 +184,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
   @tag :capture_log
   test "profile.list lists a profile row that does not decode as damaged, its head unread",
        %{ctx: ctx} do
-    ref = "reagent:local.list-damaged"
+    ref = "r:local.list-damaged"
 
     list = fn ->
       {:ok, %{profiles: profiles}} =
@@ -245,18 +249,22 @@ defmodule Sanctum.ProviderVaultProfileTest do
 
   test "conflicts cross the boundary as a typed consent signal", %{ctx: ctx} do
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: "mcp-conflict",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: "mcp-conflict",
+          version: "1.0.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
-    decisions = %{"ref" => "reagent:local.mcp-conflict"}
+    decisions = %{"ref" => "r:local.mcp-conflict"}
 
     {:ok, plan} =
       Sanctum.Provider.handle("profile", ctx, %{
         "action" => "plan",
-        "ref" => "reagent:local.mcp-conflict"
+        "ref" => "r:local.mcp-conflict"
       })
 
     {:ok, preview} =
@@ -375,31 +383,34 @@ defmodule Sanctum.ProviderVaultProfileTest do
     {ctx, _user} = Sanctum.TestContext.person!(ctx)
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: "mcp-keyed",
-        version: "1.0.0",
-        type: "reagent",
-        manifest:
-          Jason.encode!(%{
-            "name" => "mcp-keyed",
-            "version" => "1.0.0",
-            "type" => "reagent",
-            "needs" => %{
-              "api_key" => %{
-                "type" => "api_key:openai.com",
-                "hosts" => ["api.openai.com"],
-                "reason" => "to call the model",
-                "fields" => ["OPENAI_API_KEY"],
-                "attach" => %{
-                  "in" => "header",
-                  "name" => "Authorization",
-                  "template" => "Bearer {value}"
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: "mcp-keyed",
+          version: "1.0.0",
+          manifest:
+            Jason.encode!(%{
+              "name" => "mcp-keyed",
+              "version" => "1.0.0",
+              "needs" => %{
+                "api_key" => %{
+                  "type" => "api_key:openai.com",
+                  "hosts" => ["api.openai.com"],
+                  "reason" => "to call the model",
+                  "fields" => ["OPENAI_API_KEY"],
+                  "attach" => %{
+                    "in" => "header",
+                    "name" => "Authorization",
+                    "template" => "Bearer {value}"
+                  }
                 }
-              }
-            },
-            "caps" => %{"egress" => %{"domains" => ["api.openai.com"]}}
-          })
-      })
+              },
+              "caps" => %{"egress" => %{"domains" => ["api.openai.com"]}}
+            })
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     entries =
       for name <- ["wire-a", "wire-b"] do
@@ -424,7 +435,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
     preview = fn bindings ->
       Sanctum.Provider.handle("profile", ctx, %{
         "action" => "preview",
-        "decisions" => %{"ref" => "reagent:local.mcp-keyed", "bindings" => bindings}
+        "decisions" => %{"ref" => "r:local.mcp-keyed", "bindings" => bindings}
       })
     end
 
@@ -481,18 +492,19 @@ defmodule Sanctum.ProviderVaultProfileTest do
     for {name, manifest} <- [
           {"mcp-shared", keyed},
           {"mcp-shared-app",
-           %{"dependencies" => %{"static" => [%{"ref" => "reagent:local.mcp-shared"}]}}}
+           %{"dependencies" => %{"static" => [%{"ref" => "r:local.mcp-shared"}]}}}
         ] do
       {:ok, _} =
-        Compendium.Registry.publish_bytes(alice.ctx, @wasm, %{
-          name: name,
-          version: "1.0.0",
-          type: "reagent",
-          manifest:
-            Jason.encode!(
-              Map.merge(manifest, %{"name" => name, "version" => "1.0.0", "type" => "reagent"})
-            )
-        })
+        Compendium.Registry.publish_bytes(
+          alice.ctx,
+          @wasm,
+          %{
+            name: name,
+            version: "1.0.0",
+            manifest: Jason.encode!(Map.merge(manifest, %{"name" => name, "version" => "1.0.0"}))
+          },
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+        )
     end
 
     preview = fn ctx, decisions ->
@@ -505,7 +517,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
 
     assert {:ok, %{rows: rows}} =
              preview.(alice.ctx, %{
-               "ref" => "reagent:local.mcp-shared",
+               "ref" => "r:local.mcp-shared",
                "bindings" => [%{"need" => "api_key", "share_id" => share.id}]
              })
 
@@ -513,27 +525,29 @@ defmodule Sanctum.ProviderVaultProfileTest do
 
     assert {:ok, %{rows: rows}} =
              preview.(alice.ctx, %{
-               "ref" => "reagent:local.mcp-shared-app",
-               "selections" => [%{"dep" => "reagent:local.mcp-shared", "share_id" => share.id}]
+               "ref" => "r:local.mcp-shared-app",
+               "selections" => [%{"dep" => "r:local.mcp-shared", "share_id" => share.id}]
              })
 
     assert source.(rows) == [{"Shared by Terry", "share"}]
 
     # A key's owner is offered no share of their own.
     {:ok, _} =
-      Compendium.Registry.publish_bytes(terry.ctx, @wasm, %{
-        name: "mcp-shared",
-        version: "1.0.0",
-        type: "reagent",
-        manifest:
-          Jason.encode!(
-            Map.merge(keyed, %{"name" => "mcp-shared", "version" => "1.0.0", "type" => "reagent"})
-          )
-      })
+      Compendium.Registry.publish_bytes(
+        terry.ctx,
+        @wasm,
+        %{
+          name: "mcp-shared",
+          version: "1.0.0",
+          manifest:
+            Jason.encode!(Map.merge(keyed, %{"name" => "mcp-shared", "version" => "1.0.0"}))
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     assert {:error, "share_not_offered: " <> why} =
              preview.(terry.ctx, %{
-               "ref" => "reagent:local.mcp-shared",
+               "ref" => "r:local.mcp-shared",
                "bindings" => [%{"need" => "api_key", "share_id" => share.id}]
              })
 
@@ -547,7 +561,6 @@ defmodule Sanctum.ProviderVaultProfileTest do
       Jason.encode!(%{
         "name" => "mcp-named-dep",
         "version" => "1.0.0",
-        "type" => "reagent",
         "needs" => %{
           "api_key" => %{
             "type" => "api_key:openai.com",
@@ -565,30 +578,37 @@ defmodule Sanctum.ProviderVaultProfileTest do
       })
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: "mcp-named-dep",
-        version: "1.0.0",
-        type: "reagent",
-        manifest: keyed
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: "mcp-named-dep",
+          version: "1.0.0",
+          manifest: keyed
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
-    dep = "reagent:local.mcp-named-dep"
+    dep = "r:local.mcp-named-dep"
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: "mcp-named-app",
-        version: "1.0.0",
-        type: "reagent",
-        manifest:
-          Jason.encode!(%{
-            "name" => "mcp-named-app",
-            "version" => "1.0.0",
-            "type" => "reagent",
-            "dependencies" => %{"static" => [%{"ref" => dep}]}
-          })
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: "mcp-named-app",
+          version: "1.0.0",
+          manifest:
+            Jason.encode!(%{
+              "name" => "mcp-named-app",
+              "version" => "1.0.0",
+              "dependencies" => %{"static" => [%{"ref" => dep}]}
+            })
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
-    ref = "reagent:local.mcp-named-app"
+    ref = "r:local.mcp-named-app"
 
     [default, work] =
       for name <- ["named-default", "named-work"] do
@@ -697,11 +717,15 @@ defmodule Sanctum.ProviderVaultProfileTest do
          "in the refusal's own words",
        %{ctx: ctx} do
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: "mcp-locked",
-        version: "1.0.0",
-        type: "reagent"
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: "mcp-locked",
+          version: "1.0.0"
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     {:ok, %{entry: entry}} =
       Sanctum.TestContext.confirming(
@@ -720,11 +744,11 @@ defmodule Sanctum.ProviderVaultProfileTest do
     {:ok, plan} =
       Sanctum.Provider.handle("profile", ctx, %{
         "action" => "plan",
-        "ref" => "reagent:local.mcp-locked"
+        "ref" => "r:local.mcp-locked"
       })
 
     decisions = %{
-      "ref" => "reagent:local.mcp-locked",
+      "ref" => "r:local.mcp-locked",
       "bindings" => [%{"need" => "@ingress", "entry_id" => entry.id}]
     }
 
@@ -762,7 +786,7 @@ defmodule Sanctum.ProviderVaultProfileTest do
     assert {:ok, %{profiles: []}} =
              Sanctum.Provider.handle("profile", ctx, %{
                "action" => "list",
-               "ref" => "reagent:local.mcp-locked"
+               "ref" => "r:local.mcp-locked"
              })
   end
 
@@ -771,38 +795,41 @@ defmodule Sanctum.ProviderVaultProfileTest do
   # default and its account "Work": the profile at revision 1, and the
   # entries a and c (openai.com), d and b (anthropic.com).
   defp granted_two_needs!(ctx, name) do
-    ref = "reagent:local.#{name}"
+    ref = "r:local.#{name}"
     attach = %{"in" => "header", "name" => "Authorization", "template" => "Bearer {value}"}
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, @wasm, %{
-        name: name,
-        version: "1.0.0",
-        type: "reagent",
-        manifest:
-          Jason.encode!(%{
-            "name" => name,
-            "version" => "1.0.0",
-            "type" => "reagent",
-            "needs" => %{
-              "api_key" => %{
-                "type" => "api_key:openai.com",
-                "hosts" => ["api.openai.com"],
-                "reason" => "to call the model",
-                "fields" => ["OPENAI_API_KEY"],
-                "attach" => attach
+      Compendium.Registry.publish_bytes(
+        ctx,
+        @wasm,
+        %{
+          name: name,
+          version: "1.0.0",
+          manifest:
+            Jason.encode!(%{
+              "name" => name,
+              "version" => "1.0.0",
+              "needs" => %{
+                "api_key" => %{
+                  "type" => "api_key:openai.com",
+                  "hosts" => ["api.openai.com"],
+                  "reason" => "to call the model",
+                  "fields" => ["OPENAI_API_KEY"],
+                  "attach" => attach
+                },
+                "other_key" => %{
+                  "type" => "api_key:anthropic.com",
+                  "hosts" => ["api.anthropic.com"],
+                  "reason" => "to call the other model",
+                  "fields" => ["ANTHROPIC_API_KEY"],
+                  "attach" => attach
+                }
               },
-              "other_key" => %{
-                "type" => "api_key:anthropic.com",
-                "hosts" => ["api.anthropic.com"],
-                "reason" => "to call the other model",
-                "fields" => ["ANTHROPIC_API_KEY"],
-                "attach" => attach
-              }
-            },
-            "caps" => %{"egress" => %{"domains" => ["api.openai.com", "api.anthropic.com"]}}
-          })
-      })
+              "caps" => %{"egress" => %{"domains" => ["api.openai.com", "api.anthropic.com"]}}
+            })
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     entry = fn entry_name, provider, field ->
       {:ok, %{entry: entry}} =

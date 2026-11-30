@@ -4,11 +4,15 @@
 defmodule Cyfr.Test.SeedBundle do
   @moduledoc """
   A private seed tree for one test: the shipped Aqua tree and the named
-  catalysts and formulas at their newest shipped version, copied from the
-  repository's `seed/` without build droppings. Points `:seed_path` at it
-  until the test exits. A test whose turns run on a few shipped units lays
-  those alone, since every unit the seed holds is copied into its
-  athanor, indexed and consented.
+  reagents at their newest shipped version, copied from the repository's
+  `seed/` without build droppings. Points `:seed_path` at it until the
+  test exits. A test whose turns run on a few shipped reagents lays those
+  alone, since every entry the seed holds is copied into its athanor,
+  indexed and consented.
+
+  A shipped entry lives at `seed/entries/local/{kind}/{name}/{version}`,
+  its kind the reference's letter (`r` a reagent, `t` a tincture), as
+  `Compendium.ComponentPath` lays an installed one.
   """
 
   @repo_seed Path.expand("../../../../seed", __DIR__)
@@ -22,65 +26,48 @@ defmodule Cyfr.Test.SeedBundle do
   def isolate_from!(source) when is_binary(source),
     do: seed_tree!("seed_isolate", &File.cp_r!(source, &1))
 
+  @typedoc """
+  A shipped entry: `kind` its letter, `ref` its versionless reference
+  (`r:local.files`) and `rel` its version folder under `seed/entries`
+  (`local/r/files/1.0.0`).
+  """
   @type unit :: %{
           name: String.t(),
           version: String.t(),
-          type: String.t(),
+          kind: String.t(),
           rel: String.t(),
           ref: String.t(),
           manifest: map()
         }
 
   @doc """
-  Shipped local catalysts that declare `model/chat@1`, newest version
-  each. The tree is the roster: a new provider is a new unit, not a
-  test-list edit. Raises when none speak the contract.
-  """
-  @spec model_chat_units(String.t()) :: [unit()]
-  def model_chat_units(seed \\ @repo_seed) when is_binary(seed) do
-    units =
-      seed
-      |> shipped_units("catalysts")
-      |> Enum.filter(&Prima.Model.speaks_chat?(&1.manifest))
-      |> newest_by_name()
-      |> Enum.sort_by(& &1.name)
-
-    if units == [],
-      do: raise("no model/chat@1 catalyst under #{seed}"),
-      else: units
-  end
-
-  @doc """
-  The newest shipped local unit of `kind`/`name` (`catalysts`,
-  `formulas` or `tinctures`). Raises when that name is absent.
+  The newest shipped local entry of `kind` (`"r"` or `"t"`) named `name`.
+  Raises when that name is absent.
   """
   @spec local_unit!(String.t(), String.t(), String.t()) :: unit()
   def local_unit!(seed \\ @repo_seed, kind, name)
-      when is_binary(seed) and is_binary(kind) and is_binary(name) do
+      when is_binary(seed) and kind in ["r", "t"] and is_binary(name) do
     case seed |> shipped_units(kind) |> Enum.filter(&(&1.name == name)) |> newest_by_name() do
       [unit] -> unit
-      [] -> raise("no #{kind}/local/#{name} under #{seed}")
+      [] -> raise("no local/#{kind}/#{name} under #{Path.join(seed, "entries")}")
     end
   end
 
   defp shipped_units(seed, kind) do
-    glob = Path.join([seed, "components", kind, "local", "*", "*", "cyfr-manifest.json"])
+    entries = Path.join(seed, "entries")
+    glob = Path.join([entries, "local", kind, "*", "*", "cyfr-manifest.json"])
 
     for path <- Prima.Test.SourceTree.files!(glob) do
       version_dir = Path.dirname(path)
-      components = Path.join(seed, "components")
-      manifest = Jason.decode!(File.read!(path))
-      type = manifest["type"]
       name = Path.basename(Path.dirname(version_dir))
-      version = Path.basename(version_dir)
 
       %{
         name: name,
-        version: version,
-        type: type,
-        rel: Path.relative_to(version_dir, components),
-        ref: "#{type}:local.#{name}",
-        manifest: manifest
+        version: Path.basename(version_dir),
+        kind: kind,
+        rel: Path.relative_to(version_dir, entries),
+        ref: "#{kind}:local.#{name}",
+        manifest: Jason.decode!(File.read!(path))
       }
     end
   end
@@ -94,16 +81,14 @@ defmodule Cyfr.Test.SeedBundle do
   end
 
   @doc """
-  Lay the tree, with the formulas `formulas:` names beside the catalysts,
-  set `:seed_path` to it, and answer its path. Its Aqua runs on the crew
-  member `seat!/2` lays, on the bundled Claude catalyst, as a shipped
-  athanor's does once its person has chosen one.
+  Lay the tree with the reagents `reagents` names, each at its newest
+  shipped version, set `:seed_path` to it, and answer its path. Its Aqua
+  runs on the crew member `seat!/2` lays, on the brain `r:local.openai`,
+  as a shipped athanor's does once its person has chosen one.
   """
-  @spec lay!([String.t()], formulas: [String.t()]) :: String.t()
-  def lay!(catalysts, opts \\ []) when is_list(catalysts) do
-    units =
-      Enum.map(catalysts, &local_unit!("catalysts", &1)) ++
-        Enum.map(Keyword.get(opts, :formulas, []), &local_unit!("formulas", &1))
+  @spec lay!([String.t()]) :: String.t()
+  def lay!(reagents) when is_list(reagents) do
+    units = Enum.map(reagents, &local_unit!("r", &1))
 
     seed_tree!("seed_bundle", fn dir ->
       File.mkdir_p!(dir)
@@ -112,14 +97,15 @@ defmodule Cyfr.Test.SeedBundle do
 
       for %{rel: rel} <- units do
         copy_unit!(
-          Path.join([@repo_seed, "components", rel]),
-          Path.join([dir, "components", rel])
+          Path.join([@repo_seed, "entries", rel]),
+          Path.join([dir, "entries", rel])
         )
       end
     end)
   end
 
   @seat_member "claude"
+  @brain_ref "r:local.openai"
 
   @doc """
   The crew member a laid tree's Aqua runs on (`seat!/2`).
@@ -149,15 +135,15 @@ defmodule Cyfr.Test.SeedBundle do
   an athanor is filled from it, so the member is one the athanor's seed
   ships and the bootstrap vouches for it. `opts`: `:title` (the name),
   `:description` (the brain it answers on), `:avoid` (none), the brain,
-  `:catalyst_ref` (`catalyst:local.claude`) or `:program`, `:model`
-  (`claude-sonnet-5-5`) and `:mode` (`auto`).
+  `:brain_ref` (`r:local.openai`) or `:program`, `:model`
+  (`claude-sonnet-5-5`) and `:mode` (`auto`). Any other option raises, so
+  a caller naming the brain by another key is not seated on the default.
   """
   @spec member!(Path.t(), String.t(), keyword()) :: :ok
   def member!(dir, name, opts \\ []) do
+    opts = Keyword.validate!(opts, ~w(title description avoid brain_ref program model mode)a)
     program = Keyword.get(opts, :program)
-
-    catalyst =
-      if program, do: nil, else: Keyword.get(opts, :catalyst_ref, "catalyst:local.claude")
+    brain = if program, do: nil, else: Keyword.get(opts, :brain_ref, @brain_ref)
 
     crew = Path.join([dir, "aqua", "crew"])
     File.mkdir_p!(crew)
@@ -167,10 +153,10 @@ defmodule Cyfr.Test.SeedBundle do
       Compendium.AquaAgent.serialize(%{
         name: name,
         title: Keyword.get(opts, :title, name),
-        description: Keyword.get(opts, :description, "Answers on #{catalyst || program}"),
+        description: Keyword.get(opts, :description, "Answers on #{brain || program}"),
         avoid: Keyword.get(opts, :avoid),
         disabled: false,
-        catalyst_ref: catalyst,
+        brain_ref: brain,
         program: program,
         model: Keyword.get(opts, :model, "claude-sonnet-5-5"),
         options: %{},
