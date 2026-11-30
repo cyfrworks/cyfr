@@ -103,7 +103,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from stack import (  # noqa: E402
-    POOL_FIRST, POOL_LAST, RELEASE, ROLE, ROOT, Stack, expect, run, tincture,
+    POOL_FIRST, POOL_LAST, REAGENT, RELEASE, ROLE, ROOT, Stack, expect, run, tincture,
 )
 # stack puts tests/, which holds the shared plumbing, on the path.
 import imagesuite  # noqa: E402
@@ -238,19 +238,6 @@ fn main() {
 }
 """
 
-LIB_RS = """wit_bindgen::generate!({ path: "wit", world: "reagent" });
-
-use exports::cyfr::reagent::compute::Guest;
-
-struct Hostile;
-export!(Hostile);
-
-impl Guest for Hostile {
-    fn compute(input: String) -> String {
-        input
-    }
-}
-"""
 
 # The keeper cases' client: cyfr-locus starts it as the release's user with
 # the channel on fd 3. It places every spawn of the scenario and sends each
@@ -674,7 +661,7 @@ def hostile_sources(case):
     if case == "rust":
         # The builder writes the manifest of a build that brings none, and
         # cargo runs a build.rs it finds beside it.
-        return {"src/lib.rs": LIB_RS, "build.rs": HOSTILE_BUILD_RS}, "rust", "reagent"
+        return {**REAGENT, "build.rs": HOSTILE_BUILD_RS}, "rust", "reagent"
     if case == "tree":
         # 100 processes of 64 MiB: no one of them is large, the tree is 6.25 GiB.
         script = "cc -O1 -o hold hold.c\nfor i in $(seq 1 100); do ./hold 64 & done\nwait\n"
