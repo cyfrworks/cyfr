@@ -588,13 +588,18 @@ defmodule Opus.Dispatch do
   end
 
   # A kill that found a runner is counted; one that found none
-  # (`:not_found`) has nothing to reap. A waiter kills its lost run's
-  # runner only after closing the run, so the runner's exit report finds
-  # nothing left to lapse; that kill is the one that counts its run, a
-  # cancel's before it included (`stop/2`).
+  # (`:not_found`) has nothing to reap, and no report of a runner's end
+  # will name the run: its attempt is told so (`Opus.Attempt.unheld/1`),
+  # and stops if its row ended. A waiter kills its lost run's runner only
+  # after closing the run, so the runner's exit report finds nothing left
+  # to lapse; that kill is the one that counts its run, a cancel's before
+  # it included (`stop/2`).
   defp kill_runner(endpoint, execution_id, tenant) do
-    if WorkerClient.kill(endpoint, execution_id) == :ok,
-      do: Attempt.note_unreaped(tenant, execution_id)
+    case WorkerClient.kill(endpoint, execution_id) do
+      :ok -> Attempt.note_unreaped(tenant, execution_id)
+      {:error, :not_found} -> Attempt.unheld(execution_id)
+      _unanswered -> :ok
+    end
 
     :ok
   end

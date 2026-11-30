@@ -327,30 +327,43 @@ defmodule Locus.Runtime.ParentEndTest do
   test "a parent cancelled while its child's stop is under way settles the child, and nothing waits on its lease",
        %{ctx: ctx, children: children} do
     root_id = Prima.UUID7.execution_id()
-    hold_tools!(root_id)
 
-    # The root cancels its child's task; the child's close as abandoned is
-    # held on the wire.
+    # The tree's catalog calls and closes are held on the wire, each told
+    # by its callback.
+    hold_calls!(root_id, [:tool_call, :fail])
+
+    # The root cancels its child's task while the child is held at its
+    # catalog call, and is then held at a catalog call of its own.
     root =
       start_root(
         ctx,
         root_id,
-        steps([%{"spawn" => run(held())}, %{"cancel" => "task_1"}, %{"await" => 0}])
+        steps([
+          %{"spawn" => run(held())},
+          %{"cancel" => "task_1"},
+          %{"call" => held()["request"]}
+        ])
       )
 
-    child_id = held_id()
-    TwoServices.hold!(:fail, child_id, once: true)
-    release_held!()
-    assert_receive {:held, ^child_id, close}, 30_000
+    # The child's close as abandoned and the root's own call: the root has
+    # cancelled the child's task by then. A catalog call the child reached
+    # first is let go, so its stop goes on to its close.
+    {close, root_call} = stop_under_way(root_id, nil, nil)
+    [child_id] = admitted(root_id)
+    assert {:fail, ^child_id, _conn} = close
+    assert {:tool_call, ^root_id, _conn} = root_call
+    held = [elem(close, 2), elem(root_call, 2)]
 
     authority = TwoServices.entered(root_id)
     runner = runner_of(ctx, root_id)
 
+    # The child's stop is under way, its close held, when the root's
+    # cancel ends the tree.
     assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, root_id)
     assert ended(ctx, child_id) == @settled
 
-    # The child's own close lands after its parent's end settled it.
-    TwoServices.release!(close)
+    # The child's own close, and the root's call, land after the end.
+    Enum.each(held, &TwoServices.release!/1)
 
     assert_stopped(runner, [root_id, child_id])
     assert ended(ctx, child_id) == @settled
@@ -385,21 +398,29 @@ defmodule Locus.Runtime.ParentEndTest do
     %{current_attempt: grandchild_attempt} = Arca.Repo.get!(Arca.Schemas.Execution, grandchild_id)
     assert_budget(ctx, authority, [formula_id, grandchild_id, sibling_id], children)
 
-    # The formula alone is cancelled: its child is settled with it, and the
-    # root's other child runs on, holding its slot.
+    # The formula alone is cancelled: its child is settled with it, its
+    # slot given back by its charge, and the root's other child runs on,
+    # holding its own. The two attempts stopped inside the runner are
+    # stopped by a report of their runner's end: until then the formula's
+    # holds what it held, and the grandchild's its execution slot alone.
     assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, formula_id)
     assert ended(ctx, grandchild_id) == @settled
+    assert_budget(ctx, authority, [formula_id, sibling_id], children + 1)
 
-    # The grandchild's attempt stops and releases what it held after the
-    # settlement gave its slot back: a second release of the same charge.
-    wait_until(fn -> Attempt.whereis(grandchild_id) == nil end, 30_000)
-    assert_budget(ctx, authority, [sibling_id], children)
+    # A late report of an exit naming them stops both attempts, each
+    # releasing what it held: the formula's slot, and the grandchild's a
+    # second time, by its charge, which gives back nothing.
+    %{current_attempt: formula_attempt} = Arca.Repo.get!(Arca.Schemas.Execution, formula_id)
 
-    # A late report of an exit naming the settled attempt changes nothing.
     assert {200, %{"ok" => true}} =
              exit_report(RuntimeService.service(), RuntimeService.boot(), runner, [
+               formula_attempt,
                grandchild_attempt
              ])
+
+    wait_until(fn ->
+      Attempt.whereis(grandchild_id) == nil and Attempt.whereis(formula_id) == nil
+    end)
 
     assert ended(ctx, grandchild_id) == @settled
     assert_budget(ctx, authority, [sibling_id], children)
@@ -499,6 +520,45 @@ defmodule Locus.Runtime.ParentEndTest do
     TwoServices.hold!(:tool_call, fn row, _call ->
       row != nil and row.root_execution_id == root_id
     end)
+  end
+
+  # Every call of `callbacks` the tree under `root_id` makes is held on
+  # the wire, each told as `{:held_by, callback, id, conn}`.
+  defp hold_calls!(root_id, callbacks) do
+    _ref =
+      TwoServices.Wire.hold(
+        TwoServices.watch!(),
+        fn %{callback: callback, fields: %{execution_id: id}} ->
+          callback in callbacks and
+            match?(%{root_execution_id: ^root_id}, Arca.Repo.get(Arca.Schemas.Execution, id))
+        end,
+        holder: self(),
+        notify: fn call, conn -> {:held_by, call.callback, call.fields.execution_id, conn} end
+      )
+
+    :ok
+  end
+
+  # Collect the root's child's close and the root's own catalog call,
+  # letting go of a catalog call of the child's.
+  defp stop_under_way(root_id, close, root_call) when is_nil(close) or is_nil(root_call) do
+    case held_by_callback() do
+      {:fail, _id, _conn} = held ->
+        stop_under_way(root_id, held, root_call)
+
+      {:tool_call, ^root_id, _conn} = held ->
+        stop_under_way(root_id, close, held)
+
+      {:tool_call, _child, conn} ->
+        TwoServices.release!(conn) && stop_under_way(root_id, close, root_call)
+    end
+  end
+
+  defp stop_under_way(_root_id, close, root_call), do: {close, root_call}
+
+  defp held_by_callback do
+    assert_receive {:held_by, callback, id, conn}, 30_000
+    {callback, id, conn}
   end
 
   defp held_id do
@@ -617,13 +677,17 @@ defmodule Locus.Runtime.ParentEndTest do
   # waiter or attempt on CYFR's side, and the service holding none of its
   # attempts.
   defp assert_stopped(runner, ids) do
-    wait_until(
-      fn ->
-        Enum.all?(ids, &(Attempt.whereis(&1) == nil and Registry.lookup(Opus.Registry, &1) == []))
-      end,
-      30_000,
-      "every attempt of the tree stopped"
-    )
+    live = fn ->
+      Enum.filter(ids, &(Attempt.whereis(&1) != nil or Registry.lookup(Opus.Registry, &1) != []))
+    end
+
+    try do
+      wait_until(fn -> live.() == [] end, 30_000)
+    rescue
+      ExUnit.AssertionError -> :ok
+    end
+
+    assert live.() == []
 
     attempts =
       for id <- ids,
@@ -652,6 +716,10 @@ defmodule Locus.Runtime.ParentEndTest do
       child_slots: children + length(holders)
     }
 
+    assert_accounting(ctx, authority, expected)
+  end
+
+  defp assert_accounting(ctx, authority, expected) do
     try do
       wait_until(fn -> budget(ctx, authority) == expected end, 15_000)
     rescue
@@ -665,12 +733,12 @@ defmodule Locus.Runtime.ParentEndTest do
     actor = Sanctum.Context.actor(ctx)
     budget = authority.budget.id
     {:ok, charges} = Arca.BudgetReservations.charges(actor, budget)
-    counted = Sanctum.TestContext.invoke_budget(authority)
+    reservation = Arca.BudgetReservations.lookup(actor, budget)
 
     %{
-      in_flight: counted.in_flight,
-      cap: counted.cap,
-      charged: Arca.BudgetReservations.lookup(actor, budget).charged,
+      in_flight: Sanctum.TestContext.invoke_budget(authority).in_flight,
+      cap: reservation.cap,
+      charged: reservation.charged,
       charges: charges |> Enum.map(& &1.holder_execution_id) |> Enum.sort(),
       child_slots: Prima.Slots.status(@slots).child_active
     }

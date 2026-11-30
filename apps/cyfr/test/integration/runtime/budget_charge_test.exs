@@ -151,8 +151,8 @@ defmodule Cyfr.BudgetChargeTest do
   end
 
   describe "a root edge's run" do
-    test "under a budget of 2, its dependency holds two children, and its end leaves them their " <>
-           "slots",
+    test "under a budget of 2, its dependency holds two children, and its end settles them " <>
+           "with their slots",
          %{ctx: ctx} do
       {run, budget, task} = run_root_edge!(ctx, 2)
 
@@ -165,18 +165,23 @@ defmodule Cyfr.BudgetChargeTest do
 
       assert message == "Invocation denied: " <> deny()
 
-      # The root settles while its children are outstanding: their slots
-      # and rows stand.
+      # The root completes while its children are outstanding: its end
+      # settles them, their rows, charges and slots with them, and their own
+      # closes after it are lost.
       assert {:ok, _result} = finish!(run, task)
-      assert in_flight(budget) == 2
-      assert charged(ctx, budget) == 2
+      wait_until(fn -> in_flight(budget) == 0 and charged(ctx, budget) == 0 end)
 
       for child <- children do
+        assert %{status: "failed", error_message: "Parent execution ended"} =
+                 Arca.Repo.get!(Arca.Schemas.Execution, child.execution_id)
+
         outcome = AttemptFixtures.outcome(child, "completed", %{"output" => %{"echoed" => true}})
-        assert {:ok, _recorded} = FormulaHost.call(child, :complete, %{"outcome" => outcome})
+
+        assert {:error, "lost", _fields} =
+                 FormulaHost.call(child, :complete, %{"outcome" => outcome})
       end
 
-      wait_until(fn -> in_flight(budget) == 0 and charged(ctx, budget) == 0 end)
+      assert in_flight(budget) == 0 and charged(ctx, budget) == 0
     end
 
     test "under a budget of 0, its dependency starts and its first child is refused",

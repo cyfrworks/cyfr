@@ -424,6 +424,18 @@ defmodule Opus.Attempt do
     do: GenServer.cast(via(execution_id), :stop_ended)
 
   @doc """
+  Tell the attempt of `execution_id`, handed to its runner, that its worker
+  service holds nothing of the run: a kill found no runner holding it
+  (`Opus.Dispatch.stop/2`), as for a child admitted for a runner that never
+  learned of it. No report of a runner's end will name it, so an attempt
+  whose row a caller ended (`stop_ended/1`) stops and gives back what the
+  run held; any other is left as it is.
+  """
+  @spec unheld(String.t()) :: :ok
+  def unheld(execution_id) when is_binary(execution_id),
+    do: GenServer.cast(via(execution_id), :unheld)
+
+  @doc """
   Close the run of the attempt `pid` failed with `sentence`, for a run
   whose runner was not started, and stop; the waiter hears the result.
   Answers `:closed`, or `:attached` when a runner has attached: the run
@@ -916,6 +928,14 @@ defmodule Opus.Attempt do
   @impl true
   def handle_cast(:stop_ended, %__MODULE__{claimed_by: runner} = state) when is_binary(runner),
     do: {:noreply, %{state | ended_by_caller: true}}
+
+  def handle_cast(:unheld, %__MODULE__{ended_by_caller: true} = state) do
+    if row_live(state) == false,
+      do: {:stop, :normal, release_holds(state)},
+      else: {:noreply, state}
+  end
+
+  def handle_cast(:unheld, state), do: {:noreply, state}
 
   def handle_cast(:stop_ended, state) do
     case row_live(state) do

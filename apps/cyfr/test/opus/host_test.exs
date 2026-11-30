@@ -556,6 +556,10 @@ defmodule Opus.HostTest do
       assert %{"ok" => %{"done" => true}} = complete(fixture, %{"done" => true})
       assert {:ok, _result} = AttemptWaiter.await(fixture.pid, fixture.close)
 
+      # The completion settled the child it left open.
+      settled = Arca.Repo.get!(Arca.Schemas.Execution, child)
+      assert %{status: "failed", error_message: "Parent execution ended"} = settled
+
       handler = "host-test-lost-#{System.unique_integer([:positive])}"
       test = self()
 
@@ -572,7 +576,7 @@ defmodule Opus.HostTest do
       assert {:ok, %{status: :completed, output: %{"done" => true}}} = Close.lost(fixture.close)
 
       assert row(fixture).status == "completed"
-      assert Arca.Repo.get!(Arca.Schemas.Execution, child).status == "running"
+      assert Arca.Repo.get!(Arca.Schemas.Execution, child) == settled
       refute_received {:exception, _}
     end
   end
