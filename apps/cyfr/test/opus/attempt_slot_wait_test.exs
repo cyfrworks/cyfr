@@ -319,11 +319,9 @@ defmodule Opus.AttemptSlotWaitTest do
       assert_accounting(held, [sibling, queued], 2)
 
       # The cancel lands on an attempt that holds its slot and has no
-      # runner yet: it gives back what the run held, once. The run is
-      # dispatched by now, so its attempt asks for its runner's kill, which
-      # finds none.
+      # runner yet: it gives back what the run held, once, and kills
+      # nothing, since the start it would reach has not answered.
       assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, queued)
-      assert_receive {:kill, ^queued}, 10_000
 
       wait_until(
         fn -> Attempt.whereis(queued) == nil end,
@@ -333,6 +331,7 @@ defmodule Opus.AttemptSlotWaitTest do
 
       assert_accounting(held, [sibling], 1)
       assert_slots(%{available: 1})
+      refute_received {:kill, ^queued}
 
       # The start arrives after all. The row refuses its runner's claim, so
       # no runner attaches, and the waiter answers the row and has the

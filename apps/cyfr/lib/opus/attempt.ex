@@ -129,19 +129,22 @@ defmodule Opus.Attempt do
   check reads its row each second and acts at the second reading that
   finds it ended, so a closer that died after its commit leaves nothing
   held, and one that lives, which stops what waits on the run before it
-  tells the attempt, is never overtaken. One path decides, however the attempt hears. It
-  asks its worker service to kill what runs the run (`c:Prima.WorkerAPI.kill/1`),
-  once, unless the run is still queued or never took its slot, and counts
-  a kill that found a runner against the athanor (`note_unreaped/2`); it
-  gives back its invoke-budget slot and charge row; and it answers its
-  waiter, if it has one, as the row stands (`Opus.Close.lost/1`, which
-  writes nothing over an ended row), so the waiter neither writes nor
-  kills. Then it stops, giving back its execution slot or its place in the
-  queue, when no runner attached or its worker service holds nothing of
-  the run (a child admitted for a runner that never learned of it), and
-  otherwise at the report of that runner's end (`stop_unclosed/2`), since
-  its execution slot counts work the runner may still be doing. A kill
-  its worker service did not answer is asked again at the next check.
+  tells the attempt, is never overtaken. One path decides, however the
+  attempt hears. An attempt no runner attached to stops and gives back
+  what the run held, its place in the queue or its slot among it; its
+  waiter answers the row and kills a runner its start may have reached,
+  once that start has answered. One whose runner attached asks its worker
+  service to kill what runs the run (`c:Prima.WorkerAPI.kill/1`), once,
+  and counts a kill that found a runner against the athanor
+  (`note_unreaped/2`); it gives back its invoke-budget slot and charge
+  row; and it answers its waiter, if it has one, as the row stands
+  (`Opus.Close.lost/1`, which writes nothing over an ended row), so the
+  waiter neither writes nor kills. It stops at once when its worker
+  service holds nothing of the run (a child admitted for a runner that
+  never learned of it), and otherwise at the report of that runner's end
+  (`stop_unclosed/2`), since its execution slot counts work the runner may
+  still be doing. A kill its worker service did not answer is asked again
+  at the next check.
 
   ## A boot that does not hold the control plane
 
@@ -1071,22 +1074,21 @@ defmodule Opus.Attempt do
   end
 
   # A row another's write ended (the moduledoc's "A row another's write
-  # ended"), however the attempt heard: the kill first, so the athanor's
-  # next acquisition sees it counted, then the budget given back before the
-  # waiter hears the row's answer.
+  # ended"), however the attempt heard. With a runner attached: the kill
+  # first, so the athanor's next acquisition sees it counted, then the
+  # budget given back before the waiter hears the row's answer.
+  defp row_ended(%__MODULE__{claimed_by: nil} = state), do: {:stop, :normal, release_holds(state)}
+
   defp row_ended(state) do
     state = state |> kill_ended() |> give_back_budget() |> answer_waiter()
 
-    if is_binary(state.claimed_by) and state.runner_killed != :not_found,
-      do: {:noreply, state},
-      else: {:stop, :normal, release_holds(state)}
+    if state.runner_killed == :not_found,
+      do: {:stop, :normal, release_holds(state)},
+      else: {:noreply, state}
   end
 
-  # Once: a run still queued, or one that never took its slot, has no
-  # runner, and a kill that was answered is not asked again.
+  # Once: a kill that was answered is not asked again.
   defp kill_ended(%__MODULE__{runner_killed: killed} = state) when killed != false, do: state
-  defp kill_ended(%__MODULE__{slot: {:waiting, _holder, _from}} = state), do: state
-  defp kill_ended(%__MODULE__{slot: nil, claimed_by: nil} = state), do: state
 
   defp kill_ended(state) do
     case Opus.WorkerClient.kill(state.worker, state.execution_id) do
