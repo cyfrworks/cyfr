@@ -1238,10 +1238,25 @@ fn assignment_json(read: &Assignment) -> Value {
 /// own base: a host not written in brackets, so no IPv6 literal.
 #[test]
 fn host_urls_read_as_prima_reads_them() {
-    let v = fixture("worker_api.json");
-    let urls = cases(&v["host_urls"], "host_urls");
+    // worker_api.json nests some of its other vectors thousands deep: it
+    // is read, and dropped, on a stack that holds it, without the
+    // reader's depth limit, keeping only this section.
+    let urls = std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(|| {
+            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../tests/fixtures/worker_api.json");
+            let text = std::fs::read_to_string(&path).expect("worker_api.json");
+            let mut reader = serde_json::Deserializer::from_str(&text);
+            reader.disable_recursion_limit();
+            let v: Value = serde::Deserialize::deserialize(&mut reader).expect("worker_api.json");
+            cases(&v["host_urls"], "host_urls").clone()
+        })
+        .expect("a thread")
+        .join()
+        .expect("worker_api.json read");
     assert!(urls.len() >= 10, "{} host URLs", urls.len());
-    for case in urls {
+    for case in &urls {
         let text = s(&case["text"]);
         assert_eq!(
             wire::is_host_url(text),
