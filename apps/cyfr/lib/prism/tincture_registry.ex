@@ -235,7 +235,6 @@ defmodule Prism.TinctureRegistry do
 
   # -- Scanning --
 
-
   # Scanning runs through Arca (`list_recursive` + `get`) so the registry
   # populates identically on the Local FS adapter and any configured
   # object-store adapter. Each athanor is opened with its own internal
