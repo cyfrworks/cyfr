@@ -161,7 +161,7 @@ defmodule Opus.TurnRootTest do
     assert started.status == "running"
 
     # The holder is registered under the execution for a cancel to find
-    # (`Opus.Dispatch.stop/2`), with the slot.
+    # (`Opus.Dispatch.stop/1`), with the slot.
     me = self()
     assert [{^me, :running}] = registered(claim.execution_id)
 
@@ -685,7 +685,7 @@ defmodule Opus.TurnRootTest do
       assert_receive {:claimed, ^claimer, {:error, :not_running}}, 10_000
 
       # The rest of the cancel finds nothing of the root's to stop.
-      assert :ok = Opus.Dispatch.stop(root.id, ctx.athanor_id)
+      assert :ok = Opus.Dispatch.stop(root.id)
       assert Process.alive?(claimer)
       assert_given_back(filler, claimer)
       assert [] = registered(root.id)

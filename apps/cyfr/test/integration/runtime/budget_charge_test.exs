@@ -151,8 +151,8 @@ defmodule Cyfr.BudgetChargeTest do
   end
 
   describe "a root edge's run" do
-    test "under a budget of 2, its dependency holds two children, and its end leaves them their " <>
-           "slots",
+    test "under a budget of 2, its dependency holds two children, and its end settles them " <>
+           "with their slots",
          %{ctx: ctx} do
       {run, budget, task} = run_root_edge!(ctx, 2)
 
@@ -165,18 +165,23 @@ defmodule Cyfr.BudgetChargeTest do
 
       assert message == "Invocation denied: " <> deny()
 
-      # The root settles while its children are outstanding: their slots
-      # and rows stand.
+      # The root completes while its children are outstanding: its end
+      # settles them, their rows, charges and slots with them, and their own
+      # closes after it are lost.
       assert {:ok, _result} = finish!(run, task)
-      assert in_flight(budget) == 2
-      assert charged(ctx, budget) == 2
+      wait_until(fn -> in_flight(budget) == 0 and charged(ctx, budget) == 0 end)
 
       for child <- children do
+        assert %{status: "failed", error_message: "Parent execution ended"} =
+                 Arca.Repo.get!(Arca.Schemas.Execution, child.execution_id)
+
         outcome = AttemptFixtures.outcome(child, "completed", %{"output" => %{"echoed" => true}})
-        assert {:ok, _recorded} = FormulaHost.call(child, :complete, %{"outcome" => outcome})
+
+        assert {:error, "lost", _fields} =
+                 FormulaHost.call(child, :complete, %{"outcome" => outcome})
       end
 
-      wait_until(fn -> in_flight(budget) == 0 and charged(ctx, budget) == 0 end)
+      assert in_flight(budget) == 0 and charged(ctx, budget) == 0
     end
 
     test "under a budget of 0, its dependency starts and its first child is refused",
@@ -194,22 +199,23 @@ defmodule Cyfr.BudgetChargeTest do
     end
   end
 
-  test "a step's decision says whether it took a slot: a child's did, a root edge's did not",
+  test "a step's decision names the slot it took: a child's did, a root edge's did not",
        %{ctx: ctx, authority: authority} do
     for guest_fn <- [:call, :spawn] do
-      assert {:ok, %{charged?: true}} =
+      assert {:ok, %{slot: slot}} =
                Opus.Admission.step_invoke(authority, Probe.probe_ref(), nil,
                  ctx: Sanctum.Context.enter_guest(ctx),
                  guest_fn: guest_fn
                )
 
       assert in_flight(authority) == 1
-      :ok = Sanctum.Authority.release_invoke(authority)
+      assert is_binary(slot)
+      :ok = Sanctum.Authority.release_invoke(authority.budget.id, slot)
     end
 
     node = page!(ctx, 2)
 
-    assert {:ok, %{decision: %{charged?: false, authority: edge}}} =
+    assert {:ok, %{decision: %{slot: nil, authority: edge}}} =
              Opus.Admission.root_edge(ctx, node, Probe.probe_ref(), route: :protected)
 
     assert in_flight(edge) == 0
@@ -225,7 +231,7 @@ defmodule Cyfr.BudgetChargeTest do
     # Another holder keeps one slot of the budget the root edge runs under.
     holder =
       spawn(fn ->
-        :ok = Sanctum.Authority.guarded_acquire_invoke(%{authority | budget: budget})
+        :ok = Sanctum.Authority.guarded_acquire_invoke(%{authority | budget: budget}, "chg_other")
         send(test, :held)
 
         receive do

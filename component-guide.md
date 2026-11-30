@@ -1165,7 +1165,6 @@ Every CLI command has an MCP equivalent that formulas can call programmatically:
 | CLI Command | MCP Tool | Action | Key Args |
 |---|---|---|---|
 | `cyfr run` | `execution` | `run` | `reference`, `input`, `type` |
-| — | `execution` | `run_stream` | `reference`, `input`, `type` → returns `{execution_id, stream_url}` |
 | `cyfr run --list` | `execution` | `list` | `status`, `limit` |
 | `cyfr run --logs` | `execution` | `logs` | `execution_id` |
 | `cyfr run --cancel` | `execution` | `cancel` | `execution_id` |

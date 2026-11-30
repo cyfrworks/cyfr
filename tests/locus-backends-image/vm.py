@@ -107,6 +107,12 @@ which hold nothing of the container's /probe mount.
   give way and is admitted, and with the first VM released `used` and
   `free` are what they were before its boot, beside the second VM's own
   charge.
+- A removal: an administrator's removal of a person's disk kills their
+  VM, which stood, before anything else, its group gone, then their image
+  and record go; another person's session is the same session after it,
+  its program not initialized again, in the same VM, on their image and
+  record as they were, and the pool holds that VM's reading alone. Asked
+  again, it answers the same.
 - Losses on the host's side: the VMM killed with two sessions running ends
   both, each told it ended by a signal with no exit status and no memory
   cause, the program's status naming SIGKILL; the VM is released, and the
@@ -333,10 +339,13 @@ def booted(code, report, stderr, what):
 
 def processes(container):
     """The container's processes, as (pid, uid, comm, cmdline)."""
-    out = run("docker", "exec", container, "sh", "-c",
-              "for d in /proc/[0-9]*; do [ -r $d/status ] || continue; "
-              "printf '%s\\t%s\\t%s\\t%s\\n' \"${d#/proc/}\" \"$(awk '/^Uid:/ {print $2}' $d/status)\" "
-              "\"$(cat $d/comm)\" \"$(tr '\\0' ' ' < $d/cmdline)\"; done", check=False).stdout
+    out = read_output(run("docker", "exec", container, "sh", "-c",
+                          "for d in /proc/[0-9]*; do "
+                          "if u=$(awk '/^Uid:/ {print $2}' \"$d/status\" 2>/dev/null) && m=$(cat \"$d/comm\" 2>/dev/null) "
+                          "&& c=$(tr '\\0' ' ' 2>/dev/null < \"$d/cmdline\"); then "
+                          "printf '%s\\t%s\\t%s\\t%s\\n' \"${d#/proc/}\" \"$u\" \"$m\" \"$c\"; "
+                          "elif [ -e \"$d\" ]; then exit 1; fi; done", check=False),
+                      f"the processes of {container}")
     return [tuple(line.split("\t", 3)) for line in out.splitlines() if line.count("\t") == 3]
 
 
@@ -699,7 +708,8 @@ def boot_identity(image):
         up_wall(stack)
         c = synced(stack, [(one, [vm_probe()]), (two, [vm_probe()])])
         first, second, other = boot_id(c, one, "a"), boot_id(c, one, "b"), boot_id(c, two, "a")
-        spaces = [sh(c, one, "readlink /proc/self/ns/pid", key)["stdout"] for key in ("a", "b")]
+        spaces = [imagesuite.required(sh(c, one, "readlink /proc/self/ns/pid", key)["stdout"], r"pid:\[[0-9]+\]",
+                                      f"the pid namespace of session {key}").group(0) for key in ("a", "b")]
         expect(first == second and spaces[0] != spaces[1],
                "one person's two sessions, each a space of its own, read one boot identity", [first, second, spaces])
         expect(other != first and container_boot(stack) not in (first, other),
@@ -945,7 +955,8 @@ def scratch_in_vm(image):
                "a scratch session neither reads nor writes the disk's work folder, nor lists the kept homes' root",
                tried)
         looked_back = sh(c, both, "ls /work", "k")
-        expect("scratch-marker" not in looked_back["stdout"].split(), "nothing a scratch session did is in the work "
+        expect(looked_back["status"] == 0 and "kept-marker" in looked_back["stdout"].split()
+               and "scratch-marker" not in looked_back["stdout"].split(), "nothing a scratch session did is in the work "
                "folder", looked_back)
 
         marked = scratch_sh(c, both, f"id -u; echo \"$HOME\"; {STATFS}; head -c {MARKER_BYTES} /dev/urandom > "
@@ -1226,10 +1237,54 @@ def folders_in_vm(image):
         expect(retired_row not in homes and reset_row in homes,
                "the retired home is out of the disk's record, the reset one in it", homes)
 
-        after = sh(c, owner, 'id -u; ls -A "$HOME"; cat /proc/sys/kernel/random/boot_id', "c", reset_row)
+        after = sh(c, owner, 'id -u && ls -A "$HOME" && cat /proc/sys/kernel/random/boot_id', "c", reset_row)
         lines = after["stdout"].split()
         expect(after["status"] == 0 and lines[0] == str(uid) and "marker" not in lines and vmms(stack) == booted,
                "the next session finds the reset home empty under its uid, in the VM the reset booted", after)
+    finally:
+        stack.down()
+
+
+def removal_in_vm(image):
+    """An administrator's removal of a person's disk ends their VM, which stood, before their image and record go, and
+    another person's VM, session, image, record and charge are as they were: their session is the same one, which a
+    boot identity alone, shared by every session of their VM, does not say."""
+    stack = wall_stack("removal", image)
+    owner, other = owner_of("vm-removed"), owner_of("vm-other")
+    try:
+        up_wall(stack)
+        c = synced(stack, [(owner, [vm_probe()]), (other, [vm_probe()])])
+        theirs = boot_id(c, other)
+        # The client opens a replacement silently when a send finds its session ended: its session and its handshakes
+        # say the other person's is the same one after the removal.
+        neighbour = c.mcp(other, "probe", key="k", home_id=row_of(other))
+        opened = (neighbour.session, neighbour.initializations)
+        mine = boot_id(c, owner)
+        record, their_record = disk_record(stack, owner), disk_record(stack, other)
+        their_image, _ = image_stat(stack, other)
+        expect(mine != theirs and sorted(vmms(stack).values()) == sorted([record["uid"], their_record["uid"]]),
+               "each person's session runs in a VM of their own", vmms(stack))
+
+        status, removed, _ = c.remove_disk(owner["athanor"])
+        expect((status, removed) == (200, {"version": VERSION, "athanor": owner["athanor"], "state": "removed"}),
+               "an administrator's removal of the person's disk answers it removed", removed)
+        expect(list(vmms(stack).values()) == [their_record["uid"]] and group_gone(stack, record["uid"]),
+               "the person's VMM is gone with its group before the answer, another person's runs", vmms(stack))
+        left = [path for path in (image_of(owner), disk_of(owner), f"{KEPT_ROOT}/.disks/{person_of(owner)}.json")
+                if stack.present(path)]
+        expect(left == [], "the person's image and record are gone, and no disk folder stands", left)
+        after, _ = image_stat(stack, other)
+        theirs_after = boot_id(c, other)
+        held = (neighbour.session, neighbour.initializations)
+        expect(held == opened and theirs_after == theirs and disk_record(stack, other) == their_record
+               and (after["inode"], after["uid"], after["mode"]) == (their_image["inode"], their_image["uid"],
+                                                                      their_image["mode"]),
+               "another person's session is the same session after the removal, its program not initialized again, "
+               "in its VM, on their image and record as they were", [opened, held, theirs, theirs_after, after,
+                                                                     their_image])
+        charged_at_reading(stack, their_record["uid"], "the pool to hold another person's VM's reading alone")
+        status, again, _ = c.remove_disk(owner["athanor"])
+        expect((status, again) == (200, removed), "asked again, the removal answers the same", again)
     finally:
         stack.down()
 
@@ -1256,8 +1311,10 @@ def guard_lost_at_start(image):
         eventually(lambda: vmms(stack) or "open" in result or "error" in result, "the VMM to start", timeout_s=60)
         expect(vmms(stack) and not result, "the guard is lost while the session's start is under way, its VMM up",
                result)
-        pids = read_output(stack.guard_exec("for p in /proc/[0-9]*; do grep -qa guard-control $p/cmdline 2>/dev/null "
-                                            "&& echo ${p#/proc/}; done; true"), "the guard's processes").split()
+        # The probing shell's own command line names guard-control too: it is skipped by its pid.
+        pids = read_output(stack.guard_exec('for p in /proc/[0-9]*; do [ "${p#/proc/}" = "$$" ] && continue; '
+                                            'grep -qa guard-control $p/cmdline 2>/dev/null && echo ${p#/proc/}; done; '
+                                            'true'), "the guard's processes").split()
         expect(pids, "the guard's control runs", pids)
         stack.guard_exec(f"kill -KILL {' '.join(pids)}")
         opening.join(120)
@@ -1265,14 +1322,16 @@ def guard_lost_at_start(image):
         # The start meets the guard's loss one of two ways, by timing. Most often its connection is cut: the guard's
         # end takes its container's published port and the card of the namespace the role listens in, and the
         # keeper's guardLost kills the backends role's group, whose listener holds the request; the client reads an
-        # OSError, a reset, a close with no answer or its timeout. Or the role answers the keeper's refusal first,
+        # OSError, a reset or a close with no answer, never its own timeout, which would be a start never answered.
+        # Or the role answers the keeper's refusal first,
         # within the 20 ms the keeper's kill of the VM's group polls for its end (cgroup.Group.KillBy) before it kills
         # the role's: 503 guard_unavailable where the session's widening of the VM's route or the start's last check
         # met the guard's loss (serve's joinMachine, startInMachine), 503 unavailable where the start's link to the
         # guest met the VM's end (serve's machineLink, guestLost), each the role's refusal by its code
         # (Locus.Backends.Owners' spawn_refusal; the statuses of tests/fixtures/locus_backends.json).
         refusals = [(503, {"error": code, "version": VERSION}) for code in ("guard_unavailable", "unavailable")]
-        expect(isinstance(result.get("error"), OSError) or result.get("open") in refusals,
+        expect((isinstance(result.get("error"), OSError) and not isinstance(result.get("error"), TimeoutError))
+               or result.get("open") in refusals,
                "the start under way is refused 503 guard_unavailable or unavailable, or its connection is cut", result)
 
         def again():
@@ -1713,8 +1772,8 @@ def main():
     print("ok: a person's machine boots from the image's programs, as the keeper makes them", flush=True)
 
     for case in (disk_and_boot, boot_identity, routes_and_names, packs_in_vm, scratch_in_vm, ledger_one_vm,
-                 ledger_pressure, vmm_killed, folders_in_vm, guard_lost_at_start, keeper_lost, keeper_stopped,
-                 measurements):
+                 ledger_pressure, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start, keeper_lost,
+                 keeper_stopped, measurements):
         print(f"== {case.__name__}: {case.__doc__.split(chr(10))[0]}", flush=True)
         case(image)
     print("PASS: a person's machine boots from the image's programs, and a person's sessions run in their own VM")

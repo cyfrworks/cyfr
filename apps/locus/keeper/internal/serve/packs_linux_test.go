@@ -244,7 +244,7 @@ func TestASpaceSeesItsPersonsPacksReadOnly(t *testing.T) {
 
 	placeOf := func(id, athanor string) {
 		t.Helper()
-		k.s.handle(k.c, parsed(t, `{"v":9,"type":"place","id":"`+id+`","kind":"program","athanor":"`+athanor+`"}`))
+		k.s.handle(k.c, parsed(t, `{"v":10,"type":"place","id":"`+id+`","kind":"program","athanor":"`+athanor+`"}`))
 		if placed := k.reply(t); placed["type"] != protocol.TypePlaced {
 			t.Fatalf("place %s: %v", id, placed)
 		}
@@ -333,13 +333,13 @@ func TestAClaimedPlaceKeepsItsPacksAthanor(t *testing.T) {
 		return m
 	}
 	packs := &protocol.SpawnPacks{Athanor: testAthanor, Digest: setDigest("claim")}
-	if r := handle(`{"v":9,"type":"place","id":"p1","kind":"program","athanor":"` + testAthanor + `"}`); r["type"] != protocol.TypePlaced {
+	if r := handle(`{"v":10,"type":"place","id":"p1","kind":"program","athanor":"` + testAthanor + `"}`); r["type"] != protocol.TypePlaced {
 		t.Fatalf("place: %v", r)
 	}
 	if got, _ := s.claimPlace(c, &protocol.Request{Place: "p1", Packs: packs}); got != claimed {
 		t.Fatalf("a claim naming its place's athanor's packs: %v", got)
 	}
-	if r := handle(`{"v":9,"type":"assign","id":"a1","place":"p1","kind":"program","athanor":"ath_other"}`); r["type"] != protocol.TypeError || r["code"] != protocol.CodeBadRequest {
+	if r := handle(`{"v":10,"type":"assign","id":"a1","place":"p1","kind":"program","athanor":"ath_other"}`); r["type"] != protocol.TypeError || r["code"] != protocol.CodeBadRequest {
 		t.Fatalf("an assign by the kept role, of another athanor, to a place whose spawn binds packs: %v", r)
 	}
 	s.mu.Lock()
@@ -349,11 +349,11 @@ func TestAClaimedPlaceKeepsItsPacksAthanor(t *testing.T) {
 		t.Fatalf("the place is %s's", whose)
 	}
 	// No role but the floor's assigns: a session's place keeps whose it is.
-	if r := handle(`{"v":9,"type":"assign","id":"a2","place":"p1","kind":"program","athanor":"` + testAthanor + `","subject":"prg_2"}`); r["type"] != protocol.TypeError || r["code"] != protocol.CodeBadRequest {
+	if r := handle(`{"v":10,"type":"assign","id":"a2","place":"p1","kind":"program","athanor":"` + testAthanor + `","subject":"prg_2"}`); r["type"] != protocol.TypeError || r["code"] != protocol.CodeBadRequest {
 		t.Fatalf("an assign keeping the athanor: %v", r)
 	}
 
-	if r := handle(`{"v":9,"type":"place","id":"p2","kind":"program","athanor":"ath_other"}`); r["type"] != protocol.TypePlaced {
+	if r := handle(`{"v":10,"type":"place","id":"p2","kind":"program","athanor":"ath_other"}`); r["type"] != protocol.TypePlaced {
 		t.Fatalf("place: %v", r)
 	}
 	if got, _ := s.claimPlace(c, &protocol.Request{Place: "p2", Packs: packs}); got != claimOthersPacks {
@@ -393,7 +393,7 @@ func TestAGenerationGoesWithItsPlacesFinalRelease(t *testing.T) {
 	for _, d := range []string{store.Dir(), filepath.Dir(gen)} {
 		_ = os.Chmod(d, 0o711)
 	}
-	k.s.handle(k.c, parsed(t, `{"v":9,"type":"place","id":"k1","kind":"program","athanor":"`+testAthanor+`"}`))
+	k.s.handle(k.c, parsed(t, `{"v":10,"type":"place","id":"k1","kind":"program","athanor":"`+testAthanor+`"}`))
 	if placed := k.reply(t); placed["type"] != protocol.TypePlaced {
 		t.Fatalf("place: %v", placed)
 	}
@@ -439,5 +439,85 @@ func TestAGenerationGoesWithItsPlacesFinalRelease(t *testing.T) {
 	}
 	if _, err := os.Stat(gen); !os.IsNotExist(err) {
 		t.Fatalf("the generation outlived its place's final release: %v", err)
+	}
+}
+
+// A person's packs go with their disk, whether or not they have one: a
+// generation put before any disk is removed, a put of theirs under way at
+// the removal is dropped, and while the removal runs the store takes no
+// hold and no put of theirs, each refused unavailable; another person's
+// packs stay. Once the record is gone the store takes theirs again. None
+// needs root.
+func TestARemovalTakesThePersonsPacksWithOrWithoutADisk(t *testing.T) {
+	me := os.Getuid()
+	kept := &home.Kept{Root: t.TempDir(), First: me, Last: me}
+	if err := os.Mkdir(filepath.Join(kept.Root, home.DisksDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, c, replies := channelServer(t, kept)
+	store := packview.New(filepath.Join(kept.Root, packview.DirName))
+	s.packs = store
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(kept.Root, packview.DirName), 0o700); chmodTree(kept.Root) })
+	handle := func(req *protocol.Request) map[string]any {
+		t.Helper()
+		s.handle(c, req)
+		line, _, err := replies.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		_ = json.Unmarshal(line, &m)
+		return m
+	}
+	hold := func(athanor, lifetime, digest string) map[string]any {
+		return handle(packsLine(t, map[string]any{"type": protocol.TypePacksHold, "id": "h-" + lifetime, "athanor": athanor, "lifetime": lifetime, "digest": digest}))
+	}
+	part := func(athanor, lifetime, digest string, seq int, last bool, data []byte) map[string]any {
+		return handle(packsLine(t, map[string]any{
+			"type": protocol.TypePacksPut, "id": "p-" + lifetime, "athanor": athanor, "lifetime": lifetime, "digest": digest,
+			"seq": seq, "last": last, "data": base64.StdEncoding.EncodeToString(data),
+		}))
+	}
+	stream := packStream(t, map[string]string{"p/a": "a"})
+	const other = "ath_other"
+	for _, a := range []string{testAthanor, other} {
+		if got := putAll(t, handle, a, "lt_1", setDigest(a), stream); got[len(got)-1]["state"] != protocol.PacksHeld {
+			t.Fatalf("%s's put answered %v", a, got)
+		}
+	}
+	under := packStream(t, map[string]string{"p/b": strings.Repeat("b", 4096)})
+	if r := part(testAthanor, "lt_2", setDigest("under way"), 0, false, under[:512]); r["state"] != protocol.PacksTaken {
+		t.Fatalf("the put under way's first part: %v", r)
+	}
+	var during []map[string]any
+	s.removalStep = func(step string) {
+		if step == "ended" {
+			during = append(during, hold(testAthanor, "lt_3", setDigest(testAthanor)),
+				part(testAthanor, "lt_4", setDigest("during"), 0, false, under[:512]))
+		}
+	}
+	answer := handle(packsLine(t, map[string]any{"type": protocol.TypeDiskRemove, "id": "d1", "athanor": testAthanor}))
+	if answer["type"] != protocol.TypeDisk || answer["state"] != protocol.DiskRemoved {
+		t.Fatalf("the removal of a person with packs and no disk answered %v", answer)
+	}
+	if len(during) != 2 {
+		t.Fatalf("the removal passed no step ended: %v", during)
+	}
+	for _, r := range during {
+		if r["type"] != protocol.TypeError || r["code"] != protocol.CodeUnavailable {
+			t.Fatalf("a hold and a put of the person while their disk is removed answered %v", during)
+		}
+	}
+	if !gone(packsOf(kept, testAthanor)) || recordOf(kept, testAthanor) != nil {
+		t.Fatalf("the removal answered removed and left the packs %t, the record %s", !gone(packsOf(kept, testAthanor)), recordOf(kept, testAthanor))
+	}
+	if gone(store.Path(other, setDigest(other))) {
+		t.Fatal("another person's packs went with the removal")
+	}
+	if r := part(testAthanor, "lt_2", setDigest("under way"), 1, true, under[512:]); r["type"] != protocol.TypeError || r["code"] != protocol.CodePacksRefused {
+		t.Fatalf("the put under way at the removal went on: %v", r)
+	}
+	if r := hold(testAthanor, "lt_5", setDigest(testAthanor)); r["type"] != protocol.TypePacks || r["state"] != protocol.PacksMissing {
+		t.Fatalf("a hold of the removed generation once the record is gone answered %v", r)
 	}
 }

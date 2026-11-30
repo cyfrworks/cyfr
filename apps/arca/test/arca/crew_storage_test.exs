@@ -375,8 +375,11 @@ defmodule Arca.CrewStorageTest do
       earlier = request!(actor, room, "planner", "earlier", "aqua")
       terminal = delivered!(actor, room, child, earlier)
 
-      assert {:ok, terminal} =
+      # The end answers the turn and the descendants it settled, none here.
+      assert {:ok, %{settled: []} = ended} =
                TurnStorage.finish(actor, terminal.id, "cancelled", %{fence: terminal.fence})
+
+      terminal = Map.delete(ended, :settled)
 
       opening = request!(actor, room, "planner", "opening", "aqua")
       turn = start!(actor, delivered!(actor, room, child, opening))

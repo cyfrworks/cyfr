@@ -466,7 +466,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     assert %{status: "completed"} = Arca.Repo.get(Arca.Schemas.Execution, id)
   end
 
-  test "dispatch reaches the worker service at the endpoint its listener answers on", %{ctx: ctx} do
+  test "dispatch reaches the worker service at the endpoint its listener answers on" do
     start_supervised!({ScriptedWorker, ref: @scripted, script: []})
 
     assert [%{id: "wrk_scripted", url: url, components: [@scripted]} | _rest] =
@@ -484,7 +484,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
     # A kill of a run no runner runs finds nothing, and is no failure.
     assert {:error, :not_found} = WorkerClient.kill(ScriptedWorker.endpoint(), "exec_none")
-    assert :ok = Dispatch.stop("exec_none", ctx.athanor_id)
+    assert :ok = Dispatch.stop("exec_none")
     assert ScriptedWorker.kills() == ["exec_none"]
   end
 

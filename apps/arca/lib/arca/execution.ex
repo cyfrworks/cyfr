@@ -263,19 +263,6 @@ defmodule Arca.Execution do
           :ok
       end
 
-      case Keyword.get(opts, :charge) do
-        %{reservation_id: reservation_id, id: id} ->
-          if Arca.BudgetReservations.admit_hold!(
-               Prima.Actor.in_athanor(athanor_id),
-               reservation_id,
-               id
-             ) != 1,
-             do: Arca.Repo.rollback(:hold_expired)
-
-        nil ->
-          :ok
-      end
-
       case Keyword.get(opts, :step) do
         %{id: step_id, generation: generation} ->
           if Arca.TurnStorage.bind_child!(
@@ -311,6 +298,21 @@ defmodule Arca.Execution do
 
         {nil, _declared} ->
           Arca.Repo.rollback(:parent_ended)
+      end
+
+      # The hold barrier after the parent barrier: a charge row comes after
+      # every attempt in the lock order (`settle_descendants!/2`).
+      case Keyword.get(opts, :charge) do
+        %{reservation_id: reservation_id, id: id} ->
+          if Arca.BudgetReservations.admit_hold!(
+               Prima.Actor.in_athanor(athanor_id),
+               reservation_id,
+               id
+             ) != 1,
+             do: Arca.Repo.rollback(:hold_expired)
+
+        nil ->
+          :ok
       end
 
       commit_payloads!(Keyword.get(opts, :payloads, []), attempt_id)
@@ -990,8 +992,8 @@ defmodule Arca.Execution do
   # Everything past the newest `keep` in the athanor: the one spelling
   # both the selection and its dry-run count share. A row still "running" is
   # never stale whatever its age: deleting it mid-flight blinds the lease
-  # sweeper, makes its completion a refusal, and loses its children
-  # from the cancel cascade. The sweeper fails a lease-lapsed row first;
+  # sweeper, makes its completion a refusal, and loses its descendants
+  # from its end's settlement. The sweeper fails a lease-lapsed row first;
   # retention collects it on the next cycle.
   defp stale_query(keep, opts) do
     athanor_id = Keyword.fetch!(opts, :athanor_id)
@@ -1012,39 +1014,197 @@ defmodule Arca.Execution do
   end
 
   @doc """
-  Lists child executions still in 'running' state for a given parent.
+  Settle every descendant still open under `execution_id`, inside the
+  caller's terminal transaction, which has already closed the attempt
+  that ends `execution_id`: each owning terminal write calls it
+  (`end_owned/7`, `fail_open/5`, `Arca.TurnStorage`'s end of a turn).
 
-  Scoped to the parent's own athanor. Legitimate children always inherit the
-  parent's athanor when spawned, so this matches every real child while
-  preventing a cross-athanor `parent_execution_id` from grafting a foreign
-  execution into the parent's cancellation/failure cascade.
+  ## Lock order
+
+  Every write to a run's tree takes its locks in one order, so two of
+  them wait on each other in that order and never deadlock: the turn's
+  row, then execution rows, an ancestor's before its descendants', each
+  execution's attempt after its row, then charge rows (by reservation,
+  then id), and a reservation's row last. A row a transaction inserts
+  is no lock another waits on. Each writer:
+
+  - this settlement: level by level from the closing execution, each
+    level's open rows (by id), then each of their attempts, which it
+    closes; then, under those locks, each descendant's row, event and
+    questions (`end_descendants!/2`); then every descendant's charge rows,
+    and last each reservation they were on, each written once
+    (`Arca.BudgetReservations.settle!/3`);
+  - `end_owned/7` and `fail_open/5`: the run's row, its attempt, then this
+    settlement, after which they take nothing;
+  - `Arca.TurnStorage`'s end of a turn: the turn, the root's row and
+    attempt and its descendants' rows and attempts (`end_descendants!/2`);
+    then their charge rows, and last the reservations: those the charges
+    were on and the root's, which it closes, each written once
+    (`Arca.TurnStorage.settle_reservations!/2`). A write that ends several
+    turns in one transaction (a stop of a workspace's work, a retirement,
+    a deletion) takes every turn's rows, its root's and descendants' rows
+    and attempts among them, before any charge row, and every charge row
+    before any reservation, so it never holds one turn's reservation
+    while it takes another's rows. Besides these, it takes only rows of
+    the turns and their threads (replies, their work's state, the
+    threads' claims), which no other writer listed here takes;
+  - `admit/2`: the ancestors it joins read threads into (rows, root
+    first), the step it binds (`Arca.TurnStorage.bind_child!/4`), its
+    parent's attempt (the parent barrier), then its own charge row (the
+    hold barrier); its own row and attempt are inserts;
+  - `Arca.BudgetReservations`' charge (a charge row it inserts, then the
+    reservation), release and sweep (charge rows, then each reservation
+    it writes, in one pass by id).
+
+  So a descendant's own end that holds a deeper row never waits on a
+  reservation an ancestor's settlement holds: the settlement takes the
+  reservation only after every row and attempt of the tree.
+
+  Each writer writes a reservation's row once in its transaction: on
+  PostgreSQL a second update of a row the transaction already updated
+  re-checks its foreign key, taking its root's execution row (`FOR KEY
+  SHARE`), an execution row after a reservation, out of this order.
+
+  ## Settlement
+
+  The fence goes level by level: each child row still open is locked,
+  then its attempt is closed failed (`error`), and only then are that
+  child's own children read. Child admission holds its immediate
+  parent's attempt row (`Arca.ExecutionAttempts.hold_for_child!/4`) and
+  needs it running, so a grandchild admitted meanwhile has either
+  committed before that close, and is read at the next level, or is
+  refused by it. On SQLite, writes are serialised.
+
+  Each descendant is failed "Parent execution ended" with error class
+  `cancelled`, an `execution.failed` event and its own questions closed
+  (`Arca.Questions.close_run!/2`), and the charge rows it holds on any
+  root's reservation (`budget_charges` whose holder it is) are given back
+  in the same transaction.
+
+  Answers the settled descendants, parents before their children, each
+  the row's map as the settlement left it with `:closed_questions` and
+  `:charges` (`%{reservation_id, id}` of each charge given back) beside
+  it, for the caller to announce and stop after its commit. Every row is
+  in the actor's athanor: a child always inherits its parent's
+  (`inherits!/3`).
   """
-  @spec list_running_children(String.t()) :: [map()] | {:error, :database_error}
-  def list_running_children(parent_execution_id) do
-    Arca.Repo.Errors.with_db_rescue("Execution.list_running_children", fn ->
-      case Arca.Repo.get(Row, parent_execution_id) do
-        %{athanor_id: athanor_id} ->
-          from(e in Row,
-            where: e.parent_execution_id == ^parent_execution_id,
-            where: e.status == "running"
-          )
-          |> Arca.QueryHelpers.where_athanor(athanor_id)
-          |> Arca.Repo.all()
+  @spec settle_descendants!(Prima.Actor.t(), String.t()) :: [map()]
+  # arca:db-raise-ok inside the caller's transaction
+  def settle_descendants!(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(execution_id) do
+    settled = end_descendants!(actor, execution_id)
+    charged(settled, Arca.BudgetReservations.settle!(actor, Enum.map(settled, & &1.id), []))
+  end
 
-        nil ->
-          []
-      end
-    end)
+  def settle_descendants!(%Prima.Actor{}, _execution_id),
+    do: Arca.QueryHelpers.no_athanor!("Arca.Execution.settle_descendants!/2")
+
+  @doc """
+  The first half of `settle_descendants!/2`, for a write that ends several
+  trees in one transaction and settles their charges and reservations
+  once, after every tree's rows (`Arca.BudgetReservations.settle!/3`):
+  every descendant still open under `execution_id` fenced and failed as
+  that settlement fails it, its charges left to the caller. Answers the
+  settled descendants as `settle_descendants!/2` does, without
+  `:charges`, which `charged/2` puts beside each.
+  """
+  @spec end_descendants!(Prima.Actor.t(), String.t()) :: [map()]
+  # arca:db-raise-ok inside the caller's transaction
+  def end_descendants!(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id)
+      when is_binary(athanor_id) and athanor_id != "" and is_binary(execution_id) do
+    now = DateTime.utc_now()
+
+    actor
+    |> fence_level!([execution_id], [])
+    |> Enum.map(&fail_descendant!(actor, &1, now))
+  end
+
+  def end_descendants!(%Prima.Actor{}, _execution_id),
+    do: Arca.QueryHelpers.no_athanor!("Arca.Execution.end_descendants!/2")
+
+  @doc """
+  The descendants `settled` (`end_descendants!/2`), each with `:charges`,
+  what `given` (`Arca.BudgetReservations.settle!/3`) gave back for it.
+  """
+  @spec charged([map()], %{String.t() => [map()]}) :: [map()]
+  def charged(settled, given),
+    do: Enum.map(settled, &Map.put(&1, :charges, Map.get(given, &1.id, [])))
+
+  @parent_ended "Parent execution ended"
+
+  # The open descendants, parents before their children, each level's
+  # rows locked and then their attempts closed before the next level is
+  # read.
+  # arca:db-raise-ok inside the caller's transaction
+  defp fence_level!(_actor, [], fenced), do: Enum.reverse(fenced)
+
+  defp fence_level!(%Prima.Actor{athanor_id: athanor_id} = actor, parents, fenced) do
+    children =
+      from(e in Row,
+        where: e.parent_execution_id in ^parents and e.status in ^@open_statuses,
+        order_by: [asc: e.id]
+      )
+      |> Arca.QueryHelpers.where_athanor(athanor_id)
+      |> Arca.QueryHelpers.for_update()
+      |> Arca.Repo.all()
+
+    Enum.each(children, &fence!(actor, &1))
+    fence_level!(actor, Enum.map(children, & &1.id), Enum.reverse(children, fenced))
+  end
+
+  # The fence: once the child's attempt is not running, nothing more is
+  # admitted under it.
+  # arca:db-raise-ok inside the caller's transaction
+  defp fence!(actor, %Row{current_attempt: attempt}) do
+    with attempt when is_binary(attempt) <- attempt,
+         %Prima.ExecutionGrant{} = stamp <- Arca.ExecutionStanding.stored(actor, attempt) do
+      Arca.ExecutionAttempts.close!(actor, attempt, "failed", "error", stamp)
+    end
+  end
+
+  # arca:db-raise-ok inside the caller's transaction
+  defp fail_descendant!(%Prima.Actor{athanor_id: athanor_id} = actor, %Row{} = child, now) do
+    duration_ms = DateTime.diff(now, child.started_at, :millisecond)
+
+    {1, _} =
+      from(e in Row, where: e.id == ^child.id and e.status in ^@open_statuses)
+      |> Arca.QueryHelpers.where_athanor(athanor_id)
+      |> Arca.Repo.update_all(
+        set: [
+          status: "failed",
+          completed_at: now,
+          duration_ms: duration_ms,
+          error_message: @parent_ended,
+          error_class: "cancelled"
+        ]
+      )
+
+    event =
+      Arca.ExecutionEvents.append!(actor, child.id, "execution.failed",
+        data: %{"status" => "failed", "error" => @parent_ended}
+      )
+
+    closed = Arca.Questions.close_run!(actor, child.id)
+
+    %{
+      child
+      | status: "failed",
+        completed_at: now,
+        duration_ms: duration_ms,
+        error_message: @parent_ended,
+        error_class: "cancelled",
+        event_seq: event.seq
+    }
     |> Arca.Data.project()
+    |> Map.put(:closed_questions, closed)
   end
 
   @doc """
   Fail an execution that is still open, closing its attempt with it.
 
   System-internal: the `id` originates from trusted runtime state — the
-  cancellation cascade (`list_running_children/1`, already tenant-scoped)
-  or the `Opus.Sweeper`'s own scan — never from caller-supplied
-  input. `fence`: `attempt:` names the attempt being retired (the row's
+  `Opus.Sweeper`'s own scan, or a worker service's report of the attempts
+  its runner ran — never from caller-supplied input. `fence`: `attempt:` names the attempt being retired (the row's
   current one when absent); `lease_until:` is the lease the sweeper
   observed, and the attempt lapses only if that exact lease still stands,
   so a renewal that landed after the scan matches nothing, and the row's
@@ -1055,26 +1215,29 @@ defmodule Arca.Execution do
   (`:stored` for the current attempt's stamp) and `verify:`
   (`Arca.ExecutionStanding`, required) — a failure retires work, so its
   check need not find the grant standing, but the attempt must carry its
-  stamp. Answers `{count, event_seq, closed_questions}`: the rows failed,
-  the lifecycle event's number and the run's own questions the failure
-  closed in its transaction (`Arca.Questions.close_run!/2`); `{0, nil, []}`
-  when nothing was failed, the check refused or either input was missing.
+  stamp. The failure settles the run's open descendants in its
+  transaction (`settle_descendants!/2`). Answers
+  `{count, event_seq, closed_questions, settled}`: the rows failed, the
+  lifecycle event's number, the run's own questions the failure closed in
+  its transaction (`Arca.Questions.close_run!/2`) and the descendants it
+  settled; `{0, nil, [], []}` when nothing was failed, the check refused
+  or either input was missing.
   """
   def mark_failed_if_running(id, attrs, fence \\ []) when is_binary(id) and is_list(fence) do
     # Fail-open default: a row the store could not fail stays running; the sweep retries next tick.
-    Arca.Repo.Errors.with_db_rescue("Execution.mark_failed_if_running", {0, nil, []}, fn ->
+    Arca.Repo.Errors.with_db_rescue("Execution.mark_failed_if_running", {0, nil, [], []}, fn ->
       stored = fn -> stored_of(id) end
 
       case Arca.ExecutionStanding.inputs(fence, stored) do
         {:ok, grant, verify} -> fail_open(id, attrs, fence, grant, verify)
-        {:error, :missing_grant} -> {0, nil, []}
+        {:error, :missing_grant} -> {0, nil, [], []}
       end
     end)
   end
 
   # arca:unscoped-ok the id comes from trusted runtime state (the
-  # tenant-scoped cancellation cascade or the sweeper's own scan), never
-  # from caller input; the grant names the athanor.
+  # sweeper's own scan or a worker service's report), never from caller
+  # input; the grant names the athanor.
   # arca:db-raise-ok inside the caller's rescue.
   defp stored_of(id) do
     case Arca.Repo.one(from(e in Row, where: e.id == ^id, select: e.athanor_id)) do
@@ -1101,8 +1264,9 @@ defmodule Arca.Execution do
 
       # The execution row is locked before its attempt is retired, the
       # order every execution write keeps (`end_owned/7`,
-      # `Arca.ExecutionAttempts.takeover!/3`), so a lapse and the run's own
-      # end never wait on each other in opposite order.
+      # `Arca.ExecutionAttempts.takeover!/3`; `settle_descendants!/2` states
+      # it), so a lapse and the run's own end never wait on each other in
+      # opposite order.
       open =
         from(e in Row, where: e.id == ^id and e.status in ^@open_statuses)
         |> Arca.QueryHelpers.for_update()
@@ -1114,7 +1278,7 @@ defmodule Arca.Execution do
 
       case row do
         nil ->
-          {0, nil, []}
+          {0, nil, [], []}
 
         %Row{} = execution ->
           attempt = Keyword.get(fence, :attempt) || execution.current_attempt
@@ -1142,7 +1306,7 @@ defmodule Arca.Execution do
 
             # The lifecycle row of a run ended from outside, named by how
             # its attempt was retired: on the lease the sweep saw
-            # (`execution.lapsed`), or failed by its parent's end.
+            # (`execution.lapsed`), else failed.
             event =
               Arca.ExecutionEvents.append!(
                 Prima.Actor.in_athanor(execution.athanor_id),
@@ -1151,16 +1315,17 @@ defmodule Arca.Execution do
                 data: %{"status" => "failed", "error" => attrs[:error_message]}
               )
 
-            {count, event.seq,
-             Arca.Questions.close_run!(Prima.Actor.in_athanor(execution.athanor_id), id)}
+            actor = Prima.Actor.in_athanor(execution.athanor_id)
+            closed = Arca.Questions.close_run!(actor, id)
+            {count, event.seq, closed, settle_descendants!(actor, id)}
           else
-            {0, nil, []}
+            {0, nil, [], []}
           end
       end
     end)
     |> case do
       {:ok, result} -> result
-      {:error, _} -> {0, nil, []}
+      {:error, _} -> {0, nil, [], []}
     end
   end
 
@@ -1196,7 +1361,10 @@ defmodule Arca.Execution do
 
   The answered map also carries `closed_questions`: the run's own open
   questions the end closed in its transaction, never another run's
-  (`Arca.Questions.close_run!/2`), for the caller to announce.
+  (`Arca.Questions.close_run!/2`), for the caller to announce; and
+  `settled`: the descendants still open under the run, which the end
+  failed in its transaction (`settle_descendants!/2`), for the caller to
+  announce and stop after its commit.
   """
   @spec record_end(Prima.Actor.t(), String.t(), String.t(), map(), String.t() | nil, keyword()) ::
           {:ok, map()}
@@ -1252,7 +1420,8 @@ defmodule Arca.Execution do
 
       # The execution row is locked before its attempt is, the order every
       # execution write keeps (`fail_open/5`, `Arca.TurnStorage`'s
-      # transitions, `Arca.ExecutionAttempts.takeover!/3`), so no thread
+      # transitions, `Arca.ExecutionAttempts.takeover!/3`;
+      # `settle_descendants!/2` states it), so no thread
       # joins the run between this read and the terminal write
       # (`join_threads/3` locks the row too).
       execution =
@@ -1326,10 +1495,11 @@ defmodule Arca.Execution do
         |> Arca.Repo.one!()
 
       closed = Arca.Questions.close_run!(Prima.Actor.in_athanor(execution.athanor_id), id)
+      settled = settle_descendants!(Prima.Actor.in_athanor(execution.athanor_id), id)
 
       %{ended | event_seq: event.seq}
       |> Arca.Data.project()
-      |> Map.put(:closed_questions, closed)
+      |> Map.merge(%{closed_questions: closed, settled: settled})
     end)
   end
 

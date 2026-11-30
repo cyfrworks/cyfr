@@ -216,10 +216,13 @@ defmodule Arca.BudgetReservationsTest do
 
     assert :ok = charge(actor, budget, successor.attempt, "c1")
 
-    {:ok, 1} =
-      Arca.Repo.transaction(fn ->
-        BudgetReservations.close!(actor, root.id)
-      end)
+    assert {:ok, given} =
+             Arca.Repo.transaction(fn ->
+               BudgetReservations.settle!(actor, [], [root.id])
+             end)
+
+    assert given == %{}
+    assert %{released_at: %DateTime{}} = BudgetReservations.lookup(actor, budget)
 
     assert :released = charge(actor, budget, successor.attempt, "c2")
   end

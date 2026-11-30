@@ -924,7 +924,7 @@ defmodule Arca.TurnStorage do
           count + n
       end
 
-    cancelled = cancel_open!(actor, member.id, attrs, :reply)
+    cancelled = settle_reservations!(actor, cancel_open!(actor, member.id, attrs, :reply))
     ended = MapSet.new(cancelled, & &1.turn_id)
 
     aborted =
@@ -964,8 +964,11 @@ defmodule Arca.TurnStorage do
           do: Arca.Repo.rollback(:turns_moved)
 
         cancelled =
-          cancel_open!(actor, workspace_id, attrs, :reply) ++
-            Enum.flat_map(crew, &cancel_open!(actor, &1, attrs, :silent))
+          settle_reservations!(
+            actor,
+            cancel_open!(actor, workspace_id, attrs, :reply) ++
+              Enum.flat_map(crew, &cancel_open!(actor, &1, attrs, :silent))
+          )
 
         expired = expire_waiting!(athanor_id, workspace_id)
 
@@ -2259,7 +2262,11 @@ defmodule Arca.TurnStorage do
   owes an answer for, refuses it with `{:error, :call_pending}`: its loop
   goes on to dispatch the call, or to wait on its harness's work. A turn with a root attempt ends under its
   root's grant (the moduledoc's "The root's grant"), and a completion
-  names one whatever the turn holds. Event `turn.<status>`.
+  names one whatever the turn holds. Event `turn.<status>`. The end
+  settles every descendant still open under the root in the same
+  transaction (`Arca.Execution.settle_descendants!/2`); the answered turn
+  carries them as `settled`, for the caller to announce and stop after
+  the commit.
   """
   @spec finish(Prima.Actor.t(), String.t(), String.t(), map()) ::
           {:ok, map()} | {:error, term()}
@@ -2280,7 +2287,14 @@ defmodule Arca.TurnStorage do
         if status == "completed" and calls_pending?(athanor_id, turn),
           do: Arca.Repo.rollback(:call_pending)
 
-        ended!(athanor_id, turn, status, grant, attrs, :reply)
+        {ended, settled} = ended!(athanor_id, turn, status, grant, attrs, :reply)
+
+        [%{settled: settled}] =
+          settle_reservations!(Prima.Actor.in_athanor(athanor_id), [
+            %{turn_id: turn.id, settled: settled}
+          ])
+
+        ended |> Arca.Data.project() |> Map.put(:settled, settled)
       end)
     end)
     |> Arca.Data.project()
@@ -2298,11 +2312,14 @@ defmodule Arca.TurnStorage do
 
   # The one terminal write of a turn whose row the caller's transaction has
   # taken and whose grant it judged (`granted!/4`): the root attempt closed
-  # with the matching outcome, the root execution out of `running`/`paused`
-  # and its reservation released, the turn ended, its reply recorded
-  # (`:reply`; `:silent` when the room it would answer is going), and the
-  # thread's claim given up before the commit, so the thread is free the
-  # moment the end is visible.
+  # with the matching outcome, the root execution out of `running`/`paused`,
+  # its open descendants ended (`Arca.Execution.end_descendants!/2`), the
+  # turn ended, its reply recorded (`:reply`; `:silent` when the room it
+  # would answer is going), and the thread's claim given up before the
+  # commit, so the thread is free the moment the end is visible. Answers
+  # the ended turn and the descendants ended, whose charges and whose
+  # root's reservation the caller settles after its last end
+  # (`settle_reservations!/2`).
   # arca:db-raise-ok inside the caller's transaction
   defp ended!(athanor_id, %Turn{} = turn, status, grant, attrs, reply)
        when reply in [:reply, :silent] do
@@ -2324,17 +2341,23 @@ defmodule Arca.TurnStorage do
         0
       end
 
-    if turn.root_execution_id do
-      execution_status!(
-        athanor_id,
-        turn.root_execution_id,
-        Prima.ExecutionState.open_statuses(),
-        Prima.TurnState.status_of(status),
-        error: Map.get(attrs, :error)
-      )
+    settled =
+      if turn.root_execution_id do
+        execution_status!(
+          athanor_id,
+          turn.root_execution_id,
+          Prima.ExecutionState.open_statuses(),
+          Prima.TurnState.status_of(status),
+          error: Map.get(attrs, :error)
+        )
 
-      Arca.BudgetReservations.close!(Prima.Actor.in_athanor(athanor_id), turn.root_execution_id)
-    end
+        Arca.Execution.end_descendants!(
+          Prima.Actor.in_athanor(athanor_id),
+          turn.root_execution_id
+        )
+      else
+        []
+      end
 
     {1, _} =
       from(t in Turn,
@@ -2368,7 +2391,7 @@ defmodule Arca.TurnStorage do
 
     turn = turn!(athanor_id, turn.id)
     event!(athanor_id, turn, "turn." <> status, nil, %{"error" => Map.get(attrs, :error)})
-    turn
+    {turn, settled}
   end
 
   # Who cancelled a turn is named on a cancel only (`finish/4`).
@@ -2397,7 +2420,12 @@ defmodule Arca.TurnStorage do
 
   Answers each cancelled turn with the steps that were dispatched: what
   its holder's runtime cancels after the commit — the loop, an
-  in-process handler, a child execution (`Aqua.Loop.abort_ended/4`).
+  in-process handler, a child execution (`Aqua.Loop.abort_ended/4`) —
+  and the descendants its end settled (`finish/4`'s `settled`), which
+  Opus stops after the commit. Their charges and the turns' reservations
+  are left to the caller, which settles them once, after the last turn
+  it ends (`settle_reservations!/2`), and answers what that puts beside
+  each.
   """
   @spec cancel_open!(
           Prima.Actor.t(),
@@ -2405,7 +2433,7 @@ defmodule Arca.TurnStorage do
           map(),
           :reply | :silent | {:silent_to, [String.t()]}
         ) :: [
-          %{turn_id: String.t(), thread_id: String.t(), steps: [map()]}
+          %{turn_id: String.t(), thread_id: String.t(), steps: [map()], settled: [map()]}
         ]
   # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
   def cancel_open!(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, attrs, reply)
@@ -2448,18 +2476,57 @@ defmodule Arca.TurnStorage do
       _skipped = skip_proposed!(actor, athanor_id, turn, reason)
       turn = turn!(athanor_id, turn_id)
       grant = granted!(athanor_id, turn, "cancelled", attrs)
-      _ended = ended!(athanor_id, turn, "cancelled", grant, attrs, reply_to(reply, turn))
+
+      {_ended, settled} =
+        ended!(athanor_id, turn, "cancelled", grant, attrs, reply_to(reply, turn))
 
       %{
         turn_id: turn_id,
         thread_id: thread_id,
-        steps: Enum.map(dispatched, &Map.take(&1, [:id, :generation, :kind, :child_execution_id]))
+        steps:
+          Enum.map(dispatched, &Map.take(&1, [:id, :generation, :kind, :child_execution_id])),
+        settled: settled
       }
     end)
   end
 
   def cancel_open!(%Prima.Actor{}, _thread_id, _attrs, _reply),
     do: Arca.QueryHelpers.no_athanor!("Arca.TurnStorage.cancel_open!/4")
+
+  @doc """
+  Settle, inside the caller's transaction, what the turns `ended` owe the
+  reservations, once, after the last turn the transaction ends (`finish/4`,
+  or each `cancel_open!/4` of a write): every charge their settled
+  descendants hold given back and each turn's root's reservation closed,
+  every charge row before any reservation and each reservation written
+  once, by id (`Arca.BudgetReservations.settle!/3`), so a write that ends
+  several turns holds no turn's reservation while it takes another's rows
+  (`Arca.Execution.settle_descendants!/2` states the order). `ended` are
+  the turns as `cancel_open!/4` answers them, each with `:turn_id` and
+  `:settled`; answers them with `:charges`, what was given back, beside
+  each settled descendant.
+  """
+  @spec settle_reservations!(Prima.Actor.t(), [map()]) :: [map()]
+  # arca:db-raise-ok inside the caller's transaction
+  def settle_reservations!(%Prima.Actor{athanor_id: athanor_id} = actor, ended)
+      when is_binary(athanor_id) and athanor_id != "" and is_list(ended) do
+    turn_ids = Enum.map(ended, & &1.turn_id)
+
+    roots =
+      from(t in Turn,
+        where: t.athanor_id == ^athanor_id and t.id in ^turn_ids,
+        where: not is_nil(t.root_execution_id),
+        select: t.root_execution_id
+      )
+      |> Arca.Repo.all()
+
+    holders = for %{settled: settled} <- ended, descendant <- settled, do: descendant.id
+    given = Arca.BudgetReservations.settle!(actor, holders, roots)
+    Enum.map(ended, &%{&1 | settled: Arca.Execution.charged(&1.settled, given)})
+  end
+
+  def settle_reservations!(%Prima.Actor{}, _ended),
+    do: Arca.QueryHelpers.no_athanor!("Arca.TurnStorage.settle_reservations!/2")
 
   # Whether a cancelled turn answers its asker: a turn asked from a thread
   # that is going is answered by nobody.

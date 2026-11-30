@@ -7,7 +7,8 @@
 #
 # Each version under seed/components/tinctures/local/canvas is built as
 # Locus's builder builds a tincture, by the builder's own build script and
-# notices script, read from apps/locus/lib/locus/builder.ex: the version's
+# notices script, the files both builders read
+# (apps/locus/keeper/internal/builds/scripts): the version's
 # sources (every file outside dist/ and node_modules/, as Compendium.Builds
 # sends them) go to the script as a tar on its standard input, it installs
 # exactly what the version's lockfile pins (npm ci), runs npm run build,
@@ -41,20 +42,10 @@ cd "$root" || exit 1
 . scripts/lib/contain.sh
 
 builder=apps/locus/lib/locus/builder.ex
+scripts=apps/locus/keeper/internal/builds/scripts
 
-# The body of the builder's heredoc attribute `@$1`, without the two spaces
-# of indentation Elixir strips from it.
-heredoc() {
-  awk -v start="  @$1 " '
-    index($0, start) == 1 && /"""$/ { body = 1; next }
-    body && $0 == "  \"\"\"" { found = 1; exit }
-    body { sub(/^  /, ""); print }
-    END { exit !found }
-  ' "$builder"
-}
-
-if ! script="$(heredoc javascript_script)" || ! notices_script="$(heredoc notices_script)"; then
-  echo "the builder's build and notices scripts could not be read from $builder" >&2
+if ! script="$(cat "$scripts/tincture.sh")" || ! notices_script="$(cat "$scripts/notices.js")"; then
+  echo "the builder's build and notices scripts could not be read from $scripts" >&2
   exit 1
 fi
 notices="$(sed -n 's/^  @notices "\([^"]*\)"$/\1/p' "$builder")"
@@ -63,13 +54,6 @@ if [ -z "$notices" ] || [ -z "$toolchain_env" ]; then
   echo "the builder's notices file name or toolchain settings could not be read from $builder" >&2
   exit 1
 fi
-# The build script is a plain Elixir heredoc: read as text, it is the
-# script the builder runs only while it holds no escape or interpolation.
-case "$script" in
-  *'\'*|*'#{'*)
-    echo "the builder's build script in $builder holds an escape or an interpolation this check does not read" >&2
-    exit 1 ;;
-esac
 
 # The build's home is its own, so a version manager's shims, which find
 # their tools through the caller's home, are resolved first: the build runs

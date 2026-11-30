@@ -10,10 +10,9 @@
 //! document is read to. An action the assignment names as intercepted is
 //! a child the host runs: `execution.run` is admitted by CYFR
 //! (`admit_child`) and run as an attempt of this runner's subtree
-//! (`crate::subtree::Tree`), and `execution.run_stream` likewise with
-//! nothing waiting for it, answered at once with its id and its event
-//! stream's URL; any other intercepted action has no arm here. Every other
-//! action is a catalog tool call (`tool_call`).
+//! (`crate::subtree::Tree`), with its call or its task waiting for it; any
+//! other intercepted action has no arm here. Every other action is a
+//! catalog tool call (`tool_call`).
 //!
 //! **A child's admission is authority.** CYFR answers it with the child's
 //! assignment, its attempt's keys sealed under the formula's attempt's
@@ -23,12 +22,14 @@
 //! formula's member and the subtree's athanor, its input is the digest's
 //! and a JSON object, and the relay carries its attempt. An admission whose
 //! assignment reads but that fails any of these, or that the subtree does
-//! not start, is given back (`release_child`) exactly once, and its guest
-//! answered as a call that failed; one whose assignment does not read
-//! names no child to give back. So is one whose formula stops while its
-//! `child` frame is being written: it runs nothing, and a task its
-//! formula's close waits for gives it back (`Admitted`). Each leaves the
-//! runner not clean when nothing confirms the child was given back. A lost admission is asked
+//! not start, is given back (`release_child`) under the `child_key` it was
+//! admitted with, exactly once, and its guest answered as a call that
+//! failed; one whose assignment does not read is not started either, and
+//! is left to its formula's close, which ends every child still live
+//! under it. So is one whose formula stops while its `child` frame is
+//! being written: it runs nothing, and a task its formula's close waits
+//! for gives it back (`Admitted`). Each leaves the runner not clean when
+//! nothing confirms the child was given back. A lost admission is asked
 //! again under the same `child_key`, so CYFR admits one child however its
 //! answer is lost.
 //!
@@ -110,22 +111,8 @@ kinds! {
     Unknown => "unknown",
 }
 
-/// The intercepted actions the host runs, and how.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Arm {
-    /// A child its call waits for.
-    Call,
-    /// A child nothing waits for.
-    Stream,
-}
-
-fn arm(name: &str) -> Option<Arm> {
-    match name {
-        "execution.run" => Some(Arm::Call),
-        "execution.run_stream" => Some(Arm::Stream),
-        _ => None,
-    }
-}
+/// The intercepted action the host runs as a child.
+const RUN: &str = "execution.run";
 
 /// A refusal of the guest's: its type and message.
 type Refusal = (Kind, String);
@@ -278,12 +265,20 @@ fn member(answer: &mut Json, name: &str) -> Option<Value> {
     answer.take_member(name).map(|mut json| json.take_value())
 }
 
+/// A child CYFR admitted for this runner: its start and the key it was
+/// admitted under, which names it if it is given back.
+struct Child {
+    start: Start,
+    key: String,
+}
+
 // Ask CYFR to admit the child `request` names, made with `guest_fn`, and
 // check what it answers.
-async fn admit(run: &Run, request: ChildRequest, guest_fn: &str) -> Result<Start, Unadmitted> {
+async fn admit(run: &Run, request: ChildRequest, guest_fn: &str) -> Result<Child, Unadmitted> {
     let host = &run.host;
+    let key = child_key();
     let mut members = vec![
-        ("child_key", Value::String(child_key())),
+        ("child_key", Value::String(key.clone())),
         ("guest_fn", Value::String(guest_fn.to_owned())),
         ("input", Value::Object(request.input)),
         ("need", request.need),
@@ -326,7 +321,13 @@ async fn admit(run: &Run, request: ChildRequest, guest_fn: &str) -> Result<Start
             && matches!(projected.get("secrets"), Some(Value::Object(_)))
     };
     if !whole {
-        return Err(given_back(run, &assignment.execution_id, "its admission is incomplete").await);
+        return Err(given_back(
+            run,
+            &key,
+            &assignment.execution_id,
+            "its admission is incomplete",
+        )
+        .await);
     }
     let (Some(Value::String(sealed)), Some(Value::String(input)), Some(secrets)) = (
         member(&mut answer, "attempt_keys"),
@@ -339,7 +340,7 @@ async fn admit(run: &Run, request: ChildRequest, guest_fn: &str) -> Result<Start
     // Admitted for this runner but not startable by it: given back at
     // once, rather than left to its lease.
     let Some((keys, input)) = checked(run, &assignment, &sealed, &input).await else {
-        return Err(given_back(run, &assignment.execution_id, "it does not run here").await);
+        return Err(given_back(run, &key, &assignment.execution_id, "it does not run here").await);
     };
     let Value::Object(secrets) = secrets.value() else {
         unreachable!("an object")
@@ -352,27 +353,30 @@ async fn admit(run: &Run, request: ChildRequest, guest_fn: &str) -> Result<Start
                 .map(|value| (name.clone(), Zeroizing::new(value.to_owned())))
         })
         .collect();
-    Ok(Start {
-        token,
-        assignment,
-        input,
-        keys,
-        admitted: Some(admitted),
+    Ok(Child {
+        start: Start {
+            token,
+            assignment,
+            input,
+            keys,
+            admitted: Some(admitted),
+        },
+        key,
     })
 }
 
-// Give the child `execution_id` back, for `why`: the guest's answer, or the
-// run's end.
-async fn given_back(run: &Run, execution_id: &str, why: &str) -> Unadmitted {
-    match release(run, execution_id, why).await {
+// Give the child admitted under `key` back, for `why`: the guest's answer,
+// or the run's end.
+async fn given_back(run: &Run, key: &str, execution_id: &str, why: &str) -> Unadmitted {
+    match release(run, key, execution_id, why).await {
         Ok(()) => Unadmitted::Refused(call_failed()),
         Err(ended) => Unadmitted::Ended(ended),
     }
 }
 
-// Give the child `execution_id` back, once: a release CYFR does not
-// confirm leaves the runner in doubt.
-async fn release(run: &Run, execution_id: &str, why: &str) -> wasmtime::Result<()> {
+// Give the child admitted under `key` (its execution `execution_id`) back,
+// once: a release CYFR does not confirm leaves the runner in doubt.
+async fn release(run: &Run, key: &str, execution_id: &str, why: &str) -> wasmtime::Result<()> {
     let host = &run.host;
     host.note("a child admitted that does not run here", || {
         format!(
@@ -383,7 +387,7 @@ async fn release(run: &Run, execution_id: &str, why: &str) -> wasmtime::Result<(
     let released = host
         .call(
             "release_child",
-            args([("execution_id", Value::String(execution_id.to_owned()))]),
+            args([("child_key", Value::String(key.to_owned()))]),
         )
         .await;
     // The doubt is recorded before any outcome of the release goes on.
@@ -453,16 +457,18 @@ fn child_key() -> String {
 /// (`Host::settle_tasks`), so the stop ends only the formula's own work.
 struct Admitted {
     run: Option<Arc<Run>>,
+    key: String,
     execution_id: String,
     attempt: String,
 }
 
 impl Admitted {
-    fn new(run: &Arc<Run>, start: &Start) -> Admitted {
+    fn new(run: &Arc<Run>, child: &Child) -> Admitted {
         Admitted {
             run: Some(run.clone()),
-            execution_id: start.assignment.execution_id.clone(),
-            attempt: start.assignment.attempt.clone(),
+            key: child.key.clone(),
+            execution_id: child.start.assignment.execution_id.clone(),
+            attempt: child.start.assignment.attempt.clone(),
         }
     }
 
@@ -483,19 +489,20 @@ impl Drop for Admitted {
             run.runner.tree.doubt();
             return;
         };
+        let key = std::mem::take(&mut self.key);
         let execution_id = std::mem::take(&mut self.execution_id);
         let host = run.host.clone();
         host.stopping(runtime.spawn(async move {
             let why = "its formula stopped while its child frame was written";
-            let _ = release(&run, &execution_id, why).await;
+            let _ = release(&run, &key, &execution_id, why).await;
         }));
     }
 }
 
-// A child CYFR admitted that the subtree did not start: nothing of it ran.
-// One the subtree runs already is that running child, which is left as it
-// is and the runner is not reused; any other is given back.
-async fn unstarted(run: &Run, start: &Start, why: Unstarted) -> wasmtime::Result<Value> {
+// A child CYFR admitted under `key` that the subtree did not start: nothing
+// of it ran. One the subtree runs already is that running child, which is
+// left as it is and the runner is not reused; any other is given back.
+async fn unstarted(run: &Run, key: &str, start: &Start, why: Unstarted) -> wasmtime::Result<Value> {
     let execution_id = &start.assignment.execution_id;
     if why == Unstarted::Known {
         run.host.note("a child admitted twice", || {
@@ -510,7 +517,7 @@ async fn unstarted(run: &Run, start: &Start, why: Unstarted) -> wasmtime::Result
         Unstarted::Unannounced => "its child frame was not written",
         _ => "its subtree is ending",
     };
-    release(run, execution_id, reason).await?;
+    release(run, key, execution_id, reason).await?;
     if why == Unstarted::Unannounced {
         run.runner.tree.doubt();
     }
@@ -832,11 +839,10 @@ impl Guest {
             .any(|intercepted| intercepted == name)
     }
 
-    // A called or streamed child's answer, and whether it succeeded.
+    // A called child's answer, and whether it succeeded.
     async fn call_child(
         &mut self,
         name: &str,
-        arm: Arm,
         args: Map<String, Value>,
     ) -> wasmtime::Result<(String, bool)> {
         let run = self.run.clone();
@@ -844,53 +850,31 @@ impl Guest {
             Ok(request) => request,
             Err(refusal) => return Ok((text(refused(refusal)), false)),
         };
-        let guest_fn = if arm == Arm::Call { "call" } else { "spawn" };
-        let start = match admit(&run, request, guest_fn).await {
-            Ok(start) => start,
+        let child = match admit(&run, request, "call").await {
+            Ok(child) => child,
             Err(Unadmitted::Refused(answer)) => return Ok((text(answer), false)),
             Err(Unadmitted::Ended(ended)) => return Err(ended),
         };
-        let execution_id = start.assignment.execution_id.clone();
         let stop = Stop::new();
         let tree = run.runner.tree.clone();
-        let admitted = Admitted::new(&run, &start);
-        match arm {
-            Arm::Call => {
-                let (waiter, answer) = tokio::sync::oneshot::channel();
-                // The child is stopped if this call is dropped before its
-                // answer: its formula stopped, or its store dropped.
-                let guard = StopOnDrop::new(stop.clone());
-                if let Err((why, start)) = tree
-                    .start_child(start, run.runner.clone(), stop, Some(waiter))
-                    .await
-                {
-                    admitted.settled();
-                    guard.disarm();
-                    return Ok((text(unstarted(&run, &start, why).await?), false));
-                }
-                admitted.settled();
-                let answer = answer.await.ok();
-                guard.disarm();
-                let (bytes, ok) = answered(answer);
-                Ok((text_of(bytes), ok))
-            }
-            Arm::Stream => {
-                if let Err((why, start)) = tree
-                    .start_child(start, run.runner.clone(), stop, None)
-                    .await
-                {
-                    admitted.settled();
-                    return Ok((text(unstarted(&run, &start, why).await?), false));
-                }
-                admitted.settled();
-                let streamed = json!({"execution_id": execution_id,
-                    "stream_url": format!("/api/executions/{execution_id}/events")});
-                Ok((
-                    text(json!({"status": "completed", "output": streamed})),
-                    true,
-                ))
-            }
+        let admitted = Admitted::new(&run, &child);
+        let (waiter, answer) = tokio::sync::oneshot::channel();
+        // The child is stopped if this call is dropped before its answer:
+        // its formula stopped, or its store dropped.
+        let guard = StopOnDrop::new(stop.clone());
+        if let Err((why, start)) = tree
+            .start_child(child.start, run.runner.clone(), stop, Some(waiter))
+            .await
+        {
+            admitted.settled();
+            guard.disarm();
+            return Ok((text(unstarted(&run, &child.key, &start, why).await?), false));
         }
+        admitted.settled();
+        let answer = answer.await.ok();
+        guard.disarm();
+        let (bytes, ok) = answered(answer);
+        Ok((text_of(bytes), ok))
     }
 
     async fn spawn_child(
@@ -907,22 +891,22 @@ impl Guest {
         if !self.tasks.room(run.limits.max_concurrent_tasks) {
             return Ok(error(Kind::ResourceLimit, words::TASKS_EXCEEDED));
         }
-        let start = match admit(&run, request, "spawn").await {
-            Ok(start) => start,
+        let child = match admit(&run, request, "spawn").await {
+            Ok(child) => child,
             Err(Unadmitted::Refused(answer)) => return Ok(answer),
             Err(Unadmitted::Ended(ended)) => return Err(ended),
         };
         let stop = Stop::new();
         let (waiter, answer) = tokio::sync::oneshot::channel();
         let tree = run.runner.tree.clone();
-        let admitted = Admitted::new(&run, &start);
+        let admitted = Admitted::new(&run, &child);
         let started = tree
-            .start_child(start, run.runner.clone(), stop.clone(), Some(waiter))
+            .start_child(child.start, run.runner.clone(), stop.clone(), Some(waiter))
             .await;
         admitted.settled();
         let task_id = match started {
             Err((why, start)) => {
-                let refused = unstarted(&run, &start, why).await?;
+                let refused = unstarted(&run, &child.key, &start, why).await?;
                 self.tasks.done(Ok(to_bytes(&refused)))
             }
             Ok(()) => {
@@ -1027,12 +1011,13 @@ impl invoke::Host for Guest {
         };
         let name = request.name();
         if self.intercepted(&name) {
-            let (answer, ok) = match arm(&name) {
-                Some(arm) => self.call_child(&name, arm, request.args).await?,
-                None => (
+            let (answer, ok) = if name == RUN {
+                self.call_child(&name, request.args).await?
+            } else {
+                (
                     text(error(Kind::InvalidRequest, &words::no_dispatch(&name))),
                     false,
-                ),
+                )
             };
             called(&host, &name, ok, started).await;
             return Ok(answer);
@@ -1051,12 +1036,8 @@ impl invoke::Host for Guest {
         let name = request.name();
         let answer = if !self.intercepted(&name) {
             self.spawn_tool(request).await?
-        } else if name == "execution.run" {
+        } else if name == RUN {
             self.spawn_child(&name, request.args).await?
-        } else if name == "execution.run_stream" {
-            // A spawn promises a task id, and a streamed child answers at
-            // once: there is no async shape for it.
-            error(Kind::InvalidRequest, words::RUN_STREAM_SPAWNED)
         } else {
             error(Kind::InvalidRequest, &words::not_spawnable(&name))
         };

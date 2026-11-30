@@ -108,7 +108,7 @@ defmodule Opus.ChargeTest do
     # Another holder keeps one slot of the same budget.
     sibling =
       spawn(fn ->
-        :ok = Sanctum.Authority.guarded_acquire_invoke(auth)
+        :ok = Sanctum.Authority.guarded_acquire_invoke(auth, "chg_sibling")
         send(test, :held)
 
         receive do

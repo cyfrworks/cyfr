@@ -580,7 +580,7 @@ func parsed(t *testing.T, line string) *protocol.Request {
 // place has the keeper hold a place of id for kind, and answers its reply.
 func (k *keeper) place(t *testing.T, id, kind string) map[string]any {
 	t.Helper()
-	k.s.handle(k.c, parsed(t, `{"v":9,"type":"place","id":"`+id+`","kind":"`+kind+`"}`))
+	k.s.handle(k.c, parsed(t, `{"v":10,"type":"place","id":"`+id+`","kind":"`+kind+`"}`))
 	return k.reply(t)
 }
 
@@ -614,7 +614,7 @@ func (k *keeper) handleSpawn(t *testing.T, req *protocol.Request) {
 // person.
 func (k *keeper) placeOf(t *testing.T, id, kind, athanor string) map[string]any {
 	t.Helper()
-	k.s.handle(k.c, parsed(t, `{"v":9,"type":"place","id":"`+id+`","kind":"`+kind+`","athanor":"`+athanor+`"}`))
+	k.s.handle(k.c, parsed(t, `{"v":10,"type":"place","id":"`+id+`","kind":"`+kind+`","athanor":"`+athanor+`"}`))
 	return k.reply(t)
 }
 
@@ -986,7 +986,7 @@ func TestHomeRequestsWithoutKeptHomesAreRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := theirs.Write([]byte(`{"v":9,"type":"pool","id":"after","pool":"backends"}` + "\n")); err != nil {
+	if _, err := theirs.Write([]byte(`{"v":10,"type":"pool","id":"after","pool":"backends"}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
 	lr := protocol.NewLineReader(theirs)
@@ -1045,7 +1045,7 @@ func TestAResizeSetsTheTerminalOrIsRefused(t *testing.T) {
 	c := testClient(ours, pool.Spec{Name: "runner"}, Account{})
 	withPty.client, plain.client = c, c
 	resize := func(spawnID string) *protocol.Request {
-		req, rerr := protocol.ParseRequest([]byte(`{"v":9,"type":"resize","spawn_id":"` + spawnID + `","rows":50,"cols":132}`))
+		req, rerr := protocol.ParseRequest([]byte(`{"v":10,"type":"resize","spawn_id":"` + spawnID + `","rows":50,"cols":132}`))
 		if rerr != nil {
 			t.Fatal(rerr.Detail)
 		}

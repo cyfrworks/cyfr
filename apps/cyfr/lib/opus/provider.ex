@@ -281,7 +281,8 @@ defmodule Opus.Provider do
           # chain's authority (`Opus.run_child/5`), and a launch the
           # assistant decides is run by `Aqua.Launch`. The annotation
           # says so, and every surface that offers actions to a chain
-          # reads it from here.
+          # reads it from here. `run_stream` is external alone: a chain
+          # runs no detached child, so no child outlives its parent.
           Operation.new(
             "execution",
             "run",
@@ -365,7 +366,6 @@ defmodule Opus.Provider do
                   "The owner profile ID or label; omitted selects the default owner profile"
               )
             ],
-            host: :intercepted,
             kind: :execute,
             planes: [:external],
             permission: :execute
@@ -530,8 +530,9 @@ defmodule Opus.Provider do
   # A guest-planed context reaching run/run_stream would re-root a fresh
   # Authority from an in-chain call — the confused-deputy shape run_child
   # exists to prevent. Components invoke children through the formula host,
-  # which intercepts these actions before dispatch; nothing legitimate arrives
-  # here guest-planed. Fail closed regardless of the identity's permissions.
+  # which intercepts `run` before dispatch, and a chain runs no
+  # `run_stream`; nothing legitimate arrives here guest-planed. Fail closed
+  # regardless of the identity's permissions.
   @impl true
   def handle("execution", %Context{plane: :guest}, %{"action" => action})
       when action in ["run", "run_stream"] do

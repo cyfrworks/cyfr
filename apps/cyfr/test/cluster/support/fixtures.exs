@@ -38,7 +38,7 @@ defmodule Cyfr.Cluster.Fixtures do
               Opus.Events,
               Prima.UUID7,
               CyfrWeb.ContextGuard,
-              Sanctum.Authority.BudgetCounter,
+              Sanctum.Authority.BudgetGuard,
               Sanctum.Caller,
               Sanctum.Context,
               Sanctum.Provisioning,
@@ -272,14 +272,18 @@ defmodule Cyfr.Cluster.Fixtures do
   def charged(athanor_id, budget_id),
     do: Arca.BudgetReservations.lookup(actor(athanor_id), budget_id).charged
 
-  @doc "Whether this member's node-local in-flight counter admits one more of `budget_id`."
+  @doc """
+  Whether this member's node-local guard admits one more of `budget_id`:
+  a slot taken under a key of its own and given straight back.
+  """
   @spec try_acquire(String.t(), pos_integer()) :: :ok | {:error, atom()}
-  def try_acquire(budget_id, cap),
-    do:
-      Sanctum.Authority.BudgetCounter.try_acquire(%Prima.Authority.Budget{
-        id: budget_id,
-        cap: cap
-      })
+  def try_acquire(budget_id, cap) do
+    key = "probe_#{System.unique_integer([:positive])}"
+    budget = %Prima.Authority.Budget{id: budget_id, cap: cap}
+    answer = Sanctum.Authority.BudgetGuard.acquire(budget, key, self())
+    :ok = Sanctum.Authority.BudgetGuard.release(budget_id, key)
+    answer
+  end
 
   @doc "Claim one of `bucket`'s allowance from this member."
   @spec take_rate(String.t(), String.t(), non_neg_integer(), pos_integer()) :: term()

@@ -407,9 +407,9 @@ def check_vectors():
     compare("owner_key", owner_key(key, owner["athanor"], owner["server"], owner["generation"],
                                    owner["epoch"]).hex(), WIRE["owner_key_hex"])
 
-    compare("version", VERSION, 8)
+    compare("version", VERSION, 9)
     compare("routes", sorted(ROUTES), ["close", "control", "health", "session"])
-    for kind in ["hello", "reconcile", "sync", "renew", "release", "status", "home"]:
+    for kind in ["hello", "reconcile", "sync", "renew", "release", "status", "home", "remove_disk"]:
         vector = WIRE[kind]
         body = vector["body"].encode()
         fields = vector["fields"]
@@ -594,6 +594,10 @@ class Controller:
     def home(self, athanor, home_id, op, **options):
         """Resets or retires the kept home `home_id` of `athanor`: (status, answer, boot)."""
         return self.control({"type": "home", "op": op, "athanor": athanor, "home_id": home_id}, **options)
+
+    def remove_disk(self, athanor, **options):
+        """Removes `athanor`'s person's disk whole, as an administrator's act asks: (status, answer, boot)."""
+        return self.control({"type": "remove_disk", "athanor": athanor}, **options)
 
     def running(self, owner, lease_ms=30_000):
         """Renews `owner`, which the service runs from its sync on, and answers its renewed entry."""
@@ -991,6 +995,12 @@ def require_docker():
                  "writable-cgroups=true, which bounds every backend, needs Docker Engine 28 or later on cgroup v2")
 
 
+# A shell function for a scan of /proc: whether the process at the path ($1, /proc/<pid>) is still there and no zombie.
+# A scan drops an entry it could not read only when it is not: one gone between the listing and its read, or a
+# zombie, whose namespaces and descriptors are already released. A live entry that does not read fails the scan.
+LIVE = """live() { s=$(sed 's/.*) //;s/ .*//' "$1/stat" 2>/dev/null); [ "$s" != Z ] && [ -e "$1" ]; }"""
+
+
 class Stack(imagesuite.Stack):
     def __init__(self, project, image, canary_dir=None, guard_tools_dir=None, names=False, devices=False):
         super().__init__(project)
@@ -1219,6 +1229,15 @@ class Stack(imagesuite.Stack):
         and its spaces keep the shipped settings."""
         return run("docker", "exec", "--privileged", "-u", "0", self.container, "sh", "-c", script, check=False)
 
+    def present(self, path):
+        """Whether `path` is in the container, as the observer finds it: it searches what no role's user may, a
+        person's 0700 disk and the keeper's records among it. The word its probe prints is a required reading
+        (imagesuite.required), so an observer that failed, or printed anything else, fails the proof and answers
+        neither presence nor absence."""
+        found = imagesuite.required(self.observe(f"test -e {path} && echo present || echo absent"), "present|absent",
+                                    f"the probe of {path}")
+        return found.group(0) == "present"
+
     def processes(self, target=None):
         """Every process in the container: pid, session, uids, capability sets, no_new_privs and command line."""
         script = r"""
@@ -1238,7 +1257,8 @@ class Stack(imagesuite.Stack):
         for line in listing(self.exec(script, target=target), "the process listing").splitlines():
             pid, sid, uids, eff, prm, bnd, nnp, cmd = line.split("|", 7)
             if uids:
-                out.append({"pid": int(pid), "sid": int(sid or 0), "uids": [int(u) for u in uids.split(",")],
+                sid = imagesuite.required(sid, r"[0-9]+", f"the session of process {pid}").group(0)
+                out.append({"pid": int(pid), "sid": int(sid), "uids": [int(u) for u in uids.split(",")],
                             "cap_eff": eff, "cap_prm": prm, "cap_bnd": bnd, "no_new_privs": nnp == "1",
                             "cmd": cmd.strip()})
         return out
@@ -1250,10 +1270,12 @@ class Stack(imagesuite.Stack):
         """The container's entry (processes) for the process of the space `who` (a probe's whoami) whose command line
         is `cmd`, the probe's own by default, or None: a space numbers its processes apart, so the container finds
         the space by its pid namespace, which the observer reads."""
-        script = (f"for d in /proc/[0-9]*; do [ \"$(readlink $d/ns/pid 2>/dev/null)\" = '{who['pidns']}' ] && "
-                  f"[ \"$(tr '\\0' ' ' < $d/cmdline 2>/dev/null | sed 's/ $//')\" = '{cmd}' ] && echo ${{d#/proc/}}; done; true")
-        found = run("docker", "exec", "--privileged", "-u", "0", target or self.container, "sh", "-c", script,
-                    check=False).stdout.split()
+        script = (f"{LIVE}\nfor d in /proc/[0-9]*; do "
+                  f"if n=$(readlink \"$d/ns/pid\" 2>/dev/null) && c=$(tr '\\0' ' ' 2>/dev/null < \"$d/cmdline\"); then "
+                  f"[ \"$n\" = '{who['pidns']}' ] && [ \"${{c% }}\" = '{cmd}' ] && echo ${{d#/proc/}}; "
+                  f"elif live \"$d\"; then exit 1; fi; done; true")
+        found = listing(run("docker", "exec", "--privileged", "-u", "0", target or self.container, "sh", "-c", script,
+                            check=False), "the scan for the space's pid namespace").split()
         procs = {p["pid"]: p for p in self.processes(target)}
         matched = [procs[int(pid)] for pid in found if int(pid) in procs]
         return matched[0] if len(matched) == 1 else None

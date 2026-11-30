@@ -23,7 +23,7 @@ defmodule Opus.Dispatch do
        with a parent, `:background` when `opts[:class]` says so, `:root`
        otherwise — waiting at most the run's timeout or 30 seconds; a
        refusal closes the run failed, and a run whose row ended while it
-       was queued (a cancel, its parent's cascade) leaves the queue when
+       was queued (a cancel, its parent's end) leaves the queue when
        its row ends and is not started
        (`Opus.Attempt.take_slot/3`);
     4. the waiter's registration becomes `{:dispatched, endpoint}`, the
@@ -48,14 +48,13 @@ defmodule Opus.Dispatch do
 
   A waiter that exits kills its run: its attempt asks the worker service
   to kill the runner. An attempt that stops without closing the run — its
-  runner exited, its row lapsed, was lost or was ended by another writer —
-  has the run closed lost (`Opus.Close.lost/1`), which answers
-  the row as it stands, and then the worker service is asked to kill its
-  runner, unless the run was never started; that kill is the one the run
-  is counted by as an unreaped kill, whoever killed it first (`stop/2`).
-  Once the run is dispatched the waiter's registration names the worker
-  service's endpoint, so `stop/2` reaches the runner without killing the
-  waiter.
+  runner exited, its row lapsed or was lost — has the run closed lost
+  (`Opus.Close.lost/1`), which answers the row as it stands, and then the
+  worker service is asked to kill its runner, unless the run was never
+  started; that kill is the one the run is counted by as an unreaped kill.
+  An attempt whose row another writer ended answers its waiter itself and
+  kills and counts its runner (`Opus.Attempt`'s "A row another's write
+  ended"), so `stop/1` never kills a waiter.
 
   `claim/4` admits a run for a runner that already runs instead of
   starting one: a formula's child, run in its parent's runner. The run's
@@ -64,18 +63,21 @@ defmodule Opus.Dispatch do
   and the runner closes it as it closes its own.
 
   A child's caller, called or spawned, holds the invoke-budget slot it charged under
-  the guard (`opts[:held_invoke]`, with `opts[:charge]` naming its charge
-  row); the run's attempt takes it over, and gives it back when it stops.
+  the guard under the key `opts[:held_invoke]` names, with `opts[:charge]`
+  naming its charge row; the run's attempt takes it over, and gives it back when it stops.
   A run refused before its attempt opens gives it back here.
 
   `cancel/2` cancels a running execution's row and kills what runs it
-  (`stop/2`); `stop/2` is also how a cascade stops a child
-  (`Opus.Cascade`).
+  (`stop/1`). Every terminal write of a run fails the descendants still
+  open under it in its own transaction (`Arca.Execution.settle_descendants!/2`),
+  and `settled/1`, after that write commits, announces them, gives back
+  their budget slots and stops what runs each.
   """
 
   require Logger
 
-  alias Opus.{Admission, Assignments, Attempt, Cascade, Charge, Close, Keys, Record, WorkerClient}
+  alias Opus.{Admission, Assignments, Attempt, Charge, Close, Events, Keys, Record, Telemetry}
+  alias Opus.WorkerClient
   alias Prima.{WorkerAPI, WorkerAuth}
   alias Sanctum.Context
 
@@ -183,11 +185,11 @@ defmodule Opus.Dispatch do
   @doc """
   Cancel a running execution: the tenant-scoped record cancel
   (`Opus.Record.cancel/2`) first, which decides whether this caller may
-  cancel it and is the only thing that decides the cancel; then its
-  running children are failed (`Opus.Cascade`), what runs it is stopped
-  (`stop/2`) and the cancel telemetry fires. A run cancelled while it is queued for its
-  execution slot gives back its invoke-budget slot and its charge row
-  here, and never takes the slot.
+  cancel it and is the only thing that decides the cancel, and which
+  settles its descendants in its write; then what runs it is stopped
+  (`stop/1`) and the cancel telemetry fires. A run cancelled while it is
+  queued for its execution slot gives back its invoke-budget slot and its
+  charge row here, and never takes the slot.
   """
   @spec cancel(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
   def cancel(%Context{} = ctx, execution_id) do
@@ -196,11 +198,10 @@ defmodule Opus.Dispatch do
     # touched: a caller must not stop another tenant's run by its id.
     case Record.cancel(ctx, execution_id) do
       {:ok, record} ->
-        # The children are failed before the run is stopped: stopping it
-        # stops what it started, whose attempts would otherwise lapse the
-        # children's rows first.
-        Cascade.fail_children_of(execution_id)
-        stop(execution_id, record.athanor_id)
+        # The descendants' rows ended in the cancel's own write, so
+        # stopping the run, which stops what it started, lapses none of
+        # them.
+        stop(execution_id)
         Opus.Telemetry.execute_cancelled(record, ctx.user_id)
         {:ok, %{cancelled: true, execution_id: execution_id}}
 
@@ -210,61 +211,95 @@ defmodule Opus.Dispatch do
   end
 
   @doc """
+  What follows, after its commit, a terminal write that settled
+  descendants (`Arca.Execution.settle_descendants!/2`): each descendant's
+  closed questions, failure telemetry and `execution.failed` event, then
+  each live root-budget slot it held given back by its charge
+  (`Sanctum.Authority.release_invoke/2`), then what runs it stopped
+  (`stop/1`). Every row ended in that write, so no descendant starts on
+  an execution slot a stopped sibling gives back. Each step runs whatever
+  the one before did: a publication that cannot be made is logged, and
+  never leaves a descendant running.
+  """
+  @spec settled([map()]) :: :ok
+  def settled(descendants) when is_list(descendants) do
+    Enum.each(descendants, &announce_settled/1)
+
+    Enum.each(descendants, fn descendant ->
+      after_settled(descendant, "slot", fn ->
+        Enum.each(descendant.charges, &Sanctum.Authority.release_invoke(&1.reservation_id, &1.id))
+      end)
+
+      after_settled(descendant, "stop", fn -> stop(descendant.id) end)
+    end)
+  end
+
+  defp announce_settled(descendant) do
+    after_settled(descendant, "questions", fn ->
+      Record.questions_ended(descendant.athanor_id, descendant.closed_questions)
+    end)
+
+    after_settled(descendant, "telemetry", fn ->
+      Telemetry.row_failed(descendant, %{
+        error: descendant.error_message,
+        error_class: :cancelled,
+        ended_at: descendant.completed_at,
+        duration_ms: descendant.duration_ms
+      })
+    end)
+
+    after_settled(descendant, "event", fn ->
+      Events.publish(descendant.id, descendant, "execution.failed", descendant.event_seq, %{
+        "status" => "failed",
+        "error" => descendant.error_message
+      })
+    end)
+  end
+
+  defp after_settled(descendant, what, fun) do
+    fun.()
+  rescue
+    exception ->
+      Logger.error(
+        "[Opus.Dispatch] #{descendant.id} was settled, but its #{what} failed: " <>
+          Prima.LogFilter.exception_message(exception)
+      )
+  catch
+    :exit, reason ->
+      Logger.error(
+        "[Opus.Dispatch] #{descendant.id} was settled, but its #{what} failed: " <>
+          Prima.LogFilter.inspect_reason(reason)
+      )
+  end
+
+  @doc """
   Stop what runs `execution_id`, for a caller that already ended its row:
   the row's terminal write decided, and nothing here does more than
   release.
 
-  The run's attempt is told first, without waiting for it
-  (`Opus.Attempt.stop_ended/1`): one no runner has attached to
-  stops and gives back what the run held, and one still queued for its
-  execution slot leaves the queue. Then what runs it is found under its
-  id in `Opus.Registry`. A run whose waiter has not started it
-  (`:admitted`) has no runner, so no worker service is asked anything; a
-  start that set off meanwhile is the waiter's to kill, once its attempt
-  has stopped. A dispatched run's runner, or the run a claimed attempt was
-  handed to (`claim/4`), is killed through its worker service
-  (`Opus.WorkerClient.kill/2`); the worker service's report of that
-  runner's end, which names every attempt it assigned the runner, then
-  stops an attempt its runner attached to, and its waiter, if any,
-  answers the row as it stands. Any other holder is a process of this
-  node (a turn root's, a task that has not dispatched yet), and is
-  killed.
-
-  A kill is counted against `tenant` as one whose native work may still
-  run (`Opus.Attempt.note_unreaped/2`) once for each run, and
-  only for a run a runner ran. A run with a waiter is counted where its
-  end is seen, never here: by its waiter, which kills its lost run's
-  runner once its attempt has stopped and counts that kill (the worker
-  service answers `:ok` again for a runner already ended), or by its
-  attempt, which kills and counts it when the waiter is gone. A run
-  handed to its runner has neither, and its kill is counted here. The
-  kill of a process of this node reaches nothing native, and is counted
+  The run's attempt is told, without waiting for it
+  (`Opus.Attempt.stop_ended/1`), and does the rest of a run it owns for
+  itself: it kills what runs the run through its worker service, counts
+  that kill, gives back what the run held and answers its waiter as the
+  row stands; its own check each second does the same for a closer that
+  never got here. So a run whose waiter has not started it (`:admitted`),
+  and a dispatched run or one handed to its runner (`claim/4`), are their
+  attempt's. Any other holder under the id in `Opus.Registry` is a
+  process of this node (a turn root's, a task that has not dispatched
+  yet), and is killed; that kill reaches nothing native, and is counted
   as nothing.
 
   A repeat finds no attempt to stop and gives nothing back again.
   """
-  @spec stop(String.t(), String.t() | nil) :: :ok
-  def stop(execution_id, tenant) when is_binary(execution_id) do
+  @spec stop(String.t()) :: :ok
+  def stop(execution_id) when is_binary(execution_id) do
     Attempt.stop_ended(execution_id)
 
     case Registry.lookup(Opus.Registry, execution_id) do
-      [{_waiter, :admitted}] ->
-        :ok
-
-      [{holder, {:dispatched, endpoint}}] ->
-        # The entry of a run handed to its runner is its attempt's own; any
-        # other is a waiter's, whose run is counted where its end is seen.
-        if holder == Attempt.whereis(execution_id) do
-          kill_runner(endpoint, execution_id, tenant)
-        else
-          WorkerClient.kill(endpoint, execution_id)
-        end
-
-      [{pid, _value}] ->
-        Process.exit(pid, :kill)
-
-      [] ->
-        :ok
+      [{_waiter, :admitted}] -> :ok
+      [{_holder, {:dispatched, _endpoint}}] -> :ok
+      [{pid, _value}] -> Process.exit(pid, :kill)
+      [] -> :ok
     end
 
     :ok
@@ -475,7 +510,7 @@ defmodule Opus.Dispatch do
   end
 
   # The waiter's entry says how far the run has come, which is what
-  # `stop/2` reads: `:admitted` until its attempt holds its slot, and then
+  # `stop/1` reads: `:admitted` until its attempt holds its slot, and then
   # `{:dispatched, endpoint}`, set before the start sets off. A process
   # that registered the id itself (a background task, before it runs what
   # it registered) keeps its entry, with the same values.
@@ -523,11 +558,9 @@ defmodule Opus.Dispatch do
     end
   end
 
-  # A kill that found a runner is counted; one that found none
-  # (`:not_found`) has nothing to reap. A waiter kills its lost run's
+  # A kill that found a runner is counted. A waiter kills its lost run's
   # runner only after closing the run, so the runner's exit report finds
-  # nothing left to lapse; that kill is the one that counts its run, a
-  # cancel's before it included (`stop/2`).
+  # nothing left to lapse.
   defp kill_runner(endpoint, execution_id, tenant) do
     if WorkerClient.kill(endpoint, execution_id) == :ok,
       do: Attempt.note_unreaped(tenant, execution_id)
@@ -536,9 +569,9 @@ defmodule Opus.Dispatch do
   end
 
   defp give_back_invoke(ctx, opts) do
-    with true <- opts[:held_invoke] == true,
+    with slot when is_binary(slot) <- opts[:held_invoke],
          %Prima.Authority{} = authority <- opts[:authority] do
-      Sanctum.Authority.release_invoke(authority)
+      Sanctum.Authority.release_invoke(authority.budget.id, slot)
       Charge.give_back(authority, charge: opts[:charge], ctx: ctx)
     end
 

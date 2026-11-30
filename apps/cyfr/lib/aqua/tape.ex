@@ -322,7 +322,9 @@ defmodule Aqua.Tape do
 
   @doc """
   End a turn: the one terminal transaction (`TurnStorage.finish/4`),
-  under the grant its root's attempt stores. Every program session the
+  under the grant its root's attempt stores, which settles every
+  descendant still open under the turn's root; once it commits, Opus
+  stops them (`Opus.descendants_settled/1`). Every program session the
   turn started ends with it (`Opus.end_turn_programs/2`). A completion needs that
   grant to stand; a turn that fails, is cancelled or ends uncertain
   retires work and needs only the stored stamp. A turn with a reply
@@ -340,6 +342,7 @@ defmodule Aqua.Tape do
              |> Map.put_new(:fence, turn.fence)
              |> standing(if(status == "completed", do: :current, else: :retiring))
            ) do
+      Opus.descendants_settled(finished.settled)
       Opus.end_turn_programs(finished.athanor_id, finished.id)
       announce_lists(ctx, turn.thread_id, {:ended, finished})
       broadcast(ctx, turn.thread_id, :turn_finished, nil)
@@ -820,8 +823,9 @@ defmodule Aqua.Tape do
   Retire a child thread, its open turns cancelled with their replies in
   the same transaction (`Arca.ThreadStorage.retire/3`), under the stamp
   each root's attempt stores: a cancel retires work. Viewers hear the
-  turns end and the crew's delivery consumer is woken after the commit;
-  the runtime still holding the cancelled turns is the caller's to stop
+  turns end and the crew's delivery consumer is woken after the commit.
+  The runtime still holding the cancelled turns, and then the descendants
+  each turn's end settled, are the caller's to stop
   (`Aqua.Runner.stop_cancelled/1`).
   """
   @spec retire(Context.t(), String.t()) ::
@@ -852,7 +856,8 @@ defmodule Aqua.Tape do
   Delete a thread, and with a room its crew members' child threads, their
   open turns cancelled in the same transaction (`Arca.ThreadStorage.delete/3`)
   under the stamp each root's attempt stores; the runtime still holding
-  them is the caller's to stop (`Aqua.Runner.stop_cancelled/1`), and a
+  them, and then the descendants each turn's end settled, are the
+  caller's to stop (`Aqua.Runner.stop_cancelled/1`), and a
   runner on another member stops on hearing each cancelled turn's thread
   told its turn finished. The holders of the program sessions the
   deletion owed their removal, its threads' and its readers', are closed
@@ -896,9 +901,10 @@ defmodule Aqua.Tape do
   workspace thread's in it and in its crew members' threads, which is
   then `stopped`, a crew member's thread's with the requests its jobs
   answer; each under the stamp its root's attempt stores. The runtime
-  still holding the cancelled turns is the caller's to stop
-  (`Aqua.Runner.stop_cancelled/1`). The thread's place in the person's
-  list is announced after the commit.
+  still holding the cancelled turns, and then the descendants each turn's
+  end settled, are the caller's to stop (`Aqua.Runner.stop_cancelled/1`,
+  and the thread's own runner for the turns it holds). The thread's place
+  in the person's list is announced after the commit.
   """
   @spec stop_work(Context.t(), String.t()) ::
           {:ok, %{cancelled: [map()], aborted: [map()]}} | {:error, term()}

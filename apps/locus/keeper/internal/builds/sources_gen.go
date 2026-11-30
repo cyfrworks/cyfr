@@ -32,9 +32,10 @@ const Template = "[package]\n" +
 	"codegen-units = 1\n" +
 	"strip = true\n"
 
-// WIT are the WIT files each Rust component type compiles against, by
-// path in the build's project, in byte order.
-var WIT = map[string][]Source{
+// wit are the WIT files each Rust component type compiles against, by
+// path in the build's project, in byte order. It is unexported, so no
+// other package can change what a build compiles against.
+var wit = map[string][]Source{
 	"catalyst": {
 		{Path: "wit/deps/cyfr-emit/events.wit", Text: "// SPDX-License-Identifier: Apache-2.0\n" +
 			"// Copyright 2026 CYFR Works Inc.\n" +
