@@ -893,7 +893,15 @@ type server struct {
 	// measuring is called at a kept home's measure, under its uid's lock:
 	// tests hold a kept spawn's start there.
 	measuring func(path string)
-	waiters   map[int]*child
+	// retiring stands in for `cyfr-locus retire` (runRetire) where a test
+	// runs as the one uid its disks are given, which a real retirement
+	// would end; nil in production.
+	retiring func(acct Account, paths []string, grace time.Duration) int
+	// removalStep, nil in production, is called as a disk's removal passes
+	// each of its steps (removeDisk, retireDisk), named: tests hold one
+	// there.
+	removalStep func(step string)
+	waiters     map[int]*child
 	// keptLive counts the live spawns of each disk's uid; keptOps holds
 	// each such uid's lock, which a spawn's start, the uid's full
 	// retirement and a home request's helper take, so none of them
@@ -921,6 +929,9 @@ type server struct {
 	homeDisk        map[string]string
 	keptWithheld    map[int]bool // a uid whose disk's record did not read back after a failed write (putDisk)
 	diskOps         map[string]*homeLock
+	// removals holds each person's disk's removal, by its athanor, so one
+	// runs at a time (removeDisk); taken before any home's lock.
+	removals map[string]*homeLock
 	// writeDisk writes a disk's record, home.Kept.WriteDisk when nil: tests
 	// fail it.
 	writeDisk func(home.Disk) error
@@ -987,8 +998,10 @@ func (s *server) run() int {
 func (s *server) serve(stop <-chan os.Signal) int {
 	defer s.killRoleGroups()
 	// The wall is decided, and a disk of the directory form retired as its
-	// uid where it is given, once the reaper runs and before any role.
+	// uid where it is given, and every removal a keeper killed part way left
+	// finished, once the reaper runs and before any role.
 	s.giveWall()
+	s.finishRemovals()
 	if !s.bootRoles() {
 		s.markClosing()
 		s.endRoles()
@@ -1364,6 +1377,8 @@ func (s *server) handle(c *client, req *protocol.Request) {
 		s.handleHome(c, req)
 	case protocol.TypeHomeList:
 		s.handleHomeList(c, req)
+	case protocol.TypeDiskRemove:
+		s.handleDiskRemove(c, req)
 	case protocol.TypeReport:
 		s.handleReport(c, req)
 	case protocol.TypePacksHold, protocol.TypePacksPut:
@@ -1512,6 +1527,10 @@ func (s *server) handleSpawn(c *client, req *protocol.Request) {
 	case claimOthersPacks:
 		s.log.Warn("spawn %s refused: its packs are not its place's athanor's, or role %s keeps none", req.ID, c.role.spec.Name)
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeBadRequest))
+		return
+	case claimRemoving:
+		s.log.Warn("spawn %s refused: its person's disk is being removed", req.ID)
+		s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
 		return
 	}
 	made, code := s.startSpawn(c, req, limits)
@@ -2210,12 +2229,21 @@ func (s *server) leave(sp *spawn, removed bool, left removal) {
 // still read.
 func (s *server) forget(sp *spawn) {
 	delete(s.spawns, sp.id)
-	if p := sp.client.places[sp.place]; p != nil && p.spawn == sp && sp.killedFor != "" {
-		s.ledger.Killed(p.entry, sp.killedFor, now())
+	athanor := ""
+	if p := sp.client.places[sp.place]; p != nil && p.spawn == sp {
+		athanor = p.whose.Athanor
+		if sp.killedFor != "" {
+			s.ledger.Killed(p.entry, sp.killedFor, now())
+		}
 	}
 	s.freePlace(sp.client, sp.place)
 	delete(s.routing, sp.id)
 	sp.releasePacks()
+	// A session of a person whose disk's removal waited for it finishes
+	// that removal now (removeDisk).
+	if athanor != "" && sp.client.role.spec.Kept && s.cfg.Kept != nil && s.removing(athanor) {
+		go s.removeDisk("a release of its person's", athanor)
+	}
 }
 
 // scrub retires a uid until nothing of it remains: `cyfr-locus retire` ends
@@ -2250,6 +2278,9 @@ func (s *server) scrub(acct Account, grace time.Duration, paths []string, except
 // runRetire runs `cyfr-locus retire` as the account and returns its exit
 // status, or -1 when it could not be run or did not exit.
 func (s *server) runRetire(acct Account, paths []string, grace time.Duration) int {
+	if s.retiring != nil {
+		return s.retiring(acct, paths, grace)
+	}
 	spec, err := json.Marshal(retire.Spec{UID: acct.UID, GraceMs: grace.Milliseconds(), Paths: paths})
 	if err != nil {
 		return -1

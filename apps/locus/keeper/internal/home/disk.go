@@ -25,9 +25,12 @@ import (
 // slash): `programs/<row>` is each program's home, its HOME, and `work` is
 // the /work every program of the person shares. The disk, its two folders
 // and every home are 0700 and the disk's uid's, which it holds for the
-// disk's life; no event retires a disk. The keeper never walks inside a
-// disk: which homes a disk holds, its form and its uid are its record,
-// <root>/.disks/<a>.json, which only the keeper writes.
+// disk's life. A disk is removed whole only when its client asks
+// (disk_remove, package serve), or when it has never held a kept home
+// (Unkept), or at a start that gives the wall to one of the directory
+// form. The keeper never walks inside a disk: which homes a disk holds, its
+// form and its uid are its record, <root>/.disks/<a>.json, which only the
+// keeper writes.
 const (
 	// DisksDir is the folder of the disks' records under the kept-homes
 	// root: the keeper's own, 0700.
@@ -103,6 +106,12 @@ type Disk struct {
 	// for good (With); a record without it, any made before it was
 	// written, is never retired so.
 	Unkept bool `json:"unkept,omitempty"`
+	// Removing says the disk is being removed whole: written before
+	// anything of it is touched, so from then on nothing of the person
+	// starts on it, and a keeper killed part way finishes the removal at
+	// its next start (package serve). Nothing clears it but the record's
+	// own removal.
+	Removing bool `json:"removing,omitempty"`
 }
 
 // Holds reports whether the disk records the home id.
@@ -308,10 +317,12 @@ func (k Kept) WriteDisk(d Disk) error {
 	return f.Sync()
 }
 
-// RemoveDisk removes the record of athanor's disk, once its folder is gone,
-// and syncs the records' folder: a keeper killed before the removal
-// leaves a record whose folder is gone, which its next start removes as
-// well. An absent record is no error.
+// RemoveDisk removes the record of athanor's disk, once its folder or image
+// is gone, and syncs the records' folder. A record whose folder is gone is
+// also the ordinary state of a disk whose making was cut short, which the
+// next make settles, so only a record's Removing mark says it is being
+// removed: a keeper killed before this removal finds that mark at its next
+// start and finishes the removal. An absent record is no error.
 func (k Kept) RemoveDisk(athanor string) error {
 	if err := os.Remove(k.recordPath(Person(athanor))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

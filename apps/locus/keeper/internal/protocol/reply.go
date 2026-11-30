@@ -42,6 +42,7 @@ const (
 	kHomeID
 	kHomeIDs
 	kPacksState
+	kDiskState
 	kPool
 	kReport
 	kHeld
@@ -75,6 +76,7 @@ var replyMembers = map[string][]replyMember{
 	TypeHomeRetired:  {{name: "id", kind: kID}},
 	TypeHomes:        {{name: "id", kind: kID}, {name: "ids", kind: kHomeIDs}, {name: "next", kind: kHomeID, optional: true}},
 	TypePacks:        {{name: "id", kind: kID}, {name: "state", kind: kPacksState}},
+	TypeDisk:         {{name: "id", kind: kID}, {name: "state", kind: kDiskState}},
 	TypeReported:     {{name: "id", kind: kID}, {name: "report", kind: kReport}},
 }
 
@@ -91,6 +93,7 @@ var (
 	signalPattern = regexp.MustCompile(`^[\x20-\x7E]{1,64}$`)
 	memoryEnds    = []string{MemoryCap, MemoryMachine, MemoryEither}
 	packsStates   = []string{PacksHeld, PacksMissing, PacksTaken}
+	diskStates    = []string{DiskRemoved, DiskRemoving}
 )
 
 // errReply is any line that is no reply: its refusal names no value.
@@ -99,7 +102,7 @@ var errReply = errors.New("not a reply of this protocol")
 // ParseReply reads one line the keeper sent a client into the reply its
 // type names, as a value: Spawned, ErrorReply, Placed, Assigned, GiveWay,
 // Exited, Measured, Released, PoolReply, HomeMade, HomeMeasured,
-// HomeRetired, Homes, Reported or PacksReply. Every line Prima's reader
+// HomeRetired, Homes, Reported, PacksReply or DiskReply. Every line Prima's reader
 // refuses is refused, and the error names neither the line nor a value of
 // it: a reading not made (a measure without its bytes, or of none) is an
 // error, never a zero; an `exited` carries exactly one of a code and a
@@ -168,6 +171,8 @@ func readValue(kind valueKind, v any) (any, bool) {
 		return text, isText && slices.Contains(memoryEnds, text)
 	case kPacksState:
 		return text, isText && slices.Contains(packsStates, text)
+	case kDiskState:
+		return text, isText && slices.Contains(diskStates, text)
 	case kKind:
 		return text, isText && slices.Contains(Kinds, text)
 	case kBool:
@@ -328,6 +333,8 @@ func reply(typ string, read map[string]any) (any, error) {
 		return NewHomes(text("id"), ids, text("next")), nil
 	case TypePacks:
 		return NewPacksReply(text("id"), text("state")), nil
+	case TypeDisk:
+		return NewDiskReply(text("id"), text("state")), nil
 	case TypeReported:
 		r, _ := read["report"].(locuspool.Report)
 		return NewReported(text("id"), reportOf(r)), nil

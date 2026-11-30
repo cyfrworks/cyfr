@@ -255,8 +255,8 @@ func (s *server) sweepKept() {
 // keptHome finds the kept home id on the disk that holds it, from the
 // keeper's index of the disks' records: never by a walk inside a disk. It
 // answers the refusal of a keeper that keeps no homes, or of a role whose
-// sessions keep none (CodeUnavailable), and of a home no disk holds
-// (CodeHomeAbsent).
+// sessions keep none, and of a home on a disk being removed
+// (CodeUnavailable), and of a home no disk holds (CodeHomeAbsent).
 func (s *server) keptHome(c *client, id string) (keptAt, string) {
 	if s.cfg.Kept == nil || !c.role.spec.Kept {
 		return keptAt{}, protocol.CodeUnavailable
@@ -270,6 +270,9 @@ func (s *server) keptHome(c *client, id string) (keptAt, string) {
 	}
 	k := s.cfg.Kept
 	d := s.disks[a]
+	if d.Removing {
+		return keptAt{}, protocol.CodeUnavailable
+	}
 	return keptAt{athanor: a, disk: k.DiskPath(a), path: k.HomePath(a, id), work: k.WorkOf(a), uid: d.UID, image: d.Form == home.FormImage}, ""
 }
 
@@ -855,15 +858,23 @@ func (s *server) makeHome(c *client, req *protocol.Request) {
 // variable the tests of a keeper running as one uid replace.
 var keptTaken = func(k *home.Kept) (map[int]bool, error) { return k.Taken("/proc") }
 
-// retireUnkept retires athanor's disk where it has never held a kept home
-// (home.Disk.Unkept) and no VM of its person stands or is placed, under the
-// disk's lock, which a first spawn's making of the disk takes too: its
-// image, then its record, then its uid, each step one the next release or
-// start finishes where a keeper killed after it left the rest. A step that
-// fails leaves the disk as it is, for its next session to use and its next
-// release or start to retire. A disk that has ever held a home is never
-// retired so.
-func (s *server) retireUnkept(athanor string) {
+// settleDisk settles athanor's disk once a VM or a place of its person has
+// gone. A disk being removed has its removal finished (removeDisk). A disk
+// that has never held a kept home (home.Disk.Unkept), where no VM of its
+// person stands or is placed, is retired under the disk's lock, which a
+// first spawn's making of the disk takes too: its image, then its record,
+// then its uid, each step one the next release or start finishes where a
+// keeper killed after it left the rest. A step that fails leaves the disk
+// as it is, for its next session to use and its next release or start to
+// retire. A disk that has ever held a home is never retired so.
+func (s *server) settleDisk(athanor string) {
+	s.mu.Lock()
+	marked := s.removing(athanor)
+	s.mu.Unlock()
+	if marked {
+		s.removeDisk("a release of its person's", athanor)
+		return
+	}
 	unlock := s.lockDisk(athanor)
 	defer unlock()
 	s.mu.Lock()
@@ -889,8 +900,8 @@ func (s *server) retireUnkept(athanor string) {
 // holding homeID where one is given, with the disk's lock held (lockDisk):
 // a new disk draws its uid (drawKept) and takes this keeper's form
 // (diskForm). It answers the code a refusal sends, logged as what's: the
-// kept uids unreadable or every one taken, a disk that holds its most
-// homes, or a record not written.
+// disk being removed, the kept uids unreadable or every one taken, a disk
+// that holds its most homes, or a record not written.
 func (s *server) recordDisk(what, athanor, homeID string) (home.Disk, string) {
 	s.mu.Lock()
 	var d home.Disk
@@ -899,6 +910,10 @@ func (s *server) recordDisk(what, athanor, homeID string) (home.Disk, string) {
 		d = *s.disks[athanor]
 	}
 	s.mu.Unlock()
+	if d.Removing {
+		s.log.Warn("%s refused: the person's disk is being removed", what)
+		return d, protocol.CodeUnavailable
+	}
 	if !recorded {
 		uid, ok, err := s.drawKept(func() (map[int]bool, error) { return keptTaken(s.cfg.Kept) })
 		if err != nil {

@@ -15,8 +15,9 @@ import (
 // handlePacks answers a packs_hold or a packs_put of the kept role, which
 // alone keeps homes and so packs: another role's, a keeper given no
 // --kept-homes, and a put whose store's folder cannot be made, are refused
-// as CodeUnavailable, as is a put begun while packview.MaxPuts are under
-// way; one begun while another of its athanor is under way is refused as
+// as CodeUnavailable, as are a put begun while packview.MaxPuts are under
+// way and any of a person whose disk is being removed (removeDisk); one
+// begun while another of its athanor is under way is refused as
 // CodePacksBusy. A put is its client's: the client's end
 // drops every put it had in progress and refuses every later one
 // (endClient).
@@ -25,6 +26,14 @@ func (s *server) handlePacks(c *client, req *protocol.Request) {
 		return
 	}
 	if s.clientEnded(c) {
+		return
+	}
+	s.mu.Lock()
+	removed := s.removing(req.Athanor)
+	s.mu.Unlock()
+	if removed {
+		s.log.Warn("%s %s refused: its person's disk is being removed", req.Type, req.ID)
+		s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
 		return
 	}
 	switch req.Type {

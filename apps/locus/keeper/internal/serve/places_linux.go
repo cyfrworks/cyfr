@@ -99,7 +99,10 @@ func (s *server) handlePlace(c *client, req *protocol.Request) {
 	}
 	s.mu.Lock()
 	_, held := c.places[req.ID]
-	if !held {
+	// A session of a person whose disk is being removed is placed no more
+	// (removeDisk).
+	removed := c.role.spec.Kept && admission.Kinds[req.Kind] == admission.Session && req.Athanor != "" && s.removing(req.Athanor)
+	if !held && !removed {
 		e := &admission.Entry{Role: c.role.spec.Name, Floor: c.role.spec.Floor, Kind: req.Kind,
 			Athanor: req.Athanor, Subject: req.Subject, Ref: placeRef{c: c, id: req.ID}}
 		if req.AthanorMax != nil {
@@ -117,9 +120,14 @@ func (s *server) handlePlace(c *client, req *protocol.Request) {
 		s.admit(s.ledger.Place(e, now()))
 	}
 	s.mu.Unlock()
-	if held {
+	switch {
+	case held:
 		s.log.Warn("place %s refused: role %s already holds it", req.ID, c.role.spec.Name)
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeBadRequest))
+		return
+	case removed:
+		s.log.Warn("place %s refused: its person's disk is being removed", req.ID)
+		s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
 		return
 	}
 	s.drain(c)
@@ -275,6 +283,9 @@ const (
 	// claimOthersPacks: the spawn names packs not its place's athanor's,
 	// or of a role that keeps none; the place is freed.
 	claimOthersPacks
+	// claimRemoving: the place is a session's of a person whose disk is
+	// being removed (removeDisk); the place is freed.
+	claimRemoving
 )
 
 // claimPlace has a starting spawn of c name its place. Whose packs it
@@ -289,6 +300,10 @@ func (s *server) claimPlace(c *client, req *protocol.Request) (claim, admission.
 	p := c.places[req.Place]
 	if p == nil || p.named || !p.entry.Admitted() {
 		return claimNone, admission.Limits{}
+	}
+	if c.role.spec.Kept && p.whose.Athanor != "" && s.removing(p.whose.Athanor) {
+		s.freePlace(c, req.Place)
+		return claimRemoving, admission.Limits{}
 	}
 	if req.Packs != nil {
 		if req.Packs.Athanor != p.whose.Athanor || s.packs == nil || !c.role.spec.Kept {

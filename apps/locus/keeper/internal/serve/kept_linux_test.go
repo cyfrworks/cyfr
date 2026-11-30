@@ -524,7 +524,7 @@ func TestAResizeReachesAPtySpawnsTerminal(t *testing.T) {
 	spawnID := spawned["spawn_id"].(string)
 	rc := k.accept(t)
 	rc.readUntil(t, func() bool { return strings.Contains(string(rc.got[frame.StreamStdout]), "24 80") })
-	resize, rerr := protocol.ParseRequest([]byte(`{"v":9,"type":"resize","spawn_id":"` + spawnID + `","rows":50,"cols":132}`))
+	resize, rerr := protocol.ParseRequest([]byte(`{"v":10,"type":"resize","spawn_id":"` + spawnID + `","rows":50,"cols":132}`))
 	if rerr != nil {
 		t.Fatal(rerr.Detail)
 	}
@@ -834,7 +834,7 @@ func TestADiskAtItsMostHomesRefusesAnother(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"v":9,"type":"error","id":"m","code":"capacity"}`; string(line) != want {
+	if want := `{"v":10,"type":"error","id":"m","code":"capacity"}`; string(line) != want {
 		t.Fatalf("a make past the disk's most homes answered %s", line)
 	}
 	s.mu.Lock()
@@ -939,7 +939,7 @@ func TestAnImageDiskIsRecordedAndMadeWithNoFolder(t *testing.T) {
 		return string(line)
 	}
 	s.handle(c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMake, ID: "m1", Home: "vlt_a", Athanor: "ath_1"})
-	if got, want := next(), fmt.Sprintf(`{"v":9,"type":"home_made","id":"m1","uid":%d}`, free); got != want {
+	if got, want := next(), fmt.Sprintf(`{"v":10,"type":"home_made","id":"m1","uid":%d}`, free); got != want {
 		t.Fatalf("the first make answered %s, want %s", got, want)
 	}
 	if d := recorded(); d.Form != home.FormImage || !d.Holds("vlt_a") {
@@ -968,7 +968,7 @@ func TestAnImageDiskIsRecordedAndMadeWithNoFolder(t *testing.T) {
 	}
 	for _, typ := range []string{protocol.TypeHomeMeasure, protocol.TypeHomeReset, protocol.TypeHomeRetire} {
 		s.handle(c, &protocol.Request{V: protocol.Version, Type: typ, ID: "r", Home: "vlt_a"})
-		if got := next(); got != `{"v":9,"type":"error","id":"r","code":"unavailable"}` {
+		if got := next(); got != `{"v":10,"type":"error","id":"r","code":"unavailable"}` {
 			t.Errorf("a %s of an image's home with no VM answered %s", typ, got)
 		}
 	}
@@ -1029,7 +1029,7 @@ func TestAnImagesMakerIsTheKeepersOwnChild(t *testing.T) {
 	if !ours {
 		t.Fatalf("the image's maker %d is no child the keeper's reaper hands its end to", pid)
 	}
-	if want := fmt.Sprintf(`{"v":9,"type":"home_made","id":"m1","uid":%d}`, me); string(line) != want {
+	if want := fmt.Sprintf(`{"v":10,"type":"home_made","id":"m1","uid":%d}`, me); string(line) != want {
 		t.Fatalf("the make answered %s, want %s", line, want)
 	}
 	if _, err := os.Lstat(kept.ImagePath("ath_1")); err != nil {

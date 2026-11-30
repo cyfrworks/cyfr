@@ -46,7 +46,8 @@
 // holds it from its Acquire to its release. At each hold the keeper
 // removes every generation of that athanor but the one named that no hold
 // and no live spawn holds: a generation goes at the first start after its
-// last session has ended and its start's hold has passed. At most one put of an athanor is in progress, and MaxPuts
+// last session has ended and its start's hold has passed, and every
+// generation of a person goes with their disk (Remove). At most one put of an athanor is in progress, and MaxPuts
 // in all, a put counting from its first part until it has settled: its
 // folder gone or renamed to its generation. A put is dropped with its
 // folder IdleFor after its last part, HoldFor after its first, or at its
@@ -169,6 +170,10 @@ var ErrFull = errors.New("the most puts at once are under way")
 
 // ErrAbsent refuses an Acquire of a generation that is not complete.
 var ErrAbsent = errors.New("no such generation")
+
+// ErrInUse refuses a Remove while a live spawn holds a generation of the
+// person's, or while a put of theirs is under way.
+var ErrInUse = errors.New("a generation of the person's packs is in use")
 
 var (
 	hexDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -730,6 +735,48 @@ func (s *Store) End(owner *Owner) {
 	for _, p := range mine {
 		s.drop(p, errors.New("its role ended"))
 	}
+}
+
+// Remove removes every generation of athanor's packs and forgets their
+// holds, its puts in progress dropped first: the person's disk goes with
+// them (package serve). It is refused as ErrInUse, and removes nothing,
+// while a live spawn holds a generation of the person's or a put of theirs
+// is under way once the drops have returned. A person with no packs, and a
+// store not yet made, have none to remove.
+func (s *Store) Remove(athanor string) error {
+	a := home.Person(athanor)
+	s.mu.Lock()
+	var theirs []*put
+	for p := range s.puts {
+		if p.key.athanor == athanor {
+			theirs = append(theirs, p)
+		}
+	}
+	s.mu.Unlock()
+	for _, p := range theirs {
+		s.drop(p, errors.New("the person's disk is removed"))
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for p := range s.puts {
+		if p.key.athanor == athanor {
+			return ErrInUse
+		}
+	}
+	if len(s.live[a]) > 0 {
+		return ErrInUse
+	}
+	delete(s.holds, a)
+	if err := s.usable(); err != nil {
+		if absent(err) {
+			return nil
+		}
+		return err
+	}
+	if err := removeTree(filepath.Join(s.dir, a)); err != nil {
+		return err
+	}
+	return syncDir(s.dir)
 }
 
 // Extract reads a generation's stream from r into dir, as the package

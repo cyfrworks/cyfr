@@ -5,9 +5,11 @@ package home
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -226,5 +228,38 @@ func TestANeverKeptDisksMarkIsItsRecordsAndGoesWithItsFirstHome(t *testing.T) {
 	}
 	if got, err := k.ReadDisk("ath_2"); err != nil || got.Unkept {
 		t.Fatalf("a record with no mark read as %+v, %v: want kept", got, err)
+	}
+}
+
+// A disk's removal mark is its record's, read back by every start: a
+// change of its homes keeps it, and a record without it is not being
+// removed.
+func TestADisksRemovalMarkIsItsRecordsAndOutlivesItsChanges(t *testing.T) {
+	k := recordsOfMine(t, 4)
+	if _, err := k.LoadDisks(); err != nil {
+		t.Fatal(err)
+	}
+	d := Disk{Athanor: "ath_1", Form: FormDirectory, UID: k.First, Homes: []string{"vlt_a", "vlt_b"}, Removing: true}
+	if err := k.WriteDisk(d.Without("vlt_a")); err != nil {
+		t.Fatal(err)
+	}
+	disks, err := k.LoadDisks()
+	if err != nil || !disks["ath_1"].Removing || !slices.Equal(disks["ath_1"].Homes, []string{"vlt_b"}) {
+		t.Fatalf("a marked disk read back as %+v, %v", disks["ath_1"], err)
+	}
+	if !d.With("vlt_c").Removing {
+		t.Fatal("a home's change cleared the removal mark")
+	}
+	if err := k.WriteDisk(Disk{Athanor: "ath_2", Form: FormImage, UID: k.First + 1, Homes: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := k.ReadDisk("ath_2"); err != nil || got.Removing {
+		t.Fatalf("a record with no mark read as %+v, %v", got, err)
+	}
+	if err := k.RemoveDisk("ath_1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.ReadDisk("ath_1"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the removed record reads %v", err)
 	}
 }
