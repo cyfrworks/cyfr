@@ -600,7 +600,10 @@ defmodule Locus.ListenerTest do
 
       for c <- @builds["listener"] do
         if c["keyless"],
-          do: Prima.Test.Env.without_app_env(:locus, :request_key, fn -> builds_case(ctx.port, c) end),
+          do:
+            Prima.Test.Env.without_app_env(:locus, :request_key, fn ->
+              builds_case(ctx.port, c)
+            end),
           else: builds_case(ctx.port, c)
       end
     end
