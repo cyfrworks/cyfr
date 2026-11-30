@@ -21,7 +21,7 @@ defmodule Opus.AttemptSlotWaitTest do
   slot goes back once, nothing of a sibling's goes with it, and no runner
   attaches to the cancelled run.
 
-  A queued task leaves the same way when its parent's cascade ends its
+  A queued task leaves the same way when its parent's end settles its
   row and when its waiter is killed, and gives back what it held when it
   waits its slot wait out. An attempt whose row ended before it was asked
   for its slot does not queue. And a background root cancelled while it
@@ -256,7 +256,7 @@ defmodule Opus.AttemptSlotWaitTest do
 
       # The cancel again, and the stop it ends with delivered again.
       assert {:error, :not_cancellable} = Opus.cancel(ctx, queued)
-      assert :ok = Dispatch.stop(queued, ctx.athanor_id)
+      assert :ok = Dispatch.stop(queued)
       assert_accounting(held, [sibling], 1)
       assert is_pid(Attempt.whereis(sibling))
 
@@ -300,7 +300,7 @@ defmodule Opus.AttemptSlotWaitTest do
       assert_accounting(%{held | children: held.children - 1}, [sibling], 1)
 
       # The rest of the cancel finds nothing to stop and releases nothing.
-      assert :ok = Dispatch.stop(queued, ctx.athanor_id)
+      assert :ok = Dispatch.stop(queued)
       assert_accounting(%{held | children: held.children - 1}, [sibling], 1)
       assert_slots(%{available: 1, queued: 0})
 
@@ -319,11 +319,9 @@ defmodule Opus.AttemptSlotWaitTest do
       assert_accounting(held, [sibling, queued], 2)
 
       # The cancel lands on an attempt that holds its slot and has no
-      # runner yet: it gives back what the run held, once. The run is
-      # dispatched by now, so the cancel asks for its runner's kill, which
-      # finds none.
+      # runner yet: it gives back what the run held, once, and kills
+      # nothing, since the start it would reach has not answered.
       assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, queued)
-      assert_received {:kill, ^queued}
 
       wait_until(
         fn -> Attempt.whereis(queued) == nil end,
@@ -333,6 +331,7 @@ defmodule Opus.AttemptSlotWaitTest do
 
       assert_accounting(held, [sibling], 1)
       assert_slots(%{available: 1})
+      refute_received {:kill, ^queued}
 
       # The start arrives after all. The row refuses its runner's claim, so
       # no runner attaches, and the waiter answers the row and has the
@@ -352,26 +351,32 @@ defmodule Opus.AttemptSlotWaitTest do
       assert_slots(%{available: 1, queued: 0})
     end
 
-    test "whose parent is cancelled leaves the queue with the cascade, and takes no slot the kill of its sibling's runner frees",
+    test "whose parent is cancelled leaves the queue with its parent's end, and takes no slot the kill of its sibling's runner frees",
          %{ctx: ctx, held: held, root: root, sibling: sibling, queued: queued, waiter: waiter} do
-      ended = "Parent execution (#{root.id}) terminated"
+      ended = "Parent execution ended"
 
-      # The cascade is held right after it kills the sibling's runner, until
-      # the slot that kill frees has been offered to the queued task: in
-      # whichever order the cascade reaches the two, the queued task is
-      # offered a slot while the cascade is still under way.
+      # The sibling's attempt, told its row ended, kills its runner, and
+      # that kill is held at the worker service: the queued task leaves the
+      # queue with its parent's end while the sibling still holds its slot,
+      # and the slot that kill frees is offered to no one queued.
       Gate.hold_kill(sibling)
-      canceller = Task.async(fn -> Opus.cancel(ctx, root.id) end)
+      assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, root.id)
       assert_receive {:killed, ^sibling, handler}, 10_000
 
       wait_until(
-        fn -> Attempt.whereis(sibling) == nil and Slots.status(@slots).queued == 0 end,
+        fn -> Slots.status(@slots).queued == 0 end,
         10_000,
-        "the slot the sibling's kill freed offered to the queued task"
+        "the queued task left the queue with its parent's end"
       )
 
+      assert is_pid(Attempt.whereis(sibling))
       send(handler, :proceed)
-      assert {:ok, %{cancelled: true}} = Task.await(canceller, 10_000)
+
+      wait_until(
+        fn -> Attempt.whereis(sibling) == nil end,
+        10_000,
+        "the sibling's attempt stopped"
+      )
 
       # Its row had ended by then: the slot went back, and no runner was
       # started for it.
@@ -442,7 +447,7 @@ defmodule Opus.AttemptSlotWaitTest do
   describe "an attempt whose row ended before it was asked for its slot" do
     test "does not wait for one: no stop found it, so it reads its row", %{ctx: ctx} do
       # A row ended before its attempt was registered is told to nobody:
-      # the terminal write alone, as a parent's cascade lands when its
+      # the terminal write alone, as a parent's end lands when its
       # child's admission commits.
       fixture = AttemptFixtures.attached!(ctx: ctx, attach: false)
       assert {:ok, %{status: :cancelled}} = Record.cancel(ctx, fixture.execution_id)

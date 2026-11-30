@@ -502,7 +502,7 @@ defmodule Arca.QuestionsTest do
   end
 
   describe "the writes that end a run" do
-    test "an end closes the ending run's open questions and says which, no other run's" do
+    test "an end closes the ending run's open questions and says which, its descendants' with each, no other run's" do
       run = run!()
       child = run!(@athanor, parent: run)
       other = run!()
@@ -519,9 +519,15 @@ defmodule Arca.QuestionsTest do
                %{ref: asked.ref, user_id: @person, deadline: asked.deadline}
              ]
 
+      # The child is settled with its parent's end, and its question with it,
+      # answered on the child.
+      child_id = child.id
+      child_ref = childs.ref
+      assert [%{id: ^child_id, closed_questions: [%{ref: ^child_ref}]}] = ended.settled
+
       assert state(asked.ref) == "ended"
       assert state(answered.ref) == "allowed"
-      assert state(childs.ref) == "open"
+      assert state(childs.ref) == "ended"
       assert state(others.ref) == "open"
     end
 
@@ -535,7 +541,7 @@ defmodule Arca.QuestionsTest do
       asked = admit!(run)
       others = admit!(other)
 
-      assert {1, seq, [%{ref: ref, user_id: @person}]} =
+      assert {1, seq, [%{ref: ref, user_id: @person}], []} =
                Execution.mark_failed_if_running(
                  run.id,
                  %{completed_at: DateTime.utc_now(), duration_ms: 1, error_message: "parent"},
@@ -553,7 +559,7 @@ defmodule Arca.QuestionsTest do
       lease = ExecutionAttempts.get(Prima.Actor.in_athanor(@athanor), run.attempt).lease_until
       failure = %{completed_at: DateTime.utc_now(), duration_ms: 1, error_message: "lapsed"}
 
-      assert {0, nil, []} =
+      assert {0, nil, [], []} =
                Execution.mark_failed_if_running(
                  run.id,
                  failure,
@@ -563,7 +569,7 @@ defmodule Arca.QuestionsTest do
 
       assert state(asked.ref) == "open"
 
-      assert {1, _seq, [%{ref: ref}]} =
+      assert {1, _seq, [%{ref: ref}], []} =
                Execution.mark_failed_if_running(
                  run.id,
                  failure,

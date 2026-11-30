@@ -34,6 +34,9 @@ defmodule Opus.FacadeTest do
     cancel: 2,
     claim_turn_root: 3,
     count_by_request: 2,
+    # What follows a turn's end, after its commit, for the descendants its
+    # terminal write settled: Aqua's turn-end sites (`Aqua.Tape`) call it.
+    descendants_settled: 1,
     end_schedule_turn: 4,
     end_turn_programs: 2,
     events_since: 3,

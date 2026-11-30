@@ -25,7 +25,7 @@ defmodule Opus.TurnRoot do
   The slot is one of the execution slots (`Prima.Slots`, the instance
   `Opus.Slots`), keyed by the athanor. It is taken together with
   the registry entry that lets a cancel find the holder
-  (`Opus.Dispatch.stop/2`), and both are given back together. A
+  (`Opus.Dispatch.stop/1`), and both are given back together. A
   claim or an adoption reads its row once it holds both: a root whose row
   ended while it waited for the slot, when a cancel found no holder to
   stop, gives them straight back and is refused. A cancel that finds the
@@ -305,20 +305,21 @@ defmodule Opus.TurnRoot do
 
   # A row the turn's terminal write already closed matches nothing here.
   # A failure retires work: it needs the attempt's stored stamp, never a
-  # grant that still stands.
+  # grant that still stands. The descendants it settles are stopped once
+  # it commits.
   defp fail_open_root(ctx, execution_id, attempt, error) do
-    _ =
-      Arca.Execution.record_end(
-        Sanctum.Context.actor(ctx),
-        execution_id,
-        "failed",
-        %{completed_at: DateTime.utc_now(), duration_ms: 0, error_message: error},
-        attempt,
-        grant: :stored,
-        verify: &Sanctum.ExecutionStanding.stamp_only/1
-      )
-
-    :ok
+    case Arca.Execution.record_end(
+           Sanctum.Context.actor(ctx),
+           execution_id,
+           "failed",
+           %{completed_at: DateTime.utc_now(), duration_ms: 0, error_message: error},
+           attempt,
+           grant: :stored,
+           verify: &Sanctum.ExecutionStanding.stamp_only/1
+         ) do
+      {:ok, ended} -> Opus.Dispatch.settled(ended.settled)
+      _not_ended -> :ok
+    end
   end
 
   defp build_record(ctx, agent_ref, authority, stamp, opts) do

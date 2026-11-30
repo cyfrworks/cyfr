@@ -149,7 +149,7 @@ defmodule Arca.ExecutionAttemptsTest do
       {execution, attempt} = admit!(actor)
       ended_by = if cause == :none, do: [], else: [ended_by: cause]
 
-      {1, _, _} =
+      {1, _, _, []} =
         Arca.Execution.mark_failed_if_running(
           execution.id,
           %{completed_at: DateTime.utc_now(), duration_ms: 0, error_message: "ended"},
@@ -382,7 +382,7 @@ defmodule Arca.ExecutionAttemptsTest do
             )
         end,
         fn parent, attempt ->
-          {1, _, _} =
+          {1, _, _, []} =
             Arca.Execution.mark_failed_if_running(
               parent.id,
               %{completed_at: DateTime.utc_now(), duration_ms: 0, error_message: "lapsed"},

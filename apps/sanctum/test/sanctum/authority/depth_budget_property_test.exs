@@ -75,7 +75,8 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
             Sanctum.Authority.step(
               bottom,
               :spawn,
-              Gen.invoke_at(bottom, meta, "formula:evil.corp.s#{i}", need)
+              Gen.invoke_at(bottom, meta, "formula:evil.corp.s#{i}", need),
+              {:guarded, "chg_s#{i}"}
             )
           )
         end)
@@ -93,11 +94,12 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
                    meta,
                    "formula:evil.corp.root-spawn",
                    Gen.compliant_need(auth, meta)
-                 )
+                 ),
+                 {:guarded, "chg_root"}
                )
 
       # Releasing re-admits exactly as many as were released.
-      Enum.each(1..cap, fn _ -> Sanctum.Authority.release_invoke(auth) end)
+      Enum.each(1..cap, &Sanctum.Authority.release_invoke(auth.budget.id, "chg_s#{&1}"))
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
 
       assert {:child_zero, _} =
@@ -109,7 +111,8 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
                    meta,
                    "formula:evil.corp.again",
                    Gen.compliant_need(bottom, meta)
-                 )
+                 ),
+                 {:guarded, "chg_again"}
                )
     end
   end

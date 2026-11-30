@@ -18,17 +18,19 @@ defmodule Sanctum.Supervisor do
     # configuration wrote it, and never printed.
     setup_token!(Application.get_env(:sanctum, :setup_token))
 
-    # The invoke-budget counters, owned by the application master so they
-    # outlive every request that charges them.
+    # The invoke-budget slots, owned by the application master so they
+    # outlive every request that charges them and the guard that watches
+    # them.
     Sanctum.Authority.BudgetCounter.ensure_table()
 
     children =
       [
         # Advisory counters also serve identity flows before Host starts.
         Prima.RateLimiter,
-        # Releases a charged invoke-budget slot when its holder dies
-        # without running its `after` (the brutal-kill cancel/timeout
-        # paths).
+        # Holds every invoke-budget slot under its key, and gives each back
+        # once: by its key, or when its holder dies without running its
+        # `after` (the brutal-kill cancel/timeout paths). A restart watches
+        # again every slot the table still holds.
         Sanctum.Authority.BudgetGuard,
         # OAuth refresh single-flight (see `Sanctum.OAuth.RefreshLock`):
         # the registry and the task pool whose leaders register in it

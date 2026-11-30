@@ -296,8 +296,6 @@ pub const EMPTY_TASK_IDS: &str = "task_ids array must be non-empty";
 pub const TASKS_EXCEEDED: &str = "Maximum concurrent tasks exceeded";
 pub const TASK_TIMED_OUT: &str = "Task timed out";
 pub const ALL_TIMED_OUT: &str = "All tasks timed out";
-pub const RUN_STREAM_SPAWNED: &str =
-    "run_stream cannot be spawned — spawn execution.run, or call run_stream directly";
 pub const UNEXPECTED_RESULT: &str = "Unexpected result";
 pub const UNEXPECTED_FORMAT: &str = "Unexpected result format";
 

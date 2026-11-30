@@ -94,10 +94,9 @@ defmodule Opus.Attempt do
   closes the run lost (`Opus.Close.lost/1`), which writes nothing
   over a row the attempt no longer holds. An attempt handed to its runner
   has no waiter: it is registered under its execution's id in
-  `Opus.Registry` as dispatched to its worker service, so
-  `Opus.Dispatch.stop/2` kills its run through that worker
-  service, and the worker service's report of its runner's end
-  (`stop_unclosed/2`) stops it. That report names every attempt the
+  `Opus.Registry` as dispatched to its worker service, its own end of an
+  ended row kills its run through that worker service, and the worker
+  service's report of its runner's end (`stop_unclosed/2`) stops it. That report names every attempt the
   worker service assigned the runner, a child cancelled inside it
   included, so it is the one signal that stops an attempt whose runner
   attached.
@@ -110,9 +109,9 @@ defmodule Opus.Attempt do
   neither kills a runner the worker service already reported ended nor
   counts that kill against the athanor: a crash, a memory kill or a
   deadline the worker service enforced costs the tenant no unreaped kill
-  it did not earn. A run whose row a caller ended is not closed by the
-  attempt: its waiter kills the runner, and the kill a cancel made is
-  counted where the run's end is seen.
+  it did not earn. A run whose row another's write ended is not closed by
+  the attempt: it answered its waiter when it heard of that end, and its
+  own kill was counted then.
 
   A stop by its supervisor runs to the end: a waiter already gone is
   reacted to as above, whether or not its exit was handled yet, and what
@@ -120,6 +119,34 @@ defmodule Opus.Attempt do
   with it, so its execution slot or its place in the queue goes back
   through the slots' monitor, its invoke-budget slot through its guard's,
   and its charge row through the reservation sweep.
+
+  ## A row another's write ended
+
+  A run's row is ended under its attempt by a cancel, a lapse or its
+  parent's end, which settles it in its own transaction
+  (`Arca.Execution.settle_descendants!/2`). The attempt owns what follows
+  for itself: whoever ended the row tells it (`stop_ended/1`), and its own
+  check reads its row each second and acts at the second reading that
+  finds it ended, so a closer that died after its commit leaves nothing
+  held. The second reading leaves a living closer its usual time to tell
+  the attempt; it is a delay, not an order, and a waiter the check answers
+  first finds its run, and an Aqua worker its turn, already ended. One
+  path decides, however the attempt hears. An attempt no runner attached
+  to stops and gives back what the run held, its place in the queue or
+  its slot among it; its
+  waiter answers the row and kills a runner its start may have reached,
+  once that start has answered. One whose runner attached asks its worker
+  service to kill what runs the run (`c:Prima.WorkerAPI.kill/1`), once,
+  and counts a kill that found a runner against the athanor
+  (`note_unreaped/2`); it gives back its invoke-budget slot and charge
+  row; and it answers its waiter, if it has one, as the row stands
+  (`Opus.Close.lost/1`, which writes nothing over an ended row), so the
+  waiter neither writes nor kills. It stops at once when its worker
+  service holds nothing of the run (a child admitted for a runner that
+  never learned of it), and otherwise at the report of that runner's end
+  (`stop_unclosed/2`), since its execution slot counts work the runner may
+  still be doing. A kill its worker service did not answer is asked again
+  at the next check.
 
   ## A boot that does not hold the control plane
 
@@ -239,8 +266,9 @@ defmodule Opus.Attempt do
                 :release_digest,
                 declared_needs: [],
                 roster: [],
-                held_invoke: false,
-                ended_by_caller: false,
+                held_invoke: nil,
+                runner_killed: false,
+                ended_seen: false,
                 secrets: %{},
                 disclosed: false,
                 tokens: [],
@@ -340,9 +368,9 @@ defmodule Opus.Attempt do
   component's artifact, which the runner fetches), `:release_digest` (the
   release admission selected that artifact from, in the registry's
   `sha256:` spelling, which a question the run asks is bound to, root or
-  child, however it was dispatched), `:held_invoke` (true
-  when the waiter holds a charged invoke-budget slot of the authority's
-  budget, which the attempt takes over), `:charge` (the charge row that
+  child, however it was dispatched), `:held_invoke` (the key of a charged
+  invoke-budget slot of the authority's budget the waiter holds, which the
+  attempt takes over), `:charge` (the charge row that
   slot holds, `%{id: charge_id}`) and `:assignment` (what the run's
   assignment is signed from, `t:Opus.Assignments.admitted/0`,
   which `admitted/2` answers to the runner holding the claim), `:grant`
@@ -404,20 +432,16 @@ defmodule Opus.Attempt do
 
   @doc """
   Tell the open attempt of `execution_id`, if there is one, that its row
-  was ended by the caller (a cancel, a parent's cascade). Nothing is
+  was ended by the caller (a cancel, its parent's end). Nothing is
   waited for: whoever ends a row is never held up by what its attempt is
   doing.
 
-  The row decides, not the caller. An attempt no runner has attached to
-  re-reads its row and, when the run is no longer its to run, stops
-  without closing it and gives back what the run held: one still queued
-  for its slot leaves the queue, and one that holds its slot gives it
-  back, leaving a runner its start may have reached to its waiter's kill.
-  An attempt whose runner attached is left to the worker service's report
-  of that runner's end (`stop_unclosed/2`), and remembers that a caller ended its row: the kill
-  that caller makes reaches native work, and is counted where the run's end
-  is seen. One whose row is still live, or cannot be read, is
-  left as it is; a queued one re-reads its row when its slot is granted.
+  The row decides, not the caller: the attempt re-reads it, and one whose
+  row ended does what the moduledoc's "A row another's write ended" says.
+  This is the faster way to what the attempt's own check does within a
+  second. One whose row is still live, or cannot be read, is left as it
+  is; a queued one re-reads its row when its slot is granted, and the
+  check reads it again.
   """
   @spec stop_ended(String.t()) :: :ok
   def stop_ended(execution_id) when is_binary(execution_id),
@@ -737,7 +761,7 @@ defmodule Opus.Attempt do
       charge: Keyword.get(opts, :charge),
       assignment: Keyword.get(opts, :assignment),
       grant: Keyword.get(opts, :grant),
-      held_invoke: take_over_invoke(Keyword.get(opts, :held_invoke, false), authority, owner)
+      held_invoke: take_over_invoke(Keyword.get(opts, :held_invoke), authority, owner)
     }
 
     Process.send_after(self(), :owner_check, @owner_check_ms)
@@ -746,13 +770,14 @@ defmodule Opus.Attempt do
 
   # The waiter holds the slot under the invoke-budget guard until here; a
   # waiter that died first had its slot given back already.
-  defp take_over_invoke(true, authority, owner),
-    do: Sanctum.Authority.take_over_invoke(authority, owner) == :ok
+  defp take_over_invoke(slot, authority, owner) when is_binary(slot) do
+    if Sanctum.Authority.take_over_invoke(authority, slot, owner) == :ok, do: slot
+  end
 
-  defp take_over_invoke(false, _authority, _owner), do: false
+  defp take_over_invoke(nil, _authority, _owner), do: nil
 
   # A row can end before its attempt is registered, where no `stop_ended/1`
-  # finds it: a parent's cascade waits on the lock its child's admission
+  # finds it: a parent's end waits on the lock its child's admission
   # holds, and lands as that admission commits. So the row is read before
   # the wait as well as at the grant, and every row that ends later finds a
   # registered attempt to tell. A row that cannot be read here is read at
@@ -909,20 +934,14 @@ defmodule Opus.Attempt do
     end
   end
 
-  # A runner that attached was started: its exit report stops the attempt.
-  # The caller that ended the row is killing what ran it, so that kill is
-  # noted where the run's end is seen, not skipped as a runner's own end.
   @impl true
-  def handle_cast(:stop_ended, %__MODULE__{claimed_by: runner} = state) when is_binary(runner),
-    do: {:noreply, %{state | ended_by_caller: true}}
-
   def handle_cast(:stop_ended, state) do
     case row_live(state) do
       true ->
         {:noreply, state}
 
       false ->
-        {:stop, :normal, release_holds(state)}
+        row_ended(state)
 
       :unavailable ->
         Logger.error(
@@ -952,7 +971,7 @@ defmodule Opus.Attempt do
   def handle_info(:owner_check, state) do
     if Arca.ControlPlane.held?() do
       Process.send_after(self(), :owner_check, @owner_check_ms)
-      {:noreply, state}
+      checked(state)
     else
       {:stop, :normal, release_holds(state)}
     end
@@ -1045,9 +1064,83 @@ defmodule Opus.Attempt do
   # back once.
   defp release_holds(state) do
     give_back_slot(state.slot)
-    if state.held_invoke, do: Sanctum.Authority.release_invoke(state.authority)
+    give_back_budget(%{state | slot: nil})
+  end
+
+  defp give_back_budget(state) do
+    if state.held_invoke,
+      do: Sanctum.Authority.release_invoke(state.authority.budget.id, state.held_invoke)
+
     if state.charge, do: give_back_charge(state)
-    %{state | slot: nil, held_invoke: false, charge: nil}
+    %{state | held_invoke: nil, charge: nil}
+  end
+
+  # A row another's write ended (the moduledoc's "A row another's write
+  # ended"), however the attempt heard. With a runner attached: the kill
+  # first, so the athanor's next acquisition sees it counted, then the
+  # budget given back before the waiter hears the row's answer.
+  defp row_ended(%__MODULE__{claimed_by: nil} = state), do: {:stop, :normal, release_holds(state)}
+
+  defp row_ended(state) do
+    state = state |> kill_ended() |> give_back_budget() |> answer_waiter()
+
+    if state.runner_killed == :not_found,
+      do: {:stop, :normal, release_holds(state)},
+      else: {:noreply, state}
+  end
+
+  # Once: a kill that was answered is not asked again.
+  defp kill_ended(%__MODULE__{runner_killed: killed} = state) when killed != false, do: state
+
+  defp kill_ended(state) do
+    case Opus.WorkerClient.kill(state.worker, state.execution_id) do
+      :ok ->
+        note_unreaped(state.ctx.athanor_id, state.execution_id)
+        %{state | runner_killed: :killed}
+
+      {:error, :not_found} ->
+        %{state | runner_killed: :not_found}
+
+      _unanswered ->
+        state
+    end
+  end
+
+  # The waiter is answered as the row stands, from this process, and lets
+  # go of the attempt: it neither writes the run's end nor kills its runner.
+  defp answer_waiter(%__MODULE__{waiter: waiter} = state) when is_pid(waiter) do
+    result = Close.lost(state.close)
+    if state.owner, do: Process.demonitor(state.owner, [:flush])
+    send(waiter, {__MODULE__, self(), result})
+    %{state | waiter: nil, owner: nil}
+  end
+
+  defp answer_waiter(state), do: state
+
+  # The check each second reads the attempt's own row, which only another's
+  # write ends while the attempt lives, and acts at the second reading that
+  # finds it ended: a living closer has its usual time to tell the attempt
+  # first, and a closer that is gone leaves it to the check. A waiter it
+  # answers before the closer stopped what waits on the run finds its run
+  # ended. A runner it killed is waited for.
+  defp checked(%__MODULE__{runner_killed: :killed} = state), do: {:noreply, state}
+
+  defp checked(state) do
+    cond do
+      not own_row_ended?(state) -> {:noreply, state}
+      state.ended_seen -> row_ended(state)
+      true -> {:noreply, %{state | ended_seen: true}}
+    end
+  end
+
+  defp own_row_ended?(state) do
+    case Arca.ExecutionAttempts.current(Context.actor(state.ctx), state.execution_id) do
+      %{attempt: attempt, state: ended} when attempt == state.attempt ->
+        ended in Prima.ExecutionState.terminal_attempt_states()
+
+      _other ->
+        false
+    end
   end
 
   # The process that waits for the run's execution slot and then holds it
@@ -1090,7 +1183,7 @@ defmodule Opus.Attempt do
 
   # A granted slot is kept only by a run that may still start: a boot that
   # lost the control plane starts nothing, and a row that ended while the
-  # run was queued (a cancel, its parent's cascade, a lapse) is read here,
+  # run was queued (a cancel, its parent's end, a lapse) is read here,
   # before `take_slot/3` is answered `:ok`.
   defp granted(%__MODULE__{slot: {:waiting, holder, from}} = state) do
     case Arca.ControlPlane.held?() and row_live(state) do
@@ -1142,13 +1235,12 @@ defmodule Opus.Attempt do
       )
   end
 
-  # The worker service reported this runner's exit, and no caller ended the
-  # row to kill it: the run ended on its own, and nothing native is left for
-  # a kill to reap. An attempt handed to its runner has no waiter to tell,
-  # and its run is counted where its end is seen
-  # (`Opus.Dispatch.stop/2`).
+  # The worker service reported this runner's exit to an attempt whose
+  # waiter still waits: the run ended on its own, and nothing native is left
+  # for a kill to reap. An attempt that heard its row ended answered its
+  # waiter then, and one handed to its runner has none.
   defp runner_ended?(state, holder),
-    do: is_binary(holder.runner) and is_pid(state.waiter) and not state.ended_by_caller
+    do: is_binary(holder.runner) and is_pid(state.waiter)
 
   # The run is closed as its waiter would close it, in this process, and
   # what the run held goes back before the waiter hears the result.

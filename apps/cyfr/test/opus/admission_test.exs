@@ -772,7 +772,7 @@ defmodule Opus.AdmissionTest do
         )
 
       assert Sanctum.TestContext.invoke_budget(decision.authority).in_flight == 1
-      :ok = Sanctum.Authority.release_invoke(decision.authority)
+      :ok = Sanctum.Authority.release_invoke(decision.authority.budget.id, decision.slot)
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
 
       # Depth-capped spawn consumes nothing.

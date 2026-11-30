@@ -5,21 +5,23 @@ defmodule Sanctum.Authority do
   The live half of `Prima.Authority`: what an authority does against this
   node's running state rather than as data.
 
-    * `step/3` is `Prima.Authority.Transition.step/3` with the root budget
+    * `step/4` is `Prima.Authority.Transition.step/3` with the root budget
       charged. Every outcome that starts work — a bound child, a zero
       child, or an allowed tool dispatch, whether called or spawned —
       takes one slot of the root-keyed invoke budget at this single
-      chokepoint; exhaustion turns the outcome into
-      `{:deny, :invoke_budget_exhausted}`. A denied or malformed step
-      consumes nothing. The slot is taken guarded, its holder the calling
-      process, which releases it via `release_invoke/1` when the work
-      settles or gives it back by dying.
-    * The invoke-budget counter (`Sanctum.Authority.BudgetCounter`) behind
-      the budget id, reached only through the guard:
-      `guarded_acquire_invoke/2`, `take_over_invoke/2` and
-      `release_invoke/1`. The id names the root's
+      chokepoint, under the key its caller names; exhaustion turns the
+      outcome into `{:deny, :invoke_budget_exhausted}`. A denied or
+      malformed step consumes nothing. The slot is taken guarded, its
+      holder the calling process, and goes back once: by its key
+      (`release_invoke/2`), when the work settles or the descendant that
+      holds it is settled, or by its holder's death.
+    * The invoke-budget slots (`Sanctum.Authority.BudgetCounter`) behind
+      the budget id, whose count is the slots held, reached only through
+      the guard:
+      `guarded_acquire_invoke/3`, `take_over_invoke/3` and
+      `release_invoke/2`. The id names the root's
       reservation row (`Arca.BudgetReservations`), which is the authority
-      on what is in flight; the counter on this node is a pre-check.
+      on what is in flight; the count on this node is a pre-check.
   """
 
   alias Prima.Authority
@@ -39,20 +41,22 @@ defmodule Sanctum.Authority do
   dispatches the outcome as work steps through here so no handler can
   forget the charge and no deny path needs a rollback.
 
-  The slot is taken and its holder guarded, the calling process, in one
-  call of the guard (`guarded_acquire_invoke/2`), so a holder stopped at
-  any point after leaves no slot behind; the holder releases it with
-  `release_invoke/1`. With `{:guarded, charge}`, a call that waits, its
-  charge's row is given back at the holder's death too
-  (`Sanctum.Authority.BudgetGuard`).
+  The slot is taken under `key` and its holder guarded, the calling
+  process, in one call of the guard (`guarded_acquire_invoke/3`), so a
+  holder stopped at any point after leaves no slot behind; it goes back
+  with `release_invoke/2` under the same key. The key is the call's
+  charge id where it has one, so a settlement that gives back the charge
+  gives back the slot (`Opus.Dispatch.settled/1`). With
+  `{:guarded, key, charge}`, a call that waits, its charge's row is given
+  back at the holder's death too (`Sanctum.Authority.BudgetGuard`).
   """
   @spec step(
           Authority.t(),
           Transition.guest_fn(),
           Transition.target(),
-          :guarded | {:guarded, BudgetGuard.charge()}
+          {:guarded, BudgetGuard.key()} | {:guarded, BudgetGuard.key(), BudgetGuard.charge()}
         ) :: Transition.outcome()
-  def step(%Authority{} = auth, guest_fn, target, hold \\ :guarded) do
+  def step(%Authority{} = auth, guest_fn, target, hold) do
     auth
     |> Transition.step(guest_fn, target)
     |> charge_budget(auth, hold)
@@ -62,8 +66,8 @@ defmodule Sanctum.Authority do
        when elem(outcome, 0) in [:child, :child_zero, :allow_tool] do
     acquired =
       case hold do
-        :guarded -> guarded_acquire_invoke(auth)
-        {:guarded, charge} -> guarded_acquire_invoke(auth, charge)
+        {:guarded, key} -> guarded_acquire_invoke(auth, key)
+        {:guarded, key, charge} -> guarded_acquire_invoke(auth, key, charge)
       end
 
     case acquired do
@@ -79,27 +83,33 @@ defmodule Sanctum.Authority do
   # ============================================================================
 
   @doc """
-  Take one root-keyed invoke-budget slot held by the calling process,
-  guarded in the same call (`Sanctum.Authority.BudgetGuard.acquire/2`):
-  no instant exists at which the slot is taken and its holder's death
-  would not give it back; with `charge`, nor its charge's row.
+  Take one root-keyed invoke-budget slot under `key`, held by the calling
+  process and guarded in the same call
+  (`Sanctum.Authority.BudgetGuard.acquire/4`): no instant exists at which
+  the slot is taken and its holder's death would not give it back; with
+  `charge`, nor its charge's row. A guard that does not answer hands out
+  no slot.
   """
-  @spec guarded_acquire_invoke(Authority.t(), BudgetGuard.charge()) ::
+  @spec guarded_acquire_invoke(Authority.t(), BudgetGuard.key(), BudgetGuard.charge()) ::
           :ok | {:error, :invoke_budget_exhausted}
-  def guarded_acquire_invoke(%Authority{budget: %Budget{} = budget}, charge \\ nil),
-    do: BudgetGuard.acquire(budget, self(), charge)
+  def guarded_acquire_invoke(%Authority{budget: %Budget{} = budget}, key, charge \\ nil),
+    do: BudgetGuard.acquire(budget, key, self(), charge)
 
   @doc """
-  Take over the guard on one charged slot from `from`, the process that
-  holds it: the calling process then holds the slot, and releases it with
-  `release_invoke/1` or by dying. `:released` means `from` no longer held
-  it, so the caller holds nothing (`Sanctum.Authority.BudgetGuard.handover/3`).
+  Take over the guard on the slot under `key` from `from`, the process that
+  holds it: the calling process then holds the slot until it goes back by
+  its key or its holder dies. `:released` means `from` no longer held it,
+  so the caller holds nothing (`Sanctum.Authority.BudgetGuard.handover/4`).
   """
-  @spec take_over_invoke(Authority.t(), pid()) :: :ok | :released
-  def take_over_invoke(%Authority{budget: %Budget{} = budget}, from) when is_pid(from),
-    do: BudgetGuard.handover(budget, from, self())
+  @spec take_over_invoke(Authority.t(), BudgetGuard.key(), pid()) :: :ok | :released
+  def take_over_invoke(%Authority{budget: %Budget{} = budget}, key, from) when is_pid(from),
+    do: BudgetGuard.handover(budget, key, from, self())
 
-  @spec release_invoke(Authority.t()) :: :ok
-  def release_invoke(%Authority{budget: %Budget{} = budget}),
-    do: BudgetGuard.release(budget, self())
+  @doc """
+  Give back the slot of the budget `budget_id` (a `Prima.Authority.Budget`'s
+  id, which is its root's reservation's) under `key`, once, whoever holds
+  it: a later release of the same key gives back nothing.
+  """
+  @spec release_invoke(String.t(), BudgetGuard.key()) :: :ok
+  def release_invoke(budget_id, key), do: BudgetGuard.release(budget_id, key)
 end
