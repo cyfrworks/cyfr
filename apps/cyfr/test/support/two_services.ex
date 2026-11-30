@@ -5,22 +5,24 @@ defmodule Cyfr.Test.TwoServices do
   @moduledoc """
   What an integration test needs to run work on the two worker services of
   the test boot at once: the runtime (`Cyfr.Test.RuntimeService`,
-  `wrk_local`), which runs a component for real in runners that are OS
+  `wrk_local`), which runs a reagent for real in runners that are OS
   processes of their own, and the scripted service
   (`Cyfr.Test.ScriptedWorker`, `wrk_scripted`), which answers from a
   script. Both are reached over HTTP and hold keys of their own. Users are
   `async: false`: the routing, the runtime, the scripted service and
   the suite's wire are each one.
 
-  - The athanor: `lay_seed!/2` lays a seed whose catalyst is the step stub
-    (`stub/0`), a `model/chat@1` catalyst the runtime runs for real, under the
-    limits its manifest asks for; `arm!/2` binds the key it needs.
-    `scripted/0` names a reagent only the scripted service runs.
+  - The athanor: `lay_seed!/2` lays a seed whose brain is the step stub
+    (`stub/0`), a reagent exporting `model:chat/chat@1.0.0` the runtime
+    runs for real, laid as `r:local.openai` since Aqua's brains are a fixed
+    list of names, under the limits its manifest asks for; `arm!/2` binds
+    the key it needs. `scripted/0` names a reagent only the scripted
+    service runs.
   - The routing: `route!/2` sends the runs of a reference both services
     can run to one of them, until it is called again.
   - Work under one authority: `root!/3` admits a root holding the
-    reservation an authority's budget names, and `spawn_child!/6` runs a
-    spawn-shaped child of it, charged as a chain's child is;
+    reservation an authority's budget names, and `run_child!/6` runs a
+    child of it on a call document, charged as a chain's child is;
     `scripted_run!/1` is one such child on the scripted service.
   - The wire: `Wire` is a proxy that forwards what it is told to, loses
     what it is told to, holds a call a test asks for until the test lets
@@ -44,13 +46,16 @@ defmodule Cyfr.Test.TwoServices do
   alias Prima.Test.AuthorityFixtures
   alias Sanctum.Consent.{Commit, Plan}
 
-  @stub_wasm Path.expand("test_wasm/step_stub/step_stub.wasm", __DIR__)
-  @stub "catalyst:local.step-stub"
-  @scripted "reagent:local.two-workers"
+  @stub "r:local.openai"
+  @scripted "r:local.two-workers"
   @version "0.1.0"
   @key_field "STUB_API_KEY"
   @stub_scopes ["stub.chat"]
   @stub_host "step-stub.example"
+
+  # The function the synthetic root and a scripted run name: the scripted
+  # service answers from its script whatever is called.
+  @root_function "api#run"
 
   @stub_limits %{
     "timeout" => "1m",
@@ -60,20 +65,20 @@ defmodule Cyfr.Test.TwoServices do
     "rate_limit" => %{"requests" => 10_000, "window" => "1m"}
   }
 
-  @doc "The step stub's name-level reference: the catalyst `lay_seed!/2` lays."
+  @doc "The step stub's name-level reference: the brain `lay_seed!/2` lays."
   @spec stub() :: String.t()
   def stub, do: @stub
 
   @doc """
   The scopes the step stub's OAuth need declares and `arm!/2` authorizes
-  its entry for; a catalyst armed through `arm!/3` declares the same.
+  its entry for; a reagent armed through `arm!/3` declares the same.
   """
   @spec stub_scopes() :: [String.t()]
   def stub_scopes, do: @stub_scopes
 
   @doc """
   The host the step stub's OAuth need names and `arm!/2`'s entry is for,
-  which nothing answers; a catalyst armed through `arm!/3` names the same,
+  which nothing answers; a reagent armed through `arm!/3` names the same,
   inside its egress.
   """
   @spec stub_host() :: String.t()
@@ -569,28 +574,28 @@ defmodule Cyfr.Test.TwoServices do
   # ---------------------------------------------------------------------------
 
   @doc """
-  Lay a seed at `seed` whose catalyst is the step stub and whose soul runs
-  on it, and answer `seed`. `opts[:limits]` is merged over the limits the
+  Lay a seed at `seed` whose one reagent is the step stub and whose soul
+  runs on it, and answer `seed`. `opts[:limits]` is merged over the limits the
   stub's manifest asks for (`caps.limits`), which the consent minted for it
   grants.
   """
   @spec lay_seed!(Path.t(), keyword()) :: Path.t()
   def lay_seed!(seed, opts \\ []) do
-    unit = Path.join([seed, "components", "catalysts", "local", "step-stub", @version])
-    File.mkdir_p!(unit)
-    File.cp!(@stub_wasm, Path.join(unit, "catalyst.wasm"))
+    unit =
+      Cyfr.Test.Guests.lay!(
+        Path.join([seed, "entries", "local", "r", "openai", @version]),
+        :step_stub
+      )
 
     manifest = %{
-      "name" => "step-stub",
-      "type" => "catalyst",
+      "name" => "openai",
       "version" => @version,
       "publisher" => "local",
-      "description" => "A model/chat@1 catalyst the two-service matrix runs",
-      "contracts" => [Prima.Model.chat_contract()],
+      "description" => "The step stub: a model reagent the two-service matrix runs",
       "needs" => %{
         "api_key" => %{
           "type" => "oauth:step-stub",
-          "reason" => "to read a key and a token as a model catalyst does",
+          "reason" => "to read a key and a token as a model reagent does",
           "required" => true,
           "fields" => [@key_field],
           "scopes" => @stub_scopes,
@@ -614,7 +619,7 @@ defmodule Cyfr.Test.TwoServices do
     You answer the person.
     """)
 
-    Cyfr.Test.SeedBundle.seat!(seed, member: "stub", catalyst_ref: @stub, model: "step-stub")
+    Cyfr.Test.SeedBundle.seat!(seed, member: "stub", brain_ref: @stub, model: "step-stub")
 
     seed
   end
@@ -632,7 +637,7 @@ defmodule Cyfr.Test.TwoServices do
   def arm!(ctx, key: key, token: token), do: arm!(ctx, @stub, key: key, token: token)
 
   @doc """
-  `arm!/2` for the catalyst `ref`, whose `api_key` need reads the step
+  `arm!/2` for the reagent `ref`, whose `api_key` need reads the step
   stub's field and scopes for the provider it names.
   """
   @spec arm!(Sanctum.Context.t(), String.t(), key: String.t(), token: String.t()) :: [String.t()]
@@ -692,7 +697,7 @@ defmodule Cyfr.Test.TwoServices do
   # type, read from the component's manifest as a consent reads it.
   defp need_provider!(ctx, ref) do
     {:ok, cref} = Prima.ComponentRef.parse(ref)
-    {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, cref.name, cref.namespace, cref.type)
+    {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, cref.name, cref.namespace, cref.kind)
     {:ok, manifest} = Prima.Manifest.decode_strict(Map.get(row, :manifest))
 
     %{qualifier: qualifier} =
@@ -704,7 +709,7 @@ defmodule Cyfr.Test.TwoServices do
   @doc """
   Dispense `token` by an `oauth_token` host call on the attempt of every
   run of `ref` once it is its runner's: when its runner's attach is
-  answered, or, for a child a formula's runner is handed at its admission,
+  answered, or, for a child its parent's runner is handed at its admission,
   when that admission is answered; in either case before the answer
   reaches the runner, so the token is in the run's masking set before its
   guest starts. `provider` is the one the entry and its need name.
@@ -795,9 +800,9 @@ defmodule Cyfr.Test.TwoServices do
         %{
           id: root_id,
           reference: "#{AuthorityFixtures.formula_ref()}:1.0.0",
+          function: @root_function,
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
-          component_type: "formula",
           origin: ctx.origin
         },
         reservation: %{budget_id: budget.id, cap: Keyword.get(opts, :cap, budget.cap)},
@@ -809,16 +814,17 @@ defmodule Cyfr.Test.TwoServices do
   end
 
   @doc """
-  Run `reference` with `input` as a spawn-shaped child of `root` under
+  Run `reference` on `call`, a call document (`Prima.Call`), as a child of
+  `root` under
   `authority`, as a chain's child is run: its step charges the root's
   budget, its charge row is taken in the root's reservation, and its
   attempt holds both until it stops. Blocks until the run ends, in the
   calling process, its waiter. `opts[:execution_id]` names the child
   (default a fresh id). Answers what the run answered and the child's id.
   """
-  @spec spawn_child!(Sanctum.Context.t(), Authority.t(), root(), String.t(), map(), keyword()) ::
+  @spec run_child!(Sanctum.Context.t(), Authority.t(), root(), String.t(), map(), keyword()) ::
           {{:ok, map()} | {:error, term()}, String.t()}
-  def spawn_child!(ctx, %Authority{} = authority, root, reference, input, opts \\ []) do
+  def run_child!(ctx, %Authority{} = authority, root, reference, call, opts \\ []) do
     child_id = Keyword.get_lazy(opts, :execution_id, &Prima.UUID7.execution_id/0)
 
     charge = %{
@@ -829,15 +835,14 @@ defmodule Cyfr.Test.TwoServices do
     }
 
     result =
-      Opus.run_child(authority, reference, nil, input,
+      Opus.run_child(authority, reference, nil, call,
         ctx: ctx,
         execution_id: child_id,
         parent_execution_id: root.id,
         root_execution_id: root.id,
         declared_needs: [],
         retention_class: "chat_step",
-        charge: charge,
-        guest_fn: :spawn
+        charge: charge
       )
 
     {result, child_id}
@@ -852,7 +857,8 @@ defmodule Cyfr.Test.TwoServices do
   def scripted_run!(ctx) do
     auth = AuthorityFixtures.root!()
     root = root!(ctx, auth, cap: 2)
-    spawn_child!(ctx, auth, root, "#{@scripted}:1.0.0", %{"messages" => []})
+    call = %{"function" => @root_function, "args" => %{}}
+    run_child!(ctx, auth, root, "#{@scripted}:1.0.0", call)
   end
 
   # ---------------------------------------------------------------------------

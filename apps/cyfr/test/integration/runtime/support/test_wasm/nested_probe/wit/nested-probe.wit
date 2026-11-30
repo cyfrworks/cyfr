@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+/// A reagent that drives `cyfr:host/invoke`, `events` and `clock` on
+/// command, so a test makes real nested runs and reads exactly what CYFR
+/// answered each call.
+package local:nested-probe@0.1.0;
+
+world reagent {
+    include cyfr:host/reagent@1.0.0;
+
+    export api: interface {
+        use cyfr:host/types@1.0.0.{json, error};
+        use cyfr:host/invoke@1.0.0.{child};
+
+        /// A catalog tool's call, as `invoke.tool` takes it.
+        record tool-call {
+            name: string,
+            action: string,
+            /// A JSON object.
+            args: json,
+        }
+
+        /// One call through `cyfr:host/invoke`.
+        variant call {
+            /// Run a child reagent.
+            run(child),
+            /// Call a catalog tool.
+            tool(tool-call),
+        }
+
+        /// One step of a `steps` run. A step that names another names it
+        /// by its index in the list.
+        variant step {
+            /// Make the call and wait for its answer.
+            call(call),
+            /// Begin the call and go on to the next step: a later `wait`
+            /// or `drop` names it.
+            start(call),
+            /// Wait for the call the `start` at this index began.
+            wait(u32),
+            /// Drop the call the `start` at this index began, which stops
+            /// it.
+            drop(u32),
+            /// Emit this event, a JSON object, on the run's stream.
+            emit(json),
+            /// Sleep so many milliseconds.
+            sleep(u64),
+            /// Trap, so the run fails as it runs, with every call begun and
+            /// not yet waited for or dropped still outstanding.
+            trap,
+        }
+
+        /// Answer `input` as it came, calling nothing.
+        echo: func(input: json) -> json;
+
+        /// Run the steps in order, and answer one result for each, as CYFR
+        /// answered it: a call's answer for `call` and `wait`, none for the
+        /// other steps, or CYFR's error. A call begun and neither waited
+        /// for nor dropped is dropped when the steps end. A `wait` or
+        /// `drop` that names no `start` still outstanding traps.
+        steps: async func(steps: list<step>) -> list<result<option<json>, error>>;
+    }
+}
