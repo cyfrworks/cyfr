@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -370,8 +371,9 @@ func TestARemovalKilledPartWayIsFinishedAtTheNextStart(t *testing.T) {
 // VM's release, another person's session starts, their VM booting for it,
 // and the one who started at the step before has their session ended and
 // their folder reset: the steps hold no lock of theirs, and every other
-// person's VM, its route and its charge are as they were. The person's
-// record stands through every step: it goes last.
+// person is as they were from their start on: their VM and its route,
+// their charge in bytes, their record's bytes and their image. The
+// person's record stands through every step: it goes last.
 func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) {
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1")
@@ -380,11 +382,60 @@ func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) 
 		t.Fatalf("the folder's reset that boots the person's VM answered %v", m)
 	}
 	vmA := k.guest.booted()[0]
+	mA := k.machineOfAthanor("ath_a")
+	// The pool's charges are read at one instant, so that no allowance's
+	// time runs out between two readings: only what the keeper does moves
+	// them. The ledger reads out no one place's charge: the other people's
+	// is the pool's less the person's VM's, which it holds until its
+	// release (frozen at its end, within its allowance's time, as it was).
+	chargedAt := now()
+	k.s.mu.Lock()
+	chargeA := k.s.ledger.Report("backends", 0, chargedAt).Used
+	k.s.mu.Unlock()
+	othersCharged := func() uint64 {
+		k.s.mu.Lock()
+		defer k.s.mu.Unlock()
+		used := k.s.ledger.Report("backends", 0, chargedAt).Used
+		select {
+		case <-mA.done:
+		default:
+			used -= chargeA
+		}
+		return used
+	}
 	type other struct {
 		athanor, folder, id, route string
 		m                          *machine
+		// charge is their share of the pool's charges, what their start
+		// added to the other people's and what the test's own end of their
+		// session and reset of their folder left of it; record is their
+		// record's bytes and image their image (imageOf), as their start
+		// left them.
+		charge uint64
+		record []byte
+		image  string
 	}
 	var others []*other
+	charges := func() (uint64, []string) {
+		var sum uint64
+		var each []string
+		for _, o := range others {
+			sum += o.charge
+			each = append(each, fmt.Sprintf("%s %d", o.athanor, o.charge))
+		}
+		return sum, each
+	}
+	// imageOf is athanor's image as a write or a swap of it shows: its
+	// file, its mode, its time of change and its bytes.
+	imageOf := func(athanor string) string {
+		fi, err := os.Lstat(k.kept.ImagePath(athanor))
+		if err != nil {
+			return "gone"
+		}
+		body, _ := os.ReadFile(k.kept.ImagePath(athanor))
+		st := fi.Sys().(*syscall.Stat_t)
+		return fmt.Sprintf("file %d:%d, mode %v, changed %s, bytes %q", st.Dev, st.Ino, fi.Mode(), fi.ModTime().Format(time.RFC3339Nano), body)
+	}
 	cleared := func(route string) bool {
 		for _, c := range k.guard.taken() {
 			if c.op == guard.TypeClear && c.spawnID == route {
@@ -394,7 +445,7 @@ func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) 
 		return false
 	}
 	// Every other person's VM is theirs, standing, charged and routed as
-	// when it booted.
+	// when it booted; their charges, records and images are as they were.
 	same := func(at string) {
 		for _, o := range others {
 			k.s.mu.Lock()
@@ -403,6 +454,13 @@ func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) 
 			if !held || cleared(o.route) {
 				t.Errorf("at %s, %s's VM is not as it was: held %t, its route cleared %t", at, o.athanor, held, cleared(o.route))
 			}
+			if record, image := recordOf(k.kept, o.athanor), imageOf(o.athanor); !bytes.Equal(record, o.record) || image != o.image {
+				t.Errorf("at %s, %s's disk is not as it was: record %s, want %s; image %s, want %s", at, o.athanor, record, o.record, image, o.image)
+			}
+		}
+		want, each := charges()
+		if got := othersCharged(); got != want {
+			t.Errorf("at %s, the pool charges the other people %d bytes, want their charges %v: %d", at, got, each, want)
 		}
 	}
 	var steps []string
@@ -416,6 +474,7 @@ func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) 
 		same("the step " + step)
 		if n := len(others); n > 0 {
 			last := others[n-1]
+			before := othersCharged()
 			k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: last.id, GraceMs: &ms})
 			if m := k.expect(t, protocol.TypeReleased); m["spawn_id"] != last.id {
 				t.Errorf("at the step %s, %s's session's end answered %v", step, last.athanor, m)
@@ -423,14 +482,21 @@ func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) 
 			if m := k.homeOp(t, protocol.TypeHomeReset, "r-"+step, last.folder); m["type"] != protocol.TypeHomeMade {
 				t.Errorf("at the step %s, %s's folder's reset answered %v", step, last.athanor, m)
 			}
+			last.charge = last.charge + othersCharged() - before
 		}
 		o := &other{athanor: "ath_at_" + step, folder: "vlt_at_" + step}
+		before := othersCharged()
 		k.disk(t, o.athanor, o.folder)
 		o.id, _ = k.session(t, "s-"+step, o.athanor, o.folder, nil)
 		o.m = k.machineOfAthanor(o.athanor)
 		k.s.mu.Lock()
 		o.route = o.m.routeID
 		k.s.mu.Unlock()
+		if o.charge = othersCharged() - before; o.charge == 0 {
+			t.Errorf("at the step %s, %s's start added nothing to the pool's charges", step, o.athanor)
+		}
+		o.record = recordOf(k.kept, o.athanor)
+		o.image = imageOf(o.athanor)
 		others = append(others, o)
 		atLast = k.usedNow()
 	}
