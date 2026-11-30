@@ -11,7 +11,10 @@ defmodule Opus.HostTest do
   service, and the claim on the row;
   on every other call, a nonce not presented before and a row still held
   by the calling runner. Anything that fails answers `lost`, or the
-  specific refusal attach names. A runner exit report is signed with the
+  specific refusal attach names; a call on a row that ended (its own
+  close, a takeover's lapse, a cancel) while the calling runner held it
+  answers `ended`, final, whether or not its attempt process is still
+  there to ask. A runner exit report is signed with the
   reporting worker service's own dispatch key, and lapses only the
   attempts dispatched to it; one naming a single attempt that no runner
   took fails that run at once, and one whose runner was ended for memory
@@ -24,10 +27,13 @@ defmodule Opus.HostTest do
   as the vector writes it, bound to a live attempt, and its answer is
   written as the vector writes answers: the wire's version first, and the
   vector's answer or one of the refusals it lists. Its connection cases are
-  sent in order by one formula attempt and answered as the vector answers
-  them: a child naming no account is admitted on its edge's default, one
-  naming an account the edge lacks is refused, and a child key repeated
-  naming another connection than its child's is refused `invalid_request`.
+  sent in order by one reagent's attempt and answered as the vector answers
+  them: a child naming no account is admitted on its edge's default, its
+  answer's input the bytes of its call document (`Prima.Call.encode/1`),
+  one naming an account the edge lacks is refused, and a child key
+  repeated naming another connection than its child's is refused
+  `invalid_request`. A completed run's result stands whatever it holds:
+  one carrying `err` or `error` completes the run with that output.
   """
 
   use ExUnit.Case, async: false
@@ -382,8 +388,8 @@ defmodule Opus.HostTest do
       assert %{status: "failed", error_message: "saw [REDACTED]"} = row(fixture)
     end
 
-    test "a close answers its recorded failure redacted of credential shapes, which reach a " <>
-           "formula awaiting it, and the row keeps the component's words" do
+    test "a close answers its recorded failure redacted of credential shapes, which reach the " <>
+           "reagent awaiting it, and the row keeps the failure's own words" do
       key = Prima.CredentialShape.mint(:api_key)
 
       failing = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
@@ -393,13 +399,22 @@ defmodule Opus.HostTest do
                AttemptFixtures.call(failing, "fail", %{"outcome" => outcome})
 
       assert %{status: "failed", error_message: "leaked " <> ^key} = row(failing)
+    end
 
-      # A completion whose output reports an error is recorded failed, and
-      # answered with that failure, redacted the same way.
-      completing = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
-      answer = complete(completing, %{"error" => %{"message" => "leaked #{key}"}})
-      refute inspect(answer) =~ key
-      assert inspect(answer) =~ "leaked [REDACTED]"
+    test "a result carrying err or error completes the run with that output" do
+      for output <- [
+            %{"err" => %{"kind" => "unknown-model", "message" => "no such model"}},
+            %{"error" => %{"message" => "the reagent's own words"}}
+          ] do
+        fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
+
+        assert complete(fixture, output) == %{"v" => 3, "ok" => output}
+
+        assert {:ok, %{status: :completed, output: ^output}} =
+                 AttemptWaiter.await(fixture.pid, fixture.close)
+
+        assert %{status: "completed", error_message: nil} = row(fixture)
+      end
     end
 
     @tag :capture_log
@@ -414,13 +429,16 @@ defmodule Opus.HostTest do
       assert Process.alive?(fixture.pid)
     end
 
-    test "a delta pushed after the terminal row is refused" do
+    test "a delta pushed after the terminal row is answered ended and emits nothing" do
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
       assert %{"ok" => _} = complete(fixture, %{"done" => true})
       assert {:ok, _} = AttemptWaiter.await(fixture.pid, fixture.close)
 
       :ok = Opus.Events.subscribe(fixture.execution_id, fixture.ctx)
-      assert %{"error" => "lost"} = push(fixture, %{"type" => "note", "text" => "late"})
+
+      assert %{"v" => 3, "error" => "ended"} ==
+               push(fixture, %{"type" => "note", "text" => "late"})
+
       assert live_events() == []
     end
   end
@@ -443,17 +461,20 @@ defmodule Opus.HostTest do
       {:ok, fixture: fixture, successor: successor}
     end
 
-    test "renew, push and complete answer lost, and the delta is dropped", %{
-      fixture: fixture,
-      successor: successor
-    } do
+    test "renew answers lost, push and complete answer ended, and the delta is dropped",
+         %{fixture: fixture, successor: successor} do
       assert successor.fence == fixture.fence + 1
 
       assert %{"ok" => %{} = renewals} = renew(fixture)
       assert renewals[fixture.attempt] == "lost"
 
-      assert %{"error" => "lost"} = push(fixture, %{"type" => "note", "text" => "stale"})
-      assert %{"error" => "lost"} = complete(fixture, %{"stale" => true})
+      # The takeover lapsed the attempt's row at its fence under its
+      # runner: the push stops the attempt, and the complete after it is
+      # answered by that row.
+      assert %{"v" => 3, "error" => "ended"} ==
+               push(fixture, %{"type" => "note", "text" => "stale"})
+
+      assert %{"v" => 3, "error" => "ended"} == complete(fixture, %{"stale" => true})
 
       assert live_events() == []
       assert %{status: "running", current_attempt: current} = row(fixture)
@@ -464,7 +485,7 @@ defmodule Opus.HostTest do
       fixture: fixture,
       successor: successor
     } do
-      assert %{"error" => "lost"} = push(fixture, %{"type" => "note"})
+      assert %{"v" => 3, "error" => "ended"} == push(fixture, %{"type" => "note"})
       wait_until(fn -> not Process.alive?(fixture.pid) end)
 
       assert {:error, {:uncertain, "Execution attempt ended before it closed"}} =
@@ -486,7 +507,6 @@ defmodule Opus.HostTest do
             reference: "agent:local.aqua:0.1.0",
             user_id: ctx.user_id,
             athanor_id: ctx.athanor_id,
-            component_type: "agent",
             kind: "turn",
             origin: :programmatic
           },
@@ -518,7 +538,7 @@ defmodule Opus.HostTest do
 
   describe "rates and tokens" do
     test "take_rate counts the node's consented rate, only under its own bucket" do
-      limits = %{Prima.Limits.defaults(:catalyst) | rate_limit: %{requests: 1, window: "1m"}}
+      limits = %{Prima.Limits.defaults(:reagent) | rate_limit: %{requests: 1, window: "1m"}}
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), limits: limits)
       bucket = "http:" <> fixture.component_ref
 
@@ -530,7 +550,7 @@ defmodule Opus.HostTest do
       assert message =~ "rate limit exceeded"
 
       assert %{"error" => "guest_error", "type" => "rate_limited"} =
-               AttemptFixtures.call(fixture, "take_rate", %{"bucket" => "http:catalyst:other"})
+               AttemptFixtures.call(fixture, "take_rate", %{"bucket" => "http:r:local.other"})
     end
 
     test "a dispensed token is in the masking set before it is answered" do
@@ -549,9 +569,7 @@ defmodule Opus.HostTest do
 
   describe "a lost close after the attempt's terminal write" do
     test "leaves the completed row, its children and its telemetry as the attempt wrote them" do
-      fixture =
-        AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), component_type: :formula)
-
+      fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
       child = child_of!(fixture)
       assert %{"ok" => %{"done" => true}} = complete(fixture, %{"done" => true})
       assert {:ok, _result} = AttemptWaiter.await(fixture.pid, fixture.close)
@@ -606,7 +624,7 @@ defmodule Opus.HostTest do
     test "a row its own attempt failed answers the failure it recorded" do
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
 
-      assert %{"ok" => _} = fail(fixture, "the component gave up")
+      assert %{"ok" => _} = fail(fixture, "the reagent gave up")
       assert {:error, message} = AttemptWaiter.await(fixture.pid, fixture.close)
       assert is_binary(message)
 
@@ -767,11 +785,7 @@ defmodule Opus.HostTest do
 
     test "lapses the reporting worker's running attempts at once and stops their attempts" do
       fixture =
-        AttemptFixtures.attached!(
-          ctx: Sanctum.TestContext.local(:api),
-          service_id: @service,
-          component_type: :formula
-        )
+        AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), service_id: @service)
 
       child = child_of!(fixture)
 
@@ -1157,10 +1171,10 @@ defmodule Opus.HostTest do
       refute_received {:frame, _}
       assert row(fixture).status == "running"
 
-      # Each refusal is a recorded denial of the attempt's component, naming
-      # no URL.
+      # Each refusal is a recorded denial of the attempt's reagent, by its
+      # reference, naming no URL.
       {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
-      denials = Enum.filter(rows, &(&1.component_ref == fixture.component_ref))
+      denials = Enum.filter(rows, &(&1.entry_ref == fixture.component_ref))
       assert [_, _] = denials
 
       for denial <- denials do
@@ -1181,7 +1195,7 @@ defmodule Opus.HostTest do
       for {member, value} <- [
             {"component_policy", "any"},
             {"activation_digest", "sha256:seed-openai"},
-            {"node_ref", "catalyst:local.openai:1.4.3"}
+            {"node_ref", "r:local.openai:2.0.0"}
           ] do
         body =
           :attached_fetch
@@ -1208,7 +1222,7 @@ defmodule Opus.HostTest do
                |> Jason.decode!()
 
       {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
-      assert Enum.filter(rows, &(&1.component_ref == fixture.component_ref)) == []
+      assert Enum.filter(rows, &(&1.entry_ref == fixture.component_ref)) == []
     end
 
     @tag :capture_log
@@ -1387,55 +1401,42 @@ defmodule Opus.HostTest do
           else: Application.delete_env(:arca, :base_path)
       end)
 
-      # The formulas making the calls, and the reagent the vectors name.
-      for {name, type} <- [{"connection-formula", "formula"}, {"vector", "reagent"}] do
-        {:ok, _} =
-          Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(type), %{
-            name: name,
-            version: "0.1.0",
-            type: type
-          })
-      end
+      # The reagent making the calls, and the reagent the vectors name.
+      for name <- ["connection-caller", "vector"], do: publish!(ctx, name, nil)
 
-      # A formula calling the one above, released apart from it: the caps
+      # A reagent calling the one above, released apart from it: the caps
       # its manifest asks for give it its own release digest, so calling
       # the other is never a self-call.
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:formula), %{
-          name: "connection-root",
-          version: "0.1.0",
-          type: "formula",
-          manifest:
-            Jason.encode!(%{
-              "name" => "connection-root",
-              "version" => "0.1.0",
-              "type" => "formula",
-              "description" => "calls connection-formula",
-              "caps" => %{"tools" => ["execution.run"]}
-            })
-        })
+      publish!(ctx, "connection-root", %{
+        "name" => "connection-root",
+        "version" => "0.1.0",
+        "description" => "calls connection-caller",
+        "caps" => %{"tools" => ["execution.run"]}
+      })
 
       Cyfr.Test.Sandbox.stop_work_on_exit()
-      start_supervised!({Cyfr.Test.ScriptedWorker, ref: "reagent:local.unscripted", script: []})
+      start_supervised!({Cyfr.Test.ScriptedWorker, ref: "r:local.unscripted", script: []})
       {:ok, ctx: ctx}
     end
 
-    # Each case is sent as the vector writes its args, by a formula whose
+    # Each case is sent as the vector writes its args, by a reagent whose
     # edge to the vectors' reagent binds no named account, and answered as
-    # the vector answers it.
+    # the vector answers it: the admitted child's input is the bytes of the
+    # call document the vector's function and args make, which its
+    # assignment binds.
     @tag :capture_log
     test "the default is admitted, an account the edge lacks is refused, and the key repeated " <>
            "naming an account is invalid_request",
          %{ctx: ctx} do
-      formula = "formula:local.connection-formula"
-      target = "reagent:local.vector"
+      caller = "r:local.connection-caller"
+      target = "r:local.vector"
       limits = Prima.Test.AuthorityFixtures.limits_map()
 
       {:ok, blob} =
         Prima.Authority.Blob.parse(%{
           "canonical" => "jcs-1",
           "nodes" => %{
-            formula => %{"limits" => limits, "edges" => %{"@ingress" => %{}, target => %{}}},
+            caller => %{"limits" => limits, "edges" => %{"@ingress" => %{}, target => %{}}},
             target => %{"limits" => limits, "edges" => %{}}
           }
         })
@@ -1445,25 +1446,16 @@ defmodule Opus.HostTest do
           %{
             profile_id: "prof-connection",
             consent_id: "consent-connection",
-            source_ref: formula,
+            source_ref: caller,
             kind: :owner,
             invoke_mode: :open_inert,
-            activation: %{formula => Prima.Digest.sha256("connection-formula")}
+            activation: %{caller => Prima.Digest.sha256("connection-caller")}
           },
           blob,
           ceiling: Prima.Test.AuthorityFixtures.ceiling()
         )
 
-      fixture =
-        AttemptFixtures.attached!(
-          ctx: ctx,
-          authority: authority,
-          component_ref: formula <> ":0.1.0",
-          component_type: :formula,
-          worker: Cyfr.Test.ScriptedWorker.endpoint(),
-          reservation: true
-        )
-
+      fixture = connection_caller!(ctx, authority, caller)
       cases = Map.new(@vectors["connection_cases"], &{&1["name"], &1})
 
       play = fn name ->
@@ -1471,8 +1463,16 @@ defmodule Opus.HostTest do
         AttemptFixtures.call(fixture, "admit_child", args)
       end
 
-      assert %{"v" => 3, "ok" => %{"assignment" => token}} = play.("omitted")
+      %{"args" => %{"function" => function, "args" => call_args}} =
+        Jason.decode!(cases["omitted"]["body"])
+
+      {:ok, input} = Prima.Call.encode(%{"function" => function, "args" => call_args})
+      assert %{"ok" => %{"input" => ^input}} = Jason.decode!(cases["omitted"]["answer"])
+
+      assert %{"v" => 3, "ok" => %{"assignment" => token, "input" => ^input}} = play.("omitted")
+
       {:ok, admitted} = Assignment.read(token)
+      assert admitted.input_digest == Prima.Digest.sha256(input)
       {:ok, child} = Prima.Authority.from_wire(admitted.authority)
       assert child.cursor == {:bound, target}
 
@@ -1495,7 +1495,7 @@ defmodule Opus.HostTest do
 
       # Neither refusal admitted a child, and the key still answers the one
       # it was admitted for, with the connection it named.
-      assert %{"ok" => %{"assignment" => again}} = play.("omitted")
+      assert %{"ok" => %{"assignment" => again, "input" => ^input}} = play.("omitted")
       assert {:ok, %{execution_id: id}} = Assignment.read(again)
       assert id == admitted.execution_id
       assert [^id] = children_of(fixture)
@@ -1506,12 +1506,12 @@ defmodule Opus.HostTest do
            "refused naming none",
          %{ctx: ctx} do
       %{root: root, target: target} = named = named_accounts!(ctx)
-      fixture = connection_formula!(ctx, named.authority, root)
+      fixture = connection_caller!(ctx, named.authority, root)
 
       args = %{
         "reference" => target <> ":0.1.0",
-        "input" => %{},
-        "guest_fn" => "call",
+        "function" => "api#run",
+        "args" => %{},
         "need" => nil,
         "child_key" => "ck_named_account",
         "connection" => "Work"
@@ -1576,12 +1576,12 @@ defmodule Opus.HostTest do
         )
 
       assert caller.resources.vault.binding_key == Blob.binding_key(root, target, "Work")
-      fixture = connection_formula!(ctx, caller, target)
+      fixture = connection_caller!(ctx, caller, target)
 
       args = %{
         "reference" => target <> ":0.1.0",
-        "input" => %{},
-        "guest_fn" => "call",
+        "function" => "api#run",
+        "args" => %{},
         "need" => nil,
         "child_key" => "ck_self_call"
       }
@@ -1614,6 +1614,20 @@ defmodule Opus.HostTest do
     end
   end
 
+  # The test guest published as the reagent `name`, at 0.1.0, with
+  # `manifest` (a map) or none.
+  defp publish!(ctx, name, manifest) do
+    metadata =
+      if manifest,
+        do: %{name: name, version: "0.1.0", manifest: Jason.encode!(manifest)},
+        else: %{name: name, version: "0.1.0"}
+
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), metadata,
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
+  end
+
   # The children of `fixture`'s execution, by id.
   defp children_of(fixture) do
     import Ecto.Query, only: [from: 2]
@@ -1626,23 +1640,21 @@ defmodule Opus.HostTest do
     )
   end
 
-  # A root authority at `formula:local.connection-root`, pinned to a live
-  # profile's head, whose edge to `formula:local.connection-formula` binds
-  # a default and, beside it, the account Work. Both name only scopes, so
-  # a child holding either is claimed without reading an entry.
+  # A root authority at `r:local.connection-root`, pinned to a live
+  # profile's head, whose edge to `r:local.connection-caller` binds a
+  # default and, beside it, the account Work. Both name only scopes, so a
+  # child holding either is claimed without reading an entry.
   defp named_accounts!(ctx) do
-    root = "formula:local.connection-root"
-    target = "formula:local.connection-formula"
+    root = "r:local.connection-root"
+    target = "r:local.connection-caller"
 
     {pinned, _entry} =
       AttemptFixtures.vault_authority!(ctx, %{kind: "api_key", fields: %{"KEY" => "k"}})
 
     digests =
       Map.new([root, target], fn node ->
-        {:ok, _ref, _type, component} =
-          Opus.Admission.inspect_component(ctx, node <> ":0.1.0")
-
-        {node, component["release_digest"]}
+        {:ok, _ref, entry} = Opus.Admission.inspect_component(ctx, node <> ":0.1.0")
+        {node, entry["release_digest"]}
       end)
 
     refute digests[root] == digests[target]
@@ -1689,14 +1701,13 @@ defmodule Opus.HostTest do
     %{authority: authority, root: root, target: target, digests: digests}
   end
 
-  # An attached attempt of the formula `node` under `authority`, whose
+  # An attached attempt of the reagent `node` under `authority`, whose
   # children are claimed for its runner.
-  defp connection_formula!(ctx, authority, node) do
+  defp connection_caller!(ctx, authority, node) do
     AttemptFixtures.attached!(
       ctx: ctx,
       authority: authority,
       component_ref: node <> ":0.1.0",
-      component_type: :formula,
       worker: Cyfr.Test.ScriptedWorker.endpoint(),
       reservation: true
     )
@@ -1714,7 +1725,7 @@ defmodule Opus.HostTest do
   end
 
   defp vector_fixture("take_rate") do
-    limits = %{Prima.Limits.defaults(:catalyst) | rate_limit: %{requests: 1, window: "1m"}}
+    limits = %{Prima.Limits.defaults(:reagent) | rate_limit: %{requests: 1, window: "1m"}}
     AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), limits: limits)
   end
 
@@ -1788,7 +1799,7 @@ defmodule Opus.HostTest do
     assert is_integer(until) and renewals["att_other"] == "lost"
   end
 
-  # A fixture's component declares no action and its run acts as no
+  # A fixture's reagent declares no action and its run acts as no
   # person, so its ask, and a wait on it, is answered at once: invalid.
   # Asking and waiting are proved end to end (`Cyfr.QuestionTest`).
   defp answered(op, %{"ok" => got}, %{"ok" => wire}, _fixture, _before)
@@ -1858,10 +1869,10 @@ defmodule Opus.HostTest do
       Arca.Execution.admit(
         %{
           id: Prima.UUID7.execution_id(),
-          reference: "reagent:local.child:0.1.0",
+          reference: "r:local.child:0.1.0",
           user_id: fixture.ctx.user_id,
           athanor_id: fixture.athanor_id,
-          component_type: "reagent",
+          function: "api#run",
           parent_execution_id: fixture.execution_id,
           root_execution_id: fixture.execution_id
         },

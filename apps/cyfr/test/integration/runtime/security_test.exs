@@ -7,7 +7,8 @@ defmodule Cyfr.SecurityTest do
   alias Opus.Provider
   alias Sanctum.Context
 
-  @test_ref "reagent:local.test-math:0.1.0"
+  @test_ref "r:local.test-math:0.1.0"
+  @call %{"function" => "api#run", "args" => %{}}
 
   setup tags do
     # Use a test-specific base path to avoid state leaking between tests
@@ -44,15 +45,18 @@ defmodule Cyfr.SecurityTest do
 
     # Plant the test WASM in a private seed so bootstrap can mint it.
     Cyfr.Test.SeedBundle.isolate!()
-    wasm_bytes = Cyfr.Test.Guests.wasm(:reagent)
 
-    {:ok, _component} =
-      Arca.Test.UnitFixtures.ship_bytes!(ctx, wasm_bytes, %{
-        name: "test-math",
-        version: "0.1.0",
-        type: "reagent",
-        description: "Test math component"
-      })
+    {:ok, _entry} =
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "test-math", "0.1.0",
+        manifest: %{
+          "name" => "test-math",
+          "version" => "0.1.0",
+          "publisher" => "local",
+          "description" => "Test math reagent"
+        },
+        wasm: Cyfr.Test.Guests.wasm(:reagent),
+        files: guest_wit()
+      )
 
     {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
 
@@ -78,7 +82,8 @@ defmodule Cyfr.SecurityTest do
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"a" => 1, "b" => 2}
+          "function" => @call["function"],
+          "args" => @call["args"]
         })
 
       # List user's executions to find the record
@@ -122,7 +127,8 @@ defmodule Cyfr.SecurityTest do
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"a" => 1, "b" => 2}
+          "function" => @call["function"],
+          "args" => @call["args"]
         })
 
       # User can see their execution
@@ -147,7 +153,7 @@ defmodule Cyfr.SecurityTest do
 
     test "execution cancellation is tenant-scoped", %{ctx: ctx} do
       # Create a running execution record directly (no WASM needed)
-      record = Opus.Record.new(ctx, "reagent:local.test:0.1.0", %{})
+      record = Opus.Record.new(ctx, "r:local.test:0.1.0", @call, function: @call["function"])
       :ok = Opus.Record.write_started(ctx, record)
 
       # A different tenant cannot cancel (tenant boundary enforced)
@@ -173,17 +179,18 @@ defmodule Cyfr.SecurityTest do
   end
 
   # ============================================================================
-  # Component Digest
+  # Reagent Digest
   # ============================================================================
 
-  describe "component digest security" do
+  describe "reagent digest security" do
     test "execution record includes component_digest", %{ctx: ctx, ref: ref} do
-      # Execute — fails at runtime but the digest is computed and stored before execution
+      # The digest is computed and stored before the reagent runs.
       _result =
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"a" => 1, "b" => 2}
+          "function" => @call["function"],
+          "args" => @call["args"]
         })
 
       # Retrieve the execution record to verify digest was captured
@@ -203,20 +210,22 @@ defmodule Cyfr.SecurityTest do
       assert String.length(logs_result.component_digest) == 7 + 64
     end
 
-    test "same component produces same digest", %{ctx: ctx, ref: ref} do
+    test "same reagent produces same digest", %{ctx: ctx, ref: ref} do
       # Execute twice — both records should have the same digest
       _result1 =
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"a" => 1, "b" => 2}
+          "function" => @call["function"],
+          "args" => @call["args"]
         })
 
       _result2 =
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"a" => 1, "b" => 2}
+          "function" => @call["function"],
+          "args" => @call["args"]
         })
 
       {:ok, list_result} = Provider.handle("execution", ctx, %{"action" => "list"})
@@ -243,26 +252,26 @@ defmodule Cyfr.SecurityTest do
 
   describe "request/response size limits" do
     test "input size validation accepts normal input", %{ctx: ctx, ref: ref} do
-      assert {:ok, %{status: "completed"}} =
+      assert {:ok, %{status: "completed", result: %{"ran" => true}}} =
                Provider.handle("execution", ctx, %{
                  "action" => "run",
                  "reference" => ref,
-                 "input" => %{"a" => 5, "b" => 3}
+                 "function" => @call["function"],
+                 "args" => @call["args"]
                })
     end
 
     test "input size validation rejects oversized input", %{ctx: ctx, ref: ref} do
-      # Create an input that exceeds 1MB default limit
-      # We'll create a large string value
-      # 2MB
+      # A call document past the 1 MiB default: its bytes are measured
+      # before anything runs, whatever the function's parameters.
       large_data = String.duplicate("x", 2_000_000)
-      large_input = %{"data" => large_data}
 
       {:error, msg} =
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => large_input
+          "function" => @call["function"],
+          "args" => %{"data" => large_data}
         })
 
       assert msg =~ "Input size"
@@ -306,7 +315,8 @@ defmodule Cyfr.SecurityTest do
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"a" => 1, "b" => 2}
+          "function" => @call["function"],
+          "args" => @call["args"]
         })
 
       case result do
@@ -315,13 +325,14 @@ defmodule Cyfr.SecurityTest do
       end
     end
 
-    test "registered components skip signature verification", %{ctx: ctx, ref: ref} do
-      # Even with verify block, registered components should not fail on signature verification
+    test "registered reagents skip signature verification", %{ctx: ctx, ref: ref} do
+      # Even with a verify block, a registered reagent does not fail on signature verification
       result =
         Provider.handle("execution", ctx, %{
           "action" => "run",
           "reference" => ref,
-          "input" => %{"a" => 1, "b" => 2},
+          "function" => @call["function"],
+          "args" => @call["args"],
           "verify" => %{
             "identity" => "test@example.com",
             "issuer" => "https://example.com"
@@ -334,20 +345,28 @@ defmodule Cyfr.SecurityTest do
       end
     end
 
-    test "an unregistered component is not found, never a signature error", %{ctx: ctx} do
-      # A component that was never published reads as itself, before any
+    test "an unregistered reagent is not found, never a signature error", %{ctx: ctx} do
+      # A reagent that was never published reads as itself, before any
       # signature is looked at.
-      ref = "reagent:local.nonexistent:0.1.0"
+      ref = "r:local.nonexistent:0.1.0"
 
       assert {:error, msg} =
                Provider.handle("execution", ctx, %{
                  "action" => "run",
                  "reference" => ref,
-                 "input" => %{}
+                 "function" => @call["function"],
+                 "args" => @call["args"]
                })
 
       assert msg == {:not_found, {:component, ref}}
       refute Sanctum.Refusals.render(msg) =~ "Signature verification"
     end
+  end
+
+  # The reagent guest's WIT folder as a unit's files: registration reads it
+  # beside the component.
+  defp guest_wit do
+    for {segments, bytes} <- Cyfr.Test.Guests.unit_files(:reagent),
+        do: {Enum.join(segments, "/"), bytes}
   end
 end

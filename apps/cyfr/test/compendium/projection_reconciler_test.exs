@@ -105,7 +105,7 @@ defmodule Compendium.ProjectionReconcilerTest do
   end
 
   defp stored(actor, name) do
-    case Arca.ComponentStorage.get_component(actor, name, "1.0.0", "local") do
+    case Arca.ComponentStorage.get_component(actor, name, "1.0.0", "local", "r") do
       {:ok, row} -> row.description
       {:error, :not_found} -> nil
     end

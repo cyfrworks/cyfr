@@ -9,6 +9,9 @@ defmodule Cyfr.OAuthTokenCallTest do
   is asked for, or by a tampered payload, is a guest error whose message is
   a bounded sentence naming the shape of the failure, never the material
   involved. An attempt that is no longer open is answered no token.
+  Every request is a `[:cyfr, :opus, :oauth, :token_request]` event naming
+  the attempt's reagent (`entry_ref`), the provider asked for and how the
+  request ended.
   """
   use ExUnit.Case, async: false
 
@@ -17,6 +20,7 @@ defmodule Cyfr.OAuthTokenCallTest do
   alias Cyfr.Test.{AttemptFixtures, HostCaller, RuntimeService}
 
   @token "tok-live"
+  @token_request [:cyfr, :opus, :oauth, :token_request]
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -58,9 +62,39 @@ defmodule Cyfr.OAuthTokenCallTest do
     :ok
   end
 
+  # A token request's event, sent on to the test that attached it.
+  @doc false
+  def forward(_event, measurements, metadata, test),
+    do: send(test, {:token_request, measurements, metadata})
+
   test "a dispensed token crosses as the token" do
     {fun, _attempt} = token_fn(vault: oauth())
     assert {:ok, @token} = fun.("google")
+  end
+
+  test "each request is an event naming the attempt's reagent, its provider and how it ended" do
+    id = "token-request-#{System.unique_integer([:positive])}"
+    :ok = :telemetry.attach(id, @token_request, &__MODULE__.forward/4, self())
+    on_exit(fn -> :telemetry.detach(id) end)
+
+    {dispensed, %{component_ref: dispensed_ref}} = token_fn(vault: oauth())
+    assert {:ok, @token} = dispensed.("google")
+
+    assert_receive {:token_request, %{duration_ms: ms}, %{entry_ref: ^dispensed_ref} = metadata}
+    assert is_integer(ms)
+    assert metadata == %{entry_ref: dispensed_ref, provider: "google", status: :ok}
+
+    {refused, %{component_ref: refused_ref}} = token_fn([])
+    assert {:error, "no vault resource granted on this edge"} = refused.("github")
+
+    assert_receive {:token_request, _measured, %{entry_ref: ^refused_ref} = metadata}
+
+    assert metadata == %{
+             entry_ref: refused_ref,
+             provider: "github",
+             status: :error,
+             reason: "no vault resource granted on this edge"
+           }
   end
 
   test "every refusal crosses as a string", %{ctx: ctx} do

@@ -4,23 +4,24 @@
 Code.require_file("support/formula_host_helper.exs", __DIR__)
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
 
-defmodule Cyfr.FormulaHostCallsTest do
+defmodule Cyfr.ReagentHostCallsTest do
   @moduledoc """
-  What CYFR decides of the host calls a formula's host functions make,
-  each posted as its runner's worker service posts it, over the suite's
-  wire with the keys of an attached formula attempt: a child's admission
+  What CYFR decides of the host calls a reagent's imports make, each
+  posted as its runner's worker service posts it, over the suite's wire
+  with the keys of an attached reagent attempt: a child's admission
   through the catalog's edges, invoke and in-chain plane containment, the
-  accounts a child names, the events a formula emits, and setup
+  accounts a child names, the events a reagent emits, and setup
   refusals. A child it admits is handed to the runner the attempt
   presents, which is no process and starts nothing, so its admission is
   what is asserted, and the test gives it back.
 
-  A formula's tasks run for real: the `nested-probe` formula, in a runner
-  of its own, spawns children that run in its runner, awaits them, polls
-  them, cancels them or leaves them to end with it, and answers what each
-  host function answered it; and a formula whose calls name accounts its
-  dependency's edge binds has each child's request reach a loopback
-  upstream with that account's credential.
+  A reagent's children run for real: the `nested-probe` reagent, in a
+  runner of its own, starts children that run in its runner, waits for
+  them, drops them or leaves them to end with it, and answers what each
+  import answered it; a function that returns its `err` case completes
+  with that result, at a root and as a child; and a reagent whose calls
+  name accounts its dependency's edge binds has each child's request
+  reach a loopback upstream with that account's credential.
   """
 
   use ExUnit.Case, async: false
@@ -28,7 +29,7 @@ defmodule Cyfr.FormulaHostCallsTest do
   import Prima.Test.Wait
   import Ecto.Query, only: [from: 2]
 
-  alias Cyfr.Test.{AttemptFixtures, FormulaHost, HostCaller, TwoServices}
+  alias Cyfr.Test.{AttemptFixtures, ChatFixture, FormulaHost, Guests, HostCaller, TwoServices}
   alias Cyfr.Test.NestedExecution, as: Probe
   alias Prima.Authority
   alias Prima.Authority.Blob
@@ -36,18 +37,18 @@ defmodule Cyfr.FormulaHostCallsTest do
 
   @moduletag :capture_log
 
-  @test_ref "reagent:local.test-math:0.1.0"
-  @test_node "reagent:local.test-math"
-  @fh_node "formula:local.fh-root"
+  @test_ref "r:local.test-math:0.1.0"
+  @test_node "r:local.test-math"
+  @fh_node "r:local.fh-root"
   @act_fh Prima.Digest.sha256("act-fh")
-  @probe_node "formula:local.nested-probe"
+  @probe_node "r:local.nested-probe"
+  @run %{"function" => "api#run", "args" => %{}}
 
-  # The hostile probe that sends its input as its one request, naming its
-  # need `api_key` as the request's connection (`Cyfr.AttachedFetchTest`).
-  @attached_probe Path.expand(
-                    "../../../../../tests/wasm/hostile/attached_header_probe.wasm",
-                    __DIR__
-                  )
+  # The runtime's test reagent, whose `in-turn` makes the requests its call
+  # names and answers what each got (`Cyfr.AttachedFetchTest`).
+  @attached_probe Path.expand("../../../../../tests/wasm/probe/probe.wasm", __DIR__)
+  @attached_probe_wit Path.expand("../../../../../tests/wasm/probe/wit", __DIR__)
+  @in_turn "test:probe/api@0.1.0#in-turn"
   @account_secrets %{
     "default" => "sk-account-default-5e1c",
     "Work" => "sk-account-work-8a3f",
@@ -83,15 +84,13 @@ defmodule Cyfr.FormulaHostCallsTest do
 
     ctx = Sanctum.TestContext.local(:api)
 
-    wasm_bytes = Cyfr.Test.Guests.wasm(:reagent)
-
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, wasm_bytes, %{
-        name: "test-math",
-        version: "0.1.0",
-        type: "reagent",
-        description: "Test math component"
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Guests.wasm(:reagent),
+        %{name: "test-math", version: "0.1.0", description: "Test math reagent"},
+        unit_files: Guests.unit_files(:reagent)
+      )
 
     on_exit(fn ->
       Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
@@ -108,7 +107,7 @@ defmodule Cyfr.FormulaHostCallsTest do
     {:ok, ctx: ctx, test_path: test_path, ref: @test_ref}
   end
 
-  # A formula's attempt attached under `authority`, whose events go on
+  # A reagent's attempt attached under `authority`, whose events go on
   # `stream_id` when given.
   defp host!(ctx, authority, opts \\ []) do
     FormulaHost.attached!(
@@ -177,10 +176,10 @@ defmodule Cyfr.FormulaHostCallsTest do
     auth
   end
 
-  # A child of `host`'s attempt made with `guest_fn` on `reference`, with
-  # `input` and the call's other `args`.
-  defp admit(host, guest_fn, reference, input, args \\ %{}),
-    do: FormulaHost.admit_child(host, reference, guest_fn, Map.put(args, "input", input))
+  # A child of `host`'s attempt on `reference`, calling its `api#run`, with
+  # the call's other `args`.
+  defp admit(host, reference, args \\ %{}),
+    do: FormulaHost.admit_child(host, reference, @run, args)
 
   # A child CYFR admitted is handed to the runner the attempt presents,
   # which is no process: it gives the child back by the key it was admitted
@@ -231,7 +230,7 @@ defmodule Cyfr.FormulaHostCallsTest do
   # process of its own that sends `{:root, result}` when it ends.
   defp start_steps(ctx, root_id, steps) do
     test_pid = self()
-    input = %{"op" => "steps", "steps" => steps}
+    input = Probe.steps(steps)
 
     spawn(fn ->
       send(
@@ -242,23 +241,25 @@ defmodule Cyfr.FormulaHostCallsTest do
   end
 
   # Run the probe as a root taking `steps`, and answer its execution id and
-  # what the host answered each step. With `hold_children: true`, each
-  # child it spawns is held at the catalog call it makes, on the suite's
-  # wire, until the test ends.
-  defp run_steps!(ctx, steps, opts \\ []) do
+  # what the host answered each step.
+  defp run_steps!(ctx, steps) do
     root_id = Prima.UUID7.execution_id()
-    if Keyword.get(opts, :hold_children, false), do: hold_children!(root_id)
     start_steps(ctx, root_id, steps)
     {root_id, results!(root_id)}
   end
 
-  # What the host answered each step of the root `root_id`, once it ended.
+  # What the host answered each step of the root `root_id`, once it ended:
+  # its result, one answer a step.
   defp results!(root_id) do
     assert_receive {:root, {:ok, result}}, 60_000
     assert result.status == :completed, "root #{root_id}: #{inspect(result)}"
-    assert %{"op" => "steps", "results" => results} = decoded(result.output)
-    results
+    assert is_list(result.output)
+    result.output
   end
+
+  # The value a child running the probe's `api#echo` answered: its result
+  # is the JSON text it echoed, and the call's answer that result's JSON.
+  defp echoed(%{"ok" => answer}), do: answer |> Jason.decode!() |> Jason.decode!()
 
   # Each child of `parent_id` is held at the catalog call it makes: the
   # test receives `{:held, id, conn}` for each.
@@ -266,14 +267,6 @@ defmodule Cyfr.FormulaHostCallsTest do
     TwoServices.hold!(:tool_call, fn row, _call ->
       row != nil and row.parent_execution_id == parent_id
     end)
-  end
-
-  defp probe_request(input) do
-    %{
-      "tool" => "execution",
-      "action" => "run",
-      "args" => %{"reference" => Probe.probe_ref(), "input" => input, "type" => "formula"}
-    }
   end
 
   # `ref`'s owner grant through the consent walk, as a person makes it,
@@ -300,31 +293,22 @@ defmodule Cyfr.FormulaHostCallsTest do
     do:
       Arca.Repo.all(from(e in Arca.Schemas.Execution, where: e.parent_execution_id == ^parent_id))
 
-  defp decoded(output) when is_binary(output) do
-    case Jason.decode(output) do
-      {:ok, decoded} -> decoded
-      _ -> output
-    end
-  end
-
-  defp decoded(output), do: output
-
   # ============================================================================
-  # A child of the formula
+  # A child of the reagent
   # ============================================================================
 
-  describe "a child of the formula" do
+  describe "a child of the reagent" do
     test "is admitted on a consented edge, bound to the target's node", %{ctx: ctx, ref: ref} do
       auth = authority(edges: %{@test_node => %{}})
       host = host!(ctx, auth)
 
-      answer = admit(host, "call", ref, %{"a" => 5, "b" => 3})
+      answer = admit(host, ref)
       assert {:ok, _admitted} = answer
       assert %{authority: %{cursor: {:bound, @test_node}}} = admitted!(host)
       release!(host, answer)
     end
 
-    test "of a component the registry cannot resolve is refused at its admission", %{ctx: ctx} do
+    test "of a reagent the registry cannot resolve is refused at its admission", %{ctx: ctx} do
       # Dynamic dispatch to a ref the registry cannot resolve keeps its
       # error shape: the zero child is refused at its admission.
       host = host!(ctx, authority())
@@ -332,8 +316,8 @@ defmodule Cyfr.FormulaHostCallsTest do
       assert {:error, "guest_error",
               %{
                 "type" => "dispatch_error",
-                "message" => "Component not found: reagent:local.missing:0.1.0"
-              }} = admit(host, "call", "reagent:local.missing:0.1.0", %{"a" => 1})
+                "message" => "Entry not found: r:local.missing:0.1.0"
+              }} = admit(host, "r:local.missing:0.1.0")
 
       assert children(host.execution_id) == []
     end
@@ -342,10 +326,12 @@ defmodule Cyfr.FormulaHostCallsTest do
       host = host!(ctx, authority(tools: ["execution.run"]))
 
       assert {:error, "guest_error", %{"type" => "dispatch_error", "message" => message}} =
-               FormulaHost.tool_call(host, "execution", "run", %{
-                 "reference" => "reagent:local.missing:0.1.0",
-                 "input" => %{}
-               })
+               FormulaHost.tool_call(
+                 host,
+                 "execution",
+                 "run",
+                 Map.put(@run, "reference", "r:local.missing:0.1.0")
+               )
 
       assert message =~ @not_reachable
     end
@@ -356,16 +342,14 @@ defmodule Cyfr.FormulaHostCallsTest do
   # ============================================================================
 
   describe "invoke containment" do
-    test "an edge_only authority denies an off-edge invoke, called or spawned, holding nothing",
+    test "an edge_only authority denies an off-edge invoke, holding nothing",
          %{ctx: ctx, ref: ref} do
       auth = authority(invoke_mode: :edge_only)
       host = host!(ctx, auth)
       denied = "Invocation denied: " <> Prima.Authority.Transition.deny_message(:edge_only)
 
-      for guest_fn <- ["call", "spawn"] do
-        assert {:error, "guest_error", %{"type" => "tool_denied", "message" => ^denied}} =
-                 admit(host, guest_fn, ref, %{"a" => 1, "b" => 2})
-      end
+      assert {:error, "guest_error", %{"type" => "tool_denied", "message" => ^denied}} =
+               admit(host, ref)
 
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
       assert children(host.execution_id) == []
@@ -377,7 +361,7 @@ defmodule Cyfr.FormulaHostCallsTest do
     } do
       host = host!(ctx, authority())
 
-      answer = admit(host, "call", ref, %{"a" => 1})
+      answer = admit(host, ref)
       assert {:ok, _admitted} = answer
 
       # The zero child carries nothing but is admitted, not refused.
@@ -391,24 +375,22 @@ defmodule Cyfr.FormulaHostCallsTest do
   # ============================================================================
 
   describe "a child naming an account" do
-    test "a call and a spawn naming an account their edge does not bind are answered " <>
+    test "a child naming an account its edge does not bind is answered " <>
            "connection_not_granted, and no default stands in for it",
          %{ctx: ctx, ref: ref} do
       not_bound = Prima.Refusal.message(:connection_not_granted)
 
-      # The edge to the target binds no account at all, and the formula's
+      # The edge to the target binds no account at all, and the reagent's
       # dynamic dispatch to a target no edge names has none to pick.
       for {auth, target} <- [
             {authority(edges: %{@test_node => %{}}), ref},
-            {authority(), "reagent:local.elsewhere:0.1.0"}
+            {authority(), "r:local.elsewhere:0.1.0"}
           ] do
         host = host!(ctx, auth)
 
-        for guest_fn <- ["call", "spawn"] do
-          assert {:error, "guest_error",
-                  %{"type" => "connection_not_granted", "message" => ^not_bound}} =
-                   admit(host, guest_fn, target, %{"a" => 1}, %{"connection" => "Work"})
-        end
+        assert {:error, "guest_error",
+                %{"type" => "connection_not_granted", "message" => ^not_bound}} =
+                 admit(host, target, %{"connection" => "Work"})
 
         assert children(host.execution_id) == []
       end
@@ -422,7 +404,7 @@ defmodule Cyfr.FormulaHostCallsTest do
 
       for connection <- ["", "work|home", "line\nbreak"] do
         assert {:error, "guest_error", %{"type" => "invalid_request", "message" => message}} =
-                 admit(host, "call", ref, %{}, %{"connection" => connection})
+                 admit(host, ref, %{"connection" => connection})
 
         assert message =~ "connection"
       end
@@ -439,12 +421,12 @@ defmodule Cyfr.FormulaHostCallsTest do
       assert {:ok, %{resource: nil}} = Sanctum.Catalog.action_declaration("execution.run")
 
       before = Arca.Repo.aggregate(Arca.Schemas.Execution, :count)
-      named = %{"reference" => ref, "input" => %{"a" => 1}, "connection" => "Work"}
+      named = Map.merge(@run, %{"reference" => ref, "connection" => "Work"})
 
       # No profile roots the reference: the consent signal, as a run naming
       # no account meets it.
       assert Sanctum.Gate.call_external("execution", ctx, Map.put(named, "action", "run")) ==
-               {:error, {:consent_required, %{cause: :no_grant, ref: "reagent:local.test-math"}}}
+               {:error, {:consent_required, %{cause: :no_grant, ref: "r:local.test-math"}}}
 
       # Granted, for runs over the API, with no account on its own calls:
       # the name is a grant to make, never run under the default.
@@ -510,31 +492,16 @@ defmodule Cyfr.FormulaHostCallsTest do
       host = host!(ctx, authority(tools: ["execution.run_stream"]))
       before = Arca.Repo.aggregate(Arca.Schemas.Execution, :count)
 
-      for guest_fn <- ["call", "spawn"] do
-        assert {:error, "guest_error", %{"type" => "dispatch_error", "message" => message}} =
-                 FormulaHost.tool_call(
-                   host,
-                   "execution",
-                   "run_stream",
-                   %{"reference" => Probe.probe_ref(), "input" => %{}},
-                   guest_fn
-                 )
-
-        assert message =~ @not_reachable
-      end
-
-      assert Arca.Repo.aggregate(Arca.Schemas.Execution, :count) == before
-    end
-
-    test "a spawned external-only tool call is refused as a called one is", %{ctx: ctx} do
-      # vault.delete is external-plane only: even a consented edge grant
-      # cannot make credential mutation reachable from a running chain.
-      host = host!(ctx, authority(tools: ["vault.delete"]))
-
       assert {:error, "guest_error", %{"type" => "dispatch_error", "message" => message}} =
-               FormulaHost.tool_call(host, "vault", "delete", %{"id" => "vlt_test"}, "spawn")
+               FormulaHost.tool_call(
+                 host,
+                 "execution",
+                 "run_stream",
+                 Map.put(Probe.echo(), "reference", Probe.probe_ref())
+               )
 
       assert message =~ @not_reachable
+      assert Arca.Repo.aggregate(Arca.Schemas.Execution, :count) == before
     end
 
     test "allows granted in-chain tools through to the catalog", %{ctx: ctx} do
@@ -546,94 +513,84 @@ defmodule Cyfr.FormulaHostCallsTest do
   end
 
   # ============================================================================
-  # A formula's tasks, run in a runner
+  # A reagent's children, run in its runner
   # ============================================================================
 
-  describe "a formula's tasks, run in its runner" do
+  describe "a reagent's children, run in its runner" do
     setup %{ctx: ctx} do
-      on_exit(fn ->
-        nil
-      end)
-
       :ok = Probe.publish_probe!(ctx)
       {:ok, %{minted: minted}} = Bootstrap.run(ctx)
       assert @probe_node in minted
       :ok
     end
 
-    test "a spawned task is awaited for its child's result, and the hold it took goes back", %{
-      ctx: ctx
-    } do
-      {root_id, [spawned, awaited]} =
-        run_steps!(ctx, [%{"spawn" => probe_request(%{"op" => "echo"})}, %{"await" => 0}])
+    test "a started child is waited for its result, and the hold it took goes back", %{ctx: ctx} do
+      {root_id, [started, waited]} =
+        run_steps!(ctx, [%{"start" => Probe.run(Probe.echo(%{"n" => 1}))}, %{"wait" => 0}])
 
-      %{"task_id" => task_id} = Jason.decode!(spawned)
-
-      assert %{"task_id" => ^task_id, "status" => "completed", "output" => output} =
-               Jason.decode!(awaited)
-
-      assert %{"op" => "echo"} = decoded(output)
+      assert started == %{"ok" => nil}
+      assert echoed(waited) == %{"n" => 1}
 
       authority = TwoServices.entered(root_id)
       wait_until(fn -> Sanctum.TestContext.invoke_budget(authority).in_flight == 0 end)
       assert [%{status: "completed"}] = children(root_id)
     end
 
-    test "spawned tasks are awaited all together", %{ctx: ctx} do
-      {root_id, [first, second, awaited]} =
+    test "children started together are each waited for", %{ctx: ctx} do
+      {root_id, [first, second, one, two]} =
         run_steps!(ctx, [
-          %{"spawn" => probe_request(%{"op" => "echo", "n" => 1})},
-          %{"spawn" => probe_request(%{"op" => "echo", "n" => 2})},
-          %{"await_all" => [0, 1]}
+          %{"start" => Probe.run(Probe.echo(%{"n" => 1}))},
+          %{"start" => Probe.run(Probe.echo(%{"n" => 2}))},
+          %{"wait" => 0},
+          %{"wait" => 1}
         ])
 
-      ids = for raw <- [first, second], do: Jason.decode!(raw)["task_id"]
-      assert %{"count" => 2, "results" => results} = Jason.decode!(awaited)
-      assert Enum.sort(for(item <- results, do: item["task_id"])) == Enum.sort(ids)
-      assert Enum.all?(results, &(&1["status"] == "completed"))
-      assert length(children(root_id)) == 2
+      assert [first, second] == [%{"ok" => nil}, %{"ok" => nil}]
+      assert [echoed(one), echoed(two)] == [%{"n" => 1}, %{"n" => 2}]
+      assert [%{status: "completed"}, %{status: "completed"}] = children(root_id)
     end
 
-    test "poll reports a spawned task pending while its child runs", %{ctx: ctx} do
-      {root_id, [spawned, polled]} =
-        run_steps!(ctx, [%{"spawn" => probe_request(Probe.held_input())}, %{"poll" => 0}],
-          hold_children: true
-        )
+    test "dropping a started child stops it and gives back what it held", %{ctx: ctx} do
+      root_id = Prima.UUID7.execution_id()
+      hold_children!(root_id)
+      TwoServices.hold!(:tool_call, root_id, once: true)
 
-      assert %{"task_id" => _} = Jason.decode!(spawned)
-      assert %{"status" => "pending"} = Jason.decode!(polled)
+      # The reagent starts a child and makes a catalog call of its own, held
+      # until the child is held at its own, so the child runs when the
+      # reagent drops it.
+      start_steps(ctx, root_id, [
+        %{"start" => Probe.run(Probe.held_input())},
+        %{"call" => Probe.search()},
+        %{"drop" => 0}
+      ])
 
+      held = for _ <- 1..2, do: assert_receive({:held, _id, _conn}, 30_000)
+      [{:held, ^root_id, root_call}] = for {:held, ^root_id, _} = call <- held, do: call
       [child] = children(root_id)
-      wait_until(fn -> Arca.Repo.get!(Arca.Schemas.Execution, child.id).status == "failed" end)
-    end
 
-    test "cancelling a spawned child's task stops it and gives back what it held", %{ctx: ctx} do
-      {root_id, [spawned, cancelled]} =
-        run_steps!(ctx, [%{"spawn" => probe_request(Probe.held_input())}, %{"cancel" => 0}],
-          hold_children: true
-        )
-
-      task_id = Jason.decode!(spawned)["task_id"]
-      assert %{"cancelled" => true, "task_id" => ^task_id} = Jason.decode!(cancelled)
+      TwoServices.release!(root_call)
+      assert [%{"ok" => nil}, _called, %{"ok" => nil}] = results!(root_id)
 
       authority = TwoServices.entered(root_id)
-      [child] = children(root_id)
       wait_until(fn -> Arca.Repo.get!(Arca.Schemas.Execution, child.id).status == "failed" end)
       wait_until(fn -> Sanctum.TestContext.invoke_budget(authority).in_flight == 0 end)
       wait_until(fn -> Opus.Attempt.whereis(child.id) == nil end)
     end
 
-    test "tasks a formula leaves running end with it, and CYFR reclaims their holds", %{ctx: ctx} do
+    test "children a reagent leaves running end with it, and CYFR reclaims their holds", %{
+      ctx: ctx
+    } do
       root_id = Prima.UUID7.execution_id()
       hold_children!(root_id)
       TwoServices.hold!(:tool_call, root_id, once: true)
 
-      # The formula spawns two children and makes a catalog call of its own,
-      # held until both children are held at theirs.
+      # The reagent starts two children and makes a catalog call of its own,
+      # held until both children are held at theirs; its steps then end with
+      # both calls begun, which drops them.
       start_steps(ctx, root_id, [
-        %{"spawn" => probe_request(Probe.held_input())},
-        %{"spawn" => probe_request(Probe.held_input())},
-        %{"call" => Probe.held_input()["request"]}
+        %{"start" => Probe.run(Probe.held_input())},
+        %{"start" => Probe.run(Probe.held_input())},
+        %{"call" => Probe.search()}
       ])
 
       held = for _ <- 1..3, do: assert_receive({:held, _id, _conn}, 30_000)
@@ -644,7 +601,7 @@ defmodule Cyfr.FormulaHostCallsTest do
       assert length(children(root_id)) == 2
 
       TwoServices.release!(root_call)
-      assert [_first, _second, _called] = results!(root_id)
+      assert [%{"ok" => nil}, %{"ok" => nil}, _called] = results!(root_id)
 
       for child <- children(root_id) do
         wait_until(fn -> Arca.Repo.get!(Arca.Schemas.Execution, child.id).status == "failed" end)
@@ -655,7 +612,7 @@ defmodule Cyfr.FormulaHostCallsTest do
     end
 
     @tag timeout: 180_000
-    test "a real formula runs two named-account children with distinct upstream credentials" do
+    test "a real reagent runs two named-account children with distinct upstream credentials" do
       {person, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
       port = upstream!()
       probe = publish_attached_probe!(person)
@@ -674,50 +631,155 @@ defmodule Cyfr.FormulaHostCallsTest do
 
       grant_accounts!(person, app, selections)
 
-      call = fn connection ->
-        args = %{
-          "reference" => probe <> ":1.0.0",
-          "input" => %{
-            "connection" => "api_key",
-            "method" => "GET",
-            "url" => "http://127.0.0.1:#{port}/hello",
-            "headers" => %{"accept" => "text/plain"}
-          }
+      # The child's one request names the need `api_key` as its connection;
+      # the child itself names the account its edge binds.
+      request = %{
+        "function" => @in_turn,
+        "args" => %{
+          "ops" => [
+            %{
+              "fetch" => %{
+                "method" => "get",
+                "url" => "http://127.0.0.1:#{port}/hello",
+                "headers" => [["accept", "text/plain"]],
+                "body" => "",
+                "fill" => 0,
+                "connection" => "api_key",
+                "end" => true
+              }
+            }
+          ]
         }
-
-        args = if connection, do: Map.put(args, "connection", connection), else: args
-        %{"call" => %{"tool" => "execution", "action" => "run", "args" => args}}
-      end
-
-      input = %{
-        "op" => "steps",
-        "steps" => [call.("Work"), call.("Home"), call.(nil), call.("Elsewhere")]
       }
 
-      assert {:ok, %{status: :completed, output: output}} =
-               Opus.run_root(person, :default, app <> ":1.0.0", input, [])
+      call = fn connection ->
+        %{"call" => Probe.run(request, reference: probe <> ":1.0.0", connection: connection)}
+      end
 
-      assert %{"op" => "steps", "results" => [work, home, default, elsewhere]} = decoded(output)
+      steps = Probe.steps([call.("Work"), call.("Home"), call.(nil), call.("Elsewhere")])
 
-      for raw <- [work, home, default] do
-        assert %{"output" => %{"status" => 200, "body" => "hello from upstream"}} =
-                 Jason.decode!(raw)
+      assert {:ok, %{status: :completed, output: [work, home, default, elsewhere]}} =
+               Opus.run_root(person, :default, app <> ":1.0.0", steps, [])
+
+      for answer <- [work, home, default] do
+        assert %{"ok" => result} = answer
+
+        assert %{"results" => [%{"ok" => %{"fetched" => %{"status" => 200, "body" => body}}}]} =
+                 Jason.decode!(result)
+
+        assert Base.decode64!(body) == "hello from upstream"
       end
 
       # An account the edge does not bind is a grant to make, and no default
       # stands in for it: no fourth request reaches the upstream.
-      assert %{"error" => %{"type" => "connection_not_granted", "message" => message}} =
-               Jason.decode!(elsewhere)
+      assert %{
+               "err" => %{
+                 "refused" => %{
+                   "kind" => "connection_not_granted",
+                   "message" => message,
+                   "remediation" => _remediation
+                 }
+               }
+             } = elsewhere
 
       assert message == Prima.Refusal.message(:connection_not_granted)
 
       # Each child's one request reached the upstream with its own account's
-      # key, attached by CYFR, in the order the formula called.
+      # key, attached by CYFR, in the order the reagent called.
       assert for(_ <- 1..3, do: upstream_key!()) ==
                Enum.map(["Work", "Home", "default"], &Map.fetch!(@account_secrets, &1))
 
       refute_received {:upstream, _request}
     end
+  end
+
+  # ============================================================================
+  # A function's err result
+  # ============================================================================
+
+  describe "a function that returns its err case" do
+    # The chat fixture, a reagent exporting `model:chat/chat@1.0.0`, under a
+    # name of this test's own, beside the probe. Its `chat` of a request
+    # whose script has no step to play declines `invalid-request`, calling
+    # nothing (`Cyfr.Test.ChatFixture`).
+    @chat "r:local.err-chat:0.1.0"
+    @chat_function "model:chat/chat@1.0.0#chat"
+
+    setup %{ctx: ctx} do
+      :ok = Probe.publish_probe!(ctx)
+
+      :ok =
+        Probe.publish_probe!(ctx,
+          name: "err-chat",
+          wasm: Guests.wasm(:chat_fixture),
+          unit_files: Guests.unit_files(:chat_fixture),
+          allowed_tools: [],
+          isolate: false
+        )
+
+      {:ok, %{minted: minted}} = Bootstrap.run(ctx)
+      for node <- [@probe_node, "r:local.err-chat"], do: assert(node in minted)
+      :ok
+    end
+
+    test "completes with that result, at a root and as a child, and its parent is answered it",
+         %{ctx: ctx} do
+      root_id = Prima.UUID7.execution_id()
+
+      assert {:ok, %{status: :completed, output: output}} =
+               Opus.run_root(ctx, :default, @chat, empty_script(), execution_id: root_id)
+
+      # The fixture's own `declined`, whole: its sentence is the fixture's.
+      assert %{"err" => %{"message" => message}} = output
+      assert is_binary(message)
+
+      declined = %{
+        "err" => %{"kind" => "invalid-request", "message" => message, "provider" => nil}
+      }
+
+      assert output == declined
+      completed_with!(ctx, root_id, declined)
+
+      # The same function as a child of the probe: its run completes with
+      # its err, and its parent's call is answered ok with that result.
+      parent_id = Prima.UUID7.execution_id()
+      steps = Probe.steps([%{"call" => Probe.run(empty_script(), reference: @chat)}])
+
+      assert {:ok, %{status: :completed, output: [%{"ok" => answer}]}} =
+               Opus.run_root(ctx, :default, Probe.probe_ref(), steps, execution_id: parent_id)
+
+      assert Jason.decode!(answer) == declined
+      assert [child] = children(parent_id)
+      completed_with!(ctx, child.id, declined)
+    end
+  end
+
+  # The chat fixture's `chat` of one person's line whose script has no step.
+  defp empty_script do
+    message = %{"role" => "user", "content" => [%{"text" => ChatFixture.message([])}]}
+
+    %{
+      "function" => @chat_function,
+      "args" => %{"request" => %{"model" => ChatFixture.model(), "messages" => [message]}}
+    }
+  end
+
+  # The run `id` as recorded: completed with `output` by its function, no
+  # failure on its row, its attempt closed ok, and one terminal event, its
+  # completion.
+  defp completed_with!(ctx, id, output) do
+    actor = Sanctum.Context.actor(ctx)
+    attempt = Arca.ExecutionAttempts.current(actor, id)
+    {:ok, events} = Arca.ExecutionEvents.since(actor, id, 0)
+    terminal = Arca.ExecutionEvents.terminal_types()
+
+    assert {:ok, %Opus.Record{} = record} = Opus.get(ctx, id)
+
+    assert {record.status, record.function, record.output, record.error, record.error_class} ==
+             {:completed, @chat_function, output, nil, nil}
+
+    assert {attempt.state, attempt.outcome} == {"completed", "ok"}
+    assert for(%{type: type} <- events, type in terminal, do: type) == ["execution.completed"]
   end
 
   # The loopback upstream's port, for this test.
@@ -747,15 +809,15 @@ defmodule Cyfr.FormulaHostCallsTest do
     end
   end
 
-  # The attached probe, published as a component of the person's own whose
-  # need `api_key` is attached to its request as an `x-api-key` header.
+  # The runtime's test reagent, published as a reagent of the person's own
+  # whose need `api_key` is attached to its request as an `x-api-key`
+  # header.
   defp publish_attached_probe!(ctx) do
     name = "account-probe-#{System.unique_integer([:positive])}"
 
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
-      "type" => "catalyst",
       "needs" => %{
         "api_key" => %{
           "type" => "api_key:upstream.test",
@@ -775,39 +837,37 @@ defmodule Cyfr.FormulaHostCallsTest do
       }
     }
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, File.read!(@attached_probe), %{
-        name: name,
-        version: "1.0.0",
-        type: "catalyst",
-        manifest: Jason.encode!(manifest)
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        File.read!(@attached_probe),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+        unit_files: Probe.wit_unit_files(@attached_probe_wit)
+      )
 
-    "catalyst:local." <> name
+    "r:local." <> name
   end
 
-  # An app of the person's own whose formula, the nested probe's bytes,
-  # calls `probe` as its one dependency.
+  # An app of the person's own, the nested probe's bytes, which calls
+  # `probe` as its one dependency.
   defp publish_account_app!(ctx, probe) do
     name = "account-app-#{System.unique_integer([:positive])}"
 
     manifest = %{
       "name" => name,
       "version" => "1.0.0",
-      "type" => "formula",
-      "caps" => %{"tools" => ["execution.run"]},
       "dependencies" => %{"static" => [%{"ref" => probe}]}
     }
 
-    {:ok, _component} =
-      Compendium.Registry.publish_bytes(ctx, File.read!(Probe.wasm_path()), %{
-        name: name,
-        version: "1.0.0",
-        type: "formula",
-        manifest: Jason.encode!(manifest)
-      })
+    {:ok, _entry} =
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Guests.wasm(:nested_probe),
+        %{name: name, version: "1.0.0", manifest: Jason.encode!(manifest)},
+        unit_files: Guests.unit_files(:nested_probe)
+      )
 
-    "formula:local." <> name
+    "r:local." <> name
   end
 
   # An attach-only entry of the probe's provider holding `secret`, bound
@@ -949,7 +1009,7 @@ defmodule Cyfr.FormulaHostCallsTest do
     test "telemetry fires on each emit", %{ctx: ctx} do
       test_pid = self()
       execution_id = "exec_emit_telem_#{:rand.uniform(100_000)}"
-      handler = "test-formula-emit-#{System.unique_integer([:positive])}"
+      handler = "test-reagent-emit-#{System.unique_integer([:positive])}"
 
       :ok =
         :telemetry.attach(
@@ -975,7 +1035,7 @@ defmodule Cyfr.FormulaHostCallsTest do
   # ============================================================================
 
   describe "emit routes to the stream its attempt is opened on" do
-    test "a formula's attempt on its root delivers there, not to the formula's own stream",
+    test "a reagent's attempt on its root delivers there, not to the reagent's own stream",
          %{ctx: ctx} do
       root_id = "exec_root_#{:rand.uniform(100_000)}"
       host = host!(ctx, Authority.zero(), stream_id: root_id)
@@ -1030,20 +1090,20 @@ defmodule Cyfr.FormulaHostCallsTest do
 
   describe "setup error remediation" do
     test "an unsatisfiable consented dependency is setup_required with remediation", %{ctx: ctx} do
-      # The consent names an edge to a component the installed world
+      # The consent names an edge to a reagent the installed world
       # cannot resolve: the bound invoke refuses with a remediation the
       # surface can act on, instead of a bare dispatch failure.
-      host = host!(ctx, authority(edges: %{"catalyst:local.no-policy-test" => %{}}))
+      host = host!(ctx, authority(edges: %{"r:local.no-policy-test" => %{}}))
 
       assert {:error, "guest_error", %{"type" => "setup_required", "remediation" => remediation}} =
-               admit(host, "call", "catalyst:local.no-policy-test:0.1.0", %{})
+               admit(host, "r:local.no-policy-test:0.1.0")
 
       # One remediation shape on the wire, whichever dispatch path failed —
-      # Prima.Remediation's, the one component-guide documents.
-      assert remediation["component_ref"] == "catalyst:local.no-policy-test:0.1.0"
+      # Prima.Remediation's, the one `reagent-guide.md` documents.
+      assert remediation["entry_ref"] == "r:local.no-policy-test:0.1.0"
 
       assert Enum.sort(Map.keys(remediation)) ==
-               ["component_ref", "issues", "message", "profile_id"]
+               ["entry_ref", "issues", "message", "profile_id"]
 
       assert is_list(remediation["issues"])
     end
@@ -1051,10 +1111,10 @@ defmodule Cyfr.FormulaHostCallsTest do
     test "normal errors carry no remediation when not a setup issue", %{ctx: ctx} do
       host = host!(ctx, authority())
 
-      # A missing component off the consent graph gives dispatch_error,
+      # A missing reagent off the consent graph gives dispatch_error,
       # not setup_required.
       assert {:error, "guest_error", %{"type" => "dispatch_error"} = refusal} =
-               admit(host, "call", "reagent:local.does-not-exist:0.1.0", %{})
+               admit(host, "r:local.does-not-exist:0.1.0")
 
       refute Map.has_key?(refusal, "remediation")
     end

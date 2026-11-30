@@ -4,11 +4,11 @@
 unless Code.ensure_loaded?(Cyfr.Test.FormulaHost) do
   defmodule Cyfr.Test.FormulaHost do
     @moduledoc """
-    A formula's attempt as its runner holds it, for tests of what CYFR
-    decides of each host call a formula's host functions make, under the
-    authority the attempt holds, without running the formula's guest.
+    A reagent's attempt as its runner holds it, for tests of what CYFR
+    decides of each host call a reagent's imports make, under the
+    authority the attempt holds, without running the reagent's guest.
 
-    `attached!/1` admits a formula's row under an authority, opens its
+    `attached!/1` admits a reagent's row under an authority, opens its
     attempt dispatched to the running runtime service and attaches a runner
     of that service's boot (`Cyfr.Test.AttemptFixtures`). `call/3` posts one
     host call for it as a runner's worker service does
@@ -16,18 +16,20 @@ unless Code.ensure_loaded?(Cyfr.Test.FormulaHost) do
     (`Cyfr.Test.TwoServices.wire/0`) to the host API listener, so what it
     asks and what it is answered can be read there. The runner it presents
     is no process: a child CYFR admits and claims for it is started by no
-    runner. A child's own run is a real formula's in a real runner
+    runner. A child's own run is a real reagent's in a real runner
     (`Cyfr.Test.NestedExecution`). `current!/2` is the attempt of a
-    formula a real run has attached.
+    reagent a real run has attached.
     """
 
     alias Cyfr.Test.{AttemptFixtures, HostCaller, RuntimeService, TwoServices}
 
+    @run %{"function" => "api#run", "args" => %{}}
+
     @doc """
-    An attached formula attempt (`Cyfr.Test.AttemptFixtures.attached!/1`).
-    Options are the fixture's; the component type defaults to `:formula`,
-    the worker service to the running runtime service, and the row is
-    admitted with its authority's reservation.
+    An attached reagent attempt (`Cyfr.Test.AttemptFixtures.attached!/1`).
+    Options are the fixture's; the worker service defaults to the running
+    runtime service, and the row is admitted with its authority's
+    reservation.
     """
     @spec attached!(keyword()) :: map()
     def attached!(opts \\ []) do
@@ -36,7 +38,6 @@ unless Code.ensure_loaded?(Cyfr.Test.FormulaHost) do
       AttemptFixtures.attached!(
         Keyword.merge(
           [
-            component_type: :formula,
             worker: RuntimeService.endpoint(),
             service_id: service,
             boot_id: boot,
@@ -59,12 +60,14 @@ unless Code.ensure_loaded?(Cyfr.Test.FormulaHost) do
     def call(attempt, op, args), do: HostCaller.call(attempt, TwoServices.wire().url, op, args)
 
     @doc """
-    Admit a child of `attempt` on `reference` made with `guest_fn`, under a
-    fresh child key unless `args` name one; `args` add the call's other
-    arguments (`need`, `input`, `connection`).
+    Admit a child of `attempt` on `reference` calling `call`, its call
+    document (default `api#run` with no args), as `invoke.run` asks: its
+    `function` and `args` under a fresh child key and no need. `args` add
+    the call's other members (`need`, `connection`) or replace any of
+    these.
     """
-    @spec admit_child(map(), String.t(), String.t(), map()) :: HostCaller.answer()
-    def admit_child(attempt, reference, guest_fn, args \\ %{}) do
+    @spec admit_child(map(), String.t(), map(), map()) :: HostCaller.answer()
+    def admit_child(attempt, reference, call \\ @run, args \\ %{}) do
       call(
         attempt,
         :admit_child,
@@ -72,8 +75,8 @@ unless Code.ensure_loaded?(Cyfr.Test.FormulaHost) do
           %{
             "reference" => reference,
             "need" => nil,
-            "input" => %{},
-            "guest_fn" => guest_fn,
+            "function" => Map.get(call, "function"),
+            "args" => Map.get(call, "args"),
             "child_key" => Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)
           },
           args
@@ -81,14 +84,10 @@ unless Code.ensure_loaded?(Cyfr.Test.FormulaHost) do
       )
     end
 
-    @doc "A catalog tool call of `attempt`: `tool` with `action` and `args`, made with `guest_fn`."
-    @spec tool_call(map(), String.t(), String.t(), map(), String.t()) :: HostCaller.answer()
-    def tool_call(attempt, tool, action, args \\ %{}, guest_fn \\ "call") do
-      call(attempt, :tool_call, %{
-        "name" => tool,
-        "args" => Map.put(args, "action", action),
-        "guest_fn" => guest_fn
-      })
+    @doc "A catalog tool call of `attempt`, as `invoke.tool` asks: `tool` with `action` and `args`."
+    @spec tool_call(map(), String.t(), String.t(), map()) :: HostCaller.answer()
+    def tool_call(attempt, tool, action, args \\ %{}) do
+      call(attempt, :tool_call, %{"name" => tool, "args" => Map.put(args, "action", action)})
     end
   end
 end

@@ -88,7 +88,6 @@ defmodule Prima.Operation do
     :consent,
     :scope,
     :recovery,
-    :host,
     :resource,
     :threads,
     auth: :required,
@@ -111,7 +110,6 @@ defmodule Prima.Operation do
           consent: :interactive | :staging | nil,
           scope: :platform | nil,
           recovery: :replay_safe | nil,
-          host: :intercepted | nil,
           resource: {String.t(), resource_kind()} | nil,
           resource_schemes: [String.t()],
           reduces_authority: boolean(),
@@ -169,8 +167,7 @@ defmodule Prima.Operation do
     :permission,
     :consent,
     :scope,
-    :recovery,
-    :host
+    :recovery
   ]
 
   @doc "Declare an action, refusing invalid or contradictory declarations."
@@ -236,10 +233,6 @@ defmodule Prima.Operation do
       do: raise(ArgumentError, "action is the operation discriminator")
 
     _ = Arg.schema(op.args)
-
-    if op.host not in [nil, :intercepted] or
-         (op.host == :intercepted and :in_chain in op.planes),
-       do: raise(ArgumentError, "intercepted actions must be external")
 
     if op.scope == :platform and op.planes != [:external],
       do: raise(ArgumentError, "platform actions must be external")

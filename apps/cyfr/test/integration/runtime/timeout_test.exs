@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
+Code.require_file("support/nested_execution_helper.exs", __DIR__)
+
 defmodule Cyfr.TimeoutTest do
   use ExUnit.Case, async: false
 
@@ -8,11 +10,13 @@ defmodule Cyfr.TimeoutTest do
   alias Prima.Authority
   alias Prima.Authority.Blob
 
-  @test_ref "reagent:local.test-math:0.1.0"
-  @spin_node "reagent:local.spin"
-  @spin_ref "reagent:local.spin:0.1.0"
-  # A reagent whose compute never returns: only the run's own timeout ends it.
+  @test_ref "r:local.test-math:0.1.0"
+  @spin_node "r:local.spin"
+  @spin_ref "r:local.spin:0.1.0"
+  # A reagent of the `hostile` world whose `compute` never returns: only the
+  # run's own timeout ends it.
   @spin_wasm Path.expand("../../../../../tests/wasm/spin.wasm", __DIR__)
+  @hostile_wit Path.expand("../../../../../tests/wasm/hostile/wit", __DIR__)
 
   setup tags do
     # Use a test-specific base path to avoid state leaking between tests
@@ -29,25 +33,22 @@ defmodule Cyfr.TimeoutTest do
     ctx = %{Sanctum.TestContext.local(:api) | athanor_id: Prima.UUID7.generate_id("ath")}
     Arca.Test.Actor.athanor!(ctx.athanor_id)
 
-    # Plant the test WASM in a private seed so bootstrap can mint it.
+    # Plant the test reagents in a private seed so bootstrap can mint them.
     Cyfr.Test.SeedBundle.isolate!()
-    wasm_bytes = Cyfr.Test.Guests.wasm(:reagent)
 
-    {:ok, _component} =
-      Arca.Test.UnitFixtures.ship_bytes!(ctx, wasm_bytes, %{
-        name: "test-math",
-        version: "0.1.0",
-        type: "reagent",
-        description: "Test math component"
-      })
+    {:ok, _test_math} =
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "test-math", "0.1.0",
+        manifest: manifest("test-math", "A reagent that answers that it ran"),
+        wasm: Cyfr.Test.Guests.wasm(:reagent),
+        files: wit_files(Cyfr.Test.Guests.unit_files(:reagent))
+      )
 
     {:ok, _spin} =
-      Arca.Test.UnitFixtures.ship_bytes!(ctx, File.read!(@spin_wasm), %{
-        name: "spin",
-        version: "0.1.0",
-        type: "reagent",
-        description: "A reagent that never returns"
-      })
+      Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "spin", "0.1.0",
+        manifest: manifest("spin", "A reagent that never returns"),
+        wasm: File.read!(@spin_wasm),
+        files: wit_files(Cyfr.Test.NestedExecution.wit_unit_files(@hostile_wit))
+      )
 
     {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
 
@@ -64,6 +65,20 @@ defmodule Cyfr.TimeoutTest do
     Sanctum.TestContext.ready!(ctx.athanor_id)
     {:ok, ctx: ctx, test_path: test_path, ref: @test_ref}
   end
+
+  defp manifest(name, description) do
+    %{
+      "name" => name,
+      "version" => "0.1.0",
+      "publisher" => "local",
+      "description" => description
+    }
+  end
+
+  # A WIT folder's unit files as the seed lays them: each path under `wit/`
+  # joined.
+  defp wit_files(unit_files),
+    do: for({segments, bytes} <- unit_files, do: {Enum.join(segments, "/"), bytes})
 
   # The spin reagent under a consent whose node limit is `timeout`, built as
   # resource_limits_test.exs builds its own.
@@ -109,7 +124,9 @@ defmodule Cyfr.TimeoutTest do
 
       {micros, result} =
         :timer.tc(fn ->
-          Dispatch.run(ctx, @spin_ref, %{"a" => 1, "b" => 2}, type: "reagent", authority: auth)
+          Dispatch.run(ctx, @spin_ref, %{"function" => "compute", "args" => %{"input" => "x"}},
+            authority: auth
+          )
         end)
 
       assert {:error, _reason} = result
@@ -133,7 +150,8 @@ defmodule Cyfr.TimeoutTest do
           Provider.handle("execution", ctx, %{
             "action" => "run",
             "reference" => ref,
-            "input" => %{"a" => 1, "b" => 1}
+            "function" => "api#run",
+            "args" => %{}
           })
       end
 

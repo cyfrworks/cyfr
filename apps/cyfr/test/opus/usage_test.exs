@@ -191,7 +191,7 @@ defmodule Opus.UsageTest do
     no_execute = %Sanctum.Context{
       user_id: "usage_no_exec",
       athanor_id: Sanctum.TestContext.athanor_id(),
-      permissions: MapSet.new([:component_read]),
+      permissions: MapSet.new([:entry_read]),
       scope: :athanor,
       auth_method: :api_key,
       authenticated: true

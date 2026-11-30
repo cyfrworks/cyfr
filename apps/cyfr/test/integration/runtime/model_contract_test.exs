@@ -3,14 +3,16 @@
 
 defmodule Cyfr.ModelContractTest do
   @moduledoc """
-  The `model/chat@1` contract at the platform: whatever a model catalyst
-  emits and answers within the contract, the runtime carries, Host masks and
-  numbers, and Aqua turns into a correct turn.
+  The model reagents' interface, `model:chat/chat@1.0.0`, at the platform:
+  whatever a brain emits and answers within it, the runtime carries, Host
+  masks and numbers, and Aqua turns into a correct turn.
 
-  The catalyst is the chat fixture (`test_wasm/chat_fixture/`), which plays
-  the script the person's message carries, run by the runtime over
-  the wire as the soul's model. Every case is a turn a person sends
-  (`Aqua.Runner.send_message/4`) on an athanor filled from a seed
+  The brain is the chat fixture (`test_wasm/chat_fixture/`), laid as
+  `r:local.openai`, which plays the script the person's message carries,
+  run by the runtime over the wire as the soul's model. It reports what it
+  was given as the last event on its run's stream, `fixture.report`
+  (`Cyfr.Test.ChatFixture.report/2`). Every case is a turn a person
+  sends (`Aqua.Runner.send_message/4`) on an athanor filled from a seed
   (`Sanctum.Provisioning.provision/2`), and is read where a person or
   another node could read it: the thread's topic, the executions topic and
   each execution's event stream (`Cyfr.Test.ChatFixture.observe!/2`), the
@@ -65,7 +67,7 @@ defmodule Cyfr.ModelContractTest do
 
     Application.put_env(:arca, :base_path, Path.join(run_dir, "data"))
     Application.put_env(:arca, :seed_path, seed)
-    # The seed names no published component, and nothing may be dialled
+    # The seed names no published entry, and nothing may be dialled
     # but the attach-mode upstream.
     Application.put_env(:cyfr, :registry_url, "127.0.0.1:19")
 
@@ -105,7 +107,7 @@ defmodule Cyfr.ModelContractTest do
 
   test "the fixture's binary and sources are the ones its README records" do
     readme = File.read!(Fixture.readme_path())
-    dir = Path.dirname(Fixture.wasm_path())
+    dir = Cyfr.Test.Guests.dir(:chat_fixture)
 
     for name <- ["src/lib.rs", "Cargo.lock", "chat_fixture.wasm"] do
       assert [_, recorded] =
@@ -181,15 +183,16 @@ defmodule Cyfr.ModelContractTest do
 
     assert usage(tokens(7, 9)) in emitted
 
-    # The guest was answered the number of the last event each emit released:
-    # none for the delta held whole, and the stream's last for `stop`.
-    replies = report(ctx, id)["emitted"]
-    numbers = for %{type: "emit", sequence: sequence} <- stream, do: sequence
-    named = for %{"sequence" => sequence} <- replies, do: sequence
-    assert length(replies) == 6 and Enum.all?(replies, &(&1["ok"] == true))
-    assert Enum.at(replies, 3) == %{"ok" => true}
-    assert named == Enum.filter(numbers, &(&1 in named))
-    assert List.last(named) == List.last(numbers)
+    # Every emit succeeded, and its success carries nothing: neither the
+    # event's number nor whether the host held part of it back. The host
+    # numbered each of the six events once.
+    assert report(ctx, id)["emitted"] == List.duplicate("ok", 6)
+
+    numbers =
+      for %{type: "emit", sequence: sequence, data: data} <- stream,
+          data["type"] != "fixture.report",
+          do: sequence
+
     assert length(numbers) == 6 and numbers == Enum.uniq(numbers)
     # A subscriber hears the stream in the order it is numbered.
     assert stream == Enum.sort_by(stream, &{&1.durable, &1.delta || 0})
@@ -201,7 +204,7 @@ defmodule Cyfr.ModelContractTest do
     assert kept_text(played.seen.thread) == []
   end
 
-  test "a catalyst that ends without stop still has its held tail flushed before the answer lands",
+  test "a brain that ends without stop still has its held tail flushed before the answer lands",
        %{ctx: ctx} do
     whole = "No stop follows " <> binary_part(@canary, 0, 12)
 
@@ -218,9 +221,8 @@ defmodule Cyfr.ModelContractTest do
     assert [%{kind: "text", content: ^whole} = row] = agent_rows(played)
     assert [%{outcome: "ok", child_execution_id: id, id: step_id}] = model_steps(played)
 
-    # The guest was told the tail was held, and the close sent it.
-    assert [%{"ok" => true, "sequence" => _}, held] = report(ctx, id)["emitted"]
-    assert held == %{"ok" => true}
+    # Both emits succeeded, the held one too, and the close sent the tail.
+    assert report(ctx, id)["emitted"] == ["ok", "ok"]
 
     stream = Map.fetch!(played.seen.streams, id)
     assert streamed_text(emitted(stream)) == whole
@@ -239,7 +241,7 @@ defmodule Cyfr.ModelContractTest do
     {:ok, _} = Aqua.Notes.keep(ctx, "brew", "naïve ☕ \"quoted\" back\\slash 😀 tab\there")
 
     # One call, then three beside each other; the arguments are JSON text cut
-    # where a catalyst's provider may cut it: between the bytes of an escape,
+    # where a brain's provider may cut it: between the bytes of an escape,
     # between the halves of a surrogate pair, and around multi-byte
     # characters.
     search = %{"action" => "search", "query" => "naïve ☕ \"quoted\" back\\slash"}
@@ -390,50 +392,45 @@ defmodule Cyfr.ModelContractTest do
     # Nothing a call streams reaches the thread as text.
     assert [] = for({:delta, %{step_id: id}} <- played.seen.thread, id == second.id, do: id)
 
-    # The next chat was given the calls and their results.
+    # The next chat was given the calls and their results, in the
+    # interface's JSON form: a block is one case, a call's arguments are
+    # their JSON text.
     assert %{"step" => 1, "received" => %{"messages" => messages}} =
              report(ctx, second.child_execution_id)
 
     assert [
              %{"role" => "user"},
              %{"role" => "assistant", "content" => said},
-             %{"role" => "tool", "content" => [result]}
+             %{"role" => "tool", "content" => [%{"tool-result" => result}]}
            ] =
              messages
 
     assert [
-             %{"type" => "text", "text" => "Looking."},
-             %{"type" => "tool_call", "id" => "c1", "name" => "notes", "arguments" => ^search}
+             %{"text" => "Looking."},
+             %{"tool-call" => %{"id" => "c1", "name" => "notes", "arguments" => arguments}}
            ] =
              said
 
+    assert Jason.decode!(arguments) == search
+
     {:ok, c1_result} = Tape.message(ctx, c1.result_message_id)
 
-    assert %{
-             "type" => "tool_result",
-             "tool_call_id" => "c1",
-             "name" => "notes",
-             "is_error" => false
-           } =
-             result
-
+    assert %{"tool-call-id" => "c1", "name" => "notes", "is-error" => false} = result
     assert result["content"] == c1_result.content
 
     assert %{"step" => 2, "received" => %{"messages" => messages}} =
              report(ctx, third.child_execution_id)
 
     assert %{"role" => "tool", "content" => results} = List.last(messages)
+    results = for %{"tool-result" => result} <- results, do: result
     # Reads run beside each other, so their results land as they finish.
-    assert results |> Enum.map(& &1["tool_call_id"]) |> Enum.sort() == ["c2", "c3", "c4"]
-    refute Enum.any?(results, & &1["is_error"])
+    assert results |> Enum.map(& &1["tool-call-id"]) |> Enum.sort() == ["c2", "c3", "c4"]
+    refute Enum.any?(results, & &1["is-error"])
 
-    # Usage is counted once a step: the thread's totals are the answers' sum.
+    # Usage is counted once a step: the thread's totals are the answers'
+    # sum. A step counts the four counts its answer carried.
     assert for(step <- [first, second, third], do: counted(step.usage)) ==
-             [tokens(10, 5), tokens(20, 8), tokens(30, 2)]
-
-    # Each chat step's execution keeps the usage its answer carried.
-    assert for(step <- [first, second, third], do: execution_usage(step.child_execution_id)) ==
-             [tokens(10, 5), tokens(20, 8), tokens(30, 2)]
+             [counts(10, 5), counts(20, 8), counts(30, 2)]
 
     assert [%{input: 10, output: 5}, %{input: 30, output: 13}, %{input: 60, output: 15}] =
              for({:usage, totals} <- played.seen.thread, do: totals)
@@ -466,7 +463,7 @@ defmodule Cyfr.ModelContractTest do
            |> Enum.sort() == Enum.sort([search["query"], emoji["query"]])
   end
 
-  test "the tools a catalyst is given are the gate's flat schemas", %{ctx: ctx} do
+  test "the tools a brain is given are the gate's flat schemas", %{ctx: ctx} do
     played = play(ctx, "@aqua hello")
     assert [%{child_execution_id: id}] = model_steps(played)
 
@@ -476,9 +473,12 @@ defmodule Cyfr.ModelContractTest do
     assert is_binary(system) and system != ""
     assert Enum.map(tools, & &1["name"]) == ["notes", "system", "ui", "request_setup"]
 
-    for %{"name" => name, "description" => description, "parameters" => schema} = tool <- tools do
+    # A tool's parameters cross as the JSON text of its schema.
+    for %{"name" => name, "description" => description, "parameters" => parameters} = tool <-
+          tools do
       assert map_size(tool) == 3
       assert is_binary(description) and description != ""
+      schema = Jason.decode!(parameters)
       assert %{"type" => "object", "properties" => %{} = properties} = schema
       assert List.wrap(schema["required"]) -- Map.keys(properties) == []
 
@@ -495,7 +495,7 @@ defmodule Cyfr.ModelContractTest do
     for {name, actions} <- [{"notes", ~w(keep list read search)}, {"system", ~w(status)}] do
       {:ok, definition} = Sanctum.Catalog.get_tool(name)
       derived = Sanctum.Catalog.restrict_tool(definition, actions)["inputSchema"]
-      %{"parameters" => given} = Enum.find(tools, &(&1["name"] == name))
+      given = Jason.decode!(Enum.find(tools, &(&1["name"] == name))["parameters"])
 
       assert given == Jason.decode!(Jason.encode!(derived))
       assert given["properties"]["action"]["enum"] == actions
@@ -539,8 +539,10 @@ defmodule Cyfr.ModelContractTest do
     assert %{"step" => 1, "received" => %{"messages" => messages}} =
              report(ctx, last.child_execution_id)
 
-    assert %{"role" => "tool", "content" => [%{"tool_call_id" => "k1", "is_error" => false}]} =
-             List.last(messages)
+    assert %{
+             "role" => "tool",
+             "content" => [%{"tool-result" => %{"tool-call-id" => "k1", "is-error" => false}}]
+           } = List.last(messages)
   end
 
   test "a bound key split across two text deltas and across two argument fragments shows nowhere",
@@ -612,12 +614,13 @@ defmodule Cyfr.ModelContractTest do
              messages
 
     assert said == text_block("The key is #{@redacted}, whole.")
-    assert %{"type" => "tool_call", "id" => "m1", "arguments" => ^masked_query} = called
+    assert %{"tool-call" => %{"id" => "m1", "arguments" => arguments}} = called
+    assert Jason.decode!(arguments) == masked_query
 
     assert [] = key_leaks(ctx, played)
   end
 
-  test "every stop reason the contract names ends its step ok, and a turn with no calls ends",
+  test "every stop reason the interface names ends its step ok, and a turn with no calls ends",
        %{ctx: ctx} do
     for reason <- ~w(end_turn max_tokens content_filter other) do
       said = "Stopped by #{reason}."
@@ -641,23 +644,20 @@ defmodule Cyfr.ModelContractTest do
       assert [%{"stop_reason" => ^reason, "calls" => 0, "usage" => usage}] =
                turn_events(ctx, played, "model.completed", step_id)
 
-      assert counted(usage) == tokens(2, 3)
+      assert counted(usage) == counts(2, 3)
       assert {:turn_finished, nil} in played.seen.thread
     end
   end
 
-  test "an error event with a typed refusal fails the turn, withdraws what streamed, and leaves the thread usable",
+  test "a brain's decline, streamed and answered, fails the turn, withdraws what streamed, and leaves the thread usable",
        %{ctx: ctx} do
-    refusal = %{"type" => "provider_error", "message" => "the provider said no"}
+    said_no = declined("provider-error", "the provider said no")
 
     played =
       play(ctx, [
         %{
-          "emit" => [
-            text("Half an ans" <> key(0, 4)),
-            error("provider_error", "the provider said no")
-          ],
-          "refuse" => %{"status" => 502, "error" => refusal}
+          "emit" => [text("Half an ans" <> key(0, 4)), said_no],
+          "decline" => decline("provider-error", "the provider said no")
         }
       ])
 
@@ -674,10 +674,10 @@ defmodule Cyfr.ModelContractTest do
              }
            ] = played.steps
 
-    # The held tail goes out ahead of the error, and the stream ends there.
+    # The held tail goes out ahead of the decline, and the stream ends there.
     emitted = emitted(Map.fetch!(played.seen.streams, id))
     assert streamed_text(emitted) == "Half an ans" <> binary_part(@canary, 0, 4)
-    assert List.last(emitted) == error("provider_error", "the provider said no")
+    assert List.last(emitted) == said_no
 
     # What streamed is withdrawn, and the person is told why.
     assert [%{step_id: ^step_id}] =
@@ -718,7 +718,7 @@ defmodule Cyfr.ModelContractTest do
     assert %{status: "completed"} = played.turn
     assert [%{kind: "model", outcome: "ok", id: step_id} = step] = played.steps
     assert [%{kind: "text", content: "The answer given."}] = agent_rows(played)
-    assert counted(step.usage) == tokens(1, 2)
+    assert counted(step.usage) == counts(1, 2)
     assert [%{input: 1, output: 2}] = for({:usage, totals} <- played.seen.thread, do: totals)
 
     assert [%{"stop_reason" => "end_turn", "calls" => 0}] =
@@ -751,7 +751,7 @@ defmodule Cyfr.ModelContractTest do
              }
            ] = played.steps
 
-    # The error is the trap, never the component's interface, and nothing of
+    # The error is the trap, never the reagent's interface, and nothing of
     # the call's arguments, the whole request: none of it is the run's
     # error, which the rows below, the thread and the log all carry.
     assert error =~ ~r/^Component call failed for .*wasm trap/
@@ -802,7 +802,7 @@ defmodule Cyfr.ModelContractTest do
   end
 
   @tag limits: %{"timeout" => "3s"}
-  test "a catalyst that runs past its deadline is stopped, and the turn fails", %{ctx: ctx} do
+  test "a brain that runs past its deadline is stopped, and the turn fails", %{ctx: ctx} do
     played =
       play(ctx, [
         %{
@@ -849,11 +849,13 @@ defmodule Cyfr.ModelContractTest do
     assert %{status: "completed"} = played.turn
     assert [%{outcome: "ok", child_execution_id: id}] = played.steps
 
+    # Past the node's max_request_size, the event is refused before it is
+    # sent.
     assert [
-             %{"ok" => true},
-             %{"error" => %{"type" => "resource_limit"}},
-             %{"ok" => true},
-             %{"ok" => true}
+             "ok",
+             %{"err" => %{"refused" => %{"kind" => "request_too_large"}}},
+             "ok",
+             "ok"
            ] =
              report(ctx, id)["emitted"]
 
@@ -864,16 +866,19 @@ defmodule Cyfr.ModelContractTest do
   test "an emit past the execution's budget is refused to the guest, and the run goes on", %{
     ctx: ctx
   } do
+    # The budget spent, the report cannot be emitted either: the step
+    # answers it as its text.
     played =
       play(ctx, [
         %{
           "emit" => [repeat(@emit_budget + 1, text(".")), stop("end_turn")],
-          "answer" => answer([text_block("Flooded.")], "end_turn", tokens(1, 1))
+          "report" => "answer"
         }
       ])
 
     assert %{status: "completed"} = played.turn
     assert [%{outcome: "ok", child_execution_id: id}] = played.steps
+    report = report(ctx, id)
 
     assert [
              %{
@@ -882,15 +887,16 @@ defmodule Cyfr.ModelContractTest do
                "refused" => 1,
                "first_refusal" => refusal
              },
-             %{"error" => %{"type" => "resource_limit"}}
-           ] = report(ctx, id)["emitted"]
+             %{"err" => %{"refused" => %{"kind" => "resource_limit"}}}
+           ] = report["emitted"]
 
-    assert %{"error" => %{"type" => "resource_limit", "message" => message}} = refusal
+    assert %{"refused" => %{"kind" => "resource_limit", "message" => message}} = refusal
     assert message =~ "rate limit"
 
     emitted = emitted(Map.fetch!(played.seen.streams, id))
     assert length(emitted) == @emit_budget
-    assert [%{kind: "text", content: "Flooded."}] = agent_rows(played)
+    assert [%{kind: "text", content: said}] = agent_rows(played)
+    assert Jason.decode!(said) == report
   end
 
   # ---------------------------------------------------------------------------
@@ -1138,26 +1144,28 @@ defmodule Cyfr.ModelContractTest do
   defp model_steps(played), do: Enum.filter(played.steps, &(&1.kind == "model"))
 
   # A model step's usage is counted as a program's start step's is: one
-  # result, by the model the catalyst says answered, all of it counted.
+  # result, by the model the brain says answered, all of it counted.
   defp counted(usage) when is_binary(usage), do: counted(Jason.decode!(usage))
 
   defp counted(usage) do
     assert %{"models" => models, "results" => 1, "partial" => 0, "unknown" => 0} = usage
 
     [{model, counts}] = Map.to_list(models)
-    # The model the catalyst says answered.
+    # The model the brain says answered.
     assert model == "chat-fixture"
     counts
   end
 
-  # The usage an execution's row keeps in its output's envelope.
-  defp execution_usage(execution_id) do
-    Arca.Schemas.Execution
-    |> Arca.Repo.get!(execution_id)
-    |> Map.fetch!(:output)
-    |> Jason.decode!()
-    |> Map.fetch!("usage")
-  end
+  # The four counts a step keeps of an answer that carried `input` and
+  # `output` tokens and no cache counts, as Prima.Model's grammar spells
+  # them.
+  defp counts(input, output),
+    do: %{
+      "input_tokens" => input,
+      "output_tokens" => output,
+      "cache_read_tokens" => 0,
+      "cache_write_tokens" => 0
+    }
 
   defp agent_rows(played) do
     agent = Arca.Schemas.Message.agent_author()

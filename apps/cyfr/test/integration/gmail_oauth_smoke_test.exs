@@ -9,7 +9,7 @@ defmodule Cyfr.GmailOAuthSmokeTest do
   watch revocation bite.
 
   gmail is the OAuth exemplar: a needs manifest declaring an
-  `oauth:google` role plus the egress it is allowed. The component itself
+  `oauth:google` role plus the egress it is allowed. The reagent itself
   arrives by registry pull in production; here the same manifest shape is
   published directly, since what is under test is the credential path,
   not ingestion.
@@ -52,32 +52,35 @@ defmodule Cyfr.GmailOAuthSmokeTest do
     # The gmail manifest's security-relevant shape: an oauth need plus
     # the egress it is allowed — the re-released bundle's vocabulary.
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-        name: "gmail",
-        version: "0.2.0",
-        type: "catalyst",
-        manifest:
-          Jason.encode!(%{
-            "name" => "gmail",
-            "version" => "0.2.0",
-            "type" => "catalyst",
-            "needs" => %{
-              @provider => %{
-                "type" => "oauth:google",
-                "reason" => "to read your Gmail inbox",
-                "required" => true,
-                "scopes" => ["https://www.googleapis.com/auth/gmail.readonly"],
-                "hosts" => ["gmail.googleapis.com"]
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: "gmail",
+          version: "0.2.0",
+          manifest:
+            Jason.encode!(%{
+              "name" => "gmail",
+              "version" => "0.2.0",
+              "needs" => %{
+                @provider => %{
+                  "type" => "oauth:google",
+                  "reason" => "to read your Gmail inbox",
+                  "required" => true,
+                  "scopes" => ["https://www.googleapis.com/auth/gmail.readonly"],
+                  "hosts" => ["gmail.googleapis.com"]
+                }
+              },
+              "caps" => %{
+                "egress" => %{
+                  "domains" => ["gmail.googleapis.com"],
+                  "methods" => ["GET"]
+                }
               }
-            },
-            "caps" => %{
-              "egress" => %{
-                "domains" => ["gmail.googleapis.com"],
-                "methods" => ["GET"]
-              }
-            }
-          })
-      })
+            })
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     {:ok, ctx: ctx}
   end
@@ -139,11 +142,11 @@ defmodule Cyfr.GmailOAuthSmokeTest do
       %{need: @provider, entry_id: entry_id}
       |> then(fn b -> if scopes == [], do: b, else: Map.put(b, :scopes, scopes) end)
 
-    %{ref: "catalyst:local.gmail", bindings: [binding]}
+    %{ref: "r:local.gmail", bindings: [binding]}
   end
 
   defp grant!(ctx, entry_id, scopes \\ []) do
-    ref = "catalyst:local.gmail"
+    ref = "r:local.gmail"
     {:ok, plan} = Plan.plan(ctx, %{ref: ref})
     decisions = decisions(entry_id, scopes)
     {:ok, preview} = Commit.preview(ctx, decisions)
@@ -163,7 +166,7 @@ defmodule Cyfr.GmailOAuthSmokeTest do
   defp edge_resource!(ctx, profile_id) do
     {:ok, consent} = Arca.ConsentStorage.head_consent(Sanctum.Context.actor(ctx), profile_id)
     {:ok, blob} = Prima.Authority.Blob.parse(consent.resolved_policy)
-    {:ok, edge} = Prima.Authority.Blob.ingress(blob, "catalyst:local.gmail")
+    {:ok, edge} = Prima.Authority.Blob.ingress(blob, "r:local.gmail")
     edge.vault
   end
 

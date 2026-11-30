@@ -5,7 +5,7 @@ Code.require_file("support/formula_host_helper.exs", __DIR__)
 defmodule Cyfr.ChainTest do
   # Runs under the authority `Opus.Admission` decides (whose own
   # cases are `Opus.AdmissionTest`), against the in-memory consent
-  # source and real published components (the suite's guests). What a run
+  # source and real published reagents (the suite's guests). What a run
   # entered with is the authority its runner was handed, at its attach or
   # at its admission, read on the suite's wire.
   use ExUnit.Case, async: false
@@ -23,6 +23,9 @@ defmodule Cyfr.ChainTest do
   @root_act Prima.Digest.sha256("root-act")
   @root_activation Prima.Digest.sha256("root-activation")
 
+  # The call every run here makes: the reagent guest's `api#run`.
+  @run %{"function" => "api#run", "args" => %{}}
+
   setup tags do
     Arca.Cache.init()
     Cyfr.Test.Sandbox.setup!(tags)
@@ -32,7 +35,7 @@ defmodule Cyfr.ChainTest do
     original_base_path = Application.get_env(:arca, :base_path)
     Application.put_env(:arca, :base_path, test_path)
 
-    # A person running a component: its runs are interactive, as the
+    # A person running a reagent: its runs are interactive, as the
     # grants this file seeds admit.
     ctx = %Context{
       user_id: "chain_test_user_#{:rand.uniform(100_000)}",
@@ -45,29 +48,25 @@ defmodule Cyfr.ChainTest do
 
     Sanctum.TestContext.ready!(ctx.athanor_id)
     admin_ctx = Sanctum.TestContext.local()
-    wasm_bytes = Cyfr.Test.Guests.wasm(:reagent)
 
-    {:ok, root_component} =
-      Compendium.Registry.publish_bytes(admin_ctx, wasm_bytes, %{
+    {:ok, root_entry} =
+      publish!(admin_ctx, %{
         name: "chain-root",
         version: "0.1.0",
-        type: "reagent",
-        description: "Chain root test component"
+        description: "Chain root test reagent"
       })
 
     # Give the target a distinct manifest digest so the call cannot match self-invocation.
-    {:ok, target_component} =
-      Compendium.Registry.publish_bytes(admin_ctx, wasm_bytes, %{
+    {:ok, target_entry} =
+      publish!(admin_ctx, %{
         name: "chain-target",
         version: "0.1.0",
-        type: "reagent",
-        description: "Chain target test component",
+        description: "Chain target test reagent",
         manifest:
           Jason.encode!(%{
             "name" => "chain-target",
             "version" => "0.1.0",
-            "type" => "reagent",
-            "caps" => %{"tools" => ["component.search"]}
+            "caps" => %{"tools" => ["entry.search"]}
           })
       })
 
@@ -81,11 +80,18 @@ defmodule Cyfr.ChainTest do
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
-    {:ok, ctx: ctx, root: root_component, target: target_component}
+    {:ok, ctx: ctx, root: root_entry, target: target_entry}
   end
 
-  @root_node "reagent:local.chain-root"
-  @target_node "reagent:local.chain-target"
+  @root_node "r:local.chain-root"
+  @target_node "r:local.chain-target"
+
+  # The reagent guest published under `metadata`, its WIT folder with it.
+  defp publish!(ctx, metadata) do
+    Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), metadata,
+      unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+    )
+  end
 
   # The authority the run `execution_id` was handed.
   defp entered!(execution_id) do
@@ -93,7 +99,7 @@ defmodule Cyfr.ChainTest do
     authority
   end
 
-  # The children admitted for the formula `parent_id`, as the answers to
+  # The children admitted for the reagent `parent_id`, as the answers to
   # its admissions crossed the suite's wire, oldest first.
   defp admitted(parent_id) do
     for %{
@@ -153,8 +159,8 @@ defmodule Cyfr.ChainTest do
     )
   end
 
-  defp consent(root_component, overrides \\ %{}) do
-    activation = %{@root_node => root_component.release_digest}
+  defp consent(root_entry, overrides \\ %{}) do
+    activation = %{@root_node => root_entry.release_digest}
 
     Map.merge(
       %{
@@ -177,7 +183,7 @@ defmodule Cyfr.ChainTest do
     :ok = ConsentFixtures.seed_head!(ctx, profile, consent)
   end
 
-  # A formula's attempt under `auth`, attached by a runner of the worker
+  # A reagent's attempt under `auth`, attached by a runner of the worker
   # service's group. The transition inputs its children are stepped with
   # are the attempt's.
   defp fork!(ctx, auth, opts \\ []) do
@@ -185,7 +191,7 @@ defmodule Cyfr.ChainTest do
       [
         ctx: ctx,
         authority: auth,
-        component_ref: "formula:local.chain-fork:0.1.0",
+        component_ref: "r:local.chain-fork:0.1.0",
         activation_digest: @root_act
       ] ++ opts
     )
@@ -215,10 +221,7 @@ defmodule Cyfr.ChainTest do
       execution_id = "exec_chain_root_#{System.unique_integer([:positive])}"
 
       _result =
-        Opus.run_root(ctx, :default, "#{@root_node}:0.1.0", %{"a" => 1},
-          execution_id: execution_id,
-          type: "reagent"
-        )
+        Opus.run_root(ctx, :default, "#{@root_node}:0.1.0", @run, execution_id: execution_id)
 
       authority = entered!(execution_id)
       assert authority.profile_id == "prof-chain"
@@ -266,7 +269,7 @@ defmodule Cyfr.ChainTest do
       execution_id = "exec_route_row_#{System.unique_integer([:positive])}"
 
       _result =
-        Opus.run_root_edge(ctx, @root_node, "#{@target_node}:0.1.0", %{},
+        Opus.run_root_edge(ctx, @root_node, "#{@target_node}:0.1.0", @run,
           route: :protected,
           execution_id: execution_id
         )
@@ -284,7 +287,7 @@ defmodule Cyfr.ChainTest do
       execution_id = "exec_route_pub_row_#{System.unique_integer([:positive])}"
 
       _result =
-        Opus.run_root_edge(ctx, @root_node, "#{@target_node}:0.1.0", %{},
+        Opus.run_root_edge(ctx, @root_node, "#{@target_node}:0.1.0", @run,
           route: :public,
           execution_id: execution_id
         )
@@ -360,7 +363,7 @@ defmodule Cyfr.ChainTest do
           auth,
           "#{@target_node}:0.1.0",
           nil,
-          %{"a" => 2},
+          @run,
           child_opts(ctx, execution_id: execution_id)
         )
 
@@ -386,7 +389,7 @@ defmodule Cyfr.ChainTest do
           auth,
           "#{@target_node}:0.1.0",
           nil,
-          %{},
+          @run,
           child_opts(ctx, execution_id: execution_id)
         )
 
@@ -397,19 +400,13 @@ defmodule Cyfr.ChainTest do
     end
 
     test "a bound edge whose target no longer resolves is setup_required", %{ctx: ctx} do
-      auth = authority_with_edges(%{"reagent:local.gone" => %{}})
+      auth = authority_with_edges(%{"r:local.gone" => %{}})
 
       assert {:error, {:setup_required, payload}} =
-               Opus.run_child(
-                 auth,
-                 "reagent:local.gone:1.0.0",
-                 nil,
-                 %{},
-                 child_opts(ctx)
-               )
+               Opus.run_child(auth, "r:local.gone:1.0.0", nil, @run, child_opts(ctx))
 
       assert payload.profile_id == "prof-chain"
-      assert payload.node_ref == "reagent:local.gone:1.0.0"
+      assert payload.node_ref == "r:local.gone:1.0.0"
       assert payload.reason == :unresolvable_target
     end
 
@@ -449,28 +446,27 @@ defmodule Cyfr.ChainTest do
         })
 
       assert {:error, {:setup_required, payload}} =
-               Opus.run_child(auth, "#{@target_node}:0.1.0", nil, %{}, child_opts(ctx))
+               Opus.run_child(auth, "#{@target_node}:0.1.0", nil, @run, child_opts(ctx))
 
       assert payload.profile_id == "prof-chain"
       assert payload.node_ref == "#{@target_node}:0.1.0"
       assert payload.reason == "vault_entry_revoked"
     end
 
-    test "a consented catalyst executes under its blob", %{ctx: ctx} do
+    test "a consented reagent executes under its blob", %{ctx: ctx} do
       # A direct run without an authority fails closed, while the authority
       # path executes under the blob — the blob is the policy. Reaching the
       # runtime witness proves it.
       admin_ctx = Sanctum.TestContext.local()
 
       {:ok, cat} =
-        Compendium.Registry.publish_bytes(admin_ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
+        publish!(admin_ctx, %{
           name: "chain-cat",
           version: "0.1.0",
-          type: "catalyst",
-          description: "Chain catalyst test component"
+          description: "Chain egress test reagent"
         })
 
-      cat_node = "catalyst:local.chain-cat"
+      cat_node = "r:local.chain-cat"
 
       blob =
         Jason.encode!(%{
@@ -512,22 +508,19 @@ defmodule Cyfr.ChainTest do
       # nothing executes, so the blob below is provably the only policy in
       # play.
       assert {:error, no_authority_error} =
-               Opus.Dispatch.run(ctx, "#{cat_node}:0.1.0", %{}, type: "catalyst")
+               Opus.Dispatch.run(ctx, "#{cat_node}:0.1.0", @run)
 
       assert no_authority_error =~ "without an authority is not a thing"
 
       execution_id = "exec_chain_cat_#{System.unique_integer([:positive])}"
 
       _result =
-        Opus.run_root(ctx, :default, "#{cat_node}:0.1.0", %{},
-          type: "catalyst",
-          execution_id: execution_id
-        )
+        Opus.run_root(ctx, :default, "#{cat_node}:0.1.0", @run, execution_id: execution_id)
 
       assert entered!(execution_id).profile_id == "prof-cat"
     end
 
-    test "a formula's child is admitted under the edge's authority, with its lineage", %{
+    test "a reagent's child is admitted under the edge's authority, with its lineage", %{
       ctx: ctx
     } do
       auth = authority_with_edges(%{@target_node => %{}})
@@ -537,8 +530,7 @@ defmodule Cyfr.ChainTest do
       # Guest-forged lineage keys ride the args; CYFR takes the child's
       # lineage from the attempt the call is signed for, never from them.
       assert {:ok, admitted} =
-               FormulaHost.admit_child(host, "#{@target_node}:0.1.0", "call", %{
-                 "input" => %{"a" => 1},
+               FormulaHost.admit_child(host, "#{@target_node}:0.1.0", @run, %{
                  "parent_execution_id" => "exec_forged",
                  "root_execution_id" => "exec_forged_root"
                })
@@ -567,23 +559,23 @@ defmodule Cyfr.ChainTest do
       assert row.activation_digest == @root_act
     end
 
-    test "an omitted need is rejected when the formula's node declares needs", %{ctx: ctx} do
+    test "an omitted need is rejected when the reagent's node declares needs", %{ctx: ctx} do
       auth = authority_with_edges(%{@target_node => %{}})
       host = fork!(ctx, auth, declared_needs: ["source"])
 
       assert {:error, "guest_error", %{"type" => "invalid_request"}} =
-               FormulaHost.admit_child(host, "#{@target_node}:0.1.0", "call")
+               FormulaHost.admit_child(host, "#{@target_node}:0.1.0")
 
       assert admitted(host.execution_id) == []
     end
 
-    test "a spawn-shaped child charges the budget and releases it when it closes failed", %{
+    test "an admitted child charges the budget and releases it when it closes failed", %{
       ctx: ctx
     } do
       auth = authority_with_edges(%{@target_node => %{}})
       host = fork!(ctx, auth)
 
-      assert {:ok, admitted} = FormulaHost.admit_child(host, "#{@target_node}:0.1.0", "spawn")
+      assert {:ok, admitted} = FormulaHost.admit_child(host, "#{@target_node}:0.1.0")
       assert [child_id] = admitted(host.execution_id)
       assert entered!(child_id).cursor == {:bound, @target_node}
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
@@ -604,7 +596,7 @@ defmodule Cyfr.ChainTest do
       assert %{status: "failed"} = Arca.Repo.get!(Arca.Schemas.Execution, child_id)
     end
 
-    test "a formula's emit is answered under the node's authority", %{ctx: ctx} do
+    test "a reagent's emit is answered under the node's authority", %{ctx: ctx} do
       host = fork!(ctx, authority_with_edges(%{}))
 
       emit = fn event ->
@@ -621,8 +613,8 @@ defmodule Cyfr.ChainTest do
     end
   end
 
-  describe "run_child/5 as a spawn" do
-    test "a spawn-shaped child holds the slot for the call and releases it on return", %{ctx: ctx} do
+  describe "run_child/5 and the invoke budget" do
+    test "a child holds the slot for its run and releases it on return", %{ctx: ctx} do
       auth = authority_with_edges(%{@target_node => %{}})
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
 
@@ -631,8 +623,8 @@ defmodule Cyfr.ChainTest do
           auth,
           "#{@target_node}:0.1.0",
           nil,
-          %{},
-          child_opts(ctx, guest_fn: :spawn)
+          @run,
+          child_opts(ctx)
         )
 
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
@@ -647,10 +639,10 @@ defmodule Cyfr.ChainTest do
         Arca.Execution.admit(
           %{
             id: "exec_charge_root_#{System.unique_integer([:positive])}",
-            reference: "formula:local.root:1.0.0",
+            reference: "r:local.root:1.0.0",
+            function: "api#run",
             user_id: ctx.user_id,
             athanor_id: ctx.athanor_id,
-            component_type: "formula",
             origin: :programmatic
           },
           reservation: %{budget_id: auth.budget.id, cap: 1},
@@ -670,8 +662,8 @@ defmodule Cyfr.ChainTest do
           auth,
           "#{@target_node}:0.1.0",
           nil,
-          %{},
-          child_opts(ctx, guest_fn: :spawn, charge: charge)
+          @run,
+          child_opts(ctx, charge: charge)
         )
 
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
@@ -696,8 +688,8 @@ defmodule Cyfr.ChainTest do
                  auth,
                  "#{@target_node}:0.1.0",
                  nil,
-                 %{},
-                 child_opts(ctx, guest_fn: :spawn, charge: charge)
+                 @run,
+                 child_opts(ctx, charge: charge)
                )
 
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
@@ -712,10 +704,10 @@ defmodule Cyfr.ChainTest do
         Arca.Execution.admit(
           %{
             id: "exec_hold_root_#{System.unique_integer([:positive])}",
-            reference: "formula:local.root:1.0.0",
+            reference: "r:local.root:1.0.0",
+            function: "api#run",
             user_id: ctx.user_id,
             athanor_id: ctx.athanor_id,
-            component_type: "formula",
             origin: :programmatic
           },
           reservation: %{budget_id: auth.budget.id, cap: 2},
@@ -746,8 +738,8 @@ defmodule Cyfr.ChainTest do
                  auth,
                  "#{@target_node}:0.1.0",
                  nil,
-                 %{},
-                 child_opts(ctx, guest_fn: :spawn, charge: charge, execution_id: child_id)
+                 @run,
+                 child_opts(ctx, charge: charge, execution_id: child_id)
                )
 
       assert Arca.Repo.get(Arca.Schemas.Execution, child_id) == nil

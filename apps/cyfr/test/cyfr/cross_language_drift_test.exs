@@ -802,10 +802,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "tincture_wire.json" => [
       {"apps/cyfr/assets/test/canvas/hook.test.mjs", ~w(shell shell_invalid canvas.handshake)},
-      {"apps/cyfr/assets/test/canvas/night_desktop.test.mjs", ~w(canvas)},
       {"apps/cyfr/assets/test/canvas/shipped_canvas.test.mjs",
        ~w(stream_rejections stream_events)},
-      {"apps/cyfr/assets/test/canvas/switchboard_desktop.test.mjs", ~w(stream_events)},
       {"apps/cyfr/assets/test/sdk/client.test.mjs", ~w(connection stream_rejections delivery)},
       {"apps/cyfr/assets/test/sdk/support.mjs", ~w()},
       {"apps/cyfr/assets/test/sdk/wire.test.mjs",
