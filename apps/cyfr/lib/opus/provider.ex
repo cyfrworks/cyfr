@@ -6,7 +6,7 @@ defmodule Opus.Provider do
   MCP tool provider for executions.
 
   Provides a single `execution` tool with action-based dispatch:
-  - `run` - Execute a Catalyst, Reagent, or Formula
+  - `run` - Run a reagent's function with its arguments
   - `run_stream` - Start one in the background and answer its event stream
   - `list` - List execution instances
   - `logs` - Retrieve execution record and logs
@@ -26,11 +26,15 @@ defmodule Opus.Provider do
   Implements `Prima.Provider` (`tools/0` and `handle/3`), whose operation
   table is validated at boot.
 
-  ## Lifecycle
+  ## A run
 
-  Components are registered before they run:
-
-      Develop in components/ → Register via `cyfr register` → Execute by name
+  A run names a reagent by its reference, the function it calls by its
+  canonical name (`Prima.TinctureWire.function_name?/1`) and the
+  function's arguments, a JSON object keyed by parameter name, `{}` when
+  absent. They become the run's call document (`Prima.Call`), which the
+  run carries whole to its runner; the runner holds the arguments to the
+  function's types. A function that is not a canonical name is refused
+  here as an invalid argument, and nothing runs.
   """
 
   @behaviour Prima.Provider
@@ -117,7 +121,7 @@ defmodule Opus.Provider do
           request_id: record.request_id,
           status: Atom.to_string(record.status),
           reference: record.reference,
-          component_type: Atom.to_string(record.component_type),
+          function: record.function,
           component_digest: record.component_digest,
           started_at: DateTime.to_iso8601(record.started_at),
           completed_at: record.completed_at && DateTime.to_iso8601(record.completed_at),
@@ -197,7 +201,7 @@ defmodule Opus.Provider do
   # Logs, cancel and retry are `:execute` operations that read the run's
   # record, and reading a record needs `:storage_read` too
   # (`Opus.Record.get/3`). A caller who may not use it, for want of the
-  # permission or from inside a running component, is told so before any
+  # permission or from inside a running reagent, is told so before any
   # row is read, so the answer is the same whether the id names a run or
   # not; a caller who may reads a missing run and another athanor's alike,
   # as not found.
@@ -224,8 +228,8 @@ defmodule Opus.Provider do
     lines = [
       "=== Execution #{record.id} ===",
       "Status: #{record.status}",
-      "Component Type: #{record.component_type}",
-      "Component Digest: #{record.component_digest || "unknown"}",
+      "Function: #{record.function || "none"}",
+      "Digest: #{record.component_digest || "unknown"}",
       "Started: #{Prima.Time.iso8601(record.started_at)}",
       "Completed: #{Prima.Time.iso8601(record.completed_at) || "N/A"}",
       "Duration: #{record.duration_ms || 0}ms",
@@ -275,42 +279,32 @@ defmodule Opus.Provider do
     [
       Operation.tool(
         [
-          # External-plane only, and `host: :intercepted`: a running
-          # component's execution request never reaches the catalog — the
-          # formula host intercepts it and runs it as a CHILD of the
-          # chain's authority (`Opus.run_child/5`), and a launch the
-          # assistant decides is run by `Aqua.Launch`. The annotation
-          # says so, and every surface that offers actions to a chain
-          # reads it from here. `run_stream` is external alone: a chain
-          # runs no detached child, so no child outlives its parent.
+          # External-plane only. A running reagent runs a child only
+          # through its own import (`invoke.run`, `Opus.Host.Children`),
+          # under the chain's authority, never by naming this action: an
+          # in-chain call of it is refused by its plane, so no chain
+          # re-roots. A launch the assistant decides is run by
+          # `Aqua.Launch`. `run_stream` is external alone too: a chain runs
+          # no detached child, so no child outlives its parent.
           Operation.new(
             "execution",
             "run",
             "Run execution",
             [
-              Arg.new("reference", :string,
-                required: true,
-                description: "Component reference string (e.g., 'catalyst:local.claude:0.2.0')"
-              ),
-              Arg.new("input", {:map, Arg.new(nil, :json)},
-                description: "Input data to pass to the component (run action)"
-              ),
-              Arg.new("type", :string,
-                description:
-                  "Asserted component type — must match the registry's type, which is authoritative (run action)",
-                enum: Prima.ComponentRef.executable_types()
-              ),
+              reference_arg(),
+              function_arg(),
+              args_arg(),
               Arg.new(
                 "verify",
                 {:record,
                  [
                    Arg.new("identity", :string,
                      description:
-                       "The signer identity the component's row must record, exactly: a keyed signature records 'key:sha256:<hex>' of its key; a keyless one records none, so a pin on it is refused"
+                       "The signer identity the reagent's row must record, exactly: a keyed signature records 'key:sha256:<hex>' of its key; a keyless one records none, so a pin on it is refused"
                    ),
                    Arg.new("issuer", :string,
                      description:
-                       "The signer issuer the component's row must record, exactly: 'key' for a keyed signature; a keyless one records none, so a pin on it is refused"
+                       "The signer issuer the reagent's row must record, exactly: 'key' for a keyed signature; a keyless one records none, so a pin on it is refused"
                    )
                  ]},
                 description: "Optional signature verification requirements (run action)"
@@ -321,10 +315,9 @@ defmodule Opus.Provider do
               ),
               Arg.new("connection", :string,
                 description:
-                  "The account the run's root or call uses, by the name it was granted under: a formula's child call asks its edge for it, and a run started outside a chain asks its profile's own calls for it. Omitted uses the default account. A name not granted is refused `connection_not_granted`."
+                  "The account the run's root or call uses, by the name it was granted under: a reagent's child call asks its edge for it, and a run started outside a chain asks its profile's own calls for it. Omitted uses the default account. A name not granted is refused `connection_not_granted`."
               )
             ],
-            host: :intercepted,
             kind: :execute,
             planes: [:external],
             permission: :execute
@@ -334,29 +327,20 @@ defmodule Opus.Provider do
             "run_stream",
             "Run stream execution",
             [
-              Arg.new("reference", :string,
-                required: true,
-                description: "Component reference string (e.g., 'catalyst:local.claude:0.2.0')"
-              ),
-              Arg.new("input", {:map, Arg.new(nil, :json)},
-                description: "Input data to pass to the component (run action)"
-              ),
-              Arg.new("type", :string,
-                description:
-                  "Asserted component type — must match the registry's type, which is authoritative (run action)",
-                enum: Prima.ComponentRef.executable_types()
-              ),
+              reference_arg(),
+              function_arg(),
+              args_arg(),
               Arg.new(
                 "verify",
                 {:record,
                  [
                    Arg.new("identity", :string,
                      description:
-                       "The signer identity the component's row must record, exactly: a keyed signature records 'key:sha256:<hex>' of its key; a keyless one records none, so a pin on it is refused"
+                       "The signer identity the reagent's row must record, exactly: a keyed signature records 'key:sha256:<hex>' of its key; a keyless one records none, so a pin on it is refused"
                    ),
                    Arg.new("issuer", :string,
                      description:
-                       "The signer issuer the component's row must record, exactly: 'key' for a keyed signature; a keyless one records none, so a pin on it is refused"
+                       "The signer issuer the reagent's row must record, exactly: 'key' for a keyed signature; a keyless one records none, so a pin on it is refused"
                    )
                  ]},
                 description: "Optional signature verification requirements (run action)"
@@ -432,7 +416,7 @@ defmodule Opus.Provider do
                 required: true,
                 description:
                   "retry: the failed run to run again, one a schedule or a feed started; it " <>
-                    "runs as a new run with the same component, input and grant, answered " <>
+                    "runs as a new run with the same reagent, call and grant, answered " <>
                     "accepted with the new run's id once it starts"
               )
             ],
@@ -488,15 +472,64 @@ defmodule Opus.Provider do
             permission: :execute
           )
         ],
-        description: "Execute WASM components and manage execution instances",
+        description: "Run reagents' functions and manage their runs",
         title: "Execution"
       )
     ]
   end
 
+  defp reference_arg do
+    Arg.new("reference", :string,
+      required: true,
+      description: "The reagent's reference (e.g. 'r:local.http:2.0.0')"
+    )
+  end
+
+  defp function_arg do
+    Arg.new("function", :string,
+      required: true,
+      description:
+        "The function to call, by its canonical name: the exported interface's name, '#', " <>
+          "then the function (e.g. 'api#fetch'), or the function's name alone when the " <>
+          "reagent exports it itself"
+    )
+  end
+
+  defp args_arg do
+    Arg.new("args", {:map, Arg.new(nil, :json)},
+      description:
+        "The function's arguments, a JSON object keyed by parameter name; an optional " <>
+          "parameter may be left out. Omitted is {}"
+    )
+  end
+
   # ============================================================================
   # Tool Handlers - Action-based dispatch
   # ============================================================================
+
+  @doc """
+  The call document (`Prima.Call`) of `function` with `args`, as a tool
+  that runs a reagent's function takes them, or the invalid argument it
+  is refused as: a function that is not a canonical name, or args that
+  are not a JSON object. The one sentence of each, for every tool that
+  takes a call.
+  """
+  @spec call(term(), term()) :: {:ok, Prima.Call.t()} | {:error, {:invalid_argument, String.t()}}
+  def call(function, args) do
+    case Prima.Call.new(function, args) do
+      {:ok, call} ->
+        {:ok, call}
+
+      {:error, :function} ->
+        {:error,
+         {:invalid_argument,
+          "function must be a canonical function name: an interface's name, '#', then " <>
+            "the function (e.g. 'api#fetch'), or a function's name alone"}}
+
+      {:error, :args} ->
+        {:error, {:invalid_argument, "args must be a JSON object"}}
+    end
+  end
 
   @doc """
   The threads an execution read's answer carries (the `logs` and `list`
@@ -529,15 +562,15 @@ defmodule Opus.Provider do
 
   # A guest-planed context reaching run/run_stream would re-root a fresh
   # Authority from an in-chain call — the confused-deputy shape run_child
-  # exists to prevent. Components invoke children through the formula host,
-  # which intercepts `run` before dispatch, and a chain runs no
-  # `run_stream`; nothing legitimate arrives here guest-planed. Fail closed
+  # exists to prevent. A reagent runs a child through its own import
+  # (`invoke.run`), and a chain runs no `run_stream`; both actions are
+  # external, so nothing legitimate arrives here guest-planed. Fail closed
   # regardless of the identity's permissions.
   @impl true
   def handle("execution", %Context{plane: :guest}, %{"action" => action})
       when action in ["run", "run_stream"] do
     {:error,
-     "execution.#{action} cannot be invoked in-chain; a component runs children through the formula host, not by re-rooting"}
+     "execution.#{action} cannot be invoked in-chain; a reagent runs a child through invoke.run, not by re-rooting"}
   end
 
   # An agent is addressed in a thread (`thread.send`) and runs
@@ -560,7 +593,8 @@ defmodule Opus.Provider do
           "#{reference} is an agent: it is addressed in a thread (thread.send), never run"}}
 
       true ->
-        start_root(action, ctx, args)
+        with {:ok, call} <- call(args["function"], args["args"] || %{}),
+             do: start_root(action, ctx, call, args)
     end
   end
 
@@ -584,7 +618,7 @@ defmodule Opus.Provider do
             parent_execution_id: record.parent_execution_id,
             status: Atom.to_string(record.status),
             reference: record.reference,
-            component_type: Atom.to_string(record.component_type),
+            function: record.function,
             started_at: DateTime.to_iso8601(record.started_at),
             completed_at: record.completed_at && DateTime.to_iso8601(record.completed_at),
             duration_ms: record.duration_ms,
@@ -617,7 +651,7 @@ defmodule Opus.Provider do
          completed_at: record.completed_at && DateTime.to_iso8601(record.completed_at),
          duration_ms: record.duration_ms,
          error: record.error,
-         component_type: Atom.to_string(record.component_type),
+         function: record.function,
          component_digest: record.component_digest,
          reference: record.reference,
          input: record.input,
@@ -662,7 +696,7 @@ defmodule Opus.Provider do
 
   # Retry action: a failed run of the caller's athanor that a schedule or
   # a feed started, known to have failed rather than uncertain, run again
-  # as a root of its own with the pinned component, the input and the
+  # as a root of its own with the pinned reagent, the call document and the
   # profile it ran with, at the consent revision it rooted at
   # (`Opus.run_root/5`'s `:consent_id`), so a grant changed since runs
   # nothing. Only such a run is repeated exactly from
@@ -680,8 +714,8 @@ defmodule Opus.Provider do
          {:ok, record} <- retriable(ctx, id),
          :ok <- Record.retriable(record),
          {:ok, consent_id} <- rooted_at(ctx, record),
-         {:ok, input} <- Record.input(ctx, record) do
-      case Opus.start_root(ctx, {:id, record.profile_id}, record.reference, input,
+         {:ok, call} <- Record.input(ctx, record) do
+      case Opus.start_root(ctx, {:id, record.profile_id}, record.reference, call,
              consent_id: consent_id
            ) do
         {:ok, execution_id} ->
@@ -737,7 +771,7 @@ defmodule Opus.Provider do
   # endpoint for its events. A run admission refuses answers that refusal
   # here, in the words and code a plain run answers with, and leaves no
   # stream behind.
-  defp start_root("run_stream", ctx, args) do
+  defp start_root("run_stream", ctx, call, args) do
     reference = args["reference"]
     selector = profile_selector(args)
     execution_id = Record.generate_id()
@@ -746,7 +780,7 @@ defmodule Opus.Provider do
     # event is streamed, is itself.
     opts = [execution_id: execution_id, root_execution_id: execution_id] ++ build_run_opts(args)
 
-    case Opus.start_root(ctx, selector, reference, args["input"] || %{}, opts) do
+    case Opus.start_root(ctx, selector, reference, call, opts) do
       {:ok, ^execution_id} ->
         {:ok,
          %{
@@ -759,15 +793,14 @@ defmodule Opus.Provider do
     end
   end
 
-  # Run the component to completion as a root.
-  defp start_root("run", ctx, args) do
+  # Run the reagent's function to completion as a root.
+  defp start_root("run", ctx, call, args) do
     reference = args["reference"]
-    input = args["input"] || %{}
 
     # Build options for the root run
     opts = build_run_opts(args)
 
-    case run_root_formatted(ctx, reference, input, opts, args) do
+    case run_root_formatted(ctx, reference, call, opts, args) do
       {:ok, result} ->
         # Format response for MCP (convert atoms to strings for JSON)
         {:ok, format_run_result(result, reference)}
@@ -814,18 +847,18 @@ defmodule Opus.Provider do
 
   defp rooted_at(_ctx, %Record{}), do: {:error, :retry_grant_moved}
 
-  defp run_root_formatted(ctx, reference, input, opts, args) do
+  defp run_root_formatted(ctx, reference, call, opts, args) do
     selector = profile_selector(args)
 
     ctx
-    |> Opus.run_root(selector, reference, input, opts)
+    |> Opus.run_root(selector, reference, call, opts)
     |> format_admission(ctx, selector, reference)
   end
 
   # A run's answer, or its refusal in the words a run and a stream share.
   # A run stands on its person's grant. With none to stand on, the refusal
-  # names its cause: a reference that names no component is not found,
-  # whatever profiles exist, and otherwise the component was never granted
+  # names its cause: a reference that names no reagent is not found,
+  # whatever profiles exist, and otherwise the reagent was never granted
   # or its grant was revoked (`Sanctum.Consent.ungranted/2`).
   defp format_admission(result, ctx, selector, reference) do
     case result do
@@ -838,9 +871,8 @@ defmodule Opus.Provider do
   end
 
   defp ungranted(ctx, reference) do
-    with {:ok, component_ref, _type, _component} <-
-           Opus.Admission.inspect_component(ctx, reference),
-         {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(component_ref) do
+    with {:ok, entry_ref, _entry} <- Opus.Admission.inspect_component(ctx, reference),
+         {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(entry_ref) do
       case Sanctum.Consent.ungranted(ctx, name_ref) do
         {:ok, cause} -> {:error, {:consent_required, %{cause: cause, ref: name_ref}}}
         {:error, _unanswered} -> {:error, {:unavailable, "Profiles"}}
@@ -962,9 +994,6 @@ defmodule Opus.Provider do
   defp build_run_opts(args) do
     opts = []
 
-    # Add component type if specified
-    opts = if args["type"], do: [{:type, args["type"]} | opts], else: opts
-
     # Add verify block if specified
     opts = if args["verify"], do: [{:verify, args["verify"]} | opts], else: opts
 
@@ -984,7 +1013,6 @@ defmodule Opus.Provider do
       execution_id: meta.execution_id,
       result: result.output,
       duration_ms: meta.duration_ms,
-      component_type: to_string(meta.component_type),
       component_digest: meta.component_digest,
       user_id: meta.user_id,
       reference: reference,

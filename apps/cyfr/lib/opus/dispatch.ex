@@ -30,8 +30,9 @@ defmodule Opus.Dispatch do
        assignment is signed (`Opus.Assignments.issue/1`), its
        attempt's keys are sealed with the worker service's dispatch seal key
        (`Prima.WorkerAuth.seal_attempt_keys/3`), and it is started on the
-       worker service (`Opus.WorkerClient.start/4`) with the
-       input's JSON; a run that is not started is closed failed, and a
+       worker service (`Opus.WorkerClient.start/4`) with the bytes of
+       its call document, the bytes the assignment signs the digest of;
+       a run that is not started is closed failed, and a
        start the worker service refused (`{:unavailable, sentence}`: its
        keeper starts no runner) is closed failed with the service's
        sentence, "the execution worker refused the start: …", and one
@@ -57,7 +58,7 @@ defmodule Opus.Dispatch do
   ended"), so `stop/1` never kills a waiter.
 
   `claim/4` admits a run for a runner that already runs instead of
-  starting one: a formula's child, run in its parent's runner. The run's
+  starting one: a reagent's child, run in its parent's runner. The run's
   attempt is claimed for that runner and handed to it
   (`Opus.Attempt.hand_over/1`), so nothing on CYFR waits for it,
   and the runner closes it as it closes its own.
@@ -66,6 +67,10 @@ defmodule Opus.Dispatch do
   the guard under the key `opts[:held_invoke]` names, with `opts[:charge]`
   naming its charge row; the run's attempt takes it over, and gives it back when it stops.
   A run refused before its attempt opens gives it back here.
+
+  A run's input is its call document (`Prima.Call`): the function the
+  run calls and its arguments. Every entry here takes it whole, as
+  admission settles it; nothing here reads or changes it.
 
   `cancel/2` cancels a running execution's row and kills what runs it
   (`stop/1`). Every terminal write of a run fails the descendants still
@@ -100,19 +105,21 @@ defmodule Opus.Dispatch do
   A run `admit/4` admitted and has not dispatched: the calling process is
   its waiter, and only `dispatch/1` in that process carries it on.
   """
-  @opaque admitted_run :: {map(), WorkerAPI.endpoint(), map(), keyword()}
+  @opaque admitted_run :: {map(), WorkerAPI.endpoint(), keyword()}
 
   @doc """
-  Run `reference` with `input` in `ctx` on a worker service. `opts` are
+  Run `reference` with the call document `call` in `ctx` on a worker
+  service. `opts` are
   `Opus.Admission.admit/4`'s (without `:service_id`, `:boot_id`
   and `:worker`, which dispatch sets) and `:class`. Answers the run's result
   as its close recorded it, or `{:error, :execution_unavailable}` when no
   configured worker service answers.
   """
-  @spec run(Context.t(), String.t(), map(), keyword()) :: {:ok, map()} | {:error, term()}
-  def run(%Context{} = ctx, reference, input, opts \\ [])
-      when is_binary(reference) and is_map(input) and is_list(opts) do
-    with {:ok, admitted, _execution_id} <- admit(ctx, reference, input, opts),
+  @spec run(Context.t(), String.t(), Prima.Call.t(), keyword()) ::
+          {:ok, map()} | {:error, term()}
+  def run(%Context{} = ctx, reference, call, opts \\ [])
+      when is_binary(reference) and is_map(call) and is_list(opts) do
+    with {:ok, admitted, _execution_id} <- admit(ctx, reference, call, opts),
          do: dispatch(admitted)
   end
 
@@ -122,10 +129,10 @@ defmodule Opus.Dispatch do
   which `dispatch/1` in the same process carries on, and its execution's
   id; a refusal answers what `run/4` would, with nothing dispatched.
   """
-  @spec admit(Context.t(), String.t(), map(), keyword()) ::
+  @spec admit(Context.t(), String.t(), Prima.Call.t(), keyword()) ::
           {:ok, admitted_run(), String.t()} | {:error, term()}
-  def admit(%Context{} = ctx, reference, input, opts)
-      when is_binary(reference) and is_map(input) and is_list(opts) do
+  def admit(%Context{} = ctx, reference, call, opts)
+      when is_binary(reference) and is_map(call) and is_list(opts) do
     with {:ok, worker} <- worker(reference),
          admission_opts =
            Keyword.merge(opts,
@@ -133,8 +140,8 @@ defmodule Opus.Dispatch do
              boot_id: worker.boot,
              worker: worker.endpoint
            ),
-         {:ok, admitted} <- Admission.admit(ctx, reference, input, admission_opts) do
-      {:ok, {admitted, worker.endpoint, input, opts}, admitted.execution_id}
+         {:ok, admitted} <- Admission.admit(ctx, reference, call, admission_opts) do
+      {:ok, {admitted, worker.endpoint, opts}, admitted.execution_id}
     else
       {:error, _reason} = refused ->
         give_back_invoke(ctx, opts)
@@ -148,10 +155,11 @@ defmodule Opus.Dispatch do
   run's result as its close recorded it.
   """
   @spec dispatch(admitted_run()) :: {:ok, map()} | {:error, term()}
-  def dispatch({admitted, endpoint, input, opts}), do: dispatch(admitted, endpoint, input, opts)
+  def dispatch({admitted, endpoint, opts}), do: dispatch(admitted, endpoint, opts)
 
   @doc """
-  Admit `reference` with `input` in `ctx` for a runner that already runs
+  Admit `reference` with the call document `call` in `ctx` for a runner
+  that already runs
   on a worker service, and hand it the run. `opts` are
   `Opus.Admission.admit/4`'s, with `:service_id`, `:boot_id` and
   `:worker` naming the worker service the runner belongs to (its id, its
@@ -168,11 +176,11 @@ defmodule Opus.Dispatch do
   the run was closed with: `{:error, reason}` as `Opus.Close`
   answered, a `{:setup_required, payload}` refusal included.
   """
-  @spec claim(Context.t(), String.t(), map(), keyword()) ::
+  @spec claim(Context.t(), String.t(), Prima.Call.t(), keyword()) ::
           {:ok, claimed()} | {:error, term()}
-  def claim(%Context{} = ctx, reference, input, opts)
-      when is_binary(reference) and is_map(input) and is_list(opts) do
-    case Admission.admit(ctx, reference, input, opts) do
+  def claim(%Context{} = ctx, reference, call, opts)
+      when is_binary(reference) and is_map(call) and is_list(opts) do
+    case Admission.admit(ctx, reference, call, opts) do
       {:ok, admitted} ->
         hand_over(admitted, Keyword.fetch!(opts, :runner), Keyword.fetch!(opts, :boot_id))
 
@@ -371,7 +379,7 @@ defmodule Opus.Dispatch do
   # Dispatch
   # ---------------------------------------------------------------------------
 
-  defp dispatch(admitted, endpoint, input, opts) do
+  defp dispatch(admitted, endpoint, opts) do
     registered? = register_waiter(admitted.execution_id)
 
     try do
@@ -384,7 +392,7 @@ defmodule Opus.Dispatch do
         case Attempt.take_slot(admitted.attempt, class(opts), slot_wait) do
           :ok ->
             mark_dispatched(admitted.execution_id, endpoint)
-            start(admitted, endpoint, input)
+            start(admitted, endpoint)
             true
 
           :closed ->
@@ -407,11 +415,12 @@ defmodule Opus.Dispatch do
   end
 
   # The assignment is signed once the attempt holds its slot, so its claim
-  # window is not spent waiting for one. A run that is not started is closed
-  # failed by its attempt; one whose start's answer was lost is closed only
-  # if no runner attached (`Opus.Attempt.refuse/2`), since the
-  # worker service may have started it.
-  defp start(admitted, endpoint, input) do
+  # window is not spent waiting for one, and the start sends the call's
+  # bytes the signing answered, the ones it signed the digest of. A run
+  # that is not started is closed failed by its attempt; one whose start's
+  # answer was lost is closed only if no runner attached
+  # (`Opus.Attempt.refuse/2`), since the worker service may have started it.
+  defp start(admitted, endpoint) do
     with {:signed, {:ok, issued}} <- {:signed, Assignments.issue(admitted.assignment)},
          {:ok, worker_key} <- Keys.locus_runtime_key(admitted.assignment.service),
          {:ok, sealed} <-
@@ -419,7 +428,7 @@ defmodule Opus.Dispatch do
              WorkerAuth.dispatch_seal_key(worker_key),
              issued.attempt_keys
            ),
-         :ok <- WorkerClient.start(endpoint, issued.assignment, Jason.encode!(input), sealed) do
+         :ok <- WorkerClient.start(endpoint, issued.assignment, issued.input, sealed) do
       :ok
     else
       {:signed, {:error, reason}} ->

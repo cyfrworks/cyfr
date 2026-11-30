@@ -5,7 +5,7 @@ defmodule Opus.Providers.FeedTest do
   @moduledoc """
   The `feed` tool through the gate, and the two streams it declares.
 
-  A bind pins the installed version, copies the operation's declared
+  A bind pins the installed version, copies the function's declared
   result shape, authorizes the profile and refuses one whose grant does
   not admit the `schedule` origin; the assistant's ceiling always asks
   before it binds. A list answers bindings, shapes and actions, never
@@ -18,7 +18,7 @@ defmodule Opus.Providers.FeedTest do
   publishes nothing.
 
   Presses run with the scripted worker service: everything but the
-  component is real.
+  reagent is real.
   """
 
   # Takes a slot through `Arca.ControlPlane` (the process-wide standing
@@ -40,8 +40,8 @@ defmodule Opus.Providers.FeedTest do
   # payloads as a canvas reads them.
   @wire Path.expand("../../../../../tests/fixtures/tincture_wire.json", __DIR__)
 
-  @reference "catalyst:local.markets"
-  @pinned "catalyst:local.markets:1.0.0"
+  @reference "r:local.markets"
+  @pinned "r:local.markets:1.0.0"
   @profile_id "prof_feed_tool"
 
   @price %{
@@ -125,7 +125,7 @@ defmodule Opus.Providers.FeedTest do
       args = fn action -> Map.new(operations()[action].args, &{&1.name, &1}) end
 
       assert Enum.sort(Map.keys(args.("bind"))) ==
-               ~w(actions args interval_minutes label name operation profile_id reference)
+               ~w(actions args function interval_minutes label name profile_id reference)
 
       assert args.("list") == %{}
       assert Map.keys(args.("remove")) == ["binding"]
@@ -141,7 +141,7 @@ defmodule Opus.Providers.FeedTest do
       assert args.("bind")["actions"].type == :json
       assert args.("bind")["interval_minutes"].type == :integer
 
-      for name <- ~w(name label reference profile_id operation),
+      for name <- ~w(name label reference profile_id function),
           do: assert(args.("bind")[name].type == :string)
     end
 
@@ -179,8 +179,12 @@ defmodule Opus.Providers.FeedTest do
                {"runs.changes", :executions, nil, nil, {Feed, :recent_runs}}
 
       assert runs.projection ==
-               ~w(kind execution_id parent_execution_id reference component_type duration_ms
+               ~w(kind execution_id parent_execution_id reference function duration_ms
                   started_at ended_at error origin retryable revision at)
+
+      # A run names the function it calls, none for a run of no reagent's
+      # function.
+      assert runs.shape["fields"]["function"] == %{"type" => "string", "nullable" => true}
 
       # Each carries the delivery contract: a feed's result by its binding,
       # revisioned by its result's sequence; a run by its id, never leaving.
@@ -218,8 +222,8 @@ defmodule Opus.Providers.FeedTest do
         "kind" => "failed",
         "execution_id" => "e",
         "parent_execution_id" => nil,
-        "reference" => "catalyst:local.x:1.0.0",
-        "component_type" => "catalyst",
+        "reference" => "r:local.x:1.0.0",
+        "function" => "api#run",
         "duration_ms" => 1,
         "started_at" => "2026-11-09T10:00:00.000001Z",
         "ended_at" => "2026-11-09T10:00:01Z",
@@ -311,18 +315,18 @@ defmodule Opus.Providers.FeedTest do
       assert Aqua.Kinds.kind_for("feed", "bind") == :external
     end
 
-    test "refuses an uninstalled reference, an operation with no declared result, and a binding " <>
+    test "refuses an uninstalled reference, a function with no declared result, and a binding " <>
            "its grammar refuses, binding nothing",
          %{ctx: ctx, actor: actor} do
       assert %Prima.Refusal{class: :not_found, message: missing} =
-               refused(call(ctx, bind_args("btc", %{"reference" => "catalyst:local.nothere"})))
+               refused(call(ctx, bind_args("btc", %{"reference" => "r:local.nothere"})))
 
-      assert missing == "Component not found: catalyst:local.nothere"
+      assert missing == "Reagent not found: r:local.nothere"
 
       assert %Prima.Refusal{class: :invalid_argument, message: undeclared} =
-               refused(call(ctx, bind_args("btc", %{"operation" => "sell"})))
+               refused(call(ctx, bind_args("btc", %{"function" => "api#sell"})))
 
-      assert undeclared == "sell declares no result shape"
+      assert undeclared == "api#sell declares no result shape"
 
       for {overrides, sentence} <- [
             {%{"interval_minutes" => 7}, "/interval_minutes: enum"},
@@ -340,9 +344,9 @@ defmodule Opus.Providers.FeedTest do
       assert {:ok, []} = CronSchedule.list_feeds(actor)
     end
 
-    test "refuses a profile of another component, a name a live feed holds and one past the cap",
+    test "refuses a profile of another reagent, a name a live feed holds and one past the cap",
          %{ctx: ctx, actor: actor} do
-      other = ConsentFixtures.bindable_profile(ctx, "catalyst:local.elsewhere")
+      other = ConsentFixtures.bindable_profile(ctx, "r:local.elsewhere")
 
       assert %Prima.Refusal{class: :invalid_argument, message: other_profile} =
                refused(call(ctx, bind_args("btc", %{"profile_id" => other})))
@@ -473,7 +477,7 @@ defmodule Opus.Providers.FeedTest do
       {:ok, %{binding: eth}} = call(ctx, bind_args("eth"))
       {:ok, slot} = Arca.ControlPlane.member_slot()
       {:ok, 1} = CronSchedule.claim_feed_seq(actor, eth)
-      {:ok, _envelope} = Feeds.accept(ctx, eth, 1, envelope(%{"price" => 9_876.5}), slot)
+      {:ok, _envelope} = Feeds.accept(ctx, eth, 1, %{"price" => 9_876.5}, slot)
 
       assert {:ok, %{feeds: [first, second]}} = call(ctx, %{"action" => "list"})
       {:ok, shape} = Prima.Canvas.Shape.validate(@price)
@@ -483,7 +487,7 @@ defmodule Opus.Providers.FeedTest do
                feed: "btc",
                label: "Feed btc",
                reference: @reference,
-               operation: "quote",
+               function: "api#quote",
                interval_minutes: 5,
                result_shape: ^shape,
                revision: 0,
@@ -499,7 +503,7 @@ defmodule Opus.Providers.FeedTest do
              ]
 
       assert first |> Map.keys() |> Enum.sort() ==
-               ~w(actions at binding feed interval_minutes label operation reference result_shape revision)a
+               ~w(actions at binding feed function interval_minutes label reference result_shape revision)a
 
       refute inspect([first, second]) =~ "SECRET"
       refute inspect([first, second]) =~ "9876.5"
@@ -550,10 +554,10 @@ defmodule Opus.Providers.FeedTest do
 
       assert {:ok, %{feed_fire_seq: 1, feed_result_seq: 1}} = CronSchedule.get_feed(actor, id)
 
-      # The binding's operation and arguments ran, under its own profile and
-      # pinned version.
+      # The binding's call, its function and arguments, ran under its own
+      # profile and pinned version.
       assert [%{input: input}] = ScriptedWorker.calls()
-      assert input == %{"operation" => "quote", "params" => %{"symbol" => "SECRET-btc"}}
+      assert input == %{"function" => "api#quote", "args" => %{"symbol" => "SECRET-btc"}}
     end
 
     test "a run press publishes nothing", %{ctx: ctx, actor: actor} do
@@ -569,7 +573,7 @@ defmodule Opus.Providers.FeedTest do
       refute inspect(answer) =~ "SECRET"
 
       assert [%{input: input}] = ScriptedWorker.calls()
-      assert input == %{"operation" => "buy", "params" => %{"qty" => "SECRET-QTY"}}
+      assert input == %{"function" => "api#buy", "args" => %{"qty" => "SECRET-QTY"}}
 
       refute_received %FeedPublished{}
 
@@ -631,8 +635,8 @@ defmodule Opus.Providers.FeedTest do
       assert [%{input: input}] = ScriptedWorker.calls()
 
       assert input == %{
-               "operation" => "buy",
-               "params" => %{"qty" => "SECRET-QTY", "venue" => "lisbon"}
+               "function" => "api#buy",
+               "args" => %{"qty" => "SECRET-QTY", "venue" => "lisbon"}
              }
     end
 
@@ -731,7 +735,7 @@ defmodule Opus.Providers.FeedTest do
                CronSchedule.get_feed(actor, id)
     end
 
-    test "an output that is no envelope is refused with the error reason's sentence", %{
+    test "a result shaped like an envelope is kept as answered, refused by the shape alone", %{
       ctx: ctx
     } do
       script!([{:output, %{"status" => 503, "data" => %{"price" => 1}}}])
@@ -741,8 +745,7 @@ defmodule Opus.Providers.FeedTest do
                refused(press(ctx, id, "refresh"))
 
       assert message ==
-               ~s(the result was refused at "": the operation answered an error, or no envelope ) <>
-                 "(status 503)"
+               ~s(the result was refused at "/data": ) <> Prima.Feed.reasons()["unknown_field"]
     end
 
     test "another athanor's subscriber hears nothing", %{ctx: ctx, actor: actor} do
@@ -783,7 +786,7 @@ defmodule Opus.Providers.FeedTest do
       # A later claim's result is accepted while the press runs.
       {:ok, slot} = Arca.ControlPlane.member_slot()
       {:ok, 2} = CronSchedule.claim_feed_seq(actor, id)
-      {:ok, _envelope} = Feeds.accept(ctx, id, 2, envelope(%{"price" => 2.0}), slot)
+      {:ok, _envelope} = Feeds.accept(ctx, id, 2, %{"price" => 2.0}, slot)
 
       send(worker, :continue)
 
@@ -854,7 +857,7 @@ defmodule Opus.Providers.FeedTest do
 
       {:ok, slot} = Arca.ControlPlane.member_slot()
       {:ok, 1} = CronSchedule.claim_feed_seq(actor, id)
-      {:ok, accepted} = Feeds.accept(ctx, id, 1, envelope(%{"price" => 4.0}), slot)
+      {:ok, accepted} = Feeds.accept(ctx, id, 1, %{"price" => 4.0}, slot)
 
       assert {:ok, [^accepted]} = Feeds.latest(ctx, "btc")
       assert {:ok, []} = Feeds.latest(ctx, "eth")
@@ -914,7 +917,7 @@ defmodule Opus.Providers.FeedTest do
                "the refreshed error differs from the live one"
       end
 
-      # Neither the component's words nor the long sentence travel.
+      # Neither the reagent's words nor the long sentence travel.
       refute Jason.encode!(refreshed ++ live) =~ "upstream gone"
       refute Jason.encode!(refreshed ++ live) =~ "é"
     end
@@ -922,7 +925,7 @@ defmodule Opus.Providers.FeedTest do
     test "the runs' reads a stored failure in the class it failed in, as the live one did, with its times",
          %{ctx: ctx, actor: actor, digest: digest} do
       # A run whose output passes its limit fails `rate_limited`, a class
-      # of the run's own refusal rather than a component's sentence.
+      # of the run's own refusal rather than a reagent's sentence.
       consented!(ctx, digest, %{"max_response_size" => 64})
       script!([{:output, %{"status" => 200, "data" => String.duplicate("x", 256)}}])
       :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.executions(actor))
@@ -1004,7 +1007,7 @@ defmodule Opus.Providers.FeedTest do
       athanor_id: actor.athanor_id,
       user_id: "local|local|vector",
       reference: event["reference"],
-      component_type: String.to_existing_atom(event["component_type"]),
+      function: event["function"],
       parent_execution_id: event["parent_execution_id"],
       status: String.to_existing_atom(event["kind"]),
       started_at: started_at,
@@ -1098,7 +1101,7 @@ defmodule Opus.Providers.FeedTest do
       "name" => "buy",
       "label" => "Buy",
       "kind" => "run",
-      "operation" => "buy",
+      "function" => "api#buy",
       "args" => %{"qty" => "SECRET-QTY"},
       "pick" => "venue"
     }
@@ -1112,7 +1115,7 @@ defmodule Opus.Providers.FeedTest do
         "label" => "Feed #{name}",
         "reference" => @reference,
         "profile_id" => @profile_id,
-        "operation" => "quote",
+        "function" => "api#quote",
         "args" => %{"symbol" => "SECRET-#{name}"},
         "interval_minutes" => 5,
         "actions" => [
@@ -1121,7 +1124,7 @@ defmodule Opus.Providers.FeedTest do
             "name" => "buy",
             "label" => "Buy",
             "kind" => "run",
-            "operation" => "buy",
+            "function" => "api#buy",
             "args" => %{"qty" => "SECRET-QTY"}
           }
         ]
@@ -1129,8 +1132,6 @@ defmodule Opus.Providers.FeedTest do
       overrides
     )
   end
-
-  defp envelope(data), do: %{"status" => 200, "data" => data}
 
   # The same person's context, focused on another athanor.
   defp foreign(ctx),
@@ -1140,14 +1141,14 @@ defmodule Opus.Providers.FeedTest do
 
   defp script!(items), do: start_supervised!({ScriptedWorker, ref: @reference, script: items})
 
-  # The component, its `quote` operation's result shape declared.
+  # The reagent, its `api#quote` function's result shape declared.
   defp published!(ctx) do
     {:ok, component} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
+      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:reagent), %{
         name: "markets",
         version: "1.0.0",
-        type: "catalyst",
-        manifest: Jason.encode!(%{"results" => %{"quote" => @price}})
+        type: "reagent",
+        manifest: Jason.encode!(%{"results" => %{"api#quote" => @price}})
       })
 
     component.release_digest
