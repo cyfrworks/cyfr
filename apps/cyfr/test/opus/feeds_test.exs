@@ -181,6 +181,12 @@ defmodule Opus.FeedsTest do
                 error_count: 1
               }} = CronSchedule.get_feed(actor, feed.id)
 
+      # The run itself completed: the refusal is the feed's.
+      [%{execution_id: execution_id}] = occurrences(actor, feed.id)
+
+      assert [%{status: "completed"}] =
+               Arca.Repo.all(from(e in Arca.Schemas.Execution, where: e.id == ^execution_id))
+
       assert {:invalid_argument, sentence} = reason
       assert sentence =~ ~s(type at "/price")
       refute inspect(reason) =~ "a secret quote"
