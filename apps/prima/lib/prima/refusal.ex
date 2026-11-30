@@ -2157,14 +2157,11 @@ defmodule Prima.Refusal do
   defp harness(member, {:provider, type, text}) when is_binary(type) and is_binary(text),
     do: {:unavailable, "#{member} could not answer: #{text}"}
 
-  # A turn's own limits, the model's harness's (`Aqua.Harness.Api`).
+  # A turn's own limit, the model's harness's (`Aqua.Harness.Api`).
   defp harness(member, :step_cap),
     do:
       {:conflict,
        "#{member} stopped: it reached the most steps one turn may take. Send a message to go on."}
-
-  defp harness(member, :deadline),
-    do: {:timeout, "#{member} stopped: the turn ran out of time. Send a message to go on."}
 
   defp harness(_member, _unknown), do: nil
 
