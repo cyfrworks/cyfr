@@ -121,7 +121,7 @@ defmodule PrismWeb.CanvasChromeTest do
         "tincture" => "t:local.markets",
         "postures" => %{
           "desk" => %{
-            "apps" => [
+            "tinctures" => [
               app("slot-dash", "window", 0),
               app("tile-dash", "tile", 1),
               app("hidden-dash", "window", 2, true)
@@ -366,13 +366,13 @@ defmodule PrismWeb.CanvasChromeTest do
   end
 
   describe "a full app's More options" do
-    # The canvas with `apps` in `posture`, published over the layout.
+    # The canvas with `apps` as its tinctures in `posture`, published over the layout.
     defp lay_out!(ctx, user, canvas_tincture, posture, apps) do
       canvases = [
         %{
           "id" => "main",
           "tincture" => canvas_tincture,
-          "postures" => %{posture => %{"apps" => apps}}
+          "postures" => %{posture => %{"tinctures" => apps}}
         }
       ]
 
