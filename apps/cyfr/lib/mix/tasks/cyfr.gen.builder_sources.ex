@@ -22,7 +22,8 @@ defmodule Mix.Tasks.Cyfr.Gen.BuilderSources do
   the file with the tree whether or not anything was compiled since it
   moved. Both forms then fail, saying to recompile, when `Prima.WIT`'s
   embedded copy is not that tree: the release would build from a stale
-  embed. `--check` fails when the file is not the render.
+  embed; with the file behind too, `--check` says both steps, the recompile
+  first. `--check` fails when the file is not the render.
   """
 
   use Boundary, classify_to: Cyfr
@@ -55,10 +56,21 @@ defmodule Mix.Tasks.Cyfr.Gen.BuilderSources do
   @spec check(Path.t()) :: {:ok, String.t()} | {:error, String.t()}
   def check(root) do
     # arca:bypass-ok=E — the render's home is a tracked file of the repository.
-    if File.read(Path.join(root, @target)) == {:ok, render(root)} do
-      embedded(root, "#{@target} is current")
-    else
-      {:error, "#{@target} is stale — run `mix cyfr.gen.builder_sources`"}
+    current? = File.read(Path.join(root, @target)) == {:ok, render(root)}
+
+    case {current?, embedded(root, "#{@target} is current")} do
+      {true, answer} ->
+        answer
+
+      {false, {:ok, _}} ->
+        {:error, "#{@target} is stale — run `mix cyfr.gen.builder_sources`"}
+
+      # Both behind: the generator would write the file and then refuse the
+      # embed, so the one answer says both steps in the order that works.
+      {false, {:error, _}} ->
+        {:error,
+         "#{@target} and Prima.WIT's embedded WIT are both behind wit/ on disk — " <>
+           "recompile (`mix compile --force`), then run `mix cyfr.gen.builder_sources`"}
     end
   end
 
