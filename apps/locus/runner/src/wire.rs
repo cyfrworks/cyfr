@@ -69,7 +69,7 @@ pub const MAX_INTEGER_CHARS: usize = 1024;
 /// Standard base64 with its padding, as every body and input crosses. It
 /// reads what Prima's decoder reads: the padding is required, and bits
 /// past the last byte are ignored.
-const BASE64: GeneralPurpose = GeneralPurpose::new(
+pub(crate) const BASE64: GeneralPurpose = GeneralPurpose::new(
     &alphabet::STANDARD,
     GeneralPurposeConfig::new()
         .with_decode_padding_mode(DecodePaddingMode::RequireCanonical)

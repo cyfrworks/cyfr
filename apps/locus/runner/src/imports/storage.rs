@@ -76,14 +76,16 @@ impl<U: Send + 'static> storage::HostWithStore<U> for HasSelf<Guest> {
     ) -> wasmtime::Result<Result<Vec<String>, Error>> {
         let run = run_of(accessor);
         let answer = operate(&run, "list", prefix, None).await?;
-        Ok(answer.and_then(|members| match members.value().get("files") {
-            Some(Value::Array(files)) => files
-                .iter()
-                .map(|file| file.as_str().map(str::to_owned))
-                .collect::<Option<Vec<String>>>()
-                .ok_or_else(not_current),
-            _ => Err(not_current()),
-        }))
+        Ok(
+            answer.and_then(|members| match members.value().get("files") {
+                Some(Value::Array(files)) => files
+                    .iter()
+                    .map(|file| file.as_str().map(str::to_owned))
+                    .collect::<Option<Vec<String>>>()
+                    .ok_or_else(not_current),
+                _ => Err(not_current()),
+            }),
+        )
     }
 
     async fn delete(

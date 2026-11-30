@@ -89,9 +89,7 @@ use crate::authority::Limits;
 use crate::budget;
 use crate::control::{Event, Meta};
 use crate::host::{Outcome, Reading};
-use crate::relay::{
-    Ended, Fetch, Header, Headers, Opener, Outgoing, Taken, Unfetched, Watch,
-};
+use crate::relay::{Ended, Fetch, Header, Headers, Opener, Outgoing, Taken, Unfetched, Watch};
 use crate::wire::encode_base64url;
 use crate::words;
 
@@ -446,7 +444,6 @@ pub fn requested(request: Request, limits: &Limits) -> Result<Asked, Refusal> {
         connection,
     })
 }
-
 
 // ============================================================================
 // URLs, as Elixir's `URI` reads, writes and merges them
@@ -1003,8 +1000,10 @@ fn attached(
     // The service posts the request to CYFR as one `attached_fetch` call:
     // a body whose call would seal past a host call's bound is refused
     // here, whatever the node's `max_request_size` says.
-    if crate::host::sealed_len("attached_fetch", &attached_args(asked, connection, &call_id))
-        > crate::host::MAX_BODY_BYTES
+    if crate::host::sealed_len(
+        "attached_fetch",
+        &attached_args(asked, connection, &call_id),
+    ) > crate::host::MAX_BODY_BYTES
     {
         return Err(refusal(Kind::RequestTooLarge, words::ATTACHED_TOO_LARGE));
     }

@@ -158,8 +158,7 @@ pub const ARGUMENT_NO_ROOM: &str =
     "The call was not made: its arguments do not fit beside what the run's calls in flight hold";
 
 /// An answer's room that will not come.
-pub const ANSWER_NO_ROOM: &str =
-    "The call was not made: the room its answer needs will not come while the run's calls hold theirs";
+pub const ANSWER_NO_ROOM: &str = "The call was not made: the room its answer needs will not come while the run's calls hold theirs";
 
 /// A call's arguments past the run's host budget.
 pub fn arguments_past_budget() -> String {

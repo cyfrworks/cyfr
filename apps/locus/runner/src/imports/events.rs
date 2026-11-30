@@ -184,7 +184,10 @@ async fn post(host: &Host, batch: Vec<Queued>) {
             Value::Object(args([
                 ("attempt", Value::String(host.attempt().to_owned())),
                 ("event", Value::String((*queued.event).clone())),
-                ("execution_id", Value::String(host.execution_id().to_owned())),
+                (
+                    "execution_id",
+                    Value::String(host.execution_id().to_owned()),
+                ),
                 ("fence", Value::from(host.fence())),
             ]))
         })

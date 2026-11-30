@@ -19,7 +19,11 @@ const SOON: Duration = Duration::from_secs(60);
 
 /// The probe's function `function` with `args`, on a node of its own.
 fn probe(function: &str, args: Value) -> Job {
-    Job::new(PROBE, &call(&format!("test:probe/api@0.1.0#{function}"), args)).bound(json!({}))
+    Job::new(
+        PROBE,
+        &call(&format!("test:probe/api@0.1.0#{function}"), args),
+    )
+    .bound(json!({}))
 }
 
 /// A pinned GET of `url`, its body read whole and its end waited for.
@@ -42,8 +46,12 @@ fn completed(service: &Service, job: &Job) -> Value {
     assert_eq!(
         close.len(),
         1,
-        "{:?}; stderr: {}",
+        "{:?}; {:?}; stderr: {}",
         service.ops(),
+        service
+            .calls_of("fail")
+            .first()
+            .map(|fail| fail.args.clone()),
         service.errors()
     );
     close[0].args["outcome"]["output"].clone()
@@ -179,17 +187,19 @@ fn a_dropped_waiter_is_settled_and_a_dropped_posts_permit_stays_until_its_answer
     );
     service.assign(
         &job,
-        Box::new(|call, job| match (call.op.as_str(), call.args["path"].as_str()) {
-            ("storage", Some("slow.txt")) => Reply::Later(
-                Duration::from_millis(2_000),
-                json!({"path": "slow.txt", "content": "", "size": 0}),
-            ),
-            ("storage", Some(path)) => Reply::Later(
-                Duration::from_millis(300),
-                json!({"path": path, "exists": true}),
-            ),
-            _ => standard(call, job),
-        }),
+        Box::new(
+            |call, job| match (call.op.as_str(), call.args["path"].as_str()) {
+                ("storage", Some("slow.txt")) => Reply::Later(
+                    Duration::from_millis(2_000),
+                    json!({"path": "slow.txt", "content": "", "size": 0}),
+                ),
+                ("storage", Some(path)) => Reply::Later(
+                    Duration::from_millis(300),
+                    json!({"path": path, "exists": true}),
+                ),
+                _ => standard(call, job),
+            },
+        ),
     );
     let started = Instant::now();
     let output = completed(&service, &job);
@@ -206,7 +216,11 @@ fn a_dropped_waiter_is_settled_and_a_dropped_posts_permit_stays_until_its_answer
         .filter(|call| call.args["action"] == "read")
         .map(|call| call.args["path"].clone())
         .collect();
-    assert_eq!(reads, vec![json!("slow.txt")], "the waiter was never posted");
+    assert_eq!(
+        reads,
+        vec![json!("slow.txt")],
+        "the waiter was never posted"
+    );
     assert!(started.elapsed() < SOON);
 }
 
@@ -219,6 +233,7 @@ fn a_dropped_body_drains_holding_its_fetch_permit_until_its_end() {
     let mut first = get("https://big.example.test/");
     first["fetch"]["read"] = json!(1_048_576);
     first["fetch"]["end"] = json!(false);
+    first["fetch"]["keep"] = json!(0);
     let then: Vec<Value> = (0..budget::FETCHES)
         .map(|at| get(&format!("https://n{at}.example.test/")))
         .collect();
@@ -258,7 +273,12 @@ fn a_dropped_body_drains_holding_its_fetch_permit_until_its_end() {
     );
     let output = completed(&service, &job);
     let results = output["results"].as_array().expect("the results");
-    let refused = results
+    assert_eq!(
+        results[0]["ok"]["fetched"]["length"],
+        json!(1_048_576),
+        "{output}"
+    );
+    let refused = results[1..]
         .iter()
         .filter(|result| refusal_kind(result) == Some("posts_in_flight"))
         .count();
@@ -274,9 +294,8 @@ fn headers_at_the_relays_bounds_pass_and_one_more_is_refused_before_the_pin() {
     let name = |at: usize| format!("x-{at:0>254}");
     let value = "v".repeat(cyfr_runner::relay::MAX_HEADER_VALUE_BYTES);
     let path = "p".repeat(cyfr_runner::relay::MAX_URL_BYTES - "https://h.example.test/".len());
-    let headers = |count: usize| -> Vec<Value> {
-        (0..count).map(|at| json!([name(at), value])).collect()
-    };
+    let headers =
+        |count: usize| -> Vec<Value> { (0..count).map(|at| json!([name(at), value])).collect() };
     let fetch = |url: String, headers: Vec<Value>| {
         json!({"fetch": {"method": "get", "url": url, "headers": headers, "body": "",
                          "fill": 0, "end": false, "read": 0}})
@@ -301,16 +320,15 @@ fn headers_at_the_relays_bounds_pass_and_one_more_is_refused_before_the_pin() {
             "egress_pin" => pin("pin_1", "https", "h.example.test"),
             _ => standard(call, job),
         }),
-        Box::new(|_fetch, _job| {
-            vec![
-                Upstream::Head(200, vec![], Vec::new()),
-                Upstream::End(None),
-            ]
-        }),
+        Box::new(|_fetch, _job| vec![Upstream::Head(200, vec![], Vec::new()), Upstream::End(None)]),
     );
     let output = completed(&service, &job);
     let results = output["results"].as_array().expect("the results");
-    assert_eq!(results[0]["ok"]["fetched"]["status"], json!(200), "{output}");
+    assert_eq!(
+        results[0]["ok"]["fetched"]["status"],
+        json!(200),
+        "{output}"
+    );
     for result in &results[1..] {
         assert_eq!(refusal_kind(result), Some("request_too_large"), "{output}");
     }
@@ -343,7 +361,11 @@ fn a_write_on_each_side_of_one_calls_room_is_sent_or_refused_at_the_import() {
     let output = completed(&service, &job);
     let results = output["results"].as_array().expect("the results");
     assert_eq!(results[0]["ok"]["size"], json!(fits), "{output}");
-    assert_eq!(refusal_kind(&results[1]), Some("request_too_large"), "{output}");
+    assert_eq!(
+        refusal_kind(&results[1]),
+        Some("request_too_large"),
+        "{output}"
+    );
     assert_eq!(service.calls_of("storage").len(), 1);
     assert!((570 * 1024..=576 * 1024).contains(&fits), "{fits}");
 }
@@ -369,4 +391,77 @@ fn largest_write(path: &str) -> u64 {
         }
     }
     low as u64
+}
+
+/// The run's sentence, when it failed: its `fail`'s error.
+fn failure(service: &Service, job: &Job) -> String {
+    let wait = SOON.max(Duration::from_millis(job.timeout_ms));
+    loop {
+        let line = service.line(wait);
+        if line["type"] != "event" {
+            assert_eq!(line["type"], "complete", "{line}");
+            break;
+        }
+    }
+    let fail = service.calls_of("fail");
+    assert_eq!(fail.len(), 1, "{:?}", service.ops());
+    fail[0].args["outcome"]["error"]
+        .as_str()
+        .expect("a sentence")
+        .to_owned()
+}
+
+#[test]
+fn a_list_u8_argument_passes_at_the_budgets_threshold_and_one_byte_more_is_refused() {
+    // C4 inward: the call's text, its values built and Wasmtime's copy of
+    // them, and the decode of its base64, within the run's host budget.
+    let function = "test:probe/api@0.1.0#take-bytes";
+    let overhead = call(function, json!({"data": ""})).len() as u64;
+    let n = cyfr_runner::boundary::list_u8_threshold(budget::HOST_BUDGET_BYTES, overhead);
+    let data = |n: u64| cyfr_runner::wire::encode_base64(&vec![7u8; n as usize]);
+    // Built, the arguments hold 48 bytes for the list and for each byte,
+    // and the call holds them while it lasts: what its posts may reserve
+    // beside them is what is left.
+    let built = budget::VAL_BYTES * (n + 1);
+    let left = budget::RESERVE_BYTES - built;
+    assert_eq!(
+        (n / 1024, built / 1024 / 1024, left / 1024 / 1024),
+        (249, 11, 5)
+    );
+    for (length, passes) in [(n, true), (n + 1, false)] {
+        let mut service = Service::start();
+        let job = probe("take-bytes", json!({"data": data(length)}));
+        service.assign(&job, Box::new(standard));
+        if passes {
+            assert_eq!(completed(&service, &job), json!(n));
+        } else {
+            let sentence = failure(&service, &job);
+            assert!(sentence.starts_with("args/data: "), "{sentence}");
+        }
+    }
+}
+
+#[test]
+fn a_list_u8_result_passes_at_the_fuels_threshold_and_one_byte_more_is_refused() {
+    // C4 outward: the result's lift is held to the store's hostcall fuel,
+    // a value's 48 bytes for each element.
+    let n = budget::FUEL_BYTES / budget::VAL_BYTES;
+    assert_eq!(n / 1000, 132);
+    for (length, passes) in [(n, true), (n + 1, false)] {
+        let mut service = Service::start();
+        let job = probe("give-bytes", json!({"length": length}));
+        service.assign(&job, Box::new(standard));
+        if passes {
+            let output = completed(&service, &job);
+            let bytes = cyfr_runner::wire::decode_base64(output.as_str().expect("base64"))
+                .expect("its bytes");
+            assert_eq!(bytes.len() as u64, n);
+        } else {
+            let sentence = failure(&service, &job);
+            assert!(
+                sentence.contains("past the 6338816 bytes one crossing may take"),
+                "{sentence}"
+            );
+        }
+    }
 }

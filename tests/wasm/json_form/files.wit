@@ -1,0 +1,129 @@
+package test:files;
+
+world files {
+    export api: interface {
+        /// Why an operation did not complete.
+        variant failure {
+            /// Refused before anything was done: by the run's grant, or as
+            /// malformed. The sentence says why.
+            refused(string),
+            /// Begun, and failed, or perhaps done and its answer lost. The
+            /// sentence says why.
+            failed(string),
+            /// The answer would pass 256,000 bytes; narrow the request.
+            too-large(u64),
+        }
+
+        enum edit-action {
+            replace,
+            insert,
+            delete,
+        }
+
+        /// One change to a file's lines, counting from 1.
+        record line-edit {
+            action: edit-action,
+            start: u32,
+            /// The last line replaced or deleted, inclusive; `start` when
+            /// none is given.
+            end: option<u32>,
+            /// The new lines for a replace or an insert.
+            content: option<string>,
+        }
+
+        record edited {
+            edits-applied: u32,
+            total-lines: u32,
+        }
+
+        record context-line {
+            line: u32,
+            content: string,
+        }
+
+        record match {
+            file: string,
+            line: u32,
+            /// The matching line, trimmed.
+            content: string,
+            /// The lines around it.
+            context: list<context-line>,
+        }
+
+        record matches {
+            matches: list<match>,
+            /// Whether `max-results` cut the list short.
+            truncated: bool,
+        }
+
+        record lines {
+            /// Each line numbered: its number, a tab, and the line.
+            content: string,
+            /// The first line shown, counting from 1.
+            start: u32,
+            /// The last line shown.
+            end: u32,
+            total-lines: u32,
+        }
+
+        record text {
+            content: string,
+            /// The file's size in bytes.
+            size: u64,
+            offset: u64,
+            /// The bytes of `content`.
+            length: u64,
+        }
+
+        record tree-view {
+            /// The directory drawn as a tree, one entry a line.
+            tree: string,
+            /// The entries drawn.
+            count: u32,
+        }
+
+        record written {
+            bytes: u64,
+            lines: u32,
+        }
+
+        /// Add bytes given as padded base64 text to a file's end, creating
+        /// it; answers the bytes appended.
+        append: func(path: string, content: string) -> result<u64, failure>;
+        /// Add text to a file's end, creating it; answers the bytes
+        /// appended.
+        append-text: func(path: string, content: string) -> result<u64, failure>;
+        /// Delete a file; whether there was one.
+        delete: func(path: string) -> result<bool, failure>;
+        /// Apply edits to a file's lines, in order.
+        edit: func(path: string, edits: list<line-edit>) -> result<edited, failure>;
+        exists: func(path: string) -> result<bool, failure>;
+        /// The lines under `path` that contain `pattern`, in files whose
+        /// names match `include` when given, at most `max-results` (50 when
+        /// none is given), each with `context-lines` around it (2 when none
+        /// is given). Binary files are skipped.
+        grep: func(pattern: string, path: option<string>, %include: option<string>, max-results: option<u32>, context-lines: option<u32>) -> result<matches, failure>;
+        /// The paths directly under a directory.
+        %list: func(path: string) -> result<list<string>, failure>;
+        /// A file's bytes, as padded base64 text.
+        read: func(path: string) -> result<string, failure>;
+        /// A file's lines, numbered, from `start-line` to `end-line`
+        /// inclusive, counting from 1; the whole file when neither is
+        /// given.
+        read-lines: func(path: string, start-line: option<u32>, end-line: option<u32>) -> result<lines, failure>;
+        /// A file as UTF-8 text, from `offset` (0 when none is given), at
+        /// most `limit` bytes.
+        read-text: func(path: string, offset: option<u64>, limit: option<u64>) -> result<text, failure>;
+        /// The paths under `base-path` (the whole storage when none is
+        /// given) that match a glob, `**/*` when none is given.
+        search: func(pattern: option<string>, base-path: option<string>) -> result<list<string>, failure>;
+        /// A directory drawn as a tree, `depth` levels deep (3 when none is
+        /// given); the whole storage when no path is given.
+        tree: func(path: option<string>, depth: option<u32>) -> result<tree-view, failure>;
+        /// Replace a file with bytes given as padded base64 text; answers
+        /// the bytes written.
+        write: func(path: string, content: string) -> result<u64, failure>;
+        /// Replace a file with text.
+        write-text: func(path: string, content: string) -> result<written, failure>;
+    }
+}

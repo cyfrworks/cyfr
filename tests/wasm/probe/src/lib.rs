@@ -155,10 +155,15 @@ async fn fetch(request: Fetch) -> Result<Fetched, Error> {
         drop(response.end);
         None
     };
+    let length = body.len() as u64;
+    if let Some(keep) = request.keep {
+        body.truncate(keep as usize);
+    }
     Ok(Fetched {
         status: response.status,
         headers: response.headers,
         body,
+        length,
         end,
     })
 }

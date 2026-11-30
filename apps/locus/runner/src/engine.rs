@@ -353,7 +353,12 @@ fn held(value: &Val) -> u64 {
         Val::Enum(case) => own + case.len() as u64,
         Val::Option(payload) => own + payload.as_deref().map_or(0, held),
         Val::Result(Ok(payload) | Err(payload)) => own + payload.as_deref().map_or(0, held),
-        Val::Flags(names) => own + names.iter().map(|name| name.len() as u64 + own).sum::<u64>(),
+        Val::Flags(names) => {
+            own + names
+                .iter()
+                .map(|name| name.len() as u64 + own)
+                .sum::<u64>()
+        }
         _ => own,
     }
 }

@@ -194,7 +194,12 @@ impl Host {
     /// arrives, whoever waits for it. A try asked again is another post,
     /// under another permit of the run's, taken then or the try is not
     /// posted.
-    pub async fn post(&self, op: &'static str, args: Map<String, Value>, ticket: &Ticket) -> Outcome {
+    pub async fn post(
+        &self,
+        op: &'static str,
+        args: Map<String, Value>,
+        ticket: &Ticket,
+    ) -> Outcome {
         self.post_batch(op, args, vec![ticket.clone()]).await
     }
 
@@ -214,7 +219,12 @@ impl Host {
         self.posted(op, args, poster).await
     }
 
-    async fn posted(&self, op: &'static str, args: Map<String, Value>, mut poster: impl Post) -> Outcome {
+    async fn posted(
+        &self,
+        op: &'static str,
+        args: Map<String, Value>,
+        mut poster: impl Post,
+    ) -> Outcome {
         let op = Op::named(op).expect("a callback of the host API");
         let poster = &mut poster;
         let args = Json::from_value(Value::Object(args));

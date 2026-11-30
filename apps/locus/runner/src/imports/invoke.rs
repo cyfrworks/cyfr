@@ -300,7 +300,13 @@ async fn admitted(
             && matches!(projected.get("secrets"), Some(Value::Object(_)))
     };
     if !whole {
-        release(run, key, &assignment.execution_id, "its admission is incomplete").await?;
+        release(
+            run,
+            key,
+            &assignment.execution_id,
+            "its admission is incomplete",
+        )
+        .await?;
         return Ok(Err(call_failed()));
     }
     let (Some(Value::String(sealed)), Some(Value::String(input)), Some(secrets)) = (

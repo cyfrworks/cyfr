@@ -25,6 +25,9 @@ interface api {
         read: option<u64>,
         /// Whether to wait for the body's end.
         end: bool,
+        /// At most so many of the bytes read are answered; none answers
+        /// them all.
+        keep: option<u64>,
     }
 
     /// What a request's answer came to.
@@ -32,6 +35,8 @@ interface api {
         status: u16,
         headers: list<tuple<string, string>>,
         body: list<u8>,
+        /// How many bytes of the body were read.
+        length: u64,
         /// The body's end, when it was waited for.
         end: option<result<_, error>>,
     }
