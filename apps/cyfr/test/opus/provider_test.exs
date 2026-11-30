@@ -1815,7 +1815,7 @@ defmodule Opus.ProviderTest do
       no_execute_ctx = %Context{
         user_id: "no_exec_user",
         athanor_id: Sanctum.TestContext.athanor_id(),
-        permissions: MapSet.new([:component_read]),
+        permissions: MapSet.new([:entry_read]),
         scope: :athanor,
         auth_method: :api_key,
         authenticated: true
