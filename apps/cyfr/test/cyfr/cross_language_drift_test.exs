@@ -724,6 +724,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
     ],
     "model_chat.json" => [
       {"apps/cyfr/test/aqua/model_chat_test.exs", ~w(calls results normalizations)},
+      {"apps/locus/runner/tests/model_reagents.rs", ~w(calls)},
       {"apps/prima/test/prima/model_test.exs",
        ~w(option_kinds valid_describes invalid_describes valid_chat_requests invalid_chat_requests)},
       {"seed/entries/local/r/openai/2.0.0/src/src/form.rs", ~w(calls results normalizations)}
