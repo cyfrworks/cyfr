@@ -18,7 +18,7 @@ defmodule Prima.RemediationTest do
 
       assert {:setup_required, remediation} = Remediation.analyze({:setup_required, payload})
 
-      assert remediation["component_ref"] == "r:local.gmail"
+      assert remediation["entry_ref"] == "r:local.gmail"
       assert remediation["profile_id"] == "prof-x"
       assert remediation["message"] =~ "@ingress"
 
@@ -55,7 +55,7 @@ defmodule Prima.RemediationTest do
         assert Remediation.analyze({:consent_required, %{cause: cause, ref: ref}}) ==
                  {:setup_required,
                   %{
-                    "component_ref" => ref,
+                    "entry_ref" => ref,
                     "profile_id" => nil,
                     "message" => message,
                     "issues" => [
@@ -78,18 +78,18 @@ defmodule Prima.RemediationTest do
     # Each sentence still has its subject and its fix.
     test "every message reads whole" do
       for {payload, message} <- [
-            {%{need: "api_key"}, ~s(This component needs a vault entry for "api_key")},
-            {%{need: ""}, "This component needs setup before it can run"}
+            {%{need: "api_key"}, ~s(This entry needs a vault entry for "api_key")},
+            {%{need: ""}, "This entry needs setup before it can run"}
           ] do
         assert {:setup_required, %{"message" => ^message}} =
                  Remediation.analyze({:setup_required, payload})
       end
 
       for {cause, message} <- [
-            {:no_grant, "This component has not been granted yet; grant it to continue"},
-            {:revoked, "This component's grant was revoked; grant it again to continue"},
+            {:no_grant, "This entry has not been granted yet; grant it to continue"},
+            {:revoked, "This entry's grant was revoked; grant it again to continue"},
             {:shape_moved,
-             "This component asks for more than its grant holds; review and grant it again " <>
+             "This entry asks for more than its grant holds; review and grant it again " <>
                "to continue"}
           ] do
         assert {:setup_required, %{"message" => ^message, "issues" => [%{"message" => ^message}]}} =

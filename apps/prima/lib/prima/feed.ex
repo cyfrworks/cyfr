@@ -486,7 +486,7 @@ defmodule Prima.Feed do
   # The reasons a feed adds to the shape's vocabulary (`Shape.reasons/0`).
   @feed_reasons %{
     "text" => "a label outside its code-point range or with a control character",
-    "reference" => "not a canonically spelt, versionless reference to a WebAssembly component",
+    "reference" => "not a canonically spelt, versionless reference to a reagent",
     "size" => "JSON text longer than its bound",
     "json" => "a value Prima.Json.encode/1 cannot write as JSON text"
   }

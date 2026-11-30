@@ -668,7 +668,7 @@ defmodule Prima.RefusalTest do
 
       assert %Refusal{
                class: :unavailable,
-               message: "The component index is catching up with its files — retry shortly"
+               message: "The entry index is catching up with its files — retry shortly"
              } = Refusal.classify(:projection_unavailable)
     end
 
@@ -937,7 +937,7 @@ defmodule Prima.RefusalTest do
                Refusal.classify({:corrupt, {:component_graph, "r:local.secret-name:1.0.0"}})
 
       assert message ==
-               "The component graph this run needs is stored damaged and cannot be used."
+               "The graph of reagents this run needs is stored damaged and cannot be used."
 
       assert Refusal.reason?({:corrupt, {:component_graph, "r:local.x:1.0.0"}})
     end
@@ -947,24 +947,24 @@ defmodule Prima.RefusalTest do
 
       for cause <- [:signer_mismatch, :pinned_signer_unverified] do
         assert Refusal.message({:attestation_failed, cause}) ==
-                 "The component's signer is not the one this run pins."
+                 "The entry's signer is not the one this run pins."
       end
 
       assert Refusal.message({:attestation_failed, :signed_pulls_required}) ==
-               "The component's signature could not be verified; signed pulls are required."
+               "The entry's signature could not be verified; signed pulls are required."
 
       assert Refusal.message({:attestation_failed, :unknown_source}) ==
-               "The component's signature could not be verified; signed pulls are required."
+               "The entry's signature could not be verified; signed pulls are required."
 
       assert Refusal.message({:setup_required, :registry_binding}) ==
-               "The component has no registry binding; register it again."
+               "The entry has no registry binding; register it again."
 
       # The digest rides in the reason, not the sentence.
       assert Refusal.message({:corrupt, {:artifact, "sha256:ab12"}}) ==
-               "The component's bytes do not match their recorded digest; register it again."
+               "The entry's bytes do not match their recorded digest; register it again."
 
       assert Refusal.message({:not_found, {:component, "r:local.x:1.0.0"}}) ==
-               "Component not found: r:local.x:1.0.0"
+               "Entry not found: r:local.x:1.0.0"
 
       assert Refusal.message({:invalid_reference, "Invalid reference format: x"}) =~
                "Invalid reference format: x"

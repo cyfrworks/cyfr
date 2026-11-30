@@ -18,7 +18,7 @@ defmodule Prima.Manifest.Caps do
         "egress":  { "domains": ["api.example"], "methods": ["GET"],
                      "schemes": ["https"], "private_ips": [] },
         "storage": { "paths": ["data/"], "actions": ["read", "write"] },
-        "tools":   ["execution.run", "component.*"],
+        "tools":   ["execution.run", "entry.*"],
         "limits":  { "timeout": "3m",
                      "rate_limit": { "requests": 100, "window": "1m" } }
       }

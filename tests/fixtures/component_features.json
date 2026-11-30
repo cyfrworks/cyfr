@@ -37,7 +37,7 @@
   },
   "sentences": {
     "reagent_feature_refused": "The reagent {digest} uses a WebAssembly feature this runtime does not admit: the component model's async extensions, GC, exception handling, threads or 64-bit memories.",
-    "component_invalid": "The component {digest} is not valid WebAssembly."
+    "component_invalid": "The reagent {digest} is not valid WebAssembly."
   },
   "cases": [
     {

@@ -1404,7 +1404,7 @@ defmodule Prima.TinctureWire do
         {:error, "a request's args are an object"}
 
       operation == @grant_operation and not grant_args?(request_args) ->
-        {:error, "a request for a grant names exactly a component reference"}
+        {:error, "a request for a grant names exactly an entry's reference"}
 
       not call?(call) ->
         {:error, "a request's call is a whole number from 1 to #{@max_call}"}
@@ -1418,7 +1418,7 @@ defmodule Prima.TinctureWire do
     do: {:error, "request carries exactly an operation, its args and its call"}
 
   defp shell_args(:grant, args) do
-    if grant_args?(args), do: {:ok, args}, else: {:error, "grant names a component reference"}
+    if grant_args?(args), do: {:ok, args}, else: {:error, "grant names an entry's reference"}
   end
 
   defp shell_args(:failed, %{"stage" => stage} = args)

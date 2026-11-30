@@ -19,7 +19,7 @@ defmodule Prima.ComponentNamespace do
   domain's.
   """
 
-  @typedoc "Why a write into a component unit was refused."
+  @typedoc "Why a write into an entry unit was refused."
   @type refusal :: :not_local_namespace
 
   @doc """
@@ -44,7 +44,7 @@ defmodule Prima.ComponentNamespace do
   @doc "The sentence a refusal reads as, naming the publisher it refused."
   @spec message(refusal(), String.t() | nil) :: String.t()
   def message(:not_local_namespace, publisher) do
-    "Components under '#{publisher}/' are pulled from the registry and " <>
+    "Entries under '#{publisher}/' are pulled from the registry and " <>
       "never modified in place — fork into local/ to make changes."
   end
 end

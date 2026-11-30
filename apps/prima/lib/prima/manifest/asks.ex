@@ -17,7 +17,7 @@ defmodule Prima.Manifest.Asks do
   Each entry is exactly a `name` and a `title`. The name is the action's
   stable name, `\\A[a-z][a-z0-9_]{0,63}\\z`, once in the list; an answer
   that stands is keyed by it across versions. The title completes
-  "<component> wants to …": Unicode letters, decimal digits, spaces and
+  "<reagent> wants to …": Unicode letters, decimal digits, spaces and
   hyphens, not blank, at most #{@max_title} code points, so it is one line
   that carries no second sentence, control character or format character.
   At most #{@max_entries} entries. The block is valid only on a reagent's
