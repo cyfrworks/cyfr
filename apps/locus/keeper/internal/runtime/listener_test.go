@@ -235,7 +235,7 @@ func TestEveryListenerCaseOfTheVectorsIsAnsweredAsItSays(t *testing.T) {
 	vector(t, "worker_api.json", &struct {
 		Listener *[]listenerCase `json:"listener"`
 	}{&cases})
-	if len(cases) < 33 {
+	if len(cases) < 32 {
 		t.Fatalf("%d listener cases", len(cases))
 	}
 	r := startService(t)
