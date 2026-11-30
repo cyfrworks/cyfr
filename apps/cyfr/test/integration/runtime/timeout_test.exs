@@ -39,15 +39,14 @@ defmodule Cyfr.TimeoutTest do
     {:ok, _test_math} =
       Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "test-math", "0.1.0",
         manifest: manifest("test-math", "A reagent that answers that it ran"),
-        wasm: Cyfr.Test.Guests.wasm(:reagent),
-        files: wit_files(Cyfr.Test.Guests.unit_files(:reagent))
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
     {:ok, _spin} =
       Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", "spin", "0.1.0",
         manifest: manifest("spin", "A reagent that never returns"),
         wasm: File.read!(@spin_wasm),
-        files: wit_files(Cyfr.Test.NestedExecution.wit_unit_files(@hostile_wit))
+        unit_files: Cyfr.Test.NestedExecution.wit_unit_files(@hostile_wit)
       )
 
     {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
@@ -74,11 +73,6 @@ defmodule Cyfr.TimeoutTest do
       "description" => description
     }
   end
-
-  # A WIT folder's unit files as the seed lays them: each path under `wit/`
-  # joined.
-  defp wit_files(unit_files),
-    do: for({segments, bytes} <- unit_files, do: {Enum.join(segments, "/"), bytes})
 
   # The spin reagent under a consent whose node limit is `timeout`, built as
   # resource_limits_test.exs builds its own.

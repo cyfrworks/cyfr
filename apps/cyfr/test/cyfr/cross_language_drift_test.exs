@@ -758,6 +758,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/pairing-proof/run.sh", ~w()}
     ],
     "runner_control.json" => [
+      {"apps/cyfr/test/opus/telemetry_test.exs", ~w(events)},
       {"apps/locus/keeper/internal/runnerwire/control_test.go",
        ~w(version max_line_bytes max_input_bytes max_input_depth max_open valid invalid decode_only events)},
       {"apps/locus/keeper/internal/runtime/environment_test.go", ~w(environment)},
@@ -884,6 +885,8 @@ defmodule Cyfr.CrossLanguageDriftTest do
   # line and read none of it, each with what it does with the name. Exact:
   # an entry the scan no longer finds fails as well.
   @named_not_read %{
+    {"json_form.json", "apps/cyfr/test/integration/runtime/support/nested_execution_helper.exs"} =>
+      "its moduledoc names the JSON form the probe's steps answer in",
     {"keeper_protocol.json", "tests/builder-image/memory.py"} =>
       "its docstring names the protocol its keeper client speaks",
     {"locus_builds.json", "apps/cyfr/test/cyfr/stack_shape_test.exs"} =>

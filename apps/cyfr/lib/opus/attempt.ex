@@ -33,9 +33,7 @@ defmodule Opus.Attempt do
     and its limits;
   - what its guest's children and catalog tools are decided under
     (`Opus.Host.Children`): the run's authority, its root, the
-    declared needs and activation digest the resolver gave its reagent,
-    and the delegation roster its admitted input carries
-    (`Opus.Delegation`);
+    declared needs and activation digest the resolver gave its reagent;
   - what its assignment is signed from, so a child admitted under a key
     its runner minted is handed to that runner again (`admitted/2`);
   - the worker service the run is dispatched to (its
@@ -265,7 +263,6 @@ defmodule Opus.Attempt do
                 :run_deadline,
                 :release_digest,
                 declared_needs: [],
-                roster: [],
                 held_invoke: nil,
                 runner_killed: false,
                 ended_seen: false,
@@ -301,9 +298,8 @@ defmodule Opus.Attempt do
   component's reference, its root, the admission decision
   its row was started under (`call_id`, the parent call of every call its
   guest makes; nil when none was recorded), the declared needs and
-  activation digest the resolver gave its reagent, the delegation
-  roster its admitted input carries, the endpoint of the worker service it
-  runs on, its subtree deadline and its node's limits.
+  activation digest the resolver gave its reagent, the endpoint of the
+  worker service it runs on, its subtree deadline and its node's limits.
   """
   @type chain :: %{
           ctx: Context.t(),
@@ -314,7 +310,6 @@ defmodule Opus.Attempt do
           call_id: String.t() | nil,
           declared_needs: [String.t()],
           activation_digest: String.t() | nil,
-          roster: [map()],
           worker: Prima.WorkerAPI.endpoint(),
           deadline: non_neg_integer() | nil,
           limits: Prima.Limits.t()
@@ -361,8 +356,7 @@ defmodule Opus.Attempt do
   default the execution's), `:root_execution_id` (default the execution's),
   `:call_id` (the admission decision the row was started under, as the row
   records it), `:declared_needs` (default `[]`) and `:activation_digest` (the
-  resolver's, for its guest's children), `:roster` (the delegation roster
-  of its admitted input, default `[]`), `:step_spans`, `:service_id` and
+  resolver's, for its guest's children), `:step_spans`, `:service_id` and
   `:boot_id` (the id and the boot of that worker service), `:deadline` (the
   run's subtree deadline in Unix ms, which caps its children's), `:digest` (the digest of the
   component's artifact, which the runner fetches), `:release_digest` (the
@@ -790,7 +784,6 @@ defmodule Opus.Attempt do
       declared_needs: Keyword.get(opts, :declared_needs, []),
       activation_digest: Keyword.get(opts, :activation_digest),
       release_digest: Keyword.get(opts, :release_digest),
-      roster: Keyword.get(opts, :roster, []),
       worker: Keyword.fetch!(opts, :worker),
       service_id: Keyword.get(opts, :service_id),
       boot_id: Keyword.get(opts, :boot_id),
@@ -1604,7 +1597,6 @@ defmodule Opus.Attempt do
       call_id: state.call_id,
       declared_needs: state.declared_needs,
       activation_digest: state.activation_digest,
-      roster: state.roster,
       worker: state.worker,
       deadline: state.deadline,
       limits: state.limits

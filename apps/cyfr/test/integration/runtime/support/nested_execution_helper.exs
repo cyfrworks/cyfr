@@ -134,11 +134,6 @@ unless Code.ensure_loaded?(Cyfr.Test.NestedExecution) do
           end
         end)
 
-      unit_files =
-        Keyword.get_lazy(opts, :unit_files, fn -> Cyfr.Test.Guests.unit_files(:nested_probe) end)
-
-      wit = for {segments, bytes} <- unit_files, do: {Enum.join(segments, "/"), bytes}
-
       {:ok, _entry} =
         Arca.Test.UnitFixtures.ship_and_register!(
           ctx,
@@ -148,7 +143,10 @@ unless Code.ensure_loaded?(Cyfr.Test.NestedExecution) do
           "0.1.0",
           manifest: manifest,
           wasm: Keyword.get_lazy(opts, :wasm, fn -> Cyfr.Test.Guests.wasm(:nested_probe) end),
-          files: wit
+          unit_files:
+            Keyword.get_lazy(opts, :unit_files, fn ->
+              Cyfr.Test.Guests.unit_files(:nested_probe)
+            end)
         )
 
       :ok

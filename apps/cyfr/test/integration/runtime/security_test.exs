@@ -54,8 +54,7 @@ defmodule Cyfr.SecurityTest do
           "publisher" => "local",
           "description" => "Test math reagent"
         },
-        wasm: Cyfr.Test.Guests.wasm(:reagent),
-        files: guest_wit()
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
     {:ok, _} = Sanctum.Consent.Bootstrap.run(ctx)
@@ -361,12 +360,5 @@ defmodule Cyfr.SecurityTest do
       assert msg == {:not_found, {:component, ref}}
       refute Sanctum.Refusals.render(msg) =~ "Signature verification"
     end
-  end
-
-  # The reagent guest's WIT folder as a unit's files: registration reads it
-  # beside the component.
-  defp guest_wit do
-    for {segments, bytes} <- Cyfr.Test.Guests.unit_files(:reagent),
-        do: {Enum.join(segments, "/"), bytes}
   end
 end
