@@ -1398,7 +1398,7 @@ defmodule Emissary.Web.FrameSocketTest do
     {:ok, seq} = Arca.CronSchedule.claim_feed_seq(actor, row.id)
 
     {:ok, envelope} =
-      Opus.Feeds.accept(ctx, row.id, seq, %{"status" => 200, "data" => %{"price" => price}}, slot)
+      Opus.Feeds.accept(ctx, row.id, seq, %{"price" => price}, slot)
 
     envelope
   end
