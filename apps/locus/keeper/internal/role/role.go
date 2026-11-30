@@ -5,18 +5,21 @@
 // keeper starts in a space of its own (package serve) with its channel on
 // fd 3 and its own LOCUS_<NAME>_ environment, and which holds the role's
 // key, its listener on its port and its client of the keeper (package
-// keeperclient). Only the runtime role is served here, its service the
-// runtime package's; no deployment starts a role this way yet.
+// keeperclient). The runtime role and the builds role are served here,
+// their services the runtime and builds packages'; each is a role entry of
+// its own (roles): its settings' reader, its keeper and its service.
 //
 // The test build (the directlaunch tag) boots `cyfr-locus role runtime
-// --runner PATH` without the keeper's channel: its keeper is the direct
-// launcher (runtime.DirectLauncher), which runs the runner program at PATH
-// as plain children of the role (D13), and its standard input stands for
-// the keeper's channel: the role ends when it ends, so the role and its
-// runners end with whatever started them. The shipped binary has neither
-// the flag nor the launcher, and never reads its standard input.
+// --runner PATH` and `cyfr-locus role builds` without the keeper's
+// channel: its keeper is the role's direct launcher (runtime.DirectLauncher,
+// which runs the runner program at PATH as plain children of the role, and
+// builds.DirectLauncher, which runs each build as one, its home under the
+// role's TMPDIR; D13), and its standard input stands for the keeper's
+// channel: the role ends when it ends, so the role ends with whatever
+// started it. The shipped binary has neither the flag nor the launchers,
+// and never reads its standard input.
 //
-// A role's boot reads its settings (Runtime), checks that fd 3 is the
+// A role's boot reads its settings (Runtime, Builds), checks that fd 3 is the
 // keeper's channel, opens its keeper client and attach socket, listens,
 // and prints its ready line (ReadyLine) on its standard output, whatever
 // its log's level. A refused boot prints one line beginning FatalPrefix,
@@ -37,8 +40,10 @@ package role
 import (
 	"context"
 	"fmt"
+	"github.com/cyfr/locus/keeper/internal/builds"
 	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/listener"
+	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 	"io"
 	stdlog "log"
 	"net"
@@ -78,61 +83,108 @@ func ReadyLine(name string, addr net.Addr) string {
 	return "[Locus] " + name + " ready on " + addr.String()
 }
 
-// A Service is a role's own work: given the role's context, which lasts as
-// long as the role, its settings, its keeper and its log, the handler its
-// listener serves. It runs the owners it needs on goroutines of its own;
-// none of them is recovered.
-type Service func(context.Context, Settings, runtime.Keeper, *Log) (http.Handler, error)
+// A role is one role this binary serves: the reader of its settings, and
+// its service, which given the role's context, lasting as long as the
+// role, its settings, its keeper and its log, answers the handler its
+// listener serves. A service runs the owners it needs on goroutines of its
+// own; none of them is recovered.
+type role struct {
+	settings func(environ []string) (roleSettings, error)
+	service  func(context.Context, roleSettings, keeperOf, *Log) (http.Handler, error)
+}
 
-// services are the roles this binary serves: the runtime alone.
-var services = map[string]Service{"runtime": runtimeService}
+// roleSettings are what every role's boot reads of its settings: its
+// listener's address, its keeper's attach directory and its log's level
+// and format.
+type roleSettings interface {
+	listen() (bind string, port int)
+	attach() string
+	logs() (level, format string)
+}
+
+func (s Settings) listen() (string, int)        { return s.Bind, s.Port }
+func (s Settings) attach() string               { return s.AttachDir }
+func (s Settings) logs() (string, string)       { return s.LogLevel, s.LogFormat }
+func (s BuildsSettings) listen() (string, int)  { return s.Bind, s.Port }
+func (s BuildsSettings) attach() string         { return s.AttachDir }
+func (s BuildsSettings) logs() (string, string) { return s.LogLevel, s.LogFormat }
+
+// runtimeWork is the runtime role's service on its own settings and keeper.
+type runtimeWork func(context.Context, Settings, runtime.Keeper, *Log) (http.Handler, error)
+
+// runtimeRole is the runtime role, its service work.
+func runtimeRole(work runtimeWork) role {
+	return role{
+		settings: func(environ []string) (roleSettings, error) { return Runtime(environ) },
+		service: func(ctx context.Context, s roleSettings, k keeperOf, log *Log) (http.Handler, error) {
+			return work(ctx, s.(Settings), k.runtime, log)
+		},
+	}
+}
+
+// roles are the roles this binary serves.
+var roles = map[string]role{
+	"runtime": runtimeRole(runtimeService),
+	"builds": {
+		settings: func(environ []string) (roleSettings, error) { return Builds(environ) },
+		service:  buildsService,
+	},
+}
 
 // keeperOf is a role's keeper as its process holds it: what its service
-// asks of it, the channel whose loss ends the role and why it was lost,
-// and what ends with the role.
+// asks of it, as the runtime asks it or as builds do, the channel whose
+// loss ends the role and why it was lost, and what ends with the role.
 type keeperOf struct {
-	keeper runtime.Keeper
-	lost   <-chan struct{}
-	cause  func() error
-	close  func()
+	runtime runtime.Keeper
+	builds  builds.Keeper
+	lost    <-chan struct{}
+	cause   func() error
+	close   func()
 }
 
 // Main is `cyfr-locus role NAME`, and in the test build `cyfr-locus role
-// runtime --runner PATH`.
+// runtime --runner PATH` or `cyfr-locus role builds`.
 func Main(args []string) int {
-	if len(args) < 1 || services[args[0]] == nil || !keeperArgs(args[1:]) {
+	var r role
+	ok := len(args) >= 1
+	if ok {
+		r, ok = roles[args[0]]
+	}
+	if !ok || !keeperArgs(args[0], args[1:]) {
 		fmt.Fprintln(os.Stderr, "usage: "+Usage)
 		return ExitUsage
 	}
-	return run(args[0], args[1:], os.Environ(), os.Stdin, os.Stdout, os.Stderr, services[args[0]])
+	return run(args[0], args[1:], os.Environ(), os.Stdin, os.Stdout, os.Stderr, r)
 }
 
-// run boots the role name with the service its work is, from environ and
-// what follows its name, and serves until what holds its state fails,
-// answering its exit code. Only the test build's keeper reads stdin.
-func run(name string, args, environ []string, stdin io.Reader, stdout, stderr io.Writer, service Service) int {
+// run boots the role name, r, from environ and what follows its name, and
+// serves until what holds its state fails, answering its exit code. Only
+// the test build's keeper reads stdin.
+func run(name string, args, environ []string, stdin io.Reader, stdout, stderr io.Writer, r role) int {
 	fatal := func(code int, message string) int {
 		fmt.Fprintln(stderr, FatalPrefix+message)
 		return code
 	}
-	settings, err := Runtime(environ)
+	settings, err := r.settings(environ)
 	if err != nil {
 		return fatal(ExitConfig, err.Error())
 	}
-	log := NewLog(stderr, settings.LogLevel, settings.LogFormat)
+	level, format := settings.logs()
+	log := NewLog(stderr, level, format)
 	k, code, message := openKeeper(name, args, settings, log, stdin)
 	if code != 0 {
 		return fatal(code, message)
 	}
 	defer k.close()
-	address := net.JoinHostPort(settings.Bind, strconv.Itoa(settings.Port))
+	bind, port := settings.listen()
+	address := net.JoinHostPort(bind, strconv.Itoa(port))
 	ln, err := net.Listen("tcp", address)
 	if err != nil {
 		return fatal(ExitStart, fmt.Sprintf("the %s role cannot listen on %s: %v", name, address, err))
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	handler, err := service(ctx, settings, k.keeper, log)
+	handler, err := r.service(ctx, settings, k, log)
 	if err != nil {
 		_ = ln.Close()
 		return fatal(ExitStart, "the "+name+" role's service: "+err.Error())
@@ -182,6 +234,18 @@ func runtimeService(ctx context.Context, s Settings, k runtime.Keeper, log *Log)
 		return nil, err
 	}
 	return svc.Handler(), nil
+}
+
+// buildsService is the builds role's service (package builds): its request
+// key and limits from its settings, its builds on its keeper, the
+// answering count's bound, and a table of the nonces its listener saw.
+func buildsService(_ context.Context, s roleSettings, k keeperOf, log *Log) (http.Handler, error) {
+	b := s.(BuildsSettings)
+	return builds.NewService(builds.ServiceOptions{
+		Key: b.RequestKey, TimeoutMs: uint64(b.TimeoutMs), Cap: b.MaxConcurrent, CargoSeed: b.CargoSeed,
+		Keeper: k.builds, Count: count.New(int64(locusroles.Builds.Memory.Answering)),
+		Nonces: NewNonces(builderprotocol.WindowMs), Log: log,
+	}).Handler(), nil
 }
 
 // errorLines writes net/http's lines to the role's log, each one line.

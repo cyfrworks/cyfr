@@ -210,8 +210,9 @@ func Runtime(environ []string) (Settings, error) {
 // BuildsSettings are the builds role's, read from its environment by
 // Builds: the key build requests are verified with, its listener, a
 // build's ceiling, how many builds run at once, the Cargo home a Rust
-// build starts from, and its log's level and format. The configured key
-// is kept nowhere: RequestKey is derived from it once.
+// build starts from, its keeper's attach directory and its log's level
+// and format. The configured key is kept nowhere: RequestKey is derived
+// from it once.
 type BuildsSettings struct {
 	RequestKey    macenvelope.Key // builderprotocol.RequestKey of the configured key
 	Bind          string          // as written
@@ -219,6 +220,7 @@ type BuildsSettings struct {
 	TimeoutMs     int
 	MaxConcurrent int
 	CargoSeed     string // empty for none
+	AttachDir     string
 	LogLevel      string
 	LogFormat     string
 }
@@ -226,8 +228,8 @@ type BuildsSettings struct {
 // String is the settings as their names read them, the request key as
 // macenvelope.Key shows one, which is never its bytes.
 func (s BuildsSettings) String() string {
-	return fmt.Sprintf("{request_key: %v, bind: %s, port: %d, timeout_ms: %d, max_concurrent: %d, cargo_seed: %s, log_level: %s, log_format: %s}",
-		s.RequestKey, s.Bind, s.Port, s.TimeoutMs, s.MaxConcurrent, s.CargoSeed, s.LogLevel, s.LogFormat)
+	return fmt.Sprintf("{request_key: %v, bind: %s, port: %d, timeout_ms: %d, max_concurrent: %d, cargo_seed: %s, attach_dir: %s, log_level: %s, log_format: %s}",
+		s.RequestKey, s.Bind, s.Port, s.TimeoutMs, s.MaxConcurrent, s.CargoSeed, s.AttachDir, s.LogLevel, s.LogFormat)
 }
 
 // Format is String under every verb.
@@ -240,7 +242,9 @@ func (s BuildsSettings) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s
 // values refuse, the message is Locus.Config.from_env/2's, the first in
 // its order: a control-plane name, a LOCUS_ name the role does not read,
 // the key, the bind, the port, the timeout, the concurrency, no key at
-// all, the log's level, the log's format.
+// all, the log's level, the log's format; then the attach directory, the
+// keeper's run folder (KEEPER_RUN_DIR), else DefaultAttachDir, which no
+// LOCUS_BUILDS_ name sets.
 func Builds(environ []string) (BuildsSettings, error) {
 	env, err := environment(environ, buildsVariables)
 	if err != nil {
@@ -280,6 +284,13 @@ func Builds(environ []string) (BuildsSettings, error) {
 	}
 	if s.LogLevel, s.LogFormat, err = logSettings(env); err != nil {
 		return BuildsSettings{}, err
+	}
+	s.AttachDir = DefaultAttachDir
+	if dir := env[protocol.RunDirEnv]; dir != "" {
+		if !cleanAbsolute(dir) {
+			return BuildsSettings{}, errors.New(protocol.RunDirEnv + " must be a clean absolute directory path")
+		}
+		s.AttachDir = dir
 	}
 	return s, nil
 }
