@@ -43,8 +43,7 @@ defmodule Opus.InputDepthTest do
           "publisher" => "local",
           "description" => "Answers that it ran"
         },
-        wasm: Cyfr.Test.Guests.wasm(:reagent),
-        files: guest_wit()
+        wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
     {:ok, _bootstrapped} = Sanctum.Consent.Bootstrap.run(ctx)
@@ -140,12 +139,5 @@ defmodule Opus.InputDepthTest do
     assert message =~ "args/trap"
     refute message =~ "deeper than"
     assert %{status: "failed"} = Arca.Repo.get(Arca.Schemas.Execution, id)
-  end
-
-  # The reagent guest's WIT folder as a unit's files: registration reads it
-  # beside the component.
-  defp guest_wit do
-    for {segments, bytes} <- Cyfr.Test.Guests.unit_files(:reagent),
-        do: {Enum.join(segments, "/"), bytes}
   end
 end
