@@ -146,9 +146,39 @@ func (d *DirectLauncher) Spawn(req protocol.Request) (Spawn, error) {
 		<-s.child.Done()
 		return nil, errors.New("runtime: the direct launcher has ended")
 	}
+	s.runner = req.Place
 	d.live[s] = true
 	d.mu.Unlock()
 	return s, nil
+}
+
+// Pid is runner's process's pid while it runs: 0 for a runner this launcher
+// runs no process of, and from the moment its process's exit is heard,
+// before its reap (directchild.Child.Live).
+func (d *DirectLauncher) Pid(runner string) int {
+	if c := d.child(runner); c != nil {
+		return c.Live()
+	}
+	return 0
+}
+
+// Signal sends sig to runner's process while it runs, and answers whether
+// it was sent: never to a pid its reap gave back (directchild.Child.Signal).
+func (d *DirectLauncher) Signal(runner string, sig syscall.Signal) bool {
+	c := d.child(runner)
+	return c != nil && c.Signal(sig)
+}
+
+// child is the child of the live spawn that runs runner, or nil.
+func (d *DirectLauncher) child(runner string) *directchild.Child {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for s := range d.live {
+		if s.runner == runner {
+			return s.child
+		}
+	}
+	return nil
 }
 
 func (d *DirectLauncher) forget(s *directSpawn) {
@@ -162,6 +192,7 @@ func (d *DirectLauncher) forget(s *directSpawn) {
 // ends, the exit, the release last.
 type directSpawn struct {
 	id     string
+	runner string // the pool's runner it runs, its spawn's place
 	child  *directchild.Child
 	home   string
 	forget func(*directSpawn)

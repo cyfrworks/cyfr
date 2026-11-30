@@ -23,7 +23,7 @@ func TestTheShippedBuildHasNoTestControl(t *testing.T) {
 		t.Fatal("the untagged build has a test control")
 	}
 	addr, _ := bareListener(t, runtimetest.NewServiceKey(t, testService).Hex, &reportKeeper{asked: make(chan protocol.Request, 1)})
-	for _, path := range []string{"/locus/test/v1/runners", "/locus/test/v1/retire_busy", "/locus/test/v1/await_reports"} {
+	for _, path := range []string{"/locus/test/v1/runners", "/locus/test/v1/retire_busy", "/locus/test/v1/await_reports", "/locus/test/v1/signal"} {
 		a := postTo(t, addr, path)
 		if a.status != 404 || a.body != `{"v":4,"error":"not_found"}` || !a.close {
 			t.Errorf("%s was answered %+v", path, a)

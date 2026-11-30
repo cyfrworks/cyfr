@@ -9,10 +9,12 @@ defmodule Cyfr.Test.RuntimeServiceTest do
   to as well (`TestTheTestControlIsTheVectors`): every answer of the vector
   reads back to its value, and an answer the vector does not define is
   refused. The helper takes its routes and states from the vector as it
-  compiles. A runner the control lists with pid 0 reads with none, and
-  `signal_runner!/2` signals a runner only once it is listed with its pid;
-  `stop_runner!/1` registers the CONT before it sends the STOP, and the
-  role's owner sends a runner's signals one at a time, in the order asked.
+  compiles. A runner the control lists with pid 0 reads with none.
+  `signal_runner!/2` asks the control's signal route by the runner's id,
+  and raises naming a runner the role sent nothing, one whose process has
+  ended; `stop_runner!/1` registers the CONT before it sends the STOP, the
+  CONT does nothing for a runner that has ended, and the role's owner asks
+  a runner's signals one at a time, in the order asked.
   A line the role logs reaches this VM's log at its level, as
   the in-VM service's did, so a test's captured log holds it.
   """
@@ -82,52 +84,68 @@ defmodule Cyfr.Test.RuntimeServiceTest do
              RuntimeService.decoded("runners", 200, listed(0))
   end
 
-  # The kill is a recorded stand-in in these two: no pid here is a process.
-  test "signal_runner! waits for a runner listed with no pid and signals its pid alone" do
-    reads = :counters.new(1, [])
+  # The post is a recorded stand-in for the control's signal route in these
+  # two: no runner here is a process.
+  test "signal_runner! asks the control by the runner's id, and raises naming a runner it sent nothing" do
+    test = self()
 
-    read = fn ->
-      :counters.add(reads, 1, 1)
-      pid = if :counters.get(reads, 1) < 3, do: 0, else: 4242
-      RuntimeService.decoded("runners", 200, listed(pid))
+    post = fn answer ->
+      fn id, name ->
+        send(test, {:post, id, name})
+        answer
+      end
     end
 
-    assert 4242 = RuntimeService.signal_runner!("runner_9", "STOP", read, recording_kill(), 5_000)
-    assert_received {:kill, ["-STOP", "4242"]}
-    refute_received {:kill, _}
-    assert :counters.get(reads, 1) == 3
-  end
+    assert :ok = RuntimeService.signal_runner!("runner_9", "STOP", post.(true))
+    assert_received {:post, "runner_9", "STOP"}
 
-  test "signal_runner! raises naming a runner whose pid never comes, and signals nothing" do
-    read = fn -> RuntimeService.decoded("runners", 200, listed(0)) end
+    assert_raise RuntimeError,
+                 "runner runner_9 was not sent KILL: the runtime role runs no process of it",
+                 fn -> RuntimeService.signal_runner!("runner_9", "KILL", post.(false)) end
 
-    assert_raise RuntimeError, ~r/^runner runner_9 had no pid within 50 ms/, fn ->
-      RuntimeService.signal_runner!("runner_9", "STOP", read, recording_kill(), 50)
+    # A signal the control does not name is never asked.
+    assert_raise FunctionClauseError, fn ->
+      RuntimeService.signal_runner!("runner_9", "TERM", post.(true))
     end
 
-    refute_received {:kill, _}
+    refute_received {:post, _, "TERM"}
   end
 
-  # Each command is a process of its own, as `kill` is an OS process of its
-  # own: it outlives the test that started it. The STOP's command is held
-  # just before it delivers until the test releases it.
-  test "stop_runner!'s CONT, registered before the STOP and asked while its command is held, is sent after it" do
+  # A post that fails is the asking test's alone: the role's owner hands it
+  # back, the asker raises it in its words, and the owner, and the role it
+  # holds, answer the next call.
+  test "a signal's post that raises reaches its asker, and the role's owner lives on" do
+    owner = GenServer.whereis(RuntimeService)
+    post = fn _id, _name -> raise "the signal route could not be reached" end
+
+    assert_raise RuntimeError, "the signal route could not be reached", fn ->
+      RuntimeService.signal_runner!("runner_9", "STOP", post)
+    end
+
+    assert GenServer.whereis(RuntimeService) == owner
+    assert is_list(RuntimeService.runners())
+  end
+
+  # Each request is a process of its own, as the control's route answers
+  # beside the test that asked it: it outlives the test that started it.
+  # The STOP's request is held just before it is answered until the test
+  # releases it.
+  test "stop_runner!'s CONT, registered before the STOP and asked while its request is held, is asked after it" do
     {:ok, record} = Agent.start_link(fn -> [] end)
     test = self()
-    read = fn -> RuntimeService.decoded("runners", 200, listed(4242)) end
 
-    kill = fn args ->
-      command =
+    post = fn id, name ->
+      request =
         spawn(fn ->
-          if hd(args) == "-STOP", do: receive(do: (:deliver -> :ok))
-          Agent.update(record, &(&1 ++ [args]))
+          if name == "STOP", do: receive(do: (:deliver -> :ok))
+          Agent.update(record, &(&1 ++ [{id, name}]))
         end)
 
-      if hd(args) == "-STOP", do: send(test, {:stop_command, command})
-      ref = Process.monitor(command)
+      if name == "STOP", do: send(test, {:stop_request, request})
+      ref = Process.monitor(request)
 
       receive do
-        {:DOWN, ^ref, :process, _, _} -> {"", 0}
+        {:DOWN, ^ref, :process, _, _} -> true
       end
     end
 
@@ -136,27 +154,63 @@ defmodule Cyfr.Test.RuntimeServiceTest do
       send(test, {:on_exit, restore})
     end
 
-    stopping =
-      spawn(fn -> RuntimeService.stop_runner!("runner_9", read, kill, 5_000, on_exit) end)
+    stopping = spawn(fn -> RuntimeService.stop_runner!("runner_9", post, on_exit) end)
 
     assert_receive {:on_exit, restore}, 5_000
-    assert_receive {:stop_command, command}, 5_000
+    assert_receive {:stop_request, request}, 5_000
 
-    # The test is ended while the STOP's command is outstanding, and its
-    # teardown asks for the CONT, before the STOP is delivered.
+    # The test is ended while the STOP's request is outstanding, and its
+    # teardown asks for the CONT, before the STOP is answered.
     Process.exit(stopping, :kill)
     continuing = Task.async(restore)
     owner = GenServer.whereis(RuntimeService)
 
     wait_until(fn ->
-      ["-CONT", "4242"] in Agent.get(record, & &1) or
-        Enum.any?(queued(owner), &match?({:"$gen_call", _, {:signal, _, ["-CONT", "4242"]}}, &1))
+      {"runner_9", "CONT"} in Agent.get(record, & &1) or
+        Enum.any?(queued(owner), &match?({:"$gen_call", _, {:signal, _, "runner_9", "CONT"}}, &1))
     end)
 
-    send(command, :deliver)
+    send(request, :deliver)
     Task.await(continuing, 10_000)
 
-    assert Agent.get(record, & &1) == [:cont_registered, ["-STOP", "4242"], ["-CONT", "4242"]]
+    assert Agent.get(record, & &1) == [
+             :cont_registered,
+             {"runner_9", "STOP"},
+             {"runner_9", "CONT"}
+           ]
+  end
+
+  # The role's own runner, ended through the route: once its process has
+  # ended, the role sends it nothing, a signal asked of it says so, and the
+  # CONT registered for a test's end does nothing.
+  test "a runner whose process has ended is sent nothing, and its CONT at a test's end does nothing" do
+    wait_until(fn ->
+      Enum.any?(RuntimeService.runners(), &(&1.state == :fresh and is_integer(&1.pid)))
+    end)
+
+    [%{id: id} | _] =
+      for %{state: :fresh, pid: pid} = r <- RuntimeService.runners(), is_integer(pid), do: r
+
+    test = self()
+
+    :ok =
+      RuntimeService.stop_runner!(id, RuntimeService.poster(), &send(test, {:on_exit, &1}))
+
+    assert_received {:on_exit, restore}
+    assert :ok = RuntimeService.signal_runner!(id, "KILL")
+
+    # Listed with no pid from the moment its end is heard, until the pool
+    # lets it go.
+    wait_until(fn ->
+      not Enum.any?(RuntimeService.runners(), &(&1.id == id and is_integer(&1.pid)))
+    end)
+
+    # The CONT registered for the test's end is sent nothing.
+    assert restore.() == false
+
+    assert_raise RuntimeError,
+                 "runner #{id} was not sent STOP: the runtime role runs no process of it",
+                 fn -> RuntimeService.signal_runner!(id, "STOP") end
   end
 
   test "a line the role logs reaches this VM's log at its level" do
@@ -176,11 +230,21 @@ defmodule Cyfr.Test.RuntimeServiceTest do
   test "a restart leaves no runner's home outside this VM's temp folder" do
     wait_until(fn -> Enum.any?(RuntimeService.runners(), &is_integer(&1.pid)) end)
 
-    homes =
-      for %{pid: pid} <- RuntimeService.runners(),
-          is_integer(pid),
+    # The control lists a runner's pid only while its process runs, so a
+    # home is kept only where the same runner lists the same pid after it
+    # was read: the process read was that runner's, not one given its pid
+    # since. A runner that ended in between lists none, and is left out.
+    listed = fn ->
+      for %{id: id, pid: pid} <- RuntimeService.runners(), is_integer(pid), do: {id, pid}
+    end
+
+    read =
+      for {id, pid} <- listed.(),
           {:ok, home} <- [File.read_link("/proc/#{pid}/cwd")],
-          do: home
+          do: {id, pid, home}
+
+    still = listed.()
+    homes = for {id, pid, home} <- read, {id, pid} in still, do: home
 
     assert homes != []
     RuntimeService.restart!()
@@ -259,15 +323,6 @@ defmodule Cyfr.Test.RuntimeServiceTest do
           }
         ]
       })
-
-  defp recording_kill do
-    test = self()
-
-    fn args ->
-      send(test, {:kill, args})
-      {"", 0}
-    end
-  end
 
   defp value(%{"route" => "runners", "value" => runners}) do
     for r <- runners do

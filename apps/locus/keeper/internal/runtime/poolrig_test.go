@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -324,6 +325,14 @@ func (k *poolKeeper) refused() int {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return k.refusals
+}
+
+// Pid and Signal are the direct launcher's: the control reads and signals
+// the runners' processes through them (processes).
+func (k *poolKeeper) Pid(runner string) int { return k.inner.Pid(runner) }
+
+func (k *poolKeeper) Signal(runner string, sig syscall.Signal) bool {
+	return k.inner.Signal(runner, sig)
 }
 
 func (k *poolKeeper) set(f func(k *poolKeeper)) {

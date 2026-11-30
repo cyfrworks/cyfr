@@ -18,6 +18,8 @@
 //
 // Kill also signals the leader by its own pid, which is its own while it is
 // unreaped, so a leader that moved itself out of its group is still ended.
+// Signal sends one signal to the leader alone, and Live reads its pid, each
+// only until the waiter has heard the leader's exit.
 //
 // Once the leader has exited, each stream of the child's that the launcher
 // reads (Stream) is read for at most PipeBound of waiting in all: bytes
@@ -168,6 +170,30 @@ func (c *Child) killLocked() {
 	}
 	_ = kill(c.pid, syscall.SIGKILL)
 	c.signalLocked(syscall.SIGKILL)
+}
+
+// Signal sends sig to the leader by its own pid while the leader has not
+// exited, under the lock its waiter takes before the reap, and answers
+// whether it was sent: once the waiter has heard the exit, the pid is about
+// to be given back to the kernel, and nothing is sent to it.
+func (c *Child) Signal(sig syscall.Signal) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.exited || c.reaped || c.pid < 2 {
+		return false
+	}
+	return kill(c.pid, sig) == nil
+}
+
+// Live is the leader's pid while it has not exited, and 0 from the moment
+// its waiter hears the exit, which is before the reap, under the same lock.
+func (c *Child) Live() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.exited || c.reaped {
+		return 0
+	}
+	return c.pid
 }
 
 // Term asks the child's group to end, and kills it once grace has passed

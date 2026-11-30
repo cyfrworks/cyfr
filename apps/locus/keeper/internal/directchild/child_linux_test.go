@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"sync"
 	"syscall"
@@ -436,4 +437,37 @@ func TestAChildsStreamsAreFilesOrNone(t *testing.T) {
 	if _, err := Start(cmd); err == nil {
 		t.Fatal("a child whose output is a buffer was started")
 	}
+}
+
+// A signal reaches the leader alone, by its pid, while it runs, and Live
+// lists that pid; from the moment the waiter has heard the leader's exit,
+// which is before its reap and under the same lock, Signal sends nothing
+// and Live lists 0, so neither ever names a pid the reap gave back.
+func TestASignalAndALiveReadReachTheLeaderOnlyWhileItRuns(t *testing.T) {
+	r := recording(t)
+	c := started(t, "exec sleep 600")
+	if got := c.Live(); got != c.Pid() {
+		t.Fatalf("a running child lists pid %d, not its leader's %d", got, c.Pid())
+	}
+	for _, sig := range []syscall.Signal{syscall.SIGSTOP, syscall.SIGCONT} {
+		if !c.Signal(sig) {
+			t.Fatalf("signal %d was not sent to a running child", sig)
+		}
+	}
+	if got, want := r.all(), []sent{{c.Pid(), syscall.SIGSTOP, true}, {c.Pid(), syscall.SIGCONT, true}}; !slices.Equal(got, want) {
+		t.Fatalf("the signals sent: %v, want %v", got, want)
+	}
+	c.Kill()
+	reaped(t, c)
+	sentBefore := len(r.all())
+	if c.Signal(syscall.SIGSTOP) {
+		t.Fatal("a signal was sent once the child was reaped")
+	}
+	if got := c.Live(); got != 0 {
+		t.Fatalf("a reaped child lists pid %d", got)
+	}
+	if got := r.all()[sentBefore:]; len(got) != 0 {
+		t.Fatalf("signals sent after the reap: %v", got)
+	}
+	r.noneAfterTheReap(t)
 }

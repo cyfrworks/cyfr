@@ -196,7 +196,7 @@ defmodule Cyfr.WorkerServiceWireTest do
 
     wait_until(fn -> runner_given(id) != nil end, 10_000, "the runner given the run")
     given = runner_given(id)
-    assert given.id in Map.keys(stopped)
+    assert given.id in stopped
     held = row(id).current_attempt
     wait_until(fn -> held in RuntimeService.status().attempts end, 10_000)
     assert %{claimed_by: nil, state: "running"} = attempt_row(ctx, id)
@@ -498,12 +498,12 @@ defmodule Cyfr.WorkerServiceWireTest do
     do: Enum.find(RuntimeService.runners(), &(&1.state == :busy and &1.execution_id == id))
 
   # Every runner waiting for a subtree, stopped as it stands and let go on
-  # when the test ends: its id to its OS process. Every idle runner is
+  # when the test ends: their ids. Every idle runner is
   # ended first: the floor's fresh runner stands only on a free uid, and
   # runners kept for other athanors may hold every one for their idle time.
   # An idle runner holds no subtree, so its end is the pool's alone. The
-  # pool lists an ended runner, with its pid, until it hears of the end, so
-  # the waiting runners are read only once it has released every one.
+  # pool lists an ended runner, idle, until it hears of the end, so the
+  # waiting runners are read only once it has released every one.
   defp stop_waiting_runners! do
     ended =
       for %{id: id, state: :idle} <- RuntimeService.runners() do
@@ -527,7 +527,10 @@ defmodule Cyfr.WorkerServiceWireTest do
           state in [:fresh, :idle] and is_integer(os_pid),
           do: id
 
-    for id <- waiting, into: %{}, do: {id, RuntimeService.stop_runner!(id)}
+    for id <- waiting do
+      :ok = RuntimeService.stop_runner!(id)
+      id
+    end
   end
 
   defp input(fixture), do: Jason.encode!(fixture.input)

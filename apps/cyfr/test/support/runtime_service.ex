@@ -66,6 +66,7 @@ defmodule Cyfr.Test.RuntimeService do
   @control @control_vector |> File.read!() |> Jason.decode!()
   @routes Map.new(@control["routes"], &{&1, @control["prefix"] <> &1})
   @states Map.new(@control["states"], &{&1, String.to_atom(&1)})
+  @signals @control["signals"]
 
   # Bounds of the helper's own, as the in-VM service's test support had
   # them: every busy runner retired, the reports in flight answered, an
@@ -74,15 +75,13 @@ defmodule Cyfr.Test.RuntimeService do
   @reports_ms 70_000
   @end_ms 10_000
   @boot_ms 30_000
-  # A listed runner's pid read: the role learns it from the keeper's
-  # spawned event, which may come after the runner was made busy.
-  @pid_ms 10_000
   # The role's lines kept to say why it ended.
   @kept_lines 40
 
   @typedoc """
   One runner as the role's test control lists it: `pid` is its OS process,
-  `nil` while the role has none for it (the control's 0).
+  `nil` while the role has none for it and from the moment that process's
+  end is heard (the control's 0).
   """
   @type runner :: %{
           id: String.t(),
@@ -214,98 +213,84 @@ defmodule Cyfr.Test.RuntimeService do
   end
 
   @doc """
-  Send runner `id`'s process the signal `name` (as `kill` names it: "STOP",
-  "KILL") once the test control lists the runner with its pid, and answer
-  that pid. Raises naming the runner when no pid
-  is listed within a bound, or when `kill` refuses. `kill` is given no pid
-  but a positive one: 0 or a negative one would signal a process group,
-  this VM's among them.
+  Send runner `id`'s process the signal `name`, one of the control's
+  signals ("STOP", "CONT", "KILL"), through the test control's signal
+  route by the runner's id: the role sends it to the runner's process while
+  that runs, and never to a pid the process's end gave back. Raises naming
+  the runner when the role sent nothing: the runner's process has ended, or
+  the role runs none of it.
   """
-  @spec signal_runner!(String.t(), String.t()) :: pos_integer()
-  def signal_runner!(id, name), do: signal_runner!(id, name, &runners/0, &kill/1, @pid_ms)
+  @spec signal_runner!(String.t(), String.t()) :: :ok
+  def signal_runner!(id, name), do: signal_runner!(id, name, poster())
 
   @doc false
-  # signal_runner!/2 reading the control's runners with `read` and running
-  # `kill` with its arguments, within `bound_ms`.
-  @spec signal_runner!(
-          String.t(),
-          String.t(),
-          (-> [runner()]),
-          ([String.t()] -> {Collectable.t(), non_neg_integer()}),
-          non_neg_integer()
-        ) :: pos_integer()
-  def signal_runner!(id, name, read, kill, bound_ms) when is_binary(id),
-    do: signal!(kill, name, id, runner_pid!(id, read, bound_ms))
+  # signal_runner!/2 asking the control with `post`, the runner's id and the
+  # signal to whether it was sent.
+  @spec signal_runner!(String.t(), String.t(), (String.t(), String.t() -> boolean())) :: :ok
+  def signal_runner!(id, name, post) when is_binary(id) and name in @signals do
+    if signal(post, id, name),
+      do: :ok,
+      else: raise("runner #{id} was not sent #{name}: the runtime role runs no process of it")
+  end
 
   @doc """
   Stop runner `id`'s process until the test's end, as `signal_runner!/2`
-  signals it, and answer its pid. Its CONT is registered with the test's
-  `on_exit` before the STOP is sent, so a test ended anywhere after leaves
-  no runner stopped for the next; a runner ended by then is not an error,
-  and nothing of the CONT's `kill` is asserted.
+  signals it. Its CONT is registered with the test's `on_exit` before the
+  STOP is sent, so a test ended anywhere after leaves no runner stopped for
+  the next. The CONT goes by the runner's id as well: a runner whose
+  process has ended by then is sent nothing, and that is not an error.
   """
-  @spec stop_runner!(String.t()) :: pos_integer()
-  def stop_runner!(id),
-    do: stop_runner!(id, &runners/0, &kill/1, @pid_ms, &ExUnit.Callbacks.on_exit/1)
+  @spec stop_runner!(String.t()) :: :ok
+  def stop_runner!(id), do: stop_runner!(id, poster(), &ExUnit.Callbacks.on_exit/1)
 
   @doc false
-  # stop_runner!/1 as signal_runner!/5, registering its CONT with `on_exit`.
+  # stop_runner!/1 as signal_runner!/3, registering its CONT with `on_exit`.
   @spec stop_runner!(
           String.t(),
-          (-> [runner()]),
-          ([String.t()] -> {Collectable.t(), non_neg_integer()}),
-          non_neg_integer(),
+          (String.t(), String.t() -> boolean()),
           ((-> term()) -> term())
-        ) :: pos_integer()
-  def stop_runner!(id, read, kill, bound_ms, on_exit) when is_binary(id) do
-    os_pid = runner_pid!(id, read, bound_ms)
-    on_exit.(fn -> signal(kill, "CONT", os_pid) end)
-    signal!(kill, "STOP", id, os_pid)
+        ) :: :ok
+  def stop_runner!(id, post, on_exit) when is_binary(id) do
+    on_exit.(fn -> signal(post, id, "CONT") end)
+    signal_runner!(id, "STOP", post)
   end
 
-  # Runner id's pid once the control lists one, within bound_ms; signals
-  # nothing.
-  defp runner_pid!(id, read, bound_ms),
-    do: pid_of!(id, read, System.monotonic_time(:millisecond) + bound_ms, bound_ms)
-
-  defp pid_of!(id, read, deadline, bound_ms) do
-    case Enum.find(read.(), &(&1.id == id)) do
-      %{pid: os_pid} when is_integer(os_pid) and os_pid > 0 ->
-        os_pid
-
-      listed ->
-        if System.monotonic_time(:millisecond) >= deadline do
-          raise "runner #{id} had no pid within #{bound_ms} ms: the test control listed #{inspect(listed)}"
-        end
-
-        # sleep-ok: a bounded poll of the test control for the runner's pid
-        Process.sleep(10)
-        pid_of!(id, read, deadline, bound_ms)
+  # Every signal is asked of the role by its owner, one at a time in the
+  # order asked: a CONT asked while a STOP's request is outstanding is asked
+  # once that request has been answered, whatever became of the test that
+  # asked for the STOP. A request that never ends raises the asker's call
+  # timeout, and the owner still asks nothing out of order. A request that
+  # fails is raised here, in the asker: the owner hands it back and lives
+  # on, and with it the role, for every later test.
+  defp signal(post, id, name) do
+    case GenServer.call(__MODULE__, {:signal, post, id, name}, call_ms()) do
+      {:ok, sent} -> sent
+      {:raised, kind, reason, stacktrace} -> :erlang.raise(kind, reason, stacktrace)
     end
   end
 
-  defp signal!(kill, name, id, os_pid) do
-    case signal(kill, name, os_pid) do
-      {_, 0} -> os_pid
-      {out, status} -> raise "kill -#{name} #{os_pid} of runner #{id} exited #{status}: #{out}"
-    end
+  @doc false
+  # The control's signal route at the role's address, read now by the
+  # caller since the owner that runs the post answers it: asked to send
+  # runner `id` the signal `name`, whether it was sent. A role not
+  # listening, as while a test starts it again, runs no process of the
+  # runner. Every boot takes its first's port, so the address holds for a
+  # CONT at a test's end.
+  @spec poster() :: (String.t(), String.t() -> boolean())
+  def poster do
+    base = url()
+    fn id, name -> post_signal(base, id, name) end
   end
 
-  # Every signal's command is run by the role's owner, one at a time in the
-  # order asked: a CONT asked while a STOP's command is outstanding is sent
-  # after that command has ended, whatever became of the test that asked
-  # for the STOP. A command that never ends raises the asker's call
-  # timeout, and the owner still sends nothing out of order.
-  defp signal(kill, name, os_pid) when is_integer(os_pid) and os_pid > 0,
-    do:
-      GenServer.call(
-        __MODULE__,
-        {:signal, kill, ["-" <> name, Integer.to_string(os_pid)]},
-        call_ms()
-      )
+  defp post_signal(base, id, name) do
+    body = Jason.encode!(%{"runner" => id, "signal" => name})
 
-  # `kill` reads nothing from the environment, so it inherits none of it.
-  defp kill(args), do: System.cmd("kill", args, env: bare_env(), stderr_to_stdout: true)
+    case post_role(base, Map.fetch!(@routes, "signal"), [], body, @end_ms) do
+      {:ok, {200, answer}} -> decoded("signal", 200, answer)
+      {:error, :unreachable} -> false
+      {:ok, other} -> raise "the runtime role answered signal #{inspect(other)}"
+    end
+  end
 
   @doc """
   Restart the role and its runners: the role ended and another started on
@@ -347,6 +332,7 @@ defmodule Cyfr.Test.RuntimeService do
 
     {:ok, {status, answer}} =
       post_role(
+        url(),
         WorkerWire.worker_route(callback),
         [{WorkerWire.auth_header(), header}],
         body,
@@ -413,6 +399,7 @@ defmodule Cyfr.Test.RuntimeService do
   end
 
   defp value("await_reports", true), do: true
+  defp value("signal", sent) when is_boolean(sent), do: sent
 
   # One runner of the answer, its five members and no other.
   defp runner(runner) do
@@ -452,7 +439,8 @@ defmodule Cyfr.Test.RuntimeService do
 
   # A control's answer, or unreachable where the role is not listening, as
   # while a test starts it again.
-  defp control(route, bound_ms), do: post_role(Map.fetch!(@routes, route), [], "", bound_ms)
+  defp control(route, bound_ms),
+    do: post_role(url(), Map.fetch!(@routes, route), [], "", bound_ms)
 
   # Every request the helper makes of the role goes by Finch, on Req's own
   # pool, and never through Req: a test may set this VM's Req defaults (a
@@ -460,8 +448,8 @@ defmodule Cyfr.Test.RuntimeService do
   # none of the helper's requests may take them. Answers the status and
   # body, or unreachable where the role is not listening, as while a test
   # starts it again.
-  defp post_role(path, headers, body, bound_ms) do
-    request = Finch.build(:post, url() <> path, headers, body)
+  defp post_role(base, path, headers, body, bound_ms) do
+    request = Finch.build(:post, base <> path, headers, body)
 
     case Finch.request(request, Req.Finch, receive_timeout: bound_ms) do
       {:ok, %Finch.Response{status: status, body: answer}} ->
@@ -508,7 +496,12 @@ defmodule Cyfr.Test.RuntimeService do
   def handle_call(:restart, _from, state), do: again(state)
   def handle_call(:lines, _from, state), do: {:reply, :queue.to_list(state.lines), state}
   def handle_call(:os_pid, _from, state), do: {:reply, state.os_pid, state}
-  def handle_call({:signal, kill, args}, _from, state), do: {:reply, kill.(args), state}
+
+  def handle_call({:signal, post, id, name}, _from, state) do
+    {:reply, {:ok, post.(id, name)}, state}
+  catch
+    kind, reason -> {:reply, {:raised, kind, reason, __STACKTRACE__}, state}
+  end
 
   @impl true
   def handle_info({os, {:data, data}}, %{os: os} = state), do: {:noreply, read(state, data)}
