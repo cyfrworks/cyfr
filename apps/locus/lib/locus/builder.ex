@@ -350,7 +350,7 @@ defmodule Locus.Builder do
       rust: %{
         available: toolchain_available?(:rust),
         command: "cargo",
-        description: "Rust -> WebAssembly reagent (cargo)"
+        description: "Rust -> WASM Component Model (cargo)"
       },
       javascript: %{
         available: toolchain_available?(:javascript),
