@@ -10,8 +10,11 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -33,64 +36,107 @@ var sentinels = map[string][]string{
 // package-level variable is exported by none of them but the sentinels:
 // another package could assign or append to one and so widen a check that
 // reads it (a kind appended to the keeper's kinds made EncodeRefusal write
-// a no_memory line Prima refuses). And no exported function or method
-// returns a package-level slice, map or pointer as it is, which a caller
-// could change in place: a value read outside its package is a constant
-// or a fresh copy.
-func TestNoCheckReadsAVariableAnotherPackageCanAssign(t *testing.T) {
-	imports := importer.ForCompiler(token.NewFileSet(), "source", nil)
+// a no_memory line Prima refuses). That rule is one of syntax, so it reads
+// every non-test Go file of each package's folder, whatever its build
+// constraints.
+func TestNoCheckPackageExportsAVariableButItsSentinels(t *testing.T) {
 	for _, dir := range checkPackages {
-		fset := token.NewFileSet()
-		var files []*ast.File
-		// The files this build compiles, its constraints applied.
-		built, err := build.Default.ImportDir(dir, 0)
+		entries, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range built.GoFiles {
-			file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.SkipObjectResolution)
+		seen := map[string]bool{}
+		for _, e := range entries {
+			name := e.Name()
+			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, name), nil, parser.SkipObjectResolution)
 			if err != nil {
 				t.Fatal(err)
 			}
-			files = append(files, file)
-		}
-		info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
-		pkg, err := (&types.Config{Importer: imports}).Check(dir, fset, files, info)
-		if err != nil {
-			t.Fatalf("%s does not type-check: %v", dir, err)
-		}
-
-		var exported []string
-		for _, name := range pkg.Scope().Names() {
-			if v, ok := pkg.Scope().Lookup(name).(*types.Var); ok && v.Exported() {
-				exported = append(exported, name)
+			for _, decl := range file.Decls {
+				if gen, ok := decl.(*ast.GenDecl); ok && gen.Tok == token.VAR {
+					for _, spec := range gen.Specs {
+						for _, id := range spec.(*ast.ValueSpec).Names {
+							if id.IsExported() {
+								seen[id.Name] = true
+							}
+						}
+					}
+				}
 			}
 		}
+		exported := slices.Sorted(maps.Keys(seen))
 		if allowed := sentinels[dir]; !slices.Equal(exported, allowed) {
 			t.Errorf("%s exports the variables %q; only its sentinel errors %q may be", dir, exported, allowed)
 		}
+	}
+}
 
-		for _, file := range files {
-			for _, decl := range file.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || !fn.Name.IsExported() || fn.Body == nil {
-					continue
+// buildTags are the builds the packages are compiled in: the default and
+// the directlaunch one the keeper's launch tests use.
+var buildTags = [][]string{nil, {"directlaunch"}}
+
+// No exported function or method of these packages returns a
+// package-level slice, map or pointer as it is, which a caller could
+// change in place. Types decide what a variable is, so each package is
+// type-checked in each of buildTags.
+//
+// What it holds: a return of the variable itself, its address, or a slice
+// of it (an array's too). What it does not: a struct returned by value
+// that shares a slice, a field selector, an unexported helper's return or
+// a local alias of the variable. None of those exists in these packages
+// today, and no analysis is built for them.
+func TestNoCheckPackageHandsOutAPackageValueUncopied(t *testing.T) {
+	saved := build.Default.BuildTags
+	t.Cleanup(func() { build.Default.BuildTags = saved })
+	for _, tags := range buildTags {
+		// The source importer reads build.Default, so the dependencies are
+		// built with the same tags.
+		build.Default.BuildTags = tags
+		imports := importer.ForCompiler(token.NewFileSet(), "source", nil)
+		for _, dir := range checkPackages {
+			fset := token.NewFileSet()
+			var files []*ast.File
+			built, err := build.Default.ImportDir(dir, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range built.GoFiles {
+				file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.SkipObjectResolution)
+				if err != nil {
+					t.Fatal(err)
 				}
-				ast.Inspect(fn.Body, func(n ast.Node) bool {
-					if _, nested := n.(*ast.FuncLit); nested {
-						return false
+				files = append(files, file)
+			}
+			info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
+			pkg, err := (&types.Config{Importer: imports}).Check(dir, fset, files, info)
+			if err != nil {
+				t.Fatalf("%s %v does not type-check: %v", dir, tags, err)
+			}
+			for _, file := range files {
+				for _, decl := range file.Decls {
+					fn, ok := decl.(*ast.FuncDecl)
+					if !ok || !fn.Name.IsExported() || fn.Body == nil {
+						continue
 					}
-					ret, ok := n.(*ast.ReturnStmt)
-					if !ok {
-						return true
-					}
-					for _, result := range ret.Results {
-						if v := handedOut(info, pkg, result); v != nil {
-							t.Errorf("%s: %s returns the package's %s %s uncopied", fset.Position(ret.Pos()), fn.Name.Name, kindOf(v.Type()), v.Name())
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						if _, nested := n.(*ast.FuncLit); nested {
+							return false
 						}
-					}
-					return true
-				})
+						ret, ok := n.(*ast.ReturnStmt)
+						if !ok {
+							return true
+						}
+						for _, result := range ret.Results {
+							if v := handedOut(info, pkg, result); v != nil {
+								t.Errorf("%s %v: %s returns the package's %s %s uncopied", fset.Position(ret.Pos()), tags, fn.Name.Name, kindOf(v.Type()), v.Name())
+							}
+						}
+						return true
+					})
+				}
 			}
 		}
 	}
