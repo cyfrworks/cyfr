@@ -88,7 +88,7 @@ class Keeper(unittest.TestCase):
         self.assertEqual(memory.keeper_group(FakeStack(answer(0, "4096\n8192\n"))), {"peak": 4096, "current": 8192})
 
 
-class ReleaseIdentity(unittest.TestCase):
+class RoleIdentity(unittest.TestCase):
     def test_no_service_vm_fails_the_identity(self):
         with self.assertRaises(SystemExit):
             memory.role_identity(FakeStack(answer(0, ""), role=None))
@@ -155,6 +155,14 @@ class ReadGroup(unittest.TestCase):
 
     def test_the_group_that_was_read_is_the_control(self):
         self.assertEqual(self.group(0)["events"], {"oom": 0, "oom_kill": 0})
+
+
+
+class Guests(unittest.TestCase):
+    def test_hog_wat_and_hog_wasm_are_the_sources_the_recorded_digests_name(self):
+        # The suite's own check before any stack starts: a source changed
+        # without HOG_DIGESTS following stops the suite there.
+        memory.prerequisites()
 
 
 if __name__ == "__main__":
