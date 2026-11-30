@@ -5,7 +5,7 @@ defmodule Prima.ComponentFeatures do
   @moduledoc """
   The WebAssembly features a component may not use, and the check that
   refuses one that does. Every component is validated with them turned
-  off before it is stored as runnable (`Prima.Wasm.validate/1,2`, which
+  off before it is stored as runnable (`Prima.Wasm.validate/1`, which
   the registry's publish and registration and both builders call), by
   the pinned `wasm-tools` (`scripts/wasm-tools.sh`), and again when the
   runner compiles one (`apps/locus/runner`, its `engine` module): its
