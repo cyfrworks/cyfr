@@ -480,8 +480,8 @@ defmodule Cyfr.AdmissionOriginTest do
       # Each run's caller is the tincture its frame or page shows, nearer
       # than the person behind the frame.
       assert Enum.sort(rows) == [
-               {"interactive", "t:local.origin-public"},
-               {"interactive", "t:local.origin-run"}
+               {"interactive", "tincture:local.origin-public"},
+               {"interactive", "tincture:local.origin-run"}
              ]
     end
   end
@@ -494,7 +494,7 @@ defmodule Cyfr.AdmissionOriginTest do
       {:ok, key} =
         Sanctum.TestContext.create_key(source, %{
           name: "caller-#{System.unique_integer([:positive])}",
-          scope: ["execute", "component_read", "storage_read"]
+          scope: ["execute", "entry_read", "storage_read"]
         })
 
       runnable!(source, for(_ <- 1..4, do: %{"ran" => true}))
@@ -565,7 +565,7 @@ defmodule Cyfr.AdmissionOriginTest do
           )
         )
 
-      assert callers == ["t:local.#{name}", "t:local.#{name}"]
+      assert callers == ["tincture:local.#{name}", "tincture:local.#{name}"]
     end
 
     test "a webhook whose body names a caller records its own webhook" do
@@ -631,7 +631,7 @@ defmodule Cyfr.AdmissionOriginTest do
       {:ok, key} =
         Sanctum.TestContext.create_key(source, %{
           name: "caller-#{System.unique_integer([:positive])}",
-          scope: ["execute", "component_read", "storage_read"]
+          scope: ["execute", "entry_read", "storage_read"]
         })
 
       keyed = api!(key.api_key)
@@ -659,7 +659,7 @@ defmodule Cyfr.AdmissionOriginTest do
 
       # The run's context still carries the key (`Sanctum.build_tincture_context/2`);
       # the tincture is nearer.
-      assert caller(id) == "t:local.caller-key"
+      assert caller(id) == "tincture:local.caller-key"
     end
   end
 
