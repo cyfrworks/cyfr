@@ -66,7 +66,6 @@ defmodule Opus.Providers.TinctureTest do
                  recovery: nil,
                  permission: nil,
                  scope: nil,
-                 host: nil,
                  resource_schemes: []
                } = op
 
