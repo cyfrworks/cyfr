@@ -57,6 +57,24 @@ func standInAt(t *testing.T, dir string, acct Account) *standIn {
 	return s
 }
 
+// forgotten waits until the keeper holds no spawn: it sends a retired
+// spawn's released as it forgets it.
+func (ck *clientKeeper) forgotten(t *testing.T) {
+	t.Helper()
+	for until := time.Now().Add(30 * time.Second); ; {
+		ck.s.mu.Lock()
+		n := len(ck.s.spawns)
+		ck.s.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		if time.Now().After(until) {
+			t.Fatal("the keeper still holds a spawn")
+		}
+		time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded poll of the keeper's spawns
+	}
+}
+
 // handOn waits for the relay to have ended, its whole connection held, and
 // gives what it carried to the client's own socket.
 func (s *standIn) handOn(t *testing.T) {
@@ -80,8 +98,11 @@ func (s *standIn) handOn(t *testing.T) {
 // A spawn so short that its relay has ended, and the keeper has reported
 // it released, before the client's handshake of the relay's connection:
 // the test holds the connection at a stand-in until the owner has heard
-// the keeper's exit and, within a moment, its release, then hands it on.
-// What the relay carried reaches the owner before the release.
+// the keeper's exit and the keeper has forgotten the spawn, sending its
+// release, then hands it on. What the relay carried reaches the owner
+// before the release. The one window the test rests on is the 500 ms it
+// gives the keeper's released to reach the client's reader once sent: a
+// line slower than that would let it pass without the client's wait.
 func TestARelayAttachedAfterItsReleaseStillDeliversItsOutput(t *testing.T) {
 	ck := newClientKeeper(t, false)
 	stand := standInAt(t, filepath.Join(filepath.Dir(ck.homes), "client"), ck.c.role.account)
@@ -90,9 +111,10 @@ func TestARelayAttachedAfterItsReleaseStillDeliversItsOutput(t *testing.T) {
 	for len(kinds) == 0 || kinds[len(kinds)-1] != evExited {
 		kinds = append(kinds, hear(t, sp).Kind)
 	}
-	// The keeper's released follows its exit at once: the relay has
-	// ended. The client's handshake of it comes only after.
-	if e, quiet := silent(sp, 2*time.Second); !quiet {
+	// The keeper's released follows its exit once the relay has ended and
+	// the spawn is retired. The client's handshake of it comes only after.
+	ck.forgotten(t)
+	if e, quiet := silent(sp, 500*time.Millisecond); !quiet {
 		kinds = append(kinds, e.Kind)
 	}
 	stand.handOn(t)
@@ -126,7 +148,7 @@ func (l *handleLog) String() string {
 
 // A runner that dies at boot faster than the role's handshake of its
 // relay, as the previous test's spawn does: the runtime's handle logs its
-// last lines, then tells its release.
+// last lines, then tells its release. It rests on the same 500 ms window.
 func TestARunnerThatDiesBeforeItsHandshakeHasItsLastLinesLogged(t *testing.T) {
 	ck := newClientKeeper(t, false)
 	stand := standInAt(t, filepath.Join(filepath.Dir(ck.homes), "client"), ck.c.role.account)
@@ -152,7 +174,8 @@ func TestARunnerThatDiesBeforeItsHandshakeHasItsLastLinesLogged(t *testing.T) {
 	if !until(runtime.RunnerExited, 30*time.Second) {
 		t.Fatalf("the runner's exit was not told: %s", log)
 	}
-	released := until(runtime.RunnerReleased, 2*time.Second)
+	ck.forgotten(t)
+	released := until(runtime.RunnerReleased, 500*time.Millisecond)
 	stand.handOn(t)
 	if !released && !until(runtime.RunnerReleased, 30*time.Second) {
 		t.Fatalf("the runner's release was not told: %s", log)
