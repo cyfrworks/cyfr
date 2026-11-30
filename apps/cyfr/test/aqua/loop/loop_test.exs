@@ -255,12 +255,13 @@ defmodule Aqua.LoopTest do
     assert {root, spec.call_id} == {"call_turn_root_admission", "call_turn_root_admission"}
   end
 
-  test "a turn has no time limit of its own: one whose active time is past its agent's consented time still starts its next round",
+  test "a turn past its agent's consented time starts its next round",
        %{ctx: ctx, thread: thread} do
     turn = accept!(ctx, thread, "take your time")
 
-    # A day of active time banked, far past the agent's consented three
-    # minutes: the turn's next round still starts.
+    # A turn has no time limit of its own. Its active time is set to a day,
+    # far past the agent's consented three minutes, and its next round
+    # still starts.
     {1, _} =
       Arca.Repo.update_all(from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
         set: [active_ms: 24 * 60 * 60 * 1000]
