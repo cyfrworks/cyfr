@@ -1630,10 +1630,10 @@ fn a_run_keeps_its_latest_eight_redirects_the_oldest_forgotten_first() {
 }
 
 #[test]
-fn the_relays_metadata_refusal_of_a_hop_fails_it_private_ip_blocked_and_is_reported_once() {
+fn the_relays_metadata_refusal_of_a_hop_refuses_it_private_ip_blocked_and_is_reported_once() {
     // The relay's connection, not the runner, refuses a metadata address
-    // however CYFR pinned it, and ends the fetch the runner sent with its
-    // code.
+    // however CYFR pinned it, before it connects, and ends the fetch the
+    // runner sent with its code.
     let latest = at("/latest");
     let mut service = Service::start();
     let job = in_turn(vec![get(&latest), get(&latest)]);

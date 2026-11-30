@@ -16,7 +16,7 @@ runner starts.
 - `bound`: in a service whose pool's work is twice a runner's least
   (`WORK`, through the reserve compose reads), every runner runs in such a
   group, bounded at the least.
-  - The least holds what it is sized for (C4 of docs/plans/reagents.md).
+  - The least holds what it is sized for (Prima.LocusPool's least).
     The test reagent (tests/wasm/probe) fills its linear memory to the
     platform's ceiling (`Prima.Limits.Ceiling`'s `max_memory_bytes`, which
     its node consents), every page touched and one page more refused, and
