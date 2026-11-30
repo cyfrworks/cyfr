@@ -171,7 +171,9 @@ defmodule Sanctum.Consent.Commit do
 
   @doc """
   Recompute live, answer the structured preview, mint the commit proof. Two previews of the same decisions over the same world
-  answer the same rows and the same digest.
+  answer the same rows and the same digest. A head whose policy fails its
+  digest or does not parse refuses it `{:corrupt, {:profile, profile_id}}`,
+  as it refuses plan.
   """
   @spec preview(Context.t(), decisions()) ::
           {:ok, Sanctum.Consent.preview()} | {:error, term()}
@@ -208,7 +210,9 @@ defmodule Sanctum.Consent.Commit do
     * `:commit_digest` — what the operator saw and approved
     * `:expected_consent_revision` — the revision plan reported
 
-  `opts[:key_capability]` carries a scoped key's consent capability.
+  `opts[:key_capability]` carries a scoped key's consent capability. A
+  head whose policy fails its digest or does not parse refuses it
+  `{:corrupt, {:profile, profile_id}}`, as it refuses plan and preview.
   """
   @spec commit(Context.t(), map(), keyword()) :: {:ok, map()} | {:error, term()}
   def commit(%Context{} = ctx, params, opts \\ []) do
@@ -2209,13 +2213,29 @@ defmodule Sanctum.Consent.Commit do
     end
   end
 
+  # The head's policy is read as plan reads it
+  # (`Sanctum.Consent.Loader.head_blob/1`): one whose bytes fail their
+  # digest or do not parse is the damaged profile it is, never a head a
+  # preview, a commit or a grant revises.
   defp head_refs(ctx, profile_id, expected) do
     case Arca.ConsentStorage.head_consent(Context.actor(ctx), profile_id) do
-      {:ok, %{revision: ^expected, vault_refs: refs}} -> {:ok, refs}
-      {:ok, %{revision: actual}} -> conflict(:race, expected, actual)
-      {:error, :no_head} when expected == 0 -> {:ok, []}
-      {:error, :no_head} -> conflict(:race, expected, 0)
-      {:error, reason} -> {:error, reason}
+      {:ok, %{revision: ^expected, vault_refs: refs} = head} ->
+        case Sanctum.Consent.Loader.head_blob(head) do
+          {:ok, _blob} -> {:ok, refs}
+          {:error, _damaged} -> {:error, {:corrupt, {:profile, profile_id}}}
+        end
+
+      {:ok, %{revision: actual}} ->
+        conflict(:race, expected, actual)
+
+      {:error, :no_head} when expected == 0 ->
+        {:ok, []}
+
+      {:error, :no_head} ->
+        conflict(:race, expected, 0)
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

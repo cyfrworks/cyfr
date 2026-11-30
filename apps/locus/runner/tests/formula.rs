@@ -1003,6 +1003,9 @@ fn a_task_is_awaited_polled_and_cancelled_and_one_given_up_on_is_stopped() {
             json!({"task_ids": ["task_3", "task_3", "task_7", 7]}),
         ),
     ]);
+    // The assignment is the test's own: a 500 ms node under the job's 30 s
+    // run, which CYFR never issues (a run's time is its node's), so the
+    // await's own bound answers before the run's ends.
     job = job.bound(json!({"max_concurrent_tasks": 4, "timeout": "500ms"}));
     job.intercepted = vec!["execution.run".to_owned()];
     let first = spin(&job, 60_000);
@@ -1177,6 +1180,9 @@ fn an_await_all_past_its_deadline_answers_a_running_task_timed_out_and_the_ended
             json!({"task_ids": ["task_1", "task_2", "task_3"]}),
         ),
     ]);
+    // The assignment is the test's own: a 500 ms node under the job's 30 s
+    // run, which CYFR never issues (a run's time is its node's), so the
+    // await's own bound answers before the run's ends.
     job = job.bound(json!({"max_concurrent_tasks": 4, "timeout": "500ms"}));
     job.intercepted = vec!["execution.run".to_owned()];
     let spinner = spin(&job, 60_000);
@@ -1440,6 +1446,9 @@ fn an_await_any_over_several_tasks_none_of_which_ends_in_time_answers_all_timed_
             json!({"task_ids": ["task_2", "task_1", "task_2"]}),
         ),
     ]);
+    // The assignment is the test's own: a 500 ms node under the job's 30 s
+    // run, which CYFR never issues (a run's time is its node's), so the
+    // await's own bound answers before the run's ends.
     job = job.bound(json!({"max_concurrent_tasks": 4, "timeout": "500ms"}));
     job.intercepted = vec!["execution.run".to_owned()];
     service.assign(
