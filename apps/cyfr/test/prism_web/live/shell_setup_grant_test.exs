@@ -33,9 +33,9 @@ defmodule PrismWeb.ShellSetupGrantTest do
     # closure step.
     foo = Path.join([seed, "entries", "local", "r", "foo", "1.0.0"])
     File.mkdir_p!(foo)
-    File.write!(Path.join(foo, "reagent.wasm"), Cyfr.Test.Guests.wasm())
+    File.write!(Path.join(foo, "reagent.wasm"), Cyfr.Test.Guests.wasm(:reagent))
 
-    for {segments, bytes} <- Cyfr.Test.Guests.wit_files() do
+    for {segments, bytes} <- Cyfr.Test.Guests.unit_files(:reagent) do
       path = Path.join([foo | segments])
       File.mkdir_p!(Path.dirname(path))
       File.write!(path, bytes)

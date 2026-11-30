@@ -2890,14 +2890,14 @@ defmodule PrismWeb.ShellCanvasTest do
       {:ok, _} =
         Compendium.Registry.publish_bytes(
           ctx,
-          Cyfr.Test.Guests.wasm(),
+          Cyfr.Test.Guests.wasm(:reagent),
           %{
             name: name,
             version: "0.1.0",
             description: "A reagent a canvas asks a grant for",
             manifest: Jason.encode!(manifest)
           },
-          unit_files: Cyfr.Test.Guests.wit_files()
+          unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
 
       "r:local.#{name}"

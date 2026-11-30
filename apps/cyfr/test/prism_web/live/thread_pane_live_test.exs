@@ -1479,20 +1479,24 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert announced.() == "Aqua replied."
   end
 
-  # A component in `ctx`'s athanor a turn can ask a grant for.
+  # A reagent in `ctx`'s athanor a turn can ask a grant for.
   defp grantable!(ctx) do
     name = "pane-grant-#{System.unique_integer([:positive])}"
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-        name: name,
-        version: "0.1.0",
-        type: "catalyst",
-        description: "A component a turn asks a grant for",
-        manifest: Jason.encode!(%{})
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{
+          name: name,
+          version: "0.1.0",
+          description: "A reagent a turn asks a grant for",
+          manifest: Jason.encode!(%{})
+        },
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
-    {"catalyst:local.#{name}", "catalyst:local.#{name}:0.1.0"}
+    {"r:local.#{name}", "r:local.#{name}:0.1.0"}
   end
 
   defp consent_required(pane, thread, ref, user_id) do
@@ -1544,7 +1548,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  # An app in `ctx`'s athanor whose own calls carry one credential need,
+  # A reagent in `ctx`'s athanor whose own calls carry one credential need,
   # with an entry of its provider in the vault for the grant to suggest.
   defp needy_app!(ctx) do
     name = "pane-account-#{System.unique_integer([:positive])}"
@@ -1552,7 +1556,6 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     manifest = %{
       "name" => name,
       "version" => "0.1.0",
-      "type" => "catalyst",
       "needs" => %{
         "api_key" => %{
           "type" => "api_key:example.com",
@@ -1566,12 +1569,12 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     }
 
     {:ok, _} =
-      Compendium.Registry.publish_bytes(ctx, Cyfr.Test.Guests.wasm(:catalyst), %{
-        name: name,
-        version: "0.1.0",
-        type: "catalyst",
-        manifest: Jason.encode!(manifest)
-      })
+      Compendium.Registry.publish_bytes(
+        ctx,
+        Cyfr.Test.Guests.wasm(:reagent),
+        %{name: name, version: "0.1.0", manifest: Jason.encode!(manifest)},
+        unit_files: Cyfr.Test.Guests.unit_files(:reagent)
+      )
 
     {:ok, _entry} =
       Sanctum.TestContext.create_vault(ctx, %{
@@ -1583,7 +1586,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         disclose: true
       })
 
-    {"catalyst:local.#{name}", "catalyst:local.#{name}:0.1.0"}
+    {"r:local.#{name}", "r:local.#{name}:0.1.0"}
   end
 
   # The text line of `thread` whose content is `content`: the message a
@@ -1872,32 +1875,22 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       {:ok, _} = Sanctum.TestContext.mark_provisioned(athanor)
       :ok = soul_on_claude!(here)
 
-      {:ok, _} =
-        Compendium.Registry.publish_bytes(here, Cyfr.Test.Guests.wasm(:catalyst), %{
-          name: "claude",
-          version: "0.1.0",
-          type: "catalyst",
-          manifest:
-            Jason.encode!(%{
-              "needs" => %{
-                "api_key" => %{
-                  "type" => "api_key:anthropic.com",
-                  "reason" => "to call the model with your key",
-                  "fields" => ["ANTHROPIC_API_KEY"],
-                  "required" => true,
-                  "hosts" => ["api.anthropic.com"]
-                }
-              },
-              "caps" => %{"egress" => %{"domains" => ["api.anthropic.com"]}}
-            })
-        })
+      brain!(here, %{
+        "api_key" => %{
+          "type" => "api_key:openai.com",
+          "reason" => "to call the model with your key",
+          "fields" => ["OPENAI_API_KEY"],
+          "required" => true,
+          "hosts" => ["api.openai.com"]
+        }
+      })
 
       :ok =
         Sanctum.Test.ConsentFixtures.seed_head!(
           here,
           %{
             id: "prof_soul_claude",
-            source_ref: "catalyst:local.claude",
+            source_ref: "r:local.openai",
             kind: :owner,
             label: "default",
             status: :active
@@ -1909,7 +1902,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
             shape_digest: "sha256:shape",
             commit_digest: "sha256:commit",
             resolved_policy: "{}",
-            activation: %{"catalyst:local.claude" => "sha256:act"},
+            activation: %{"r:local.openai" => "sha256:act"},
             vault_refs: []
           }
         )
@@ -1968,7 +1961,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       crew = Compendium.AquaPath.crew_file("claude")
 
       claude =
-        "---\ntitle: Claude\ncatalyst_ref: catalyst:local.claude\nmodel: claude-sonnet-5-5\n"
+        "---\ntitle: Claude\nbrain_ref: r:local.openai\nmodel: claude-sonnet-5-5\n"
 
       seat =
         &Arca.put(actor, Compendium.AquaPath.soul_file(), "---\ntitle: Aqua\n#{&1}---\n\nsoul\n")
@@ -2015,7 +2008,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         Arca.put(
           Sanctum.Context.actor(here),
           Compendium.AquaPath.soul_file(),
-          "---\ntitle: Aqua\ncatalyst_ref: catalyst:local.claude\nmodel: claude-sonnet-5-5\n" <>
+          "---\ntitle: Aqua\nbrain_ref: r:local.openai\nmodel: claude-sonnet-5-5\n" <>
             "---\n\nsoul\n"
         )
 
@@ -2054,14 +2047,14 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     end
   end
 
-  # On a ready athanor, Aqua on a crew member whose brain is a catalyst
+  # On a ready athanor, Aqua on a crew member whose brain is a model reagent
   # that needs nothing of the person, never granted: the person's grant is
   # all it waits on, given on the Aqua page, never a model to connect.
   test "a model that needs only the grant says so, given on the Aqua page",
        %{conn: conn, athanor: athanor, here: here} do
     {:ok, _} = Sanctum.TestContext.mark_provisioned(athanor)
     :ok = soul_on_claude!(here)
-    Arca.Test.UnitFixtures.chat_catalyst!(here, "claude")
+    brain!(here, %{})
 
     pane = empty_pane(conn, athanor)
 
@@ -2194,8 +2187,34 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     end
   end
 
-  # Aqua seated on a crew member whose brain is the catalyst named
-  # `claude`: Aqua runs on its member's brain.
+  # The chat fixture published as the brain `r:local.openai`, one of
+  # Aqua's fixed list, with `needs` (`Aqua.Models.brains/0`).
+  defp brain!(here, needs) do
+    {:ok, _} =
+      Compendium.Registry.publish_bytes(
+        here,
+        File.read!(Cyfr.Test.ChatFixture.wasm_path()),
+        %{
+          name: "openai",
+          version: "0.1.0",
+          manifest:
+            Jason.encode!(%{
+              "needs" => needs,
+              "caps" => %{
+                "egress" => %{
+                  "domains" => Enum.flat_map(Map.values(needs), &(&1["hosts"] || []))
+                }
+              }
+            })
+        },
+        unit_files: Cyfr.Test.ChatFixture.unit_files()
+      )
+
+    :ok
+  end
+
+  # Aqua seated on a crew member named `claude` whose brain is
+  # `r:local.openai`: Aqua runs on its member's brain.
   defp soul_on_claude!(here) do
     actor = Sanctum.Context.actor(here)
 
@@ -2203,7 +2222,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       Arca.put(
         actor,
         Compendium.AquaPath.crew_file("claude"),
-        "---\ntitle: Claude\ncatalyst_ref: catalyst:local.claude\nmodel: claude-sonnet-5-5\n---\n"
+        "---\ntitle: Claude\nbrain_ref: r:local.openai\nmodel: claude-sonnet-5-5\n---\n"
       )
 
     :ok =
@@ -2451,12 +2470,12 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       model_consent_reads!(conn, athanor, @damaged)
     end
 
-    test "a damaged second profile row of the model's catalyst reads damaged",
+    test "a damaged second profile row of the model's reagent reads damaged",
          %{conn: conn, athanor: athanor, ctx: ctx} do
       :ok =
         Sanctum.Test.ConsentFixtures.seed_profile!(ctx, %{
           id: "prof_claude_twin",
-          source_ref: "catalyst:local.claude",
+          source_ref: "r:local.openai",
           kind: :owner,
           label: "twin",
           status: :active
@@ -2472,7 +2491,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
       # The model's own grant, the one its calls run under, cannot be
       # chosen past the damaged row.
-      assert {:error, refused} = Opus.authority_for(ctx, :default, "catalyst:local.claude")
+      assert {:error, refused} = Opus.authority_for(ctx, :default, "r:local.openai")
       assert {:error, :corrupt} = Aqua.ConsentStatus.classify_refusal(refused)
 
       model_consent_reads!(conn, athanor, @damaged)
@@ -2521,13 +2540,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     {panel, _html} = mount_athanor(conn, "/aqua", athanor)
     assert has_element?(panel, "#aqua-card-aqua span", @model_unread)
     refute has_element?(panel, "#aqua-card-aqua", "not installed here yet")
-    refute has_element?(panel, "#aqua-card-aqua button[phx-click=install_catalyst]")
+    refute has_element?(panel, "#aqua-card-aqua button[phx-click=install_brain]")
     refute has_element?(panel, "#aqua-card-aqua button[phx-click=open_consent]")
   end
 
-  # Runs `inject` each time the gate admits a `component.setup_plan`
-  # call: after the catalyst listing has read and resolved the model, and
-  # before the plan's own read.
+  # Runs `inject` each time the gate admits an `entry.setup_plan` call:
+  # after the brain's release has been read and resolved, and before the
+  # plan's own read.
   defp on_setup_plan!(inject) do
     handler = "pane-setup-plan-#{System.unique_integer([:positive])}"
 
@@ -2536,7 +2555,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         handler,
         [:cyfr, :sanctum, :decision, :admitted],
         fn _event, _measurements, meta, _config ->
-          if meta[:tool] == "component" and meta[:action] == "setup_plan", do: inject.()
+          if meta[:tool] == "entry" and meta[:action] == "setup_plan", do: inject.()
         end,
         nil
       )
@@ -2544,11 +2563,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     on_exit(fn -> :telemetry.detach(handler) end)
   end
 
-  describe "a model whose catalysts or setup cannot be read" do
+  describe "a model whose release or setup cannot be read" do
     # The athanor is connected (`ready_athanor!/2`). A store that cannot give
-    # the athanor's catalysts, or the model's setup plan, leaves whether
+    # the brain's release, or the model's setup plan, leaves whether
     # the model is installed unknown: it is said as such, never as a model
-    # to install or to connect. The outage is the component index left
+    # to install or to connect. The outage is the entry index left
     # behind by an edit (`Arca.StorageProjectionChanges.begin_edit/3`), as
     # `Aqua.ModelsTest` leaves it.
     setup %{athanor: athanor, user: user} do
@@ -2557,16 +2576,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     end
 
     @tag :capture_log
-    test "a catalyst listing that cannot be read reads unread, never a model to install",
+    test "a brain's release that cannot be read reads unread, never a model to install",
          %{conn: conn, athanor: athanor, ctx: ctx, actor: actor} do
       {:ok, _pending} =
-        Arca.StorageProjectionChanges.begin_edit(
-          actor,
-          "components",
-          "catalysts/local/claude/0.0.0"
-        )
+        Arca.StorageProjectionChanges.begin_edit(actor, "entries", "local/r/openai/0.0.0")
 
-      assert {:error, :catalyst_lookup_failed} = Aqua.AgentConfig.catalyst_listing(ctx)
+      assert {:error, :unavailable} = Aqua.Models.release(ctx, "r:local.openai")
+      assert {:error, :unavailable} = Aqua.Models.installed(ctx)
 
       pane_reads_unread!(conn, athanor)
       panel_reads_unread!(conn, athanor)
@@ -2577,10 +2593,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     test "a setup plan the store cannot answer reads unread, never a model to install",
          %{conn: conn, athanor: athanor, actor: actor} do
       test = self()
-      unit = "catalysts/local/claude/0.0.0"
+      unit = "local/r/openai/0.0.0"
 
       on_setup_plan!(fn ->
-        {:ok, generation} = Arca.StorageProjectionChanges.begin_edit(actor, "components", unit)
+        {:ok, generation} = Arca.StorageProjectionChanges.begin_edit(actor, "entries", unit)
         send(test, {:index_behind, generation})
       end)
 
@@ -2588,13 +2604,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       assert_received {:index_behind, generation}
 
       # The panel's own listing reads; its setup plan meets the outage again.
-      {:ok, _} = Arca.StorageProjectionChanges.finish_edit(actor, "components", unit, generation)
+      {:ok, _} = Arca.StorageProjectionChanges.finish_edit(actor, "entries", unit, generation)
       panel_reads_unread!(conn, athanor)
       assert_received {:index_behind, _again}
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "a setup plan that finds no such component still reads missing, with Install",
+    test "a setup plan that finds no such entry still reads missing, with Install",
          %{conn: conn, athanor: athanor, ctx: ctx} do
       test = self()
       athanor_id = ctx.athanor_id
@@ -2602,14 +2618,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       named = fn name, to ->
         Arca.Repo.update_all(
           from(c in Arca.Schemas.Component,
-            where:
-              c.athanor_id == ^athanor_id and c.component_type == "catalyst" and c.name == ^name
+            where: c.athanor_id == ^athanor_id and c.kind == "r" and c.name == ^name
           ),
           set: [name: to]
         )
       end
 
-      on_setup_plan!(fn -> send(test, {:gone, named.("claude", "claude-gone")}) end)
+      on_setup_plan!(fn -> send(test, {:gone, named.("openai", "openai-gone")}) end)
 
       pane = empty_pane(conn, athanor)
       assert_received {:gone, {n, _}} when n > 0
@@ -2618,11 +2633,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       refute has_element?(pane, ~s([data-test="model-unavailable"]))
 
       # The panel's own listing names the model; its setup plan finds none.
-      {^n, _} = named.("claude-gone", "claude")
+      {^n, _} = named.("openai-gone", "openai")
       {panel, _html} = mount_athanor(conn, "/aqua", athanor)
       assert_received {:gone, {^n, _}}
       assert has_element?(panel, "#aqua-card-aqua", "not installed here yet")
-      assert has_element?(panel, "#aqua-card-aqua button[phx-click=install_catalyst]", "Install")
+      assert has_element?(panel, "#aqua-card-aqua button[phx-click=install_brain]", "Install")
       refute has_element?(panel, "#aqua-card-aqua", @model_unread)
       Cyfr.Test.Sandbox.end_views()
     end
@@ -2736,7 +2751,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
         Sanctum.Context.actor(here),
         Compendium.AquaPath.crew_file(name),
         "---\ntitle: #{name}\ndescription: Builds.\n" <>
-          "catalyst_ref: catalyst:local.claude\nmodel: claude-sonnet-5-5\n---\n"
+          "brain_ref: r:local.openai\nmodel: claude-sonnet-5-5\n---\n"
       )
 
     {:ok, _} = Compendium.AgentIndex.sync(here)
