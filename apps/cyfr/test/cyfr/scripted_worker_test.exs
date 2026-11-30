@@ -200,7 +200,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     assert %{status: "completed"} = Arca.Repo.get(Arca.Schemas.Execution, child_id)
     assert Prima.Slots.status(Opus.Slots).child_active == 0
 
-    assert [%{execution_id: ^child_id, input: %{"messages" => []}, authority: %Authority{}}] =
+    assert [%{execution_id: ^child_id, input: @call, authority: %Authority{}}] =
              ScriptedWorker.calls()
   end
 
