@@ -89,10 +89,10 @@ defmodule PrismWeb.ConsentSheetComponent do
   nothing pressed. "Remove" drops a row. A row whose name is missing,
   invalid or taken, or with no entry or no lifetime pressed, is no
   decision, so the grant is narrower than the head, never wider. A row
-  whose entry is pressed while its edge's default has no lifetime chosen
-  keeps its choice and waits for the default: nothing is previewed and
-  Grant waits until the default's lifetime is chosen, as the home grants
-  no account beside no default.
+  chosen whole while its edge's default has no lifetime chosen keeps its
+  choice and waits for the default: nothing is previewed and Grant waits
+  until the default's lifetime is chosen, as the home grants no account
+  beside no default.
 
   A grant opened for an account (the walk's `account`, which
   `PrismWeb.SystemLayer.grant_prompt/4` places) opens with that account's
@@ -888,7 +888,8 @@ defmodule PrismWeb.ConsentSheetComponent do
   defp map_refusal(slot), do: slot_refusal(slot)
 
   # What holds the grant with nothing previewed: a field map still to be
-  # chosen, or an account picked while its edge's default is undecided.
+  # chosen, or an account chosen whole while its edge's default is
+  # undecided.
   defp holds_grant?(choices),
     do:
       Enum.any?(choices, fn {slot, choice} ->
@@ -1139,9 +1140,10 @@ defmodule PrismWeb.ConsentSheetComponent do
   #
   # A field map still to be chosen holds the grant: nothing is previewed,
   # so there is nothing to confirm, until each field has an entry field.
-  # So does an account picked while its edge's default is undecided, until
-  # the default is: the home refuses an account beside no default, and the
-  # pick is kept, with no refusal, while the person chooses the default.
+  # So does an account chosen whole while its edge's default is undecided,
+  # until the default is: the home refuses an account beside no default,
+  # and the choice is kept, with no refusal, while the person chooses the
+  # default.
   # A refusal of a choice with no walk previewed before it is shown beside
   # that choice too, with nothing to confirm.
   defp preview(socket, at \\ nil)

@@ -438,36 +438,39 @@ defmodule Prism.ConsentChoices do
   end
 
   # Whether a choice is sent: a binding with a lifetime and every field it
-  # reads mapped, and an account with its entry, its lifetime, its map, a
-  # name it can carry and its edge's default decided.
-  defp decided?({:account, _edge, _ref} = slot, choice, choices) do
-    is_map(choice.lifetime) and choice.source in @entry_sources and is_binary(choice.id) and
-      not map_pending?(choice) and is_nil(account_problem(slot, choices)) and
-      not awaits_default?(slot, choices)
-  end
+  # reads mapped, and an account complete with its edge's default decided.
+  defp decided?({:account, _edge, _ref} = slot, choice, choices),
+    do: complete?(slot, choice, choices) and not default_undecided?(slot, choices)
 
   defp decided?(_slot, choice, _choices),
     do: is_map(choice.lifetime) and not map_pending?(choice)
 
   @doc """
-  Whether the account in `slot` has its entry chosen while its edge's
-  default, which the walk offers, is not decided yet: the home refuses
-  accounts beside no default, so the account is no decision until the
-  default is, and it holds the grant meanwhile.
+  Whether the account in `slot` is complete, its entry, its lifetime, its
+  map and a name it can carry all chosen, while its edge's default, which
+  the walk offers, is not decided yet: the home refuses accounts beside no
+  default, so the account is no decision until the default is, and it
+  holds the grant meanwhile.
   """
   @spec awaits_default?(slot(), %{slot() => choice()}) :: boolean()
-  def awaits_default?({:account, edge, _ref} = slot, choices) do
-    choice = Map.fetch!(choices, slot)
-    default = named_slot(edge, nil)
-
-    choice.source in @entry_sources and is_binary(choice.id) and
-      case Map.fetch(choices, default) do
-        {:ok, held} -> not decided?(default, held, choices)
-        :error -> false
-      end
-  end
+  def awaits_default?({:account, _edge, _ref} = slot, choices),
+    do: complete?(slot, Map.fetch!(choices, slot), choices) and default_undecided?(slot, choices)
 
   def awaits_default?(_slot, _choices), do: false
+
+  defp complete?(slot, choice, choices) do
+    is_map(choice.lifetime) and choice.source in @entry_sources and is_binary(choice.id) and
+      not map_pending?(choice) and is_nil(account_problem(slot, choices))
+  end
+
+  defp default_undecided?({:account, edge, _ref}, choices) do
+    default = named_slot(edge, nil)
+
+    case Map.fetch(choices, default) do
+      {:ok, held} -> not decided?(default, held, choices)
+      :error -> false
+    end
+  end
 
   # The order accounts are sent in: by edge, then by name.
   defp account_order({{:account, edge, _ref}, choice}), do: {edge, choice.name}
