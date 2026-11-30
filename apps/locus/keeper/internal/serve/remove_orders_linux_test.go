@@ -6,8 +6,10 @@
 package serve
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -140,5 +142,61 @@ func TestAPutsLaterPartAfterThePacksCloseIsRefused(t *testing.T) {
 	}
 	if final["code"] != protocol.CodeUnavailable {
 		t.Errorf("a final part received after closure answered %v", final)
+	}
+}
+
+// A place of the person's admitted and never claimed, dropped while a
+// start of theirs is in flight, lowers no count: only a claim raised it.
+// The removal still waits for the start, which is refused, never spawned.
+func TestADroppedPlaceLeavesAStartInFlightCounted(t *testing.T) {
+	if _, err := os.Stat(home.Mke2fs); err != nil {
+		t.Skipf("this host has no %s for a person's image: %v", home.Mke2fs, err)
+	}
+	saved := keptTaken
+	t.Cleanup(func() { keptTaken = saved })
+	keptTaken = func(*home.Kept) (map[int]bool, error) { return map[int]bool{}, nil }
+	k := newVMKeeper(t)
+	k.disk(t, "ath_a")
+	resolving, resolve := make(chan struct{}), make(chan struct{})
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			close(resolve)
+		}
+	}
+	t.Cleanup(release)
+	before := lookupHost
+	t.Cleanup(func() { lookupHost = before })
+	lookupHost = func(context.Context, string) ([]netip.Addr, error) {
+		close(resolving)
+		<-resolve
+		return []netip.Addr{netip.MustParseAddr("203.0.113.7")}, nil
+	}
+	k.s.removalStep = func(step string) {
+		if step == "standing" {
+			release()
+		}
+	}
+	k.place(t, "p-s1", "ath_a")
+	k.place(t, "p-s2", "ath_a")
+	req := k.scratchReq("s1", "p-s1")
+	req.Hosts = []string{"api.example.com"}
+	go k.s.handleSpawn(k.c, req)
+	<-resolving
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeDrop, Place: "p-s2"})
+	answer, lines := k.removal(t, "d1", "ath_a")
+	release()
+	var started map[string]any
+	for _, m := range lines {
+		if m["id"] == "s1" {
+			started = m
+		}
+	}
+	if started == nil {
+		started = k.next(t)
+	}
+	if started["type"] == protocol.TypeSpawned {
+		t.Fatalf("after the removal answered %v, the start in flight was spawned: %v", answer["state"], started)
 	}
 }
