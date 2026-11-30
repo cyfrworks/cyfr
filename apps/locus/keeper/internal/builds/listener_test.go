@@ -308,6 +308,17 @@ func TestEveryListenerCaseOfTheVectorsIsAnsweredAsItSays(t *testing.T) {
 					c.send(sent)
 				}
 			}
+			// The keeper is asked only by a request that reads within its
+			// budget, its place then dropped for want of a toolchain.
+			placing := 0
+			for _, req := range lc.Requests {
+				if req.Status == 503 {
+					placing++
+				}
+			}
+			if places, drops := r.k.asked(); len(places) != placing || len(drops) != placing {
+				t.Fatalf("the keeper was asked %d places and %d drops, want %d", len(places), len(drops), placing)
+			}
 			health := []byte(`{"version":4}`)
 			c.send([]byte(fmt.Sprintf("POST %s HTTP/1.1\r\nHost: b\r\nContent-Length: %d\r\n\r\n%s", builderprotocol.HealthRoute, len(health), health)))
 			if status, answer, _ := c.answer(); status != 200 {

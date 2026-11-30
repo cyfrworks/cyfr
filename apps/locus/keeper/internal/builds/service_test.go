@@ -344,7 +344,7 @@ func (r *serviceRig) slotsHeld(n int) {
 // A client that closes mid-stream ends its request's context at once: its
 // build is released with no grace within a second of the close, its slot
 // is held until the keeper says the build is released, and goes back then
-// (builder_service_test.exs:596, plan 17.4).
+// with its count (builder_service_test.exs:596, :685, plan 17.4).
 func TestAClientThatLeavesMidStreamIsSeenAtOnceAndItsSlotGoesBackAtReleased(t *testing.T) {
 	r := startService(t, nil, nil)
 	c, sp := r.running("ath_a", time.Minute)
@@ -363,4 +363,7 @@ func TestAClientThatLeavesMidStreamIsSeenAtOnceAndItsSlotGoesBackAtReleased(t *t
 	}
 	sp.events <- released()
 	r.slotsHeld(0)
+	if held := r.s.o.Count.Held(); held != 0 {
+		t.Fatalf("the count holds %d once the build is gone", held)
+	}
 }

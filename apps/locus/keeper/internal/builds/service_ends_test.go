@@ -93,7 +93,8 @@ func TestABuildThatRunsStreamsItsLinesInOrderThenItsResult(t *testing.T) {
 }
 
 // A build that exits non-zero is failed with its status, its log among its
-// progress lines (builder_service_test.exs:535).
+// progress lines, and gives back what it held (builder_service_test.exs:535,
+// :646).
 func TestABuildThatExitsNonZeroIsFailedWithItsStatus(t *testing.T) {
 	r := startService(t, nil, nil)
 	c, sp := r.running("ath_a", time.Minute)
@@ -107,6 +108,9 @@ func TestABuildThatExitsNonZeroIsFailedWithItsStatus(t *testing.T) {
 		t.Fatalf("answered %q", lines)
 	}
 	r.slotsHeld(0)
+	if held := r.s.o.Count.Held(); held != 0 {
+		t.Fatalf("the count holds %d once the build is gone", held)
+	}
 }
 
 // A build whose output names more files than the wire carries is refused,
@@ -258,6 +262,27 @@ func TestABuildWhoseDeadlinePassedBeforeRoomIsAnsweredTimeoutNothingSpawned(t *t
 	r.slotsHeld(0)
 }
 
+// A build whose client left and that the keeper has not released within
+// 15 s is logged so once, from the owner's own timer, and holds its slot
+// until the keeper says it is released (builder_service_test.exs:997).
+func TestABuildWhoseClientLeftIsLoggedAt15sAndHoldsItsSlotUntilReleased(t *testing.T) {
+	r := startService(t, nil, nil)
+	c, sp := r.running("ath_a", time.Minute)
+	sp.events <- attached()
+	_ = c.c.Close()
+	const line = "error a cancelled build has not ended within 15000 ms; its slot is held until cyfr-locus releases it"
+	logged := func() int { return strings.Count(strings.Join(r.log.all(), "\n"), line) }
+	waitFor(t, "the line at 15 s", func() bool { return logged() == 1 })
+	if r.s.slots.taken() != 1 {
+		t.Fatal("the slot went back before released")
+	}
+	sp.events <- released()
+	r.slotsHeld(0)
+	if held, n := r.s.o.Count.Held(), logged(); held != 0 || n != 1 {
+		t.Fatalf("the count holds %d; the line logged %d times", held, n)
+	}
+}
+
 // answeringBytes is the builds role's count's bound.
 func answeringBytes() uint64 { return 8_388_608 }
 
@@ -309,7 +334,7 @@ func TestAReaderThatStopsReadingEndsTheBuildAtItsDeadline(t *testing.T) {
 // goes back (builder_service_test.exs:817, :924, :931, :944, :957, :975,
 // :983).
 func TestEachOfTheKeepersEndsIsTheBuildsTerminalLine(t *testing.T) {
-	cap, machine := protocol.MemoryCap, protocol.MemoryMachine
+	cap, machine, either := protocol.MemoryCap, protocol.MemoryMachine, protocol.MemoryEither
 	for _, c := range []struct {
 		why    string
 		events []keeperclient.Event
@@ -317,6 +342,7 @@ func TestEachOfTheKeepersEndsIsTheBuildsTerminalLine(t *testing.T) {
 	}{
 		{"ended at its memory bound", []keeperclient.Event{attached(), killedBy("SIGKILL", &cap), released()}, builderprotocol.MemoryAt(1 << 30)},
 		{"ended for the machine's memory", []keeperclient.Event{attached(), killedBy("SIGKILL", &machine), released()}, builderprotocol.MemoryBy(machine)},
+		{"ended for memory at a limit the kernel cannot name", []keeperclient.Event{attached(), killedBy("SIGKILL", &either), released()}, builderprotocol.MemoryBy(either)},
 		{"killed for any other reason", []keeperclient.Event{attached(), killedBy("SIGTERM", nil), released()}, builderprotocol.FailedSignal("SIGTERM")},
 		{"a bound the keeper cannot enforce", []keeperclient.Event{{Kind: keeperclient.EventRefused, Code: protocol.CodeMemoryUnavailable}}, builderprotocol.Unavailable(memoryUnavailable)},
 		{"no uid free", []keeperclient.Event{{Kind: keeperclient.EventRefused, Code: protocol.CodeCapacity}}, builderprotocol.Capacity(2)},
@@ -333,6 +359,9 @@ func TestEachOfTheKeepersEndsIsTheBuildsTerminalLine(t *testing.T) {
 				t.Fatalf("answered %q", lines)
 			}
 			r.slotsHeld(0)
+			if held := r.s.o.Count.Held(); held != 0 {
+				t.Fatalf("the count holds %d once the build is gone", held)
+			}
 		})
 	}
 }
