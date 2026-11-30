@@ -358,6 +358,8 @@ func TestTheFloorsRefillTakesOnlyAFreeUidAndStandsAgainWhenOneFrees(t *testing.T
 	kept := p.kept(&clock, "ath_a", "ath_b", "ath_c")
 	a, b, c := kept[0], kept[1], kept[2]
 	p.waitCounts("fresh 1 idle 3 busy 0 tainted 0")
+	// The floor's runner attached, its spawn has reached the keeper.
+	p.fresh()
 	p.take("ath_d", "exec_d")
 	p.waitCounts("fresh 0 idle 3 busy 1 tainted 0")
 	equal(t, "the states, releases and spawns", []any{p.state(a), p.state(b), p.state(c), k.released(), len(k.spawned())},
@@ -366,6 +368,7 @@ func TestTheFloorsRefillTakesOnlyAFreeUidAndStandsAgainWhenOneFrees(t *testing.T
 	clock.Store(int64(16 * time.Minute / time.Millisecond))
 	p.idleDue(a)
 	p.left(a)
+	p.fresh()
 	p.waitCounts("fresh 1 idle 2 busy 1 tainted 0")
 	equal(t, "the releases and spawns", []any{k.released(), len(k.spawned())}, []any{[]string{a.ID() + " 0"}, 5})
 }
@@ -375,8 +378,8 @@ func TestWithEveryUidAtWorkARunnerThatEndsCleanlyIsKeptForItsAthanorAndNoFloorTa
 	k.uids = 3
 	p := startPool(t, k)
 	first := p.take("ath_1", "exec_1")
-	p.take("ath_2", "exec_2")
-	p.take("ath_3", "exec_3")
+	second := p.take("ath_2", "exec_2")
+	third := p.take("ath_3", "exec_3")
 	p.waitCounts("fresh 0 idle 0 busy 3 tainted 0")
 	// One ends cleanly: kept for its athanor, which takes it back; no fresh
 	// runner is made on its uid.
@@ -385,6 +388,9 @@ func TestWithEveryUidAtWorkARunnerThatEndsCleanlyIsKeptForItsAthanorAndNoFloorTa
 	if again := p.take("ath_1", "exec_1b"); again != first {
 		t.Fatalf("ath_1's next take got %v, not its kept runner %v", again, first)
 	}
+	// Taken busy, a runner may still be placing: its spawn is awaited.
+	p.spawnOf(second)
+	p.spawnOf(third)
 	equal(t, "the releases and spawns", []any{k.released(), len(k.spawned())}, []any{[]string(nil), 3})
 }
 
