@@ -72,7 +72,9 @@ defmodule Prima.JsonForm do
   in the binary`, `params[i]: not in …`, `params[i].name`,
   `params[i].type` or `result`; or `exports: no world of the WIT folder
   exports exactly <names>` (`nothing` for none) when no world but
-  `cyfr:host`'s has the binary's exports.
+  `cyfr:host`'s has the binary's exports; or `exports: the binary holds
+  <n> worlds, not one component's` for a binary whose answer is not one
+  world, as a WIT package encoded as WebAssembly's is.
   """
   @type mismatch :: {:wit_mismatch, String.t()}
 
@@ -93,8 +95,7 @@ defmodule Prima.JsonForm do
   first place the two differ.
   """
   @spec functions(map(), map()) :: {:ok, [entry()]} | {:error, mismatch()}
-  def functions(folder, binary) do
-    %{"worlds" => [world]} = binary
+  def functions(folder, %{"worlds" => [world]} = binary) do
     shipped = exported(world, binary)
     names = shipped |> Map.keys() |> Enum.sort()
 
@@ -118,6 +119,14 @@ defmodule Prima.JsonForm do
           detail -> {:error, {:wit_mismatch, detail}}
         end
     end
+  end
+
+  # A component's answer is its one world; a WIT package encoded as
+  # WebAssembly validates as well and answers its package's worlds, any
+  # number of them.
+  def functions(_folder, binary) do
+    worlds = if is_list(binary["worlds"]), do: length(binary["worlds"]), else: 0
+    {:error, {:wit_mismatch, "exports: the binary holds #{worlds} worlds, not one component's"}}
   end
 
   # A world of CYFR's own host package, `cyfr:host`, at any version.
