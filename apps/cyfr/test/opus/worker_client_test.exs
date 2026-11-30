@@ -338,7 +338,7 @@ defmodule Opus.WorkerClientTest do
       for vector <- requests do
         callback = String.to_existing_atom(vector["callback"])
         route = WorkerWire.worker_route(callback)
-        %{"v" => 3, "op" => op, "args" => args} = Jason.decode!(vector["body"])
+        %{"v" => 4, "op" => op, "args" => args} = Jason.decode!(vector["body"])
         assert op == vector["callback"]
 
         answers =
@@ -373,12 +373,12 @@ defmodule Opus.WorkerClientTest do
 
       for answer <- [
             ~s({"ok":true}),
-            ~s({"v":4,"ok":true}),
+            ~s({"v":5,"ok":true}),
             ~s({"v":"2","ok":true}),
-            ~s({"v":3,"ok":true,"extra":1}),
+            ~s({"v":4,"ok":true,"extra":1}),
             ~s({"error":"not_found"}),
-            ~s({"v":4,"error":"not_found"}),
-            ~s({"v":3,"error":"unknown_version"})
+            ~s({"v":5,"error":"not_found"}),
+            ~s({"v":4,"error":"unknown_version"})
           ] do
         endpoint = serve!(routes({:raw, 200, answer}))
 
@@ -403,7 +403,7 @@ defmodule Opus.WorkerClientTest do
               "message" => sentence
             }),
             Jason.encode!(%{
-              "v" => 4,
+              "v" => 5,
               "error" => "unavailable",
               "reason" => "capacity",
               "message" => sentence

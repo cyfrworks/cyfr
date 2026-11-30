@@ -2558,7 +2558,7 @@ fn a_release_answered_past_the_depth_bound_leaves_the_runner_not_clean() {
     let parent = formula(&[("call", run("run", "reagent:local.echo:0.1.0", json!({})))]);
     let child = echo(&parent, "{}");
     let deep = format!(
-        r#"{{"v":3,"ok":{}}}"#,
+        r#"{{"v":4,"ok":{}}}"#,
         support::nested(cyfr_runner::wire::MAX_DEPTH)
     );
     service.assign(
@@ -2583,7 +2583,7 @@ fn a_call_answered_past_the_depth_bound_leaves_the_runner_not_clean() {
     let mut service = Service::start();
     let parent = formula(&[("call", json!({"tool": "component", "action": "deep"}))]);
     let deep = format!(
-        r#"{{"v":3,"ok":{}}}"#,
+        r#"{{"v":4,"ok":{}}}"#,
         support::nested(cyfr_runner::wire::MAX_DEPTH)
     );
     service.assign(

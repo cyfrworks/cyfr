@@ -119,11 +119,11 @@ func TestTheControlAskedAfterItsServiceEndedAnswersSo(t *testing.T) {
 	r := startService(t)
 	addr := strings.TrimPrefix(r.url, "http://")
 	r.cancel()
-	if a := postTo(t, addr, ControlPrefix+"await_reports"); a.status != 503 || a.body != `{"v":3,"error":"unavailable"}` {
+	if a := postTo(t, addr, ControlPrefix+"await_reports"); a.status != 503 || a.body != `{"v":4,"error":"unavailable"}` {
 		t.Fatalf("await_reports was answered %+v", a)
 	}
 	for _, route := range []string{"runners", "retire_busy"} {
-		if a := postTo(t, addr, ControlPrefix+route); a.status != 200 || a.body != `{"v":3,"ok":[]}` {
+		if a := postTo(t, addr, ControlPrefix+route); a.status != 200 || a.body != `{"v":4,"ok":[]}` {
 			t.Fatalf("%s was answered %+v", route, a)
 		}
 	}
@@ -191,7 +191,7 @@ func TestTheTestControlReadsRunnersRetiresTheBusyAndAwaitsReports(t *testing.T) 
 	go func() { done <- postTo(t, addr, ControlPrefix+"retire_busy") }()
 	r.waitUntil("the busy runner released", func() bool { return len(r.keeper.released()) == 1 })
 	r.frame(h, runnerwire.Exit{Runner: h.ID(), Open: []string{a.Assignment.Attempt}})
-	if a := <-done; a.status != 200 || a.body != `{"v":3,"ok":["`+h.ID()+`"]}` {
+	if a := <-done; a.status != 200 || a.body != `{"v":4,"ok":["`+h.ID()+`"]}` {
 		t.Fatalf("retire_busy was answered %+v", a)
 	}
 	if a := postTo(t, addr, ControlPrefix+"retire_busy"); a.status != 200 || a.body != vectorAnswer(t, "none_busy") {

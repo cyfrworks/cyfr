@@ -193,7 +193,7 @@ func (r *serviceRig) start(a runtimetest.Attempt) (int, string) {
 // started posts a's start, and fails the test unless it is answered ok.
 func (r *serviceRig) started(a runtimetest.Attempt) {
 	r.t.Helper()
-	if status, answer := r.start(a); status != 200 || answer != `{"v":3,"ok":true}` {
+	if status, answer := r.start(a); status != 200 || answer != `{"v":4,"ok":true}` {
 		r.t.Fatalf("the start was answered %d %s; the log: %v", status, answer, r.log.all())
 	}
 }

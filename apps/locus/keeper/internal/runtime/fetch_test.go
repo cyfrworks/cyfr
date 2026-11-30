@@ -571,13 +571,13 @@ func TestAnAttachedFetchIsPostedAndItsAnswerRelayedUnopened(t *testing.T) {
 		t.Fatal("the service took a rate CYFR takes itself")
 	}
 
-	r.host.Answer("attached_fetch", runtimetest.Sealed([]byte(`{"v":3,"error":"destination_mismatch"}`)))
+	r.host.Answer("attached_fetch", runtimetest.Sealed([]byte(`{"v":4,"error":"destination_mismatch"}`)))
 	got = r.read(r.attached("call_2", "GET", "https://api.test/x", nil, nil), true)
 	if got.end != "refused" || got.refusal == nil || got.refusal.Header == "" || len(got.refusal.Body) == 0 {
 		t.Fatalf("a refusal ended %q with %+v", got.end, got.refusal)
 	}
 
-	r.host.Answer("attached_fetch", runtimetest.Status(503, []byte(`{"v":3,"error":"unavailable"}`)))
+	r.host.Answer("attached_fetch", runtimetest.Status(503, []byte(`{"v":4,"error":"unavailable"}`)))
 	if got = r.read(r.attached("call_3", "GET", "https://api.test/x", nil, nil), true); got.end != "lost" {
 		t.Fatalf("a 503 ended %q", got.end)
 	}

@@ -287,7 +287,7 @@ defmodule Opus.HostListenerTest do
       assert {200, answer} = call(url, fixture, "attached_fetch", args)
 
       assert answer == %{
-               "v" => 3,
+               "v" => 4,
                "error" => "guest_error",
                "type" => "connection_not_granted",
                "message" => Prima.Refusal.message(:connection_not_granted),
@@ -319,7 +319,7 @@ defmodule Opus.HostListenerTest do
           }
         )
 
-      assert {200, %{"v" => 3, "error" => "domain"}} =
+      assert {200, %{"v" => 4, "error" => "domain"}} =
                call(url, fixture, "egress_pin", %{
                  "url" => "https://outside.example.org/v1/items?token=sk-outside",
                  "purpose" => "fetch"
@@ -516,7 +516,7 @@ defmodule Opus.HostListenerTest do
                      )
 
             assert open_answer(fixture.keys.seal, fields(fixture, opts), sealed) ==
-                     %{"v" => 3, "error" => "lost"}
+                     %{"v" => 4, "error" => "lost"}
           end)
 
         assert log =~ "not claimed by the runner the header names", Atom.to_string(route)
@@ -834,7 +834,7 @@ defmodule Opus.HostListenerTest do
                  "#{shape} at #{timeout} ms closed after #{elapsed} ms"
         end
 
-        assert {200, %{"v" => 3, "ok" => _renewed}} =
+        assert {200, %{"v" => 4, "ok" => _renewed}} =
                  renew("http://127.0.0.1:#{port}", fixture)
       end
     end
@@ -1040,7 +1040,7 @@ defmodule Opus.HostListenerTest do
             # A peer at another version is told so; every other header is
             # refused as lost, its reason logged.
             name = if vector["error"] == "unknown_version", do: "unknown_version", else: "lost"
-            assert answer == %{"v" => 3, "error" => name}, vector["name"]
+            assert answer == %{"v" => 4, "error" => name}, vector["name"]
           end)
 
         assert log =~ vector["error"], vector["name"]
@@ -1149,7 +1149,7 @@ defmodule Opus.HostListenerTest do
         {:ok, sealed} = WorkerAuth.seal_call(fixture.keys.seal, :body, fields, json)
         {:ok, header} = WorkerAuth.host_call_header(fixture.call_key, fields, sealed)
 
-        assert {400, %{"v" => 3, "error" => ^error}} =
+        assert {400, %{"v" => 4, "error" => ^error}} =
                  post(url, WorkerWire.host_route(:renew), [header], sealed),
                name
       end
@@ -1177,9 +1177,9 @@ defmodule Opus.HostListenerTest do
 
       assert {200, raw} = post(url, WorkerWire.host_route(:renew), [header], sealed, raw: true)
       assert {:ok, answer} = WorkerAuth.open_call(fixture.keys.seal, :answer, fields, raw)
-      assert String.starts_with?(answer, ~s({"v":3,"ok":))
+      assert String.starts_with?(answer, ~s({"v":4,"ok":))
 
-      assert {200, %{"v" => 3, "ok" => true}} = report(url, fixture)
+      assert {200, %{"v" => 4, "ok" => true}} = report(url, fixture)
     end
   end
 
@@ -1220,13 +1220,13 @@ defmodule Opus.HostListenerTest do
       end
 
       # Never sent again: the same header and body is a replay.
-      assert {401, %{"v" => 3, "error" => report["replay_error"]}} ==
+      assert {401, %{"v" => 4, "error" => report["replay_error"]}} ==
                post(url, WorkerWire.host_route(:report_events), [header], body)
 
       off = report["off_roster"]
       {off_header, off_body} = events_report(off["body"])
 
-      assert {400, %{"v" => 3, "error" => off["error"]}} ==
+      assert {400, %{"v" => 4, "error" => off["error"]}} ==
                post(url, WorkerWire.host_route(:report_events), [off_header], off_body)
 
       # The batch is read at its own route alone.
@@ -1234,7 +1234,7 @@ defmodule Opus.HostListenerTest do
       {other_header, other_body} = events_report(report["body"])
       route = WorkerWire.host_route(String.to_existing_atom(other["route"]))
 
-      assert {400, %{"v" => 3, "error" => other["error"]}} ==
+      assert {400, %{"v" => 4, "error" => other["error"]}} ==
                post(url, route, [other_header], other_body)
 
       refute_received {:runner_event, _event, _measurements, _metadata}
@@ -1273,7 +1273,7 @@ defmodule Opus.HostListenerTest do
       refute_received {:raising_heard, _event}
 
       # The batch is never emitted again: the same post is a replay.
-      assert {401, %{"v" => 3, "error" => report["replay_error"]}} ==
+      assert {401, %{"v" => 4, "error" => report["replay_error"]}} ==
                post(url, WorkerWire.host_route(:report_events), [header], body)
 
       refute_received {:runner_event, _event, _measurements, _metadata}
@@ -1481,7 +1481,7 @@ defmodule Opus.HostListenerTest do
       ])
 
     {status, answer} = read_answer(socket, "")
-    assert {status, Jason.decode!(answer)} == {413, %{"error" => "lost", "v" => 3}}
+    assert {status, Jason.decode!(answer)} == {413, %{"error" => "lost", "v" => 4}}
     refused_at = System.monotonic_time(:millisecond)
     trickler = spawn_link(fn -> trickle(socket, piece) end)
     watch = Process.monitor(trickler)

@@ -697,10 +697,10 @@ fn cyfrs_lost_refusal_of_an_attached_request_leaves_the_runner_unclean_and_its_u
     // call: the guest reads either as a failed request, and the runner is
     // reused.
     for (answer, clean) in [
-        (json!({"v": 3, "error": "lost"}), false),
-        (json!({"v": 3, "error": "unavailable"}), true),
+        (json!({"v": 4, "error": "lost"}), false),
+        (json!({"v": 4, "error": "unavailable"}), true),
         (
-            json!({"v": 3, "error": "guest_error", "type": "connection_not_granted",
+            json!({"v": 4, "error": "guest_error", "type": "connection_not_granted",
                    "message": "No."}),
             true,
         ),

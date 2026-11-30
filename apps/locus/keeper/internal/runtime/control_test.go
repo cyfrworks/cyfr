@@ -25,7 +25,7 @@ func TestTheShippedBuildHasNoTestControl(t *testing.T) {
 	addr, _ := bareListener(t, runtimetest.NewServiceKey(t, testService).Hex, &reportKeeper{asked: make(chan protocol.Request, 1)})
 	for _, path := range []string{"/locus/test/v1/runners", "/locus/test/v1/retire_busy", "/locus/test/v1/await_reports"} {
 		a := postTo(t, addr, path)
-		if a.status != 404 || a.body != `{"v":3,"error":"not_found"}` || !a.close {
+		if a.status != 404 || a.body != `{"v":4,"error":"not_found"}` || !a.close {
 			t.Errorf("%s was answered %+v", path, a)
 		}
 	}
