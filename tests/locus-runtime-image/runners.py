@@ -145,7 +145,7 @@ from stack import (  # noqa: E402
     KEEPER_CAPS, POOL_FIRST, POOL_LAST, RELEASE, ROLE, ROOT, SERVICE, SERVICE_UID, SERVICE_USER, Stack, StatusSampler, expect, run,
     runtime_role, wait_until,
 )
-from imagesuite import FLOOR_RUNNERS, read_output, run_name  # noqa: E402
+from imagesuite import FLOOR_RUNNERS, kill_role, read_output, run_name  # noqa: E402
 
 FIXTURES = {
     "spin": os.path.join(ROOT, "tests", "wasm", "spin.wasm"),
@@ -1128,7 +1128,7 @@ def test_service_death(stack, plane):
         return not any(uid in p["uids"] for p in stack.host_processes())
 
     t_kill = time.time()
-    stack.exec(f"kill -9 {role}")
+    kill_role(stack, role, "detection: the runtime role killed")
     t_cut = plane.elapsed()
     # The keeper retires its spawns one after another, so the busy runner
     # being gone does not yet say the others are: the wait is for all.

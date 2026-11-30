@@ -364,6 +364,15 @@ def read_output(done, what):
     return done.stdout
 
 
+def kill_role(stack, pid, what):
+    """Ends the role process `pid` by SIGKILL in `stack`'s container, by a command that must succeed: a role that
+    is not listed (`pid` None) or a signal that was not delivered fails `what`, so no restart is read from a kill
+    that did not happen."""
+    if not isinstance(pid, int) or pid <= 0:
+        sys.exit(f"FAIL: {what}: no role process is listed to end ({pid!r})")
+    read_output(stack.exec(f"kill -9 {pid}"), f"{what}: the kill of process {pid}")
+
+
 def read_listing(done, what):
     """The rows of a listing in word form, from a command that exits 0: `present` and its rows, or `absent` alone.
 

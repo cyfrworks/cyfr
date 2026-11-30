@@ -387,5 +387,58 @@ class Work(unittest.TestCase):
         self.assertIn("was held until the client had read it", str(failed.exception.code).splitlines()[0])
 
 
+class Restart(unittest.TestCase):
+    """The runtime role's restart is read only from a kill of a role that was listed and a signal delivered: no
+    first pid, or a kill that failed, fails the proof before any pid is taken for the role started again."""
+
+    class Stand:
+        container = CONTAINER
+
+        def __init__(self, pids, status):
+            self.pids, self.status, self.commands = iter(pids), status, []
+
+        def container_state(self):
+            return {"restarts": 0}
+
+        def service_pid(self):
+            return next(self.pids)
+
+        def exec(self, command):
+            self.commands.append(command)
+            return subprocess.CompletedProcess([], self.status, "", "" if self.status == 0 else "kill: failed")
+
+        def wait_listener(self):
+            pass
+
+        def wait_pool(self, timeout):
+            pass
+
+        def runner_processes(self):
+            return [RUNNER]
+
+        def logs(self):
+            return ""
+
+    def restart(self, pids, status):
+        stand = self.Stand(pids, status)
+        with mock.patch.object(namespace, "run"), mock.patch.object(namespace, "assert_isolated"):
+            namespace.test_restart(stand)
+        return stand
+
+    def test_a_listed_role_killed_and_started_again_passes(self):
+        self.assertEqual(self.restart([41, 42], 0).commands, ["kill -9 41"])
+
+    def test_no_first_pid_fails_before_any_kill(self):
+        with self.assertRaises(SystemExit) as failed:
+            self.restart([None, 42], 0)
+        self.assertIn("no role process is listed", str(failed.exception.code))
+
+    def test_a_kill_that_failed_fails(self):
+        for first in (None, 41):
+            with self.subTest(first=first):
+                with self.assertRaises(SystemExit):
+                    self.restart([first, 42], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

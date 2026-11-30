@@ -595,6 +595,30 @@ class ObservationAnswers(unittest.TestCase):
     def test_a_successful_call_lists_its_output(self):
         self.assertEqual(imagesuite.listing(subprocess.CompletedProcess([], 0, "a\n", ""), "the listing"), "a\n")
 
+    def test_a_role_is_killed_only_when_listed_and_its_kill_must_be_delivered(self):
+        class Container:
+            def __init__(self, returncode):
+                self.returncode, self.commands = returncode, []
+
+            def exec(self, command):
+                self.commands.append(command)
+                return subprocess.CompletedProcess([], self.returncode, "", "kill: no such process")
+
+        delivered = Container(0)
+        imagesuite.kill_role(delivered, 41, "the role killed")
+        self.assertEqual(delivered.commands, ["kill -9 41"])
+        for pid in (None, 0, -1, "41"):
+            with self.subTest(pid=pid):
+                unlisted = Container(0)
+                with self.assertRaises(SystemExit) as failed:
+                    imagesuite.kill_role(unlisted, pid, "the role killed")
+                self.assertIn("no role process is listed", str(failed.exception.code))
+                self.assertEqual(unlisted.commands, [])
+        undelivered = Container(1)
+        with self.assertRaises(SystemExit) as failed:
+            imagesuite.kill_role(undelivered, 41, "the role killed")
+        self.assertIn("the kill of process 41 exited 1", str(failed.exception.code))
+
     def test_a_listing_in_word_form_is_read_from_a_command_that_exits_zero(self):
         self.assertEqual(imagesuite.read_listing(self.probe(0, "present\n/a: 1\n"), "the listing"), ["/a: 1"])
         self.assertEqual(imagesuite.read_listing(self.probe(0, "absent\n"), "the listing"), [])

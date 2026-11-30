@@ -1216,7 +1216,7 @@ def test_restart(stack):
     # restarts, its keeper draining the cgroup the last one left.
     state = stack.container_state()
     role = stack.service_pid()
-    stack.exec(f"kill -9 {role}")
+    imagesuite.kill_role(stack, role, "restart: the runtime role killed")
     wait_until(lambda: stack.service_pid() not in (None, role), 60, "the runtime role to start again")
     expect(stack.container_state()["restarts"] == state["restarts"],
            "restart: the runtime role killed starts again alone, in the same container", stack.container_state())

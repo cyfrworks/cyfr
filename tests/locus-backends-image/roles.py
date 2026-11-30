@@ -169,17 +169,26 @@ class RolesStack(Stack):
         return eventually(health, "the container to be healthy", timeout_s=timeout_s)
 
 
+NAMESPACES = ("pid", "ipc", "mnt", "net", "user")
+
+
 def namespaces(stack, pid):
-    script = " && ".join(f"echo {ns}:$(readlink /proc/{pid}/ns/{ns})" for ns in ("pid", "ipc", "mnt", "net", "user"))
-    out = imagesuite.read_output(stack.exec(script), f"the namespaces of {pid}")
-    return dict(line.split(":", 1) for line in out.splitlines())
+    """Process `pid`'s namespaces by name, each its link's identity (`net:[4026532123]`): one readlink of the five
+    links that must succeed and print each identity, or the proof fails naming what was not read."""
+    out = imagesuite.read_output(stack.exec("readlink " + " ".join(f"/proc/{pid}/ns/{ns}" for ns in NAMESPACES)),
+                                 f"the namespaces of {pid}").split()
+    read = dict(zip(NAMESPACES, out))
+    unread = [ns for ns in NAMESPACES if not re.fullmatch(rf"{ns}:\[[0-9]+\]", read.get(ns, ""))]
+    if unread or len(out) != len(NAMESPACES):
+        sys.exit(f"FAIL: the {', '.join(unread) or 'five'} namespace(s) of {pid} were not read: {out}")
+    return read
 
 
 def test_apart(stack, pids):
     """Each role process in namespaces of its own, holding its own key and seeing its own run folder alone."""
     own = namespaces(stack, "self")
     seen = {name: namespaces(stack, pid) for name, pid in pids.items()}
-    for ns in ("pid", "ipc", "mnt", "net", "user"):
+    for ns in NAMESPACES:
         values = [own[ns]] + [seen[name][ns] for name in ROLES]
         expect(len(set(values)) == len(values), f"no two roles, and no role and the container, share a {ns} namespace",
                {"container": own[ns], **{name: seen[name][ns] for name in ROLES}})
@@ -187,8 +196,9 @@ def test_apart(stack, pids):
         role = ROLES[name]
         user = imagesuite.read_output(stack.exec(f"stat -c %u /proc/{pid}"), f"{name}'s uid").strip()
         expect(user == str(role["uid"]), f"the {name} role runs as {role['user']}", user)
-        # A role's process holds its own key alone: the release serves every role whose key it holds, so a role
-        # that held another's would listen on that one's port too. Its namespace's table is read from outside.
+        # A role's process holds its own key alone, so it listens on its own port alone: the release serves
+        # every role whose key it holds, and the Go role refuses at its boot a key that is not its own. Its
+        # namespace's table is read from outside.
         listening = imagesuite.read_output(
             stack.exec(f"awk '$4 == \"0A\" {{print $2}}' /proc/{pid}/net/tcp /proc/{pid}/net/tcp6"), f"{name}'s sockets")
         ports = sorted({int(address.rsplit(":", 1)[1], 16) for address in listening.split()
@@ -298,7 +308,7 @@ def test_restart_alone(stack, c, victim):
     session = c.mcp(OWNER, "scratch", key="steady")
     steady = session.call("whoami", {})
     expect(steady[0] == 200, "a program's session runs before a role is killed", steady)
-    stack.exec(f"kill -9 {before[victim]}")
+    imagesuite.kill_role(stack, before.get(victim), f"the {victim} role killed")
     after = eventually(lambda: (lambda p: p if p.get(victim) not in (None, before[victim]) else None)(stack.role_pids()),
                        f"the {victim} role to start again", timeout_s=60)
     for name in ROLES:
