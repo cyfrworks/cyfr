@@ -698,7 +698,8 @@ defmodule Arca.ExecutionTest do
       Arca.Test.Actor.athanor!()
 
       {:ok, %{execution: root}} =
-        admit_node(%{id: "exec_root_#{System.unique_integer([:positive])}", origin: :programmatic},
+        admit_node(
+          %{id: "exec_root_#{System.unique_integer([:positive])}", origin: :programmatic},
           reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4}
         )
 
@@ -740,6 +741,7 @@ defmodule Arca.ExecutionTest do
       Arca.Repo.query!("ALTER TABLE budget_charges_unreadable RENAME TO budget_charges")
 
       assert Enum.map([tree.root.id, tree.child.id, tree.grandchild.id], &node_state/1) == before
+
       assert Enum.map(charges(tree.budget_id), & &1.holder_execution_id) |> Enum.sort() ==
                Enum.sort([tree.child.id, tree.grandchild.id])
 

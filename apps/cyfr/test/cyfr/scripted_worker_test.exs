@@ -466,7 +466,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     assert %{status: "completed"} = Arca.Repo.get(Arca.Schemas.Execution, id)
   end
 
-  test "dispatch reaches the worker service at the endpoint its listener answers on", %{ctx: ctx} do
+  test "dispatch reaches the worker service at the endpoint its listener answers on" do
     start_supervised!({ScriptedWorker, ref: @scripted, script: []})
 
     assert [%{id: "wrk_scripted", url: url, components: [@scripted]} | _rest] =

@@ -371,7 +371,12 @@ defmodule Opus.AttemptSlotWaitTest do
 
       assert is_pid(Attempt.whereis(sibling))
       send(handler, :proceed)
-      wait_until(fn -> Attempt.whereis(sibling) == nil end, 10_000, "the sibling's attempt stopped")
+
+      wait_until(
+        fn -> Attempt.whereis(sibling) == nil end,
+        10_000,
+        "the sibling's attempt stopped"
+      )
 
       # Its row had ended by then: the slot went back, and no runner was
       # started for it.
