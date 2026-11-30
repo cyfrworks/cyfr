@@ -204,7 +204,7 @@ defmodule PrismWeb.AquaLiveTest do
     {:ok, _} =
       Compendium.Registry.publish_bytes(
         ctx,
-        File.read!(Cyfr.Test.ChatFixture.wasm_path()),
+        Cyfr.Test.Guests.wasm(:chat_fixture),
         %{
           name: name,
           version: "0.1.0",
@@ -219,7 +219,7 @@ defmodule PrismWeb.AquaLiveTest do
               }
             })
         },
-        unit_files: Cyfr.Test.ChatFixture.unit_files()
+        unit_files: Cyfr.Test.Guests.unit_files(:chat_fixture)
       )
 
     :ok
@@ -238,14 +238,14 @@ defmodule PrismWeb.AquaLiveTest do
       {:ok, _} =
         Compendium.Registry.publish_bytes(
           ctx,
-          File.read!(Cyfr.Test.ChatFixture.wasm_path()),
+          Cyfr.Test.Guests.wasm(:chat_fixture),
           %{
             name: name,
             version: version,
             description: "A local model",
             manifest: Jason.encode!(%{"caps" => %{"tools" => tools}})
           },
-          unit_files: Cyfr.Test.ChatFixture.unit_files()
+          unit_files: Cyfr.Test.Guests.unit_files(:chat_fixture)
         )
     end
 
@@ -2012,14 +2012,14 @@ defmodule PrismWeb.AquaLiveTest do
       {:ok, _} =
         Compendium.Registry.publish_bytes(
           ctx,
-          File.read!(Cyfr.Test.ChatFixture.wasm_path()),
+          Cyfr.Test.Guests.wasm(:chat_fixture),
           %{
             name: "openai",
             version: "0.1.0",
             description: "A model reagent",
             manifest: Jason.encode!(%{})
           },
-          unit_files: Cyfr.Test.ChatFixture.unit_files()
+          unit_files: Cyfr.Test.Guests.unit_files(:chat_fixture)
         )
 
       {view, _html} = mount_athanor(conn, "/aqua?setup=1")

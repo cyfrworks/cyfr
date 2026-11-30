@@ -272,7 +272,7 @@ defmodule PrismWeb.AquaLiveConsentStatusTest.GrantTest do
     {:ok, _} =
       Compendium.Registry.publish_bytes(
         ctx,
-        File.read!(Cyfr.Test.ChatFixture.wasm_path()),
+        Cyfr.Test.Guests.wasm(:chat_fixture),
         %{
           name: "openai",
           version: "0.1.0",
@@ -291,7 +291,7 @@ defmodule PrismWeb.AquaLiveConsentStatusTest.GrantTest do
               "caps" => %{"egress" => %{"domains" => ["api.status.example"]}}
             })
         },
-        unit_files: Cyfr.Test.ChatFixture.unit_files()
+        unit_files: Cyfr.Test.Guests.unit_files(:chat_fixture)
       )
 
     # The model reads its key itself, so the entry is disclosed.
