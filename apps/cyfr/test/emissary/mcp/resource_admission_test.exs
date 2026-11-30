@@ -28,7 +28,7 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
   alias Sanctum.Resources
   alias Sanctum.Context
 
-  @valid_wasm Cyfr.Test.Guests.wasm()
+  @valid_wasm Cyfr.Test.Guests.wasm(:reagent)
 
   # {tool, action, permission, auth, scheme, a URI it reads}
   @declarations [
@@ -217,7 +217,7 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
       guest = Context.enter_guest(ctx)
 
       for {tool, action, _permission, _auth, _scheme, uri} <- @declarations do
-        refute Catalog.in_chain_reachable?(tool, action)
+        refute Catalog.chain_reachable?(tool, action)
 
         assert {:error, %Prima.Refusal{stage: :admission, message: message}} =
                  Sanctum.Gate.call_in_chain(
@@ -295,7 +295,8 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
       # The guest's WIT folder beside it, from which registration derives
       # its functions.
       wit =
-        for {segments, bytes} <- Cyfr.Test.Guests.unit_files(), do: {Path.join(segments), bytes}
+        for {segments, bytes} <- Cyfr.Test.Guests.unit_files(:reagent),
+            do: {Path.join(segments), bytes}
 
       Arca.Test.UnitFixtures.lay_unit!(
         ctx,
