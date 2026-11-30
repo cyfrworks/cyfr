@@ -583,6 +583,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/registry-stand-in/standin_test.py", ~w(chains directory entries)}
     ],
     "json_form.json" => [
+      {"apps/codex/cmd/run_test.go", ~w(types)},
       {"apps/cyfr/assets/test/sdk/client.test.mjs", ~w(types)},
       {"apps/locus/runner/tests/boundary.rs", ~w(types functions schemas)},
       {"apps/prima/test/prima/json_form_test.exs", ~w(types functions mismatches schemas)},
