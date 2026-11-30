@@ -20,7 +20,10 @@ defmodule Prima.HostAPI do
   `c:attach/2`, checks that the attempt row is current, running, at the
   header's fence, on the header's boot and claimed by the header's runner.
   A call that fails any of those checks is answered `:lost`, and the
-  runner stops the attempt's work.
+  runner stops the attempt's work; a call on an attempt whose row another
+  write already ended (a cancel, a lapse, its parent's close) is answered
+  `:ended`, `c:complete/2` and `c:fail/2` above all, and is never asked
+  again.
 
   A callback receives the verified header as its `t:caller/0`. The tenant,
   execution, attempt and runner a call acts for come from the caller, never
@@ -398,11 +401,13 @@ defmodule Prima.HostAPI do
   @typedoc """
   A refusal every runner call may answer. `:lost`: the attempt is not
   current, running, at the caller's fence and claimed by the caller's
-  runner, and the runner stops its work. `:unavailable`: CYFR's store could
-  not answer; the runner may retry, and keeps working only while the lease
-  it last held still holds.
+  runner, and the runner stops its work. `:ended`: another write already
+  ended the attempt's row (a cancel, a lapse, its parent's close), which
+  recorded its end; final, so the call is never asked again.
+  `:unavailable`: CYFR's store could not answer; the runner may retry, and
+  keeps working only while the lease it last held still holds.
   """
-  @type refusal :: :lost | :unavailable
+  @type refusal :: :lost | :ended | :unavailable
 
   @typedoc """
   A refusal the runner hands its guest: its type and sentence, and for a
@@ -698,7 +703,8 @@ defmodule Prima.HostAPI do
   Wait up to `max_wait_ms` (at most `max_question_wait_ms/0`) for the
   caller's ask `ask_no` to be decided: its answer, or `:pending`. The
   attempt must be live before the wait and after it, so an attempt
-  stopped while it waited is `:lost` and is handed no answer.
+  stopped while it waited is `:lost`, or `:ended` when another write
+  ended its row, and is handed no answer.
   """
   @callback question_wait(caller(), ask_no :: pos_integer(), max_wait_ms :: non_neg_integer()) ::
               {:ok, {:answer, question_answer()} | :pending} | {:error, refusal()}

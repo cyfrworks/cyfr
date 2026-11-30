@@ -101,24 +101,6 @@ defmodule Prima.Limits do
   def default_rate_limit, do: @default_rate_limit
 
   @type_defaults %{
-    catalyst: %{
-      timeout: "3m",
-      max_memory_bytes: @default_max_memory_bytes,
-      max_request_size: @default_max_request_size,
-      max_response_size: @default_max_response_size,
-      rate_limit: @default_rate_limit,
-      max_concurrent_tasks: 10,
-      batch_timeout: "5m"
-    },
-    formula: %{
-      timeout: "5m",
-      max_memory_bytes: @default_max_memory_bytes,
-      max_request_size: @default_max_request_size,
-      max_response_size: @default_max_response_size,
-      rate_limit: @default_rate_limit,
-      max_concurrent_tasks: 10,
-      batch_timeout: "5m"
-    },
     reagent: %{
       timeout: "1m",
       max_memory_bytes: @default_max_memory_bytes,
@@ -138,7 +120,7 @@ defmodule Prima.Limits do
       batch_timeout: "5m"
     },
     # An agent is a consent source that runs on the host, not in WASM: its
-    # limits bound the turn's dispatch, the same ceilings as a formula's.
+    # limits bound the turn's dispatch.
     agent: %{
       timeout: "5m",
       max_memory_bytes: @default_max_memory_bytes,

@@ -282,10 +282,11 @@ defmodule Prima.LayoutTest do
     end
 
     test "a reference is spelt canonically" do
+      # A reference that reads with space around it is one spelling too many.
       assert {:error, {:invalid_layout, sentence}} =
-               Layout.validate(document([canvas("main", "t:local.canvas")]))
+               Layout.validate(document([canvas("main", " t:local.canvas")]))
 
-      assert sentence =~ "t:local.canvas"
+      assert sentence =~ "must be spelt t:local.canvas"
     end
 
     test "what is not an object, or not JSON, is refused" do

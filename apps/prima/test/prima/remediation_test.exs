@@ -120,7 +120,7 @@ defmodule Prima.RemediationTest do
         assert {:setup_required, remediation} = Remediation.analyze(term)
 
         assert Enum.sort(Map.keys(remediation)) ==
-                 ["component_ref", "issues", "message", "profile_id"]
+                 ["entry_ref", "issues", "message", "profile_id"]
 
         assert is_list(remediation["issues"])
       end

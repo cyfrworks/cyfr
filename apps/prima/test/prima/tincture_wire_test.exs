@@ -478,7 +478,7 @@ defmodule Prima.TinctureWireTest do
         ] do
       message = TinctureWire.shell_message(:grant, "frm_01a09fee2e4f", args)
 
-      assert {:error, "grant names a component reference"} =
+      assert {:error, "grant names an entry's reference"} =
                TinctureWire.decode_shell_message(message),
              inspect(args)
     end

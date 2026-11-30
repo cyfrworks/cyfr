@@ -6223,7 +6223,7 @@
           }
         },
         {
-          "why": "an installed entry naming a catalyst",
+          "why": "an installed entry naming a reagent",
           "message": {
             "v": 1,
             "verb": "installed",

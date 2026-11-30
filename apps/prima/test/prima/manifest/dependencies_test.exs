@@ -26,7 +26,7 @@ defmodule Prima.Manifest.DependenciesTest do
 
     assert {:ok, [first, second]} = Dependencies.from_manifest(manifest)
 
-    assert %{dependency_ref: @ref, dep_type: "catalyst", dep_name: "claude", optional: false} =
+    assert %{dependency_ref: @ref, dep_kind: "r", dep_name: "claude", optional: false} =
              first
 
     assert %{dependency_ref: "r:local.leaf", dep_version: nil, optional: true} = second
