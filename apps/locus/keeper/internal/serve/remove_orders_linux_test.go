@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/packview"
@@ -199,4 +200,43 @@ func TestADroppedPlaceLeavesAStartInFlightCounted(t *testing.T) {
 	if started["type"] == protocol.TypeSpawned {
 		t.Fatalf("after the removal answered %v, the start in flight was spawned: %v", answer["state"], started)
 	}
+}
+
+// A boot begun before the removal's mark that sets the person's VM after
+// it reads the mark there: the VM is ended before anything of the person
+// is sent into it, no place and no spawn, and the start is refused.
+func TestABootSetAfterTheMarkSendsItsVMNothingOfThePerson(t *testing.T) {
+	closeWithin(t, 300*time.Millisecond)
+	k := newVMKeeper(t)
+	k.disk(t, "ath_a", "vlt_a1")
+	inner := k.s.bootVM
+	booting, boot := make(chan struct{}), make(chan struct{})
+	k.s.bootVM = func(b vmBoot) (guestVM, error) {
+		close(booting)
+		<-boot
+		return inner(b)
+	}
+	k.place(t, "p-s1", "ath_a")
+	go k.s.handleSpawn(k.c, k.scratchReq("s1", "p-s1"))
+	<-booting
+	answer, _ := k.removal(t, "d1", "ath_a")
+	close(boot)
+	if answer["state"] != protocol.DiskRemoving {
+		t.Fatalf("the removal answered %v, want removing", answer)
+	}
+	if m := k.next(t); m["type"] != "error" || m["code"] != protocol.CodeUnavailable {
+		t.Fatalf("the start answered %v", m)
+	}
+	for _, r := range k.guest.requests() {
+		if r == protocol.TypePlace || r == protocol.TypeSpawn {
+			t.Fatalf("the person's VM, set after the mark, was sent %v", k.guest.requests())
+		}
+	}
+	// The VM's release finishes the removal: its end is awaited, so nothing
+	// of it outlives the test.
+	vmEventually(t, "the removal's finish at the VM's release", func() bool {
+		k.s.mu.Lock()
+		defer k.s.mu.Unlock()
+		return k.s.disks["ath_a"] == nil
+	})
 }
