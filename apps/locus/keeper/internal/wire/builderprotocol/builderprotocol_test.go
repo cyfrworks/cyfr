@@ -14,7 +14,6 @@ import (
 	"reflect"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -81,10 +80,10 @@ type vectors struct {
 	InvalidRequests       []invalidRequest `json:"invalid_requests"`
 	InvalidHealthRequests []invalidRequest `json:"invalid_health_requests"`
 	RequestReads          []struct {
-		Name       string     `json:"name"`
-		Body       *string    `json:"body"`
-		Synthesize *synthesis `json:"synthesize"`
-		Fields     fields     `json:"fields"`
+		Name       string              `json:"name"`
+		Body       *string             `json:"body"`
+		Synthesize *wiretest.Synthesis `json:"synthesize"`
+		Fields     fields              `json:"fields"`
 	} `json:"request_reads"`
 	Writes []write    `json:"writes"`
 	Log    logSection `json:"log"`
@@ -104,16 +103,16 @@ type fields struct {
 }
 
 type invalidRequest struct {
-	Name          string          `json:"name"`
-	Body          *string         `json:"body"`
-	Synthesize    *synthesis      `json:"synthesize"`
-	DeclaredBytes *int64          `json:"declared_bytes"`
-	Error         string          `json:"error"`
-	Class         string          `json:"class"`
-	Reason        json.RawMessage `json:"reason" wire:"optional"`
-	Status        int             `json:"status"`
-	Answer        *string         `json:"answer"`
-	Unknown       []string        `json:"unknown" wire:"optional"`
+	Name          string              `json:"name"`
+	Body          *string             `json:"body"`
+	Synthesize    *wiretest.Synthesis `json:"synthesize"`
+	DeclaredBytes *int64              `json:"declared_bytes"`
+	Error         string              `json:"error"`
+	Class         string              `json:"class"`
+	Reason        json.RawMessage     `json:"reason" wire:"optional"`
+	Status        int                 `json:"status"`
+	Answer        *string             `json:"answer"`
+	Unknown       []string            `json:"unknown" wire:"optional"`
 }
 
 type outputCase struct {
@@ -208,102 +207,6 @@ func load(t *testing.T) vectors {
 	return v
 }
 
-// ————— the synthesize grammar —————
-
-// pattern is a template and its fills: each @@ of the template, in
-// order, is its fill's item written times times, joined by joiner, with
-// {n} in the item its count from 1. An item is text or a pattern.
-type pattern struct {
-	Template string `json:"template"`
-	Fills    []struct {
-		Item   json.RawMessage `json:"item"`
-		Times  int             `json:"times"`
-		Joiner string          `json:"joiner"`
-	} `json:"fills"`
-}
-
-// synthesis is a pattern and the SHA-256 of the text it makes.
-type synthesis struct {
-	pattern
-	SHA256 string `json:"sha256"`
-}
-
-func (p pattern) make(t *testing.T) string {
-	t.Helper()
-	var b strings.Builder
-	rest := p.Template
-	for i, f := range p.Fills {
-		before, after, found := strings.Cut(rest, "@@")
-		if !found {
-			t.Fatalf("fill %d of %q has no @@ left", i, p.Template)
-		}
-		b.WriteString(before)
-		var item string
-		if raw := bytes.TrimSpace(f.Item); len(raw) > 0 && raw[0] == '"' {
-			wiretest.Value(t, raw, &item)
-		} else {
-			var inner pattern
-			wiretest.Value(t, raw, &inner)
-			item = inner.make(t)
-		}
-		for n := 1; n <= f.Times; n++ {
-			if n > 1 {
-				b.WriteString(f.Joiner)
-			}
-			b.WriteString(strings.ReplaceAll(item, "{n}", strconv.Itoa(n)))
-		}
-		rest = after
-	}
-	if strings.Contains(rest, "@@") {
-		t.Fatalf("%q has an @@ no fill fills", p.Template)
-	}
-	b.WriteString(rest)
-	return b.String()
-}
-
-// synthesize is the text s makes, held to its digest before it is used.
-func synthesize(t *testing.T, s synthesis) string {
-	t.Helper()
-	text := s.make(t)
-	if got := digestOf(text); got != s.SHA256 {
-		t.Fatalf("a synthesis makes %d bytes of sha256 %s; the vector says %s", len(text), got, s.SHA256)
-	}
-	return text
-}
-
-func digestOf(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
-}
-
-// textOf is an input's text: JSON text, {"base64": b} for bytes that are
-// no UTF-8, or {"synthesize": s}.
-func textOf(t *testing.T, raw json.RawMessage) string {
-	t.Helper()
-	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && trimmed[0] == '"' {
-		var s string
-		wiretest.Value(t, trimmed, &s)
-		return s
-	}
-	var o struct {
-		Base64     *string    `json:"base64"`
-		Synthesize *synthesis `json:"synthesize"`
-	}
-	wiretest.Value(t, raw, &o)
-	switch {
-	case o.Base64 != nil && o.Synthesize == nil:
-		b, err := base64.StdEncoding.Strict().DecodeString(*o.Base64)
-		if err != nil {
-			t.Fatalf("%s: %v", raw, err)
-		}
-		return string(b)
-	case o.Synthesize != nil && o.Base64 == nil:
-		return synthesize(t, *o.Synthesize)
-	}
-	t.Fatalf("a text of neither or both forms: %s", raw)
-	return ""
-}
-
 // Every synthesis in the vector makes its digest's text, so Go makes the
 // bytes Elixir made from the same grammar, the listener's, the client's
 // and the log's among them.
@@ -335,9 +238,9 @@ func TestEverySynthesisMakesItsDigest(t *testing.T) {
 						find(value)
 						continue
 					}
-					var s synthesis
+					var s wiretest.Synthesis
 					wiretest.Value(t, value, &s)
-					synthesize(t, s)
+					s.Text(t)
 					made++
 				}
 			case '[':
@@ -593,7 +496,7 @@ func TestEveryRequestReadsToItsFields(t *testing.T) {
 		case c.Body != nil && c.Synthesize == nil:
 			body = *c.Body
 		case c.Synthesize != nil && c.Body == nil:
-			body = synthesize(t, *c.Synthesize)
+			body = c.Synthesize.Text(t)
 		default:
 			t.Fatalf("%s: a body of neither or both forms", c.Name)
 		}
@@ -679,7 +582,7 @@ func TestEveryInvalidRequestIsRefused(t *testing.T) {
 		case c.Body != nil && c.Synthesize == nil && c.DeclaredBytes == nil:
 			_, err = ReadRequest([]byte(*c.Body))
 		case c.Synthesize != nil && c.Body == nil && c.DeclaredBytes == nil:
-			_, err = ReadRequest([]byte(synthesize(t, *c.Synthesize)))
+			_, err = ReadRequest([]byte(c.Synthesize.Text(t)))
 		default:
 			t.Fatalf("%s: a body of no one form", c.Name)
 		}
@@ -709,11 +612,11 @@ func refusalOf(t *testing.T, class string, raw json.RawMessage) (Refusal, string
 	t.Helper()
 	switch class {
 	case "malformed":
-		return Malformed(textOf(t, raw)), ""
+		return Malformed(wiretest.Text(t, raw)), ""
 	case "unavailable":
-		return Unavailable(textOf(t, raw)), ""
+		return Unavailable(wiretest.Text(t, raw)), ""
 	case "unauthorized":
-		return Unauthorized(textOf(t, raw)), ""
+		return Unauthorized(wiretest.Text(t, raw)), ""
 	case "capacity":
 		var r struct {
 			Max uint64 `json:"max"`
@@ -748,7 +651,7 @@ func refusalOf(t *testing.T, class string, raw json.RawMessage) (Refusal, string
 		case r.Status != nil && r.Signal == nil:
 			return FailedStatus(*r.Status), ""
 		case r.Signal != nil && r.Status == nil:
-			return FailedSignal(textOf(t, r.Signal)), ""
+			return FailedSignal(wiretest.Text(t, r.Signal)), ""
 		}
 	case "no_memory":
 		var r struct {
@@ -860,7 +763,7 @@ func TestEveryWriteIsTheVectors(t *testing.T) {
 				Message json.RawMessage `json:"message"`
 			}
 			wiretest.Value(t, c.Input, &in)
-			got, err = EncodeProgress(in.Stage, textOf(t, in.Message))
+			got, err = EncodeProgress(in.Stage, wiretest.Text(t, in.Message))
 		case "output":
 			var in struct {
 				Path  json.RawMessage `json:"path"`
@@ -868,11 +771,11 @@ func TestEveryWriteIsTheVectors(t *testing.T) {
 				Chunk json.RawMessage `json:"chunk"`
 			}
 			wiretest.Value(t, c.Input, &in)
-			chunk, decodeErr := base64.StdEncoding.Strict().DecodeString(textOf(t, in.Chunk))
+			chunk, decodeErr := base64.StdEncoding.Strict().DecodeString(wiretest.Text(t, in.Chunk))
 			if decodeErr != nil {
 				t.Fatalf("%s: %v", c.Name, decodeErr)
 			}
-			got, err = EncodeOutput(textOf(t, in.Path), in.Seq, chunk)
+			got, err = EncodeOutput(wiretest.Text(t, in.Path), in.Seq, chunk)
 		case "result":
 			var in struct {
 				Language   string          `json:"language"`
@@ -882,7 +785,7 @@ func TestEveryWriteIsTheVectors(t *testing.T) {
 			wiretest.Value(t, c.Input, &in)
 			list := in.Outputs
 			if trimmed := bytes.TrimSpace(list); len(trimmed) == 0 || trimmed[0] != '[' {
-				list = json.RawMessage(textOf(t, in.Outputs))
+				list = json.RawMessage(wiretest.Text(t, in.Outputs))
 			}
 			var outputs []outputCase
 			wiretest.Value(t, list, &outputs)
@@ -909,7 +812,7 @@ func TestEveryWriteIsTheVectors(t *testing.T) {
 			wiretest.Value(t, c.Input, &in)
 			toolchains := map[string]Toolchain{}
 			for language, tc := range in.Toolchains {
-				toolchains[language] = Toolchain{Available: tc.Available, Command: textOf(t, tc.Command), Description: textOf(t, tc.Description)}
+				toolchains[language] = Toolchain{Available: tc.Available, Command: wiretest.Text(t, tc.Command), Description: wiretest.Text(t, tc.Description)}
 			}
 			got, err = EncodeHealth(toolchains)
 		default:
@@ -935,9 +838,9 @@ func wrote(t *testing.T, c write, got []byte, err *ReadError) {
 			t.Errorf("%s writes\n%s (%+v)\nthe vector's\n%s", c.Name, got, err, *c.Body)
 		}
 	case c.Bytes != nil && c.SHA256 != nil && c.Body == nil && c.Error == nil && c.Sentence == nil:
-		if err != nil || len(got) != *c.Bytes || digestOf(string(got)) != *c.SHA256 {
+		if err != nil || len(got) != *c.Bytes || wiretest.SHA256(string(got)) != *c.SHA256 {
 			t.Errorf("%s writes %d bytes of sha256 %s (%+v); the vector's %d of %s",
-				c.Name, len(got), digestOf(string(got)), err, *c.Bytes, *c.SHA256)
+				c.Name, len(got), wiretest.SHA256(string(got)), err, *c.Bytes, *c.SHA256)
 		}
 	default:
 		t.Fatalf("%s: an outcome of no one form", c.Name)
@@ -964,15 +867,15 @@ func TestEverySentenceIsTheVectors(t *testing.T) {
 		t.Fatal("no sentences")
 	}
 	for _, c := range l.Sentences {
-		got := Sentence(textOf(t, c.Text))
+		got := Sentence(wiretest.Text(t, c.Text))
 		switch {
 		case c.Sentence != nil && c.SentenceBytes == nil && c.SentenceSHA256 == nil:
 			if got != *c.Sentence {
 				t.Errorf("%s: %q; the vector's %q", c.Name, got, *c.Sentence)
 			}
 		case c.SentenceBytes != nil && c.SentenceSHA256 != nil && c.Sentence == nil:
-			if len(got) != *c.SentenceBytes || digestOf(got) != *c.SentenceSHA256 {
-				t.Errorf("%s: %d bytes of sha256 %s; the vector's %d of %s", c.Name, len(got), digestOf(got), *c.SentenceBytes, *c.SentenceSHA256)
+			if len(got) != *c.SentenceBytes || wiretest.SHA256(got) != *c.SentenceSHA256 {
+				t.Errorf("%s: %d bytes of sha256 %s; the vector's %d of %s", c.Name, len(got), wiretest.SHA256(got), *c.SentenceBytes, *c.SentenceSHA256)
 			}
 		default:
 			t.Fatalf("%s: a sentence of no one form", c.Name)
